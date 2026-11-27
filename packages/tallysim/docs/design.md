@@ -489,11 +489,15 @@ tallynet constants when unset). This moves the **code/nonce byte-values**: seede
 run, but no longer match pre-split checked-in code bytes. Deadlines are unaffected (they are `now + ttlMs`,
 independent of the random bytes), and consensus commit/void correctness is value-independent (both ends of a link
 derive `makeNonce(session, linkId)` identically, so *which* nonces collide — all cycle detection and record-link
-keying read — is preserved). But **outcome metrics are not invariant across the split**: discovery sorts a relay's
-candidates by nonce (`discovery/participant.ts`), nonces derive from the session code, so moving the code bytes
-reshuffles candidate exploration order and a bounded search finds a different (still valid, still oracle-confirmed
-⊆) route set — so per-seed found/commit/void counts shift. The checked-in experiment CSVs are therefore stale and
-are regenerated against current HEAD by ticket 6.67, not by the split. (The remaining manager helpers `buildLift` /
+keying read — is preserved). The **discovery-only** experiment metrics are unaffected by the split: each
+discovery-only run reseeds every node's code stream from a fixed module constant at build (no cross-query
+advance), and the aggregate discovery metrics (found, messages, nodes, prune reasons, rounds, timing) are
+candidate-order-independent — a relay forwards to *every* viable neighbour, so even where the per-nonce order
+moves, neither the set reached nor the counts do. Ticket 6.67 confirmed this empirically: `route-existence` and
+`found-vs-oracle` reproduce **byte-identically** against post-split HEAD. The one place the moved byte-values
+*do* surface is the **consensus** sweep, and only because its persistent nodes advance their code streams across
+queries (§ *Seeing the changed capacity: persistent nodes + ledger projection*); 6.67 regenerated the
+`commit-vs-found` CSVs on that account. (The remaining manager helpers `buildLift` /
 `mintFromPlan` draw from a separate manager stream seeded directly by `baseSeed`; they are no longer on the runtime
 lift path — the end-to-end runner mints each record through the node's own `proceed` off that node's own stream —
 and survive only as hostile-actor / unit fixtures.)
@@ -942,12 +946,19 @@ commits, and why the rest don't*:
   its own adjacency and resolves the last hop without ever delivering a message to the payee. So a route to a
   sleeping (or dropped-link) payee is still **found** — that dark final link is never exercised.
 - In consensus the lift record **must** reach every participant, the payee included, and that push crosses
-  the very link discovery skipped. If the link drops, the record never arrives and the lift **stalls** — it
-  settles nowhere and is surfaced as `pending` (reason `stalled`).
+  the very link discovery skipped. If the link drops, the record never arrives: the payee never promises and the
+  promise set never completes. What happens next turns on whether a **voter** can still be reached. With the
+  default self-voting originator (`voterNomination: 'self'`), the one voter *is* reachable, so the lift does not
+  stall — its voter casts `NC` on the incomplete set at the deadline and the lift **voids** (reason
+  `voted-no-commit`), freeing every held promise (the *Incomplete-set deadline void* below). The lift settles
+  nowhere as permanent `pending` (reason `stalled`) only when the needed voter is *also* cut off — the dead-voter
+  case below.
 
-So a sleeping/dropped **target** yields a found-but-stalled lift on a single build, whereas a sleeping/dropped
-**relay** severs the route back in discovery (no route found, no lift at all). Either way the dark node costs
-a payment, but it reaches the metrics by a different path — a missing `found` versus a `pending`.
+So a sleeping/dropped **target** yields a found-but-unsettled lift on a single build — a **deadline void** under
+the self-voting default, a permanent `pending` only when the voter too is dark — whereas a sleeping/dropped
+**relay** severs the route back in discovery (no route found, no lift at all). Either way the dark node costs a
+payment, but it reaches the metrics by a different path — a missing `found` versus a late `void` (or, in the
+dead-voter case, a `pending`).
 
 **Protocol self-recovery softens the stall, but a dark edge can still strand a line.** The commit engine now
 runs a **recovery loop** (landed in `tallynet-stalled-recovery`): each node arms a deadline one-shot and
@@ -995,12 +1006,16 @@ Where a pull has
 somewhere to reach — a published contact point, or a ring that delivers both ways — the lift completes for
 every cooperating member. Where it does not — a straight line with no contact points, whose stranded members'
 only peers are the non-relayer and each other — the completion cliff remains: those members stay `pending`
-even though the originator committed and the money moved. A *dropped-link* stall (the sleeping/dropped-target
-asymmetry above) is harder still: with no settled record anywhere to pull, the lift settles nowhere
-(`pending`, reason `stalled`). The self-*re-routing* that would close these remaining gaps at the protocol
-level — choosing an alternate path to the evidence when the direct one is dark — is **phase-2** work, tracked
-in `tallynet-propagation-timeouts`; until it lands, read a `pending` as "a needed message was lost and no pull
-could reach the evidence."
+even though the originator committed and the money moved. A *dropped-link* lift to the payee (the
+sleeping/dropped-target asymmetry above) has no settled record anywhere to pull, so a stranded participant
+cannot recover by pulling — but as long as a **voter** stays reachable (the self-voting originator is, by
+default), that voter deadline-voids the incomplete set and the lift reads `void` (`voted-no-commit`), freeing
+its credit rather than hanging. It settles nowhere as permanent `pending` (reason `stalled`) only in the
+dead-voter case, where no voter is reachable to cast the deadline `NC`. The self-*re-routing* that would let
+such a lift **commit** instead of deadline-voiding — choosing an alternate path to the evidence when the direct
+one is dark — is **phase-2** work, tracked in `tallynet-propagation-timeouts`; until it lands, read a `void` on
+a dropped-target route as "the push was lost and the voter gave up at its deadline," and a `pending` as "a
+needed message was lost and no *voter* could even reach a deadline vote."
 
 ### Voter model
 
@@ -1218,23 +1233,34 @@ effect, never a depleted tally), 50 queries, seeds `[1, 2]`, consensus enabled. 
 
 1. **Refusers void found routes, faster than linearly.** Sweeping `consensus.refuserFraction ∈ {0..0.5}` (its
    own seed stream, so discovery is untouched — `liftCount` holds at 50), `pCommitGivenFound` falls
-   `1.00 → 0.68 → 0.51 → 0.26 → 0.19 → 0.09`. A refuser *anywhere* on a route voids the whole lift, so survival
+   `1.00 → 0.66 → 0.50 → 0.27 → 0.17 → 0.05`. A refuser *anywhere* on a route voids the whole lift, so survival
    compounds ≈ `(1 − fraction)^(route length)` — 10 % refusers already cost a third of commits. Every non-commit
    is a clean `void` (`refused-promise`); a refusal is detected and the lift abandoned in order.
 
-2. **Dropped links cost twice — fewer routes found, and found routes stall.** Sweeping
+2. **Dropped links cost twice — fewer routes found, and found routes void at the deadline.** Sweeping
    `conditions.dropFraction ∈ {0..0.5}` (the shared conditions map, degrading both phases), routes found fall
-   `50 → 33.5` while, among those found, `pending` stalls rise `0 → 14.5` — the sleeping/dropped-target
+   `50 → 33.5` (discovery loses relays), and among those still found a growing share fail to settle: `void`s
+   rise `0 → 15.5` while `pCommitGivenFound` falls `1.00 → 0.54`. The mechanism is the sleeping/dropped-target
    asymmetry (§ *Failure injection in the consensus phase*): discovery peer-matches a dark terminus and still
-   finds the route, but the consensus push over the dropped link is lost and, with no contact point for the
-   recovery loop to pull from, the loop reaches no settled evidence and the lift settles nowhere.
-   `pCommitGivenFound` falls `1.00 → 0.57`; every non-commit here is a `stalled` pending (no refusals).
+   finds the route, but the consensus push over the dropped link is lost, so the payee never promises and the
+   promise set never completes. The default voter is the **self-voting originator** (`voterNomination: 'self'`),
+   which is always reachable — so instead of stranding the lift as permanent `pending`, its reachable voter casts
+   `NC` on the incomplete set at its own deadline (§ *Failure injection*, *Incomplete-set deadline void*) and the
+   lift reads `void` (reason `voted-no-commit`), releasing every held promise. Every non-commit here is therefore
+   a **deadline void that recovers** (`recoveredTotal` tracks `voidCount`, `permanentlyPendingCount` stays 0), not
+   a stall: `voidReasons.voted-no-commit` carries them all, with no `refused-promise` and no `pending`. The cost
+   is time, not a permanent strand — each such lift holds its credit until the code's 600 000 ms TTL deadline
+   fires (`timeToSettleMs` maxes at ≈ 605 000 virtual ms) before voiding.
 
 The headline for Taleus: **a found route is not a committed payment** — a cooperative, reliable network commits
-every route it finds (the correctness floor, `pCommitGivenFound = 1`), but refusing nodes abandon lifts
-*cleanly* while lost messages leave them *hanging*: the recovery loop heals a stall wherever a pull can reach
-the settled evidence, but a dropped edge with no reachable evidence still strands the lift until the
-self-*re-routing* of `tallynet-propagation-timeouts` lands.
+every route it finds (the correctness floor, `pCommitGivenFound = 1`), but the two failure modes fail
+*differently*. Refusing nodes abandon a lift *cleanly and promptly* (`void`, `refused-promise`). A dropped edge
+to the payee leaves the promise set incomplete, but because the self-voting originator is always a reachable
+voter, the lift **voids itself at its deadline** (`voted-no-commit`) rather than hanging — credit is freed, just
+late. A lift stays *permanently* `pending` only when the needed **voter** (not merely a participant) is also cut
+off — the dead-voter case, which this self-voting sweep never hits (`permanentlyPendingCount` = 0 throughout).
+What would still improve the dropped-edge outcome is self-*re-routing* around the dark link so the lift commits
+instead of deadline-voiding — the deferred `tallynet-propagation-timeouts` work.
 
 ## Trace & replay format
 

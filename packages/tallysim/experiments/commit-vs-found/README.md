@@ -9,9 +9,11 @@ This is the tallysim **consensus** tier's first checked-in result. Where `found-
 over it on compressed, deterministic time, moves money on commit, and records the outcome. The headline metric
 is **`pCommitGivenFound`** = P(commit | a route was found and a lift attempted) — the consensus complement of
 `found-vs-oracle`'s `pFoundGivenExists`. The three outcomes are **commit** (settled, balances moved), **void**
-(a participant refused, so the lift was cleanly abandoned) and **pending** (the lift *stalled* — a needed
-message was lost, and the recovery loop that now runs on every stall could reach no settled evidence to pull,
-so it abandoned and the lift stays hanging).
+(the lift was abandoned without committing — either a participant refused to promise, or a reachable voter cast
+`NC` at its deadline because the promise set never completed) and **pending** (the lift settled nowhere and
+still holds credit — the *dead-voter* case, where no voter could even reach a deadline vote). With the default
+self-voting originator these sweeps produce no permanent `pending`: a lost message to the payee voids the lift
+at the deadline rather than stranding it.
 
 ## Specs (`specs/*.json`)
 
@@ -23,7 +25,7 @@ a single failure mode:
 | spec | varies | what fails | measures |
 |---|---|---|---|
 | `refuser-sweep` | `consensus.refuserFraction ∈ {0,.1,.2,.3,.4,.5}` | nodes that decline to promise (→ **void**, `refused-promise`) | `pCommitGivenFound`, `voidReasons.refused-promise` |
-| `drop-sweep` | `conditions.dropFraction ∈ {0,.1,.2,.3,.4,.5}` | dropped links (→ fewer routes **found**, and found routes **stall**) | `pCommitGivenFound`, `liftCount`, `voidReasons.stalled` |
+| `drop-sweep` | `conditions.dropFraction ∈ {0,.1,.2,.3,.4,.5}` | dropped links (→ fewer routes **found**, and found routes **void at the deadline**) | `pCommitGivenFound`, `liftCount`, `voidReasons.voted-no-commit` |
 
 Unlimited capacity is deliberate: it keeps the swept failure mode clean of any capacity gating (every found
 route *could* settle on capacity grounds, so a non-commit is always a failure-injection effect, never a
@@ -62,13 +64,13 @@ deterministic: `regenerate.sh` reproduces the committed output **byte-identicall
 ## Keep the grid modest (cost ceiling)
 
 The consensus phase is **costlier than discovery alone**: it drives the real sign-and-settle lift for every
-found route *and* mints a fresh ed25519 identity per node per query build (the runner rebuilds the sim per
-query so each lift sees the previous commit's changed capacity — see
-[`../../docs/design.md`](../../docs/design.md) § *The sequential consensus sweep runner*). So this grid is kept
-small on purpose: one entity count (`N = 100`), two seeds, 50 queries, six cells per sweep — ≈ 2 minutes total,
-comfortably agent-runnable (well under ~10 min). If you grow it, prefer more seeds or finer sweep steps at
-small `N` over large `N`; a `NOTE:` at the runner's rebuild-per-query loop (`src/sim/consensus-runner.ts`)
-marks where to cache identities across rebuilds if a large grid ever needs it.
+found route *and* mints a fresh ed25519 transaction identity per node per query. The node set is built **once**
+per run and kept alive across queries (persistent nodes + ledger projection — see
+[`../../docs/design.md`](../../docs/design.md) § *The sequential consensus sweep runner*), so each lift still
+sees the previous commit's changed capacity without a per-query rebuild. So this grid is kept small on purpose:
+one entity count (`N = 100`), two seeds, 50 queries, six cells per sweep — ≈ 2 minutes total, comfortably
+agent-runnable (well under ~10 min). If you grow it, prefer more seeds or finer sweep steps at small `N` over
+large `N`.
 
 ## Finding
 
@@ -84,22 +86,27 @@ drive `pCommitGivenFound` down, but by **different routes through the metrics** 
   clean `void` with reason `refused-promise` (no stalls, no expiries): a refusal is detected and the lift is
   abandoned in good order.
 
-- **Dropped links cost twice: fewer routes found, and found routes stall.** As `dropFraction` climbs,
-  `liftCount` (routes found) falls `50 → 49.5 → 48.5 → 45 → 38.5 → 33.5` (discovery loses relays), and of the
-  routes still found a growing share **stall**: `pending` rises `0 → 3.5 → 6 → 10.5 → 13.5 → 14.5`, every one
-  tallied as `voidReasons.stalled`. `pCommitGivenFound` therefore falls `1.00 → 0.93 → 0.88 → 0.77 → 0.65 →
-  0.57`. The stalls are the **sleeping/dropped-target asymmetry** in action: discovery peer-matches a dark
-  terminus (or crosses what later becomes a dropped needed edge) and still *finds* the route, but the consensus
-  record push over that link is lost. The commit engine's recovery loop runs on every such stall, but this
-  sweep publishes no contact points, so a stranded member's pull has nowhere to reach the settled evidence; the
-  loop abandons past its give-up ceiling and the lift settles nowhere (`permanentlyPendingCount` matches
-  `pendingCount` at every cell). No record in this sweep voids by refusal (`refused-promise` = 0) — drops
-  produce only stalls and missing routes.
+- **Dropped links cost twice: fewer routes found, and found routes void at the deadline.** As `dropFraction`
+  climbs, `liftCount` (routes found) falls `50 → 49.5 → 48.5 → 45 → 38.5 → 33.5` (discovery loses relays), and
+  of the routes still found a growing share fail to settle: `void` rises `0 → 3 → 7.5 → 11 → 13.5 → 15.5`, every
+  one tallied as `voidReasons.voted-no-commit`. `pCommitGivenFound` therefore falls `1.00 → 0.94 → 0.85 → 0.76 →
+  0.65 → 0.54`. The failures are the **sleeping/dropped-target asymmetry** in action: discovery peer-matches a
+  dark terminus (or crosses what later becomes a dropped needed edge) and still *finds* the route, but the
+  consensus record push over that link is lost, so the payee never promises and the promise set never completes.
+  The default voter is the **self-voting originator** (`voterNomination: 'self'`), which is always reachable — so
+  rather than stranding the lift as permanent `pending`, its reachable voter casts `NC` on the incomplete set at
+  its own deadline and the lift reads `void` (`voted-no-commit`), freeing the held promises. These are
+  **deadline voids that recover** (`recoveredTotal` tracks `voidCount`), not stalls: `permanentlyPendingCount` is
+  0 at every cell, and no record voids by refusal (`refused-promise` = 0). The one cost beyond the lost routes is
+  *time* — a deadline void holds its credit until the code's 600 000 ms TTL fires (`timeToSettleMs` maxes at
+  ≈ 605 000 virtual ms) before releasing.
 
 The headline for Taleus: a found route is **not** a committed payment. A cooperative, reliable network commits
-every route it finds (`pCommitGivenFound` = 1 at zero failure injection, the correctness floor), but refusing
-nodes abandon lifts *cleanly* (void) while lost messages leave them *hanging* (pending/stall). The commit
-engine's recovery loop now heals a stall wherever a pull can reach the settled evidence, but a dropped link
-with no reachable evidence — exactly this sweep's case, which has no contact points — still strands the lift;
-the self-*re-routing* that would close that last gap (choosing an alternate path to the evidence when the
+every route it finds (`pCommitGivenFound` = 1 at zero failure injection, the correctness floor), but the two
+failure modes fail *differently*. Refusing nodes abandon a lift *cleanly and promptly* (`void`,
+`refused-promise`). A dropped edge to the payee leaves the promise set incomplete, but because the self-voting
+originator is always a reachable voter, the lift **voids itself at its deadline** (`voted-no-commit`) rather than
+hanging — credit is freed, just late. A lift stays *permanently* `pending` only when the needed **voter** is
+also cut off (the dead-voter case), which this self-voting sweep never hits. The self-*re-routing* that would let
+a dropped-target lift **commit** instead of deadline-voiding (choosing an alternate path to the evidence when the
 direct one is dark) is the still-deferred `tallynet-propagation-timeouts` work.
