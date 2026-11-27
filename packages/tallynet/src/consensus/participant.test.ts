@@ -2,7 +2,7 @@ import { ed25519 } from '@noble/curves/ed25519.js'
 import { base64urlToBytes, bytesToBase64url } from '../base64url.js'
 import type { Clock } from '../clock.js'
 import type { RandomSource, Signer, Verifier } from '../crypto.js'
-import { expiresAt, generate } from '../session-code.js'
+import { DEFAULT_MAX_TTL_MS, expiresAt, generate } from '../session-code.js'
 import type { TraceEvent } from '../trace.js'
 import { DEFAULT_CONSENSUS_METHOD, MemberTypes, type ConsensusMethod, type DependentMember, type MemberType } from '../discovery/types.js'
 import { signRecord } from './signature.js'
@@ -281,6 +281,8 @@ interface HarnessOpts {
 	recoveryBaseMs?: number
 	recoveryMaxMs?: number
 	recoveryGiveupMs?: number
+	maxPendingCommitsPerVoter?: number
+	maxTtlMs?: number
 }
 
 /** Build a participant plus recording sinks. Ports default to a memory store, a recording trace/log/updatePeer. */
@@ -317,6 +319,8 @@ function harness(opts: HarnessOpts): Harness {
 		recoveryBaseMs: opts.recoveryBaseMs,
 		recoveryMaxMs: opts.recoveryMaxMs,
 		recoveryGiveupMs: opts.recoveryGiveupMs,
+		maxPendingCommitsPerVoter: opts.maxPendingCommitsPerVoter,
+		maxTtlMs: opts.maxTtlMs,
 	})
 	return { participant, store, clock, events, logs, pushes }
 }
@@ -369,6 +373,35 @@ describe('TrxParticipant — first-sight validation (new-record RuleSet)', () =>
 		})
 		record.sessionCode = generate(1000, { now: NOW - 10_000 })
 		await expect(reject(record)).rejects.toThrow()
+	})
+
+	it('a node with a raised maxTtlMs accepts an inbound transaction code past the default ceiling', async () => {
+		// A tx code minted 1 min beyond the default 1 h ceiling. makeRecord mints the SESSION code at LONG_TTL
+		// (10 min, inside the default ceiling), so only the transaction code is at issue here.
+		const record = makeRecord([member(alice, [MemberTypes.participant]), member(bob, [MemberTypes.participant, MemberTypes.voter])], {
+			n1: link(alice, bob),
+		})
+		record.transactionCode = generate(DEFAULT_MAX_TTL_MS + 60_000, { now: NOW })
+
+		// A default-ceiling relay rejects it: the code's claimed lifetime exceeds DEFAULT_MAX_TTL_MS.
+		await expect(reject(record)).rejects.toThrow()
+
+		// A relay whose maxTtlMs is raised above the code's lifetime accepts it — proving the rule reads
+		// this.maxTtlMs, not the DEFAULT_MAX_TTL_MS constant.
+		const raised = harness({ self: relay, maxTtlMs: DEFAULT_MAX_TTL_MS + 120_000 })
+		const merged = await raised.participant.update(record)
+		expect(merged.transactionCode).toBe(record.transactionCode)
+		expect(rejectReasons(raised.events)).toEqual([])
+	})
+
+	it('a node with a lowered maxTtlMs rejects an inbound transaction code within the default ceiling but above its own', async () => {
+		// A tx code minted 10 min out: comfortably within the default 1 h ceiling, but above this node's 5 min one.
+		const record = makeRecord([member(alice, [MemberTypes.participant]), member(bob, [MemberTypes.participant, MemberTypes.voter])], {
+			n1: link(alice, bob),
+		})
+		record.transactionCode = generate(600_000, { now: NOW })
+		const { participant } = harness({ self: relay, maxTtlMs: 300_000 })
+		await expect(participant.update(record)).rejects.toThrow()
 	})
 
 	it('rejects an empty voter set (no "majority of zero")', async () => {
@@ -1047,6 +1080,31 @@ describe('TrxParticipant — commit-phase side pool (forged-commit-shadows-vote)
 
 		const settled = await participant.update({ ...base, promises: [aliceP, bobP], commits: [genuineC] })
 		expect(settled.commits).toEqual([genuineC]) // the cap never locked out the real vote
+		expect(await participant.outcome(base.transactionCode)).toBe('commit')
+	})
+
+	it('a lowered maxPendingCommitsPerVoter caps the pool earlier: holds exactly the lowered count, overflow drops as pool-full', async () => {
+		// Same shape as the default-cap test, but the node is built with maxPendingCommitsPerVoter: 2 — proving
+		// the cap is read from this.maxPendingCommitsPerVoter, not the MAX_PENDING_COMMITS_PER_VOTER constant.
+		const CAP = 2
+		const alice = makeParty()
+		const bob = makeParty()
+		const ref = makeParty()
+		const base = lift(alice, bob, ref)
+		const aliceP = await sign(alice, 'P', base)
+		const bobP = await sign(bob, 'P', base)
+		const complete: TrxRecord<TTerms, TPayload> = { ...base, promises: [aliceP, bobP] }
+		const genuineC = await sign(ref, 'C', complete)
+		// CAP + 1 DISTINCT garbage commits for the one voter: the pool fills at the lowered cap and one overflows.
+		const garbage = Array.from({ length: CAP + 1 }, (_, i) => corruptAt(genuineC, i))
+
+		const { participant, store, events } = harness({ self: makeParty(), maxPendingCommitsPerVoter: CAP })
+		await participant.update({ ...base, promises: [], commits: garbage })
+		expect(await store.getPendingCommits(base.transactionCode)).toHaveLength(CAP) // bit earlier than the default 4
+		expect(rejectReasons(events)).toContain('pool-full') // the overflow was refused, never pooled
+
+		const settled = await participant.update({ ...base, promises: [aliceP, bobP], commits: [genuineC] })
+		expect(settled.commits).toEqual([genuineC]) // the lowered cap never locked out the real vote
 		expect(await participant.outcome(base.transactionCode)).toBe('commit')
 	})
 

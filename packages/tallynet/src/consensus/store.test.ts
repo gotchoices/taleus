@@ -142,3 +142,27 @@ describe('MemoryTrxStore — pending commits (the forged-commit side pool)', () 
 		expect(() => canonicalEncode([pooled] as unknown as DigestValue)).not.toThrow()
 	})
 })
+
+describe('MemoryTrxStore — equivocation proof faces (per-signer cap)', () => {
+	/** A signed face kept as equivocation proof: same signer (`address`), distinct `(type, value)` ⇒ a distinct face. */
+	function face(address: string, type: Signature['type'], value: string): Signature {
+		return { type, address, value }
+	}
+
+	it('a lowered maxProofFacesPerSigner caps retained faces earlier: the overflow face is dropped', async () => {
+		// Two distinct faces from one signer, but the store is built with a cap of 1 — so the second is dropped,
+		// proving saveProof reads this.maxProofFacesPerSigner, not the MAX_PROOF_FACES_PER_SIGNER constant.
+		const store = new MemoryTrxStore<TTerms, TPayload>({ maxProofFacesPerSigner: 1 })
+		await store.saveProof('tx-1', face('bob', 'C', 'sigBobC'))
+		await store.saveProof('tx-1', face('bob', 'NC', 'sigBobNC')) // a distinct face, but over the lowered cap
+		expect(await store.getProof('tx-1', 'bob')).toHaveLength(1) // only the first retained
+	})
+
+	it('the default store retains both distinct faces (default cap unchanged)', async () => {
+		// The same two faces against a default-cap store: both kept — the honest two-face-per-phase maximum.
+		const store = new MemoryTrxStore<TTerms, TPayload>()
+		await store.saveProof('tx-1', face('bob', 'C', 'sigBobC'))
+		await store.saveProof('tx-1', face('bob', 'NC', 'sigBobNC'))
+		expect(await store.getProof('tx-1', 'bob')).toHaveLength(2)
+	})
+})

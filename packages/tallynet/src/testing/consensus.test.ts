@@ -34,7 +34,7 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { base64urlToBytes, bytesToBase64url } from '../base64url.js'
 import type { Signer, Verifier } from '../crypto.js'
 import { makeNonce } from '../nonce.js'
-import { generate } from '../session-code.js'
+import { expiresAt, generate } from '../session-code.js'
 import type { TraceEvent } from '../trace.js'
 import { signRecord } from '../consensus/signature.js'
 import { DEFAULT_TTL, MAX_PENDING_COMMITS_PER_VOTER } from '../consensus/participant.js'
@@ -180,6 +180,12 @@ interface NetOpts {
 	silentAfterPromise?: (nodeId: string) => boolean
 	/** How long past expiry the recovery loop polls before abandoning (ms). Small values keep a stall test fast. */
 	recoveryGiveupMs?: number
+	/** Per-node cap on unverified commits pooled per voter (the junk-commit-flood defence); omit for the default. */
+	maxPendingCommitsPerVoterFor?: (nodeId: string) => number | undefined
+	/** Per-node cap on equivocation-proof faces retained per signer (built into that node's store); omit for the default. */
+	maxProofFacesPerSignerFor?: (nodeId: string) => number | undefined
+	/** Per-node lift-TTL ceiling: the value that node's `proceed` clamps to AND its inbound-code ceiling; omit for the default. */
+	maxTtlMsFor?: (nodeId: string) => number | undefined
 }
 
 function makeNet(opts: NetOpts): {
@@ -202,6 +208,9 @@ function makeNet(opts: NetOpts): {
 		refuseRelay: opts.refuseRelay,
 		silentAfterPromise: opts.silentAfterPromise,
 		recoveryGiveupMs: opts.recoveryGiveupMs,
+		maxPendingCommitsPerVoterFor: opts.maxPendingCommitsPerVoterFor,
+		maxProofFacesPerSignerFor: opts.maxProofFacesPerSignerFor,
+		maxTtlMsFor: opts.maxTtlMsFor,
 		trace: (event) => traces.push(event),
 	})
 	return { net, traces, doubles }
@@ -914,6 +923,39 @@ describe('consensus end to end — originator proceed / abort', () => {
 		expect(await net.consensusNode('P0').outcome(tx)).toBe('commit')
 		expect(doubles.get('P0')!.releaseSuccesses).toEqual([true]) // unchanged
 		expect(net.clock.pendingTimers).toBe(0)
+	})
+})
+
+describe('consensus end to end — per-node safety limits wire through the network factory', () => {
+	it('a lowered shared maxTtlMs clamps the minted code AND the lift still commits (proceed clamp and rule in step)', async () => {
+		// Every node shares a 5-min ceiling (below the 10-min DEFAULT_TTL). proceed must clamp the code it mints to
+		// that ceiling, and every relay's new-record TransactionCode rule must accept a code at that ceiling — the two
+		// sites read one option, so they stay in step. If proceed clamped to the default (or the rule used the default
+		// ceiling) the lifetime below would mismatch, or a relay would reject and the lift would not settle everywhere.
+		const CEILING = 300_000
+		const { names, graph } = linear(3)
+		const { net } = makeNet({ graph, maxTtlMsFor: () => CEILING })
+		const { plan, query } = handPlan(net, 99)
+
+		const startNow = net.clock.now() // the clock proceed mints against (nothing has advanced it yet)
+		const record = await net.consensusNode('P0').proceed({ plan, query, payload: PAYLOAD })
+		await net.clock.runUntilIdle()
+
+		expect(await outcomes(net, names, record.transactionCode)).toEqual(names.map(() => 'commit')) // settles everywhere
+		expect(expiresAt(record.transactionCode) - startNow).toBe(CEILING) // clamped to the shared ceiling, not DEFAULT_TTL
+		expect(net.clock.pendingTimers).toBe(0)
+		expect(net.deliveryErrors).toEqual([])
+	})
+
+	it('maxProofFacesPerSignerFor reaches a node store: a lowered cap retains fewer equivocation faces', async () => {
+		// A pure wiring check: the factory must build that node's MemoryTrxStore with the lowered cap. Two distinct
+		// faces from one signer, cap 1 → only the first is retained.
+		const { graph } = linear(3)
+		const { net } = makeNet({ graph, maxProofFacesPerSignerFor: () => 1 })
+		const store = net.consensusStoreOf('P0')
+		await store.saveProof('tx-wire', { type: 'C', address: 'bob', value: 'faceC' })
+		await store.saveProof('tx-wire', { type: 'NC', address: 'bob', value: 'faceNC' }) // distinct face, over the cap
+		expect(await store.getProof('tx-wire', 'bob')).toHaveLength(1)
 	})
 })
 
