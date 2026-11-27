@@ -60,6 +60,7 @@ import {
 	materializeNetwork,
 	runLiftForOutcome,
 	runQuery,
+	type ConsensusConfig,
 	type LineSink,
 	type Network,
 	type QueryOutcome,
@@ -181,7 +182,12 @@ export async function recordTrace(
 	// Consensus is driven iff the scenario carries a `consensus` block (its presence is the switch). When it
 	// is absent, `consensus` stays `undefined` and every step below collapses to the discovery-only recorder,
 	// byte-for-byte as before (one extra `liftEntries.push(undefined)` that touches no rng and no sink).
-	const consensus = scenario.consensus !== undefined ? consensusConfigFor(scenario, network, runSeed) : undefined
+	// Each query's originator must self-vote (the voter-set-of-one default, folded by discovery) — the same
+	// wiring the sweep runner applies per query. The trace recorder shares one sim across all queries (for its
+	// two-pass byte-identical determinism), so it self-votes EVERY drawn origin at once, OR'd with any
+	// selfVotesFor the base config already carries.
+	const consensus =
+		scenario.consensus !== undefined ? selfVotingOrigins(consensusConfigFor(scenario, network, runSeed), queries) : undefined
 
 	// Pass 1: learn each query's session code (events discarded — memory stays flat). With consensus on, also
 	// drive each query's lift to settlement and collect its TraceLiftEntry (undefined when it found no route).
@@ -242,6 +248,20 @@ export async function recordTrace(
 	} finally {
 		close()
 	}
+}
+
+/**
+ * Fold originator self-votes into a consensus config for the trace recorder: every query's `from` entity
+ * self-votes, so each lift the recorder drives has its voter-set-of-one originator and `mintRecord` never sees
+ * an empty voter set (which it rejects). The recorder shares one sim across all queries, so unlike the per-query
+ * sweep (`runConsensusQueries`) it self-votes the whole origin set at once. Any `selfVotesFor` the base config
+ * already supplies is preserved (OR'd in), so a voter-model knob is never clobbered. selfVotes changes only a
+ * member's roles, never routing, so this never perturbs a recorded route/tallyPath — only who votes.
+ */
+function selfVotingOrigins(config: ConsensusConfig, queries: readonly QuerySpec[]): ConsensusConfig {
+	const origins = new Set(queries.map((query) => query.from))
+	const base = config.selfVotesFor
+	return { ...config, selfVotesFor: (id) => origins.has(id) || (base?.(id) ?? false) }
 }
 
 /**

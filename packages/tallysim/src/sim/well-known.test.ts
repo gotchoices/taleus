@@ -50,10 +50,10 @@ describe('wellKnownEntities — top fraction by degree', () => {
 })
 
 describe('makeNomineesFor — referee nominations by policy', () => {
-	it("'self' nominates the participant itself as a voter, keyed by its node name", () => {
+	it("'self' nominates nobody (the node self-votes via the selfVotes knob, not a nomination)", () => {
 		const nomineesFor = makeNomineesFor(degreeGraph(), new Set(), 'self')
-		expect(nomineesFor(3)).toEqual([{ name: '3' }]) // entityName(3) === '3'
-		expect(nomineesFor(0)).toEqual([{ name: '0' }])
+		expect(nomineesFor(3)).toEqual([]) // 'self' is the selfVotes setup knob, not a referee nomination
+		expect(nomineesFor(0)).toEqual([])
 	})
 
 	it("'well-known' nominates the single highest-degree hub in the well-known set, for every node", () => {

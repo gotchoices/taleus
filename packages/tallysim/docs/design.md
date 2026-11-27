@@ -506,13 +506,13 @@ concerns, not node runtime.
 **The god-view stand-ins, clearly labelled.** Until their decentralised replacements land, a few pieces are
 manager-supplied setup handed *to* a node, never a node reaching out: the **circular-lift plan**
 (`buildCircularOutcome` builds the shortest cycle from the graph and hands it to the originator as a plan —
-replaced by `feat-tallysim-clearing-discovery`); the **voter-set + contact-point annotation** on a chosen plan
-(`runLiftForOutcome` marks the originator's own route members `['V']` and, when asked, stamps contact points,
-then the node mints from that annotated plan via `proceed` — a stopgap until ticket 6.64's discovery nominations
-emit the `['V']` members organically, the originator being the default sole voter in the meantime); the
-**plan choice** the harness makes for the node (until a node-local scorer replaces it); and the **trace/viewer
-de-anonymisation** (`deanonymise.ts` inverts nonces over the whole graph to *display* a run — an observer
-concern, not a node decision).
+replaced by `feat-tallysim-clearing-discovery`); the **contact-point stamping** on a chosen plan
+(`runLiftForOutcome`, when asked, stamps the origin + voters a `physical` dial address, then the node mints from
+that plan via `proceed`); the **plan choice** the harness makes for the node (until a node-local scorer replaces
+it); and the **trace/viewer de-anonymisation** (`deanonymise.ts` inverts nonces over the whole graph to
+*display* a run — an observer concern, not a node decision). The **voter set is no longer a stand-in**: it comes
+straight out of discovery — the originator self-votes via the `selfVotes` setup knob (wired per query in
+`runConsensusQueries`), and any self-voting route member or nominated referee folds in the same way.
 
 The sections below describe each tier's mechanism against this boundary; where a mechanism is still being
 migrated onto it, the implement tickets (`6.61`–`6.67`) name the gap.
@@ -784,13 +784,14 @@ manager no longer forges one from the whole graph:
   `P`, and pushes. No god-view `buildLift` on the runtime path. `net.proceed` first translates the plan's members
   from discovery NAME space into ed25519-key space (a sim artifact: discovery keys members by node name, consensus
   by member key) and returns the merged record (read `record.transactionCode`).
-- **Members & voters (node-local mark).** A discovered plan's members are the route participants (`['P']`),
-  origin-first. The harness marks the voter set (default `[route[0]]`, the originator) `['V']` on their own plan
-  members — the voters ARE plan members the node annotates, not a manager-built list — so a default lift settles on
-  the originator's own vote (a voter set of one). `mintRecord` throws on an empty voter set, so the self-vote mark
-  is mandatory. This is the stopgap until ticket 6.64's discovery nominations emit the `['V']` members organically.
-  A circular lift lists the originator **once** in `members` though it rides two links; `mintRecord`'s modular link
-  formula (`participant i → participant (i+1) mod n`) resolves the ring.
+- **Members & voters.** A discovered plan's members are the route participants (`['P']`), origin-first, and its
+  voters are the `['V']` members DISCOVERY folded in: the originator's own self-vote (wired per query in
+  `runConsensusQueries` via the `selfVotes` knob), any self-voting route member, and any nominated referee. The
+  harness reads the voter set straight off the plan — it no longer marks voters after discovery — so a default
+  lift settles on the originator's own vote (a voter set of one). `mintRecord` throws on an empty voter set, so a
+  plan that folded no voter is a misconfiguration. A circular lift lists the originator **once** in `members`
+  though it rides two links; `mintRecord`'s modular link formula (`participant i → participant (i+1) mod n`)
+  resolves the ring.
 - **Node-local nonce resolution.** Before minting, `net.proceed` copies each participant's **own** discovery-session
   `nonceToLinkId` map (from that node's store) into its consensus map — node-local, replacing the old re-derivation
   from the whole graph. Settlement does not depend on it (`ourLinks` resolves our links by member key and treats the
@@ -950,14 +951,16 @@ node accepts or refuses — and each dimension is a `ConsensusSpec` knob (all JS
 round-trips through a trace header).
 
 - **Voter nomination (`voterNomination`).** `self` (the implicit default) is a **voter set of one**: the
-  originator votes its own leg and no extra wiring is needed. `well-known` nominates the single most-recognised
-  off-route hub as a shared trusted voter the whole route folds in as a `[V]` referee. A **known limitation**:
-  the discovery layer folds a nominee as a *separate* voter-only member and only de-duplicates against members
-  already on the plan, so nominating a node that is **itself on the money path** does not upgrade it to
-  `[P, V]` — its referee vote is silently dropped (`well-known` picks a high-degree hub that is frequently
-  on-path). The clean fix — marking on-path participants `[P, V]` directly rather than routing on-path votes
-  through referee nomination — is `backlog/debt-voter-nomination-on-path-composition`; the model here works
-  **within that gap**, which is why it is exercised only with off-route hubs.
+  originator self-votes its own leg via the `selfVotes` knob (no extra wiring). `well-known` nominates the single
+  most-recognised hub as a shared trusted voter the whole route folds in. **On-path self-votes AND on-path
+  nominations now compose to `[P, V]` correctly**: a node that is both a route participant and a (self- or
+  nominated-) voter folds to **one** `[P, V]` member — the vote is kept, neither dropped nor duplicated
+  (discovery's `prependMatch` unions the roles; see `tallynet` `consensus.test` "an on-path nominee folds to ONE
+  [P,V]"). So an on-path voter no longer *loses* its vote — the dropped-vote gap is closed. One narrower case
+  remains open: the `well-known` policy makes **every** node nominate the hub, so when the hub lands on-route it
+  nominates *itself*, and that self-nomination can still surface a stray duplicate `[V]` member. For that reason
+  `well-known` is exercised only with **off-route** hubs (the cleanest third-party voter anyway); the on-route
+  fold is proven with a single external nominator.
 
 - **Well-known is a graph property, not a flag (`wellKnownFraction`).** There is no "well-known" field in the
   `Network` model and we do not add one — a flag would ripple through serialisation and perturb the pinned,
@@ -998,10 +1001,10 @@ round-trips through a trace header).
 - **Stacked-voter refusal, measured at the discovery layer (`stackedVoters`).** A padding node can staple
   obscure referees — voter-only members the payer does not recognise — onto a plan's voter set; a payer that
   vets voter sets **refuses** such a padded quorum. This refusal is measured at the **discovery scorer**, not
-  the promise-time `acceptsProposal` gate, for a structural reason: in this tier the nominated/stapled referees
-  reach the *discovery* layer only — they are built from the route + voters and never land in the lift record's
-  members (the same composition gap the nomination limitation above names). So the promise-time gate would
-  never see them. Instead the originator's plan scorer drops any stacked plan (`-Infinity`, which the
+  the promise-time `acceptsProposal` gate, for a structural reason: the stapled obscure referees are a
+  discovery-time construct the payer vets when it *scores* the offered plan, so the promise-time gate — which runs
+  only after a plan is already chosen — would never be the place to catch them. Instead the originator's plan
+  scorer drops any stacked plan (`-Infinity`, which the
   originator's ranking filters out) and counts it into `planRefusalCount`. The voter-aware *reordering* of lean
   vs. padded plans is a ranking, not a refusal, and is intentionally **not** counted.
 

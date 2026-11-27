@@ -8,6 +8,11 @@ const jestConfig: JestConfigWithTsJest = {
 	moduleNameMapper: {
 		// Relative imports carry the compiled ".js" extension (Node ESM); map back to source for ts-jest.
 		'^(\\.{1,2}/.*)\\.js$': '$1',
+		// NOTE: `tallynet` (and `tallynet/testing`) is NOT mapped to source — it resolves via its built `dist/`
+		// (package `exports`), which is gitignored. So these tests run against the LAST BUILD of tallynet, not its
+		// current source: after any tallynet source change, run `yarn workspace tallynet build` before this suite
+		// or the consensus/voter tests silently exercise stale behaviour. (`yarn build` is topological and does
+		// this for you; bare `yarn test` / `yarn workspace tallysim test` does not.)
 	},
 	testEnvironment: 'node',
 	verbose: true,

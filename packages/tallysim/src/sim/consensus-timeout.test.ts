@@ -120,7 +120,8 @@ async function runLateVoterVoids(): Promise<DrivenLift> {
 	const network = cloneNetwork(line(2))
 	const q: QuerySpec = { from: 0, to: 1, amount: 5, depth: 2 }
 	// Discovery on a FAST sim (empty conditions): the slow sim would find no route (latency dwarfs the budget).
-	const fast = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED })
+	// The originator (node 0) self-votes at discovery, so the lift has a reachable sole voter to void on deadline.
+	const fast = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, selfVotesFor: (id) => id === 0 })
 	const outcome = await runQuery(fast, q)
 	// The lift on a SLOW sim over the same network: every link carries SLOW_LATENCY_MS, so the completing
 	// promise reaches the sole voter only after the short ttl → NC → void by deadline. A large recovery
@@ -134,7 +135,7 @@ async function runLateVoterVoids(): Promise<DrivenLift> {
 		undefined,
 		{ identitySeed: IDENTITY_SEED, recoveryGiveupMs: DEADLINE_RECOVERY_GIVEUP_MS },
 	)
-	const result = await runLiftForOutcome(slow, network, outcome, q, { voters: [0], ttlMs: DEADLINE_TTL_MS })
+	const result = await runLiftForOutcome(slow, network, outcome, q, { ttlMs: DEADLINE_TTL_MS })
 	return { network, sim: slow, events, result: result!, metrics: analyzeLift(events, result!) }
 }
 
@@ -149,6 +150,7 @@ async function runDroppedPushRecovers(): Promise<DrivenLift> {
 	const sim = buildSimNetwork(network, {}, 0, (e) => events.push(e), undefined, {
 		identitySeed: IDENTITY_SEED,
 		refuseRelayFor: (id) => id === 2,
+		selfVotesFor: (id) => id === 0,
 	})
 	const q: QuerySpec = { from: 0, to: 4, amount: 5, depth: 5 }
 	const outcome = await runQuery(sim, q)
@@ -169,17 +171,18 @@ async function runPermanentlyStuck(): Promise<DrivenLift> {
 	// Discovery finds the route on a fast sim (the payee is a direct peer-match terminus — the dropped link is
 	// never exercised in discovery). The lift then runs on a sim whose sole link drops: `dropFraction: 1` on a
 	// one-link network picks that link deterministically (no node to re-derive from a seed).
-	const fast = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED })
+	// Node 1 (the payee) self-votes at discovery, so the dropped link cuts off the SOLE voter — the dead-voter case.
+	const fast = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, selfVotesFor: (id) => id === 1 })
 	const outcome = await runQuery(fast, q)
 	const events: TraceEvent[] = []
 	const dropped = buildSimNetwork(network, { dropFraction: 1 }, 0, (e) => events.push(e), undefined, {
 		identitySeed: IDENTITY_SEED,
 		recoveryGiveupMs: STUCK_RECOVERY_GIVEUP_MS,
 	})
-	// voters:[1] — the sole voter is node 1, the party the dropped link cuts off, so no reachable voter can
-	// void the incomplete set. (voters:[0] would make the reachable originator vote NC at its deadline → void;
-	// that is the mirror scenario `runIncompleteSetVoids`.)
-	const result = await runLiftForOutcome(dropped, network, outcome, q, { voters: [1] })
+	// The sole voter is node 1 (selfVotesFor id===1 on the discovery sim), the party the dropped link cuts off,
+	// so no reachable voter can void the incomplete set. (A self-voting node 0 would make the reachable originator
+	// vote NC at its deadline → void; that is the mirror scenario `runIncompleteSetVoids`.)
+	const result = await runLiftForOutcome(dropped, network, outcome, q)
 	return { network, sim: dropped, events, result: result!, metrics: analyzeLift(events, result!) }
 }
 
@@ -194,7 +197,8 @@ async function runPermanentlyStuck(): Promise<DrivenLift> {
 async function runIncompleteSetVoids(): Promise<DrivenLift> {
 	const network = cloneNetwork(line(2))
 	const q: QuerySpec = { from: 0, to: 1, amount: 5, depth: 2 }
-	const fast = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED })
+	// The originator (node 0) self-votes at discovery, so it is the reachable voter that voids the incomplete set.
+	const fast = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, selfVotesFor: (id) => id === 0 })
 	const outcome = await runQuery(fast, q)
 	const events: TraceEvent[] = []
 	// The reachable voter (node 0) reaches its deadline and votes NC, so a large recovery ceiling (the loop
@@ -203,7 +207,7 @@ async function runIncompleteSetVoids(): Promise<DrivenLift> {
 		identitySeed: IDENTITY_SEED,
 		recoveryGiveupMs: DEADLINE_RECOVERY_GIVEUP_MS,
 	})
-	const result = await runLiftForOutcome(dropped, network, outcome, q, { voters: [0], ttlMs: DEADLINE_TTL_MS })
+	const result = await runLiftForOutcome(dropped, network, outcome, q, { ttlMs: DEADLINE_TTL_MS })
 	return { network, sim: dropped, events, result: result!, metrics: analyzeLift(events, result!) }
 }
 

@@ -13,8 +13,8 @@
  * - deadline void: `line(6)`, `sleepingFraction 1/6` ⇒ exactly one sleeping node; `conditionsSeed 0` +
  *   `workload.seed 200` + run seed 1 yields ≥ 1 query that targets the sleeping, cut-off node — discoverable
  *   via its awake neighbour's peerMatch but un-pushable (both its links drop), so its promise set never
- *   completes. The originator is the default sole voter (`voters: [route[0]]`) and IS reachable, so it votes
- *   `NC` at its own deadline on the incomplete set and the lift VOIDS (`voted-no-commit`), not `pending` — the
+ *   completes. The originator self-votes via discovery (wired per query in `runConsensusQueries`) and IS
+ *   reachable, so it votes `NC` at its own deadline on the incomplete set and the lift VOIDS (`voted-no-commit`), not `pending` — the
  *   behaviour this ticket adds. (A lift stays pending only in the dead-voter case — a voter majority that never
  *   hears the record — which a self-voting originator structurally cannot produce.) A sleeping node also cuts
  *   the line, so straddling queries just don't route (no lift).
@@ -111,8 +111,8 @@ describe('runConsensusSweep — deadline void (sleeping target, incomplete promi
 		const records = await runConsensusSweepToArray(specFor(base, 1))
 		const m = records[0].metrics
 		// The sleeping node is discoverable (its awake neighbour peer-matches it) but un-pushable (both its links
-		// drop), so a lift targeting it never completes its promise set. The originator is the default sole voter
-		// (`voters: [route[0]]`) and IS reachable, so at its own deadline it votes `NC` on the incomplete set and
+		// drop), so a lift targeting it never completes its promise set. The originator self-votes via discovery
+		// (wired per query in `runConsensusQueries`) and IS reachable, so at its own deadline it votes `NC` on the incomplete set and
 		// the lift voids — the behaviour this ticket adds. No lift stays pending: the only pending case left is a
 		// dead voter (a voter majority that never hears the record), which the self-voting runner cannot produce.
 		expect(m.voidCount).toBeGreaterThanOrEqual(1)

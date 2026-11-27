@@ -83,7 +83,7 @@ describe('voter harness — record availability (principle 3: a pull routes arou
 		// publishes a contact point; the commit reaches 0,1,2 by push but node 2 forwards nothing, so 3 and 4
 		// are stranded — then pull node 0's settled record over its contact point and settle.
 		const network = line(5)
-		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, refuseRelayFor: (id) => id === 2 })
+		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, refuseRelayFor: (id) => id === 2, selfVotesFor: (id) => id === 0 })
 		const q: QuerySpec = { from: 0, to: 4, amount: 5, depth: 5 }
 		const outcome = await runQuery(sim, q)
 		expect(outcome.found).toBe(true)
@@ -111,7 +111,7 @@ describe('voter harness — record availability (principle 3: a pull routes arou
 		// voter and commits regardless, so the money still moves — the lift is logically committed, two members
 		// just have not learned it. This is the hard case principle 3 names: a straight line cannot route around.
 		const network = line(5)
-		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, refuseRelayFor: (id) => id === 2 })
+		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, refuseRelayFor: (id) => id === 2, selfVotesFor: (id) => id === 0 })
 		const q: QuerySpec = { from: 0, to: 4, amount: 5, depth: 5 }
 		const outcome = await runQuery(sim, q)
 
@@ -228,11 +228,11 @@ describe('voter harness — a voter-set tie settles nowhere (a clean third outco
 		// one NC reaches neither the commit nor the void side — the lift settles nowhere and is `pending`.
 		const network = line(3)
 		const { resourceFor } = makeSimResources({ 1: { shouldCommit: false } })
-		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, resourceFor })
+		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, resourceFor, selfVotesFor: (id) => id === 0 || id === 1 })
 		const q: QuerySpec = { from: 0, to: 2, amount: 5, depth: 3 }
 		const outcome = await runQuery(sim, q)
 
-		const result = await runLiftForOutcome(sim, network, outcome, q, { voters: [0, 1] })
+		const result = await runLiftForOutcome(sim, network, outcome, q)
 		expect(result?.outcome).toBe('pending') // not a throw, not a hang — the tie is a real third outcome
 		expect(network.tallies[0].balance).toBe(0) // nothing settled ⇒ no money moved
 		expect(sim.net.deliveryErrors).toEqual([])
@@ -253,9 +253,9 @@ describe('voter harness — a raised consensus threshold leaves a split voter se
 			const network = line(5)
 			const events: TraceEvent[] = []
 			const { resourceFor } = makeSimResources({ 3: { shouldCommit: false }, 4: { shouldCommit: false } })
-			const sim = buildSimNetwork(network, {}, 0, (e) => events.push(e), undefined, { identitySeed: IDENTITY_SEED, resourceFor })
+			const sim = buildSimNetwork(network, {}, 0, (e) => events.push(e), undefined, { identitySeed: IDENTITY_SEED, resourceFor, selfVotesFor: () => true })
 			const outcome = await runQuery(sim, q)
-			const result = await runLiftForOutcome(sim, network, outcome, q, { voters: [0, 1, 2, 3, 4], consensusMethod })
+			const result = await runLiftForOutcome(sim, network, outcome, q, { consensusMethod })
 			expect(result).toBeDefined()
 			return { result: result!, metrics: analyzeLift(events, result!) }
 		}
@@ -299,6 +299,33 @@ describe('voter harness — referee nomination folds a well-known hub into the d
 		expect(refereeCount(plan)).toBe(1) // the hub, folded once
 		const referees = plan.members.filter((m) => m.types.includes(VOTER) && !m.types.includes(PART))
 		expect(referees.map((m) => m.address.key)).toEqual(['3']) // the hub (node 3) is the nominated referee
+	})
+
+	it('an ON-route nominee folds to ONE [P,V] member, not a separate referee, and the lift commits', async () => {
+		// The on-path twin of the off-route case above (the tallysim mirror of tallynet consensus.test "an on-path
+		// nominee folds to ONE [P,V]"). The originator (node 0) nominates node 1, which ALSO rides the money route
+		// 0—1—2. By the time the nomination folds, node 1 is already a [P] route member, so its [V] nomination
+		// unions into it — one [P,V] member, neither dropped nor duplicated: the on-path composition gap is closed
+		// (discovery's prependMatch unions the roles). A single external nominator, mirroring the tallynet unit
+		// test — the `well-known` policy where every node (including an on-route hub) nominates the same hub is a
+		// messier path left to a finding (see the review handoff).
+		const network = line(3) // 0—1—2
+		const nomineesFor = (id: number) => (id === 0 ? [{ name: '1' }] : [])
+		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, nomineesFor })
+		const q: QuerySpec = { from: 0, to: 2, amount: 5, depth: 3 }
+		const outcome = await runQuery(sim, q)
+		expect(outcome.found).toBe(true)
+
+		const plan = outcome.plans[0]
+		const nominee = plan.members.filter((m) => m.address.key === '1')
+		expect(nominee).toHaveLength(1) // one member — not a separate referee, not a duplicate
+		expect(nominee[0].types.includes(PART)).toBe(true)
+		expect(nominee[0].types.includes(VOTER)).toBe(true) // [P] route member + nominated [V] ⇒ one [P,V] member
+		expect(refereeCount(plan)).toBe(0) // NOT a separate [V]-only referee — it folded into its participant member
+
+		const result = await runLiftForOutcome(sim, network, outcome, q)
+		expect(result?.outcome).toBe('commit')
+		expect(result?.route).toEqual([0, 1, 2]) // the nominee is the middle hop, carrying the lift
 	})
 })
 
@@ -357,7 +384,7 @@ describe('voter harness — determinism', () => {
 		const q: QuerySpec = { from: 0, to: 4, amount: 5, depth: 5 }
 		async function pass() {
 			const network = cloneNetwork(line(5))
-			const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, refuseRelayFor: (id) => id === 2 })
+			const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, refuseRelayFor: (id) => id === 2, selfVotesFor: (id) => id === 0 })
 			const result = await runLiftForOutcome(sim, network, await runQuery(sim, q), q, { contactPoints: true, nonCooperating: [2] })
 			return { result, serialized: serialize(network) }
 		}

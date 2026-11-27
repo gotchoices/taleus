@@ -23,8 +23,13 @@ function netPosition(network: Network, entity: number): number {
 	return pos
 }
 
-/** The consensus config every end-to-end pass uses (a fixed identity seed, cooperative unless a resource is given). */
-const CONSENSUS = { identitySeed: 7 }
+/**
+ * The consensus config every end-to-end pass uses (a fixed identity seed, cooperative unless a resource is
+ * given). `selfVotesFor: id === 0` makes the originator (node 0) self-vote at discovery, so its own route
+ * member folds out of discovery as `[P,V]` — the voter-set-of-one default, chosen before discovery rather
+ * than marked onto the plan afterwards.
+ */
+const CONSENSUS = { identitySeed: 7, selfVotesFor: (id: number) => id === 0 }
 
 /**
  * A line `0 - 1 - … - (n-1)`, one tally per consecutive pair, with symmetric credit limits (default finite).
@@ -145,17 +150,18 @@ describe('runLiftForOutcome — discovery + consensus end to end', () => {
 		expect(sim.net.deliveryErrors).toEqual([]) // a refusal is caught and signed NP, not a delivery error
 	})
 
-	it('a split voter set (override) stalls to pending; no money moves and nothing leaks', async () => {
+	it('a split voter set stalls to pending; no money moves and nothing leaks', async () => {
 		// Two voters, 0 and 2, that split 1 commit / 1 void → no strict majority → pending (not void: every
-		// node promised; the stall is in the vote, so balances must stay put). Exercises both options.voters
-		// and the pending branch of the money-move guard end to end.
+		// node promised; the stall is in the vote, so balances must stay put). The voter set is chosen before
+		// discovery via selfVotesFor: 0 is the originator, 2 the terminus — both fold [P,V]. Exercises the
+		// pending branch of the money-move guard end to end.
 		const network = line(3)
 		const { resourceFor } = makeSimResources({ 2: { shouldCommit: false } })
-		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { ...CONSENSUS, resourceFor })
+		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { ...CONSENSUS, resourceFor, selfVotesFor: (id) => id === 0 || id === 2 })
 		const q: QuerySpec = { from: 0, to: 2, amount: 5, depth: 3 }
 		const outcome = await runQuery(sim, q)
 
-		const result = await runLiftForOutcome(sim, network, outcome, q, { voters: [0, 2] })
+		const result = await runLiftForOutcome(sim, network, outcome, q)
 		expect(result?.outcome).toBe('pending') // even split, no strict majority
 		expect(network.tallies[0].balance).toBe(0) // unchanged on a stall
 		expect(network.tallies[1].balance).toBe(0)
@@ -163,13 +169,18 @@ describe('runLiftForOutcome — discovery + consensus end to end', () => {
 		expect(sim.net.clock.pendingTimers).toBe(0) // the stall left nothing in flight
 	})
 
-	it('throws when a voter is not on the route (a misconfigured voter set, not a silent zero-voter stall)', async () => {
+	it('an off-route self-voter is silently absent; the on-route voter carries the lift', async () => {
+		// selfVotesFor names 0 (the originator, on-route) and 99 (not a graph node). The harness keys selfVotes by
+		// entity id and only ever asks it of real graph nodes during discovery, so 99 is never consulted and never
+		// joins the voter set — the lift settles on node 0's own vote, exactly as a voter-set-of-one lift does.
 		const network = line(3)
-		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, CONSENSUS)
+		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { ...CONSENSUS, selfVotesFor: (id) => id === 0 || id === 99 })
 		const q: QuerySpec = { from: 0, to: 2, amount: 5, depth: 3 }
 		const outcome = await runQuery(sim, q)
 
-		await expect(runLiftForOutcome(sim, network, outcome, q, { voters: [0, 99] })).rejects.toThrow(/voter 99 is not on the route/)
+		const result = await runLiftForOutcome(sim, network, outcome, q)
+		expect(result?.outcome).toBe('commit')
+		expect(result?.route).toEqual([0, 1, 2])
 	})
 
 	it('conservation: only payer and payee change net position; every intermediary nets zero', async () => {
@@ -277,8 +288,8 @@ describe('runLiftForOutcome — discovery + consensus end to end', () => {
 				{
 					path: [0, 1, 2].map((i) => ({ nonce: makeNonce(base.sessionCode, linkIdForTally(i)), intents: {} })),
 					// Real members in ring order: the node-driven mint folds plan.members into the record and throws
-					// on an empty participant/voter set. The harness marks origin (route[0]) the sole voter by default.
-					members: [0, 1, 2].map((e) => ({ types: [PART], address: { key: String(e) } })),
+					// on an empty participant/voter set, so origin (node 0) carries its own [P,V] self-vote here.
+					members: [0, 1, 2].map((e) => ({ types: e === 0 ? [PART, VOTER] : [PART], address: { key: String(e) } })),
 				},
 			],
 			found: true,
@@ -307,7 +318,7 @@ describe('runLiftForOutcome — protocol self-recovery and the ttl / give-up kno
 		// the refuser. The simulator drives no pull of its own; the guarantee under test is the per-member commit
 		// below (the recovery counters moved onto the trace events, read by consensus-metrics.ts).
 		const network = line(5)
-		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: 7, refuseRelayFor: (id) => id === 2 })
+		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: 7, refuseRelayFor: (id) => id === 2, selfVotesFor: (id) => id === 0 })
 		const q: QuerySpec = { from: 0, to: 4, amount: 5, depth: 5 }
 		const outcome = await runQuery(sim, q)
 		expect(outcome.found).toBe(true)
@@ -332,7 +343,7 @@ describe('runLiftForOutcome — protocol self-recovery and the ttl / give-up kno
 		// latency-independent proof that ttlMs actually reached buildLift's mint.
 		async function finalClock(ttlMs: number): Promise<number> {
 			const network = line(5)
-			const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: 7, refuseRelayFor: (id) => id === 2 })
+			const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: 7, refuseRelayFor: (id) => id === 2, selfVotesFor: (id) => id === 0 })
 			const q: QuerySpec = { from: 0, to: 4, amount: 5, depth: 5 }
 			const outcome = await runQuery(sim, q)
 			const result = await runLiftForOutcome(sim, network, outcome, q, { contactPoints: false, nonCooperating: [2], ttlMs })
@@ -352,6 +363,7 @@ describe('runLiftForOutcome — protocol self-recovery and the ttl / give-up kno
 				identitySeed: 7,
 				refuseRelayFor: (id) => id === 2,
 				recoveryGiveupMs,
+				selfVotesFor: (id) => id === 0,
 			})
 			const q: QuerySpec = { from: 0, to: 4, amount: 5, depth: 5 }
 			const outcome = await runQuery(sim, q)

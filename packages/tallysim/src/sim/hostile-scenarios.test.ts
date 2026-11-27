@@ -98,13 +98,14 @@ describe('hostile actors — a forged signature never counts (real discovered ro
 	it("a commit forged in a voter's name is rejected `forged`; the genuine commit outcome stands", async () => {
 		const network = lineWithObserver(5) // 0—1—2—3—4 route; node 5 is an isolated observer (unused here)
 		const events: TraceEvent[] = []
-		const sim = buildSimNetwork(network, {}, 0, (e) => events.push(e), undefined, { identitySeed: IDENTITY_SEED })
+		const sim = buildSimNetwork(network, {}, 0, (e) => events.push(e), undefined, { identitySeed: IDENTITY_SEED, selfVotesFor: (id) => id === 4 })
 		const q: QuerySpec = { from: 0, to: 4, amount: 5, depth: 5 }
 		const outcome = await runQuery(sim, q)
 		expect(outcome.found).toBe(true)
 
-		// The terminus (node 4) is the sole voter; drive the honest lift over the discovered route to commit.
-		const result = await runLiftForOutcome(sim, network, outcome, q, { voters: [4] })
+		// The terminus (node 4) self-votes at discovery (selfVotesFor id===4), so it is the sole voter; drive the
+		// honest lift over the discovered route to commit.
+		const result = await runLiftForOutcome(sim, network, outcome, q)
 		expect(result?.outcome).toBe('commit')
 		const tx = result!.transactionCode
 
@@ -196,10 +197,10 @@ describe('hostile actors — replaying a settled record is idempotent', () => {
 	it('re-pushing a committed record releases nothing twice and moves no money (real route)', async () => {
 		const network = line(3) // 0—1—2, cooperative
 		const { resourceFor, handles } = makeSimResources({})
-		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, resourceFor })
+		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, resourceFor, selfVotesFor: (id) => id === 0 })
 		const q: QuerySpec = { from: 0, to: 2, amount: 5, depth: 3 }
 		const outcome = await runQuery(sim, q)
-		const result = await runLiftForOutcome(sim, network, outcome, q) // default voter: the originator (node 0)
+		const result = await runLiftForOutcome(sim, network, outcome, q) // the originator (node 0) self-votes via discovery
 		expect(result?.outcome).toBe('commit')
 		const tx = result!.transactionCode
 		const balancesAfter = network.tallies.map((tally) => tally.balance)

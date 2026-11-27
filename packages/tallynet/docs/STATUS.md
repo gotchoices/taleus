@@ -30,7 +30,7 @@ TallyNet is developed, tested and measured on its own, with `tallysim` and `tall
 - [x] Discovery on simulated time, traces, found-vs-oracle metrics and experiment
 - [x] Consensus on simulated time: refusers, dropped links, commit-vs-found experiment
 - [x] Voter-model scenarios (non-relayers, contact points, circular stand-in); timeout scenarios (slow voter, abandonment, split and rejoin)
-- [ ] **Independent nodes**: persistent nodes; the originator picks the plan and mints the record itself; voters come from nominations made in discovery; each node has its own settings, random stream and policy, and books its own tallies from its own outcome; the manager only sets up, injects faults and observes (`tallysim-independent-nodes`; absorbs `debt-voter-nomination-on-path-composition`)
+- [ ] **Independent nodes**: persistent nodes; the originator picks the plan and mints the record itself; voters come from nominations made in discovery; each node has its own settings, random stream and policy, and books its own tallies from its own outcome; the manager only sets up, injects faults and observes (`tallysim-independent-nodes`)
 - [ ] Hostile actors: forgery and equivocation done (`tallysim-hostile-consensus-scenarios`); several voters and "no" votes, the experiment comparing consensus methods, viewer markers (`tallysim-multivoter-and-vote-no`, `tallysim-hostile-experiment-and-findings`, `tallysim-viewer-hostile-markers`)
 - [ ] Trading model: balances that build up and drain over time (brainstorm first) (`feat-tallysim-trading-model`)
 - [ ] Multiple currencies (`feat-tallysim-multi-denomination`)
