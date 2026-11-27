@@ -480,6 +480,18 @@ sets, per-node random seeds, per-node limits, voter nominations — all are **se
 god-lookups. A runtime decision that reaches back into the global `Network` is a bug the isolation guard
 (§ *Node isolation guard*) is built to catch.
 
+**Per-node randomness and settings.** Each simulated node draws its codes from its **own** seeded stream, seeded
+`deriveNodeSeed(baseSeed, nodeId) = fnv1a32(nodeId) ^ baseSeed` (`tallynet/testing`'s `InMemoryNetwork`), rather
+than from one stream shared across the graph. So the session code a node mints at `discover` and the transaction
+code it mints at `proceed` are node-local setup, not a shared-manager draw; likewise each node carries its own
+plan scorer, its own refusal counter, and its own promise-margin / skew-grace settings (defaulting to the
+tallynet constants when unset). This moves the **code/nonce byte-values** (seeded runs stay byte-identical run to
+run, but no longer match pre-split checked-in code bytes), yet leaves every **outcome metric** unchanged:
+deadlines are `now + ttlMs` (independent of the random bytes), and *which* nonces collide — the only thing cycle
+detection and record-link keying read — is value-independent because both ends of a link derive
+`makeNonce(session, linkId)` identically. (The manager helpers `buildLift` / `mintFromPlan` draw from a separate
+manager stream seeded directly by `baseSeed` — transitional, until `buildLift` leaves the runtime path.)
+
 **What legitimately stays god-view.** The **oracle** (ground truth — it is *meant* to see everything), the
 **metrics** the manager aggregates, **fault injection** in the transport/resource layers, and the
 **hostile-actor** tests that god-mint forged records to attack a real node's defences. These are manager

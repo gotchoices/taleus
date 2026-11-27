@@ -150,8 +150,8 @@ async function runConsensusQueries(
 	// network config (refuser/non-relayer/silent ports + the voter-model wiring) and the per-lift
 	// `nonCooperating` exclusion from the SAME compiled selection — so the network injection and the pull-pass
 	// exclusion cannot diverge. The config is reused across the per-query rebuilds (its gates are stateless/
-	// deterministic), keeping the failure sets stable; `wiring.planRefusals` is the ONE mutable cell the
-	// counting scorer accumulates into across every rebuild.
+	// deterministic), keeping the failure sets stable; `wiring.planRefusalCount()` sums the per-node cells the
+	// counting scorers accumulate into across every rebuild.
 	const compiled = compileConsensusConditions(network, scenario.consensus ?? {}, (scenario.consensusSeed ?? 0) + runSeed)
 	const wiring = consensusWiring(scenario, network, compiled, runSeed)
 	const consensus = wiring.config
@@ -187,7 +187,7 @@ async function runConsensusQueries(
 			liftMetrics.push(analyzeLift(events, result))
 		}
 	}
-	return { liftMetrics, planRefusalCount: wiring.planRefusals.count }
+	return { liftMetrics, planRefusalCount: wiring.planRefusalCount() }
 }
 
 /**
@@ -230,13 +230,18 @@ export function consensusConfigFor(scenario: SimScenario, network: Network, runS
 /**
  * The full consensus wiring for a run: the base {@link ConsensusConfig} plus the voter-model layers the
  * sweep runner also needs to read back — the shared well-known set (so a lift's voter-aware pick matches the
- * scorer) and the mutable `planRefusals` cell the counting scorer accumulates into. `consensusConfigFor` (the
- * trace recorder) uses only `.config`; the sweep runner uses all three.
+ * scorer) and `planRefusalCount()`, the sum of the per-node cells the counting scorers accumulate into.
+ * `consensusConfigFor` (the trace recorder) uses only `.config`; the sweep runner uses all three.
  */
 interface ConsensusWiring {
 	config: ConsensusConfig
-	/** The one mutable cell the counting refusal scorer increments — shared across every per-query rebuild. */
-	planRefusals: { count: number }
+	/**
+	 * Total plan refusals summed across every node's own cell. Each originator's counting scorer increments
+	 * only its own node's cell; since each query has exactly one originator and the scorer is originator-only,
+	 * the sum equals the old single shared total. Stays stable across the per-query rebuilds (the cells live in
+	 * `consensusWiring`'s closure, not in the rebuilt network).
+	 */
+	planRefusalCount(): number
 	/** The well-known entity set (only when `voterNomination === 'well-known'`); passed on to each lift. */
 	wellKnown?: Set<number>
 }
@@ -247,11 +252,11 @@ interface ConsensusWiring {
  * on the voter-model knobs:
  *
  * - **`voterNomination: 'well-known'`** — derive the well-known (high-degree) set, nominate the one hub as an
- *   off-route `[V]` referee (`nomineesFor`), and score plans voter-aware (`scorePlan`).
+ *   off-route `[V]` referee (`nomineesFor`), and score plans voter-aware (`scorePlanFor`, one scorer per node).
  * - **`stackedVoters > 0`** — staple that many obscure referees onto every plan **every** node folds into
  *   (`negotiatePlanFor`; see {@link stackingNegotiateFor} for why every node, not a subset) and **override**
- *   the scorer with one that refuses (drops, `-Infinity`) any stacked plan, counting each refusal into
- *   `planRefusals`.
+ *   the scorer (`scorePlanFor`) with one that refuses (drops, `-Infinity`) any stacked plan, counting each
+ *   refusal into that node's own cell.
  *
  * `'self'` nomination needs no wiring — the default `voters: [route[0]]` already makes the originator the
  * sole `[P, V]` voter. A run with none of these knobs returns exactly the base config (no new keys), so the
@@ -259,23 +264,41 @@ interface ConsensusWiring {
  */
 function consensusWiring(scenario: SimScenario, network: Network, compiled: CompiledConsensusConditions, runSeed: number): ConsensusWiring {
 	const config = consensusConfigFromCompiled(scenario, compiled, runSeed)
-	const planRefusals = { count: 0 }
+	// Per-node refusal cells: each node's counting scorer accumulates into its OWN cell, so no two nodes share a
+	// counter. The map lives here (across every per-query rebuild); `cellFor` lazily mints a node's cell.
+	const refusalCells = new Map<number, { count: number }>()
+	const cellFor = (entityId: number): { count: number } => {
+		let cell = refusalCells.get(entityId)
+		if (!cell) {
+			cell = { count: 0 }
+			refusalCells.set(entityId, cell)
+		}
+		return cell
+	}
+	const planRefusalCount = (): number => {
+		let total = 0
+		for (const cell of refusalCells.values()) {
+			total += cell.count
+		}
+		return total
+	}
 	let wellKnown: Set<number> | undefined
 	if (scenario.consensus?.voterNomination === 'well-known') {
 		// NOTE: recomputes the degree sequence every run (once, here). Fine for the small grids this tier runs;
 		// if a grid grows large, cache the well-known set per network across runs instead of re-deriving it.
 		wellKnown = wellKnownEntities(network, scenario.consensus?.wellKnownFraction ?? 0)
 		config.nomineesFor = makeNomineesFor(network, wellKnown, 'well-known')
-		config.scorePlan = voterAwareScorePlan(wellKnown)
+		config.scorePlanFor = () => voterAwareScorePlan(wellKnown!) // pure ranking, no counter
 	}
 	const stackedVoters = scenario.consensus?.stackedVoters ?? 0
 	if (stackedVoters > 0) {
 		config.negotiatePlanFor = stackingNegotiateFor(stackedVoters)
-		// Override any voter-aware scorer: the counting scorer still ranks lean plans voter-aware, but drops a
-		// stacked plan (returns -Infinity, which the originator's `rankPlans` filters out) and counts it.
-		config.scorePlan = countingRefusalScorer(wellKnown ?? new Set(), planRefusals)
+		// Override any voter-aware scorer: each node's counting scorer still ranks lean plans voter-aware, but
+		// drops a stacked plan (returns -Infinity, which the originator's `rankPlans` filters out) and counts it
+		// into that node's own cell.
+		config.scorePlanFor = (entityId) => countingRefusalScorer(wellKnown ?? new Set(), cellFor(entityId))
 	}
-	return { config, planRefusals, wellKnown }
+	return { config, planRefusalCount, wellKnown }
 }
 
 /**

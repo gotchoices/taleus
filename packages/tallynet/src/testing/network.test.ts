@@ -27,7 +27,7 @@ function entrance(query: UniQuery<Terms>): QueryRequest<Terms, string> {
 describe('InMemoryNetwork wiring', () => {
 	it('builds one node per graph node', () => {
 		const graph: NetworkGraph<Terms> = { nodes: ['N0', 'N1', 'N2'], links: [] }
-		const net = new InMemoryNetwork<Terms, string>({ graph, clock: new VirtualClock(), random: new SeededRandom(1) })
+		const net = new InMemoryNetwork<Terms, string>({ graph, clock: new VirtualClock(), baseSeed: 1 })
 		expect(net.node('N0').nodeId).toBe('N0')
 		expect(net.node('N2').nodeId).toBe('N2')
 		expect(() => net.node('N9')).toThrow(/no node named/)
@@ -40,7 +40,7 @@ describe('InMemoryNetwork wiring', () => {
 		}
 		const clock = new VirtualClock()
 		const random = new SeededRandom(1)
-		const net = new InMemoryNetwork<Terms, string>({ graph, clock, random })
+		const net = new InMemoryNetwork<Terms, string>({ graph, clock, baseSeed: 1 })
 		const query = newQuery('B', clock.now(), random)
 		const response = await net.node('A').query(entrance(query))
 		expect(response.plans?.length).toBe(1)
@@ -57,7 +57,7 @@ describe('InMemoryNetwork wiring', () => {
 		}
 		const clock = new VirtualClock()
 		const random = new SeededRandom(1)
-		const net = new InMemoryNetwork<Terms, string>({ graph, clock, random })
+		const net = new InMemoryNetwork<Terms, string>({ graph, clock, baseSeed: 1 })
 		await expect(net.deliver('A', entrance(newQuery('B', clock.now(), random)), 'NOPE')).rejects.toThrow(/no neighbour/)
 	})
 
@@ -68,7 +68,7 @@ describe('InMemoryNetwork wiring', () => {
 		}
 		const clock = new VirtualClock()
 		const random = new SeededRandom(1)
-		const net = new InMemoryNetwork<Terms, string>({ graph, clock, random, invertTerms: negateNumericTerms })
+		const net = new InMemoryNetwork<Terms, string>({ graph, clock, baseSeed: 1, invertTerms: negateNumericTerms })
 		// A -> B view carries the link's own terms
 		const fromA = await net.node('A').query(entrance(newQuery('B', clock.now(), random)))
 		expect(fromA.plans![0].path[0].intents.L.balance).toBe(100)
@@ -84,7 +84,7 @@ describe('InMemoryNetwork wiring', () => {
 		}
 		const clock = new VirtualClock()
 		const random = new SeededRandom(1)
-		const net = new InMemoryNetwork<Terms, string>({ graph, clock, random, conditions: { L0: { latencyMs: 500 } } })
+		const net = new InMemoryNetwork<Terms, string>({ graph, clock, baseSeed: 1, conditions: { L0: { latencyMs: 500 } } })
 		let deliveredAt = -1
 		// The request itself (an empty-path entrance reached over an inbound link) is rejected by the
 		// participant; what this asserts is the *timing* of the hop, so either settlement records when.
@@ -106,7 +106,7 @@ describe('InMemoryNetwork wiring', () => {
 		}
 		const clock = new VirtualClock()
 		const random = new SeededRandom(1)
-		const net = new InMemoryNetwork<Terms, string>({ graph, clock, random, conditions: { L0: { drop: true } } })
+		const net = new InMemoryNetwork<Terms, string>({ graph, clock, baseSeed: 1, conditions: { L0: { drop: true } } })
 		let settled = false
 		void net.deliver('A', entrance(newQuery('B', clock.now(), random)), 'L0').then(
 			() => { settled = true },
@@ -126,7 +126,7 @@ describe('InMemoryNetwork wiring', () => {
 			],
 		}
 		const clock = new VirtualClock()
-		const net = new InMemoryNetwork<Terms, string>({ graph, clock, random: new SeededRandom(7) })
+		const net = new InMemoryNetwork<Terms, string>({ graph, clock, baseSeed: 7 })
 		const resultP = net.discover('A', { address: { key: 'C' } }, { L: { balance: 50 } })
 		await clock.runUntilIdle()
 		const result = await resultP

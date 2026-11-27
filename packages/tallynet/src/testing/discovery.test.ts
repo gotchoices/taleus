@@ -67,10 +67,10 @@ function makeNet(graph: NetworkGraph<Terms>, config: NetConfig = {}): { net: InM
 	const net = new InMemoryNetwork<Terms, Payload>({
 		graph,
 		clock: new VirtualClock(),
-		random: new SeededRandom(config.seed ?? 1),
+		baseSeed: config.seed ?? 1,
 		invertTerms: negateNumericTerms,
 		hooks: config.hooks,
-		scorePlan: config.scorePlan,
+		scorePlanFor: () => config.scorePlan,
 		conditions: config.conditions,
 		options: config.options,
 		trace: (event) => traces.push(event),

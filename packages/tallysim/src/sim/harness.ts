@@ -19,10 +19,13 @@
  * amount` on every hop, every route the protocol returns is one the oracle also confirms (found ⊆ oracle).
  *
  * ── Session-code randomness ───────────────────────────────────────────────────────────────────────
- * `InMemoryNetwork` needs a `random` source for minting session codes. It is seeded from a fixed module
- * constant ({@link SESSION_CODE_SEED}), independent of the conditions stream: a query's **outcome**
- * (found / plans) never depends on session-code *values* (only nonces do), so a fixed, independent stream
- * keeps outcomes deterministic while leaving the conditions stream free to vary without perturbing them.
+ * `InMemoryNetwork` needs a `baseSeed` for minting codes. Each node derives its **own** code stream from
+ * this base seed mixed with its node id (`deriveNodeSeed`), so the session code a node mints at `discover`
+ * and the transaction code it mints at `proceed` are node-local, not drawn from one shared stream
+ * (docs/design.md § Node / manager boundary). The base is a fixed module constant ({@link BASE_CODE_SEED}),
+ * independent of the conditions stream: a query's **outcome** (found / plans) never depends on code *values*
+ * (only nonces do, and which nonces collide is value-independent), so a fixed, independent base keeps
+ * outcomes deterministic while leaving the conditions stream free to vary without perturbing them.
  */
 
 import {
@@ -57,10 +60,11 @@ import { type LiftTerms, invertLiftTerms, makeCapacityHooks } from './terms.js'
 const LIFT_CODE = 'L'
 
 /**
- * The fixed seed for the harness's shared session-code random. A query's outcome never depends on
- * session-code values, so a fixed, conditions-independent stream keeps outcomes deterministic.
+ * The fixed base seed each node mixes with its id (`deriveNodeSeed`) to derive its own code stream. A
+ * query's outcome never depends on code values, so a fixed, conditions-independent base keeps outcomes
+ * deterministic.
  */
-const SESSION_CODE_SEED = 1
+const BASE_CODE_SEED = 1
 
 /**
  * How long past the transaction code's expiry a sim node polls on its recovery loop before abandoning (ms).
@@ -108,11 +112,12 @@ export interface ConsensusConfig {
 	 */
 	resourceFor?: (entityId: number) => TrxParticipantResource<LiftTerms, unknown>
 	/**
-	 * The originator's discovery plan scorer (higher is better; e.g. {@link voterAwareScorePlan}). It is
-	 * **shared** by every node that starts a search — a `ScorePlan` is itself a function, so `InMemoryNetwork`
-	 * cannot tell a per-node factory from a scorer. Omit ⇒ the originator's default (first-found order).
+	 * Per-node discovery plan scorer, keyed by **entity id** (higher is better; e.g. {@link voterAwareScorePlan}).
+	 * The scorer node `entityId` uses when it starts a search to rank returned routes; return `undefined` for a
+	 * node that scores by the originator's default (first-found order), or omit the factory entirely. Keyed per
+	 * node rather than one shared value so two nodes can score differently.
 	 */
-	scorePlan?: ScorePlan<LiftTerms, unknown>
+	scorePlanFor?: (entityId: number) => ScorePlan<LiftTerms, unknown> | undefined
 	/**
 	 * Per-node discovery voter-set gate, keyed by **entity id**: the `negotiatePlan` hook node `entityId`
 	 * runs on every plan it is about to fold itself into (return the plan to accept, `undefined` to drop that
@@ -203,7 +208,7 @@ export function buildSimNetwork(
 	const net = new InMemoryNetwork<LiftTerms, unknown>({
 		graph,
 		clock: new VirtualClock(),
-		random: new SeededRandom(SESSION_CODE_SEED),
+		baseSeed: BASE_CODE_SEED,
 		hooks: consensusHooks(consensus),
 		invertTerms: invertLiftTerms,
 		conditions: compiled.conditions,
@@ -242,28 +247,28 @@ function consensusHooks(
  * The harness ports that turn consensus on, or `{}` when `consensus` is omitted. `signerFor` + `verifier`
  * together switch {@link InMemoryNetwork} from discovery-only to consensus; the three entity-id-keyed ports
  * (`resourceFor`, `nomineesFor`, `refuseRelay`, `silentAfterPromise`) are each adapted to the node-name key
- * the harness calls with, and the shared `scorePlan` is passed through as-is. Each is spread only when the
- * config supplies it, and the whole thing is `{}` when consensus is off — so the discovery-only config is
- * byte-for-byte unchanged (nothing new is passed to the harness) and a consensus run that sets none of the
- * voter-model ports adds no keys beyond `signerFor`/`verifier`.
+ * the harness calls with — `scorePlanFor` among them, adapted entity-id→node-name like the others. Each is
+ * spread only when the config supplies it, and the whole thing is `{}` when consensus is off — so the
+ * discovery-only config is byte-for-byte unchanged (nothing new is passed to the harness) and a consensus run
+ * that sets none of the voter-model ports adds no keys beyond `signerFor`/`verifier`.
  */
 function consensusPorts(
 	consensus: ConsensusConfig | undefined,
 ):
 	| Pick<
 			InMemoryNetworkConfig<LiftTerms, unknown>,
-			'signerFor' | 'verifier' | 'resourceFor' | 'scorePlan' | 'nomineesFor' | 'refuseRelay' | 'silentAfterPromise'
+			'signerFor' | 'verifier' | 'resourceFor' | 'scorePlanFor' | 'nomineesFor' | 'refuseRelay' | 'silentAfterPromise'
 	  >
 	| Record<string, never> {
 	if (!consensus) {
 		return {}
 	}
-	const { resourceFor, scorePlan, nomineesFor, refuseRelayFor, silentAfterPromiseFor } = consensus
+	const { resourceFor, scorePlanFor, nomineesFor, refuseRelayFor, silentAfterPromiseFor } = consensus
 	return {
 		signerFor: signerForSeed(consensus.identitySeed),
 		verifier: simVerifier,
 		...(resourceFor ? { resourceFor: (name: string) => resourceFor(entityId(name)) } : {}),
-		...(scorePlan ? { scorePlan } : {}),
+		...(scorePlanFor ? { scorePlanFor: (name: string) => scorePlanFor(entityId(name)) } : {}),
 		...(nomineesFor ? { nomineesFor: (name: string) => nomineesFor(entityId(name)) } : {}),
 		...(refuseRelayFor ? { refuseRelay: (name: string) => refuseRelayFor(entityId(name)) } : {}),
 		...(silentAfterPromiseFor ? { silentAfterPromise: (name: string) => silentAfterPromiseFor(entityId(name)) } : {}),

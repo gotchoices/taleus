@@ -27,9 +27,13 @@
  *     await net.clock.runUntilIdle()   // fires every delivery + budget timer, in order
  *     const { plans } = await result
  *
- * All nodes share one `VirtualClock` and one `SeededRandom`. Session codes are drawn at `discover()`
- * call time, synchronously, in call order, so the run is reproducible; concurrent originators keep
- * independent stores and contexts, so they do not interfere.
+ * All nodes share one `VirtualClock`, but each node draws from its **own** `SeededRandom` stream, seeded
+ * by {@link deriveNodeSeed}(`baseSeed`, nodeId) — so the session code a node mints at `discover()` and the
+ * transaction code it mints at `proceed` are node-local, not drawn from one shared stream (docs/design.md
+ * § Node / manager boundary). Codes are still drawn at `discover()` call time, synchronously, in call order,
+ * so the run is reproducible; concurrent originators keep independent stores and contexts, so they do not
+ * interfere. (The manager helpers {@link InMemoryNetwork.buildLift} / {@link InMemoryNetwork.mintFromPlan}
+ * draw from a separate manager stream seeded directly by `baseSeed`.)
  *
  * The link condition model is deliberately simple: `latencyMs` is the request leg only (the response
  * returns in the same virtual instant the neighbour's `query` resolves); `drop` is an
@@ -72,7 +76,7 @@ import {
 	type UniQuery,
 } from '../discovery/types.js'
 import { VirtualClock } from './clock.js'
-import type { SeededRandom } from './random.js'
+import { SeededRandom } from './random.js'
 
 /** An undirected edge. `intents` are the terms seen from `node1 -> node2`; the reverse view is inverted. */
 export interface NetworkLink<TTerms> {
@@ -101,17 +105,24 @@ export interface InMemoryNetworkConfig<TTerms, TPayload> {
 	graph: NetworkGraph<TTerms>
 	/** Shared virtual clock; `discover` settles only once you drive it (see the module doc). */
 	clock: VirtualClock
-	/** Shared seeded randomness (session codes, and any host hook that draws). */
-	random: SeededRandom
+	/**
+	 * Base seed for the **per-node** random streams. Each node gets its own {@link SeededRandom} seeded by
+	 * {@link deriveNodeSeed}(`baseSeed`, nodeId) — so the session code a node mints at `discover` and the
+	 * transaction code it mints at `proceed` come from that node's own stream, not one shared across the
+	 * graph (docs/design.md § Node / manager boundary). The manager/test helpers {@link InMemoryNetwork.buildLift}
+	 * and {@link InMemoryNetwork.mintFromPlan} draw from a separate stream seeded directly by `baseSeed`.
+	 */
+	baseSeed: number
 	/** Negotiation hooks, one object for all nodes or a per-node factory. Default: {@link defaultHooks}. */
 	hooks?: DiscoveryHooks<TTerms, TPayload> | ((nodeId: string) => DiscoveryHooks<TTerms, TPayload>)
 	/**
-	 * Originator-only plan scorer, shared by every node that starts a search. It is NOT a per-node
-	 * factory: a `ScorePlan` is itself a function, so a factory could not be told apart from a scorer
-	 * at runtime (the same ambiguity `trace` has). A scorer that switches on the plan is enough for a
-	 * test. Default: the originator's own {@link defaultScorePlan}.
+	 * Per-node originator plan scorer, keyed by node id. The scorer a node uses when it starts its own
+	 * search to rank and choose among returned routes; `undefined` from the factory (or the factory omitted)
+	 * gives that node the originator's own {@link defaultScorePlan}. Keyed by id rather than a single shared
+	 * value so two nodes can score differently, and so a factory is never mistaken for a scorer (a `ScorePlan`
+	 * is itself a function).
 	 */
-	scorePlan?: ScorePlan<TTerms, TPayload>
+	scorePlanFor?: (nodeId: string) => ScorePlan<TTerms, TPayload> | undefined
 	/** Invert one edge's terms for the `node2 -> node1` view. Default: identity. See {@link negateNumericTerms}. */
 	invertTerms?: (t: TTerms) => TTerms
 	/** Per-link conditions, as a map or a function. Links with no entry deliver instantly and reliably. */
@@ -168,6 +179,18 @@ export interface InMemoryNetworkConfig<TTerms, TPayload> {
 	 * to its own; a relay with a lower ceiling may reject) — the simulator injects asymmetry only when a scenario needs it.
 	 */
 	maxTtlMsFor?: (nodeId: string) => number | undefined
+	/**
+	 * Per-node minimum lift window (ms) a node needs before it will promise. `(nodeId) => ms`, or omit for every
+	 * node's default; `undefined` from the factory means the default (`MIN_PROMISE_MARGIN_MS`) too. Mirrors
+	 * {@link maxTtlMsFor}'s shape; threaded into each node's {@link ConsensusNode}.
+	 */
+	minPromiseMarginMsFor?: (nodeId: string) => number | undefined
+	/**
+	 * Per-node grace (ms) past the transaction-code expiry before a node fires its void timer. `(nodeId) => ms`,
+	 * or omit for every node's default; `undefined` from the factory means the default (`SKEW_GRACE_MS`) too.
+	 * Mirrors {@link maxTtlMsFor}'s shape; threaded into each node's {@link ConsensusNode}.
+	 */
+	skewGraceMsFor?: (nodeId: string) => number | undefined
 	/**
 	 * A non-cooperating member that **refuses to relay the commit phase**: it still delivers and receives
 	 * promise-phase records (so its own promise propagates and the promise phase completes), but drops every
@@ -243,7 +266,7 @@ export interface LiftSpec<TPayload> {
 	ttlMs?: number
 	/** "now" the codes are minted against (default `clock.now()`). */
 	now?: number
-	/** Random source for minting (default the network's seeded random; pass a fresh seed for a reproducible mint). */
+	/** Random source for minting (default the network's manager stream; pass a fresh seed for a reproducible mint). */
 	random?: RandomSource
 }
 
@@ -265,7 +288,10 @@ export class InMemoryNetwork<TTerms, TPayload> {
 	 */
 	readonly deliveryErrors: Error[] = []
 
-	private readonly random: SeededRandom
+	/** Each node's own seeded stream, seeded by {@link deriveNodeSeed}(baseSeed, nodeId). Built once at construction. */
+	private readonly randomByName = new Map<string, SeededRandom>()
+	/** The manager/test stream for {@link buildLift} / {@link mintFromPlan}, seeded directly by `baseSeed`. */
+	private readonly managerRandom: SeededRandom
 	private readonly hasher: Hasher
 	private readonly invertTerms: (t: TTerms) => TTerms
 	private readonly conditions?: Record<string, LinkCondition> | ((linkId: string) => LinkCondition | undefined)
@@ -297,13 +323,28 @@ export class InMemoryNetwork<TTerms, TPayload> {
 
 	constructor(config: InMemoryNetworkConfig<TTerms, TPayload>) {
 		this.clock = config.clock
-		this.random = config.random
+		this.managerRandom = new SeededRandom(config.baseSeed)
 		this.hasher = config.hasher ?? nobleHasher
 		this.invertTerms = config.invertTerms ?? ((t) => t)
 		this.conditions = config.conditions
 		this.nomineesFor = config.nomineesFor // read by makeFindAddress in the buildNode loop below
 		this.refuseRelay = config.refuseRelay ?? (() => false)
 		this.silentAfterPromise = config.silentAfterPromise ?? (() => false)
+
+		// One seeded stream per node, derived from the base seed + node id. A collision (two ids mapping to the
+		// same derived seed) would silently couple two nodes' code streams, so detect it here and fail loudly
+		// rather than let determinism quietly break. FNV-1a over the id is collision-free well past the 1–2k
+		// nodes this simulator runs; the guard is a cheap O(nodes) safety net.
+		const seedToName = new Map<number, string>()
+		for (const name of config.graph.nodes) {
+			const seed = deriveNodeSeed(config.baseSeed, name)
+			const prior = seedToName.get(seed)
+			if (prior !== undefined && prior !== name) {
+				throw new Error(`InMemoryNetwork: per-node seed collision between ${prior} and ${name}`)
+			}
+			seedToName.set(seed, name)
+			this.randomByName.set(name, new SeededRandom(seed))
+		}
 
 		const nodeSet = new Set(config.graph.nodes)
 		for (const name of config.graph.nodes) {
@@ -366,11 +407,13 @@ export class InMemoryNetwork<TTerms, TPayload> {
 			fetchRecord: this.makeFetchRecord(name),
 			nonceToLinkId,
 			clock: this.clock,
-			random: this.random,
+			random: this.randomByName.get(name)!,
 			hasher: this.hasher,
 			trace: config.trace,
 			log: config.consensusLog ? config.consensusLog(name) : undefined,
 			sessionCodes: config.sessionCodes,
+			minPromiseMarginMs: config.minPromiseMarginMsFor?.(name),
+			skewGraceMs: config.skewGraceMsFor?.(name),
 			recoveryBaseMs: config.recoveryBaseMs,
 			recoveryMaxMs: config.recoveryMaxMs,
 			recoveryGiveupMs: config.recoveryGiveupMs,
@@ -470,7 +513,7 @@ export class InMemoryNetwork<TTerms, TPayload> {
 	buildLift(spec: LiftSpec<TPayload>): { record: TrxRecord<TTerms, TPayload>; sessionCode: string; transactionCode: string } {
 		this.requireConsensus()
 		const now = spec.now ?? this.clock.now()
-		const random = spec.random ?? this.random
+		const random = spec.random ?? this.managerRandom
 		const ttlMs = spec.ttlMs ?? 600_000
 		const sessionCode = spec.sessionCode ?? generate(ttlMs, { now, random })
 		const transactionCode = spec.transactionCode ?? generate(ttlMs, { now, random })
@@ -551,7 +594,7 @@ export class InMemoryNetwork<TTerms, TPayload> {
 		this.requireConsensus()
 		const sessionCode = query.sessionCode
 		const ttlMs = opts?.ttlMs ?? 600_000
-		const transactionCode = opts?.transactionCode ?? generate(ttlMs, { now: this.clock.now(), random: this.random })
+		const transactionCode = opts?.transactionCode ?? generate(ttlMs, { now: this.clock.now(), random: this.managerRandom })
 		const translated = this.translatePlanToKeys(originatorName, plan)
 		const record = mintRecord({ plan: translated, query, payload, transactionCode })
 		this.populateNonceMaps(record, sessionCode)
@@ -749,11 +792,11 @@ export class InMemoryNetwork<TTerms, TPayload> {
 			nodeId: name,
 			store,
 			clock: this.clock,
-			random: this.random,
+			random: this.randomByName.get(name)!,
 			hasher: this.hasher,
 			findAddress: this.makeFindAddress(name, adjacency),
 			hooks: this.resolveHooks(config.hooks, name),
-			scorePlan: config.scorePlan,
+			scorePlan: config.scorePlanFor?.(name),
 			queryPeer: this.makeQueryPeer(name),
 			options,
 			trace: config.trace,
@@ -844,6 +887,32 @@ function cooperativeResource<TTerms, TPayload>(): TrxParticipantResource<TTerms,
 		promise: () => {},
 		release: () => {},
 	}
+}
+
+/**
+ * The FNV-1a (32-bit) hash of a string, as an unsigned 32-bit integer. Deterministic, dependency-free
+ * (`Math.imul` + bit ops only — no platform crypto), and well-distributed for the short node-id strings
+ * {@link deriveNodeSeed} mixes. Operates on UTF-16 code units, which equal bytes for the ASCII node ids
+ * this simulator uses (`"A"`, `"P0"`, `"7"`); still fully deterministic for any string.
+ */
+export function fnv1a32(str: string): number {
+	let hash = 0x811c9dc5
+	for (let i = 0; i < str.length; i++) {
+		hash ^= str.charCodeAt(i)
+		hash = Math.imul(hash, 0x01000193)
+	}
+	return hash >>> 0
+}
+
+/**
+ * Derive a node's own PRNG seed from the network's base seed and the node's id: `fnv1a32(nodeId) ^ baseSeed`,
+ * as an unsigned 32-bit integer. Hashing the id (rather than `baseSeed + id`, which would need integer ids)
+ * generalises to tallynet's arbitrary string ids (`"A"`, `"P0"`, `"N1"`) while still giving tallysim's decimal
+ * ids distinct, collision-free seeds. {@link InMemoryNetwork} seeds one {@link SeededRandom} per node this way,
+ * and guards against two ids colliding on the same derived seed at construction time.
+ */
+export function deriveNodeSeed(baseSeed: number, nodeId: string): number {
+	return (fnv1a32(nodeId) ^ baseSeed) >>> 0
 }
 
 /**

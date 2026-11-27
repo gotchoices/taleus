@@ -198,7 +198,7 @@ function makeNet(opts: NetOpts): {
 	const net = new InMemoryNetwork<Terms, Payload>({
 		graph: opts.graph,
 		clock: new VirtualClock(),
-		random: new SeededRandom(1),
+		baseSeed: 1,
 		invertTerms: negateNumericTerms,
 		signerFor: signerFor(opts.seed ?? 'seed'),
 		verifier,

@@ -289,7 +289,7 @@ describe('voter harness — referee nomination folds a well-known hub into the d
 		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, {
 			identitySeed: IDENTITY_SEED,
 			nomineesFor,
-			scorePlan: voterAwareScorePlan(wellKnown),
+			scorePlanFor: () => voterAwareScorePlan(wellKnown),
 		})
 		const q: QuerySpec = { from: 0, to: 2, amount: 5, depth: 3 }
 		const outcome = await runQuery(sim, q)
@@ -318,7 +318,7 @@ describe('voter harness — the payer vets the voter set at discovery', () => {
 		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, {
 			identitySeed: IDENTITY_SEED,
 			negotiatePlanFor,
-			scorePlan: voterAwareScorePlan(new Set()),
+			scorePlanFor: () => voterAwareScorePlan(new Set()),
 		})
 		const q: QuerySpec = { from: 0, to: 3, amount: 5, depth: 3 }
 		const outcome = await runQuery(sim, q)
