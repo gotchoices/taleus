@@ -25,7 +25,7 @@ import { FORMAT_VERSION, type Network, type Tally } from '../model.js'
 import type { ConsensusSpec, SimScenario, SimSweepSpec } from '../scenario.js'
 import { compileConsensusConditions } from './conditions.js'
 import { runConsensusSweepToArray } from './consensus-runner.js'
-import { drawCircularOrigins } from './harness.js'
+import { drawCircularOrigins, drawPaymentQueries } from './harness.js'
 
 /** A line `0 - 1 - … - (n-1)`, one tally per consecutive pair, with finite symmetric credit limits. */
 function line(n: number, limit = 1000): Network {
@@ -70,6 +70,44 @@ describe('runConsensusSweep — all cooperative', () => {
 		expect(records[0].capacity).toBe('materialized')
 		expect(records[0].seed).toBe(1)
 		expect(m.queryCount).toBe(10)
+	})
+})
+
+describe('runConsensusSweep — committed lifts deplete capacity for the next query (ledger → discovery projection)', () => {
+	// The load-bearing claim of the persistent-nodes work: a committed lift books its endpoints' ledgers and the
+	// NEXT query's discovery sees the changed capacity (via `bookCommittedLift` → `projectTally` →
+	// `updateLinkTerms`). Proven end-to-end on the smallest network that depletes — a single asymmetric tally so
+	// the outcome turns entirely on whether depletion reaches discovery, with no reliance on route-choice luck.
+	it('a committed lift\'s depletion is projected into discovery, so a later query over the same tally is refused', async () => {
+		// One tally, stock 0 / foil 1, zeroed, with room ONLY toward the stock: cap(1→0) = stockLimit − b = 5,
+		// cap(0→1) = b + foilLimit = 0. So a 0→1 query never routes at b = 0, and a 1→0 lift of 3 is the only
+		// move; it raises b to 3 (cap(1→0) → 2, cap(0→1) → 3) and projects that back into the link terms.
+		const asymLine2: Network = {
+			entityCount: 2,
+			tallies: [{ stock: 0, foil: 1, balance: 0, stockCreditLimit: 5, foilCreditLimit: 0 }],
+			meta: { generator: 'test', params: {}, seed: 0, formatVersion: FORMAT_VERSION },
+		}
+		const workload = { kind: 'payment' as const, queries: 8, amount: { dist: 'constant' as const, params: { value: 3 } }, depth: 4, seed: 200 }
+		const base: SimScenario = { network: { materialized: asymLine2 }, workload, consensus: {} }
+		// runSeed 2 draws the sequence 0→1,0→1,1→0,1→0,1→0,0→1,0→1,0→1 (re-derived in-test from the same
+		// workload stream the runner uses). Walked in order against the projected capacity:
+		//   q1,q2 (0→1): cap(0→1) = 0 → no route, no lift.
+		//   q3   (1→0): cap(1→0) = 5 ≥ 3 → COMMIT; b → 3, projected: cap(1→0) → 2, cap(0→1) → 3.
+		//   q4,q5 (1→0): cap(1→0) = 2 < 3 → no route — THIS is the depletion the projection carries forward.
+		//   q6   (0→1): cap(0→1) = 3 ≥ 3 → COMMIT (the first lift's booking opened the reverse); b → 0.
+		//   q7,q8 (0→1): cap(0→1) = 0 again → no route.
+		// So exactly 2 lifts commit. Were depletion NOT projected into discovery, all three 1→0 queries (q3–q5)
+		// would each see the pristine cap 5 and commit (3 commits), and q6 would see the pristine cap 0 and not —
+		// a different, wrong count. commitCount === 2 is the discriminator.
+		const drawn = drawPaymentQueries(workload, 2, new SeededRandom(workload.seed + 2))
+		expect(drawn.filter((q) => q.to === 0).length).toBe(3) // three 1→0 queries are offered…
+		const spec: SimSweepSpec = { base, vary: [{ path: 'workload.depth', values: [4] }], seeds: [2] }
+		const m = (await runConsensusSweepToArray(spec))[0].metrics
+		expect(m.queryCount).toBe(8)
+		expect(m.liftCount).toBe(2) // …but only two queries ever route once depletion is projected forward
+		expect(m.commitCount).toBe(2) // q4/q5 are refused for lack of capacity — the projection worked
+		expect(m.voidCount).toBe(0)
+		expect(m.pendingCount).toBe(0)
 	})
 })
 
