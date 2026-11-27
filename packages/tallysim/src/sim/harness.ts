@@ -23,9 +23,12 @@
  * this base seed mixed with its node id (`deriveNodeSeed`), so the session code a node mints at `discover`
  * and the transaction code it mints at `proceed` are node-local, not drawn from one shared stream
  * (docs/design.md § Node / manager boundary). The base is a fixed module constant ({@link BASE_CODE_SEED}),
- * independent of the conditions stream: a query's **outcome** (found / plans) never depends on code *values*
- * (only nonces do, and which nonces collide is value-independent), so a fixed, independent base keeps
- * outcomes deterministic while leaving the conditions stream free to vary without perturbing them.
+ * independent of the conditions stream, so varying link conditions never perturbs the code streams and each
+ * scenario replays byte-identically run to run. The code *values* are not inert, though: discovery sorts a
+ * relay's candidates by nonce (`discovery/participant.ts`) and nonces derive from the session code, so the
+ * base seed fixes the candidate exploration order and a different base would let a bounded search settle on
+ * different (still valid, still oracle-confirmed ⊆) routes. Holding the base fixed is what keeps each
+ * scenario's metrics stable run to run; the separate conditions stream varies on its own without touching them.
  */
 
 import {

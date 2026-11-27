@@ -1,6 +1,6 @@
 import { VirtualClock } from './clock.js'
 import { SeededRandom } from './random.js'
-import { InMemoryNetwork, negateNumericTerms, type NetworkGraph } from './network.js'
+import { InMemoryNetwork, negateNumericTerms, deriveNodeSeed, fnv1a32, type NetworkGraph } from './network.js'
 import { generate } from '../session-code.js'
 import { makeNonce } from '../nonce.js'
 import { nobleHasher } from '../crypto.js'
@@ -133,5 +133,35 @@ describe('InMemoryNetwork wiring', () => {
 		expect(result.plans.length).toBeGreaterThan(0)
 		expect(result.plans.some((p) => p.members.some((m) => m.address.key === 'C'))).toBe(true)
 		expect(clock.pendingTimers).toBe(0)
+	})
+})
+
+describe('deriveNodeSeed / fnv1a32', () => {
+	it('fnv1a32 is deterministic and returns an unsigned 32-bit int', () => {
+		for (const s of ['A', 'P0', '7', 'node-42', '']) {
+			const h = fnv1a32(s)
+			expect(h).toBe(fnv1a32(s))
+			expect(h).toBe(h >>> 0)
+			expect(Number.isInteger(h)).toBe(true)
+		}
+	})
+
+	it('derives a stable seed from (baseSeed, nodeId), unsigned and base-sensitive', () => {
+		expect(deriveNodeSeed(1, 'A')).toBe(deriveNodeSeed(1, 'A'))
+		expect(deriveNodeSeed(1, 'A')).toBe(deriveNodeSeed(1, 'A') >>> 0)
+		// Same id under different bases must differ: XOR with distinct baseSeeds cannot collide.
+		expect(deriveNodeSeed(1, 'A')).not.toBe(deriveNodeSeed(2, 'A'))
+	})
+
+	it('gives the ids a simulator uses collision-free seeds', () => {
+		const ids = ['A', 'B', 'C', 'P0', 'P1', 'N0', 'N1', '0', '1', '2', '10', '42']
+		const seeds = new Set(ids.map((id) => deriveNodeSeed(1, id)))
+		expect(seeds.size).toBe(ids.length)
+	})
+
+	it('the per-node seed collision guard does not false-trip on a repeated node name', () => {
+		// The guard allows `prior === name`; a graph that lists the same id twice must still construct.
+		const graph: NetworkGraph<Terms> = { nodes: ['A', 'A'], links: [] }
+		expect(() => new InMemoryNetwork<Terms, string>({ graph, clock: new VirtualClock(), baseSeed: 1 })).not.toThrow()
 	})
 })

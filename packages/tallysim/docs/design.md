@@ -485,12 +485,17 @@ god-lookups. A runtime decision that reaches back into the global `Network` is a
 than from one stream shared across the graph. So the session code a node mints at `discover` and the transaction
 code it mints at `proceed` are node-local setup, not a shared-manager draw; likewise each node carries its own
 plan scorer, its own refusal counter, and its own promise-margin / skew-grace settings (defaulting to the
-tallynet constants when unset). This moves the **code/nonce byte-values** (seeded runs stay byte-identical run to
-run, but no longer match pre-split checked-in code bytes), yet leaves every **outcome metric** unchanged:
-deadlines are `now + ttlMs` (independent of the random bytes), and *which* nonces collide — the only thing cycle
-detection and record-link keying read — is value-independent because both ends of a link derive
-`makeNonce(session, linkId)` identically. (The manager helpers `buildLift` / `mintFromPlan` draw from a separate
-manager stream seeded directly by `baseSeed` — transitional, until `buildLift` leaves the runtime path.)
+tallynet constants when unset). This moves the **code/nonce byte-values**: seeded runs stay byte-identical run to
+run, but no longer match pre-split checked-in code bytes. Deadlines are unaffected (they are `now + ttlMs`,
+independent of the random bytes), and consensus commit/void correctness is value-independent (both ends of a link
+derive `makeNonce(session, linkId)` identically, so *which* nonces collide — all cycle detection and record-link
+keying read — is preserved). But **outcome metrics are not invariant across the split**: discovery sorts a relay's
+candidates by nonce (`discovery/participant.ts`), nonces derive from the session code, so moving the code bytes
+reshuffles candidate exploration order and a bounded search finds a different (still valid, still oracle-confirmed
+⊆) route set — so per-seed found/commit/void counts shift. The checked-in experiment CSVs are therefore stale and
+are regenerated against current HEAD by ticket 6.67, not by the split. (The manager helpers `buildLift` /
+`mintFromPlan` draw from a separate manager stream seeded directly by `baseSeed` — transitional, until `buildLift`
+leaves the runtime path.)
 
 **What legitimately stays god-view.** The **oracle** (ground truth — it is *meant* to see everything), the
 **metrics** the manager aggregates, **fault injection** in the transport/resource layers, and the
