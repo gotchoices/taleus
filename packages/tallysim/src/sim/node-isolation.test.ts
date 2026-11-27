@@ -104,8 +104,21 @@ const ALLOWED_EXTERNAL_PREFIXES = ['@noble/curves/']
 
 /** Non-test `.ts` files directly under `src/sim/`, as basenames. */
 function simSourceFiles(): string[] {
-	return readdirSync(SIM_DIR)
-		.filter((name) => name.endsWith('.ts') && !name.endsWith('.test.ts'))
+	return readdirSync(SIM_DIR, { withFileTypes: true })
+		.filter((entry) => entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts'))
+		.map((entry) => entry.name)
+		.sort()
+}
+
+/**
+ * Subdirectory names directly under `src/sim/`. The completeness scan and the basename-keyed classification
+ * maps assume a flat tier, so a nested module would silently escape the guard — this surfaces any subdir so it
+ * is a conscious decision (flatten it, or extend the scan + maps to handle nesting) rather than a silent hole.
+ */
+function simSubdirs(): string[] {
+	return readdirSync(SIM_DIR, { withFileTypes: true })
+		.filter((entry) => entry.isDirectory())
+		.map((entry) => entry.name)
 		.sort()
 }
 
@@ -187,6 +200,12 @@ describe('node isolation guard (src/sim/)', () => {
 		// A new module must be consciously classified; a stale list entry must name a real file.
 		expect([...onDisk].filter((name) => !classified.has(name))).toEqual([])
 		expect([...classified].filter((name) => !onDisk.has(name))).toEqual([])
+	})
+
+	it('scans a flat tier — a src/sim subdirectory would escape the completeness check', () => {
+		// The scan and classification maps are basename-keyed and non-recursive; a nested module must not
+		// slip past the guard unseen. If this fails, flatten the subdir or extend the scan + maps to nesting.
+		expect(simSubdirs()).toEqual([])
 	})
 
 	it('classifies node-runtime and observer/setup disjointly', () => {
