@@ -174,6 +174,8 @@ interface NetOpts {
 	conditions?: Record<string, LinkCondition>
 	/** Per-node referee nominations, threaded straight into the network so a real `discover` folds them in. */
 	nomineesFor?: (nodeId: string) => RefereeNomination[]
+	/** Per-node self-vote: when true, that node's own member comes out of discovery as `[P, V]`. */
+	selfVotes?: (nodeId: string) => boolean
 	/** A member that refuses to relay (and serve) the commit phase — the interior refuser a pull must route around. */
 	refuseRelay?: (nodeId: string) => boolean
 	/** A member that goes silent (sends/receives/serves no commit phase) once it has promised. */
@@ -205,6 +207,7 @@ function makeNet(opts: NetOpts): {
 		resourceFor,
 		conditions: opts.conditions,
 		nomineesFor: opts.nomineesFor,
+		selfVotes: opts.selfVotes,
 		refuseRelay: opts.refuseRelay,
 		silentAfterPromise: opts.silentAfterPromise,
 		recoveryGiveupMs: opts.recoveryGiveupMs,
@@ -1074,6 +1077,89 @@ describe('consensus end to end — a discovered referee reaches the vote count (
 		expect(voterKeys).toHaveLength(2) // two distinct referees, each folded in once
 		expect(new Set(voterKeys)).toEqual(new Set([net.memberKey('R1'), net.memberKey('R2')]))
 		expect(await outcomes(net, ['O', 'A', 'B', 'Z', 'R1', 'R2'], tx)).toEqual(['commit', 'commit', 'commit', 'commit', 'commit', 'commit'])
+		expect(net.clock.pendingTimers).toBe(0)
+		expect(net.deliveryErrors).toEqual([])
+	})
+
+	it('a self-voting originator folds to ONE [P,V] member and its own commit settles the route', async () => {
+		// The self-vote path (makeFindAddress `selfVotes`): the originator votes its own leg, so it comes out
+		// of a real `discover` as a single [P,V] member — no separate nominee, no duplicate key — and is the
+		// lift's sole voter. Before the `selfVotes` knob, discovery could only emit [P] self members, so a
+		// self-vote was impossible to express through the protocol.
+		const { net } = makeNet({ graph: lineToZ(), selfVotes: (name) => name === 'O' })
+		const { plan, query } = await searchToZ(net)
+
+		// The plan is still NAME-keyed here (pre-mint): the originator is one member carrying both roles.
+		const planO = plan.members.filter((member) => member.address.key === 'O')
+		expect(planO).toHaveLength(1) // folded once, not duplicated by the self-vote
+		expect(planO[0].types).toContain(PART)
+		expect(planO[0].types).toContain(VOTER)
+
+		const { record, transactionCode: tx } = net.mintFromPlan('O', query, plan, PAYLOAD) // did NOT throw "no voter"
+		const oKey = net.memberKey('O')
+		const recordO = record.topology.members.filter((member) => member.address.key === oKey)
+		expect(recordO).toHaveLength(1) // single membership — the circular-originator-style one-member-two-roles shape
+		expect(recordO[0].types).toEqual([PART, VOTER]) // deterministic [P,V] order (DAG-CBOR-signed)
+		expect(record.topology.members.filter((member) => member.types.includes(VOTER))).toHaveLength(1) // O is the sole voter
+
+		await net.consensusNode('O').start(record)
+		await net.clock.runUntilIdle()
+		expect(await outcomes(net, ['O', 'A', 'B', 'Z'], tx)).toEqual(['commit', 'commit', 'commit', 'commit'])
+		expect(net.clock.pendingTimers).toBe(0)
+		expect(net.deliveryErrors).toEqual([])
+	})
+
+	it('an on-path nominee folds to ONE [P,V] member — the vote is not dropped, the member is not duplicated', async () => {
+		// The second gap the ticket fixes: A nominates B as a voter, and B ALSO sits on the money route
+		// O—A—B—Z. By the time A's nomination folds, B is already present as a [P] route member, so it takes
+		// prependMatch's "upgrade" branch — which (before the fix) merged physical/secret but NOT types, so
+		// the [V] nomination was silently dropped. With the types-union, B folds to one [P,V] member: on a
+		// tally edge AND the sole voter. (Contrast the off-path referee tests above, where R lands as its own
+		// separate [V] member via the `missing` branch.)
+		const { net } = makeNet({ graph: lineToZ(), nomineesFor: (name) => (name === 'A' ? [{ name: 'B' }] : []) })
+		const { plan, query } = await searchToZ(net)
+
+		const planB = plan.members.filter((member) => member.address.key === 'B')
+		expect(planB).toHaveLength(1) // one member — not a separate referee, not a dropped vote
+		expect(planB[0].types).toContain(PART)
+		expect(planB[0].types).toContain(VOTER)
+
+		const { record, transactionCode: tx } = net.mintFromPlan('O', query, plan, PAYLOAD)
+		const bKey = net.memberKey('B')
+		const recordB = record.topology.members.filter((member) => member.address.key === bKey)
+		expect(recordB).toHaveLength(1) // the double-count watch-out: B is the matched member AND the nominee, counted once
+		expect(recordB[0].types).toEqual([PART, VOTER]) // [P] + nominated [V] ⇒ [P,V], in order
+		expect(record.topology.members.filter((member) => member.types.includes(VOTER))).toHaveLength(1) // B is the sole voter
+		expect(ridesALink(record, bKey)).toBe(true) // unlike an off-path referee, B rides a tally edge
+
+		await net.consensusNode('O').start(record)
+		await net.clock.runUntilIdle()
+		expect(await outcomes(net, ['O', 'A', 'B', 'Z'], tx)).toEqual(['commit', 'commit', 'commit', 'commit'])
+		expect(net.clock.pendingTimers).toBe(0)
+		expect(net.deliveryErrors).toEqual([])
+	})
+
+	it('a node that BOTH self-votes AND is nominated on-path stays ONE [P,V] member (the union dedupes)', async () => {
+		// Edge case the ticket calls out: B votes its own leg (selfVotes) AND A nominates B, with B on the
+		// route. B prepends itself as [P,V]; A's [V] nomination then folds over the already-present B through
+		// the upgrade branch, where unionMemberTypes dedupes the re-added V — so B is still exactly one [P,V]
+		// member, never doubled. This is the dedupe guarantee behind the double-count watch-out.
+		const { net } = makeNet({
+			graph: lineToZ(),
+			selfVotes: (name) => name === 'B',
+			nomineesFor: (name) => (name === 'A' ? [{ name: 'B' }] : []),
+		})
+		const { plan, query } = await searchToZ(net)
+		const { record, transactionCode: tx } = net.mintFromPlan('O', query, plan, PAYLOAD)
+		const bKey = net.memberKey('B')
+		const recordB = record.topology.members.filter((member) => member.address.key === bKey)
+		expect(recordB).toHaveLength(1) // self-vote + nomination collapse to one member, not two
+		expect(recordB[0].types).toEqual([PART, VOTER]) // V added once, order held
+		expect(record.topology.members.filter((member) => member.types.includes(VOTER))).toHaveLength(1)
+
+		await net.consensusNode('O').start(record)
+		await net.clock.runUntilIdle()
+		expect(await outcomes(net, ['O', 'A', 'B', 'Z'], tx)).toEqual(['commit', 'commit', 'commit', 'commit'])
 		expect(net.clock.pendingTimers).toBe(0)
 		expect(net.deliveryErrors).toEqual([])
 	})

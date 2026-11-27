@@ -212,6 +212,13 @@ export interface InMemoryNetworkConfig<TTerms, TPayload> {
 	 * point. Returns `[]` (or `undefined`) for a node that nominates nobody.
 	 */
 	nomineesFor?: (nodeId: string) => RefereeNomination[]
+	/**
+	 * Optional per-node self-vote. When `selfVotes(nodeId)` is true, this node's own `self` member comes
+	 * out of discovery as `[P, V]` (participant AND voter) rather than `[P]` — it votes its own leg, folded
+	 * organically by {@link prependMatch} on every plan it rides, with no separate nominee and no duplicate
+	 * key. Returns false (or the factory omitted) for a node that does not self-vote.
+	 */
+	selfVotes?: (nodeId: string) => boolean
 }
 
 /** A voter-only referee a node nominates during discovery (folded into the plan by {@link prependMatch}). */
@@ -297,6 +304,8 @@ export class InMemoryNetwork<TTerms, TPayload> {
 	private readonly conditions?: Record<string, LinkCondition> | ((linkId: string) => LinkCondition | undefined)
 	/** Per-node referee nominations, read by {@link makeFindAddress} at construction time. */
 	private readonly nomineesFor?: (nodeId: string) => RefereeNomination[]
+	/** Per-node self-vote predicate, read by {@link makeFindAddress} at construction time. */
+	private readonly selfVotes?: (nodeId: string) => boolean
 	/** A node that refuses to relay the commit phase (and serves no pulls). Default: nobody. */
 	private readonly refuseRelay: (nodeId: string) => boolean
 	/** A node that goes silent after promising (and serves no pulls). Default: nobody. */
@@ -328,6 +337,7 @@ export class InMemoryNetwork<TTerms, TPayload> {
 		this.invertTerms = config.invertTerms ?? ((t) => t)
 		this.conditions = config.conditions
 		this.nomineesFor = config.nomineesFor // read by makeFindAddress in the buildNode loop below
+		this.selfVotes = config.selfVotes // read by makeFindAddress in the buildNode loop below
 		this.refuseRelay = config.refuseRelay ?? (() => false)
 		this.silentAfterPromise = config.silentAfterPromise ?? (() => false)
 
@@ -882,9 +892,12 @@ export class InMemoryNetwork<TTerms, TPayload> {
 					...((nominee.physical ?? true) ? { physical: `dial:${nominee.name}` } : {}),
 				}))
 			: undefined
+		// A self-voting node's own member is `[P, V]`, folded organically by prependMatch on every plan it
+		// rides (no separate nominee, no duplicate key); otherwise it is the plain `[P]`.
+		const selfTypes: MemberType[] = this.selfVotes?.(name) ? [MemberTypes.participant, MemberTypes.voter] : [MemberTypes.participant]
 		return (query, _inLinkId) =>
 			Promise.resolve<FindResult<TTerms, TPayload>>({
-				self: { member: { types: [MemberTypes.participant], address: { key: name } }, ...(dependsOn ? { dependsOn } : {}) },
+				self: { member: { types: selfTypes, address: { key: name } }, ...(dependsOn ? { dependsOn } : {}) },
 				selfIsMatch: query.target.address.key === name,
 				peerMatch: adjacency
 					.filter((edge) => edge.neighbour === query.target.address.key)

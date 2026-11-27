@@ -43,6 +43,7 @@ import {
 	type FindResult,
 	type IdentifiedMember,
 	type Link,
+	type MemberType,
 	type Match,
 	type Plan,
 	type QueryPeerFunc,
@@ -731,19 +732,50 @@ export function prependMatch<TTerms, TPayload>(plan: Plan<TTerms, TPayload>, mat
 
 	const upgraded: DependentMember[] = plan.members.map((member) => {
 		const dependent = match.dependsOn?.find((candidate) => addressesMatch(member.address, candidate.address))
-		const physical = member.physical ?? dependent?.physical
-		const secret = member.secret ?? dependent?.secret
+		if (!dependent) {
+			return member // not named by this match — pass through byte-identical
+		}
+		// An on-path member named by a dependent: union its roles (a `[V]` nomination of an already-present
+		// `[P]` member folds to one `[P,V]`, never a dropped vote or a duplicate key) and merge any
+		// physical/secret the dependent supplies.
+		const physical = member.physical ?? dependent.physical
+		const secret = member.secret ?? dependent.secret
 		const result: IdentifiedMember = {
 			...member,
+			types: unionMemberTypes(member.types, dependent.types),
 			...(physical ? { physical } : {}),
 			...(secret ? { secret } : {}),
 		}
 		return result
 	})
 
+	// A dependent already in `plan.members` took the `upgraded` branch above (its roles unioned); only
+	// dependents NOT yet present land here as fresh members. A nominee downstream of (or at) the nominator
+	// is already folded in, so it upgrades rather than duplicating. NOTE: a nominee that is on-path but
+	// UPSTREAM of its nominator (e.g. nominating the originator, which prepends itself last) is not yet in
+	// `plan.members` when this folds, so it would be appended here AND again when it prepends its own self —
+	// two members sharing a key, which `NoDuplicateMembers` then rejects loudly at mint/update. Realistic
+	// nominations are off-path referees or downstream members, so this is not reachable today; if upstream
+	// on-path nomination ever becomes a case, dedupe `missing` against the self-prepend key here.
 	const missing = match.dependsOn?.filter((dependent) => !plan.members.some((member) => addressesMatch(member.address, dependent.address))) ?? []
 
 	return { ...plan, members: [asDependent, ...upgraded, ...missing] }
+}
+
+/**
+ * Union two role lists, preserving `a`'s order and appending only `b`'s new roles (so `[P]` + `[V]` ⇒
+ * `[P,V]`, and a re-added role dedupes rather than duplicating). Order is deterministic because it is
+ * part of the DAG-CBOR-signed member record: the folded `[P,V]` member is minted once at the originator,
+ * so holding `a`'s natural order (then any additions) keeps every node's digest agreeing.
+ */
+function unionMemberTypes(a: MemberType[], b: MemberType[]): MemberType[] {
+	const result = [...a]
+	for (const type of b) {
+		if (!result.includes(type)) {
+			result.push(type)
+		}
+	}
+	return result
 }
 
 /** A plan's dedupe identity: its path nonces. Two plans with the same route are the same plan here. */
