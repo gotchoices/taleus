@@ -115,6 +115,17 @@ export interface ConsensusConfig {
 	 */
 	resourceFor?: (entityId: number) => TrxParticipantResource<LiftTerms, unknown>
 	/**
+	 * Per-node trusted-voter accessor, keyed by **entity id**: the set of entities node `entityId` trusts as
+	 * voters. Derived at **world setup** from the graph (see `trustedVotersForNetwork` in `scenario.ts`) and read
+	 * node-locally by the voter model's scorer / nomination / stacked-refusal gate — never a runtime whole-graph
+	 * lookup (docs/design.md § Node / manager boundary). Today every node shares the same global top-degree set,
+	 * so the accessor returns one set for every id; the per-node shape is the point. **Not** a `tallynet`
+	 * `InMemoryNetwork` port — it is read only by tallysim's own `consensusWiring` (which threads each node its own
+	 * set into {@link scorePlanFor} / {@link nomineesFor}) and by the originator's lift-time pick. Omit ⇒ no
+	 * voter-trust model (the self-vote default).
+	 */
+	trustedVotersFor?: (entityId: number) => Set<number>
+	/**
 	 * Per-node discovery plan scorer, keyed by **entity id** (higher is better; e.g. {@link voterAwareScorePlan}).
 	 * The scorer node `entityId` uses when it starts a search to rank returned routes; return `undefined` for a
 	 * node that scores by the originator's default (first-found order), or omit the factory entirely. Keyed per

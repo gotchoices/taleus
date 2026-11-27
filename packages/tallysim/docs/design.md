@@ -970,7 +970,12 @@ round-trips through a trace header).
   that the highest-degree hubs are the nodes the rest of the network most recognises. This is the deliberate
   departure from the original `5.5` sketch, which imagined an explicit marking; measuring from degree keeps
   the model untouched and fully deterministic. The voter-aware plan scorer uses the same set to tell a trusted
-  voter from an obscure one.
+  voter from an obscure one. The set is a **world-setup input, not a runtime whole-graph lookup** (§ *Node /
+  manager boundary*): the manager derives it once per run from the graph (`trustedVotersForNetwork` in
+  `scenario.ts`, which calls `wellKnownEntities` / `highestDegreeEntity`) and hands each node its own copy via
+  `ConsensusConfig.trustedVotersFor`; the scorer, the nomination and the stacked-refusal gate each read that
+  node-local accessor at runtime, never reaching back into the global `Network`. Today every node's copy is the
+  same global top-degree set, but the per-node accessor is the interface — a node asks for *its own* list.
 
 - **Contact points and the completion curve (principle 3).** A lift can publish a `physical` contact point on
   its originator and voters (`consensus.contactPoints`); a member an interior non-relayer cut off from the

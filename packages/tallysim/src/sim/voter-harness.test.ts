@@ -18,7 +18,8 @@ import { entityName, linkIdForTally } from './naming.js'
 import { voterAwareScorePlan } from './plan-select.js'
 import { buildCircularOutcome } from './route.js'
 import type { LiftTerms } from './terms.js'
-import { makeNomineesFor, wellKnownEntities } from './well-known.js'
+import { trustedVotersForNetwork } from '../scenario.js'
+import { makeNomineesFor } from './well-known.js'
 
 const PART: MemberType = MemberTypes.participant
 const VOTER: MemberType = MemberTypes.voter
@@ -282,14 +283,14 @@ describe('voter harness — referee nomination folds a well-known hub into the d
 			tallies: [edge(0, 1), edge(1, 2), edge(3, 0), edge(3, 4), edge(3, 5), edge(3, 6)],
 			meta: META,
 		}
-		const wellKnown = wellKnownEntities(network, 0.2) // round(0.2 · 7) = 1 → the single highest-degree hub
-		expect(wellKnown).toEqual(new Set([3]))
+		const trusted = trustedVotersForNetwork(network, 0.2) // round(0.2 · 7) = 1 → the single highest-degree hub
+		expect(trusted.trustedVotersFor(0)).toEqual(new Set([3]))
 
-		const nomineesFor = makeNomineesFor(network, wellKnown, 'well-known')
+		const nomineesFor = makeNomineesFor(trusted.hubFor, 'well-known')
 		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, {
 			identitySeed: IDENTITY_SEED,
 			nomineesFor,
-			scorePlanFor: () => voterAwareScorePlan(wellKnown),
+			scorePlanFor: (id) => voterAwareScorePlan(trusted.trustedVotersFor(id)),
 		})
 		const q: QuerySpec = { from: 0, to: 2, amount: 5, depth: 3 }
 		const outcome = await runQuery(sim, q)

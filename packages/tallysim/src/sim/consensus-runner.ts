@@ -36,6 +36,7 @@ import { type StructuralMetrics } from '../metrics.js'
 import { cloneNetwork, type Network } from '../model.js'
 import {
 	DEFAULT_CONSENSUS_IDENTITY_SEED,
+	trustedVotersForNetwork,
 	type ConsensusSpec,
 	type NetworkSource,
 	type RouteShape,
@@ -54,7 +55,7 @@ import { makeSimResources, refusesStackedVoterSet, type SimResourceSpec, type St
 import { buildCircularOutcome } from './route.js'
 import { voterAwareScorePlan } from './plan-select.js'
 import type { LiftTerms } from './terms.js'
-import { makeNomineesFor, wellKnownEntities } from './well-known.js'
+import { makeNomineesFor } from './well-known.js'
 import {
 	buildSimNetwork,
 	drawCircularOrigins,
@@ -158,14 +159,17 @@ async function runConsensusQueries(
 	const nonCooperating = [...compiled.nonRelayers, ...compiled.silent]
 	const consensusMethod = scenario.consensus?.consensusMethod
 	const ttlMs = scenario.consensus?.ttlMs
-	// Hoisted once: the per-lift options never change across queries (only the query does). `consensusMethod`,
-	// `ttlMs` and `wellKnown` are spread only when set, so a run without them passes exactly the pre-existing options.
+	// The originator's lift-time plan pick reads ITS OWN trusted set (`trustedVotersFor(query.from)`), handed per
+	// query below — not a shared global set. Inert under the default `shortest` policy, but it keeps the node-local
+	// shape (`selectPlan` is listed as a voter-trust consumer). `undefined` ⇒ no voter-trust model, no `wellKnown`.
+	const trustedVotersFor = consensus.trustedVotersFor
+	// Hoisted once: the per-lift options never change across queries (only the query does). `consensusMethod` and
+	// `ttlMs` are spread only when set, so a run without them passes exactly the pre-existing options.
 	const liftOptions: RunLiftOptions = {
 		contactPoints: scenario.consensus?.contactPoints ?? false,
 		nonCooperating,
 		...(consensusMethod ? { consensusMethod } : {}),
 		...(ttlMs !== undefined ? { ttlMs } : {}),
-		...(wiring.wellKnown ? { wellKnown: wiring.wellKnown } : {}),
 	}
 
 	const liftMetrics: ConsensusLiftMetrics[] = []
@@ -189,8 +193,10 @@ async function runConsensusQueries(
 		if (!outcome) {
 			continue // a circular origin on no cycle contributes no lift
 		}
-		// mutates network.balance on commit; contactPoints + nonCooperating turn on record-availability recovery
-		const result = await runLiftForOutcome(sim, network, outcome, query, liftOptions)
+		// mutates network.balance on commit; contactPoints + nonCooperating turn on record-availability recovery.
+		// Hand the originator its OWN trusted set for the lift-time pick (node-local), when a voter-trust model is on.
+		const liftOpts = trustedVotersFor ? { ...liftOptions, wellKnown: trustedVotersFor(query.from) } : liftOptions
+		const result = await runLiftForOutcome(sim, network, outcome, query, liftOpts)
 		if (result) {
 			liftMetrics.push(analyzeLift(events, result))
 		}
@@ -236,10 +242,10 @@ export function consensusConfigFor(scenario: SimScenario, network: Network, runS
 }
 
 /**
- * The full consensus wiring for a run: the base {@link ConsensusConfig} plus the voter-model layers the
- * sweep runner also needs to read back — the shared well-known set (so a lift's voter-aware pick matches the
- * scorer) and `planRefusalCount()`, the sum of the per-node cells the counting scorers accumulate into.
- * `consensusConfigFor` (the trace recorder) uses only `.config`; the sweep runner uses all three.
+ * The full consensus wiring for a run: the base {@link ConsensusConfig} (which now carries the per-node
+ * `trustedVotersFor` accessor when a voter-trust model is on) plus `planRefusalCount()`, the sum of the
+ * per-node cells the counting scorers accumulate into. `consensusConfigFor` (the trace recorder) uses only
+ * `.config`; the sweep runner also reads back `planRefusalCount()` and `config.trustedVotersFor`.
  */
 interface ConsensusWiring {
 	config: ConsensusConfig
@@ -250,8 +256,6 @@ interface ConsensusWiring {
 	 * `consensusWiring`'s closure, not in the rebuilt network).
 	 */
 	planRefusalCount(): number
-	/** The well-known entity set (only when `voterNomination === 'well-known'`); passed on to each lift. */
-	wellKnown?: Set<number>
 }
 
 /**
@@ -259,8 +263,10 @@ interface ConsensusWiring {
  * base config ({@link consensusConfigFromCompiled} — identity + refuser/non-relayer/silent ports) and layers
  * on the voter-model knobs:
  *
- * - **`voterNomination: 'well-known'`** — derive the well-known (high-degree) set, nominate the one hub as an
- *   off-route `[V]` referee (`nomineesFor`), and score plans voter-aware (`scorePlanFor`, one scorer per node).
+ * - **`voterNomination: 'well-known'`** — derive each node's trusted-voter list **at world setup**
+ *   (`trustedVotersForNetwork` in `scenario.ts`) and hand it to each node via `config.trustedVotersFor`;
+ *   nominate the node's own hub as an off-route `[V]` referee (`nomineesFor`), and score plans voter-aware
+ *   against the node's own set (`scorePlanFor`, one scorer per node). No runtime whole-graph read remains.
  * - **`stackedVoters > 0`** — staple that many obscure referees onto every plan **every** node folds into
  *   (`negotiatePlanFor`; see {@link stackingNegotiateFor} for why every node, not a subset) and **override**
  *   the scorer (`scorePlanFor`) with one that refuses (drops, `-Infinity`) any stacked plan, counting each
@@ -291,23 +297,32 @@ function consensusWiring(scenario: SimScenario, network: Network, compiled: Comp
 		}
 		return total
 	}
-	let wellKnown: Set<number> | undefined
+	// World setup, once per run: derive each node's trusted-voter list from the generated graph via the
+	// `scenario.ts` setup helper (NOT a runtime `wellKnownEntities(network, …)` read on the lift path), then hand
+	// each node its OWN copy through `config.trustedVotersFor`. Every voter-model consumer below reads that
+	// node-local accessor — the scorer, the nomination, the stacked-refusal gate — so no runtime decision reaches
+	// back into the global `Network` for voter trust.
+	// NOTE: recomputes the degree sequence every run (once, here, at setup). Fine for the small grids this tier
+	// runs; if a grid grows large, cache the setup derivation per network across runs instead of re-deriving it.
+	let trustedVotersFor: ((entityId: number) => Set<number>) | undefined
 	if (scenario.consensus?.voterNomination === 'well-known') {
-		// NOTE: recomputes the degree sequence every run (once, here). Fine for the small grids this tier runs;
-		// if a grid grows large, cache the well-known set per network across runs instead of re-deriving it.
-		wellKnown = wellKnownEntities(network, scenario.consensus?.wellKnownFraction ?? 0)
-		config.nomineesFor = makeNomineesFor(network, wellKnown, 'well-known')
-		config.scorePlanFor = () => voterAwareScorePlan(wellKnown!) // pure ranking, no counter
+		const trusted = trustedVotersForNetwork(network, scenario.consensus?.wellKnownFraction ?? 0)
+		trustedVotersFor = trusted.trustedVotersFor
+		config.trustedVotersFor = trusted.trustedVotersFor
+		config.nomineesFor = makeNomineesFor(trusted.hubFor, 'well-known')
+		config.scorePlanFor = (entityId) => voterAwareScorePlan(trusted.trustedVotersFor(entityId)) // node-local set; no counter
 	}
 	const stackedVoters = scenario.consensus?.stackedVoters ?? 0
 	if (stackedVoters > 0) {
 		config.negotiatePlanFor = stackingNegotiateFor(stackedVoters)
-		// Override any voter-aware scorer: each node's counting scorer still ranks lean plans voter-aware, but
-		// drops a stacked plan (returns -Infinity, which the originator's `rankPlans` filters out) and counts it
-		// into that node's own cell.
-		config.scorePlanFor = (entityId) => countingRefusalScorer(wellKnown ?? new Set(), cellFor(entityId))
+		// Override any voter-aware scorer: each node's counting scorer still ranks lean plans voter-aware against
+		// its OWN trusted set, but drops a stacked plan (returns -Infinity, which the originator's `rankPlans`
+		// filters out) and counts it into that node's own cell. No trusted set (no well-known model) ⇒ an empty
+		// set per node, so every obscure referee refuses — the pre-existing behaviour.
+		const trustedFor = trustedVotersFor ?? (() => new Set<number>())
+		config.scorePlanFor = (entityId) => countingRefusalScorer(trustedFor(entityId), cellFor(entityId))
 	}
-	return { config, planRefusalCount, wellKnown }
+	return { config, planRefusalCount }
 }
 
 /**

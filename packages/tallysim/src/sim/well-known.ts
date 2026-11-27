@@ -13,9 +13,12 @@
  * id), and makes "trusted voter" an observable property (a hub) rather than an injected label. If an
  * experiment ever needs *explicit* marking, that is a separate model change.
  *
- * Both pieces here are **pure** (network + fraction/policy in, data out) with no clock, network, or
- * harness wiring — that wiring (entity-id → node-name adaptation, handing the result to the harness) is
- * the next ticket's job.
+ * {@link wellKnownEntities} and {@link highestDegreeEntity} are **pure degree math** (network + fraction/set
+ * in, data out) — the one home for the "ties → lower id" determinism. They run at **world setup**:
+ * `trustedVotersForNetwork` (in `scenario.ts`) calls them once per run to build each node's trusted-voter
+ * list, which the consensus wiring then hands to each node. {@link makeNomineesFor} builds the per-node
+ * **runtime** nomination from a pre-resolved hub accessor — it never reads the graph, so a node's nomination
+ * is a node-local decision (docs/design.md § Node / manager boundary), not a payment-time whole-graph lookup.
  */
 
 import type { RefereeNomination } from 'tallynet/testing'
@@ -42,8 +45,13 @@ export function wellKnownEntities(network: Network, fraction: number): Set<numbe
 	return new Set(ranked.slice(0, count).map((entry) => entry.id))
 }
 
-/** The highest-degree entity among `candidates` (ties → lowest id), or `undefined` when the set is empty. */
-function highestDegreeEntity(network: Network, candidates: Set<number>): number | undefined {
+/**
+ * The highest-degree entity among `candidates` (ties → lowest id), or `undefined` when the set is empty. The
+ * hub-ranking primitive: a **world-setup** read of the graph's degree, called by `trustedVotersForNetwork`
+ * (`scenario.ts`) to resolve the one hub a node nominates. Exported so the degree math (and its tie-break)
+ * stays in this one module rather than being re-derived at the setup site.
+ */
+export function highestDegreeEntity(network: Network, candidates: Set<number>): number | undefined {
 	if (candidates.size === 0) {
 		return undefined
 	}
@@ -72,22 +80,25 @@ function highestDegreeEntity(network: Network, candidates: Set<number>): number 
 export type NominationPolicy = 'self' | 'well-known'
 
 /**
- * Build the `nomineesFor(entityId) => RefereeNomination[]` function a run hands the harness (the next
- * ticket adapts the entity-id key to the harness's node-name key). The output is `tallynet`'s
- * {@link RefereeNomination} shape, keyed by node **name** (`entityName(id)`), so a nominee folds into a
- * discovered plan as a `V` member exactly as a real participant nominating a referee would. Pure: it reads
- * only `network` (for the `well-known` hub) and `wellKnown`, and returns a fresh array per call.
+ * Build the per-node **runtime** nomination `nomineesFor(entityId) => RefereeNomination[]` the consensus
+ * wiring hands the harness (which adapts the entity-id key to the harness's node-name key). The output is
+ * `tallynet`'s {@link RefereeNomination} shape, keyed by node **name** (`entityName(id)`), so a nominee folds
+ * into a discovered plan as a `V` member exactly as a real participant nominating a referee would.
  *
- * - `self` ⇒ `() => []` (no referee; the node self-votes via the `selfVotes` knob, not via nomination).
- * - `well-known` ⇒ every id nominates the one hub {@link highestDegreeEntity} picks from `wellKnown`;
- *   when `wellKnown` is empty there is no hub to name, so every id nominates **nobody** (`[]`).
+ * It takes `hubFor`, a **pre-resolved** per-node hub accessor (built at world setup by
+ * `trustedVotersForNetwork`), rather than the graph itself — so the returned closure never reads the global
+ * `Network` at runtime: a node's nomination is a node-local decision. Returns a fresh array per call.
+ *
+ * - `self` ⇒ `() => []` (no referee; the node self-votes via the `selfVotes` knob, not via nomination). `hubFor`
+ *   is ignored.
+ * - `well-known` ⇒ node `id` nominates the one hub `hubFor(id)` names (its own set's highest-degree entity);
+ *   when that node's trusted set is empty `hubFor(id)` is `undefined`, so it nominates **nobody** (`[]`).
  *
  * `physical` is left to the harness default (a nominee gets a dial address so its vote can return), which
  * a `well-known` referee off the money path needs.
  */
 export function makeNomineesFor(
-	network: Network,
-	wellKnown: Set<number>,
+	hubFor: (entityId: number) => number | undefined,
 	policy: NominationPolicy,
 ): (entityId: number) => RefereeNomination[] {
 	// NOTE: a node's own self-vote is NOT a nomination — it is the `selfVotes` setup knob, which makes the
@@ -102,8 +113,11 @@ export function makeNomineesFor(
 			return () => []
 		}
 		case 'well-known': {
-			const hub = highestDegreeEntity(network, wellKnown)
-			return hub === undefined ? () => [] : (_id) => [{ name: entityName(hub) }]
+			// hubFor is resolved from the node's OWN trusted set at setup, so this reads a captured id, not the graph.
+			return (id) => {
+				const hub = hubFor(id)
+				return hub === undefined ? [] : [{ name: entityName(hub) }]
+			}
 		}
 		default: {
 			// Exhaustiveness guard: a new NominationPolicy value must add its own case here.

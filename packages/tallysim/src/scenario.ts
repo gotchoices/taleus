@@ -17,6 +17,7 @@ import type { SeededRandom } from 'tallynet/testing'
 import type { CapacityDistribution } from './distributions.js'
 import type { Network } from './model.js'
 import type { ConditionsSpec } from './sim/conditions.js'
+import { highestDegreeEntity, wellKnownEntities } from './sim/well-known.js'
 
 /**
  * Where a scenario's network comes from. **Either** a generator recipe (id + numeric structural params +
@@ -171,6 +172,44 @@ export interface ConsensusSpec {
 	 * the sim's 60_000 ms default. (`recoveryBaseMs` / `recoveryMaxMs` are left to a later scenarios ticket.)
 	 */
 	recoveryGiveupMs?: number
+}
+
+/**
+ * A node's view of who it trusts as voters — **world-setup output**. The manager derives this once from the
+ * generated graph ("as if handed out at birth"; see `docs/design.md` § Node / manager boundary) and hands each
+ * node its own copy; the node then reads that copy at runtime and never reaches back into the whole graph at
+ * payment time. Today every node's trusted list is the same global top-degree set (well-known-ness is measured
+ * from degree — see `wellKnownEntities`), so both accessors ignore the id and return the one shared value; the
+ * **per-node accessor is the interface that matters** — a node asks for *its own* list.
+ */
+export interface NodeTrustedVoters {
+	/** The set of entity ids node `entityId` trusts as voters (node-local; read at runtime, never the global graph). */
+	trustedVotersFor: (entityId: number) => Set<number>
+	/**
+	 * The single hub node `entityId` nominates under the `well-known` policy — the highest-degree entity in its
+	 * own trusted set (ties → lower id) — or `undefined` when that set is empty. Resolved once at setup, so the
+	 * runtime nomination reads a captured id, not the graph.
+	 */
+	hubFor: (entityId: number) => number | undefined
+}
+
+/**
+ * Derive the {@link NodeTrustedVoters} for a network at **world setup** from the well-known `fraction`: the top
+ * `round(fraction · entityCount)` entities by degree are the trusted set, and the highest-degree one is the
+ * nominated hub (both deterministic, ties → lower id; the degree math lives in `wellKnownEntities` /
+ * `highestDegreeEntity`, so the "ties → lower id" rule is not duplicated here). `fraction ≤ 0` (or an empty
+ * network) ⇒ an empty trusted set and no hub, which the voter-model consumers degrade on gracefully (every
+ * voter obscure, nobody nominated). This is the **one** place the trusted-voter derivation runs — the consensus
+ * runtime reads the handed-out accessor (`ConsensusConfig.trustedVotersFor`), never re-derives from the graph.
+ */
+export function trustedVotersForNetwork(network: Network, fraction: number): NodeTrustedVoters {
+	const wellKnown = wellKnownEntities(network, fraction)
+	const hub = highestDegreeEntity(network, wellKnown)
+	return {
+		// Same set / hub per node TODAY (single-set model); the accessors are the per-node interface that matters.
+		trustedVotersFor: (_entityId) => wellKnown,
+		hubFor: (_entityId) => hub,
+	}
 }
 
 /**
