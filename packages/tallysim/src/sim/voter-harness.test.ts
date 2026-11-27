@@ -193,7 +193,7 @@ describe('voter harness — a network split stays pending while cut off, then co
 			extraLinks: [[entityName(P0), entityName(B)], [entityName(A), entityName(B)]], // T1 (P0—B), T2 (A—B)
 			payload: { amount: String(amount) },
 		})
-		// Finite credit limits ⇒ no Infinity in the link intents ⇒ no sanitiseRecordIntents needed (see its docstring).
+		// Finite credit limits ⇒ no Infinity in the link intents (and the harness finite-ifies any at construction).
 
 		await sim.net.consensusNode(entityName(P0)).start(record)
 		// Drive past the code deadline (600_000 default) into the recovery regime while still split: neither voter

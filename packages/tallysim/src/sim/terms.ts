@@ -34,6 +34,16 @@ export interface LiftTerms {
 export const invertLiftTerms = (t: LiftTerms): LiftTerms => ({ capFwd: t.capBack, capBack: t.capFwd, amount: t.amount })
 
 /**
+ * A DAG-CBOR-encodable capacity. An `unlimited` tally reports `Infinity` from `capStockToFoil` /
+ * `capFoilToStock`, and DAG-CBOR (the `recordDigest` preimage the lift record signs) throws on `Infinity`.
+ * Finite-ifying at **construction** — where the harness builds each discovery link's intents — keeps every
+ * minted lift record CBOR-safe without any later sanitisation pass, and `capFwd ≥ amount` holds identically
+ * for `Number.MAX_SAFE_INTEGER` and `Infinity`, so discovery metrics are unchanged. The oracle/model keeps
+ * true `Infinity` on a separate path (`capacity.ts` graph view, the model's `stockCreditLimit`), untouched.
+ */
+export const finiteCap = (x: number): number => (Number.isFinite(x) ? x : Number.MAX_SAFE_INTEGER)
+
+/**
  * The capacity-aware discovery hooks: `tallynet`'s single-denomination defaults with the two capacity
  * checks overridden, so a node only forwards over — and a plan is only accepted on — hops whose forward
  * capacity covers the query amount. A node acting on its own local view, which also keeps the message

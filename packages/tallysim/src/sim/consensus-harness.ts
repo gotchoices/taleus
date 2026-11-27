@@ -4,22 +4,37 @@
  * virtual clock, read whether it committed / voided / stalled, and — on commit — move each tally's balance
  * along the route in the network model so the next query sees the changed capacity.
  *
- * It composes the three pieces this ticket adds: {@link selectPlan} (the originator's route preference),
- * {@link reconstructRoute} (invert the plan's anonymised nonces back to a concrete tally route), and the
- * `InMemoryNetwork` consensus harness the prereq wired on. See `docs/design.md` § Consensus simulation.
+ * It composes the pieces this ticket builds on: {@link selectPlan} (the originator's route preference),
+ * {@link reconstructRoute} (invert the plan's anonymised nonces back to a concrete tally route — now the
+ * manager/observer's booking helper, no longer the record builder), and `InMemoryNetwork.proceed` — the
+ * node-driven mint the originator signs for itself. See `docs/design.md` § Consensus simulation.
  *
- * ── Three details that are easy to get wrong ───────────────────────────────────────────────────────────
- * - **Members & voters.** Every entity on the route is a participant (`['P']`); the voter set (default the
- *   originator alone) additionally gets `['V']`, so a default lift settles on the originator's own vote (the
- *   voter model — a voter set of one). A circular lift lists the originator **once** in
- *   `members` though it sits on two links; `buildLift` resolves the route pairs regardless.
- * - **CBOR-safe link intents.** `recordDigest` DAG-CBOR-encodes `topology.links[*].intents`, and DAG-CBOR
- *   throws on `Infinity` — which an `unlimited`-capacity tally carries in `capFwd`/`capBack`. So, after
- *   `buildLift` and **before** `start`, every finite-ified copy of the lift record's link intents replaces a
- *   non-finite value with `Number.MAX_SAFE_INTEGER`. TallyNet never interprets terms, every node signs the
- *   same sanitised record, and nonces are keyed by `sessionCode`+`linkId` (independent of intent values), so
- *   this is safe and leaves settlement unaffected. Only this lift record is sanitised — never the shared
- *   discovery adjacency (that would break the pinned byte-identical discovery sweep).
+ * ── The node builds its own record (no god-view mint) ──────────────────────────────────────────────────
+ * The originator **node** mints and signs its own lift record from the plan it chose, via `net.proceed`
+ * (which calls the real `ConsensusNode.proceed`): the node mints the self-expiring transaction code off its
+ * OWN per-node clock+random, folds the chosen `plan.members` into the record, signs its `P`, and pushes. The
+ * harness no longer hands the node a finished record built from the whole graph (`buildLift` minted from
+ * global adjacency; that path is gone from here). The two god-view stand-ins this harness still owns are
+ * narrow and documented: picking the plan for the node (until a node-local scorer is wired) and, below,
+ * annotating the chosen plan's voters + contact points.
+ *
+ * ── Two details that are easy to get wrong ─────────────────────────────────────────────────────────────
+ * - **Members & voters.** A discovered plan's members are the route participants (`['P']`), origin-first. The
+ *   voter set (default the originator alone) is annotated `['V']` **node-locally here** — the voters ARE plan
+ *   members the node marks, not a manager-supplied list; `feat`-ticket 6.64's discovery nominations will
+ *   supply this set organically, and until then the harness marks it (the `options.voters` stopgap). So a
+ *   default lift settles on the originator's own vote (a voter set of one). `mintRecord` throws on an empty
+ *   voter set, so the self-vote mark is mandatory. A circular lift lists the originator **once** in `members`
+ *   though it sits on two links; `mintRecord`'s modular link formula resolves the ring regardless.
+ * - **Contact points are a caller choice.** With `contactPoints`, the origin and every voter are stamped a
+ *   `physical` dial address (in name space, before `net.proceed` translates to keys) so a member stranded by
+ *   an interior non-relayer can pull the settled record from one of them. The origin is ALSO stamped (without
+ *   `contactPoints`) when the plan carries an off-route `['V']` referee, whose vote rides no link and can only
+ *   return over a contact point — matching the god-view `mintFromPlan`, which stamped the origin physical
+ *   unconditionally for that reason. WITHOUT either, no member is physical, so a straight line cannot route
+ *   around a refuser and the cut-off members stay `pending` — the behaviour the abandonment tests pin.
+ *   `net.proceed`'s own translation adds NO originator contact, so this stamping is the only source of contact
+ *   points on the node-driven path.
  * - **`pending` is now only the dead-voter outcome.** A lift stays `'pending'` only when a voter majority never
  *   hears the record: the sole/needed voter is cut off (a dropped push to it, a sleeping voter), so it never
  *   votes, and the one reachable member is a pure participant that never self-voids on an incomplete set. Its
@@ -41,17 +56,15 @@
  *   protocol's own `record-pulled` / `recovery-tick` trace events instead.
  */
 
-import { MemberTypes, type ConsensusMethod, type MemberType, type TrxRecord } from 'tallynet'
-import type { LiftMemberSpec } from 'tallynet/testing'
+import { DEFAULT_CONSENSUS_METHOD, MemberTypes, type ConsensusMethod, type DependentMember, type MemberType, type Plan, type UniQuery } from 'tallynet'
 import { applyLiftToBalance } from '../capacity.js'
 import type { Network } from '../model.js'
 import type { QueryOutcome, QuerySpec, SimNetwork } from './harness.js'
-import { entityName, linkIdForTally } from './naming.js'
+import { entityName } from './naming.js'
 import { type PlanPolicy, selectPlan } from './plan-select.js'
 import { reconstructRoute } from './route.js'
 import type { LiftTerms } from './terms.js'
 
-const PART: MemberType = MemberTypes.participant
 const VOTER: MemberType = MemberTypes.voter
 
 /** The settled result of driving one lift: the codes, the concrete route, the amount, and the outcome. */
@@ -133,39 +146,58 @@ export async function runLiftForOutcome(
 	const voters = new Set(options?.voters ?? [route[0]])
 	const onRoute = new Set(route)
 	for (const voter of voters) {
-		// A voter off the route is never emitted as a member (liftMembers walks the route), so it would
-		// silently carry no voter role — leaving the lift with too few (possibly zero) voters and a
-		// confusing `pending`. Fail loudly instead; the voter set must be a subset of the route.
+		// A voter off the route is never a plan member, so marking it `['V']` below would find no member to
+		// mark — leaving the lift with too few (possibly zero) voters and a confusing `pending`. Fail loudly
+		// instead; the voter set must be a subset of the route.
 		if (!onRoute.has(voter)) {
 			throw new Error(`runLiftForOutcome: voter ${voter} is not on the route [${route.join(', ')}]`)
 		}
 	}
-	const { record, transactionCode } = net.buildLift({
-		members: liftMembers(route, voters, options?.contactPoints ?? false),
-		route: route.map(entityName),
-		routeLinkIds: tallyPath.map(linkIdForTally),
-		// Reuse the discovery session; let buildLift mint the transaction code off the shared seeded random.
-		sessionCode: outcome.sessionCode,
-		// A STRING amount: DAG-CBOR rejects a bigint/number caveat on the payload; a string round-trips cleanly.
-		payload: { amount: String(q.amount) },
-		// Omitted ⇒ buildLift's DEFAULT_CONSENSUS_METHOD (1/2); a raised threshold can leave a split set pending.
-		method: options?.consensusMethod,
-		// Omitted ⇒ buildLift's 600_000 ms default; the spread keeps the no-ttl path byte-identical.
-		...(options?.ttlMs !== undefined ? { ttlMs: options.ttlMs } : {}),
-	})
-	sanitiseRecordIntents(record)
 
-	// The one drive to idle fires EVERY live timer — the protocol's own deadline one-shot and its periodic
+	// Annotate the chosen plan node-locally: mark each voter's own `['P']` member `['V']` (origin included by
+	// default), and — only with `contactPoints` — stamp the origin + every voter a `physical` dial address so a
+	// member stranded by an interior non-relayer can pull the settled record from one of them. The members stay
+	// NAME-keyed (`net.proceed` translates to keys); a voter/contact mark on an already-marked member is skipped
+	// so a `['P','V']` member (e.g. a circular origin) is never duplicated. This is the voter-set + contact-point
+	// god-view stand-in until 6.64's discovery nominations supply the voter set organically.
+	const originName = entityName(route[0])
+	const voterNames = new Set([...voters].map(entityName))
+	const contactPoints = options?.contactPoints ?? false
+	// An off-route referee (`['V']`-only, from a discovery nomination) rides no lift link, so its vote can only
+	// return to the originator over a contact point. Give the originator one whenever the plan carries such a
+	// referee — mirroring the god-view `mintFromPlan`, which stamped the originator physical unconditionally for
+	// exactly this reason — on top of the explicit `contactPoints` request. The referee-free abandonment tests
+	// (`contactPoints: false`, no referee) keep an unreachable originator, so their stranded members stay pending.
+	const hasReferee = plan.members.some((m) => m.types.includes(VOTER) && !m.types.includes(MemberTypes.participant))
+	const originContact = contactPoints || hasReferee
+	const planToDrive: Plan<LiftTerms, unknown> = {
+		...plan,
+		members: plan.members.map((member) => markMember(member, originName, voterNames, originContact, contactPoints)),
+	}
+
+	// Reconstruct the originator's query: `net.proceed`/`mintRecord` read only `sessionCode`, `method` (and the
+	// optional `liftContract`) off it; the target/intents/maxDepth round-trip the discovery shape for realism.
+	const query: UniQuery<LiftTerms> = {
+		target: { address: { key: entityName(q.to) } },
+		sessionCode: outcome.sessionCode,
+		intents: { L: { capFwd: 0, capBack: 0, amount: q.amount } },
+		maxDepth: q.depth,
+		// Omitted ⇒ DEFAULT_CONSENSUS_METHOD (1/2); a raised threshold can leave a split voter set pending.
+		method: options?.consensusMethod ?? DEFAULT_CONSENSUS_METHOD,
+	}
+
+	// The originator NODE mints + signs its own record (self-expiring code off its own clock+random) and pushes.
+	// The one drive to idle then fires EVERY live timer — the protocol's own deadline one-shot and its periodic
 	// recovery-loop ticks included — so the protocol self-recovers here: a member an interior non-relayer cut
 	// off from the commit push pulls the evidence from a reachable contact point/link-neighbour on its recovery
-	// loop, and a silent or split lift voids by its own deadline. The simulator drives no pull of its own
-	// (recovery moved into the protocol by `tallynet-stalled-recovery`).
-	await net.consensusNode(entityName(route[0])).start(record)
+	// loop, and a silent or split lift voids by its own deadline. The simulator drives no pull of its own.
+	const record = await net.proceed(originName, query, planToDrive, { amount: String(q.amount) }, options?.ttlMs !== undefined ? { ttlMs: options.ttlMs } : undefined)
 	await net.clock.runUntilIdle()
+	const transactionCode = record.transactionCode
 
 	// Read the settlement off the originator, then move money on a commit — the money-move keys off the
-	// originator's own view, as the discovery-only path did.
-	const settled = await net.consensusNode(entityName(route[0])).outcome(transactionCode)
+	// originator's own view, via the observer's reconstructed route (not the record the node built).
+	const settled = await net.consensusNode(originName).outcome(transactionCode)
 	if (settled === 'commit') {
 		settleRoute(network, route, tallyPath, q.amount)
 	}
@@ -218,49 +250,31 @@ async function countCommitted(
 }
 
 /**
- * The lift's members: each distinct entity on the route once, as a participant; an entity in `voters`
- * additionally carries the voter role. Order follows first appearance on the route (the originator first),
- * which is deterministic. A circular route's repeated originator is emitted once. With `contactPoints`, the
- * originator and every voter also publish a `physical` dial address, so a member stranded by an interior
- * non-relayer can pull the settled record from one of them on the protocol's recovery loop.
+ * Annotate one NAME-keyed plan member for the node-driven mint: add the voter role when the member is in the
+ * voter set (`voterNames`, by node name) and does not already carry it, and stamp a `physical` dial address
+ * when it lacks one and is either the origin with `originContact` or a voter with `voterContact`. Returns the
+ * member unchanged (same reference) when nothing applies, and a shallow copy otherwise, so an already-`['P','V']`
+ * member (a circular origin, or a referee already `['V']`) is never duplicated. A referee's own `physical`
+ * (from its nomination) rides through untouched. The keys are still names here — `net.proceed` translates them.
  */
-function liftMembers(route: number[], voters: Set<number>, contactPoints: boolean): LiftMemberSpec[] {
-	const members: LiftMemberSpec[] = []
-	const seen = new Set<number>()
-	for (const id of route) {
-		if (seen.has(id)) {
-			continue
-		}
-		seen.add(id)
-		const physical = contactPoints && (id === route[0] || voters.has(id))
-		members.push({ name: entityName(id), roles: voters.has(id) ? [PART, VOTER] : [PART], ...(physical ? { physical: true } : {}) })
+function markMember(
+	member: DependentMember,
+	originName: string,
+	voterNames: Set<string>,
+	originContact: boolean,
+	voterContact: boolean,
+): DependentMember {
+	const isOrigin = member.address.key === originName
+	const isVoter = voterNames.has(member.address.key)
+	const wantPhysical = (isOrigin && originContact) || (isVoter && voterContact)
+	let out = member
+	if (isVoter && !out.types.includes(VOTER)) {
+		out = { ...out, types: [...out.types, VOTER] }
 	}
-	return members
-}
-
-/**
- * Rewrite every lift link's intents to a CBOR-safe finite copy in place, replacing a non-finite capacity
- * (an `unlimited` tally's `Infinity`) with `Number.MAX_SAFE_INTEGER`. Done before signing: DAG-CBOR throws
- * on `Infinity`, and the signed preimage encodes these intents (see the module header).
- */
-function sanitiseRecordIntents(record: TrxRecord<LiftTerms, unknown>): void {
-	for (const nonce of Object.keys(record.topology.links)) {
-		record.topology.links[nonce].intents = sanitiseIntents(record.topology.links[nonce].intents)
-	}
-}
-
-/** A finite-ified copy of one link's per-code terms (non-finite → `Number.MAX_SAFE_INTEGER`). */
-function sanitiseIntents(intents: Record<string, LiftTerms>): Record<string, LiftTerms> {
-	const out: Record<string, LiftTerms> = {}
-	for (const [code, terms] of Object.entries(intents)) {
-		out[code] = { capFwd: cborSafe(terms.capFwd), capBack: cborSafe(terms.capBack), amount: cborSafe(terms.amount) }
+	if (wantPhysical && !out.physical) {
+		out = { ...out, physical: `dial:${member.address.key}` }
 	}
 	return out
-}
-
-/** A DAG-CBOR-encodable number: a finite value unchanged, a non-finite one replaced with the max safe int. */
-function cborSafe(value: number): number {
-	return Number.isFinite(value) ? value : Number.MAX_SAFE_INTEGER
 }
 
 /**

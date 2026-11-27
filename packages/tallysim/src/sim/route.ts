@@ -14,16 +14,19 @@
  * non-contiguous walk is a bug in this tier, not an input to tolerate — fail loudly.
  */
 
-import { makeNonce } from 'tallynet'
-import type { Plan } from 'tallynet'
+import { makeNonce, MemberTypes } from 'tallynet'
+import type { DependentMember, Plan } from 'tallynet'
 import type { Network } from '../model.js'
 import type { QueryOutcome } from './harness.js'
-import { linkIdForTally } from './naming.js'
+import { entityName, linkIdForTally } from './naming.js'
 import type { LiftTerms } from './terms.js'
+
+const PART = MemberTypes.participant
+const VOTER = MemberTypes.voter
 
 /** A reconstructed lift route: the tally index crossed at each hop, and the entity-id path `[from, …, to]`. */
 export interface LiftRoute {
-	/** The tally index of each hop, in order. Length = `route.length − 1`. Feeds `routeLinkIds`. */
+	/** The tally index of each hop, in order. Length = `route.length − 1`. The observer's booking path (money-move + counts). */
 	tallyPath: number[]
 	/** The entity ids the route visits, `[from, …, to]`. A circular lift has `route[0] === route[last]`. */
 	route: number[]
@@ -73,6 +76,15 @@ function buildNonceToTally(network: Network, sessionCode: string): Map<string, n
  * through `origin` and encode it as a one-plan outcome whose `path` nonces are this `sessionCode`'s, ready
  * for {@link reconstructRoute} + {@link runLiftForOutcome}. Returns `undefined` when `origin` is on no cycle.
  *
+ * The plan carries real `members` in ring order — `origin` as `[P,V]` (participant + the self-vote stopgap),
+ * every other ring entity as `[P]` — because the node-driven mint (`net.proceed` → `mintRecord`) folds
+ * `plan.members` straight into the record and throws on an empty participant or voter set. A discovered linear
+ * plan gets these members from discovery's return trip; a manager-built ring has no discovery return trip, so
+ * this stand-in supplies them directly (a legitimate god-view: the manager wiring the clearing route until
+ * `feat-tallysim-clearing-discovery` lands a real cycle finder). Members are walked in the same order as the
+ * cycle tallies so `mintRecord`'s modular link formula (`participant i → participant (i+1) mod n`) lines each
+ * path link up with its endpoints.
+ *
  * Real **clearing discovery** — a node *finding* a cycle back to itself over the decentralised protocol — is
  * deferred (`feat-tallysim-clearing-discovery`). Constructing the ring straight from the graph the simulator
  * already holds is the stand-in, so the circular *consensus* path (and "a ring routes around a non-relayer")
@@ -85,7 +97,17 @@ export function buildCircularOutcome(network: Network, sessionCode: string, orig
 		return undefined
 	}
 	const path = cycle.map((tally) => ({ nonce: makeNonce(sessionCode, linkIdForTally(tally)), intents: {} }))
-	return { sessionCode, plans: [{ path, members: [] }], found: true }
+	const members: DependentMember[] = [{ types: [PART, VOTER], address: { key: entityName(origin) } }]
+	let current = origin
+	for (const tally of cycle) {
+		const { stock, foil } = network.tallies[tally]
+		const next = stock === current ? foil : stock
+		if (next !== origin) {
+			members.push({ types: [PART], address: { key: entityName(next) } })
+		}
+		current = next
+	}
+	return { sessionCode, plans: [{ path, members }], found: true }
 }
 
 /** One incident edge as an entity sees it: the tally index crossed and the entity on the far end. */

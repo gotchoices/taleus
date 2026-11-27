@@ -602,14 +602,76 @@ export class InMemoryNetwork<TTerms, TPayload> {
 	}
 
 	/**
-	 * Translate a discovery NAME-keyed plan into ed25519-key space (every `member.address.key` and every
-	 * `dependsOn` address is a node name a real `discover` emitted), and stamp the originator a `physical`
-	 * contact point when it lacks one — so a voter-only referee, which rides no lift link, can still
-	 * return its vote to the originator (docs/design.md § Contact points). The referee's own `physical`
-	 * rides through from its nomination; path nonces are left untouched (they are session-salted, already
-	 * equal to the consensus link nonces, and carry no name/key).
+	 * Node-driven sibling of {@link mintFromPlan}: the originator **node** mints and signs its OWN lift record
+	 * from the plan it chose, via {@link ConsensusNode.proceed} — no manager god-view mint from the global
+	 * adjacency. It (a) copies each plan participant's OWN discovery-session nonce→linkId map into its consensus
+	 * map ({@link populateNodeLocalNonceMaps} — node-local resolution, replacing {@link populateNonceMaps}'s
+	 * re-derivation from the whole graph); (b) translates the plan's member keys (and `dependsOn` addresses)
+	 * from discovery NAME space into ed25519-key space **without** stamping any originator contact point (the
+	 * caller stamps `physical` on the members it wants reachable, in name space, before calling — so contact
+	 * points are a deliberate caller choice, not an unconditional god-view artifact); then (c) calls the
+	 * originator's {@link ConsensusNode.proceed}, which mints the self-expiring transaction code off that node's
+	 * OWN clock+random and returns the merged record (read `record.transactionCode`). Drive the clock after.
+	 *
+	 * Settlement does not depend on the nonce map — `ourLinks` resolves our links by member key and treats the
+	 * real linkId as optional — so a lift driven on a sim that never ran this session's discovery (an empty
+	 * node-local map) still settles; the map is populated for realism / the resource context only.
 	 */
-	private translatePlanToKeys(originatorName: string, plan: Plan<TTerms, TPayload>): Plan<TTerms, TPayload> {
+	async proceed(
+		originatorName: string,
+		query: UniQuery<TTerms>,
+		plan: Plan<TTerms, TPayload>,
+		payload: TPayload,
+		opts?: { ttlMs?: number },
+	): Promise<TrxRecord<TTerms, TPayload>> {
+		this.requireConsensus()
+		await this.populateNodeLocalNonceMaps(plan, query.sessionCode)
+		const translated = this.translatePlanToKeys(originatorName, plan, { stampOriginatorContact: false })
+		return this.consensusNode(originatorName).proceed({
+			plan: translated,
+			query,
+			payload,
+			...(opts?.ttlMs !== undefined ? { ttlMs: opts.ttlMs } : {}),
+		})
+	}
+
+	/**
+	 * Populate each plan participant's consensus nonce→linkId map from that node's OWN discovery-session map
+	 * (node-local, not the whole-graph re-derivation of {@link populateNonceMaps}). The discovery store's map
+	 * and the consensus map share one key space — both key by `makeNonce(sessionCode, linkId)`, session-salted
+	 * and carrying no name/key — so an entry drops straight in. `getNonceToLinkMap` returns a superset of this
+	 * lift's links (every nonce the node minted that session); the extras are harmless. A node that did not run
+	 * this session's discovery contributes an empty map, which is fine (see {@link proceed}). The plan is still
+	 * NAME-keyed here (pre-translation), so `member.address.key` is the node name.
+	 */
+	private async populateNodeLocalNonceMaps(plan: Plan<TTerms, TPayload>, sessionCode: string): Promise<void> {
+		for (const member of plan.members) {
+			const name = member.address.key
+			const store = this.storeByName.get(name)
+			const target = this.nonceToLinkIdByName.get(name)
+			if (!store || !target) {
+				continue
+			}
+			Object.assign(target, await store.getNonceToLinkMap(sessionCode))
+		}
+	}
+
+	/**
+	 * Translate a discovery NAME-keyed plan into ed25519-key space (every `member.address.key` and every
+	 * `dependsOn` address is a node name a real `discover` emitted). With `stampOriginatorContact` (the default,
+	 * for {@link mintFromPlan}'s god-view mint) the originator is given a `physical` contact point when it lacks
+	 * one — so a voter-only referee, which rides no lift link, can still return its vote to the originator
+	 * (docs/design.md § Contact points). The node-driven {@link proceed} passes `false`: it (through its caller)
+	 * stamps contact points deliberately in name space, so the translation must not add one of its own. The
+	 * referee's own `physical` rides through from its nomination; path nonces are left untouched (they are
+	 * session-salted, already equal to the consensus link nonces, and carry no name/key).
+	 */
+	private translatePlanToKeys(
+		originatorName: string,
+		plan: Plan<TTerms, TPayload>,
+		opts?: { stampOriginatorContact?: boolean },
+	): Plan<TTerms, TPayload> {
+		const stampOriginatorContact = opts?.stampOriginatorContact ?? true
 		const originatorKey = this.memberKeyFor(originatorName)
 		const members: DependentMember[] = plan.members.map((member) => {
 			const key = this.memberKeyFor(member.address.key) // member.address.key is a NAME
@@ -618,7 +680,7 @@ export class InMemoryNetwork<TTerms, TPayload> {
 				address: { key },
 				...(member.dependsOn ? { dependsOn: member.dependsOn.map((address) => ({ key: this.memberKeyFor(address.key) })) } : {}),
 			}
-			if (key === originatorKey && !translated.physical) {
+			if (stampOriginatorContact && key === originatorKey && !translated.physical) {
 				translated.physical = `dial:${originatorName}`
 			}
 			return translated

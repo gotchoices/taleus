@@ -27,9 +27,10 @@ function netPosition(network: Network, entity: number): number {
 const CONSENSUS = { identitySeed: 7 }
 
 /**
- * A line `0 - 1 - … - (n-1)`, one tally per consecutive pair, with **finite** symmetric credit limits.
- * Finite on purpose: an `Infinity` credit limit would make the lift record's link intents carry a non-finite
- * number, which DAG-CBOR record signing rejects (see the sibling ticket's CBOR-sanitise fix).
+ * A line `0 - 1 - … - (n-1)`, one tally per consecutive pair, with symmetric credit limits (default finite).
+ * An `Infinity` credit limit is finite-ified to `Number.MAX_SAFE_INTEGER` where the harness builds each
+ * discovery link's intents (`finiteCap`), so the signed lift record never carries a DAG-CBOR-rejecting
+ * non-finite number — see the Infinity-capacity test below.
  */
 function line(n: number, limit = 1000): Network {
 	const tallies: Tally[] = []
@@ -227,7 +228,7 @@ describe('runLiftForOutcome — discovery + consensus end to end', () => {
 		expect(network.tallies[0].balance).toBe(-1000) // the zero-capacity parallel tally is untouched
 	})
 
-	it('Infinity-capacity route commits (proves the link intents are CBOR-sanitised before signing)', async () => {
+	it('Infinity-capacity route commits (proves unlimited capacity is a finite sentinel at construction)', async () => {
 		const network = line(3, Infinity) // unlimited credit both sides
 		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, CONSENSUS)
 		const q: QuerySpec = { from: 0, to: 2, amount: 5, depth: 3 }
@@ -235,9 +236,9 @@ describe('runLiftForOutcome — discovery + consensus end to end', () => {
 		expect(outcome.found).toBe(true)
 
 		const result = await runLiftForOutcome(sim, network, outcome, q)
-		expect(result?.outcome).toBe('commit') // would throw at digest time without the Infinity sanitisation
+		expect(result?.outcome).toBe('commit') // would throw at digest time if Infinity reached the signed link intents
 		expect(network.tallies[0].balance).toBe(-5) // balance moved by the amount
-		expect(network.tallies[0].stockCreditLimit).toBe(Infinity) // the limit stays Infinity
+		expect(network.tallies[0].stockCreditLimit).toBe(Infinity) // the model keeps true Infinity; only the discovery link carries the MAX_SAFE_INTEGER sentinel
 	})
 
 	it('determinism: the same scenario twice yields identical LiftResults and byte-identical networks', async () => {
@@ -272,7 +273,14 @@ describe('runLiftForOutcome — discovery + consensus end to end', () => {
 		const base = await runQuery(sim, q) // mints a real session code (its plans may be empty)
 		const outcome: QueryOutcome = {
 			sessionCode: base.sessionCode,
-			plans: [{ path: [0, 1, 2].map((i) => ({ nonce: makeNonce(base.sessionCode, linkIdForTally(i)), intents: {} })), members: [] }],
+			plans: [
+				{
+					path: [0, 1, 2].map((i) => ({ nonce: makeNonce(base.sessionCode, linkIdForTally(i)), intents: {} })),
+					// Real members in ring order: the node-driven mint folds plan.members into the record and throws
+					// on an empty participant/voter set. The harness marks origin (route[0]) the sole voter by default.
+					members: [0, 1, 2].map((e) => ({ types: [PART], address: { key: String(e) } })),
+				},
+			],
 			found: true,
 		}
 

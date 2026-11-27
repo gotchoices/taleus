@@ -57,7 +57,7 @@ import { drawAmount, drawPaymentPair } from '../workload.js'
 import { type ConditionsSpec, compileConditions } from './conditions.js'
 import { signerForSeed, simVerifier } from './identity.js'
 import { entityId, entityName, linkIdForTally } from './naming.js'
-import { type LiftTerms, invertLiftTerms, makeCapacityHooks } from './terms.js'
+import { type LiftTerms, finiteCap, invertLiftTerms, makeCapacityHooks } from './terms.js'
 
 /** The single lift intent code this tier negotiates (single-denomination; multi-denomination is later work). */
 const LIFT_CODE = 'L'
@@ -203,7 +203,9 @@ export function buildSimNetwork(
 		id: linkIdForTally(index),
 		node1: entityName(tally.stock),
 		node2: entityName(tally.foil),
-		intents: { [LIFT_CODE]: { capFwd: capStockToFoil(tally), capBack: capFoilToStock(tally), amount: 0 } },
+		// finiteCap: an `unlimited` tally's Infinity capacity becomes MAX_SAFE_INTEGER here, at construction, so
+		// every lift record minted from this graph is DAG-CBOR-safe to sign without any later sanitisation pass.
+		intents: { [LIFT_CODE]: { capFwd: finiteCap(capStockToFoil(tally)), capBack: finiteCap(capFoilToStock(tally)), amount: 0 } },
 	}))
 	const graph: NetworkGraph<LiftTerms> = { nodes, links }
 

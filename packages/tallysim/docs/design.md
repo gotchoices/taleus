@@ -493,20 +493,26 @@ keying read — is preserved). But **outcome metrics are not invariant across th
 candidates by nonce (`discovery/participant.ts`), nonces derive from the session code, so moving the code bytes
 reshuffles candidate exploration order and a bounded search finds a different (still valid, still oracle-confirmed
 ⊆) route set — so per-seed found/commit/void counts shift. The checked-in experiment CSVs are therefore stale and
-are regenerated against current HEAD by ticket 6.67, not by the split. (The manager helpers `buildLift` /
-`mintFromPlan` draw from a separate manager stream seeded directly by `baseSeed` — transitional, until `buildLift`
-leaves the runtime path.)
+are regenerated against current HEAD by ticket 6.67, not by the split. (The remaining manager helpers `buildLift` /
+`mintFromPlan` draw from a separate manager stream seeded directly by `baseSeed`; they are no longer on the runtime
+lift path — the end-to-end runner mints each record through the node's own `proceed` off that node's own stream —
+and survive only as hostile-actor / unit fixtures.)
 
 **What legitimately stays god-view.** The **oracle** (ground truth — it is *meant* to see everything), the
 **metrics** the manager aggregates, **fault injection** in the transport/resource layers, and the
 **hostile-actor** tests that god-mint forged records to attack a real node's defences. These are manager
 concerns, not node runtime.
 
-**The two god-view stand-ins, clearly labelled.** Until their decentralised replacements land, two pieces are
+**The god-view stand-ins, clearly labelled.** Until their decentralised replacements land, a few pieces are
 manager-supplied setup handed *to* a node, never a node reaching out: the **circular-lift plan**
 (`buildCircularOutcome` builds the shortest cycle from the graph and hands it to the originator as a plan —
-replaced by `feat-tallysim-clearing-discovery`), and the **trace/viewer de-anonymisation** (`deanonymise.ts`
-inverts nonces over the whole graph to *display* a run — an observer concern, not a node decision).
+replaced by `feat-tallysim-clearing-discovery`); the **voter-set + contact-point annotation** on a chosen plan
+(`runLiftForOutcome` marks the originator's own route members `['V']` and, when asked, stamps contact points,
+then the node mints from that annotated plan via `proceed` — a stopgap until ticket 6.64's discovery nominations
+emit the `['V']` members organically, the originator being the default sole voter in the meantime); the
+**plan choice** the harness makes for the node (until a node-local scorer replaces it); and the **trace/viewer
+de-anonymisation** (`deanonymise.ts` inverts nonces over the whole graph to *display* a run — an observer
+concern, not a node decision).
 
 The sections below describe each tier's mechanism against this boundary; where a mechanism is still being
 migrated onto it, the implement tickets (`6.61`–`6.67`) name the gap.
@@ -537,8 +543,10 @@ node name back to an entity id through `entityId`.
 ### Capacity equality with the oracle (the correctness anchor)
 
 Each tally becomes one discovery link with `node1 = entityName(stock)`, `node2 = entityName(foil)`,
-carrying one `'L'` intent whose terms are `{ capFwd: capStockToFoil(t), capBack: capFoilToStock(t),
-amount: 0 }` — computed from the **same** `capacity.ts` helpers the oracle's graph view uses.
+carrying one `'L'` intent whose terms are `{ capFwd: finiteCap(capStockToFoil(t)), capBack:
+finiteCap(capFoilToStock(t)), amount: 0 }` — computed from the **same** `capacity.ts` helpers the oracle's
+graph view uses, with `finiteCap` mapping an `unlimited` tally's `Infinity` to `Number.MAX_SAFE_INTEGER` at
+construction so no minted lift record ever carries a DAG-CBOR-rejecting `Infinity` (see § Driving the lift).
 `InMemoryNetwork` produces the reverse (`node2 → node1`) view via `invertLiftTerms` (swap the two directed
 capacities). So a node `u`'s forward view of a link to neighbour `v` has `capFwd = cap(u→v)`, identical to
 the oracle's directed edge `u→v`. The node policy (`sim/terms.ts`, `makeCapacityHooks`) overrides only the
@@ -549,9 +557,10 @@ hop (and rejects an empty path — a payment's originator is never the payee her
 **rides on the query**, never a closure, so one reused network serves many queries at different amounts.
 
 Because every protocol hop maps onto an oracle directed edge with identical capacity, **every route the
-protocol returns is one the oracle confirms** — `found ⊆ oracle` at matched depth. `Infinity` capacity
-(unlimited credit) compares and inverts correctly and is never serialised here, so CBOR's `Infinity`
-rejection does not apply.
+protocol returns is one the oracle confirms** — `found ⊆ oracle` at matched depth. An `unlimited` credit's
+capacity is carried as the finite `Number.MAX_SAFE_INTEGER` sentinel (above), which compares and inverts
+identically to `Infinity` for `capFwd ≥ amount`, so the result set is unchanged and CBOR's `Infinity`
+rejection never arises.
 
 ### Rounds ↔ hops: one round per level, `maxDepth = L`
 
@@ -765,31 +774,49 @@ bug in this tier, not an input to tolerate.
 
 ### Driving the lift
 
-`runLiftForOutcome(sim, network, outcome, q, options?)` assembles a `LiftSpec` from `tallyPath` + `route` +
-`q.amount` and drives it:
+`runLiftForOutcome(sim, network, outcome, q, options?)` annotates the chosen `plan`, hands it to the originator
+**node** to mint and sign for itself (`net.proceed`), and drives the clock. The node builds its own record — the
+manager no longer forges one from the whole graph:
 
-- **Members & voters.** Every distinct entity on the route is a participant (`['P']`); the voter set (default
-  `[route[0]]`, the originator) additionally gets `['V']`, so a default lift settles on the originator's own vote
-  — the voter model, a voter set of one. A circular lift (`route[0] === route[last]`) lists
-  the originator **once** in `members` though it sits on two links; `buildLift` resolves the route pairs anyway.
-- **Exact tally selection.** `routeLinkIds: tallyPath.map(linkIdForTally)` picks the *discovery-chosen* tally at
-  each hop, not merely the first edge to the neighbour — essential when a pair holds parallel tallies and only
-  one carried the capacity the search used.
-- **Codes.** The discovery `sessionCode` is reused; `buildLift` mints the transaction code off the shared seeded
-  random, so the whole discovery+consensus pass is deterministic for a given query sequence.
+- **The node mints its own record.** `net.proceed(originatorName, query, plan, payload, { ttlMs? })` calls the real
+  `ConsensusNode.proceed`: the originator node mints the self-expiring transaction code off **its own** per-node
+  clock+random, folds `plan.members` into the record (`mintRecord`, reusing the query's `sessionCode`), signs its
+  `P`, and pushes. No god-view `buildLift` on the runtime path. `net.proceed` first translates the plan's members
+  from discovery NAME space into ed25519-key space (a sim artifact: discovery keys members by node name, consensus
+  by member key) and returns the merged record (read `record.transactionCode`).
+- **Members & voters (node-local mark).** A discovered plan's members are the route participants (`['P']`),
+  origin-first. The harness marks the voter set (default `[route[0]]`, the originator) `['V']` on their own plan
+  members — the voters ARE plan members the node annotates, not a manager-built list — so a default lift settles on
+  the originator's own vote (a voter set of one). `mintRecord` throws on an empty voter set, so the self-vote mark
+  is mandatory. This is the stopgap until ticket 6.64's discovery nominations emit the `['V']` members organically.
+  A circular lift lists the originator **once** in `members` though it rides two links; `mintRecord`'s modular link
+  formula (`participant i → participant (i+1) mod n`) resolves the ring.
+- **Node-local nonce resolution.** Before minting, `net.proceed` copies each participant's **own** discovery-session
+  `nonceToLinkId` map (from that node's store) into its consensus map — node-local, replacing the old re-derivation
+  from the whole graph. Settlement does not depend on it (`ourLinks` resolves our links by member key and treats the
+  real link id as optional), so a lift driven on a second sim that never ran this session's discovery still settles
+  with an empty map; the copy is for realism / the resource context. The discovery-chosen tally at each hop is now
+  selected by the plan path's own nonce (which the record carries), not a manager-supplied `routeLinkIds` — so a
+  pair of parallel tallies still resolves to the one the search used.
 - **Payload.** `{ amount: String(q.amount) }` — a **string**, because DAG-CBOR rejects a bigint/number caveat on
   the covered payload.
-- **CBOR-safe link intents (load-bearing).** `recordDigest` DAG-CBOR-encodes `topology.links[*].intents`, and
-  DAG-CBOR **throws on `Infinity`** — which an `unlimited`-capacity tally carries in `capFwd`/`capBack`, the
-  *default* distribution in the committed `found-vs-oracle` experiment. So, after `buildLift` and **before**
-  `start`, each lift record's link intents are rewritten to a finite copy (non-finite → `Number.MAX_SAFE_INTEGER`).
-  TallyNet never interprets terms, every node signs the same sanitised record, and nonces are keyed by
-  `sessionCode`+`linkId` (independent of intent values), so this is safe and leaves settlement unaffected. Only
-  *this* lift record is sanitised — never the shared discovery adjacency, whose terms are pinned byte-identical by
-  the discovery sweep.
-- **Outcome.** `consensusNode(originator).start(record)` then `clock.runUntilIdle()` — the single drive fires
-  the protocol's own deadline one-shot and periodic recovery ticks, so a stalled lift resolves *itself* inside
-  it (no simulator-driven pull). The result is read from `outcome(txCode)` as `'commit' | 'void' | 'pending'`.
+- **Contact points.** With `options.contactPoints`, the harness stamps the origin + every voter a `physical` dial
+  address (in name space, before translation) so a member stranded by an interior non-relayer can pull the settled
+  record from one of them; the origin is also stamped when the plan carries an off-route `['V']` referee (whose vote
+  rides no link and can only return over a contact point — matching the god-view `mintFromPlan`). `net.proceed`'s
+  own translation adds **no** originator contact, so this annotation is the only source of contact points here.
+- **Finite capacity at construction (load-bearing).** `recordDigest` DAG-CBOR-encodes `topology.links[*].intents`,
+  and DAG-CBOR **throws on `Infinity`** — which an `unlimited`-capacity tally would carry in `capFwd`/`capBack`, the
+  *default* distribution in the committed `found-vs-oracle` experiment. So the harness finite-ifies at
+  **construction**: where `buildSimNetwork` builds each discovery link's intents, `finiteCap` maps a non-finite
+  capacity to `Number.MAX_SAFE_INTEGER`. No record ever carries `Infinity`, so no later sanitisation pass is needed.
+  `capFwd ≥ amount` holds identically for the sentinel and `Infinity`, so discovery metrics are unchanged; the
+  oracle/model keeps true `Infinity` on its own separate path (graph view, max-flow, `stockCreditLimit`).
+- **Outcome.** `net.proceed(...)` then `clock.runUntilIdle()` — the single drive fires the protocol's own deadline
+  one-shot and periodic recovery ticks, so a stalled lift resolves *itself* inside it (no simulator-driven pull).
+  The money-move and completion counts read the observer's reconstructed `route`/`tallyPath` (now
+  `reconstructRoute`'s only job — it no longer builds the record). The result is read from `outcome(txCode)` as
+  `'commit' | 'void' | 'pending'`.
   `pending` is now the **dead-voter** third outcome: a voter majority never heard the record (the needed voter
   cut off or asleep), so no reachable voter ever voted and the recovery loop abandoned past its give-up ceiling
   — the lift settled nowhere, surfaced not thrown, with credit still held. (An incomplete promise set whose
