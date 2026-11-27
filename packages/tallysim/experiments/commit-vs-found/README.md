@@ -80,7 +80,7 @@ drive `pCommitGivenFound` down, but by **different routes through the metrics** 
 
 - **Refusers void found routes — and the fall is faster than the refuser fraction.** Discovery is untouched
   (`liftCount` = 50 at every point, confirming the independent seed stream), but `pCommitGivenFound` drops
-  `1.00 → 0.68 → 0.51 → 0.26 → 0.19 → 0.09` as 0 → 50 % of nodes refuse. It falls faster than linear because a
+  `1.00 → 0.66 → 0.50 → 0.27 → 0.17 → 0.05` as 0 → 50 % of nodes refuse. It falls faster than linear because a
   refuser **anywhere** on a multi-hop route voids the whole lift, so a lift's survival compounds roughly as
   `(1 − fraction)^(route length)` — even 10 % refusers cost a third of all commits. **Every** non-commit is a
   clean `void` with reason `refused-promise` (no stalls, no expiries): a refusal is detected and the lift is
