@@ -66,6 +66,18 @@ export interface ConsensusNodeDeps<TTerms, TPayload> {
 	recoveryMaxMs?: number
 	/** How long past the deadline the recovery loop polls before abandoning (ms). Per-node; default applies when omitted. */
 	recoveryGiveupMs?: number
+	/** Cap on unverified commits held per voter in the side pool before the overflow drops. Per-node; default applies when omitted. */
+	maxPendingCommitsPerVoter?: number
+	/**
+	 * Ceiling a lift's TTL clamps to (originator `proceed`) and the max transaction-code lifetime this node
+	 * accepts on an inbound record — one option read in both places. Per-node; default applies when omitted.
+	 *
+	 * NOTE: the third per-node limit from the same family, the equivocation-proof-face cap, is NOT threaded
+	 * here. It is state the {@link TrxStore} holds, and the store is injected ({@link ConsensusNodeDeps.store}),
+	 * so it is configured where the store is built (`MemoryTrxStore`'s `maxProofFacesPerSigner` option) — a
+	 * `ConsensusNode` receives an already-built store and must not assume its concrete type.
+	 */
+	maxTtlMs?: number
 }
 
 export class ConsensusNode<TTerms, TPayload> {
@@ -95,6 +107,8 @@ export class ConsensusNode<TTerms, TPayload> {
 			recoveryBaseMs: deps.recoveryBaseMs,
 			recoveryMaxMs: deps.recoveryMaxMs,
 			recoveryGiveupMs: deps.recoveryGiveupMs,
+			maxPendingCommitsPerVoter: deps.maxPendingCommitsPerVoter,
+			maxTtlMs: deps.maxTtlMs,
 		})
 	}
 

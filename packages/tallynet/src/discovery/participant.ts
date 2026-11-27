@@ -91,8 +91,13 @@ export const defaultParticipantOptions: ParticipantOptions = {
  * reads a real clock.
  */
 export interface SessionCodeValidators {
-	/** Well-formed, not expired at `now`, and not claiming an implausibly distant expiry. Never throws. */
-	isValid(code: string, now: number): boolean
+	/**
+	 * Well-formed, not expired at `now`, and not claiming an implausibly distant expiry -- more than
+	 * `maxTtlMs` ahead of `now`. When `maxTtlMs` is omitted the ceiling is the session-code default
+	 * (`DEFAULT_MAX_TTL_MS`, 1 h). Consensus passes a per-node `maxTtlMs` so a node's inbound
+	 * transaction-code ceiling matches the ceiling its own `proceed` clamps to. Never throws.
+	 */
+	isValid(code: string, now: number, maxTtlMs?: number): boolean
 	/** Whether `code` has expired at `now`. May throw on a malformed code -- gate with {@link isValid}. */
 	isExpired(code: string, now: number): boolean
 	/** The expiry encoded in `code` (ms since epoch). May throw on a malformed code. */
@@ -100,7 +105,7 @@ export interface SessionCodeValidators {
 }
 
 export const defaultSessionCodeValidators: SessionCodeValidators = {
-	isValid: (code, now) => isValid(code, now),
+	isValid: (code, now, maxTtlMs) => isValid(code, now, { maxTtlMs }),
 	isExpired: (code, now) => isExpired(code, now),
 	expiresAt: (code) => expiresAt(code),
 }

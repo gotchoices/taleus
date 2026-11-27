@@ -66,9 +66,10 @@ export interface TrxStore<TTerms, TPayload> {
 	getProof(transactionCode: string, signerKey: string): Promise<Signature[]>
 	/**
 	 * Retain one signed face as equivocation proof for its signer (`signature.address`). Idempotent on an
-	 * identical (type, value) re-delivery and capped at {@link MAX_PROOF_FACES_PER_SIGNER} faces per signer
-	 * (the overflow is dropped). A genuine signer contributes at most two faces per phase, so an honest
-	 * party never approaches the cap; it bounds a hostile peer's growth of this side state.
+	 * identical (type, value) re-delivery and capped per signer (the reference {@link MemoryTrxStore} defaults
+	 * to {@link MAX_PROOF_FACES_PER_SIGNER}, overridable per node via {@link MemoryTrxStoreOptions}); the
+	 * overflow is dropped. A genuine signer contributes at most two faces per phase, so an honest party never
+	 * approaches the cap; it bounds a hostile peer's growth of this side state.
 	 */
 	saveProof(transactionCode: string, signature: Signature): Promise<void>
 	/** Every signer key that has retained equivocation proof on `transactionCode` (so a simulator can count equivocators). `[]` if none. */
@@ -85,6 +86,16 @@ export interface TrxStore<TTerms, TPayload> {
 	hasContradiction(transactionCode: string): Promise<boolean>
 	/** Flag `transactionCode` as having an observed settled-outcome contradiction (idempotent). */
 	setContradiction(transactionCode: string): Promise<void>
+}
+
+/** Per-node construction options for {@link MemoryTrxStore}. */
+export interface MemoryTrxStoreOptions {
+	/**
+	 * Cap on distinct equivocation-proof faces this store retains **per signer** per transaction. Default
+	 * {@link MAX_PROOF_FACES_PER_SIGNER}. Per-node (principle 0): a host/simulator may give one node a
+	 * lower cap. An honest signer never approaches it, so lowering it only bites a hostile peer sooner.
+	 */
+	maxProofFacesPerSigner?: number
 }
 
 /**
@@ -106,6 +117,12 @@ export class MemoryTrxStore<TTerms, TPayload> implements TrxStore<TTerms, TPaylo
 	private readonly proofs = new Map<string, Map<string, Signature[]>>()
 	// Transaction codes for which a settled-outcome contradiction has been observed.
 	private readonly contradictions = new Set<string>()
+	/** Per-store cap on retained proof faces per signer; {@link MAX_PROOF_FACES_PER_SIGNER} unless overridden. */
+	private readonly maxProofFacesPerSigner: number
+
+	constructor(options: MemoryTrxStoreOptions = {}) {
+		this.maxProofFacesPerSigner = options.maxProofFacesPerSigner ?? MAX_PROOF_FACES_PER_SIGNER
+	}
 
 	getRecord(transactionCode: string): Promise<TrxRecord<TTerms, TPayload> | undefined> {
 		return Promise.resolve(this.records.get(transactionCode))
@@ -163,7 +180,7 @@ export class MemoryTrxStore<TTerms, TPayload> implements TrxStore<TTerms, TPaylo
 		}
 		const faces = bySigner.get(signature.address) ?? []
 		const already = faces.some((face) => face.type === signature.type && face.value === signature.value)
-		if (!already && faces.length < MAX_PROOF_FACES_PER_SIGNER) {
+		if (!already && faces.length < this.maxProofFacesPerSigner) {
 			faces.push(signature) // capped: a genuine signer never exceeds two faces per phase
 		}
 		bySigner.set(signature.address, faces)

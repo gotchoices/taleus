@@ -151,6 +151,24 @@ export interface InMemoryNetworkConfig<TTerms, TPayload> {
 	/** How long past the deadline the recovery loop polls before abandoning (ms), shared by every node. Default when omitted. */
 	recoveryGiveupMs?: number
 	/**
+	 * Per-node cap on unverified commits held **per voter** in the side pool (the junk-commit-flood defence).
+	 * `(nodeId) => cap`, or omit for every node's default. A node for which the factory returns `undefined`
+	 * also takes the default. Mirrors {@link resourceFor}'s per-node shape.
+	 */
+	maxPendingCommitsPerVoterFor?: (nodeId: string) => number | undefined
+	/**
+	 * Per-node cap on equivocation-proof faces retained **per signer** (built into that node's `MemoryTrxStore`).
+	 * `(nodeId) => cap`, or omit for every node's default; `undefined` from the factory means the default too.
+	 */
+	maxProofFacesPerSignerFor?: (nodeId: string) => number | undefined
+	/**
+	 * Per-node lift-TTL ceiling: the value that node's `proceed` clamps to **and** the max transaction-code
+	 * lifetime it accepts on an inbound record. `(nodeId) => ms`, or omit for every node's default; `undefined`
+	 * from the factory means the default too. Giving two nodes different ceilings is intended (a minter clamps
+	 * to its own; a relay with a lower ceiling may reject) — the simulator injects asymmetry only when a scenario needs it.
+	 */
+	maxTtlMsFor?: (nodeId: string) => number | undefined
+	/**
 	 * A non-cooperating member that **refuses to relay the commit phase**: it still delivers and receives
 	 * promise-phase records (so its own promise propagates and the promise phase completes), but drops every
 	 * commit-phase record it would send or forward, and serves no pulls. Models the interior refuser a pull
@@ -334,7 +352,7 @@ export class InMemoryNetwork<TTerms, TPayload> {
 	}
 
 	private buildConsensusNode(name: string, config: InMemoryNetworkConfig<TTerms, TPayload>): ConsensusNode<TTerms, TPayload> {
-		const store = new MemoryTrxStore<TTerms, TPayload>()
+		const store = new MemoryTrxStore<TTerms, TPayload>({ maxProofFacesPerSigner: config.maxProofFacesPerSignerFor?.(name) })
 		this.consensusStoreByName.set(name, store)
 		const nonceToLinkId: Record<string, string> = {}
 		this.nonceToLinkIdByName.set(name, nonceToLinkId)
@@ -356,6 +374,8 @@ export class InMemoryNetwork<TTerms, TPayload> {
 			recoveryBaseMs: config.recoveryBaseMs,
 			recoveryMaxMs: config.recoveryMaxMs,
 			recoveryGiveupMs: config.recoveryGiveupMs,
+			maxPendingCommitsPerVoter: config.maxPendingCommitsPerVoterFor?.(name),
+			maxTtlMs: config.maxTtlMsFor?.(name),
 		})
 	}
 

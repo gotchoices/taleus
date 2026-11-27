@@ -23,7 +23,7 @@ TallyNet is developed, tested and measured on its own, with `tallysim` and `tall
 - [x] Voter model: terms (participant / voter / referee), consensus method and lift contract as proposal parameters, acceptance and plan-scoring hooks, the originator's plan→record minting, record pull, equivocation proof (`tallynet-terms-and-proposal-params`, `tallynet-lift-policy-hooks`, `tallynet-originator-proceed`, `tallynet-record-availability`)
 - [x] Timeouts: deadline from the transaction code, voters void at the deadline, recovery loop (`tallynet-deadline-timeout-votes`, `tallynet-stalled-recovery`)
 - [ ] Void when the promise set never completes: at the deadline a voter that hasn't committed votes void even without every promise, so a lift with a dead participant closes (`tallynet-void-incomplete-promises`)
-- [ ] Per-node settings for the remaining hard-coded limits (pending-vote cap, proof cap, TTL ceiling) (in `tallysim-independent-nodes`)
+- [x] Per-node settings for the remaining hard-coded limits (pending-vote cap, proof cap, TTL ceiling), each defaulting to today's value (`tallynet-per-node-consensus-limits`)
 
 ### 2. Simulator (`tallysim`)
 - [x] Seeded network generators, whole-graph oracle, sweep runner and CLI, route-existence experiment

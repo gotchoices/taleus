@@ -63,7 +63,7 @@ export type FetchRecordFunc<TTerms, TPayload> = (transactionCode: string, from: 
 
 /** The default session-code checks, wrapping `session-code.ts`. Used for BOTH the transaction and session codes. */
 const defaultSessionCodeValidators: SessionCodeValidators = {
-	isValid: (code, now) => isValid(code, now),
+	isValid: (code, now, maxTtlMs) => isValid(code, now, { maxTtlMs }),
 	isExpired: (code, now) => isExpired(code, now),
 	expiresAt: (code) => expiresAt(code),
 }
@@ -118,6 +118,20 @@ export interface TrxParticipantConfig<TTerms, TPayload> {
 	recoveryMaxMs?: number
 	/** How long past the deadline the recovery loop polls before abandoning (ms). Default {@link RECOVERY_GIVEUP_MS}. Per-node. */
 	recoveryGiveupMs?: number
+	/**
+	 * Cap on unverified (promise-phase-incomplete) commits this node holds **per voter** in the side pool
+	 * before the overflow drops as `pool-full`. Default {@link MAX_PENDING_COMMITS_PER_VOTER}. Per-node
+	 * (principle 0): the protocol enforces the cap; each node sets its value.
+	 */
+	maxPendingCommitsPerVoter?: number
+	/**
+	 * Ceiling (ms past `now`) on a lift's TTL. Read in **two** places that must stay in step: `proceed`
+	 * clamps the transaction code it mints to this, and the new-record `TransactionCode` rule rejects an
+	 * inbound code whose claimed lifetime exceeds it. Default {@link DEFAULT_MAX_TTL_MS}. Per-node
+	 * (principle 0) — two nodes on one lift may hold different ceilings (the minter clamps to its own; a
+	 * relay with a lower ceiling may reject): intended, not a bug.
+	 */
+	maxTtlMs?: number
 }
 
 /** What {@link TrxParticipant.proceed} needs to start a discovered lift. */
@@ -167,6 +181,8 @@ export class TrxParticipant<TTerms, TPayload> {
 	private readonly recoveryBaseMs: number
 	private readonly recoveryMaxMs: number
 	private readonly recoveryGiveupMs: number
+	private readonly maxPendingCommitsPerVoter: number
+	private readonly maxTtlMs: number
 	/** Per-transaction recovery timers (one live per tx). In-memory only (restart re-arm is a seam; see design.md). */
 	private readonly recoveryTimers = new Map<string, TimerHandle>()
 	/** Per-transaction current backoff delay (ms); reset to base on a tick that made progress, else doubles. */
@@ -194,6 +210,8 @@ export class TrxParticipant<TTerms, TPayload> {
 		this.recoveryBaseMs = config.recoveryBaseMs ?? RECOVERY_BASE_MS
 		this.recoveryMaxMs = config.recoveryMaxMs ?? RECOVERY_MAX_MS
 		this.recoveryGiveupMs = config.recoveryGiveupMs ?? RECOVERY_GIVEUP_MS
+		this.maxPendingCommitsPerVoter = config.maxPendingCommitsPerVoter ?? MAX_PENDING_COMMITS_PER_VOTER
+		this.maxTtlMs = config.maxTtlMs ?? DEFAULT_MAX_TTL_MS
 		this.newRecordRules = this.buildNewRecordRules()
 
 		// A misconfigured signer (its key not matching our member key) would sign signatures no peer
@@ -344,9 +362,10 @@ export class TrxParticipant<TTerms, TPayload> {
 	 * (`discover` returns them best-first); `proceed` never ranks, and mints nothing but the code.
 	 */
 	async proceed(args: ProceedArgs<TTerms, TPayload>): Promise<TrxRecord<TTerms, TPayload>> {
-		// Clamp to DEFAULT_MAX_TTL_MS: a code minted beyond it is rejected by our OWN new-record
-		// TransactionCode rule (isValid enforces the ceiling), which would throw from the update below.
-		const ttlMs = Math.min(args.ttlMs ?? args.query.ttlMs ?? DEFAULT_TTL, DEFAULT_MAX_TTL_MS)
+		// Clamp to this node's own maxTtlMs: a code minted beyond it is rejected by our OWN new-record
+		// TransactionCode rule (which validates against the same this.maxTtlMs), which would throw from the
+		// update below. The two sites read one option so they can never disagree.
+		const ttlMs = Math.min(args.ttlMs ?? args.query.ttlMs ?? DEFAULT_TTL, this.maxTtlMs)
 		const transactionCode = generate(ttlMs, { now: this.clock.now(), random: this.random })
 		const record = mintRecord({ plan: args.plan, query: args.query, payload: args.payload, transactionCode })
 		return this.update(record)
@@ -576,8 +595,9 @@ export class TrxParticipant<TTerms, TPayload> {
 
 	/**
 	 * Hold an unverifiable (promise-phase-incomplete) commit in the side `pending` pool. Idempotent on an
-	 * identical re-delivery; capped at {@link MAX_PENDING_COMMITS_PER_VOTER} entries **per signer** so a
-	 * peer cannot grow the pool without bound (the overflow drops as `pool-full`). The pool is side state:
+	 * identical re-delivery; capped per signer at this node's `maxPendingCommitsPerVoter` (default
+	 * {@link MAX_PENDING_COMMITS_PER_VOTER}) so a peer cannot grow the pool without bound (the overflow drops
+	 * as `pool-full`). The pool is side state:
 	 * never merged into the record, never pushed, never digested. Appends to `pending` in place (the caller
 	 * persists it via `savePendingCommits`).
 	 */
@@ -589,7 +609,7 @@ export class TrxParticipant<TTerms, TPayload> {
 			return // already pooled: idempotent
 		}
 		const forThisSigner = pending.reduce((count, candidate) => (candidate.address === signature.address ? count + 1 : count), 0)
-		if (forThisSigner >= MAX_PENDING_COMMITS_PER_VOTER) {
+		if (forThisSigner >= this.maxPendingCommitsPerVoter) {
 			return this.rejectSignature(merged, 'pool-full')
 		}
 		pending.push(signature)
@@ -1268,7 +1288,9 @@ export class TrxParticipant<TTerms, TPayload> {
 		type Test = TrxRuleTest<TTerms, TPayload>
 		return new RuleSet<Test>([
 			new Rule<Test>('TransactionCode', (record) =>
-				Promise.resolve({ passed: this.sessionCodes.isValid(record.transactionCode, this.clock.now()), message: 'Invalid or expired transaction code' }),
+				// The ceiling is this node's own maxTtlMs — the same value proceed clamps to — so a code this node
+				// could mint is a code this node accepts (per-node, principle 0; a peer with a lower ceiling may reject).
+				Promise.resolve({ passed: this.sessionCodes.isValid(record.transactionCode, this.clock.now(), this.maxTtlMs), message: 'Invalid or expired transaction code' }),
 			),
 			new Rule<Test>('SessionCode', (record) =>
 				Promise.resolve({ passed: this.sessionCodes.isValid(record.sessionCode, this.clock.now()), message: 'Invalid or expired session code' }),
