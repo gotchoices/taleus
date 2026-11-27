@@ -176,7 +176,15 @@ async function runConsensusQueries(
 		const sink: TraceSink = (event) => {
 			events.push(event)
 		}
-		const sim = buildSimNetwork(network, conditions, conditionsSeed, sink, scenario.budget, consensus)
+		// The originator self-votes, per query: this is the voter-set-of-one default, now folded by discovery
+		// (makeFindAddress emits the originator's own member as `[P,V]`) rather than marked onto the plan after
+		// the fact. OR it with any `selfVotesFor` the wiring already supplied — today none does, but a future
+		// voter-model knob might, and self-voting the originator must never clobber that.
+		const perQueryConsensus: ConsensusConfig = {
+			...consensus,
+			selfVotesFor: (id) => id === query.from || (consensus.selfVotesFor?.(id) ?? false),
+		}
+		const sim = buildSimNetwork(network, conditions, conditionsSeed, sink, scenario.budget, perQueryConsensus)
 		const outcome = await resolveOutcome(sim, network, query, routeShape)
 		if (!outcome) {
 			continue // a circular origin on no cycle contributes no lift
@@ -258,9 +266,10 @@ interface ConsensusWiring {
  *   the scorer (`scorePlanFor`) with one that refuses (drops, `-Infinity`) any stacked plan, counting each
  *   refusal into that node's own cell.
  *
- * `'self'` nomination needs no wiring — the default `voters: [route[0]]` already makes the originator the
- * sole `[P, V]` voter. A run with none of these knobs returns exactly the base config (no new keys), so the
- * existing refuser/stalled/all-cooperative runs stay byte-identical.
+ * `'self'` nomination needs no wiring — the originator self-votes via `selfVotesFor` (wired unconditionally per
+ * query in {@link runConsensusQueries}, folded by discovery), so the voter-set-of-one default needs no
+ * `nomineesFor`. A run with none of these knobs returns exactly the base config (no new keys), so the existing
+ * refuser/stalled/all-cooperative runs stay byte-identical.
  */
 function consensusWiring(scenario: SimScenario, network: Network, compiled: CompiledConsensusConditions, runSeed: number): ConsensusWiring {
 	const config = consensusConfigFromCompiled(scenario, compiled, runSeed)
@@ -332,10 +341,12 @@ function stackedVoterMembers(entityId: number, count: number): DependentMember[]
  * A {@link ScorePlan} that **refuses** a stacked voter set at discovery time: it drops a plan carrying an
  * obscure referee (returns `-Infinity`, which the originator's `rankPlans` filters out) and counts the
  * refusal into `refusals.count`; otherwise it ranks voter-aware against `wellKnown` as usual. Measured at the
- * **discovery scorer**, not the promise-time `acceptsProposal` gate, because the sim's nominated/stapled
- * referees reach the discovery layer only — they never land in the lift record's members (the composition gap
- * documented in `well-known.ts` and `backlog/debt-voter-nomination-on-path-composition`). The shared
- * `refusals` cell sums every refused plan across the per-query rebuilds.
+ * **discovery scorer**, not the promise-time `acceptsProposal` gate, because the stapled obscure referees are
+ * built in `negotiatePlan` purely to exercise the scorer and never reach the lift record's members. (The old
+ * on-path composition gap — an on-path nominee or self-voter losing its vote — is closed: discovery now folds
+ * an on-path `[V]` to one `[P,V]` member, so real on-path voters DO reach the record; only these synthetic
+ * stapled referees stay discovery-only.) The shared `refusals` cell sums every refused plan across the
+ * per-query rebuilds.
  */
 function countingRefusalScorer(wellKnown: Set<number>, refusals: { count: number }): ScorePlan<LiftTerms, unknown> {
 	const rank = voterAwareScorePlan<LiftTerms, unknown>(wellKnown)

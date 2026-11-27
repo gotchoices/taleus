@@ -63,8 +63,9 @@ function highestDegreeEntity(network: Network, candidates: Set<number>): number 
 /**
  * Which voter a participant nominates as a referee:
  *
- * - `self` — the participant nominates **itself** as a voter (the voter-set-of-one default: each node on
- *   the route votes for its own leg).
+ * - `self` — the participant votes its **own** leg. This is NOT a referee nomination: a node votes for itself
+ *   through the `selfVotes` setup knob (its own member comes out of discovery as `[P,V]`), so the `self` policy
+ *   nominates nobody. The voter-set-of-one default is wired this way (per query, in `consensus-runner.ts`).
  * - `well-known` — every participant nominates the one **most well-known hub** in `wellKnown` (highest
  *   degree, ties → lowest id): a single trusted third-party voter the whole route recognises.
  */
@@ -77,7 +78,7 @@ export type NominationPolicy = 'self' | 'well-known'
  * discovered plan as a `V` member exactly as a real participant nominating a referee would. Pure: it reads
  * only `network` (for the `well-known` hub) and `wellKnown`, and returns a fresh array per call.
  *
- * - `self` ⇒ `(id) => [{ name: entityName(id) }]`.
+ * - `self` ⇒ `() => []` (no referee; the node self-votes via the `selfVotes` knob, not via nomination).
  * - `well-known` ⇒ every id nominates the one hub {@link highestDegreeEntity} picks from `wellKnown`;
  *   when `wellKnown` is empty there is no hub to name, so every id nominates **nobody** (`[]`).
  *
@@ -89,18 +90,16 @@ export function makeNomineesFor(
 	wellKnown: Set<number>,
 	policy: NominationPolicy,
 ): (entityId: number) => RefereeNomination[] {
-	// NOTE: the harness folds a nominee as a SEPARATE voter-only (`[V]`) member (prependMatch) and only
-	// de-duplicates against members already on the plan. Nominating a node that is ALSO on the money path
-	// therefore does not upgrade it to `[P,V]`: `self` nominates the node itself, which at its own prepend
-	// is not yet present, so it is added twice (`[P]` + `[V]`, same key) → tallynet's NoDuplicateMembers
-	// rule rejects the record and the lift never forms; `well-known` nominates a high-degree hub that is
-	// frequently an on-path participant, so its vote is silently dropped (stays `[P]`). Both are fine ONLY
-	// when the nominee is OFF the route. When the harness-drive ticket wires these, the voter-set model must
-	// mark participants `[P,V]` directly rather than route on-path votes through referee nomination — see
-	// tickets/backlog/debt-voter-nomination-on-path-composition.md.
+	// NOTE: a node's own self-vote is NOT a nomination — it is the `selfVotes` setup knob, which makes the
+	// node's own member come out of discovery as `[P,V]` (wired per query in `consensus-runner.ts`). So `self`
+	// nominates NOBODY here (`() => []`); nominating yourself would duplicate your own member key, and
+	// `tallynet`'s NoDuplicateMembers rule would reject the record. `well-known` nominates a high-degree hub as
+	// a `[V]` referee: OFF the route it folds as its own separate `[V]` member; ON the route `prependMatch` now
+	// unions it to one `[P,V]` member (the on-path composition gap is closed), so the vote is dropped neither
+	// way. An off-route hub still makes the cleanest third-party voter.
 	switch (policy) {
 		case 'self': {
-			return (id) => [{ name: entityName(id) }]
+			return () => []
 		}
 		case 'well-known': {
 			const hub = highestDegreeEntity(network, wellKnown)

@@ -894,15 +894,24 @@ export class InMemoryNetwork<TTerms, TPayload> {
 			: undefined
 		// A self-voting node's own member is `[P, V]`, folded organically by prependMatch on every plan it
 		// rides (no separate nominee, no duplicate key); otherwise it is the plain `[P]`.
-		const selfTypes: MemberType[] = this.selfVotes?.(name) ? [MemberTypes.participant, MemberTypes.voter] : [MemberTypes.participant]
+		const selfTypes = (nodeName: string): MemberType[] =>
+			this.selfVotes?.(nodeName) ? [MemberTypes.participant, MemberTypes.voter] : [MemberTypes.participant]
 		return (query, _inLinkId) =>
 			Promise.resolve<FindResult<TTerms, TPayload>>({
-				self: { member: { types: selfTypes, address: { key: name } }, ...(dependsOn ? { dependsOn } : {}) },
+				self: { member: { types: selfTypes(name), address: { key: name } }, ...(dependsOn ? { dependsOn } : {}) },
 				selfIsMatch: query.target.address.key === name,
+				// The TERMINUS is folded by its matching NEIGHBOUR's peerMatch, not by its own self-prepend: a node
+				// adjacent to the target peer-matches it from this node's adjacency, and `foldPlans` dedupes by path
+				// (first plan wins), so the target's own `[P,V]` self-prepend plan is always dropped in favour of this
+				// one. A matched member must therefore carry its OWN declared roles here — a tally neighbour knows its
+				// partner's self-vote policy and conveys it — or a self-voting terminus silently loses its vote. (The
+				// foundation ticket's selfVotes knob set this only on `self`; its review wrongly assumed the terminus
+				// folded via self-prepend, so the terminus case went unproven. See consensus.test.ts "a self-voting
+				// TERMINUS …".)
 				peerMatch: adjacency
 					.filter((edge) => edge.neighbour === query.target.address.key)
 					.map((edge) => ({
-						match: { member: { types: [MemberTypes.participant], address: { key: edge.neighbour } } },
+						match: { member: { types: selfTypes(edge.neighbour), address: { key: edge.neighbour } } },
 						link: { id: edge.id, intents: edge.terms },
 					})),
 				candidates: adjacency.map((edge) => ({ id: edge.id, intents: edge.terms })),

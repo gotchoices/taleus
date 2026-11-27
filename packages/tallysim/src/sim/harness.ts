@@ -135,6 +135,14 @@ export interface ConsensusConfig {
 	 */
 	nomineesFor?: (entityId: number) => RefereeNomination[]
 	/**
+	 * Per-node self-vote, keyed by **entity id**: `true` ⇒ node `entityId` comes out of discovery as a `[P, V]`
+	 * member instead of the plain `[P]`, voting its own leg of the lift. This is how the voter set is chosen —
+	 * **before** discovery, folded into the plan organically — rather than marked onto the plan after the fact.
+	 * The sweep self-votes the originator per query (see `consensus-runner.ts`); a test names whichever route
+	 * members it wants in the voter set. Omit ⇒ no node self-votes (plans carry only nominated `[V]` referees).
+	 */
+	selfVotesFor?: (entityId: number) => boolean
+	/**
 	 * The **non-relayer**, keyed by **entity id**: `true` ⇒ node `entityId` promises normally but drops every
 	 * commit-phase record it would send or forward, and serves no pulls (the interior refuser a pull routes
 	 * around). Omit ⇒ every node relays. Keep this in step with a lift's `nonCooperating` so the pull pass
@@ -250,31 +258,32 @@ function consensusHooks(
 
 /**
  * The harness ports that turn consensus on, or `{}` when `consensus` is omitted. `signerFor` + `verifier`
- * together switch {@link InMemoryNetwork} from discovery-only to consensus; the three entity-id-keyed ports
- * (`resourceFor`, `nomineesFor`, `refuseRelay`, `silentAfterPromise`) are each adapted to the node-name key
- * the harness calls with — `scorePlanFor` among them, adapted entity-id→node-name like the others. Each is
- * spread only when the config supplies it, and the whole thing is `{}` when consensus is off — so the
- * discovery-only config is byte-for-byte unchanged (nothing new is passed to the harness) and a consensus run
- * that sets none of the voter-model ports adds no keys beyond `signerFor`/`verifier`.
+ * together switch {@link InMemoryNetwork} from discovery-only to consensus; the entity-id-keyed ports
+ * (`resourceFor`, `scorePlanFor`, `nomineesFor`, `selfVotesFor`, `refuseRelay`, `silentAfterPromise`) are each
+ * adapted to the node-name key the harness calls with. Each is spread only when the config supplies it, and the
+ * whole thing is `{}` when consensus is off — so the discovery-only config is byte-for-byte unchanged (nothing
+ * new is passed to the harness) and a consensus run that sets none of the voter-model ports adds no keys beyond
+ * `signerFor`/`verifier`.
  */
 function consensusPorts(
 	consensus: ConsensusConfig | undefined,
 ):
 	| Pick<
 			InMemoryNetworkConfig<LiftTerms, unknown>,
-			'signerFor' | 'verifier' | 'resourceFor' | 'scorePlanFor' | 'nomineesFor' | 'refuseRelay' | 'silentAfterPromise'
+			'signerFor' | 'verifier' | 'resourceFor' | 'scorePlanFor' | 'nomineesFor' | 'selfVotes' | 'refuseRelay' | 'silentAfterPromise'
 	  >
 	| Record<string, never> {
 	if (!consensus) {
 		return {}
 	}
-	const { resourceFor, scorePlanFor, nomineesFor, refuseRelayFor, silentAfterPromiseFor } = consensus
+	const { resourceFor, scorePlanFor, nomineesFor, selfVotesFor, refuseRelayFor, silentAfterPromiseFor } = consensus
 	return {
 		signerFor: signerForSeed(consensus.identitySeed),
 		verifier: simVerifier,
 		...(resourceFor ? { resourceFor: (name: string) => resourceFor(entityId(name)) } : {}),
 		...(scorePlanFor ? { scorePlanFor: (name: string) => scorePlanFor(entityId(name)) } : {}),
 		...(nomineesFor ? { nomineesFor: (name: string) => nomineesFor(entityId(name)) } : {}),
+		...(selfVotesFor ? { selfVotes: (name: string) => selfVotesFor(entityId(name)) } : {}),
 		...(refuseRelayFor ? { refuseRelay: (name: string) => refuseRelayFor(entityId(name)) } : {}),
 		...(silentAfterPromiseFor ? { silentAfterPromise: (name: string) => silentAfterPromiseFor(entityId(name)) } : {}),
 	}

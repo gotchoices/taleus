@@ -1109,6 +1109,32 @@ describe('consensus end to end — a discovered referee reaches the vote count (
 		expect(net.deliveryErrors).toEqual([])
 	})
 
+	it('a self-voting TERMINUS folds to ONE [P,V] member — its vote is conveyed by its matching neighbour', async () => {
+		// The terminus is the one node NOT folded by its own self-prepend: a neighbour (B) peer-matches it from
+		// adjacency, and foldPlans dedupes by path (first plan wins), so Z's own `[P,V]` self-prepend plan is
+		// dropped in favour of B's peerMatch plan. The peerMatch must therefore carry Z's OWN declared roles
+		// (makeFindAddress now reads `selfVotes(neighbour)`), or a self-voting payee silently loses its vote —
+		// which was the case until this fix, despite the foundation ticket's review assuming the terminus folded
+		// via self-prepend like the originator. mintFromPlan would then throw on an empty voter set.
+		const { net } = makeNet({ graph: lineToZ(), selfVotes: (name) => name === 'Z' })
+		const { plan, query } = await searchToZ(net)
+		const planZ = plan.members.filter((member) => member.address.key === 'Z')
+		expect(planZ).toHaveLength(1) // folded once, not duplicated by the self-vote
+		expect(planZ[0].types).toContain(PART)
+		expect(planZ[0].types).toContain(VOTER)
+		const { record, transactionCode: tx } = net.mintFromPlan('O', query, plan, PAYLOAD) // did NOT throw "no voter"
+		const zKey = net.memberKey('Z')
+		const recordZ = record.topology.members.filter((member) => member.address.key === zKey)
+		expect(recordZ).toHaveLength(1) // single membership — the one-member-two-roles shape
+		expect(recordZ[0].types).toEqual([PART, VOTER]) // deterministic [P,V] order (DAG-CBOR-signed)
+		expect(record.topology.members.filter((member) => member.types.includes(VOTER))).toHaveLength(1) // Z is the sole voter
+		await net.consensusNode('O').start(record)
+		await net.clock.runUntilIdle()
+		expect(await outcomes(net, ['O', 'A', 'B', 'Z'], tx)).toEqual(['commit', 'commit', 'commit', 'commit'])
+		expect(net.clock.pendingTimers).toBe(0)
+		expect(net.deliveryErrors).toEqual([])
+	})
+
 	it('an on-path nominee folds to ONE [P,V] member — the vote is not dropped, the member is not duplicated', async () => {
 		// The second gap the ticket fixes: A nominates B as a voter, and B ALSO sits on the money route
 		// O—A—B—Z. By the time A's nomination folds, B is already present as a [P] route member, so it takes

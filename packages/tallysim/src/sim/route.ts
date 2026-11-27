@@ -76,12 +76,12 @@ function buildNonceToTally(network: Network, sessionCode: string): Map<string, n
  * through `origin` and encode it as a one-plan outcome whose `path` nonces are this `sessionCode`'s, ready
  * for {@link reconstructRoute} + {@link runLiftForOutcome}. Returns `undefined` when `origin` is on no cycle.
  *
- * The plan carries real `members` in ring order — `origin` as `[P,V]` (participant + the self-vote stopgap),
- * every other ring entity as `[P]` — because the node-driven mint (`net.proceed` → `mintRecord`) folds
- * `plan.members` straight into the record and throws on an empty participant or voter set. A discovered linear
- * plan gets these members from discovery's return trip; a manager-built ring has no discovery return trip, so
- * this stand-in supplies them directly (a legitimate god-view: the manager wiring the clearing route until
- * `feat-tallysim-clearing-discovery` lands a real cycle finder). Members are walked in the same order as the
+ * The plan carries real `members` in ring order — `origin` as `[P,V]` (participant + its own self-vote), every
+ * other ring entity as `[P]` — because the node-driven mint (`net.proceed` → `mintRecord`) folds `plan.members`
+ * straight into the record and throws on an empty participant or voter set. A discovered linear plan gets these
+ * members (including the originator's self-vote) from discovery's return trip; a manager-built ring has no
+ * discovery return trip, so this stand-in supplies them directly (a legitimate god-view: the manager wiring the
+ * clearing route until `feat-tallysim-clearing-discovery` lands a real cycle finder). Members are walked in the same order as the
  * cycle tallies so `mintRecord`'s modular link formula (`participant i → participant (i+1) mod n`) lines each
  * path link up with its endpoints.
  *

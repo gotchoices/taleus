@@ -16,16 +16,17 @@
  * harness no longer hands the node a finished record built from the whole graph (`buildLift` minted from
  * global adjacency; that path is gone from here). The two god-view stand-ins this harness still owns are
  * narrow and documented: picking the plan for the node (until a node-local scorer is wired) and, below,
- * annotating the chosen plan's voters + contact points.
+ * stamping the chosen plan's contact points. The voter set is no longer a stand-in: it comes straight out of
+ * discovery (the plan's `['V']` members), folded organically now that nodes self-vote and nominate referees.
  *
  * ── Two details that are easy to get wrong ─────────────────────────────────────────────────────────────
- * - **Members & voters.** A discovered plan's members are the route participants (`['P']`), origin-first. The
- *   voter set (default the originator alone) is annotated `['V']` **node-locally here** — the voters ARE plan
- *   members the node marks, not a manager-supplied list; `feat`-ticket 6.64's discovery nominations will
- *   supply this set organically, and until then the harness marks it (the `options.voters` stopgap). So a
- *   default lift settles on the originator's own vote (a voter set of one). `mintRecord` throws on an empty
- *   voter set, so the self-vote mark is mandatory. A circular lift lists the originator **once** in `members`
- *   though it sits on two links; `mintRecord`'s modular link formula resolves the ring regardless.
+ * - **Members & voters.** A discovered plan's members are the route participants (`['P']`), origin-first, and
+ *   its voters are the `['V']` members DISCOVERY folded in — the originator's own self-vote (wired per query in
+ *   `consensus-runner.ts`), any self-voting route member, and any nominated referee. The harness reads the voter
+ *   set straight off the plan; it no longer marks voters after discovery. So a default lift settles on the
+ *   originator's own vote (a voter set of one). `mintRecord` throws on an empty voter set, so a plan that folded
+ *   no voter is a misconfiguration. A circular lift lists the originator **once** in `members` though it sits on
+ *   two links; `mintRecord`'s modular link formula resolves the ring regardless.
  * - **Contact points are a caller choice.** With `contactPoints`, the origin and every voter are stamped a
  *   `physical` dial address (in name space, before `net.proceed` translates to keys) so a member stranded by
  *   an interior non-relayer can pull the settled record from one of them. The origin is ALSO stamped (without
@@ -88,12 +89,10 @@ export interface LiftResult {
 	cooperatingCommitted: number
 }
 
-/** Tuning for {@link runLiftForOutcome}: plan policy, voter set, contact points, and the non-cooperating set. */
+/** Tuning for {@link runLiftForOutcome}: plan policy, contact points, and the non-cooperating set. */
 export interface RunLiftOptions {
 	/** The originator's plan-selection policy (default `shortest`). */
 	policy?: PlanPolicy
-	/** The voter set (`V`-role members). Default: `[route[0]]`, the originator voting itself. */
-	voters?: number[]
 	/**
 	 * Give the originator and every voter a `physical` contact point (a dial address every record-holder can
 	 * reach), so a member the commit push could not reach can still pull the settled record from one of them.
@@ -143,36 +142,27 @@ export async function runLiftForOutcome(
 	}
 	const { tallyPath, route } = reconstructRoute(network, outcome.sessionCode, q.from, plan)
 	const net = sim.net
-	const voters = new Set(options?.voters ?? [route[0]])
-	const onRoute = new Set(route)
-	for (const voter of voters) {
-		// A voter off the route is never a plan member, so marking it `['V']` below would find no member to
-		// mark — leaving the lift with too few (possibly zero) voters and a confusing `pending`. Fail loudly
-		// instead; the voter set must be a subset of the route.
-		if (!onRoute.has(voter)) {
-			throw new Error(`runLiftForOutcome: voter ${voter} is not on the route [${route.join(', ')}]`)
-		}
-	}
 
-	// Annotate the chosen plan node-locally: mark each voter's own `['P']` member `['V']` (origin included by
-	// default), and — only with `contactPoints` — stamp the origin + every voter a `physical` dial address so a
-	// member stranded by an interior non-relayer can pull the settled record from one of them. The members stay
-	// NAME-keyed (`net.proceed` translates to keys); a voter/contact mark on an already-marked member is skipped
-	// so a `['P','V']` member (e.g. a circular origin) is never duplicated. This is the voter-set + contact-point
-	// god-view stand-in until 6.64's discovery nominations supply the voter set organically.
+	// The voter set is whatever DISCOVERY folded into the plan — its `['V']` members: the originator's own
+	// self-vote (wired per query in `consensus-runner.ts`), any self-voting route member, and any nominated
+	// referee. The harness no longer marks voters after the fact; `mintRecord` throws on an empty voter set, so a
+	// plan that folded no voter is a misconfiguration (the sweep always self-votes the originator).
 	const originName = entityName(route[0])
-	const voterNames = new Set([...voters].map(entityName))
+	const voterNames = new Set(plan.members.filter((member) => member.types.includes(VOTER)).map((member) => member.address.key))
 	const contactPoints = options?.contactPoints ?? false
-	// An off-route referee (`['V']`-only, from a discovery nomination) rides no lift link, so its vote can only
-	// return to the originator over a contact point. Give the originator one whenever the plan carries such a
-	// referee — mirroring the god-view `mintFromPlan`, which stamped the originator physical unconditionally for
-	// exactly this reason — on top of the explicit `contactPoints` request. The referee-free abandonment tests
-	// (`contactPoints: false`, no referee) keep an unreachable originator, so their stranded members stay pending.
+	// Contact points are orthogonal to who votes. With `contactPoints`, stamp the origin + every voter a
+	// `physical` dial address so a member stranded by an interior non-relayer can pull the settled record from one
+	// of them. The origin is ALSO stamped when the plan carries an off-route `['V']` referee, whose vote rides no
+	// lift link and can only return to the originator over a contact point — mirroring the god-view `mintFromPlan`,
+	// which stamped the originator physical unconditionally for exactly this reason. The referee-free abandonment
+	// tests (`contactPoints: false`, no referee) keep an unreachable originator, so their stranded members stay
+	// pending. The members stay NAME-keyed (`net.proceed` translates to keys); an already-`physical` member (e.g.
+	// a nominated referee) is left untouched.
 	const hasReferee = plan.members.some((m) => m.types.includes(VOTER) && !m.types.includes(MemberTypes.participant))
 	const originContact = contactPoints || hasReferee
 	const planToDrive: Plan<LiftTerms, unknown> = {
 		...plan,
-		members: plan.members.map((member) => markMember(member, originName, voterNames, originContact, contactPoints)),
+		members: plan.members.map((member) => stampContact(member, originName, voterNames, originContact, contactPoints)),
 	}
 
 	// Reconstruct the originator's query: `net.proceed`/`mintRecord` read only `sessionCode`, `method` (and the
@@ -250,14 +240,14 @@ async function countCommitted(
 }
 
 /**
- * Annotate one NAME-keyed plan member for the node-driven mint: add the voter role when the member is in the
- * voter set (`voterNames`, by node name) and does not already carry it, and stamp a `physical` dial address
- * when it lacks one and is either the origin with `originContact` or a voter with `voterContact`. Returns the
- * member unchanged (same reference) when nothing applies, and a shallow copy otherwise, so an already-`['P','V']`
- * member (a circular origin, or a referee already `['V']`) is never duplicated. A referee's own `physical`
- * (from its nomination) rides through untouched. The keys are still names here — `net.proceed` translates them.
+ * Stamp one NAME-keyed plan member a `physical` dial address for the node-driven mint, when it lacks one and is
+ * either the origin with `originContact` or a voter with `voterContact` (`voterNames` are the plan's `['V']`
+ * members, by node name). Voter roles are NOT touched here — the voter set comes from discovery, not a post-hoc
+ * mark; this helper is contact-point stamping only. Returns the member unchanged (same reference) when nothing
+ * applies, and a shallow copy otherwise. An already-`physical` member (e.g. a nominated referee, which carries
+ * its own dial address) rides through untouched. The keys are still names here — `net.proceed` translates them.
  */
-function markMember(
+function stampContact(
 	member: DependentMember,
 	originName: string,
 	voterNames: Set<string>,
@@ -267,14 +257,10 @@ function markMember(
 	const isOrigin = member.address.key === originName
 	const isVoter = voterNames.has(member.address.key)
 	const wantPhysical = (isOrigin && originContact) || (isVoter && voterContact)
-	let out = member
-	if (isVoter && !out.types.includes(VOTER)) {
-		out = { ...out, types: [...out.types, VOTER] }
+	if (!wantPhysical || member.physical) {
+		return member
 	}
-	if (wantPhysical && !out.physical) {
-		out = { ...out, physical: `dial:${member.address.key}` }
-	}
-	return out
+	return { ...member, physical: `dial:${member.address.key}` }
 }
 
 /**
