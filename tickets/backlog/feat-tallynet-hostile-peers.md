@@ -20,6 +20,8 @@ Locally the protocol can only bound the damage (time budgets, `tallynet-propagat
 - **Attribution:** a forged message names nobody, and the neighbour that relayed it may be innocent. What can be attributed, and to whom.
 - **Reputation:** a per-neighbour local score from lift outcomes (timeouts caused, junk relayed, query volume). Inputs, decay, and how it feeds the propagation policy (stop routing through a low-score neighbour).
 - **Expulsion:** stop routing through a neighbour, mark a tally as unavailable for lifts, raise the price (fees), or close the tally. Which are automatic and which need the user.
+- **Dispute file:** each node keeps the signed evidence it holds (equivocation proofs, promises left unhonoured, records it relayed) in a form a third party can check. What goes in it, how long it is kept, and how a Taleus user presents it in a dispute with a partner.
+- **Nominator accountability:** a voter majority that equivocates or colludes is the one route to harming remote parties (design.md principle 5). Participants consent to voters when they accept the voter set, so responsibility runs through whoever nominated the bad voter: should a node down-rate a partner whose nominee misbehaved?
 - **Referee choice:** how evidence of a bad referee affects which referees a node accepts in future lifts.
 - **Overlap:** `debt-tallynet-query-economics` (pricing queries against flooding), `tallynet-propagation-timeouts`, `feat-tallynet-trust-query`, `feat-lift-timeout-release`.
 

@@ -22,16 +22,18 @@ TallyNet is developed, tested and measured on its own, with `tallysim` and `tall
 - [x] Regression check against ChipNet: no correctness regressions; push-echo fixed (`tallynet-chipnet-regression`, `bug-tallynet-push-echo-suppression`)
 - [x] Voter model: terms (participant / voter / referee), consensus method and lift contract as proposal parameters, acceptance and plan-scoring hooks, the originator's plan→record minting, record pull, equivocation proof (`tallynet-terms-and-proposal-params`, `tallynet-lift-policy-hooks`, `tallynet-originator-proceed`, `tallynet-record-availability`)
 - [x] Timeouts: deadline from the transaction code, voters void at the deadline, recovery loop (`tallynet-deadline-timeout-votes`, `tallynet-stalled-recovery`)
-- [ ] Void when the promise set never completes: at the deadline a voter that hasn't committed votes void even without every promise, so a lift with a dead participant closes (`tallynet-void-incomplete-promises`)
+- [x] Void when the promise set never completes: at the deadline a voter that hasn't committed votes void even without every promise, so a lift with a dead participant closes (`tallynet-void-incomplete-promises`)
 - [x] Per-node settings for the remaining hard-coded limits (pending-vote cap, proof cap, TTL ceiling), each defaulting to today's value (`tallynet-per-node-consensus-limits`)
+- [ ] Equivocation rule as a proposal parameter: first vote counts, or the equivocator counts in neither direction with the proof carried to every member (`tallynet-equivocation-rule`)
 
 ### 2. Simulator (`tallysim`)
 - [x] Seeded network generators, whole-graph oracle, sweep runner and CLI, route-existence experiment
 - [x] Discovery on simulated time, traces, found-vs-oracle metrics and experiment
 - [x] Consensus on simulated time: refusers, dropped links, commit-vs-found experiment
 - [x] Voter-model scenarios (non-relayers, contact points, circular stand-in); timeout scenarios (slow voter, abandonment, split and rejoin)
-- [ ] **Independent nodes**: persistent nodes; the originator picks the plan and mints the record itself; voters come from nominations made in discovery; each node has its own settings, random stream and policy, and books its own tallies from its own outcome; the manager only sets up, injects faults and observes (`tallysim-independent-nodes`)
-- [ ] Hostile actors: forgery and equivocation done (`tallysim-hostile-consensus-scenarios`); several voters and "no" votes, the experiment comparing consensus methods, viewer markers (`tallysim-multivoter-and-vote-no`, `tallysim-hostile-experiment-and-findings`, `tallysim-viewer-hostile-markers`)
+- [x] **Independent nodes**: persistent nodes; the originator picks the plan and mints the record itself; voters come from nominations made in discovery; each node has its own settings, random stream and policy, and books its own tallies from its own outcome; the manager only sets up, injects faults and observes; an isolation guard test (`tallysim-independent-nodes`)
+- [ ] Shared tally booking (Sereus): either partner completes a tally, so a participant that promises and goes silent is not needed; count tallies recorded (`tallysim-shared-tally-booking`)
+- [ ] Hostile actors: forgery and equivocation done (`tallysim-hostile-consensus-scenarios`); fix on-route well-known voter crash (`bug-well-known-on-route-voter-duplicate`); several voters and "no" votes, the experiment comparing consensus methods and equivocation rules and measuring damage by hop distance from the bad actor, viewer markers (`tallysim-multivoter-and-vote-no`, `tallysim-hostile-experiment-and-findings`, `tallysim-viewer-hostile-markers`)
 - [ ] Trading model: balances that build up and drain over time (brainstorm first) (`feat-tallysim-trading-model`)
 - [ ] Multiple currencies (`feat-tallysim-multi-denomination`)
 - [ ] Real clearing discovery instead of the circular stand-in (`feat-tallysim-clearing-discovery`)
@@ -57,7 +59,7 @@ TallyNet is developed, tested and measured on its own, with `tallysim` and `tall
 ### Deferred until a step needs them
 Protocol: `feat-tallynet-multi-path-lift`, `feat-tallynet-adaptive-budget`, `feat-tallynet-bidirectional-search`, `feat-tallynet-routing-hints`, `feat-tallynet-trust-query`, `feat-tallynet-lift-identity-options`, `feat-tallynet-identity-verification`, `feat-tallynet-discovery-caching`, `debt-tallynet-query-economics`.
 Simulator: `feat-tallysim-false-capacity-advertising`, `feat-tallysim-hostile-query-flooding`, `debt-tallysim-native-double-sign-resource`.
-Cleanups: `debt-tallynet-invalid-record-logging`, `debt-tallynet-macrotask-callback-drop`, `debt-tallynet-discovery-scale-intent-tests`, `debt-tallysim-sweep-clone-extraction`, `debt-tallysim-viewer-headless-webgl-smoke`.
+Cleanups: `debt-tallynet-invalid-record-logging`, `debt-tallynet-macrotask-callback-drop`, `debt-tallynet-discovery-scale-intent-tests`, `debt-tallysim-sweep-clone-extraction`, `debt-tallysim-viewer-headless-webgl-smoke`, `debt-tallysim-experiment-drift-guard`.
 
 ## Regression check against ChipNet
 
