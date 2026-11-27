@@ -123,11 +123,13 @@ export interface RunLiftOptions {
 }
 
 /**
- * Pick a plan from `outcome`, drive its lift to settlement, and (on commit) move balances along the route
- * in `network`. Returns the {@link LiftResult}, or `undefined` when the query found no plan (the consensus
- * phase is skipped and nothing is mutated). **Mutates `network.tallies[*].balance` in place on commit** —
- * a caller that must keep the pre-lift network should pass a {@link cloneNetwork} copy. The `sim` must have
- * been built from `network` with consensus enabled (`buildSimNetwork(network, …, { identitySeed })`).
+ * Pick a plan from `outcome`, drive its lift to settlement, and return the {@link LiftResult} (or `undefined`
+ * when the query found no plan — the consensus phase is skipped). This **reads** `network.tallies` to
+ * reconstruct the concrete route from the plan's anonymised nonces, but no longer mutates any balance: a
+ * committed lift is booked per-node by the caller (the consensus runner books the endpoint ledgers and
+ * projects the changed capacity; see `sim/ledger.ts`), so this harness drives the protocol and reports the
+ * outcome only. The `sim` must have been built from `network` with consensus enabled
+ * (`buildSimNetwork(network, …, { identitySeed })`).
  */
 export async function runLiftForOutcome(
 	sim: SimNetwork,
@@ -185,12 +187,10 @@ export async function runLiftForOutcome(
 	await net.clock.runUntilIdle()
 	const transactionCode = record.transactionCode
 
-	// Read the settlement off the originator, then move money on a commit — the money-move keys off the
-	// originator's own view, via the observer's reconstructed route (not the record the node built).
+	// Read the settlement off the originator. The money-move is NOT done here any more: on a commit the
+	// consensus runner books each hop into the two endpoints' own ledgers (gated on both endpoints
+	// committing) and projects the changed capacity back into discovery — this harness only reports.
 	const settled = await net.consensusNode(originName).outcome(transactionCode)
-	if (settled === 'commit') {
-		settleRoute(network, route, tallyPath, q.amount)
-	}
 	// The principle-3 completion count: of the cooperating members (those not cut out as non-relayers/silent,
 	// which can never recover), how many actually reached commit — the honest completion numerator. The
 	// `nonCooperating` set is the network's injected non-relayer/silent set, excluded from the denominator.

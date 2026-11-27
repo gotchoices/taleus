@@ -837,6 +837,31 @@ export class InMemoryNetwork<TTerms, TPayload> {
 		this.linkLookup.get(from)!.set(id, neighbour)
 	}
 
+	/**
+	 * Replace link `linkId`'s terms after construction. `from` is the endpoint whose outgoing
+	 * (`from → neighbour`) view `intents` describes; the reverse (`neighbour → from`) view is the inversion
+	 * of `intents`. Mutates **both** endpoints' existing adjacency entries in place (not the arrays), so each
+	 * node's {@link makeFindAddress} closure — which captures the adjacency array once but reads `edge.terms`
+	 * lazily on every search — sees the new terms on its next query. Nothing calls this unless a caller opts
+	 * in, so a run that never updates terms is byte-for-byte unchanged.
+	 *
+	 * This is the hook a stateful driver uses to project a changed balance back into discovery capacity
+	 * without discarding node state: after a committed lift the driver recomputes a tally's directed
+	 * capacities from the endpoint's own ledger and pushes them here, so the next search sees them.
+	 */
+	updateLinkTerms(linkId: string, from: string, intents: Record<string, TTerms>): void {
+		const fromEntry = this.adjacency.get(from)?.find((entry) => entry.id === linkId)
+		if (!fromEntry) {
+			throw new Error(`updateLinkTerms: no link ${linkId} at ${from}`)
+		}
+		const toEntry = this.adjacency.get(fromEntry.neighbour)?.find((entry) => entry.id === linkId)
+		if (!toEntry) {
+			throw new Error(`updateLinkTerms: link ${linkId} has no reverse entry at ${fromEntry.neighbour}`)
+		}
+		fromEntry.terms = intents
+		toEntry.terms = this.invertIntents(intents)
+	}
+
 	private invertIntents(intents: Record<string, TTerms>): Record<string, TTerms> {
 		const inverted: Record<string, TTerms> = {}
 		for (const [code, terms] of Object.entries(intents)) {

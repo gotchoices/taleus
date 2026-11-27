@@ -99,6 +99,9 @@ describe('voter harness — record availability (principle 3: a pull routes arou
 		for (const e of [0, 1, 2, 3, 4]) {
 			expect(await outcomeOf(sim, e, result!.transactionCode)).toBe('commit')
 		}
+		// runLiftForOutcome no longer books money (the runner books per-node ledgers); book the committed route
+		// here via the exported whole-route helper — every node healed to commit, so the whole route books.
+		settleRoute(network, result!.route, result!.tallyPath, q.amount)
 		for (const t of network.tallies) {
 			expect(t.balance).toBe(-5) // money moved the full route
 		}
@@ -120,6 +123,9 @@ describe('voter harness — record availability (principle 3: a pull routes arou
 		expect(result?.outcome).toBe('commit')
 		expect(await outcomeOf(sim, 3, result!.transactionCode)).toBe('pending')
 		expect(await outcomeOf(sim, 4, result!.transactionCode)).toBe('pending')
+		// The originator commits, so from its whole-route view the money still moves end to end (the documented
+		// gap: nodes 3,4 are pending, yet hop 3's tally books under the originator's whole-route settle).
+		settleRoute(network, result!.route, result!.tallyPath, q.amount)
 		expect(network.tallies[0].balance).toBe(-5) // money still moved on the originator's commit
 		expect(network.tallies[3].balance).toBe(-5)
 		expect(sim.net.deliveryErrors).toEqual([])
@@ -142,6 +148,7 @@ describe('voter harness — record availability (principle 3: a pull routes arou
 		expect(result?.route).toEqual([0, 1, 2, 0]) // the closed loop the circular finder built
 		expect(await outcomeOf(sim, 0, result!.transactionCode)).toBe('commit')
 		expect(await outcomeOf(sim, 2, result!.transactionCode)).toBe('commit')
+		settleRoute(network, result!.route, result!.tallyPath, q.amount) // book the committed ring so conservation is non-vacuous
 		for (const e of [0, 1, 2]) {
 			expect(netPosition(network, e)).toBe(0) // conservation around the loop
 		}
@@ -387,6 +394,11 @@ describe('voter harness — determinism', () => {
 			const network = cloneNetwork(line(5))
 			const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, refuseRelayFor: (id) => id === 2, selfVotesFor: (id) => id === 0 })
 			const result = await runLiftForOutcome(sim, network, await runQuery(sim, q), q, { contactPoints: true, nonCooperating: [2] })
+			// Book the committed route into the model so the serialized-network equality below exercises a real,
+			// deterministic money-move (runLiftForOutcome itself no longer mutates the network).
+			if (result?.outcome === 'commit') {
+				settleRoute(network, result.route, result.tallyPath, q.amount)
+			}
 			return { result, serialized: serialize(network) }
 		}
 		const a = await pass()

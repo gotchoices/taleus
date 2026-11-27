@@ -18,24 +18,33 @@
  * a valid, expected state. An `Infinity` credit limit yields an `Infinity` capacity in that direction.
  */
 
-import type { Tally } from './model.js'
+/**
+ * The three fields the capacity math reads off a tally. Both a model `Tally` and a per-node ledger entry
+ * (`sim/ledger.ts`) satisfy it structurally, so the same helpers serve the oracle's model view and a
+ * node's own mirror of a balance — neither carries endpoint ids, which the capacity math never reads.
+ */
+export interface BalanceState {
+	balance: number
+	stockCreditLimit: number
+	foilCreditLimit: number
+}
 
 /** Directed capacity for value flowing foil → stock: `stockCreditLimit - balance`. Non-negative. */
-export function capFoilToStock(tally: Tally): number {
-	return tally.stockCreditLimit - tally.balance
+export function capFoilToStock(state: BalanceState): number {
+	return state.stockCreditLimit - state.balance
 }
 
 /** Directed capacity for value flowing stock → foil: `balance + foilCreditLimit`. Non-negative. */
-export function capStockToFoil(tally: Tally): number {
-	return tally.balance + tally.foilCreditLimit
+export function capStockToFoil(state: BalanceState): number {
+	return state.balance + state.foilCreditLimit
 }
 
 /**
  * The total swing of a tally: `stockCreditLimit + foilCreditLimit`. Equals
  * `capFoilToStock(t) + capStockToFoil(t)` for any balance (the identity the capacity model rests on).
  */
-export function totalSwing(tally: Tally): number {
-	return tally.stockCreditLimit + tally.foilCreditLimit
+export function totalSwing(state: BalanceState): number {
+	return state.stockCreditLimit + state.foilCreditLimit
 }
 
 /**
@@ -52,6 +61,6 @@ export function totalSwing(tally: Tally): number {
  * unlimited edge simply keeps its `Infinity` limit while its balance moves by `amount`. The caller is
  * responsible for checking the result stays within `[-foilCreditLimit, stockCreditLimit]`.
  */
-export function applyLiftToBalance(tally: Tally, fromIsStock: boolean, amount: number): void {
-	tally.balance += fromIsStock ? -amount : amount
+export function applyLiftToBalance(state: BalanceState, fromIsStock: boolean, amount: number): void {
+	state.balance += fromIsStock ? -amount : amount
 }

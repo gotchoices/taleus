@@ -1,7 +1,7 @@
 import { makeNonce, MemberTypes, type MemberType } from 'tallynet'
 import type { LiftMemberSpec } from 'tallynet/testing'
 import { FORMAT_VERSION, type Network, type Tally, cloneNetwork, serialize } from '../model.js'
-import { runLiftForOutcome } from './consensus-harness.js'
+import { runLiftForOutcome, settleRoute } from './consensus-harness.js'
 import { makeSimResources } from './consensus-resource.js'
 import { buildSimNetwork, runQuery, type QueryOutcome, type QuerySpec, type SimNetwork } from './harness.js'
 import { linkIdForTally } from './naming.js'
@@ -128,6 +128,9 @@ describe('runLiftForOutcome — discovery + consensus end to end', () => {
 		expect(result?.outcome).toBe('commit')
 		expect(result?.route).toEqual([0, 1, 2]) // [from, …, to]
 		expect(result?.tallyPath).toEqual([0, 1])
+		// runLiftForOutcome no longer books money (the runner books per-node ledgers); book the committed route
+		// into the model here via the exported whole-route helper so the balance assertions below hold.
+		settleRoute(network, result!.route, result!.tallyPath, q.amount)
 		// Value flows 0 → 1 → 2; the stock (lower id) pays on each line tally, so each balance falls by 5.
 		expect(network.tallies[0].balance).toBe(-5)
 		expect(network.tallies[1].balance).toBe(-5)
@@ -192,6 +195,7 @@ describe('runLiftForOutcome — discovery + consensus end to end', () => {
 
 		const result = await runLiftForOutcome(sim, network, outcome, q)
 		expect(result?.outcome).toBe('commit')
+		settleRoute(network, result!.route, result!.tallyPath, q.amount) // book the committed route (see all-cooperative above)
 		const after = [0, 1, 2, 3].map((e) => netPosition(network, e))
 		expect(after[0] - before[0]).toBe(-5) // payer out by the amount
 		expect(after[3] - before[3]).toBe(5) // payee in by the amount
@@ -206,6 +210,7 @@ describe('runLiftForOutcome — discovery + consensus end to end', () => {
 		const sim1 = buildSimNetwork(network, {}, 0, undefined, undefined, CONSENSUS)
 		const r1 = await runLiftForOutcome(sim1, network, await runQuery(sim1, q), q)
 		expect(r1?.outcome).toBe('commit')
+		settleRoute(network, r1!.route, r1!.tallyPath, q.amount) // book the committed route so the rebuilt sim sees the depleted edge
 		expect(network.tallies[0].balance).toBe(-10) // cap(0→1) is now 0
 
 		// Rebuild the sim from the mutated network — an already-built InMemoryNetwork froze the old capacity.
@@ -235,6 +240,7 @@ describe('runLiftForOutcome — discovery + consensus end to end', () => {
 		const result = await runLiftForOutcome(sim, network, outcome, q)
 		expect(result?.outcome).toBe('commit')
 		expect(result?.tallyPath).toEqual([1]) // the capacity-bearing tally, not the first edge
+		settleRoute(network, result!.route, result!.tallyPath, q.amount) // book the committed route (see all-cooperative above)
 		expect(network.tallies[1].balance).toBe(-5) // moved
 		expect(network.tallies[0].balance).toBe(-1000) // the zero-capacity parallel tally is untouched
 	})
@@ -248,6 +254,7 @@ describe('runLiftForOutcome — discovery + consensus end to end', () => {
 
 		const result = await runLiftForOutcome(sim, network, outcome, q)
 		expect(result?.outcome).toBe('commit') // would throw at digest time if Infinity reached the signed link intents
+		settleRoute(network, result!.route, result!.tallyPath, q.amount) // book the committed route (see all-cooperative above)
 		expect(network.tallies[0].balance).toBe(-5) // balance moved by the amount
 		expect(network.tallies[0].stockCreditLimit).toBe(Infinity) // the model keeps true Infinity; only the discovery link carries the MAX_SAFE_INTEGER sentinel
 	})
@@ -259,6 +266,11 @@ describe('runLiftForOutcome — discovery + consensus end to end', () => {
 			const network = cloneNetwork(base)
 			const sim = buildSimNetwork(network, {}, 0, undefined, undefined, CONSENSUS)
 			const result = await runLiftForOutcome(sim, network, await runQuery(sim, q), q)
+			// Book the committed route into the model so the serialized-network equality below still exercises a
+			// real, deterministic money-move (runLiftForOutcome itself no longer mutates the network).
+			if (result?.outcome === 'commit') {
+				settleRoute(network, result.route, result.tallyPath, q.amount)
+			}
 			return { result, serialized: serialize(network) }
 		}
 		const a = await pass()
@@ -298,6 +310,7 @@ describe('runLiftForOutcome — discovery + consensus end to end', () => {
 		const result = await runLiftForOutcome(sim, network, outcome, q)
 		expect(result?.outcome).toBe('commit')
 		expect(result?.route).toEqual([0, 1, 2, 0]) // a closed loop
+		settleRoute(network, result!.route, result!.tallyPath, q.amount) // book the committed ring so conservation is non-vacuous
 		for (const e of [0, 1, 2]) {
 			expect(netPosition(network, e)).toBe(0) // every node nets zero around the loop
 		}
@@ -328,6 +341,7 @@ describe('runLiftForOutcome — protocol self-recovery and the ttl / give-up kno
 		for (const e of [0, 1, 2, 3, 4]) {
 			expect(await outcomeOf(sim, e, result!.transactionCode)).toBe('commit') // the loop healed 3 and 4
 		}
+		settleRoute(network, result!.route, result!.tallyPath, q.amount) // every node healed to commit ⇒ the whole route books
 		for (const t of network.tallies) {
 			expect(t.balance).toBe(-5) // money moved the full route
 		}
