@@ -774,7 +774,8 @@ bug in this tier, not an input to tolerate.
 
 ### Driving the lift
 
-`runLiftForOutcome(sim, network, outcome, q, options?)` annotates the chosen `plan`, hands it to the originator
+`runLiftForOutcome(sim, network, outcome, q, options?)` stamps contact points on the chosen `plan` (the voter
+set already came out of discovery — it is no longer annotated here), hands it to the originator
 **node** to mint and sign for itself (`net.proceed`), and drives the clock. The node builds its own record — the
 manager no longer forges one from the whole graph:
 
