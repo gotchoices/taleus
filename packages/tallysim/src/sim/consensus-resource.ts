@@ -23,7 +23,7 @@ import type { LiftTerms } from './terms.js'
  *
  * It is pure data + a resolver, so the one predicate ({@link refusesStackedVoterSet}) serves both gates
  * that enforce it: promise-time {@link TrxParticipantResource.acceptsProposal} (over a record's
- * `topology.members`) and discovery-time `negotiatePlan` (over a plan's `members`, wired next ticket).
+ * `topology.members`) and discovery-time `negotiatePlan` (over a plan's `members`, wired via `ConsensusConfig.negotiatePlanFor`).
  */
 export interface StackedVoterPolicy {
 	/** The entities the network recognises (the high-degree hubs; see `wellKnownEntities`). */

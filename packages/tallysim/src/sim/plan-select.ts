@@ -16,7 +16,7 @@
  * The same voter-aware ranking is exported two ways so the simulator's own pick and the discovery
  * originator's in-protocol ranking stay consistent: {@link selectPlan}'s `voter-aware` branch (the pick
  * over a settled query's `plans`) and {@link voterAwareScorePlan} (a `tallynet`-shaped {@link ScorePlan}
- * the next ticket hands to `buildSimNetwork` as the originator's scorer). Both read one core penalty
+ * the consensus runner hands to `buildSimNetwork` as the originator's scorer). Both read one core penalty
  * ({@link voterAwarePenalty}), so they order any plan set identically.
  *
  * Empty plans ⇒ `undefined` (the caller skips the consensus phase — there is nothing to settle). This is
@@ -100,7 +100,7 @@ function voterAwarePlan<TTerms, TPayload>(plans: Plan<TTerms, TPayload>[], wellK
 /**
  * A `tallynet`-shaped {@link ScorePlan} (**higher is better**) that ranks a plan voter-aware against
  * `wellKnown`: it returns `-{@link voterAwarePenalty}` with the query's `maxDepth` as the hop bound. Hand
- * this to a discovery originator (`buildSimNetwork`'s scorer, wired in the next ticket) so the in-protocol
+ * this to a discovery originator (`buildSimNetwork`'s scorer, wired by the consensus runner) so the in-protocol
  * ranking and the simulator's own {@link selectPlan} `voter-aware` pick order any plan set the same way.
  * The score is always finite, so no plan is ever dropped (voter-aware ranks, it never rejects).
  */
