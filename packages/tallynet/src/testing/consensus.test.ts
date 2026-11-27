@@ -927,6 +927,10 @@ describe('consensus end to end — originator proceed / abort', () => {
 })
 
 describe('consensus end to end — per-node safety limits wire through the network factory', () => {
+	// NOTE: these cover a SHARED lowered ceiling. A genuinely mixed-ceiling lift (minter high, one relay low → that
+	// relay rejects while others accept) is not exercised end-to-end; the rejecting-relay mechanism itself is unit-
+	// tested in participant.test.ts ('a node with a lowered maxTtlMs rejects an inbound transaction code...'). Add a
+	// mixed-ceiling network case here if asymmetric ceilings ever become a real scenario (see design.md principle 0).
 	it('a lowered shared maxTtlMs clamps the minted code AND the lift still commits (proceed clamp and rule in step)', async () => {
 		// Every node shares a 5-min ceiling (below the 10-min DEFAULT_TTL). proceed must clamp the code it mints to
 		// that ceiling, and every relay's new-record TransactionCode rule must accept a code at that ceiling — the two

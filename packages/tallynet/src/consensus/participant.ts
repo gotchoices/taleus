@@ -210,6 +210,9 @@ export class TrxParticipant<TTerms, TPayload> {
 		this.recoveryBaseMs = config.recoveryBaseMs ?? RECOVERY_BASE_MS
 		this.recoveryMaxMs = config.recoveryMaxMs ?? RECOVERY_MAX_MS
 		this.recoveryGiveupMs = config.recoveryGiveupMs ?? RECOVERY_GIVEUP_MS
+		// NOTE: option ranges are unguarded (as the constants always were a host-trust concern, not protocol
+		// safety): maxPendingCommitsPerVoter: 0 drops every pooled commit, maxTtlMs: 0 rejects every code. If a
+		// host ever misconfigures these from untrusted input, validate the ranges here.
 		this.maxPendingCommitsPerVoter = config.maxPendingCommitsPerVoter ?? MAX_PENDING_COMMITS_PER_VOTER
 		this.maxTtlMs = config.maxTtlMs ?? DEFAULT_MAX_TTL_MS
 		this.newRecordRules = this.buildNewRecordRules()
