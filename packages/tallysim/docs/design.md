@@ -830,28 +830,69 @@ manager no longer forges one from the whole graph:
 
 ### Moving money on commit
 
-Only on `commit`. Payment flows originator → target; for each hop `u → v` resolved to tally `t`, value flows
-`u → v`, and `capacity.ts`'s single directed helper `applyLiftToBalance(tally, fromIsStock, amount)` moves the
-balance: `fromIsStock = (tally.stock === u)`. Payer-is-stock (value stock → foil) lowers `b` toward
-`-foilCreditLimit`; payer-is-foil (value foil → stock) raises `b` toward `+stockCreditLimit` — the exact inverse
-of the directed-capacity formulas, so a lift consumes precisely the capacity it flows across. A single lift over
-the found route stays in bounds (discovery already proved `capFwd ≥ amount` each hop); the driver nonetheless
-**asserts** `-foilCreditLimit ≤ balance ≤ stockCreditLimit` after every hop, catching any route-reconstruction or
-direction bug. `Infinity` limits make the bound trivially pass and the balance stays finite (plain arithmetic,
-never CBOR). Conservation follows: each intermediary's net position is unchanged (the signed change on its
-in-tally equals that on its out-tally); only payer and payee see a net move, and a circular lift nets zero at
+A committed lift moves value by booking it into the two parties' **own per-node ledgers** (`sim/ledger.ts`),
+not a god-view edit of one shared balance sheet. `buildNodeLedgers(network)` gives every tally two mirrored
+`LedgerEntry`s — the stock endpoint's and the foil endpoint's — each a `BalanceState` (a balance plus the two
+credit limits) that the `capacity.ts` helpers read directly, no cast. The two start identical and stay identical
+because every booking applies the **same** directed flow to both.
+
+`bookCommit(ledgers, network, route, tallyPath, amount, committed)` books each hop, but **only when both its
+endpoints reached `commit`** — the per-hop `committed(entity)` gate. For a booked hop `u → v` on tally `t`, value
+flows `u → v` and `applyLiftToBalance(entry, fromIsStock, amount)` moves both mirrored entries, with
+`fromIsStock = (tally.stock === u)`: payer-is-stock (value stock → foil) lowers `b` toward `-foilCreditLimit`;
+payer-is-foil (value foil → stock) raises `b` toward `+stockCreditLimit` — the exact inverse of the
+directed-capacity formulas, so a lift consumes precisely the capacity it flows across. After each hop the booker
+**asserts** the two mirrored entries still agree (balance + both limits) and that each stays `-foilCreditLimit ≤
+balance ≤ stockCreditLimit`; a fire is a direction/sign/booking bug, never a legitimate partial commit (the gate
+excludes those). `Infinity` limits make the bound trivially pass and the balance stays finite (plain arithmetic,
+never CBOR).
+
+The both-committed gate **equals** the old whole-route settle in the all-cooperative / void / pending cases
+(every route node agrees, so every hop books); it differs only on a **partial** commit — a non-relayer stranding
+part of a line — where it keeps a tally's two mirrored entries in agreement by refusing to move a side the other
+party never committed. Conservation follows: each intermediary's net position is unchanged (the signed change on
+its in-tally equals that on its out-tally); only payer and payee see a net move, and a circular lift nets zero at
 every node around the loop.
 
-### Seeing the changed capacity needs a rebuild
+Whole-route settling is **not** gone from the codebase, only from the sweep: `settleRoute(network, route,
+tallyPath, amount)` (still exported from `consensus-harness.ts`) edits the model's `network.tallies` balances
+directly for one whole route, and survives as a hand-driven **test** helper — the harness tests use it to book a
+committed route so a later conservation check or rebuilt sim sees the depleted edge, notably the split-settlement
+recovery test in `voter-harness.test.ts`. The production sweep books per-node ledgers via `bookCommit`, never
+`settleRoute`.
 
-`InMemoryNetwork` freezes each link's terms from `network.tallies` at **construction**, so mutating
-`network.tallies[t].balance` afterward does **not** change an already-built sim. For "the next query sees the
-changed capacity," rebuild `buildSimNetwork(network, …)` from the mutated model before the next query. Within one
-run a *sequence* of lifts mutates the one kept network in order. Because the driver mutates the `network` it is
-given, a caller holding a `materialized`-by-reference network must `cloneNetwork(network)` (`model.ts`) per run,
-mirroring the `materializeNetwork` NOTE — otherwise one run's committed lifts would contaminate the next. Same
-`(network, identity, workload, conditions)` seeds ⇒ identical member keys, outcome, and resulting balances; the
-dedicated identity-seed stream is the determinism guard.
+### Seeing the changed capacity: persistent nodes + ledger projection
+
+The node set is built **once** per run and kept alive for every query — nodes do not rebuild between queries, and
+the manager never edits one shared balance sheet. `InMemoryNetwork` still freezes each link's terms at
+construction, so a committed lift's new capacity reaches the next query by an explicit projection, not a rebuild:
+
+- **The ledgers hold the live balances.** `buildNodeLedgers(network)` is built once alongside `buildSimNetwork`;
+  from then on the balances live in the per-node ledgers, and the model's `network.tallies[*].balance` stays at
+  its setup value (the immutable ground-truth view).
+- **Commit books, then projects.** On a `commit` the sweep books the lift into the endpoint ledgers
+  (`bookCommit`, gated on both endpoints committing), then for each booked tally recomputes the directed
+  capacities from the (agreeing) ledger entry — finite-capped exactly as `buildSimNetwork` does at construction —
+  and pushes them into the live link terms with `InMemoryNetwork.updateLinkTerms(linkId, stockEndpoint, …)`.
+  `updateLinkTerms` mutates **both** endpoints' adjacency entries in place (the reverse view is the inversion),
+  and because each node's `makeFindAddress` closure reads `edge.terms` lazily per search, the next query sees the
+  new capacity. The ledger, not a `network.tallies` rebuild, is the source of discovery capacity.
+
+Within one run a *sequence* of lifts books the one kept ledger set in order. Because the sweep still clones its
+input network for defensive isolation, a caller holding a `materialized`-by-reference network is unaffected even
+though the model balances no longer move. Same `(network, identity, workload, conditions)` seeds ⇒ identical
+member keys, outcomes, and resulting ledger balances; the dedicated identity-seed stream is the determinism
+guard.
+
+**A consequence of persisting the nodes.** Each node's own code stream now **advances** across queries (the
+per-query rebuild it replaces reseeded from a fixed constant every build), so every lift mints fresh, unique
+session/transaction codes — more realistic, still fully deterministic for a fixed seed. Discovery sorts a relay's
+candidates by a nonce derived from the session code, so this code-advance shifts discovery **ordering** on a
+*meshy* network, moving that network's per-seed found/commit counts; a line or ring has exactly one simple path
+between its endpoints, so its found set does not move. The meshy consensus CSVs are regenerated by ticket 6.67.
+This advance is confined to runs that opt into the consensus sweep: nothing calls `updateLinkTerms` otherwise, so
+the pinned **discovery-only** sweeps (`route-existence.jsonl`, `found-vs-oracle.jsonl`) stay byte-identical — it
+is those discovery pins that hold, not the consensus CSVs.
 
 ### Failure injection in the consensus phase
 
@@ -1108,26 +1149,31 @@ NaN** when no lift ran) — how often a lift ties credit up and never resolves. 
 `sim/consensus-runner.ts` is the consensus counterpart to `sim-runner.ts`: `runConsensusSweep(spec)` turns a
 `SimSweepSpec` into a stream of `ConsensusRunRecord`s — one per `(cell × seed)`, same provenance shape as
 `SimRunRecord` with a `ConsensusRunMetrics` payload. For each run it clones the materialised network
-(`cloneNetwork(materializeNetwork(…))` — the driver mutates balances, so each run starts from a pristine copy),
-draws the payment workload, then drives **each** query through the whole pipeline: `buildSimNetwork` → `runQuery`
-(discovery) → `runLiftForOutcome` (sign-and-settle; mutates balances on commit) → `analyzeLift`, finally
-`summarizeConsensusMetrics`. A sub-two-entity network short-circuits to a fully-zeroed `ConsensusRunMetrics`
-(no pair, no query, no lift), mirroring the discovery runner's degenerate guard.
+(`cloneNetwork(materializeNetwork(…))` — defensive isolation of a `materialized`-by-reference network; the model
+balances no longer move at runtime, but cloning keeps one run's setup view from aliasing the shared reference),
+builds the persistent node set **once** (`buildSimNetwork` + `buildNodeLedgers`), draws the payment workload, then
+drives **each** query against that one kept node set: `runQuery` (discovery) → `runLiftForOutcome` (sign-and-settle,
+**no** money-move) → on `commit`, `bookCommittedLift` (book the endpoint ledgers, project the changed capacity into
+the live link terms) → `analyzeLift`, finally `summarizeConsensusMetrics`. A sub-two-entity network short-circuits
+to a fully-zeroed `ConsensusRunMetrics` (no pair, no query, no lift), mirroring the discovery runner's degenerate
+guard.
 
-- **Sequential only (load-bearing).** A committed lift moves `tally.balance` on the one kept network, and the
-  next query must see that changed capacity, so the lifts form an **ordered** sequence — a between-lifts balance
-  is defined only under a fixed order. There is therefore no `concurrent` dependency here (unlike `sim-runner.ts`,
+- **Sequential only (load-bearing).** A committed lift books value into its endpoints' ledgers, and the next
+  query must see that changed capacity, so the lifts form an **ordered** sequence — a between-lifts balance is
+  defined only under a fixed order. There is therefore no `concurrent` dependency here (unlike `sim-runner.ts`,
   whose queries mutate no shared state); offering one would make balances order-dependent and the sweep
   non-deterministic.
-- **Rebuild per query.** `InMemoryNetwork` freezes link terms at construction (see § *Seeing the changed capacity
-  needs a rebuild*), so each query rebuilds `buildSimNetwork` from the mutated network with a fresh events array;
-  `analyzeLift` filters by this lift's `transactionCode`, so session/transaction-code collisions across rebuilds
-  never mix lifts. Refusers are compiled once per run (`compileConsensusConditions`) and the resource port is
-  built once (its promise/commit gates are stateless), so the refuser set stays stable across rebuilds. This
-  rebuild-per-query-on-one-mutated-network design is the **deliberate opposite** of the consensus *trace*
+- **Persistent nodes, not a rebuild per query.** The node set and the per-node ledgers are built once and kept
+  alive for every query (see § *Seeing the changed capacity: persistent nodes + ledger projection*); a committed
+  lift books its endpoints' ledgers and projects the new directed capacity into the live link terms
+  (`updateLinkTerms`), so the next query's discovery sees it without any rebuild. One `events` array serves the
+  whole run, reset in place per query, and `analyzeLift` filters by this lift's `transactionCode`, so lifts never
+  mix even though the persistent nodes now mint fresh codes per query. Refusers are compiled once per run
+  (`compileConsensusConditions`) and the resource port's gates are stateless, so the failure set stays stable
+  across queries. This persistent-node design is the **deliberate opposite** of the consensus *trace*
   (§ Trace & replay format), which drives each lift against a throwaway `cloneNetwork` copy and so models **no**
-  capacity depletion: the metrics sweep measures how committed lifts deplete capacity over a run, the trace
-  only records one representative pass. The two are each internally deterministic and need not agree.
+  capacity depletion: the metrics sweep measures how committed lifts deplete capacity over a run, the trace only
+  records one representative pass. The two are each internally deterministic and need not agree.
 - **Seed streams.** Every base seed is offset by the run seed, mirroring `sim-runner.ts` plus the two consensus
   streams: network, workload, conditions (`conditionsSeed`), refuser (`consensusSeed`) and identity
   (`consensus.identitySeed ?? DEFAULT_CONSENSUS_IDENTITY_SEED`). The refuser/identity streams are independent of
@@ -1233,8 +1279,9 @@ the file and join back by `transactionCode`. The consensus trace builds **one** 
 transaction codes keep minting on a single RNG, so they stay unique across the pass) and discards each lift's
 balance move against a throwaway `cloneNetwork` copy, leaving the recorded network snapshot the pristine
 initial graph — it deliberately does **not** model capacity depletion, unlike the consensus *metrics* sweep
-(§ Consensus simulation), which rebuilds per query and mutates one kept network. The two are each internally
-deterministic and need not agree, exactly as the discovery trace already seeds differently from the sweep.
+(§ Consensus simulation), which books committed lifts into persistent per-node ledgers and so depletes capacity
+across a run. The two are each internally deterministic and need not agree, exactly as the discovery trace
+already seeds differently from the sweep.
 The trace CLI drives only the **linear** route shape — it always `drawPaymentQueries`; `routeShape: 'circular'`
 is a **sweep-only** feature this tier (the trace still threads the stacked/nomination/method wiring through
 `consensusConfigFor`, so a linear consensus trace replays its discovery identically). Driving circular route

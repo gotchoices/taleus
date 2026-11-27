@@ -77,6 +77,37 @@ describe('InMemoryNetwork wiring', () => {
 		expect(fromB.plans![0].path[0].intents.L.balance).toBe(-100)
 	})
 
+	it('updateLinkTerms replaces a link\'s terms in place, and the next query re-reads them on both views', async () => {
+		const graph: NetworkGraph<Terms> = {
+			nodes: ['A', 'B'],
+			links: [{ id: 'L0', node1: 'A', node2: 'B', intents: { L: { balance: 100 } } }],
+		}
+		const clock = new VirtualClock()
+		const random = new SeededRandom(1)
+		const net = new InMemoryNetwork<Terms, string>({ graph, clock, baseSeed: 1, invertTerms: negateNumericTerms })
+		// before: A -> B carries the link's own terms. (The default hooks don't gate on `balance`, so a route is
+		// found regardless of this value — reading it back is what proves the term itself was re-read.)
+		const before = await net.node('A').query(entrance(newQuery('B', clock.now(), random)))
+		expect(before.plans![0].path[0].intents.L.balance).toBe(100)
+		// replace the terms from A's side in place; nothing was rebuilt
+		net.updateLinkTerms('L0', 'A', { L: { balance: 250 } })
+		// the next A -> B query sees the new terms (makeFindAddress reads edge.terms lazily per search)
+		const fromA = await net.node('A').query(entrance(newQuery('B', clock.now(), random)))
+		expect(fromA.plans![0].path[0].intents.L.balance).toBe(250)
+		// and the reverse B -> A view is the inversion of the new terms, not the old
+		const fromB = await net.node('B').query(entrance(newQuery('A', clock.now(), random)))
+		expect(fromB.plans![0].path[0].intents.L.balance).toBe(-250)
+	})
+
+	it('updateLinkTerms throws on an unknown linkId', () => {
+		const graph: NetworkGraph<Terms> = {
+			nodes: ['A', 'B'],
+			links: [{ id: 'L0', node1: 'A', node2: 'B', intents: { L: { balance: 100 } } }],
+		}
+		const net = new InMemoryNetwork<Terms, string>({ graph, clock: new VirtualClock(), baseSeed: 1 })
+		expect(() => net.updateLinkTerms('NOPE', 'A', { L: { balance: 1 } })).toThrow(/no link/)
+	})
+
 	it('defers a delivery by exactly its link latency', async () => {
 		const graph: NetworkGraph<Terms> = {
 			nodes: ['A', 'B'],
