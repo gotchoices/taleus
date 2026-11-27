@@ -457,6 +457,43 @@ enough degree and enough hop budget that `degree^D ≳ N`, and real (finite, par
 the bar further** — hub-heavy ("scale-free") topologies clear that bar at much lower average connectivity
 than uniform random ones.
 
+## Node / manager boundary
+
+The protocol tiers (discovery, consensus) exist to test the **per-node code Taleus will actually run**. That
+test is only honest if each simulated node decides from what *it* holds — never from a god's-eye view of the
+graph. So the simulator is split into **independent nodes** and a **manager**, with a hard line between them:
+
+- **A node** holds, and decides only from: its own tallies (and their live balances/limits — its ledger), the
+  records it has received, its own ed25519 key, its view of the clock, and its own settings and policy. A
+  node's *runtime* behaviour — forwarding a query, scoring and choosing a plan, nominating a voter, minting and
+  signing a record, voting, booking a committed lift — reads only node-local state.
+- **The manager** (the simulator driver: runners, trace recorder, experiments) may see everything, but only to:
+  (1) **set up the world** — give each node its tallies, its trusted-voter list, its settings and policy, all
+  derivable from the generated graph "as if handed out at birth"; (2) **inject faults** through the transport
+  and resource layers (link drop/latency, sleeping/refusing/silent nodes, no-commit voters); (3) **start
+  payments** by telling an originator node "pay X to Y"; (4) **observe** via traces and per-node counters, and
+  read node ledgers to compute metrics.
+
+**World setup vs. runtime is the test.** Anything the manager computes from the whole graph is legitimate *only*
+if it is handed to a node at setup and the node then reads its own copy at runtime. Degree-derived "well-known"
+sets, per-node random seeds, per-node limits, voter nominations — all are **setup** inputs, not runtime
+god-lookups. A runtime decision that reaches back into the global `Network` is a bug the isolation guard
+(§ *Node isolation guard*) is built to catch.
+
+**What legitimately stays god-view.** The **oracle** (ground truth — it is *meant* to see everything), the
+**metrics** the manager aggregates, **fault injection** in the transport/resource layers, and the
+**hostile-actor** tests that god-mint forged records to attack a real node's defences. These are manager
+concerns, not node runtime.
+
+**The two god-view stand-ins, clearly labelled.** Until their decentralised replacements land, two pieces are
+manager-supplied setup handed *to* a node, never a node reaching out: the **circular-lift plan**
+(`buildCircularOutcome` builds the shortest cycle from the graph and hands it to the originator as a plan —
+replaced by `feat-tallysim-clearing-discovery`), and the **trace/viewer de-anonymisation** (`deanonymise.ts`
+inverts nonces over the whole graph to *display* a run — an observer concern, not a node decision).
+
+The sections below describe each tier's mechanism against this boundary; where a mechanism is still being
+migrated onto it, the implement tickets (`6.61`–`6.67`) name the gap.
+
 ## Discovery simulation
 
 The oracle tier answers *does a route exist* with a god's-eye view of the whole graph. The **discovery
