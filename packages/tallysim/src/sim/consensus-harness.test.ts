@@ -206,7 +206,7 @@ describe('runLiftForOutcome — discovery + consensus end to end', () => {
 		expect(network.tallies[0].balance).toBe(-10) // unchanged by the second pass
 	})
 
-	it('parallel tallies: routeLinkIds drives the lift over the exact tally discovery chose', async () => {
+	it('parallel tallies: the plan path nonce drives the lift over the exact tally discovery chose', async () => {
 		// Two tallies 0-1: tally 0 (the first edge, the default pick) has NO forward capacity; tally 1 carries it.
 		// The lift must settle over tally 1 — if it fell back to the first edge the bound check would throw.
 		const network: Network = {
