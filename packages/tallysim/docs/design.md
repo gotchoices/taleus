@@ -1389,6 +1389,12 @@ makes 8.22's "inject a fault at step N = re-run from the start with the fault at
   disk (keeping the core platform-neutral). A single-attempt saved trace reuses the same `buildTraceHeader` /
   writer the trace CLI does, so it matches the format a batch recorder writes for the same scenario + seed.
 
+**The host is `tallysim-server`.** The MCP/stdio host that wires this command set to an AI agent is the
+`tallysim-server` package: one `World`, one serialising dispatch queue, issuer `'agent'`. It owns transport and
+disk (resolving `load`/`--setup` paths within a configured root, writing `save` output — large artifacts as a
+path reference, small ones inline), and nothing else. The websocket transport and the broadcast/snapshot topology
+(a second consumer of the same dispatch queue) are 8.24's to document.
+
 **Must not foreclose.** The surface is shaped so later spec work drops in additively: `run` today means "play the
 current attempt's recorded trace to the end", named so a future `run({ untilTime })` driving background activity
 fits the same command; `save` covers *output* (trace + metrics) while the `World`'s own state stays serialisable

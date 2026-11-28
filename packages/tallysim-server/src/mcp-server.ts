@@ -1,0 +1,174 @@
+/**
+ * The MCP tool surface over a {@link WorldHost}: {@link buildMcpServer} registers **one tool per
+ * {@link import('tallysim').Command}** on an {@link McpServer}, so an AI agent drives one running simulation
+ * by tool calls (snake_case tool names → the camelCase command discriminants). The host owns the world, the
+ * dispatch queue, and disk; this module is the thin translation from a validated tool call to a host call and
+ * back to a JSON result. See `docs/design.md` § Control / the command set.
+ *
+ * ── Two conventions the whole surface follows ──────────────────────────────────────────────────────────────
+ * - **Every tool tags the issuer `'agent'`.** The host never infers it; MCP is the agent transport (8.24's
+ *   websocket will tag `'viewer'` onto the same host).
+ * - **A command failure is a normal result, not a protocol error.** The handler returns the host's
+ *   `{ ok:false, error }` payload as the tool result's JSON text; it never sets `isError`. The agent reads
+ *   `ok`/`error` from the parsed payload and recovers. Only *schema-invalid* input is rejected (by the SDK, at
+ *   the boundary, before the handler runs) — an in-range-but-doomed command (proceed-before-discover, a route
+ *   that does not exist) comes back as `ok:false` so the agent learns the ordering/graph, not a thrown error.
+ *
+ * Input validation lives in `schemas.ts` (the shared zod pieces); each tool's own input **shape** is inline
+ * here so the handler's `args` stay statically typed off that shape (no `any`).
+ */
+
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import { z } from 'zod'
+import { capacityDistributionSchema, faultKindSchema, faultTargetSchema, serializedNetworkSchema } from './schemas.js'
+import { serverVersion } from './versions.js'
+import type { WorldHost } from './world-host.js'
+
+/** Wrap a JSON-serialisable payload as a one-block text tool result (explicit return type so `type:'text'` stays literal). */
+function jsonResult(payload: unknown): CallToolResult {
+	return { content: [{ type: 'text', text: JSON.stringify(payload) }] }
+}
+
+/**
+ * Build the MCP server for one {@link WorldHost}: register the twelve tools of the command surface and return
+ * the (not-yet-connected) {@link McpServer}. The caller connects it to a transport (`bin.ts` uses stdio; a
+ * test uses an in-memory or spawned transport). `version` defaults to this package's own version.
+ */
+export function buildMcpServer(host: WorldHost, version: string = serverVersion()): McpServer {
+	const server = new McpServer({ name: 'tallysim-server', version })
+
+	// ── setup: install a network ────────────────────────────────────────────────────────────────────────────
+	server.registerTool(
+		'generate',
+		{
+			description:
+				'Generate a network from a seeded generator and install it as the current world (discards any prior attempt). ' +
+				'params are the generator\'s numeric structural knobs (e.g. entityCount, meanDegree); capacity is the credit-limit/balance distribution.',
+			inputSchema: {
+				generator: z.string(),
+				params: z.record(z.number()),
+				capacity: capacityDistributionSchema,
+				seed: z.number(),
+			},
+		},
+		async ({ generator, params, capacity, seed }) => jsonResult(await host.dispatch({ cmd: 'generate', generator, params, capacity, seed }, 'agent')),
+	)
+
+	server.registerTool(
+		'load',
+		{
+			description:
+				'Install a pre-built network as the current world, from an inline serialised network OR a path to a serialised-network JSON file (confined to the server root). Pass exactly one of network / path.',
+			inputSchema: {
+				network: serializedNetworkSchema.optional(),
+				path: z.string().optional(),
+			},
+		},
+		async ({ network, path }) => jsonResult(await host.load({ network, path }, 'agent')),
+	)
+
+	// ── start one payment attempt ───────────────────────────────────────────────────────────────────────────
+	server.registerTool(
+		'start_payment',
+		{
+			description:
+				'Start one payment attempt from entity `from` to entity `to` for `amount`, searching up to `depth` hops (discards any prior attempt). shape "circular" (default "linear") routes a self-payment as a ring back to the origin.',
+			inputSchema: {
+				from: z.number(),
+				to: z.number(),
+				amount: z.number(),
+				depth: z.number(),
+				shape: z.enum(['linear', 'circular']).optional(),
+			},
+		},
+		async ({ from, to, amount, depth, shape }) => jsonResult(await host.dispatch({ cmd: 'startPayment', from, to, amount, depth, shape }, 'agent')),
+	)
+
+	server.registerTool(
+		'discover',
+		{ description: 'Run route discovery on the current payment attempt, recording its trace. Returns whether a route was found and how many plans.' },
+		async () => jsonResult(await host.dispatch({ cmd: 'discover' }, 'agent')),
+	)
+
+	server.registerTool(
+		'list_plans',
+		{ description: 'List the plans discovery found for the current attempt, each with its capacity, hop count and voters, in discovery order.' },
+		async () => jsonResult(await host.dispatch({ cmd: 'listPlans' }, 'agent')),
+	)
+
+	server.registerTool(
+		'proceed',
+		{
+			description:
+				'Settle a discovered plan, booking the commit into the ledgers. Omit planIndex to settle the policy default (the shortest plan); pass a planIndex (from list_plans) to settle a specific route.',
+			inputSchema: { planIndex: z.number().optional() },
+		},
+		async ({ planIndex }) => jsonResult(await host.dispatch({ cmd: 'proceed', planIndex }, 'agent')),
+	)
+
+	// ── read / replay ───────────────────────────────────────────────────────────────────────────────────────
+	server.registerTool(
+		'step',
+		{
+			description: 'Advance the recorded-trace playback cursor one event ("event") or one whole protocol phase ("phase"). Returns the cursor position and the events just crossed.',
+			inputSchema: { by: z.enum(['event', 'phase']) },
+		},
+		async ({ by }) => jsonResult(await host.dispatch({ cmd: 'step', by }, 'agent')),
+	)
+
+	server.registerTool(
+		'run',
+		{ description: 'Advance the recorded-trace playback cursor to the end, returning every remaining event at once.' },
+		async () => jsonResult(await host.dispatch({ cmd: 'run' }, 'agent')),
+	)
+
+	server.registerTool(
+		'query',
+		{
+			description:
+				'Read the current attempt\'s end-of-run state: "entity" (an entity\'s ledger view of its tallies — needs id), "tally" (a tally\'s balance + directed capacities — needs id), "payment" (the attempt\'s found/chosen/outcome status), or "metrics" (per-query and per-lift metrics).',
+			inputSchema: {
+				what: z.enum(['entity', 'tally', 'payment', 'metrics']),
+				id: z.number().optional(),
+			},
+		},
+		async ({ what, id }) => jsonResult(await host.dispatch({ cmd: 'query', what, id }, 'agent')),
+	)
+
+	server.registerTool(
+		'save',
+		{
+			description:
+				'Save the attempt\'s recorded trace and/or metrics to the server out dir. Returns a path reference per file, plus the file\'s inline content when it is small (<= 64 KiB) — a large trace is a path only.',
+			inputSchema: { what: z.enum(['trace', 'metrics', 'both']) },
+		},
+		async ({ what }) => jsonResult(await host.save(what, 'agent')),
+	)
+
+	// ── faults ──────────────────────────────────────────────────────────────────────────────────────────────
+	server.registerTool(
+		'inject_fault',
+		{
+			description:
+				'Inject a timed fault and re-run the current attempt with it active. target is an entity ({entity}) for most kinds or a tally ({tally}) for the *-link kinds. fromTime is a simulated time, or "atCursor" to resolve to the playback cursor\'s event time now. Returns the new fault\'s id.',
+			inputSchema: {
+				target: faultTargetSchema,
+				kind: faultKindSchema,
+				fromTime: z.union([z.number(), z.literal('atCursor')]),
+			},
+		},
+		async ({ target, kind, fromTime }) => jsonResult(await host.dispatch({ cmd: 'injectFault', target, kind, fromTime }, 'agent')),
+	)
+
+	server.registerTool(
+		'remove_fault',
+		{
+			description: 'Remove a previously-injected fault by its id and re-run the current attempt without it.',
+			inputSchema: { faultId: z.string() },
+		},
+		async ({ faultId }) => jsonResult(await host.dispatch({ cmd: 'removeFault', faultId }, 'agent')),
+	)
+
+	return server
+}

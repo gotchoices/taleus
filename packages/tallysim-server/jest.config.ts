@@ -14,10 +14,6 @@ const jestConfig: JestConfigWithTsJest = {
 	},
 	testEnvironment: 'node',
 	verbose: true,
-	// TEMPORARY (remove once the real suites land — see 8.23-tallysim-server-mcp-finish): the MCP + E2E test
-	// files are the core remaining work of this package; until they exist, keep `yarn test` green at the root
-	// rather than failing jest's default "no tests found". This is NOT a skipped test — there is no test yet.
-	passWithNoTests: true,
 	// The spawn-based E2E suite compiles this package and drives a real child process speaking the MCP protocol;
 	// each spawn does ed25519 keygen for a tiny consensus run. Generous headroom keeps them from flaking under the
 	// full-suite parallel load while staying short enough to catch a genuine hang.

@@ -8,6 +8,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { WorldVersions } from 'tallysim'
 
 /** Climb from `startDir` to the nearest `package.json` and read its `version`. */
@@ -39,4 +40,13 @@ export function packageVersions(): WorldVersions {
 		tallysimVersion: readVersionAbove(dirname(tallysimEntry), 'tallysim'),
 		tallynetVersion: readVersionAbove(dirname(tallysimRequire.resolve('tallynet')), 'tallynet'),
 	}
+}
+
+/**
+ * This package's own version, for the MCP server's advertised `version`. Climbs from this module's location
+ * (`src/` under ts-jest, `dist/` once built — both one level below the package root) to the nearest
+ * `package.json`. Read lazily so importing the host stays side-effect-free.
+ */
+export function serverVersion(): string {
+	return readVersionAbove(dirname(fileURLToPath(import.meta.url)), 'tallysim-server')
 }
