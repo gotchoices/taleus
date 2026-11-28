@@ -2,6 +2,8 @@
 
 What the viewer looks like and how a person drives it. It serves the [TallySim functional spec](../../tallysim/docs/spec.md); how the viewer is built is in [design.md](design.md). Outstanding work lives in tickets; § Change list says how the current code maps onto this design.
 
+> **Live runs need the simulation service** ([functional spec § Control](../../tallysim/docs/spec.md#control)): the viewer connects to it for anything live and sends the user's actions as service commands; with no service it opens saved outputs for replay only. Because the service reads files from disk, a population file may name separate profile files. Agent and user may drive the same world; each event-log line names who issued it ("agent: entity 12 offline"), and the top bar shows the connection. Phases that run anything live (2 onward) depend on the service.
+
 ## Who and why
 
 Users: the developer and protocol researchers; later perhaps the public. None of them should need to read docs first.
@@ -376,7 +378,7 @@ Step 1 of Long run, and the "Build a network" card, hold the world's inputs. Not
    Plain network [ scale-free v ]  entities [ 200 ]  capacity [ constant v ]   [More v]
 ```
 
-- The dropdown lists bundled populations; **Choose file** takes a population file and the profile files it names (multi-select or drop). Any profile file still missing is listed by name with "add this file".
+- The dropdown lists the populations the service finds on disk; **Choose file** picks another population file, and the service resolves the profile files it names. A missing profile file is reported by name.
 - The mix is shown as a read-only bar list. Shortfalls and an unclosed money circle reported by the generator appear as warnings under it; they do not block Generate.
 - **fast** disables what the fast entity declines (trading, bad actors), with the reason as the hint.
 - **Plain network** is the synthetic generator for protocol tests. Its rarely used settings (link loss, latency, time budgets) are under **More**.

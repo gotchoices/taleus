@@ -136,6 +136,18 @@ The world is **paused**: no background activity; the clock moves only for the pa
 
 A long run can stop at any point and hand its current state to micro mode, so one payment can be studied on a network shaped by trading. The micro payment runs on a copy; the long run can resume unaffected.
 
+## Control
+
+The simulator is a **service**: a host process holds the world and accepts one command set (load or save a setup, network or state; generate; start a payment; search; choose a path; step; inject or remove a fault; run, freeze, resume; query metrics). Every client speaks that command set:
+
+- **agents**, through MCP;
+- the **CLI**, for scripted runs and experiments;
+- the **viewer**, in a browser, connected live: it shows the world and sends the user's clicks as the same commands.
+
+With no viewer attached the service runs **headless**; opening the viewer shows the run as it happens, whoever is driving. Agent and user may both send commands to the same world; the event log names who issued each one. If shared driving proves confusing, an explicit mode (local or remote) says who is in control.
+
+The simulation core stays platform-neutral; the service is a thin host around it (a Node package providing MCP and the viewer connection). The service reads setups, profiles and states from disk, so files may reference each other. The viewer can still open a saved output with no service, for replay only (samples, a public demo); anything live needs the service.
+
 ## Saving and replay
 
 Named, reusable things:
@@ -171,3 +183,4 @@ Saved networks and states need not load after the code changes; a setup regenera
 - Multiple currencies (planned; a currency becomes an entity property and tallies gain a denomination).
 - Real networking or real Sereus strands; those belong to the Taleus-level integration tests.
 - A comparison UI; outputs are compared outside.
+- **Distributed simulation** (several servers, each running part of the population). Not built, but kept possible by these rules: entities interact only through the transport and the shared-tally store; all timing goes through one scheduler; commands address entities by id; metrics are per-entity counters that sum; events are ordered deterministically (time, sender, sequence). Then entities can be split across workers or servers under a coordinator that keeps the command API, the oracle and generation, with cross-server time kept safe by a lookahead bounded by the smallest cross-server delay. The test: one server and several produce byte-identical output.
