@@ -2,7 +2,9 @@
 
 The Node **host** around the platform-neutral `tallysim` `World`. It holds **one** running simulation and
 exposes the `World` command set as **MCP tools over stdio**, so an AI agent can generate a tally network, drive
-a payment, inject faults, and read the result — one tool call at a time.
+a payment, inject faults, and read the result — one tool call at a time. With `--ws-port`, it **also** serves a
+**websocket** transport over the same world, so a browser viewer — or any number of clients — can watch and
+drive that one running simulation live, every command labelled by who issued it.
 
 This package owns the two things the `tallysim` core deliberately does not: **transport** (an MCP server) and
 **disk** (reading `load`/`--setup` files, writing `save` output). All simulation logic lives in `tallysim`; the
@@ -12,7 +14,7 @@ serialising dispatch queue.
 ## Run it
 
 ```
-tallysim-server [--root <dir>] [--out <dir>] [--setup <path>] [--help]
+tallysim-server [--root <dir>] [--out <dir>] [--setup <path>] [--ws-port <n>] [--help]
 # or, from this package:
 yarn workspace tallysim-server build && node packages/tallysim-server/dist/bin.js --root ./sandbox
 ```
@@ -25,9 +27,15 @@ yarn workspace tallysim-server build && node packages/tallysim-server/dist/bin.j
   whose `network` is a generator recipe, or a bare generator recipe. A `{ materialized }` scenario is **rejected**
   (JSON cannot carry the `Infinity` credit limits a live network may hold — save it as a serialised network
   instead). A bad setup file fails fast at boot.
+- `--ws-port <n>` — **also** open a websocket transport on TCP port `n` (alongside MCP/stdio, in the same
+  process) so a browser viewer — or any number of clients — can watch and drive the **one** running world live
+  (see "The websocket transport" below). Omitting it is MCP-only (headless). A taken port fails fast at boot;
+  `0` binds an ephemeral port (used by the tests). The two transports share one world and one dispatch queue, so
+  an agent command and a viewer command can never interleave.
 
 The process speaks the MCP protocol on stdout; it exits cleanly on stdin EOF (a client's clean close) or on
-SIGTERM/SIGINT. Point an MCP client (e.g. Claude) at the command and the twelve tools below appear.
+SIGTERM/SIGINT (which closes both transports). Point an MCP client (e.g. Claude) at the command and the twelve
+tools below appear.
 
 ## The tool surface — one tool per command
 
@@ -72,6 +80,28 @@ save { what:'both' }                                 → saved: { trace:{ path, 
 returns the file's bytes inline (`content`) only when the file is at most **64 KiB** (`SAVE_INLINE_MAX_BYTES`).
 A large trace can grow to many megabytes, so above the threshold it is a path reference **only** — one tool
 result can never flood the transport. Metrics and a tiny trace (the usual agent-driven case) come back inline.
+
+## The websocket transport (`--ws-port`)
+
+With `--ws-port <n>`, the same host also serves a websocket. A client attaches, immediately receives a **snapshot**
+to render the current state, and then a **live, ordered stream** of every applied command — whoever drove it
+(agent over MCP, or another viewer). The client drives the world by sending `command` frames, tagged
+`issuer: 'viewer'`. Multiple clients may attach and drive at once; v1 relies on the issuer tags to show who did
+what (there is no explicit "who is in control" mode yet).
+
+Every frame is a JSON object with a `type` discriminant:
+
+| direction | frame | meaning |
+|-----------|-------|---------|
+| client → server | `{ type: 'command', command: <Command> }` | a raw camelCase `World` command (e.g. `{ cmd: 'startPayment', from, to, amount, depth }`), validated and dispatched as `issuer: 'viewer'`. The ws `load` is **inline `network` only** — a browser can never ask the server to read its disk. |
+| server → client | `{ type: 'snapshot', snapshot }` | sent once on attach, to that client only: the serialised network, active faults, the current `query payment` answer, and the command log. |
+| server → client | `{ type: 'applied', result }` | broadcast to **all** clients, one per dispatched command, in strict `seq` order. A client's own command returns here too (no separate reply). A `save` result's bytes are reduced to presence booleans — the bytes are never broadcast. |
+| server → client | `{ type: 'error', error }` | to the offending client only: a malformed/invalid frame. The world and other clients are untouched. |
+
+A schema-valid but doomed command (proceed-before-discover) is still dispatched and comes back as an `applied`
+frame with `ok: false` — only *malformed* frames get an `error` reply. A client that falls too far behind (a
+bounded send buffer) is dropped rather than allowed to stall the shared world; a reconnecting client gets a
+**fresh** snapshot, not a replay of what it missed.
 
 ## Tests, and the stale-`dist` caveat
 

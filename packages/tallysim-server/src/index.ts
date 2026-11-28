@@ -11,6 +11,7 @@
 
 export * from './world-host.js'
 export * from './mcp-server.js'
+export * from './ws-server.js'
 export * from './cli-args.js'
 export * from './dispatch-queue.js'
 export * from './paths.js'

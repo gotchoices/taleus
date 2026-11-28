@@ -12,6 +12,7 @@
  * object schemas here are the reusable pieces, not whole tool shapes.
  */
 
+import type { Command } from 'tallysim'
 import { z } from 'zod'
 
 /**
@@ -64,3 +65,40 @@ export const serializedNetworkSchema = z.object({
 	tallies: z.array(serializedTallySchema),
 	meta: networkMetaSchema,
 })
+
+/**
+ * The whole {@link import('tallysim').Command} union as a zod schema — the validator the websocket transport
+ * (`ws-server.ts`) runs over a client's `command` frame, the direct analogue of the MCP tool-input shapes but
+ * for one combined union (a browser sends a raw camelCase `Command`, not a per-tool call). A discriminated union
+ * on `cmd`, one member per `Command` variant, reusing the object schemas above. A failed parse becomes an
+ * `{ type: 'error' }` reply to the one offending client — never a thrown socket error, and the world and the
+ * other clients are untouched.
+ *
+ * **The `load` variant is inline `network` only.** The core `Command`'s `load` carries a `SerializedNetwork`
+ * and has no `path`, so a browser can never ask the server to read its disk (the host's `--root`-confined `path`
+ * form is an MCP/host-side affordance, not part of the wire `Command`).
+ *
+ * {@link assertCommandAssignable} is the compile-time guard that this schema's inferred output stays structurally
+ * assignable to `Command` with no cast — change a `Command` member and the build breaks here, exactly like the
+ * MCP input shapes.
+ */
+export const commandSchema = z.discriminatedUnion('cmd', [
+	z.object({ cmd: z.literal('generate'), generator: z.string(), params: z.record(z.number()), capacity: capacityDistributionSchema, seed: z.number() }),
+	z.object({ cmd: z.literal('load'), network: serializedNetworkSchema }),
+	z.object({ cmd: z.literal('startPayment'), from: z.number(), to: z.number(), amount: z.number(), depth: z.number(), shape: z.enum(['linear', 'circular']).optional() }),
+	z.object({ cmd: z.literal('discover') }),
+	z.object({ cmd: z.literal('listPlans') }),
+	z.object({ cmd: z.literal('proceed'), planIndex: z.number().optional() }),
+	z.object({ cmd: z.literal('step'), by: z.enum(['event', 'phase']) }),
+	z.object({ cmd: z.literal('run') }),
+	z.object({ cmd: z.literal('query'), what: z.enum(['entity', 'tally', 'payment', 'metrics']), id: z.number().optional() }),
+	z.object({ cmd: z.literal('save'), what: z.enum(['trace', 'metrics', 'both']) }),
+	z.object({ cmd: z.literal('injectFault'), target: faultTargetSchema, kind: faultKindSchema, fromTime: z.union([z.number(), z.literal('atCursor')]) }),
+	z.object({ cmd: z.literal('removeFault'), faultId: z.string() }),
+])
+
+/** Compile-time only: `commandSchema`'s parsed output must be assignable to the core `Command` union, no cast. */
+function assertCommandAssignable(parsed: z.infer<typeof commandSchema>): Command {
+	return parsed
+}
+void assertCommandAssignable

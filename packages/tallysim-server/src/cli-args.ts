@@ -7,6 +7,9 @@
  * - `--out <dir>`   — where `save` writes its files (default: the root; resolved within the root by `bin.ts`).
  * - `--setup <path>` — a startup world to install before any client attaches (a serialised network, a scenario,
  *   or a generator recipe — see `setup-file.ts`).
+ * - `--ws-port <n>` — also open a websocket transport on this TCP port (alongside MCP/stdio) so a browser viewer
+ *   — or any number of clients — can attach to the one running world live (see `ws-server.ts`). Omitted ⇒
+ *   MCP-only (headless). `0` binds an ephemeral port (used by tests).
  * - `--help` / `-h` — print usage and exit without starting the server.
  */
 
@@ -18,12 +21,14 @@ export interface ServerArgs {
 	outDir: string
 	/** An optional startup `--setup` world file (raw path, resolved within the root at boot). */
 	setupPath?: string
+	/** The optional websocket port (`--ws-port`); when set, `bin.ts` also opens the websocket transport. */
+	wsPort?: number
 	/** `true` when `--help`/`-h` was passed: print usage and do not start the server. */
 	help: boolean
 }
 
 /** The usage line printed by `--help` and on a parse error. */
-export const USAGE = 'usage: tallysim-server [--root <dir>] [--out <dir>] [--setup <path>] [--help]'
+export const USAGE = 'usage: tallysim-server [--root <dir>] [--out <dir>] [--setup <path>] [--ws-port <n>] [--help]'
 
 /** Take the value following a flag, throwing a clear error when it is missing. */
 function takeValue(flag: string, value: string | undefined): string {
@@ -33,11 +38,21 @@ function takeValue(flag: string, value: string | undefined): string {
 	return value
 }
 
+/** Take the value following a flag and parse it as a port number, rejecting a non-numeric value clearly. */
+function takePort(flag: string, value: string | undefined): number {
+	const port = Number(takeValue(flag, value))
+	if (Number.isNaN(port)) {
+		throw new Error(`${flag} needs a numeric port`)
+	}
+	return port
+}
+
 /** Parse `argv` (already stripped of the leading `node script` entries). Throws with a clear message on bad input. */
 export function parseServerArgs(argv: string[]): ServerArgs {
 	let root: string | undefined
 	let outDir: string | undefined
 	let setupPath: string | undefined
+	let wsPort: number | undefined
 	let help = false
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i]
@@ -54,6 +69,10 @@ export function parseServerArgs(argv: string[]): ServerArgs {
 				setupPath = takeValue(arg, argv[++i])
 				break
 			}
+			case '--ws-port': {
+				wsPort = takePort(arg, argv[++i])
+				break
+			}
 			case '--help':
 			case '-h': {
 				help = true
@@ -65,5 +84,5 @@ export function parseServerArgs(argv: string[]): ServerArgs {
 		}
 	}
 	const resolvedRoot = root ?? process.cwd()
-	return { root: resolvedRoot, outDir: outDir ?? resolvedRoot, setupPath, help }
+	return { root: resolvedRoot, outDir: outDir ?? resolvedRoot, setupPath, wsPort, help }
 }

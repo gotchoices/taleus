@@ -1389,11 +1389,34 @@ makes 8.22's "inject a fault at step N = re-run from the start with the fault at
   disk (keeping the core platform-neutral). A single-attempt saved trace reuses the same `buildTraceHeader` /
   writer the trace CLI does, so it matches the format a batch recorder writes for the same scenario + seed.
 
-**The host is `tallysim-server`.** The MCP/stdio host that wires this command set to an AI agent is the
-`tallysim-server` package: one `World`, one serialising dispatch queue, issuer `'agent'`. It owns transport and
-disk (resolving `load`/`--setup` paths within a configured root, writing `save` output — large artifacts as a
-path reference, small ones inline), and nothing else. The websocket transport and the broadcast/snapshot topology
-(a second consumer of the same dispatch queue) are 8.24's to document.
+**The host is `tallysim-server`.** The host that wires this command set to clients is the `tallysim-server`
+package: **one `World`, one serialising dispatch queue, two transports.** It owns transport and disk (resolving
+`load`/`--setup` paths within a configured root, writing `save` output — large artifacts as a path reference,
+small ones inline), and nothing else.
+
+- **Two transports, one world.** The MCP server (over stdio) drives the world for an AI agent; the websocket
+  server (over `--ws-port <n>`, in the **same** process) drives it for a browser viewer — or any number of
+  clients. Both feed the **same** dispatch queue, so an agent command and a viewer command can never interleave
+  a re-run. The viewer carries the **same command set** (no viewer-specific commands).
+- **Issuer per transport.** The host tags each command by where it came from — the MCP server `'agent'`, the
+  websocket `'viewer'`, the startup `--setup` `'cli'` — and the core logs it. Every event-log line names its
+  issuer; the host never infers the tag.
+- **Broadcast + snapshot.** When any command is applied, the host emits it **inside the dispatch lane** (before
+  the next command runs) to every attached websocket client, so all clients observe commands in strict `seq`
+  order. A newly-attached client first receives a one-shot **snapshot** (the serialised network, the active
+  faults, the current attempt's `query payment` answer, and the command log) so it renders the current state
+  directly instead of replaying from zero. Snapshot capture and listener registration happen in **one** queue
+  lane (`WorldHost.attach`), so the command that straddles a client's connection is either already in the
+  snapshot or delivered as the next applied event — never both, never neither. A reconnecting client gets a
+  **fresh** snapshot, not a replay of what it missed; a client that falls too far behind is dropped rather than
+  allowed to stall the shared world.
+- **Save bytes are not broadcast.** A broadcast `applied` frame for a `save` command carries **presence
+  booleans**, not the (potentially multi-megabyte) trace/metrics bytes, so one save never floods every viewer.
+  A client learns "a save happened at seq N by issuer X"; the bytes stay on the save path.
+
+**Shared driving.** v1 lets every connected client drive the one world and relies on the issuer tags to show who
+did what; an explicit local/remote "who is in control" mode is **not** built here. Wiring the actual
+`tallysim-viewer` UI onto the websocket is a separate, larger piece (parked as `feat-tallysim-viewer-live-service`).
 
 **Must not foreclose.** The surface is shaped so later spec work drops in additively: `run` today means "play the
 current attempt's recorded trace to the end", named so a future `run({ untilTime })` driving background activity

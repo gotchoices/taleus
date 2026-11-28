@@ -21,6 +21,23 @@ describe('parseServerArgs', () => {
 		expect(args).toEqual({ root: '/r', outDir: '/r/out', setupPath: '/r/world.json', help: false })
 	})
 
+	it('leaves wsPort undefined when --ws-port is not given (MCP-only, headless)', () => {
+		expect(parseServerArgs([]).wsPort).toBeUndefined()
+	})
+
+	it('parses --ws-port into a number (including 0 for an ephemeral port)', () => {
+		expect(parseServerArgs(['--ws-port', '8787']).wsPort).toBe(8787)
+		expect(parseServerArgs(['--ws-port', '0']).wsPort).toBe(0)
+	})
+
+	it('throws when --ws-port is non-numeric', () => {
+		expect(() => parseServerArgs(['--ws-port', 'abc'])).toThrow(/--ws-port needs a numeric port/)
+	})
+
+	it('throws when --ws-port is missing its value', () => {
+		expect(() => parseServerArgs(['--ws-port'])).toThrow(/--ws-port needs a value/)
+	})
+
 	it('defaults out to the given root when only --root is passed', () => {
 		expect(parseServerArgs(['--root', '/r']).outDir).toBe('/r')
 	})

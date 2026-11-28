@@ -12,12 +12,17 @@
  *   ({@link resolveWithinRoot}), so a tool call can never read or write arbitrary disk.
  * - **Serialised dispatch.** Every command runs through {@link DispatchQueue} in enqueue order.
  * - **Issuer tagging.** The caller passes the {@link Issuer} per transport (the MCP server tags `'agent'`;
- *   the startup setup tags `'cli'`; 8.24's websocket tags `'viewer'`). The core logs it; the host never infers it.
+ *   the startup setup tags `'cli'`; the websocket tags `'viewer'`). The core logs it; the host never infers it.
+ * - **A "world changed" signal.** The host is the single fan-in/fan-out point: every applied command emits to
+ *   the registered listeners **inside** the dispatch lane (before the next command runs), so a websocket viewer
+ *   sees every command — whoever drove it — in strict `seq` order. {@link attach} hands a newly-connecting
+ *   client an atomic {@link WorldSnapshot}-plus-live-stream so it renders the current state without replaying
+ *   from zero and never misses or double-counts the command that straddles its connection. See `ws-server.ts`.
  */
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type Command, type CommandLogEntry, type CommandResult, type Issuer, type SerializedNetwork, World, type WorldVersions } from 'tallysim'
+import { type Command, type CommandLogEntry, type CommandResult, type Issuer, type SerializedNetwork, World, type WorldSnapshot, type WorldVersions } from 'tallysim'
 import { DispatchQueue } from './dispatch-queue.js'
 import { resolveWithinRoot } from './paths.js'
 import { setupCommandFromJson } from './setup-file.js'
@@ -75,6 +80,8 @@ function rejected(cmd: Command['cmd'], issuer: Issuer, error: string): CommandRe
 export class WorldHost {
 	private readonly world: World
 	private readonly queue = new DispatchQueue()
+	/** The "world changed" listeners (the websocket's per-client broadcast). Fired in-lane by {@link emit}. */
+	private readonly listeners = new Set<(result: CommandResult) => void>()
 
 	constructor(private readonly options: WorldHostOptions) {
 		this.world = new World(options.versions)
@@ -83,12 +90,71 @@ export class WorldHost {
 		mkdirSync(options.outDir, { recursive: true })
 	}
 
-	/** Dispatch a plain command through the serialising queue (the core tags it with `issuer` + a `seq` and logs it). */
+	/**
+	 * Dispatch a plain command through the serialising queue (the core tags it with `issuer` + a `seq` and logs
+	 * it), then {@link emit} the result **inside the same queue lane**, before the lane settles. Emitting in-lane
+	 * — not after `await dispatch(...)` resolves — is what guarantees the broadcast for `seq N` reaches every
+	 * listener before the dispatch of `seq N+1` begins, so all websocket clients observe commands in strict `seq`
+	 * order. `load`/`save`/`setupFromFile` route through here too, so an MCP-driven command broadcasts to viewers.
+	 */
 	dispatch(command: Command, issuer: Issuer): Promise<CommandResult> {
-		return this.queue.run(() => this.world.dispatch(command, issuer))
+		return this.queue.run(async () => {
+			const result = await this.world.dispatch(command, issuer)
+			this.emit(result)
+			return result
+		})
 	}
 
-	/** The command log so far (seq + issuer + cmd). The 8.24 snapshot/event-log tail reads this. */
+	/** Notify every registered listener of one applied command, synchronously, inside the dispatch lane. */
+	private emit(result: CommandResult): void {
+		for (const listener of this.listeners) {
+			listener(result)
+		}
+	}
+
+	/**
+	 * Register a "world changed" listener, returning an unsubscribe. The listener fires once per applied command,
+	 * in `seq` order, **inside** the dispatch lane — so it must be **non-blocking** and must **never dispatch**
+	 * (dispatching from a listener would deadlock the single-lane queue). The websocket server uses {@link attach}
+	 * (which also captures a snapshot atomically); this plain subscribe stays exposed for other observers.
+	 */
+	onChange(listener: (result: CommandResult) => void): () => void {
+		this.listeners.add(listener)
+		return () => {
+			this.listeners.delete(listener)
+		}
+	}
+
+	/**
+	 * A read-only {@link WorldSnapshot} captured **through the queue**, so it reflects a *settled* state — never
+	 * an interleaved half of an in-flight re-run. (A non-async arrow returning an already-resolved promise, to
+	 * keep the `require-await` lint clean — the capture itself is synchronous.)
+	 */
+	snapshot(): Promise<WorldSnapshot> {
+		return this.queue.run(() => Promise.resolve(this.world.snapshot()))
+	}
+
+	/**
+	 * Atomically capture a snapshot **and** register a live listener in **one** queue lane — the combo the
+	 * websocket server uses on connect. Because the lane is exclusive, every command either completes before the
+	 * capture (and is in the snapshot, so the new listener won't re-receive it) or runs after registration (not
+	 * in the snapshot, delivered as the next applied event). No gap, no duplicate: that is what makes
+	 * "snapshot + live stream" consistent for a client attaching mid-run. Returns the snapshot and a `detach`.
+	 */
+	attach(listener: (result: CommandResult) => void): Promise<{ snapshot: WorldSnapshot; detach: () => void }> {
+		return this.queue.run(() => {
+			const snapshot = this.world.snapshot()
+			this.listeners.add(listener)
+			return Promise.resolve({
+				snapshot,
+				detach: () => {
+					this.listeners.delete(listener)
+				},
+			})
+		})
+	}
+
+	/** The command log so far (seq + issuer + cmd). The snapshot/event-log tail reads this. */
 	log(): CommandLogEntry[] {
 		return this.world.log()
 	}

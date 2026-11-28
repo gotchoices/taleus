@@ -1,14 +1,17 @@
 #!/usr/bin/env node
 /**
  * The `tallysim-server` executable: an always-on MCP server over stdio that lets an AI agent drive one
- * {@link WorldHost} simulation by tool calls. It wires the Node-specific pieces the host and the tool surface
- * deliberately avoid — argv, path resolution, the stdio transport, and process-signal shutdown — and nothing
- * else. See `README.md` and `docs/design.md` § Control / the host.
+ * {@link WorldHost} simulation by tool calls, plus — with `--ws-port` — a websocket transport over the **same**
+ * host so a browser viewer (or any number of clients) can watch and drive that one world live. It wires the
+ * Node-specific pieces the host and the tool surface deliberately avoid — argv, path resolution, the transports,
+ * and process-signal shutdown — and nothing else. See `README.md` and `docs/design.md` § Control / the host.
  *
  * Flow: parse flags → resolve the root (absolute) and the out dir (within the root) → build the host with the
- * resolved package versions → install the optional `--setup` world (fail-fast at boot on a bad file) → build
- * the MCP server and connect it to stdio. The stdio transport ends the process on stdin EOF (a client's clean
- * close), and a SIGTERM/SIGINT handler closes the server for the same clean exit.
+ * resolved package versions → install the optional `--setup` world (fail-fast at boot on a bad file) → open the
+ * optional `--ws-port` websocket transport (fail-fast on a taken port, **before** stdio) → build the MCP server
+ * and connect it to stdio. The stdio transport ends the process on stdin EOF (a client's clean close) — and when
+ * a ws listener is holding the event loop open, the server's `onclose` closes it too so the process still exits.
+ * A SIGTERM/SIGINT handler closes **both** transports for the same clean exit. Omitting `--ws-port` is MCP-only.
  */
 
 import { resolve } from 'node:path'
@@ -19,8 +22,9 @@ import { buildMcpServer } from './mcp-server.js'
 import { resolveWithinRoot } from './paths.js'
 import { packageVersions } from './versions.js'
 import { WorldHost } from './world-host.js'
+import { buildWsServer } from './ws-server.js'
 
-/** Parse flags, build the host + server, and connect stdio. Resolves once the server is connected and running. */
+/** Parse flags, build the host + server, and connect stdio (plus the optional websocket). Resolves once running. */
 async function main(): Promise<void> {
 	const args = parseServerArgs(process.argv.slice(2))
 	if (args.help) {
@@ -35,15 +39,31 @@ async function main(): Promise<void> {
 		// Fail-fast at boot: a bad setup file throws here (before any client attaches) with a clear message.
 		await host.setupFromFile(args.setupPath)
 	}
+	// Open the websocket transport first (if requested) so a taken port fails fast at boot with a clear message,
+	// before the MCP stdio transport attaches. Omitting --ws-port keeps the byte-for-byte MCP-only behaviour.
+	const wsHandle = args.wsPort !== undefined ? await buildWsServer(host, { port: args.wsPort }) : undefined
+
 	const server = buildMcpServer(host)
 	const transport = new StdioServerTransport()
-	// A clean shutdown on a terminating signal: close the server (which closes the transport → the process ends).
+	// A clean shutdown on a terminating signal: close BOTH transports. Closing the MCP server ends stdio (→ the
+	// process can exit); closing the ws handle frees the listener that would otherwise hold the event loop open.
 	const shutdown = (): void => {
 		void server.close()
+		if (wsHandle !== undefined) {
+			void wsHandle.close()
+		}
 	}
 	process.once('SIGTERM', shutdown)
 	process.once('SIGINT', shutdown)
 	await server.connect(transport)
+	// stdin EOF (a client's clean MCP close) fires the server's onclose; with a ws listener holding the event
+	// loop open, the process would otherwise never exit, so close the ws handle on that path too. Set after
+	// connect, which replaces any callbacks already on the transport.
+	if (wsHandle !== undefined) {
+		server.server.onclose = (): void => {
+			void wsHandle.close()
+		}
+	}
 }
 
 /** Run `main` only when executed as the entry script (not when imported by a test). */
