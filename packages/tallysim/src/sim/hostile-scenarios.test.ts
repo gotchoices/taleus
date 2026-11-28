@@ -24,7 +24,7 @@
  * records (the sim mints both genuine faces) rather than produced by a node that natively double-signs.
  */
 
-import { MemberTypes, type MemberType, type TraceEvent, type TrxRecord, MAX_PENDING_COMMITS_PER_VOTER } from 'tallynet'
+import { DEFAULT_CONSENSUS_METHOD, MemberTypes, type ConsensusMethod, type MemberType, type TraceEvent, type TrxRecord, MAX_PENDING_COMMITS_PER_VOTER } from 'tallynet'
 import { FORMAT_VERSION, type Network, type Tally, cloneNetwork } from '../model.js'
 import { runLiftForOutcome } from './consensus-harness.js'
 import { makeSimResources } from './consensus-resource.js'
@@ -81,6 +81,19 @@ function outcomeOf(sim: SimNetwork, e: number, transactionCode: string): Promise
 async function complete(record: TrxRecord<LiftTerms, unknown>, participantNames: string[]): Promise<TrxRecord<LiftTerms, unknown>> {
 	const promises = await Promise.all(participantNames.map((name) => signAs(IDENTITY_SEED, name, 'P', record)))
 	return { ...record, promises }
+}
+
+/**
+ * A detached copy of a served record. `serveRecord` returns the node's LIVE stored record object, so a later
+ * `update` to that same node mutates it in place — and under the `'neither'` rule a merged opposite face is
+ * KEPT, which would silently re-classify a captured void record to `pending`. Snapshotting the signature
+ * arrays pins the settled record as captured, modelling the wire copy a real cross-node pull would serialise
+ * (so two boundary nodes each see the OTHER's original settled record, not one already contaminated by the
+ * exchange). Copying the arrays suffices: the merge only ever reassigns `.promises`/`.commits`, never mutates
+ * an individual signature.
+ */
+function snapshotRecord(record: TrxRecord<LiftTerms, unknown>): TrxRecord<LiftTerms, unknown> {
+	return { ...record, promises: [...record.promises], commits: [...record.commits] }
 }
 
 /** The five members of the equivocation line `0—1—2—3—4`: all participants; voters are the middle three. */
@@ -260,7 +273,7 @@ describe('hostile actors — an equivocating voter in an honest majority cannot 
 		await sim.net.consensusNode('2').update((await sim.net.consensusNode('4').serveRecord(tx))!)
 		await sim.net.clock.runUntilIdle()
 
-		expect(await outcomeOf(sim, 2, tx)).toBe('commit') // the first (commit) face stands
+		expect(await outcomeOf(sim, 2, tx)).toBe('commit') // both faces kept; the equivocating node is excluded, so commit wins via the honest majority (and is locked by its release)
 		expect(await sim.net.consensusNode('2').equivocators(tx)).toEqual([sim.net.memberKey('2')])
 		expect(await sim.net.consensusNode('2').equivocationProof(tx, sim.net.memberKey('2'))).toHaveLength(2) // both faces retained as proof
 		expect(await sim.net.consensusNode('2').contradicts(tx)).toBe(false) // both faces were commit-majority ⇒ no contradiction
@@ -306,8 +319,8 @@ describe('hostile actors — a voter MAJORITY that equivocates is the one attack
 		// Heal and cross the boundary both ways (capture both island records first, then exchange them): the
 		// opposing settled records meet at the boundary nodes and the contradiction surfaces.
 		delete sim.conditions[linkIdForTally(2)]
-		const recFrom2 = (await sim.net.consensusNode('2').serveRecord(tx))!
-		const recFrom3 = (await sim.net.consensusNode('3').serveRecord(tx))!
+		const recFrom2 = snapshotRecord((await sim.net.consensusNode('2').serveRecord(tx))!)
+		const recFrom3 = snapshotRecord((await sim.net.consensusNode('3').serveRecord(tx))!)
 		await sim.net.consensusNode('3').update(recFrom2)
 		await sim.net.consensusNode('2').update(recFrom3)
 		await sim.net.clock.runUntilIdle()
@@ -347,8 +360,8 @@ describe('hostile actors — determinism', () => {
 			await sim.net.consensusNode('4').update(cR)
 			await sim.net.clock.runUntilIdle()
 			delete sim.conditions[linkIdForTally(2)]
-			const recFrom2 = (await sim.net.consensusNode('2').serveRecord(tx))!
-			const recFrom3 = (await sim.net.consensusNode('3').serveRecord(tx))!
+			const recFrom2 = snapshotRecord((await sim.net.consensusNode('2').serveRecord(tx))!)
+			const recFrom3 = snapshotRecord((await sim.net.consensusNode('3').serveRecord(tx))!)
 			await sim.net.consensusNode('3').update(recFrom2)
 			await sim.net.consensusNode('2').update(recFrom3)
 			await sim.net.clock.runUntilIdle()
@@ -362,5 +375,43 @@ describe('hostile actors — determinism', () => {
 		const a = await pass()
 		const b = await pass()
 		expect(b).toEqual(a) // same keys + same seeds ⇒ byte-identical signatures ⇒ identical trace and settlement
+	})
+})
+
+describe('hostile actors — equivocation settlement converges across nodes (neither vs first-vote)', () => {
+	// An isolated observer (node 5, no tally) is never a lift member, so it never promises, votes or releases:
+	// its outcome is purely getRecordState over the evidence it merged. Delivering every face to it in two
+	// arrival orders and reading its outcome isolates settlement-as-a-function-of-evidence from arrival order.
+	// Route 0—1—2—3—4, voters {1,2,3}: node 1 votes an honest C, node 3 an honest NC, node 2 equivocates.
+	async function observe(method: ConsensusMethod, order: 'c-first' | 'nc-first'): Promise<'commit' | 'void' | 'pending'> {
+		const network = lineWithObserver(5) // node 5 is the isolated observer we deliver every face into
+		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED })
+		const { record, transactionCode: tx } = sim.net.buildLift({
+			members: equivocationMembers(),
+			route: ['0', '1', '2', '3', '4'],
+			routeLinkIds: ['T0', 'T1', 'T2', 'T3'],
+			payload: { amount: '5' },
+			method,
+		})
+		const comp = await complete(record, ['0', '1', '2', '3', '4'])
+		const honestC = await signAs(IDENTITY_SEED, '1', 'C', comp) // node 1: honest commit
+		const honestNC = await signAs(IDENTITY_SEED, '3', 'NC', comp) // node 3: honest void
+		const eqC = await signAs(IDENTITY_SEED, '2', 'C', comp) // node 2's commit face
+		const eqNC = await signAs(IDENTITY_SEED, '2', 'NC', comp) // node 2's void face
+		const faces = order === 'c-first' ? [honestC, honestNC, eqC, eqNC] : [honestC, honestNC, eqNC, eqC]
+		await sim.net.consensusNode('5').update({ ...comp, commits: faces })
+		await sim.net.clock.runUntilIdle()
+		return outcomeOf(sim, 5, tx)
+	}
+
+	it("'neither' (default): the observer settles the same way in both arrival orders (equivocator excluded → pending)", async () => {
+		// Once both of node 2's faces land it is excluded → 1 honest C / 1 honest NC of W=3 → no majority either way.
+		expect(await observe(DEFAULT_CONSENSUS_METHOD, 'c-first')).toBe('pending')
+		expect(await observe(DEFAULT_CONSENSUS_METHOD, 'nc-first')).toBe('pending')
+	})
+	it("'first-vote' (legacy): the observer's outcome depends on which of node 2's faces it heard first", async () => {
+		const firstVote: ConsensusMethod = { ...DEFAULT_CONSENSUS_METHOD, equivocation: 'first-vote' }
+		expect(await observe(firstVote, 'c-first')).toBe('commit') // node 2's C kept → 2C/1NC → commit
+		expect(await observe(firstVote, 'nc-first')).toBe('void') // node 2's NC kept → 1C/2NC → void
 	})
 })

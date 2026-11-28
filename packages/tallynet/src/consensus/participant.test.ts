@@ -1959,3 +1959,82 @@ describe('TrxParticipant — recovery loop (periodic re-push/pull after the dead
 		expect(clock.liveTimers()).toBe(0) // settled → loop cleared, no re-arm
 	})
 })
+
+describe('TrxParticipant — equivocation settlement converges across nodes (neither rule)', () => {
+	// A relay (non-member) observer merges the full evidence and classifies but never votes, so its outcome is
+	// exactly getRecordState over that evidence. Feeding two independent observers the same faces in different
+	// orders and getting the SAME outcome proves settlement is a function of the evidence, not arrival order.
+	async function voterLift(voterCount: number, method?: ConsensusMethod) {
+		const alice = makeParty()
+		const bob = makeParty()
+		const voters = Array.from({ length: voterCount }, () => makeParty())
+		const members = [member(alice, [MemberTypes.participant]), member(bob, [MemberTypes.participant]), ...voters.map((v) => member(v, [MemberTypes.voter]))]
+		const base = makeRecord(members, { n1: link(alice, bob) }, method ? { method } : {})
+		const complete: TrxRecord<TTerms, TPayload> = { ...base, promises: [await sign(alice, 'P', base), await sign(bob, 'P', base)] }
+		return { base, complete, voters }
+	}
+	async function observe(complete: TrxRecord<TTerms, TPayload>, tx: string, faces: Signature[]) {
+		const { participant } = harness({ self: makeParty() }) // a relay: merges + classifies, never votes
+		await participant.update({ ...complete, commits: faces })
+		return participant.outcome(tx)
+	}
+
+	it('3 voters, 1 equivocator, honest voters split → same (no-majority) outcome at every node', async () => {
+		const { base, complete, voters } = await voterLift(3)
+		const [v1, v2, vEq] = voters
+		const faces = [await sign(v1, 'C', complete), await sign(v2, 'NC', complete), await sign(vEq, 'C', complete), await sign(vEq, 'NC', complete)]
+		const a = await observe(complete, base.transactionCode, faces)
+		const b = await observe(complete, base.transactionCode, [...faces].reverse())
+		expect(a).toBe('pending') // equivocator excluded → 1C / 1NC of 3 → no majority
+		expect(b).toBe(a)
+	})
+	it('5 voters, 1 equivocator, 4 honest commits → commits (the margin absorbs the excluded voter)', async () => {
+		const { base, complete, voters } = await voterLift(5)
+		const honestC = await Promise.all(voters.slice(0, 4).map((v) => sign(v, 'C', complete)))
+		const eq = voters[4]
+		const faces = [...honestC, await sign(eq, 'C', complete), await sign(eq, 'NC', complete)]
+		expect(await observe(complete, base.transactionCode, faces)).toBe('commit')
+		expect(await observe(complete, base.transactionCode, [...faces].reverse())).toBe('commit')
+	})
+	it('5 voters, 2 equivocators, honest 2C/1NC → no majority, same at every node', async () => {
+		const { base, complete, voters } = await voterLift(5)
+		const [h1, h2, h3, e1, e2] = voters
+		const faces = [await sign(h1, 'C', complete), await sign(h2, 'C', complete), await sign(h3, 'NC', complete),
+			await sign(e1, 'C', complete), await sign(e1, 'NC', complete), await sign(e2, 'C', complete), await sign(e2, 'NC', complete)]
+		expect(await observe(complete, base.transactionCode, faces)).toBe('pending')
+		expect(await observe(complete, base.transactionCode, [...faces].reverse())).toBe('pending')
+	})
+	it("'first-vote': the same split is decided by arrival order (the inconsistency 'neither' removes)", async () => {
+		const { base, complete, voters } = await voterLift(3, { ...DEFAULT_CONSENSUS_METHOD, equivocation: 'first-vote' })
+		const [v1, v2, vEq] = voters
+		const c1 = await sign(v1, 'C', complete)
+		const nc2 = await sign(v2, 'NC', complete)
+		const cEq = await sign(vEq, 'C', complete)
+		const ncEq = await sign(vEq, 'NC', complete)
+		expect(await observe(complete, base.transactionCode, [c1, nc2, cEq, ncEq])).toBe('commit') // vEq's C heard first → 2C/1NC
+		expect(await observe(complete, base.transactionCode, [c1, nc2, ncEq, cEq])).toBe('void')   // vEq's NC heard first → 1C/2NC
+	})
+	it('the equivocator stays in the total weight W (excluding it must never shrink the majority bar)', async () => {
+		// 3 voters: 1 honest C, 2 equivocators. If an equivocator were REMOVED from W, W→1 and the lone C would be a
+		// majority (1/1)→commit. Because equivocators stay in W (=3), 1 C of 3 is NOT a majority → pending.
+		const { base, complete, voters } = await voterLift(3)
+		const [h, e1, e2] = voters
+		const faces = [await sign(h, 'C', complete), await sign(e1, 'C', complete), await sign(e1, 'NC', complete), await sign(e2, 'C', complete), await sign(e2, 'NC', complete)]
+		expect(await observe(complete, base.transactionCode, faces)).toBe('pending') // 1 C of W=3, not 1 of 1
+	})
+	it('promise-phase equivocation (P and NP) voids identically regardless of arrival order (neither)', async () => {
+		const alice = makeParty()
+		const bob = makeParty()
+		const ref = makeParty()
+		const members = [member(alice, [MemberTypes.participant]), member(bob, [MemberTypes.participant]), member(ref, [MemberTypes.voter])]
+		const base = makeRecord(members, { n1: link(alice, bob) })
+		const aliceP = await sign(alice, 'P', base)
+		const aliceNP = await sign(alice, 'NP', base)
+		const obsP = harness({ self: makeParty() })
+		await obsP.participant.update({ ...base, promises: [aliceP, aliceNP] })
+		const obsNP = harness({ self: makeParty() })
+		await obsNP.participant.update({ ...base, promises: [aliceNP, aliceP] })
+		expect(await obsP.participant.outcome(base.transactionCode)).toBe('void')
+		expect(await obsNP.participant.outcome(base.transactionCode)).toBe('void')
+	})
+})

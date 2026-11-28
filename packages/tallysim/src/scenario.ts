@@ -155,9 +155,12 @@ export interface ConsensusSpec {
 	 */
 	stackedVoters?: number
 	/**
-	 * The consensus method (vote weighting + win threshold) every lift settles under. Omitted ⇒ `tallynet`'s
-	 * {@link ConsensusMethod} default (`distinct-voter` weighting at a plain strict-majority `1/2` threshold).
-	 * Raising the threshold (e.g. `2/3`) makes a split voter set settle nowhere (`pending`) rather than commit.
+	 * The consensus method (vote weighting + win threshold + equivocation rule) every lift settles under.
+	 * Omitted ⇒ `tallynet`'s {@link ConsensusMethod} default (`distinct-voter` weighting at a plain
+	 * strict-majority `1/2` threshold, `'neither'` equivocation). Raising the threshold (e.g. `2/3`) makes a
+	 * split voter set settle nowhere (`pending`) rather than commit. The `equivocation` field selects how a
+	 * voter that signs both faces is counted — the default `'neither'` (exclude the equivocator, so every node
+	 * converges) vs the legacy `'first-vote'` (arrival order decides) — so a run can compare the two under attack.
 	 */
 	consensusMethod?: ConsensusMethod
 	/**
