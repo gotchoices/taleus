@@ -455,7 +455,7 @@ Tags: **[now]** builds on today's traces and in-browser engine. **[sim: X]** nee
 
 1. ✓ Focus (payment, path, neighbourhood), Fit to payment auto-runs.
 2. ✓ Filter menu and count chip (profile filter appears when profiles exist).
-3. Level-of-detail rules; "Arranging network…" indicator.
+3. ✓ Level-of-detail rules; "Arranging network…" indicator. (Message-dot colour-only rule wired but dormant until phase-5 live stepping — no per-message dot animation exists yet.)
 4. Lens (backlog `feat-tallysim-viewer-fisheye-lens`).
 
 ### Phase 4: worlds, populations, files [sim: profiles, real-entity runs, save formats]

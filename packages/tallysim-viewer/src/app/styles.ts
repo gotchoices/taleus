@@ -1414,6 +1414,26 @@ html, body, #app {
 	overflow: hidden;
 }
 
+/* "Arranging network…" indicator: a small, non-blocking pill centred near the top of the graph cell, shown while
+   a freshly-loaded network settles into its layout (ux.md § Large networks item 4). A sibling of the graph cell
+   (grid-area: graph), so teardown()'s graph.textContent clear can never remove it; pointer-events: none keeps the
+   graph interactive underneath. Colours follow the theme via the chrome CSS vars. */
+#tsv-arranging {
+	grid-area: graph;
+	justify-self: center;
+	align-self: start;
+	margin-top: 0.75rem;
+	z-index: 7;
+	pointer-events: none;
+	padding: 0.3rem 0.7rem;
+	background: var(--tsv-surface);
+	color: var(--tsv-text-secondary);
+	border: 1px solid var(--tsv-border);
+	border-radius: 999px;
+	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+	font-size: 0.8rem;
+}
+
 .tsv-legend-panel {
 	position: absolute;
 	left: 0.75rem;

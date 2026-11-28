@@ -239,6 +239,58 @@ the shell's search, Focus/Filter/Lens are shell-level phase-3 stubs, and a shell
   page-wide listener lives in the shell and is added **once** at mount (there is no shell teardown today); it must
   not be added per load, or the keys would double-fire.
 
+### Level of detail (automatic)
+
+The renderer draws **automatically at a detail suited to the zoom** so a payment on 2,000 entities reads like one
+on 30 (ux.md § Large networks item 4). The genuine *decisions* are the pure, jest-tested `core/lod.ts` (a sibling
+of `core/focus.ts` / `core/filter.ts`); only the raw sigma thresholds live in `render.ts`.
+
+- **Bands.** `detailBand(cameraRatio, { near, mid })` maps sigma's camera `ratio` (1 at the whole-graph fit,
+  *shrinking* as you zoom in) to `far` / `mid` / `near`. The one tunable place is `render.ts`'s `DETAIL_THRESHOLDS`.
+  `render.ts` tracks the band in a `currentBand` closure var seeded from the post-mount ratio and updated on the
+  camera's `updated` event; it only acts when the band **changes** — stepping `labelRenderedSizeThreshold` and
+  calling `sigma.refresh()` (a plain camera move re-renders but does **not** re-run the reducers, so an
+  arrowhead/thickness change needs the refresh). Within a band, zoom just pans/scales — no refresh, no thrash. One
+  clear threshold per boundary; hysteresis is deferred until flicker is actually observed.
+- **Labels.** An **important** node keeps its label at any zoom; the rest fall back to sigma's size/zoom gate. The
+  node reducer forces `labelVisibility: 'visible'` when `isImportantNode(entityId(key), overlay.important)` (else
+  `'auto'`); a hovered/searched node is already forced by the existing `lit` path. The `important` entity-id sets
+  (payer, recipient, on the isolated path, participant voters, the pinned entity) are built **once per overlay** by
+  `paint.ts`'s `buildOverlay` and ride on `ReplayOverlay.important`; `render.ts` adds the hovered node. The band
+  also steps the global `labelRenderedSizeThreshold` (near → more labels, `mid` → sigma's default, `far` → a
+  practically infinite gate, so only the force-visible important labels survive) — which realises "all labels once
+  zoomed in enough that they fit".
+- **Arrowheads + thickness + untouched hairlines.** Below `near` the edge reducer sets `head: undefined` (no
+  arrowhead) and thins every **untouched** resting tally to one hairline (`HAIRLINE_SIZE`) in a low-alpha neutral
+  (`withAlpha(tallyResting, HAIRLINE_ALPHA)`) — collapsing the finite-thickness spread — so the payment's touched
+  tallies, which keep their colour and width, read at any zoom. "Touched" is an explicit `OverlayEdgeStyle.touched`
+  flag `paint.ts` sets at every payment-keying site (searched / pruned / promised / committed / isolate); the
+  Focus/Filter folds preserve it. At `near`, `head: 'arrow'` and the log-normalised `edgeBaseVisual` thickness are
+  restored. **Untouched-alpha source (documented, single):** a resting untouched tally recedes via
+  `withAlpha(tallyResting, …)`; a tally a Focus/Filter fold already **dimmed** (`color === palette.dimmed`) keeps
+  that recessive dim colour and is only *thinned*, so a dimmed untouched tally stays faintly visible (never
+  double-applied into invisibility) and the network's shape still reads.
+- **Role rings (marks).** `marks.ts` gates a ring on `labelRenderedSizeThreshold` in lock-step with labels, **except**
+  an important node — whose ring (payer / recipient / voter) persists at any zoom, so a payer's ring is never lost
+  in a zoomed-out crowd. It reads the same `overlay.important` set and calls `isImportantNode`. Off-viewport culling
+  still applies to every mark; `offline`/`slow` rings (whole conditioned sets, not important) still degrade with
+  labels.
+- **Message dots (dormant).** `dotsAsColourOnly(count, cap = 200)` is the policy for ux.md's "above 200 simultaneous
+  messages, draw the tally colour change only". There is **no per-message dot animation yet** (phase-1 traces are
+  static end-states; live stepping is phase 5), so the function is wired + tested but has no caller; a `NOTE:` in
+  `paint.ts` marks the future dot-draw site. The rule activates with phase-5 live stepping.
+
+### "Arranging network…" indicator
+
+While a freshly-loaded network settles into its layout, the shell shows a small, non-blocking **"Arranging
+network…"** overlay over the graph (ux.md § Large networks item 4). It is a `#tsv-arranging` element in the `graph`
+grid cell (a sibling of the renderer host, like `#tsv-legend-host` — so `teardown()`'s `graph.textContent = ''`
+never removes it), shown the moment `renderNetwork` starts the layout and hidden on `runLayout`'s `onSettled`.
+`layout.ts` **guarantees** `onSettled` fires — immediately for an edgeless graph, else at its capped time budget —
+so the indicator can never strand on "Arranging…" forever; `teardown()` also clears it at the head of every load so
+two loads never stack it. The graph stays interactive underneath (ForceAtlas2 runs in a worker); a trivially- or
+instantly-settled graph may only flash it, which is fine. Its colours follow the theme via the chrome CSS vars.
+
 ### Worker layout + seeding
 
 ForceAtlas2 is a physics relaxation whose final shape depends on where nodes **start**, and it is O(n log n)

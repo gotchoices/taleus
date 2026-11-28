@@ -34,9 +34,11 @@
 
 import Sigma, { Camera } from 'sigma'
 import type { EdgeDisplayData, NodeDisplayData } from 'sigma/types'
+import { entityId } from 'tallysim'
 import type { TallyGraph, TallyEdgeAttributes, TallyNodeAttributes } from './model.js'
 import type { Palette } from '../app/theme.js'
 import type { ReplayOverlay } from '../replay/paint.js'
+import { detailBand, isImportantNode, type DetailBand, type DetailThresholds } from '../core/lod.js'
 import { createMarkLayer } from './marks.js'
 
 /** The interactive view a mounted graph exposes to the shell. */
@@ -136,6 +138,27 @@ const NODE_SIZE_LIT = 9
 /** Extra thickness and a raised depth bucket for a hovered/selected edge. */
 const EDGE_SIZE_BOOST = 2
 
+/**
+ * The camera-ratio cut points for the level-of-detail bands (ux.md § Large networks item 4), the one tunable place
+ * (passed into the pure {@link detailBand}). sigma's ratio is 1 at the whole-graph fit and shrinks as you zoom in,
+ * so these are the "zoomed-out past this ⇒ less detail" lines: at or below `near` the view shows full detail
+ * (arrowheads, the log-normalised thickness spread, all labels); past `mid` it is at its sparsest (`far`).
+ */
+const DETAIL_THRESHOLDS: DetailThresholds = { near: 0.5, mid: 1.2 }
+
+/**
+ * The per-band `labelRenderedSizeThreshold` (sigma's per-node "draw the label only if its scaled radius ≥ this"
+ * gate; `marks.ts` reads the same setting to gate role rings in lock-step). Zoomed in (`near`) shows labels on
+ * more nodes; `mid` is sigma's default; zoomed out (`far`) is effectively "none" so only the force-visible
+ * **important** nodes keep a label/mark. Set on the camera's `updated` event when the band changes.
+ */
+const LABEL_THRESHOLD_BY_BAND: Record<DetailBand, number> = { near: 3, mid: 6, far: 1e9 }
+
+/** An untouched resting tally's thickness when zoomed out past `near` — a single hairline, below the finite floor. */
+const HAIRLINE_SIZE = 0.6
+/** The alpha a resting untouched tally's neutral colour recedes to when zoomed out (still faintly visible). */
+const HAIRLINE_ALPHA = 0.25
+
 /** Rotate-button/key step, one press = 15°. Exported so the shell's Rotate L/R buttons + `[`/`]` keys pass ±this. */
 export const ROTATE_STEP = Math.PI / 12
 /** Arrow-key pan step, as a fraction of the camera's current ratio — keeps pan speed proportional to zoom level. */
@@ -157,6 +180,16 @@ function webgl2Supported(): boolean {
 		// Some locked-down environments throw from getContext rather than returning null.
 		return false
 	}
+}
+
+/** `#rrggbb` → `rgba(r,g,b,alpha)` so a resting tally can recede to low opacity for the hairline; a non-hex colour passes through. */
+function withAlpha(color: string, alpha: number): string {
+	const match = /^#([0-9a-fA-F]{6})$/.exec(color)
+	if (match === null) {
+		return color
+	}
+	const n = Number.parseInt(match[1], 16)
+	return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`
 }
 
 /** An edge is unlimited when either directed capacity is non-finite (`Infinity`). */
@@ -245,12 +278,14 @@ function edgeStyle(
 	palette: Palette,
 	range: CapacityRange | undefined,
 	overlay: ReplayOverlay | undefined,
+	band: DetailBand,
 ): Partial<EdgeDisplayData> {
 	const base = edgeBaseVisual(attrs, range, palette)
 	let color = base.color
 	let size = base.size
 	let zIndex = 0
 	let hidden = false
+	let touched = false
 	if (overlay !== undefined) {
 		const styled = overlay.edges.get(key)
 		if (styled !== undefined) {
@@ -258,18 +293,32 @@ function edgeStyle(
 			size = styled.size ?? size
 			zIndex = styled.zIndex ?? zIndex
 			hidden = styled.hidden ?? false
+			touched = styled.touched ?? false
 		} else if (overlay.dim !== undefined) {
 			color = overlay.dim.edge
 		}
 	}
-	if (state.isHovered || state.isHighlighted) {
+	const lit = state.isHovered || state.isHighlighted
+	// Level of detail (ux.md § Large networks item 4): below the `near` band, thin every UNTOUCHED resting tally to
+	// one hairline (collapsing the finite-thickness spread) and recede its neutral colour, so the payment's touched
+	// tallies — which keep their colour and width — read at any zoom. A Focus/Filter-dimmed tally keeps its recessive
+	// dim colour (just thinned, so the network's shape still reads); a hovered/selected edge is exempt (the accent
+	// below restores it). Arrowheads likewise appear only at `near`.
+	const near = band === 'near'
+	if (!near && !lit && !touched) {
+		size = HAIRLINE_SIZE
+		if (color !== palette.dimmed) {
+			color = withAlpha(palette.tallyResting, HAIRLINE_ALPHA)
+		}
+	}
+	if (lit) {
 		color = palette.highlight
 		size = base.size + EDGE_SIZE_BOOST
 		zIndex = 1
 		hidden = false // a hovered edge is always shown, even if the overlay hid it.
 	}
 	return {
-		head: 'arrow',
+		head: near ? 'arrow' : undefined,
 		path: 'straight',
 		parallelPath: 'curved',
 		parallelSpread: 0.35,
@@ -323,13 +372,19 @@ function nodeStyle(
 		size = NODE_SIZE_LIT
 		hidden = false // a hovered/searched node is always shown, even if the Focus overlay hid it (mirrors edgeStyle).
 	}
+	// Level of detail (ux.md § Large networks item 4): an important node (payer / recipient / voter / on the path /
+	// pinned — `core/lod.ts`) keeps its label at any zoom; the rest fall back to sigma's size/zoom gate (`'auto'`),
+	// so all labels appear only once zoomed in enough. A hovered/searched node is covered by `lit`. A Focus/Filter-
+	// hidden node is `visibility: 'hidden'` below, which culls it (and its label) regardless — hide wins.
+	const importantSets = overlay?.important
+	const important = importantSets !== undefined && isImportantNode(entityId(key), importantSets)
 	return {
 		label: attrs.label,
 		labelColor: palette.nodeLabel,
 		color,
 		size,
 		highlighted: lit,
-		labelVisibility: lit ? 'visible' : 'auto',
+		labelVisibility: lit || important ? 'visible' : 'auto',
 		// sigma 4's default node program honours `visibility` ('hidden' culls the node); `hidden` is not a
 		// NodeDisplayData field, so we drive the same channel the edge program uses.
 		visibility: hidden ? 'hidden' : 'visible',
@@ -430,6 +485,9 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 	let picked: PickedPair = { from: undefined, to: undefined }
 	const range = finiteCapacityRange(graph)
 	const degreeRange = nodeDegreeRange(graph)
+	// The current level-of-detail band (ux.md § Large networks item 4). Updated on camera zoom; the edge reducer
+	// reads it to gate arrowheads/thickness. Seeded for the default-fit ratio (1 ⇒ `mid`); corrected right after mount.
+	let currentBand: DetailBand = detailBand(1, DETAIL_THRESHOLDS)
 	container.style.background = palette.surface
 
 	const tooltip = createTooltip()
@@ -442,7 +500,7 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 		},
 		nodeReducer: (key, _data, attrs, state) =>
 				nodeStyle(key, attrs, state, palette, overlay, picked, degreeSize(graph.degree(key), degreeRange)),
-		edgeReducer: (key, _data, attrs, state) => edgeStyle(key, attrs, state, palette, range, overlay),
+		edgeReducer: (key, _data, attrs, state) => edgeStyle(key, attrs, state, palette, range, overlay, currentBand),
 	})
 
 	sigma.on('enterNode', ({ node, event }) => {
@@ -470,6 +528,27 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 	})
 
 	const camera = sigma.getCamera()
+
+	/**
+	 * Resolve the level-of-detail band for `ratio` and, when it has changed, step the label-size gate and refresh so
+	 * the edge reducer re-runs with the new band (sigma re-renders on a plain camera move but does **not** re-run the
+	 * reducers, so arrowhead/thickness changes need this refresh). Within a band, zoom only pans/scales — no refresh,
+	 * no thrash; the boundary is a single clear step (ux.md: add hysteresis only if flicker is actually observed).
+	 */
+	function applyBand(ratio: number): void {
+		const band = detailBand(ratio, DETAIL_THRESHOLDS)
+		if (band === currentBand) {
+			return
+		}
+		currentBand = band
+		sigma.setSetting('labelRenderedSizeThreshold', LABEL_THRESHOLD_BY_BAND[band])
+		sigma.refresh()
+	}
+	// Seed the band + label gate from the camera's real post-mount ratio, then track every zoom. `camera.on('updated')`
+	// fires before sigma's own scheduled render, so the reducer sees the fresh band. sigma.kill() drops this listener.
+	currentBand = detailBand(camera.ratio, DETAIL_THRESHOLDS)
+	sigma.setSetting('labelRenderedSizeThreshold', LABEL_THRESHOLD_BY_BAND[currentBand])
+	camera.on('updated', () => applyBand(camera.ratio))
 
 	// The role-ring / vote-badge marks sigma's node program cannot draw: a DOM layer over the canvas, fed the
 	// overlay's plain ring/badge names and repositioned on each `afterRender` (see `marks.ts`).

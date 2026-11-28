@@ -803,6 +803,9 @@ export function mountReplayControls(params: {
 			hops: selectedHops,
 			payer: query?.from,
 			recipient: query?.to,
+			// The pinned entity counts as "important" for level-of-detail (keeps its label at any zoom, ux.md §
+			// Large networks item 4); paint.ts folds it into the overlay's `important` set.
+			selected: pinned?.kind === 'entity' ? pinned.entity : undefined,
 			isolate: currentIsolate(),
 			// `active.consensus` is present only when the selected session has a bound lift; buildOverlay
 			// suppresses it (and the hop fill / rings / badges) in isolate mode anyway.

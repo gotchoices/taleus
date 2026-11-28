@@ -53,6 +53,7 @@ import type {
 } from '../core/timeline.js'
 import type { HopModel } from '../core/hops.js'
 import type { ColourBy } from '../core/legend.js'
+import type { ImportantNodeSets } from '../core/lod.js'
 import type { Palette } from '../app/theme.js'
 
 /** A node's role ring (the render tier draws the shape; its colour resolves from the palette by this name). */
@@ -79,6 +80,14 @@ export interface OverlayEdgeStyle {
 	zIndex?: number
 	hidden?: boolean
 	note?: string
+	/**
+	 * `true` when this tally is **touched by the payment** (searched / pruned / promised / committed / on the
+	 * isolated route) — as opposed to a resting tally the payment never reached, or one a Focus/Filter fold merely
+	 * dimmed. The level-of-detail renderer keeps a touched tally's colour and width at every zoom and thins the
+	 * untouched ones to hairlines when zoomed out (ux.md § Large networks item 4). Set here, in `paint.ts`, at each
+	 * payment-keying site; the later Focus/Filter folds preserve it (they spread the existing style).
+	 */
+	touched?: boolean
 }
 
 /**
@@ -91,6 +100,13 @@ export interface ReplayOverlay {
 	edges: Map<string, OverlayEdgeStyle>
 	/** When set (a route is isolated), the recede colours for every node/edge *not* keyed above. */
 	dim?: { node: string; edge: string }
+	/**
+	 * The entity-id sets the render tier feeds {@link import('../core/lod.js').isImportantNode} to keep a node's
+	 * label (and role mark) at any zoom (ux.md § Large networks item 4). Built once per overlay by {@link buildOverlay}
+	 * from this paint's payer / recipient / isolated-path / voter / selected roles; the renderer adds the hovered
+	 * node itself. Absent on an overlay built with no payment context (every set empty).
+	 */
+	important?: ImportantNodeSets
 }
 
 /** The inputs that decide the paint at one instant. */
@@ -114,6 +130,8 @@ export interface PaintInput {
 	payer?: number
 	/** The receiving entity (`query.to`) — takes the `recipient` ring. */
 	recipient?: number
+	/** The currently pinned entity, if any — counts as "important" (keeps its label at any zoom). */
+	selected?: number
 	/** When set, isolate just this route: key only its nodes/edges and dim everything else. */
 	isolate?: IsolatedRoute
 	/**
@@ -168,6 +186,15 @@ function hopColor(scale: readonly string[], index: number): string {
 
 /** Build the overlay for one session's active set (or, with {@link PaintInput.isolate}, the isolate overlay). */
 export function buildOverlay(input: PaintInput): ReplayOverlay {
+	const overlay = buildPaintOverlay(input)
+	// The level-of-detail "important nodes" set (ux.md § Large networks item 4), built from this paint's roles once
+	// here so the render tier can force their labels on at any zoom. Independent of isolate/consensus branching.
+	overlay.important = importantSets(input)
+	return overlay
+}
+
+/** The styled overlay (spread + consensus, or the isolate view) before the level-of-detail `important` set is attached. */
+function buildPaintOverlay(input: PaintInput): ReplayOverlay {
 	if (input.isolate !== undefined) {
 		// Isolate is the green route-selection view; the consensus phase is suppressed by design here.
 		return isolateOverlay(input.isolate, input.palette)
@@ -177,6 +204,25 @@ export function buildOverlay(input: PaintInput): ReplayOverlay {
 		applyConsensus(overlay, input.consensus, input.currentTime, input.palette)
 	}
 	return overlay
+}
+
+/**
+ * Collect the entity-id sets that make a node "important" (ux.md § Large networks item 4): the payer, the
+ * recipient, the pinned entity, every node on the isolated path, and every participant voter. The hovered node is
+ * **not** included here (the render tier knows it and adds it); isolate mode suppresses voters by design, so this
+ * yields path + payer/recipient/selected there, consistent with the isolate overlay.
+ */
+function importantSets(input: PaintInput): ImportantNodeSets {
+	const path = new Set<number>(input.isolate?.nodes ?? [])
+	const voters = new Set<number>()
+	if (input.isolate === undefined && input.consensus !== undefined) {
+		for (const voter of input.consensus.voters) {
+			if (voter.role === 'participant' && voter.node !== undefined) {
+				voters.add(voter.node)
+			}
+		}
+	}
+	return { selected: input.selected, payer: input.payer, recipient: input.recipient, path, voters }
 }
 
 /**
@@ -233,13 +279,13 @@ function markNode(overlay: ReplayOverlay, id: number, color: string): void {
 function consensusEdgeStyle(state: ConsensusEdgeState, palette: Palette, flashing: boolean): OverlayEdgeStyle | undefined {
 	switch (state.phase) {
 		case 'promised': {
-			return { color: palette.promised, zIndex: 2 }
+			return { color: palette.promised, zIndex: 2, touched: true }
 		}
 		case 'committed': {
-			return { color: palette.committed, size: CONSENSUS_EDGE_SIZE, zIndex: 3 }
+			return { color: palette.committed, size: CONSENSUS_EDGE_SIZE, zIndex: 3, touched: true }
 		}
 		case 'released': {
-			return flashing ? { color: palette.voidFlash, size: CONSENSUS_EDGE_SIZE, zIndex: 3 } : undefined
+			return flashing ? { color: palette.voidFlash, size: CONSENSUS_EDGE_SIZE, zIndex: 3, touched: true } : undefined
 		}
 	}
 }
@@ -281,7 +327,7 @@ function isolateOverlay(route: IsolatedRoute, palette: Palette): ReplayOverlay {
 		nodes.set(entityName(id), { color: palette.found, size: ISOLATE_NODE_SIZE })
 	}
 	for (const tally of route.tallies) {
-		edges.set(edgeKeyForTally(tally), { color: palette.found, size: ISOLATE_EDGE_SIZE, zIndex: 2 })
+		edges.set(edgeKeyForTally(tally), { color: palette.found, size: ISOLATE_EDGE_SIZE, zIndex: 2, touched: true })
 	}
 	return { nodes, edges, dim: { node: palette.dimmed, edge: palette.dimmed } }
 }
@@ -297,6 +343,11 @@ function spreadOverlay(input: PaintInput): ReplayOverlay {
 
 	const prunedTallies = new Set(active.pruned.map((p) => p.tally))
 
+	// NOTE: message dots are not drawn yet — phase-1 traces are static end-states and live per-message stepping is
+	// phase 5 (see docs/ux.md § First use). When a dot layer lands, gate it with `dotsAsColourOnly(count)` from
+	// `core/lod.ts`: above the cap (200 simultaneous messages), show the tally colour change only, no per-message dot
+	// (ux.md § Large networks item 4). The policy function is wired + tested now so the rule is a one-call hook then.
+
 	// Hop fill, gated on the colour-by setting. `'hops'` is the only mode that fills by distance-from-payer; the
 	// others (payment-state / profile / balance) leave the fill neutral so the consensus layer is the only colour.
 	if (input.colourBy === 'hops' && input.hops !== undefined) {
@@ -306,7 +357,7 @@ function spreadOverlay(input: PaintInput): ReplayOverlay {
 		// resting (neutral) colour. (The hop-fill path does this and also colours the searched ones.)
 		for (const edge of active.edges) {
 			if (!prunedTallies.has(edge.tally)) {
-				edges.set(edgeKeyForTally(edge.tally), { zIndex: 1 })
+				edges.set(edgeKeyForTally(edge.tally), { zIndex: 1, touched: true })
 			}
 		}
 	}
@@ -314,7 +365,7 @@ function spreadOverlay(input: PaintInput): ReplayOverlay {
 	// Pruned edges fade and carry the reason as a hover note — regardless of colourBy (the search-rejected
 	// channel is its own legend row, not the fill). Pruning overrides any hop colour on the same tally.
 	for (const candidate of active.pruned) {
-		edges.set(edgeKeyForTally(candidate.tally), { color: palette.pruned, zIndex: 0, note: `pruned: ${candidate.reason}` })
+		edges.set(edgeKeyForTally(candidate.tally), { color: palette.pruned, zIndex: 0, note: `pruned: ${candidate.reason}`, touched: true })
 	}
 
 	// Role rings + vote badges (plain names; the render tier draws the marks and resolves their colour). Emitted
@@ -356,8 +407,8 @@ function applyHopFill(
 		// lit now via query-received whose query-sent fires later still colours by that asker's hop. Minor temporal
 		// slip, acceptable; the lit-set gate keeps un-reached tallies neutral, which is the correctness point.
 		const style: OverlayEdgeStyle = askerHop === undefined
-			? { zIndex: 1 }
-			: { color: hopColor(palette.hopScale, hopRampIndex(askerHop, rampLen)), zIndex: 1 }
+			? { zIndex: 1, touched: true }
+			: { color: hopColor(palette.hopScale, hopRampIndex(askerHop, rampLen)), zIndex: 1, touched: true }
 		edges.set(edgeKeyForTally(edge.tally), style)
 	}
 }

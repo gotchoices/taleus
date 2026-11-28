@@ -32,8 +32,10 @@
  */
 
 import type Sigma from 'sigma'
+import { entityId } from 'tallysim'
 import type { TallyEdgeAttributes, TallyGraph, TallyNodeAttributes } from './model.js'
 import type { Palette } from '../app/theme.js'
+import { isImportantNode, type ImportantNodeSets } from '../core/lod.js'
 import type { NodeBadge, NodeRing, ReplayOverlay } from '../replay/paint.js'
 
 /** The handle {@link createMarkLayer} returns: push overlay data, re-theme, and tear down. */
@@ -137,6 +139,10 @@ export function createMarkLayer(
 	const marks = new Map<string, LiveMark>()
 	let current = palette
 	let destroyed = false
+	// The level-of-detail "important nodes" set the overlay carries (ux.md § Large networks item 4): a payment-
+	// relevant node (payer / recipient / voter / on the path / pinned) keeps its ring at any zoom, even when the
+	// label-size gate would otherwise hide it. Refreshed on every `setOverlay`.
+	let important: ImportantNodeSets | undefined
 
 	/** Create (or restyle) the live mark for `key` from its ring + badges. Geometry is left to {@link reposition}. */
 	function upsertMark(key: string, ring: NodeRing | undefined, badges: readonly NodeBadge[]): void {
@@ -184,8 +190,11 @@ export function createMarkLayer(
 				continue
 			}
 			const radius = sigma.scaleSize(data.size)
-			if (radius < threshold) {
-				// Lock-step with sigma's own label gating: hidden label ⇒ hidden mark.
+			// Lock-step with sigma's own label gating (hidden label ⇒ hidden mark) — EXCEPT for an important node,
+			// whose ring persists at any zoom so a payer/recipient/voter is never lost in a zoomed-out crowd (its
+			// label is force-shown in `render.ts` for the same reason). Off-viewport culling still applies to all.
+			const exempt = important !== undefined && isImportantNode(entityId(key), important)
+			if (radius < threshold && !exempt) {
 				mark.el.style.display = 'none'
 				continue
 			}
@@ -213,6 +222,7 @@ export function createMarkLayer(
 		if (destroyed) {
 			return
 		}
+		important = overlay?.important
 		const wanted = new Map<string, { ring?: NodeRing; badges: readonly NodeBadge[] }>()
 		if (overlay !== undefined) {
 			for (const [key, style] of overlay.nodes) {

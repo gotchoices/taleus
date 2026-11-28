@@ -813,7 +813,16 @@ export function mountShell(root: HTMLElement): void {
 	)
 	toolbarHost.append(toolbar)
 
-	graphLayout.append(taskPanel, graph, inspector, bottomBar, startCard, legendHost, toolbarHost)
+	// "Arranging network…" indicator (ux.md § Large networks item 4): a small, non-blocking overlay shown over the
+	// graph from the moment a seeded layout starts until it settles. A SIBLING of the graph (in the `graph` grid
+	// cell), NOT a child of the renderer host, so `teardown()`'s `graph.textContent = ''` never removes it; the graph
+	// stays interactive underneath (ForceAtlas2 runs in a worker). Hidden until a load shows it.
+	const arranging = el('div', 'tsv-arranging')
+	arranging.textContent = 'Arranging network…'
+	arranging.style.display = 'none'
+	arranging.setAttribute('aria-live', 'polite')
+
+	graphLayout.append(taskPanel, graph, inspector, bottomBar, startCard, legendHost, toolbarHost, arranging)
 
 	// Experiments keeps its own two-region layout (sweep pickers + chart), NOT the five-region grid.
 	const experimentsLayout = el('div', 'tsv-experiments-layout')
@@ -895,6 +904,11 @@ export function mountShell(root: HTMLElement): void {
 		button.classList.add('tsv-primary')
 	}
 
+	/** Show/hide the "Arranging network…" overlay (the one persistent element — there is nothing to stack). */
+	function showArranging(on: boolean): void {
+		arranging.style.display = on ? '' : 'none'
+	}
+
 	function teardown(): void {
 		state.replay?.destroy()
 		state.replay = undefined
@@ -903,6 +917,9 @@ export function mountShell(root: HTMLElement): void {
 		state.view?.destroy()
 		state.view = undefined
 		graph.textContent = ''
+		// Clear any indicator a prior (possibly aborted) load left showing, so two loads never stack it; the new
+		// load's layout re-shows it below. teardown() runs at the head of renderNetwork, before the new runLayout.
+		showArranging(false)
 	}
 
 	/**
@@ -916,7 +933,13 @@ export function mountShell(root: HTMLElement): void {
 		const view = createGraphView(graph, built, paletteFor(state.theme))
 		state.view = view
 		if (view.webglAvailable) {
-			state.layout = runLayout(built, { seed: network.meta.seed })
+			// Show "Arranging network…" while the seeded ForceAtlas2 relaxation settles; hide it on `onSettled`
+			// (which `layout.ts` guarantees fires — immediately for an edgeless graph, else at its capped time
+			// budget — so the indicator can never strand). A trivially-settled graph may only flash it; fine.
+			const layout = runLayout(built, { seed: network.meta.seed })
+			state.layout = layout
+			showArranging(true)
+			layout.onSettled(() => showArranging(false))
 		}
 		state.replay = mountDisabledReplayControls(replayHost, bottomBar, legendHost, inspectorBody)
 		renderSummary(summaryHost, summary)
