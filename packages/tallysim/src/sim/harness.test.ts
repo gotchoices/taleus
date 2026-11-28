@@ -1,9 +1,12 @@
+import { VirtualClock } from 'tallynet/testing'
+import type { TraceEvent } from 'tallynet'
 import { uniform } from '../generators/index.js'
 import { buildGraphView } from '../graph-view.js'
 import { FORMAT_VERSION, type Network, type Tally } from '../model.js'
 import { Oracle } from '../oracle.js'
 import { compileConditions } from './conditions.js'
 import { buildSimNetwork, runQuery } from './harness.js'
+import { linkIdForTally } from './naming.js'
 
 /** A materialised network from a tally list. */
 function makeNetwork(entityCount: number, tallies: Tally[]): Network {
@@ -181,5 +184,117 @@ describe('harness — reuse and per-query amount', () => {
 		expect(small.found).toBe(true)
 		expect(tooBig.found).toBe(false) // 100 exceeds every edge's capacity of 10
 		expect(smallAgain.found).toBe(true) // the big query did not contaminate the reused network
+	})
+})
+
+describe('harness — fault seam (SimFaultWiring)', () => {
+	// The scheduler-seam half of timed faults: buildSimNetwork can take THE clock the whole sim runs on plus a
+	// clock-reading per-link fault layer composed over the compiled base map. These prove the layer is off by
+	// default (byte-identical), switches a link at a chosen `now`, composes in the right precedence, and leaves
+	// the live base-map seam the split tests rely on intact.
+
+	it('byte-identical off: a faults wiring whose linkCondition never fires drives to the same trace as no faults', async () => {
+		// A non-trivial base (a constant per-link latency) so the composition is exercised over real base entries,
+		// not just an empty map. The fault clock is a fresh VirtualClock (exactly what the no-faults path makes
+		// internally) and the linkCondition always returns undefined, so the composed function returns the base
+		// unchanged for every link — the two runs must emit an identical trace and reach the same outcome.
+		const network = line(4) // 0-1-2-3
+		const spec = { latency: { kind: 'constant' as const, value: 7 } }
+		const query = { from: 0, to: 3, amount: 1, depth: 4 }
+
+		const baseEvents: TraceEvent[] = []
+		const baseSim = buildSimNetwork(network, spec, 0, (event) => baseEvents.push(event))
+		const baseOut = await runQuery(baseSim, query)
+
+		const faultEvents: TraceEvent[] = []
+		const faultSim = buildSimNetwork(network, spec, 0, (event) => faultEvents.push(event), undefined, undefined, {
+			clock: new VirtualClock(),
+			linkCondition: () => undefined, // never fires ⇒ the base map applies on every delivery
+		})
+		const faultOut = await runQuery(faultSim, query)
+
+		expect(faultOut.found).toBe(baseOut.found)
+		expect(faultOut.found).toBe(true) // the scenario really does route (so "identical" is not "identical noise")
+		expect(faultEvents).toEqual(baseEvents) // same event sequence, byte-for-byte
+	})
+
+	it('clock-gated drop: a fault that drops the originator link only when now >= T routes before T and fails after', async () => {
+		// line(3) 0-1-2. The originator (node 0) must DELIVER its discovery query to relay 1 over T0 (its only
+		// link); dropping T0 isolates node 0. The fault drops T0 only once `clock.now() >= T`, read at send time.
+		// T is far larger than the whole search's virtual-time span but well inside the session code's life, so
+		// the "before" search (which starts at now=0) finishes with T0 open, then we advance the shared clock past
+		// T and re-issue — now every T0 send sees now >= T and drops.
+		const network = line(3)
+		const droppedLink = linkIdForTally(0) // T0, the 0-1 tally the originator delivers over
+		const T = 100_000
+		const clock = new VirtualClock()
+		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, undefined, {
+			clock,
+			linkCondition: (linkId, now) => (linkId === droppedLink && now >= T ? { drop: true } : undefined),
+		})
+
+		const before = await runQuery(sim, { from: 0, to: 2, amount: 1, depth: 2 })
+		expect(before.found).toBe(true) // every T0 send happened at now < T ⇒ the route forms
+
+		await clock.advance(T) // push the shared clock past the threshold (search left it idle well below T)
+		expect(clock.now()).toBeGreaterThanOrEqual(T)
+		const after = await runQuery(sim, { from: 0, to: 2, amount: 1, depth: 2 })
+		expect(after.found).toBe(false) // T0 now drops at send time ⇒ node 0 never reaches relay 1
+	})
+
+	it('precedence: a fault drop beats a base latency on the same link (drop wins)', async () => {
+		// Base = a passable per-link latency (control proves it routes on its own). The fault then drops the
+		// originator link, which ALSO carries that base latency: composeFaultCondition({drop}, {latencyMs}) must
+		// return {drop}, so the route is lost. If latency wrongly won, the control shows it would still route.
+		const network = line(3)
+		const link0 = linkIdForTally(0)
+		const spec = { latency: { kind: 'constant' as const, value: 50 } } // 50ms « the 2000ms round-0 budget
+
+		const control = buildSimNetwork(network, spec, 0)
+		expect((await runQuery(control, { from: 0, to: 2, amount: 1, depth: 2 })).found).toBe(true)
+
+		const faulted = buildSimNetwork(network, spec, 0, undefined, undefined, undefined, {
+			clock: new VirtualClock(),
+			linkCondition: (linkId) => (linkId === link0 ? { drop: true } : undefined),
+		})
+		expect((await runQuery(faulted, { from: 0, to: 2, amount: 1, depth: 2 })).found).toBe(false)
+	})
+
+	it('precedence: a fault latency beats a base drop on the same link (fault latency wins)', async () => {
+		// The base (a drop imposed on the live base map) alone is unroutable — the control proves it. The fault
+		// then puts a passable latency on that same link: composeFaultCondition({latencyMs}, {drop}) must return
+		// {latencyMs}, re-opening the link, so the route forms. If the base drop wrongly won, the route is lost.
+		const network = line(3)
+		const link0 = linkIdForTally(0)
+
+		const control = buildSimNetwork(network, {}, 0)
+		control.conditions[link0] = { drop: true } // base drop, no fault layer ⇒ unroutable
+		expect((await runQuery(control, { from: 0, to: 2, amount: 1, depth: 2 })).found).toBe(false)
+
+		const faulted = buildSimNetwork(network, {}, 0, undefined, undefined, undefined, {
+			clock: new VirtualClock(),
+			linkCondition: (linkId) => (linkId === link0 ? { latencyMs: 10 } : undefined),
+		})
+		faulted.conditions[link0] = { drop: true } // the SAME base drop the composed layer reads live, under the fault latency
+		expect((await runQuery(faulted, { from: 0, to: 2, amount: 1, depth: 2 })).found).toBe(true)
+	})
+
+	it('SimNetwork.conditions stays live: mutating the base map mid-drive imposes then heals a split (no fault layer)', async () => {
+		// Guards the seam the hand-driven split tests (voter-harness / hostile-scenarios) depend on: with no
+		// `faults`, SimNetwork.conditions is the very static map the net reads per delivery, so mutating it between
+		// drives takes effect on the next one.
+		const sim = buildSimNetwork(line(3), {}, 0)
+		const link0 = linkIdForTally(0)
+
+		const open = await runQuery(sim, { from: 0, to: 2, amount: 1, depth: 2 })
+		expect(open.found).toBe(true)
+
+		sim.conditions[link0] = { drop: true } // impose a split on the live map
+		const split = await runQuery(sim, { from: 0, to: 2, amount: 1, depth: 2 })
+		expect(split.found).toBe(false)
+
+		delete sim.conditions[link0] // heal
+		const healed = await runQuery(sim, { from: 0, to: 2, amount: 1, depth: 2 })
+		expect(healed.found).toBe(true)
 	})
 })

@@ -175,6 +175,29 @@ export interface ConsensusConfig {
 	recoveryGiveupMs?: number
 }
 
+/**
+ * The clock plus the clock-reading link-condition layer a timed-fault run threads into {@link buildSimNetwork}.
+ * Omit it for a normal run: the harness then makes its own fresh {@link VirtualClock} and passes the compiled
+ * base map unchanged — byte-for-byte the pre-fault wiring, so a build with no `faults` behaves exactly as before.
+ */
+export interface SimFaultWiring {
+	/**
+	 * THE clock the whole sim runs on. The caller owns it (rather than {@link buildSimNetwork} making one) because
+	 * the fault half's **behaviour** predicates (`resourceFor` / `refuseRelayFor`, built by the caller and handed in
+	 * via {@link ConsensusConfig}) must read this same clock to gate themselves by a fault's "effective from"
+	 * time; the link layer below reads it too. One clock, one scheduler.
+	 */
+	clock: VirtualClock
+	/**
+	 * A clock-reading per-link fault condition, consulted on every delivery with the current `clock.now()`.
+	 * Returns the fault's condition for that link at that time, or `undefined` (no fault on that link now ⇒ the
+	 * compiled base condition applies). Pure: it never iterates the graph at runtime — the caller precomputes each
+	 * fault's target link set at install time (the node-isolation boundary). Omit ⇒ no link faults; the base map is
+	 * passed to {@link InMemoryNetwork} unchanged.
+	 */
+	linkCondition?: (linkId: string, now: number) => LinkCondition | undefined
+}
+
 /** One payment query to run: pay `amount` from entity `from` to entity `to`, within `depth` hops. */
 export interface QuerySpec {
 	from: number
@@ -205,6 +228,12 @@ export interface QueryOutcome {
  * graph node with a deterministic identity and (optionally) a failure-injecting resource port. When it is
  * omitted the discovery-only wiring is **identical** to before — nothing new is passed to the harness, so
  * the pinned discovery sweep is byte-for-byte unchanged.
+ *
+ * `faults` (optional) threads in the clock the whole sim runs on plus a clock-reading per-link fault layer (see
+ * {@link SimFaultWiring}): the layer is composed OVER the compiled base map so a timed link fault reads
+ * `clock.now()` on every delivery. Omit it and the harness makes its own fresh {@link VirtualClock} and passes
+ * the base map unchanged — byte-for-byte the pre-fault path. A `faults` whose `linkCondition` never fires (always
+ * returns `undefined`) is likewise indistinguishable from omitting `faults` entirely.
  */
 export function buildSimNetwork(
 	network: Network,
@@ -213,6 +242,7 @@ export function buildSimNetwork(
 	trace?: TraceSink,
 	options?: Partial<OriginatorOptions & ParticipantOptions>,
 	consensus?: ConsensusConfig,
+	faults?: SimFaultWiring,
 ): SimNetwork {
 	const nodes: string[] = []
 	for (let id = 0; id < network.entityCount; id++) {
@@ -229,21 +259,51 @@ export function buildSimNetwork(
 	const graph: NetworkGraph<LiftTerms> = { nodes, links }
 
 	const compiled = compileConditions(network, conditions, conditionsSeed)
+	// The clock the sim runs on: the caller's when a timed-fault run threads one in (so the fault's behaviour
+	// predicates and the link layer below read the SAME clock), else a fresh one — identical to the pre-fault path.
+	const clock = faults?.clock ?? new VirtualClock()
+	// Compose the clock-reading fault layer OVER the compiled base map (fault drop > fault latency > base). With
+	// no fault layer the arg is the base map itself — a static map, byte-identical to before — so a run whose
+	// `linkCondition` never fires is indistinguishable from a run with no `faults` at all.
+	const baseMap = compiled.conditions
+	// NOTE: the composed function runs per delivery (resolveCondition is tallynet's per-delivery chokepoint), so
+	// linkCondition must stay O(1) — the caller precomputes each fault's target link set at install time. Only a
+	// firing fault allocates a condition object; the common `undefined` return hands back baseMap[linkId] as-is.
+	const conditionsArg: InMemoryNetworkConfig<LiftTerms, unknown>['conditions'] = faults?.linkCondition
+		? (linkId: string): LinkCondition | undefined => composeFaultCondition(faults.linkCondition!(linkId, clock.now()), baseMap[linkId])
+		: baseMap
 	const net = new InMemoryNetwork<LiftTerms, unknown>({
 		graph,
-		clock: new VirtualClock(),
+		clock,
 		baseSeed: BASE_CODE_SEED,
 		hooks: consensusHooks(consensus),
 		invertTerms: invertLiftTerms,
-		conditions: compiled.conditions,
+		conditions: conditionsArg,
 		trace,
 		options,
 		recoveryGiveupMs: consensus?.recoveryGiveupMs ?? SIM_RECOVERY_GIVEUP_MS,
 		...consensusPorts(consensus),
 	})
-	// Return the SAME compiled conditions object the network reads per delivery, so a test can mutate it
-	// mid-drive to impose or heal a link split (see SimNetwork.conditions).
+	// Return the SAME compiled base map object the network reads per delivery (directly when no fault layer is
+	// installed, or UNDER the composed layer when one is), so a test can still mutate it mid-drive to impose or
+	// heal a link split (see SimNetwork.conditions).
 	return { net, entityName, entityId, conditions: compiled.conditions }
+}
+
+/**
+ * Compose one link's fault condition over its base condition, with precedence **fault `drop` > fault
+ * `latencyMs` > base**: a fault drop blocks the link outright, else a fault latency replaces the base, else the
+ * base condition stands. A `undefined` fault leaves the base untouched. Pure and tiny — the whole timed
+ * link-fault semantics is this one ordering, consulted per delivery via {@link SimFaultWiring.linkCondition}.
+ */
+function composeFaultCondition(fault: LinkCondition | undefined, base: LinkCondition | undefined): LinkCondition | undefined {
+	if (fault?.drop) {
+		return { drop: true }
+	}
+	if (fault?.latencyMs !== undefined) {
+		return { latencyMs: fault.latencyMs }
+	}
+	return base
 }
 
 /**
