@@ -236,7 +236,7 @@ per iteration — too heavy for the main thread at thousands of nodes. So:
   **unknown** → a banner naming the file (same shape as the Open ▸ Choose-file error path). The full-text readers do their own whole-file parse and surface their own errors — a malformed or
   truncated trace lands in the banner with the prior view intact (parse-before-teardown), and a bad sweep file
   shows its error in the Experiments panel's own status line. A **multi-file** drop opens the **first** file and
-  notes the rest in the banner ("Opened `a.ndjson`; ignored 2 more — drop one file at a time."); extras are never
+  notes the rest in the banner ("Opened `a.ndjson`; ignored 2 more files — drop one file at a time."); extras are never
   silently dropped.
 - **Save.** The shell holds two closures — `saveOutput` and `saveNetwork` — and the Save menu enables Network /
   Output iff the matching closure is set (disabled otherwise, with a reason). A loaded trace sets `saveOutput` to

@@ -27,8 +27,9 @@
  * content sample itself is inconclusive.
  *
  * ── The routing contract (this module does not implement it) ─────────────────────────────────────────
- * The page-level drop handler (ticket `tallysim-viewer-start-card-drop`) calls {@link classifyFileKind} on a
- * small head sample of a dropped file, then routes the **full** text by the result:
+ * The page-level drop handler (`shell.ts`'s `routeDroppedFile`, ticket `tallysim-viewer-drop-open`) calls
+ * {@link classifyFileKind} with a dropped file's text (it already has the full text in hand to route; for an
+ * NDJSON file this classifies off the first line alone, never a whole-file parse), then routes that text:
  *   - `trace`                      → `shell.loadTraceText(name, fullText)` (One payment)
  *   - `sweep-jsonl` / `sweep-csv`   → the Experiments view, via a `loadText` entry point `SweepView` adds
  *   - `setup` / `network` / `state` → a banner: "This is a `<kind>` file — opens in a later phase (phase 4)."
