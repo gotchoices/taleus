@@ -4,13 +4,15 @@
  * demand, so mock mode and every test never evaluate it.
  *
  * The node is the cadre kit's (`@serfab/cadre-rn`): identity in the keychain, its records in
- * LevelDB, the saved start for the next launch, and the lifecycle runner hibernating its strands
- * in the background.
+ * LevelDB, the saved start for the next launch. `@serfab/cadre-client` runs the lifecycle runner
+ * that hibernates its strands in the background, and manages the cadre the devices screens show.
  */
 import { AppState } from 'react-native'
 import { LevelDB, LevelDBWriteBatch } from 'rn-leveldb'
 import { LevelDBKVStore, openOptimysticRNDb } from '@optimystic/db-p2p-storage-rn'
-import { createBackgroundRunner, phoneNodeLifecycle } from '@serfab/cadre-rn/lifecycle'
+import { createBackgroundRunner } from '@serfab/cadre-client/lifecycle'
+import { SecureStoreKeyStore } from '@serfab/cadre-rn/key-store'
+import { phoneNodeLifecycle } from '@serfab/cadre-rn/lifecycle'
 import { kvStoreSlot, secureStoreSlot } from '@serfab/cadre-rn/node-local'
 import { buildNoiseCrypto } from '@serfab/cadre-rn/noise-crypto'
 import { createPhoneNode, type PhoneNodeOptions } from '@serfab/cadre-rn/phone-node'
@@ -19,6 +21,7 @@ import { cadreStoreProvider, taleusSApp } from 'taleus-sereus'
 import { slotDocumentCache } from 'taleus-model/contracts'
 import { createEngineModel } from 'taleus-model/engine'
 
+import { cadrePort, phoneCadreClient } from './cadre-client'
 import { installDevBridge } from './dev-bridge'
 import { recordStatement } from './statement-log'
 import { keychainSecureStore } from './keychain'
@@ -44,6 +47,7 @@ const SESSION_DB = 'taleus-session'
 const SESSION_STATE_KEY = 'state'
 const DOCUMENT_KEY_PREFIX = 'document:'
 const WRITE_LOG_KEY_PREFIX = 'writes:'
+const CADRON_PREFERENCES_KEY = 'cadron-preferences'
 /** The strand mode a fresh party starts in. */
 const STRAND_OFFLINE_MODE = 'offline' as const
 const IDENTITY_SLOT = 'taleus.identity'
@@ -96,6 +100,11 @@ export async function startCadreEngine(relayAddrs: readonly string[]): Promise<T
 	createBackgroundRunner({ ...phoneNodeLifecycle(phone), appState: AppState }).start()
 
 	const session = new LevelDBKVStore(openOptimysticRNDb({ ...leveldb, name: SESSION_DB }), 'taleus:session:')
+	const cadre = phoneCadreClient(phone, {
+		// The kit's own key store over the keychain, as the node was built with: the owner key's slot.
+		ownerKeyStore: new SecureStoreKeyStore(keychainSecureStore),
+		preferences: kvStoreSlot(session, CADRON_PREFERENCES_KEY),
+	})
 	const engine = await createEngineModel({
 		// Reactivity carries a counterparty's commits; the store's backstop poll (default 10 min)
 		// only catches a missed watch.
@@ -113,6 +122,7 @@ export async function startCadreEngine(relayAddrs: readonly string[]): Promise<T
 		},
 		// Every contract document this party has seen, kept beside the device state.
 		documents: slotDocumentCache(cid => kvStoreSlot(session, `${DOCUMENT_KEY_PREFIX}${cid}`)),
+		cadre: cadrePort(cadre),
 	})
 	installDevBridge(engine.model, () => {
 		const running = phone.node

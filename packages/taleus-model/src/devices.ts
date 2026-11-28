@@ -24,6 +24,34 @@ export function hasAlwaysOn(devices: Device[]): boolean {
 	return devices.some(device => device.alwaysOn)
 }
 
+/**
+ * One machine of the party's cadre, as the platform reports it: what the engine needs to list it as
+ * a device. `reachable` is the platform's judgement of presence, never a guess about why.
+ */
+export interface CadreMachine {
+	id: string
+	thisDevice: boolean
+	/** The party's own name for it, or null when they have not named it. */
+	name: string | null
+	/** It says it stays on; null until it has said. */
+	alwaysOn: boolean | null
+	/** When it was last heard from (epoch ms), or null when unknown. */
+	lastSeenAt: number | null
+	reachable: boolean
+}
+
+/**
+ * The party's cadre, which the platform manages (on the phone, `@serfab/cadre-client`). The engine
+ * lists and changes devices through it; without one it knows only this device.
+ */
+export interface CadrePort {
+	machines(): Promise<Result<CadreMachine[]>>
+	/** Name a machine other than this one. */
+	rename(id: string, name: string): Promise<Result<void>>
+	/** Take a machine out of the cadre completely. */
+	remove(id: string): Promise<Result<void>>
+}
+
 /** What a screen can read and do about devices. Both the mock and the engine implement it. */
 export interface DevicesModel {
 	listDevices(): Promise<Result<Device[]>>

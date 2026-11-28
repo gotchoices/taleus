@@ -13,7 +13,8 @@ import { join } from 'node:path'
 import { circuitRelayTransport } from '@libp2p/circuit-relay-v2'
 import { multiaddr } from '@multiformats/multiaddr'
 import { webSockets } from '@libp2p/websockets'
-import { FileKVStore, FileRawStorage } from '@optimystic/db-p2p-storage-fs'
+import type { OpenNodeStorage } from '@optimystic/db-p2p'
+import { FileKVStore, fileNodeStorage } from '@optimystic/db-p2p-storage-fs'
 import { CadreNode, createOwnerKey, DEFAULT_IDENTITY_KEY_ID, loadOwnerSigner, type CadreNodeConfig, type DurableSlot, type KeyStore } from '@serfab/cadre-core'
 import { FileBootstrapPeerStore } from '@serfab/cadre-core/bootstrap-peer-store-file'
 import { FileEnrolledMachineStore } from '@serfab/cadre-core/enrolled-machine-store-file'
@@ -50,12 +51,13 @@ export interface NodeHostOptions {
 }
 
 /**
- * What a running node opened in the party's folder: its block stores, one per scope, and its offline
- * journals, one per strand. A block store holds recent writes in memory until it flushes, so
+ * What a running node opened in the party's folder: its storage, one per scope (blocks, node-local
+ * records and blob pieces in one directory), and its offline journals, one per strand. A store holds
+ * recent writes in memory until it flushes, and cadre-core closes nothing it is handed, so
  * `stopPartyNode` closes both after the node stops; the phone kit does the same for its own.
  */
 interface Opened {
-	storages: FileRawStorage[]
+	storages: OpenNodeStorage[]
 	journals: Map<string, FileKVStore>
 }
 
@@ -126,7 +128,7 @@ async function nodeConfig(
 		identityKeyId: DEFAULT_IDENTITY_KEY_ID,
 		controlNetwork: { partyId, bootstrapNodes: [] },
 		nodeClass: 'device',
-		storage: { provider: (scope: string) => storageFor(dirs, scope, opened) },
+		storage: { open: (scope: string) => Promise.resolve(storageFor(dirs, scope, opened)) },
 		network: {
 			transports: [webSockets(), circuitRelayTransport()] as never,
 			listenAddrs: [...listen],
@@ -207,9 +209,13 @@ function freePort(): Promise<number> {
 	})
 }
 
-/** The scope's block store, held so `stopPartyNode` can close it. cadre-core asks once per scope. */
-function storageFor(dirs: PartyDirs, scope: string, opened: Opened): FileRawStorage {
-	const storage = new FileRawStorage(join(dirs.blocks, scope))
+/**
+ * The scope's storage, held so `stopPartyNode` can close it. cadre-core opens a scope once per runtime
+ * (a strand again after it is stopped); each open is a holder of the directory's one set of stores,
+ * released by its own `close`.
+ */
+function storageFor(dirs: PartyDirs, scope: string, opened: Opened): OpenNodeStorage {
+	const storage = fileNodeStorage(join(dirs.blocks, scope))
 	opened.storages.push(storage)
 	return storage
 }

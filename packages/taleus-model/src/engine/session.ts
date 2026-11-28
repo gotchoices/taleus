@@ -14,6 +14,7 @@ import {
 	type TallyView,
 } from 'taleus-core'
 
+import type { CadrePort } from '../devices.js'
 import type { NotificationSettings } from '../notifications.js'
 import type { Rate } from '../rates.js'
 import type { Settings } from '../settings.js'
@@ -155,6 +156,8 @@ export interface SessionOptions {
 	onIdentityCreated?: (identity: PartyIdentity) => void
 	/** Where to keep device-local state and the identity across restarts. Absent: memory only. */
 	storage?: SessionStorage
+	/** The party's cadre, which the platform manages. Absent: the engine knows only this device. */
+	cadre?: CadrePort
 	/** The clock. Injectable so a test can say what day it is. */
 	now?: () => Date
 	/** This device's copies of contract documents. Absent: memory only. */

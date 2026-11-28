@@ -10,7 +10,7 @@
  */
 import { circuitRelayTransport } from '@libp2p/circuit-relay-v2'
 import { webSockets } from '@libp2p/websockets'
-import { MemoryRawStorage } from '@optimystic/db-p2p'
+import { memoryNodeStorage, type NodeStorage } from '@optimystic/db-p2p'
 import {
 	CadreNode,
 	InMemoryKeyStore,
@@ -59,7 +59,7 @@ async function waitUntil(description: string, check: () => Promise<boolean>, tim
  */
 class Device {
 	readonly keyStore = new InMemoryKeyStore()
-	private readonly storage = new Map<string, MemoryRawStorage>()
+	private readonly storage = new Map<string, NodeStorage>()
 	readonly trustedOwners: MemoryTrustedOwnerStore
 	readonly bootstrapPeers: MemoryBootstrapPeerStore
 	readonly enrolledMachines: MemoryEnrolledMachineStore
@@ -77,10 +77,11 @@ class Device {
 		for (const scope of [...this.storage.keys()]) if (scope.includes(id)) this.storage.delete(scope)
 	}
 
-	storageFor(scope: string): MemoryRawStorage {
+	/** The scope's storage, the same across restarts so a restarted node reads what it wrote. */
+	storageFor(scope: string): NodeStorage {
 		let storage = this.storage.get(scope)
 		if (!storage) {
-			storage = new MemoryRawStorage()
+			storage = memoryNodeStorage()
 			this.storage.set(scope, storage)
 		}
 		return storage
@@ -93,7 +94,7 @@ class Device {
 			nodeClass: 'device',
 			strandFilter: { mode: 'all' },
 			hostUnclaimedStrands: false,
-			storage: { provider: scope => this.storageFor(scope) },
+			storage: { open: scope => Promise.resolve(this.storageFor(scope)) },
 			keyStore: this.keyStore,
 			network: { transports: [webSockets(), circuitRelayTransport()], listenAddrs: ['/ip4/127.0.0.1/tcp/0/ws'] },
 			trustedOwners: { store: this.trustedOwners },

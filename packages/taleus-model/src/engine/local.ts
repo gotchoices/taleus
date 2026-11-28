@@ -6,7 +6,8 @@
  * All of it starts empty and neutral. Engine mode must never borrow the mock's fixtures here:
  * they hold sample people.
  */
-import type { Device, DevicesModel } from '../devices.js'
+import type { CadreMachine, CadrePort, Device, DevicesModel } from '../devices.js'
+import type { Result } from '../types.js'
 import type { NotificationsModel } from '../notifications.js'
 import type { Delivery, Field, Profile, ProfileModel } from '../profile.js'
 import type { RatesModel } from '../rates.js'
@@ -45,6 +46,55 @@ export function localAreas(session: Session): LocalAreas {
 			seen.set(unit.denom, { ...unit, priced: local.rates.some(r => r.denom === unit.denom) })
 		}
 		return [...seen.values()]
+	}
+
+	/** A machine of the cadre as a device. This device keeps the name and contribution it always had. */
+	function deviceOf(machine: CadreMachine): Device {
+		if (machine.thisDevice) return { ...thisDevice(), id: machine.id }
+		const alwaysOn = machine.alwaysOn === true
+		const heard = machine.reachable || machine.lastSeenAt === null ? session.now().getTime() : machine.lastSeenAt
+		return {
+			id: machine.id,
+			name: machine.name ?? '',
+			kind: alwaysOn ? 'node' : 'phone',
+			lastActive: new Date(heard).toISOString(),
+			alwaysOn,
+			contributes: alwaysOn ? ['durability', 'availability'] : ['durability'],
+			hostedBy: null,
+			reachable: machine.reachable,
+		}
+	}
+
+	/**
+	 * Devices over the party's cadre. Retiring takes the machine out of the cadre completely, and
+	 * needs no answer from it: a lost phone is retired from its record. The last device is refused.
+	 */
+	function cadreDevices(cadre: CadrePort): DevicesModel {
+		const listDevices = async (): Promise<Result<Device[]>> => {
+			const machines = await cadre.machines()
+			return machines.ok ? ok(machines.value.map(deviceOf)) : machines
+		}
+		const thenList = async (done: Result<void>): Promise<Result<Device[]>> => (done.ok ? listDevices() : done)
+		return {
+			listDevices,
+			async renameDevice(id, name) {
+				const current = await listDevices()
+				if (!current.ok) return current
+				const device = current.value.find(d => d.id === id)
+				if (!device) return failed<Device[]>('not-found', `no device ${id}`)
+				if (!device.thisDevice) return thenList(await cadre.rename(id, name))
+				local.deviceName = name
+				session.changed()
+				return listDevices()
+			},
+			async retireDevice(id) {
+				const current = await listDevices()
+				if (!current.ok) return current
+				if (current.value.length <= 1) return failed<Device[]>('last-device', 'Nothing else of yours could act as you.')
+				return thenList(await cadre.remove(id))
+			},
+			addDevice: addUnsupported,
+		}
 	}
 
 	const readSettings = async () => ok({ ...local.settings, unitsHeld: await unitsHeld() })
@@ -131,7 +181,7 @@ export function localAreas(session: Session): LocalAreas {
 			},
 		},
 
-		devices: {
+		devices: session.options.cadre ? cadreDevices(session.options.cadre) : {
 			async listDevices() {
 				return ok([thisDevice()])
 			},
@@ -144,9 +194,7 @@ export function localAreas(session: Session): LocalAreas {
 			async retireDevice() {
 				return unsupported('Retiring a device', 'feat-device-and-recovery-surface')
 			},
-			async addDevice() {
-				return unsupported('Adding a device', 'feat-device-and-recovery-surface')
-			},
+			addDevice: addUnsupported,
 		},
 
 		profile: {
@@ -193,4 +241,9 @@ export function localAreas(session: Session): LocalAreas {
 			withdrawStanding: async () => standingUnsupported(),
 		},
 	}
+}
+
+/** Adding a device needs the node-code flow on the device screen (`@serfab/cadre-client` `claimNode`). */
+function addUnsupported(): Promise<Result<Device[]>> {
+	return Promise.resolve(unsupported('Adding a device', 'feat-device-and-recovery-surface'))
 }

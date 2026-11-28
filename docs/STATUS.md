@@ -57,6 +57,44 @@ citations) is prepared separately for transmission to Nathan; this is the digest
 - [x] **Workaround backed out: quereus#38** (2026-11-11). Fixed in Quereus 4.26; on 5.4 the repro
   shows one commit for an overlapping read. `StatementLane` is gone from `taleus-sereus/src/store.ts`
   (and `StatementTiming.waitedMs` with it); offline scenarios 6 of 6 without it, no "already sealed".
+- [ ] **Stack: Sereus 1.25.0 / Optimystic 1.30.0 / Quereus 5.7.1, and `@serfab/cadre-client`**
+  (2026-11-27; one copy each in both lockfiles). Open until the phones have run it.
+
+  What it brings us:
+  - A node's storage is one value per scope (blocks, node-local records, blob pieces), measured
+    against an allotment; a node near full refuses writes (`cohortOutOfSpaceOf`). The phone kit
+    declares 2 GiB; the Node host's file store reports free space, so it declares none.
+  - `@serfab/cadre-client`: cadre management without UI (machines, presence, claiming and removing
+    a machine, owner key backup, relays, reachability, invitation addresses and readiness). The
+    background runner moved there from cadre-rn (`/lifecycle`); `phoneNodeLifecycle` stays in
+    cadre-rn.
+
+  Changes here:
+  - taleus-sereus `node/host.ts`: `storage.open(scope)` over `fileNodeStorage(blocks/<scope>)`,
+    closed after the node stops (was `storage.provider` over `FileRawStorage`). Offline journals
+    stay in `journals/<scope>`, so writes queued by a party folder from before survive.
+  - The phone takes `@serfab/cadre-rn` and `@serfab/cadre-client` as tarballs packed from a sereus
+    clone (`apps/mobile/.local-packages/`, git-ignored; `resolutions` pins cadre-rn's own
+    cadre-client to the tarball): the reorganized cadre-rn is newer than npm's 1.25.0. Until a
+    release has both, after pulling sereus:
+    `(cd ../sereus/packages/cadre-client && yarn clean && yarn build && yarn pack --out $OLDPWD/.local-packages/serfab-cadre-client.tgz)`,
+    the same for `cadre-rn`, then `yarn install` in `apps/mobile`. A release with both: back to
+    npm ranges, and drop the `resolutions`.
+  - Devices in engine mode come from the cadre (`CadrePort` in `taleus-model/devices`, given to
+    `createEngineModel` as `cadre`; the phone's is over cadre-client, `src/data/cadre-client.ts`).
+    Retiring removes the machine from the cadre completely and needs no answer from it; the last
+    device is refused. Adding one is still `unsupported` (needs the node-code flow on the screen).
+    The CLI passes no cadre and knows only itself, as before.
+
+  Every machine of a party and of a strand must run 1.25 (an older coordinator miscounts an
+  out-of-space vote), so the S7, the S21 and the CLI parties move together.
+
+  Checked:
+  - core 339, model 66, sereus 12, mobile 216; CLI unit 13;
+  - scenarios 1 of 1 in each mode (338 s online, 260 s offline);
+  - the phone's release bundle builds (Metro resolves `@serfab/cadre-client/*`).
+  - Not yet: the phones. No native module changed, so a Metro cache reset should do.
+
 - [x] **Stack: Sereus 1.24.0 / Optimystic 1.29.1 / Quereus 5.6.1** (2026-11-24; one copy
   each in both lockfiles).
 

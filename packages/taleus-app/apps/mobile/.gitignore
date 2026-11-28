@@ -76,3 +76,6 @@ yarn-error.log
 
 # local emulator/Metro port overrides
 .env.ports.local
+
+# @serfab/cadre-rn and @serfab/cadre-client packed from a sereus clone until they are released
+.local-packages/

@@ -1,3 +1,4 @@
+import type { CadreMachine, CadrePort } from '../devices.js'
 import type { Rate } from '../rates.js'
 import type { Result } from '../types.js'
 import { MemoryFabric, type InvitationTicket, type StoreProvider, type TallyCondition, type TallyRef } from 'taleus-core'
@@ -146,6 +147,72 @@ describe('a tally made through the model, with a simulated counterparty', () => 
 		const countered = await me.offers.respondToOffer(id, 'counter')
 		expect(countered.ok ? undefined : countered.error.kind).toBe('unsupported')
 		expect(countered.ok ? '' : countered.error.message).toMatch(/feat-offer-lifecycle/)
+	})
+})
+
+describe('devices over the party’s cadre', () => {
+	const HOME: CadreMachine = { id: 'peer-home', thisDevice: false, name: 'Home', alwaysOn: true, lastSeenAt: null, reachable: true }
+	const OLD_PHONE: CadreMachine = {
+		id: 'peer-old',
+		thisDevice: false,
+		name: null,
+		alwaysOn: null,
+		lastSeenAt: Date.parse('2026-08-01T00:00:00Z'),
+		reachable: false,
+	}
+
+	/** A cadre held in memory: this phone, plus the machines given. */
+	function fakeCadre(others: CadreMachine[]): CadrePort & { machinesNow: CadreMachine[] } {
+		const cadre = {
+			machinesNow: [{ id: 'peer-me', thisDevice: true, name: null, alwaysOn: null, lastSeenAt: null, reachable: true }, ...others],
+			machines: async () => ({ ok: true as const, value: cadre.machinesNow }),
+			rename: async (id: string, name: string) => {
+				cadre.machinesNow = cadre.machinesNow.map(m => (m.id === id ? { ...m, name } : m))
+				return { ok: true as const, value: undefined }
+			},
+			remove: async (id: string) => {
+				cadre.machinesNow = cadre.machinesNow.filter(m => m.id !== id)
+				return { ok: true as const, value: undefined }
+			},
+		}
+		return cadre
+	}
+
+	async function engineOver(cadre: CadrePort) {
+		const fabric = new MemoryFabric(tallySchema)
+		return (await createEngineModel({ store: fabric.provider('me'), now: NOW, cadre, documents: CONTRACT.cache(), fetch: offline })).model
+	}
+
+	it('lists every machine, this phone first under the name it was given', async () => {
+		const devices = must(await (await engineOver(fakeCadre([HOME, OLD_PHONE]))).devices.listDevices())
+		expect(devices).toEqual([
+			expect.objectContaining({ id: 'peer-me', name: 'This device', thisDevice: true }),
+			expect.objectContaining({ id: 'peer-home', name: 'Home', kind: 'node', alwaysOn: true, contributes: ['durability', 'availability'], reachable: true }),
+			expect.objectContaining({ id: 'peer-old', name: '', kind: 'phone', alwaysOn: false, lastActive: '2026-08-01T00:00:00.000Z', reachable: false }),
+		])
+	})
+
+	it('names this phone on the device, and another machine through the cadre', async () => {
+		const cadre = fakeCadre([HOME])
+		const model = await engineOver(cadre)
+		must(await model.devices.renameDevice('peer-me', 'Pixel'))
+		const devices = must(await model.devices.renameDevice('peer-home', 'Basement'))
+		expect(devices.map(d => d.name)).toEqual(['Pixel', 'Basement'])
+		expect(cadre.machinesNow.find(m => m.id === 'peer-me')?.name).toBeNull()
+	})
+
+	it('retires a machine that is not answering, and refuses the last one', async () => {
+		const model = await engineOver(fakeCadre([OLD_PHONE]))
+		expect(must(await model.devices.retireDevice('peer-old')).map(d => d.id)).toEqual(['peer-me'])
+		const last = await model.devices.retireDevice('peer-me')
+		expect(last.ok ? undefined : last.error.kind).toBe('last-device')
+	})
+
+	it('passes a refusal from the cadre through as it came', async () => {
+		const cadre = fakeCadre([HOME])
+		cadre.remove = async () => ({ ok: false as const, error: { kind: 'removal-refused', message: 'not an owner', retryable: false } })
+		const refused = await (await engineOver(cadre)).devices.retireDevice('peer-home')
+		expect(refused.ok ? undefined : refused.error.kind).toBe('removal-refused')
 	})
 })
 
