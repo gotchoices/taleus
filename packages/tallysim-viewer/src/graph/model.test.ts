@@ -1,5 +1,5 @@
 import { FORMAT_VERSION, entityName, type Network, type Tally } from 'tallysim'
-import { buildGraph, edgeKeyForTally } from './model.js'
+import { buildGraph, edgeKeyForTally, tallyOfEdgeKey } from './model.js'
 
 /** A minimal network wrapper so each test states only the tallies it cares about. */
 function networkOf(entityCount: number, tallies: Tally[]): Network {
@@ -94,5 +94,21 @@ describe('buildGraph', () => {
 		const graph = buildGraph(networkOf(3, [tally(0, 1), tally(1, 2)]))
 		expect(graph.degree(entityName(1))).toBe(2)
 		expect(graph.degree(entityName(0))).toBe(1)
+	})
+})
+
+describe('tallyOfEdgeKey', () => {
+	it('round-trips edgeKeyForTally for a range of indices (the inspector pins by edge key)', () => {
+		for (const index of [0, 1, 7, 42, 1000]) {
+			expect(tallyOfEdgeKey(edgeKeyForTally(index))).toBe(index)
+		}
+	})
+
+	it('returns undefined for a key that is not a T<number>', () => {
+		expect(tallyOfEdgeKey('0')).toBeUndefined() // a node key, not an edge key
+		expect(tallyOfEdgeKey('T')).toBeUndefined()
+		expect(tallyOfEdgeKey('T1a')).toBeUndefined()
+		expect(tallyOfEdgeKey('xT1')).toBeUndefined()
+		expect(tallyOfEdgeKey('')).toBeUndefined()
 	})
 })

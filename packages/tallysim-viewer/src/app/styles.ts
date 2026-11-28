@@ -1432,4 +1432,62 @@ html, body, #app {
 	font-size: 0.85rem;
 	font-weight: 700;
 }
+
+/* ── Inspector panel (replay/inspector-view.ts; rendered into #tsv-inspector-body on a pinned selection) ── */
+/* Every colour is a --tsv-* variable, so a theme switch re-themes the panel with no JS repaint. */
+.tsv-inspector-empty {
+	color: var(--tsv-text-secondary);
+	font-size: 0.85rem;
+	line-height: 1.4;
+}
+
+.tsv-inspector-head {
+	font-size: 0.95rem;
+	font-weight: 600;
+	color: var(--tsv-text);
+	margin-bottom: 0.5rem;
+}
+
+.tsv-inspector-section {
+	margin-bottom: 0.6rem;
+}
+
+/* The subhead reuses .tsv-section-title's look; here it only adds spacing above each section. */
+.tsv-inspector-subhead {
+	margin-top: 0.1rem;
+}
+
+.tsv-inspector-row {
+	color: var(--tsv-text);
+	font-size: 0.8rem;
+	line-height: 1.35;
+	padding: 0.05rem 0.1rem;
+	font-variant-numeric: tabular-nums;
+}
+
+.tsv-inspector-role {
+	color: var(--tsv-text);
+	font-size: 0.8rem;
+	line-height: 1.35;
+}
+
+/* Clickable what-happened lines and Balances rows: full-width left-aligned buttons, mirroring .tsv-eventlog-line. */
+#tsv-app .tsv-inspector-event,
+#tsv-app .tsv-inspector-balance {
+	width: 100%;
+	text-align: left;
+	border: 1px solid transparent;
+	background: transparent;
+	padding: 0.1rem 0.35rem;
+	font-size: 0.8rem;
+	color: var(--tsv-text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+#tsv-app .tsv-inspector-event:hover,
+#tsv-app .tsv-inspector-balance:hover {
+	background: var(--tsv-page);
+	border-color: var(--tsv-border);
+	color: var(--tsv-text);
+}
 `

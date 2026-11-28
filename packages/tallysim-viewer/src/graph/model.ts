@@ -67,6 +67,16 @@ export function edgeKeyForTally(index: number): string {
 }
 
 /**
+ * The inverse of {@link edgeKeyForTally}: the tally index an edge key (`"T0"`, `"T1"`, …) names, or `undefined`
+ * if the key is not a `T<number>`. The replay tier uses it to turn a clicked sigma edge back into the exact
+ * tally index to pin (two tallies between a pair stay distinct — the edge key, not the pair, identifies it).
+ */
+export function tallyOfEdgeKey(edgeKey: string): number | undefined {
+	const match = /^T(\d+)$/.exec(edgeKey)
+	return match === null ? undefined : Number(match[1])
+}
+
+/**
  * Build a {@link TallyGraph} from a {@link Network}: one node per entity (`0 .. entityCount - 1`) and one
  * directed edge per tally (stock → foil), each edge carrying both directed capacities. Deterministic — nodes
  * are added in entity-id order and edges in `network.tallies` order — so the same network always yields the

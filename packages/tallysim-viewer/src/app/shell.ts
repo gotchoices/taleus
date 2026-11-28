@@ -429,8 +429,9 @@ export function mountShell(root: HTMLElement): void {
 	const taskPanel = el('div', 'tsv-task-panel')
 	const graph = el('div', 'tsv-graph')
 
-	// Inspector region: a genuinely-empty collapsible slot in this phase.
-	// Seam: `tallysim-viewer-inspector-camera` fills the body (selected entity/tally + what happened to it).
+	// Inspector region: a collapsible right-hand details panel. The replay controller renders `core/inspector.ts`'s
+	// derived content for the pinned entity/tally into `inspectorBody` on a pinned selection (graph click, event-log
+	// line or Balances row), re-derived each frame at the head; nothing pinned shows a neutral empty state.
 	const inspector = el('div', 'tsv-inspector')
 	const inspectorHeader = el('div', 'tsv-inspector-header')
 	const inspectorTitle = el('span', 'tsv-inspector-title')
@@ -560,7 +561,7 @@ export function mountShell(root: HTMLElement): void {
 	// The replay controller drives both regions; it is disabled until a trace with sessions is loaded. The step
 	// panel binds to `core/steps.ts`; the recorded-payment picker (step 1) replaces the old session dropdown.
 	const replayHost = panelSection(taskPanel, 'Playback')
-	state.replay = mountDisabledReplayControls(replayHost, bottomBar, legendHost)
+	state.replay = mountDisabledReplayControls(replayHost, bottomBar, legendHost, inspectorBody)
 
 	// Live-run form: kept mounted but hidden in phase 1 (the viewer is replay-only; no simulation service yet).
 	// Seam: `tallysim-viewer-samples-open` reveals this from the start card's "Build a network and pay" option.
@@ -619,7 +620,7 @@ export function mountShell(root: HTMLElement): void {
 		if (view.webglAvailable) {
 			state.layout = runLayout(built, { seed: network.meta.seed })
 		}
-		state.replay = mountDisabledReplayControls(replayHost, bottomBar, legendHost)
+		state.replay = mountDisabledReplayControls(replayHost, bottomBar, legendHost, inspectorBody)
 		renderSummary(summaryHost, summary)
 		searchInput.value = ''
 		searchMiss.textContent = ''
@@ -641,6 +642,7 @@ export function mountShell(root: HTMLElement): void {
 					host: replayHost,
 					bottomBar,
 					legendHost,
+					inspectorBody,
 					view,
 					index: trace.index,
 					deanon: trace.deanon,
@@ -878,6 +880,7 @@ export function mountShell(root: HTMLElement): void {
 					host: replayHost,
 					bottomBar,
 					legendHost,
+					inspectorBody,
 					view,
 					index: p.index,
 					deanon: p.deanon,
@@ -890,7 +893,7 @@ export function mountShell(root: HTMLElement): void {
 			)
 		},
 		mountDisabledReplay(): void {
-			setReplay(() => mountDisabledReplayControls(replayHost, bottomBar, legendHost))
+			setReplay(() => mountDisabledReplayControls(replayHost, bottomBar, legendHost, inspectorBody))
 		},
 		palette(): Palette {
 			return paletteFor(state.theme)

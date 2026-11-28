@@ -63,6 +63,12 @@ export interface GraphView {
 	 */
 	onNodeClick(callback: (nodeKey: string) => void): void
 	/**
+	 * Register an edge-click handler: sigma fires it with the clicked edge's key (`edgeKeyForTally(i)` = `"Ti"`,
+	 * the same id the discovery link carries) on every `clickEdge`. The inspector uses it to pin the **exact**
+	 * tally clicked — two tallies between one pair stay distinct, because the key names the edge, not the pair.
+	 */
+	onEdgeClick(callback: (edgeKey: string) => void): void
+	/**
 	 * Mark the click-picked payer (`from`) and payee (`to`) by their node keys (or clear with `undefined`). The
 	 * marks compose **after** the replay overlay but **below** the built-in hover/selection accent (a hovered
 	 * node still wins on top), and re-theme for free on the next {@link setPalette} refresh.
@@ -516,6 +522,7 @@ function stubView(message: HTMLElement): GraphView {
 		clearSelection(): void {},
 		focusNode(): void {},
 		onNodeClick(): void {},
+		onEdgeClick(): void {},
 		setPicked(): void {},
 		destroy(): void {
 			message.remove()
@@ -641,6 +648,11 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 		onNodeClick(callback: (nodeKey: string) => void): void {
 			sigma.on('clickNode', ({ node }) => {
 				callback(node)
+			})
+		},
+		onEdgeClick(callback: (edgeKey: string) => void): void {
+			sigma.on('clickEdge', ({ edge }) => {
+				callback(edge)
 			})
 		},
 		setPicked(from: string | undefined, to: string | undefined): void {

@@ -252,10 +252,13 @@ per iteration — too heavy for the main thread at thousands of nodes. So:
   controls (step by message, jump by phase) + a speed select, a **phase-segmented timeline** (search | promise |
   vote | settle), and the collapsible event log — all built by `replay/controls.ts`. In phase 1 the task panel
   houses the network summary, the Find-entity box and the **five-step payment walkthrough** (the controller drives
-  both the task-panel steps and the bottom bar off one clock); the inspector is a genuinely-empty slot. The
-  remaining transitional homes carry a seam comment naming the later ticket that relocates them (the Find-entity
-  box moves to the graph toolbar; `tallysim-viewer-inspector-camera` fills the inspector). **Experiments** keeps
-  its own two-region layout (sweep pickers + chart).
+  both the task-panel steps and the bottom bar off one clock). The **inspector** shows `core/inspector.ts`'s derived
+  content for the pinned entity or tally — what it is, its role in the payment, per-tally Balances rows, and a timed
+  "what happened to it" list — re-derived each frame at the head so a scrub updates it live (future events never
+  appear); nothing pinned shows a neutral empty state. It is driven by the replay controller's **selection bus** (see
+  § Replay tier). The remaining transitional home carries a seam comment naming the later ticket that relocates it
+  (the Find-entity box moves to the graph toolbar). **Experiments** keeps its own two-region layout (sweep pickers +
+  chart).
 - **Legend panel** (over the graph, bottom-left): a small panel `replay/controls.ts` drives off the same clock,
   listing **only the encodings currently on screen** — the rows `core/legend.ts`'s `deriveLegend` returns for the
   current step + head, re-derived each frame, so they come and go as the payment moves from search to settlement
@@ -342,7 +345,8 @@ the browser.
 | `clock.ts` | The pure rAF-clock math: `advanceClock`, `clampToBounds`, `progressFraction`, `timeAtFraction`. | jest |
 | `routes.ts` | Pure found-route reconstruction + the explicit `SessionFoundState` classifier. | jest |
 | `paint.ts` | Pure `ActiveSet` + hop model + conditions + consensus + isolate → a plain `ReplayOverlay` (hop-ramp fill gated by `colourBy`, per-node role ring + vote badges, pruned fade, consensus/payment-state layer). No sigma. | jest |
-| `controls.ts` | The single replay controller: the rAF clock + the three regions it drives — the task-panel **five-step walkthrough** (a thin DOM over `core/steps.ts`), the **bottom bar** (narration line, `[|<] [<] [Play] [>] [>|]` + speed transport, phase-segmented timeline, collapsible event log), and the bottom-left **legend panel** (the live-row set from `core/legend.ts`, colour resolved from the palette). Binds `core/narration.ts` + `core/phases.ts`. Browser-only. | build + manual |
+| `controls.ts` | The single replay controller: the rAF clock + the four regions it drives — the task-panel **five-step walkthrough** (a thin DOM over `core/steps.ts`), the **bottom bar** (narration line, `[|<] [<] [Play] [>] [>|]` + speed transport, phase-segmented timeline, collapsible event log), the bottom-left **legend panel** (the live-row set from `core/legend.ts`, colour resolved from the palette), and the right-hand **inspector** (the one pinned selection re-derived through `core/inspector.ts` each frame, rendered by `inspector-view.ts`). Owns the **selection bus** (below). Binds `core/narration.ts` + `core/phases.ts`. Browser-only. | build + manual |
+| `inspector-view.ts` | Pure DOM builder for the pinned-details panel: renders `core/inspector.ts`'s `InspectorContent` into the inspector body (clickable Balances rows + what-happened lines), omitting every absent optional, all colour from `--tsv-*` vars. No clock, no selection state. | build + manual |
 
 ### One clock, one seek path
 
@@ -359,6 +363,20 @@ so backward motion is as correct as forward play: there is no incremental cursor
 timeline draws its segment edges from the named `PhaseBoundaries` fields (not the sorted times, so stage labels
 stay correct on a reordered trace) mapped through `progressFraction`. A playing clock auto-pauses at the end
 (`advanceClock`'s `atEnd`).
+
+### The selection bus (pinned inspector)
+
+The controller holds **one pinned selection** (an entity id or an exact tally index) with **three producers** and
+**one consumer**. The producers are a **graph node/edge click** (registered once on the `GraphView`;
+`tallyOfEdgeKey` turns a clicked edge back into the exact tally, so parallel tallies stay distinct), an
+**event-log line** (which also seeks to that event's time), and a **Balances row** in the inspector itself. All
+three call `setPinned`, which stores the selection and repaints. The consumer is the inspector body: every frame
+`renderFrame` re-derives `core/inspector.ts` at the current head and rebuilds the panel, so a scrub updates the
+pinned entity's history live (pin-survives-scrub) and future events never appear. A what-happened line and an
+event-log line share the one seek path (`jumpToTimeAndPin`), so clicking either is as correct backward as forward.
+This closes the event-log *"clicking a line … selects the entities involved"* seam (ux.md § Stepping). `clearPinned`
+(exposed on the `ReplayControls` handle) returns to the neutral empty state — the hook the camera ticket's page-wide
+`Esc` key calls, so it clears selection without re-plumbing the bus.
 
 ### Precise edge lighting via de-anonymisation
 

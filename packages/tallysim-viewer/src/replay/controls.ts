@@ -75,6 +75,9 @@ import {
 import { deriveSteps, findRefuser, type PaymentStepModel, type SettleChecklist, type StepId, type StepLine } from '../core/steps.js'
 import { deriveHops, type HopModel } from '../core/hops.js'
 import { deriveLegend, type ColourBy, type LegendChannels, type LegendRow } from '../core/legend.js'
+import { deriveInspector, type InspectorSelection } from '../core/inspector.js'
+import { renderInspectorContent, type InspectorCallbacks } from './inspector-view.js'
+import { tallyOfEdgeKey } from '../graph/model.js'
 import { advanceClock, clampToBounds, progressFraction, timeAtFraction, type TimeBounds } from './clock.js'
 import { narrate, headEvent, type NarrationContext } from '../core/narration.js'
 import { derivePhaseBoundaries, nextPhaseBoundary, prevPhaseBoundary, type PhaseBoundaries } from '../core/phases.js'
@@ -98,6 +101,12 @@ import type { Palette } from '../app/theme.js'
 export interface ReplayControls {
 	/** Re-theme the overlay + panel to a new palette (the shell calls this on a theme toggle). */
 	setPalette(palette: Palette): void
+	/**
+	 * Clear the pinned inspector selection (back to the neutral empty state). The hook the camera ticket
+	 * (`tallysim-viewer-camera-toolbar`) wires its page-wide `Esc` key to, so it clears selection without
+	 * re-plumbing the selection bus.
+	 */
+	clearPinned(): void
 	/** Stop the rAF loop, clear the graph overlay, and remove the panel + bottom-bar DOM. Idempotent. */
 	destroy(): void
 }
@@ -347,9 +356,16 @@ interface TransportRow {
  * A built-but-inert replay panel for the no-trace / sample-without-sessions path: a hint in the task-panel
  * `host`, and a visibly-disabled transport in the `bottomBar` region.
  */
-export function mountDisabledReplayControls(host: HTMLElement, bottomBar: HTMLElement, legendHost: HTMLElement): ReplayControls {
+export function mountDisabledReplayControls(
+	host: HTMLElement,
+	bottomBar: HTMLElement,
+	legendHost: HTMLElement,
+	inspectorBody: HTMLElement,
+): ReplayControls {
 	host.textContent = ''
 	legendHost.textContent = '' // no payment loaded ⇒ no legend panel
+	// Nothing to inspect without a loaded payment: show the neutral empty state (never stale content from a prior load).
+	renderInspectorContent(inspectorBody, undefined, NOOP_INSPECTOR_CALLBACKS)
 	const hint = document.createElement('div')
 	hint.className = 'tsv-replay tsv-replay-disabled'
 	const hintText = document.createElement('div')
@@ -375,11 +391,18 @@ export function mountDisabledReplayControls(host: HTMLElement, bottomBar: HTMLEl
 
 	return {
 		setPalette(): void {},
+		clearPinned(): void {},
 		destroy(): void {
 			hint.remove()
 			bottomWrap.remove()
 		},
 	}
+}
+
+/** The inspector callbacks for the disabled panel: nothing is pinnable, so both are no-ops. */
+const NOOP_INSPECTOR_CALLBACKS: InspectorCallbacks = {
+	onPickTally(): void {},
+	onJumpToTime(): void {},
 }
 
 /** A small icon-glyph transport button (step / phase-jump), with its title hint. */
@@ -460,6 +483,8 @@ export function mountReplayControls(params: {
 	bottomBar: HTMLElement
 	/** The bottom-left legend-panel host (a sibling of the graph cell — see `shell.ts`); the panel mounts into it. */
 	legendHost: HTMLElement
+	/** The right-region inspector body (`shell.ts`'s `tsv-inspector-body`); the pinned-selection panel renders into it. */
+	inspectorBody: HTMLElement
 	view: GraphView
 	index: TraceIndex
 	deanon: Deanonymiser
@@ -477,14 +502,14 @@ export function mountReplayControls(params: {
 	 */
 	autoplaySpeed?: number
 }): ReplayControls {
-	const { host, bottomBar, legendHost, view, index, deanon, conditions, routeSource } = params
+	const { host, bottomBar, legendHost, inspectorBody, view, index, deanon, conditions, routeSource } = params
 	let palette = params.palette
 
 	const sessions = index.sessions()
 	const rawBounds = index.timeBounds()
 	// No events (or no sessions) ⇒ nothing to replay; fall back to the disabled panel so the UI is consistent.
 	if (sessions.length === 0 || rawBounds === undefined) {
-		return mountDisabledReplayControls(host, bottomBar, legendHost)
+		return mountDisabledReplayControls(host, bottomBar, legendHost, inspectorBody)
 	}
 	// A non-optional alias so the nested rAF/seek closures see a narrowed `TimeBounds`, not `… | undefined`.
 	const bounds: TimeBounds = rawBounds
@@ -515,6 +540,9 @@ export function mountReplayControls(params: {
 	let selected = sessions[0].sessionCode
 	let isolatedRoute: number | undefined
 	let liftIsolated = false
+	// The one pinned inspector selection (the heart of the selection bus): a graph node/edge click, an event-log
+	// line and a Balances row all set it, and the inspector body is its one consumer. `undefined` ⇒ nothing pinned.
+	let pinned: InspectorSelection | undefined
 	// The step the user has manually reopened (a `done` step); `undefined` ⇒ the current step is the open one.
 	let expandedStep: StepId | undefined
 	let rafId: number | undefined
@@ -689,9 +717,10 @@ export function mountReplayControls(params: {
 	function renderFrame(): void {
 		// Derive the step model ONCE here and thread its step into both paint (colour-by default) and the legend, so
 		// the three parts agree on the current step from one derivation.
-		// NOTE: the selected session's active set is still derived THRICE per frame — in computeOverlay, in
-		// buildStepModel (here), and in renderLegend's deriveLegendChannels (O(events) ×3). Fine for planned trace
-		// sizes; if a large trace ever makes play stutter, derive the active set once here and thread it into all three.
+		// NOTE: the selected session's active set is now derived FOUR times per frame — in computeOverlay, in
+		// buildStepModel (here), in renderLegend's deriveLegendChannels, and in renderInspector (only while something
+		// is pinned) (O(events) ×4). Fine for planned trace sizes; if a large trace ever makes play stutter, derive the
+		// active set once here and thread it into all four.
 		const query = index.queryFor(selected)
 		const model = query === undefined ? undefined : buildStepModel(query)
 		const step: StepId = model?.current ?? 1
@@ -703,6 +732,7 @@ export function mountReplayControls(params: {
 			renderLegend(step)
 		}
 		renderBottomFrame()
+		renderInspector() // re-derive the pinned panel at the new head (pin-survives-scrub); cheap no-op when nothing pinned
 	}
 
 	/** The effective "Colour by": an explicit legend override, else the step default (hops on 1–3, payment-state on 4–5). */
@@ -791,6 +821,53 @@ export function mountReplayControls(params: {
 		}
 	}
 
+	// ── The selection bus: one pinned selection, three producers (graph click, event-log line, Balances row) ──
+
+	/** The inspector row/line callbacks: a Balances row pins its exact tally; a what-happened line seeks to its time. */
+	const inspectorCallbacks: InspectorCallbacks = {
+		onPickTally(tally: number): void {
+			setPinned({ kind: 'tally', tally })
+		},
+		onJumpToTime(time: number): void {
+			// Keep whatever entity is pinned; just move the head there (the same seek path an event-log line uses).
+			jumpToTimeAndPin(time, undefined)
+		},
+	}
+
+	/**
+	 * Re-derive the pinned selection's content at the current head and repaint the inspector body (the neutral empty
+	 * state when nothing is pinned). Called from {@link renderFrame} every frame, so a scrub updates the pinned
+	 * entity's "what happened" list live and future events never appear (pin-survives-scrub).
+	 */
+	function renderInspector(): void {
+		if (pinned === undefined) {
+			renderInspectorContent(inspectorBody, undefined, inspectorCallbacks)
+			return
+		}
+		const content = deriveInspector({
+			selection: pinned,
+			index,
+			sessionCode: selected,
+			active: timelineFor(selected).deriveActiveSet(playback.currentTime),
+			hops: selectedHops,
+			resolver: selectedResolver,
+			currentTime: playback.currentTime,
+		})
+		renderInspectorContent(inspectorBody, content, inspectorCallbacks)
+	}
+
+	/** Pin a selection (a graph node/edge click, a Balances row, or an event-log entity) and repaint the inspector. */
+	function setPinned(selection: InspectorSelection): void {
+		pinned = selection
+		renderInspector()
+	}
+
+	/** Clear the pinned selection back to the neutral empty state (the `tallysim-viewer-camera-toolbar` `Esc` hook). */
+	function clearPinned(): void {
+		pinned = undefined
+		renderInspector()
+	}
+
 	/** Rebuild everything that depends on the selected session: narration ctx, refuser, phase segments, event log. */
 	function onSelectionChanged(): void {
 		const lift = index.liftFor(selected)
@@ -816,17 +893,24 @@ export function mountReplayControls(params: {
 		eventLogToggle.textContent = `Events ${logCollapsed ? '▸' : '▾'}${count > 0 ? ` (${count})` : ''}`
 	}
 
-	/** An event-log line was clicked: pause, seek to its time, and best-effort centre its entity. */
-	function onEventLogClick(event: TraceEvent): void {
+	/**
+	 * Jump the timeline to `time` (pause + seek — the shared seek path) and, when an entity is given, centre and
+	 * **pin** it. The one helper behind an event-log line click (pins the event's entity) and the inspector's own
+	 * what-happened line click (seeks only, keeping whatever is already pinned).
+	 */
+	function jumpToTimeAndPin(time: number, entity: number | undefined): void {
 		setPlaying(false)
-		playback = seek(playback, clampToBounds(event.time, bounds))
+		playback = seek(playback, clampToBounds(time, bounds))
 		renderFrame()
-		// Best-effort: centre the event's entity. Full entity *selection* is the later inspector-camera seam — a
-		// no-op-safe gap here (focusNode on an unknown/undefined key does nothing).
-		const entity = entityOfEvent(event, selectedResolver)
 		if (entity !== undefined) {
 			view.focusNode(entityName(entity))
+			setPinned({ kind: 'entity', entity })
 		}
+	}
+
+	/** An event-log line was clicked: jump there and pin the entity the event touched (one of the selection bus's producers). */
+	function onEventLogClick(event: TraceEvent): void {
+		jumpToTimeAndPin(event.time, entityOfEvent(event, selectedResolver))
 	}
 
 	// ── The five-step walkthrough ──
@@ -1275,6 +1359,21 @@ export function mountReplayControls(params: {
 	})
 
 	onSelectionChanged() // build the bottom bar for the initial session
+	// Register the graph's two click producers ONCE at mount (sigma stacks a fresh listener on every `on*Click`
+	// call, so never per load/frame): a node click pins that entity, an edge click pins that exact tally (the edge
+	// key, not the pair — multi-edges stay distinct). Both listeners drop when `sigma.kill()` runs on the next load.
+	view.onNodeClick((key) => {
+		const id = entityId(key)
+		if (!Number.isNaN(id)) {
+			setPinned({ kind: 'entity', entity: id })
+		}
+	})
+	view.onEdgeClick((key) => {
+		const tally = tallyOfEdgeKey(key)
+		if (tally !== undefined) {
+			setPinned({ kind: 'tally', tally })
+		}
+	})
 	applyLegendCollapsed() // reflect the remembered collapse state before the first legend render
 	renderFrame() // initial paint at t = min (clean empty)
 	if (params.autoplay === true) {
@@ -1296,16 +1395,19 @@ export function mountReplayControls(params: {
 		setPalette(next: Palette): void {
 			palette = next
 			// The legend signature does not change on a theme switch (same rows), so force it to repaint in the new
-			// palette — the same force-repaint idiom `toggleLiftIsolate` uses for the step panel.
+			// palette — the same force-repaint idiom `toggleLiftIsolate` uses for the step panel. The inspector panel
+			// is entirely CSS-variable-driven (no palette-resolved colour in JS), so it re-themes with no repaint here.
 			lastLegendSignature = ''
 			renderFrame()
 		},
+		clearPinned,
 		destroy(): void {
 			stopLoop()
 			view.setReplayOverlay(undefined)
 			wrap.remove()
 			bottomWrap.remove()
 			legendPanel.remove() // the host is shared across mounts, so remove only the panel
+			inspectorBody.textContent = '' // the host is shared across mounts; leave it clean for the next one
 		},
 	}
 }
