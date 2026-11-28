@@ -172,6 +172,19 @@ describe('runScript', () => {
 		expect(steps[1].result.cmd).toBe('proceed')
 	})
 
+	it('fails fast on a mistyped command: the unvalidated CLI path gets an ok:false, not a silent ok:true no-op', async () => {
+		const { io } = inMemoryIo()
+		// The CLI does no schema validation (unlike the MCP server), so a typo'd `cmd` reaches `dispatch` raw.
+		const steps = await runScript(new World(VERSIONS), [
+			{ cmd: 'load', network: diamond() },
+			{ cmd: 'discovr' } as unknown as ScriptCommand, // typo for `discover`
+			{ cmd: 'save', what: 'trace' },
+		], io)
+		expect(steps).toHaveLength(2) // load, discovr(fail) — save never ran
+		expect(steps[1].result.ok).toBe(false)
+		expect(steps[1].result.error).toMatch(/unknown command: discovr/)
+	})
+
 	it('an injected refuse on the taken route flips the outcome to void, deterministically byte-identical across runs', async () => {
 		const faulted = script([{ cmd: 'injectFault', target: { entity: 1 }, kind: 'refuse', fromTime: 0 }])
 

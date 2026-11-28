@@ -219,6 +219,12 @@ export class World {
 			case 'removeFault': {
 				return this.removeFault(command.faultId)
 			}
+			default: {
+				// Unreachable for a well-typed Command; guards the unvalidated clients (the `world` CLI parses a
+				// script straight to `dispatch` with no schema check), so a mistyped `cmd` is a clean `ok: false`
+				// (dispatch catches this) rather than a silent `ok: true` no-op.
+				throw new Error(`unknown command: ${(command as { cmd: string }).cmd}`)
+			}
 		}
 	}
 
