@@ -44,6 +44,7 @@
  */
 
 import { compileConditions, type Network } from 'tallysim'
+import { classifyFileKind } from '../core/file-kind.js'
 import { indexTrace, type TraceIndex } from '../core/trace-index.js'
 import { createDeanonymiser, type Deanonymiser } from '../core/deanonymise.js'
 import { buildGraph } from '../graph/model.js'
@@ -715,6 +716,64 @@ export function mountShell(root: HTMLElement): void {
 		return { kind: 'action', label: spec.label, title: spec.blurb, run: () => loadSampleFile(spec) }
 	}
 
+	/**
+	 * Route one dropped file by the kind {@link classifyFileKind} reads from its content (the mode the developer
+	 * is looking at is never consulted — see docs/ux.md § First use). A trace opens in One payment; a sweep opens
+	 * in Experiments; a setup/network/state file names its later phase; anything unrecognised names the file. The
+	 * full-text readers (`loadTraceText`, the sweep loader) do their own whole-file parse and surface their own
+	 * errors, so this only classifies a dropped file and dispatches it.
+	 */
+	function routeDroppedFile(fileName: string, text: string): void {
+		const kind = classifyFileKind(fileName, text)
+		switch (kind) {
+			case 'trace': {
+				// `loadTraceText` re-parses the whole file BEFORE any teardown — on success it clears the banner and
+				// switches to the loaded chrome; on a bad/truncated trace it names the file in the banner and leaves
+				// the prior view intact. So a malformed trace drop lands in the banner, never a blank screen.
+				loadTraceText(fileName, text)
+				// `loadTraceText`/`showView` leave the view MODE alone, so a trace dropped while the Experiments tab is
+				// open would otherwise load behind a still-hidden graph layout. Switch to One payment — but only on a
+				// clean load (an empty banner), so a malformed drop leaves the Experiments view the developer was on.
+				if (banner.textContent === '') {
+					applyMode('one-payment')
+				}
+				break
+			}
+			case 'sweep-jsonl':
+			case 'sweep-csv': {
+				// The sweep loader surfaces its own parse errors in the Experiments panel's status line, not the shell
+				// banner — so clear any stale shell banner (the drop is handled) and switch to the tab (which re-fits
+				// the chart) so that status, or the drawn chart, is visible.
+				setBanner('')
+				sweepView.loadText(fileName, text)
+				applyMode('experiments')
+				break
+			}
+			case 'setup':
+			case 'network':
+			case 'state': {
+				setBanner(`This is a \`${kind}\` file — opens in a later phase (phase 4).`)
+				break
+			}
+			default: {
+				// `unknown`: empty, truncated mid-object, or JSON/text of no recognised shape. Name the file, same
+				// wording shape as the Open ▸ Choose-file error path.
+				setBanner(`${fileName}: unrecognised file — not a trace, sweep, setup, network or state file.`)
+			}
+		}
+	}
+
+	/**
+	 * A multi-file drop opens the **first** file and notes the rest, so extras are never silently dropped. Append
+	 * to whatever banner the first file produced: an empty banner (a trace/sweep that loaded cleanly) reads as
+	 * "Opened …"; an error / later-phase banner keeps its own message and gains the ignored-count note.
+	 */
+	function noteIgnoredExtras(firstName: string, extra: number): void {
+		const tail = `ignored ${extra} more file${extra === 1 ? '' : 's'} — drop one file at a time.`
+		const current = banner.textContent ?? ''
+		setBanner(current === '' ? `Opened \`${firstName}\`; ${tail}` : `${current} (${tail})`)
+	}
+
 	function runSearch(): void {
 		const value = searchInput.value.trim()
 		if (value === '') {
@@ -903,6 +962,34 @@ export function mountShell(root: HTMLElement): void {
 				menu.close()
 			}
 		}
+	})
+	// Page-level drag-and-drop (added once at mount): a file dropped ANYWHERE on the page — including over the
+	// sigma WebGL canvas — opens by its content. `preventDefault` on BOTH `dragover` and `drop` is required: it
+	// suppresses the browser's default "open the file in a new tab" and stops the canvas from swallowing the drop.
+	window.addEventListener('dragover', (event) => {
+		event.preventDefault()
+	})
+	window.addEventListener('drop', (event) => {
+		event.preventDefault()
+		const files = event.dataTransfer?.files
+		if (files === undefined || files.length === 0) {
+			return
+		}
+		// Open the first file; note any extras rather than silently dropping them (§ edge cases in the ticket).
+		const first = files[0]
+		const name = first.name
+		const extra = files.length - 1
+		void first
+			.text()
+			.then((text) => {
+				routeDroppedFile(name, text)
+				if (extra > 0) {
+					noteIgnoredExtras(name, extra)
+				}
+			})
+			.catch((err: unknown) => {
+				setBanner(`${name}: ${errorMessage(err)}`)
+			})
 	})
 
 	// ── Init ──

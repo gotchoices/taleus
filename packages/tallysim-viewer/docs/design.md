@@ -46,6 +46,7 @@ under jest with no DOM. Doing the logic first (TDD) keeps the rendering tickets 
 | `timeline.ts` | A pure playback state machine: transport reducers + the derived "active set" (lit nodes/edges, pruned candidates, found plans) at any `currentTime`. |
 | `steps.ts` | The pure **five-step payment model** (`deriveSteps`): from a session's header entries + its active set at a `currentTime`, says which of the five steps (Payment, Search, Paths, Settle, Outcome) is current, each step's collapsed summary, the settle sub-phase checklist, and the outcome line. The replay tier binds a thin DOM over it (§ Replay tier). |
 | `sweep-data.ts` | Read sweep JSON-lines + CSV to a common `SweepTable` (rows + role-classified columns), then to tidy chart series (`{seriesKey, points:{x,y}[]}`) — with non-finite **and** distribution-`count:0` values read as a gap (never `0`), repeated seeds collapsed to a mean per cell, and series aligned onto a shared x-axis. See § Sweeps view. |
+| `file-kind.ts` | Pure `classifyFileKind(fileName, head) → FileKind` (`trace` / `sweep-jsonl` / `sweep-csv` / `setup` / `network` / `state` / `unknown`): from a **head** sample of a dropped file, decides what it is — content-first (the first record's `kind` marker or its shape), extension only as a tiebreak. The page-level drop path routes by it; see § App shell. |
 
 ### The de-anonymiser insight
 
@@ -208,9 +209,9 @@ per iteration — too heavy for the main thread at thousands of nodes. So:
   never a child of the renderer host, so `teardown()`'s `graph.textContent = ''` cannot remove it. It offers three
   choices — **Watch a sample payment** (the one primary; loads the commit sample), **Build a network and pay**
   (reveals the retained live form, the `build` state), **Open a file** (the file picker) — plus a More-samples
-  line (void / no-path / large enabled; the not-yet-built ones disabled with a why-hint) and a drop hint (the
-  drop handler itself is `tallysim-viewer-drop-open`). A successful load switches to the `trace` state (the full
-  chrome); the live form shows only in `build`.
+  line (void / no-path / large enabled; the not-yet-built ones disabled with a why-hint) and a drop hint (a file
+  dropped anywhere on the page opens by its content — see **Drag-and-drop** below). A successful load switches to
+  the `trace` state (the full chrome); the live form shows only in `build`.
 - **Open / load.** Open ▸ Choose file(s)… triggers a hidden file input; the picked file is read as text, threaded
   with its **name** into `loadTraceText(fileName, text)`, and handed to `indexTrace` (wrapping `parseTrace`)
   inside a `try/catch`. A version/format error surfaces in a **banner** under the top bar, by file name, never
@@ -224,6 +225,19 @@ per iteration — too heavy for the main thread at thousands of nodes. So:
   fetched text flows through the same `loadTraceText` path a chosen file uses. Only the commit sample autoplays
   (slow); the rest load paused. The old in-page 3,000-entity `sample-network.ts` (a no-payment network for the
   removed "Load sample" button) is gone.
+- **Drag-and-drop (any file, anywhere on the page).** `window`-level `dragover` + `drop` listeners (added once at
+  mount, both `preventDefault` — so the browser does not open the file in a new tab and the sigma WebGL canvas
+  does not swallow the drop) read the dropped file's text and classify it with `core/file-kind.ts`'s
+  `classifyFileKind(name, text)` — **by content, never by the mode on screen**. The kind routes: a **trace** →
+  `loadTraceText`, then `applyMode('one-payment')` on a clean load (so a trace dropped while the Experiments tab is
+  open surfaces in One payment, not behind a hidden graph layout; a malformed drop stays on the current tab); a
+  **sweep** (`sweep-jsonl` / `sweep-csv`) → `SweepView.loadText` then `applyMode('experiments')`; a **setup /
+  network / state** file → a banner naming its later phase ("…opens in a later phase (phase 4)."); anything
+  **unknown** → a banner naming the file (same shape as the Open ▸ Choose-file error path). The full-text readers do their own whole-file parse and surface their own errors — a malformed or
+  truncated trace lands in the banner with the prior view intact (parse-before-teardown), and a bad sweep file
+  shows its error in the Experiments panel's own status line. A **multi-file** drop opens the **first** file and
+  notes the rest in the banner ("Opened `a.ndjson`; ignored 2 more — drop one file at a time."); extras are never
+  silently dropped.
 - **Save.** The shell holds two closures — `saveOutput` and `saveNetwork` — and the Save menu enables Network /
   Output iff the matching closure is set (disabled otherwise, with a reason). A loaded trace sets `saveOutput` to
   re-emit its exact text (Save ▸ Output) and has no live network. The **live tier** reports both saveables

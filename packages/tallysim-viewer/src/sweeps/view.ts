@@ -35,8 +35,14 @@ import {
 import { loadSweepText, SAMPLE_SWEEP, SAMPLE_SWEEP_NAME } from './source.js'
 import type { Palette } from '../app/theme.js'
 
-/** The mounted sweeps view: re-theme it, re-fit it when shown, or tear it down. */
+/** The mounted sweeps view: load a sweep into it, re-theme it, re-fit it when shown, or tear it down. */
 export interface SweepView {
+	/**
+	 * Load sweep text (format detected by `fileName`), seeding the pickers + chart. This is the entry point the
+	 * page-level drop router (`shell.ts`) calls for a dropped `sweep-jsonl` / `sweep-csv` file; the file input and
+	 * the sample button inside the panel share the same loader. A parse error shows in the panel's status line.
+	 */
+	loadText(fileName: string, text: string): void
 	/** Re-theme the chart (colours only). */
 	setPalette(palette: Palette): void
 	/** Re-fit the chart to its host — the shell calls this when the Sweep tab becomes visible. */
@@ -329,6 +335,9 @@ export function mountSweepView(params: { panelHost: HTMLElement; chartHost: HTML
 	subSelect.addEventListener('change', render)
 
 	return {
+		loadText(fileName: string, text: string): void {
+			loadFromText(fileName, text)
+		},
 		setPalette(next: Palette): void {
 			chart.setPalette(next)
 		},
