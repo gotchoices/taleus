@@ -756,10 +756,6 @@ html, body, #app {
 	flex-wrap: wrap;
 }
 
-.tsv-replay-scrub {
-	flex: 1 1 100%;
-}
-
 .tsv-replay-time {
 	color: var(--tsv-text-secondary);
 	font-variant-numeric: tabular-nums;
@@ -833,5 +829,196 @@ html, body, #app {
 	color: var(--tsv-text-secondary);
 	font-size: 0.8rem;
 	line-height: 1.4;
+}
+
+/* ── Bottom bar: narration line, transport, phase-segmented timeline, event log ── */
+.tsv-bottombar-inner {
+	display: flex;
+	flex-direction: column;
+	gap: 0.4rem;
+	padding: 0.5rem 1rem;
+	font-size: 0.85rem;
+}
+
+/* The plain-English sentence for the current head event; muted + lighter at rest (no event yet). */
+.tsv-narration {
+	font-weight: 600;
+	min-height: 1.2rem;
+	color: var(--tsv-text);
+	line-height: 1.3;
+}
+
+.tsv-narration-resting {
+	font-weight: 400;
+	color: var(--tsv-text-secondary);
+}
+
+.tsv-transport-buttons {
+	display: flex;
+	gap: 0.25rem;
+}
+
+#tsv-app .tsv-transport-step {
+	min-width: 2rem;
+}
+
+.tsv-replay-speed-group {
+	display: flex;
+	align-items: center;
+	gap: 0.3rem;
+	color: var(--tsv-text-secondary);
+	font-size: 0.8rem;
+}
+
+/* The scrub is a native range input absolutely overlaid on the segmented background; only its thumb shows. */
+.tsv-phase-timeline {
+	position: relative;
+	flex: 1 1 12rem;
+	min-width: 8rem;
+	height: 1.6rem;
+}
+
+.tsv-phase-segments {
+	position: absolute;
+	inset: 0;
+	border: 1px solid var(--tsv-border);
+	border-radius: 4px;
+	overflow: hidden;
+	background: var(--tsv-surface);
+}
+
+.tsv-phase-seg {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	font-size: 0.6rem;
+	text-transform: uppercase;
+	letter-spacing: 0.03em;
+	color: var(--tsv-text-secondary);
+	border-right: 1px solid var(--tsv-border);
+	overflow: hidden;
+	white-space: nowrap;
+	pointer-events: none;
+}
+
+.tsv-phase-seg:last-child {
+	border-right: none;
+}
+
+/* Subtle per-phase tints — the segment label names the phase, so colour is never the sole channel. */
+.tsv-phase-seg[data-phase='search'] {
+	background: rgba(37, 125, 224, 0.1);
+}
+
+.tsv-phase-seg[data-phase='promise'] {
+	background: rgba(0, 184, 148, 0.12);
+}
+
+.tsv-phase-seg[data-phase='vote'] {
+	background: rgba(242, 166, 0, 0.12);
+}
+
+.tsv-phase-seg[data-phase='settle'] {
+	background: rgba(0, 138, 23, 0.14);
+}
+
+#tsv-app .tsv-phase-timeline .tsv-replay-scrub {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	margin: 0;
+	background: transparent;
+	-webkit-appearance: none;
+	appearance: none;
+	cursor: pointer;
+}
+
+.tsv-phase-timeline .tsv-replay-scrub::-webkit-slider-runnable-track {
+	height: 100%;
+	background: transparent;
+}
+
+.tsv-phase-timeline .tsv-replay-scrub::-moz-range-track {
+	height: 100%;
+	background: transparent;
+}
+
+.tsv-phase-timeline .tsv-replay-scrub::-webkit-slider-thumb {
+	-webkit-appearance: none;
+	appearance: none;
+	width: 0.5rem;
+	height: 1.6rem;
+	border-radius: 2px;
+	background: var(--tsv-text);
+	border: 1px solid var(--tsv-surface);
+	cursor: pointer;
+}
+
+.tsv-phase-timeline .tsv-replay-scrub::-moz-range-thumb {
+	width: 0.5rem;
+	height: 1.6rem;
+	border-radius: 2px;
+	background: var(--tsv-text);
+	border: 1px solid var(--tsv-surface);
+	cursor: pointer;
+}
+
+.tsv-eventlog {
+	display: flex;
+	flex-direction: column;
+	gap: 0.25rem;
+}
+
+#tsv-app .tsv-eventlog-toggle {
+	align-self: flex-start;
+	border: 1px solid transparent;
+	background: transparent;
+	padding: 0.1rem 0.3rem;
+	font-size: 0.8rem;
+	color: var(--tsv-text-secondary);
+}
+
+#tsv-app .tsv-eventlog-toggle:hover {
+	border-color: var(--tsv-border);
+}
+
+.tsv-eventlog-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	max-height: 7rem;
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	gap: 0.1rem;
+}
+
+.tsv-eventlog.tsv-eventlog-collapsed .tsv-eventlog-list {
+	display: none;
+}
+
+#tsv-app .tsv-eventlog-line {
+	width: 100%;
+	text-align: left;
+	border: 1px solid transparent;
+	background: transparent;
+	padding: 0.1rem 0.35rem;
+	font-size: 0.8rem;
+	color: var(--tsv-text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+#tsv-app .tsv-eventlog-line:hover {
+	background: var(--tsv-page);
+	border-color: var(--tsv-border);
+}
+
+#tsv-app .tsv-eventlog-line.tsv-eventlog-current {
+	color: var(--tsv-text);
+	border-color: var(--tsv-text);
 }
 `

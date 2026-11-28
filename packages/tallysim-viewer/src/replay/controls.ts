@@ -1,16 +1,20 @@
 /**
- * The replay **transport + panel** — the one browser-only module of the replay tier. It drives the pure
- * `clock.ts` → `timeline.ts` → `paint.ts` → {@link GraphView} pipeline off a `requestAnimationFrame` loop and
- * builds the panel UI (play/pause, speed, scrub, session picker, colour-by-session, the found-routes list). It
- * touches `document` and `rAF`, so — like the renderer — its gate is `vite build` + a manual check, not jest;
- * every piece of *logic* it calls (the clock math, the active-set reducer, the overlay builder, the found-state
- * classifier) is pure and tested elsewhere.
+ * The replay **controller + bottom bar** — the one browser-only module of the replay tier. It owns the single
+ * clock, the single selected session and the per-session {@link Timeline} map, and drives the pure
+ * `clock.ts` → `timeline.ts` → `paint.ts` → {@link GraphView} pipeline off a `requestAnimationFrame` loop. One
+ * controller renders to **two** regions each frame/seek: the graph overlay (unchanged), and the full-width
+ * **bottom bar** (the plain-English narration line, the `[|<] [<] [Play] [>] [>|]` transport with a phase-
+ * segmented timeline and speed, and the collapsible event log). The session picker + found-routes list stay in
+ * the task-panel `host`. It touches `document` and `rAF`, so — like the renderer — its gate is `vite build` + a
+ * manual check, not jest; every piece of *logic* it calls (the clock math, the active-set reducer, the overlay
+ * builder, the found-state classifier, the narration/phase helpers) is pure and tested elsewhere.
  *
  * ── One seek path ──────────────────────────────────────────────────────────────────────────────────
  * Playing and scrubbing share exactly one definition of "where the head is": each frame the clock advances the
- * head; a scrub sets it directly; either way the new time flows through {@link renderFrame}, which re-derives
- * the active set and repaints. Because the reducer recomputes from scratch, scrubbing backward is as correct as
- * playing forward — there is no incremental cursor to rewind.
+ * head; a scrub (or a step / phase-jump / event-log click) sets it directly; either way the new time flows
+ * through {@link renderFrame}, which re-derives the active set, repaints the graph, and re-renders the bottom bar.
+ * Because every reducer (active set, narration head event, phase boundaries) recomputes from scratch, scrubbing
+ * backward is as correct as playing forward — there is no incremental cursor to rewind.
  *
  * ── The trace-format found-route gap (honoured here) ───────────────────────────────────────────────
  * A recorded trace does **not** carry found-plan paths (the `plan-found` event is path-less), so for a loaded
@@ -33,7 +37,8 @@
 
 import type { TraceQueryEntry } from 'tallysim'
 import type { CompiledConditions } from 'tallysim'
-import { createLiftResolver, type TraceIndex } from '../core/trace-index.js'
+import { entityId, entityName } from 'tallysim'
+import { createLiftResolver, type LiftResolver, type TraceIndex } from '../core/trace-index.js'
 import type { Deanonymiser } from '../core/deanonymise.js'
 import {
 	createTimeline,
@@ -46,7 +51,9 @@ import {
 	type PlaybackState,
 	type Timeline,
 } from '../core/timeline.js'
-import { advanceClock, progressFraction, timeAtFraction, type TimeBounds } from './clock.js'
+import { advanceClock, clampToBounds, progressFraction, timeAtFraction, type TimeBounds } from './clock.js'
+import { narrate, headEvent, type NarrationContext } from '../core/narration.js'
+import { derivePhaseBoundaries, nextPhaseBoundary, prevPhaseBoundary, type PhaseBoundaries } from '../core/phases.js'
 import { buildOverlay, mergeOverlays, type IsolatedRoute, type ReplayOverlay } from './paint.js'
 import {
 	liftIsolate,
@@ -63,6 +70,7 @@ import {
 	type SessionFoundState,
 } from './routes.js'
 import type { TraceLiftEntry } from 'tallysim'
+import type { TraceEvent } from 'tallynet'
 import type { GraphView } from '../graph/render.js'
 import type { Palette } from '../app/theme.js'
 
@@ -70,7 +78,7 @@ import type { Palette } from '../app/theme.js'
 export interface ReplayControls {
 	/** Re-theme the overlay + panel to a new palette (the shell calls this on a theme toggle). */
 	setPalette(palette: Palette): void
-	/** Stop the rAF loop, clear the graph overlay, and remove the panel DOM. Idempotent. */
+	/** Stop the rAF loop, clear the graph overlay, and remove the panel + bottom-bar DOM. Idempotent. */
 	destroy(): void
 }
 
@@ -84,10 +92,13 @@ export interface ReplayRouteSource {
 }
 
 /** The speed multipliers the picker offers (event-time advances this many units per real millisecond). */
-const SPEED_STEPS = [0.25, 0.5, 1, 2, 4, 8] as const
+const SPEED_STEPS = [0.25, 0.5, 1, 2, 4, 8, 16] as const
 
 /** The scrub bar's integer resolution (fraction `0..1` mapped onto `0..SCRUB_TICKS`). */
 const SCRUB_TICKS = 1000
+
+/** The resting narration line (before any event has happened at the current head). */
+const RESTING_NARRATION = 'Press Play, step, or drag the timeline to watch the payment.'
 
 /**
  * Distinct per-session hues for the colour-by-session overlay — the data-viz categorical set, mid-tone so each
@@ -95,50 +106,120 @@ const SCRUB_TICKS = 1000
  */
 const SESSION_HUES = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'] as const
 
-/** A built-but-inert replay panel for the no-trace / sample path: the controls, visibly disabled, + a hint. */
-export function mountDisabledReplayControls(host: HTMLElement): ReplayControls {
-	host.textContent = ''
-	const wrap = document.createElement('div')
-	wrap.className = 'tsv-replay tsv-replay-disabled'
-	const row = transportRow()
-	row.play.disabled = true
-	row.speed.disabled = true
-	row.scrub.disabled = true
-	const hint = document.createElement('div')
-	hint.className = 'tsv-replay-hint'
-	hint.textContent = 'Load a trace file to replay a payment search.'
-	wrap.append(row.container, hint)
-	host.append(wrap)
-	return { setPalette(): void {}, destroy(): void { wrap.remove() } }
+/** One phase-segmented-timeline segment: its stage name and its `[start, end]` fractions along the scrub. */
+interface PhaseSegment {
+	stage: 'search' | 'promise' | 'vote' | 'settle'
+	start: number
+	end: number
 }
 
-/** The transport row DOM (play/pause button, speed select, scrub range, time readout), not yet wired. */
-function transportRow(): {
+/** One rendered event-log line, paired with its event so the per-frame head highlight can find it by identity. */
+interface EventLogEntry {
+	el: HTMLButtonElement
+	event: TraceEvent
+}
+
+/** The transport row DOM: the step/play cluster, the speed select, the phase-segmented scrub, the time readout. */
+interface TransportRow {
 	container: HTMLDivElement
+	stepPhaseBack: HTMLButtonElement
+	stepBack: HTMLButtonElement
 	play: HTMLButtonElement
+	stepForward: HTMLButtonElement
+	stepPhaseForward: HTMLButtonElement
 	speed: HTMLSelectElement
 	scrub: HTMLInputElement
+	/** The segmented-background host behind the scrub (filled by {@link renderPhaseSegments}). */
+	segments: HTMLDivElement
 	time: HTMLSpanElement
-} {
+}
+
+/**
+ * A built-but-inert replay panel for the no-trace / sample-without-sessions path: a hint in the task-panel
+ * `host`, and a visibly-disabled transport in the `bottomBar` region.
+ */
+export function mountDisabledReplayControls(host: HTMLElement, bottomBar: HTMLElement): ReplayControls {
+	host.textContent = ''
+	const hint = document.createElement('div')
+	hint.className = 'tsv-replay tsv-replay-disabled'
+	const hintText = document.createElement('div')
+	hintText.className = 'tsv-replay-hint'
+	hintText.textContent = 'Load a trace file to replay a payment search.'
+	hint.append(hintText)
+	host.append(hint)
+
+	bottomBar.textContent = ''
+	const bottomWrap = document.createElement('div')
+	bottomWrap.className = 'tsv-bottombar-inner tsv-replay-disabled'
+	const narration = document.createElement('div')
+	narration.className = 'tsv-narration tsv-narration-resting'
+	narration.textContent = 'Load a trace to replay a payment.'
+	const transport = transportRow()
+	for (const control of [transport.stepPhaseBack, transport.stepBack, transport.play, transport.stepForward, transport.stepPhaseForward]) {
+		control.disabled = true
+	}
+	transport.speed.disabled = true
+	transport.scrub.disabled = true
+	bottomWrap.append(narration, transport.container)
+	bottomBar.append(bottomWrap)
+
+	return {
+		setPalette(): void {},
+		destroy(): void {
+			hint.remove()
+			bottomWrap.remove()
+		},
+	}
+}
+
+/** A small icon-glyph transport button (step / phase-jump), with its title hint. */
+function iconButton(glyph: string, title: string): HTMLButtonElement {
+	const button = document.createElement('button')
+	button.className = 'tsv-transport-step'
+	button.textContent = glyph
+	button.title = title
+	return button
+}
+
+/** The transport row DOM: `[|<] [<] [Play] [>] [>|]` + a speed select + the phase-segmented scrub + the readout. */
+function transportRow(): TransportRow {
 	const container = document.createElement('div')
 	container.className = 'tsv-transport'
 
+	const buttons = document.createElement('div')
+	buttons.className = 'tsv-transport-buttons'
+	const stepPhaseBack = iconButton('⏮', 'Jump back to the previous phase.')
+	const stepBack = iconButton('◀', 'Step back one message.')
 	const play = document.createElement('button')
 	play.className = 'tsv-replay-play'
 	play.textContent = 'Play'
+	play.title = 'Play or pause the replay.'
+	const stepForward = iconButton('▶', 'Step forward one message.')
+	const stepPhaseForward = iconButton('⏭', 'Jump to the next phase.')
+	buttons.append(stepPhaseBack, stepBack, play, stepForward, stepPhaseForward)
 
+	const speedGroup = document.createElement('label')
+	speedGroup.className = 'tsv-replay-speed-group'
+	const speedLabel = document.createElement('span')
+	speedLabel.textContent = 'Speed'
 	const speed = document.createElement('select')
 	speed.className = 'tsv-replay-speed'
-	for (const step of SPEED_STEPS) {
+	speed.title = 'Playback speed.'
+	for (const stepValue of SPEED_STEPS) {
 		const option = document.createElement('option')
-		option.value = String(step)
-		option.textContent = `${step}×`
-		if (step === 1) {
+		option.value = String(stepValue)
+		option.textContent = `${stepValue}×`
+		if (stepValue === 1) {
 			option.selected = true
 		}
 		speed.append(option)
 	}
+	speedGroup.append(speedLabel, speed)
 
+	const timeline = document.createElement('div')
+	timeline.className = 'tsv-phase-timeline'
+	const segments = document.createElement('div')
+	segments.className = 'tsv-phase-segments'
 	const scrub = document.createElement('input')
 	scrub.type = 'range'
 	scrub.className = 'tsv-replay-scrub'
@@ -146,23 +227,27 @@ function transportRow(): {
 	scrub.max = String(SCRUB_TICKS)
 	scrub.step = '1'
 	scrub.value = '0'
+	scrub.title = 'Drag to move through the recorded payment.'
+	timeline.append(segments, scrub)
 
 	const time = document.createElement('span')
 	time.className = 'tsv-replay-time'
 	time.textContent = 't = 0'
 
-	container.append(play, speed, scrub, time)
-	return { container, play, speed, scrub, time }
+	container.append(buttons, speedGroup, timeline, time)
+	return { container, stepPhaseBack, stepBack, play, stepForward, stepPhaseForward, speed, scrub, segments, time }
 }
 
 /**
- * Mount the live replay panel for a loaded trace into `host`, wired to `view`. Builds one {@link Timeline} per
- * session (decoding nonces via `deanon`), derives the sleeping/late marks from the compiled `conditions`, and
- * runs the transport. Pass a {@link ReplayRouteSource} to light up the full found-routes list; omit it (the
- * loaded-trace case) for markers only.
+ * Mount the live replay controller for a loaded trace. The session picker + found-routes list render into the
+ * task-panel `host`; the narration line, transport and event log render into the full-width `bottomBar`. Builds
+ * one {@link Timeline} per session (decoding nonces via `deanon`), derives the sleeping/late marks from the
+ * compiled `conditions`, and runs the single transport that drives both regions. Pass a {@link ReplayRouteSource}
+ * to light up the full found-routes list; omit it (the loaded-trace case) for markers only.
  */
 export function mountReplayControls(params: {
 	host: HTMLElement
+	bottomBar: HTMLElement
 	view: GraphView
 	index: TraceIndex
 	deanon: Deanonymiser
@@ -178,14 +263,14 @@ export function mountReplayControls(params: {
 	 */
 	autoplaySpeed?: number
 }): ReplayControls {
-	const { host, view, index, deanon, conditions, routeSource } = params
+	const { host, bottomBar, view, index, deanon, conditions, routeSource } = params
 	let palette = params.palette
 
 	const sessions = index.sessions()
 	const rawBounds = index.timeBounds()
 	// No events (or no sessions) ⇒ nothing to replay; fall back to the disabled panel so the UI is consistent.
 	if (sessions.length === 0 || rawBounds === undefined) {
-		return mountDisabledReplayControls(host)
+		return mountDisabledReplayControls(host, bottomBar)
 	}
 	// A non-optional alias so the nested rAF/seek closures see a narrowed `TimeBounds`, not `… | undefined`.
 	const bounds: TimeBounds = rawBounds
@@ -207,6 +292,11 @@ export function mountReplayControls(params: {
 		)
 	}
 
+	// A degree map for the narration's "asks its N partners" clause — each tally adds one partner to both ends.
+	// Built once (cheap, O(tallies)); read by every narration context below.
+	const degreeMap = buildDegreeMap(index.network.tallies)
+	const degreeOf = (entity: number): number => degreeMap.get(entity) ?? 0
+
 	let playback: PlaybackState = initialPlaybackState(bounds.min)
 	let selected = sessions[0].sessionCode
 	let colourBySession = false
@@ -216,20 +306,58 @@ export function mountReplayControls(params: {
 	let lastTs: number | undefined
 	let lastFoundSignature = ''
 
-	// ── DOM ──
+	// Per-selection caches for the bottom bar, rebuilt by onSelectionChanged on every session change. The initial
+	// values satisfy strict `let` typing before the first onSelectionChanged() call (which runs before any render).
+	let selectedResolver: LiftResolver | undefined
+	let selectedCtx: NarrationContext = narrationContextFor(selected, undefined)
+	let selectedBoundaries: PhaseBoundaries | undefined
+	let selectedEventTimes: readonly number[] = []
+	let logEntries: EventLogEntry[] = []
+	let lastLogHighlight: HTMLButtonElement | undefined
+	let logCollapsed = true
+
+	// ── Task-panel DOM (session picker + found-routes list; the transport moved to the bottom bar) ──
 	host.textContent = ''
 	const wrap = document.createElement('div')
 	wrap.className = 'tsv-replay'
-	const transport = transportRow()
 	const picker = sessionPicker(sessions)
 	const found = document.createElement('div')
 	found.className = 'tsv-replay-found'
-	wrap.append(transport.container, picker.container, found)
+	wrap.append(picker.container, found)
 	host.append(wrap)
+
+	// ── Bottom-bar DOM (narration line, transport, collapsible event log) ──
+	bottomBar.textContent = ''
+	const bottomWrap = document.createElement('div')
+	bottomWrap.className = 'tsv-bottombar-inner'
+	const narrationLine = document.createElement('div')
+	narrationLine.className = 'tsv-narration'
+	const transport = transportRow()
+	const eventLog = document.createElement('div')
+	eventLog.className = 'tsv-eventlog'
+	const eventLogToggle = document.createElement('button')
+	eventLogToggle.className = 'tsv-eventlog-toggle'
+	eventLogToggle.title = 'Show or hide the message log.'
+	const eventLogList = document.createElement('ul')
+	eventLogList.className = 'tsv-eventlog-list'
+	eventLog.append(eventLogToggle, eventLogList)
+	bottomWrap.append(narrationLine, transport.container, eventLog)
+	bottomBar.append(bottomWrap)
 
 	function timelineFor(code: string): Timeline {
 		// Every session code in `sessions` was put in the map above, so this is always defined.
 		return timelines.get(code) as Timeline
+	}
+
+	/** Build the {@link NarrationContext} for one session: its payer/recipient ends and its member resolver. */
+	function narrationContextFor(code: string, resolver: LiftResolver | undefined): NarrationContext {
+		const query = index.queryFor(code)
+		return {
+			payer: query?.from ?? -1,
+			recipient: query?.to ?? -1,
+			resolveMember: (key) => resolver?.entityOfMember(key),
+			degreeOf,
+		}
 	}
 
 	/** The end of the selected session's own events (its search is complete once the head passes this). */
@@ -298,7 +426,7 @@ export function mountReplayControls(params: {
 		})
 	}
 
-	/** Repaint the graph overlay and refresh the transport readout + found panel for the current time. */
+	/** Repaint the graph overlay and refresh the transport readout, found panel, and bottom bar for the current time. */
 	function renderFrame(): void {
 		// NOTE: the selected session's active set is derived twice per frame — once in computeOverlay and once
 		// in refreshFound — i.e. O(events) ×2 per frame. Fine for planned trace sizes; if a large trace ever
@@ -307,6 +435,61 @@ export function mountReplayControls(params: {
 		transport.scrub.value = String(Math.round(progressFraction(playback.currentTime, bounds) * SCRUB_TICKS))
 		transport.time.textContent = `t = ${Math.round(playback.currentTime)} / ${Math.round(bounds.max)}`
 		refreshFound()
+		renderBottomFrame()
+	}
+
+	/** Per-frame bottom-bar update: the narration line and the event-log current-event highlight. */
+	function renderBottomFrame(): void {
+		const events = index.eventsForSession(selected)
+		const head = headEvent(events, playback.currentTime)
+		narrationLine.textContent = head !== undefined ? narrate(head, selectedCtx) : RESTING_NARRATION
+		narrationLine.classList.toggle('tsv-narration-resting', head === undefined)
+		// Move the "current event" highlight to the head event's log line (identity match — headEvent returns a
+		// reference from the same events array the log was built from). O(log lines) per frame; fine for planned sizes.
+		if (lastLogHighlight !== undefined) {
+			lastLogHighlight.classList.remove('tsv-eventlog-current')
+			lastLogHighlight = undefined
+		}
+		if (head !== undefined) {
+			const entry = logEntries.find((candidate) => candidate.event === head)
+			if (entry !== undefined) {
+				entry.el.classList.add('tsv-eventlog-current')
+				lastLogHighlight = entry.el
+			}
+		}
+	}
+
+	/** Rebuild everything that depends on the selected session: narration ctx, phase segments, and the event log. */
+	function onSelectionChanged(): void {
+		const lift = index.liftFor(selected)
+		selectedResolver = lift !== undefined ? createLiftResolver(lift) : undefined
+		selectedCtx = narrationContextFor(selected, selectedResolver)
+		selectedBoundaries = derivePhaseBoundaries(index.eventsForSession(selected))
+		selectedEventTimes = timelineFor(selected).eventTimes()
+		renderPhaseSegments(transport.segments, selectedBoundaries, bounds)
+		logEntries = renderEventLog(eventLogList, index.eventsForSession(selected), selectedCtx, onEventLogClick)
+		lastLogHighlight = undefined
+		applyLogCollapsed()
+	}
+
+	/** Apply the collapse state + refresh the toggle label (which carries the event count). */
+	function applyLogCollapsed(): void {
+		eventLog.classList.toggle('tsv-eventlog-collapsed', logCollapsed)
+		const count = logEntries.length
+		eventLogToggle.textContent = `Events ${logCollapsed ? '▸' : '▾'}${count > 0 ? ` (${count})` : ''}`
+	}
+
+	/** An event-log line was clicked: pause, seek to its time, and best-effort centre its entity. */
+	function onEventLogClick(event: TraceEvent): void {
+		setPlaying(false)
+		playback = seek(playback, clampToBounds(event.time, bounds))
+		renderFrame()
+		// Best-effort: centre the event's entity. Full entity *selection* is the later inspector-camera seam — a
+		// no-op-safe gap here (focusNode on an unknown/undefined key does nothing).
+		const entity = entityOfEvent(event, selectedResolver)
+		if (entity !== undefined) {
+			view.focusNode(entityName(entity))
+		}
 	}
 
 	/** The selected session's found state + list; rebuilt only when its signature changes (not every frame). */
@@ -522,10 +705,10 @@ export function mountReplayControls(params: {
 			}
 			const delta = lastTs === undefined ? 0 : ts - lastTs
 			lastTs = ts
-			const step = advanceClock(playback.currentTime, playback.speed, delta, bounds)
-			playback = seek(playback, step.time)
+			const clockStep = advanceClock(playback.currentTime, playback.speed, delta, bounds)
+			playback = seek(playback, clockStep.time)
 			renderFrame()
-			if (step.atEnd) {
+			if (clockStep.atEnd) {
 				setPlaying(false) // reached the end: auto-pause (this also clears rafId via stopLoop)
 				return
 			}
@@ -541,6 +724,13 @@ export function mountReplayControls(params: {
 		}
 	}
 
+	/** Pause then seek the head directly (the shared path for scrub / step / phase-jump / event-log click). */
+	function pauseAndSeek(time: number): void {
+		setPlaying(false)
+		playback = seek(playback, clampToBounds(time, bounds))
+		renderFrame()
+	}
+
 	transport.play.addEventListener('click', () => {
 		setPlaying(!playback.playing)
 	})
@@ -553,11 +743,34 @@ export function mountReplayControls(params: {
 		playback = seek(playback, timeAtFraction(fraction, bounds))
 		renderFrame()
 	})
+	// Step one message: the next / prev distinct event time strictly past / before the head (clamped at the ends).
+	transport.stepForward.addEventListener('click', () => {
+		pauseAndSeek(nextEventTimeAfter(selectedEventTimes, playback.currentTime))
+	})
+	transport.stepBack.addEventListener('click', () => {
+		pauseAndSeek(prevEventTimeBefore(selectedEventTimes, playback.currentTime))
+	})
+	// Jump one phase: the next / prev phase boundary of the selected session (already clamped at the last/first).
+	transport.stepPhaseForward.addEventListener('click', () => {
+		if (selectedBoundaries !== undefined) {
+			pauseAndSeek(nextPhaseBoundary(selectedBoundaries, playback.currentTime))
+		}
+	})
+	transport.stepPhaseBack.addEventListener('click', () => {
+		if (selectedBoundaries !== undefined) {
+			pauseAndSeek(prevPhaseBoundary(selectedBoundaries, playback.currentTime))
+		}
+	})
+	eventLogToggle.addEventListener('click', () => {
+		logCollapsed = !logCollapsed
+		applyLogCollapsed()
+	})
 	picker.select.addEventListener('change', () => {
 		selected = picker.select.value
 		isolatedRoute = undefined
 		liftIsolated = false
 		lastFoundSignature = ''
+		onSelectionChanged()
 		renderFrame()
 	})
 	picker.colour.addEventListener('change', () => {
@@ -569,6 +782,7 @@ export function mountReplayControls(params: {
 		renderFrame()
 	})
 
+	onSelectionChanged() // build the bottom bar for the initial session
 	renderFrame() // initial paint at t = min (clean empty)
 	if (params.autoplay === true) {
 		// A finished live run — or a sample loaded from the start card — plays itself from t = min (the plain
@@ -594,6 +808,7 @@ export function mountReplayControls(params: {
 			stopLoop()
 			view.setReplayOverlay(undefined)
 			wrap.remove()
+			bottomWrap.remove()
 		},
 	}
 }
@@ -624,6 +839,122 @@ function sessionPicker(sessions: readonly TraceQueryEntry[]): {
 
 	container.append(select, colourLabel)
 	return { container, select, colour }
+}
+
+/** Build the per-entity partner-count map from the network's tallies (each tally is one partner for both ends). */
+function buildDegreeMap(tallies: readonly { stock: number; foil: number }[]): Map<number, number> {
+	const degree = new Map<number, number>()
+	for (const tally of tallies) {
+		degree.set(tally.stock, (degree.get(tally.stock) ?? 0) + 1)
+		degree.set(tally.foil, (degree.get(tally.foil) ?? 0) + 1)
+	}
+	return degree
+}
+
+/** The entity an event concerns: a discovery event's `nodeId` is an entity id; a consensus event's is a member key. */
+function entityOfEvent(event: TraceEvent, resolver: LiftResolver | undefined): number | undefined {
+	if ('transactionCode' in event) {
+		return resolver?.entityOfMember(event.nodeId)
+	}
+	const id = entityId(event.nodeId)
+	return Number.isNaN(id) ? undefined : id
+}
+
+/** The next distinct event time strictly greater than `t`, or the last one when none is (clamp — never run off the end). */
+function nextEventTimeAfter(times: readonly number[], t: number): number {
+	for (const time of times) {
+		if (time > t) {
+			return time
+		}
+	}
+	return times.length > 0 ? times[times.length - 1] : t
+}
+
+/** The previous distinct event time strictly less than `t`, or the first one when none is (clamp). */
+function prevEventTimeBefore(times: readonly number[], t: number): number {
+	for (let i = times.length - 1; i >= 0; i--) {
+		if (times[i] < t) {
+			return times[i]
+		}
+	}
+	return times.length > 0 ? times[0] : t
+}
+
+/**
+ * The phase-segmented-timeline segments from the named {@link PhaseBoundaries} fields (never the sorted times —
+ * so the stage labels stay correct even on a reordered trace; see `phases.ts`). Each present stage spans from its
+ * start to the next present stage's start (the last runs to `bounds.max`). On a zero-span trace (every event at
+ * the same time — today's bundled samples) the fractions all collapse, so the present stages are laid out in
+ * equal widths instead, which still names the stages honestly even though time does not advance.
+ */
+function phaseSegmentsOf(boundaries: PhaseBoundaries | undefined, bounds: TimeBounds): PhaseSegment[] {
+	if (boundaries === undefined) {
+		return []
+	}
+	const stages: { stage: PhaseSegment['stage']; time: number }[] = [{ stage: 'search', time: boundaries.searchStart }]
+	if (boundaries.promiseStart !== undefined) {
+		stages.push({ stage: 'promise', time: boundaries.promiseStart })
+	}
+	if (boundaries.voteStart !== undefined) {
+		stages.push({ stage: 'vote', time: boundaries.voteStart })
+	}
+	if (boundaries.settleTime !== undefined) {
+		stages.push({ stage: 'settle', time: boundaries.settleTime })
+	}
+	const zeroSpan = bounds.max <= bounds.min
+	return stages.map((entry, i) => {
+		const nextTime = i + 1 < stages.length ? stages[i + 1].time : bounds.max
+		const start = zeroSpan ? i / stages.length : progressFraction(entry.time, bounds)
+		const end = zeroSpan ? (i + 1) / stages.length : progressFraction(nextTime, bounds)
+		return { stage: entry.stage, start, end }
+	})
+}
+
+/** Fill the segmented-background host behind the scrub with one positioned, labelled div per present phase. */
+function renderPhaseSegments(host: HTMLElement, boundaries: PhaseBoundaries | undefined, bounds: TimeBounds): void {
+	host.textContent = ''
+	for (const segment of phaseSegmentsOf(boundaries, bounds)) {
+		const div = document.createElement('div')
+		div.className = 'tsv-phase-seg'
+		div.dataset.phase = segment.stage
+		div.style.left = `${segment.start * 100}%`
+		div.style.width = `${Math.max(0, segment.end - segment.start) * 100}%`
+		div.textContent = segment.stage
+		div.title = `${segment.stage} phase`
+		host.append(div)
+	}
+}
+
+/**
+ * Render the event log (every event of the selected session, newest first) into `listEl`. Each line reads
+ * `t = N — <narration>` and, on click, calls `onClick(event)` to seek there. Returns the line/event pairs so the
+ * caller can move the "current event" highlight each frame by identity.
+ */
+function renderEventLog(
+	listEl: HTMLElement,
+	events: readonly TraceEvent[],
+	ctx: NarrationContext,
+	onClick: (event: TraceEvent) => void,
+): EventLogEntry[] {
+	listEl.textContent = ''
+	const entries: EventLogEntry[] = []
+	// Newest first: reverse (newest-emitted first) then stable-sort descending by time (ties keep that order).
+	const ordered = [...events].reverse().sort((a, b) => b.time - a.time)
+	for (const event of ordered) {
+		const item = document.createElement('li')
+		item.className = 'tsv-eventlog-item'
+		const button = document.createElement('button')
+		button.className = 'tsv-eventlog-line'
+		button.textContent = `t = ${Math.round(event.time)} — ${narrate(event, ctx)}`
+		button.title = 'Jump the timeline to this event.'
+		button.addEventListener('click', () => {
+			onClick(event)
+		})
+		item.append(button)
+		listEl.append(item)
+		entries.push({ el: button, event })
+	}
+	return entries
 }
 
 /** The human label for a session's found state (loading / searching / no route / found N). */

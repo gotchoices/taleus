@@ -190,11 +190,16 @@ per iteration — too heavy for the main thread at thousands of nodes. So:
   (phase 6)."), never activated by click or keyboard.
 - **Five-region graph layout** (graph modes only): a CSS grid of a **task panel** (left, 300px), the **graph**
   (centre), a collapsible **inspector** (right, 320px; its collapsed state is remembered in `localStorage`, same
-  pattern as `theme.ts`), and a full-width **bottom bar** under the three. In phase 1 the task panel
-  transitionally houses the network summary, the Find-entity box and the replay transport; the inspector and
-  bottom bar are genuinely-empty slots. Each transitional home carries a seam comment naming the later ticket
-  that fills/relocates it (`tallysim-viewer-task-bottom`, `tallysim-viewer-inspector-camera`). **Experiments**
-  keeps its own two-region layout (sweep pickers + chart).
+  pattern as `theme.ts`), and a full-width **bottom bar** under the three. The **bottom bar** holds the replay
+  **transport**: the plain-English narration line for the current head event, the `[|<] [<] [Play] [>] [>|]`
+  controls (step by message, jump by phase) + a speed select, a **phase-segmented timeline** (search | promise |
+  vote | settle), and the collapsible event log — all built by `replay/controls.ts`. In phase 1 the task panel
+  transitionally houses the network summary, the Find-entity box and the replay **session picker + found-routes
+  list** (the controller drives both the task-panel section and the bottom bar off one clock); the inspector is a
+  genuinely-empty slot. Each transitional home carries a seam comment naming the later ticket that fills/relocates
+  it (`tallysim-viewer-task-steps` reshapes the Playback section into the five numbered steps;
+  `tallysim-viewer-inspector-camera` fills the inspector). **Experiments** keeps its own two-region layout (sweep
+  pickers + chart).
 - **Empty↔loaded chrome (`showView`).** Before a world is loaded the shell is in the **empty** state: the graph
   layout collapses to a single column (a `tsv-empty` class hides the task panel, inspector and bottom bar), the
   top bar hides the Save menu (nothing to save yet) but keeps Open / mode tabs / Help / theme — the **Experiments**
@@ -255,7 +260,7 @@ the browser.
 | `clock.ts` | The pure rAF-clock math: `advanceClock`, `clampToBounds`, `progressFraction`, `timeAtFraction`. | jest |
 | `routes.ts` | Pure found-route reconstruction + the explicit `SessionFoundState` classifier. | jest |
 | `paint.ts` | Pure `ActiveSet` + conditions + isolate → a plain `ReplayOverlay` (round colours, pruned fade, sleeping/late marks). No sigma. | jest |
-| `controls.ts` | The rAF transport + the panel (play/pause/speed/scrub, session picker, colour-by-session, found list). Browser-only. | build + manual |
+| `controls.ts` | The single replay controller: the rAF clock + the two regions it drives — the task-panel session picker / colour-by-session / found list, and the **bottom bar** (narration line, `[|<] [<] [Play] [>] [>|]` + speed transport, phase-segmented timeline, collapsible event log). Binds `core/narration.ts` + `core/phases.ts`. Browser-only. | build + manual |
 
 ### One clock, one seek path
 
@@ -263,9 +268,14 @@ the browser.
 candidates, found-plan markers) from a `currentTime` by **recomputing from every event with `time ≤ t`**.
 `clock.ts` is the other pure half — given the wall-clock delta between two frames and the speed, it computes
 the next head time. `controls.ts` is the only browser piece: each `requestAnimationFrame` tick it advances the
-clock, seeks the reducer, builds the overlay (`paint.ts`), and hands it to the renderer. Scrubbing feeds the
-*same* seek path (a direct time, not a delta), so backward scrubbing is as correct as forward play — there is
-no incremental cursor to rewind. A playing clock auto-pauses at the end (`advanceClock`'s `atEnd`).
+clock, seeks the reducer, builds the overlay (`paint.ts`), hands it to the renderer, and re-renders the bottom
+bar (the narration line via `headEvent` + `narrate`, the event-log current-event highlight). Scrubbing — and
+stepping by message (`Timeline.eventTimes`), jumping by phase (`core/phases.ts` `nextPhaseBoundary` /
+`prevPhaseBoundary`), or clicking an event-log line — all feed the *same* seek path (a direct time, not a delta),
+so backward motion is as correct as forward play: there is no incremental cursor to rewind. The phase-segmented
+timeline draws its segment edges from the named `PhaseBoundaries` fields (not the sorted times, so stage labels
+stay correct on a reordered trace) mapped through `progressFraction`. A playing clock auto-pauses at the end
+(`advanceClock`'s `atEnd`).
 
 ### Precise edge lighting via de-anonymisation
 

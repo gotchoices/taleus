@@ -12,11 +12,14 @@
  * ── Five-region layout (graph modes) ─────────────────────────────────────────────────────────────────
  * One payment (and, later, Long run) use a CSS grid of five regions: a **task panel** (left, 300px), the
  * **graph** (centre), a collapsible **inspector** (right, 320px), and a full-width **bottom bar** under the
- * three. In this phase the task panel transitionally houses the network summary, the Find-entity box and the
- * replay transport; the inspector and bottom bar are genuinely-empty slots. Before a world is loaded the graph
- * region instead shows a **start card** (an empty-state overlay) and the chrome collapses to it — see {@link
- * showView}. Each transitional home carries a seam comment naming the later ticket that replaces it. **Experiments**
- * keeps its own two-region layout (sweep pickers + chart) — only the graph modes use the five-region grid.
+ * three. The bottom bar holds the replay transport (narration line, play/step/phase-jump/speed controls, the
+ * phase-segmented timeline, and the collapsible event log — all built by `replay/controls.ts`). In this phase
+ * the task panel transitionally houses the network summary, the Find-entity box and the replay session picker +
+ * found-routes list (the controller drives both the task-panel section and the bottom bar off one clock); the
+ * inspector is a genuinely-empty slot. Before a world is loaded the graph region instead shows a **start card**
+ * (an empty-state overlay) and the chrome collapses to it — see {@link showView}. Each transitional home carries
+ * a seam comment naming the later ticket that replaces it. **Experiments** keeps its own two-region layout
+ * (sweep pickers + chart) — only the graph modes use the five-region grid.
  *
  * ── The one-primary-button rule + title-hint house rule ──────────────────────────────────────────────
  * Exactly one **primary button** (filled `.tsv-primary` style) is visible at any time — the next sensible
@@ -436,9 +439,10 @@ export function mountShell(root: HTMLElement): void {
 	inspectorHeader.append(inspectorTitle, inspectorToggle)
 	inspector.append(inspectorHeader, inspectorBody)
 
-	// Bottom bar region: a genuinely-empty full-width slot in this phase.
-	// Seam: `tallysim-viewer-task-bottom` builds the narration line + transport + event log here (and moves the
-	// replay transport out of the task panel into this region).
+	// Bottom bar region: the replay controller fills it with the narration line, the transport (play / step /
+	// phase-jump / speed / phase-segmented timeline) and the collapsible event log. `controls.ts` owns both this
+	// region and the task-panel Playback section below off one shared clock; the five-step task panel that reshapes
+	// the Playback section is the sibling `tallysim-viewer-task-steps`.
 	const bottomBar = el('div', 'tsv-bottombar')
 
 	// ── Start card (empty state) ──
@@ -544,10 +548,11 @@ export function mountShell(root: HTMLElement): void {
 	const searchMiss = el('div', 'tsv-search-miss')
 	searchHost.append(searchInput, searchMiss)
 
-	// Playback transport (disabled until a trace with sessions is loaded).
-	// Seam: `tallysim-viewer-task-bottom` moves this transport to the bottom-bar region.
+	// Playback: the session picker + found-routes list render here (the transport itself lives in the bottom bar).
+	// The replay controller drives both regions; it is disabled until a trace with sessions is loaded.
+	// Seam: `tallysim-viewer-task-steps` reshapes this section into the five numbered steps.
 	const replayHost = panelSection(taskPanel, 'Playback')
-	state.replay = mountDisabledReplayControls(replayHost)
+	state.replay = mountDisabledReplayControls(replayHost, bottomBar)
 
 	// Live-run form: kept mounted but hidden in phase 1 (the viewer is replay-only; no simulation service yet).
 	// Seam: `tallysim-viewer-samples-open` reveals this from the start card's "Build a network and pay" option.
@@ -606,7 +611,7 @@ export function mountShell(root: HTMLElement): void {
 		if (view.webglAvailable) {
 			state.layout = runLayout(built, { seed: network.meta.seed })
 		}
-		state.replay = mountDisabledReplayControls(replayHost)
+		state.replay = mountDisabledReplayControls(replayHost, bottomBar)
 		renderSummary(summaryHost, summary)
 		searchInput.value = ''
 		searchMiss.textContent = ''
@@ -626,6 +631,7 @@ export function mountShell(root: HTMLElement): void {
 			setReplay(() =>
 				mountReplayControls({
 					host: replayHost,
+					bottomBar,
 					view,
 					index: trace.index,
 					deanon: trace.deanon,
@@ -798,6 +804,7 @@ export function mountShell(root: HTMLElement): void {
 			setReplay(() =>
 				mountReplayControls({
 					host: replayHost,
+					bottomBar,
 					view,
 					index: p.index,
 					deanon: p.deanon,
@@ -809,7 +816,7 @@ export function mountShell(root: HTMLElement): void {
 			)
 		},
 		mountDisabledReplay(): void {
-			setReplay(() => mountDisabledReplayControls(replayHost))
+			setReplay(() => mountDisabledReplayControls(replayHost, bottomBar))
 		},
 		palette(): Palette {
 			return paletteFor(state.theme)
