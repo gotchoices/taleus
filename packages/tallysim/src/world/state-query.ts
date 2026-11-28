@@ -1,0 +1,164 @@
+/**
+ * The `query` readers: answer a {@link World} client's `query { what, id }` by reading the **completed
+ * internal run's** authoritative state. Stepping is presentation only — the recorded-trace cursor never
+ * produces intermediate authoritative ledger states — so every numeric answer here is end-of-run (the one
+ * attempt the World just ran to completion). None of these ever throws; a degenerate input (before any
+ * `generate`, an id out of range, a sub-two-entity network) yields a zeroed/empty answer. See
+ * `docs/design.md` § Control / the command set.
+ *
+ * The readers are pure functions over the World's own observer state (the per-node ledgers, the discovery
+ * outcome, the settled lift, the recorded trace) — the booker/projection view, not a node-runtime read — so
+ * they stay on the observer/setup side of the node-isolation seam.
+ */
+
+import type { TraceEvent } from 'tallynet'
+import { capFoilToStock, capStockToFoil } from '../capacity.js'
+import type { Network } from '../model.js'
+import type { LiftResult } from '../sim/consensus-harness.js'
+import { analyzeLift, type ConsensusLiftMetrics } from '../sim/consensus-metrics.js'
+import type { QueryOutcome } from '../sim/harness.js'
+import { ledgerEntry, type NodeLedgers } from '../sim/ledger.js'
+import { analyzeQuery, type ProtocolQueryResult } from '../sim/protocol-metrics.js'
+
+/** One tally an entity is party to, as its own ledger mirror sees it. */
+export interface EntityTallyView {
+	tally: number
+	/** `true` ⇒ this entity is the tally's stock endpoint; `false` ⇒ the foil endpoint. */
+	isStock: boolean
+	balance: number
+	stockCreditLimit: number
+	foilCreditLimit: number
+}
+
+/** `query entity`: an entity's own ledger view of every tally it is party to (empty before `generate` / out of range). */
+export interface EntityAnswer {
+	what: 'entity'
+	entity: number
+	tallies: EntityTallyView[]
+}
+
+/** `query tally`: a tally's balance and both directed capacities (zeroed out of range). */
+export interface TallyAnswer {
+	what: 'tally'
+	tally: number
+	stock: number
+	foil: number
+	balance: number
+	/** `capStockToFoil` = `balance + foilCreditLimit` (value flowing stock → foil). */
+	capStockToFoil: number
+	/** `capFoilToStock` = `stockCreditLimit − balance` (value flowing foil → stock). */
+	capFoilToStock: number
+}
+
+/** `query payment`: the current attempt's status (inactive before any `startPayment`). */
+export interface PaymentAnswer {
+	what: 'payment'
+	/** Whether a payment attempt is set (a `startPayment` has run). */
+	active: boolean
+	/** Whether discovery found a route (`outcome.found`). */
+	found: boolean
+	/** The settled plan index, once `proceed` ran. */
+	chosenPlanIndex?: number
+	/** The settled lift outcome, once `proceed` ran. */
+	outcome?: 'commit' | 'void' | 'pending'
+	/** The void/pending reason, once `proceed` ran and the lift did not commit. */
+	reason?: string
+}
+
+/** `query metrics`: the per-query and (once settled) per-lift metrics for the attempt. */
+export interface MetricsAnswer {
+	what: 'metrics'
+	query?: ProtocolQueryResult
+	lift?: ConsensusLiftMetrics
+}
+
+/** The `query` answer union, discriminated by `what`. */
+export type QueryAnswer = EntityAnswer | TallyAnswer | PaymentAnswer | MetricsAnswer
+
+/** `query entity`: the entity's own ledger mirror of each tally it is party to, sorted by tally index. */
+export function queryEntity(ledgers: NodeLedgers | undefined, entityCount: number, id: number): EntityAnswer {
+	const answer: EntityAnswer = { what: 'entity', entity: id, tallies: [] }
+	if (ledgers === undefined || id < 0 || id >= entityCount) {
+		return answer
+	}
+	const byTally = ledgers.get(id)
+	if (byTally === undefined) {
+		return answer
+	}
+	for (const entry of byTally.values()) {
+		answer.tallies.push({
+			tally: entry.tally,
+			isStock: entry.isStock,
+			balance: entry.balance,
+			stockCreditLimit: entry.stockCreditLimit,
+			foilCreditLimit: entry.foilCreditLimit,
+		})
+	}
+	answer.tallies.sort((a, b) => a.tally - b.tally)
+	return answer
+}
+
+/** `query tally`: a tally's balance + both directed capacities, read off the stock party's (agreeing) ledger entry. */
+export function queryTally(ledgers: NodeLedgers | undefined, network: Network | undefined, id: number): TallyAnswer {
+	if (ledgers === undefined || network === undefined || id < 0 || id >= network.tallies.length) {
+		return { what: 'tally', tally: id, stock: 0, foil: 0, balance: 0, capStockToFoil: 0, capFoilToStock: 0 }
+	}
+	const { stock, foil } = network.tallies[id]
+	const entry = ledgerEntry(ledgers, stock, id)
+	return {
+		what: 'tally',
+		tally: id,
+		stock,
+		foil,
+		balance: entry.balance,
+		capStockToFoil: capStockToFoil(entry),
+		capFoilToStock: capFoilToStock(entry),
+	}
+}
+
+/** `query payment`: the current attempt's found/chosen/outcome status (end-of-run; no attempt ⇒ inactive). */
+export function queryPayment(
+	hasPayment: boolean,
+	outcome: QueryOutcome | undefined,
+	lift: LiftResult | undefined,
+	chosenPlanIndex: number | undefined,
+	trace: readonly TraceEvent[],
+): PaymentAnswer {
+	if (!hasPayment) {
+		return { what: 'payment', active: false, found: false }
+	}
+	const answer: PaymentAnswer = { what: 'payment', active: true, found: outcome?.found ?? false }
+	if (chosenPlanIndex !== undefined) {
+		answer.chosenPlanIndex = chosenPlanIndex
+	}
+	if (lift !== undefined) {
+		answer.outcome = lift.outcome
+		const reason = analyzeLift(trace, lift).voidReason
+		if (reason !== undefined) {
+			answer.reason = reason
+		}
+	}
+	return answer
+}
+
+/**
+ * `query metrics`: the per-query protocol metrics (when discovery ran) and the per-lift consensus metrics (when
+ * a lift settled). `routeExists` is the oracle verdict the caller computed (only when the payment's
+ * amount is positive and its ids are in range), so this reader never divides by a degenerate attempt.
+ */
+export function queryMetrics(
+	trace: readonly TraceEvent[],
+	outcome: QueryOutcome | undefined,
+	routeExists: boolean,
+	timing: { startMs: number; endMs: number } | undefined,
+	lift: LiftResult | undefined,
+): MetricsAnswer {
+	const answer: MetricsAnswer = { what: 'metrics' }
+	if (outcome !== undefined && timing !== undefined) {
+		answer.query = analyzeQuery(trace, outcome, routeExists, timing)
+	}
+	if (lift !== undefined) {
+		answer.lift = analyzeLift(trace, lift)
+	}
+	return answer
+}

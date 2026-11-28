@@ -1,0 +1,461 @@
+/**
+ * The `World`: a thin **manager** that holds one running simulation and a monotonic, issuer-tagged command
+ * log, and sequences the existing `tallynet`/tallysim engine calls behind a single {@link Command} vocabulary.
+ * It adds no lift / tally / policy logic of its own — it generates or loads a network, starts one payment
+ * attempt, runs route discovery, lists the found plans, settles a caller-chosen plan (booking the commit into
+ * the per-node ledgers exactly as the consensus sweep runner does), reads authoritative end-of-run state, and
+ * hands back the recorded trace / metrics bytes. The host (8.23+) wires a transport and writes files; the
+ * World stays platform-neutral (no Node globals). See `docs/design.md` § Control / the command set.
+ *
+ * ── Two sequences, kept distinct ──────────────────────────────────────────────────────────────────────────
+ * - the **command log**: every dispatched {@link Command}, tagged with its {@link Issuer} and a strictly
+ *   increasing `seq`.
+ * - the **recorded trace**: the ordered {@link TraceEvent}s the sink captured while the attempt ran to
+ *   completion internally. `step`/`run` play a presentation `cursor` over this; it is NOT the command log.
+ *
+ * ── Stepping is a cursor over a recorded trace, not a paused clock ─────────────────────────────────────────
+ * The `VirtualClock` has no single-fire `step()`, and the whole simulator is deterministic, so each protocol
+ * phase is run to completion *internally* (the sink records its ordered events) and `step`/`run` then advance a
+ * presentation cursor over those events. The numeric state `query` returns is end-of-run; stepping does not
+ * produce intermediate authoritative ledger states (a future mid-lift-pause mode is out of scope, and the
+ * re-run model — 8.22 — makes it unnecessary).
+ *
+ * ── One attempt at a time ─────────────────────────────────────────────────────────────────────────────────
+ * `startPayment` (and `generate` / `load`) resets the recorded trace, cursor and all attempt state and discards
+ * the prior attempt's booked balances (`resetLedgers`): the World holds exactly one payment attempt. Concurrent
+ * attempts, the macro long-run mode and freeze/resume are out of scope (see § Must not foreclose in the ticket)
+ * — the command surface is shaped so they drop in additively.
+ */
+
+import type { TraceEvent, TraceSink } from 'tallynet'
+import { type Network, networkFromSerialized } from '../model.js'
+import { Oracle } from '../oracle.js'
+import { DEFAULT_CONSENSUS_IDENTITY_SEED, type NetworkSource, type SimScenario, type WorkloadSpec } from '../scenario.js'
+import { runLiftForOutcome, type LiftResult } from '../sim/consensus-harness.js'
+import { consensusConfigFor } from '../sim/consensus-runner.js'
+import {
+	buildSimNetwork,
+	type ConsensusConfig,
+	type QueryOutcome,
+	type QuerySpec,
+	runQuery,
+	type SimNetwork,
+} from '../sim/harness.js'
+import { bookCommit, buildNodeLedgers, type NodeLedgers, projectTally } from '../sim/ledger.js'
+import { entityName, linkIdForTally } from '../sim/naming.js'
+import { selectPlan } from '../sim/plan-select.js'
+import { buildCircularOutcome } from '../sim/route.js'
+import { buildTraceHeader, makeNetworkSnapshot, type TraceLiftEntry, type TraceQueryEntry } from '../sim/trace-format.js'
+import { analyzeLift } from '../sim/consensus-metrics.js'
+import { analyzeQuery } from '../sim/protocol-metrics.js'
+import { makeTraceWriter } from '../sim/trace-writer.js'
+import { materializeNetwork } from '../workload.js'
+import type { Command, CommandLogEntry, CommandResult, Issuer } from './command.js'
+import { summarizePlans } from './plans.js'
+import { queryEntity, queryMetrics, queryPayment, type QueryAnswer, queryTally } from './state-query.js'
+
+/** The single run seed: the World drives one attempt, so the net is generated exactly from the command's `seed`. */
+const RUN_SEED = 0
+
+/** A stub workload for the header scenario / consensus config: `consensusConfigFor` reads only the consensus block. */
+const STUB_WORKLOAD: WorkloadSpec = { kind: 'payment', queries: 0, amount: { dist: 'constant', params: { value: 1 } }, depth: 0, seed: 0 }
+
+/** One payment attempt the World is driving. `shape` normalises `startPayment`'s optional `shape`. */
+interface PaymentAttempt {
+	from: number
+	to: number
+	amount: number
+	depth: number
+	shape: 'linear' | 'circular'
+}
+
+/** The package versions stamped into a saved trace's header (the host passes `packageVersions()`; tests pass stubs). */
+export interface WorldVersions {
+	tallysimVersion: string
+	tallynetVersion: string
+}
+
+/** The phase a recorded {@link TraceEvent} belongs to, for `step { by: 'phase' }`. */
+type Phase = 'discovery' | 'promise' | 'vote' | 'settle'
+
+/**
+ * The phase of one recorded event. Discovery events carry no `transactionCode`; consensus events always do (the
+ * `forTransaction` split in `consensus-metrics.ts`). Among consensus events, a promise and a vote are their own
+ * phases, and everything else (push/receive/release/recovery/settle/deadline) is the settle phase.
+ */
+function phaseOf(event: TraceEvent): Phase {
+	if (!('transactionCode' in event)) {
+		return 'discovery'
+	}
+	if (event.type === 'promise-signed') {
+		return 'promise'
+	}
+	if (event.type === 'voter-vote') {
+		return 'vote'
+	}
+	return 'settle'
+}
+
+/** The distinct entity ids on a route, in first-appearance order (a circular route lists its repeated origin once). */
+function distinctEntities(route: number[]): number[] {
+	const seen = new Set<number>()
+	const distinct: number[] = []
+	for (const id of route) {
+		if (!seen.has(id)) {
+			seen.add(id)
+			distinct.push(id)
+		}
+	}
+	return distinct
+}
+
+/**
+ * One running simulation, driven step by step through the {@link Command} vocabulary. Construct it with the
+ * package versions used to stamp any saved trace header, then `await world.dispatch(command, issuer)`.
+ */
+export class World {
+	private network?: Network
+	private networkSource?: NetworkSource
+	private oracle?: Oracle
+	private ledgers?: NodeLedgers
+	private payment?: PaymentAttempt
+	private sim?: SimNetwork
+	private outcome?: QueryOutcome
+	private lift?: LiftResult
+	private chosenPlanIndex?: number
+	private timing?: { startMs: number; endMs: number }
+	private trace: TraceEvent[] = []
+	private cursor = 0
+	private readonly commandLog: CommandLogEntry[] = []
+
+	constructor(private readonly versions: WorldVersions) {}
+
+	/** The command log so far (read-only copy): every dispatched command with its issuer and `seq`. */
+	log(): CommandLogEntry[] {
+		return [...this.commandLog]
+	}
+
+	/**
+	 * Dispatch one command: append it to the command log, run it, and return its {@link CommandResult}. A command
+	 * never throws across this boundary — a reachable failure comes back as `ok: false` with a reason, and any
+	 * unexpected throw is caught and reported the same way.
+	 */
+	async dispatch(command: Command, issuer: Issuer): Promise<CommandResult> {
+		const seq = this.commandLog.length
+		this.commandLog.push({ seq, issuer, cmd: command.cmd })
+		try {
+			const outcome = await this.run(command)
+			return { seq, issuer, cmd: command.cmd, ok: true, ...outcome }
+		} catch (error) {
+			return { seq, issuer, cmd: command.cmd, ok: false, error: (error as Error).message }
+		}
+	}
+
+	/** Interpret one command into its result payload (the `ok`/`seq`/`issuer`/`cmd` header is added by `dispatch`). */
+	private async run(command: Command): Promise<Partial<CommandResult>> {
+		switch (command.cmd) {
+			case 'generate': {
+				const source: NetworkSource = { generator: command.generator, params: command.params, capacity: command.capacity, seed: command.seed }
+				return this.setup(materializeNetwork(source, RUN_SEED), source)
+			}
+			case 'load': {
+				return this.setup(networkFromSerialized(command.network), undefined)
+			}
+			case 'startPayment': {
+				return this.startPayment(command)
+			}
+			case 'discover': {
+				return this.discover()
+			}
+			case 'listPlans': {
+				return this.listPlans()
+			}
+			case 'proceed': {
+				return this.proceed(command.planIndex)
+			}
+			case 'step': {
+				const crossed = command.by === 'phase' ? this.stepPhase() : this.stepEvent()
+				return { cursor: { position: this.cursor, total: this.trace.length, crossed } }
+			}
+			case 'run': {
+				const crossed = this.trace.slice(this.cursor)
+				this.cursor = this.trace.length
+				return { cursor: { position: this.cursor, total: this.trace.length, crossed } }
+			}
+			case 'query': {
+				return { answer: this.answerQuery(command.what, command.id) }
+			}
+			case 'save': {
+				return this.save(command.what)
+			}
+		}
+	}
+
+	/** Install a network (from `generate` or `load`) and clear all attempt state. */
+	private setup(network: Network, source: NetworkSource | undefined): Partial<CommandResult> {
+		this.network = network
+		this.networkSource = source
+		this.oracle = Oracle.fromNetwork(network)
+		this.payment = undefined
+		this.resetAttempt()
+		this.resetLedgers()
+		return { setup: { entityCount: network.entityCount, tallyCount: network.tallies.length } }
+	}
+
+	/** Start one payment attempt, discarding the prior attempt's trace, cursor, settlement and booked balances. */
+	private startPayment(command: Extract<Command, { cmd: 'startPayment' }>): Partial<CommandResult> {
+		const shape: 'linear' | 'circular' = command.shape === 'circular' ? 'circular' : 'linear'
+		// A circular attempt routes as a cycle back to the origin, so the query target is the origin itself.
+		const to = shape === 'circular' ? command.from : command.to
+		this.payment = { from: command.from, to, amount: command.amount, depth: command.depth, shape }
+		this.resetAttempt()
+		this.resetLedgers()
+		return {}
+	}
+
+	/** Run route discovery (consensus enabled, origin self-voting) on the current payment, recording its trace. */
+	private async discover(): Promise<Partial<CommandResult>> {
+		if (this.network === undefined || this.payment === undefined) {
+			return fail('no payment to discover (generate/load a network and startPayment first)')
+		}
+		const { from, amount, depth, shape } = this.payment
+		const cfg = consensusConfigFor(this.scenario(), this.network, RUN_SEED)
+		// OR-in the origin self-vote so `mintRecord` never sees an empty voter set (mirrors `cli/trace.ts`).
+		const consensus: ConsensusConfig = { ...cfg, selfVotesFor: (id) => id === from || (cfg.selfVotesFor?.(id) ?? false) }
+		this.trace = []
+		this.cursor = 0
+		this.lift = undefined
+		this.chosenPlanIndex = undefined
+		const sink: TraceSink = (event) => {
+			this.trace.push(event)
+		}
+		this.sim = buildSimNetwork(this.network, {}, RUN_SEED, sink, undefined, consensus)
+		const query: QuerySpec = { from, to: this.payment.to, amount, depth }
+		const startMs = this.sim.net.clock.now()
+		const base = await runQuery(this.sim, query)
+		if (shape === 'circular') {
+			// Real clearing discovery is deferred; build the ring straight from the graph off the minted session code.
+			this.outcome = buildCircularOutcome(this.network, base.sessionCode, from) ?? { sessionCode: base.sessionCode, plans: [], found: false }
+		} else {
+			this.outcome = base
+		}
+		this.timing = { startMs, endMs: this.sim.net.clock.now() }
+		return { discovered: { found: this.outcome.found, planCount: this.outcome.plans.length } }
+	}
+
+	/** List the found plans, each with capacity / hops / voters, in discovery order. */
+	private listPlans(): Partial<CommandResult> {
+		if (this.outcome === undefined) {
+			return fail('discover first (no route discovery has run for the current payment)')
+		}
+		if (this.outcome.plans.length === 0) {
+			return fail('no route found')
+		}
+		return { plans: summarizePlans(this.outcome.plans) }
+	}
+
+	/** Settle the caller-chosen plan (default: the policy's shortest pick), booking a commit into the ledgers. */
+	private async proceed(planIndex?: number): Promise<Partial<CommandResult>> {
+		if (this.network === undefined || this.sim === undefined || this.outcome === undefined || this.payment === undefined || this.ledgers === undefined) {
+			return fail('discover first (nothing to settle)')
+		}
+		if (this.outcome.plans.length === 0) {
+			// No plan to settle: skip the lift (leave `lift` undefined ⇒ `query payment` reads found:false).
+			return { settled: { planIndex: -1, outcome: 'skipped' } }
+		}
+		const chosen = planIndex ?? this.defaultPlanIndex()
+		if (chosen < 0 || chosen >= this.outcome.plans.length) {
+			return fail(`planIndex out of range (have ${this.outcome.plans.length} plan(s), got ${chosen})`)
+		}
+		const query: QuerySpec = { from: this.payment.from, to: this.payment.to, amount: this.payment.amount, depth: this.payment.depth }
+		const result = await runLiftForOutcome(this.sim, this.network, this.outcome, query, { planIndex: chosen })
+		if (result === undefined) {
+			return fail('lift produced no result')
+		}
+		this.lift = result
+		this.chosenPlanIndex = chosen
+		if (result.outcome === 'commit') {
+			await this.bookCommittedLift(result)
+		}
+		// The cursor is left unchanged — it keeps playing into the newly-appended consensus events.
+		return { settled: { planIndex: chosen, outcome: result.outcome } }
+	}
+
+	/** The policy's default plan index (the shortest plan's position in `outcome.plans`). */
+	private defaultPlanIndex(): number {
+		const plans = this.outcome?.plans ?? []
+		const chosen = selectPlan(plans, 'shortest')
+		if (chosen === undefined) {
+			return 0
+		}
+		const index = plans.indexOf(chosen)
+		return index < 0 ? 0 : index
+	}
+
+	/**
+	 * Book one committed lift into the endpoint ledgers and project the changed capacity back into the live link
+	 * terms — copied from `consensus-runner.ts`'s `bookCommittedLift` so the World books exactly as the sweep does.
+	 */
+	private async bookCommittedLift(result: LiftResult): Promise<void> {
+		const sim = this.sim
+		const network = this.network
+		const ledgers = this.ledgers
+		if (sim === undefined || network === undefined || ledgers === undefined) {
+			return
+		}
+		const outcomes = new Map<number, string>()
+		for (const entity of new Set(result.route)) {
+			outcomes.set(entity, await sim.net.consensusNode(entityName(entity)).outcome(result.transactionCode))
+		}
+		const committed = (entity: number): boolean => outcomes.get(entity) === 'commit'
+		const booked = bookCommit(ledgers, network, result.route, result.tallyPath, result.amount, committed)
+		for (const tally of booked) {
+			sim.net.updateLinkTerms(linkIdForTally(tally), entityName(network.tallies[tally].stock), projectTally(ledgers, network, tally))
+		}
+	}
+
+	/** Cross one recorded event (empty at the end of the trace). */
+	private stepEvent(): TraceEvent[] {
+		if (this.cursor >= this.trace.length) {
+			return []
+		}
+		const event = this.trace[this.cursor]
+		this.cursor++
+		return [event]
+	}
+
+	/** Cross the contiguous run of same-phase events from the cursor, landing at the first event of the next phase. */
+	private stepPhase(): TraceEvent[] {
+		if (this.cursor >= this.trace.length) {
+			return []
+		}
+		const start = this.cursor
+		const phase = phaseOf(this.trace[start])
+		let i = start
+		while (i < this.trace.length && phaseOf(this.trace[i]) === phase) {
+			i++
+		}
+		this.cursor = i
+		return this.trace.slice(start, i)
+	}
+
+	/** Answer one `query { what, id }` from the completed internal run's authoritative state. */
+	private answerQuery(what: 'entity' | 'tally' | 'payment' | 'metrics', id?: number): QueryAnswer {
+		switch (what) {
+			case 'entity': {
+				return queryEntity(this.ledgers, this.network?.entityCount ?? 0, id ?? -1)
+			}
+			case 'tally': {
+				return queryTally(this.ledgers, this.network, id ?? -1)
+			}
+			case 'payment': {
+				return queryPayment(this.payment !== undefined, this.outcome, this.lift, this.chosenPlanIndex, this.trace)
+			}
+			case 'metrics': {
+				return queryMetrics(this.trace, this.outcome, this.routeExists(), this.timing, this.lift)
+			}
+		}
+	}
+
+	/** The oracle's ground-truth verdict for the current payment (only computed when the attempt is non-degenerate). */
+	private routeExists(): boolean {
+		if (this.oracle === undefined || this.payment === undefined || this.network === undefined) {
+			return false
+		}
+		const { from, to, amount, depth, shape } = this.payment
+		if (!(amount > 0)) {
+			return false
+		}
+		const n = this.network.entityCount
+		if (from < 0 || from >= n || to < 0 || to >= n) {
+			return false
+		}
+		return shape === 'circular' ? this.oracle.selfPayment(from, amount, depth).exists : this.oracle.routeExistence(from, to, amount, depth).exists
+	}
+
+	/** Build the requested save bytes (trace and/or metrics). Core returns the bytes; the host writes disk (8.23). */
+	private save(what: 'trace' | 'metrics' | 'both'): Partial<CommandResult> {
+		if (this.network === undefined || this.outcome === undefined || this.payment === undefined) {
+			return fail('discover first (nothing to save)')
+		}
+		const saved: { trace?: string; metrics?: string } = {}
+		if (what === 'trace' || what === 'both') {
+			saved.trace = this.saveTrace()
+		}
+		if (what === 'metrics' || what === 'both') {
+			saved.metrics = this.saveMetrics()
+		}
+		return { saved }
+	}
+
+	/** The recorded NDJSON trace (header + network snapshot + one line per recorded event), as a string. */
+	private saveTrace(): string {
+		const network = this.network as Network
+		const outcome = this.outcome as QueryOutcome
+		const payment = this.payment as PaymentAttempt
+		const queryEntry: TraceQueryEntry = { sessionCode: outcome.sessionCode, from: payment.from, to: payment.to, amount: payment.amount, depth: payment.depth }
+		const liftEntry = this.lift !== undefined ? this.liftEntry(this.lift) : undefined
+		const header = buildTraceHeader({
+			tallysimVersion: this.versions.tallysimVersion,
+			tallynetVersion: this.versions.tallynetVersion,
+			scenario: this.scenario(),
+			runSeed: RUN_SEED,
+			queries: [queryEntry],
+			lifts: liftEntry !== undefined ? [liftEntry] : undefined,
+		})
+		const snapshot = makeNetworkSnapshot(network)
+		const lines: string[] = []
+		const writer = makeTraceWriter(header, snapshot, (line) => lines.push(line))
+		for (const event of this.trace) {
+			writer.sink(event)
+		}
+		return lines.join('\n')
+	}
+
+	/** The header lift entry for a settled lift (mirrors `cli/trace.ts`'s `recordLift`). */
+	private liftEntry(lift: LiftResult): TraceLiftEntry {
+		const sim = this.sim as SimNetwork
+		return {
+			sessionCode: lift.sessionCode,
+			transactionCode: lift.transactionCode,
+			route: lift.route,
+			tallyPath: lift.tallyPath,
+			memberKeys: Object.fromEntries(distinctEntities(lift.route).map((id) => [sim.net.memberKey(entityName(id)), id])),
+			amount: lift.amount,
+		}
+	}
+
+	/** The metrics JSON for the attempt: `{ query, lift? }`. */
+	private saveMetrics(): string {
+		const query = this.outcome !== undefined && this.timing !== undefined ? analyzeQuery(this.trace, this.outcome, this.routeExists(), this.timing) : undefined
+		const lift = this.lift !== undefined ? analyzeLift(this.trace, this.lift) : undefined
+		return JSON.stringify({ query, lift })
+	}
+
+	/** The header scenario: the generator recipe when known (round-trips cleanly), else the materialised network. */
+	private scenario(): SimScenario {
+		const source: NetworkSource = this.networkSource ?? { materialized: this.network as Network }
+		return { network: source, workload: STUB_WORKLOAD, consensus: { identitySeed: DEFAULT_CONSENSUS_IDENTITY_SEED } }
+	}
+
+	/** Rebuild the per-node ledgers from the current network's setup balances (clears any booked balances). */
+	private resetLedgers(): void {
+		this.ledgers = this.network !== undefined ? buildNodeLedgers(this.network) : undefined
+	}
+
+	/** Clear the current payment attempt's derived state (sim, outcome, lift, trace, cursor, timing). */
+	private resetAttempt(): void {
+		this.sim = undefined
+		this.outcome = undefined
+		this.lift = undefined
+		this.chosenPlanIndex = undefined
+		this.timing = undefined
+		this.trace = []
+		this.cursor = 0
+	}
+}
+
+/** A reachable command failure: `ok: false` with a plain-language reason. */
+function fail(error: string): Partial<CommandResult> {
+	return { ok: false, error }
+}

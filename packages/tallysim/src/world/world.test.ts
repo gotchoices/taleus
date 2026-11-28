@@ -1,0 +1,273 @@
+/**
+ * The command-set / {@link World} tests (core, no host): one running simulation driven through the command
+ * vocabulary over tiny hand-built networks. Covers the happy-path lifecycle, a caller-chosen (non-default)
+ * plan index settling a different route, the recorded-trace cursor, a save that `parseTrace` accepts,
+ * byte-identical determinism, and every `ok: false` edge case. See `docs/design.md` § Control / the command set.
+ */
+
+import { FORMAT_VERSION, networkToSerialized, type Network, type Tally } from '../model.js'
+import { parseTrace } from '../sim/trace-format.js'
+import type { EntityAnswer, PaymentAnswer, TallyAnswer } from './state-query.js'
+import { World } from './world.js'
+
+const VERSIONS = { tallysimVersion: '0.0.0-test', tallynetVersion: '0.0.0-test' }
+
+/** A tally between two entities, square (balance 0) with equal credit limits in both directions. */
+function tally(stock: number, foil: number, limit = 100): Tally {
+	return { stock, foil, balance: 0, stockCreditLimit: limit, foilCreditLimit: limit }
+}
+
+/** A hand-built network with test provenance. */
+function net(entityCount: number, tallies: Tally[]): Network {
+	return { entityCount, tallies, meta: { generator: 'test', params: {}, seed: 0, formatVersion: FORMAT_VERSION } }
+}
+
+/** A diamond: A(0)→D(3) routes two disjoint ways, A→B→D (tallies 0,1) and A→C→D (tallies 2,3). */
+function diamond(): Network {
+	return net(4, [tally(0, 1), tally(1, 3), tally(0, 2), tally(2, 3)])
+}
+
+/** A triangle 0–1–2–0, so a self-payment at 0 clears around the ring (tallies 0,1,2). */
+function triangle(): Network {
+	return net(3, [tally(0, 1), tally(1, 2), tally(2, 0)])
+}
+
+/** Two disjoint edges: 0–1 and 2–3, so 0→3 has no route. */
+function split(): Network {
+	return net(4, [tally(0, 1), tally(2, 3)])
+}
+
+/** Load a hand-built network into a fresh World. */
+async function loaded(network: Network): Promise<World> {
+	const world = new World(VERSIONS)
+	await world.dispatch({ cmd: 'load', network: networkToSerialized(network) }, 'cli')
+	return world
+}
+
+/** The set of tally indices whose balance has moved away from 0. */
+async function movedTallies(world: World, tallyCount: number): Promise<Set<number>> {
+	const moved = new Set<number>()
+	for (let i = 0; i < tallyCount; i++) {
+		const result = await world.dispatch({ cmd: 'query', what: 'tally', id: i }, 'cli')
+		if ((result.answer as TallyAnswer).balance !== 0) {
+			moved.add(i)
+		}
+	}
+	return moved
+}
+
+/** Drive load → startPayment → discover → proceed(planIndex) for an A(0)→D(3) diamond payment. */
+async function settleDiamond(planIndex?: number): Promise<World> {
+	const world = await loaded(diamond())
+	await world.dispatch({ cmd: 'startPayment', from: 0, to: 3, amount: 10, depth: 4 }, 'agent')
+	await world.dispatch({ cmd: 'discover' }, 'agent')
+	const proceed = planIndex === undefined ? { cmd: 'proceed' as const } : { cmd: 'proceed' as const, planIndex }
+	await world.dispatch(proceed, 'agent')
+	return world
+}
+
+describe('World command set', () => {
+	it('runs generate → setup with the materialised network size', async () => {
+		const world = new World(VERSIONS)
+		const result = await world.dispatch(
+			{ cmd: 'generate', generator: 'uniform', params: { entityCount: 8, meanDegree: 4 }, capacity: { kind: 'constant', limit: 100 }, seed: 1 },
+			'cli',
+		)
+		expect(result.ok).toBe(true)
+		expect(result.setup?.entityCount).toBe(8)
+		expect(result.setup?.tallyCount).toBeGreaterThan(0)
+	})
+
+	it('appends every command to the log with its issuer and a strictly increasing seq', async () => {
+		const world = await loaded(diamond())
+		await world.dispatch({ cmd: 'startPayment', from: 0, to: 3, amount: 10, depth: 4 }, 'agent')
+		await world.dispatch({ cmd: 'discover' }, 'viewer')
+		const log = world.log()
+		expect(log.map((entry) => entry.seq)).toEqual([0, 1, 2])
+		expect(log.map((entry) => entry.issuer)).toEqual(['cli', 'agent', 'viewer'])
+		expect(log.map((entry) => entry.cmd)).toEqual(['load', 'startPayment', 'discover'])
+	})
+
+	it('drives generate/load → startPayment → discover → listPlans → proceed → query payment to commit', async () => {
+		const world = await loaded(diamond())
+		await world.dispatch({ cmd: 'startPayment', from: 0, to: 3, amount: 10, depth: 4 }, 'agent')
+		const discovered = await world.dispatch({ cmd: 'discover' }, 'agent')
+		expect(discovered.discovered?.found).toBe(true)
+		expect(discovered.discovered?.planCount).toBe(2)
+
+		const listed = await world.dispatch({ cmd: 'listPlans' }, 'agent')
+		expect(listed.ok).toBe(true)
+		expect(listed.plans).toHaveLength(2)
+		for (const plan of listed.plans ?? []) {
+			expect(plan.hops).toBe(2)
+			expect(plan.capacity).toBe(100)
+			expect(plan.voters).toContain(0) // the self-voting origin
+		}
+
+		const settled = await world.dispatch({ cmd: 'proceed', planIndex: 0 }, 'agent')
+		expect(settled.settled?.outcome).toBe('commit')
+
+		const payment = await world.dispatch({ cmd: 'query', what: 'payment' }, 'agent')
+		const answer = payment.answer as PaymentAnswer
+		expect(answer.active).toBe(true)
+		expect(answer.found).toBe(true)
+		expect(answer.chosenPlanIndex).toBe(0)
+		expect(answer.outcome).toBe('commit')
+
+		// Exactly two tallies moved (the chosen route's two hops), by the lift amount.
+		expect((await movedTallies(world, 4)).size).toBe(2)
+	})
+
+	it('settles the caller-chosen (non-default) plan index on its own route, not the policy default', async () => {
+		const world0 = await settleDiamond(0)
+		const world1 = await settleDiamond(1)
+		const moved0 = await movedTallies(world0, 4)
+		const moved1 = await movedTallies(world1, 4)
+		expect(moved0.size).toBe(2)
+		expect(moved1.size).toBe(2)
+		// The two plan indices settle two disjoint routes, so their moved-tally sets differ.
+		expect([...moved0].sort()).not.toEqual([...moved1].sort())
+	})
+
+	it('plays the recorded-trace cursor one event at a time, matching run', async () => {
+		const stepped = await settleDiamond(0)
+		const crossedByStep: unknown[] = []
+		for (;;) {
+			const result = await stepped.dispatch({ cmd: 'step', by: 'event' }, 'viewer')
+			const crossed = result.cursor?.crossed ?? []
+			if (crossed.length === 0) {
+				break
+			}
+			expect(crossed).toHaveLength(1)
+			crossedByStep.push(...crossed)
+		}
+
+		const ran = await settleDiamond(0)
+		const run = await ran.dispatch({ cmd: 'run' }, 'viewer')
+		expect(run.cursor?.position).toBe(run.cursor?.total)
+		expect(run.cursor?.crossed).toHaveLength(crossedByStep.length)
+		// Event-by-event and all-at-once cross the identical recorded trace.
+		expect(JSON.stringify(crossedByStep)).toBe(JSON.stringify(run.cursor?.crossed))
+	})
+
+	it('steps by phase: the first phase crosses the discovery events as one run', async () => {
+		const world = await settleDiamond(0)
+		const first = await world.dispatch({ cmd: 'step', by: 'phase' }, 'viewer')
+		const crossed = first.cursor?.crossed ?? []
+		expect(crossed.length).toBeGreaterThan(0)
+		// Discovery events carry no transactionCode; the first phase is all discovery.
+		for (const event of crossed) {
+			expect('transactionCode' in event).toBe(false)
+		}
+	})
+
+	it('saves a trace parseTrace accepts, whose header + network + events match the attempt', async () => {
+		const world = await settleDiamond(0)
+		const run = await world.dispatch({ cmd: 'run' }, 'cli')
+		const total = run.cursor?.total ?? 0
+
+		const saved = await world.dispatch({ cmd: 'save', what: 'both' }, 'cli')
+		expect(saved.saved?.trace).toBeDefined()
+		expect(saved.saved?.metrics).toBeDefined()
+
+		const parsed = parseTrace((saved.saved?.trace ?? '').split('\n'))
+		expect(parsed.header.kind).toBe('header')
+		expect(parsed.network.entityCount).toBe(4)
+		expect(parsed.header.queries).toHaveLength(1)
+		expect(parsed.header.queries[0].from).toBe(0)
+		expect(parsed.header.queries[0].to).toBe(3)
+		expect(parsed.header.lifts).toHaveLength(1)
+		expect([...parsed.events()]).toHaveLength(total)
+
+		const metrics = JSON.parse(saved.saved?.metrics ?? '{}') as { query?: unknown; lift?: unknown }
+		expect(metrics.query).toBeDefined()
+		expect(metrics.lift).toBeDefined()
+	})
+
+	it('is deterministic: the same command sequence twice yields byte-identical trace + metrics', async () => {
+		const once = await settleDiamond(0)
+		const first = await once.dispatch({ cmd: 'save', what: 'both' }, 'cli')
+		const twice = await settleDiamond(0)
+		const second = await twice.dispatch({ cmd: 'save', what: 'both' }, 'cli')
+		expect(first.saved?.trace).toBe(second.saved?.trace)
+		expect(first.saved?.metrics).toBe(second.saved?.metrics)
+	})
+
+	it('settles a circular self-payment around the ring', async () => {
+		const world = await loaded(triangle())
+		await world.dispatch({ cmd: 'startPayment', from: 0, to: 0, amount: 10, depth: 6, shape: 'circular' }, 'agent')
+		const discovered = await world.dispatch({ cmd: 'discover' }, 'agent')
+		expect(discovered.discovered?.found).toBe(true)
+
+		const listed = await world.dispatch({ cmd: 'listPlans' }, 'agent')
+		expect((listed.plans ?? [])[0]?.hops).toBeGreaterThanOrEqual(2)
+		// A circular plan's links carry no 'L' intent, so capacity is omitted (no god-view fill-in).
+		expect((listed.plans ?? [])[0]?.capacity).toBeUndefined()
+
+		const settled = await world.dispatch({ cmd: 'proceed' }, 'agent')
+		expect(settled.settled?.outcome).toBe('commit')
+		const payment = await world.dispatch({ cmd: 'query', what: 'payment' }, 'agent')
+		expect((payment.answer as PaymentAnswer).outcome).toBe('commit')
+	})
+
+	// ── ok:false edge cases — never a throw across the command boundary ──────────────────────────────────────
+
+	it('fails proceed before discover', async () => {
+		const world = await loaded(diamond())
+		await world.dispatch({ cmd: 'startPayment', from: 0, to: 3, amount: 10, depth: 4 }, 'agent')
+		const result = await world.dispatch({ cmd: 'proceed', planIndex: 0 }, 'agent')
+		expect(result.ok).toBe(false)
+		expect(result.error).toBeDefined()
+	})
+
+	it('fails listPlans before discover', async () => {
+		const world = await loaded(diamond())
+		const result = await world.dispatch({ cmd: 'listPlans' }, 'agent')
+		expect(result.ok).toBe(false)
+	})
+
+	it('fails listPlans and skips proceed when no route was found', async () => {
+		const world = await loaded(split())
+		await world.dispatch({ cmd: 'startPayment', from: 0, to: 3, amount: 10, depth: 4 }, 'agent')
+		const discovered = await world.dispatch({ cmd: 'discover' }, 'agent')
+		expect(discovered.discovered?.found).toBe(false)
+
+		const listed = await world.dispatch({ cmd: 'listPlans' }, 'agent')
+		expect(listed.ok).toBe(false)
+		expect(listed.error).toMatch(/no route/i)
+
+		const proceed = await world.dispatch({ cmd: 'proceed' }, 'agent')
+		expect(proceed.settled?.outcome).toBe('skipped')
+
+		const payment = await world.dispatch({ cmd: 'query', what: 'payment' }, 'agent')
+		expect((payment.answer as PaymentAnswer).found).toBe(false)
+	})
+
+	it('fails proceed with a planIndex out of range', async () => {
+		const world = await settleDiamondReady()
+		const result = await world.dispatch({ cmd: 'proceed', planIndex: 99 }, 'agent')
+		expect(result.ok).toBe(false)
+		expect(result.error).toMatch(/out of range/i)
+	})
+
+	it('answers query before any generate with an empty/zeroed answer, not a throw', async () => {
+		const world = new World(VERSIONS)
+		const entity = await world.dispatch({ cmd: 'query', what: 'entity', id: 0 }, 'cli')
+		expect(entity.ok).toBe(true)
+		expect((entity.answer as EntityAnswer).tallies).toEqual([])
+
+		const tallyAnswer = await world.dispatch({ cmd: 'query', what: 'tally', id: 0 }, 'cli')
+		expect((tallyAnswer.answer as TallyAnswer).balance).toBe(0)
+
+		const payment = await world.dispatch({ cmd: 'query', what: 'payment' }, 'cli')
+		expect((payment.answer as PaymentAnswer).active).toBe(false)
+	})
+})
+
+/** A diamond World discovered but not yet settled (for the out-of-range proceed test). */
+async function settleDiamondReady(): Promise<World> {
+	const world = await loaded(diamond())
+	await world.dispatch({ cmd: 'startPayment', from: 0, to: 3, amount: 10, depth: 4 }, 'agent')
+	await world.dispatch({ cmd: 'discover' }, 'agent')
+	return world
+}

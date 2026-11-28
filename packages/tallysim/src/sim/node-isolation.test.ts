@@ -288,3 +288,57 @@ describe('node isolation guard (src/sim/)', () => {
 		expect(importSpecifiers(source)).toEqual(['tallynet', './terms.js', './naming.js'])
 	})
 })
+
+/**
+ * The control tier (`src/world/`) is the {@link World} manager: it sequences the engine calls and adds no
+ * node-local decision logic, so **every** world module is observer/setup (the same classification as the sim
+ * tier's runners / observers). This is a separate basename-keyed map from the sim tier's — both tiers have an
+ * `index.ts`, so one shared map would collide. The guard asserts the map partitions `src/world/` exactly (a new
+ * world module fails the suite until it is consciously classified) and that the tier stays flat. The import
+ * allow-list is NOT applied here: observer/setup code is unconstrained, and `src/world/` is auto-covered by the
+ * recursive `no-node-globals` guard, so its platform-neutrality is enforced there.
+ */
+const WORLD_DIR = join(process.cwd(), 'src', 'world')
+
+/** The **observer/setup** world modules: basename → why it is manager code (every world module is observer/setup). */
+const WORLD_OBSERVER_SETUP: Record<string, string> = {
+	'command.ts': 'pure data types: the Command / CommandResult union and the Issuer tag — no logic, no graph read',
+	'plans.ts': "summarises a query's found plans (capacity / hops / voters) from the plan's own negotiated terms and folded members — a caller-choice helper, not a node-runtime decision",
+	'state-query.ts': "the manager's readers over the per-node ledgers + the run metrics (the booker/projection view, end-of-run) — observer, not node runtime",
+	'world.ts': 'the World manager: sequences buildSimNetwork / runQuery / runLiftForOutcome / bookCommit, holds the whole network + oracle, and drives one attempt — observer/setup by construction',
+	'index.ts': 'the barrel re-exporting the control tier',
+}
+
+/** Non-test `.ts` files directly under `src/world/`, as basenames. */
+function worldSourceFiles(): string[] {
+	return readdirSync(WORLD_DIR, { withFileTypes: true })
+		.filter((entry) => entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts'))
+		.map((entry) => entry.name)
+		.sort()
+}
+
+/** Subdirectory names directly under `src/world/` (the maps assume a flat tier). */
+function worldSubdirs(): string[] {
+	return readdirSync(WORLD_DIR, { withFileTypes: true })
+		.filter((entry) => entry.isDirectory())
+		.map((entry) => entry.name)
+		.sort()
+}
+
+describe('node isolation guard (src/world/)', () => {
+	it('has world modules to scan', () => {
+		expect(worldSourceFiles().length).toBeGreaterThan(0)
+	})
+
+	it('classifies every src/world module as observer/setup (completeness)', () => {
+		const classified = new Set(Object.keys(WORLD_OBSERVER_SETUP))
+		const onDisk = new Set(worldSourceFiles())
+		// A new world module must be consciously classified; a stale list entry must name a real file.
+		expect([...onDisk].filter((name) => !classified.has(name))).toEqual([])
+		expect([...classified].filter((name) => !onDisk.has(name))).toEqual([])
+	})
+
+	it('scans a flat tier — a src/world subdirectory would escape the completeness check', () => {
+		expect(worldSubdirs()).toEqual([])
+	})
+})

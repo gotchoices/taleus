@@ -1339,3 +1339,59 @@ A **late answer** (`late-answer-folded`) appears in the stream at its own clock 
 reader sees it folded into a later round — not dropped, not duplicated. An **empty run** (a query that finds
 nothing, or a run whose queries are all filtered out, or a network of fewer than two entities) still yields a
 valid header + network file.
+
+## Control / the command set
+
+The sweep runners and the trace CLI run a *whole batch* and hand back records. The **control tier** (`src/world/`)
+is the other way to drive the simulator: one running simulation, stepped forward through a single **command
+vocabulary**, so an interactive client — an agent over MCP, the CLI, the browser viewer — can generate a network,
+start a payment, watch it search, pick a route, settle it, and read the result, one command at a time. It is the
+platform-neutral core every such client will share; the Node host, the transports, the timed-fault and re-run
+model layer on top of it (tickets 8.22–8.25). The `World` is a thin **manager**: it sequences the existing engine
+calls (`buildSimNetwork` → `runQuery` → `runLiftForOutcome` → `bookCommit`) and adds no lift / tally / policy
+logic of its own (§ Node / manager boundary), so it sits on the observer/setup side of the isolation seam.
+
+**Commands are data.** Each `Command` is a JSON object with a `cmd` discriminant; each `dispatch` returns a flat,
+JSON-serialisable `CommandResult` carrying `ok` / `seq` / `issuer` / `cmd` plus **one** typed payload for the
+dispatched command (and an `error` when `!ok`). Entities are addressed by integer id. The command set:
+
+- **`generate`** / **`load`** — install a network (a generator recipe materialised at run seed 0, or an
+  already-serialised network; host-side path resolution is 8.23's job) and clear all attempt state.
+- **`startPayment`** `{ from, to, amount, depth, shape? }` — begin **one** payment attempt. `shape: 'circular'`
+  routes a cycle back to the origin (the query target becomes the origin). A fresh `startPayment` (or
+  `generate`/`load`) discards the prior attempt — its trace, cursor, settlement, and booked balances.
+- **`discover`** — build the sim (consensus on, origin self-voting) and run route discovery to idle, recording
+  the ordered discovery trace; returns `found` + the plan count. Circular discovery is the graph-built stand-in
+  (`buildCircularOutcome`) until real clearing discovery lands (`feat-tallysim-clearing-discovery`).
+- **`listPlans`** — each found plan's **capacity** (min negotiated forward capacity over its hops — omitted for a
+  circular plan, whose links carry no terms), **hop count**, and **voters** (its folded `['V']` members), read
+  from the plan itself, never a whole-graph lookup. Index order is discovery order — what `proceed` addresses.
+- **`proceed`** `{ planIndex? }` — settle the **caller-chosen** plan (omit `planIndex` ⇒ the originator's
+  `shortest` policy pick), booking a commit into the per-node ledgers + projecting capacity exactly as the
+  consensus sweep runner does. An empty-plan outcome is skipped (`outcome: 'skipped'`, lift left unset).
+- **`step`** `{ by: 'event' | 'phase' }` / **`run`** — advance a presentation cursor over the recorded trace.
+
+**Stepping is a cursor over a recorded trace, not a paused clock.** The `VirtualClock` has no single-fire step,
+and the whole simulator is deterministic, so the `World` runs each protocol phase to completion *internally*
+(the sink records its ordered events) and `step`/`run` then play a cursor over those events. `by: 'event'`
+crosses one event; `by: 'phase'` crosses the contiguous run of same-phase events from the cursor (discovery →
+promise → vote → settle, derived from the event kind — discovery events carry no `transactionCode`, consensus
+events do); `run` crosses the rest. This is the same recorded-replay the viewer already does, and it is what
+makes 8.22's "inject a fault at step N = re-run from the start with the fault at that step's time" sound.
+
+- **`query`** `{ what, id? }` — read the **completed internal run's** authoritative state: `entity` → a node's
+  own ledger balances; `tally` → a tally's balance + directed capacities; `payment` → found / chosen plan /
+  `commit|void|pending` + reason; `metrics` → `analyzeQuery` / `analyzeLift` for the attempt. Stepping produces
+  **no** intermediate authoritative ledger states — the cursor is presentation only, and the numbers `query`
+  returns are end-of-run. (A future mid-lift-pause mode is out of scope; the re-run model makes it unnecessary.)
+- **`save`** `{ what }` — return the recorded NDJSON trace and/or the metrics JSON as **bytes**; the host writes
+  disk (keeping the core platform-neutral). A single-attempt saved trace reuses the same `buildTraceHeader` /
+  writer the trace CLI does, so it matches the format a batch recorder writes for the same scenario + seed.
+
+**Must not foreclose.** The surface is shaped so later spec work drops in additively: `run` today means "play the
+current attempt's recorded trace to the end", named so a future `run({ untilTime })` driving background activity
+fits the same command; `save` covers *output* (trace + metrics) while the `World`'s own state stays serialisable
+in principle, so a later `saveState`/`loadState` is additive; commands already address entities by id and are
+JSON-serialisable, with per-entity deterministic ordering, so a distributed scheduler seam (8.22) is a tightening,
+not a reshape. **One attempt at a time** — concurrent attempts, the macro long-run/trading mode, and freeze/resume
+are deliberately out of scope here.

@@ -94,6 +94,13 @@ export interface RunLiftOptions {
 	/** The originator's plan-selection policy (default `shortest`). */
 	policy?: PlanPolicy
 	/**
+	 * Settle a **caller-chosen** plan by its discovery-order index instead of the policy's own pick. When set,
+	 * `policy`/`wellKnown` are ignored and `outcome.plans[planIndex]` is driven. The caller must validate the
+	 * index is in range before calling (the {@link World} does); an out-of-range index yields `undefined` here.
+	 * Omitted ⇒ the policy chooses, byte-identical to the pre-existing callers (none pass `planIndex`).
+	 */
+	planIndex?: number
+	/**
 	 * Give the originator and every voter a `physical` contact point (a dial address every record-holder can
 	 * reach), so a member the commit push could not reach can still pull the settled record from one of them.
 	 * Default `false` (no contact points — only link-neighbours and existing physical members are reachable).
@@ -138,7 +145,7 @@ export async function runLiftForOutcome(
 	q: QuerySpec,
 	options?: RunLiftOptions,
 ): Promise<LiftResult | undefined> {
-	const plan = selectPlan(outcome.plans, options?.policy ?? 'shortest', options?.wellKnown)
+	const plan = options?.planIndex !== undefined ? outcome.plans[options.planIndex] : selectPlan(outcome.plans, options?.policy ?? 'shortest', options?.wellKnown)
 	if (!plan) {
 		return undefined
 	}
