@@ -53,6 +53,7 @@ import { runLayout, type LayoutController } from '../graph/layout.js'
 import { mountDisabledReplayControls, mountReplayControls, type ReplayControls } from '../replay/controls.js'
 import { mountLiveControls, type LiveControls, type LiveRunHost } from '../live/controls.js'
 import { mountSweepView, type SweepView } from '../sweeps/view.js'
+import { buildHelpContent } from './help-content.js'
 import { SHELL_CSS } from './styles.js'
 import { initialTheme, paletteFor, storeTheme, type Palette, type ThemeName } from './theme.js'
 import { downloadNdjson } from '../download.js'
@@ -519,9 +520,11 @@ export function mountShell(root: HTMLElement): void {
 	app.append(topbar, banner, body)
 	root.append(app)
 
-	// ── Help overlay (empty in this phase; the legend ticket fills it) ──
-	// Seam: `tallysim-viewer-visual-legend` fills the body with the controls table + the full legend. Page-wide
-	// `?`/`Esc` keys belong to `tallysim-viewer-inspector-camera`; here only the button + the overlay's own close.
+	// ── Help overlay ──
+	// Content (the controls table + the full legend) is built by `help-content.ts` and kept current for the live
+	// palette by `applyTheme` below, which rebuilds `helpBody` on every theme switch (including at init) — so it
+	// is ready before Help is first opened, and repaints if the theme changes while it is open. Page-wide `?`/`Esc`
+	// keys belong to `tallysim-viewer-inspector-camera`; here only the button + the overlay's own close.
 	const helpOverlay = el('div', 'tsv-help-overlay')
 	helpOverlay.style.display = 'none'
 	const helpPanel = el('div', 'tsv-help-panel')
@@ -534,7 +537,6 @@ export function mountShell(root: HTMLElement): void {
 	helpClose.title = 'Close help.'
 	helpHeader.append(helpTitle, helpClose)
 	const helpBody = el('div', 'tsv-help-body')
-	helpBody.textContent = 'The controls table and the full legend will appear here.'
 	helpPanel.append(helpHeader, helpBody)
 	helpOverlay.append(helpPanel)
 	app.append(helpOverlay)
@@ -799,6 +801,8 @@ export function mountShell(root: HTMLElement): void {
 		state.view?.setPalette(palette)
 		state.replay?.setPalette(palette)
 		sweepView.setPalette(palette)
+		helpBody.textContent = ''
+		helpBody.append(buildHelpContent(palette))
 		themeButton.textContent = next === 'dark' ? 'Light theme' : 'Dark theme'
 	}
 

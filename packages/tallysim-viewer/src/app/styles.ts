@@ -481,7 +481,7 @@ html, body, #app {
 	border: 1px solid var(--tsv-border);
 	border-radius: 6px;
 	width: 90%;
-	max-width: 40rem;
+	max-width: 46rem;
 	max-height: 80vh;
 	overflow-y: auto;
 	box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
@@ -505,6 +505,64 @@ html, body, #app {
 	color: var(--tsv-text-secondary);
 	font-size: 0.9rem;
 	line-height: 1.5;
+}
+
+/* Help overlay content (built by app/help-content.ts): the controls table + the full legend. */
+.tsv-help-section + .tsv-help-section {
+	margin-top: 1rem;
+}
+
+.tsv-help-table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 0.85rem;
+}
+
+.tsv-help-table td {
+	padding: 0.25rem 0.5rem;
+	border-bottom: 1px solid var(--tsv-border);
+	color: var(--tsv-text);
+}
+
+.tsv-help-key {
+	text-align: right;
+	font-family: monospace;
+	white-space: nowrap;
+}
+
+.tsv-help-legend-group {
+	margin-top: 0.75rem;
+}
+
+.tsv-help-legend-subhead {
+	margin: 0.5rem 0 0.25rem;
+	font-size: 0.8rem;
+	font-weight: 600;
+	color: var(--tsv-text);
+}
+
+.tsv-help-legend-rows {
+	display: flex;
+	flex-direction: column;
+	gap: 0.3rem;
+	margin-bottom: 0.25rem;
+}
+
+.tsv-help-legend-row {
+	display: flex;
+	align-items: center;
+	gap: 0.4rem;
+}
+
+.tsv-help-legend-label {
+	color: var(--tsv-text);
+}
+
+.tsv-help-note {
+	margin: 0.25rem 0 0.5rem;
+	font-size: 0.8rem;
+	color: var(--tsv-text-secondary);
+	font-style: italic;
 }
 
 /* ── Live-run form (kept mounted, hidden in phase 1) ── */

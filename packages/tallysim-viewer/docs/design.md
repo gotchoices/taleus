@@ -314,9 +314,11 @@ per iteration — too heavy for the main thread at thousands of nodes. So:
   kept mounted but hidden (there is no simulation service in phase 1, so the viewer is replay-only). The old
   `File | Live-run` source sub-tab chrome is gone; `tallysim-viewer-samples-open` reveals the unchanged form from
   the start card's "Build a network and pay" option.
-- **Help** toggles an empty overlay (close button + click-backdrop-to-close); `tallysim-viewer-visual-legend`
-  fills it with the controls table + legend, and `tallysim-viewer-inspector-camera` adds the page-wide `?`/`Esc`
-  keys.
+- **Help** toggles an overlay (close button + click-backdrop-to-close) **filled** with the full keyboard/mouse
+  control table and the complete legend — every channel/variant the viewer can draw, always listed (`app/help-
+  content.ts`'s `buildHelpContent`, rebuilt on every theme switch by `applyTheme`). This is static reference
+  content, unlike the live bottom-left legend panel, which shows only the rows live for the session being
+  studied. `tallysim-viewer-inspector-camera` still adds the page-wide `?`/`Esc` keys that the table documents.
 - **One-primary-button rule.** A shell-level `setPrimary` clears the filled `.tsv-primary` style from every other
   button and sets it on one — so exactly one primary action is ever visible. In the empty state the start card's
   "Watch a sample payment" is the one primary. House rule: every control has a `title`; every disabled control's
