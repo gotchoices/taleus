@@ -840,6 +840,10 @@ export function mountReplayControls(params: {
 	 * entity's "what happened" list live and future events never appear (pin-survives-scrub).
 	 */
 	function renderInspector(): void {
+		// NOTE: this rebuilds the whole inspector body unconditionally every frame while pinned (no content-signature
+		// guard like the legend's `lastLegendSignature`), so playing through a stretch where nothing touches the pinned
+		// thing still clears + re-appends every row per frame. Fine at planned trace sizes; if a long pinned
+		// what-happened list ever makes play stutter (or resets scroll), add a signature and skip the rebuild when equal.
 		if (pinned === undefined) {
 			renderInspectorContent(inspectorBody, undefined, inspectorCallbacks)
 			return
@@ -858,6 +862,10 @@ export function mountReplayControls(params: {
 
 	/** Pin a selection (a graph node/edge click, a Balances row, or an event-log entity) and repaint the inspector. */
 	function setPinned(selection: InspectorSelection): void {
+		// NOTE: the inspector body is hidden while the user has collapsed the region (`tsv-inspector-collapsed` in
+		// shell.ts), so a pin made then renders with no visible feedback. Harmless now — the region defaults to
+		// expanded. If click-while-collapsed feedback is wanted, have the pin auto-expand the inspector (shell owns
+		// the collapse state; this would need a hook into it).
 		pinned = selection
 		renderInspector()
 	}

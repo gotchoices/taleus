@@ -16,7 +16,8 @@
  * phase-segmented timeline, and the collapsible event log — all built by `replay/controls.ts`). In this phase
  * the task panel transitionally houses the network summary, the Find-entity box and the replay session picker +
  * found-routes list (the controller drives both the task-panel section and the bottom bar off one clock); the
- * inspector is a genuinely-empty slot. Before a world is loaded the graph region instead shows a **start card**
+ * inspector shows the replay controller's pinned entity/tally details (`core/inspector.ts`), or a neutral empty
+ * state when nothing is pinned. Before a world is loaded the graph region instead shows a **start card**
  * (an empty-state overlay) and the chrome collapses to it — see {@link showView}. Each transitional home carries
  * a seam comment naming the later ticket that replaces it. **Experiments** keeps its own two-region layout
  * (sweep pickers + chart) — only the graph modes use the five-region grid.
