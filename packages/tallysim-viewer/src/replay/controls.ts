@@ -1009,13 +1009,28 @@ export function mountReplayControls(params: {
 		// expanded. If click-while-collapsed feedback is wanted, have the pin auto-expand the inspector (shell owns
 		// the collapse state; this would need a hook into it).
 		pinned = selection
-		renderInspector()
+		repaintForPinChange()
 	}
 
 	/** Clear the pinned selection back to the neutral empty state (the `tallysim-viewer-camera-toolbar` `Esc` hook). */
 	function clearPinned(): void {
 		pinned = undefined
-		renderInspector()
+		repaintForPinChange()
+	}
+
+	/**
+	 * Repaint after the pinned selection changed: always the inspector body, and — when Focus=Neighbourhood keys the
+	 * graph off the pinned entity — the whole frame, so the neighbourhood re-folds live even while paused (a graph
+	 * click, a different entity, or an Esc clear all re-derive the overlay; without this the graph stays on the old
+	 * selection's neighbourhood until the next frame). The other Focus modes read no pinned entity, so they skip the
+	 * heavier repaint. `renderFrame` already calls `renderInspector`, so there is no double render.
+	 */
+	function repaintForPinChange(): void {
+		if (focusMode.kind === 'neighbourhood') {
+			renderFrame()
+		} else {
+			renderInspector()
+		}
 	}
 
 	/** Rebuild everything that depends on the selected session: narration ctx, refuser, phase segments, event log. */
