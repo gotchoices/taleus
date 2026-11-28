@@ -257,6 +257,10 @@ function deriveSettle(consensus: ConsensusState, lift: TraceLiftEntry): SettleCh
 	// only the raw tallies and never fabricate a denominator. Phase 2 can surface the threshold if it is recorded.
 	const commit = consensus.voters.filter((v) => v.vote === 'C').length
 	const noCommit = consensus.voters.filter((v) => v.vote === 'NC').length
+	// NOTE: on a settled lift the timeline bumps EVERY route node to `settled` (commit or void), so after a
+	// *void* `reached` reads the full node count even if the record only reached part of the path before the
+	// refusal — correct on commit, an overcount on a partial-reach void. The acted-node count is unrecoverable
+	// post-settlement; `promises` (edge-based) stays accurate. Tracked in debt-tallysim-viewer-settle-reach-void.
 	return {
 		recordGoesOut: `reached ${reached} of ${routeNodes}`,
 		promises: `${promised} of ${hops} promised`,
