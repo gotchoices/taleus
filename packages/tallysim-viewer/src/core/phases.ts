@@ -72,7 +72,14 @@ export function derivePhaseBoundaries(events: readonly TraceEvent[]): PhaseBound
 	return { searchStart, promiseStart, voteStart, settleTime }
 }
 
-/** The ascending list of the boundary times that are present (for segmenting + navigation). */
+/**
+ * The ascending list of the boundary times that are present (for segmenting + navigation).
+ *
+ * NOTE: sorted by time, which coincides with stage order (search → promise → vote → settle) only for a
+ * well-formed trace. A consumer that labels segments by stage must read the named {@link PhaseBoundaries}
+ * fields, not map this list's positions back to stages — a malformed/reordered trace could emit a later
+ * stage's first event before an earlier one and reorder the list.
+ */
 export function phaseBoundaryTimes(boundaries: PhaseBoundaries): number[] {
 	const times = [boundaries.searchStart]
 	if (boundaries.promiseStart !== undefined) {
