@@ -42,6 +42,13 @@ traces — so a second run leaves `git diff` clean. (The trace header embeds the
 package versions, so bumping either version and regenerating changes only those header fields; that is
 expected, not a determinism failure.) `large` (2,000 entities) takes under ~10 s; the rest are near-instant.
 
+**After a tallynet/tallysim _behaviour_ change (not just a version-string bump), re-verify the outcomes.** A
+protocol change can shuffle which drawn query hits which outcome, so a pinned `--query` index may silently
+drift (e.g. the void sample's chosen query could start committing). No automated test guards this — after
+regenerating, re-inspect each trace against its intended outcome: `commit`/`large` settle `commit` with a
+`voter-vote`; `void` settles `void` with a `promise-signed` `NP` from an on-route signer and **no** `voter-vote`;
+`no-path` has only discovery events (no `plan-found`, no `settled`). Re-pick indices as below if any drifted.
+
 ### Scenario shape (if you edit `scenarios/*.json`)
 
 Each file is a **bare `SimScenario`** (not a sweep spec): one object with `network`, `workload`, a `consensus`
