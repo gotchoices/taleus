@@ -45,6 +45,8 @@ under jest with no DOM. Doing the logic first (TDD) keeps the rendering tickets 
 | `deanonymise.ts` | Map an anonymised trace nonce back to the exact tally edge (the load-bearing decoder — see below). |
 | `timeline.ts` | A pure playback state machine: transport reducers + the derived "active set" (lit nodes/edges, pruned candidates, found plans) at any `currentTime`. |
 | `steps.ts` | The pure **five-step payment model** (`deriveSteps`): from a session's header entries + its active set at a `currentTime`, says which of the five steps (Payment, Search, Paths, Settle, Outcome) is current, each step's collapsed summary, the settle sub-phase checklist, and the outcome line. The replay tier binds a thin DOM over it (§ Replay tier). |
+| `hops.ts` | Pure **hops-from-payer** maps (`deriveHops`): each entity's breadth-first distance from the payer over the undirected tally graph (payer = 0; graph-unreachable entities absent), plus a tally→asker-hop map for searched-tally colouring. Computed from the **network**, not the event `depth` field — in a real trace `depth` is a node's own local search depth, not its hop from the payer (every first `query-received` is `depth: 1`), so hops 0/1/2 are indistinguishable by it; BFS also keeps the shorter hop for a twice-reached entity with no min/max bookkeeping. The paint tier maps the raw hop onto the 1..6+ ramp and intersects with the active set to colour only what is lit now. |
+| `legend.ts` | Pure **live legend-row set** (`deriveLegend`): from the current step, the "Colour by" setting, and a struct of channel flags derived at the head, returns the ordered legend rows on screen right now as plain data (`channel` + `variant`, no colours resolved — the panel resolves those from the palette). Hop-ramp rows while colouring by hops; promised/committed/voided rows each once their event lands in the settle steps; a rejected row that appears on the first rejection and persists; profile/balance omitted until the data carries them; structural + role + vote-badge rows as they become live. A function of *derived* state, so no core→replay import. |
 | `sweep-data.ts` | Read sweep JSON-lines + CSV to a common `SweepTable` (rows + role-classified columns), then to tidy chart series (`{seriesKey, points:{x,y}[]}`) — with non-finite **and** distribution-`count:0` values read as a gap (never `0`), repeated seeds collapsed to a mean per cell, and series aligned onto a shared x-axis. See § Sweeps view. |
 | `file-kind.ts` | Pure `classifyFileKind(fileName, head) → FileKind` (`trace` / `sweep-jsonl` / `sweep-csv` / `setup` / `network` / `state` / `unknown`): from a **head** sample of a dropped file, decides what it is — content-first (the first record's `kind` marker or its shape), extension only as a tiebreak. The page-level drop path routes by it; see § App shell. |
 
@@ -585,7 +587,7 @@ Settled here so the rendering tickets do not re-litigate it.
 
 ## Testing
 
-- Jest over the headless modules — `src/core/**` (`trace-index`, `deanonymise`, `timeline`, `sweep-data`),
+- Jest over the headless modules — `src/core/**` (`trace-index`, `deanonymise`, `timeline`, `steps`, `hops`, `legend`, `sweep-data`),
   `src/graph/model.ts`, the pure replay modules `src/replay/{clock,routes,paint}.ts`, and the sweep source
   loader `src/sweeps/source.ts` — with hand-built fixtures, no browser, no sigma.
 - `yarn build` type-checks (`tsc --noEmit`) then produces the static bundle (`vite build`) from the app shell.
