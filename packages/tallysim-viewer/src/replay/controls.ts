@@ -684,8 +684,10 @@ export function mountReplayControls(params: {
 			promised: consensus !== undefined && (consensus.nodes.length > 0 || consensus.edges.length > 0),
 			committed: consensus?.decision === 'commit',
 			voided: consensus?.decision === 'void',
-			votedCommit: consensus?.voters.some((v) => v.vote === 'C') ?? false,
-			votedNoCommit: consensus?.voters.some((v) => v.vote === 'NC') ?? false,
+			// Gate on participant + node (mirrors paint.ts `computeBadges`): a referee votes but has no node, so its
+			// vote never draws a `C`/`V` badge — the legend must not show a badge row for a mark that is never painted.
+			votedCommit: consensus?.voters.some((v) => v.role === 'participant' && v.node !== undefined && v.vote === 'C') ?? false,
+			votedNoCommit: consensus?.voters.some((v) => v.role === 'participant' && v.node !== undefined && v.vote === 'NC') ?? false,
 			equivocated: (consensus?.equivocators.length ?? 0) > 0,
 			pulled: (consensus?.pulled.length ?? 0) > 0,
 		}
