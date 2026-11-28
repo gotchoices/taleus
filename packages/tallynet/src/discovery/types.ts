@@ -106,10 +106,34 @@ export interface ConsensusMethod {
 	 */
 	thresholdNum: number
 	thresholdDen: number
+	/**
+	 * How a voter that signs BOTH faces of a phase (`C`&`NC`, or `P`&`NP` — "equivocation") is counted.
+	 * `'neither'` (default): keep both signed faces in the authoritative set, propagate them, and count the
+	 * equivocator in neither the commit nor the void tally (its weight stays in the total — see settlement
+	 * in `getRecordState`). Because the record merges by idempotent union and pushes to every reachable
+	 * member, once both faces travel in the authoritative set every member eventually holds both, excludes
+	 * that voter, and computes the SAME outcome. `'first-vote'` (legacy): keep only the first face each node
+	 * heard and reject the second; its proof is still retained but the authoritative set is unchanged — so
+	 * arrival order can decide, and honest members can settle differently.
+	 *
+	 * Optional: omit the key when defaulting (never set `undefined` — DAG-CBOR rejects it). `method` is
+	 * carried verbatim into the record's immutable, signed core, so an absent key is omitted cleanly,
+	 * hashes consistently across nodes, and reads as `'neither'` via {@link equivocationRule}.
+	 */
+	equivocation?: 'first-vote' | 'neither'
 }
 
-/** The default consensus method: `distinct-voter` weighting at a plain strict-majority threshold (1/2). */
-export const DEFAULT_CONSENSUS_METHOD: ConsensusMethod = { weighting: 'distinct-voter', thresholdNum: 1, thresholdDen: 2 }
+/** The default consensus method: `distinct-voter` weighting, strict-majority threshold (1/2), `'neither'` equivocation. */
+export const DEFAULT_CONSENSUS_METHOD: ConsensusMethod = { weighting: 'distinct-voter', thresholdNum: 1, thresholdDen: 2, equivocation: 'neither' }
+
+/**
+ * The equivocation rule in effect for `method`: an absent `equivocation` key reads as the default
+ * `'neither'`. Read the rule through this everywhere, so an omitted key and an explicit `'neither'` behave
+ * identically (and both hash consistently — see {@link ConsensusMethod.equivocation}).
+ */
+export function equivocationRule(method: ConsensusMethod): 'first-vote' | 'neither' {
+	return method.equivocation ?? 'neither'
+}
 
 /**
  * Validate a {@link ConsensusMethod}'s shape, shared by the discovery query rules and the consensus
@@ -117,8 +141,9 @@ export const DEFAULT_CONSENSUS_METHOD: ConsensusMethod = { weighting: 'distinct-
  * offending field, or `undefined` when the method is well-formed.
  *
  * A valid method: has `weighting === 'distinct-voter'` (the only v1 weighting); `thresholdNum`/
- * `thresholdDen` positive integers; and `1/2 ≤ thresholdNum/thresholdDen ≤ 1` — a threshold below the
- * strict-majority floor is meaningless (the floor already applies) and above 1 is unreachable.
+ * `thresholdDen` positive integers; `1/2 ≤ thresholdNum/thresholdDen ≤ 1` — a threshold below the
+ * strict-majority floor is meaningless (the floor already applies) and above 1 is unreachable; and, when
+ * present, `equivocation` is exactly `'first-vote'` or `'neither'` (absent is valid — it defaults to `'neither'`).
  */
 export function consensusMethodError(method: ConsensusMethod | undefined): string | undefined {
 	if (!method || typeof method !== 'object') {
@@ -136,6 +161,9 @@ export function consensusMethodError(method: ConsensusMethod | undefined): strin
 	}
 	if (thresholdNum > thresholdDen) {
 		return 'Consensus threshold must be at most 1 (a threshold of 1 means unanimity)'
+	}
+	if (method.equivocation !== undefined && method.equivocation !== 'first-vote' && method.equivocation !== 'neither') {
+		return `Unsupported equivocation rule '${String(method.equivocation)}' (must be 'first-vote' or 'neither')`
 	}
 	return undefined
 }

@@ -39,7 +39,7 @@ import { Rule, RuleSet, type RuleResponse } from '../rule.js'
 import { DEFAULT_MAX_TTL_MS, expiresAt, generate, isExpired, isValid } from '../session-code.js'
 import { noopTraceSink, safeTraceSink, type TraceBase, type TraceSink } from '../trace.js'
 import type { SessionCodeValidators } from '../discovery/participant.js'
-import { consensusMethodError, MemberTypes, type Address, type DependentMember, type MemberType, type Plan, type UniQuery } from '../discovery/types.js'
+import { consensusMethodError, equivocationRule, MemberTypes, type Address, type DependentMember, type MemberType, type Plan, type UniQuery } from '../discovery/types.js'
 import { recordDigest } from './digest.js'
 import { mintRecord } from './mint.js'
 import { signRecord, verifySignature } from './signature.js'
@@ -264,7 +264,18 @@ export class TrxParticipant<TTerms, TPayload> {
 		if (!record) {
 			return 'pending'
 		}
-		return this.recordOutcome(record)
+		return this.ourOutcome(record)
+	}
+
+	/**
+	 * OUR finalized outcome for a record. Once we have released, the stored release decision is authoritative —
+	 * a later-arriving equivocation face (kept under the `'neither'` rule) must not flip what we already computed
+	 * and acted on (the late-veto fix). Before release, classify fresh from the record. This is the reader for
+	 * "what did WE decide"; a RAW incoming copy classifies through {@link recordOutcome}, never through our lock.
+	 */
+	private async ourOutcome(record: TrxRecord<TTerms, TPayload>): Promise<'commit' | 'void' | 'pending'> {
+		const decision = await this.store.getReleaseDecision(record.transactionCode)
+		return decision ?? this.recordOutcome(record)
 	}
 
 	/** The settled outcome of an in-hand record (the classifier's terminal states), with no store read. */
@@ -312,19 +323,26 @@ export class TrxParticipant<TTerms, TPayload> {
 	}
 
 	/**
-	 * Surface a settled-outcome contradiction: our own settled outcome (`commit`/`void`) against a reachable
-	 * copy that settled the opposite way — only possible when voters equivocated (a single node's union keeps
-	 * one face per voter, so it is always self-consistent; two nodes that saw opposite faces first disagree).
-	 * We flag it and trace it; the remedy is host policy (ChipNet § Lying referees), not built here. A no-op
-	 * unless we are settled, the two outcomes genuinely contradict, and we have not already flagged it.
+	 * Surface a settled-outcome contradiction: our own FINALIZED outcome (`commit`/`void`, read through the
+	 * release lock) against a reachable copy that settled the opposite way — only possible when voters
+	 * equivocated. Under `'first-vote'` two nodes that saw opposite faces first disagree permanently. Under
+	 * `'neither'` the steady state converges (every node that holds both faces excludes the equivocator), but a
+	 * node that reached a commit majority and RELEASED before the opposite face arrived keeps its finalized
+	 * decision (the release lock) while a peer that saw the veto first voids — a contained, attributable split in
+	 * the race window. We flag it and trace it; the remedy is host policy (ChipNet § Lying referees), not built
+	 * here. A no-op unless we are settled, the two outcomes genuinely contradict, and we have not already flagged it.
 	 */
 	private async detectContradiction(received: TrxRecord<TTerms, TPayload>, merged: TrxRecord<TTerms, TPayload>): Promise<void> {
-		const ours = await this.recordOutcome(merged)
+		// OUR outcome is read through the release lock: once we released, a kept late-arriving equivocation face
+		// re-classifies `merged` (the equivocator drops out of both tallies), but our FINALIZED decision stands —
+		// and it is exactly that decision a peer's opposite outcome contradicts. `theirs` below reads the raw
+		// incoming copy and must NOT go through our lock.
+		const ours = await this.ourOutcome(merged)
 		if (ours !== 'commit' && ours !== 'void') {
 			return
 		}
 		// NOTE: recordOutcome(received) reads the RAW incoming record. Its commit/void-by-majority signal is
-		// verified (countVerifiedCommits re-verifies each commit), but its promise-phase void signal (an NP in
+		// verified (verifiedVoters re-verifies each commit), but its promise-phase void signal (an NP in
 		// received.promises) is NOT verified here — a hostile peer could set this flag spuriously with a forged
 		// NP. This is observational only (settlement is untouched; the flag's consumer is the future
 		// feat-tallynet-hostile-peers); if that ticket ever acts on the flag, verify received's NP first.
@@ -383,10 +401,12 @@ export class TrxParticipant<TTerms, TPayload> {
 	 * A no-op in four cases, each logged: an unknown transaction, one already released (settled), one we
 	 * are not a participant in, and one whose **promise phase is already complete** (principle 3 — no
 	 * abort once every participant has promised). And it is **refused once we ourselves have signed any
-	 * promise** (the atomicity guard): a later `NP` after our `P` would equivocate — `mergeSignature`
-	 * keeps our first face (`P`) at every peer, so those peers would still commit while we voided locally.
-	 * Since `proceed` signs our `P` immediately, a `proceed`-then-`abort` is correctly refused; `abort`
-	 * is only effective on a record seeded without a promise from us. See docs/design.md § Protocol design.
+	 * promise** (the atomicity guard): a later `NP` after our `P` would equivocate, which we never do. Under
+	 * `'first-vote'` `mergeSignature` would keep our first face (`P`) at every peer, so those peers would
+	 * commit while we voided locally; under `'neither'` our `NP` would instead propagate and void a lift that
+	 * was heading to commit — both outcomes are the equivocation this guard exists to prevent. Since `proceed`
+	 * signs our `P` immediately, a `proceed`-then-`abort` is correctly refused; `abort` is only effective on a
+	 * record seeded without a promise from us. See docs/design.md § Protocol design.
 	 */
 	async abort(transactionCode: string): Promise<void> {
 		const record = await this.store.getRecord(transactionCode)
@@ -489,9 +509,12 @@ export class TrxParticipant<TTerms, TPayload> {
 	 * **Promise phase.** The already-have-one check runs **before** verification, and this is SAFE: a
 	 * promise's preimage never depends on the promise set, so every promise is verified immediately. A
 	 * forged promise with no prior entry fails verification and is dropped as `forged` — it is never
-	 * stored, so it can never become the `existing` that shadows a genuine one. The first verified promise
-	 * is authoritative: a genuine second *value* for the same phase is `changed`, a second *face* (P&NP)
-	 * is `equivocation`, both keeping the first.
+	 * stored, so it can never become the entry that shadows a genuine one. A genuine second *value* for the
+	 * same face is `changed` (the first face stands). A second, *opposite* face (P&NP — equivocation) depends
+	 * on the record's `equivocation` rule ({@link equivocationRule}): under `'first-vote'` (legacy) the first
+	 * face stands and the opposite is rejected `equivocation`; under `'neither'` (default) BOTH faces are kept
+	 * in the authoritative set (so every member converges — any `NP` voids the lift the same everywhere). Its
+	 * proof is retained under both rules; a *forged* opposite face is never kept and is always rejected.
 	 *
 	 * **Commit phase.** A commit binds the full promise set, so it cannot be verified until the promise
 	 * phase completes. Verifying before the dedupe is therefore impossible early — and dedupe-before-verify
@@ -513,15 +536,26 @@ export class TrxParticipant<TTerms, TPayload> {
 			return this.mergeCommit(merged, signature, pending ?? [])
 		}
 
-		const existing = merged.promises.find((candidate) => candidate.address === signature.address)
-		if (existing) {
-			if (existing.type === signature.type && existing.value === signature.value) {
+		// Split the lookup by face: under the `'neither'` rule a signer may hold BOTH `P` and `NP` in the
+		// authoritative set, so a same-type lookup must dedupe against the matching face — a plain first-match
+		// would re-find the first face and let a re-delivery append a third entry.
+		const sameType = merged.promises.find((candidate) => candidate.address === signature.address && candidate.type === signature.type)
+		if (sameType) {
+			if (sameType.value === signature.value) {
 				return // identical re-delivery: dedupe silently (idempotent)
 			}
-			if (existing.type !== signature.type) {
-				await this.retainEquivocationProof(merged, existing, signature) // a contradicting face (P&NP): keep both as proof
+			return this.rejectSignature(merged, 'changed') // a second value for the same face: keep the first
+		}
+		const opposite = merged.promises.find((candidate) => candidate.address === signature.address && candidate.type !== signature.type)
+		if (opposite) {
+			// A contradicting face (P&NP). `retainEquivocationProof` verifies the incoming face and reports whether
+			// it kept it. A forged opposite face is never kept, and the first face stands regardless of the rule.
+			const kept = await this.retainEquivocationProof(merged, opposite, signature)
+			if (kept && equivocationRule(merged.method) === 'neither') {
+				merged.promises = [...merged.promises, signature] // keep both faces; any NP still voids at settlement
+				return
 			}
-			return this.rejectSignature(merged, existing.type === signature.type ? 'changed' : 'equivocation')
+			return this.rejectSignature(merged, 'equivocation') // 'first-vote', OR a forged opposite face → first face stands
 		}
 		// A promise's preimage never depends on the promise set, so it verifies the same at any time.
 		if (!(await verifySignature(this.verifier, signature, merged, this.hasher))) {
@@ -575,23 +609,37 @@ export class TrxParticipant<TTerms, TPayload> {
 	 * Promote a commit into the authoritative `commits` set once it verifies against the complete promise
 	 * set. Verification runs **first**; only a verified commit reaches the dedupe/equivocation check, so an
 	 * unverified one can never occupy a voter's slot. A verification failure is `forged`; an identical
-	 * re-delivery is deduped silently; a different value for the same signer is `changed` (same face) or
-	 * `equivocation` (opposite face), keeping the first (earlier) verified face. Used for both an incoming
-	 * complete-phase commit and a pooled commit on drain.
+	 * re-delivery is deduped silently; a different value for the same face is `changed` (the first face
+	 * stands). An opposite face (C&NC — equivocation) depends on the record's `equivocation` rule
+	 * ({@link equivocationRule}): under `'first-vote'` (legacy) the first verified face stands and the opposite
+	 * is rejected `equivocation`; under `'neither'` (default) BOTH faces are kept (the equivocator is then
+	 * excluded from both tallies at settlement, so every member converges). Proof is retained either way. Used
+	 * for both an incoming complete-phase commit and a pooled commit on drain.
 	 */
 	private async promoteCommit(merged: TrxRecord<TTerms, TPayload>, signature: Signature): Promise<void> {
+		// Verify FIRST, so a forged opposite face is dropped as `forged` before any equivocation handling.
 		if (!(await verifySignature(this.verifier, signature, merged, this.hasher))) {
 			return this.rejectSignature(merged, 'forged')
 		}
-		const existing = merged.commits.find((candidate) => candidate.address === signature.address)
-		if (existing) {
-			if (existing.type === signature.type && existing.value === signature.value) {
+		// Split the lookup by face: under the `'neither'` rule a signer may hold BOTH `C` and `NC` in the
+		// authoritative set, so a same-type lookup must dedupe against the matching face — a plain first-match
+		// would re-find the first face and let a re-delivery of the opposite face append a third entry.
+		const sameType = merged.commits.find((candidate) => candidate.address === signature.address && candidate.type === signature.type)
+		if (sameType) {
+			if (sameType.value === signature.value) {
 				return // identical re-delivery: dedupe silently (idempotent)
 			}
-			if (existing.type !== signature.type) {
-				await this.retainEquivocationProof(merged, existing, signature) // a contradicting face (C&NC): keep both as proof
+			return this.rejectSignature(merged, 'changed') // a second value for the same face: keep the first
+		}
+		const opposite = merged.commits.find((candidate) => candidate.address === signature.address && candidate.type !== signature.type)
+		if (opposite) {
+			// A contradicting face (C&NC): `signature` already verified above, so retain BOTH as proof (always kept).
+			await this.retainEquivocationProof(merged, opposite, signature)
+			if (equivocationRule(merged.method) === 'neither') {
+				merged.commits = [...merged.commits, signature] // keep both faces; the equivocator is excluded at settlement
+				return
 			}
-			return this.rejectSignature(merged, existing.type === signature.type ? 'changed' : 'equivocation')
+			return this.rejectSignature(merged, 'equivocation') // 'first-vote' (legacy): the first face stands
 		}
 		merged.commits = [...merged.commits, signature]
 	}
@@ -666,15 +714,19 @@ export class TrxParticipant<TTerms, TPayload> {
 	 * `incoming` (the opposite face) — but only when `incoming` itself VERIFIES (a forged opposite face is not
 	 * proof; the signer never signed it). Pure side state: it is stored in the equivocation proof store, never
 	 * merged into the authoritative sets, never pushed, never digested, so settlement is unchanged. Emits
-	 * `equivocation-proof-kept`. See docs/design.md § Equivocation proof kept.
+	 * `equivocation-proof-kept`. Returns whether the incoming face verified and was kept — the promise branch
+	 * reads it to tell a genuine equivocation (keep both faces under `'neither'`) from a forged opposite face
+	 * (reject, first face stands); the commit caller verifies the incoming face itself and ignores the result.
+	 * See docs/design.md § Equivocation proof kept.
 	 */
-	private async retainEquivocationProof(merged: TrxRecord<TTerms, TPayload>, existing: Signature, incoming: Signature): Promise<void> {
+	private async retainEquivocationProof(merged: TrxRecord<TTerms, TPayload>, existing: Signature, incoming: Signature): Promise<boolean> {
 		if (!(await verifySignature(this.verifier, incoming, merged, this.hasher))) {
-			return // a forged opposite face is not evidence of equivocation
+			return false // a forged opposite face is not evidence of equivocation
 		}
 		await this.store.saveProof(merged.transactionCode, existing)
 		await this.store.saveProof(merged.transactionCode, incoming)
 		this.traceSink({ ...this.traceBase(merged), type: 'equivocation-proof-kept', transactionCode: merged.transactionCode, signer: incoming.address })
+		return true
 	}
 
 	/* ── classify ─────────────────────────────────────────────────────────────────────── */
@@ -710,9 +762,19 @@ export class TrxParticipant<TTerms, TPayload> {
 		const totalWeight = voters.length // the only v1 weighting is distinct-voter: total weight = voter count
 		const { thresholdNum, thresholdDen } = record.method
 		const settles = (count: number): boolean => count * 2 > totalWeight && count * thresholdDen >= thresholdNum * totalWeight
-		const noCommitCount = await this.countVerifiedCommits(record, 'NC', voters)
+		// Tally over the verified voters, EXCLUDING equivocators from both sides. A voter that signs both faces
+		// (possible only under the `'neither'` rule, which keeps both in the authoritative set) is in neither the
+		// commit nor the void count — but its weight STAYS in `totalWeight`, so it can never both drop itself from
+		// a tally and shrink the majority bar. This single path is rule-agnostic: under `'first-vote'` the merge
+		// keeps one face per voter, so `cSet ∩ ncSet = ∅`, the exclusion is vacuous, and the counts equal the old
+		// per-type counts. On an incomplete promise set no `C` is promoted (it waits in the pool), so `cSet` is
+		// empty, `equivocators` is empty, and this behaves exactly as the old `NC`-only count did below.
+		const cSet = await this.verifiedVoters(record, 'C', voters)
+		const ncSet = await this.verifiedVoters(record, 'NC', voters)
+		const equivocators = new Set([...cSet].filter((key) => ncSet.has(key)))
+		const noCommitCount = [...ncSet].filter((key) => !equivocators.has(key)).length
 		if (settles(noCommitCount)) {
-			return 'rejected' // a strict void majority — settles even on an incomplete promise set
+			return 'rejected' // a strict void majority (equivocators excluded) — settles even on an incomplete promise set
 		}
 
 		// ── Promise phase incomplete ──
@@ -736,7 +798,7 @@ export class TrxParticipant<TTerms, TPayload> {
 		}
 
 		// ── Commit phase (every participant has promised; the full promise set is present) ──
-		const commitCount = await this.countVerifiedCommits(record, 'C', voters)
+		const commitCount = [...cSet].filter((key) => !equivocators.has(key)).length // equivocators excluded from the commit side too
 		if (settles(commitCount)) {
 			return 'consensus'
 		}
@@ -763,22 +825,25 @@ export class TrxParticipant<TTerms, TPayload> {
 	}
 
 	/**
-	 * Count distinct voters whose `type` commit signature verifies. A commit (`C`) verifies against the
+	 * The distinct voter keys whose `type` commit signature verifies. A commit (`C`) verifies against the
 	 * record's (now complete) promise set; a void (`NC`) binds only the immutable core (see digest.ts) and
-	 * so verifies independent of the promise set — which is why the void count is meaningful even before the
+	 * so verifies independent of the promise set — which is why the void set is meaningful even before the
 	 * promise phase completes. The merge now admits only already-verified commits into `commits` (an
 	 * unverified out-of-order `C` waits in the side pool, never here; an `NC` promotes on arrival), so this
 	 * re-verification is **defensive** — it cannot admit a forged vote; a signature that somehow fails to
-	 * verify is simply not counted.
+	 * verify is simply not counted. Under the `'neither'` equivocation rule the authoritative set may hold
+	 * BOTH faces for one voter (a `C` and an `NC`); that voter then appears in both this set for `'C'` and the
+	 * one for `'NC'`, and {@link getRecordState} excludes the intersection (the equivocators) from both tallies.
 	 */
-	private async countVerifiedCommits(
+	private async verifiedVoters(
 		record: TrxRecord<TTerms, TPayload>,
 		type: 'C' | 'NC',
 		voters: DependentMember[],
-	): Promise<number> {
-		// NOTE: re-verifies every commit on each classification pass, and getRecordState runs in a loop.
-		// Fine at lift scale (a handful of voters); if voter sets ever grow large, cache verification
-		// per (record promise-set, signature) for `C`, and per (record core, signature) for `NC`.
+	): Promise<Set<string>> {
+		// NOTE: re-verifies every commit on each classification pass, and getRecordState runs in a loop; under
+		// `'neither'` a voter can carry two faces, so an equivocating voter is verified once in the `C` pass and
+		// once in the `NC` pass. Fine at lift scale (a handful of voters); if voter sets ever grow large, cache
+		// verification per (record promise-set, signature) for `C`, and per (record core, signature) for `NC`.
 		const voterKeys = new Set(voters.map((member) => member.address.key))
 		const counted = new Set<string>()
 		for (const signature of record.commits) {
@@ -789,7 +854,7 @@ export class TrxParticipant<TTerms, TPayload> {
 				counted.add(signature.address)
 			}
 		}
-		return counted.size
+		return counted
 	}
 
 	/* ── act ──────────────────────────────────────────────────────────────────────────── */
@@ -916,7 +981,14 @@ export class TrxParticipant<TTerms, TPayload> {
 			this.log('tallynet consensus: release threw on transaction %s; flag left unset, will retry: %o', transactionCode, error)
 			throw error
 		}
-		await this.store.setReleased(transactionCode)
+		// NOTE: tripwire — residual race under the 'neither' equivocation rule. A node can finalize (release)
+		// on a commit majority BEFORE an equivocator's opposite face propagates to it. Once both faces reach a
+		// node it excludes the equivocator and the steady state is consistent, but a node that released first
+		// keeps its decision (locked below via setReleased(success); outcome()/ourOutcome read it). That residual
+		// split is contained, detected (detectContradiction), and attributed (retained proof). Single-equivocator
+		// resistance where remote harm matters comes from SIZING the method (more voters / higher threshold so no
+		// one voter is pivotal), measured by tallysim-hostile-experiment-and-findings — not from blocking release.
+		await this.store.setReleased(transactionCode, success)
 		this.traceSink({ ...this.traceBase(record), type: 'resources-released', transactionCode, success })
 	}
 
@@ -962,7 +1034,7 @@ export class TrxParticipant<TTerms, TPayload> {
 			return
 		}
 		// NOTE: one extra classification per update (recordOutcome re-verifies commits). Fine at lift
-		// scale; if voter sets grow, cache verification (see countVerifiedCommits NOTE).
+		// scale; if voter sets grow, cache verification (see verifiedVoters NOTE).
 		const settled = (await this.recordOutcome(record)) !== 'pending'
 		if (settled || (await this.store.isReleased(record.transactionCode))) {
 			this.clearRecoveryState(record.transactionCode)

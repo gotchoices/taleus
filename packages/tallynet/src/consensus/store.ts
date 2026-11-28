@@ -35,8 +35,21 @@ export interface TrxStore<TTerms, TPayload> {
 	savePeerRecord(transactionCode: string, address: string, record: TrxRecord<TTerms, TPayload>): Promise<void>
 	/** Whether resources for `transactionCode` have been released — the release-once flag. */
 	isReleased(transactionCode: string): Promise<boolean>
-	/** Mark `transactionCode`'s resources released, idempotent across restarts. */
-	setReleased(transactionCode: string): Promise<void>
+	/**
+	 * Mark `transactionCode`'s resources released and record WHICH way it settled (`success` true → `'commit'`,
+	 * false → `'void'`), idempotent across restarts (first writer wins — a release is terminal). The recorded
+	 * decision is the node's FINALIZED outcome: once released it is authoritative, so a later-arriving
+	 * equivocation face cannot flip what the node computed and already acted on. See {@link getReleaseDecision}
+	 * and `ourOutcome` in `participant.ts`.
+	 */
+	setReleased(transactionCode: string, success: boolean): Promise<void>
+	/**
+	 * The release decision stored for `transactionCode`: `'commit'` / `'void'` once released, `undefined` when
+	 * not released. The node's finalized outcome, locked against later re-classification (the equivocation
+	 * late-veto fix): under the `'neither'` rule a node can reach a commit majority and release BEFORE an
+	 * equivocator's `NC` arrives; keeping that second face would otherwise re-classify its computed outcome.
+	 */
+	getReleaseDecision(transactionCode: string): Promise<'commit' | 'void' | undefined>
 	/**
 	 * The pending-commit **side pool** for `transactionCode`: commit-phase signatures that arrived before
 	 * the promise phase was complete and so could not yet be verified. They are held out-of-band here —
@@ -107,7 +120,8 @@ export interface MemoryTrxStoreOptions {
 export class MemoryTrxStore<TTerms, TPayload> implements TrxStore<TTerms, TPayload> {
 	private readonly records = new Map<string, TrxRecord<TTerms, TPayload>>()
 	private readonly peerRecords = new Map<string, TrxRecord<TTerms, TPayload>>()
-	private readonly released = new Set<string>()
+	/** transactionCode → the finalized release decision (`'commit'`/`'void'`); presence IS the release-once flag. */
+	private readonly released = new Map<string, 'commit' | 'void'>()
 	// NOTE: like every map here, this is never pruned — a committed/voted lift drains its pool to empty, but
 	// an NP-voided lift (promise phase never completes) leaves its pre-promise pool undrained. Bounded and
 	// tiny in memory; when durable-store cleanup of terminal transactions lands, prune this alongside records.
@@ -151,9 +165,16 @@ export class MemoryTrxStore<TTerms, TPayload> implements TrxStore<TTerms, TPaylo
 		return Promise.resolve(this.released.has(transactionCode))
 	}
 
-	setReleased(transactionCode: string): Promise<void> {
-		this.released.add(transactionCode)
+	setReleased(transactionCode: string, success: boolean): Promise<void> {
+		// First writer wins: a release is terminal, so never overwrite the decision a prior release recorded.
+		if (!this.released.has(transactionCode)) {
+			this.released.set(transactionCode, success ? 'commit' : 'void')
+		}
 		return Promise.resolve()
+	}
+
+	getReleaseDecision(transactionCode: string): Promise<'commit' | 'void' | undefined> {
+		return Promise.resolve(this.released.get(transactionCode))
 	}
 
 	getPendingCommits(transactionCode: string): Promise<Signature[]> {
