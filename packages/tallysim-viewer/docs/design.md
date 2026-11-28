@@ -258,8 +258,8 @@ per iteration — too heavy for the main thread at thousands of nodes. So:
 
 - **Top bar.** Left to right: the **world name** (the loaded network's `meta.generator` in phase 1; "TallySim
   Viewer" before a load) and a **`Recorded`** badge shown whenever a trace with ≥1 session is loaded; an
-  **Open ▾** menu (Samples / Recent — empty submenus held for `tallysim-viewer-samples-open` — and Choose
-  file(s)…, the only wired Open action in phase 1); a **Save ▾** menu (Setup / State disabled with "Phase 4.";
+  **Open ▾** menu (**Samples** — the four bundled traces; **Recent** — an empty submenu held for a later
+  ticket; and Choose file(s)…); a **Save ▾** menu (Setup / State disabled with "Phase 4.";
   Network / Output, below); the **mode tabs**; a **Help (?)** button; the theme toggle. The menus are built by a
   small `createMenu` helper whose items are rebuilt on each open (so Save enablement is always live); a single
   `document`-level click listener, added **once at mount**, closes any open menu on an outside click.
@@ -273,13 +273,13 @@ per iteration — too heavy for the main thread at thousands of nodes. So:
   **transport**: the plain-English narration line for the current head event, the `[|<] [<] [Play] [>] [>|]`
   controls (step by message, jump by phase) + a speed select, a **phase-segmented timeline** (search | promise |
   vote | settle), and the collapsible event log — all built by `replay/controls.ts`. In phase 1 the task panel
-  houses the network summary, the Find-entity box and the **five-step payment walkthrough** (the controller drives
+  houses the network summary and the **five-step payment walkthrough** (the controller drives
   both the task-panel steps and the bottom bar off one clock). The **inspector** shows `core/inspector.ts`'s derived
   content for the pinned entity or tally — what it is, its role in the payment, per-tally Balances rows, and a timed
   "what happened to it" list — re-derived each frame at the head so a scrub updates it live (future events never
   appear); nothing pinned shows a neutral empty state. It is driven by the replay controller's **selection bus** (see
-  § Replay tier). The remaining transitional home carries a seam comment naming the later ticket that relocates it
-  (the Find-entity box moves to the graph toolbar). **Experiments** keeps its own two-region layout (sweep pickers +
+  § Replay tier). (The Find-entity box, a transitional tenant of this panel, now lives in the top-left view
+  toolbar — see § Camera controls.) **Experiments** keeps its own two-region layout (sweep pickers +
   chart).
 - **Legend panel** (over the graph, bottom-left): a small panel `replay/controls.ts` drives off the same clock,
   listing **only the encodings currently on screen** — the rows `core/legend.ts`'s `deriveLegend` returns for the
@@ -338,8 +338,8 @@ per iteration — too heavy for the main thread at thousands of nodes. So:
   that form is revealed; Save ▸ Output is enabled by any loaded trace.
 - **Live tier retained, reached from the start card.** The in-browser live-run form is **not** deleted — it is
   kept mounted but hidden (there is no simulation service in phase 1, so the viewer is replay-only). The old
-  `File | Live-run` source sub-tab chrome is gone; `tallysim-viewer-samples-open` reveals the unchanged form from
-  the start card's "Build a network and pay" option.
+  `File | Live-run` source sub-tab chrome is gone; the start card's "Build a network and pay" option reveals the
+  unchanged form.
 - **Help** toggles an overlay (close button + click-backdrop-to-close) **filled** with the full keyboard/mouse
   control table and the complete legend — every channel/variant the viewer can draw, always listed (`app/help-
   content.ts`'s `buildHelpContent`, rebuilt on every theme switch by `applyTheme`). This is static reference
@@ -397,8 +397,8 @@ three call `setPinned`, which stores the selection and repaints. The consumer is
 pinned entity's history live (pin-survives-scrub) and future events never appear. A what-happened line and an
 event-log line share the one seek path (`jumpToTimeAndPin`), so clicking either is as correct backward as forward.
 This closes the event-log *"clicking a line … selects the entities involved"* seam (ux.md § Stepping). `clearPinned`
-(exposed on the `ReplayControls` handle) returns to the neutral empty state — the hook the camera ticket's page-wide
-`Esc` key calls, so it clears selection without re-plumbing the bus.
+(exposed on the `ReplayControls` handle) returns to the neutral empty state — the hook the shell's page-wide
+`Esc` key (§ Camera controls) calls, so it clears selection without re-plumbing the bus.
 
 ### Precise edge lighting via de-anonymisation
 
@@ -425,7 +425,7 @@ breadth-first distance from the payer (payer = hop 0 → the first step; a searc
 hop ≥ 6 clamps to the last step; a graph-unreachable entity is left unkeyed and rests neutral). This replaces the
 old round-lit ramp: **colour means distance-from-payer, not search rounds**. The `colourBy` input gates only this
 fill — `'hops'` fills, every other mode (`'payment-state'`, `'profile'`, `'balance'`) rests the fill neutral and
-lets the consensus layer be the only colour; Phase C's legend dropdown owns the live selection. Each node also
+lets the consensus layer be the only colour; the legend's Colour-by dropdown owns the live selection. Each node also
 carries, as plain names the render tier draws and colours, one **role ring** (precedence
 payer > recipient > fault > offline > slow > voter) and zero or more **vote badges** (`C`/`V`/`!`/`↓`) — so the
 old recolour-by-sleeping/late fills are now `offline`/`slow` rings, and colour is never the sole channel (every
@@ -520,7 +520,7 @@ picker**; picking one rebinds that session's timeline and lift.
 
 **The voter model** (`timeline.ts` → `routes.ts`/`paint.ts` → `controls.ts`). On top of the sign-and-settle
 animation, the reducer classifies each `voter-vote` and records three member sets, all from the consensus
-events the prerequisite milestone added:
+trace events:
 
 - **Voters, participant vs referee.** A `voter-vote` key is a `participant` when it resolves to a route entity
   (drawn as that route node, with its `C`/`NC` vote) and a `referee` when it does not. An off-route referee is
@@ -606,7 +606,7 @@ The panel defines a `LiveRunHost` the shell implements (`renderNetwork` draws a 
 the view to wire click-to-pick onto; `mountReplay`/`mountDisabledReplay` swap the replay panel; `palette` hands
 over the theme; `setSaveableOutput`/`setSaveableNetwork` report the run's trace / the generated network to the
 shell's Save menu). The live form is **kept mounted but hidden** in phase 1 (the viewer is replay-only until a
-simulation service exists); `tallysim-viewer-samples-open` reveals it from the start card. It feeds the one
+simulation service exists); the start card's "Build a network and pay" option reveals it. It feeds the one
 shared graph view and replay panel, so a theme toggle re-palettes a live run for free (the picked
 payer/recipient marks re-theme with it). Click-to-pick writes into number `from`/`to` inputs that are the
 **source of truth** (the editable fallback when WebGL or clicking is unavailable); Run reads them. **Cancel** is
