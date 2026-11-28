@@ -388,7 +388,7 @@ export function mountReplayControls(params: {
 		}
 		const note = document.createElement('div')
 		note.className = 'tsv-replay-note'
-		note.textContent = 'Exact route path is not recorded in the trace format — showing finder and time only.'
+		note.textContent = 'Exact path is not recorded in the trace format — showing finder and time only.'
 		container.append(note)
 	}
 
@@ -453,7 +453,7 @@ export function mountReplayControls(params: {
 		if (markerCount > 1) {
 			const note = document.createElement('div')
 			note.className = 'tsv-replay-note'
-			note.textContent = `${markerCount - 1} other discovery plan${markerCount - 1 === 1 ? '' : 's'} found — markers only (exact path not recorded).`
+			note.textContent = `${markerCount - 1} other path${markerCount - 1 === 1 ? '' : 's'} found — markers only (exact path not recorded).`
 			container.append(note)
 		}
 	}
@@ -478,8 +478,8 @@ export function mountReplayControls(params: {
 			box.append(ul)
 		}
 		if (summary.refereeOnlyCount > 0) {
-			// The format carries no place for off-route referees (see the design doc's gap) — counted, not drawn.
-			box.append(voterLine(`+${summary.refereeOnlyCount} referee-only voter${summary.refereeOnlyCount === 1 ? '' : 's'} (stacked)`))
+			// The format carries no place for off-path referees (see the design doc's gap) — counted, not drawn.
+			box.append(voterLine(`+${summary.refereeOnlyCount} off-path voter${summary.refereeOnlyCount === 1 ? '' : 's'} (stacked)`))
 		}
 		if (summary.pulled.length > 0) {
 			box.append(voterLine(`recovered by pull: ${summary.pulled.join(', ')}`))
@@ -604,7 +604,7 @@ function sessionPicker(sessions: readonly TraceQueryEntry[]): {
 	colourLabel.className = 'tsv-replay-colour'
 	const colour = document.createElement('input')
 	colour.type = 'checkbox'
-	colourLabel.append(colour, document.createTextNode(' colour by session'))
+	colourLabel.append(colour, document.createTextNode(' colour by payment'))
 
 	container.append(select, colourLabel)
 	return { container, select, colour }
@@ -620,10 +620,10 @@ function foundStateLabel(state: SessionFoundState): string {
 			return 'Searching…'
 		}
 		case 'no-route': {
-			return 'No route found'
+			return 'No path found'
 		}
 		case 'found': {
-			return `Found ${state.count} route${state.count === 1 ? '' : 's'}`
+			return `Found ${state.count} path${state.count === 1 ? '' : 's'}`
 		}
 	}
 }
@@ -633,22 +633,22 @@ function routeLabel(route: ReturnType<typeof reconstructRoute>, index: number): 
 	switch (route.kind) {
 		case 'path':
 		case 'loop': {
-			const kind = route.kind === 'loop' ? 'loop' : 'route'
+			const kind = route.kind === 'loop' ? 'loop' : 'path'
 			const terms = route.terms === undefined ? '' : ` — terms ${summariseTerms(route.terms)}`
 			return `${kind} ${index + 1}: ${route.hops} hop${route.hops === 1 ? '' : 's'}${terms}`
 		}
 		case 'empty': {
-			return `route ${index + 1}: (empty)`
+			return `path ${index + 1}: (empty)`
 		}
 		case 'decode-failed': {
-			return `route ${index + 1}: (decode failed)`
+			return `path ${index + 1}: (decode failed)`
 		}
 	}
 }
 
 /** The label for the settled lift's route item: `route`/`loop`, hop count, and the outcome badge word. */
 function liftRouteLabel(route: LiftRoute, outcome: LiftOutcome): string {
-	const kind = route.kind === 'loop' ? 'loop' : 'route'
+	const kind = route.kind === 'loop' ? 'loop' : 'path'
 	return `${kind}: ${route.hops} hop${route.hops === 1 ? '' : 's'} — ${outcomeWord(outcome)}`
 }
 

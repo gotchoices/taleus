@@ -67,6 +67,17 @@ export interface LiveRunHost {
 	mountDisabledReplay(): void
 	/** The shell's active palette (kept per the host contract; the shell re-palettes the view/replay itself). */
 	palette(): Palette
+	/**
+	 * Report the saveable **output** for a finished run — a closure that downloads a byte-compatible trace — or
+	 * `undefined` to clear it. The shell wires this to the top-bar Save ▸ Output item (the live panel no longer
+	 * owns a Download button).
+	 */
+	setSaveableOutput(fn: (() => void) | undefined): void
+	/**
+	 * Report the saveable **network** for a generated network — a closure that downloads the kept snapshot as one
+	 * NDJSON `network` line — or `undefined` to clear it. The shell wires this to the top-bar Save ▸ Network item.
+	 */
+	setSaveableNetwork(fn: (() => void) | undefined): void
 }
 
 /** The mounted live-run panel handle. */
@@ -89,7 +100,7 @@ interface ParamSpec {
 /** The generator-specific numeric params, keyed by the exact `tallysim` generator param names. */
 const GENERATOR_PARAMS: Record<GeneratorId, readonly ParamSpec[]> = {
 	uniform: [{ key: 'meanDegree', label: 'mean degree', value: 4, min: 0, step: 0.5 }],
-	'scale-free': [{ key: 'edgesPerNode', label: 'edges per node', value: 2, min: 1, step: 1 }],
+	'scale-free': [{ key: 'edgesPerNode', label: 'tallies per entity', value: 2, min: 1, step: 1 }],
 	clustered: [
 		{ key: 'communityCount', label: 'communities', value: 4, min: 1, step: 1 },
 		{ key: 'meanIntraDegree', label: 'mean intra-degree', value: 4, min: 0, step: 0.5 },
@@ -218,10 +229,8 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	let runQuerySpec: QuerySpec | undefined
 	/** The index being built from the current run's streamed events (header → events → done). */
 	let runIndex: TraceIndexBuilder | undefined
-	/** Which picked slot a node click fills next (toggles payer → payee → payer …). */
+	/** Which picked slot a node click fills next (toggles payer → recipient → payer …). */
 	let pickTarget: 'from' | 'to' = 'from'
-	/** The last completed run, kept for download (header + kept snapshot + recorded events). */
-	let lastRun: { header: TraceHeader; snapshot: TraceNetworkSnapshot; events: readonly TraceEvent[] } | undefined
 
 	// ── DOM ──
 	host.textContent = ''
@@ -262,8 +271,8 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 
 	const amountField = numberField('amount', 1, { min: 0, step: 1 })
 	const depthField = numberField('depth', 6, { min: 1, step: 1 })
-	const fromField = numberField('payer (from)', undefined, { min: 0, step: 1 })
-	const toField = numberField('payee (to)', undefined, { min: 0, step: 1 })
+	const fromField = numberField('payer', undefined, { min: 0, step: 1 })
+	const toField = numberField('recipient', undefined, { min: 0, step: 1 })
 	const fromInput = fromField.input
 	const toInput = toField.input
 
@@ -275,8 +284,9 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	const generateButton = buttonEl('Generate')
 	const runButton = buttonEl('Run')
 	const cancelButton = buttonEl('Cancel')
-	const downloadButton = buttonEl('Download trace')
-	buttons.append(generateButton, runButton, cancelButton, downloadButton)
+	// No Download button here — a finished run / generated network reports its saveable to the shell, which
+	// exposes them through the top-bar Save ▸ Output / Save ▸ Network menu (see the LiveRunHost callbacks).
+	buttons.append(generateButton, runButton, cancelButton)
 
 	const statusEl = document.createElement('div')
 	statusEl.className = 'tsv-live-status'
@@ -302,7 +312,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		sectionLabel('Budget (optional)'),
 		initialBudgetField.row,
 		perHopBudgetField.row,
-		sectionLabel('Query'),
+		sectionLabel('Payment'),
 		amountField.row,
 		depthField.row,
 		fromField.row,
@@ -471,7 +481,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	function syncPicked(): void {
 		const { from, to } = readPicked()
 		view?.setPicked(from !== undefined ? entityName(from) : undefined, to !== undefined ? entityName(to) : undefined)
-		readout.textContent = `payer ${from ?? '—'} → payee ${to ?? '—'}`
+		readout.textContent = `payer ${from ?? '—'} → recipient ${to ?? '—'}`
 		updateButtons()
 	}
 
@@ -561,7 +571,10 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 			view.onNodeClick(pick)
 			syncPicked()
 		}
-		setStatus('Network ready. Pick a payer and a payee, then Run.')
+		// A freshly-generated network can be saved as one NDJSON `network` line (the kept snapshot verbatim).
+		const snapshot = message.snapshot
+		liveHost.setSaveableNetwork(() => downloadNetwork(snapshot))
+		setStatus('Network ready. Pick a payer and a recipient, then Run.')
 		updateButtons()
 	}
 
@@ -593,21 +606,23 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 			// A degenerate run emitted zero events (e.g. < 2 entities / an edge-less net): nothing to animate.
 			liveHost.mountDisabledReplay()
 		}
-		lastRun = { header: index.header, snapshot: keptSnapshot, events: index.allEvents() }
+		const run = { header: index.header, snapshot: keptSnapshot, events: index.allEvents() }
+		// Save ▸ Output downloads this finished run as a byte-compatible trace.
+		liveHost.setSaveableOutput(() => downloadTrace(run))
 		setStatus(doneStatus(message, query))
 		updateButtons()
 	}
 
-	/** The terse per-run status: a self-payment loop, a not-found, or a route count. */
+	/** The terse per-run status: a self-payment loop, a not-found, or a path count. */
 	function doneStatus(message: Extract<WorkerToMain, { type: 'done' }>, query: QuerySpec): string {
 		const count = message.routes.length
 		if (query.from === query.to) {
-			return `Self-payment loop: ${count} route${count === 1 ? '' : 's'}.`
+			return `Self-payment loop: ${count} path${count === 1 ? '' : 's'}.`
 		}
 		if (!message.found || count === 0) {
-			return 'No route found.'
+			return 'No path found.'
 		}
-		return `Found ${count} route${count === 1 ? '' : 's'}.`
+		return `Found ${count} path${count === 1 ? '' : 's'}.`
 	}
 
 	function onError(message: Extract<WorkerToMain, { type: 'error' }>): void {
@@ -681,26 +696,30 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		updateButtons()
 	}
 
-	function onDownload(): void {
-		if (lastRun === undefined) {
-			return
-		}
-		// Reuse the kept snapshot (byte-identical to the worker's) so a reload via the File tab animates identically.
-		const text =
-			[
-				serializeTraceLine(lastRun.header),
-				serializeTraceLine(lastRun.snapshot),
-				...lastRun.events.map((event) => serializeTraceLine({ kind: 'event', event })),
-			].join('\n') + '\n'
+	/** Download `text` as a named NDJSON file (one Blob + anchor click; revoked right after). */
+	function downloadNdjson(fileName: string, text: string): void {
 		const blob = new Blob([text], { type: 'application/x-ndjson' })
 		const url = URL.createObjectURL(blob)
 		const anchor = document.createElement('a')
 		anchor.href = url
-		anchor.download = 'live-run.ndjson'
+		anchor.download = fileName
 		anchor.click()
 		// NOTE: revoke is synchronous after click() — fine in the Chrome dev target; if a browser is ever seen
 		// aborting the download, defer the revoke (e.g. setTimeout) until after the download has started.
 		URL.revokeObjectURL(url)
+	}
+
+	/** Serialise a finished run to a byte-compatible NDJSON trace (header + kept snapshot + recorded events). */
+	function downloadTrace(run: { header: TraceHeader; snapshot: TraceNetworkSnapshot; events: readonly TraceEvent[] }): void {
+		// Reuse the kept snapshot (byte-identical to the worker's) so a reload via Open replays identically.
+		const text =
+			[serializeTraceLine(run.header), serializeTraceLine(run.snapshot), ...run.events.map((event) => serializeTraceLine({ kind: 'event', event }))].join('\n') + '\n'
+		downloadNdjson('live-run.ndjson', text)
+	}
+
+	/** Serialise a generated network to one NDJSON `network` line (the snapshot-only Save ▸ Network format). */
+	function downloadNetwork(snapshot: TraceNetworkSnapshot): void {
+		downloadNdjson('network.ndjson', serializeTraceLine(snapshot) + '\n')
 	}
 
 	/** Enable/disable the buttons from the current phase + pick state. */
@@ -712,7 +731,6 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		generateButton.disabled = !ready || generating || running
 		runButton.disabled = !ready || !generated || running || from === undefined || to === undefined
 		cancelButton.disabled = !ready || !running
-		downloadButton.disabled = lastRun === undefined
 	}
 
 	// ── Invalidation ──
@@ -723,10 +741,14 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		updateButtons()
 	}
 
-	/** The shell replaced the drawn view (a file/sample load): drop our stale view reference, force re-Generate. */
+	/** The shell replaced the drawn view (a file/sample load): drop our stale view + saveables, force re-Generate. */
 	function invalidate(): void {
 		generated = false
 		view = undefined
+		// Our generated network / finished run no longer matches what is on screen — clear both saveables so the
+		// shell's Save menu does not offer a stale live network/output under a file the user just opened.
+		liveHost.setSaveableOutput(undefined)
+		liveHost.setSaveableNetwork(undefined)
 		updateButtons()
 	}
 
@@ -746,7 +768,6 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	generateButton.addEventListener('click', onGenerate)
 	runButton.addEventListener('click', onRun)
 	cancelButton.addEventListener('click', onCancel)
-	downloadButton.addEventListener('click', onDownload)
 
 	// ── Init ──
 	rebuildGenParams()

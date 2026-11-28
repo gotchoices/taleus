@@ -10,10 +10,11 @@ What the user sees and does (modes, screens, legends, phased change list): [ux.m
 
 This document is the canonical design and grows one ticket at a time. It currently covers the **core tier**
 — the platform-neutral, headlessly-tested logic that loads and interprets a recorded run — the **graph tier**
-(the `graphology` model, the seeded worker layout, and the `sigma` renderer), the **app shell** (a `Graph |
-Sweep` view-mode toggle over: load a network, draw it, search it, switch theme), the **replay tier** (the
-transport that plays a payment search across the graph), the **sweeps view** (parameter-sweep charts), the
-**live-run tier** (generate + search a network in the browser), and the settled **stack decision**.
+(the `graphology` model, the seeded worker layout, and the `sigma` renderer), the **app shell** (the top bar —
+world name + `Recorded` badge, Open/Save menus, the `One payment | Long run | Experiments` mode tabs, Help and
+theme — over a five-region graph layout and a separate Experiments layout), the **replay tier** (the transport
+that plays a payment search across the graph), the **sweeps view** (parameter-sweep charts), the **live-run
+tier** (generate + search a network in the browser), and the settled **stack decision**.
 
 Read first: [`packages/tallysim/docs/design.md`](../../tallysim/docs/design.md) (the simulator whose output
 this viewer reads — especially its *Trace & replay format* and *Discovery simulation* sections) and
@@ -173,19 +174,58 @@ per iteration — too heavy for the main thread at thousands of nodes. So:
 
 ## App shell (`src/app/`)
 
-`shell.ts`'s `mountShell` builds a top bar (title + theme toggle), a left control panel, and the graph
-container, and owns the one data path this tier needs: **load a network → draw it → search it**.
+`shell.ts`'s `mountShell` builds the **top bar**, a fixed **five-region graph layout**, and a separate
+**Experiments layout**, and owns the one data path this tier needs: **load a network → draw it → search it**.
 
-- **Source.** A picked file is read as text and handed to `indexTrace` (wrapping `parseTrace`) inside a
-  `try/catch`; a version/format error surfaces in the panel's status area, never the console. A "Load sample"
-  button materialises a ~3000-node scale-free network in-page (`sample-network.ts`) so the view can be
-  exercised without a trace file. Either way the shell tears down any prior view/worker, builds the graph,
-  mounts the renderer, and starts the seeded layout with `network.meta.seed`.
+- **Top bar.** Left to right: the **world name** (the loaded network's `meta.generator` in phase 1; "TallySim
+  Viewer" before a load) and a **`Recorded`** badge shown whenever a trace with ≥1 session is loaded; an
+  **Open ▾** menu (Samples / Recent — empty submenus held for `tallysim-viewer-samples-open` — and Choose
+  file(s)…, the only wired Open action in phase 1); a **Save ▾** menu (Setup / State disabled with "Phase 4.";
+  Network / Output, below); the **mode tabs**; a **Help (?)** button; the theme toggle. The menus are built by a
+  small `createMenu` helper whose items are rebuilt on each open (so Save enablement is always live); a single
+  `document`-level click listener, added **once at mount**, closes any open menu on an outside click.
+- **Mode tabs** (`One payment | Long run | Experiments`) replace the old `Graph | Sweep` toggle. **One payment**
+  (default) shows the graph + replay view; **Experiments** shows the sweep view (re-fitting the chart on show —
+  uPlot measures 0×0 while hidden); **Long run** is a disabled, inert tab (hint "Needs a world with trading
+  (phase 6)."), never activated by click or keyboard.
+- **Five-region graph layout** (graph modes only): a CSS grid of a **task panel** (left, 300px), the **graph**
+  (centre), a collapsible **inspector** (right, 320px; its collapsed state is remembered in `localStorage`, same
+  pattern as `theme.ts`), and a full-width **bottom bar** under the three. In phase 1 the task panel
+  transitionally houses the network summary, the Find-entity box, the replay transport and the (transitional)
+  Load-sample button; the inspector and bottom bar are genuinely-empty slots. Each transitional home carries a
+  seam comment naming the later ticket that fills/relocates it (`tallysim-viewer-task-bottom`,
+  `tallysim-viewer-inspector-camera`, `tallysim-viewer-samples-open`). **Experiments** keeps its own two-region
+  layout (sweep pickers + chart).
+- **Open / load.** Open ▸ Choose file(s)… triggers a hidden file input; the picked file is read as text, threaded
+  with its **name** into `loadTraceText(fileName, text)`, and handed to `indexTrace` (wrapping `parseTrace`)
+  inside a `try/catch`. A version/format error surfaces in a **banner** under the top bar, by file name, never
+  the console — and because parsing happens **before** any teardown, a bad file leaves the prior view intact. A
+  transitional "Load sample" button still materialises a ~3000-entity scale-free network in-page
+  (`sample-network.ts`); `tallysim-viewer-samples-open` removes it. Either way the shell tears down any prior
+  view/worker, builds the graph, mounts the renderer, and starts the seeded layout with `network.meta.seed`.
+- **Save.** The shell holds two closures — `saveOutput` and `saveNetwork` — and the Save menu enables Network /
+  Output iff the matching closure is set (disabled otherwise, with a reason). A loaded trace sets `saveOutput` to
+  re-emit its exact text (Save ▸ Output) and has no live network. The **live tier** reports both saveables
+  through two `LiveRunHost` callbacks — `setSaveableOutput` (a byte-compatible trace, on run `done`) and
+  `setSaveableNetwork` (the kept snapshot as one NDJSON `network` line, on a generated network) — and clears both
+  on `invalidate()`. In phase 1 the live form is hidden, so Save ▸ Network is effectively always disabled until
+  that form is revealed; Save ▸ Output is enabled by any loaded trace.
+- **Live tier retained, reached from the start card.** The in-browser live-run form is **not** deleted — it is
+  kept mounted but hidden (there is no simulation service in phase 1, so the viewer is replay-only). The old
+  `File | Live-run` source sub-tab chrome is gone; `tallysim-viewer-samples-open` reveals the unchanged form from
+  the start card's "Build a network and pay" option.
+- **Help** toggles an empty overlay (close button + click-backdrop-to-close); `tallysim-viewer-visual-legend`
+  fills it with the controls table + legend, and `tallysim-viewer-inspector-camera` adds the page-wide `?`/`Esc`
+  keys.
+- **One-primary-button rule.** A shell-level `setPrimary` clears the filled `.tsv-primary` style from every other
+  button and sets it on one — so exactly one primary action is ever visible. Phase 1 marks the transitional Load
+  sample button; the start-card primary arrives with `tallysim-viewer-samples-open`. House rule: every control
+  has a `title`; every disabled control's `title` says why and what enables it.
 - **Search** highlights and centres a node by the entity id typed (a `false` return shows a "not found" hint).
 - **Theme** toggles light/dark: `storeTheme` + chrome CSS variables + the renderer's `setPalette` — **no layout
   recompute**, because positions are theme-independent.
 - `styles.ts` is a CSS **string** injected via a `<style>` element (a `.css` import would need a module `.d.ts`
-  shim under `NodeNext`). The live-run and sweep source tabs are marked with seam comments for later tickets.
+  shim under `NodeNext`).
 
 ## Replay tier (`src/replay/`)
 
@@ -345,7 +385,7 @@ as its observable consequence (pull-recovered vs stuck-pending), not as a per-me
 ## Live-run tier (`src/live/`)
 
 The live-run tier **runs a payment search in the browser** instead of loading a recorded one: a developer picks
-a generator and params, generates a network, clicks a payer and a payee, runs the real `tallynet` discovery
+a generator and params, generates a network, clicks a payer and a recipient, runs the real `tallynet` discovery
 search, watches it animate, and downloads the run as a trace. It is the tier that finally lights up the **full**
 found-routes list (exact-path isolate-on-select) — closing the loop the Replay tier's *trace-format gap* left
 open (see § Found routes — and the trace-format gap), because the live source *drives* the search and so holds
@@ -388,29 +428,32 @@ build an index.
 The live path reuses the trace machinery end-to-end: `buildTraceHeader` + `makeNetworkSnapshot` +
 `serializeTraceLine` produce the same `header`/`network`/`event` lines the CLI writes, and the panel feeds the
 streamed events into the **same** `trace-index → timeline → paint → replay` path a file load uses (via the
-incremental `TraceIndexBuilder`). So a finished live run animates through the identical replay, and **Download
-trace** emits a byte-compatible NDJSON trace (reusing the kept snapshot verbatim) that, reloaded via the File
-tab, replays identically — it replays the *recorded* events, it never re-runs the search.
+incremental `TraceIndexBuilder`). So a finished live run animates through the identical replay, and **Save ▸
+Output** (routed through the shell's top-bar Save menu — the panel no longer owns a Download button) emits a
+byte-compatible NDJSON trace (reusing the kept snapshot verbatim) that, reloaded via Open, replays identically —
+it replays the *recorded* events, it never re-runs the search. A generated network is likewise saveable on its
+own via **Save ▸ Network** (the kept snapshot as a single NDJSON `network` line).
 
 ### The panel and the shell (host contract)
 
 `controls.ts` owns the worker and the form; it does **not** own the graph or the replay panel — the shell does.
 The panel defines a `LiveRunHost` the shell implements (`renderNetwork` draws a generated network and returns
 the view to wire click-to-pick onto; `mountReplay`/`mountDisabledReplay` swap the replay panel; `palette` hands
-over the theme), and the shell's Source section gains a **File | Live-run** tab toggle over the two sub-panels.
-Both source paths feed the one shared graph view and replay panel, so a theme toggle re-palettes a live run for
-free (the picked payer/payee marks re-theme with it). Click-to-pick writes into number `from`/`to` inputs that
-are the **source of truth** (the editable fallback when WebGL or clicking is unavailable); Run reads them.
-**Cancel** is a hard `Worker.terminate()` + a fresh worker (which loses the kept network), followed by a
-**silent** re-generate that refreshes the worker's network scope without re-drawing — so the graph and the
-picks survive a cancel.
+over the theme; `setSaveableOutput`/`setSaveableNetwork` report the run's trace / the generated network to the
+shell's Save menu). The live form is **kept mounted but hidden** in phase 1 (the viewer is replay-only until a
+simulation service exists); `tallysim-viewer-samples-open` reveals it from the start card. It feeds the one
+shared graph view and replay panel, so a theme toggle re-palettes a live run for free (the picked
+payer/recipient marks re-theme with it). Click-to-pick writes into number `from`/`to` inputs that are the
+**source of truth** (the editable fallback when WebGL or clicking is unavailable); Run reads them. **Cancel** is
+a hard `Worker.terminate()` + a fresh worker (which loses the kept network), followed by a **silent** re-generate
+that refreshes the worker's network scope without re-drawing — so the graph and the picks survive a cancel.
 
 ## Sweeps view (`src/sweeps/`)
 
 The sweeps view charts a **parameter sweep**: one measured outcome against one varied parameter, one line per
 series. It answers the question `tallysim` exists to ask — e.g. *how does the chance a payment routes
 (`pRouteExists` / `pFoundGivenExists`) rise as the network grows more connected (`edgesPerNode`, `meanDegree`)?*
-It is the second main mode of the shell, reached by the `Graph | Sweep` toggle. Like the other rendering tiers
+It is the shell's **Experiments** mode tab. Like the other rendering tiers
 it splits pure-from-browser: the series maths is the tested `core/sweep-data.ts`; only the loader glue and the
 uPlot renderer touch the DOM.
 
@@ -466,7 +509,7 @@ ascending x-axis, `null` for a gap), so it feeds uPlot its `AlignedData` directl
 implementation: uPlot defaults the x scale to **time** (disabled via `scales.x.time = false`, since x is a
 plain swept number); the legend is relocated below the plot (`legend.mount`) so a tall legend never squeezes the
 plot area; `points.show` is on so a single-cell sweep shows its one point; and a `display:none` tab measures
-0×0, so the shell calls `relayout()` (→ `chart.resize()`) when the Sweep tab becomes visible. Series colours are
+0×0, so the shell calls `relayout()` (→ `chart.resize()`) when the Experiments tab becomes visible. Series colours are
 the palette's colour-blind-safe `seriesScale`; the legend/axis text re-themes via the shell CSS variables.
 
 ## Stack decision
@@ -507,9 +550,9 @@ Settled here so the rendering tickets do not re-litigate it.
   The renderer (`render.ts`), the replay transport (`replay/controls.ts`), the sweeps chart + view
   (`sweeps/{chart,view}.ts`) and the shell (`app/**`) are **browser-only** (WebGL, `document`,
   `requestAnimationFrame`, a Web Worker); their gate is the build plus a manual interactivity check (`yarn dev` →
-  "Load sample" → pan/zoom/hover/search; load a trace → play / scrub / hover a pruned edge / toggle
-  colour-by-session / select a found route; switch to **Sweep** → "Load sample sweep" or a file → change the
-  x / metric / sub-field / series-by pickers; confirm the same sweep loaded from `.jsonl` vs `.csv` draws the
-  same lines), not jest.
+  "Load sample" → pan/zoom/hover/search; load a trace via Open ▸ Choose file(s)… → play / scrub / hover a pruned
+  edge / toggle colour-by-payment / select a found path; switch to the **Experiments** tab → "Load sample sweep"
+  or a file → change the x / metric / sub-field / series-by pickers; confirm the same sweep loaded from `.jsonl`
+  vs `.csv` draws the same lines), not jest.
 - A **headless-WebGL smoke test** (rendering a trace in a real browser, asserting on the result) is **deferred**
   — it needs Playwright / headless-Chromium and is not reliably agent-runnable; it belongs with CI or a human.

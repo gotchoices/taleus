@@ -1,24 +1,42 @@
 /**
- * The app shell: the top bar, the left control panel, and the two main views, with a light/dark theme toggle.
- * A **view-mode toggle** (`Graph | Sweep`) switches between the graph tier (load a network, draw it, search it,
- * replay a trace) and the sweeps tier (chart a parameter sweep). Each mode shows its own panel-control group and
- * its own main container; switching to Sweep re-fits the chart (uPlot measures 0×0 while its tab is hidden).
+ * The app shell: the **top bar**, a fixed **five-region layout** for the graph modes, and a separate layout for
+ * the Experiments charts, with a light/dark theme toggle.
  *
- * ── Two source tabs ───────────────────────────────────────────────────────────────────────────────
- * The graph mode's Source section has a **File | Live-run** tab toggle. The File tab loads a recorded trace (or
- * the in-page sample); the Live-run tab generates a network and runs the real discovery search in a Web Worker,
- * animating the result through the same replay pipeline. Both paths feed the one shared graph view and replay
- * panel: the shell exposes `renderNetwork` (draw a network) + `setReplay` (swap the replay panel) so the live
- * driver reuses exactly the file path's rendering, and a file/sample load calls `liveControls.invalidate()`
- * because it replaces the drawn view out from under the live tab.
+ * ── Top bar ────────────────────────────────────────────────────────────────────────────────────────
+ * Left to right: the **world name** + a **`Recorded`** badge; an **Open ▾** menu (Samples / Recent / Choose
+ * file(s)…); a **Save ▾** menu (Setup / Network / State / Output); the **mode tabs** (One payment | Long run |
+ * Experiments); a **Help (?)** button; the theme toggle. A load-error **banner** sits in its own row under the
+ * bar. The menus are built by {@link createMenu}; a single `document`-level click listener (added once at mount)
+ * closes any open menu on an outside click.
+ *
+ * ── Five-region layout (graph modes) ─────────────────────────────────────────────────────────────────
+ * One payment (and, later, Long run) use a CSS grid of five regions: a **task panel** (left, 300px), the
+ * **graph** (centre), a collapsible **inspector** (right, 320px), and a full-width **bottom bar** under the
+ * three. In this phase the task panel transitionally houses the network summary, the Find-entity box, the
+ * replay transport and the (transitional) Load-sample button; the inspector and bottom bar are genuinely-empty
+ * slots. Each transitional home carries a seam comment naming the later ticket that replaces it. **Experiments**
+ * keeps its own two-region layout (sweep pickers + chart) — only the graph modes use the five-region grid.
+ *
+ * ── The one-primary-button rule + title-hint house rule ──────────────────────────────────────────────
+ * Exactly one **primary button** (filled `.tsv-primary` style) is visible at any time — the next sensible
+ * action — set via {@link setPrimary}, which clears the class from every other button first. House rule: every
+ * control has a `title`; every disabled control's `title` says why and what enables it. (This ticket lays the
+ * structural half; the start-card primary arrives with the samples-open ticket.)
+ *
+ * ── The live-run tier in phase 1 ─────────────────────────────────────────────────────────────────────
+ * The viewer is replay-only in phase 1 — there is no live simulation service yet. The in-browser live-run form
+ * is retained but kept **mounted and hidden**; the samples-open ticket reveals it from the start card's "Build a
+ * network and pay" option. Save ▸ Output and Save ▸ Network route through the top-bar Save menu: the shell holds
+ * two closures the writers set — a loaded trace re-emits itself, and the live tier reports its saveable output /
+ * network via the {@link LiveRunHost} `setSaveableOutput` / `setSaveableNetwork` callbacks.
  *
  * ── The load path ──────────────────────────────────────────────────────────────────────────────────
- * A file the developer picks is read as text and handed to {@link indexTrace} (which wraps `tallysim`'s
- * `parseTrace`) inside a `try/catch`; a version/format error surfaces in the panel's status area, never the
- * console. On success — or when the "Load sample" button materialises an in-page network — the shell builds
- * the graph ({@link buildGraph}), mounts the renderer ({@link createGraphView}), and starts the seeded worker
- * layout ({@link runLayout}) off the main thread. A previous view/layout is torn down first so repeated loads
- * do not leak a sigma instance or a running worker.
+ * A file the developer picks (via Open ▸ Choose file(s)…) is read as text and handed to {@link indexTrace}
+ * (which wraps `tallysim`'s `parseTrace`) inside a `try/catch`; a version/format error surfaces in the banner by
+ * file name, never the console, and leaves the prior view intact (parsing happens before any teardown). On
+ * success the shell builds the graph ({@link buildGraph}), mounts the renderer ({@link createGraphView}), and
+ * starts the seeded worker layout ({@link runLayout}) off the main thread; a previous view/layout is torn down
+ * first so repeated loads do not leak a sigma instance or a running worker.
  */
 
 import { compileConditions, type Network } from 'tallysim'
@@ -34,7 +52,7 @@ import { sampleNetwork } from './sample-network.js'
 import { SHELL_CSS } from './styles.js'
 import { initialTheme, paletteFor, storeTheme, type Palette, type ThemeName } from './theme.js'
 
-/** A one-line network summary shown in the panel after a load. */
+/** A one-line network summary shown in the task panel after a load. */
 interface NetworkSummary {
 	generator: string
 	entityCount: number
@@ -49,8 +67,8 @@ interface TraceContext {
 	conditions: ReturnType<typeof compileConditions>
 }
 
-/** The viewer's two main modes: the network graph, or the parameter-sweep charts. */
-type ViewMode = 'graph' | 'sweep'
+/** The viewer's modes. Only One payment and Experiments are reachable in phase 1 (Long run needs trading). */
+type ViewMode = 'one-payment' | 'long-run' | 'experiments'
 
 /** The shell's live references — the current view, layout and replay, torn down and replaced on each load. */
 interface ShellState {
@@ -59,6 +77,20 @@ interface ShellState {
 	view: GraphView | undefined
 	layout: LayoutController | undefined
 	replay: ReplayControls | undefined
+}
+
+/** The `localStorage` key remembering whether the inspector region is collapsed (same pattern as `theme.ts`). */
+const INSPECTOR_KEY = 'tallysim-viewer:inspector-collapsed'
+
+/** One entry in a dropdown menu: an action button, or a submenu header shown with an empty-placeholder note. */
+type MenuItemSpec =
+	| { kind: 'action'; label: string; title: string; disabled?: boolean; run?: () => void }
+	| { kind: 'submenu'; label: string; title: string; emptyNote: string }
+
+/** A mounted dropdown menu — the container (trigger + popup) and a `close()` the shared dismiss listener calls. */
+interface MenuHandle {
+	container: HTMLDivElement
+	close(): void
 }
 
 /** Create a styled element with an id, in one call. */
@@ -108,7 +140,7 @@ function panelSection(panel: HTMLElement, title: string): HTMLDivElement {
 	return body
 }
 
-/** Render a summary into the panel's summary host as a definition list. */
+/** Render a summary into the task panel's summary host as a definition list (plain-word terms, no "query"). */
 function renderSummary(host: HTMLElement, summary: NetworkSummary): void {
 	host.textContent = ''
 	const list = el('dl')
@@ -116,7 +148,7 @@ function renderSummary(host: HTMLElement, summary: NetworkSummary): void {
 		['generator', summary.generator],
 		['entities', String(summary.entityCount)],
 		['tallies', String(summary.tallyCount)],
-		['queries', String(summary.queryCount)],
+		['payments', String(summary.queryCount)],
 	]
 	for (const [term, value] of rows) {
 		const dt = el('dt')
@@ -128,85 +160,316 @@ function renderSummary(host: HTMLElement, summary: NetworkSummary): void {
 	host.append(list)
 }
 
+/** Download `text` as a named NDJSON file (one Blob + anchor click; revoked right after). */
+function downloadText(fileName: string, text: string): void {
+	const blob = new Blob([text], { type: 'application/x-ndjson' })
+	const url = URL.createObjectURL(blob)
+	const anchor = document.createElement('a')
+	anchor.href = url
+	anchor.download = fileName
+	anchor.click()
+	// NOTE: revoke is synchronous after click() — fine in the Chrome dev target; if a browser is ever seen
+	// aborting the download, defer the revoke (e.g. setTimeout) until after it has started.
+	URL.revokeObjectURL(url)
+}
+
 /**
- * Mount the whole shell into `root`. Builds the DOM, wires the file loader, the sample button, the search box
- * and the theme toggle, and holds the single live {@link GraphView}/{@link LayoutController} pair.
+ * Build a dropdown menu (a trigger button that toggles a popup of items). `itemsFn` is called **on each open**,
+ * so the items — and their disabled state and `title` hints — always reflect the current shell state (this is
+ * what keeps Save ▸ Output / Network enablement live without a separate refresh). A submenu entry renders as a
+ * header plus an empty-placeholder note (the samples-open / recent tickets fill them). The caller adds the one
+ * shared outside-click dismiss listener; a menu never adds a `document`/`window` listener of its own.
+ */
+function createMenu(label: string, title: string, itemsFn: () => readonly MenuItemSpec[]): MenuHandle {
+	const container = el('div')
+	container.className = 'tsv-menu'
+	const trigger = el('button')
+	trigger.className = 'tsv-menu-trigger'
+	trigger.textContent = `${label} ▾`
+	trigger.title = title
+	const popup = el('div')
+	popup.className = 'tsv-menu-popup'
+	popup.style.display = 'none'
+	container.append(trigger, popup)
+
+	let open = false
+
+	function close(): void {
+		if (!open) {
+			return
+		}
+		open = false
+		popup.style.display = 'none'
+	}
+
+	function rebuild(): void {
+		popup.textContent = ''
+		for (const item of itemsFn()) {
+			if (item.kind === 'submenu') {
+				// Seam: samples-open fills Samples; a later ticket fills Recent. For now, empty placeholders.
+				const head = el('div')
+				head.className = 'tsv-menu-subhead'
+				head.textContent = `${item.label} ▸`
+				head.title = item.title
+				const note = el('div')
+				note.className = 'tsv-menu-empty'
+				note.textContent = item.emptyNote
+				popup.append(head, note)
+				continue
+			}
+			const button = el('button')
+			button.className = 'tsv-menu-item'
+			button.textContent = item.label
+			button.title = item.title
+			button.disabled = item.disabled === true
+			const run = item.run
+			if (!button.disabled && run !== undefined) {
+				button.addEventListener('click', () => {
+					close()
+					run()
+				})
+			}
+			popup.append(button)
+		}
+	}
+
+	trigger.addEventListener('click', () => {
+		if (open) {
+			close()
+			return
+		}
+		rebuild()
+		open = true
+		popup.style.display = ''
+	})
+
+	return { container, close }
+}
+
+/** Read the stored inspector-collapsed flag (best-effort; a disabled `localStorage` must not break the app). */
+function readInspectorCollapsed(): boolean {
+	try {
+		return localStorage.getItem(INSPECTOR_KEY) === '1'
+	} catch {
+		return false
+	}
+}
+
+/** Persist the inspector-collapsed flag (best-effort — swallow a disabled/full `localStorage`). */
+function storeInspectorCollapsed(collapsed: boolean): void {
+	try {
+		localStorage.setItem(INSPECTOR_KEY, collapsed ? '1' : '0')
+	} catch {
+		// localStorage can be disabled/full; the collapse state is non-essential, so ignore.
+	}
+}
+
+/**
+ * Mount the whole shell into `root`. Builds the top bar, the five-region graph layout and the Experiments
+ * layout, wires the Open/Save menus, the file loader, the Find-entity box, Help and the theme toggle, and holds
+ * the single live {@link GraphView}/{@link LayoutController} pair.
  */
 export function mountShell(root: HTMLElement): void {
 	injectStyles()
 
-	const state: ShellState = { theme: initialTheme(), mode: 'graph', view: undefined, layout: undefined, replay: undefined }
+	const state: ShellState = { theme: initialTheme(), mode: 'one-payment', view: undefined, layout: undefined, replay: undefined }
 
+	// The two Save closures: set by whoever last produced a saveable output / network, read live by the Save menu.
+	// A loaded trace re-emits itself (output) and has no live network; the live tier reports both via its host
+	// callbacks; a sample has neither. `undefined` ⇒ the matching Save item is disabled with a reason.
+	let saveOutput: (() => void) | undefined
+	let saveNetwork: (() => void) | undefined
+
+	let inspectorCollapsed = readInspectorCollapsed()
+
+	// ── Top bar ──
 	const app = el('div', 'tsv-app')
 	const topbar = el('div', 'tsv-topbar')
-	const title = el('h1', 'tsv-title')
-	title.textContent = 'TallySim Viewer'
-	const modeToggle = el('div', 'tsv-mode')
-	const graphModeButton = el('button', 'tsv-mode-graph')
-	graphModeButton.textContent = 'Graph'
-	const sweepModeButton = el('button', 'tsv-mode-sweep')
-	sweepModeButton.textContent = 'Sweep'
-	modeToggle.append(graphModeButton, sweepModeButton)
-	const themeButton = el('button', 'tsv-theme')
-	topbar.append(title, modeToggle, themeButton)
 
-	const body = el('div', 'tsv-body')
-	const panel = el('div', 'tsv-panel')
-	// The panel holds two control groups — one per mode — shown/hidden by the view-mode toggle.
-	const graphControls = el('div', 'tsv-graph-controls')
-	const sweepControls = el('div', 'tsv-sweep-controls')
-	panel.append(graphControls, sweepControls)
-	const graph = el('div', 'tsv-graph')
-	const chart = el('div', 'tsv-chart')
-	body.append(panel, graph, chart)
-	app.append(topbar, body)
-	root.append(app)
+	const worldbar = el('div', 'tsv-worldbar')
+	const worldName = el('h1', 'tsv-world')
+	worldName.textContent = 'TallySim Viewer'
+	const badge = el('span', 'tsv-badge')
+	badge.textContent = 'Recorded'
+	badge.title = 'A recorded run: its controls replay what was recorded.'
+	badge.style.display = 'none'
+	worldbar.append(worldName, badge)
 
-	// ── Source section: a File | Live-run tab toggle over the file sub-panel and the live-run sub-panel. ──
-	const sourceHost = panelSection(graphControls, 'Source')
-	const sourceTabs = el('div', 'tsv-source-tabs')
-	const fileTabButton = el('button', 'tsv-source-tab-file')
-	fileTabButton.textContent = 'File'
-	const liveTabButton = el('button', 'tsv-source-tab-live')
-	liveTabButton.textContent = 'Live-run'
-	sourceTabs.append(fileTabButton, liveTabButton)
-
-	// File sub-panel: load a recorded trace file, or materialise the in-page sample.
-	const fileSubPanel = el('div', 'tsv-source-file')
+	// A hidden file input reused by Open ▸ Choose file(s)… (the only wired Open action in phase 1).
 	const fileInput = el('input', 'tsv-file')
 	fileInput.type = 'file'
 	fileInput.accept = '.ndjson,.jsonl,.json,.txt,application/json'
-	const sampleButton = el('button', 'tsv-sample')
-	sampleButton.textContent = 'Load sample'
-	const status = el('div', 'tsv-status')
-	fileSubPanel.append(fileInput, sampleButton, status)
+	fileInput.style.display = 'none'
 
-	// Live-run sub-panel: the generate → pick → run → download driver (mounted after the fn defs below).
-	const liveSubPanel = el('div', 'tsv-source-live')
+	const menus: MenuHandle[] = []
+	const openMenu = createMenu('Open', 'Open a sample, a recent file, or choose files.', () => [
+		{ kind: 'submenu', label: 'Samples', title: 'Bundled sample runs (added by a later ticket).', emptyNote: '(none yet)' },
+		{ kind: 'submenu', label: 'Recent', title: 'Recently opened files (added by a later ticket).', emptyNote: '(none yet)' },
+		{ kind: 'action', label: 'Choose file(s)…', title: 'Open a trace file from disk.', run: () => fileInput.click() },
+	])
+	const saveMenu = createMenu('Save', 'Save the setup, network, state, or output.', () => [
+		{ kind: 'action', label: 'Setup', title: 'Phase 4.', disabled: true },
+		{
+			kind: 'action',
+			label: 'Network',
+			title: saveNetwork === undefined ? 'Build a network to save it.' : 'Save the network (entities and tallies).',
+			disabled: saveNetwork === undefined,
+			run: () => saveNetwork?.(),
+		},
+		{ kind: 'action', label: 'State', title: 'Phase 4.', disabled: true },
+		{
+			kind: 'action',
+			label: 'Output',
+			title: saveOutput === undefined ? 'Nothing recorded yet.' : 'Save the recorded output (trace).',
+			disabled: saveOutput === undefined,
+			run: () => saveOutput?.(),
+		},
+	])
+	menus.push(openMenu, saveMenu)
 
-	sourceHost.append(sourceTabs, fileSubPanel, liveSubPanel)
+	const modeTabs = el('div', 'tsv-mode')
+	const tabOne = el('button', 'tsv-mode-one')
+	tabOne.textContent = 'One payment'
+	tabOne.title = 'Study one payment: watch it find a path and settle.'
+	const tabLong = el('button', 'tsv-mode-long')
+	tabLong.textContent = 'Long run'
+	tabLong.title = 'Needs a world with trading (phase 6).'
+	tabLong.disabled = true // inert in phase 1: a disabled button cannot be activated by click or keyboard Enter.
+	const tabExperiments = el('button', 'tsv-mode-experiments')
+	tabExperiments.textContent = 'Experiments'
+	tabExperiments.title = 'Charts of checked-in experiment outputs.'
+	modeTabs.append(tabOne, tabLong, tabExperiments)
 
-	// ── Summary section: the loaded network at a glance. ──
-	const summaryHost = panelSection(graphControls, 'Network')
+	const rightGroup = el('div', 'tsv-topbar-right')
+	const helpButton = el('button', 'tsv-help-button')
+	helpButton.textContent = '?'
+	helpButton.title = 'Show all controls and the legend.'
+	const themeButton = el('button', 'tsv-theme')
+	themeButton.title = 'Switch between the light and dark theme.'
+	rightGroup.append(helpButton, themeButton)
+
+	topbar.append(worldbar, openMenu.container, saveMenu.container, modeTabs, rightGroup, fileInput)
+
+	// ── Load-error banner (its own row under the top bar) ──
+	const banner = el('div', 'tsv-banner')
+	banner.style.display = 'none'
+
+	// ── Body: the five-region graph layout, and the Experiments layout ──
+	const body = el('div', 'tsv-body')
+
+	const graphLayout = el('div', 'tsv-graph-layout')
+	const taskPanel = el('div', 'tsv-task-panel')
+	const graph = el('div', 'tsv-graph')
+
+	// Inspector region: a genuinely-empty collapsible slot in this phase.
+	// Seam: `tallysim-viewer-inspector-camera` fills the body (selected entity/tally + what happened to it).
+	const inspector = el('div', 'tsv-inspector')
+	const inspectorHeader = el('div', 'tsv-inspector-header')
+	const inspectorTitle = el('span', 'tsv-inspector-title')
+	inspectorTitle.className = 'tsv-section-title'
+	inspectorTitle.textContent = 'Inspector'
+	const inspectorToggle = el('button', 'tsv-inspector-toggle')
+	const inspectorBody = el('div', 'tsv-inspector-body')
+	inspectorHeader.append(inspectorTitle, inspectorToggle)
+	inspector.append(inspectorHeader, inspectorBody)
+
+	// Bottom bar region: a genuinely-empty full-width slot in this phase.
+	// Seam: `tallysim-viewer-task-bottom` builds the narration line + transport + event log here (and moves the
+	// replay transport out of the task panel into this region).
+	const bottomBar = el('div', 'tsv-bottombar')
+
+	graphLayout.append(taskPanel, graph, inspector, bottomBar)
+
+	// Experiments keeps its own two-region layout (sweep pickers + chart), NOT the five-region grid.
+	const experimentsLayout = el('div', 'tsv-experiments-layout')
+	const sweepControls = el('div', 'tsv-sweep-controls')
+	const chart = el('div', 'tsv-chart')
+	experimentsLayout.append(sweepControls, chart)
+
+	body.append(graphLayout, experimentsLayout)
+	app.append(topbar, banner, body)
+	root.append(app)
+
+	// ── Help overlay (empty in this phase; the legend ticket fills it) ──
+	// Seam: `tallysim-viewer-visual-legend` fills the body with the controls table + the full legend. Page-wide
+	// `?`/`Esc` keys belong to `tallysim-viewer-inspector-camera`; here only the button + the overlay's own close.
+	const helpOverlay = el('div', 'tsv-help-overlay')
+	helpOverlay.style.display = 'none'
+	const helpPanel = el('div', 'tsv-help-panel')
+	const helpHeader = el('div', 'tsv-help-header')
+	const helpTitle = el('span', 'tsv-help-title')
+	helpTitle.className = 'tsv-section-title'
+	helpTitle.textContent = 'Help'
+	const helpClose = el('button', 'tsv-help-close')
+	helpClose.textContent = '×'
+	helpClose.title = 'Close help.'
+	helpHeader.append(helpTitle, helpClose)
+	const helpBody = el('div', 'tsv-help-body')
+	helpBody.textContent = 'The controls table and the full legend will appear here.'
+	helpPanel.append(helpHeader, helpBody)
+	helpOverlay.append(helpPanel)
+	app.append(helpOverlay)
+
+	// ── Task panel: transitional homes for the existing controls (each with the ticket that relocates it) ──
+
+	// Network summary (keep: "network" is an allowed screen word).
+	const summaryHost = panelSection(taskPanel, 'Network')
 	summaryHost.id = 'tsv-summary'
 
-	// ── Search section: highlight + centre a node by entity id. ──
-	const searchHost = panelSection(graphControls, 'Find entity')
+	// Find entity (keep).
+	const searchHost = panelSection(taskPanel, 'Find entity')
 	const searchInput = el('input', 'tsv-search')
 	searchInput.type = 'text'
 	searchInput.placeholder = 'entity id, e.g. 3'
+	searchInput.title = 'Highlight and centre an entity by its id.'
 	const searchMiss = el('div', 'tsv-search-miss')
 	searchHost.append(searchInput, searchMiss)
 
-	// ── Replay section: the payment-search transport (disabled until a trace with sessions is loaded). ──
-	const replayHost = panelSection(graphControls, 'Replay')
+	// Playback transport (disabled until a trace with sessions is loaded).
+	// Seam: `tallysim-viewer-task-bottom` moves this transport to the bottom-bar region.
+	const replayHost = panelSection(taskPanel, 'Playback')
 	state.replay = mountDisabledReplayControls(replayHost)
 
-	// ── Sweep view: the parameter-sweep charts (its own panel controls + the chart main container). ──
+	// Transitional sample button: load a 3,000-entity network with no payment, to exercise the graph alone.
+	// Seam: `tallysim-viewer-samples-open` removes this (the start card's samples replace it).
+	const sampleHost = panelSection(taskPanel, 'Sample')
+	const sampleButton = el('button', 'tsv-sample')
+	sampleButton.textContent = 'Load sample'
+	sampleButton.title = 'Load a 3,000-entity sample network (no payment).'
+	sampleHost.append(sampleButton)
+
+	// Live-run form: kept mounted but hidden in phase 1 (the viewer is replay-only; no simulation service yet).
+	// Seam: `tallysim-viewer-samples-open` reveals this from the start card's "Build a network and pay" option.
+	const liveSubPanel = el('div', 'tsv-source-live')
+	liveSubPanel.style.display = 'none'
+	taskPanel.append(liveSubPanel)
+
+	// ── Sweep view (Experiments): its own panel controls + the chart container. ──
 	const sweepView: SweepView = mountSweepView({ panelHost: sweepControls, chartHost: chart, palette: paletteFor(state.theme) })
 
-	function setStatus(message: string): void {
-		status.textContent = message
+	function setBanner(message: string): void {
+		banner.textContent = message
+		banner.style.display = message === '' ? 'none' : ''
+	}
+
+	function setWorldName(name: string): void {
+		worldName.textContent = name
+	}
+
+	/** Show/hide the `Recorded` badge (everything loaded in phase 1 is a recorded run). */
+	function setRecorded(recorded: boolean): void {
+		badge.style.display = recorded ? '' : 'none'
+	}
+
+	/**
+	 * Make `button` the single primary action — clear `.tsv-primary` from every other shell button first, so
+	 * exactly one filled primary is ever visible. (The start-card primary is applied by the samples-open ticket.)
+	 */
+	function setPrimary(button: HTMLButtonElement): void {
+		for (const other of app.querySelectorAll<HTMLButtonElement>('button.tsv-primary')) {
+			other.classList.remove('tsv-primary')
+		}
+		button.classList.add('tsv-primary')
 	}
 
 	function teardown(): void {
@@ -262,37 +525,46 @@ export function mountShell(root: HTMLElement): void {
 		}
 	}
 
-	function loadTraceText(text: string): void {
+	function loadTraceText(fileName: string, text: string): void {
+		let context: TraceContext
 		try {
+			// Parse (and build the de-anonymiser + conditions) BEFORE any teardown, so a bad file never blanks the
+			// current view — the error goes to the banner and the prior graph stays put.
 			const index = indexTrace(text.split(/\r?\n/))
-			setStatus('')
-			// Assemble the replay inputs once: the de-anonymiser over the whole network, and the sleeping/late
-			// sets compiled from the scenario's conditions — matching the CLI's seed (no runSeed offset), so the
-			// viewer reproduces the exact sets the trace was recorded under.
 			const deanon = createDeanonymiser(index.network)
 			const scenario = index.header.scenario
 			const conditions = compileConditions(index.network, scenario.conditions ?? {}, scenario.conditionsSeed ?? 0)
-			loadNetwork(
-				index.network,
-				{
-					generator: index.network.meta.generator,
-					entityCount: index.network.entityCount,
-					tallyCount: index.network.tallies.length,
-					queryCount: index.sessions().length,
-				},
-				{ index, deanon, conditions },
-			)
-			// The load replaced the drawn view out from under the live tab — its generated network is now stale.
-			liveControls.invalidate()
+			context = { index, deanon, conditions }
 		} catch (err) {
-			// parseTrace throws a version/format error with a clear message — surface it, don't swallow it.
-			setStatus(errorMessage(err))
+			// parseTrace throws a version/format error with a clear message — surface it by file name, never swallow.
+			setBanner(`${fileName}: ${errorMessage(err)}`)
+			return
 		}
+		setBanner('')
+		// The load replaces the drawn view out from under the (hidden) live tab — drop its stale view + saveables
+		// BEFORE we set our own, so the ordering leaves the file's saveables in place.
+		liveControls.invalidate()
+		loadNetwork(
+			context.index.network,
+			{
+				generator: context.index.network.meta.generator,
+				entityCount: context.index.network.entityCount,
+				tallyCount: context.index.network.tallies.length,
+				queryCount: context.index.sessions().length,
+			},
+			context,
+		)
+		// Save ▸ Output re-emits the exact loaded trace; there is no live network to save.
+		saveOutput = () => downloadText(fileName, text)
+		saveNetwork = undefined
+		setWorldName(context.index.network.meta.generator)
+		setRecorded(context.index.sessions().length >= 1)
 	}
 
 	function loadSample(): void {
 		const network = sampleNetwork()
-		setStatus('')
+		setBanner('')
+		liveControls.invalidate()
 		// The sample has no trace sessions, so the replay panel mounts disabled (no `trace` argument).
 		loadNetwork(network, {
 			generator: network.meta.generator,
@@ -300,8 +572,11 @@ export function mountShell(root: HTMLElement): void {
 			tallyCount: network.tallies.length,
 			queryCount: 0,
 		})
-		// The load replaced the drawn view out from under the live tab — its generated network is now stale.
-		liveControls.invalidate()
+		// A bare sample network: nothing recorded, no saveable live network.
+		saveOutput = undefined
+		saveNetwork = undefined
+		setWorldName(network.meta.generator)
+		setRecorded(false)
 	}
 
 	function runSearch(): void {
@@ -327,37 +602,42 @@ export function mountShell(root: HTMLElement): void {
 	}
 
 	/**
-	 * Switch the main view mode. Each mode shows its own panel-control group and its own main container; the
-	 * other pair is hidden. Switching to Sweep re-fits the chart, because uPlot measured 0×0 while its container
-	 * was `display:none` and only finds its real size once shown.
+	 * Switch the main view mode. The graph modes (One payment) use the five-region grid; Experiments uses its own
+	 * panel+chart layout. Switching to Experiments re-fits the chart, because uPlot measured 0×0 while its
+	 * container was `display:none` and only finds its real size once shown. (Long run is inert in phase 1.)
 	 */
 	function applyMode(next: ViewMode): void {
 		state.mode = next
-		const sweep = next === 'sweep'
-		graphControls.style.display = sweep ? 'none' : ''
-		graph.style.display = sweep ? 'none' : ''
-		sweepControls.style.display = sweep ? '' : 'none'
-		chart.style.display = sweep ? '' : 'none'
-		graphModeButton.classList.toggle('tsv-mode-active', !sweep)
-		sweepModeButton.classList.toggle('tsv-mode-active', sweep)
-		if (sweep) {
+		const experiments = next === 'experiments'
+		graphLayout.style.display = experiments ? 'none' : ''
+		experimentsLayout.style.display = experiments ? '' : 'none'
+		tabOne.classList.toggle('tsv-mode-active', next === 'one-payment')
+		tabExperiments.classList.toggle('tsv-mode-active', experiments)
+		if (experiments) {
 			sweepView.relayout()
 		}
 	}
 
-	/** Switch the Source tab (File ↔ Live-run): show one sub-panel, hide the other. */
-	function applySourceTab(tab: 'file' | 'live'): void {
-		const live = tab === 'live'
-		fileSubPanel.style.display = live ? 'none' : ''
-		liveSubPanel.style.display = live ? '' : 'none'
-		fileTabButton.classList.toggle('tsv-source-tab-active', !live)
-		liveTabButton.classList.toggle('tsv-source-tab-active', live)
+	/** Apply the inspector collapse state to the grid (shrinks the column; hides the title + body). */
+	function applyInspector(): void {
+		graphLayout.classList.toggle('tsv-inspector-collapsed', inspectorCollapsed)
+		inspectorToggle.textContent = inspectorCollapsed ? '‹' : '›'
+		inspectorToggle.title = inspectorCollapsed ? 'Expand the inspector.' : 'Collapse the inspector.'
+	}
+
+	/** Open/close the (empty) Help overlay. */
+	function setHelpOpen(openHelp: boolean): void {
+		helpOverlay.style.display = openHelp ? '' : 'none'
 	}
 
 	// The live-run driver's view of the shell: render a generated network, swap the replay panel, hand over the
-	// palette. It reuses `renderNetwork`/`setReplay` so a live run draws and replays exactly as a file load does.
+	// palette, and report its saveable output / network. It reuses `renderNetwork`/`setReplay` so a live run
+	// draws and replays exactly as a file load does. (The live form is hidden in phase 1; these fire once the
+	// samples-open ticket reveals it and the developer generates + runs.)
 	const liveHost: LiveRunHost = {
 		renderNetwork(network: Network): GraphView | undefined {
+			setWorldName(network.meta.generator)
+			setRecorded(false) // a freshly-generated network is not a recorded run until it has been run.
 			return renderNetwork(network, {
 				generator: network.meta.generator,
 				entityCount: network.entityCount,
@@ -389,22 +669,34 @@ export function mountShell(root: HTMLElement): void {
 		palette(): Palette {
 			return paletteFor(state.theme)
 		},
+		// The Save menu reads `saveOutput`/`saveNetwork` live when it opens, so setting them here is all that is
+		// needed to enable/disable the matching Save items — no separate menu refresh.
+		setSaveableOutput(fn): void {
+			saveOutput = fn
+		},
+		setSaveableNetwork(fn): void {
+			saveNetwork = fn
+		},
 	}
 	const liveControls: LiveControls = mountLiveControls(liveSubPanel, liveHost)
 
+	// ── Wiring (all top-bar listeners are added once here at mount, never per load) ──
 	fileInput.addEventListener('change', () => {
 		const file = fileInput.files?.[0]
 		if (file === undefined) {
 			return
 		}
+		const name = file.name
 		void file
 			.text()
 			.then((text) => {
-				loadTraceText(text)
+				loadTraceText(name, text)
 			})
 			.catch((err: unknown) => {
-				setStatus(errorMessage(err))
+				setBanner(`${name}: ${errorMessage(err)}`)
 			})
+		// Reset so re-choosing the same file fires `change` again.
+		fileInput.value = ''
 	})
 	sampleButton.addEventListener('click', loadSample)
 	searchInput.addEventListener('keydown', (event) => {
@@ -416,20 +708,42 @@ export function mountShell(root: HTMLElement): void {
 	themeButton.addEventListener('click', () => {
 		applyTheme(state.theme === 'dark' ? 'light' : 'dark')
 	})
-	graphModeButton.addEventListener('click', () => {
-		applyMode('graph')
+	tabOne.addEventListener('click', () => {
+		applyMode('one-payment')
 	})
-	sweepModeButton.addEventListener('click', () => {
-		applyMode('sweep')
+	tabExperiments.addEventListener('click', () => {
+		applyMode('experiments')
 	})
-	fileTabButton.addEventListener('click', () => {
-		applySourceTab('file')
+	inspectorToggle.addEventListener('click', () => {
+		inspectorCollapsed = !inspectorCollapsed
+		storeInspectorCollapsed(inspectorCollapsed)
+		applyInspector()
 	})
-	liveTabButton.addEventListener('click', () => {
-		applySourceTab('live')
+	helpButton.addEventListener('click', () => {
+		setHelpOpen(helpOverlay.style.display === 'none')
+	})
+	helpClose.addEventListener('click', () => {
+		setHelpOpen(false)
+	})
+	helpOverlay.addEventListener('click', (event) => {
+		if (event.target === helpOverlay) {
+			setHelpOpen(false) // click the backdrop (not the panel) to close.
+		}
+	})
+	// The single document-level menu-dismiss listener (added once at mount): an outside click closes open menus.
+	document.addEventListener('click', (event) => {
+		const target = event.target as Node
+		for (const menu of menus) {
+			if (!menu.container.contains(target)) {
+				menu.close()
+			}
+		}
 	})
 
+	// ── Init ──
 	applyTheme(state.theme)
 	applyMode(state.mode)
-	applySourceTab('file')
+	applyInspector()
+	// Before a world is loaded, loading a sample is the next sensible action — the one primary button for now.
+	setPrimary(sampleButton)
 }

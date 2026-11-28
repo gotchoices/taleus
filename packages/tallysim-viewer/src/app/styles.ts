@@ -4,10 +4,11 @@
  * `import './x.css'` needs a module `.d.ts` shim, and a plain string sidesteps that with no build plumbing.
  *
  * ── Layout ─────────────────────────────────────────────────────────────────────────────────────────
- * A column: a fixed-height top bar over a row of a fixed-width left panel and the two main containers — the
- * graph and the sweep chart — of which the view-mode toggle shows exactly one, filling the rest. Both main
- * containers are `position: relative` so an absolutely-positioned child (the renderer's tooltip / WebGL-missing
- * message) anchors to it. The panel likewise holds two control groups, one per mode.
+ * A column: a fixed-height top bar, a load-error banner row, then the body. The body shows one of two layouts:
+ * the **graph layout** — a five-region CSS grid (task panel | graph | inspector, with a full-width bottom bar
+ * under the three) used by the graph modes — or the **Experiments layout** (a sweep pickers panel + the chart).
+ * The graph and chart containers are `position: relative` so an absolutely-positioned child (the renderer's
+ * tooltip / camera cluster / WebGL-missing message) anchors to them.
  *
  * ── Theming ────────────────────────────────────────────────────────────────────────────────────────
  * Chrome colours come from CSS custom properties (`--tsv-*`) that the shell sets from the active palette on
@@ -43,20 +44,65 @@ html, body, #app {
 	background: var(--tsv-page);
 }
 
+/* ── Top bar ── */
 #tsv-topbar {
 	display: flex;
 	align-items: center;
-	gap: 1rem;
+	gap: 0.75rem;
 	padding: 0.5rem 1rem;
 	border-bottom: 1px solid var(--tsv-border);
 	background: var(--tsv-page);
 }
 
-#tsv-title {
+#tsv-worldbar {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	min-width: 0;
+}
+
+#tsv-world {
 	font-size: 1rem;
 	font-weight: 600;
 	margin: 0;
-	flex: 1;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	max-width: 16rem;
+}
+
+#tsv-badge {
+	font-size: 0.65rem;
+	text-transform: uppercase;
+	letter-spacing: 0.05em;
+	font-weight: 600;
+	padding: 0.1rem 0.4rem;
+	border-radius: 3px;
+	background: var(--tsv-text);
+	color: var(--tsv-surface);
+}
+
+#tsv-topbar-right {
+	margin-left: auto;
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+}
+
+#tsv-help-button {
+	min-width: 2rem;
+	font-weight: 600;
+}
+
+/* ── Load-error banner ── */
+#tsv-banner {
+	padding: 0.5rem 1rem;
+	border-bottom: 1px solid var(--tsv-border);
+	border-left: 3px solid #c0392b;
+	background: rgba(192, 57, 43, 0.1);
+	color: var(--tsv-text);
+	font-size: 0.85rem;
+	white-space: pre-wrap;
 }
 
 #tsv-body {
@@ -65,7 +111,100 @@ html, body, #app {
 	min-height: 0;
 }
 
-#tsv-panel {
+/* ── Five-region graph layout ── */
+#tsv-graph-layout {
+	flex: 1;
+	min-height: 0;
+	min-width: 0;
+	display: grid;
+	grid-template-columns: 300px 1fr 320px;
+	grid-template-rows: 1fr auto;
+	grid-template-areas:
+		"task graph inspector"
+		"bottom bottom bottom";
+}
+
+#tsv-graph-layout.tsv-inspector-collapsed {
+	grid-template-columns: 300px 1fr 2.25rem;
+}
+
+#tsv-task-panel {
+	grid-area: task;
+	padding: 1rem;
+	border-right: 1px solid var(--tsv-border);
+	background: var(--tsv-page);
+	overflow-y: auto;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 1rem;
+}
+
+#tsv-graph {
+	grid-area: graph;
+	position: relative;
+	min-width: 0;
+	background: var(--tsv-surface);
+}
+
+#tsv-inspector {
+	grid-area: inspector;
+	border-left: 1px solid var(--tsv-border);
+	background: var(--tsv-page);
+	overflow-y: auto;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+#tsv-inspector-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+	padding: 0.5rem 0.75rem;
+	border-bottom: 1px solid var(--tsv-border);
+}
+
+#tsv-inspector-body {
+	padding: 0.75rem;
+	flex: 1;
+	color: var(--tsv-text-secondary);
+	font-size: 0.85rem;
+}
+
+#tsv-app #tsv-inspector-toggle {
+	min-width: 1.5rem;
+	padding: 0.1rem 0.35rem;
+	line-height: 1.2;
+}
+
+/* Collapsed: the column is a thin strip holding only the toggle. */
+#tsv-graph-layout.tsv-inspector-collapsed #tsv-inspector-title,
+#tsv-graph-layout.tsv-inspector-collapsed #tsv-inspector-body {
+	display: none;
+}
+
+#tsv-graph-layout.tsv-inspector-collapsed #tsv-inspector-header {
+	padding: 0.5rem 0.25rem;
+	justify-content: center;
+}
+
+#tsv-bottombar {
+	grid-area: bottom;
+	min-height: 0;
+	border-top: 1px solid var(--tsv-border);
+	background: var(--tsv-page);
+}
+
+/* ── Experiments layout (its own panel + chart, not the five-region grid) ── */
+#tsv-experiments-layout {
+	display: flex;
+	flex: 1;
+	min-height: 0;
+}
+
+#tsv-sweep-controls {
 	width: 18rem;
 	flex: 0 0 18rem;
 	padding: 1rem;
@@ -77,7 +216,7 @@ html, body, #app {
 	gap: 1rem;
 }
 
-#tsv-graph {
+#tsv-chart {
 	position: relative;
 	flex: 1;
 	min-width: 0;
@@ -112,6 +251,22 @@ html, body, #app {
 	border-color: var(--tsv-text-secondary);
 }
 
+#tsv-app button:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+#tsv-app button:disabled:hover {
+	border-color: var(--tsv-border);
+}
+
+/* The one primary (filled) button — exactly one is visible at any time (see shell.ts setPrimary). */
+#tsv-app button.tsv-primary {
+	background: var(--tsv-text);
+	color: var(--tsv-surface);
+	border-color: var(--tsv-text);
+}
+
 #tsv-app input[type='text'],
 #tsv-app input[type='number'] {
 	font: inherit;
@@ -132,7 +287,7 @@ html, body, #app {
 	max-width: 100%;
 }
 
-/* ── View-mode toggle (Graph | Sweep) ── */
+/* ── Mode tabs (One payment | Long run | Experiments) ── */
 #tsv-mode {
 	display: flex;
 	gap: 0.25rem;
@@ -144,28 +299,99 @@ html, body, #app {
 	border-color: var(--tsv-text);
 }
 
-/* ── Per-mode panel control groups ── */
-#tsv-graph-controls,
-#tsv-sweep-controls {
+/* ── Dropdown menus (Open / Save) ── */
+.tsv-menu {
+	position: relative;
+}
+
+.tsv-menu-popup {
+	position: absolute;
+	top: 100%;
+	left: 0;
+	margin-top: 0.25rem;
+	z-index: 20;
+	min-width: 12rem;
+	padding: 0.25rem;
 	display: flex;
 	flex-direction: column;
-	gap: 1rem;
+	gap: 0.1rem;
+	background: var(--tsv-surface);
+	border: 1px solid var(--tsv-border);
+	border-radius: 4px;
+	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
 }
 
-/* ── Source tabs (File | Live-run) ── */
-.tsv-source-tabs {
+#tsv-app .tsv-menu-item {
+	width: 100%;
+	text-align: left;
+	border: 1px solid transparent;
+	background: transparent;
+	border-radius: 3px;
+}
+
+#tsv-app .tsv-menu-item:not(:disabled):hover {
+	background: var(--tsv-page);
+	border-color: var(--tsv-border);
+}
+
+.tsv-menu-subhead {
+	font-size: 0.7rem;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	color: var(--tsv-text-secondary);
+	padding: 0.3rem 0.6rem 0.1rem;
+}
+
+.tsv-menu-empty {
+	font-size: 0.8rem;
+	color: var(--tsv-text-secondary);
+	padding: 0 0.6rem 0.3rem 1.1rem;
+}
+
+/* ── Help overlay ── */
+#tsv-help-overlay {
+	position: fixed;
+	inset: 0;
+	z-index: 50;
 	display: flex;
-	gap: 0.25rem;
-	margin-bottom: 0.5rem;
+	align-items: center;
+	justify-content: center;
+	background: rgba(0, 0, 0, 0.45);
 }
 
-#tsv-app .tsv-source-tabs button.tsv-source-tab-active {
-	background: var(--tsv-text);
-	color: var(--tsv-surface);
-	border-color: var(--tsv-text);
+.tsv-help-panel {
+	background: var(--tsv-surface);
+	color: var(--tsv-text);
+	border: 1px solid var(--tsv-border);
+	border-radius: 6px;
+	width: 90%;
+	max-width: 40rem;
+	max-height: 80vh;
+	overflow-y: auto;
+	box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
 }
 
-/* ── Live-run form ── */
+.tsv-help-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 0.75rem 1rem;
+	border-bottom: 1px solid var(--tsv-border);
+}
+
+#tsv-app .tsv-help-close {
+	min-width: 1.75rem;
+	line-height: 1.1;
+}
+
+.tsv-help-body {
+	padding: 1rem;
+	color: var(--tsv-text-secondary);
+	font-size: 0.9rem;
+	line-height: 1.5;
+}
+
+/* ── Live-run form (kept mounted, hidden in phase 1) ── */
 .tsv-live {
 	display: flex;
 	flex-direction: column;
@@ -217,13 +443,6 @@ html, body, #app {
 }
 
 /* ── Sweep chart main container ── */
-#tsv-chart {
-	position: relative;
-	flex: 1;
-	min-width: 0;
-	background: var(--tsv-surface);
-}
-
 .tsv-chart-host {
 	display: flex;
 	flex-direction: column;
@@ -305,13 +524,6 @@ html, body, #app {
 }
 
 .tsv-sweep-status {
-	color: #c0392b;
-	font-size: 0.85rem;
-	min-height: 1rem;
-	white-space: pre-wrap;
-}
-
-#tsv-status {
 	color: #c0392b;
 	font-size: 0.85rem;
 	min-height: 1rem;
