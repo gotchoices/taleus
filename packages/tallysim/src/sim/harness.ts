@@ -269,8 +269,10 @@ export function buildSimNetwork(
 	// NOTE: the composed function runs per delivery (resolveCondition is tallynet's per-delivery chokepoint), so
 	// linkCondition must stay O(1) — the caller precomputes each fault's target link set at install time. Only a
 	// firing fault allocates a condition object; the common `undefined` return hands back baseMap[linkId] as-is.
-	const conditionsArg: InMemoryNetworkConfig<LiftTerms, unknown>['conditions'] = faults?.linkCondition
-		? (linkId: string): LinkCondition | undefined => composeFaultCondition(faults.linkCondition!(linkId, clock.now()), baseMap[linkId])
+	// Hoisted to a local const so the arrow's narrowing holds without a non-null assertion on `faults.linkCondition`.
+	const linkCondition = faults?.linkCondition
+	const conditionsArg: InMemoryNetworkConfig<LiftTerms, unknown>['conditions'] = linkCondition
+		? (linkId: string): LinkCondition | undefined => composeFaultCondition(linkCondition(linkId, clock.now()), baseMap[linkId])
 		: baseMap
 	const net = new InMemoryNetwork<LiftTerms, unknown>({
 		graph,
