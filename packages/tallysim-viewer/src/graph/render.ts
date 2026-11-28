@@ -57,6 +57,24 @@ export interface GraphView {
 	clearSelection(): void
 	/** Centre the camera on a node without changing selection. No-op if the key is unknown. */
 	focusNode(key: string): void
+	/** Zoom the camera in by one step (animated). */
+	zoomIn(): void
+	/** Zoom the camera out by one step (animated). */
+	zoomOut(): void
+	/** Fit the whole network: re-centre and reset the zoom to the default framing (keeps the current rotation). */
+	fit(): void
+	/** Reset the camera fully — fit **and** clear any rotation (the camera's state right after mount). */
+	reset(): void
+	/** Rotate the camera by `delta` radians (the shell passes ±{@link ROTATE_STEP} for the Rotate L/R buttons + `[`/`]` keys). */
+	rotate(delta: number): void
+	/** Pan the camera by `(dx, dy)`, each in `{-1, 0, 1}`, scaled by the current zoom (the arrow-key step). */
+	pan(dx: number, dy: number): void
+	/**
+	 * Frame just the nodes named by `keys` (the "fit to payment" op): animate to the bounding box of their display
+	 * positions. A **no-op when none of the keys resolve** to a drawn node, so the caller handles the empty case
+	 * (the shell falls back to {@link fit} — whole network).
+	 */
+	fitToNodes(keys: readonly string[]): void
 	/**
 	 * Register a click-to-pick handler: sigma fires it with the clicked node's key (`entityName(id)`, the same
 	 * key {@link search} uses) on every `clickNode`. The live-run panel uses it to set the payer/payee.
@@ -118,15 +136,18 @@ const NODE_SIZE_LIT = 9
 /** Extra thickness and a raised depth bucket for a hovered/selected edge. */
 const EDGE_SIZE_BOOST = 2
 
-/** Rotate-button/key step, one press = 15°. */
-const ROTATE_STEP = Math.PI / 12
+/** Rotate-button/key step, one press = 15°. Exported so the shell's Rotate L/R buttons + `[`/`]` keys pass ±this. */
+export const ROTATE_STEP = Math.PI / 12
 /** Arrow-key pan step, as a fraction of the camera's current ratio — keeps pan speed proportional to zoom level. */
 const PAN_STEP_FRACTION = 0.1
 /** Duration (ms) for every button/key-triggered camera animation: short, so repeated presses feel snappy, not laggy. */
 const CAMERA_ANIMATE_DURATION = 200
-
-/** `localStorage` key for the dismissed mouse-gesture hint (the same small try/catch pattern as `theme.ts`). */
-const CAMERA_HINT_STORAGE_KEY = 'tallysim-viewer:camera-hint-dismissed'
+/** fitToNodes: floor on the framed span so a single-node (or very tight) frame never over-zooms past readability. */
+const FIT_MIN_SPAN = 0.1
+/** fitToNodes: pad the framed span so the touched nodes sit inside the viewport, not hard against its edge. */
+const FIT_PADDING = 1.3
+/** fitToNodes animation duration (ms) — a touch longer than a button nudge, since it is a bigger camera jump. */
+const FIT_ANIMATE_DURATION = 400
 
 /** Is WebGL2 available in this document? A dev tool must degrade to a message, not a blank canvas. */
 function webgl2Supported(): boolean {
@@ -342,162 +363,10 @@ function showTooltip(tooltip: HTMLDivElement, text: string, x: number, y: number
 	tooltip.style.display = 'block'
 }
 
-/** Has the mouse-gesture hint already been dismissed? Best-effort — a disabled `localStorage` reads as "no". */
-function isCameraHintDismissed(): boolean {
-	try {
-		return localStorage.getItem(CAMERA_HINT_STORAGE_KEY) === '1'
-	} catch {
-		return false
-	}
-}
-
-/** Persist the hint dismissal (best-effort — a disabled `localStorage` must not break the app). */
-function storeCameraHintDismissed(): void {
-	try {
-		localStorage.setItem(CAMERA_HINT_STORAGE_KEY, '1')
-	} catch {
-		// localStorage can be disabled/full; the hint reappearing next load is non-essential.
-	}
-}
-
-/** One on-screen camera-control button: its glyph, its `aria-label`, and the camera action it triggers. */
-interface CameraControlSpec {
-	label: string
-	ariaLabel: string
-	run: (camera: Camera) => void
-}
-
-const CAMERA_CONTROLS: readonly CameraControlSpec[] = [
-	{ label: '+', ariaLabel: 'Zoom in', run: (camera) => void camera.zoomIn({ duration: CAMERA_ANIMATE_DURATION }) },
-	{ label: '−', ariaLabel: 'Zoom out', run: (camera) => void camera.zoomOut({ duration: CAMERA_ANIMATE_DURATION }) },
-	{
-		label: 'Fit',
-		ariaLabel: 'Fit to graph',
-		run: (camera) => void camera.animate({ x: 0.5, y: 0.5, ratio: 1 }, { duration: CAMERA_ANIMATE_DURATION }),
-	},
-	{ label: 'Reset', ariaLabel: 'Reset view', run: (camera) => void camera.reset({ duration: CAMERA_ANIMATE_DURATION }) },
-	{
-		label: '↺',
-		ariaLabel: 'Rotate left',
-		run: (camera) => void camera.animate({ angle: camera.angle - ROTATE_STEP }, { duration: CAMERA_ANIMATE_DURATION }),
-	},
-	{
-		label: '↻',
-		ariaLabel: 'Rotate right',
-		run: (camera) => void camera.animate({ angle: camera.angle + ROTATE_STEP }, { duration: CAMERA_ANIMATE_DURATION }),
-	},
-]
-
-/** Build the on-screen camera-control cluster (zoom/fit/reset/rotate) and append it to `container`. */
-function createCameraControls(container: HTMLElement, camera: Camera): HTMLDivElement {
-	const cluster = document.createElement('div')
-	cluster.className = 'tsv-camera-controls'
-	for (const spec of CAMERA_CONTROLS) {
-		const button = document.createElement('button')
-		button.type = 'button'
-		button.textContent = spec.label
-		button.setAttribute('aria-label', spec.ariaLabel)
-		button.addEventListener('click', () => {
-			spec.run(camera)
-		})
-		cluster.append(button)
-	}
-	container.append(cluster)
-	return cluster
-}
-
-/** Build the dismissible mouse-gesture hint overlay and append it to `container`, unless already dismissed. */
-function createCameraHint(container: HTMLElement): HTMLDivElement | undefined {
-	if (isCameraHintDismissed()) {
-		return undefined
-	}
-	const hint = document.createElement('div')
-	hint.className = 'tsv-camera-hint'
-	const text = document.createElement('span')
-	text.textContent = 'Drag to pan. Scroll or pinch to zoom.'
-	const dismiss = document.createElement('button')
-	dismiss.type = 'button'
-	dismiss.className = 'tsv-camera-hint-dismiss'
-	dismiss.textContent = '×'
-	dismiss.setAttribute('aria-label', 'Dismiss hint')
-	dismiss.addEventListener('click', () => {
-		storeCameraHintDismissed()
-		hint.remove()
-	})
-	hint.append(text, dismiss)
-	container.append(hint)
-	return hint
-}
-
 /** Pan the camera by `PAN_STEP_FRACTION` of its current ratio, in graph-space `(dx, dy)` units. */
 function panCamera(camera: Camera, dx: number, dy: number): void {
 	const step = PAN_STEP_FRACTION * camera.ratio
 	void camera.animate({ x: camera.x + dx * step, y: camera.y + dy * step }, { duration: CAMERA_ANIMATE_DURATION })
-}
-
-/**
- * The graph container's `keydown` handler: the camera key mapping (zoom/reset/pan/rotate), inert while any
- * descendant other than the container's own camera controls would otherwise lose a keystroke — scoping is by
- * construction, since this listener fires only when `container` (or a descendant, e.g. a control button) has
- * focus, never while a panel input elsewhere in the shell is focused.
- *
- * NOTE: this and `panCamera` are pure (a `Camera` + a key in, camera calls out — no browser globals), so if the
- * key map ever churns they are the one piece of this module worth extracting behind a type-only `Camera` import
- * and node-testing, or folding into the deferred headless-WebGL smoke test the jest config mentions.
- */
-function handleCameraKeydown(camera: Camera, event: KeyboardEvent): void {
-	switch (event.key) {
-		case '+':
-		case '=': {
-			event.preventDefault()
-			void camera.zoomIn({ duration: CAMERA_ANIMATE_DURATION })
-			break
-		}
-		case '-':
-		case '_': {
-			event.preventDefault()
-			void camera.zoomOut({ duration: CAMERA_ANIMATE_DURATION })
-			break
-		}
-		case '0': {
-			event.preventDefault()
-			void camera.reset({ duration: CAMERA_ANIMATE_DURATION })
-			break
-		}
-		case 'ArrowUp': {
-			event.preventDefault()
-			panCamera(camera, 0, -1)
-			break
-		}
-		case 'ArrowDown': {
-			event.preventDefault()
-			panCamera(camera, 0, 1)
-			break
-		}
-		case 'ArrowLeft': {
-			event.preventDefault()
-			panCamera(camera, -1, 0)
-			break
-		}
-		case 'ArrowRight': {
-			event.preventDefault()
-			panCamera(camera, 1, 0)
-			break
-		}
-		case '[': {
-			event.preventDefault()
-			void camera.animate({ angle: camera.angle - ROTATE_STEP }, { duration: CAMERA_ANIMATE_DURATION })
-			break
-		}
-		case ']': {
-			event.preventDefault()
-			void camera.animate({ angle: camera.angle + ROTATE_STEP }, { duration: CAMERA_ANIMATE_DURATION })
-			break
-		}
-		default: {
-			break
-		}
-	}
 }
 
 /** Render the WebGL-absent fallback into the container and return the element so `destroy` can remove it. */
@@ -521,6 +390,13 @@ function stubView(message: HTMLElement): GraphView {
 		},
 		clearSelection(): void {},
 		focusNode(): void {},
+		fitToNodes(): void {},
+		zoomIn(): void {},
+		zoomOut(): void {},
+		fit(): void {},
+		reset(): void {},
+		rotate(): void {},
+		pan(): void {},
 		onNodeClick(): void {},
 		onEdgeClick(): void {},
 		setPicked(): void {},
@@ -552,11 +428,6 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 
 	const tooltip = createTooltip()
 	container.append(tooltip)
-
-	// Keyboard shortcuts are scoped to the graph by attaching the listener to `container` itself (made
-	// focusable here) rather than `document` — a `keydown` on an element only fires when it or a descendant
-	// has focus, so this is automatically inert while the search box or any panel control is focused.
-	container.tabIndex = 0
 
 	const sigma = new Sigma<TallyNodeAttributes, TallyEdgeAttributes>(graph, container, {
 		settings: {
@@ -593,12 +464,6 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 	})
 
 	const camera = sigma.getCamera()
-	const cameraControls = createCameraControls(container, camera)
-	const cameraHint = createCameraHint(container)
-	const onCameraKeydown = (event: KeyboardEvent): void => {
-		handleCameraKeydown(camera, event)
-	}
-	container.addEventListener('keydown', onCameraKeydown)
 
 	// The role-ring / vote-badge marks sigma's node program cannot draw: a DOM layer over the canvas, fed the
 	// overlay's plain ring/badge names and repositioned on each `afterRender` (see `marks.ts`).
@@ -611,6 +476,34 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 		if (data !== undefined) {
 			void sigma.getCamera().animate({ x: data.x, y: data.y, ratio: 0.3 }, { duration: 400 })
 		}
+	}
+
+	// NOTE: sigma's camera `ratio` is not a 1:1 map to the normalised node-display span, so this frames the touched
+	// nodes approximately — the right behaviour for a dev-tool "fit to the payment", not a pixel-perfect bounding box.
+	function fitToNodes(keys: readonly string[]): void {
+		let minX = Infinity
+		let maxX = -Infinity
+		let minY = Infinity
+		let maxY = -Infinity
+		let found = 0
+		for (const key of keys) {
+			const data = sigma.getNodeDisplayData(key)
+			if (data === undefined) {
+				continue
+			}
+			found += 1
+			minX = Math.min(minX, data.x)
+			maxX = Math.max(maxX, data.x)
+			minY = Math.min(minY, data.y)
+			maxY = Math.max(maxY, data.y)
+		}
+		if (found === 0) {
+			return // caller handles the empty case (the shell falls back to a whole-network fit).
+		}
+		const cx = (minX + maxX) / 2
+		const cy = (minY + maxY) / 2
+		const span = Math.max(maxX - minX, maxY - minY, FIT_MIN_SPAN)
+		void sigma.getCamera().animate({ x: cx, y: cy, ratio: span * FIT_PADDING }, { duration: FIT_ANIMATE_DURATION })
 	}
 
 	function clearSelection(): void {
@@ -645,6 +538,25 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 		},
 		clearSelection,
 		focusNode,
+		fitToNodes,
+		zoomIn(): void {
+			void camera.zoomIn({ duration: CAMERA_ANIMATE_DURATION })
+		},
+		zoomOut(): void {
+			void camera.zoomOut({ duration: CAMERA_ANIMATE_DURATION })
+		},
+		fit(): void {
+			void camera.animate({ x: 0.5, y: 0.5, ratio: 1 }, { duration: CAMERA_ANIMATE_DURATION })
+		},
+		reset(): void {
+			void camera.reset({ duration: CAMERA_ANIMATE_DURATION })
+		},
+		rotate(delta: number): void {
+			void camera.animate({ angle: camera.angle + delta }, { duration: CAMERA_ANIMATE_DURATION })
+		},
+		pan(dx: number, dy: number): void {
+			panCamera(camera, dx, dy)
+		},
 		onNodeClick(callback: (nodeKey: string) => void): void {
 			sigma.on('clickNode', ({ node }) => {
 				callback(node)
@@ -660,17 +572,13 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 			sigma.refresh()
 		},
 		destroy(): void {
-			// `container` persists across loads (shell.ts only clears its children), so a listener attached
-			// directly to it — unlike the tooltip/controls/hint, which are children sigma.kill() and .remove()
-			// clean up — must be removed explicitly here, or every repeated load stacks another one.
-			container.removeEventListener('keydown', onCameraKeydown)
 			// Remove the mark layer before killing sigma — the flag it sets guards any stray `afterRender` in
-			// between, and `sigma.kill()` then drops the `afterRender` listener for good.
+			// between, and `sigma.kill()` then drops the `afterRender` listener for good. The camera keys now live
+			// on a page-wide listener the shell owns (added once at mount), so there is no container-scoped
+			// keydown listener to tear down here.
 			marks.destroy()
 			sigma.kill()
 			tooltip.remove()
-			cameraControls.remove()
-			cameraHint?.remove()
 		},
 	}
 }

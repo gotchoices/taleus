@@ -187,31 +187,53 @@ colour → a mark, so it still owns none of the replay's meaning.
 
 ### Camera controls
 
-`render.ts` also owns the viewer's camera chrome — an on-screen button cluster, keyboard shortcuts, and a
-dismissible mouse-gesture hint — built against sigma's `Camera` (`x`, `y`, `angle`, `ratio`, `animate()`,
-`zoomIn()`/`zoomOut()`, `reset()`). The key insight that avoids any manual bounding-box math: sigma auto-scales
-the graph's node extent to fit exactly the normalized frame `{x: 0.5, y: 0.5, ratio: 1}`
-(`DEFAULT_CAMERA_STATE`), so that state *is* "whole graph, fitted to the viewport" — **Fit** is
-`camera.animate({x: 0.5, y: 0.5, ratio: 1})` (keeps the current rotation angle), and **Reset** is
-`camera.reset()`, the same state plus `angle: 0` (also exactly the camera's state right after mount). A rotated
-non-square graph can have its corners clipped by Fit's axis-aligned re-frame — an accepted trade-off for a dev
-tool, not a bug.
+The camera chrome is **split across two tiers**: `render.ts` exposes the camera operations as {@link GraphView}
+methods (it no longer owns any on-screen chrome), and `shell.ts` owns the **top-left view toolbar**, the page-wide
+keyboard shortcuts, and the one-time gesture strip. The split is deliberate — the toolbar's Find box is wired to
+the shell's search, Focus/Filter/Lens are shell-level phase-3 stubs, and a shell-owned toolbar survives
+`teardown()` (which does `graph.textContent = ''`, wiping anything parented to the graph container).
 
-- **On-screen cluster**: six buttons (zoom in/out, Fit, Reset, rotate left/right) absolutely positioned in the
-  graph container's bottom-right, each with an `aria-label`.
-- **Keyboard shortcuts**, scoped to the graph by attaching the `keydown` listener to the container itself
-  (`tabIndex = 0`) rather than `document` — a listener on an element only fires when it or a descendant has
-  focus, so this is inert while a panel input is focused, with no boolean tracking needed: `+`/`=` zoom in,
-  `-`/`_` zoom out, `0` reset, arrow keys pan (step scaled by the camera's current `ratio`, so pan speed stays
-  proportional to zoom level), `[`/`]` rotate. Reset (not Fit) takes `0` because it is the more complete action
-  — Fit stays reachable via its button for "re-frame without un-rotating".
-- **Mouse-gesture hint**: a dismissible overlay naming the drag-to-pan / wheel-to-zoom gestures (not the
-  keyboard shortcuts), persisted via a `tallysim-viewer:camera-hint-dismissed` `localStorage` key once
-  dismissed (the same try/catch pattern as `theme.ts`'s `storeTheme`).
-- **Cleanup gotcha**: the graph container is not recreated between loads (`shell.ts`'s `teardown()` only clears
-  its children), so the `keydown` listener attached directly to the container — unlike the tooltip/controls/
-  hint elements, which are children removed on `destroy()` — must be explicitly `removeEventListener`'d there,
-  or each repeated load stacks another listener.
+- **Camera ops on `GraphView`** (built against sigma's `Camera` — `x`, `y`, `angle`, `ratio`, `animate()`,
+  `zoomIn()`/`zoomOut()`, `reset()`): `zoomIn`/`zoomOut`, `fit`, `reset`, `rotate(delta)`, `pan(dx, dy)`, and
+  `fitToNodes(keys)`. The insight that avoids manual bounding-box math for the whole-graph fit: sigma auto-scales
+  the node extent to fit the normalized frame `{x: 0.5, y: 0.5, ratio: 1}` (`DEFAULT_CAMERA_STATE`), so that state
+  *is* "whole graph, fitted" — **Fit** is `camera.animate({x: 0.5, y: 0.5, ratio: 1})` (keeps the current rotation),
+  **Reset** is `camera.reset()` (that state plus `angle: 0`, the camera's state right after mount). A rotated
+  non-square graph can have its corners clipped by Fit's axis-aligned re-frame — an accepted dev-tool trade-off.
+- **Fit to payment.** `fitToNodes(keys)` animates to the axis-aligned bounding box of the given nodes' display
+  positions (centre + a padded span as the `ratio`, floored by a minimum span so a one-node frame does not
+  over-zoom). The ratio↔normalised-span mapping is approximate — a "frame the touched part" for a dev tool, not a
+  pixel-perfect fit. *Which* nodes is the replay controller's job (`controls.ts`'s `touchedNodeKeys`): the isolated
+  route if one is selected, else the union of the active search-reached entities, the settlement route members and
+  the payer/recipient — the **active set** (what the payment reached by now), deliberately *not* the static
+  whole-component reachable set, which on a well-connected graph is the entire network. The shell's `fitToPayment`
+  calls `ReplayControls.fitToPayment()`, which returns `false` when there is nothing to frame (no trace, or an empty
+  active set) so the shell falls back to a whole-network `fit()` — never an empty frame. It also **runs
+  automatically** when a search ends (the head first reaches the first plan-found time, latched once per selection,
+  reset on a payment change) and when a path is selected (`toggleLiftIsolate` turning isolate on).
+- **Top-left toolbar** (`shell.ts`): `[+] [-] [Fit] [Fit to payment] [Rotate L] [Rotate R] [Reset] | Find |
+  [Focus ▾] [Filter ▾] [Lens]`, in a `#tsv-toolbar-host` that is a sibling of the graph cell (`grid-area: graph`,
+  pointer-events through) so it survives teardown, mirroring `#tsv-legend-host`. Focus/Filter/Lens are disabled
+  phase-3 stubs (each with a "Large networks (phase 3)." title, per the disabled-control house rule). The Find box
+  moved here from the task panel; its miss note sits inline under the input.
+- **Page-wide keyboard shortcuts** (`shell.ts`, one `keydown` listener on `window`, added once at mount): `+`/`=`
+  zoom in, `-`/`_` zoom out, `F` fit, `P` fit-to-payment, arrow keys pan (step scaled by the camera's current
+  `ratio`), `[`/`]` rotate, `0` reset, `/` focus Find, `Esc` clear selection (+ the pinned inspector), `Space`
+  play/pause, `.`/`,` step forward/back, `?` toggle Help. A **text-field guard** (`document.activeElement` is an
+  `input`/`textarea`/`select`/`contentEditable`) makes the keys inert while the Find box or any field is focused, so
+  typing never pans/zooms/steps. This replaces the old container-scoped listener — the keys now work anywhere on the
+  page, not only while the graph canvas has focus. Reset (not Fit) takes `0` because it is the more complete action
+  — Fit stays reachable via its button/`F` for "re-frame without un-rotating".
+- **One-time gesture strip.** A dismissible full-width strip across the top of the graph names the mouse gestures
+  ("Drag to move. Scroll to zoom. Click anything to inspect it. Press ? for all controls."), persisted dismissed via
+  the `tallysim-viewer:camera-hint-dismissed` `localStorage` key (same try/catch pattern as `theme.ts`'s
+  `storeTheme`). While shown it drops the toolbar below it (`.tsv-has-strip`); dismissing removes the strip and
+  restores the toolbar to the top. It replaces the old bottom-right gesture hint, leaving the bottom-left corner to
+  the legend.
+- **Cleanup gotcha.** The renderer no longer owns a container `keydown` listener (and the graph container is no
+  longer made focusable with `tabIndex`), so there is nothing container-scoped to tear down on a reload. The
+  page-wide listener lives in the shell and is added **once** at mount (there is no shell teardown today); it must
+  not be added per load, or the keys would double-fire.
 
 ### Worker layout + seeding
 
@@ -268,8 +290,8 @@ per iteration — too heavy for the main thread at thousands of nodes. So:
   phase-1 trace carries neither) that also drives the graph's entity fill, and a collapse toggle whose state is
   remembered in `localStorage` (default open). The panel is a **sibling of the graph** (a child of `graphLayout`
   in the `graph` grid cell), never a child of the renderer host, so `teardown()`'s `graph.textContent = ''` cannot
-  wipe it. It shares the bottom-left corner with the camera hint until `tallysim-viewer-inspector-camera` relocates
-  that gesture strip above the graph.
+  wipe it. It owns the bottom-left corner outright — the camera chrome now sits at the top of the graph (the view
+  toolbar and the one-time gesture strip; see § Camera controls), not in this corner.
 - **Empty↔loaded chrome (`showView`).** Before a world is loaded the shell is in the **empty** state: the graph
   layout collapses to a single column (a `tsv-empty` class hides the task panel, inspector and bottom bar), the
   top bar hides the Save menu (nothing to save yet) but keeps Open / mode tabs / Help / theme — the **Experiments**
@@ -322,7 +344,7 @@ per iteration — too heavy for the main thread at thousands of nodes. So:
   control table and the complete legend — every channel/variant the viewer can draw, always listed (`app/help-
   content.ts`'s `buildHelpContent`, rebuilt on every theme switch by `applyTheme`). This is static reference
   content, unlike the live bottom-left legend panel, which shows only the rows live for the session being
-  studied. `tallysim-viewer-inspector-camera` still adds the page-wide `?`/`Esc` keys that the table documents.
+  studied. The page-wide `?`/`Esc` keys the table documents are bound in the shell (see § Camera controls).
 - **One-primary-button rule.** A shell-level `setPrimary` clears the filled `.tsv-primary` style from every other
   button and sets it on one — so exactly one primary action is ever visible. In the empty state the start card's
   "Watch a sample payment" is the one primary. House rule: every control has a `title`; every disabled control's

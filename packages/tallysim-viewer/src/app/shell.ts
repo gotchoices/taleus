@@ -49,7 +49,7 @@ import { classifyFileKind } from '../core/file-kind.js'
 import { indexTrace, type TraceIndex } from '../core/trace-index.js'
 import { createDeanonymiser, type Deanonymiser } from '../core/deanonymise.js'
 import { buildGraph } from '../graph/model.js'
-import { createGraphView, type GraphView } from '../graph/render.js'
+import { createGraphView, ROTATE_STEP, type GraphView } from '../graph/render.js'
 import { runLayout, type LayoutController } from '../graph/layout.js'
 import { mountDisabledReplayControls, mountReplayControls, type ReplayControls } from '../replay/controls.js'
 import { mountLiveControls, type LiveControls, type LiveRunHost } from '../live/controls.js'
@@ -94,6 +94,9 @@ interface ShellState {
 
 /** The `localStorage` key remembering whether the inspector region is collapsed (same pattern as `theme.ts`). */
 const INSPECTOR_KEY = 'tallysim-viewer:inspector-collapsed'
+
+/** `localStorage` key for the dismissed one-time camera gesture strip (moved here from `render.ts`; same key string). */
+const CAMERA_HINT_STORAGE_KEY = 'tallysim-viewer:camera-hint-dismissed'
 
 /** A plain action entry in a dropdown menu (a clickable button). */
 type ActionItemSpec = { kind: 'action'; label: string; title: string; disabled?: boolean; run?: () => void }
@@ -327,6 +330,24 @@ function storeInspectorCollapsed(collapsed: boolean): void {
 	}
 }
 
+/** Has the one-time camera gesture strip already been dismissed? Best-effort — a disabled `localStorage` reads as "no". */
+function isCameraHintDismissed(): boolean {
+	try {
+		return localStorage.getItem(CAMERA_HINT_STORAGE_KEY) === '1'
+	} catch {
+		return false
+	}
+}
+
+/** Persist the camera-strip dismissal (best-effort — a disabled `localStorage` must not break the app). */
+function storeCameraHintDismissed(): void {
+	try {
+		localStorage.setItem(CAMERA_HINT_STORAGE_KEY, '1')
+	} catch {
+		// localStorage can be disabled/full; the strip reappearing next load is non-essential.
+	}
+}
+
 /**
  * Mount the whole shell into `root`. Builds the top bar, the five-region graph layout and the Experiments
  * layout, wires the Open/Save menus, the file loader, the Find-entity box, Help and the theme toggle, and holds
@@ -510,7 +531,66 @@ export function mountShell(root: HTMLElement): void {
 
 	startCard.append(startHeadline, startCards, startMore, startDrop)
 
-	graphLayout.append(taskPanel, graph, inspector, bottomBar, startCard, legendHost)
+	// ── View toolbar (top-left over the graph): camera buttons, the moved Find box, phase-3 Focus/Filter/Lens stubs ──
+	// A SIBLING of the graph (a child of graphLayout in the `graph` cell), NOT a child of the renderer host, so
+	// `teardown()`'s `graph.textContent = ''` can never wipe it (the same pattern as `legendHost`/`startCard`). The
+	// host also holds the one-time camera strip (built at init by `buildCameraStrip`), so hiding this one host in the
+	// empty state hides both the toolbar and the strip.
+	const toolbarHost = el('div', 'tsv-toolbar-host')
+	const toolbar = el('div', 'tsv-toolbar')
+
+	// Find box, moved here from the task panel: the input plus its inline miss note stacked under it.
+	const searchInput = el('input', 'tsv-search')
+	searchInput.type = 'text'
+	searchInput.placeholder = 'Find: entity id'
+	searchInput.title = 'Highlight and centre an entity by its id.'
+	const searchMiss = el('div', 'tsv-search-miss')
+	const findGroup = el('div', 'tsv-toolbar-find')
+	findGroup.append(searchInput, searchMiss)
+
+	const toolbarButton = (label: string, title: string, ariaLabel: string, run: () => void): HTMLButtonElement => {
+		const button = el('button')
+		button.className = 'tsv-toolbar-button'
+		button.textContent = label
+		button.title = title
+		button.setAttribute('aria-label', ariaLabel)
+		button.addEventListener('click', run)
+		return button
+	}
+	const toolbarSeparator = (): HTMLSpanElement => {
+		const sep = el('span')
+		sep.className = 'tsv-toolbar-sep'
+		return sep
+	}
+	// House rule: every disabled control's title says why and what enables it (phase 3 = the large-network tools).
+	const disabledToolButton = (label: string): HTMLButtonElement => {
+		const button = el('button')
+		button.className = 'tsv-toolbar-button'
+		button.textContent = label
+		button.disabled = true
+		button.title = 'Large networks (phase 3).'
+		return button
+	}
+
+	// Order from ux.md § View controls: [+] [-] [Fit] [Fit to payment] [Rotate L] [Rotate R] [Reset] | Find | Focus/Filter/Lens.
+	toolbar.append(
+		toolbarButton('+', 'Zoom in.', 'Zoom in', () => state.view?.zoomIn()),
+		toolbarButton('−', 'Zoom out.', 'Zoom out', () => state.view?.zoomOut()),
+		toolbarButton('Fit', 'Fit the whole network.', 'Fit to graph', () => state.view?.fit()),
+		toolbarButton('Fit to payment', 'Frame the entities the payment has reached.', 'Fit to payment', () => fitToPayment()),
+		toolbarButton('Rotate L', 'Rotate left.', 'Rotate left', () => state.view?.rotate(-ROTATE_STEP)),
+		toolbarButton('Rotate R', 'Rotate right.', 'Rotate right', () => state.view?.rotate(ROTATE_STEP)),
+		toolbarButton('Reset', 'Reset the view (fit, unrotated).', 'Reset view', () => state.view?.reset()),
+		toolbarSeparator(),
+		findGroup,
+		toolbarSeparator(),
+		disabledToolButton('Focus ▾'),
+		disabledToolButton('Filter ▾'),
+		disabledToolButton('Lens'),
+	)
+	toolbarHost.append(toolbar)
+
+	graphLayout.append(taskPanel, graph, inspector, bottomBar, startCard, legendHost, toolbarHost)
 
 	// Experiments keeps its own two-region layout (sweep pickers + chart), NOT the five-region grid.
 	const experimentsLayout = el('div', 'tsv-experiments-layout')
@@ -525,8 +605,9 @@ export function mountShell(root: HTMLElement): void {
 	// ── Help overlay ──
 	// Content (the controls table + the full legend) is built by `help-content.ts` and kept current for the live
 	// palette by `applyTheme` below, which rebuilds `helpBody` on every theme switch (including at init) — so it
-	// is ready before Help is first opened, and repaints if the theme changes while it is open. Page-wide `?`/`Esc`
-	// keys belong to `tallysim-viewer-inspector-camera`; here only the button + the overlay's own close.
+	// is ready before Help is first opened, and repaints if the theme changes while it is open. The page-wide `?`
+	// (toggle Help) and `Esc` (clear selection) keys are bound by the window `keydown` listener below; here only
+	// the Help button and the overlay's own close/backdrop.
 	const helpOverlay = el('div', 'tsv-help-overlay')
 	helpOverlay.style.display = 'none'
 	const helpPanel = el('div', 'tsv-help-panel')
@@ -549,14 +630,7 @@ export function mountShell(root: HTMLElement): void {
 	const summaryHost = panelSection(taskPanel, 'Network')
 	summaryHost.id = 'tsv-summary'
 
-	// Find entity (keep).
-	const searchHost = panelSection(taskPanel, 'Find entity')
-	const searchInput = el('input', 'tsv-search')
-	searchInput.type = 'text'
-	searchInput.placeholder = 'entity id, e.g. 3'
-	searchInput.title = 'Highlight and centre an entity by its id.'
-	const searchMiss = el('div', 'tsv-search-miss')
-	searchHost.append(searchInput, searchMiss)
+	// Find entity: the box now lives in the top-left view toolbar (built above), not the task panel — see `toolbar`.
 
 	// Playback: the five-step payment walkthrough renders here (the transport itself lives in the bottom bar).
 	// The replay controller drives both regions; it is disabled until a trace with sessions is loaded. The step
@@ -796,6 +870,46 @@ export function mountShell(root: HTMLElement): void {
 		searchMiss.textContent = found ? '' : `No entity "${value}" in this network.`
 	}
 
+	/**
+	 * Fit to the current payment: the replay controller frames the reached active set (or the isolated route). When
+	 * there is no payment to frame — the disabled panel (no trace yet), or an empty active set — fall back to fitting
+	 * the whole network, so the toolbar button and the page-wide `P` key never leave an empty frame.
+	 */
+	function fitToPayment(): void {
+		const framed = state.replay?.fitToPayment() ?? false
+		if (!framed) {
+			state.view?.fit()
+		}
+	}
+
+	/**
+	 * Build the one-time camera gesture strip across the top of the graph, unless it was dismissed before. While it
+	 * shows, `tsv-has-strip` on the toolbar host drops the toolbar below it (see styles.ts); the dismiss button
+	 * removes both the strip and that class (the toolbar returns to the top) and remembers the dismissal.
+	 */
+	function buildCameraStrip(): void {
+		if (isCameraHintDismissed()) {
+			return
+		}
+		const strip = el('div')
+		strip.className = 'tsv-camera-strip'
+		const text = el('span')
+		text.textContent = 'Drag to move. Scroll to zoom. Click anything to inspect it. Press ? for all controls.'
+		const dismiss = el('button')
+		dismiss.className = 'tsv-camera-strip-dismiss'
+		dismiss.textContent = '×'
+		dismiss.title = 'Dismiss this hint.'
+		dismiss.setAttribute('aria-label', 'Dismiss hint')
+		dismiss.addEventListener('click', () => {
+			storeCameraHintDismissed()
+			strip.remove()
+			toolbarHost.classList.remove('tsv-has-strip')
+		})
+		strip.append(text, dismiss)
+		toolbarHost.append(strip)
+		toolbarHost.classList.add('tsv-has-strip')
+	}
+
 	function applyTheme(next: ThemeName): void {
 		state.theme = next
 		storeTheme(next)
@@ -1007,6 +1121,119 @@ export function mountShell(root: HTMLElement): void {
 			})
 	})
 
+	// Page-wide keyboard shortcuts (added once at mount; ux.md § View controls). Guarded so typing in the Find box
+	// or any field never pans/zooms/steps. Routes to the camera (`state.view`), the transport (`state.replay`), Help
+	// and the selection. Replaces the old graph-container-scoped listener the renderer used to own (now removed), so
+	// the keys work anywhere on the page, not only while the graph canvas has focus.
+	window.addEventListener('keydown', (event) => {
+		const target = document.activeElement
+		if (
+			target !== null &&
+			(target.tagName === 'INPUT' ||
+				target.tagName === 'TEXTAREA' ||
+				target.tagName === 'SELECT' ||
+				(target as HTMLElement).isContentEditable)
+		) {
+			return
+		}
+		switch (event.key) {
+			case 'ArrowUp': {
+				event.preventDefault()
+				state.view?.pan(0, -1)
+				break
+			}
+			case 'ArrowDown': {
+				event.preventDefault()
+				state.view?.pan(0, 1)
+				break
+			}
+			case 'ArrowLeft': {
+				event.preventDefault()
+				state.view?.pan(-1, 0)
+				break
+			}
+			case 'ArrowRight': {
+				event.preventDefault()
+				state.view?.pan(1, 0)
+				break
+			}
+			case '+':
+			case '=': {
+				event.preventDefault()
+				state.view?.zoomIn()
+				break
+			}
+			case '-':
+			case '_': {
+				event.preventDefault()
+				state.view?.zoomOut()
+				break
+			}
+			// Letters arrive lowercase without Shift, so handle both cases.
+			case 'f':
+			case 'F': {
+				event.preventDefault()
+				state.view?.fit()
+				break
+			}
+			case 'p':
+			case 'P': {
+				event.preventDefault()
+				fitToPayment()
+				break
+			}
+			case '[': {
+				event.preventDefault()
+				state.view?.rotate(-ROTATE_STEP)
+				break
+			}
+			case ']': {
+				event.preventDefault()
+				state.view?.rotate(ROTATE_STEP)
+				break
+			}
+			case '0': {
+				event.preventDefault()
+				state.view?.reset()
+				break
+			}
+			case '/': {
+				event.preventDefault() // don't trigger the browser's quick-find
+				searchInput.focus()
+				break
+			}
+			case 'Escape': {
+				// No preventDefault: Esc only clears our selection; leave any other Esc semantics to the browser.
+				state.view?.clearSelection()
+				state.replay?.clearPinned()
+				break
+			}
+			case ' ': {
+				event.preventDefault() // stop the page scrolling; also suppresses a focused button's own activation
+				state.replay?.togglePlay()
+				break
+			}
+			case '.': {
+				event.preventDefault()
+				state.replay?.stepForward()
+				break
+			}
+			case ',': {
+				event.preventDefault()
+				state.replay?.stepBack()
+				break
+			}
+			case '?': {
+				event.preventDefault()
+				setHelpOpen(helpOverlay.style.display === 'none')
+				break
+			}
+			default: {
+				break
+			}
+		}
+	})
+
 	// ── Init ──
 	applyTheme(state.theme)
 	applyMode(state.mode)
@@ -1014,4 +1241,6 @@ export function mountShell(root: HTMLElement): void {
 	// Start in the empty state (only the start card); its "Watch a sample payment" is the one primary action.
 	showView('empty')
 	setPrimary(watchCard)
+	// Build the one-time gesture strip once (hidden with the rest of the chrome until a trace loads).
+	buildCameraStrip()
 }

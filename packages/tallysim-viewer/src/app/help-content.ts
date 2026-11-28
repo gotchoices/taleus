@@ -17,9 +17,9 @@ import type { LegendRow } from '../core/legend.js'
 import type { Palette } from './theme.js'
 
 /**
- * ux.md § View controls — the full `[action, mouse, key]` table Help reproduces. Mouse pan/zoom come from sigma
- * today; the keys are bound by the sibling `tallysim-viewer-inspector-camera` (Help only documents them). An empty
- * string means that column has no binding for the row.
+ * ux.md § View controls — the full `[action, mouse, key]` table Help reproduces. Mouse pan/zoom come from sigma;
+ * the keys are bound page-wide in the shell (`app/shell.ts`'s window `keydown` listener, guarded by text-field
+ * focus) — Help only documents them. An empty string means that column has no binding for the row.
  */
 const CONTROL_ROWS: readonly (readonly [action: string, mouse: string, key: string])[] = [
 	['move', 'drag background', 'arrow keys'],

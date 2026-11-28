@@ -209,6 +209,7 @@ html, body, #app {
 #tsv-graph-layout.tsv-empty #tsv-task-panel,
 #tsv-graph-layout.tsv-empty #tsv-inspector,
 #tsv-graph-layout.tsv-empty #tsv-bottombar,
+#tsv-graph-layout.tsv-empty #tsv-toolbar-host,
 #tsv-graph-layout.tsv-empty #tsv-legend-host {
 	display: none;
 }
@@ -750,42 +751,80 @@ html, body, #app {
 	max-width: 16rem;
 }
 
-#tsv-graph:focus-visible {
-	outline: 2px solid var(--tsv-text-secondary);
-	outline-offset: -2px;
+/* ── View toolbar (shell.ts; top-left over the graph: camera buttons + Find box + phase-3 Focus/Filter/Lens stubs) ── */
+/* A SIBLING of the graph cell (grid-area: graph), like #tsv-legend-host, so teardown()'s graph.textContent clear
+   never wipes it. The host passes pointer events through; only the toolbar + strip (pointer-events: auto) catch them.
+   The one-time gesture strip sits full-width at the top; while it shows (.tsv-has-strip) the toolbar drops below it. */
+#tsv-toolbar-host {
+	grid-area: graph;
+	position: relative;
+	pointer-events: none;
+	z-index: 6;
+	overflow: hidden;
 }
 
-.tsv-camera-controls {
+.tsv-toolbar {
 	position: absolute;
-	right: 0.75rem;
-	bottom: 0.75rem;
-	z-index: 5;
+	left: 0.75rem;
+	top: 0.75rem;
+	max-width: calc(100% - 1.5rem);
+	pointer-events: auto;
 	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
 	gap: 0.3rem;
 }
 
-.tsv-camera-controls button {
+#tsv-toolbar-host.tsv-has-strip .tsv-toolbar {
+	top: 2.75rem;
+}
+
+#tsv-app .tsv-toolbar-button {
 	min-width: 2rem;
 }
 
-.tsv-camera-hint {
-	position: absolute;
-	left: 0.75rem;
-	bottom: 0.75rem;
-	z-index: 5;
-	display: flex;
-	align-items: center;
-	gap: 0.5rem;
-	background: var(--tsv-surface);
-	color: var(--tsv-text-secondary);
-	border: 1px solid var(--tsv-border);
-	border-radius: 4px;
-	padding: 0.35rem 0.5rem;
-	font-size: 0.8rem;
-	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+.tsv-toolbar-sep {
+	align-self: stretch;
+	width: 1px;
+	min-height: 1.5rem;
+	margin: 0 0.15rem;
+	background: var(--tsv-border);
 }
 
-#tsv-app .tsv-camera-hint-dismiss {
+/* The Find box: the input with its miss note stacked under it; the note takes no space until it has text. */
+.tsv-toolbar-find {
+	display: flex;
+	flex-direction: column;
+	gap: 0.1rem;
+}
+
+#tsv-app .tsv-toolbar-find #tsv-search {
+	min-width: 9rem;
+}
+
+.tsv-toolbar-find #tsv-search-miss {
+	min-height: 0;
+}
+
+/* The one-time gesture strip, full-width across the top of the graph (replaces the old bottom-right hint). */
+.tsv-camera-strip {
+	position: absolute;
+	top: 0;
+	left: 0;
+	right: 0;
+	pointer-events: auto;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.5rem;
+	padding: 0.4rem 0.75rem;
+	background: var(--tsv-surface);
+	color: var(--tsv-text-secondary);
+	border-bottom: 1px solid var(--tsv-border);
+	font-size: 0.8rem;
+}
+
+#tsv-app .tsv-camera-strip-dismiss {
 	min-width: 0;
 	padding: 0 0.3rem;
 	line-height: 1.2;
@@ -803,7 +842,7 @@ html, body, #app {
 }
 
 /* ── Role-ring / vote-badge overlay (render tier's marks.ts; positioned by JS, coloured inline) ── */
-/* The layer sits above the canvas (z-index 0) but below the camera controls/hint (5) and tooltip (10), and
+/* The layer sits above the canvas (z-index 0) but below the toolbar/legend (z 6) and the tooltip (10), and
    passes every pointer through so it never intercepts a pan/hover meant for the graph. */
 .tsv-mark-layer {
 	position: absolute;
@@ -1284,11 +1323,10 @@ html, body, #app {
 }
 
 /* ── Legend panel (controls.ts; bottom-left over the graph, its own collapse + "Colour by" chooser) ── */
-/* NOTE: the host shares the bottom-LEFT corner with .tsv-camera-hint (z-index 5, same corner) and sits above the
-   mark layer (z 4). Its z-index 6 keeps the panel's <select> + collapse clickable. The camera CONTROLS cluster is
-   bottom-RIGHT, so no overlap there. Until tallysim-viewer-inspector-camera relocates its gesture strip "above the
-   graph", the legend (bottom: .75rem) and the camera-hint share this corner — bump the legend's bottom offset if
-   they ever collide. The host passes pointer events through; only the panel itself (pointer-events: auto) catches it. */
+/* NOTE: the legend owns the bottom-LEFT corner outright now — the camera chrome moved to the TOP of the graph (the
+   top-left view toolbar and the full-width one-time strip, both in #tsv-toolbar-host). The host sits above the mark
+   layer (z 4); its z-index 6 keeps the panel's <select> + collapse clickable. The host passes pointer events
+   through; only the panel itself (pointer-events: auto) catches it. */
 #tsv-legend-host {
 	grid-area: graph;
 	position: relative;

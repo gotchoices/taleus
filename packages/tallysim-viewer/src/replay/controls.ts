@@ -107,6 +107,19 @@ export interface ReplayControls {
 	 * re-plumbing the selection bus.
 	 */
 	clearPinned(): void
+	/** Toggle play/pause — the hook the shell's page-wide `Space` key routes to. No-op on the disabled panel. */
+	togglePlay(): void
+	/** Step one message forward — the shell's page-wide `.` key. No-op on the disabled panel. */
+	stepForward(): void
+	/** Step one message back — the shell's page-wide `,` key. No-op on the disabled panel. */
+	stepBack(): void
+	/**
+	 * Frame the entities the current payment has reached ("fit to payment"): the isolated route if one is isolated,
+	 * else the active search-reached set plus the route members and payer/recipient. Returns `false` when there is
+	 * nothing to frame (the disabled panel, or an empty active set) so the shell can fall back to the whole-network
+	 * fit. The toolbar button and the page-wide `P` key both route here (via the shell's `fitToPayment`).
+	 */
+	fitToPayment(): boolean
 	/** Stop the rAF loop, clear the graph overlay, and remove the panel + bottom-bar DOM. Idempotent. */
 	destroy(): void
 }
@@ -392,6 +405,12 @@ export function mountDisabledReplayControls(
 	return {
 		setPalette(): void {},
 		clearPinned(): void {},
+		togglePlay(): void {},
+		stepForward(): void {},
+		stepBack(): void {},
+		fitToPayment(): boolean {
+			return false
+		},
 		destroy(): void {
 			hint.remove()
 			bottomWrap.remove()
@@ -548,6 +567,9 @@ export function mountReplayControls(params: {
 	let rafId: number | undefined
 	let lastTs: number | undefined
 	let lastStepSignature = ''
+	// Auto-fit latch: fit-to-payment runs once when the head first reaches search-end (the first plan found),
+	// reset on every selection change (so a new payment auto-fits again). See `maybeAutoFitSearchEnd`.
+	let autoFitSearchEndDone = false
 	// Legend-panel state: the user's "Colour by" override (undefined ⇒ follow the step default), the collapse state
 	// (remembered across reloads; default open), and a cheap signature to skip a per-frame rebuild when nothing changed.
 	let colourByOverride: ColourBy | undefined
@@ -596,9 +618,9 @@ export function mountReplayControls(params: {
 	bottomBar.append(bottomWrap)
 
 	// ── Legend panel DOM (bottom-left over the graph; its own collapse + a "Colour by" chooser in the header) ──
-	// NOTE: the legend opens on first visit from HERE because the camera gesture strip (the sibling
-	// `tallysim-viewer-inspector-camera`, ux.md's "one-time strip above the graph") is NOT landed yet. When it
-	// lands it must relocate ITS strip (not add a second) and the two coordinate for the bottom-left corner.
+	// NOTE: the legend owns the bottom-left corner outright. The one-time camera gesture strip (ux.md's "strip
+	// above the graph") now lives at the TOP of the graph in the shell's `#tsv-toolbar-host`, so there is no
+	// bottom-left collision to coordinate — the legend opens on first visit regardless.
 	legendHost.textContent = ''
 	const legendPanel = document.createElement('div')
 	legendPanel.className = 'tsv-legend-panel'
@@ -690,6 +712,38 @@ export function mountReplayControls(params: {
 		return tallies === undefined ? undefined : { nodes: route.nodes, tallies }
 	}
 
+	/**
+	 * The node keys the current payment has reached — for "fit to payment". If a route is isolated, just that
+	 * route; otherwise the union of the active search-reached entities, the settlement route members, and the
+	 * payer/recipient (the recipient often emits no query event of its own, so include it explicitly). Entity ids
+	 * are mapped to node keys via `entityName`. An empty result ⇒ nothing to frame (the shell falls back to Fit).
+	 *
+	 * NOTE: deliberately NOT `selectedHops.nodeHops` — that is the static whole-connected-component reachable set,
+	 * which on a well-connected graph is the entire network; the active set is "what the payment reached by now".
+	 */
+	function touchedNodeKeys(): string[] {
+		const isolate = currentIsolate()
+		if (isolate !== undefined) {
+			return isolate.nodes.map(entityName)
+		}
+		const active = timelineFor(selected).deriveActiveSet(playback.currentTime)
+		const query = index.queryFor(selected)
+		const ids = new Set<number>()
+		for (const node of active.nodes) {
+			ids.add(node.node)
+		}
+		for (const node of active.consensus?.nodes ?? []) {
+			ids.add(node.node)
+		}
+		if (query?.from !== undefined) {
+			ids.add(query.from)
+		}
+		if (query?.to !== undefined) {
+			ids.add(query.to)
+		}
+		return [...ids].map(entityName)
+	}
+
 	/** Build the overlay for the current time (the selected session's spread + settlement, honouring any isolate). */
 	function computeOverlay(currentStep: StepId): ReplayOverlay {
 		const time = playback.currentTime
@@ -733,6 +787,26 @@ export function mountReplayControls(params: {
 		}
 		renderBottomFrame()
 		renderInspector() // re-derive the pinned panel at the new head (pin-survives-scrub); cheap no-op when nothing pinned
+		maybeAutoFitSearchEnd()
+	}
+
+	/**
+	 * Auto-fit once when the head first reaches the search-end — the moment the first plan was found (ux.md § Large
+	 * networks: "runs automatically when a search ends"). Latched (fires once per selection, reset in
+	 * `onSelectionChanged`) so playing through does not re-fit every frame. NOTE: the bundled samples emit every
+	 * event at `time: 0`, so `firstPlanFoundTime()` is 0 and this fires at load (a harmless degenerate fit to the
+	 * fully-reached set); it animates meaningfully only once a trace carries real per-event times.
+	 */
+	function maybeAutoFitSearchEnd(): void {
+		if (autoFitSearchEndDone) {
+			return
+		}
+		const planTime = firstPlanFoundTime()
+		if (planTime === undefined || playback.currentTime < planTime) {
+			return
+		}
+		autoFitSearchEndDone = true
+		view.fitToNodes(touchedNodeKeys())
 	}
 
 	/** The effective "Colour by": an explicit legend override, else the step default (hops on 1–3, payment-state on 4–5). */
@@ -878,6 +952,7 @@ export function mountReplayControls(params: {
 
 	/** Rebuild everything that depends on the selected session: narration ctx, refuser, phase segments, event log. */
 	function onSelectionChanged(): void {
+		autoFitSearchEndDone = false // a new payment auto-fits again when its search ends
 		const lift = index.liftFor(selected)
 		selectedResolver = lift !== undefined ? createLiftResolver(lift) : undefined
 		selectedCtx = narrationContextFor(selected, selectedResolver)
@@ -1245,6 +1320,11 @@ export function mountReplayControls(params: {
 		liftIsolated = !liftIsolated
 		lastStepSignature = '' // force the active-state class to repaint
 		renderFrame() // repaint the overlay with / without the isolate
+		// Selecting a path auto-fits to it (ux.md § Large networks: "runs … when a path is selected"); de-selecting
+		// leaves the camera where it is (the user can Fit if they want the whole network back).
+		if (liftIsolated) {
+			view.fitToNodes(touchedNodeKeys())
+		}
 	}
 
 	/** Reopen (or, with `forceOpen`, open) a `done` step; reopening collapses the rest (one open at a time). */
@@ -1409,6 +1489,23 @@ export function mountReplayControls(params: {
 			renderFrame()
 		},
 		clearPinned,
+		togglePlay(): void {
+			setPlaying(!playback.playing)
+		},
+		stepForward(): void {
+			pauseAndSeek(nextEventTimeAfter(selectedEventTimes, playback.currentTime))
+		},
+		stepBack(): void {
+			pauseAndSeek(prevEventTimeBefore(selectedEventTimes, playback.currentTime))
+		},
+		fitToPayment(): boolean {
+			const keys = touchedNodeKeys()
+			if (keys.length === 0) {
+				return false
+			}
+			view.fitToNodes(keys)
+			return true
+		},
 		destroy(): void {
 			stopLoop()
 			view.setReplayOverlay(undefined)
