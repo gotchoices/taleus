@@ -37,6 +37,7 @@ import type { EdgeDisplayData, NodeDisplayData } from 'sigma/types'
 import type { TallyGraph, TallyEdgeAttributes, TallyNodeAttributes } from './model.js'
 import type { Palette } from '../app/theme.js'
 import type { ReplayOverlay } from '../replay/paint.js'
+import { createMarkLayer } from './marks.js'
 
 /** The interactive view a mounted graph exposes to the shell. */
 export interface GraphView {
@@ -592,6 +593,10 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 	}
 	container.addEventListener('keydown', onCameraKeydown)
 
+	// The role-ring / vote-badge marks sigma's node program cannot draw: a DOM layer over the canvas, fed the
+	// overlay's plain ring/badge names and repositioned on each `afterRender` (see `marks.ts`).
+	const marks = createMarkLayer(container, sigma, graph, palette)
+
 	let selected: string | undefined
 
 	function focusNode(key: string): void {
@@ -614,10 +619,12 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 			palette = next
 			container.style.background = next.surface
 			sigma.refresh()
+			marks.setPalette(next)
 		},
 		setReplayOverlay(next: ReplayOverlay | undefined): void {
 			overlay = next
 			sigma.refresh()
+			marks.setOverlay(next)
 		},
 		search(idText: string): boolean {
 			if (!graph.hasNode(idText)) {
@@ -645,6 +652,9 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 			// directly to it — unlike the tooltip/controls/hint, which are children sigma.kill() and .remove()
 			// clean up — must be removed explicitly here, or every repeated load stacks another one.
 			container.removeEventListener('keydown', onCameraKeydown)
+			// Remove the mark layer before killing sigma — the flag it sets guards any stray `afterRender` in
+			// between, and `sigma.kill()` then drops the `afterRender` listener for good.
+			marks.destroy()
 			sigma.kill()
 			tooltip.remove()
 			cameraControls.remove()

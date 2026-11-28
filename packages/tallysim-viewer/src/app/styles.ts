@@ -738,6 +738,49 @@ html, body, #app {
 	color: var(--tsv-text-secondary);
 }
 
+/* ── Role-ring / vote-badge overlay (render tier's marks.ts; positioned by JS, coloured inline) ── */
+/* The layer sits above the canvas (z-index 0) but below the camera controls/hint (5) and tooltip (10), and
+   passes every pointer through so it never intercepts a pan/hover meant for the graph. */
+.tsv-mark-layer {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+	overflow: hidden;
+	z-index: 4;
+}
+
+/* One node's ring: an outline-only circle centred on the node (left/top = the node's viewport px, then
+   translated back by half its own size). Border width/style/colour are set inline per ring; a badges-only
+   mark has border: none. */
+.tsv-mark {
+	position: absolute;
+	box-sizing: border-box;
+	border-radius: 50%;
+	pointer-events: none;
+	transform: translate(-50%, -50%);
+}
+
+/* The badge row, anchored just outside the ring's top-right. */
+.tsv-mark-badges {
+	position: absolute;
+	top: 0;
+	left: 100%;
+	display: flex;
+	gap: 1px;
+	pointer-events: none;
+}
+
+/* A fixed-size badge chip (does not scale with zoom — stays readable); background + glyph colour set inline. */
+.tsv-mark-badge {
+	width: 12px;
+	height: 12px;
+	border-radius: 3px;
+	font-size: 9px;
+	line-height: 12px;
+	text-align: center;
+	font-weight: 600;
+}
+
 .tsv-replay {
 	display: flex;
 	flex-direction: column;

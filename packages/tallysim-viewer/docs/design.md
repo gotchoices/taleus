@@ -92,6 +92,7 @@ DOM-free ones stay unit-tested and only the renderer needs a browser:
 | `model.ts` | Build a `graphology` `MultiDirectedGraph` from a `Network` (headless, jest-tested). |
 | `layout.ts` + `layout-worker.ts` | Seed deterministic positions, then relax with ForceAtlas2 in a Web Worker; expose a "settled" signal. |
 | `render.ts` | The `sigma` 4 renderer: reducers for styling, hover tooltips, node search, WebGL-missing fallback (browser-only, not jest-tested). |
+| `marks.ts` | The DOM role-ring / vote-badge overlay drawn over sigma's nodes — the marks a reducer cannot produce (browser-only, build-gated, not jest-tested). |
 
 ### Graph model
 
@@ -135,6 +136,53 @@ setup, so a theme switch repaints without recomputing anything structural:
   a lit edge/node switches to `palette.highlight`, thickens, and rises in the depth order. The replay ticket's
   "lit route" will use *custom* state (`customNodeState` / `customEdgeState`), which composes with this because
   the two never touch the same flags.
+
+### Role rings and vote badges (the DOM mark overlay)
+
+The replay tier marks some entities with a **role ring** (who pays, who receives, who votes, who is offline or
+slow, who faulted) and **vote badges** (`C` committed, `V` voided, `!` equivocated, `↓` pull-recovered). sigma 4's
+default node program draws a **filled dot** — it has no stroke, dash, or glyph — so a ring or a letter **cannot
+be produced by recolouring a node in a reducer**. `marks.ts` draws them instead, and `paint.ts` feeds it the
+marks as plain names (one `ring`, zero-or-more `badges` per node); the render tier only maps a name → a palette
+colour → a mark, so it still owns none of the replay's meaning.
+
+- **Mechanism — a DOM overlay, chosen over the alternatives.** Three options can add a stroke/glyph sigma won't:
+  a **DOM/HTML overlay**, a **custom WebGL node program**, or a **dependency** (`@sigma/node-border`-style). No
+  `@sigma/*` border package is installed (sigma `4.0.6` alone), and a custom shader program is the heaviest
+  option for a dev tool. The overlay wins: no new dependency, no shader work, and only the handful of nodes a
+  payment actually marks ever get an element, which bounds the cost. `marks.ts` appends one
+  `<div class="tsv-mark-layer">` over the graph container and reconciles one `.tsv-mark` div per marked node.
+- **How a mark lands on its node (the sigma 4 facts).** `sigma.getNodeDisplayData(key)` returns the node's
+  **post-reducer** display data — `x`/`y` in **framed-graph** coords plus its current `size` (so the mark tracks
+  any overlay / picked / hover / consensus size boost for free). `sigma.framedGraphToViewport(displayData)`
+  converts those to viewport pixels — the **same** call sigma's own label-placement loop uses, which is what
+  makes a mark sit exactly where sigma drew the node (plain `graphToViewport` would **not**, as the cached coords
+  are framed). `sigma.scaleSize(displayData.size)` is the node's on-screen pixel radius (tracks zoom); the ring
+  diameter is `2 * (radius + 3px)`, centred by CSS `translate(-50%, -50%)`. A reposition runs on every
+  `sigma.on('afterRender', …)` (camera move / zoom / `refresh()`), so the layer follows the graph.
+- **Dense gating, in lock-step with labels.** A mark is hidden when its node's `scaleSize(size)` falls below
+  `sigma.getSetting('labelRenderedSizeThreshold')` (default 6) — the *exact* per-node test sigma uses to decide
+  whether a label renders — so marks appear and degrade together with labels (zoom out until labels vanish and
+  the marks vanish too). Off-viewport marks are culled (viewport `{x,y}` vs `getDimensions()` ± a margin), so a
+  zoomed-in view does not keep off-screen elements positioned.
+- **offline / slow are rings now, not fills.** The old sleeping/late node *recolour* fills are gone; `paint.ts`
+  emits them as `offline` / `slow` **rings**, which `marks.ts` draws (solid, in `sleeping` / `late`). The three
+  `roleRing` rings (payer / recipient / voter) share one ink and are told apart by **shape** — solid / double /
+  dashed — not colour (`double` needs ≥3px, which the thick width gives). Every ring is outline-only, which is
+  also what gives `offline` its hollow centre.
+- **Re-theme and teardown.** `setPalette` re-resolves every live mark's ring border and badge-chip colours from
+  the new palette and restyles in place — no reposition, since geometry is theme-independent — so a theme toggle
+  repaints the marks with no layout jump. `destroy()` sets a `destroyed` flag (guarding any stray `afterRender`
+  that fires between teardown and `sigma.kill()`) and removes the layer div; `render.ts` calls it **before**
+  `sigma.kill()` (which then drops the `afterRender` listener). The graph container persists across loads
+  (`shell.ts` only clears its children), so removing the one layer div is what keeps marks from leaking.
+- **The outline-only compose caveat (the one honest divergence).** The intended compose order is fill → hop/state
+  overlay → role ring/badge → hover/selection accent, accent on top. The canvas fill composition in `nodeStyle`
+  (fill → overlay → accent) is unchanged. The DOM ring is physically *above* the whole canvas — including the
+  hover/selection accent — but it is **outline-only** (transparent centre), so it never masks the accent: the
+  node's highlight fill and boosted size show straight through the ring, and the ring grows with that boosted
+  size. So the accent still reads on top; the ring only frames it. This is the single place the DOM mechanism
+  diverges from a literal pure-canvas layering, and it is acceptable.
 
 ### Camera controls
 
