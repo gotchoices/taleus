@@ -524,6 +524,11 @@ html, body, #app {
 	color: var(--tsv-text);
 }
 
+.tsv-help-mouse {
+	color: var(--tsv-text-secondary);
+	white-space: nowrap;
+}
+
 .tsv-help-key {
 	text-align: right;
 	font-family: monospace;

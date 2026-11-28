@@ -16,20 +16,24 @@ import { legendSwatch } from '../replay/controls.js'
 import type { LegendRow } from '../core/legend.js'
 import type { Palette } from './theme.js'
 
-/** ux.md § View controls key table — the page-wide keys (bound by the sibling `tallysim-viewer-inspector-camera`; Help only documents them). */
-const CONTROL_ROWS: readonly (readonly [action: string, key: string])[] = [
-	['move', 'arrow keys'],
-	['zoom', '+ / -'],
-	['fit whole network', 'F'],
-	['fit to the current payment', 'P'],
-	['rotate', '[ / ]'],
-	['reset (fit, unrotated)', '0'],
-	['find an entity', '/'],
-	['magnifying lens', 'hold Shift'],
-	['clear selection or focus', 'Esc'],
-	['play or pause', 'Space'],
-	['step forward, back', '. / ,'],
-	['help', '?'],
+/**
+ * ux.md § View controls — the full `[action, mouse, key]` table Help reproduces. Mouse pan/zoom come from sigma
+ * today; the keys are bound by the sibling `tallysim-viewer-inspector-camera` (Help only documents them). An empty
+ * string means that column has no binding for the row.
+ */
+const CONTROL_ROWS: readonly (readonly [action: string, mouse: string, key: string])[] = [
+	['move', 'drag background', 'arrow keys'],
+	['zoom', 'wheel or pinch', '+ / -'],
+	['fit whole network', '', 'F'],
+	['fit to the current payment', '', 'P'],
+	['rotate', '', '[ / ]'],
+	['reset (fit, unrotated)', '', '0'],
+	['find an entity', '', '/'],
+	['magnifying lens', 'hold Shift', ''],
+	['clear selection or focus', 'click background', 'Esc'],
+	['play or pause', '', 'Space'],
+	['step forward, back', '', '. / ,'],
+	['help', '', '?'],
 ]
 
 /** Build one legend row (the `key` defaults to the variant, or the channel for a variant-less row). */
@@ -192,14 +196,17 @@ function buildControlsTable(): HTMLElement {
 	const table = document.createElement('table')
 	table.className = 'tsv-help-table'
 	const tbody = document.createElement('tbody')
-	for (const [action, key] of CONTROL_ROWS) {
+	for (const [action, mouse, key] of CONTROL_ROWS) {
 		const tr = document.createElement('tr')
 		const actionCell = document.createElement('td')
 		actionCell.textContent = action
+		const mouseCell = document.createElement('td')
+		mouseCell.className = 'tsv-help-mouse'
+		mouseCell.textContent = mouse
 		const keyCell = document.createElement('td')
 		keyCell.className = 'tsv-help-key'
 		keyCell.textContent = key
-		tr.append(actionCell, keyCell)
+		tr.append(actionCell, mouseCell, keyCell)
 		tbody.append(tr)
 	}
 	table.append(tbody)
