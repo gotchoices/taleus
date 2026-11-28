@@ -55,8 +55,13 @@ function object(id: number | undefined): string {
 	return id !== undefined ? `entity ${id}` : 'a partner'
 }
 
-/** Plain words for each discovery prune reason (ux.md § One payment): why a candidate was dropped. */
-function pruneReasonText(reason: PruneReason): string {
+/**
+ * Plain words for each discovery prune reason (ux.md § One payment): why a candidate was dropped. Exported so
+ * the inspector (`core/inspector.ts`) words a rejected tally's reason from the same source — this is the one
+ * place that maps a {@link PruneReason}. Returns `undefined` for a reason it has no wording for (an unknown or
+ * future value), so a caller can omit it rather than surface a raw code.
+ */
+export function pruneReasonText(reason: PruneReason): string | undefined {
 	switch (reason) {
 		case 'cycle': {
 			return 'a loop back on itself'
@@ -77,6 +82,7 @@ function pruneReasonText(reason: PruneReason): string {
 			return 'a partner that offered no way back'
 		}
 	}
+	return undefined
 }
 
 /** The sentence for a discovery event (its `nodeId` is the emitting entity's id as a string). */
@@ -92,7 +98,7 @@ function narrateDiscovery(event: Exclude<TraceEvent, { transactionCode: string }
 			return `${subject(who)} receives a request to find a path (${plural(event.depth, 'hop')} from the payer).`
 		}
 		case 'candidate-pruned': {
-			return `${subject(who)} drops ${pruneReasonText(event.reason)}.`
+			return `${subject(who)} drops ${pruneReasonText(event.reason) ?? 'a candidate'}.`
 		}
 		case 'plan-returned': {
 			return `${subject(who)} passes a found path back toward the payer.`
