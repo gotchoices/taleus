@@ -50,10 +50,13 @@ function firstNonBlankLine(text: string): string {
 	return ''
 }
 
-/** Classify a successfully-parsed one-line JSON record by its `kind` / shape. `undefined` if none match. */
-function classifyJsonRecord(record: unknown): FileKind | undefined {
+/**
+ * Classify a parsed JSON value by its `kind` marker or its shape — whether it came from a one-line NDJSON
+ * record or a whole pretty-printed object (both resolve to the same kinds). `unknown` for any other object.
+ */
+function classifyJsonObject(record: unknown): FileKind {
 	if (typeof record !== 'object' || record === null) {
-		return undefined
+		return 'unknown'
 	}
 	const obj = record as Record<string, unknown>
 	if (obj.kind === 'header') {
@@ -71,23 +74,8 @@ function classifyJsonRecord(record: unknown): FileKind | undefined {
 	if (obj.network !== undefined && obj.workload !== undefined) {
 		return 'setup'
 	}
-	return undefined
-}
-
-/** Classify a successfully-parsed whole-head JSON object (a pretty-printed, multi-line record). */
-function classifyJsonWhole(record: unknown): FileKind {
-	if (typeof record !== 'object' || record === null) {
-		return 'unknown'
-	}
-	const obj = record as Record<string, unknown>
-	if (obj.network !== undefined && obj.workload !== undefined) {
-		return 'setup'
-	}
 	if (obj.base !== undefined && obj.vary !== undefined && obj.seeds !== undefined) {
 		return 'setup'
-	}
-	if (obj.kind === 'state') {
-		return 'state'
 	}
 	return 'unknown'
 }
@@ -116,15 +104,18 @@ export function classifyFileKind(fileName: string, head: string): FileKind {
 		return classifyNonJsonLine(firstLine, fileName)
 	}
 
+	// The first line starts with `{`, so the content is JSON, never CSV — classify it solely by its parsed
+	// shape (a successfully-parsed object is never re-sniffed as a CSV header). Try the first line alone as a
+	// one-line NDJSON record first.
 	try {
-		return classifyJsonRecord(JSON.parse(firstLine)) ?? classifyNonJsonLine(firstLine, fileName)
+		return classifyJsonObject(JSON.parse(firstLine))
 	} catch {
 		// The first line alone doesn't parse: either a multi-line pretty-printed object, or a head truncated
 		// mid-line. Try the whole sample as one JSON value before falling back to a substring sniff.
 	}
 
 	try {
-		return classifyJsonWhole(JSON.parse(trimmedHead))
+		return classifyJsonObject(JSON.parse(trimmedHead))
 	} catch {
 		// The head is truncated mid-object (the full file may still be valid) — a substring sniff still
 		// catches a setup file without needing the closing brace.

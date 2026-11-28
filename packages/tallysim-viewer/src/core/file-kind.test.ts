@@ -60,6 +60,20 @@ describe('classifyFileKind', () => {
 		expect(classifyFileKind('sweep-setup.json', head)).toBe('setup')
 	})
 
+	it('classifies a compact one-line sweep spec (base/vary/seeds) as setup, not sweep-csv', () => {
+		const head = JSON.stringify({ base: { network: { generator: 'uniform' }, workload: {} }, vary: [], seeds: [1] })
+		expect(classifyFileKind('spec.json', head)).toBe('setup')
+	})
+
+	it('classifies a compact one-line SimScenario (network/workload) as setup', () => {
+		const head = JSON.stringify({ network: { generator: 'uniform', params: {} }, workload: { kind: 'payment', queries: [] } })
+		expect(classifyFileKind('setup.json', head)).toBe('setup')
+	})
+
+	it('does not sniff a parsed JSON object as sweep-csv just because its text has `generator` and a comma', () => {
+		expect(classifyFileKind('mystery.json', '{"generator":"foo","other":1}')).toBe('unknown')
+	})
+
 	it('classifies a setup object whose head is truncated mid-object by substring sniff', () => {
 		const whole = JSON.stringify({ network: { generator: 'uniform' }, workload: { kind: 'payment' } }, null, 2)
 		const truncated = whole.slice(0, whole.indexOf('workload') + 'workload'.length + 3)
