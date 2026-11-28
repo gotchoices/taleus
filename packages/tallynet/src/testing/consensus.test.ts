@@ -1190,6 +1190,37 @@ describe('consensus end to end — a discovered referee reaches the vote count (
 		expect(net.deliveryErrors).toEqual([])
 	})
 
+	it('an on-route node that nominates ITSELF folds to ONE [P,V] member — no duplicate, the record commits', async () => {
+		// The self-nomination gap: A nominates A — its OWN self match depends on itself. A sits on the money route
+		// O—A—B—Z, so by the time A prepends itself its [V] self-nomination has nowhere to merge yet (A is not in
+		// `plan.members` — it is being prepended in that same call). Before the fix prependMatch appended the
+		// self-nomination as a stray second member with A's key, and `update` rejected the record with
+		// `Duplicate member entry in topology`. Now the self-nomination unions into A's own member — one [P,V],
+		// the same shape `selfVotes` produces — so there is no duplicate and the lift settles. This is the
+		// `well-known`-on-route-hub case distilled: the hub nominates itself because every node nominates the hub.
+		const { net } = makeNet({ graph: lineToZ(), nomineesFor: (name) => (name === 'A' ? [{ name: 'A' }] : []) })
+		const { plan, query } = await searchToZ(net)
+
+		const planA = plan.members.filter((member) => member.address.key === 'A')
+		expect(planA).toHaveLength(1) // ONE member — the self-nomination did not add a stray duplicate
+		expect(planA[0].types).toContain(PART)
+		expect(planA[0].types).toContain(VOTER) // [P] route member + its own [V] self-nomination ⇒ one [P,V]
+
+		const { record, transactionCode: tx } = net.mintFromPlan('O', query, plan, PAYLOAD) // did NOT throw "Duplicate member entry in topology"
+		const aKey = net.memberKey('A')
+		const recordA = record.topology.members.filter((member) => member.address.key === aKey)
+		expect(recordA).toHaveLength(1) // self-nomination collapsed into the one member, not two sharing a key
+		expect(recordA[0].types).toEqual([PART, VOTER]) // [P] + self-nominated [V] ⇒ [P,V], in order
+		expect(record.topology.members.filter((member) => member.types.includes(VOTER))).toHaveLength(1) // A is the sole voter
+		expect(ridesALink(record, aKey)).toBe(true) // A votes its own leg — it rides a tally edge, not an off-path referee
+
+		await net.consensusNode('O').start(record)
+		await net.clock.runUntilIdle()
+		expect(await outcomes(net, ['O', 'A', 'B', 'Z'], tx)).toEqual(['commit', 'commit', 'commit', 'commit'])
+		expect(net.clock.pendingTimers).toBe(0)
+		expect(net.deliveryErrors).toEqual([])
+	})
+
 	it('a circular originator (payee = self) mints a valid two-link ring and commits (hand-built plan)', async () => {
 		// A real `discover` toward literally-self degenerates to a round-0 self-match (path:[], members:[O];
 		// see discovery.test.ts "self is the target") — no ring path. So the circular case is built by hand

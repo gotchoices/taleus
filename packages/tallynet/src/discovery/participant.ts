@@ -712,10 +712,13 @@ export class Participant<TTerms, TPayload> {
 
 /**
  * Return a new plan with `match` prepended as a member (the return-trip step). Rejects a match whose
- * member is not a participant, or whose `dependsOn` contains a participant. Members already present
- * are "upgraded" with any physical/secret this match's dependents supply; dependents not yet present
- * are appended. The engine keeps this internal rather than exposing it as a hook (see
- * {@link DiscoveryHooks.annotateReturn}, which runs *before* it). Ported from ChipNet's `prependMatch`.
+ * member is not a participant, or whose `dependsOn` contains a participant. A dependent naming the match's
+ * own member (a SELF-nomination — a node voting its own leg, e.g. the `well-known` hub nominating itself
+ * while on the route) folds its roles into the prepended member (→ `[P,V]`, the same shape the `selfVotes`
+ * knob produces), never a duplicate member. Other dependents already present are "upgraded" with any
+ * physical/secret this match supplies; those not yet present are appended. The engine keeps this internal
+ * rather than exposing it as a hook (see {@link DiscoveryHooks.annotateReturn}, which runs *before* it).
+ * Ported from ChipNet's `prependMatch`.
  */
 export function prependMatch<TTerms, TPayload>(plan: Plan<TTerms, TPayload>, match: Match): Plan<TTerms, TPayload> {
 	if (!match.member.types.includes(MemberTypes.participant)) {
@@ -725,13 +728,32 @@ export function prependMatch<TTerms, TPayload>(plan: Plan<TTerms, TPayload>, mat
 		throw new Error('A participant match cannot depend on participants')
 	}
 
+	// A dependent whose address IS the matched member's OWN address is a SELF-nomination: the participant
+	// voting its own leg — exactly what the `selfVotes` knob expresses directly as a `[P,V]` self member. Fold
+	// it into the member being prepended (union its roles, merge any physical/secret) rather than appending a
+	// second member with the same key, which `NoDuplicateMembers` would reject at mint/update. This is the
+	// `well-known`-on-route-hub case: the hub's own `self` match depends on itself (every node, including the
+	// hub, nominates the hub). The REMAINING dependents are its real other-party nominees, folded into the
+	// plan's existing members (`upgraded`) or appended as new ones (`missing`) below.
+	const selfNominations = match.dependsOn?.filter((dependent) => addressesMatch(dependent.address, match.member.address)) ?? []
+	const otherDependents = match.dependsOn?.filter((dependent) => !addressesMatch(dependent.address, match.member.address)) ?? []
+
+	const selfTypes = selfNominations.reduce((types, dependent) => unionMemberTypes(types, dependent.types), match.member.types)
+	const selfPhysical = match.member.physical ?? selfNominations.find((dependent) => dependent.physical)?.physical
+	const selfSecret = match.member.secret ?? selfNominations.find((dependent) => dependent.secret)?.secret
+	// A self-reference is dropped from `dependsOn` (a member depending on itself is meaningless and consensus
+	// never reads `dependsOn`); the field is kept byte-identical for the no-self-nomination case (where
+	// `otherDependents === match.dependsOn` and the physical/secret spreads re-add the member's own values).
 	const asDependent: DependentMember = {
 		...match.member,
-		...(match.dependsOn ? { dependsOn: match.dependsOn.map((dependent) => dependent.address) } : {}),
+		types: selfTypes,
+		...(selfPhysical ? { physical: selfPhysical } : {}),
+		...(selfSecret ? { secret: selfSecret } : {}),
+		...(otherDependents.length ? { dependsOn: otherDependents.map((dependent) => dependent.address) } : {}),
 	}
 
 	const upgraded: DependentMember[] = plan.members.map((member) => {
-		const dependent = match.dependsOn?.find((candidate) => addressesMatch(member.address, candidate.address))
+		const dependent = otherDependents.find((candidate) => addressesMatch(member.address, candidate.address))
 		if (!dependent) {
 			return member // not named by this match — pass through byte-identical
 		}
@@ -750,14 +772,17 @@ export function prependMatch<TTerms, TPayload>(plan: Plan<TTerms, TPayload>, mat
 	})
 
 	// A dependent already in `plan.members` took the `upgraded` branch above (its roles unioned); only
-	// dependents NOT yet present land here as fresh members. A nominee downstream of (or at) the nominator
-	// is already folded in, so it upgrades rather than duplicating. NOTE: a nominee that is on-path but
-	// UPSTREAM of its nominator (e.g. nominating the originator, which prepends itself last) is not yet in
-	// `plan.members` when this folds, so it would be appended here AND again when it prepends its own self —
-	// two members sharing a key, which `NoDuplicateMembers` then rejects loudly at mint/update. Realistic
-	// nominations are off-path referees or downstream members, so this is not reachable today; if upstream
-	// on-path nomination ever becomes a case, dedupe `missing` against the self-prepend key here.
-	const missing = match.dependsOn?.filter((dependent) => !plan.members.some((member) => addressesMatch(member.address, dependent.address))) ?? []
+	// dependents NOT yet present land here as fresh members. The match's OWN member is prepended as
+	// `asDependent`, and a self-nomination of it is folded there (above) and excluded from `otherDependents`,
+	// so it never reaches here — closing the duplicate it used to create. A nominee downstream of (or at) the
+	// nominator is already folded in, so it upgrades rather than duplicating. NOTE: a nominee that is on-path
+	// but UPSTREAM of its nominator (e.g. a node other than the originator nominating the originator, which
+	// prepends itself last) is not yet in `plan.members` when this folds, so it would be appended here AND
+	// again when it prepends its own self — two members sharing a key, which `NoDuplicateMembers` then rejects
+	// loudly at mint/update. Realistic nominations are off-path referees, self, or downstream members, so this
+	// is not reachable today; if upstream on-path nomination ever becomes a case, dedupe `missing` against the
+	// self-prepend key here.
+	const missing = otherDependents.filter((dependent) => !plan.members.some((member) => addressesMatch(member.address, dependent.address)))
 
 	return { ...plan, members: [asDependent, ...upgraded, ...missing] }
 }

@@ -1029,14 +1029,17 @@ round-trips through a trace header).
 - **Voter nomination (`voterNomination`).** `self` (the implicit default) is a **voter set of one**: the
   originator self-votes its own leg via the `selfVotes` knob (no extra wiring). `well-known` nominates the single
   most-recognised hub as a shared trusted voter the whole route folds in. **On-path self-votes AND on-path
-  nominations now compose to `[P, V]` correctly**: a node that is both a route participant and a (self- or
+  nominations compose to `[P, V]` correctly**: a node that is both a route participant and a (self- or
   nominated-) voter folds to **one** `[P, V]` member — the vote is kept, neither dropped nor duplicated
   (discovery's `prependMatch` unions the roles; see `tallynet` `consensus.test` "an on-path nominee folds to ONE
-  [P,V]"). So an on-path voter no longer *loses* its vote — the dropped-vote gap is closed. One narrower case
-  remains open: the `well-known` policy makes **every** node nominate the hub, so when the hub lands on-route it
-  nominates *itself*, and that self-nomination can still surface a stray duplicate `[V]` member. For that reason
-  `well-known` is exercised only with **off-route** hubs (the cleanest third-party voter anyway); the on-route
-  fold is proven with a single external nominator.
+  [P,V]"). This includes the **self-nomination** case the `well-known` policy produces: it makes **every** node
+  nominate the hub, so when the hub lands on-route it nominates *itself* — and that self-nomination now folds
+  into the hub's own `[P, V]` member rather than surfacing a stray duplicate `[V]` member (which once threw
+  `Duplicate member entry in topology` and aborted the whole sweep). `prependMatch` treats a dependent naming the
+  match's own member the same way `selfVotes` does; see `tallynet` `consensus.test` "an on-route node that
+  nominates ITSELF folds to ONE [P,V]" and `tallysim` `voter-harness.test` "the well-known hub ON its own route
+  nominates ITSELF". So `well-known` is safe with both off-route hubs (the cleanest third-party voter) and
+  on-route hubs.
 
 - **Well-known is a graph property, not a flag (`wellKnownFraction`).** There is no "well-known" field in the
   `Network` model and we do not add one — a flag would ripple through serialisation and perturb the pinned,

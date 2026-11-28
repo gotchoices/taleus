@@ -315,8 +315,8 @@ describe('voter harness — referee nomination folds a well-known hub into the d
 		// 0—1—2. By the time the nomination folds, node 1 is already a [P] route member, so its [V] nomination
 		// unions into it — one [P,V] member, neither dropped nor duplicated: the on-path composition gap is closed
 		// (discovery's prependMatch unions the roles). A single external nominator, mirroring the tallynet unit
-		// test — the `well-known` policy where every node (including an on-route hub) nominates the same hub is a
-		// messier path left to a finding (see the review handoff).
+		// test; the `well-known` policy where every node (including an on-route hub) nominates the same hub — so
+		// the hub nominates ITSELF — is covered by the self-nomination test below.
 		const network = line(3) // 0—1—2
 		const nomineesFor = (id: number) => (id === 0 ? [{ name: '1' }] : [])
 		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, nomineesFor })
@@ -334,6 +334,39 @@ describe('voter harness — referee nomination folds a well-known hub into the d
 		const result = await runLiftForOutcome(sim, network, outcome, q)
 		expect(result?.outcome).toBe('commit')
 		expect(result?.route).toEqual([0, 1, 2]) // the nominee is the middle hop, carrying the lift
+	})
+
+	it("the well-known hub ON its own route nominates ITSELF and folds to ONE [P,V] — no duplicate, lift commits", async () => {
+		// The self-nomination case the on-route test above left to a finding, now fixed in `tallynet`'s
+		// `prependMatch`. With the `well-known` policy EVERY node nominates the one highest-degree hub; on the
+		// line 0—1—2 that hub is the middle hop (node 1), which sits ON the route — so node 1 nominates ITSELF.
+		// Before the fix that self-nomination landed as a stray second `[V]` member with node 1's key, and
+		// `mintRecord`/`update` threw `Duplicate member entry in topology`, aborting the whole sweep. Now the
+		// self-nomination unions into node 1's own route member: ONE `[P,V]` member (like `selfVotes` produces),
+		// no duplicate, and the lift commits with node 1 as the sole voter.
+		const network = line(3) // 0—1—2; degrees 1,2,1 ⇒ node 1 is the single highest-degree hub, ON the route
+		const trusted = trustedVotersForNetwork(network, 0.34) // round(0.34 · 3) = 1 → the top hub = {1}
+		expect(trusted.trustedVotersFor(0)).toEqual(new Set([1])) // the on-route middle hop is the hub
+		const nomineesFor = makeNomineesFor(trusted.hubFor, 'well-known') // every node nominates node 1 — node 1 nominates itself
+		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, {
+			identitySeed: IDENTITY_SEED,
+			nomineesFor,
+			scorePlanFor: (id) => voterAwareScorePlan(trusted.trustedVotersFor(id)),
+		})
+		const q: QuerySpec = { from: 0, to: 2, amount: 5, depth: 3 }
+		const outcome = await runQuery(sim, q)
+		expect(outcome.found).toBe(true)
+
+		const plan = outcome.plans[0]
+		const hub = plan.members.filter((m) => m.address.key === '1')
+		expect(hub).toHaveLength(1) // ONE member for the hub — the self-nomination did NOT add a stray duplicate
+		expect(hub[0].types.includes(PART)).toBe(true)
+		expect(hub[0].types.includes(VOTER)).toBe(true) // route `[P]` + its own `[V]` self-nomination ⇒ one `[P,V]`
+		expect(refereeCount(plan)).toBe(0) // folded into its participant member, not a separate `[V]`-only referee
+
+		const result = await runLiftForOutcome(sim, network, outcome, q) // did NOT throw "Duplicate member entry in topology"
+		expect(result?.outcome).toBe('commit')
+		expect(result?.route).toEqual([0, 1, 2])
 	})
 })
 

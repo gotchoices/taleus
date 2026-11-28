@@ -101,13 +101,15 @@ export function makeNomineesFor(
 	hubFor: (entityId: number) => number | undefined,
 	policy: NominationPolicy,
 ): (entityId: number) => RefereeNomination[] {
-	// NOTE: a node's own self-vote is NOT a nomination — it is the `selfVotes` setup knob, which makes the
-	// node's own member come out of discovery as `[P,V]` (wired per query in `consensus-runner.ts`). So `self`
-	// nominates NOBODY here (`() => []`); nominating yourself would duplicate your own member key, and
-	// `tallynet`'s NoDuplicateMembers rule would reject the record. `well-known` nominates a high-degree hub as
-	// a `[V]` referee: OFF the route it folds as its own separate `[V]` member; ON the route `prependMatch` now
-	// unions it to one `[P,V]` member (the on-path composition gap is closed), so the vote is dropped neither
-	// way. An off-route hub still makes the cleanest third-party voter.
+	// NOTE: a node's own self-vote is canonically the `selfVotes` setup knob, which makes the node's own member
+	// come out of discovery as `[P,V]` (wired per query in `consensus-runner.ts`). So `self` nominates NOBODY
+	// here (`() => []`): self-voting is that knob's job, not a referee nomination. `well-known` nominates a
+	// high-degree hub as a `[V]` referee: OFF the route it folds as its own separate `[V]` member; ON the route
+	// `prependMatch` unions it to one `[P,V]` member (the on-path composition gap is closed), so the vote is
+	// dropped neither way. When the hub IS the nominating node (an on-route hub nominating ITSELF), that is a
+	// self-nomination `prependMatch` now folds into the hub's own `[P,V]` member too — not a duplicate member
+	// (the bug `tallynet`'s NoDuplicateMembers used to throw on). An off-route hub still makes the cleanest
+	// third-party voter.
 	switch (policy) {
 		case 'self': {
 			return () => []
