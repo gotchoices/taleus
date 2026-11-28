@@ -1,8 +1,10 @@
 description: Run the attack simulations across the different ways a payment can be approved, measure how badly each attack hurts and which approval rule holds up best, write down the findings, and feed the open questions to the brainstorm ticket about punishing bad peers.
-prereq: tallysim-multivoter-and-vote-no, tallysim-shared-tally-booking, tallynet-equivocation-rule
+prereq: tallysim-multivoter-and-vote-no, tallynet-equivocation-rule
 files: packages/tallysim/experiments/, packages/tallysim/src/cli/consensus.ts, packages/tallysim/docs/design.md, tickets/backlog/feat-tallynet-hostile-peers.md
 difficulty: medium
 ----
+
+> **Re-plan before use (2026-11-27).** Written against the simulator's old entity stand-in. Per `packages/tallysim/docs/spec.md`, bad-actor scenarios run on real entities (`feat-tallysim-taleus-tier`); return this to `plan/` after that lands and adapt it. The measurement goals (several voters, no-voters, consensus-method and equivocation-rule comparison, damage by hop distance) stand.
 
 ## Why
 
@@ -28,7 +30,7 @@ Also measure, under both equivocation rules from `tallynet-equivocation-rule` (`
 - equivocation with honest timing splits (honest voters divided): the minimum number of equivocators that splits a lift, per threshold;
 - late vetoes under `neither` (a member settled, then the proof arrived) and how often a single voter was pivotal;
 - the liveness cost (extra voids/pending) of each rule;
-- deadbeats (from `tallysim-shared-tally-booking`): alternating vs adjacent, with and without contact points.
+- deadbeats (from `feat-tallysim-taleus-tier`): alternating vs adjacent, with and without contact points.
 
 Recommend a default equivocation rule and the **minimum voter-set size and threshold** at which no single equivocator is ever pivotal.
 

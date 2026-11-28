@@ -1,7 +1,9 @@
 description: Add simulated people who trade with each other over time, so that balances and credit capacity build up and run out the way they would in a real economy, and measure how well lifts keep the network working under that load.
-prereq: tallysim-consensus
+prereq: feat-tallysim-taleus-tier
 files: packages/tallysim/, packages/tallysim/docs/design.md, ../../mc/mychips/doc/sim-agent.md
 ----
+
+> **Now framed by the functional spec** (`packages/tallysim/docs/spec.md` § Population, § Activity, § Running: long run): entities are property values drawn from **profiles** (worker, employer, retailer, …) mixed into a **population** from text files, with partner preferences shaping the graph and money flowing in a circle. The brainstorm settles the property list, the starting profiles, how the generator meets partner preferences, and the trading loop; it runs on real entities.
 
 Network shape alone does not decide whether lifts succeed. Lifts need credit capacity in the right **direction**, and that comes from trading: an entity that buys more than it sells uses up its capacity in one direction, and lifts (especially circular ones, which clear debt around a loop) restore it. Without a trading model, simulation results describe random graphs, not economies.
 

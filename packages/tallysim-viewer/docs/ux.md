@@ -445,7 +445,7 @@ Tags: **[now]** builds on today's traces and in-browser engine. **[sim: X]** nee
 
 1. **Merge** the live-run form into "Build a network" (step-1 World block, Plain network row, settings under More) and One payment step 1 (click to pick payer and recipient, amount).
 2. Step 3 lists every found path with exact shape; select, preview, **Proceed with** the chosen one. [sim: small: proceed with a caller-chosen path instead of the payer's own choice]
-3. Run settlement live in the worker and stream it, so steps 4 and 5 work without a file (backlog `feat-viewer-live-consensus`).
+3. Run settlement live through the simulation service and stream it, so steps 4 and 5 work without a file.
 4. Step 5 outcome with void reasons in words and cost figures; the whole-network check for "no path found" (run in the browser on the loaded network).
 5. Save > Output and Save > Network for a live run; *Run it live* from a recorded output.
 6. Faults chosen **before Search or before Proceed** on a named entity or tally (offline, refuse, cut link, slow link, vote void). [sim: small: per-entity fault list rather than fractions]

@@ -2,18 +2,14 @@
 
 Where TallyNet and its simulator stand, as a checklist in the order the work follows. Design lives in [design.md](design.md); the work itself lives in `tickets/` (slugs below, without sequence prefixes). Tick items as they land; this file records the **sequence** and why.
 
-## Strategy: protocol first, bind once
+## Strategy: real code in a simulated world
 
-TallyNet is developed, tested and measured on its own, with `tallysim` and `tallysim-viewer`, before `taleus-core` changes to use it. Reasons:
+TallyNet was developed and measured on its own first, with a simulator stand-in for the Taleus entity. That stand-in began to duplicate `taleus-core` (and once got shared-tally recording wrong), so the plan changed (2026-11-27):
 
-- The protocol is still moving (voter model, timeouts, hostile peers). Iterating inside one package is cheap; every change after binding also ripples into `taleus-core`'s adapters and schema.
-- The voter model decides what each tally's schema must verify. Binding first would build in the legacy single-referee shape only to replace it.
-- Simulation supplies the defaults (depth, time budget, voter policy, timeouts) from measurement.
-- **Every node decides alone.** The library is per-node code (its own store, keys, clock, hooks and settings); no rule is global (design.md § Lift design principles, principle 0). The simulator must run independent nodes the same way: it may set up the world (give each node its tallies, trusted voters, settings) and watch it, but every transition at runtime is a node acting on what it holds.
-
-`taleus-core` is bound once, against the settled protocol, with voter sets from the start. The cost of waiting: end-to-end lifts in the apps stay mocked until then. Treat "what a tally must verify" (design.md § Lift proposal and settlement) as the binding contract.
-
-## Checklist
+- **Bind now.** `taleus-core` is bound to TallyNet next, with voter sets from the start. What remains open in the protocol (consensus defaults, hostile tuning, the equivocation rule) is proposal parameters that don't reshape the bound code. Treat "what a tally must verify" (design.md § Lift proposal and settlement) as the binding contract.
+- **Simulate only the world.** The simulator runs real `tallynet` and, per run, either real `taleus-core` entities or a deliberately simple fast entity behind one interface; it builds the population, wires the transport and clock, injects faults and observes. Spec: [`packages/tallysim/docs/spec.md`](../../tallysim/docs/spec.md).
+- **Every node decides alone.** No rule is global (design.md principle 0). The simulator may set up the world and watch it; every runtime transition is an entity acting on what it holds.
+- **Driven by agents too.** The simulator is a service with one command set used by MCP (agents, headless), the CLI and the browser viewer, so agents can run full end-to-end checks and the developer can watch.
 
 ### 1. Protocol core
 - [x] Shared pieces: crypto ports, session codes, nonces, canonical digest, step sequencing, rule engine; `Clock` and `TraceSink` ports; `tallynet/testing` (`tallynet-scaffold`, `tallynet-discovery-ports`)
@@ -26,39 +22,40 @@ TallyNet is developed, tested and measured on its own, with `tallysim` and `tall
 - [x] Per-node settings for the remaining hard-coded limits (pending-vote cap, proof cap, TTL ceiling), each defaulting to today's value (`tallynet-per-node-consensus-limits`)
 - [ ] Equivocation rule as a proposal parameter: first vote counts, or the equivocator counts in neither direction with the proof carried to every member (`tallynet-equivocation-rule`)
 
-### 2. Simulator (`tallysim`)
-- [x] Seeded network generators, whole-graph oracle, sweep runner and CLI, route-existence experiment
-- [x] Discovery on simulated time, traces, found-vs-oracle metrics and experiment
-- [x] Consensus on simulated time: refusers, dropped links, commit-vs-found experiment
-- [x] Voter-model scenarios (non-relayers, contact points, circular stand-in); timeout scenarios (slow voter, abandonment, split and rejoin)
-- [x] **Independent nodes**: persistent nodes; the originator picks the plan and mints the record itself; voters come from nominations made in discovery; each node has its own settings, random stream and policy, and books its own tallies from its own outcome; the manager only sets up, injects faults and observes; an isolation guard test (`tallysim-independent-nodes`)
-- [ ] Shared tally booking (Sereus): either partner completes a tally, so a participant that promises and goes silent is not needed; count tallies recorded (`tallysim-shared-tally-booking`)
-- [ ] Hostile actors: forgery and equivocation done (`tallysim-hostile-consensus-scenarios`); fix on-route well-known voter crash (`bug-well-known-on-route-voter-duplicate`); several voters and "no" votes, the experiment comparing consensus methods and equivocation rules and measuring damage by hop distance from the bad actor, viewer markers (`tallysim-multivoter-and-vote-no`, `tallysim-hostile-experiment-and-findings`, `tallysim-viewer-hostile-markers`)
-- [ ] Trading model: balances that build up and drain over time (brainstorm first) (`feat-tallysim-trading-model`)
-- [ ] Multiple currencies (`feat-tallysim-multi-denomination`)
-- [ ] Real clearing discovery instead of the circular stand-in (`feat-tallysim-clearing-discovery`)
+### 2. Simulator and viewer, current engine
+- [x] Generators, whole-graph oracle, sweep runner and CLI; discovery and consensus on simulated time; refusers, drops, voter-model and timeout scenarios; route-existence, found-vs-oracle and commit-vs-found experiments
+- [x] Independent nodes: persistent nodes, originator-minted records, voters from nominations, per-node settings and streams, isolation guard (`tallysim-independent-nodes`)
+- [x] Hostile scenarios, hand-driven: forgery and equivocation (`tallysim-hostile-consensus-scenarios`)
+- [x] Viewer: graph view, trace replay, live runs, sweep charts, consensus animation, camera controls, voter-set view
+- [x] Functional spec (`packages/tallysim/docs/spec.md`) and viewer UX spec (`packages/tallysim-viewer/docs/ux.md`, `feat-tallysim-viewer-ux-spec`)
+- [ ] Fix the on-route well-known voter crash (`bug-well-known-on-route-voter-duplicate`)
+- [ ] Viewer UX phase 1: layout, samples, legend, inspector, transport; recorded runs (`tallysim-viewer-ux-phase1`); developer click-through after
+- [ ] Simulation service: one command set; MCP, CLI and viewer clients; headless agent end-to-end tests; scheduler and event-order seams (`tallysim-service`)
+- [ ] Viewer UX phase 3: large networks, focus, filter, lens (`tallysim-viewer-ux-phase3`)
+- [ ] Viewer UX phase 2: one payment live through the service, path choice, faults (`tallysim-viewer-ux-phase2`)
 
-### 3. Viewer (`tallysim-viewer`)
-- [x] Graph view, trace replay, live runs, sweep charts
-- [x] Consensus animation, camera controls, voter-set and record-flow view
-- [ ] UX pass: a spec (run with Fable), then implementation (`feat-tallysim-viewer-ux-spec`, `feat-tallysim-viewer-ux-implement`)
-- [ ] Visual check by the developer, click-level (`debt-viewer-consensus-visual-qa`)
-- [ ] Live-run settlement (`feat-viewer-live-consensus`); found-route paths in traces (`feat-trace-plan-found-path`)
-- [ ] Large graphs: 3D view, fisheye lens (`feat-tallysim-viewer-3d`, `feat-tallysim-viewer-fisheye-lens`)
-
-### 4. Policy (brainstorm with the developer)
-- [ ] Reputation, evidence and expelling bad peers, fed by the hostile-actor results (`feat-tallynet-hostile-peers`)
-- [ ] Healing inconsistent lifts (`feat-lift-healing`)
-
-### 5. Binding to Taleus
-- [ ] Bind `taleus-core`: voter sets from the start, the tally verification contract, lift contracts; rename ChipNet → TallyNet (`feat-tallynet-bind-taleus-core`)
+### 3. Binding to Taleus
+- [ ] Bind `taleus-core`: voter sets, the tally verification contract, lift contracts, either partner finalises, dispute file; rename ChipNet → TallyNet (`feat-tallynet-bind-taleus-core`)
 - [ ] When a tally may release a held pledge (`feat-lift-timeout-release`)
 - [ ] Real multi-currency lifts (`feat-tallynet-multi-denomination`)
-- [ ] Taleus-level simulation tier: real lift rules on in-process strands (`feat-tallysim-taleus-tier`)
+
+### 4. Simulator on real entities
+- [ ] One entity interface, two implementations (`tallysim-entity-interface`)
+- [ ] Fast entity: today's stand-in trimmed to route and capacity questions (`tallysim-fast-entity`)
+- [ ] Real entity: `taleus-core` with shared in-memory tallies; deadbeats; tallies-recorded metric (`feat-tallysim-taleus-tier`)
+- [ ] Cross-check fast against real (`tallysim-entity-cross-check`)
+- [ ] Profiles, populations and trading; long run (brainstorm with the developer first) (`feat-tallysim-trading-model`)
+- [ ] Hostile actors on real entities: several voters, no-voters, consensus-method and equivocation-rule comparison, damage by hop distance, viewer markers (re-plan `tallysim-multivoter-and-vote-no`, `tallysim-hostile-experiment-and-findings`, `tallysim-viewer-hostile-markers`)
+- [ ] Viewer UX phases 4–7: populations and files, live stepping with faults at any step, long run, freeze and resume (tickets after the simulator pieces land; a short Fable pass first)
+- [ ] Multiple currencies in the simulator (`feat-tallysim-multi-denomination`); real clearing discovery (`feat-tallysim-clearing-discovery`)
+
+### 5. Policy (brainstorm with the developer)
+- [ ] Reputation, evidence, dispute file and expelling bad peers, fed by the hostile-actor results (`feat-tallynet-hostile-peers`)
+- [ ] Healing inconsistent lifts (`feat-lift-healing`)
 
 ### Deferred until a step needs them
 Protocol: `feat-tallynet-multi-path-lift`, `feat-tallynet-adaptive-budget`, `feat-tallynet-bidirectional-search`, `feat-tallynet-routing-hints`, `feat-tallynet-trust-query`, `feat-tallynet-lift-identity-options`, `feat-tallynet-identity-verification`, `feat-tallynet-discovery-caching`, `debt-tallynet-query-economics`.
-Simulator: `feat-tallysim-false-capacity-advertising`, `feat-tallysim-hostile-query-flooding`, `debt-tallysim-native-double-sign-resource`.
+Simulator: `feat-tallysim-viewer-3d` (only if phase 3 falls short), `feat-trace-plan-found-path`, `feat-tallysim-false-capacity-advertising`, `feat-tallysim-hostile-query-flooding`, `debt-tallysim-native-double-sign-resource`.
 Cleanups: `debt-tallynet-invalid-record-logging`, `debt-tallynet-macrotask-callback-drop`, `debt-tallynet-discovery-scale-intent-tests`, `debt-tallysim-sweep-clone-extraction`, `debt-tallysim-viewer-headless-webgl-smoke`, `debt-tallysim-experiment-drift-guard`.
 
 ## Regression check against ChipNet
@@ -67,4 +64,4 @@ Done (`tallynet-chipnet-regression`): no correctness regression; feature tables 
 
 ## Research question
 
-How complex must a tally network become before lift payments become statistically likely? Results so far are in `packages/tallysim/docs/design.md`: § First experiment (route existence), § Found vs. oracle (discovery), § Commit vs. found (consensus: 10% refusers already cost a third of commits). A fuller answer needs independent nodes, the trading model and the hostile-actor results.
+How complex must a tally network become before lift payments become statistically likely? Results so far are in `packages/tallysim/docs/design.md`: § First experiment (route existence), § Found vs. oracle (discovery), § Commit vs. found (consensus: 10% refusers already cost a third of commits). A fuller answer needs real entities, profiles and trading, and the hostile-actor results.

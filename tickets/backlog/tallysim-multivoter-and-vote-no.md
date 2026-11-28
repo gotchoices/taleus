@@ -4,6 +4,8 @@ files: packages/tallysim/src/scenario.ts, packages/tallysim/src/sim/consensus-ha
 difficulty: hard
 ----
 
+> **Re-plan before use (2026-11-27).** Written against the simulator's old entity stand-in. Per `packages/tallysim/docs/spec.md`, bad-actor scenarios run on real entities (`feat-tallysim-taleus-tier`); return this to `plan/` after that lands and adapt it. The measurement goals (several voters, no-voters, consensus-method and equivocation-rule comparison, damage by hop distance) stand.
+
 ## Why
 
 The parent plan wants to show that **majority voting stops a minority of voters from breaking a lift**, and to **compare consensus methods** (strict-majority `1/2` vs a raised `2/3`) under that attack. Today the simulator cannot express it: the only voter set the sweep runner can build is a **single** voter (`self`, the originator) or `self` plus **one** well-known hub (`voterNomination: 'well-known'` nominates exactly one node — see `ConsensusSpec` in `scenario.ts` and the voter-model section of `docs/design.md`). A single or two-voter set cannot demonstrate "a minority of voters cannot break the lift." And there is no dial for a voter that **promises then votes no-commit** — the active defence we want to measure.

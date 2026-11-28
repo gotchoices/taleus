@@ -4,6 +4,8 @@ files: packages/tallysim-viewer/src/core/timeline.ts, packages/tallysim-viewer/s
 difficulty: medium
 ----
 
+> **Re-plan before use (2026-11-27).** Written against the simulator's old entity stand-in. Per `packages/tallysim/docs/spec.md`, bad-actor scenarios run on real entities (`feat-tallysim-taleus-tier`); return this to `plan/` after that lands and adapt it. The measurement goals (several voters, no-voters, consensus-method and equivocation-rule comparison, damage by hop distance) stand.
+
 ## Why
 
 The parent plan asks that the viewer **mark hostile nodes and show where lifts break**. Much of the consensus-side scaffolding already exists: `consensusTimeline` in `packages/tallysim-viewer/src/core/timeline.ts` already derives an active set that carries `equivocators`, `contradictions`, `voters`, `pulled`, an `unresolved` list, and a `decision` (see `timeline.test.ts`). So "a voter equivocated" and "a member never resolved" are **already** computable from the trace; this ticket surfaces them in the rendering and adds the one thing the trace does not carry: **which nodes were configured as hostile** (refusers, no-commit voters, non-relayers, silent, stacked-voter padders), which is scenario metadata, not an emitted event.
