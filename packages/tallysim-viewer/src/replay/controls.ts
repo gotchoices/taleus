@@ -54,6 +54,7 @@ import {
 import { advanceClock, clampToBounds, progressFraction, timeAtFraction, type TimeBounds } from './clock.js'
 import { narrate, headEvent, type NarrationContext } from '../core/narration.js'
 import { derivePhaseBoundaries, nextPhaseBoundary, prevPhaseBoundary, type PhaseBoundaries } from '../core/phases.js'
+import { nextEventTimeAfter, phaseSegmentsOf, prevEventTimeBefore } from './transport-nav.js'
 import { buildOverlay, mergeOverlays, type IsolatedRoute, type ReplayOverlay } from './paint.js'
 import {
 	liftIsolate,
@@ -105,13 +106,6 @@ const RESTING_NARRATION = 'Press Play, step, or drag the timeline to watch the p
  * reads on both the light and dark surfaces. Sessions past the list length wrap (rare: traces hold few queries).
  */
 const SESSION_HUES = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'] as const
-
-/** One phase-segmented-timeline segment: its stage name and its `[start, end]` fractions along the scrub. */
-interface PhaseSegment {
-	stage: 'search' | 'promise' | 'vote' | 'settle'
-	start: number
-	end: number
-}
 
 /** One rendered event-log line, paired with its event so the per-frame head highlight can find it by identity. */
 interface EventLogEntry {
@@ -858,56 +852,6 @@ function entityOfEvent(event: TraceEvent, resolver: LiftResolver | undefined): n
 	}
 	const id = entityId(event.nodeId)
 	return Number.isNaN(id) ? undefined : id
-}
-
-/** The next distinct event time strictly greater than `t`, or the last one when none is (clamp — never run off the end). */
-function nextEventTimeAfter(times: readonly number[], t: number): number {
-	for (const time of times) {
-		if (time > t) {
-			return time
-		}
-	}
-	return times.length > 0 ? times[times.length - 1] : t
-}
-
-/** The previous distinct event time strictly less than `t`, or the first one when none is (clamp). */
-function prevEventTimeBefore(times: readonly number[], t: number): number {
-	for (let i = times.length - 1; i >= 0; i--) {
-		if (times[i] < t) {
-			return times[i]
-		}
-	}
-	return times.length > 0 ? times[0] : t
-}
-
-/**
- * The phase-segmented-timeline segments from the named {@link PhaseBoundaries} fields (never the sorted times —
- * so the stage labels stay correct even on a reordered trace; see `phases.ts`). Each present stage spans from its
- * start to the next present stage's start (the last runs to `bounds.max`). On a zero-span trace (every event at
- * the same time — today's bundled samples) the fractions all collapse, so the present stages are laid out in
- * equal widths instead, which still names the stages honestly even though time does not advance.
- */
-function phaseSegmentsOf(boundaries: PhaseBoundaries | undefined, bounds: TimeBounds): PhaseSegment[] {
-	if (boundaries === undefined) {
-		return []
-	}
-	const stages: { stage: PhaseSegment['stage']; time: number }[] = [{ stage: 'search', time: boundaries.searchStart }]
-	if (boundaries.promiseStart !== undefined) {
-		stages.push({ stage: 'promise', time: boundaries.promiseStart })
-	}
-	if (boundaries.voteStart !== undefined) {
-		stages.push({ stage: 'vote', time: boundaries.voteStart })
-	}
-	if (boundaries.settleTime !== undefined) {
-		stages.push({ stage: 'settle', time: boundaries.settleTime })
-	}
-	const zeroSpan = bounds.max <= bounds.min
-	return stages.map((entry, i) => {
-		const nextTime = i + 1 < stages.length ? stages[i + 1].time : bounds.max
-		const start = zeroSpan ? i / stages.length : progressFraction(entry.time, bounds)
-		const end = zeroSpan ? (i + 1) / stages.length : progressFraction(nextTime, bounds)
-		return { stage: entry.stage, start, end }
-	})
 }
 
 /** Fill the segmented-background host behind the scrub with one positioned, labelled div per present phase. */
