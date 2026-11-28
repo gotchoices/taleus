@@ -6,6 +6,8 @@ routes it finds. It is a **development tool** — a window onto what `tallysim` 
 Taleus client (`taleus-app`). It may be published to the web later, so it stays a **static build with no
 server**: everything runs in the browser from files a developer loads.
 
+What the user sees and does (modes, screens, legends, phased change list): [ux.md](ux.md).
+
 This document is the canonical design and grows one ticket at a time. It currently covers the **core tier**
 — the platform-neutral, headlessly-tested logic that loads and interprets a recorded run — the **graph tier**
 (the `graphology` model, the seeded worker layout, and the `sigma` renderer), the **app shell** (a `Graph |
