@@ -537,7 +537,8 @@ export function mountShell(root: HTMLElement): void {
 	// host also holds the one-time camera strip (built at init by `buildCameraStrip`), so hiding this one host in the
 	// empty state hides both the toolbar and the strip.
 	const toolbarHost = el('div', 'tsv-toolbar-host')
-	const toolbar = el('div', 'tsv-toolbar')
+	const toolbar = el('div')
+	toolbar.className = 'tsv-toolbar' // a class, not an id: styles.ts selects `.tsv-toolbar` (incl. `pointer-events: auto`)
 
 	// Find box, moved here from the task panel: the input plus its inline miss note stacked under it.
 	const searchInput = el('input', 'tsv-search')
@@ -545,7 +546,8 @@ export function mountShell(root: HTMLElement): void {
 	searchInput.placeholder = 'Find: entity id'
 	searchInput.title = 'Highlight and centre an entity by its id.'
 	const searchMiss = el('div', 'tsv-search-miss')
-	const findGroup = el('div', 'tsv-toolbar-find')
+	const findGroup = el('div')
+	findGroup.className = 'tsv-toolbar-find' // a class, not an id: styles.ts selects `.tsv-toolbar-find`
 	findGroup.append(searchInput, searchMiss)
 
 	const toolbarButton = (label: string, title: string, ariaLabel: string, run: () => void): HTMLButtonElement => {

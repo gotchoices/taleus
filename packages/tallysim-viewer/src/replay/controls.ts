@@ -1393,6 +1393,18 @@ export function mountReplayControls(params: {
 		}
 	}
 
+	// Transport actions shared by the bottom-bar buttons AND the shell's page-wide Space / `.` / `,` keys (the
+	// public API below routes to these), so the two can never drift.
+	function togglePlay(): void {
+		setPlaying(!playback.playing)
+	}
+	function stepForwardOne(): void {
+		pauseAndSeek(nextEventTimeAfter(selectedEventTimes, playback.currentTime))
+	}
+	function stepBackOne(): void {
+		pauseAndSeek(prevEventTimeBefore(selectedEventTimes, playback.currentTime))
+	}
+
 	/** Pause then seek the head directly (the shared path for scrub / step / phase-jump / event-log click / primary). */
 	function pauseAndSeek(time: number): void {
 		setPlaying(false)
@@ -1400,9 +1412,7 @@ export function mountReplayControls(params: {
 		renderFrame()
 	}
 
-	transport.play.addEventListener('click', () => {
-		setPlaying(!playback.playing)
-	})
+	transport.play.addEventListener('click', togglePlay)
 	transport.speed.addEventListener('change', () => {
 		playback = setSpeed(playback, Number(transport.speed.value))
 	})
@@ -1413,12 +1423,8 @@ export function mountReplayControls(params: {
 		renderFrame()
 	})
 	// Step one message: the next / prev distinct event time strictly past / before the head (clamped at the ends).
-	transport.stepForward.addEventListener('click', () => {
-		pauseAndSeek(nextEventTimeAfter(selectedEventTimes, playback.currentTime))
-	})
-	transport.stepBack.addEventListener('click', () => {
-		pauseAndSeek(prevEventTimeBefore(selectedEventTimes, playback.currentTime))
-	})
+	transport.stepForward.addEventListener('click', stepForwardOne)
+	transport.stepBack.addEventListener('click', stepBackOne)
 	// Jump one phase: the next / prev phase boundary of the selected session (already clamped at the last/first).
 	transport.stepPhaseForward.addEventListener('click', () => {
 		if (selectedBoundaries !== undefined) {
@@ -1489,15 +1495,9 @@ export function mountReplayControls(params: {
 			renderFrame()
 		},
 		clearPinned,
-		togglePlay(): void {
-			setPlaying(!playback.playing)
-		},
-		stepForward(): void {
-			pauseAndSeek(nextEventTimeAfter(selectedEventTimes, playback.currentTime))
-		},
-		stepBack(): void {
-			pauseAndSeek(prevEventTimeBefore(selectedEventTimes, playback.currentTime))
-		},
+		togglePlay,
+		stepForward: stepForwardOne,
+		stepBack: stepBackOne,
 		fitToPayment(): boolean {
 			const keys = touchedNodeKeys()
 			if (keys.length === 0) {
