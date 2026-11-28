@@ -63,6 +63,12 @@ export interface PaymentAnswer {
 	outcome?: 'commit' | 'void' | 'pending'
 	/** The void/pending reason, once `proceed` ran and the lift did not commit. */
 	reason?: string
+	/**
+	 * Set when a re-run after a fault injection could no longer settle the caller's chosen plan index (e.g. the
+	 * fault shrank the plan set below that index), so the attempt is unsettled with a clear reason rather than
+	 * silently settling a different route.
+	 */
+	settleError?: string
 }
 
 /** `query metrics`: the per-query and (once settled) per-lift metrics for the attempt. */
@@ -123,6 +129,7 @@ export function queryPayment(
 	lift: LiftResult | undefined,
 	chosenPlanIndex: number | undefined,
 	trace: readonly TraceEvent[],
+	settleError?: string,
 ): PaymentAnswer {
 	if (!hasPayment) {
 		return { what: 'payment', active: false, found: false }
@@ -137,6 +144,9 @@ export function queryPayment(
 		if (reason !== undefined) {
 			answer.reason = reason
 		}
+	}
+	if (settleError !== undefined) {
+		answer.settleError = settleError
 	}
 	return answer
 }

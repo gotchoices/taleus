@@ -28,10 +28,11 @@
  */
 
 import type { TraceEvent, TraceSink } from 'tallynet'
+import { VirtualClock } from 'tallynet/testing'
 import { type Network, networkFromSerialized } from '../model.js'
 import { Oracle } from '../oracle.js'
 import { DEFAULT_CONSENSUS_IDENTITY_SEED, type NetworkSource, type SimScenario, type WorkloadSpec } from '../scenario.js'
-import { runLiftForOutcome, type LiftResult } from '../sim/consensus-harness.js'
+import { runLiftForOutcome, type LiftResult, type RunLiftOptions } from '../sim/consensus-harness.js'
 import { consensusConfigFor } from '../sim/consensus-runner.js'
 import {
 	buildSimNetwork,
@@ -39,6 +40,7 @@ import {
 	type QueryOutcome,
 	type QuerySpec,
 	runQuery,
+	type SimFaultWiring,
 	type SimNetwork,
 } from '../sim/harness.js'
 import { bookCommit, buildNodeLedgers, type NodeLedgers, projectTally } from '../sim/ledger.js'
@@ -50,7 +52,8 @@ import { analyzeLift } from '../sim/consensus-metrics.js'
 import { analyzeQuery } from '../sim/protocol-metrics.js'
 import { makeTraceWriter } from '../sim/trace-writer.js'
 import { materializeNetwork } from '../workload.js'
-import type { Command, CommandLogEntry, CommandResult, Issuer } from './command.js'
+import type { Command, CommandLogEntry, CommandResult, FaultKind, FaultTarget, Issuer } from './command.js'
+import { type Fault, type FaultWiring, installFaults, isTallyTargetedKind, mergeFaultWiring } from './fault.js'
 import { summarizePlans } from './plans.js'
 import { queryEntity, queryMetrics, queryPayment, type QueryAnswer, queryTally } from './state-query.js'
 
@@ -127,6 +130,24 @@ export class World {
 	private trace: TraceEvent[] = []
 	private cursor = 0
 	private readonly commandLog: CommandLogEntry[] = []
+	// ── The injected-fault set + the attempt history it re-runs against ───────────────────────────────────────
+	// The World is deterministic, so a fault is not applied to a paused engine: it carries an effective-from
+	// simulated time and injecting/removing one re-runs the current attempt from a clean build (`rebuildAttempt`).
+	/** The faults active on the current attempt, in insertion order. Cleared by `setup` / `startPayment`. */
+	private faults: Fault[] = []
+	/** The next fault id (monotonic, never reset within a World — ids stay globally unique across attempts). */
+	private faultIdCounter = 0
+	/** The wiring the last `discover` installed from `this.faults` (its `hasNonRelay` steers `proceed`). */
+	private faultWiring?: FaultWiring
+	/** Set when a post-fault re-run could no longer settle the caller's chosen plan index (surfaced by `query payment`). */
+	private settleError?: string
+	// ── Attempt history the re-run replays (an inject/remove re-drives whichever of these the caller had reached) ──
+	/** Whether `discover` has run for the current attempt (⇒ a re-run re-discovers). */
+	private discoverRequested = false
+	/** Whether `proceed` has run for the current attempt (⇒ a re-run re-settles). */
+	private proceedRequested = false
+	/** The literal `planIndex` the caller passed to `proceed` (or `undefined` for the policy pick) — replayed verbatim. */
+	private requestedPlanIndex?: number
 
 	constructor(private readonly versions: WorldVersions) {}
 
@@ -188,6 +209,12 @@ export class World {
 			case 'save': {
 				return this.save(command.what)
 			}
+			case 'injectFault': {
+				return this.injectFault(command)
+			}
+			case 'removeFault': {
+				return this.removeFault(command.faultId)
+			}
 		}
 	}
 
@@ -197,6 +224,7 @@ export class World {
 		this.networkSource = source
 		this.oracle = Oracle.fromNetwork(network)
 		this.payment = undefined
+		this.resetHistory()
 		this.resetAttempt()
 		this.resetLedgers()
 		return { setup: { entityCount: network.entityCount, tallyCount: network.tallies.length } }
@@ -208,6 +236,7 @@ export class World {
 		// A circular attempt routes as a cycle back to the origin, so the query target is the origin itself.
 		const to = shape === 'circular' ? command.from : command.to
 		this.payment = { from: command.from, to, amount: command.amount, depth: command.depth, shape }
+		this.resetHistory()
 		this.resetAttempt()
 		this.resetLedgers()
 		return {}
@@ -218,6 +247,8 @@ export class World {
 		if (this.network === undefined || this.payment === undefined) {
 			return fail('no payment to discover (generate/load a network and startPayment first)')
 		}
+		// Remember that discovery ran, so an inject/remove re-runs it (a fault may land in the discovery phase).
+		this.discoverRequested = true
 		const { from, amount, depth, shape } = this.payment
 		const cfg = consensusConfigFor(this.scenario(), this.network, RUN_SEED)
 		// OR-in the origin self-vote so `mintRecord` never sees an empty voter set (mirrors `cli/trace.ts`).
@@ -226,10 +257,24 @@ export class World {
 		this.cursor = 0
 		this.lift = undefined
 		this.chosenPlanIndex = undefined
+		this.settleError = undefined
+		// Install any injected faults onto a fresh clock, merge the behaviour predicates into `consensus`, and
+		// thread the clock + link layer into `buildSimNetwork`. With no faults we pass NO `faults` object, so the
+		// build is byte-identical to the pre-fault path (the harness makes its own clock, the base map is unchanged).
+		let faultsArg: SimFaultWiring | undefined
+		if (this.faults.length > 0) {
+			const clock = new VirtualClock()
+			const wiring = installFaults(this.faults, this.network, clock)
+			this.faultWiring = wiring
+			mergeFaultWiring(consensus, wiring)
+			faultsArg = wiring.linkCondition !== undefined ? { clock, linkCondition: wiring.linkCondition } : { clock }
+		} else {
+			this.faultWiring = undefined
+		}
 		const sink: TraceSink = (event) => {
 			this.trace.push(event)
 		}
-		this.sim = buildSimNetwork(this.network, {}, RUN_SEED, sink, undefined, consensus)
+		this.sim = buildSimNetwork(this.network, {}, RUN_SEED, sink, undefined, consensus, faultsArg)
 		const query: QuerySpec = { from, to: this.payment.to, amount, depth }
 		const startMs = this.sim.net.clock.now()
 		const base = await runQuery(this.sim, query)
@@ -265,15 +310,32 @@ export class World {
 			return fail('payment already settled (startPayment again to settle a different plan)')
 		}
 		if (this.outcome.plans.length === 0) {
-			// No plan to settle: skip the lift (leave `lift` undefined ⇒ `query payment` reads found:false).
+			// No plan to settle: skip the lift (leave `lift` undefined ⇒ `query payment` reads found:false). Still
+			// record the proceed as attempt history, so a later inject/remove faithfully re-drives it.
+			this.proceedRequested = true
+			this.requestedPlanIndex = planIndex
 			return { settled: { planIndex: -1, outcome: 'skipped' } }
 		}
 		const chosen = planIndex ?? this.defaultPlanIndex()
 		if (chosen < 0 || chosen >= this.outcome.plans.length) {
-			return fail(`planIndex out of range (have ${this.outcome.plans.length} plan(s), got ${chosen})`)
+			// A re-run after a fault injection can shrink the plan set below the caller's explicit index. Record the
+			// reason so `query payment` reports the attempt as unsettled rather than silently settling a different route.
+			this.settleError = `planIndex out of range (have ${this.outcome.plans.length} plan(s), got ${chosen})`
+			return fail(this.settleError)
 		}
+		// Record the proceed (index and all) as attempt history before running the lift, so an inject/remove replays it.
+		this.proceedRequested = true
+		this.requestedPlanIndex = planIndex
 		const query: QuerySpec = { from: this.payment.from, to: this.payment.to, amount: this.payment.amount, depth: this.payment.depth }
-		const result = await runLiftForOutcome(this.sim, this.network, this.outcome, query, { planIndex: chosen })
+		// No-fault path: exactly `{ planIndex: chosen }`, byte-identical to before. A `non-relay` fault adds the
+		// honest completion denominator (`nonCooperating`) plus `contactPoints`, so a stranded cooperating member
+		// can still pull the settled record (matching the design's "where a pull has somewhere to reach, it heals").
+		const liftOptions: RunLiftOptions = { planIndex: chosen }
+		if (this.faultWiring?.hasNonRelay) {
+			liftOptions.nonCooperating = this.faultWiring.nonCooperating
+			liftOptions.contactPoints = true
+		}
+		const result = await runLiftForOutcome(this.sim, this.network, this.outcome, query, liftOptions)
 		if (result === undefined) {
 			return fail('lift produced no result')
 		}
@@ -354,7 +416,7 @@ export class World {
 				return queryTally(this.ledgers, this.network, id ?? -1)
 			}
 			case 'payment': {
-				return queryPayment(this.payment !== undefined, this.outcome, this.lift, this.chosenPlanIndex, this.trace)
+				return queryPayment(this.payment !== undefined, this.outcome, this.lift, this.chosenPlanIndex, this.trace, this.settleError)
 			}
 			case 'metrics': {
 				return queryMetrics(this.trace, this.outcome, this.routeExists(), this.timing, this.lift)
@@ -453,7 +515,12 @@ export class World {
 		this.ledgers = this.network !== undefined ? buildNodeLedgers(this.network) : undefined
 	}
 
-	/** Clear the current payment attempt's derived state (sim, outcome, lift, trace, cursor, timing). */
+	/**
+	 * Clear the current payment attempt's derived state (sim, outcome, lift, trace, cursor, timing) plus the
+	 * last-build fault wiring and settle error. It does NOT touch the attempt history (`discoverRequested` /
+	 * `proceedRequested` / `requestedPlanIndex`) or the injected `faults` — `rebuildAttempt` relies on both
+	 * surviving a reset so it can replay the attempt from a clean build with the current fault set active.
+	 */
 	private resetAttempt(): void {
 		this.sim = undefined
 		this.outcome = undefined
@@ -462,6 +529,98 @@ export class World {
 		this.timing = undefined
 		this.trace = []
 		this.cursor = 0
+		this.settleError = undefined
+		this.faultWiring = undefined
+	}
+
+	/** Clear the attempt history + the injected fault set (on `setup` / `startPayment` — a brand-new attempt). */
+	private resetHistory(): void {
+		this.discoverRequested = false
+		this.proceedRequested = false
+		this.requestedPlanIndex = undefined
+		this.faults = []
+	}
+
+	/** The simulated time of the event the playback cursor sits on (0 before any event / past the end). */
+	private cursorTime(): number {
+		return this.trace[this.cursor]?.time ?? 0
+	}
+
+	/**
+	 * Re-run the current attempt from a clean build with the current fault set active: reset the derived state and
+	 * ledgers, then replay whichever of discover / proceed the caller had reached. The World is deterministic, so
+	 * this reproduces the same trace + outcome for the same fault set — the whole basis of inject/remove.
+	 */
+	private async rebuildAttempt(): Promise<void> {
+		this.resetAttempt()
+		this.resetLedgers()
+		if (this.discoverRequested) {
+			await this.discover()
+		}
+		if (this.proceedRequested) {
+			await this.proceed(this.requestedPlanIndex)
+		}
+	}
+
+	/**
+	 * The pairing + range error for a fault's `(kind, target)`, or `undefined` when they are valid. A tally-targeted
+	 * kind (`cut-link` / `slow-link`) needs an in-range `{ tally }`; every other kind needs an in-range `{ entity }`.
+	 */
+	private faultTargetError(kind: FaultKind, target: FaultTarget): string | undefined {
+		const network = this.network
+		if (network === undefined) {
+			return 'no network (generate/load first)'
+		}
+		if (isTallyTargetedKind(kind)) {
+			if (!('tally' in target)) {
+				return `${kind} targets a tally, not an entity`
+			}
+			if (target.tally < 0 || target.tally >= network.tallies.length) {
+				return `tally out of range (have ${network.tallies.length} tally(ies), got ${target.tally})`
+			}
+			return undefined
+		}
+		if (!('entity' in target)) {
+			return `${kind} targets an entity, not a tally`
+		}
+		if (target.entity < 0 || target.entity >= network.entityCount) {
+			return `entity out of range (have ${network.entityCount} entity(ies), got ${target.entity})`
+		}
+		return undefined
+	}
+
+	/**
+	 * Inject a timed fault and re-run the attempt with it active. `fromTime: 'atCursor'` resolves to the cursor
+	 * event's simulated time NOW (the resolved number is stored, so determinism never depends on the cursor at
+	 * replay). Returns the new fault's id; a bad target or a negative `fromTime` fails without mutating the set.
+	 */
+	private async injectFault(command: Extract<Command, { cmd: 'injectFault' }>): Promise<Partial<CommandResult>> {
+		if (this.network === undefined || this.payment === undefined) {
+			return fail('no payment to fault (generate/load a network and startPayment first)')
+		}
+		const targetError = this.faultTargetError(command.kind, command.target)
+		if (targetError !== undefined) {
+			return fail(targetError)
+		}
+		const fromTime = command.fromTime === 'atCursor' ? this.cursorTime() : command.fromTime
+		if (!(fromTime >= 0)) {
+			return fail(`fromTime must be >= 0 (got ${command.fromTime})`)
+		}
+		const id = `f${this.faultIdCounter++}`
+		this.faults.push({ id, target: command.target, kind: command.kind, fromTime })
+		await this.rebuildAttempt()
+		return { faultId: id }
+	}
+
+	/** Remove a fault by id and re-run the attempt without it. An unknown id fails (`ok:false`); the set is unchanged. */
+	private async removeFault(faultId: string): Promise<Partial<CommandResult>> {
+		const before = this.faults.length
+		this.faults = this.faults.filter((fault) => fault.id !== faultId)
+		if (this.faults.length === before) {
+			return fail(`no such fault: ${faultId}`)
+		}
+		await this.rebuildAttempt()
+		return {}
 	}
 }
 

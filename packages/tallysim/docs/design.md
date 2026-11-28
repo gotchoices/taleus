@@ -1396,3 +1396,45 @@ in principle, so a later `saveState`/`loadState` is additive; commands already a
 JSON-serialisable, with per-entity deterministic ordering, so a distributed scheduler seam (8.22) is a tightening,
 not a reshape. **One attempt at a time** — concurrent attempts, the macro long-run/trading mode, and freeze/resume
 are deliberately out of scope here.
+
+### Control — faults
+
+A client can break the current attempt on purpose and watch the outcome change. Two commands add this:
+
+- **`injectFault`** `{ target, kind, fromTime }` — add a timed fault; returns a `faultId`. `target` is
+  `{ entity }` for an entity-targeted kind or `{ tally }` for a link-targeted one. `fromTime` is the simulated
+  time (ms) the fault becomes active, or `'atCursor'` — resolved **at inject time** to the cursor event's time
+  (`this.trace[this.cursor]?.time ?? 0`) and the **resolved number** stored, so replay never depends on where
+  the cursor sat. The seven kinds:
+  - **Link faults** — `offline` (an entity's both incident links drop → a sleeping node), `cut-link` (one
+    tally's link drops), `slow` (an entity's both links carry a late latency), `slow-link` (one tally's link
+    slows). `SLOW_LATENCY_MS` (120 000 ms) exceeds a discovery round budget but stays under the 600 000 ms lift
+    TTL, so a slow *interior* hop breaks route-finding while a slow link degrades delivery without expiring it.
+  - **Behaviour faults** — `refuse` (the entity signs `NP` from `fromTime`, so a lift through it voids with
+    reason `refused-promise`), `vote-void` (the entity, as a voter, casts `NC`), `non-relay` (the entity
+    promises but drops every commit-phase record it would forward).
+- **`removeFault`** `{ faultId }` — drop that fault and re-run. An unknown id fails (`ok: false`, "no such fault").
+
+**A fault is not applied to a paused engine — it re-runs the attempt.** The simulator is deterministic, so every
+fault carries an effective-from time, and inject/remove **re-runs the current attempt from a clean build** with
+the current fault set active (replaying whichever of `discover` / `proceed` the caller had reached). Same fault
+set + same seeds ⇒ identical trace and outcome. This is the whole reason stepping is a cursor over a recorded
+trace rather than a paused clock.
+
+**One clock gates everything.** `discover` makes a `VirtualClock`, compiles the faults into a clock-reading
+per-link condition layer (threaded into `buildSimNetwork` via the fault-seam `SimFaultWiring`) plus clock-gated
+behaviour predicates merged into the `ConsensusConfig` (`resourceFor` whose `shouldPromise`/`shouldCommit` read
+`clock.now()`, and `refuseRelayFor`). A link fault's target link set is resolved **once at install** (reading the
+graph — a sleeping entity's incident links, a tally's one link); the runtime predicate only checks `now >=
+fromTime && linkId ∈ precomputedSet`, so nothing re-reads the graph at runtime (the node-isolation boundary).
+With **no** faults the build passes no fault wiring at all — byte-for-byte the pre-fault path, so the pinned
+discovery/consensus sweeps stay identical. A `non-relay` fault additionally sets `runLiftForOutcome`'s
+`nonCooperating` (the honest completion denominator) + `contactPoints` so a stranded cooperating member can heal.
+
+**Outcomes follow § Failure injection in the consensus phase.** A `refuse` on a taken route ⇒ `void` /
+`refused-promise`. A final-hop `cut-link`/`offline` to the payee is still **found** (discovery resolves the payee
+as a peer-match terminus without exercising that link) but the commit push is lost, so the self-voting origin
+deadline-votes `NC` ⇒ `void` / `voted-no-commit` (not a permanent `pending`). A fault whose `fromTime` never
+arrives, or that lands off the taken route, re-runs byte-identically to no fault. If a re-run after an inject
+shrinks the plan set below a caller's explicit `planIndex`, `query payment` reports a `settleError` rather than
+silently settling a different route.

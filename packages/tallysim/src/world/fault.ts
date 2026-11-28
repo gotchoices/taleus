@@ -134,6 +134,9 @@ export function installFaults(faults: readonly Fault[], network: Network, clock:
 		}
 	}
 
+	// NOTE: nonCooperating lists EVERY non-relay-faulted entity, not time-filtered by fromTime — it must match the
+	// network's injected refuseRelayFor set (the completion denominator). A non-relay fault with a far-future
+	// fromTime that never fires is still excluded from the count; a minor metrics nuance, not an outcome bug.
 	const wiring: FaultWiring = { nonCooperating: [...nonRelayFrom.keys()], hasNonRelay: nonRelayFrom.size > 0 }
 	if (linkFaults.length > 0) {
 		wiring.linkCondition = (linkId, now) => resolveLinkFault(linkFaults, linkId, now)
