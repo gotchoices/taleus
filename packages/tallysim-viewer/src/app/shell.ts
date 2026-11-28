@@ -548,9 +548,9 @@ export function mountShell(root: HTMLElement): void {
 	const searchMiss = el('div', 'tsv-search-miss')
 	searchHost.append(searchInput, searchMiss)
 
-	// Playback: the session picker + found-routes list render here (the transport itself lives in the bottom bar).
-	// The replay controller drives both regions; it is disabled until a trace with sessions is loaded.
-	// Seam: `tallysim-viewer-task-steps` reshapes this section into the five numbered steps.
+	// Playback: the five-step payment walkthrough renders here (the transport itself lives in the bottom bar).
+	// The replay controller drives both regions; it is disabled until a trace with sessions is loaded. The step
+	// panel binds to `core/steps.ts`; the recorded-payment picker (step 1) replaces the old session dropdown.
 	const replayHost = panelSection(taskPanel, 'Playback')
 	state.replay = mountDisabledReplayControls(replayHost, bottomBar)
 
@@ -637,6 +637,9 @@ export function mountShell(root: HTMLElement): void {
 					deanon: trace.deanon,
 					conditions: trace.conditions,
 					palette: paletteFor(state.theme),
+					// Read live at click time: `saveOutput` is assigned after this call (below), and a live run sets it
+					// later via `setSaveableOutput`, so a thunk keeps the step-5 "Save output" button honest either way.
+					saveOutput: () => saveOutput?.(),
 					autoplay: opts?.autoplay,
 					autoplaySpeed: opts?.autoplaySpeed,
 				}),
@@ -810,6 +813,7 @@ export function mountShell(root: HTMLElement): void {
 					deanon: p.deanon,
 					conditions: p.conditions,
 					routeSource: p.routeSource,
+					saveOutput: () => saveOutput?.(),
 					autoplay: p.autoplay,
 					palette: paletteFor(state.theme),
 				}),

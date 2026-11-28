@@ -2,37 +2,58 @@
  * The replay **controller + bottom bar** — the one browser-only module of the replay tier. It owns the single
  * clock, the single selected session and the per-session {@link Timeline} map, and drives the pure
  * `clock.ts` → `timeline.ts` → `paint.ts` → {@link GraphView} pipeline off a `requestAnimationFrame` loop. One
- * controller renders to **two** regions each frame/seek: the graph overlay (unchanged), and the full-width
- * **bottom bar** (the plain-English narration line, the `[|<] [<] [Play] [>] [>|]` transport with a phase-
- * segmented timeline and speed, and the collapsible event log). The session picker + found-routes list stay in
- * the task-panel `host`. It touches `document` and `rAF`, so — like the renderer — its gate is `vite build` + a
- * manual check, not jest; every piece of *logic* it calls (the clock math, the active-set reducer, the overlay
- * builder, the found-state classifier, the narration/phase helpers) is pure and tested elsewhere.
+ * controller renders to **two** regions each frame/seek: the graph overlay, and the full-width **bottom bar**
+ * (the plain-English narration line, the `[|<] [<] [Play] [>] [>|]` transport with a phase-segmented timeline
+ * and speed, and the collapsible event log). The task-panel `host` holds the **five-step payment walkthrough**.
+ * It touches `document` and `rAF`, so — like the renderer — its gate is `vite build` + a manual check, not jest;
+ * every piece of *logic* it calls (the clock math, the active-set reducer, the overlay builder, the step model,
+ * the narration/phase helpers) is pure and tested elsewhere.
+ *
+ * ── The five-step task panel (ux.md § One payment; model: `core/steps.ts`) ─────────────────────────────
+ * The panel is a thin DOM over {@link deriveSteps}: each frame it re-derives the {@link PaymentStepModel} at the
+ * current head (cheap, pure, direction-independent) and, when the model or the open step changes, rebuilds the
+ * numbered list (Payment, Search, Paths, Settle, Outcome). The furthest step reached (`model.current`) is
+ * expanded and holds the one primary button; earlier (`done`) steps collapse to a one-line summary and reopen on
+ * click (only one step is open at a time — reopening one collapses the rest); `unreached` steps are inert.
+ *
+ *   - **Step 1 Payment** is a recorded-payment picker over `index.sessions()` ("29 pays 6, 10: committed"); it
+ *     replaces the old session `<select>`. Picking one drives the shared `selected`-change (rebinds that
+ *     session's {@link Timeline}, resets the isolate/open state cleanly). The **colour-by-session toggle is gone**
+ *     (ux.md change-list 7 — one payment is studied at a time).
+ *   - **Step 2 Search** reads the live reach ("reached N of M entities, K paths so far"); at the terminal no-path
+ *     state it reads "No path found." + the searched depth. The whole-network comparison is a phase-2 oracle job
+ *     (`model.noPath.comparison` is always `undefined` here — the seam is left).
+ *   - **Step 3 Paths** shows the settled lift's chosen route with isolate-on-select (the same `liftIsolate` +
+ *     overlay `dim` the old found-routes list used) and the voter breakdown below it; other found plans are a
+ *     markers-only count ("N other paths were found (shape not recorded)" — the trace-format gap, see below).
+ *   - **Step 4 Settle** is the four sub-phase checklist (record out / promises / votes / outcome spreads),
+ *     mirrored by the bottom bar's phase-segmented timeline (search | promise | vote | settle).
+ *   - **Step 5 Outcome** reads the plain result line (Committed / Voided: … / Unsettled: …) and the
+ *     trace-carried cost, with **Save output** (the shell's Save ▸ Output closure) and **New payment** (reopen
+ *     the step-1 picker).
  *
  * ── One seek path ──────────────────────────────────────────────────────────────────────────────────
  * Playing and scrubbing share exactly one definition of "where the head is": each frame the clock advances the
- * head; a scrub (or a step / phase-jump / event-log click) sets it directly; either way the new time flows
- * through {@link renderFrame}, which re-derives the active set, repaints the graph, and re-renders the bottom bar.
- * Because every reducer (active set, narration head event, phase boundaries) recomputes from scratch, scrubbing
- * backward is as correct as playing forward — there is no incremental cursor to rewind.
+ * head; a scrub (or a step / phase-jump / event-log click / a step-panel primary) sets it directly; either way
+ * the new time flows through {@link renderFrame}, which re-derives the active set, repaints the graph, re-derives
+ * the step model, and re-renders the bottom bar. Because every reducer (active set, step model, narration head
+ * event, phase boundaries) recomputes from scratch, scrubbing backward is as correct as playing forward — there
+ * is no incremental cursor to rewind.
  *
  * ── The trace-format found-route gap (honoured here) ───────────────────────────────────────────────
- * A recorded trace does **not** carry found-plan paths (the `plan-found` event is path-less), so for a loaded
- * trace this panel shows the `plan-found` **markers** (finder node + time + count) and the honest
- * {@link SessionFoundState}, but it cannot draw the exact winning route. The full found-routes list (length +
- * per-link terms, isolate-on-select) lights up only when a {@link ReplayRouteSource} supplies the link-nonce
- * paths — the live-run source (a later ticket) or a test. See `routes.ts` and `docs/design.md` § Replay tier.
+ * A recorded trace does **not** carry found-plan paths (the `plan-found` event is path-less), so the step model
+ * surfaces other found plans as a **count** only (step 2's "K paths so far" / step 3's "N other paths … (shape
+ * not recorded)"). The one route drawn precisely is the **settled lift's** chosen route (`route` + `tallyPath`
+ * read straight from the header, no inference). See `routes.ts` and `docs/design.md` § Replay tier.
  *
  * ── Consensus phase (v2 trace) ─────────────────────────────────────────────────────────────────────
  * When the loaded trace is a consensus run, each session that settled carries a lift in the header
  * (`index.liftFor`). Its {@link Timeline} is bound to that lift, so the active set gains a settlement state and
  * the overlay animates the sign-and-settle phase (promises light the route, the vote previews, commit turns it
- * solid or void flashes then clears). The found-routes side list then shows the lift's **chosen route** — read
- * straight from the header, so this is *exact*, unlike the discovery gap above — with an outcome badge
- * (committed / voided / **unsettled** for a stalled lift); selecting it isolates the route. Below the route it
- * renders the voter-model summary: participant voters (id + vote), a stacked count of off-route referee voters
- * the format cannot place, and the pull-recovered / equivocating / contradiction-detecting members. See
- * `docs/design.md` § Consensus phase.
+ * solid or void flashes then clears). The step model reads that same state: step 3 draws the chosen route (with
+ * the voter-model breakdown — participant voters, stacked off-path count, pull-recovered / equivocating /
+ * contradiction-detecting members), step 4 the settle checklist, step 5 the outcome. See `docs/design.md` §
+ * Consensus phase.
  */
 
 import type { TraceQueryEntry } from 'tallysim'
@@ -51,26 +72,22 @@ import {
 	type PlaybackState,
 	type Timeline,
 } from '../core/timeline.js'
+import { deriveSteps, findRefuser, type PaymentStepModel, type SettleChecklist, type StepId, type StepLine } from '../core/steps.js'
 import { advanceClock, clampToBounds, progressFraction, timeAtFraction, type TimeBounds } from './clock.js'
 import { narrate, headEvent, type NarrationContext } from '../core/narration.js'
 import { derivePhaseBoundaries, nextPhaseBoundary, prevPhaseBoundary, type PhaseBoundaries } from '../core/phases.js'
 import { nextEventTimeAfter, phaseSegmentsOf, prevEventTimeBefore } from './transport-nav.js'
-import { buildOverlay, mergeOverlays, type IsolatedRoute, type ReplayOverlay } from './paint.js'
+import { buildOverlay, type IsolatedRoute, type ReplayOverlay } from './paint.js'
 import {
 	liftIsolate,
 	liftOutcome,
-	liftRoute,
 	liftVoterSummary,
 	reconstructRoute,
 	routeEdgeTallies,
-	sessionFoundState,
 	type LiftOutcome,
-	type LiftRoute,
 	type LiftVoterSummary,
 	type RouteInput,
-	type SessionFoundState,
 } from './routes.js'
-import type { TraceLiftEntry } from 'tallysim'
 import type { TraceEvent } from 'tallynet'
 import type { GraphView } from '../graph/render.js'
 import type { Palette } from '../app/theme.js'
@@ -101,11 +118,13 @@ const SCRUB_TICKS = 1000
 /** The resting narration line (before any event has happened at the current head). */
 const RESTING_NARRATION = 'Press Play, step, or drag the timeline to watch the payment.'
 
-/**
- * Distinct per-session hues for the colour-by-session overlay — the data-viz categorical set, mid-tone so each
- * reads on both the light and dark surfaces. Sessions past the list length wrap (rare: traces hold few queries).
- */
-const SESSION_HUES = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'] as const
+/** The labels for the four settle sub-phase checklist rows (ux.md § Step 4). */
+const SETTLE_ROWS: readonly [label: string, key: keyof SettleChecklist][] = [
+	['Record goes out', 'recordGoesOut'],
+	['Promises', 'promises'],
+	['Votes', 'votes'],
+	['Outcome spreads', 'outcomeSpreads'],
+]
 
 /** One rendered event-log line, paired with its event so the per-frame head highlight can find it by identity. */
 interface EventLogEntry {
@@ -233,11 +252,11 @@ function transportRow(): TransportRow {
 }
 
 /**
- * Mount the live replay controller for a loaded trace. The session picker + found-routes list render into the
+ * Mount the live replay controller for a loaded trace. The five-step payment walkthrough renders into the
  * task-panel `host`; the narration line, transport and event log render into the full-width `bottomBar`. Builds
  * one {@link Timeline} per session (decoding nonces via `deanon`), derives the sleeping/late marks from the
  * compiled `conditions`, and runs the single transport that drives both regions. Pass a {@link ReplayRouteSource}
- * to light up the full found-routes list; omit it (the loaded-trace case) for markers only.
+ * to light up the discovery per-plan isolate (unused by the step panel today); omit it for the loaded-trace case.
  */
 export function mountReplayControls(params: {
 	host: HTMLElement
@@ -248,6 +267,8 @@ export function mountReplayControls(params: {
 	conditions: CompiledConditions
 	palette: Palette
 	routeSource?: ReplayRouteSource
+	/** Called by the step-5 "Save output" button; the shell wires it to Save ▸ Output (re-emit the trace). */
+	saveOutput?: () => void
 	/** When set, auto-play from `t = min` after the initial paint (the live-run source sets it on `done`). */
 	autoplay?: boolean
 	/**
@@ -293,31 +314,32 @@ export function mountReplayControls(params: {
 
 	let playback: PlaybackState = initialPlaybackState(bounds.min)
 	let selected = sessions[0].sessionCode
-	let colourBySession = false
 	let isolatedRoute: number | undefined
 	let liftIsolated = false
+	// The step the user has manually reopened (a `done` step); `undefined` ⇒ the current step is the open one.
+	let expandedStep: StepId | undefined
 	let rafId: number | undefined
 	let lastTs: number | undefined
-	let lastFoundSignature = ''
+	let lastStepSignature = ''
 
-	// Per-selection caches for the bottom bar, rebuilt by onSelectionChanged on every session change. The initial
-	// values satisfy strict `let` typing before the first onSelectionChanged() call (which runs before any render).
+	// Per-selection caches, rebuilt by onSelectionChanged on every session change. The initial values satisfy
+	// strict `let` typing before the first onSelectionChanged() call (which runs before any render).
 	let selectedResolver: LiftResolver | undefined
 	let selectedCtx: NarrationContext = narrationContextFor(selected, undefined)
+	let selectedRefuser: number | undefined
 	let selectedBoundaries: PhaseBoundaries | undefined
 	let selectedEventTimes: readonly number[] = []
 	let logEntries: EventLogEntry[] = []
 	let lastLogHighlight: HTMLButtonElement | undefined
 	let logCollapsed = true
 
-	// ── Task-panel DOM (session picker + found-routes list; the transport moved to the bottom bar) ──
+	// ── Task-panel DOM (the five-step walkthrough; the transport lives in the bottom bar) ──
 	host.textContent = ''
 	const wrap = document.createElement('div')
 	wrap.className = 'tsv-replay'
-	const picker = sessionPicker(sessions)
-	const found = document.createElement('div')
-	found.className = 'tsv-replay-found'
-	wrap.append(picker.container, found)
+	const stepsHost = document.createElement('div')
+	stepsHost.className = 'tsv-steps'
+	wrap.append(stepsHost)
 	host.append(wrap)
 
 	// ── Bottom-bar DOM (narration line, transport, collapsible event log) ──
@@ -362,15 +384,14 @@ export function mountReplayControls(params: {
 
 	/** The isolated route for the selected session, resolved to node ids + tally indices, or `undefined`. */
 	function currentIsolate(): IsolatedRoute | undefined {
-		if (colourBySession) {
-			return undefined
-		}
 		// A settled lift's route isolates straight from the header — exact nodes + tallies, no de-anonymisation.
+		// This is the one isolate the step panel drives (step 3's chosen-route row).
 		if (liftIsolated) {
 			const lift = index.liftFor(selected)
 			return lift !== undefined ? liftIsolate(lift) : undefined
 		}
-		// Otherwise the discovery found-plan isolate (needs a route source + de-anonymisation).
+		// A discovery found-plan isolate (needs a route source + de-anonymisation) — retained for a live-run source;
+		// no step-panel control sets `isolatedRoute` today, so this stays dormant on a loaded trace.
 		if (isolatedRoute === undefined) {
 			return undefined
 		}
@@ -387,25 +408,9 @@ export function mountReplayControls(params: {
 		return tallies === undefined ? undefined : { nodes: route.nodes, tallies }
 	}
 
-	/** Build the overlay for the current time, honouring colour-by-session and any isolate. */
+	/** Build the overlay for the current time (the selected session's spread + settlement, honouring any isolate). */
 	function computeOverlay(): ReplayOverlay {
 		const time = playback.currentTime
-		if (colourBySession) {
-			const overlays = sessions.map((session, i) => {
-				const active = timelineFor(session.sessionCode).deriveActiveSet(time)
-				return buildOverlay({
-					active,
-					sleeping: conditions.sleeping,
-					late: conditions.late,
-					palette,
-					sessionColor: SESSION_HUES[i % SESSION_HUES.length],
-					// A consensus trace animates each session's settlement over its own session hue.
-					consensus: active.consensus,
-					currentTime: time,
-				})
-			})
-			return mergeOverlays(overlays)
-		}
 		const active = timelineFor(selected).deriveActiveSet(time)
 		return buildOverlay({
 			active,
@@ -420,15 +425,15 @@ export function mountReplayControls(params: {
 		})
 	}
 
-	/** Repaint the graph overlay and refresh the transport readout, found panel, and bottom bar for the current time. */
+	/** Repaint the graph overlay and refresh the transport readout, step panel, and bottom bar for the current time. */
 	function renderFrame(): void {
-		// NOTE: the selected session's active set is derived twice per frame — once in computeOverlay and once
-		// in refreshFound — i.e. O(events) ×2 per frame. Fine for planned trace sizes; if a large trace ever
-		// makes play stutter, derive the selected set once here and thread it into both.
+		// NOTE: the selected session's active set is derived twice per frame — once in computeOverlay and once in
+		// buildStepModel (O(events) ×2 per frame). Fine for planned trace sizes; if a large trace ever makes play
+		// stutter, derive the selected set once here and thread it into both.
 		view.setReplayOverlay(computeOverlay())
 		transport.scrub.value = String(Math.round(progressFraction(playback.currentTime, bounds) * SCRUB_TICKS))
 		transport.time.textContent = `t = ${Math.round(playback.currentTime)} / ${Math.round(bounds.max)}`
-		refreshFound()
+		refreshSteps()
 		renderBottomFrame()
 	}
 
@@ -453,11 +458,15 @@ export function mountReplayControls(params: {
 		}
 	}
 
-	/** Rebuild everything that depends on the selected session: narration ctx, phase segments, and the event log. */
+	/** Rebuild everything that depends on the selected session: narration ctx, refuser, phase segments, event log. */
 	function onSelectionChanged(): void {
 		const lift = index.liftFor(selected)
 		selectedResolver = lift !== undefined ? createLiftResolver(lift) : undefined
 		selectedCtx = narrationContextFor(selected, selectedResolver)
+		// The void reason's refuser is stable for a session (direction-independent), so resolve it once here, not
+		// every frame — step 5 reads it from `selectedRefuser`.
+		selectedRefuser =
+			lift !== undefined && selectedResolver !== undefined ? findRefuser(index.eventsForSession(selected), lift, selectedResolver) : undefined
 		selectedBoundaries = derivePhaseBoundaries(index.eventsForSession(selected))
 		selectedEventTimes = timelineFor(selected).eventTimes()
 		renderPhaseSegments(transport.segments, selectedBoundaries, bounds)
@@ -486,194 +495,353 @@ export function mountReplayControls(params: {
 		}
 	}
 
-	/** The selected session's found state + list; rebuilt only when its signature changes (not every frame). */
-	function refreshFound(): void {
-		const active = timelineFor(selected).deriveActiveSet(playback.currentTime)
-		const atEnd = playback.currentTime >= sessionEnd(selected)
-		const state = sessionFoundState({ loaded: true, atEnd, foundCount: active.foundPlans.length })
-		const inputs = routeSource?.routesForSession(selected)
-		// A consensus trace: the selected session's settled lift (its chosen route + outcome badge, isolatable).
-		const lift = index.liftFor(selected)
-		// The outcome and voter summary are the lift's FINAL state — derived at the end of its own events (both are
-		// stable regardless of the current head). One derivation feeds both.
-		// NOTE: derives the selected session's active set a third time per rebuild (on top of the twice-per-frame
-		// NOTE at renderFrame). Fine for planned trace sizes; if a large trace stutters, derive once and thread.
-		const finalConsensus = lift !== undefined ? timelineFor(selected).deriveActiveSet(sessionEnd(selected)).consensus : undefined
-		const outcome: LiftOutcome | undefined = lift !== undefined ? liftOutcome(finalConsensus?.decision) : undefined
-		const voterSummary = finalConsensus !== undefined ? liftVoterSummary(finalConsensus) : undefined
-		const signature = [
-			selected,
-			state.kind,
-			active.foundPlans.length,
-			isolatedRoute ?? -1,
-			liftIsolated,
-			inputs === undefined,
-			lift !== undefined,
-			outcome ?? '',
-			voterSummaryFingerprint(voterSummary),
-		].join('|')
-		if (signature === lastFoundSignature) {
-			return
-		}
-		lastFoundSignature = signature
-		renderFound(found, {
-			state,
-			markers: active.foundPlans,
-			inputs,
-			selected,
-			lift,
-			outcome,
-			voterSummary,
+	// ── The five-step walkthrough ──
+
+	/** Derive the {@link PaymentStepModel} for the selected session at the current head. */
+	function buildStepModel(query: TraceQueryEntry): PaymentStepModel {
+		return deriveSteps({
+			query,
+			lift: index.liftFor(selected),
+			active: timelineFor(selected).deriveActiveSet(playback.currentTime),
+			entityCount: index.network.entityCount,
+			atEnd: playback.currentTime >= sessionEnd(selected),
+			startTime: bounds.min,
+			refuserEntity: selectedRefuser,
 		})
 	}
 
-	/**
-	 * Render the found-state label and then one of: the settled lift's route (consensus trace), the full
-	 * routes list (a route source), or the markers-only view (a loaded discovery trace).
-	 */
-	function renderFound(
-		container: HTMLElement,
-		info: {
-			state: SessionFoundState
-			markers: readonly { time: number; node: number }[]
-			inputs: readonly RouteInput[] | undefined
-			selected: string
-			lift: TraceLiftEntry | undefined
-			outcome: LiftOutcome | undefined
-			voterSummary: LiftVoterSummary | undefined
-		},
-	): void {
-		container.textContent = ''
-		const label = document.createElement('div')
-		label.className = 'tsv-replay-found-state'
-		label.textContent = foundStateLabel(info.state)
-		container.append(label)
-
-		// Consensus trace: the chosen lift route (exact, from the header) with an outcome badge; click isolates it.
-		if (info.lift !== undefined) {
-			renderLiftRoute(container, info.lift, info.outcome ?? 'stalled', info.markers.length, info.voterSummary)
+	/** Re-derive the step model; rebuild the panel DOM only when the model or the open step changes (not every frame). */
+	function refreshSteps(): void {
+		const query = index.queryFor(selected)
+		if (query === undefined) {
+			return // defensive: `selected` is always a header session, so this never fires.
+		}
+		const model = buildStepModel(query)
+		// The model is plain data; stringify it with the few UI bits that affect rendering (which step is open, the
+		// isolate toggle, the selected session) for a cheap change check — the same pattern the found panel used.
+		// NOTE: re-stringifies the whole step model every frame; trivial for the five fixed steps, but if the model
+		// ever grows (per-hop rows, many found plans), hash the fields that drive the DOM instead of JSON.stringify.
+		const signature = JSON.stringify({ selected, expandedStep, liftIsolated, model })
+		if (signature === lastStepSignature) {
 			return
 		}
-		if (info.inputs !== undefined) {
-			renderRouteList(container, info.inputs, info.selected)
-			return
-		}
-		// Loaded-trace path: no plan paths in the format — markers + an honest note, never a faked route.
-		if (info.markers.length > 0) {
-			const list = document.createElement('ul')
-			list.className = 'tsv-replay-markers'
-			for (const marker of info.markers) {
-				const item = document.createElement('li')
-				item.textContent = `found at entity ${marker.node} (t = ${Math.round(marker.time)})`
-				list.append(item)
-			}
-			container.append(list)
-		}
-		const note = document.createElement('div')
-		note.className = 'tsv-replay-note'
-		note.textContent = 'Exact path is not recorded in the trace format — showing finder and time only.'
-		container.append(note)
+		lastStepSignature = signature
+		renderSteps(model)
 	}
 
-	/** Render the full found-routes list (length + per-link terms); clicking an item isolates it. */
-	function renderRouteList(container: HTMLElement, inputs: readonly RouteInput[], code: string): void {
+	/** The step that renders expanded: a still-reachable reopened `done` step, else the current step. */
+	function effectiveExpanded(model: PaymentStepModel): StepId {
+		if (expandedStep !== undefined) {
+			const step = model.steps.find((candidate) => candidate.id === expandedStep)
+			if (step !== undefined && step.phase === 'done') {
+				return expandedStep
+			}
+		}
+		return model.current
+	}
+
+	/** Rebuild the whole numbered step list from the model. */
+	function renderSteps(model: PaymentStepModel): void {
+		stepsHost.textContent = ''
+		const open = effectiveExpanded(model)
+		for (const step of model.steps) {
+			stepsHost.append(renderStep(step, model, step.id === open))
+		}
+	}
+
+	/** One step row: a numbered header, then either its one-line summary (collapsed) or its expanded body. */
+	function renderStep(step: StepLine, model: PaymentStepModel, isOpen: boolean): HTMLElement {
+		const row = document.createElement('div')
+		row.className = `tsv-step tsv-step-${step.phase}${isOpen ? ' tsv-step-open' : ''}`
+
+		// Only a `done` step's header is an actionable button (reopen / collapse); current + unreached are plain.
+		const reopenable = step.phase === 'done'
+		const head = document.createElement(reopenable ? 'button' : 'div')
+		head.className = 'tsv-step-head'
+		const num = document.createElement('span')
+		num.className = 'tsv-step-num'
+		num.textContent = String(step.id)
+		const title = document.createElement('span')
+		title.className = 'tsv-step-title'
+		title.textContent = step.title
+		head.append(num, title)
+		if (reopenable) {
+			const chevron = document.createElement('span')
+			chevron.className = 'tsv-step-chevron'
+			chevron.textContent = isOpen ? '▾' : '▸'
+			head.append(chevron)
+			;(head as HTMLButtonElement).title = isOpen ? 'Collapse this step.' : 'Reopen this step.'
+			head.addEventListener('click', () => {
+				toggleStep(step.id)
+			})
+		}
+		row.append(head)
+
+		row.append(isOpen ? renderStepBody(step, model) : textDiv('tsv-step-summary', step.summary))
+		return row
+	}
+
+	/** Dispatch the expanded body for a step. The primary button is added only to the *current* step's body. */
+	function renderStepBody(step: StepLine, model: PaymentStepModel): HTMLElement {
+		const isCurrent = step.phase === 'current'
+		switch (step.id) {
+			case 1: {
+				return renderPaymentBody()
+			}
+			case 2: {
+				return renderSearchBody(model, isCurrent)
+			}
+			case 3: {
+				return renderPathsBody(model, isCurrent)
+			}
+			case 4: {
+				return renderSettleBody(model)
+			}
+			case 5: {
+				return renderOutcomeBody(model, isCurrent)
+			}
+			default: {
+				return document.createElement('div')
+			}
+		}
+	}
+
+	/** Step 1: the recorded-payment picker (replaces the old session dropdown). */
+	function renderPaymentBody(): HTMLElement {
+		const body = document.createElement('div')
+		body.className = 'tsv-step-body'
 		const list = document.createElement('ul')
-		list.className = 'tsv-replay-routes'
-		inputs.forEach((input, i) => {
-			const route = reconstructRoute(deanon, code, input)
+		list.className = 'tsv-payment-list'
+		for (const query of sessions) {
 			const item = document.createElement('li')
 			const button = document.createElement('button')
-			button.className = 'tsv-replay-route'
-			button.textContent = routeLabel(route, i)
-			if (i === isolatedRoute) {
-				button.classList.add('tsv-replay-route-active')
+			button.className = 'tsv-payment'
+			if (query.sessionCode === selected) {
+				button.classList.add('tsv-payment-active')
 			}
+			button.textContent = paymentLabel(query)
+			button.title = 'Study this recorded payment.'
 			button.addEventListener('click', () => {
-				isolatedRoute = isolatedRoute === i ? undefined : i
-				lastFoundSignature = '' // force the active-state class to repaint
-				renderFrame()
+				selectPayment(query.sessionCode)
 			})
 			item.append(button)
 			list.append(item)
-		})
-		container.append(list)
+		}
+		body.append(list)
+		return body
 	}
 
-	/**
-	 * Render the settled lift's single route item — its hop count + outcome badge — read straight from the
-	 * header (exact, no decode). Clicking it toggles isolate (dim the rest), like the discovery route list. Any
-	 * other discovery plans beyond the one that settled stay markers-only (the format carries no path for them).
-	 */
-	function renderLiftRoute(
-		container: HTMLElement,
-		lift: TraceLiftEntry,
-		outcome: LiftOutcome,
-		markerCount: number,
-		voterSummary: LiftVoterSummary | undefined,
-	): void {
+	/** Step 2: the live search reach, or the terminal "No path found." with the searched depth. */
+	function renderSearchBody(model: PaymentStepModel, isCurrent: boolean): HTMLElement {
+		const body = document.createElement('div')
+		body.className = 'tsv-step-body'
+		body.append(textDiv('tsv-step-line', model.steps[1].summary))
+		if (model.noPath !== undefined) {
+			body.append(textDiv('tsv-step-note', `Searched to depth ${model.noPath.searchedDepth}.`))
+			// Phase-2 oracle seam: `comparison` is always undefined here; render it only if a later phase fills it.
+			if (model.noPath.comparison !== undefined) {
+				body.append(textDiv('tsv-step-note', model.noPath.comparison))
+			}
+		} else if (isCurrent) {
+			// The search has not found a path yet; "Show paths" jumps to where it does (or to the terminal no-path
+			// state if it never does). Plain playback reaches step 3 on its own; this is the paused-stepping shortcut.
+			body.append(primaryButton('Show paths', 'Jump to where the search found its paths.', showPaths))
+		}
+		return body
+	}
+
+	/** Step 3: the settled lift's chosen route (isolate-on-select) + the voter breakdown + other-plans count. */
+	function renderPathsBody(model: PaymentStepModel, isCurrent: boolean): HTMLElement {
+		const body = document.createElement('div')
+		body.className = 'tsv-step-body'
+		const route = model.paths.route
+		if (route === undefined) {
+			// No shaped route (discovery-only / markers only): the model's summary says how many, path unrecorded.
+			body.append(textDiv('tsv-step-note', model.steps[2].summary))
+			return body
+		}
+
 		const list = document.createElement('ul')
 		list.className = 'tsv-replay-routes'
-		const route = liftRoute(lift)
 		const item = document.createElement('li')
-		const button = document.createElement('button')
-		button.className = 'tsv-replay-route tsv-replay-lift'
-		button.textContent = liftRouteLabel(route, outcome)
+		const routeButton = document.createElement('button')
+		routeButton.className = 'tsv-replay-route tsv-replay-lift'
 		if (liftIsolated) {
-			button.classList.add('tsv-replay-route-active')
+			routeButton.classList.add('tsv-replay-route-active')
 		}
-		button.addEventListener('click', () => {
-			liftIsolated = !liftIsolated
-			lastFoundSignature = '' // force the active-state class to repaint
-			renderFrame()
-		})
-		item.append(button)
+		routeButton.textContent = `Path A — ${plural(route.hops, 'hop')}`
+		routeButton.title = liftIsolated ? 'Show the whole network again.' : 'Isolate this path on the graph.'
+		routeButton.addEventListener('click', toggleLiftIsolate)
+		item.append(routeButton)
 		list.append(item)
-		container.append(list)
+		body.append(list)
+
+		if (model.paths.otherPathsFound > 0) {
+			const n = model.paths.otherPathsFound
+			body.append(textDiv('tsv-step-note', `${plural(n, 'other path')} ${n === 1 ? 'was' : 'were'} found (shape not recorded).`))
+		}
+
+		// The voter-model breakdown (participants + stacked off-path + pull/equivocation/contradiction), folded in
+		// from the old found-routes list. It is the lift's FINAL state (stable regardless of the current head).
+		const voterSummary = selectedVoterSummary()
 		if (voterSummary !== undefined) {
-			renderVoterSummary(container, voterSummary)
+			const box = voterSummaryElement(voterSummary)
+			if (box.childElementCount > 0) {
+				body.append(box)
+			}
 		}
-		// Discovery may find several plans while only one settles into this lift; the rest have no recorded path.
-		if (markerCount > 1) {
-			const note = document.createElement('div')
-			note.className = 'tsv-replay-note'
-			note.textContent = `${markerCount - 1} other path${markerCount - 1 === 1 ? '' : 's'} found — markers only (exact path not recorded).`
-			container.append(note)
+
+		if (isCurrent) {
+			body.append(primaryButton('Proceed with A', 'Advance the recorded payment to settlement.', proceedWithA))
 		}
+		return body
 	}
 
-	/**
-	 * Render the voter-model breakdown below the lift route: the participant voters (id + vote), a stacked count
-	 * of off-route referee voters the trace format cannot place, and the pull-recovered / equivocating /
-	 * contradiction-detecting members. Everything here is text, so colour (the graph accents) is never the sole
-	 * channel for a member's state.
-	 */
-	function renderVoterSummary(container: HTMLElement, summary: LiftVoterSummary): void {
-		const box = document.createElement('div')
-		box.className = 'tsv-replay-voters'
-		if (summary.participants.length > 0) {
-			const ul = document.createElement('ul')
-			ul.className = 'tsv-replay-voter-list'
-			for (const voter of summary.participants) {
-				const li = document.createElement('li')
-				li.textContent = `voter ${voter.node}${voter.vote === undefined ? '' : ` — ${voteWord(voter.vote)}`}`
-				ul.append(li)
+	/** Step 4: the four settle sub-phase lines as a checklist (ux.md § Step 4). */
+	function renderSettleBody(model: PaymentStepModel): HTMLElement {
+		const body = document.createElement('div')
+		body.className = 'tsv-step-body'
+		const settle = model.settle
+		if (settle === undefined) {
+			body.append(textDiv('tsv-step-note', 'Not started.'))
+			return body
+		}
+		const list = document.createElement('ul')
+		list.className = 'tsv-settle-checklist'
+		for (const [label, key] of SETTLE_ROWS) {
+			const row = document.createElement('li')
+			row.className = 'tsv-settle-item'
+			const labelEl = document.createElement('span')
+			labelEl.className = 'tsv-settle-label'
+			labelEl.textContent = label
+			const valueEl = document.createElement('span')
+			valueEl.className = 'tsv-settle-value'
+			valueEl.textContent = settle[key]
+			row.append(labelEl, valueEl)
+			list.append(row)
+		}
+		body.append(list)
+		return body
+	}
+
+	/** Step 5: the plain outcome line, the trace-carried cost, and the Save output / New payment buttons. */
+	function renderOutcomeBody(model: PaymentStepModel, isCurrent: boolean): HTMLElement {
+		const body = document.createElement('div')
+		body.className = 'tsv-step-body'
+		const outcome = model.outcome
+		if (outcome === undefined) {
+			body.append(textDiv('tsv-step-note', 'Pending.'))
+			return body
+		}
+		body.append(textDiv('tsv-outcome-line', outcome.text))
+		// Only the figures the trace carries (entities reached always; time-to-settle when both times are known).
+		const costParts = [`${outcome.cost.entitiesReached} entities reached`]
+		if (outcome.cost.timeToSettle !== undefined) {
+			costParts.push(`settled in ${outcome.cost.timeToSettle} time units`)
+		}
+		body.append(textDiv('tsv-step-note', costParts.join(' · ')))
+
+		const buttons = document.createElement('div')
+		buttons.className = 'tsv-step-buttons'
+		const save = document.createElement('button')
+		save.className = 'tsv-step-action'
+		save.textContent = 'Save output'
+		save.title = 'Save the recorded payment (trace).'
+		save.addEventListener('click', () => {
+			params.saveOutput?.()
+		})
+		buttons.append(save)
+		if (isCurrent) {
+			// "New payment" reopens step 1's recorded-payment picker (the shell's start card is reached from the top bar).
+			buttons.append(primaryButton('New payment', 'Pick another recorded payment.', () => {
+				toggleStep(1, true)
+			}))
+		}
+		body.append(buttons)
+		return body
+	}
+
+	/** The final (recorded) outcome of one session, for the step-1 picker labels; `undefined` for a no-lift run. */
+	function sessionOutcome(code: string): LiftOutcome | undefined {
+		const lift = index.liftFor(code)
+		if (lift === undefined) {
+			return undefined
+		}
+		return liftOutcome(timelineFor(code).deriveActiveSet(sessionEnd(code)).consensus?.decision)
+	}
+
+	/** The step-1 picker label for one recorded payment: "{from} pays {to}, {amount}" + the recorded outcome. */
+	function paymentLabel(query: TraceQueryEntry): string {
+		const base = `${query.from} pays ${query.to}, ${query.amount}`
+		const outcome = sessionOutcome(query.sessionCode)
+		return outcome === undefined ? base : `${base}: ${outcomeWord(outcome)}`
+	}
+
+	/** The selected lift's final voter-model summary (stable regardless of the current head), or `undefined`. */
+	function selectedVoterSummary(): LiftVoterSummary | undefined {
+		if (index.liftFor(selected) === undefined) {
+			return undefined
+		}
+		const finalConsensus = timelineFor(selected).deriveActiveSet(sessionEnd(selected)).consensus
+		return finalConsensus !== undefined ? liftVoterSummary(finalConsensus) : undefined
+	}
+
+	/** The time the selected session's first plan was found, or `undefined` if none was (a true no-path run). */
+	function firstPlanFoundTime(): number | undefined {
+		for (const event of index.eventsForSession(selected)) {
+			if (event.type === 'plan-found') {
+				return event.time
 			}
-			box.append(ul)
 		}
-		if (summary.refereeOnlyCount > 0) {
-			// The format carries no place for off-path referees (see the design doc's gap) — counted, not drawn.
-			box.append(voterLine(`+${summary.refereeOnlyCount} off-path voter${summary.refereeOnlyCount === 1 ? '' : 's'} (stacked)`))
+		return undefined
+	}
+
+	/** The time the selected session's first consensus (settle) event fired, or `undefined` on a discovery-only run. */
+	function firstConsensusTime(): number | undefined {
+		for (const event of index.eventsForSession(selected)) {
+			if ('transactionCode' in event) {
+				return event.time
+			}
 		}
-		if (summary.pulled.length > 0) {
-			box.append(voterLine(`recovered by pull: ${summary.pulled.join(', ')}`))
+		return undefined
+	}
+
+	/** Step-2 primary: seek to where the search found its paths (or to the terminal no-path state at the end). */
+	function showPaths(): void {
+		pauseAndSeek(firstPlanFoundTime() ?? sessionEnd(selected))
+	}
+
+	/** Step-3 primary: seek to the start of settlement (the first consensus event), advancing toward step 4. */
+	function proceedWithA(): void {
+		pauseAndSeek(firstConsensusTime() ?? sessionEnd(selected))
+	}
+
+	/** Toggle isolate-on-select for the chosen lift route (step 3): dim everything but that route on the graph. */
+	function toggleLiftIsolate(): void {
+		liftIsolated = !liftIsolated
+		lastStepSignature = '' // force the active-state class to repaint
+		renderFrame() // repaint the overlay with / without the isolate
+	}
+
+	/** Reopen (or, with `forceOpen`, open) a `done` step; reopening collapses the rest (one open at a time). */
+	function toggleStep(id: StepId, forceOpen = false): void {
+		expandedStep = !forceOpen && expandedStep === id ? undefined : id
+		lastStepSignature = '' // force the list to rebuild
+		refreshSteps()
+	}
+
+	/** Switch the studied payment (step-1 pick): rebind that session's timeline, reset isolate + open state cleanly. */
+	function selectPayment(code: string): void {
+		if (code === selected) {
+			return
 		}
-		if (summary.equivocators.length > 0) {
-			box.append(voterLine(`equivocated (emitted both faces): ${summary.equivocators.join(', ')}`))
-		}
-		if (summary.contradictions.length > 0) {
-			box.append(voterLine(`contradiction detected: ${summary.contradictions.join(', ')}`))
-		}
-		container.append(box)
+		selected = code
+		isolatedRoute = undefined
+		liftIsolated = false
+		expandedStep = undefined
+		lastStepSignature = ''
+		onSelectionChanged()
+		renderFrame()
 	}
 
 	// ── Transport wiring ──
@@ -718,7 +886,7 @@ export function mountReplayControls(params: {
 		}
 	}
 
-	/** Pause then seek the head directly (the shared path for scrub / step / phase-jump / event-log click). */
+	/** Pause then seek the head directly (the shared path for scrub / step / phase-jump / event-log click / primary). */
 	function pauseAndSeek(time: number): void {
 		setPlaying(false)
 		playback = seek(playback, clampToBounds(time, bounds))
@@ -759,22 +927,6 @@ export function mountReplayControls(params: {
 		logCollapsed = !logCollapsed
 		applyLogCollapsed()
 	})
-	picker.select.addEventListener('change', () => {
-		selected = picker.select.value
-		isolatedRoute = undefined
-		liftIsolated = false
-		lastFoundSignature = ''
-		onSelectionChanged()
-		renderFrame()
-	})
-	picker.colour.addEventListener('change', () => {
-		colourBySession = picker.colour.checked
-		picker.select.disabled = colourBySession
-		isolatedRoute = undefined
-		liftIsolated = false
-		lastFoundSignature = ''
-		renderFrame()
-	})
 
 	onSelectionChanged() // build the bottom bar for the initial session
 	renderFrame() // initial paint at t = min (clean empty)
@@ -805,34 +957,6 @@ export function mountReplayControls(params: {
 			bottomWrap.remove()
 		},
 	}
-}
-
-/** The session picker DOM: a `<select>` of sessions + a colour-by-session checkbox. */
-function sessionPicker(sessions: readonly TraceQueryEntry[]): {
-	container: HTMLDivElement
-	select: HTMLSelectElement
-	colour: HTMLInputElement
-} {
-	const container = document.createElement('div')
-	container.className = 'tsv-replay-sessions'
-
-	const select = document.createElement('select')
-	select.className = 'tsv-replay-session'
-	for (const session of sessions) {
-		const option = document.createElement('option')
-		option.value = session.sessionCode
-		option.textContent = `${session.from} → ${session.to} (${session.sessionCode})`
-		select.append(option)
-	}
-
-	const colourLabel = document.createElement('label')
-	colourLabel.className = 'tsv-replay-colour'
-	const colour = document.createElement('input')
-	colour.type = 'checkbox'
-	colourLabel.append(colour, document.createTextNode(' colour by payment'))
-
-	container.append(select, colourLabel)
-	return { container, select, colour }
 }
 
 /** Build the per-entity partner-count map from the network's tallies (each tally is one partner for both ends). */
@@ -901,56 +1025,45 @@ function renderEventLog(
 	return entries
 }
 
-/** The human label for a session's found state (loading / searching / no route / found N). */
-function foundStateLabel(state: SessionFoundState): string {
-	switch (state.kind) {
-		case 'loading': {
-			return 'Loading…'
+/** The voter-model breakdown element for a settled lift: participant voters + the off-path / pull / equivocation
+ * / contradiction text lines. Text is the non-colour channel for a member's state (colour is the graph accent). */
+function voterSummaryElement(summary: LiftVoterSummary): HTMLElement {
+	const box = document.createElement('div')
+	box.className = 'tsv-replay-voters'
+	if (summary.participants.length > 0) {
+		const ul = document.createElement('ul')
+		ul.className = 'tsv-replay-voter-list'
+		for (const voter of summary.participants) {
+			const li = document.createElement('li')
+			li.textContent = `voter ${voter.node}${voter.vote === undefined ? '' : ` — ${voteWord(voter.vote)}`}`
+			ul.append(li)
 		}
-		case 'searching': {
-			return 'Searching…'
-		}
-		case 'no-route': {
-			return 'No path found'
-		}
-		case 'found': {
-			return `Found ${state.count} path${state.count === 1 ? '' : 's'}`
-		}
+		box.append(ul)
 	}
-}
-
-/** The label for one reconstructed route item: hop count + the per-link terms (opaque, rendered as JSON). */
-function routeLabel(route: ReturnType<typeof reconstructRoute>, index: number): string {
-	switch (route.kind) {
-		case 'path':
-		case 'loop': {
-			const kind = route.kind === 'loop' ? 'loop' : 'path'
-			const terms = route.terms === undefined ? '' : ` — terms ${summariseTerms(route.terms)}`
-			return `${kind} ${index + 1}: ${route.hops} hop${route.hops === 1 ? '' : 's'}${terms}`
-		}
-		case 'empty': {
-			return `path ${index + 1}: (empty)`
-		}
-		case 'decode-failed': {
-			return `path ${index + 1}: (decode failed)`
-		}
+	if (summary.refereeOnlyCount > 0) {
+		// The format carries no place for off-path referees (see the design doc's gap) — counted, not drawn.
+		box.append(voterLine(`+${summary.refereeOnlyCount} off-path voter${summary.refereeOnlyCount === 1 ? '' : 's'} (stacked)`))
 	}
-}
-
-/** The label for the settled lift's route item: `route`/`loop`, hop count, and the outcome badge word. */
-function liftRouteLabel(route: LiftRoute, outcome: LiftOutcome): string {
-	const kind = route.kind === 'loop' ? 'loop' : 'path'
-	return `${kind}: ${route.hops} hop${route.hops === 1 ? '' : 's'} — ${outcomeWord(outcome)}`
-}
-
-/** The badge word for an outcome — a `stalled` lift reads as **unsettled** (a tie / no settlement), never a spinner. */
-function outcomeWord(outcome: LiftOutcome): string {
-	return outcome === 'stalled' ? 'unsettled' : outcome
+	if (summary.pulled.length > 0) {
+		box.append(voterLine(`recovered by pull: ${summary.pulled.join(', ')}`))
+	}
+	if (summary.equivocators.length > 0) {
+		box.append(voterLine(`equivocated (emitted both faces): ${summary.equivocators.join(', ')}`))
+	}
+	if (summary.contradictions.length > 0) {
+		box.append(voterLine(`contradiction detected: ${summary.contradictions.join(', ')}`))
+	}
+	return box
 }
 
 /** The human word for a vote: `C` commit-pending, `NC` no-commit. */
 function voteWord(vote: 'C' | 'NC'): string {
 	return vote === 'C' ? 'commit' : 'no-commit'
+}
+
+/** The badge word for an outcome — a `stalled` lift reads as **unsettled** (a tie / no settlement), never a spinner. */
+function outcomeWord(outcome: LiftOutcome): string {
+	return outcome === 'stalled' ? 'unsettled' : outcome
 }
 
 /** A plain text line for the voter-summary box. */
@@ -961,25 +1074,25 @@ function voterLine(text: string): HTMLDivElement {
 	return line
 }
 
-/** A compact fingerprint of the voter summary so the found panel rebuilds when it changes (it rarely does). */
-function voterSummaryFingerprint(summary: LiftVoterSummary | undefined): string {
-	if (summary === undefined) {
-		return ''
-	}
-	return [
-		summary.participants.map((p) => `${p.node}${p.vote ?? ''}`).join(','),
-		summary.refereeOnlyCount,
-		summary.pulled.join(','),
-		summary.equivocators.join(','),
-		summary.contradictions.join(','),
-	].join(';')
+/** A filled primary action button for the current step's body (the step panel's one-primary action). */
+function primaryButton(label: string, title: string, onClick: () => void): HTMLButtonElement {
+	const button = document.createElement('button')
+	button.className = 'tsv-step-action tsv-primary'
+	button.textContent = label
+	button.title = title
+	button.addEventListener('click', onClick)
+	return button
 }
 
-/** Summarise per-link terms opaquely (the viewer must not couple to the lift's term shape). */
-function summariseTerms(terms: readonly unknown[]): string {
-	try {
-		return JSON.stringify(terms)
-	} catch {
-		return `${terms.length} link(s)`
-	}
+/** A `<div>` with a class and text content (the step panel's summary / line / note cells). */
+function textDiv(className: string, text: string): HTMLDivElement {
+	const div = document.createElement('div')
+	div.className = className
+	div.textContent = text
+	return div
+}
+
+/** `"n thing"` / `"n things"` — simple count pluralisation for the step-panel labels. */
+function plural(n: number, singular: string): string {
+	return `${n} ${n === 1 ? singular : `${singular}s`}`
 }

@@ -761,17 +761,177 @@ html, body, #app {
 	font-variant-numeric: tabular-nums;
 }
 
-.tsv-replay-sessions {
+/* ── Five-step task panel (bound to core/steps.ts) ── */
+.tsv-steps {
 	display: flex;
 	flex-direction: column;
-	gap: 0.35rem;
+	gap: 0.3rem;
 }
 
-.tsv-replay-colour {
+.tsv-step {
+	border: 1px solid var(--tsv-border);
+	border-radius: 4px;
+	background: var(--tsv-surface);
+	overflow: hidden;
+}
+
+/* The current step stands out; unreached steps read as inert (muted). */
+.tsv-step-current {
+	border-color: var(--tsv-text-secondary);
+}
+
+.tsv-step-unreached {
+	opacity: 0.55;
+}
+
+#tsv-app .tsv-step-head {
 	display: flex;
 	align-items: center;
-	gap: 0.35rem;
+	gap: 0.4rem;
+	width: 100%;
+	text-align: left;
+	border: none;
+	border-radius: 0;
+	background: transparent;
+	padding: 0.4rem 0.5rem;
+	font: inherit;
+}
+
+/* Only a done step's head is an actionable button (reopen); current/unreached heads are plain divs. */
+#tsv-app button.tsv-step-head {
+	cursor: pointer;
+}
+
+#tsv-app button.tsv-step-head:hover {
+	background: var(--tsv-page);
+	border: none;
+}
+
+.tsv-step-num {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 1.3rem;
+	height: 1.3rem;
+	flex: 0 0 auto;
+	border-radius: 50%;
+	border: 1px solid var(--tsv-border);
+	font-size: 0.75rem;
+	font-variant-numeric: tabular-nums;
 	color: var(--tsv-text-secondary);
+}
+
+.tsv-step-current .tsv-step-num {
+	background: var(--tsv-text);
+	color: var(--tsv-surface);
+	border-color: var(--tsv-text);
+}
+
+.tsv-step-done .tsv-step-num {
+	color: var(--tsv-text);
+}
+
+.tsv-step-title {
+	font-weight: 600;
+	flex: 1 1 auto;
+}
+
+.tsv-step-chevron {
+	flex: 0 0 auto;
+	color: var(--tsv-text-secondary);
+	font-size: 0.75rem;
+}
+
+.tsv-step-summary {
+	padding: 0 0.6rem 0.5rem 2.2rem;
+	color: var(--tsv-text-secondary);
+	font-size: 0.8rem;
+	line-height: 1.4;
+}
+
+.tsv-step-body {
+	display: flex;
+	flex-direction: column;
+	gap: 0.4rem;
+	padding: 0 0.6rem 0.6rem 2.2rem;
+}
+
+.tsv-step-line {
+	color: var(--tsv-text);
+	font-size: 0.85rem;
+	line-height: 1.4;
+}
+
+.tsv-step-note {
+	color: var(--tsv-text-secondary);
+	font-size: 0.8rem;
+	line-height: 1.4;
+}
+
+/* Step 1: the recorded-payment picker (replaces the old session dropdown). */
+.tsv-payment-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 0.25rem;
+}
+
+#tsv-app .tsv-payment {
+	width: 100%;
+	text-align: left;
+	font-variant-numeric: tabular-nums;
+}
+
+#tsv-app .tsv-payment-active {
+	border-color: var(--tsv-text);
+	font-weight: 600;
+}
+
+/* Step 4: the settle sub-phase checklist. */
+.tsv-settle-checklist {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 0.2rem;
+}
+
+.tsv-settle-item {
+	display: flex;
+	justify-content: space-between;
+	gap: 0.5rem;
+	font-size: 0.8rem;
+}
+
+.tsv-settle-label {
+	color: var(--tsv-text-secondary);
+}
+
+.tsv-settle-value {
+	color: var(--tsv-text);
+	font-variant-numeric: tabular-nums;
+	text-align: right;
+}
+
+/* Step 5: the outcome line + action buttons. */
+.tsv-outcome-line {
+	font-weight: 600;
+	font-size: 0.9rem;
+	line-height: 1.35;
+}
+
+.tsv-step-buttons {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.35rem;
+	margin-top: 0.2rem;
+}
+
+#tsv-app .tsv-step-action {
+	flex: 0 0 auto;
 }
 
 .tsv-replay-found-state {

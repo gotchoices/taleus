@@ -44,6 +44,7 @@ under jest with no DOM. Doing the logic first (TDD) keeps the rendering tickets 
 | `trace-index.ts` | Wrap `parseTrace`; index one trace into per-session, time-ordered event lists + global time bounds. Incremental-friendly (a builder accepts events in chunks for the live-run case). |
 | `deanonymise.ts` | Map an anonymised trace nonce back to the exact tally edge (the load-bearing decoder — see below). |
 | `timeline.ts` | A pure playback state machine: transport reducers + the derived "active set" (lit nodes/edges, pruned candidates, found plans) at any `currentTime`. |
+| `steps.ts` | The pure **five-step payment model** (`deriveSteps`): from a session's header entries + its active set at a `currentTime`, says which of the five steps (Payment, Search, Paths, Settle, Outcome) is current, each step's collapsed summary, the settle sub-phase checklist, and the outcome line. The replay tier binds a thin DOM over it (§ Replay tier). |
 | `sweep-data.ts` | Read sweep JSON-lines + CSV to a common `SweepTable` (rows + role-classified columns), then to tidy chart series (`{seriesKey, points:{x,y}[]}`) — with non-finite **and** distribution-`count:0` values read as a gap (never `0`), repeated seeds collapsed to a mean per cell, and series aligned onto a shared x-axis. See § Sweeps view. |
 
 ### The de-anonymiser insight
@@ -194,12 +195,11 @@ per iteration — too heavy for the main thread at thousands of nodes. So:
   **transport**: the plain-English narration line for the current head event, the `[|<] [<] [Play] [>] [>|]`
   controls (step by message, jump by phase) + a speed select, a **phase-segmented timeline** (search | promise |
   vote | settle), and the collapsible event log — all built by `replay/controls.ts`. In phase 1 the task panel
-  transitionally houses the network summary, the Find-entity box and the replay **session picker + found-routes
-  list** (the controller drives both the task-panel section and the bottom bar off one clock); the inspector is a
-  genuinely-empty slot. Each transitional home carries a seam comment naming the later ticket that fills/relocates
-  it (`tallysim-viewer-task-steps` reshapes the Playback section into the five numbered steps;
-  `tallysim-viewer-inspector-camera` fills the inspector). **Experiments** keeps its own two-region layout (sweep
-  pickers + chart).
+  houses the network summary, the Find-entity box and the **five-step payment walkthrough** (the controller drives
+  both the task-panel steps and the bottom bar off one clock); the inspector is a genuinely-empty slot. The
+  remaining transitional homes carry a seam comment naming the later ticket that relocates them (the Find-entity
+  box moves to the graph toolbar; `tallysim-viewer-inspector-camera` fills the inspector). **Experiments** keeps
+  its own two-region layout (sweep pickers + chart).
 - **Empty↔loaded chrome (`showView`).** Before a world is loaded the shell is in the **empty** state: the graph
   layout collapses to a single column (a `tsv-empty` class hides the task panel, inspector and bottom bar), the
   top bar hides the Save menu (nothing to save yet) but keeps Open / mode tabs / Help / theme — the **Experiments**
@@ -260,7 +260,7 @@ the browser.
 | `clock.ts` | The pure rAF-clock math: `advanceClock`, `clampToBounds`, `progressFraction`, `timeAtFraction`. | jest |
 | `routes.ts` | Pure found-route reconstruction + the explicit `SessionFoundState` classifier. | jest |
 | `paint.ts` | Pure `ActiveSet` + conditions + isolate → a plain `ReplayOverlay` (round colours, pruned fade, sleeping/late marks). No sigma. | jest |
-| `controls.ts` | The single replay controller: the rAF clock + the two regions it drives — the task-panel session picker / colour-by-session / found list, and the **bottom bar** (narration line, `[|<] [<] [Play] [>] [>|]` + speed transport, phase-segmented timeline, collapsible event log). Binds `core/narration.ts` + `core/phases.ts`. Browser-only. | build + manual |
+| `controls.ts` | The single replay controller: the rAF clock + the two regions it drives — the task-panel **five-step walkthrough** (a thin DOM over `core/steps.ts`), and the **bottom bar** (narration line, `[|<] [<] [Play] [>] [>|]` + speed transport, phase-segmented timeline, collapsible event log). Binds `core/narration.ts` + `core/phases.ts`. Browser-only. | build + manual |
 
 ### One clock, one seek path
 
@@ -312,10 +312,11 @@ colour, not as any failure semantics.
 
 ### Found routes — and the trace-format gap
 
-The found-routes side list shows each route's hop count and per-link terms, and selecting one **isolates** it
-(`routeEdgeTallies` + the overlay `dim`), dimming everything else. `routes.ts` reconstructs a route's exact
-node path from its **link-nonce path** via the de-anonymiser. The catch: **a recorded trace does not carry
-found-plan paths.** The `tallynet` `plan-found` event is path-less, and `plan-returned` carries only a single
+`routes.ts` can reconstruct a route's exact node path from its **link-nonce path** via the de-anonymiser —
+`reconstructRoute` + `routeEdgeTallies` feed the overlay `isolate`/`dim`. That path data reaches the viewer only
+from a `ReplayRouteSource` (the live-run source); the step panel itself drives one isolate — step 3's chosen
+(settled-lift) route — so the per-plan reconstruct machinery stays wired but dormant on a loaded trace. The
+catch: **a recorded trace does not carry found-plan paths.** The `tallynet` `plan-found` event is path-less, and `plan-returned` carries only a single
 per-node inbound nonce, so the winning route's ordered path cannot be recovered from the event stream without
 *inferring* it — which would violate the "precise, not inferred" rule. So for a **loaded trace** the panel
 shows the `plan-found` **markers** (finder node + time + count) and the honest `SessionFoundState` (loading /
@@ -370,14 +371,15 @@ The flash window is `VOID_FLASH_MS` of **virtual** (trace) time measured from `s
 released hop/node is *not keyed*, so it falls back to its resting/discovery style. (If a `settled` event sits
 within that window of the trace's last event, the flash can still show at `t = max` — acceptable.)
 
-**The side list and the closed-loop case** (`routes.ts` + `controls.ts`). When the selected session has a
-lift, the found-routes list shows its chosen route from `liftRoute` (classified `path` or `loop` — a circular
-lift whose `route` returns to its origin) with an outcome **badge** from `liftOutcome` (committed / voided /
-stalled, the lift's final decision at its own `sessionEnd`); selecting it isolates the route via `liftIsolate`
-(exact nodes + tallies from the header, no decode) and dims the rest. A `stalled` lift (no settlement — a tie,
-or no decision reached) reads as **"unsettled"** in the panel, never a spinner: the non-spinning `promised`
-hops already carry that state on the graph. Multiple lifts in one trace each animate on their own session/route;
-picking a session selects its lift.
+**The chosen route and the closed-loop case** (`routes.ts` + `core/steps.ts` + `controls.ts`). When the selected
+session has a lift, **step 3 (Paths)** shows its chosen route from `liftRoute` (classified `path` or `loop` — a
+circular lift whose `route` returns to its origin); selecting the route row isolates it via `liftIsolate` (exact
+nodes + tallies from the header, no decode) and dims the rest. The outcome reads in words at **step 5**
+(`liftOutcome` → the lift's final decision at its own `sessionEnd`): a `stalled` lift (no settlement — a tie, or
+no decision reached) reads as **"Unsettled"**, never a spinner — the non-spinning `promised` hops already carry
+that state on the graph. Other found plans a session discovered but did not settle are a **markers-only count**
+(the trace-format gap below), never a drawn route. Multiple recorded payments in one trace are the **step-1
+picker**; picking one rebinds that session's timeline and lift.
 
 **The voter model** (`timeline.ts` → `routes.ts`/`paint.ts` → `controls.ts`). On top of the sign-and-settle
 animation, the reducer classifies each `voter-vote` and records three member sets, all from the consensus
@@ -577,7 +579,7 @@ Settled here so the rendering tickets do not re-litigate it.
   (`sweeps/{chart,view}.ts`) and the shell (`app/**`) are **browser-only** (WebGL, `document`,
   `requestAnimationFrame`, a Web Worker); their gate is the build plus a manual interactivity check (`yarn dev` →
   start card **Watch a sample payment** → pan/zoom/hover/search; Open ▸ Samples / Choose file(s)… → play / scrub / hover a pruned
-  edge / toggle colour-by-payment / select a found path; switch to the **Experiments** tab → "Load sample sweep"
+  edge / step through the five-step panel / isolate the chosen path / reopen a done step; switch to the **Experiments** tab → "Load sample sweep"
   or a file → change the x / metric / sub-field / series-by pickers; confirm the same sweep loaded from `.jsonl`
   vs `.csv` draws the same lines), not jest.
 - A **headless-WebGL smoke test** (rendering a trace in a real browser, asserting on the result) is **deferred**
