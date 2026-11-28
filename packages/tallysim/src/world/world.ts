@@ -259,6 +259,11 @@ export class World {
 		if (this.network === undefined || this.sim === undefined || this.outcome === undefined || this.payment === undefined || this.ledgers === undefined) {
 			return fail('discover first (nothing to settle)')
 		}
+		if (this.lift !== undefined) {
+			// Settle-once: a second proceed would re-run the lift on the same sim and double-book the ledgers
+			// (balances move twice, consensus events append twice). To settle a different plan, startPayment again.
+			return fail('payment already settled (startPayment again to settle a different plan)')
+		}
 		if (this.outcome.plans.length === 0) {
 			// No plan to settle: skip the lift (leave `lift` undefined ⇒ `query payment` reads found:false).
 			return { settled: { planIndex: -1, outcome: 'skipped' } }
@@ -434,6 +439,11 @@ export class World {
 
 	/** The header scenario: the generator recipe when known (round-trips cleanly), else the materialised network. */
 	private scenario(): SimScenario {
+		// NOTE: a `load`ed net has no recipe, so the header scenario embeds the materialised network; if its credit
+		// limits are Infinity (unlimited) they serialise lossily to null in the header's scenario copy. Harmless
+		// today — the authoritative network *snapshot* line round-trips correctly and is what replay reads; the
+		// header scenario is provenance only. If a consumer ever rebuilds a net from the header scenario, carry the
+		// generator recipe through `load` (or snapshot the limits) instead of materialising here.
 		const source: NetworkSource = this.networkSource ?? { materialized: this.network as Network }
 		return { network: source, workload: STUB_WORKLOAD, consensus: { identitySeed: DEFAULT_CONSENSUS_IDENTITY_SEED } }
 	}

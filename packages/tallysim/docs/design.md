@@ -1368,7 +1368,8 @@ dispatched command (and an `error` when `!ok`). Entities are addressed by intege
   from the plan itself, never a whole-graph lookup. Index order is discovery order — what `proceed` addresses.
 - **`proceed`** `{ planIndex? }` — settle the **caller-chosen** plan (omit `planIndex` ⇒ the originator's
   `shortest` policy pick), booking a commit into the per-node ledgers + projecting capacity exactly as the
-  consensus sweep runner does. An empty-plan outcome is skipped (`outcome: 'skipped'`, lift left unset).
+  consensus sweep runner does. An empty-plan outcome is skipped (`outcome: 'skipped'`, lift left unset). Settles
+  **once** per attempt: a second `proceed` fails rather than re-booking — `startPayment` again to settle differently.
 - **`step`** `{ by: 'event' | 'phase' }` / **`run`** — advance a presentation cursor over the recorded trace.
 
 **Stepping is a cursor over a recorded trace, not a paused clock.** The `VirtualClock` has no single-fire step,

@@ -193,6 +193,21 @@ describe('World command set', () => {
 		expect(first.saved?.metrics).toBe(second.saved?.metrics)
 	})
 
+	it('is deterministic through the generate path: same recipe + attempt twice is byte-identical', async () => {
+		const generateAttempt = async (): Promise<string> => {
+			const world = new World(VERSIONS)
+			await world.dispatch(
+				{ cmd: 'generate', generator: 'uniform', params: { entityCount: 12, meanDegree: 4 }, capacity: { kind: 'constant', limit: 100 }, seed: 7 },
+				'cli',
+			)
+			await world.dispatch({ cmd: 'startPayment', from: 0, to: 5, amount: 5, depth: 6 }, 'agent')
+			await world.dispatch({ cmd: 'discover' }, 'agent')
+			await world.dispatch({ cmd: 'proceed' }, 'agent')
+			return (await world.dispatch({ cmd: 'save', what: 'both' }, 'cli')).saved?.trace ?? ''
+		}
+		expect(await generateAttempt()).toBe(await generateAttempt())
+	})
+
 	it('settles a circular self-payment around the ring', async () => {
 		const world = await loaded(triangle())
 		await world.dispatch({ cmd: 'startPayment', from: 0, to: 0, amount: 10, depth: 6, shape: 'circular' }, 'agent')
@@ -241,6 +256,19 @@ describe('World command set', () => {
 
 		const payment = await world.dispatch({ cmd: 'query', what: 'payment' }, 'agent')
 		expect((payment.answer as PaymentAnswer).found).toBe(false)
+	})
+
+	it('fails a second proceed on an already-settled attempt (no double-booking)', async () => {
+		const world = await settleDiamond(0)
+		const before = await movedTallies(world, 4)
+		const again = await world.dispatch({ cmd: 'proceed', planIndex: 0 }, 'agent')
+		expect(again.ok).toBe(false)
+		expect(again.error).toMatch(/already settled/i)
+		// The ledgers are untouched by the refused second settle — the same two hops, same amounts.
+		const after = await movedTallies(world, 4)
+		expect([...after].sort()).toEqual([...before].sort())
+		const tally0 = (await world.dispatch({ cmd: 'query', what: 'tally', id: 0 }, 'cli')).answer as TallyAnswer
+		expect(tally0.balance).toBe(-10)
 	})
 
 	it('fails proceed with a planIndex out of range', async () => {
