@@ -171,6 +171,12 @@ export function mountReplayControls(params: {
 	routeSource?: ReplayRouteSource
 	/** When set, auto-play from `t = min` after the initial paint (the live-run source sets it on `done`). */
 	autoplay?: boolean
+	/**
+	 * When autoplaying, the speed multiplier to play at (otherwise the default 1×). The start card passes a slow
+	 * value for the commit sample. If it is one of the picker's {@link SPEED_STEPS} the `<select>` reflects it;
+	 * an off-list value leaves the select at its default while playback runs at this speed.
+	 */
+	autoplaySpeed?: number
 }): ReplayControls {
 	const { host, view, index, deanon, conditions, routeSource } = params
 	let palette = params.palette
@@ -565,7 +571,17 @@ export function mountReplayControls(params: {
 
 	renderFrame() // initial paint at t = min (clean empty)
 	if (params.autoplay === true) {
-		// A finished live run plays itself from t = min (the file-load path leaves it paused).
+		// A finished live run — or a sample loaded from the start card — plays itself from t = min (the plain
+		// file-load path leaves it paused).
+		const speed = params.autoplaySpeed
+		if (speed !== undefined) {
+			playback = setSpeed(playback, speed)
+			// Reflect the chosen speed in the picker when it is one of the offered steps (keeps the select honest);
+			// an off-list speed leaves the select at its default until the user next changes it.
+			if ((SPEED_STEPS as readonly number[]).includes(speed)) {
+				transport.speed.value = String(speed)
+			}
+		}
 		setPlaying(true)
 	}
 
