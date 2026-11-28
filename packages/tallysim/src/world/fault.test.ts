@@ -29,6 +29,15 @@ function line4(): Network {
 	return net(4, [tally(0, 1), tally(1, 2), tally(2, 3)])
 }
 
+/** A line of `n` entities `0–1–…–(n-1)`, one tally per consecutive pair (tallies `0 … n-2`). */
+function lineN(n: number): Network {
+	const tallies: Tally[] = []
+	for (let i = 0; i < n - 1; i++) {
+		tallies.push(tally(i, i + 1))
+	}
+	return net(n, tallies)
+}
+
 /** A diamond: A(0)→D(3) routes two disjoint ways, A→B→D (tallies 0,1) and A→C→D (tallies 2,3). */
 function diamond(): Network {
 	return net(4, [tally(0, 1), tally(1, 3), tally(0, 2), tally(2, 3)])
@@ -271,5 +280,84 @@ describe('World fault injection', () => {
 		const result = await world.dispatch({ cmd: 'injectFault', target: { entity: 1 }, kind: 'refuse', fromTime: -1 }, 'agent')
 		expect(result.ok).toBe(false)
 		expect(result.error).toMatch(/fromTime/i)
+	})
+
+	// ── non-relay: the only kind that drives `proceed`'s nonCooperating + contactPoints branch ────────────────
+	it('a non-relay interior entity still commits: the stranded members heal by pulling the settled record', async () => {
+		// Line 0–1–2–3–4, pay 0→4, entity 2 promises then drops its commit-phase relays. Because a non-relay fault
+		// is present, `proceed` passes `nonCooperating:[2]` (the honest completion denominator) + `contactPoints`,
+		// so 3 and 4 — cut off from the push by the silent interior node — pull the origin's settled record over its
+		// contact point and commit. The whole route books (principle 3: a pull routes around an interior non-relayer).
+		const world = await loaded(lineN(5))
+		await world.dispatch({ cmd: 'startPayment', from: 0, to: 4, amount: 5, depth: 6 }, 'agent')
+		await world.dispatch({ cmd: 'discover' }, 'agent')
+		const injected = await world.dispatch({ cmd: 'injectFault', target: { entity: 2 }, kind: 'non-relay', fromTime: 0 }, 'agent')
+		expect(injected.ok).toBe(true)
+
+		const settled = await world.dispatch({ cmd: 'proceed' }, 'agent')
+		expect(settled.settled?.outcome).toBe('commit')
+		expect((await payment(world)).outcome).toBe('commit')
+		// Every hop booked: the non-relayer degraded delivery but did not break the lift.
+		expect((await movedTallies(world, 4)).size).toBe(4)
+	})
+
+	// ── vote-void: a voter's NC at its deadline voids the lift (voted-no-commit), distinct from a dropped link ──
+	it('a vote-void on the self-voting origin voids the lift with voted-no-commit', async () => {
+		// Entity 0 is the origin, wired as the sole self-voter, so gating its `shouldCommit` to `NC` makes the one
+		// voter cast no-commit — the lift voids by vote (not by a lost push), so the reason is voted-no-commit.
+		const world = await loaded(line4())
+		await world.dispatch({ cmd: 'startPayment', from: 0, to: 3, amount: 5, depth: 6 }, 'agent')
+		await world.dispatch({ cmd: 'discover' }, 'agent')
+		const injected = await world.dispatch({ cmd: 'injectFault', target: { entity: 0 }, kind: 'vote-void', fromTime: 0 }, 'agent')
+		expect(injected.ok).toBe(true)
+
+		const settled = await world.dispatch({ cmd: 'proceed' }, 'agent')
+		expect(settled.settled?.outcome).toBe('void')
+		const answer = await payment(world)
+		expect(answer.outcome).toBe('void')
+		expect(answer.reason).toBe('voted-no-commit')
+		expect((await movedTallies(world, 3)).size).toBe(0)
+	})
+
+	// ── offline / slow on an INTERIOR hop break discovery (unlike a final-hop link fault) ─────────────────────
+	it('an offline interior entity severs discovery: no route is found', async () => {
+		// Entity 1 sits between payer 0 and payee 3; dropping BOTH its incident links from time 0 cuts the only
+		// path, so discovery finds nothing (contrast the final-hop cut-link, which is still found as a terminus).
+		const world = await loaded(line4())
+		await world.dispatch({ cmd: 'startPayment', from: 0, to: 3, amount: 5, depth: 6 }, 'agent')
+		await world.dispatch({ cmd: 'injectFault', target: { entity: 1 }, kind: 'offline', fromTime: 0 }, 'agent')
+		await world.dispatch({ cmd: 'discover' }, 'agent')
+		expect((await payment(world)).found).toBe(false)
+	})
+
+	it('a slow interior hop breaks discovery: SLOW_LATENCY_MS exceeds a discovery round budget', async () => {
+		// Same interior hop, but slowed rather than dropped. The 120_000 ms slow latency exceeds a discovery round's
+		// budget, so the interior hop never answers in time and no route is found — the floor under the constant's
+		// "a slow interior hop breaks route-finding" contract.
+		const world = await loaded(line4())
+		await world.dispatch({ cmd: 'startPayment', from: 0, to: 3, amount: 5, depth: 6 }, 'agent')
+		await world.dispatch({ cmd: 'injectFault', target: { entity: 1 }, kind: 'slow', fromTime: 0 }, 'agent')
+		await world.dispatch({ cmd: 'discover' }, 'agent')
+		expect((await payment(world)).found).toBe(false)
+	})
+
+	// ── settleError: a re-run that shrinks the plan set below the caller's explicit index does not silently re-settle ──
+	it('reports settleError when a post-inject re-run shrinks the plan set below an explicit planIndex', async () => {
+		// Diamond, settle route 1 (A→C→D) explicitly, then cut that route's interior node. The re-run re-discovers
+		// just route 0 (one plan), so the replayed `proceed planIndex:1` is now out of range: rather than silently
+		// settling route 0, the attempt stays unsettled and `query payment` surfaces a settleError.
+		const world = await loaded(diamond())
+		await world.dispatch({ cmd: 'startPayment', from: 0, to: 3, amount: 10, depth: 4 }, 'agent')
+		await world.dispatch({ cmd: 'discover' }, 'agent')
+		expect((await world.dispatch({ cmd: 'proceed', planIndex: 1 }, 'agent')).settled?.outcome).toBe('commit')
+
+		// Entity 2 is on route 1 (A→C→D) only; taking it offline removes that route from discovery.
+		const injected = await world.dispatch({ cmd: 'injectFault', target: { entity: 2 }, kind: 'offline', fromTime: 0 }, 'agent')
+		expect(injected.ok).toBe(true)
+
+		const answer = await payment(world)
+		expect(answer.settleError).toMatch(/out of range/i)
+		// Not silently re-settled onto the surviving route: the attempt has no committed outcome.
+		expect(answer.outcome).toBeUndefined()
 	})
 })

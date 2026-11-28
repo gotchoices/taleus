@@ -602,6 +602,9 @@ export class World {
 		if (targetError !== undefined) {
 			return fail(targetError)
 		}
+		// NOTE: `atCursor` with the cursor PAST the end of the trace (e.g. after `run`) resolves to 0 (cursorTime's
+		// `?? 0`), i.e. "from the start" — the opposite of "never fires". Harmless today (the re-run replays the
+		// whole attempt anyway); if a UI ever offers "inject from the end", resolve past-end to the last event time.
 		const fromTime = command.fromTime === 'atCursor' ? this.cursorTime() : command.fromTime
 		if (!(fromTime >= 0)) {
 			return fail(`fromTime must be >= 0 (got ${command.fromTime})`)
