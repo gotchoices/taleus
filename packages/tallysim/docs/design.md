@@ -18,6 +18,8 @@ and consensus metrics**, their sweep runners and CLIs, and the **trace & replay 
 **consensus-simulation** tier builds on discovery: it drives a found route through the real sign-and-settle
 lift, records whether the lift commits / voids / stalls (and why), and moves money on commit.
 
+What the simulator should do, from the user's side, is [spec.md](spec.md); this file is how it is built, and where the two differ the spec is the target.
+
 Read first: [`docs/architecture.md`](../../../docs/architecture.md) (the Taleus system overview) and
 [`packages/tallynet/docs/design.md`](../../tallynet/docs/design.md) (the lift protocol this simulator
 measures).

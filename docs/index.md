@@ -33,6 +33,7 @@ system) and flags its own open questions.
 - **[../packages/tallynet/docs/design.md](../packages/tallynet/docs/design.md)** — TallyNet, the in-repo port
   of ChipNet that runs lift discovery and commit; its boundary with `taleus-core` and the multi-denomination
   extension. Upstream assessment: [chipnet-review.md](../packages/tallynet/docs/chipnet-review.md). Status and development sequence: [STATUS.md](../packages/tallynet/docs/STATUS.md).
+- **[../packages/tallysim/docs/spec.md](../packages/tallysim/docs/spec.md)** — TallySim functional spec: what the simulator does from the user's side (real taleus-core + tallynet, simulated world; profiles and populations; long-run and single-payment modes).
 - **[../packages/tallysim/docs/design.md](../packages/tallysim/docs/design.md)** — TallySim, the platform-neutral
   tally-network simulator: seeded network generators, a whole-graph oracle (the routing ground truth), and an
   experiment runner that sweeps connectivity and records findings (e.g. how connected a network must be before
