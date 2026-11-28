@@ -166,6 +166,14 @@ describe('devices over the party’s cadre', () => {
 		const cadre = {
 			machinesNow: [{ id: 'peer-me', thisDevice: true, name: null, alwaysOn: null, lastSeenAt: null, reachable: true }, ...others],
 			machines: async () => ({ ok: true as const, value: cadre.machinesNow }),
+			plan: async (id: string) => ({
+				ok: true as const,
+				value: {
+					refusal: id === 'peer-me' ? ('this-device' as const) : null,
+					invitations: 1,
+					tallies: { now: 1, later: 0, partner: 1 },
+				},
+			}),
 			rename: async (id: string, name: string) => {
 				cadre.machinesNow = cadre.machinesNow.map(m => (m.id === id ? { ...m, name } : m))
 				return { ok: true as const, value: undefined }
@@ -206,6 +214,18 @@ describe('devices over the party’s cadre', () => {
 		expect(must(await model.devices.retireDevice('peer-old')).map(d => d.id)).toEqual(['peer-me'])
 		const last = await model.devices.retireDevice('peer-me')
 		expect(last.ok ? undefined : last.error.kind).toBe('last-device')
+	})
+
+	it('says what retiring would change, and refuses the last device before asking the cadre', async () => {
+		const model = await engineOver(fakeCadre([HOME]))
+		expect(must(await model.devices.planRetire('peer-home'))).toEqual({
+			refusal: null,
+			invitations: 1,
+			tallies: { now: 1, later: 0, partner: 1 },
+		})
+		expect(must(await model.devices.planRetire('peer-me')).refusal).toBe('this-device')
+		const alone = await engineOver(fakeCadre([]))
+		expect(must(await alone.devices.planRetire('peer-me')).refusal).toBe('last-device')
 	})
 
 	it('passes a refusal from the cadre through as it came', async () => {

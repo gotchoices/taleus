@@ -6,7 +6,7 @@
  * All of it starts empty and neutral. Engine mode must never borrow the mock's fixtures here:
  * they hold sample people.
  */
-import type { CadreMachine, CadrePort, Device, DevicesModel } from '../devices.js'
+import type { CadreMachine, CadrePort, Device, DevicesModel, RetirePlan } from '../devices.js'
 import type { Result } from '../types.js'
 import type { NotificationsModel } from '../notifications.js'
 import type { Delivery, Field, Profile, ProfileModel } from '../profile.js'
@@ -92,6 +92,12 @@ export function localAreas(session: Session): LocalAreas {
 				if (!current.ok) return current
 				if (current.value.length <= 1) return failed<Device[]>('last-device', 'Nothing else of yours could act as you.')
 				return thenList(await cadre.remove(id))
+			},
+			async planRetire(id) {
+				const current = await listDevices()
+				if (!current.ok) return current
+				if (current.value.length <= 1) return ok(refusedPlan('last-device'))
+				return cadre.plan(id)
 			},
 			addDevice: addUnsupported,
 		}
@@ -194,6 +200,8 @@ export function localAreas(session: Session): LocalAreas {
 			async retireDevice() {
 				return unsupported('Retiring a device', 'feat-device-and-recovery-surface')
 			},
+			// Without a cadre the engine knows only this device, which is the last one.
+			planRetire: () => Promise.resolve(ok(refusedPlan('last-device'))),
 			addDevice: addUnsupported,
 		},
 
@@ -246,4 +254,9 @@ export function localAreas(session: Session): LocalAreas {
 /** Adding a device needs the node-code flow on the device screen (`@serfab/cadre-client` `claimNode`). */
 function addUnsupported(): Promise<Result<Device[]>> {
 	return Promise.resolve(unsupported('Adding a device', 'feat-device-and-recovery-surface'))
+}
+
+/** A plan that is a refusal: nothing would change. */
+function refusedPlan(refusal: NonNullable<RetirePlan['refusal']>): RetirePlan {
+	return { refusal, invitations: 0, tallies: { now: 0, later: 0, partner: 0 } }
 }

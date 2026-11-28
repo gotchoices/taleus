@@ -3,11 +3,11 @@
  * presence, removing one. The client is created once over the kit's phone node; the model reaches it
  * only through `CadrePort`, so it never loads the Sereus stack.
  */
-import { cadronPresence, type CadreMachine as Cadron, type CadreResult } from '@serfab/cadre-client'
+import { cadronPresence, type CadreMachine as Cadron, type CadreResult, type RemovalPlan } from '@serfab/cadre-client'
 import { createCadreClient, edgeNodeHost, type CadreClient } from '@serfab/cadre-client/sereus'
 import type { EdgeNode } from '@serfab/cadre-core/edge-node'
 import type { DurableSlot, KeyStore } from '@serfab/cadre-core'
-import type { CadreMachine, CadrePort } from 'taleus-model/devices'
+import type { CadreMachine, CadrePort, RetirePlan } from 'taleus-model/devices'
 import type { Result } from 'taleus-model'
 
 export interface PhoneCadreOptions {
@@ -28,6 +28,10 @@ export function cadrePort(client: CadreClient): CadrePort {
 		async machines() {
 			const status = await client.cadre.status()
 			return status.ok ? { ok: true, value: status.value.machines.map(machineOf) } : failureOf(status)
+		},
+		async plan(id) {
+			const plan = await client.cadre.planRemoval(id)
+			return plan.ok ? { ok: true, value: retirePlanOf(plan.value) } : failureOf(plan)
 		},
 		async rename(id, name) {
 			const { names } = await client.invitations.preferences()
@@ -50,6 +54,17 @@ function machineOf(cadron: Cadron): CadreMachine {
 		alwaysOn: cadron.alwaysOn,
 		lastSeenAt: cadron.lastSeenAt,
 		reachable: cadron.thisDevice || presence === 'connected' || presence === 'recent',
+	}
+}
+
+/** Each tally is a closed strand, so the strands whose key is replaced are the tallies. */
+function retirePlanOf(plan: RemovalPlan): RetirePlan {
+	const count = (replaced: RemovalPlan['closedStrands'][number]['replaced']) =>
+		plan.closedStrands.filter(strand => strand.replaced === replaced).length
+	return {
+		refusal: plan.refusal === 'self' ? 'this-device' : plan.refusal,
+		invitations: plan.invitations,
+		tallies: { now: count('here'), later: count('later'), partner: count('another-party') },
 	}
 }
 

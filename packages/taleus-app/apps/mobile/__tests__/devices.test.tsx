@@ -4,6 +4,7 @@ import {
 	addDevice,
 	hasAlwaysOn,
 	listDevices,
+	planRetire,
 	renameDevice,
 	resetDevices,
 	retireDevice,
@@ -84,15 +85,50 @@ test('the last remaining device cannot be retired, and the reason is given', asy
 	expect(!refused.ok && refused.error.kind).toBe('last-device')
 })
 
-test('a device that cannot be reached is a retry, not a refusal', async () => {
-	// Story 13's error variant, reached by acting rather than by a different world.
-	const failed = await retireDevice('dev:tablet-1')
-	expect(failed.ok).toBe(false)
-	expect(!failed.ok && failed.error.kind).toBe('unreachable')
-	expect(!failed.ok && failed.error.retryable).toBe(true)
-	// Nothing changed.
-	const after = await listDevices()
-	expect(after.ok && after.value.map(device => device.id)).toContain('dev:tablet-1')
+test('a device that cannot be reached is retired anyway', async () => {
+	// Story 13's error variant: retiring needs no answer from it (path C).
+	const after = await retireDevice('dev:tablet-1')
+	expect(after.ok && after.value.map(device => device.id)).not.toContain('dev:tablet-1')
+	const listed = await listDevices()
+	expect(listed.ok && listed.value.map(device => device.id)).not.toContain('dev:tablet-1')
+})
+
+test('the one in hand is retired from another device, not offered here', async () => {
+	// Path F.
+	const view = await renderScreen(<Devices />)
+	await waitFor(() => expect(view.getByText(/do it from another of your devices/)).toBeTruthy())
+	expect(view.queryByLabelText('Retire Jan’s phone')).toBeNull()
+	expect(view.getByLabelText('Retire Kitchen tablet')).toBeTruthy()
+	const plan = await planRetire('dev:phone-1')
+	expect(plan.ok && plan.value.refusal).toBe('this-device')
+})
+
+test('retiring says what else it changes, and only a confirmation retires', async () => {
+	// Step 8, and path C 1.4.
+	const view = await renderScreen(<Devices />)
+	await waitFor(() => expect(view.getByLabelText('Retire Home node')).toBeTruthy())
+	fireEvent.press(view.getByLabelText('Retire Home node'))
+	await waitFor(() => expect(view.getByText('Retire Home node?')).toBeTruthy())
+	expect(view.getByText(/withdraws 1 invitation it could have used/)).toBeTruthy()
+	expect(view.getByText(/held for 2 of your tallies is replaced now/)).toBeTruthy()
+	expect(view.getByText(/the other party has to accept your new key/)).toBeTruthy()
+
+	// Cancelling changes nothing.
+	fireEvent.press(view.getByText('Cancel'))
+	await waitFor(() => expect(view.queryByText('Retire Home node?')).toBeNull())
+	expect(view.getByText('Home node')).toBeTruthy()
+
+	fireEvent.press(view.getByLabelText('Retire Home node'))
+	await waitFor(() => expect(view.getByText('Retire Home node?')).toBeTruthy())
+	// The confirmation's button, after the card that describes retiring under the list.
+	fireEvent.press(view.getAllByText('Retire it').at(-1)!)
+	await waitFor(() => expect(view.queryByText('Home node')).toBeNull())
+})
+
+test('each device but this one shows whether it can be reached now', async () => {
+	const view = await renderScreen(<Devices />)
+	await waitFor(() => expect(view.getByLabelText('Not answering now')).toBeTruthy())
+	expect(view.getAllByLabelText('Reachable now')).toHaveLength(1)
 })
 
 test('retiring one that answers removes it and leaves the rest', async () => {
@@ -112,8 +148,8 @@ test('a party names their own devices', async () => {
 
 	setVariant('empty')
 	const view = await renderScreen(<Devices />)
-	await waitFor(() => expect(view.getAllByText('Rename').length).toBeGreaterThan(0))
-	fireEvent.press(view.getAllByText('Rename')[0])
+	await waitFor(() => expect(view.getByLabelText('Rename Jan’s phone')).toBeTruthy())
+	fireEvent.press(view.getByLabelText('Rename Jan’s phone'))
 	await waitFor(() => expect(view.getByText(/is a list that helps nobody/)).toBeTruthy())
 })
 
@@ -177,12 +213,10 @@ test('nothing has to be arranged with counterparties, ever', async () => {
 
 test('removing down to one machine is warned about before it happens', async () => {
 	const navigate = jest.fn()
-	await retireDevice('dev:tablet-1').catch(() => undefined)
-	const remaining = await listDevices()
-	expect(remaining.ok && remaining.value).toHaveLength(3)
-
 	// Two machines left is where the warning belongs — step 7.
-	await retireDevice('dev:node-1')
+	await retireDevice('dev:tablet-1')
+	const remaining = await listDevices()
+	expect(remaining.ok && remaining.value).toHaveLength(2)
 	const view = await renderScreen(<Cadre {...cadreProps(navigate)} />)
 	await waitFor(() => expect(view.getByText(/would exist in exactly one place/)).toBeTruthy())
 	fireEvent.press(view.getByText('Add or retire a machine'))

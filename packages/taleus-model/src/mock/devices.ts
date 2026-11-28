@@ -1,3 +1,4 @@
+import type { RetirePlan } from '../devices.js'
 import type { Device } from '../party.js'
 import { readParty } from './party.js'
 import type { Result } from '../types.js'
@@ -28,10 +29,9 @@ export async function renameDevice(id: string, name: string): Promise<Result<Dev
 }
 
 /**
- * Retiring stops future acts and undoes nothing already done (path C). Two
- * things can prevent it, and they are different failures: the party's last
- * remaining device is refused outright (path D), and a device that cannot be
- * reached right now is a retry, not a refusal.
+ * Retiring stops future acts and undoes nothing already done (path C). It does not need the device
+ * to answer, so a quiet one is retired like any other. The party's last remaining device is refused
+ * outright (path D).
  */
 export async function retireDevice(id: string): Promise<Result<Device[]>> {
 	const current = await listDevices()
@@ -48,20 +48,32 @@ export async function retireDevice(id: string): Promise<Result<Device[]>> {
 			},
 		}
 	}
-	const target = current.value.find(device => device.id === id)
-	if (target && target.reachable === false) {
-		return {
-			ok: false,
-			error: {
-				kind: 'unreachable',
-				message: 'That device is not answering just now.',
-				retryable: true,
-			},
-		}
-	}
 	written = current.value.filter(device => device.id !== id)
 	retired = [...retired, id]
 	return { ok: true, value: written }
+}
+
+/**
+ * What retiring would change (story 13 step 8). The sample party's invitations and tallies are
+ * fixed: one invitation withdrawn, two tallies re-keyed now, and one whose other party must accept
+ * the new key (path C 1.4), so every part of the confirmation shows.
+ */
+export async function planRetire(id: string): Promise<Result<RetirePlan>> {
+	const current = await listDevices()
+	if (!current.ok) {
+		return current
+	}
+	const refused = (refusal: NonNullable<RetirePlan['refusal']>): Result<RetirePlan> => ({
+		ok: true,
+		value: { refusal, invitations: 0, tallies: { now: 0, later: 0, partner: 0 } },
+	})
+	if (current.value.length <= 1) {
+		return refused('last-device')
+	}
+	if (current.value.find(device => device.id === id)?.thisDevice) {
+		return refused('this-device')
+	}
+	return { ok: true, value: { refusal: null, invitations: 1, tallies: { now: 2, later: 0, partner: 1 } } }
 }
 
 /**

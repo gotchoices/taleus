@@ -1,5 +1,6 @@
+import Ionicons from '@react-native-vector-icons/ionicons'
 import { useCallback, useState } from 'react'
-import { Text, View } from 'react-native'
+import { Pressable, Text, View } from 'react-native'
 
 import { Action, Card, Chip, Failed, FormScroll, Input, Loading, Options } from '../components'
 import {
@@ -7,15 +8,17 @@ import {
 	hasAlwaysOn,
 	isQuiet,
 	listDevices,
+	planRetire,
 	quietFor,
 	renameDevice,
 	retireDevice,
 	type Device,
+	type RetirePlan,
 } from '../data/devices'
 import type { DataError } from '../data/types'
 import { useLoad } from '../hooks/useLoad'
 import { t } from '../i18n'
-import { useStyles, spacing, type as typography, type Tokens } from '../theme'
+import { useStyles, useTokens, spacing, type as typography, type Tokens } from '../theme'
 import { formatInstant } from '../util/date'
 
 /**
@@ -29,14 +32,16 @@ import { formatInstant } from '../util/date'
  * error, because having only a phone is not a defect.
  *
  * Retiring is the other thing here, and it is described accurately: it stops
- * future acts and undoes nothing already done.
+ * future acts and undoes nothing already done. It is confirmed with what else it
+ * changes, and offered only for devices other than the one in hand (path F).
  */
 export function Devices(): React.JSX.Element {
 	const styles = useStyles(make)
 	const { state, value, error, reload } = useLoad(useCallback(() => listDevices(), []))
 	const [renaming, setRenaming] = useState<{ id: string; name: string } | undefined>()
 	const [adding, setAdding] = useState<{ name: string; kind: Device['kind'] } | undefined>()
-	const [failure, setFailure] = useState<DataError | undefined>()
+	const [retiring, setRetiring] = useState<{ device: Device; plan: RetirePlan } | undefined>()
+	const [failure, setFailure] = useState<{ id: string; text: string } | undefined>()
 
 	if (state === 'loading') {
 		return <Loading />
@@ -49,11 +54,28 @@ export function Devices(): React.JSX.Element {
 	const alwaysOn = devices.find(device => device.alwaysOn)
 	const last = devices.length <= 1
 
-	const retire = async (id: string) => {
+	// Step 8: say what else retiring changes, then let the party confirm.
+	const askRetire = async (device: Device) => {
 		setFailure(undefined)
+		const plan = await planRetire(device.id)
+		if (!plan.ok) {
+			setFailure({ id: device.id, text: t('screens.devices.retire-failed') })
+			return
+		}
+		if (plan.value.refusal === 'not-an-owner') {
+			setFailure({ id: device.id, text: t('screens.devices.retire-not-an-owner') })
+			return
+		}
+		if (plan.value.refusal === null) {
+			setRetiring({ device, plan: plan.value })
+		}
+	}
+
+	const retire = async (id: string) => {
+		setRetiring(undefined)
 		const result = await retireDevice(id)
 		if (!result.ok) {
-			setFailure(result.error)
+			setFailure({ id, text: failureText(result.error) })
 			return
 		}
 		reload()
@@ -66,7 +88,15 @@ export function Devices(): React.JSX.Element {
 			</Card>
 
 			{devices.map(device =>
-				renaming?.id === device.id ? (
+				retiring?.device.id === device.id ? (
+					<RetireConfirm
+						key={device.id}
+						device={device}
+						plan={retiring.plan}
+						onCancel={() => setRetiring(undefined)}
+						onRetire={() => void retire(device.id)}
+					/>
+				) : renaming?.id === device.id ? (
 					<Card key={device.id}>
 						<Input
 							label={t('screens.devices.rename')}
@@ -100,9 +130,9 @@ export function Devices(): React.JSX.Element {
 						key={device.id}
 						device={device}
 						last={last}
-						failure={failure?.kind === 'unreachable' ? failure : undefined}
+						failure={failure?.id === device.id ? failure.text : undefined}
 						onRename={() => setRenaming({ id: device.id, name: device.name })}
-						onRetire={() => void retire(device.id)}
+						onRetire={() => void askRetire(device)}
 					/>
 				),
 			)}
@@ -181,6 +211,18 @@ export function Devices(): React.JSX.Element {
 	)
 }
 
+/** A device's own name, or a short form of its id until the party names it (path E). */
+function nameOf(device: Device): string {
+	return device.name || t('screens.devices.unnamed', { id: device.id.slice(-8) })
+}
+
+/** A refusal in the party's words: a retry, or the reason it cannot be done here. */
+function failureText(error: DataError): string {
+	if (error.kind === 'removal-refused') return t('screens.devices.retire-not-an-owner')
+	if (error.kind === 'last-device') return t('screens.devices.retire-last')
+	return t('screens.devices.retire-failed')
+}
+
 function DeviceCard({
 	device,
 	last,
@@ -190,18 +232,33 @@ function DeviceCard({
 }: {
 	device: Device
 	last: boolean
-	failure?: DataError
+	failure?: string
 	onRename(): void
 	onRetire(): void
 }): React.JSX.Element {
 	const styles = useStyles(make)
+	const tokens = useTokens()
 	const quiet = isQuiet(device)
+	const name = nameOf(device)
+	// Path F: the one in hand is retired from another device, so it has no retire action.
+	const retirable = !device.thisDevice && !last
 
 	return (
 		<Card>
 			<View style={styles.top}>
-				<Text style={styles.body}>{device.name}</Text>
+				{device.thisDevice ? null : (
+					<View
+						style={[styles.dot, { backgroundColor: device.reachable === false ? tokens.textSecondary : tokens.positive }]}
+						accessible
+						accessibilityLabel={t(device.reachable === false ? 'screens.devices.not-answering' : 'screens.devices.reachable')}
+					/>
+				)}
+				<Text style={[styles.body, styles.grow]}>{name}</Text>
 				{device.thisDevice ? <Chip label={t('screens.devices.this-device')} /> : null}
+				<IconAction icon="pencil-outline" label={t('screens.devices.a11y-rename', { name })} onPress={onRename} />
+				{retirable ? (
+					<IconAction icon="trash-outline" label={t('screens.devices.a11y-retire', { name })} onPress={onRetire} danger />
+				) : null}
 			</View>
 			<Text style={styles.meta}>{t(`screens.devices.kind-${device.kind}`)}</Text>
 
@@ -234,22 +291,75 @@ function DeviceCard({
 				</>
 			) : null}
 
-			{failure ? <Text style={styles.warning}>{t('screens.devices.retire-unreachable')}</Text> : null}
+			{failure ? <Text style={styles.warning}>{failure}</Text> : null}
 
-			{/* Path D is about this device, so it belongs on this card. What retiring
+			{/* Paths D and F are about this device, so they belong on this card. What retiring
 			    *does* is the same sentence for every device, and saying it three times
 			    is noise — it sits once, under the list. */}
-			{last ? <Text style={styles.caption}>{t('screens.devices.retire-last')}</Text> : null}
+			{last ? (
+				<Text style={styles.caption}>{t('screens.devices.retire-last')}</Text>
+			) : device.thisDevice ? (
+				<Text style={styles.caption}>{t('screens.devices.retire-from-another')}</Text>
+			) : null}
+		</Card>
+	)
+}
 
+/** Step 8: what else retiring changes, said before it happens. A count of zero says nothing. */
+function RetireConfirm({
+	device,
+	plan,
+	onCancel,
+	onRetire,
+}: {
+	device: Device
+	plan: RetirePlan
+	onCancel(): void
+	onRetire(): void
+}): React.JSX.Element {
+	const styles = useStyles(make)
+	const { invitations, tallies } = plan
+	return (
+		<Card title={t('screens.devices.retire-confirm-title', { name: nameOf(device) })}>
+			<Text style={styles.caption}>{t('screens.devices.retire-what')}</Text>
+			{invitations > 0 ? (
+				<Text style={styles.caption}>{t('screens.devices.retire-invitations', { count: invitations })}</Text>
+			) : null}
+			{tallies.now > 0 ? (
+				<Text style={styles.caption}>{t('screens.devices.retire-tallies-now', { count: tallies.now })}</Text>
+			) : null}
+			{tallies.later > 0 ? (
+				<Text style={styles.caption}>{t('screens.devices.retire-tallies-later', { count: tallies.later })}</Text>
+			) : null}
+			{/* Path C 1.4: the one thing retiring cannot finish by itself. */}
+			{tallies.partner > 0 ? (
+				<Text style={styles.warning}>{t('screens.devices.retire-tallies-partner', { count: tallies.partner })}</Text>
+			) : null}
 			<View style={styles.actions}>
-				<Action label={t('screens.devices.rename')} onPress={onRename} secondary />
-				<Action
-					label={t('screens.devices.retire')}
-					onPress={last ? undefined : onRetire}
-					secondary
-				/>
+				<Action label={t('screens.devices.cancel')} onPress={onCancel} secondary />
+				<Action label={t('screens.devices.retire')} onPress={onRetire} />
 			</View>
 		</Card>
+	)
+}
+
+/** An icon in a card's top row, with a touch target larger than the glyph. */
+function IconAction({
+	icon,
+	label,
+	onPress,
+	danger,
+}: {
+	icon: 'pencil-outline' | 'trash-outline'
+	label: string
+	onPress(): void
+	danger?: boolean
+}): React.JSX.Element {
+	const tokens = useTokens()
+	return (
+		<Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} hitSlop={12}>
+			<Ionicons name={icon} size={20} color={danger ? tokens.negative : tokens.textSecondary} />
+		</Pressable>
 	)
 }
 
@@ -259,9 +369,10 @@ const make = (tokens: Tokens) => ({
 	top: {
 		flexDirection: 'row' as const,
 		alignItems: 'center' as const,
-		justifyContent: 'space-between' as const,
-		gap: spacing[2],
+		gap: spacing[3],
 	},
+	grow: { flex: 1 },
+	dot: { width: 10, height: 10, borderRadius: 5 },
 	actions: {
 		flexDirection: 'row' as const,
 		justifyContent: 'flex-end' as const,

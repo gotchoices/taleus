@@ -10,6 +10,8 @@ export const renameDevice = (...args: Parameters<DevicesModel['renameDevice']>):
 	getModel().devices.renameDevice(...args)
 export const retireDevice = (...args: Parameters<DevicesModel['retireDevice']>): ReturnType<DevicesModel['retireDevice']> =>
 	getModel().devices.retireDevice(...args)
+export const planRetire = (...args: Parameters<DevicesModel['planRetire']>): ReturnType<DevicesModel['planRetire']> =>
+	getModel().devices.planRetire(...args)
 export const addDevice = (...args: Parameters<DevicesModel['addDevice']>): ReturnType<DevicesModel['addDevice']> =>
 	getModel().devices.addDevice(...args)
 

@@ -57,8 +57,8 @@ citations) is prepared separately for transmission to Nathan; this is the digest
 - [x] **Workaround backed out: quereus#38** (2026-11-11). Fixed in Quereus 4.26; on 5.4 the repro
   shows one commit for an overlapping read. `StatementLane` is gone from `taleus-sereus/src/store.ts`
   (and `StatementTiming.waitedMs` with it); offline scenarios 6 of 6 without it, no "already sealed".
-- [ ] **Stack: Sereus 1.25.0 / Optimystic 1.30.0 / Quereus 5.7.1, and `@serfab/cadre-client`**
-  (2026-11-27; one copy each in both lockfiles). Open until the phones have run it.
+- [x] **Stack: Sereus 1.25.0 / Optimystic 1.30.0 / Quereus 5.7.1, and `@serfab/cadre-client`**
+  (2026-11-27; one copy each in both lockfiles).
 
   What it brings us:
   - A node's storage is one value per scope (blocks, node-local records, blob pieces), measured
@@ -93,7 +93,9 @@ citations) is prepared separately for transmission to Nathan; this is the digest
   - core 339, model 66, sereus 12, mobile 216; CLI unit 13;
   - scenarios 1 of 1 in each mode (338 s online, 260 s offline);
   - the phone's release bundle builds (Metro resolves `@serfab/cadre-client/*`).
-  - Not yet: the phones. No native module changed, so a Metro cache reset should do.
+  - on the phones, moved together with a Metro cache reset (no native rebuild): every tally on the
+    S7 (4) and the S21 (1) readable, their shared one included; an S7 payment reached the S21 in
+    35 s; the Devices screen lists the cadre's one machine, this phone, on both.
 
 - [x] **Stack: Sereus 1.24.0 / Optimystic 1.29.1 / Quereus 5.6.1** (2026-11-24; one copy
   each in both lockfiles).

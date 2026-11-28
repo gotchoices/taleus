@@ -24,7 +24,8 @@ depHashes: {}
 | File | Role |
 |------|------|
 | `apps/mobile/src/screens/Devices.tsx` | The screen |
-| `apps/mobile/src/data/devices.ts` | List, rename, retire, add; quiet-for; `hasAlwaysOn` |
+| `apps/mobile/src/data/devices.ts` | List, rename, retire, plan a retire, add; quiet-for; `hasAlwaysOn` |
+| `apps/mobile/src/data/cadre-client.ts` | Engine mode: the model's `CadrePort` over `@serfab/cadre-client` |
 | `apps/mobile/src/data/party.ts` | `Device` gained kind, contribution, hosting, participation |
 | `mock/data/party.{happy,single-device}.json` | Three machines, and one |
 
@@ -45,9 +46,19 @@ depHashes: {}
 - **Retiring is described before it is offered.** It stops future acts and undoes nothing already
   done, and it can be done from any other device — which is what makes it the right first move for a
   phone somebody else is holding (path C).
-- **Two different failures, kept different.** The last device is refused outright with the reason
-  (path D). A device that cannot be reached is retryable and says nothing changed — a refusal and a
-  retry look nothing alike to a party trying to lock a thief out.
+- **Retiring needs no answer from the device.** In engine mode it is `@serfab/cadre-client`'s
+  complete removal, which works from the cadre's records, so a stolen or quiet device is retired the
+  same as any other (path C). The last device is refused outright with the reason (path D).
+- **Confirmed with what else it changes** (step 8). The trash icon asks the model for a plan
+  (`planRetire`), and a confirmation card in place of the device's says what retiring withdraws and
+  re-keys, in tallies: replaced now, later on another device of the party's, or waiting on the
+  tally's other party to accept the new key (path C 1.4, the one shown as a warning). A count of
+  zero says nothing. Only the confirmation retires.
+- **Not offered on the device in hand** (path F). It is retired from another device; its card says
+  so in place of a retire action. A device that holds no owner key is told it cannot retire others.
+- **Icons in the card's top row, as `ser/chat` does it**: a pencil to rename, a trash can to retire,
+  and a dot before the name of every other device — reachable now or not answering — so presence
+  reads at a glance (step 2). An unnamed machine shows a short form of its id until it is named.
 - **The provisioning is not invented.** Story 13 § Open leaves what an always-available device is, and
   how a party stands one up, to the platform. Adding one records the decision and says so.
 

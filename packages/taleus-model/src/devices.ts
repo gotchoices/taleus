@@ -46,10 +46,29 @@ export interface CadreMachine {
  */
 export interface CadrePort {
 	machines(): Promise<Result<CadreMachine[]>>
+	/** What removing a machine would change, without changing anything. */
+	plan(id: string): Promise<Result<RetirePlan>>
 	/** Name a machine other than this one. */
 	rename(id: string, name: string): Promise<Result<void>>
 	/** Take a machine out of the cadre completely. */
 	remove(id: string): Promise<Result<void>>
+}
+
+/**
+ * What retiring a device would change, told before the party confirms (story 13 step 8). `refusal`
+ * says why it is not offered at all: the party's last device (path D), the device in hand, which is
+ * retired from another (path F), or this device holding no owner key, so it cannot retire anything.
+ */
+export interface RetirePlan {
+	refusal: 'last-device' | 'this-device' | 'not-an-owner' | null
+	/** Invitations it could have used to come back, withdrawn with it. */
+	invitations: number
+	/**
+	 * The tallies whose key it held, by when that key is replaced: `now`, by this retiring; `later`,
+	 * by another device of the party's that keeps the tally; `partner`, once the tally's other party
+	 * accepts the new key (path C 1.4) -- until then the retired device can still read it.
+	 */
+	tallies: { now: number; later: number; partner: number }
 }
 
 /** What a screen can read and do about devices. Both the mock and the engine implement it. */
@@ -58,12 +77,12 @@ export interface DevicesModel {
 	/** Story 13 path E: the list should be meaningful to the party, not to a machine. */
 	renameDevice(id: string, name: string): Promise<Result<Device[]>>
 	/**
-	 * Retiring stops future acts and undoes nothing already done (path C). Two
-	 * things can prevent it, and they are different failures: the party's last
-	 * remaining device is refused outright (path D), and a device that cannot be
-	 * reached right now is a retry, not a refusal.
+	 * Retiring stops future acts and undoes nothing already done (path C). It does not need the
+	 * device to answer. The party's last remaining device is refused outright (path D).
 	 */
 	retireDevice(id: string): Promise<Result<Device[]>>
+	/** What retiring it would change, for the confirmation; changes nothing. */
+	planRetire(id: string): Promise<Result<RetirePlan>>
 	/**
 	 * Adding one. *How* a party stands up something that stays on is a platform
 	 * question still settling (story 13 § Open), so this records the decision and
