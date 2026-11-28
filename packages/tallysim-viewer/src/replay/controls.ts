@@ -774,6 +774,9 @@ export function mountReplayControls(params: {
 	function paymentLabel(query: TraceQueryEntry): string {
 		const base = `${query.from} pays ${query.to}, ${query.amount}`
 		const outcome = sessionOutcome(query.sessionCode)
+		// NOTE: a stalled lift reads here as "unsettled" (outcomeWord), but the collapsed step-1 summary (steps.ts
+		// paymentSummary) has no settled decision to word and so appends nothing — the two diverge only for a stalled
+		// trace, which no shipped sample produces. Align paymentSummary if a stalled trace ever ships.
 		return outcome === undefined ? base : `${base}: ${outcomeWord(outcome)}`
 	}
 

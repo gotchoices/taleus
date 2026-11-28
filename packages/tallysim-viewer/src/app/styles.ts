@@ -934,12 +934,7 @@ html, body, #app {
 	flex: 0 0 auto;
 }
 
-.tsv-replay-found-state {
-	font-weight: 600;
-}
-
-.tsv-replay-routes,
-.tsv-replay-markers {
+.tsv-replay-routes {
 	list-style: none;
 	margin: 0.25rem 0 0;
 	padding: 0;
@@ -957,7 +952,6 @@ html, body, #app {
 	border-color: var(--tsv-text);
 }
 
-.tsv-replay-note,
 .tsv-replay-hint {
 	color: var(--tsv-text-secondary);
 	font-size: 0.8rem;
