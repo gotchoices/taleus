@@ -17,7 +17,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -157,6 +157,23 @@ describe('MCP server end-to-end (spawned child over stdio)', () => {
 		const second = await runFaultSequence()
 		expect(first.trace).toBe(second.trace)
 		expect(first.metrics).toBe(second.metrics)
+	})
+
+	it('the repo-root .mcp.json points tallysim-server at the freshly-built bin', () => {
+		// The wiring an agent relies on: `.mcp.json`'s tallysim-server entry must launch exactly the bin this
+		// suite's beforeAll just built. Catches a broken path (renamed bin, wrong package dir) before an agent hits it.
+		const mcpConfigPath = join(packageRoot, '..', '..', '.mcp.json')
+		const config = JSON.parse(readFileSync(mcpConfigPath, 'utf8')) as {
+			mcpServers?: Record<string, { command?: string; args?: string[] }>
+		}
+		const entry = config.mcpServers?.['tallysim-server']
+		expect(entry).toBeDefined()
+		expect(entry?.command).toBe('node')
+		expect(entry?.args).toHaveLength(1)
+		// The single arg is repo-root-relative; resolved against the repo root it must be this suite's built bin.
+		const repoRoot = join(packageRoot, '..', '..')
+		expect(join(repoRoot, entry?.args?.[0] ?? '')).toBe(binPath)
+		expect(existsSync(binPath)).toBe(true) // fresh from beforeAll's build
 	})
 
 	it('shuts down cleanly on client.close(): the child exits via stdin EOF, no leak', async () => {

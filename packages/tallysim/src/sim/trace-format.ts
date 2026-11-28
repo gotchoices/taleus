@@ -146,6 +146,27 @@ export function makeNetworkSnapshot(network: Network): TraceNetworkSnapshot {
 	return { kind: 'network', network: networkToSerialized(network) }
 }
 
+/**
+ * The {@link TraceLiftEntry.memberKeys} map: each distinct route entity (in first-appearance order) → its
+ * consensus member key. Factored out of the two callers that build this map — the batch `cli/trace.ts`
+ * recorder and the single-`World` `save` — so they cannot drift. The insertion order is the distinct
+ * first-appearance order of the route, so the serialised JSON is byte-identical to the previous
+ * `Object.fromEntries(<distinct entities>.map(id => [memberKeyFor(id), id]))` both callers hand-rolled.
+ * `memberKeyFor` is platform-neutral (the caller closes over its sim's `memberKey(entityName(id))`).
+ */
+export function liftMemberKeys(route: readonly number[], memberKeyFor: (entityId: number) => string): Record<string, number> {
+	const seen = new Set<number>()
+	const map: Record<string, number> = {}
+	for (const id of route) {
+		if (seen.has(id)) {
+			continue
+		}
+		seen.add(id)
+		map[memberKeyFor(id)] = id
+	}
+	return map
+}
+
 /** Serialise one trace line to a single NDJSON string (no trailing newline). The round-trip partner of
  * {@link parseTrace}. Deterministic: object key order is fixed, so the same line serialises byte-identically. */
 export function serializeTraceLine(line: TraceLine): string {

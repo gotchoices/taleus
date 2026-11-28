@@ -47,7 +47,7 @@ import { bookCommit, buildNodeLedgers, type NodeLedgers, projectTally } from '..
 import { entityName, linkIdForTally } from '../sim/naming.js'
 import { selectPlan } from '../sim/plan-select.js'
 import { buildCircularOutcome } from '../sim/route.js'
-import { buildTraceHeader, makeNetworkSnapshot, type TraceLiftEntry, type TraceQueryEntry } from '../sim/trace-format.js'
+import { buildTraceHeader, liftMemberKeys, makeNetworkSnapshot, type TraceLiftEntry, type TraceQueryEntry } from '../sim/trace-format.js'
 import { analyzeLift } from '../sim/consensus-metrics.js'
 import { analyzeQuery } from '../sim/protocol-metrics.js'
 import { makeTraceWriter } from '../sim/trace-writer.js'
@@ -97,19 +97,6 @@ function phaseOf(event: TraceEvent): Phase {
 		return 'vote'
 	}
 	return 'settle'
-}
-
-/** The distinct entity ids on a route, in first-appearance order (a circular route lists its repeated origin once). */
-function distinctEntities(route: number[]): number[] {
-	const seen = new Set<number>()
-	const distinct: number[] = []
-	for (const id of route) {
-		if (!seen.has(id)) {
-			seen.add(id)
-			distinct.push(id)
-		}
-	}
-	return distinct
 }
 
 /**
@@ -504,7 +491,7 @@ export class World {
 			transactionCode: lift.transactionCode,
 			route: lift.route,
 			tallyPath: lift.tallyPath,
-			memberKeys: Object.fromEntries(distinctEntities(lift.route).map((id) => [sim.net.memberKey(entityName(id)), id])),
+			memberKeys: liftMemberKeys(lift.route, (id) => sim.net.memberKey(entityName(id))),
 			amount: lift.amount,
 		}
 	}

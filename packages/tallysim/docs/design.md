@@ -1467,3 +1467,38 @@ deadline-votes `NC` ⇒ `void` / `voted-no-commit` (not a permanent `pending`). 
 arrives, or that lands off the taken route, re-runs byte-identically to no fault. If a re-run after an inject
 shrinks the plan set below a caller's explicit `planIndex`, `query payment` reports a `settleError` rather than
 silently settling a different route.
+
+### Control — three clients, one command set; one world vs. many worlds
+
+The command set is driven by **three clients**, all sharing the one `World` vocabulary (no client-specific
+commands):
+
+- **the agent, over MCP** — the `tallysim-server` package exposes one MCP tool per command over stdio, tagging
+  the issuer `'agent'`. This is how an AI agent drives the simulator one tool call at a time.
+- **the CLI** (`src/cli/world.ts`) — drives one `World` through a command **script** (a JSON array of commands,
+  or NDJSON), tagging every command `'cli'`. It is the host for its own disk (it reads a `load { path }`'s file
+  and writes each `save`'s bytes, with the host's `trace-seq<n>.ndjson` / `metrics-seq<n>.json` naming) and
+  fails fast on the first `ok: false`. It is for scripted, reproducible, diffable single-world runs.
+- **the viewer / websocket** — the browser viewer's live worker over the `tallysim-server` websocket transport,
+  tagging `'viewer'` (wiring the actual viewer UI onto it is parked as `feat-tallysim-viewer-live-service`).
+
+Because all three feed the **same** command set and the **same** deterministic engine, a scripted CLI run and
+the same commands over MCP produce **identical** saved trace bytes — the only difference is the logged issuer
+tag (the trace carries protocol node events, not the command-issuer tag).
+
+**One world vs. many worlds.** The command set drives exactly **one** world / one payment attempt at a time
+(§ One attempt at a time). The **batch** CLIs — `sweep`, `simulate`, `consensus` — drive **many** worlds: a
+cartesian network×seed sweep, handing back aggregate records. They stay on the sweep runners; forcing a
+many-worlds sweep through a single `World` would be a regression, not a consolidation.
+
+**`cli/trace.ts` is a batch recorder, not a command-set client.** The trace CLI records a *multi-query* scenario
+over **one shared sim** (so session + transaction codes mint on one incrementing RNG and stay unique across the
+pass), with **full scenario provenance** in the header (the complete `SimScenario`, including `workload` and the
+`consensus`/`refuserFraction`/`consensusSeed` block) and **whole-origin self-voting** (every drawn origin
+self-votes at once, not just one). So it belongs with the many-worlds batch CLIs, not the single-`World` command
+set. A single-attempt `World.save` trace deliberately **differs** from a `trace`-recorded one for the same
+scenario: its header scenario is **provenance-only stub** (a `queries: 0` workload, no `refuserFraction`), it
+self-votes only the one `from` origin, and it mints the *first* session code rather than a later one from a
+20-query draw. The two are each internally deterministic and need not agree — exactly as the discovery trace
+already seeds differently from the discovery sweep. For the host that wires the command set to the agent and the
+viewer, see `packages/tallysim-server/README.md`.

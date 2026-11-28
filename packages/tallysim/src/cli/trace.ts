@@ -55,6 +55,7 @@ import {
 	consensusConfigFor,
 	drawPaymentQueries,
 	entityName,
+	liftMemberKeys,
 	makeNetworkSnapshot,
 	makeTraceWriter,
 	materializeNetwork,
@@ -288,22 +289,9 @@ async function recordLift(
 		transactionCode: result.transactionCode,
 		route: result.route,
 		tallyPath: result.tallyPath,
-		memberKeys: Object.fromEntries(distinctEntities(result.route).map((id) => [sim.net.memberKey(entityName(id)), id])),
+		memberKeys: liftMemberKeys(result.route, (id) => sim.net.memberKey(entityName(id))),
 		amount: result.amount,
 	}
-}
-
-/** The distinct entity ids on a route, in first-appearance order (a circular route lists its repeated origin once). */
-function distinctEntities(route: number[]): number[] {
-	const seen = new Set<number>()
-	const distinct: number[] = []
-	for (const id of route) {
-		if (!seen.has(id)) {
-			seen.add(id)
-			distinct.push(id)
-		}
-	}
-	return distinct
 }
 
 async function main(): Promise<void> {
