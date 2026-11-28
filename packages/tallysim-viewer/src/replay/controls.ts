@@ -74,7 +74,7 @@ import {
 } from '../core/timeline.js'
 import { deriveSteps, findRefuser, type PaymentStepModel, type SettleChecklist, type StepId, type StepLine } from '../core/steps.js'
 import { deriveHops, type HopModel } from '../core/hops.js'
-import type { ColourBy } from '../core/legend.js'
+import { deriveLegend, type ColourBy, type LegendChannels, type LegendRow } from '../core/legend.js'
 import { advanceClock, clampToBounds, progressFraction, timeAtFraction, type TimeBounds } from './clock.js'
 import { narrate, headEvent, type NarrationContext } from '../core/narration.js'
 import { derivePhaseBoundaries, nextPhaseBoundary, prevPhaseBoundary, type PhaseBoundaries } from '../core/phases.js'
@@ -117,12 +117,156 @@ const SPEED_STEPS = [0.25, 0.5, 1, 2, 4, 8, 16] as const
 /** The scrub bar's integer resolution (fraction `0..1` mapped onto `0..SCRUB_TICKS`). */
 const SCRUB_TICKS = 1000
 
+/** The `localStorage` key remembering whether the legend panel is collapsed (same best-effort pattern as `theme.ts`). */
+const LEGEND_COLLAPSED_KEY = 'tallysim-viewer:legend-collapsed'
+
+/** Read the stored legend-collapsed flag (default open; a disabled/throwing `localStorage` must not break the app). */
+function readLegendCollapsed(): boolean {
+	try {
+		return localStorage.getItem(LEGEND_COLLAPSED_KEY) === '1'
+	} catch {
+		return false
+	}
+}
+
+/** Persist the legend-collapsed flag (best-effort — swallow a disabled/full `localStorage`; the state is non-essential). */
+function storeLegendCollapsed(collapsed: boolean): void {
+	try {
+		localStorage.setItem(LEGEND_COLLAPSED_KEY, collapsed ? '1' : '0')
+	} catch {
+		// localStorage can be disabled/full; the collapse state is non-essential, so ignore.
+	}
+}
+
 /**
- * The entity-fill "Colour by" setting the overlay uses. Fixed to `'hops'` for now; the live dropdown that lets
- * the user switch (and that defaults by step per ux.md — hops on steps 2–3, payment-state on steps 4–5) is Phase
- * C's legend panel (`tallysim-viewer-visual-legend`). That ticket threads the chosen value in here.
+ * The phase-1 "Colour by" options the legend header offers. Profile/Balance are **omitted** (not shown-and-broken):
+ * a phase-1 trace carries neither (`hasProfile`/`hasBalance` are always false), so offering them would colour by
+ * absent data. They join when a later-phase trace carries that channel.
  */
-const DEFAULT_COLOUR_BY: ColourBy = 'hops'
+const COLOUR_BY_OPTIONS: readonly (readonly [value: ColourBy, label: string])[] = [
+	['hops', 'Hops from payer'],
+	['payment-state', 'Payment state'],
+]
+
+/**
+ * Build the small palette-resolved colour **swatch** for one legend row. Pure (no controller state) and exported so
+ * the Help overlay (the sibling `tallysim-viewer-visual-legend`) draws the identical swatch. The colour conventions
+ * are authoritative in `graph/marks.ts` (`RING_SPECS` / `BADGE_FIELDS`), `replay/paint.ts`, and `app/theme.ts`.
+ */
+export function legendSwatch(row: LegendRow, palette: Palette): HTMLElement {
+	const swatch = document.createElement('span')
+	swatch.className = 'tsv-legend-swatch'
+	switch (row.channel) {
+		case 'entity-fill': {
+			swatch.style.background = fillSwatchColour(row.variant, palette)
+			break
+		}
+		case 'tally-colour': {
+			// Phase-1 carries only the `rejected` tally-colour row (the pruned fade).
+			swatch.style.background = palette.pruned
+			break
+		}
+		case 'entity-size': {
+			buildSizeSwatch(swatch, palette)
+			break
+		}
+		case 'tally-thickness': {
+			swatch.classList.add('tsv-legend-swatch-thickness')
+			swatch.style.background = palette.tallyResting
+			break
+		}
+		case 'tally-arrow': {
+			swatch.classList.add('tsv-legend-swatch-arrow')
+			swatch.textContent = '→'
+			swatch.style.color = palette.tallyResting
+			break
+		}
+		case 'entity-ring': {
+			buildRingSwatch(swatch, row.variant, palette)
+			break
+		}
+		case 'entity-badge': {
+			buildBadgeSwatch(swatch, row.variant, palette)
+			break
+		}
+	}
+	return swatch
+}
+
+/** entity-fill colour: the hop ramp (`hop-N` → `hopScale[N-1]`, `hop-6plus` → last), a payment state, or neutral. */
+function fillSwatchColour(variant: string | undefined, palette: Palette): string {
+	switch (variant) {
+		case 'promised': {
+			return palette.promised
+		}
+		case 'committed': {
+			return palette.committed
+		}
+		case 'voided': {
+			return palette.voidFlash
+		}
+		case 'unreached':
+		case undefined: {
+			return palette.node
+		}
+		default: {
+			// `profile-*` / `balance-*` never emit in phase-1 → `hopVariantIndex` returns undefined → neutral fallback.
+			const hop = hopVariantIndex(variant)
+			return hop === undefined ? palette.node : palette.hopScale[Math.min(hop, palette.hopScale.length - 1)]
+		}
+	}
+}
+
+/** `hop-1`..`hop-5` → the 0-based `hopScale` index; `hop-6plus` → 5; anything else → `undefined` (neutral fallback). */
+function hopVariantIndex(variant: string): number | undefined {
+	if (variant === 'hop-6plus') {
+		return 5
+	}
+	const match = /^hop-([1-5])$/.exec(variant)
+	return match === null ? undefined : Number(match[1]) - 1
+}
+
+/** entity-ring: a ringed circle told apart by border style (payer solid 3px / recipient double 3px / voter dashed 2px). */
+function buildRingSwatch(swatch: HTMLElement, variant: string | undefined, palette: Palette): void {
+	swatch.classList.add('tsv-legend-swatch-ring')
+	const spec: { style: 'solid' | 'double' | 'dashed'; widthPx: number } =
+		variant === 'recipient'
+			? { style: 'double', widthPx: 3 }
+			: variant === 'voter'
+				? { style: 'dashed', widthPx: 2 }
+				: { style: 'solid', widthPx: 3 } // payer (and any unknown)
+	swatch.style.borderStyle = spec.style
+	swatch.style.borderWidth = `${spec.widthPx}px`
+	swatch.style.borderColor = palette.roleRing
+}
+
+/** entity-badge: a glyph chip (background = badge colour, glyph text = surface) — the `marks.ts` `buildBadgeChips` idiom. */
+function buildBadgeSwatch(swatch: HTMLElement, variant: string | undefined, palette: Palette): void {
+	swatch.classList.add('tsv-legend-swatch-badge')
+	swatch.textContent = variant ?? ''
+	swatch.style.background =
+		variant === 'C'
+			? palette.committed
+			: variant === 'V'
+				? palette.voidFlash
+				: variant === '!'
+					? palette.equivocator
+					: variant === '↓'
+						? palette.pulled
+						: palette.node
+	swatch.style.color = palette.surface
+}
+
+/** entity-size: two neutral dots of different radius (size encodes tally count — there is no single hue). */
+function buildSizeSwatch(swatch: HTMLElement, palette: Palette): void {
+	swatch.classList.add('tsv-legend-swatch-size')
+	for (const cls of ['tsv-legend-dot-small', 'tsv-legend-dot-large']) {
+		const dot = document.createElement('span')
+		dot.className = `tsv-legend-dot ${cls}`
+		dot.style.background = palette.node
+		swatch.append(dot)
+	}
+}
 
 /** The resting narration line (before any event has happened at the current head). */
 const RESTING_NARRATION = 'Press Play, step, or drag the timeline to watch the payment.'
@@ -160,8 +304,9 @@ interface TransportRow {
  * A built-but-inert replay panel for the no-trace / sample-without-sessions path: a hint in the task-panel
  * `host`, and a visibly-disabled transport in the `bottomBar` region.
  */
-export function mountDisabledReplayControls(host: HTMLElement, bottomBar: HTMLElement): ReplayControls {
+export function mountDisabledReplayControls(host: HTMLElement, bottomBar: HTMLElement, legendHost: HTMLElement): ReplayControls {
 	host.textContent = ''
+	legendHost.textContent = '' // no payment loaded ⇒ no legend panel
 	const hint = document.createElement('div')
 	hint.className = 'tsv-replay tsv-replay-disabled'
 	const hintText = document.createElement('div')
@@ -270,6 +415,8 @@ function transportRow(): TransportRow {
 export function mountReplayControls(params: {
 	host: HTMLElement
 	bottomBar: HTMLElement
+	/** The bottom-left legend-panel host (a sibling of the graph cell — see `shell.ts`); the panel mounts into it. */
+	legendHost: HTMLElement
 	view: GraphView
 	index: TraceIndex
 	deanon: Deanonymiser
@@ -287,14 +434,14 @@ export function mountReplayControls(params: {
 	 */
 	autoplaySpeed?: number
 }): ReplayControls {
-	const { host, bottomBar, view, index, deanon, conditions, routeSource } = params
+	const { host, bottomBar, legendHost, view, index, deanon, conditions, routeSource } = params
 	let palette = params.palette
 
 	const sessions = index.sessions()
 	const rawBounds = index.timeBounds()
 	// No events (or no sessions) ⇒ nothing to replay; fall back to the disabled panel so the UI is consistent.
 	if (sessions.length === 0 || rawBounds === undefined) {
-		return mountDisabledReplayControls(host, bottomBar)
+		return mountDisabledReplayControls(host, bottomBar, legendHost)
 	}
 	// A non-optional alias so the nested rAF/seek closures see a narrowed `TimeBounds`, not `… | undefined`.
 	const bounds: TimeBounds = rawBounds
@@ -330,6 +477,11 @@ export function mountReplayControls(params: {
 	let rafId: number | undefined
 	let lastTs: number | undefined
 	let lastStepSignature = ''
+	// Legend-panel state: the user's "Colour by" override (undefined ⇒ follow the step default), the collapse state
+	// (remembered across reloads; default open), and a cheap signature to skip a per-frame rebuild when nothing changed.
+	let colourByOverride: ColourBy | undefined
+	let legendCollapsed = readLegendCollapsed()
+	let lastLegendSignature = ''
 
 	// Per-selection caches, rebuilt by onSelectionChanged on every session change. The initial values satisfy
 	// strict `let` typing before the first onSelectionChanged() call (which runs before any render).
@@ -371,6 +523,35 @@ export function mountReplayControls(params: {
 	eventLog.append(eventLogToggle, eventLogList)
 	bottomWrap.append(narrationLine, transport.container, eventLog)
 	bottomBar.append(bottomWrap)
+
+	// ── Legend panel DOM (bottom-left over the graph; its own collapse + a "Colour by" chooser in the header) ──
+	// NOTE: the legend opens on first visit from HERE because the camera gesture strip (the sibling
+	// `tallysim-viewer-inspector-camera`, ux.md's "one-time strip above the graph") is NOT landed yet. When it
+	// lands it must relocate ITS strip (not add a second) and the two coordinate for the bottom-left corner.
+	legendHost.textContent = ''
+	const legendPanel = document.createElement('div')
+	legendPanel.className = 'tsv-legend-panel'
+	const legendHeader = document.createElement('div')
+	legendHeader.className = 'tsv-legend-header'
+	const legendTitle = document.createElement('span')
+	legendTitle.className = 'tsv-legend-title'
+	legendTitle.textContent = 'Legend'
+	const legendSelect = document.createElement('select')
+	legendSelect.className = 'tsv-legend-colourby'
+	legendSelect.title = 'Choose what the entity fill colour means.'
+	for (const [value, label] of COLOUR_BY_OPTIONS) {
+		const option = document.createElement('option')
+		option.value = value
+		option.textContent = label
+		legendSelect.append(option)
+	}
+	const legendCollapse = document.createElement('button')
+	legendCollapse.className = 'tsv-legend-collapse'
+	legendHeader.append(legendTitle, legendSelect, legendCollapse)
+	const legendRows = document.createElement('div')
+	legendRows.className = 'tsv-legend-rows'
+	legendPanel.append(legendHeader, legendRows)
+	legendHost.append(legendPanel)
 
 	function timelineFor(code: string): Timeline {
 		// Every session code in `sessions` was put in the map above, so this is always defined.
@@ -439,7 +620,7 @@ export function mountReplayControls(params: {
 	}
 
 	/** Build the overlay for the current time (the selected session's spread + settlement, honouring any isolate). */
-	function computeOverlay(): ReplayOverlay {
+	function computeOverlay(currentStep: StepId): ReplayOverlay {
 		const time = playback.currentTime
 		const active = timelineFor(selected).deriveActiveSet(time)
 		const query = index.queryFor(selected)
@@ -448,8 +629,8 @@ export function mountReplayControls(params: {
 			sleeping: conditions.sleeping,
 			late: conditions.late,
 			palette,
-			// The entity fill: hops from the payer (the live dropdown that switches this is Phase C — see above).
-			colourBy: DEFAULT_COLOUR_BY,
+			// The entity fill follows the legend's "Colour by" setting (an explicit override, else the step default).
+			colourBy: effectiveColourBy(currentStep),
 			hops: selectedHops,
 			payer: query?.from,
 			recipient: query?.to,
@@ -461,16 +642,87 @@ export function mountReplayControls(params: {
 		})
 	}
 
-	/** Repaint the graph overlay and refresh the transport readout, step panel, and bottom bar for the current time. */
+	/** Repaint the graph overlay and refresh the transport readout, step panel, legend, and bottom bar for the time. */
 	function renderFrame(): void {
-		// NOTE: the selected session's active set is derived twice per frame — once in computeOverlay and once in
-		// buildStepModel (O(events) ×2 per frame). Fine for planned trace sizes; if a large trace ever makes play
-		// stutter, derive the selected set once here and thread it into both.
-		view.setReplayOverlay(computeOverlay())
+		// Derive the step model ONCE here and thread its step into both paint (colour-by default) and the legend, so
+		// the three parts agree on the current step from one derivation.
+		// NOTE: the selected session's active set is still derived THRICE per frame — in computeOverlay, in
+		// buildStepModel (here), and in renderLegend's deriveLegendChannels (O(events) ×3). Fine for planned trace
+		// sizes; if a large trace ever makes play stutter, derive the active set once here and thread it into all three.
+		const query = index.queryFor(selected)
+		const model = query === undefined ? undefined : buildStepModel(query)
+		const step: StepId = model?.current ?? 1
+		view.setReplayOverlay(computeOverlay(step))
 		transport.scrub.value = String(Math.round(progressFraction(playback.currentTime, bounds) * SCRUB_TICKS))
 		transport.time.textContent = `t = ${Math.round(playback.currentTime)} / ${Math.round(bounds.max)}`
-		refreshSteps()
+		if (model !== undefined) {
+			refreshSteps(model)
+			renderLegend(step)
+		}
 		renderBottomFrame()
+	}
+
+	/** The effective "Colour by": an explicit legend override, else the step default (hops on 1–3, payment-state on 4–5). */
+	function effectiveColourBy(step: StepId): ColourBy {
+		return colourByOverride ?? (step <= 3 ? 'hops' : 'payment-state')
+	}
+
+	/**
+	 * Distil the {@link LegendChannels} flags from the selected session's derived state at the current head — which
+	 * encodings are live right now. Phase-1 carries no profile/balance data, so those two are always false; every
+	 * other flag flips true the moment its first event has landed by the current time (and then stays, because the
+	 * active set is recomputed from every event ≤ t).
+	 */
+	function deriveLegendChannels(): LegendChannels {
+		const active = timelineFor(selected).deriveActiveSet(playback.currentTime)
+		const consensus = active.consensus
+		return {
+			hasProfile: false,
+			hasBalance: false,
+			hasVoters: consensus?.voters.some((v) => v.role === 'participant' && v.node !== undefined) ?? false,
+			rejected: active.pruned.length > 0,
+			promised: consensus !== undefined && (consensus.nodes.length > 0 || consensus.edges.length > 0),
+			committed: consensus?.decision === 'commit',
+			voided: consensus?.decision === 'void',
+			votedCommit: consensus?.voters.some((v) => v.vote === 'C') ?? false,
+			votedNoCommit: consensus?.voters.some((v) => v.vote === 'NC') ?? false,
+			equivocated: (consensus?.equivocators.length ?? 0) > 0,
+			pulled: (consensus?.pulled.length ?? 0) > 0,
+		}
+	}
+
+	/** Apply the collapse state to the legend panel + refresh the collapse toggle glyph and its title hint. */
+	function applyLegendCollapsed(): void {
+		legendPanel.classList.toggle('tsv-legend-collapsed', legendCollapsed)
+		legendCollapse.textContent = legendCollapsed ? '▸' : '▾'
+		legendCollapse.title = legendCollapsed ? 'Expand the legend.' : 'Collapse the legend.'
+	}
+
+	/**
+	 * Re-render the live legend rows for the current step + head. Gated by a cheap signature (the rows, the colour-by,
+	 * the collapse state) so a frame that changes none of them does no DOM work — and so the panel never flickers as
+	 * play advances. Reads the live `palette` closure var, so a theme switch (which resets the signature) repaints.
+	 * The rows stay built while collapsed (CSS hides them), so expanding needs no rebuild.
+	 */
+	function renderLegend(step: StepId): void {
+		const colourBy = effectiveColourBy(step)
+		const rows = deriveLegend({ step, colourBy, channels: deriveLegendChannels() })
+		const signature = JSON.stringify({ rows, colourBy, legendCollapsed })
+		if (signature === lastLegendSignature) {
+			return
+		}
+		lastLegendSignature = signature
+		legendSelect.value = colourBy
+		legendRows.textContent = ''
+		for (const row of rows) {
+			const item = document.createElement('div')
+			item.className = 'tsv-legend-row'
+			const label = document.createElement('span')
+			label.className = 'tsv-legend-label'
+			label.textContent = row.label
+			item.append(legendSwatch(row, palette), label)
+			legendRows.append(item)
+		}
 	}
 
 	/** Per-frame bottom-bar update: the narration line and the event-log current-event highlight. */
@@ -547,13 +799,8 @@ export function mountReplayControls(params: {
 		})
 	}
 
-	/** Re-derive the step model; rebuild the panel DOM only when the model or the open step changes (not every frame). */
-	function refreshSteps(): void {
-		const query = index.queryFor(selected)
-		if (query === undefined) {
-			return // defensive: `selected` is always a header session, so this never fires.
-		}
-		const model = buildStepModel(query)
+	/** Rebuild the step panel DOM only when the model or the open step changes (not every frame); the model is derived in `renderFrame`. */
+	function refreshSteps(model: PaymentStepModel): void {
 		// The model is plain data; stringify it with the few UI bits that affect rendering (which step is open, the
 		// isolate toggle, the selected session) for a cheap change check — the same pattern the found panel used.
 		// NOTE: re-stringifies the whole step model every frame; trivial for the five fixed steps, but if the model
@@ -867,7 +1114,10 @@ export function mountReplayControls(params: {
 	function toggleStep(id: StepId, forceOpen = false): void {
 		expandedStep = !forceOpen && expandedStep === id ? undefined : id
 		lastStepSignature = '' // force the list to rebuild
-		refreshSteps()
+		const query = index.queryFor(selected)
+		if (query !== undefined) {
+			refreshSteps(buildStepModel(query))
+		}
 	}
 
 	/** Switch the studied payment (step-1 pick): rebind that session's timeline, reset isolate + open state cleanly. */
@@ -967,8 +1217,20 @@ export function mountReplayControls(params: {
 		logCollapsed = !logCollapsed
 		applyLogCollapsed()
 	})
+	// Legend "Colour by" chooser: an explicit override that also drives the graph fill (via `renderFrame` → paint).
+	legendSelect.addEventListener('change', () => {
+		colourByOverride = legendSelect.value as ColourBy
+		renderFrame()
+	})
+	// Legend collapse toggle: hide the rows (and the chooser) but keep them built; remembered across reloads.
+	legendCollapse.addEventListener('click', () => {
+		legendCollapsed = !legendCollapsed
+		storeLegendCollapsed(legendCollapsed)
+		applyLegendCollapsed()
+	})
 
 	onSelectionChanged() // build the bottom bar for the initial session
+	applyLegendCollapsed() // reflect the remembered collapse state before the first legend render
 	renderFrame() // initial paint at t = min (clean empty)
 	if (params.autoplay === true) {
 		// A finished live run — or a sample loaded from the start card — plays itself from t = min (the plain
@@ -988,6 +1250,9 @@ export function mountReplayControls(params: {
 	return {
 		setPalette(next: Palette): void {
 			palette = next
+			// The legend signature does not change on a theme switch (same rows), so force it to repaint in the new
+			// palette — the same force-repaint idiom `toggleLiftIsolate` uses for the step panel.
+			lastLegendSignature = ''
 			renderFrame()
 		},
 		destroy(): void {
@@ -995,6 +1260,7 @@ export function mountReplayControls(params: {
 			view.setReplayOverlay(undefined)
 			wrap.remove()
 			bottomWrap.remove()
+			legendPanel.remove() // the host is shared across mounts, so remove only the panel
 		},
 	}
 }

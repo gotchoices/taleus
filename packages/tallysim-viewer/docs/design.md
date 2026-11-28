@@ -255,6 +255,17 @@ per iteration — too heavy for the main thread at thousands of nodes. So:
   remaining transitional homes carry a seam comment naming the later ticket that relocates them (the Find-entity
   box moves to the graph toolbar; `tallysim-viewer-inspector-camera` fills the inspector). **Experiments** keeps
   its own two-region layout (sweep pickers + chart).
+- **Legend panel** (over the graph, bottom-left): a small panel `replay/controls.ts` drives off the same clock,
+  listing **only the encodings currently on screen** — the rows `core/legend.ts`'s `deriveLegend` returns for the
+  current step + head, re-derived each frame, so they come and go as the payment moves from search to settlement
+  (a cheap signature skips the rebuild on a frame that changes nothing). Each row's colour is resolved from the
+  active palette by its channel + variant (a theme switch repaints the swatches with no layout recompute). The
+  header carries a **Colour by** chooser (Hops from payer / Payment state — profile/balance omitted while a
+  phase-1 trace carries neither) that also drives the graph's entity fill, and a collapse toggle whose state is
+  remembered in `localStorage` (default open). The panel is a **sibling of the graph** (a child of `graphLayout`
+  in the `graph` grid cell), never a child of the renderer host, so `teardown()`'s `graph.textContent = ''` cannot
+  wipe it. It shares the bottom-left corner with the camera hint until `tallysim-viewer-inspector-camera` relocates
+  that gesture strip above the graph.
 - **Empty↔loaded chrome (`showView`).** Before a world is loaded the shell is in the **empty** state: the graph
   layout collapses to a single column (a `tsv-empty` class hides the task panel, inspector and bottom bar), the
   top bar hides the Save menu (nothing to save yet) but keeps Open / mode tabs / Help / theme — the **Experiments**
@@ -328,7 +339,7 @@ the browser.
 | `clock.ts` | The pure rAF-clock math: `advanceClock`, `clampToBounds`, `progressFraction`, `timeAtFraction`. | jest |
 | `routes.ts` | Pure found-route reconstruction + the explicit `SessionFoundState` classifier. | jest |
 | `paint.ts` | Pure `ActiveSet` + hop model + conditions + consensus + isolate → a plain `ReplayOverlay` (hop-ramp fill gated by `colourBy`, per-node role ring + vote badges, pruned fade, consensus/payment-state layer). No sigma. | jest |
-| `controls.ts` | The single replay controller: the rAF clock + the two regions it drives — the task-panel **five-step walkthrough** (a thin DOM over `core/steps.ts`), and the **bottom bar** (narration line, `[|<] [<] [Play] [>] [>|]` + speed transport, phase-segmented timeline, collapsible event log). Binds `core/narration.ts` + `core/phases.ts`. Browser-only. | build + manual |
+| `controls.ts` | The single replay controller: the rAF clock + the three regions it drives — the task-panel **five-step walkthrough** (a thin DOM over `core/steps.ts`), the **bottom bar** (narration line, `[|<] [<] [Play] [>] [>|]` + speed transport, phase-segmented timeline, collapsible event log), and the bottom-left **legend panel** (the live-row set from `core/legend.ts`, colour resolved from the palette). Binds `core/narration.ts` + `core/phases.ts`. Browser-only. | build + manual |
 
 ### One clock, one seek path
 
@@ -336,8 +347,9 @@ the browser.
 candidates, found-plan markers) from a `currentTime` by **recomputing from every event with `time ≤ t`**.
 `clock.ts` is the other pure half — given the wall-clock delta between two frames and the speed, it computes
 the next head time. `controls.ts` is the only browser piece: each `requestAnimationFrame` tick it advances the
-clock, seeks the reducer, builds the overlay (`paint.ts`), hands it to the renderer, and re-renders the bottom
-bar (the narration line via `headEvent` + `narrate`, the event-log current-event highlight). Scrubbing — and
+clock, seeks the reducer, builds the overlay (`paint.ts`), hands it to the renderer, re-renders the bottom
+bar (the narration line via `headEvent` + `narrate`, the event-log current-event highlight), and re-renders the
+bottom-left legend panel (the live-row set for the current step + head). Scrubbing — and
 stepping by message (`Timeline.eventTimes`), jumping by phase (`core/phases.ts` `nextPhaseBoundary` /
 `prevPhaseBoundary`), or clicking an event-log line — all feed the *same* seek path (a direct time, not a delta),
 so backward motion is as correct as forward play: there is no incremental cursor to rewind. The phase-segmented

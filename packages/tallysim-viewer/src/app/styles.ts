@@ -208,7 +208,8 @@ html, body, #app {
 
 #tsv-graph-layout.tsv-empty #tsv-task-panel,
 #tsv-graph-layout.tsv-empty #tsv-inspector,
-#tsv-graph-layout.tsv-empty #tsv-bottombar {
+#tsv-graph-layout.tsv-empty #tsv-bottombar,
+#tsv-graph-layout.tsv-empty #tsv-legend-host {
 	display: none;
 }
 
@@ -1217,5 +1218,155 @@ html, body, #app {
 #tsv-app .tsv-eventlog-line.tsv-eventlog-current {
 	color: var(--tsv-text);
 	border-color: var(--tsv-text);
+}
+
+/* ── Legend panel (controls.ts; bottom-left over the graph, its own collapse + "Colour by" chooser) ── */
+/* NOTE: the host shares the bottom-LEFT corner with .tsv-camera-hint (z-index 5, same corner) and sits above the
+   mark layer (z 4). Its z-index 6 keeps the panel's <select> + collapse clickable. The camera CONTROLS cluster is
+   bottom-RIGHT, so no overlap there. Until tallysim-viewer-inspector-camera relocates its gesture strip "above the
+   graph", the legend (bottom: .75rem) and the camera-hint share this corner — bump the legend's bottom offset if
+   they ever collide. The host passes pointer events through; only the panel itself (pointer-events: auto) catches it. */
+#tsv-legend-host {
+	grid-area: graph;
+	position: relative;
+	pointer-events: none;
+	z-index: 6;
+	overflow: hidden;
+}
+
+.tsv-legend-panel {
+	position: absolute;
+	left: 0.75rem;
+	bottom: 0.75rem;
+	pointer-events: auto;
+	max-width: 15rem;
+	max-height: 60%;
+	overflow-y: auto;
+	background: var(--tsv-surface);
+	color: var(--tsv-text);
+	border: 1px solid var(--tsv-border);
+	border-radius: 6px;
+	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+	font-size: 0.8rem;
+}
+
+.tsv-legend-header {
+	display: flex;
+	align-items: center;
+	gap: 0.4rem;
+	padding: 0.4rem 0.5rem;
+	border-bottom: 1px solid var(--tsv-border);
+}
+
+.tsv-legend-title {
+	font-size: 0.75rem;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	color: var(--tsv-text-secondary);
+	margin-right: auto;
+}
+
+#tsv-app .tsv-legend-colourby {
+	padding: 0.15rem 0.3rem;
+	font-size: 0.75rem;
+	max-width: 8rem;
+}
+
+#tsv-app .tsv-legend-collapse {
+	min-width: 1.5rem;
+	padding: 0.1rem 0.35rem;
+	line-height: 1.2;
+}
+
+.tsv-legend-rows {
+	display: flex;
+	flex-direction: column;
+	gap: 0.25rem;
+	padding: 0.4rem 0.5rem;
+}
+
+.tsv-legend-row {
+	display: flex;
+	align-items: center;
+	gap: 0.4rem;
+}
+
+.tsv-legend-label {
+	color: var(--tsv-text);
+	line-height: 1.3;
+}
+
+/* Collapsed: hide the rows and the chooser (kept built), and drop the header's divider. */
+.tsv-legend-panel.tsv-legend-collapsed .tsv-legend-rows,
+.tsv-legend-panel.tsv-legend-collapsed .tsv-legend-colourby {
+	display: none;
+}
+
+.tsv-legend-panel.tsv-legend-collapsed .tsv-legend-header {
+	border-bottom: none;
+}
+
+/* The base swatch: a small filled rounded rect. entity-fill / tally-colour just set a background inline. The
+   modifier classes below are defined AFTER the base, so at equal specificity their source order wins. */
+.tsv-legend-swatch {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: 0 0 auto;
+	width: 16px;
+	height: 12px;
+	border-radius: 2px;
+}
+
+/* entity-ring: an outline-only circle; its border (style/width/colour) is set inline per role. */
+.tsv-legend-swatch-ring {
+	width: 14px;
+	height: 14px;
+	border-radius: 50%;
+	background: transparent;
+}
+
+/* entity-badge: a glyph chip (the marks.ts .tsv-mark-badge idiom); background + glyph colour set inline. */
+.tsv-legend-swatch-badge {
+	width: 12px;
+	height: 12px;
+	border-radius: 3px;
+	font-size: 9px;
+	line-height: 12px;
+	font-weight: 600;
+}
+
+/* entity-size: two neutral dots of different radius (no single hue). */
+.tsv-legend-swatch-size {
+	gap: 2px;
+	background: transparent;
+}
+
+.tsv-legend-dot {
+	display: inline-block;
+	border-radius: 50%;
+}
+
+.tsv-legend-dot-small {
+	width: 5px;
+	height: 5px;
+}
+
+.tsv-legend-dot-large {
+	width: 9px;
+	height: 9px;
+}
+
+/* tally-thickness: a thick capacity bar (background set inline). */
+.tsv-legend-swatch-thickness {
+	height: 6px;
+	border-radius: 3px;
+}
+
+/* tally-arrow: a stock→foil arrow glyph (colour set inline). */
+.tsv-legend-swatch-arrow {
+	background: transparent;
+	font-size: 0.85rem;
+	font-weight: 700;
 }
 `
