@@ -14,8 +14,9 @@
  * **graph** (centre), a collapsible **inspector** (right, 320px), and a full-width **bottom bar** under the
  * three. The bottom bar holds the replay transport (narration line, play/step/phase-jump/speed controls, the
  * phase-segmented timeline, and the collapsible event log — all built by `replay/controls.ts`). In this phase
- * the task panel transitionally houses the network summary, the Find-entity box and the replay session picker +
- * found-routes list (the controller drives both the task-panel section and the bottom bar off one clock); the
+ * the task panel houses the network summary and the five-step payment walkthrough (whose step 1 is the
+ * recorded-payment picker; the controller drives both the task-panel section and the bottom bar off one clock).
+ * The Find-entity box now lives in the top-left view toolbar, not here (see `toolbar`); the
  * inspector shows the replay controller's pinned entity/tally details (`core/inspector.ts`), or a neutral empty
  * state when nothing is pinned. Before a world is loaded the graph region instead shows a **start card**
  * (an empty-state overlay) and the chrome collapses to it — see {@link showView}. Each transitional home carries
@@ -641,7 +642,7 @@ export function mountShell(root: HTMLElement): void {
 	state.replay = mountDisabledReplayControls(replayHost, bottomBar, legendHost, inspectorBody)
 
 	// Live-run form: kept mounted but hidden in phase 1 (the viewer is replay-only; no simulation service yet).
-	// Seam: `tallysim-viewer-samples-open` reveals this from the start card's "Build a network and pay" option.
+	// The start card's "Build a network and pay" option reveals it via `showView('build')`.
 	const liveSubPanel = el('div', 'tsv-source-live')
 	liveSubPanel.style.display = 'none'
 	taskPanel.append(liveSubPanel)
