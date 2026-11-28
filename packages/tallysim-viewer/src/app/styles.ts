@@ -197,6 +197,116 @@ html, body, #app {
 	background: var(--tsv-page);
 }
 
+/* ── Empty state (start card) ── */
+/* No world loaded: the grid collapses to the single graph cell; task/inspector/bottom are hidden. The start card
+   is a sibling that shares that cell (grid-area: graph) and covers the empty graph with its own background. */
+#tsv-graph-layout.tsv-empty {
+	grid-template-columns: 1fr;
+	grid-template-rows: 1fr;
+	grid-template-areas: "graph";
+}
+
+#tsv-graph-layout.tsv-empty #tsv-task-panel,
+#tsv-graph-layout.tsv-empty #tsv-inspector,
+#tsv-graph-layout.tsv-empty #tsv-bottombar {
+	display: none;
+}
+
+#tsv-start-card {
+	grid-area: graph;
+	z-index: 10;
+	overflow-y: auto;
+	background: var(--tsv-page);
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 1.5rem;
+	padding: 2rem;
+	text-align: center;
+}
+
+.tsv-start-headline {
+	font-size: 1.1rem;
+	color: var(--tsv-text);
+	margin: 0;
+	max-width: 42rem;
+}
+
+.tsv-start-cards {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 1rem;
+}
+
+#tsv-app .tsv-start-choice {
+	display: flex;
+	flex-direction: column;
+	gap: 0.35rem;
+	width: 15rem;
+	min-height: 6rem;
+	padding: 1rem;
+	text-align: left;
+	border-radius: 6px;
+}
+
+.tsv-start-choice-title {
+	font-weight: 600;
+	font-size: 0.95rem;
+}
+
+.tsv-start-choice-blurb {
+	font-size: 0.8rem;
+	color: var(--tsv-text-secondary);
+}
+
+/* On the filled primary card, the blurb rides the inverted text colour so it stays legible. */
+#tsv-app .tsv-start-choice.tsv-primary .tsv-start-choice-blurb {
+	color: var(--tsv-surface);
+	opacity: 0.85;
+}
+
+.tsv-start-more {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: center;
+	gap: 0.4rem 0.75rem;
+	max-width: 42rem;
+	font-size: 0.85rem;
+	color: var(--tsv-text-secondary);
+}
+
+.tsv-start-more-label {
+	font-weight: 600;
+}
+
+#tsv-app .tsv-start-link {
+	border: 1px solid transparent;
+	background: transparent;
+	padding: 0.1rem 0.3rem;
+	color: var(--tsv-text);
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+
+#tsv-app .tsv-start-link:not(:disabled):hover {
+	color: var(--tsv-text-secondary);
+	border-color: transparent;
+}
+
+#tsv-app .tsv-start-link:disabled {
+	text-decoration: none;
+	color: var(--tsv-text-secondary);
+}
+
+.tsv-start-drophint {
+	font-size: 0.85rem;
+	color: var(--tsv-text-secondary);
+	margin: 0;
+}
+
 /* ── Experiments layout (its own panel + chart, not the five-region grid) ── */
 #tsv-experiments-layout {
 	display: flex;
@@ -346,6 +456,11 @@ html, body, #app {
 	font-size: 0.8rem;
 	color: var(--tsv-text-secondary);
 	padding: 0 0.6rem 0.3rem 1.1rem;
+}
+
+/* Submenu child action items (Open ▸ Samples) sit indented under their subhead. */
+#tsv-app .tsv-menu-subitem {
+	padding-left: 1.1rem;
 }
 
 /* ── Help overlay ── */

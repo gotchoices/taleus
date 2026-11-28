@@ -191,18 +191,33 @@ per iteration — too heavy for the main thread at thousands of nodes. So:
 - **Five-region graph layout** (graph modes only): a CSS grid of a **task panel** (left, 300px), the **graph**
   (centre), a collapsible **inspector** (right, 320px; its collapsed state is remembered in `localStorage`, same
   pattern as `theme.ts`), and a full-width **bottom bar** under the three. In phase 1 the task panel
-  transitionally houses the network summary, the Find-entity box, the replay transport and the (transitional)
-  Load-sample button; the inspector and bottom bar are genuinely-empty slots. Each transitional home carries a
-  seam comment naming the later ticket that fills/relocates it (`tallysim-viewer-task-bottom`,
-  `tallysim-viewer-inspector-camera`, `tallysim-viewer-samples-open`). **Experiments** keeps its own two-region
-  layout (sweep pickers + chart).
+  transitionally houses the network summary, the Find-entity box and the replay transport; the inspector and
+  bottom bar are genuinely-empty slots. Each transitional home carries a seam comment naming the later ticket
+  that fills/relocates it (`tallysim-viewer-task-bottom`, `tallysim-viewer-inspector-camera`). **Experiments**
+  keeps its own two-region layout (sweep pickers + chart).
+- **Empty↔loaded chrome (`showView`).** Before a world is loaded the shell is in the **empty** state: the graph
+  layout collapses to a single column (a `tsv-empty` class hides the task panel, inspector and bottom bar), the
+  top bar shows only Open / Help / theme (Save menu and mode tabs hidden), and a **start card** overlays the
+  graph region. The start card is a **sibling of the graph** (a child of `graphLayout` in the `graph` grid cell),
+  never a child of the renderer host, so `teardown()`'s `graph.textContent = ''` cannot remove it. It offers three
+  choices — **Watch a sample payment** (the one primary; loads the commit sample), **Build a network and pay**
+  (reveals the retained live form, the `build` state), **Open a file** (the file picker) — plus a More-samples
+  line (void / no-path / large enabled; the not-yet-built ones disabled with a why-hint) and a drop hint (the
+  drop handler itself is `tallysim-viewer-drop-open`). A successful load switches to the `trace` state (the full
+  chrome); the live form shows only in `build`.
 - **Open / load.** Open ▸ Choose file(s)… triggers a hidden file input; the picked file is read as text, threaded
   with its **name** into `loadTraceText(fileName, text)`, and handed to `indexTrace` (wrapping `parseTrace`)
   inside a `try/catch`. A version/format error surfaces in a **banner** under the top bar, by file name, never
-  the console — and because parsing happens **before** any teardown, a bad file leaves the prior view intact. A
-  transitional "Load sample" button still materialises a ~3000-entity scale-free network in-page
-  (`sample-network.ts`); `tallysim-viewer-samples-open` removes it. Either way the shell tears down any prior
-  view/worker, builds the graph, mounts the renderer, and starts the seeded layout with `network.meta.seed`.
+  the console — and because parsing happens **before** any teardown, a bad file leaves the prior view intact. The
+  shell tears down any prior view/worker, builds the graph, mounts the renderer, and starts the seeded layout with
+  `network.meta.seed`.
+- **Bundled samples.** The start card and Open ▸ Samples load the four bundled traces in `public/samples/`
+  (commit, void, no-path, large). Under `base: './'` those files are copied to the `dist/` root, so the shell
+  fetches each with a URL **relative to the current document** — `new URL('samples/' + file, document.baseURI)` —
+  which keeps a `dist/` served from any subpath working (a leading-slash URL would break a subfolder deploy). The
+  fetched text flows through the same `loadTraceText` path a chosen file uses. Only the commit sample autoplays
+  (slow); the rest load paused. The old in-page 3,000-entity `sample-network.ts` (a no-payment network for the
+  removed "Load sample" button) is gone.
 - **Save.** The shell holds two closures — `saveOutput` and `saveNetwork` — and the Save menu enables Network /
   Output iff the matching closure is set (disabled otherwise, with a reason). A loaded trace sets `saveOutput` to
   re-emit its exact text (Save ▸ Output) and has no live network. The **live tier** reports both saveables
@@ -218,9 +233,9 @@ per iteration — too heavy for the main thread at thousands of nodes. So:
   fills it with the controls table + legend, and `tallysim-viewer-inspector-camera` adds the page-wide `?`/`Esc`
   keys.
 - **One-primary-button rule.** A shell-level `setPrimary` clears the filled `.tsv-primary` style from every other
-  button and sets it on one — so exactly one primary action is ever visible. Phase 1 marks the transitional Load
-  sample button; the start-card primary arrives with `tallysim-viewer-samples-open`. House rule: every control
-  has a `title`; every disabled control's `title` says why and what enables it.
+  button and sets it on one — so exactly one primary action is ever visible. In the empty state the start card's
+  "Watch a sample payment" is the one primary. House rule: every control has a `title`; every disabled control's
+  `title` says why and what enables it.
 - **Search** highlights and centres a node by the entity id typed (a `false` return shows a "not found" hint).
 - **Theme** toggles light/dark: `storeTheme` + chrome CSS variables + the renderer's `setPalette` — **no layout
   recompute**, because positions are theme-independent.
@@ -550,7 +565,7 @@ Settled here so the rendering tickets do not re-litigate it.
   The renderer (`render.ts`), the replay transport (`replay/controls.ts`), the sweeps chart + view
   (`sweeps/{chart,view}.ts`) and the shell (`app/**`) are **browser-only** (WebGL, `document`,
   `requestAnimationFrame`, a Web Worker); their gate is the build plus a manual interactivity check (`yarn dev` →
-  "Load sample" → pan/zoom/hover/search; load a trace via Open ▸ Choose file(s)… → play / scrub / hover a pruned
+  start card **Watch a sample payment** → pan/zoom/hover/search; Open ▸ Samples / Choose file(s)… → play / scrub / hover a pruned
   edge / toggle colour-by-payment / select a found path; switch to the **Experiments** tab → "Load sample sweep"
   or a file → change the x / metric / sub-field / series-by pickers; confirm the same sweep loaded from `.jsonl`
   vs `.csv` draws the same lines), not jest.

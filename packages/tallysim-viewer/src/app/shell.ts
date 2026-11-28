@@ -12,21 +12,22 @@
  * ── Five-region layout (graph modes) ─────────────────────────────────────────────────────────────────
  * One payment (and, later, Long run) use a CSS grid of five regions: a **task panel** (left, 300px), the
  * **graph** (centre), a collapsible **inspector** (right, 320px), and a full-width **bottom bar** under the
- * three. In this phase the task panel transitionally houses the network summary, the Find-entity box, the
- * replay transport and the (transitional) Load-sample button; the inspector and bottom bar are genuinely-empty
- * slots. Each transitional home carries a seam comment naming the later ticket that replaces it. **Experiments**
+ * three. In this phase the task panel transitionally houses the network summary, the Find-entity box and the
+ * replay transport; the inspector and bottom bar are genuinely-empty slots. Before a world is loaded the graph
+ * region instead shows a **start card** (an empty-state overlay) and the chrome collapses to it — see {@link
+ * showView}. Each transitional home carries a seam comment naming the later ticket that replaces it. **Experiments**
  * keeps its own two-region layout (sweep pickers + chart) — only the graph modes use the five-region grid.
  *
  * ── The one-primary-button rule + title-hint house rule ──────────────────────────────────────────────
  * Exactly one **primary button** (filled `.tsv-primary` style) is visible at any time — the next sensible
  * action — set via {@link setPrimary}, which clears the class from every other button first. House rule: every
- * control has a `title`; every disabled control's `title` says why and what enables it. (This ticket lays the
- * structural half; the start-card primary arrives with the samples-open ticket.)
+ * control has a `title`; every disabled control's `title` says why and what enables it. In the empty state the
+ * start card's "Watch a sample payment" is the one primary.
  *
  * ── The live-run tier in phase 1 ─────────────────────────────────────────────────────────────────────
  * The viewer is replay-only in phase 1 — there is no live simulation service yet. The in-browser live-run form
- * is retained but kept **mounted and hidden**; the samples-open ticket reveals it from the start card's "Build a
- * network and pay" option. Save ▸ Output and Save ▸ Network route through the top-bar Save menu: the shell holds
+ * is retained but kept **mounted and hidden**; the start card's "Build a network and pay" option reveals it via
+ * {@link showView}. Save ▸ Output and Save ▸ Network route through the top-bar Save menu: the shell holds
  * two closures the writers set — a loaded trace re-emits itself, and the live tier reports its saveable output /
  * network via the {@link LiveRunHost} `setSaveableOutput` / `setSaveableNetwork` callbacks.
  *
@@ -48,7 +49,6 @@ import { runLayout, type LayoutController } from '../graph/layout.js'
 import { mountDisabledReplayControls, mountReplayControls, type ReplayControls } from '../replay/controls.js'
 import { mountLiveControls, type LiveControls, type LiveRunHost } from '../live/controls.js'
 import { mountSweepView, type SweepView } from '../sweeps/view.js'
-import { sampleNetwork } from './sample-network.js'
 import { SHELL_CSS } from './styles.js'
 import { initialTheme, paletteFor, storeTheme, type Palette, type ThemeName } from './theme.js'
 import { downloadNdjson } from '../download.js'
@@ -68,6 +68,12 @@ interface TraceContext {
 	conditions: ReturnType<typeof compileConditions>
 }
 
+/** Load options: the start card autoplays the commit sample slowly; a plain file load leaves it paused. */
+interface LoadOpts {
+	autoplay?: boolean
+	autoplaySpeed?: number
+}
+
 /** The viewer's modes. Only One payment and Experiments are reachable in phase 1 (Long run needs trading). */
 type ViewMode = 'one-payment' | 'long-run' | 'experiments'
 
@@ -83,16 +89,50 @@ interface ShellState {
 /** The `localStorage` key remembering whether the inspector region is collapsed (same pattern as `theme.ts`). */
 const INSPECTOR_KEY = 'tallysim-viewer:inspector-collapsed'
 
-/** One entry in a dropdown menu: an action button, or a submenu header shown with an empty-placeholder note. */
-type MenuItemSpec =
-	| { kind: 'action'; label: string; title: string; disabled?: boolean; run?: () => void }
-	| { kind: 'submenu'; label: string; title: string; emptyNote: string }
+/** A plain action entry in a dropdown menu (a clickable button). */
+type ActionItemSpec = { kind: 'action'; label: string; title: string; disabled?: boolean; run?: () => void }
+
+/**
+ * One entry in a dropdown menu: an {@link ActionItemSpec} button, or a submenu header. A submenu with `items`
+ * lists them as indented child actions (Open ▸ Samples); with none it shows the `emptyNote` placeholder.
+ */
+type MenuItemSpec = ActionItemSpec | { kind: 'submenu'; label: string; title: string; emptyNote: string; items?: readonly ActionItemSpec[] }
 
 /** A mounted dropdown menu — the container (trigger + popup) and a `close()` the shared dismiss listener calls. */
 interface MenuHandle {
 	container: HTMLDivElement
 	close(): void
 }
+
+/** A bundled sample payment: its file under `public/samples/`, its label, a one-line pitch, and whether it autoplays. */
+interface SampleSpec {
+	file: string
+	label: string
+	blurb: string
+	/** Only the headline commit sample autoplays from a card; the rest (large especially) load paused. */
+	autoplay?: boolean
+}
+
+/**
+ * The bundled samples that have trace files today (`public/samples/`). The start card and Open ▸ Samples offer
+ * this same set; the other entries named in ux.md ("A voter signs both ways", "A long run") join as their phases
+ * land and show disabled on the start card until then.
+ */
+const SAMPLES: Record<'commit' | 'void' | 'noPath' | 'large', SampleSpec> = {
+	commit: { file: 'commit.trace.ndjson', label: 'Watch a sample payment', blurb: '30 entities. One payment is found and settles.', autoplay: true },
+	void: { file: 'void.trace.ndjson', label: 'A payment that is voided', blurb: 'A refuser on the path voids the payment.' },
+	noPath: { file: 'no-path.trace.ndjson', label: 'No path exists', blurb: 'The search is depth-limited; no route is found.' },
+	large: { file: 'large.trace.ndjson', label: '2,000 entities', blurb: 'The same payment lost in a crowd; fit to it.' },
+}
+
+/**
+ * The speed the commit sample autoplays at from its card — the slowest the picker offers (0.25×), a deliberately
+ * conservative value. NOTE: the bundled traces currently emit every event at `time: 0` (a synchronous sim with no
+ * latency), so their time span is zero and autoplay auto-pauses at once — it is a visible no-op on today's samples.
+ * The wiring is still correct and will animate (ux.md's "whole payment in ~20 s") the moment a trace carries real
+ * per-event times; the exact multiplier cannot be tuned against zero-span data. See docs/ux.md § First use.
+ */
+const AUTOPLAY_SPEED = 0.25
 
 /** Create a styled element with an id, in one call. */
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, id?: string): HTMLElementTagNameMap[K] {
@@ -139,6 +179,20 @@ function panelSection(panel: HTMLElement, title: string): HTMLDivElement {
 	section.append(heading, body)
 	panel.append(section)
 	return body
+}
+
+/** Build one start-card choice: a clickable card with a bold title and a muted one-line blurb. */
+function startChoiceCard(title: string, blurb: string): HTMLButtonElement {
+	const card = el('button')
+	card.className = 'tsv-start-choice'
+	const titleEl = el('span')
+	titleEl.className = 'tsv-start-choice-title'
+	titleEl.textContent = title
+	const blurbEl = el('span')
+	blurbEl.className = 'tsv-start-choice-blurb'
+	blurbEl.textContent = blurb
+	card.append(titleEl, blurbEl)
+	return card
 }
 
 /** Render a summary into the task panel's summary host as a definition list (plain-word terms, no "query"). */
@@ -190,34 +244,49 @@ function createMenu(label: string, title: string, itemsFn: () => readonly MenuIt
 		popup.style.display = 'none'
 	}
 
+	/** Build one action-item button, wired to close the menu then run (a disabled or run-less item is inert). */
+	function actionButton(item: ActionItemSpec): HTMLButtonElement {
+		const button = el('button')
+		button.className = 'tsv-menu-item'
+		button.textContent = item.label
+		button.title = item.title
+		button.disabled = item.disabled === true
+		const run = item.run
+		if (!button.disabled && run !== undefined) {
+			button.addEventListener('click', () => {
+				close()
+				run()
+			})
+		}
+		return button
+	}
+
 	function rebuild(): void {
 		popup.textContent = ''
 		for (const item of itemsFn()) {
 			if (item.kind === 'submenu') {
-				// Seam: samples-open fills Samples; a later ticket fills Recent. For now, empty placeholders.
 				const head = el('div')
 				head.className = 'tsv-menu-subhead'
 				head.textContent = `${item.label} ▸`
 				head.title = item.title
-				const note = el('div')
-				note.className = 'tsv-menu-empty'
-				note.textContent = item.emptyNote
-				popup.append(head, note)
+				popup.append(head)
+				// Samples carries real entries (the start-card loader); a later ticket fills Recent. No items ⇒ note.
+				const children = item.items ?? []
+				if (children.length === 0) {
+					const note = el('div')
+					note.className = 'tsv-menu-empty'
+					note.textContent = item.emptyNote
+					popup.append(note)
+					continue
+				}
+				for (const child of children) {
+					const button = actionButton(child)
+					button.classList.add('tsv-menu-subitem')
+					popup.append(button)
+				}
 				continue
 			}
-			const button = el('button')
-			button.className = 'tsv-menu-item'
-			button.textContent = item.label
-			button.title = item.title
-			button.disabled = item.disabled === true
-			const run = item.run
-			if (!button.disabled && run !== undefined) {
-				button.addEventListener('click', () => {
-					close()
-					run()
-				})
-			}
-			popup.append(button)
+			popup.append(actionButton(item))
 		}
 	}
 
@@ -291,7 +360,13 @@ export function mountShell(root: HTMLElement): void {
 
 	const menus: MenuHandle[] = []
 	const openMenu = createMenu('Open', 'Open a sample, a recent file, or choose files.', () => [
-		{ kind: 'submenu', label: 'Samples', title: 'Bundled sample runs (added by a later ticket).', emptyNote: '(none yet)' },
+		{
+			kind: 'submenu',
+			label: 'Samples',
+			title: 'Bundled sample payments.',
+			emptyNote: '(none yet)',
+			items: [sampleMenuItem(SAMPLES.commit), sampleMenuItem(SAMPLES.void), sampleMenuItem(SAMPLES.noPath), sampleMenuItem(SAMPLES.large)],
+		},
 		{ kind: 'submenu', label: 'Recent', title: 'Recently opened files (added by a later ticket).', emptyNote: '(none yet)' },
 		{ kind: 'action', label: 'Choose file(s)…', title: 'Open a trace file from disk.', run: () => fileInput.click() },
 	])
@@ -366,7 +441,63 @@ export function mountShell(root: HTMLElement): void {
 	// replay transport out of the task panel into this region).
 	const bottomBar = el('div', 'tsv-bottombar')
 
-	graphLayout.append(taskPanel, graph, inspector, bottomBar)
+	// ── Start card (empty state) ──
+	// The first screen before any world is loaded. It is a SIBLING of the graph (a child of graphLayout in the
+	// `graph` grid cell), NOT a child of `graph`, so `teardown()`'s `graph.textContent = ''` can never remove it.
+	// `showView` shows it only in the empty state; `tsv-empty` on the layout collapses the grid to this one cell.
+	const startCard = el('div', 'tsv-start-card')
+	startCard.style.display = 'none' // `showView('empty')` reveals it at init.
+
+	const startHeadline = el('p', 'tsv-start-headline')
+	startHeadline.textContent = 'See how payments find their way across a network of tallies.'
+
+	const startCards = el('div', 'tsv-start-cards')
+	const watchCard = startChoiceCard(SAMPLES.commit.label, SAMPLES.commit.blurb)
+	watchCard.title = 'Load a 30-entity sample payment and play it.'
+	const buildCard = startChoiceCard('Build a network and pay', 'Pick a size, generate, then choose who pays.')
+	buildCard.title = 'Build a network in the browser and run a payment on it.'
+	const openCard = startChoiceCard('Open a file', 'setup, network, state or output')
+	openCard.title = 'Open a trace file from disk.'
+	startCards.append(watchCard, buildCard, openCard)
+
+	// More samples: enabled entries load their trace (wired here); the not-yet-built ones show disabled with a
+	// why-hint. The handler for the drop hint below lands in the sibling ticket `tallysim-viewer-drop-open`.
+	const startSampleLink = (spec: SampleSpec): HTMLButtonElement => {
+		const link = el('button')
+		link.className = 'tsv-start-link'
+		link.textContent = spec.label
+		link.title = spec.blurb
+		link.addEventListener('click', () => {
+			loadSampleFile(spec)
+		})
+		return link
+	}
+	const startDisabledLink = (label: string): HTMLButtonElement => {
+		const link = el('button')
+		link.className = 'tsv-start-link'
+		link.textContent = label
+		link.disabled = true
+		link.title = 'Joins in a later phase.'
+		return link
+	}
+	const startMore = el('div', 'tsv-start-more')
+	const moreLabel = el('span', 'tsv-start-more-label')
+	moreLabel.textContent = 'More samples:'
+	startMore.append(
+		moreLabel,
+		startSampleLink(SAMPLES.void),
+		startSampleLink(SAMPLES.noPath),
+		startSampleLink(SAMPLES.large),
+		startDisabledLink('A voter signs both ways'),
+		startDisabledLink('A long run (1 year, 500 entities)'),
+	)
+
+	const startDrop = el('p', 'tsv-start-drophint')
+	startDrop.textContent = '…or drop a file anywhere on this page.'
+
+	startCard.append(startHeadline, startCards, startMore, startDrop)
+
+	graphLayout.append(taskPanel, graph, inspector, bottomBar, startCard)
 
 	// Experiments keeps its own two-region layout (sweep pickers + chart), NOT the five-region grid.
 	const experimentsLayout = el('div', 'tsv-experiments-layout')
@@ -417,14 +548,6 @@ export function mountShell(root: HTMLElement): void {
 	// Seam: `tallysim-viewer-task-bottom` moves this transport to the bottom-bar region.
 	const replayHost = panelSection(taskPanel, 'Playback')
 	state.replay = mountDisabledReplayControls(replayHost)
-
-	// Transitional sample button: load a 3,000-entity network with no payment, to exercise the graph alone.
-	// Seam: `tallysim-viewer-samples-open` removes this (the start card's samples replace it).
-	const sampleHost = panelSection(taskPanel, 'Sample')
-	const sampleButton = el('button', 'tsv-sample')
-	sampleButton.textContent = 'Load sample'
-	sampleButton.title = 'Load a 3,000-entity sample network (no payment).'
-	sampleHost.append(sampleButton)
 
 	// Live-run form: kept mounted but hidden in phase 1 (the viewer is replay-only; no simulation service yet).
 	// Seam: `tallysim-viewer-samples-open` reveals this from the start card's "Build a network and pay" option.
@@ -497,7 +620,7 @@ export function mountShell(root: HTMLElement): void {
 	}
 
 	/** The file path: render the network, then — for a trace with sessions — mount the live replay transport. */
-	function loadNetwork(network: Network, summary: NetworkSummary, trace?: TraceContext): void {
+	function loadNetwork(network: Network, summary: NetworkSummary, trace?: TraceContext, opts?: LoadOpts): void {
 		const view = renderNetwork(network, summary)
 		if (trace !== undefined && view !== undefined && view.webglAvailable) {
 			setReplay(() =>
@@ -508,12 +631,14 @@ export function mountShell(root: HTMLElement): void {
 					deanon: trace.deanon,
 					conditions: trace.conditions,
 					palette: paletteFor(state.theme),
+					autoplay: opts?.autoplay,
+					autoplaySpeed: opts?.autoplaySpeed,
 				}),
 			)
 		}
 	}
 
-	function loadTraceText(fileName: string, text: string): void {
+	function loadTraceText(fileName: string, text: string, opts?: LoadOpts): void {
 		let context: TraceContext
 		try {
 			// Parse (and build the de-anonymiser + conditions) BEFORE any teardown, so a bad file never blanks the
@@ -529,6 +654,8 @@ export function mountShell(root: HTMLElement): void {
 			return
 		}
 		setBanner('')
+		// A successful parse means a world is loading — leave the empty state for the loaded-world chrome.
+		showView('trace')
 		// The load replaces the drawn view out from under the (hidden) live tab — drop its stale view + saveables
 		// BEFORE we set our own, so the ordering leaves the file's saveables in place.
 		liveControls.invalidate()
@@ -541,6 +668,7 @@ export function mountShell(root: HTMLElement): void {
 				queryCount: context.index.sessions().length,
 			},
 			context,
+			opts,
 		)
 		// Save ▸ Output re-emits the exact loaded trace; there is no live network to save.
 		saveOutput = () => downloadNdjson(fileName, text)
@@ -549,22 +677,33 @@ export function mountShell(root: HTMLElement): void {
 		setRecorded(context.index.sessions().length >= 1)
 	}
 
-	function loadSample(): void {
-		const network = sampleNetwork()
-		setBanner('')
-		liveControls.invalidate()
-		// The sample has no trace sessions, so the replay panel mounts disabled (no `trace` argument).
-		loadNetwork(network, {
-			generator: network.meta.generator,
-			entityCount: network.entityCount,
-			tallyCount: network.tallies.length,
-			queryCount: 0,
-		})
-		// A bare sample network: nothing recorded, no saveable live network.
-		saveOutput = undefined
-		saveNetwork = undefined
-		setWorldName(network.meta.generator)
-		setRecorded(false)
+	/**
+	 * Load a bundled sample trace (from the start card or Open ▸ Samples). Samples live in `public/samples/`,
+	 * copied to the `dist/` root by vite; under `base: './'` we fetch with a URL relative to the current document
+	 * (`document.baseURI`) so a `dist/` served from any subpath resolves them — a leading-slash URL would break a
+	 * subfolder deploy. A fetch/parse failure surfaces in the banner by file name (the empty state stays put). Only
+	 * the commit sample autoplays (slow, {@link AUTOPLAY_SPEED}); the rest load paused.
+	 */
+	function loadSampleFile(spec: SampleSpec): void {
+		const url = new URL(`samples/${spec.file}`, document.baseURI)
+		void fetch(url)
+			.then((response) => {
+				if (!response.ok) {
+					throw new Error(`could not load sample (HTTP ${response.status})`)
+				}
+				return response.text()
+			})
+			.then((text) => {
+				loadTraceText(spec.file, text, spec.autoplay === true ? { autoplay: true, autoplaySpeed: AUTOPLAY_SPEED } : undefined)
+			})
+			.catch((err: unknown) => {
+				setBanner(`${spec.file}: ${errorMessage(err)}`)
+			})
+	}
+
+	/** The Open ▸ Samples entry for one bundled sample — the same loader the start card uses. */
+	function sampleMenuItem(spec: SampleSpec): ActionItemSpec {
+		return { kind: 'action', label: spec.label, title: spec.blurb, run: () => loadSampleFile(spec) }
 	}
 
 	function runSearch(): void {
@@ -587,6 +726,23 @@ export function mountShell(root: HTMLElement): void {
 		state.replay?.setPalette(palette)
 		sweepView.setPalette(palette)
 		themeButton.textContent = next === 'dark' ? 'Light theme' : 'Dark theme'
+	}
+
+	/**
+	 * Switch the empty↔loaded chrome (one view at a time):
+	 * - `empty`: only the start card — task panel, inspector, bottom bar (via the `tsv-empty` grid collapse) plus the
+	 *   Save menu and mode tabs are hidden; the top bar shows only Open, Help and theme.
+	 * - `trace`: the loaded-world chrome (task panel + inspector + bottom bar + Save + tabs), live form hidden.
+	 * - `build`: the loaded chrome plus the live form revealed — its replay mounts into the task panel's Playback
+	 *   host, so the task panel must be visible (summary/find/playback sit empty until Generate fills them).
+	 */
+	function showView(view: 'empty' | 'trace' | 'build'): void {
+		const empty = view === 'empty'
+		graphLayout.classList.toggle('tsv-empty', empty)
+		startCard.style.display = empty ? '' : 'none'
+		saveMenu.container.style.display = empty ? 'none' : ''
+		modeTabs.style.display = empty ? 'none' : ''
+		liveSubPanel.style.display = view === 'build' ? '' : 'none'
 	}
 
 	/**
@@ -620,8 +776,8 @@ export function mountShell(root: HTMLElement): void {
 
 	// The live-run driver's view of the shell: render a generated network, swap the replay panel, hand over the
 	// palette, and report its saveable output / network. It reuses `renderNetwork`/`setReplay` so a live run
-	// draws and replays exactly as a file load does. (The live form is hidden in phase 1; these fire once the
-	// samples-open ticket reveals it and the developer generates + runs.)
+	// draws and replays exactly as a file load does. (The live form is hidden until the start card's "Build a
+	// network and pay" option reveals it via `showView('build')`, then these fire as the developer generates + runs.)
 	const liveHost: LiveRunHost = {
 		renderNetwork(network: Network): GraphView | undefined {
 			setWorldName(network.meta.generator)
@@ -686,7 +842,16 @@ export function mountShell(root: HTMLElement): void {
 		// Reset so re-choosing the same file fires `change` again.
 		fileInput.value = ''
 	})
-	sampleButton.addEventListener('click', loadSample)
+	// Start-card choices (the More-samples links wired themselves in `startSampleLink` above).
+	watchCard.addEventListener('click', () => {
+		loadSampleFile(SAMPLES.commit)
+	})
+	buildCard.addEventListener('click', () => {
+		showView('build') // reveal the retained live form (interim phase-1 stopgap until the real World block lands).
+	})
+	openCard.addEventListener('click', () => {
+		fileInput.click()
+	})
 	searchInput.addEventListener('keydown', (event) => {
 		if (event.key === 'Enter') {
 			runSearch()
@@ -732,6 +897,7 @@ export function mountShell(root: HTMLElement): void {
 	applyTheme(state.theme)
 	applyMode(state.mode)
 	applyInspector()
-	// Before a world is loaded, loading a sample is the next sensible action — the one primary button for now.
-	setPrimary(sampleButton)
+	// Start in the empty state (only the start card); its "Watch a sample payment" is the one primary action.
+	showView('empty')
+	setPrimary(watchCard)
 }
