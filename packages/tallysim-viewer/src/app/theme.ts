@@ -6,13 +6,14 @@
  * separation on each surface.
  *
  * ── What encodes what (graph view) ─────────────────────────────────────────────────────────────────
- *   - **Nodes** are drawn in a recessive neutral so they do not compete with the edges, which carry the data.
- *   - **Edges (finite capacity)** use a single-hue blue ramp, light → dark with total capacity — a sequential
- *     scale (thickness carries the same magnitude, a deliberate redundant encoding).
+ *   - **Nodes** are drawn in a recessive neutral fill (colour is not a node channel in the graph view) and are
+ *     **sized by degree** (tally count) by the render tier, so hubs read larger than leaves.
+ *   - **Edges (finite capacity)** carry total capacity as **thickness only** (log-normalised), drawn in a
+ *     neutral grey ({@link Palette.tallyResting}) — no hue; colour is reserved for the replay tier's payment state.
  *   - **Edges (unlimited capacity)** use a distinct violet and a fixed thickness, so an `Infinity` tally never
  *     masquerades as a merely-large finite one (the thickness scale tops out well below it).
- *   - **Highlight** (hover / search selection) is a warm accent that separates from both the blue edges and
- *     the neutral nodes.
+ *   - **Highlight** (hover / search selection) is a warm accent that separates from the neutral node/tally fills
+ *     and the violet unlimited edges.
  *   - **found** is the replay's "route found" mark (status green); on the shared palette so replay does not
  *     invent a second green.
  *
@@ -92,12 +93,6 @@ export interface Palette {
 	node: string
 	/** Node label ink. */
 	nodeLabel: string
-	/**
-	 * The finite-capacity edge ramp, low → high total capacity (sequential, one hue). Still read by the renderer
-	 * today; the sibling render ticket drops the capacity hue (tallies go neutral {@link Palette.tallyResting}),
-	 * so this field is slated for removal there — kept for now so the build stays green.
-	 */
-	edgeRamp: readonly [string, string, string]
 	/** The distinct style for an edge with an unlimited (`Infinity`) capacity in either direction. */
 	edgeUnlimited: string
 	/** The neutral grey a thickness-only resting tally takes (capacity is the thickness; colour is recessive). */
@@ -157,7 +152,6 @@ export const lightPalette: Palette = {
 	border: 'rgba(11,11,11,0.10)',
 	node: '#666666',
 	nodeLabel: '#191919',
-	edgeRamp: ['#84b9f3', '#257de0', '#0f4a96'],
 	edgeUnlimited: '#6a4ce2',
 	// Recessive resting-tally grey, a step lighter than the node fill (#666666) so tally and entity read apart;
 	// 2.81:1 on white — deliberately recessive, thickness is the data channel. (dataviz: ordinal/neutral; the
@@ -197,7 +191,6 @@ export const darkPalette: Palette = {
 	border: 'rgba(255,255,255,0.10)',
 	node: '#9c9c9c',
 	nodeLabel: '#efefef',
-	edgeRamp: ['#1757ac', '#519ced', '#b6d5f8'],
 	edgeUnlimited: '#9887ef',
 	// Recessive resting-tally grey, a step darker than the node fill (#9c9c9c) so tally and entity read apart;
 	// ~3:1 on the dark surface. (dataviz: neutral — the categorical chroma-floor check is N/A for a neutral.)

@@ -112,17 +112,21 @@ the later replay ticket relies on, so they live in exactly one place (`model.ts`
 
 ### Edge-capacity encoding
 
-The renderer, not the model, maps those capacities to pixels — all of it in a sigma reducer reading a mutable
-`palette` closure var and a capacity range computed **once** at setup, so a theme switch repaints without
-recomputing anything structural:
+The renderer, not the model, maps those capacities (and each entity's degree) to pixels — all of it in a sigma
+reducer reading a mutable `palette` closure var and ranges (edge total-swing, node degree) computed **once** at
+setup, so a theme switch repaints without recomputing anything structural:
 
 - **Finite edge** → its **total swing** `capStockToFoil + capFoilToStock` is log-normalised across the finite
-  edges and drives *both* thickness (1…5) and a *sequential* single-hue colour ramp (low → high). Thickness and
-  colour are a deliberate redundant encoding of the same magnitude.
+  edges and drives **thickness only** (1…5), drawn in a neutral `tallyResting` grey. Capacity carries **no hue**
+  — colour is reserved for the replay tier's payment state.
 - **Unlimited edge** (either direction `Infinity`) → a **distinct hue** (`palette.edgeUnlimited`) and a
   **fixed, moderate thickness that is strictly below the finite maximum**. This is the headline requirement: an
   `Infinity` tally must never masquerade as a merely-large finite one, so its thickness deliberately does not
   sit at the top of the finite scale.
+- **Node size** → each entity is sized by its **degree** (its tally count), log-normalised across the graph over
+  a small px span kept deliberately **below** the overlay/lit node sizes, so an active (hovered / picked /
+  settled / isolated) node always reads bigger than even the busiest resting hub. Hubs draw larger, leaves
+  smaller — a structural channel the now-colour-free tallies leave free.
 - **Orientation arrowhead**: every edge draws `head: 'arrow'` at the target (the foil) — the stock → foil
   direction is always visible.
 - **Zero is not missing**: a direction with `0` capacity is still a present edge (drawn with its arrowhead).

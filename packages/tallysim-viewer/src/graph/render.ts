@@ -11,14 +11,17 @@
  * reducers — reading a mutable `palette` closure var and a capacity range computed once at setup — means a
  * theme switch is a single `setPalette` + `refresh`, with **no layout recompute** and no attribute rewrite.
  *
- * ── Edge-capacity encoding (the headline requirement) ──────────────────────────────────────────────
+ * ── Capacity & degree encoding (the headline requirement) ──────────────────────────────────────────
  * An edge carries two directed capacities (`capStockToFoil`, `capFoilToStock`). If either is `Infinity` the
  * tally is **unlimited**: it is drawn in a distinct hue (`palette.edgeUnlimited`) at a fixed, moderate
  * thickness that is deliberately **below** the finite-scale maximum — so an unlimited edge can never be
- * mistaken for a merely-large finite one. A finite edge's thickness and (sequential) colour both encode its
- * total swing `capStockToFoil + capFoilToStock`, log-normalised across the finite edges. A direction with
- * `0` capacity is still a present edge (zero ≠ missing); the arrowhead at the target always shows the tally's
- * stock → foil orientation.
+ * mistaken for a merely-large finite one. A finite edge encodes its total swing `capStockToFoil +
+ * capFoilToStock` as **thickness only** (log-normalised across the finite edges) in a neutral resting grey
+ * (`palette.tallyResting`) — capacity carries no hue now (colour is reserved for the replay tier's payment
+ * state). A direction with `0` capacity is still a present edge (zero ≠ missing); the arrowhead at the target
+ * always shows the tally's stock → foil orientation. **Nodes** are sized by **degree** (their tally count,
+ * log-normalised) over a small px span kept below the overlay/lit node sizes, so an active node always reads
+ * bigger than the busiest resting hub.
  *
  * ── State, not attributes, for interaction ─────────────────────────────────────────────────────────
  * Hover and search selection ride sigma's built-in per-item **state** (`isHovered` / `isHighlighted`), read
@@ -74,7 +77,11 @@ interface PickedPair {
 	to: string | undefined
 }
 
-/** Finite min/max of edge total-swing across the graph, computed once; `undefined` when no finite edge. */
+/**
+ * A min/max range over the graph, computed once so a reducer can log-normalise without rescanning every frame:
+ * finite edge total-swing (capacity) for the edge reducer, node degree (tally count) for the node reducer.
+ * `undefined` when the source set is empty (no finite edge / no node).
+ */
 interface CapacityRange {
 	min: number
 	max: number
@@ -91,8 +98,15 @@ const FINITE_SIZE_MIN = 1
 const FINITE_SIZE_MAX = 5
 /** Unlimited edges: a fixed, moderate thickness that is NOT the finite maximum (so it never reads as "huge"). */
 const UNLIMITED_SIZE = 3
-/** Base node radius; search/hover bumps it for emphasis. */
-const NODE_SIZE = 4
+/**
+ * A node's resting radius spans `[NODE_SIZE_MIN, NODE_SIZE_MAX]` by its tally count (degree), log-normalised.
+ * The max is kept deliberately **below** the overlay/consensus/isolate node size (7, set by `replay/paint.ts`)
+ * and the hover/pick lit size ({@link NODE_SIZE_LIT}, 9), so a lit / picked / settled / isolated node always
+ * reads bigger than even the busiest resting hub — which is what keeps the size-override order in
+ * {@link nodeStyle} legible. At the ~2,000-entity scale a leaf rests near 2px and a hub near 5.5px.
+ */
+const NODE_SIZE_MIN = 2
+const NODE_SIZE_MAX = 5.5
 const NODE_SIZE_LIT = 9
 /** Extra thickness and a raised depth bucket for a hovered/selected edge. */
 const EDGE_SIZE_BOOST = 2
@@ -136,6 +150,21 @@ function finiteCapacityRange(graph: TallyGraph): CapacityRange | undefined {
 	return min === Infinity ? undefined : { min, max }
 }
 
+/**
+ * Compute the degree (tally-count) range once, so the node reducer can size by degree without rescanning. The
+ * model is a `MultiDirectedGraph`, so both ends of each tally count toward a node's degree — hubs score high.
+ */
+function nodeDegreeRange(graph: TallyGraph): CapacityRange | undefined {
+	let min = Infinity
+	let max = -Infinity
+	graph.forEachNode((key) => {
+		const degree = graph.degree(key)
+		min = Math.min(min, degree)
+		max = Math.max(max, degree)
+	})
+	return min === Infinity ? undefined : { min, max }
+}
+
 /** Log-normalise `total` to `[0,1]` within the finite range (log, so a heavy tail does not flatten the low end). */
 function logNormalize(total: number, range: CapacityRange | undefined): number {
 	if (range === undefined) {
@@ -151,12 +180,9 @@ function logNormalize(total: number, range: CapacityRange | undefined): number {
 	return Math.min(1, Math.max(0, norm))
 }
 
-/** Pick the tercile of the sequential ramp a normalised value falls in. */
-function tercileColor(ramp: readonly [string, string, string], norm: number): string {
-	if (norm < 1 / 3) {
-		return ramp[0]
-	}
-	return norm < 2 / 3 ? ramp[1] : ramp[2]
+/** A node's resting radius from its degree (tally count), log-normalised across the graph's degree range. */
+function degreeSize(degree: number, range: CapacityRange | undefined): number {
+	return NODE_SIZE_MIN + logNormalize(degree, range) * (NODE_SIZE_MAX - NODE_SIZE_MIN)
 }
 
 /** The resting colour + thickness of an edge (before any hover/selection override). */
@@ -168,10 +194,12 @@ function edgeBaseVisual(
 	if (isUnlimited(attrs)) {
 		return { color: palette.edgeUnlimited, size: UNLIMITED_SIZE }
 	}
+	// Capacity is thickness-only now: a neutral resting grey carries no magnitude (colour is reserved for the
+	// replay tier's payment state); the log-normalised thickness is the single capacity channel.
 	const total = attrs.capStockToFoil + attrs.capFoilToStock
 	const norm = logNormalize(total, range)
 	return {
-		color: tercileColor(palette.edgeRamp, norm),
+		color: palette.tallyResting,
 		size: FINITE_SIZE_MIN + norm * (FINITE_SIZE_MAX - FINITE_SIZE_MIN),
 	}
 }
@@ -225,8 +253,10 @@ function edgeStyle(
 }
 
 /**
- * Full node style, composing the same three layers as {@link edgeStyle}: the recessive neutral fill, then the
- * replay overlay (keyed style or the isolate dim colour), then the hover/search highlight on top.
+ * Full node style, composing the same three layers as {@link edgeStyle}: the recessive neutral fill at its
+ * degree-sized resting radius (`base`, from {@link degreeSize}), then the replay overlay (keyed style or the
+ * isolate dim colour), then the hover/search highlight on top. Every override above `base` (overlay size, the
+ * picked/lit `NODE_SIZE_LIT`) still wins — `base` only replaces the old fixed resting radius.
  */
 function nodeStyle(
 	key: string,
@@ -235,10 +265,11 @@ function nodeStyle(
 	palette: Palette,
 	overlay: ReplayOverlay | undefined,
 	picked: PickedPair,
+	base: number,
 ): Partial<NodeDisplayData> {
 	const lit = state.isHovered || state.isHighlighted
 	let color = palette.node
-	let size = NODE_SIZE
+	let size = base
 	if (overlay !== undefined) {
 		const styled = overlay.nodes.get(key)
 		if (styled !== undefined) {
@@ -508,6 +539,7 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 	let overlay: ReplayOverlay | undefined
 	let picked: PickedPair = { from: undefined, to: undefined }
 	const range = finiteCapacityRange(graph)
+	const degreeRange = nodeDegreeRange(graph)
 	container.style.background = palette.surface
 
 	const tooltip = createTooltip()
@@ -523,7 +555,8 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 			enableEdgeEvents: true,
 			allowInvalidContainer: true,
 		},
-		nodeReducer: (key, _data, attrs, state) => nodeStyle(key, attrs, state, palette, overlay, picked),
+		nodeReducer: (key, _data, attrs, state) =>
+				nodeStyle(key, attrs, state, palette, overlay, picked, degreeSize(graph.degree(key), degreeRange)),
 		edgeReducer: (key, _data, attrs, state) => edgeStyle(key, attrs, state, palette, range, overlay),
 	})
 
