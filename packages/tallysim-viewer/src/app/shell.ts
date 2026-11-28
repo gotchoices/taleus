@@ -722,7 +722,7 @@ export function mountShell(root: HTMLElement): void {
 	const filterChip = el('div')
 	filterChip.className = 'tsv-filter-chip'
 	filterChip.style.display = 'none'
-	const filterChipText = el('span', 'tsv-filter-chip-text')
+	const filterChipText = el('span') // styled via the parent `.tsv-filter-chip`; held by this JS ref, needs no id/class.
 	const filterChipClear = el('button')
 	filterChipClear.className = 'tsv-filter-chip-clear'
 	filterChipClear.textContent = '×'
@@ -768,6 +768,20 @@ export function mountShell(root: HTMLElement): void {
 		}
 		state.replay?.setFilter({})
 		filterChip.style.display = 'none'
+	}
+
+	/**
+	 * Realign the Filter chrome to "no filter" (inputs empty, chip + popup hidden) to match a **freshly mounted**
+	 * replay, whose `filterCriteria` always starts `{}`. Called on every fresh mount — a file load (via
+	 * {@link renderNetwork}) and a live-run start (via `liveHost.mountReplay`) — so the toolbar never shows a stale
+	 * threshold the new replay isn't applying. Purely DOM; the fresh replay already carries the empty criteria.
+	 */
+	const resetFilterUi = (): void => {
+		for (const input of filterInputs.values()) {
+			input.value = ''
+		}
+		filterChip.style.display = 'none'
+		filterPopup.style.display = 'none'
 	}
 
 	for (const input of filterInputs.values()) {
@@ -909,14 +923,9 @@ export function mountShell(root: HTMLElement): void {
 		searchInput.value = ''
 		searchMiss.textContent = ''
 		focusSelect.value = 'off' // no payment loaded ⇒ Focus rests Off; the disabled panel no-ops setFocus anyway.
-		// A loaded trace is a fresh world ⇒ Filter starts empty (the fresh replay mount starts with filterCriteria = {}),
-		// so clear the inputs + hide the chip; the popup (if the user left it open) closes too. Criteria otherwise survive
-		// a theme toggle (the overlay is rebuilt each frame), so only a new-trace load resets them.
-		for (const input of filterInputs.values()) {
-			input.value = ''
-		}
-		filterChip.style.display = 'none'
-		filterPopup.style.display = 'none'
+		// A loaded trace is a fresh world ⇒ Filter starts empty (the fresh replay mount starts with filterCriteria = {}).
+		// Criteria otherwise survive a theme toggle (the overlay is rebuilt each frame), so only a fresh mount resets them.
+		resetFilterUi()
 		return view
 	}
 
@@ -1232,6 +1241,9 @@ export function mountShell(root: HTMLElement): void {
 					initialFocus,
 				}),
 			)
+			// This path does NOT go through `renderNetwork` (the network was drawn at generate time), so realign the
+			// Filter chrome to the fresh replay's empty criteria here — exactly as `initialFocus` realigns Focus above.
+			resetFilterUi()
 		},
 		mountDisabledReplay(): void {
 			setReplay(() => mountDisabledReplayControls(replayHost, bottomBar, legendHost, inspectorBody))
