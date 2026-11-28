@@ -54,6 +54,7 @@ import { createGraphView, ROTATE_STEP, type GraphView } from '../graph/render.js
 import { runLayout, type LayoutController } from '../graph/layout.js'
 import { mountDisabledReplayControls, mountReplayControls, type ReplayControls } from '../replay/controls.js'
 import type { FocusMode } from '../core/focus.js'
+import { availableCriteria, type FilterCriteria, type FilterResult } from '../core/filter.js'
 import { mountLiveControls, type LiveControls, type LiveRunHost } from '../live/controls.js'
 import { mountSweepView, type SweepView } from '../sweeps/view.js'
 import { buildHelpContent } from './help-content.js'
@@ -664,6 +665,122 @@ export function mountShell(root: HTMLElement): void {
 	})
 	focusGroup.append(focusLabel, focusSelect)
 
+	// The large-network **Filter** control (ux.md § Large networks item 3): hide everything but the entities and
+	// tallies the developer picks. A dropdown (a "Filter ▾" trigger + a popup of labelled number-input rows) and a
+	// count chip with a clear (×) button. Phase 3 offers only the two structural criteria the loaded network always
+	// carries (Tallies ≥ N, Capacity ≥ X); `availableCriteria` gates a profile row until profiles exist (phase 4). The
+	// pure rule is `core/filter.ts`; the replay controller folds its hidden set into the overlay, unioned with Focus.
+	// The whole group lives in the toolbar host, which survives teardown, so a "showing 0 of N" empty graph never
+	// strands the chip + clear off-screen. House rule: every control has a `title`.
+	const filterGroup = el('div')
+	filterGroup.className = 'tsv-toolbar-filter-group'
+	const filterTrigger = el('button')
+	filterTrigger.className = 'tsv-toolbar-button'
+	filterTrigger.textContent = 'Filter ▾'
+	filterTrigger.title = 'Hide everything but the entities and tallies you pick.'
+	const filterPopup = el('div')
+	filterPopup.className = 'tsv-filter-popup'
+	filterPopup.style.display = 'none'
+
+	// One labelled number-input row (min 0; an empty input means that criterion is OFF, never a 0 threshold).
+	const filterNumberRow = (labelText: string, step: string, title: string): HTMLInputElement => {
+		const row = el('label')
+		row.className = 'tsv-filter-row'
+		const span = el('span')
+		span.textContent = labelText
+		const input = el('input')
+		input.type = 'number'
+		input.min = '0'
+		input.step = step
+		input.title = title
+		row.append(span, input)
+		filterPopup.append(row)
+		return input
+	}
+
+	// Build the rows from the criteria the loaded data supports (phase 3: minTallies, minCapacity). Keyed by id so the
+	// handlers read them back; a profile row joins here keyed off its id once `hasProfiles` flips in phase 4.
+	const filterInputs = new Map<string, HTMLInputElement>()
+	for (const id of availableCriteria({ hasProfiles: false })) {
+		switch (id) {
+			case 'minTallies': {
+				filterInputs.set(id, filterNumberRow('Tallies ≥', '1', 'Hide entities with fewer than this many tallies.'))
+				break
+			}
+			case 'minCapacity': {
+				filterInputs.set(id, filterNumberRow('Capacity ≥', 'any', 'Hide tallies whose total capacity is below this.'))
+				break
+			}
+			default: {
+				// 'profile' (phase 4) carries no number-input row; its control lands with the `hasProfiles` channel.
+				break
+			}
+		}
+	}
+
+	// The count chip: "showing M of N" + a clear (×) button, shown only while a filter is active.
+	const filterChip = el('div')
+	filterChip.className = 'tsv-filter-chip'
+	filterChip.style.display = 'none'
+	const filterChipText = el('span', 'tsv-filter-chip-text')
+	const filterChipClear = el('button')
+	filterChipClear.className = 'tsv-filter-chip-clear'
+	filterChipClear.textContent = '×'
+	filterChipClear.title = 'Clear the filter (the graph returns to Focus-only visibility).'
+	filterChipClear.setAttribute('aria-label', 'Clear filter')
+	filterChip.append(filterChipText, filterChipClear)
+
+	filterGroup.append(filterTrigger, filterPopup, filterChip)
+
+	/** Read both inputs into a FilterCriteria — an empty input omits its field (never a 0 threshold). */
+	const readFilterCriteria = (): FilterCriteria => {
+		const criteria: FilterCriteria = {}
+		const tallies = filterInputs.get('minTallies')?.value.trim() ?? ''
+		if (tallies !== '') {
+			criteria.minTallies = Number(tallies)
+		}
+		const capacity = filterInputs.get('minCapacity')?.value.trim() ?? ''
+		if (capacity !== '') {
+			criteria.minCapacity = Number(capacity)
+		}
+		return criteria
+	}
+
+	/** Reflect a filter result in the count chip: "showing M of N" while active, hidden otherwise. */
+	const updateFilterChip = (result: FilterResult | undefined): void => {
+		if (result === undefined || !result.active) {
+			filterChip.style.display = 'none'
+			return
+		}
+		filterChipText.textContent = `showing ${result.shownNodeCount.toLocaleString()} of ${result.totalNodeCount.toLocaleString()}`
+		filterChip.style.display = ''
+	}
+
+	/** Push the current inputs to the replay controller and refresh the chip from its returned result. */
+	const applyFilterFromInputs = (): void => {
+		updateFilterChip(state.replay?.setFilter(readFilterCriteria()))
+	}
+
+	/** Clear the filter: reset both inputs, tell the controller, hide the chip. Visibility returns to Focus-only. */
+	const clearFilter = (): void => {
+		for (const input of filterInputs.values()) {
+			input.value = ''
+		}
+		state.replay?.setFilter({})
+		filterChip.style.display = 'none'
+	}
+
+	for (const input of filterInputs.values()) {
+		input.addEventListener('input', applyFilterFromInputs)
+	}
+	filterChipClear.addEventListener('click', clearFilter)
+	filterTrigger.addEventListener('click', () => {
+		filterPopup.style.display = filterPopup.style.display === 'none' ? '' : 'none'
+	})
+	// Close the popup on an outside click via the shared menu-dismiss listener (added once at mount; it reads `menus`
+	// live). A click inside the group (the trigger, an input, the chip) is `contains`ed, so it leaves the popup open.
+	menus.push({ container: filterGroup, close: () => { filterPopup.style.display = 'none' } })
+
 	// Order from ux.md § View controls: [+] [-] [Fit] [Fit to payment] [Rotate L] [Rotate R] [Reset] | Find | Focus/Filter/Lens.
 	toolbar.append(
 		toolbarButton('+', 'Zoom in.', 'Zoom in', () => state.view?.zoomIn()),
@@ -677,7 +794,7 @@ export function mountShell(root: HTMLElement): void {
 		findGroup,
 		toolbarSeparator(),
 		focusGroup,
-		disabledToolButton('Filter ▾'),
+		filterGroup,
 		disabledToolButton('Lens'),
 	)
 	toolbarHost.append(toolbar)
@@ -792,6 +909,14 @@ export function mountShell(root: HTMLElement): void {
 		searchInput.value = ''
 		searchMiss.textContent = ''
 		focusSelect.value = 'off' // no payment loaded ⇒ Focus rests Off; the disabled panel no-ops setFocus anyway.
+		// A loaded trace is a fresh world ⇒ Filter starts empty (the fresh replay mount starts with filterCriteria = {}),
+		// so clear the inputs + hide the chip; the popup (if the user left it open) closes too. Criteria otherwise survive
+		// a theme toggle (the overlay is rebuilt each frame), so only a new-trace load resets them.
+		for (const input of filterInputs.values()) {
+			input.value = ''
+		}
+		filterChip.style.display = 'none'
+		filterPopup.style.display = 'none'
 		return view
 	}
 

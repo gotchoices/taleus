@@ -437,6 +437,23 @@ Focus=Neighbourhood, and the network-fixed node count / tally endpoints / undire
 mount). Focus lives in the replay controller for now; **phase-6 Long run will call the same pure `core/focus.ts`
 (and later `core/filter.ts`) from its own controller** — only the wiring is replay-tier.
 
+**The Filter fold (large networks).** The toolbar's Filter menu hides every entity/tally that fails a chosen
+criterion, independent of any payment (ux.md § Large networks item 3). The pure rule is `core/filter.ts`
+(`applyFilter`: a tally-count floor on entities, a total-capacity floor on tallies, plus the dangling-edge rule — a
+tally is hidden when either endpoint is). **Phase 3 supports tally-count + total-capacity only**; the rest of ux.md's
+menu (profile, online, bad actors, clogged) is gated on later-phase data via `availableCriteria`'s channel flags
+(`hasProfiles`, …), exactly as the legend's Colour-by omits Profile/Balance until the data carries them — the row is
+*absent*, never greyed, until its flag flips. `controls.ts` folds the result into the overlay in `computeOverlay`
+right **after** the Focus fold (`applyFilterFold`), so the two hide channels **union** onto the one `hidden: true`
+flag — hide wins over dim, and the fold order is irrelevant. Unlike Focus, Filter is network-level: it is applied with
+Focus Off, at `t = 0`, with nothing selected and no payment (it is **not** inside Focus's `off` guard). The toolbar
+count chip ("showing M of N") reads `ReplayControls.setFilter`'s returned `FilterResult`, whose `shownNodeCount` /
+`totalNodeCount` count **entities passing the filter, ignoring Focus** — so the chip's meaning stays "entities shown /
+entities total" as later criteria land. A filter-hidden item is still revealed on hover (the same accent-forces-visible
+rule as Focus). **Long-run re-home tripwire** (shared with Focus): the NOTE at `controls.ts`'s overlay fold records
+that Focus and Filter both live in the replay controller for now, and phase-6 Long run will call the same pure
+`core/focus.ts` / `core/filter.ts` from its own controller — only this wiring is replay-tier.
+
 **What the fill encodes.** The lit-entity fill is the **hop ramp** — `hopScale`, a lit entity coloured by its
 breadth-first distance from the payer (payer = hop 0 → the first step; a searched tally takes its asker's hop;
 hop ≥ 6 clamps to the last step; a graph-unreachable entity is left unkeyed and rests neutral). This replaces the

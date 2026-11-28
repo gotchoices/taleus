@@ -453,8 +453,8 @@ Tags: **[now]** builds on today's traces and in-browser engine. **[sim: X]** nee
 
 ### Phase 3: large networks [now]
 
-1. Focus (payment, path, neighbourhood), Fit to payment auto-runs.
-2. Filter menu and count chip (profile filter appears when profiles exist).
+1. ✓ Focus (payment, path, neighbourhood), Fit to payment auto-runs.
+2. ✓ Filter menu and count chip (profile filter appears when profiles exist).
 3. Level-of-detail rules; "Arranging network…" indicator.
 4. Lens (backlog `feat-tallysim-viewer-fisheye-lens`).
 

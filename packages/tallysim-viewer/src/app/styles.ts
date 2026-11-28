@@ -801,6 +801,67 @@ html, body, #app {
 	padding: 0.25rem 0.3rem;
 }
 
+/* The large-network Filter control: a "Filter ▾" trigger, an absolutely-positioned popup of number-input rows, and a
+   count chip. position:relative anchors the popup; every piece catches pointer events within the toolbar. */
+.tsv-toolbar-filter-group {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 0.3rem;
+	pointer-events: auto;
+}
+
+.tsv-filter-popup {
+	position: absolute;
+	top: 100%;
+	left: 0;
+	margin-top: 0.25rem;
+	z-index: 20;
+	min-width: 12rem;
+	padding: 0.4rem;
+	display: flex;
+	flex-direction: column;
+	gap: 0.3rem;
+	background: var(--tsv-surface);
+	border: 1px solid var(--tsv-border);
+	border-radius: 4px;
+	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+
+.tsv-filter-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.4rem;
+	font-size: 0.8rem;
+	color: var(--tsv-text-secondary);
+}
+
+#tsv-app .tsv-filter-row input {
+	width: 5rem;
+	font-size: 0.8rem;
+	padding: 0.2rem 0.3rem;
+}
+
+/* The count chip ("showing M of N") with its clear (×) button; the shell shows it only while a filter is active. */
+.tsv-filter-chip {
+	display: flex;
+	align-items: center;
+	gap: 0.25rem;
+	font-size: 0.8rem;
+	color: var(--tsv-text-secondary);
+	padding: 0.15rem 0.1rem 0.15rem 0.5rem;
+	border: 1px solid var(--tsv-border);
+	border-radius: 999px;
+	background: var(--tsv-surface);
+}
+
+#tsv-app .tsv-filter-chip-clear {
+	min-width: 0;
+	padding: 0 0.3rem;
+	line-height: 1.2;
+}
+
 .tsv-toolbar-sep {
 	align-self: stretch;
 	width: 1px;

@@ -74,6 +74,7 @@ import {
 	type Timeline,
 } from '../core/timeline.js'
 import { computeFocus, type FocusMode, type FocusTally } from '../core/focus.js'
+import { applyFilter, type FilterCriteria, type FilterEntity, type FilterResult, type FilterTally } from '../core/filter.js'
 import { deriveSteps, findRefuser, type PaymentStepModel, type SettleChecklist, type StepId, type StepLine } from '../core/steps.js'
 import { deriveHops, type HopModel } from '../core/hops.js'
 import { deriveLegend, type ColourBy, type LegendChannels, type LegendRow } from '../core/legend.js'
@@ -129,6 +130,15 @@ export interface ReplayControls {
 	 * on the disabled panel. A mode with no data to act on (Payment with no payment, …) falls back to Off (`inert`).
 	 */
 	setFocus(mode: FocusMode): void
+	/**
+	 * Set the large-network **Filter** criteria (ux.md § Large networks item 3): hide every entity/tally that fails a
+	 * criterion (phase 3: a tally-count floor and a total-capacity floor). Filter is **network-level** — it applies with
+	 * no payment, at `t = 0`, with nothing selected — and its hidden set **unions** with Focus's before painting (hide
+	 * wins over dim). The pure rule is `core/filter.ts`; this stores the criteria, repaints, and **returns** the
+	 * {@link FilterResult} so the toolbar count chip updates without re-deriving. Empty criteria clear the filter. No-op
+	 * (returns an empty, inactive result) on the disabled panel.
+	 */
+	setFilter(criteria: FilterCriteria): FilterResult
 	/** Stop the rAF loop, clear the graph overlay, and remove the panel + bottom-bar DOM. Idempotent. */
 	destroy(): void
 }
@@ -421,6 +431,9 @@ export function mountDisabledReplayControls(
 			return false
 		},
 		setFocus(): void {},
+		setFilter(): FilterResult {
+			return { hiddenNodes: new Set(), hiddenEdges: new Set(), shownNodeCount: 0, totalNodeCount: 0, active: false }
+		},
 		destroy(): void {
 			hint.remove()
 			bottomWrap.remove()
@@ -556,6 +569,20 @@ export function mountReplayControls(params: {
 	const focusTallies: FocusTally[] = index.network.tallies.map((tally, i) => ({ index: i, a: tally.stock, b: tally.foil }))
 	const focusNeighbours = buildFocusNeighbours(focusTallies)
 
+	// ── Filter (ux.md § Large networks item 3): the network-fixed tally universe the pure `applyFilter` reads, built
+	// ONCE here (the network is fixed under a mount, exactly like Focus's inputs above). The chosen criteria are
+	// mount-level, start empty, and survive a theme toggle (the overlay is rebuilt each frame); a new trace load mounts
+	// a fresh controller, so the criteria reset to empty with it. `filterEntities` is built below (it needs `degreeMap`).
+	let filterCriteria: FilterCriteria = {}
+	const filterTallies: FilterTally[] = index.network.tallies.map((tally, i) => ({
+		index: i,
+		a: tally.stock,
+		b: tally.foil,
+		// Total swing = stockCreditLimit + foilCreditLimit; an `Infinity` (unlimited) limit ⇒ `Infinity` total ⇒ passes
+		// any finite capacity floor (the pure rule never NaN-compares — see `core/filter.ts`).
+		totalCapacity: tally.stockCreditLimit + tally.foilCreditLimit,
+	}))
+
 	const timelines = new Map<string, Timeline>()
 	for (const session of sessions) {
 		// A consensus trace carries one lift per settled session; bind it so the timeline animates settlement.
@@ -577,6 +604,13 @@ export function mountReplayControls(params: {
 	// Built once (cheap, O(tallies)); read by every narration context below.
 	const degreeMap = buildDegreeMap(index.network.tallies)
 	const degreeOf = (entity: number): number => degreeMap.get(entity) ?? 0
+
+	// The Filter's per-entity degree list: iterate the FULL id range (0..entityCount-1), not the degree map, so an
+	// entity with no tally still appears (counted 0) — it exists in the network and the tally-count floor must hide it.
+	const filterEntities: FilterEntity[] = []
+	for (let id = 0; id < focusNodeCount; id++) {
+		filterEntities.push({ id, tallyCount: degreeMap.get(id) ?? 0 })
+	}
 
 	let playback: PlaybackState = initialPlaybackState(bounds.min)
 	let selected = sessions[0].sessionCode
@@ -776,6 +810,7 @@ export function mountReplayControls(params: {
 			currentTime: time,
 		})
 		applyFocus(overlay, active, query)
+		applyFilterFold(overlay)
 		return overlay
 	}
 
@@ -793,8 +828,8 @@ export function mountReplayControls(params: {
 	 * NOTE: the per-frame fold is O(nodes + tallies), run alongside the ×4 active-set derivations (see the NOTE in
 	 * `renderFrame`). Fine for planned trace sizes; if the 2,000-entity sample ever stutters, memoise the
 	 * `FocusResult` on (focus mode, active-set signature) rather than recomputing it each frame.
-	 * NOTE: Focus (and later Filter) live in the replay controller for now; phase-6 Long run will call the same
-	 * pure `core/focus.ts` from its own controller — only this wiring is replay-tier (see `docs/design.md`).
+	 * NOTE: Focus and Filter both live in the replay controller for now; phase-6 Long run will call the same pure
+	 * `core/focus.ts` / `core/filter.ts` from its own controller — only this wiring is replay-tier (see `docs/design.md`).
 	 */
 	function applyFocus(overlay: ReplayOverlay, active: ActiveSet, query: TraceQueryEntry | undefined): void {
 		if (focusMode.kind === 'off') {
@@ -832,6 +867,28 @@ export function mountReplayControls(params: {
 		for (const tally of result.dimmedEdges) {
 			const key = edgeKeyForTally(tally)
 			overlay.edges.set(key, { ...overlay.edges.get(key), color: palette.dimmed })
+		}
+	}
+
+	/**
+	 * Fold the pure {@link applyFilter} result into the built overlay, in place — the browser-wiring half of the
+	 * large-network **Filter** (ux.md § Large networks item 3). Called from {@link computeOverlay} right after
+	 * {@link applyFocus}, so the two hide channels **union** onto the one `hidden: true` flag — a node Focus merely
+	 * *dimmed* that Filter hides ends up hidden (hide wins over dim), and the order of the two folds is irrelevant.
+	 * Unlike Focus, Filter is network-level: it runs with Focus Off, at `t = 0`, with nothing selected and no payment,
+	 * so it is **not** inside Focus's `off` guard. An inactive filter (empty criteria) yields empty hidden sets, so the
+	 * loops are no-ops and the overlay is untouched.
+	 */
+	function applyFilterFold(overlay: ReplayOverlay): void {
+		const result = applyFilter({ entities: filterEntities, tallies: filterTallies, criteria: filterCriteria })
+		for (const id of result.hiddenNodes) {
+			const key = entityName(id)
+			// Strip the role ring/badges too (same as the Focus hide branch) so `marks.ts` leaves no floating ring/badge.
+			overlay.nodes.set(key, { ...overlay.nodes.get(key), ring: undefined, badges: undefined, hidden: true })
+		}
+		for (const tally of result.hiddenEdges) {
+			const key = edgeKeyForTally(tally)
+			overlay.edges.set(key, { ...overlay.edges.get(key), hidden: true })
 		}
 	}
 
@@ -1599,6 +1656,13 @@ export function mountReplayControls(params: {
 				lastStepSignature = ''
 			}
 			renderFrame()
+		},
+		setFilter(criteria: FilterCriteria): FilterResult {
+			filterCriteria = criteria
+			renderFrame() // repaint with the new hidden set folded in (unioned with Focus, applied at all times)
+			// Return the pure result so the shell's count chip updates without re-deriving. shownNodeCount/totalNodeCount
+			// count ENTITIES passing the filter, ignoring Focus — so the chip reads "entities shown / entities total".
+			return applyFilter({ entities: filterEntities, tallies: filterTallies, criteria })
 		},
 		destroy(): void {
 			stopLoop()
