@@ -51,6 +51,7 @@ import { mountSweepView, type SweepView } from '../sweeps/view.js'
 import { sampleNetwork } from './sample-network.js'
 import { SHELL_CSS } from './styles.js'
 import { initialTheme, paletteFor, storeTheme, type Palette, type ThemeName } from './theme.js'
+import { downloadNdjson } from '../download.js'
 
 /** A one-line network summary shown in the task panel after a load. */
 interface NetworkSummary {
@@ -158,19 +159,6 @@ function renderSummary(host: HTMLElement, summary: NetworkSummary): void {
 		list.append(dt, dd)
 	}
 	host.append(list)
-}
-
-/** Download `text` as a named NDJSON file (one Blob + anchor click; revoked right after). */
-function downloadText(fileName: string, text: string): void {
-	const blob = new Blob([text], { type: 'application/x-ndjson' })
-	const url = URL.createObjectURL(blob)
-	const anchor = document.createElement('a')
-	anchor.href = url
-	anchor.download = fileName
-	anchor.click()
-	// NOTE: revoke is synchronous after click() — fine in the Chrome dev target; if a browser is ever seen
-	// aborting the download, defer the revoke (e.g. setTimeout) until after it has started.
-	URL.revokeObjectURL(url)
 }
 
 /**
@@ -555,7 +543,7 @@ export function mountShell(root: HTMLElement): void {
 			context,
 		)
 		// Save ▸ Output re-emits the exact loaded trace; there is no live network to save.
-		saveOutput = () => downloadText(fileName, text)
+		saveOutput = () => downloadNdjson(fileName, text)
 		saveNetwork = undefined
 		setWorldName(context.index.network.meta.generator)
 		setRecorded(context.index.sessions().length >= 1)

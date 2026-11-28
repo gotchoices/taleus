@@ -1,9 +1,10 @@
 /**
  * The live-run **panel** — the one browser-only driver of the live-run tier. It builds the generate → pick →
- * run → download form, owns the single {@link Worker} that generates a network and runs the real `tallynet`
+ * run form, owns the single {@link Worker} that generates a network and runs the real `tallynet`
  * discovery search off the main thread, and feeds the streamed trace envelope into the **same**
  * `trace-index → timeline → replay` pipeline a loaded trace file uses. So a live run animates identically to
- * the trace you could download from it, and "download this run" produces a byte-compatible trace.
+ * the trace it can save, and its saveables — reported to the shell's top-bar Save menu (Save ▸ Output /
+ * Save ▸ Network), not an in-panel Download button — produce a byte-compatible trace / network.
  *
  * It touches `document`, `Worker` and `URL.createObjectURL`, so — like the renderer and the replay transport —
  * its gate is `vite build` + a manual check, not jest; the pure translation it drives (`build-scenario.ts`,
@@ -20,7 +21,7 @@
  * run to its `done`/`error` before issuing the next. Generate materialises the network once (kept in worker
  * scope); each Run searches one picked payment over it. Cancel is a hard {@link Worker.terminate} + a fresh
  * worker (which loses the kept network), followed by a **silent** re-generate that refreshes the worker's
- * network scope without re-drawing the graph — so the drawn graph and the picked payer/payee survive a cancel.
+ * network scope without re-drawing the graph — so the drawn graph and the picked payer/recipient survive a cancel.
  */
 
 import {
@@ -45,6 +46,7 @@ import type { CompiledConditions } from 'tallysim'
 import type { ReplayRouteSource } from '../replay/controls.js'
 import type { GraphView } from '../graph/render.js'
 import type { Palette } from '../app/theme.js'
+import { downloadNdjson } from '../download.js'
 
 /**
  * What the live-run panel needs from the shell. The shell owns the graph view and the replay panel; the panel
@@ -696,19 +698,6 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		updateButtons()
 	}
 
-	/** Download `text` as a named NDJSON file (one Blob + anchor click; revoked right after). */
-	function downloadNdjson(fileName: string, text: string): void {
-		const blob = new Blob([text], { type: 'application/x-ndjson' })
-		const url = URL.createObjectURL(blob)
-		const anchor = document.createElement('a')
-		anchor.href = url
-		anchor.download = fileName
-		anchor.click()
-		// NOTE: revoke is synchronous after click() — fine in the Chrome dev target; if a browser is ever seen
-		// aborting the download, defer the revoke (e.g. setTimeout) until after the download has started.
-		URL.revokeObjectURL(url)
-	}
-
 	/** Serialise a finished run to a byte-compatible NDJSON trace (header + kept snapshot + recorded events). */
 	function downloadTrace(run: { header: TraceHeader; snapshot: TraceNetworkSnapshot; events: readonly TraceEvent[] }): void {
 		// Reuse the kept snapshot (byte-identical to the worker's) so a reload via Open replays identically.
@@ -719,6 +708,9 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 
 	/** Serialise a generated network to one NDJSON `network` line (the snapshot-only Save ▸ Network format). */
 	function downloadNetwork(snapshot: TraceNetworkSnapshot): void {
+		// NOTE: this header-less `network` line is NOT reloadable via Open — `parseTrace` expects header→network,
+		// and there is no network-only loader until phase 4. Add one with the phase-4 network-save work, or Open
+		// will reject a file this Save produced.
 		downloadNdjson('network.ndjson', serializeTraceLine(snapshot) + '\n')
 	}
 
