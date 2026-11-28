@@ -24,6 +24,23 @@ import type { QueryAnswer } from './state-query.js'
 export type Issuer = 'agent' | 'cli' | 'viewer'
 
 /**
+ * How an injected fault misbehaves (see `docs/design.md` § Control — faults). Entity-targeted kinds take a
+ * `{ entity }` target; the two link kinds (`cut-link`, `slow-link`) take a `{ tally }` target.
+ *
+ * - `offline`   — the entity's BOTH incident links drop from `fromTime` (a sleeping node).
+ * - `cut-link`  — the one tally's link drops from `fromTime`.
+ * - `slow`      — the entity's BOTH incident links carry a late latency from `fromTime`.
+ * - `slow-link` — the one tally's link carries a late latency from `fromTime`.
+ * - `refuse`    — the entity signs `NP` (no-promise) from `fromTime`, so the whole lift voids.
+ * - `non-relay` — the entity promises, then drops every commit-phase record it would forward, from `fromTime`.
+ * - `vote-void` — the entity (as a voter) casts `NC` (no-commit) from `fromTime`.
+ */
+export type FaultKind = 'offline' | 'cut-link' | 'slow' | 'slow-link' | 'refuse' | 'non-relay' | 'vote-void'
+
+/** A fault's target: an entity (by integer id) or a single tally (by index). */
+export type FaultTarget = { entity: number } | { tally: number }
+
+/**
  * The command set. Each variant is addressed by its `cmd` discriminant and carries only JSON-serialisable
  * data. The lifecycle of one payment attempt is `generate`/`load` → `startPayment` → `discover` → `listPlans`
  * → `proceed` → `query` / `step` / `run` / `save`.
@@ -41,6 +58,9 @@ export type Command =
 	| { cmd: 'run' } // advance the cursor to the end of the recorded trace.
 	| { cmd: 'query'; what: 'entity' | 'tally' | 'payment' | 'metrics'; id?: number }
 	| { cmd: 'save'; what: 'trace' | 'metrics' | 'both' } // returns the bytes; the host writes disk (8.23).
+	// Inject a timed fault (returns a `faultId`); `fromTime: 'atCursor'` resolves to the cursor event's time.
+	| { cmd: 'injectFault'; target: FaultTarget; kind: FaultKind; fromTime: number | 'atCursor' }
+	| { cmd: 'removeFault'; faultId: string } // remove a fault by its id and re-run the attempt without it.
 
 /**
  * The result of dispatching one {@link Command}. Flat and JSON-serialisable: the four header fields are always
@@ -72,6 +92,8 @@ export interface CommandResult {
 	answer?: QueryAnswer
 	/** `save`: the requested bytes as strings (the host writes them to disk). */
 	saved?: { trace?: string; metrics?: string }
+	/** `injectFault`: the id assigned to the newly-injected fault (addressable by `removeFault`). */
+	faultId?: string
 }
 
 /** One command-log entry: the issuer and command recorded at a `seq`. The command log is not the recorded trace. */
