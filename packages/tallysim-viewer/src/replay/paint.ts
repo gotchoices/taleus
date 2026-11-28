@@ -6,22 +6,27 @@
  * the result.
  *
  * ── What the overlay encodes ───────────────────────────────────────────────────────────────────────
- *   - **Lit nodes/edges** — reached by the search by now — take a colour from {@link Palette.roundScale} by
- *     their round (the search spreading outward, round by round). Edges keep their resting capacity *thickness*
- *     (the overlay recolours but does not resize them) and rise above the un-lit edges. A `late-answer-folded`
- *     edge carries its *later* round here because the reducer already folded it to that round in place.
- *   - **Pruned edges** fade to {@link Palette.pruned} (distinct from a never-reached blue edge) and carry the
- *     prune reason as a hover note. Pruning wins over lighting: a dropped candidate reads as discarded, not live.
- *   - **Sleeping / late nodes** take their own distinct marks ({@link Palette.sleeping} / {@link Palette.late}),
- *     applied to the *whole* conditioned set (not only reached nodes) so every asleep/late node is visible.
- *     Sleeping wins over late (a node drawn in both sets is asleep). These are markers only — they add no
- *     "query failed" meaning (a sleeping *target* can still be resolved by a neighbour).
+ *   - **Hop fill** — when {@link PaintInput.colourBy} is `'hops'`, a lit entity takes a colour from
+ *     {@link Palette.hopScale} by its **hop distance from the payer** ({@link PaintInput.hops}): colour means
+ *     *how far out the payment reached*, not search rounds. A lit node takes its own hop; a lit (searched) tally
+ *     takes its asker's hop. Only *lit* entities are keyed (the active set gates the static hop model), and a
+ *     graph-unreachable entity (absent from `nodeHops`) is left **unkeyed** — it rests neutral, which is how the
+ *     renderer tells "unreached" apart from the payer (hop 0, which **is** keyed, to the first step). Any other
+ *     `colourBy` (`'payment-state'`, `'profile'`, `'balance'`) emits **no** hop fill; entities rest neutral and
+ *     only the consensus layer below colours them. The `colourBy` selection itself is Phase C's legend dropdown.
+ *   - **Role rings and vote badges** — each lit-or-roled node can carry one **ring** ({@link OverlayNodeStyle.ring})
+ *     and zero or more **badges** ({@link OverlayNodeStyle.badges}) as plain names; the render tier draws the
+ *     marks and resolves their colour from the palette by name (see `theme.ts`). The ring is the single
+ *     highest-precedence role of: payer > recipient > fault (equivocator) > offline (sleeping) > slow (late) >
+ *     voter. Badges accumulate: `C`/`V` from a participant's commit/no-commit vote, `!` for an equivocator, `↓`
+ *     for a pull-recovered member. These replace the old recolour-by-sleeping/late fills (now `offline`/`slow`
+ *     rings) — colour is never the sole channel, each ring/badge is backed by a legend row + narration wording.
+ *   - **Pruned edges** fade to {@link Palette.pruned} (distinct from a never-reached edge) and carry the prune
+ *     reason as a hover note. Pruning wins over the hop fill: a dropped candidate reads as discarded, not live.
  *   - **Isolate** — when a found route is selected, the overlay keys *only* that route's nodes/edges (in
  *     {@link Palette.found}) and sets {@link ReplayOverlay.dim}, so the renderer recedes everything else and the
- *     one route stands alone. In isolate mode the spreading/condition marks are suppressed by design.
- *   - **Colour-by-session** — when {@link PaintInput.sessionColor} is set, lit nodes/edges take that one hue
- *     instead of the round scale, so several sessions overlaid at once stay separable by colour. The caller
- *     builds one overlay per session and {@link mergeOverlays merges} them.
+ *     one route stands alone. In isolate mode the hop fill, the rings/badges, and the consensus layer are all
+ *     suppressed by design (isolate stays the single green route selection).
  *   - **Consensus** — when {@link PaintInput.consensus} is set (a settling lift's state at `currentTime`), the
  *     sign-and-settle phase is layered **over** the spread marks: promised hops take {@link Palette.promised},
  *     a committed route turns solid {@link Palette.committed}, and a voided route's held hops flash
@@ -46,12 +51,23 @@ import type {
 	ConsensusNodeState,
 	ConsensusState,
 } from '../core/timeline.js'
+import type { HopModel } from '../core/hops.js'
+import type { ColourBy } from '../core/legend.js'
 import type { Palette } from '../app/theme.js'
+
+/** A node's role ring (the render tier draws the shape; its colour resolves from the palette by this name). */
+export type NodeRing = 'payer' | 'recipient' | 'voter' | 'fault' | 'offline' | 'slow'
+/** A vote/status badge glyph on a node (commit vote `C`, void vote `V`, equivocated `!`, pull-recovered `↓`). */
+export type NodeBadge = 'C' | 'V' | '!' | '↓'
 
 /** Overlay styling for one node (keyed by node key). Any field left `undefined` keeps the renderer's base. */
 export interface OverlayNodeStyle {
 	color?: string
 	size?: number
+	/** The node's single role ring, by precedence (payer > recipient > fault > offline > slow > voter). */
+	ring?: NodeRing
+	/** Zero or more vote/status badges (a node can e.g. vote commit (`C`) and recover by pull (`↓`)). */
+	badges?: NodeBadge[]
 }
 
 /** Overlay styling for one edge (keyed by edge key). `note` extends the hover tooltip (e.g. a prune reason). */
@@ -79,13 +95,23 @@ export interface ReplayOverlay {
 export interface PaintInput {
 	/** The lit/pruned/found set at the current time, from one session's {@link import('../core/timeline.js').Timeline}. */
 	active: ActiveSet
-	/** Entities made asleep (never answer) — marked distinctly whether or not the search reached them. */
+	/** Entities made asleep (never answer) — get the `offline` ring whether or not the search reached them. */
 	sleeping: ReadonlySet<number>
-	/** Entities made late (answer only after a long delay) — marked distinctly, told apart from `sleeping`. */
+	/** Entities made late (answer only after a long delay) — get the `slow` ring, told apart from `sleeping`. */
 	late: ReadonlySet<number>
 	palette: Palette
-	/** When set, lit nodes/edges take this single hue instead of the round scale (colour-by-session). */
-	sessionColor?: string
+	/**
+	 * How to colour the entity fill (from `core/legend.ts`). Only `'hops'` produces a hop fill (needs {@link hops});
+	 * every other mode rests the fill neutral and lets the consensus layer be the only colour. Phase C's legend
+	 * dropdown (`tallysim-viewer-visual-legend`) owns the live *selection* of this; the caller passes a default.
+	 */
+	colourBy: ColourBy
+	/** The session's static hop model (payer-distance + searched-tally hops); required for a `'hops'` fill. */
+	hops?: HopModel
+	/** The paying entity (`query.from`) — takes the `payer` ring (highest ring precedence). */
+	payer?: number
+	/** The receiving entity (`query.to`) — takes the `recipient` ring. */
+	recipient?: number
 	/** When set, isolate just this route: key only its nodes/edges and dim everything else. */
 	isolate?: IsolatedRoute
 	/**
@@ -120,13 +146,22 @@ const CONSENSUS_EDGE_SIZE = 6
 /** The size a settled (committed or flashing-void) route's nodes take, so the settled route stands out. */
 const CONSENSUS_NODE_SIZE = 7
 
-/** The round ramp colour for `round`, clamping a round past the last step to the last colour. */
-function roundColor(scale: readonly string[], round: number): string {
+/**
+ * Map a BFS hop (payer = 0) to a hop-ramp index, agreeing with the Phase-A legend rows (`core/legend.ts`:
+ * `hop-1` → step 0 … `hop-6plus` → step 5). Hop 0 (payer) and hop 1 both read as the first step — the payer is
+ * told apart by its **ring**, never a distinct fill; hop ≥ 6 clamps to the last step.
+ */
+export function hopRampIndex(hop: number, rampLen: number): number {
+	const step = hop <= 1 ? 0 : hop - 1
+	return Math.min(Math.max(step, 0), Math.max(rampLen - 1, 0))
+}
+
+/** The hop-ramp colour for a ramp index (defensive: an empty ramp is black, an out-of-range index clamps). */
+function hopColor(scale: readonly string[], index: number): string {
 	if (scale.length === 0) {
 		return '#000000'
 	}
-	const i = round < 0 ? 0 : round >= scale.length ? scale.length - 1 : round
-	return scale[i]
+	return scale[Math.min(Math.max(index, 0), scale.length - 1)]
 }
 
 /** Build the overlay for one session's active set (or, with {@link PaintInput.isolate}, the isolate overlay). */
@@ -160,7 +195,10 @@ function applyConsensus(overlay: ReplayOverlay, consensus: ConsensusState, curre
 	for (const node of consensus.nodes) {
 		const style = consensusNodeStyle(node, consensus.decision, palette, flashing)
 		if (style !== undefined) {
-			overlay.nodes.set(entityName(node.node), style)
+			// Merge, not replace: the payment-state colour/size wins the fill, but the node's ring/badges (set in
+			// the spread path) must survive — they are separate marks, not fill.
+			const key = entityName(node.node)
+			overlay.nodes.set(key, { ...overlay.nodes.get(key), ...style })
 		}
 	}
 	// Voter-model node accents, layered LAST over the settled node styles (recolour only — any settled size boost
@@ -246,60 +284,168 @@ function isolateOverlay(route: IsolatedRoute, palette: Palette): ReplayOverlay {
 	return { nodes, edges, dim: { node: palette.dimmed, edge: palette.dimmed } }
 }
 
-/** The normal spreading overlay: round-lit nodes/edges, pruned fades, sleeping/late distinct marks. */
+/**
+ * The normal spreading overlay: the hop fill (when `colourBy === 'hops'`), pruned fades, and the role-ring /
+ * vote-badge marks. The consensus/payment-state layer composes over this afterwards (in {@link buildOverlay}).
+ */
 function spreadOverlay(input: PaintInput): ReplayOverlay {
-	const { active, sleeping, late, palette, sessionColor } = input
+	const { active, palette } = input
 	const nodes = new Map<string, OverlayNodeStyle>()
 	const edges = new Map<string, OverlayEdgeStyle>()
 
 	const prunedTallies = new Set(active.pruned.map((p) => p.tally))
 
-	// Lit edges first, coloured by round (skip the pruned ones — pruning overrides lighting, applied next).
-	for (const edge of active.edges) {
-		if (prunedTallies.has(edge.tally)) {
-			continue
+	// Hop fill, gated on the colour-by setting. `'hops'` is the only mode that fills by distance-from-payer; the
+	// others (payment-state / profile / balance) leave the fill neutral so the consensus layer is the only colour.
+	if (input.colourBy === 'hops' && input.hops !== undefined) {
+		applyHopFill(nodes, edges, active, input.hops, prunedTallies, palette)
+	} else {
+		// No hop fill: lit (non-pruned) edges still rise above the un-lit ones so the frontier reads, keeping their
+		// resting (neutral) colour. (The hop-fill path does this and also colours the searched ones.)
+		for (const edge of active.edges) {
+			if (!prunedTallies.has(edge.tally)) {
+				edges.set(edgeKeyForTally(edge.tally), { zIndex: 1 })
+			}
 		}
-		edges.set(edgeKeyForTally(edge.tally), { color: sessionColor ?? roundColor(palette.roundScale, edge.round), zIndex: 1 })
 	}
-	// Pruned edges fade and carry the reason as a hover note.
+
+	// Pruned edges fade and carry the reason as a hover note — regardless of colourBy (the search-rejected
+	// channel is its own legend row, not the fill). Pruning overrides any hop colour on the same tally.
 	for (const candidate of active.pruned) {
 		edges.set(edgeKeyForTally(candidate.tally), { color: palette.pruned, zIndex: 0, note: `pruned: ${candidate.reason}` })
 	}
 
-	// Lit nodes, coloured by round.
-	for (const node of active.nodes) {
-		nodes.set(entityName(node.node), { color: sessionColor ?? roundColor(palette.roundScale, node.round) })
-	}
-	// Conditioned nodes override the round colour (whole sets, so every one is visible). Late first, then
-	// sleeping, so a node drawn in both ends up asleep (sleeping wins, matching the conditions' precedence).
-	// NOTE: sigma's default node program has no dash/stroke, so the distinct sleeping/late mark is colour only
-	// (not the dashed outline the ticket floated). If a dashed/ringed mark is wanted, it needs a custom node
-	// program or a second overlay ring — not reachable by recolouring alone.
-	for (const id of late) {
-		nodes.set(entityName(id), { color: palette.late })
-	}
-	for (const id of sleeping) {
-		nodes.set(entityName(id), { color: palette.sleeping })
-	}
+	// Role rings + vote badges (plain names; the render tier draws the marks and resolves their colour). Emitted
+	// in the spread path only — isolate suppresses them (handled in buildOverlay), consistent with the consensus
+	// layer's isolate suppression.
+	applyRolesAndBadges(nodes, input)
 
 	return { nodes, edges }
 }
 
 /**
- * Merge several per-session overlays into one (colour-by-session): a later overlay's key wins on a conflict
- * (an edge/node two sessions both touch takes the last session's colour — acceptable for a dev overlay). `dim`
- * is never merged: isolate is a single-session action, so a colour-by-session overlay never carries one.
+ * Colour lit entities by hop distance from the payer. A lit node absent from `nodeHops` (graph-unreachable, or a
+ * malformed trace) is left **unkeyed** so it rests neutral — that is how the renderer tells "unreached" from the
+ * payer (hop 0, keyed to the first step). A lit (non-pruned) edge rises above the un-lit ones; a *searched* tally
+ * (one in `tallyHops`) also takes its asker's hop colour.
  */
-export function mergeOverlays(overlays: readonly ReplayOverlay[]): ReplayOverlay {
-	const nodes = new Map<string, OverlayNodeStyle>()
-	const edges = new Map<string, OverlayEdgeStyle>()
-	for (const overlay of overlays) {
-		for (const [key, style] of overlay.nodes) {
-			nodes.set(key, style)
+function applyHopFill(
+	nodes: Map<string, OverlayNodeStyle>,
+	edges: Map<string, OverlayEdgeStyle>,
+	active: ActiveSet,
+	hops: HopModel,
+	prunedTallies: ReadonlySet<number>,
+	palette: Palette,
+): void {
+	const rampLen = palette.hopScale.length
+	for (const node of active.nodes) {
+		const hop = hops.nodeHops.get(node.node)
+		if (hop === undefined) {
+			continue // graph-unreachable / not in the hop map → rests neutral (distinct from the keyed payer)
 		}
-		for (const [key, style] of overlay.edges) {
-			edges.set(key, style)
+		nodes.set(entityName(node.node), { color: hopColor(palette.hopScale, hopRampIndex(hop, rampLen)) })
+	}
+	for (const edge of active.edges) {
+		if (prunedTallies.has(edge.tally)) {
+			continue // pruning wins; set below
+		}
+		const askerHop = hops.tallyHops.get(edge.tally)
+		// NOTE: `tallyHops` is static (every tally ever asked over), while `active.edges` is time-gated — so a tally
+		// lit now via query-received whose query-sent fires later still colours by that asker's hop. Minor temporal
+		// slip, acceptable; the lit-set gate keeps un-reached tallies neutral, which is the correctness point.
+		const style: OverlayEdgeStyle = askerHop === undefined
+			? { zIndex: 1 }
+			: { color: hopColor(palette.hopScale, hopRampIndex(askerHop, rampLen)), zIndex: 1 }
+		edges.set(edgeKeyForTally(edge.tally), style)
+	}
+}
+
+/** Attach each node's single role ring and its vote badges onto the node styles (merging over any hop fill). */
+function applyRolesAndBadges(nodes: Map<string, OverlayNodeStyle>, input: PaintInput): void {
+	for (const [id, ring] of computeRings(input)) {
+		mergeNode(nodes, id, { ring })
+	}
+	for (const [id, badges] of computeBadges(input)) {
+		if (badges.length > 0) {
+			mergeNode(nodes, id, { badges })
 		}
 	}
-	return { nodes, edges }
+}
+
+/** Merge a patch onto a node's overlay style, preserving the fields already set (hop fill, a prior ring/badge). */
+function mergeNode(nodes: Map<string, OverlayNodeStyle>, id: number, patch: Partial<OverlayNodeStyle>): void {
+	const key = entityName(id)
+	nodes.set(key, { ...nodes.get(key), ...patch })
+}
+
+/**
+ * The single ring each node carries, resolving the precedence payer > recipient > fault > offline > slow > voter.
+ * Built by applying the sources lowest-precedence first so a higher one overwrites. Payer/recipient (from the
+ * query) and offline/slow (the whole conditioned sets) are always-on; voter/fault need a bound lift.
+ */
+function computeRings(input: PaintInput): Map<number, NodeRing> {
+	const rings = new Map<number, NodeRing>()
+	const consensus = input.consensus
+	if (consensus !== undefined) {
+		for (const voter of consensus.voters) {
+			if (voter.role === 'participant' && voter.node !== undefined) {
+				rings.set(voter.node, 'voter')
+			}
+		}
+	}
+	for (const id of input.late) {
+		rings.set(id, 'slow')
+	}
+	for (const id of input.sleeping) {
+		rings.set(id, 'offline')
+	}
+	if (consensus !== undefined) {
+		// `fault` = equivocators: the only "bad actor"-ish signal a phase-1 sample trace carries. A dedicated
+		// injected-fault channel is backlog (`tallysim-viewer-hostile-markers`).
+		for (const id of consensus.equivocators) {
+			rings.set(id, 'fault')
+		}
+	}
+	if (input.recipient !== undefined) {
+		rings.set(input.recipient, 'recipient')
+	}
+	if (input.payer !== undefined) {
+		rings.set(input.payer, 'payer')
+	}
+	return rings
+}
+
+/**
+ * The vote/status badges each node carries, in the fixed order `C`/`V` (a participant's commit / no-commit vote),
+ * then `!` (equivocated), then `↓` (recovered by pull). All sources need a bound lift; without one, no badges.
+ */
+function computeBadges(input: PaintInput): Map<number, NodeBadge[]> {
+	const badges = new Map<number, NodeBadge[]>()
+	const consensus = input.consensus
+	if (consensus === undefined) {
+		return badges
+	}
+	const add = (id: number, badge: NodeBadge): void => {
+		const list = badges.get(id) ?? []
+		if (!list.includes(badge)) {
+			list.push(badge)
+		}
+		badges.set(id, list)
+	}
+	for (const voter of consensus.voters) {
+		if (voter.role === 'participant' && voter.node !== undefined) {
+			if (voter.vote === 'C') {
+				add(voter.node, 'C')
+			} else if (voter.vote === 'NC') {
+				add(voter.node, 'V')
+			}
+		}
+	}
+	for (const id of consensus.equivocators) {
+		add(id, '!')
+	}
+	for (const id of consensus.pulled) {
+		add(id, '↓')
+	}
+	return badges
 }

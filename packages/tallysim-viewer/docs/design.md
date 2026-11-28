@@ -275,7 +275,7 @@ the browser.
 |---|---|---|
 | `clock.ts` | The pure rAF-clock math: `advanceClock`, `clampToBounds`, `progressFraction`, `timeAtFraction`. | jest |
 | `routes.ts` | Pure found-route reconstruction + the explicit `SessionFoundState` classifier. | jest |
-| `paint.ts` | Pure `ActiveSet` + conditions + isolate → a plain `ReplayOverlay` (round colours, pruned fade, sleeping/late marks). No sigma. | jest |
+| `paint.ts` | Pure `ActiveSet` + hop model + conditions + consensus + isolate → a plain `ReplayOverlay` (hop-ramp fill gated by `colourBy`, per-node role ring + vote badges, pruned fade, consensus/payment-state layer). No sigma. | jest |
 | `controls.ts` | The single replay controller: the rAF clock + the two regions it drives — the task-panel **five-step walkthrough** (a thin DOM over `core/steps.ts`), and the **bottom bar** (narration line, `[|<] [<] [Play] [>] [>|]` + speed transport, phase-segmented timeline, collapsible event log). Binds `core/narration.ts` + `core/phases.ts`. Browser-only. | build + manual |
 
 ### One clock, one seek path
@@ -304,15 +304,28 @@ out, not as a duplicate.
 
 ### Overlay + palette (how the paint reaches the screen)
 
-`paint.ts` emits a plain `ReplayOverlay` — `{ nodes: Map<nodeKey,{color?,size?}>, edges:
+`paint.ts` emits a plain `ReplayOverlay` — `{ nodes: Map<nodeKey,{color?,size?,ring?,badges?}>, edges:
 Map<edgeKey,{color?,size?,zIndex?,hidden?,note?}>, dim? }` — with **no** sigma import, keyed by the one
 documented conventions (`edgeKeyForTally`, `entityName`). `render.ts` gains `setReplayOverlay(overlay)`; its
-node/edge reducers compose three layers in order: the resting capacity style, then the overlay (the keyed
+node/edge reducers compose three layers in order: the resting capacity/neutral style, then the overlay (the keyed
 style, or the `dim` colour for everything outside a selected route), then the built-in hover/selection accent,
 which **wins on top**. The overlay is a separate channel from sigma's `isHovered`/`isHighlighted` state, so the
-two never collide. `theme.ts` carries the replay colours in the one shared palette: a warm, colour-blind-safe
-`roundScale` (chosen to separate from the cool-blue capacity edges), plus `pruned`, `sleeping`, `late` and
-`dimmed`, each with its own light and dark steps.
+two never collide.
+
+**What the fill encodes.** The lit-entity fill is the **hop ramp** — `hopScale`, a lit entity coloured by its
+breadth-first distance from the payer (payer = hop 0 → the first step; a searched tally takes its asker's hop;
+hop ≥ 6 clamps to the last step; a graph-unreachable entity is left unkeyed and rests neutral). This replaces the
+old round-lit ramp: **colour means distance-from-payer, not search rounds**. The `colourBy` input gates only this
+fill — `'hops'` fills, every other mode (`'payment-state'`, `'profile'`, `'balance'`) rests the fill neutral and
+lets the consensus layer be the only colour; Phase C's legend dropdown owns the live selection. Each node also
+carries, as plain names the render tier draws and colours, one **role ring** (precedence
+payer > recipient > fault > offline > slow > voter) and zero or more **vote badges** (`C`/`V`/`!`/`↓`) — so the
+old recolour-by-sleeping/late fills are now `offline`/`slow` rings, and colour is never the sole channel (every
+ring/badge is backed by a legend row + narration wording). `theme.ts` carries the replay colours in the one
+shared palette: the warm, ordinal-validated `hopScale`, a neutral `tallyResting` grey (thickness-only tallies)
+and a dark `roleRing` ink, plus `pruned`, `sleeping`, `late` and `dimmed`, each with its own light and dark steps.
+The ring/badge channels **reuse** existing palette entries by `legend.ts` variant (fault → `voidFlash`,
+offline → `sleeping`, slow → `late`, badges → `committed`/`voidFlash`/`equivocator`/`pulled`).
 
 ### Conditions-derived sleeping / late
 

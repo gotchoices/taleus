@@ -73,6 +73,8 @@ import {
 	type Timeline,
 } from '../core/timeline.js'
 import { deriveSteps, findRefuser, type PaymentStepModel, type SettleChecklist, type StepId, type StepLine } from '../core/steps.js'
+import { deriveHops, type HopModel } from '../core/hops.js'
+import type { ColourBy } from '../core/legend.js'
 import { advanceClock, clampToBounds, progressFraction, timeAtFraction, type TimeBounds } from './clock.js'
 import { narrate, headEvent, type NarrationContext } from '../core/narration.js'
 import { derivePhaseBoundaries, nextPhaseBoundary, prevPhaseBoundary, type PhaseBoundaries } from '../core/phases.js'
@@ -114,6 +116,13 @@ const SPEED_STEPS = [0.25, 0.5, 1, 2, 4, 8, 16] as const
 
 /** The scrub bar's integer resolution (fraction `0..1` mapped onto `0..SCRUB_TICKS`). */
 const SCRUB_TICKS = 1000
+
+/**
+ * The entity-fill "Colour by" setting the overlay uses. Fixed to `'hops'` for now; the live dropdown that lets
+ * the user switch (and that defaults by step per ux.md — hops on steps 2–3, payment-state on steps 4–5) is Phase
+ * C's legend panel (`tallysim-viewer-visual-legend`). That ticket threads the chosen value in here.
+ */
+const DEFAULT_COLOUR_BY: ColourBy = 'hops'
 
 /** The resting narration line (before any event has happened at the current head). */
 const RESTING_NARRATION = 'Press Play, step, or drag the timeline to watch the payment.'
@@ -327,6 +336,9 @@ export function mountReplayControls(params: {
 	let selectedResolver: LiftResolver | undefined
 	let selectedCtx: NarrationContext = narrationContextFor(selected, undefined)
 	let selectedRefuser: number | undefined
+	// The selected session's static hop model (payer-distance + searched-tally hops). Built once per selection in
+	// onSelectionChanged (it does not change with the playback head), `undefined` for a no-payer session.
+	let selectedHops: HopModel | undefined
 	let selectedBoundaries: PhaseBoundaries | undefined
 	let selectedEventTimes: readonly number[] = []
 	let logEntries: EventLogEntry[] = []
@@ -376,6 +388,24 @@ export function mountReplayControls(params: {
 		}
 	}
 
+	/**
+	 * Build a session's {@link HopModel} (payer-distance + searched-tally hops) once per selection — it is static
+	 * per session, so this runs on a selection change, never per frame. A session with no payer (defensive — the
+	 * header always carries one) yields `undefined`, so the overlay degrades to neutral resting without throwing.
+	 */
+	function buildHopsFor(code: string): HopModel | undefined {
+		const payer = index.queryFor(code)?.from
+		if (payer === undefined) {
+			return undefined
+		}
+		return deriveHops({
+			payer,
+			network: index.network,
+			events: index.eventsForSession(code),
+			resolveTally: (nonce) => deanon.tallyOfNonce(code, nonce),
+		})
+	}
+
 	/** The end of the selected session's own events (its search is complete once the head passes this). */
 	function sessionEnd(code: string): number {
 		const times = timelineFor(code).eventTimes()
@@ -412,14 +442,20 @@ export function mountReplayControls(params: {
 	function computeOverlay(): ReplayOverlay {
 		const time = playback.currentTime
 		const active = timelineFor(selected).deriveActiveSet(time)
+		const query = index.queryFor(selected)
 		return buildOverlay({
 			active,
 			sleeping: conditions.sleeping,
 			late: conditions.late,
 			palette,
+			// The entity fill: hops from the payer (the live dropdown that switches this is Phase C — see above).
+			colourBy: DEFAULT_COLOUR_BY,
+			hops: selectedHops,
+			payer: query?.from,
+			recipient: query?.to,
 			isolate: currentIsolate(),
 			// `active.consensus` is present only when the selected session has a bound lift; buildOverlay
-			// suppresses it in isolate mode anyway.
+			// suppresses it (and the hop fill / rings / badges) in isolate mode anyway.
 			consensus: active.consensus,
 			currentTime: time,
 		})
@@ -469,6 +505,7 @@ export function mountReplayControls(params: {
 			lift !== undefined && selectedResolver !== undefined ? findRefuser(index.eventsForSession(selected), lift, selectedResolver) : undefined
 		selectedBoundaries = derivePhaseBoundaries(index.eventsForSession(selected))
 		selectedEventTimes = timelineFor(selected).eventTimes()
+		selectedHops = buildHopsFor(selected)
 		renderPhaseSegments(transport.segments, selectedBoundaries, bounds)
 		logEntries = renderEventLog(eventLogList, index.eventsForSession(selected), selectedCtx, onEventLogClick)
 		lastLogHighlight = undefined

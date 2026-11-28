@@ -17,11 +17,20 @@
  *     invent a second green.
  *
  * ── What encodes what (replay tier) ────────────────────────────────────────────────────────────────
- *   - **roundScale** is a sequential, ordinal ramp (~6 steps) for *how far out* the search has reached: a lit
- *     node/edge is coloured by its round. It is a **warm** ramp (indigo→amber light, violet→yellow dark) on
- *     purpose — it must separate from the cool-blue capacity edges and neutral nodes it is painted over. Each
- *     theme has its own steps, chosen for contrast on that surface (the dark steps are brighter, not inverted).
- *     Rounds past the last step clamp to it.
+ *   - **hopScale** is a sequential, ordinal ramp (6 steps) for *how far from the payer* a lit entity sits: a lit
+ *     node is coloured by its breadth-first hop distance (payer = hop 0, mapped to the first step; a searched
+ *     tally takes its asker's hop). It is a **warm** ramp (deep-purple→amber light, violet→yellow dark) on
+ *     purpose — it separates from the neutral node/tally fills it is painted over, from the status greens/teals
+ *     of the payment-state triad, and from the orange highlight. Each theme has its own steps, chosen for
+ *     contrast on that surface (the dark steps are brighter, not inverted). Validated as an **ordinal ramp**
+ *     (monotone lightness, visible step gaps, legible light end) — not the categorical/CVD check, which is for
+ *     identity palettes; a sequential ramp reads magnitude from the gradient. Hops past the 6th step clamp to it.
+ *     (This replaces the old round-lit ramp: colour means distance-from-payer now, not search rounds.)
+ *   - **tallyResting** is the neutral grey a thickness-only resting tally takes (its capacity is the thickness —
+ *     colour carries no magnitude here). Deliberately recessive (sub-3:1 contrast is fine — thickness is the
+ *     primary channel) and a step apart from {@link Palette.node} so tally and entity read as separate channels.
+ *     The render tier (sibling `tallysim-viewer-visual-render`) is the reader that switches tallies to it,
+ *     dropping the old blue capacity hue; this ticket only defines the colour.
  *   - **pruned** is the fade a dropped candidate edge takes — a muted rose, deliberately *not* the blue of a
  *     never-reached edge, so "explored then discarded" reads differently from "never touched".
  *   - **sleeping** (a node that never answers) and **late** (a node that answers only after a long delay) are
@@ -34,7 +43,7 @@
  *     teal/cyan **promised** as a record is pushed over a hop, a solid green **committed** when the whole route
  *     settles, and a crimson **voidFlash** for a brief flash as a voided lift lets its held hops go (and on a
  *     no-commit vote). The triad is chosen to separate from the other roles (blue capacity edges, warm
- *     roundScale, violet unlimited, rose pruned) and from each other; its one colour-blind-risky pair —
+ *     hopScale, violet unlimited, rose pruned) and from each other; its one colour-blind-risky pair —
  *     committed (green) vs voidFlash (red) — never co-occurs (commit XOR void) and is backed by the
  *     found-routes outcome **badge** text, so colour is never the sole channel.
  *   - **pulled / equivocator / contradiction** are the voter-model **node** accents, layered over a member's
@@ -44,6 +53,20 @@
  *     consensus triad — each is backed by the side panel's per-member text, so colour is never the sole channel
  *     even where two of them co-occur. (Off-route *referee* voters have no node; they are counted in the panel,
  *     not drawn — a trace-format gap, see the design doc.)
+ *   - **Role rings and vote badges** (the visual-channels work). An entity can carry a role **ring** and zero or
+ *     more vote **badges**, drawn by the render tier as marks over the hop fill (so colour is never the sole
+ *     channel — each ring/badge is also a legend row + inspector/narration wording). The ring/badge colours are
+ *     **reused** from the entries above, each resolved by the `entity-ring` / `entity-badge` legend variant
+ *     (`core/legend.ts`), so the render tier and the legend panel pick the same colour:
+ *       · ring `payer` / `recipient` / `voter` → {@link Palette.roleRing} (one dark ink; the three are told apart
+ *         by the render tier's ring **shape** and the legend label, not by colour);
+ *       · ring `fault` (an equivocating "bad actor") → {@link Palette.voidFlash} (ux says *red*; crimson is the
+ *         closer read than the magenta equivocator accent);
+ *       · ring `offline` → {@link Palette.sleeping}; ring `slow` → {@link Palette.late} (these two conditions move
+ *         from a node recolour to a ring in the render tier — the colours are unchanged);
+ *       · badge `C` (voted commit) → {@link Palette.committed}; `V` (voted void) → {@link Palette.voidFlash};
+ *         `!` (signed both faces) → {@link Palette.equivocator}; `↓` (recovered by pull) → {@link Palette.pulled}.
+ *     No colour is new for these channels except {@link Palette.roleRing}; the rest are the reuses above.
  *
  * Persistence: the chosen theme is stored in `localStorage` and defaults to the OS `prefers-color-scheme`.
  */
@@ -69,19 +92,28 @@ export interface Palette {
 	node: string
 	/** Node label ink. */
 	nodeLabel: string
-	/** The finite-capacity edge ramp, low → high total capacity (sequential, one hue). */
+	/**
+	 * The finite-capacity edge ramp, low → high total capacity (sequential, one hue). Still read by the renderer
+	 * today; the sibling render ticket drops the capacity hue (tallies go neutral {@link Palette.tallyResting}),
+	 * so this field is slated for removal there — kept for now so the build stays green.
+	 */
 	edgeRamp: readonly [string, string, string]
 	/** The distinct style for an edge with an unlimited (`Infinity`) capacity in either direction. */
 	edgeUnlimited: string
+	/** The neutral grey a thickness-only resting tally takes (capacity is the thickness; colour is recessive). */
+	tallyResting: string
+	/** The dark ink a role ring (payer / recipient / voter) is drawn in; the render tier tells the three apart by shape. */
+	roleRing: string
 	/** Hover / search-selection accent, applied to nodes and edges alike. */
 	highlight: string
 	/** The replay's "route found" mark (status good green). */
 	found: string
 	/**
-	 * The replay round ramp: a sequential ordinal scale (~6 steps) a lit node/edge is coloured by its round.
-	 * Warm, so it separates from the blue capacity edges; a round past the last index clamps to the last step.
+	 * The hop ramp: a sequential ordinal scale (6 steps) a lit entity is coloured by its hop distance from the
+	 * payer (hop 0/1 → step 0 … hop ≥ 6 → the last step). Warm, so it separates from the neutral node/tally
+	 * fills and the status triad. Validated as an ordinal ramp (monotone lightness), not the categorical CVD check.
 	 */
-	roundScale: readonly string[]
+	hopScale: readonly string[]
 	/** The fade a pruned (dropped) candidate edge takes — distinct from a never-reached (blue) edge. */
 	pruned: string
 	/** A node made to sleep (never answers): a distinct dim mark, told apart from {@link Palette.late}. */
@@ -127,10 +159,16 @@ export const lightPalette: Palette = {
 	nodeLabel: '#191919',
 	edgeRamp: ['#84b9f3', '#257de0', '#0f4a96'],
 	edgeUnlimited: '#6a4ce2',
+	// Recessive resting-tally grey, a step lighter than the node fill (#666666) so tally and entity read apart;
+	// 2.81:1 on white — deliberately recessive, thickness is the data channel. (dataviz: ordinal/neutral; the
+	// categorical chroma-floor check is N/A for a neutral.)
+	tallyResting: '#9a9a9a',
+	roleRing: '#191919', // = textPrimary: a near-black role-ring ink on the light surface.
 	highlight: '#f47230',
 	found: '#0aac23',
-	// Warm indigo→amber; all steps clear a legible contrast on white (lightest amber reads as a mark, not text).
-	roundScale: ['#5e1687', '#8c2981', '#b73779', '#d9586b', '#ef7f4f', '#f3a93b'],
+	// Hop ramp (deep-purple→amber). Validated as an ORDINAL ramp on white: monotone lightness, all adjacent gaps
+	// ≥ 0.06, lightest step 2.17:1 (clears the 2:1 floor). Separates from the neutral fills + the status triad.
+	hopScale: ['#521578', '#842a83', '#b23c73', '#d55a56', '#e37d2c', '#e3a51c'],
 	pruned: '#c49ca2',
 	sleeping: '#8a94a6',
 	late: '#b98f36',
@@ -161,10 +199,15 @@ export const darkPalette: Palette = {
 	nodeLabel: '#efefef',
 	edgeRamp: ['#1757ac', '#519ced', '#b6d5f8'],
 	edgeUnlimited: '#9887ef',
+	// Recessive resting-tally grey, a step darker than the node fill (#9c9c9c) so tally and entity read apart;
+	// ~3:1 on the dark surface. (dataviz: neutral — the categorical chroma-floor check is N/A for a neutral.)
+	tallyResting: '#686868',
+	roleRing: '#efefef', // = textPrimary: a near-white role-ring ink on the dark surface.
 	highlight: '#e76624',
 	found: '#0aac23',
-	// Brighter warm violet→yellow; its own steps (not an inversion), all legible on the dark surface.
-	roundScale: ['#9c4bd4', '#c65b9f', '#e36d7b', '#f28a4c', '#f6b73c', '#f5e04a'],
+	// Hop ramp (violet→yellow), its own steps for the dark surface (not an inversion). Validated as an ORDINAL
+	// ramp on #191919: monotone lightness, all adjacent gaps ≥ 0.06, lightest step (violet) 2.68:1.
+	hopScale: ['#7a3bbf', '#b84f9c', '#e06a77', '#f0924a', '#f4bf3e', '#f6e85a'],
 	pruned: '#6e5156',
 	sleeping: '#6b7585',
 	late: '#b9923f',

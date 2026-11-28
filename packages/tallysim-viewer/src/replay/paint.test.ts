@@ -1,87 +1,338 @@
 /**
- * Tests for the pure overlay builder. No sigma, no DOM — a hand-built {@link ActiveSet} plus the real palette
- * in, a plain {@link ReplayOverlay} out. Locks the encodings the renderer relies on: round colours, the pruned
- * fade + reason note, distinct sleeping/late marks, isolate dim, and colour-by-session.
+ * Tests for the pure overlay builder. No sigma, no DOM — a hand-built {@link ActiveSet} (+ a {@link HopModel} and,
+ * where needed, a {@link ConsensusState}) plus the real palette in, a plain {@link ReplayOverlay} out. Locks the
+ * encodings the renderer relies on: the hop-ramp fill (incl. the hop→index mapping and the 6+ clamp), the
+ * unreached-vs-payer distinction, the searched-tally colour, the role-ring precedence, the vote badges, the
+ * pruned fade + reason note, the `colourBy` fill gate, isolate dim, and the consensus/payment-state layer.
  */
 
-import { buildOverlay, mergeOverlays, VOID_FLASH_MS } from './paint.js'
+import { buildOverlay, hopRampIndex, VOID_FLASH_MS } from './paint.js'
 import { lightPalette } from '../app/theme.js'
 import type { ActiveSet, ConsensusState } from '../core/timeline.js'
+import type { HopModel } from '../core/hops.js'
 
 /** An empty active set; tests fill only the fields they exercise. */
 function emptyActive(): ActiveSet {
 	return { nodes: [], edges: [], pruned: [], foundPlans: [] }
 }
 
-describe('buildOverlay — spreading', () => {
-	test('lit nodes and edges take the round-scale colour by round', () => {
+/** A {@link HopModel} fixture from plain entries. */
+function hops(nodeHops: [number, number][], tallyHops: [number, number][] = []): HopModel {
+	return { nodeHops: new Map(nodeHops), tallyHops: new Map(tallyHops) }
+}
+
+/** A full {@link ConsensusState} with empty defaults; tests override only the fields they exercise. */
+function consensusState(over: Partial<ConsensusState>): ConsensusState {
+	return {
+		transactionCode: 'TX1',
+		edges: [],
+		nodes: [],
+		voters: [],
+		pulled: [],
+		equivocators: [],
+		contradictions: [],
+		decision: undefined,
+		settledTime: undefined,
+		unresolved: [],
+		...over,
+	}
+}
+
+describe('hopRampIndex', () => {
+	test('maps hops to the 6-step ramp: hop 0 and 1 share step 0, hop ≥ 6 clamps to the last step', () => {
+		const len = 6
+		expect([0, 1, 2, 3, 4, 5, 6, 7, 99].map((h) => hopRampIndex(h, len))).toEqual([0, 0, 1, 2, 3, 4, 5, 5, 5])
+	})
+
+	test('a negative hop (defensive) clamps to step 0', () => {
+		expect(hopRampIndex(-3, 6)).toBe(0)
+	})
+})
+
+describe('buildOverlay — hop fill (colourBy: hops)', () => {
+	test('lit nodes take the hop-ramp colour by their distance from the payer', () => {
 		const active = emptyActive()
 		active.nodes = [
-			{ node: 0, round: 0, depth: 0 },
-			{ node: 1, round: 2, depth: 1 },
+			{ node: 0, round: 0, depth: 0 }, // payer, hop 0
+			{ node: 4, round: 0, depth: 0 }, // hop 2
+			{ node: 9, round: 0, depth: 0 }, // hop 6 → clamps to the last step
 		]
-		active.edges = [{ tally: 5, round: 1, depth: 1, lastEventKind: 'query-sent' }]
-		const overlay = buildOverlay({ active, sleeping: new Set(), late: new Set(), palette: lightPalette })
-
-		expect(overlay.nodes.get('0')?.color).toBe(lightPalette.roundScale[0])
-		expect(overlay.nodes.get('1')?.color).toBe(lightPalette.roundScale[2])
-		expect(overlay.edges.get('T5')?.color).toBe(lightPalette.roundScale[1])
-		// Lit edges rise above un-lit ones; the overlay does not resize them (capacity thickness is kept).
-		expect(overlay.edges.get('T5')?.zIndex).toBe(1)
-		expect(overlay.edges.get('T5')?.size).toBeUndefined()
+		const overlay = buildOverlay({
+			active,
+			sleeping: new Set(),
+			late: new Set(),
+			palette: lightPalette,
+			colourBy: 'hops',
+			hops: hops([
+				[0, 0],
+				[4, 2],
+				[9, 6],
+			]),
+		})
+		expect(overlay.nodes.get('0')?.color).toBe(lightPalette.hopScale[0])
+		expect(overlay.nodes.get('4')?.color).toBe(lightPalette.hopScale[1]) // hop 2 → step 1
+		expect(overlay.nodes.get('9')?.color).toBe(lightPalette.hopScale[5]) // hop 6 → clamp to step 5
 		expect(overlay.dim).toBeUndefined()
 	})
 
-	test('a round past the last step clamps to the last colour', () => {
+	test('hop 0 (payer) and hop 1 read as the same first ramp step', () => {
 		const active = emptyActive()
-		const beyond = lightPalette.roundScale.length + 3
-		active.nodes = [{ node: 0, round: beyond, depth: 0 }]
-		const overlay = buildOverlay({ active, sleeping: new Set(), late: new Set(), palette: lightPalette })
-		expect(overlay.nodes.get('0')?.color).toBe(lightPalette.roundScale[lightPalette.roundScale.length - 1])
+		active.nodes = [
+			{ node: 0, round: 0, depth: 0 },
+			{ node: 1, round: 0, depth: 0 },
+		]
+		const overlay = buildOverlay({
+			active,
+			sleeping: new Set(),
+			late: new Set(),
+			palette: lightPalette,
+			colourBy: 'hops',
+			hops: hops([
+				[0, 0],
+				[1, 1],
+			]),
+		})
+		expect(overlay.nodes.get('0')?.color).toBe(lightPalette.hopScale[0])
+		expect(overlay.nodes.get('1')?.color).toBe(lightPalette.hopScale[0])
 	})
 
-	test('pruned edges fade and carry the reason as a note, overriding a lit colour', () => {
+	test('a lit entity absent from nodeHops (graph-unreachable) is NOT keyed — it rests neutral', () => {
 		const active = emptyActive()
-		// Same tally is both lit and pruned — pruning must win.
+		active.nodes = [
+			{ node: 0, round: 0, depth: 0 }, // payer, keyed
+			{ node: 7, round: 0, depth: 0 }, // lit but not in the hop map → unreached
+		]
+		const overlay = buildOverlay({
+			active,
+			sleeping: new Set(),
+			late: new Set(),
+			palette: lightPalette,
+			colourBy: 'hops',
+			hops: hops([[0, 0]]),
+		})
+		// The payer (hop 0) is keyed; the unreached entity is absent — this is how the renderer tells them apart.
+		expect(overlay.nodes.get('0')?.color).toBe(lightPalette.hopScale[0])
+		expect(overlay.nodes.has('7')).toBe(false)
+	})
+
+	test('a searched tally takes its asker hop colour and rises; a lit-but-unsearched edge rises with no colour', () => {
+		const active = emptyActive()
+		active.edges = [
+			{ tally: 5, round: 1, depth: 1, lastEventKind: 'query-sent' }, // searched (in tallyHops)
+			{ tally: 8, round: 1, depth: 1, lastEventKind: 'query-received' }, // lit but not searched
+		]
+		const overlay = buildOverlay({
+			active,
+			sleeping: new Set(),
+			late: new Set(),
+			palette: lightPalette,
+			colourBy: 'hops',
+			hops: hops([], [[5, 3]]), // tally 5 asked at hop 3 → step 2
+		})
+		expect(overlay.edges.get('T5')?.color).toBe(lightPalette.hopScale[2])
+		expect(overlay.edges.get('T5')?.zIndex).toBe(1)
+		// The unsearched lit edge rises above un-lit ones but carries no hop colour (rests neutral).
+		expect(overlay.edges.get('T8')?.color).toBeUndefined()
+		expect(overlay.edges.get('T8')?.zIndex).toBe(1)
+	})
+
+	test('pruned edges fade and carry the reason, overriding the hop colour on the same tally', () => {
+		const active = emptyActive()
 		active.edges = [{ tally: 2, round: 1, depth: 1, lastEventKind: 'candidate-pruned' }]
 		active.pruned = [{ tally: 2, reason: 'cycle' }]
-		const overlay = buildOverlay({ active, sleeping: new Set(), late: new Set(), palette: lightPalette })
-
+		const overlay = buildOverlay({
+			active,
+			sleeping: new Set(),
+			late: new Set(),
+			palette: lightPalette,
+			colourBy: 'hops',
+			hops: hops([], [[2, 1]]),
+		})
 		expect(overlay.edges.get('T2')?.color).toBe(lightPalette.pruned)
 		expect(overlay.edges.get('T2')?.note).toBe('pruned: cycle')
 		expect(overlay.edges.get('T2')?.zIndex).toBe(0)
 	})
+})
 
-	test('sleeping and late nodes take distinct marks for the whole set, sleeping winning over late', () => {
+describe('buildOverlay — colourBy gates only the hop fill', () => {
+	test('colourBy: payment-state emits NO hop fill, but the consensus layer still colours (and commit still reads)', () => {
 		const active = emptyActive()
-		active.nodes = [{ node: 7, round: 0, depth: 0 }] // reached, but also asleep below
+		active.nodes = [{ node: 0, round: 0, depth: 0 }]
+		active.edges = [{ tally: 0, round: 0, depth: 0, lastEventKind: 'query-sent' }]
+		const consensus = consensusState({
+			edges: [{ tally: 0, phase: 'committed' }],
+			nodes: [{ node: 0, phase: 'settled' }],
+			decision: 'commit',
+			settledTime: 40,
+		})
 		const overlay = buildOverlay({
 			active,
-			sleeping: new Set([7]),
-			late: new Set([7, 8]),
+			sleeping: new Set(),
+			late: new Set(),
 			palette: lightPalette,
+			colourBy: 'payment-state',
+			hops: hops([[0, 0]], [[0, 0]]), // present, but must be ignored in payment-state mode
+			consensus,
+			currentTime: 1000,
 		})
-		// 7 is in both sets and lit — sleeping wins over both the round colour and late.
-		expect(overlay.nodes.get('7')?.color).toBe(lightPalette.sleeping)
-		// 8 is late only and never reached — still marked.
-		expect(overlay.nodes.get('8')?.color).toBe(lightPalette.late)
+		// No hop fill: the committed consensus colour is the node/edge colour, not a hop step.
+		expect(overlay.nodes.get('0')?.color).toBe(lightPalette.committed)
+		expect(overlay.edges.get('T0')?.color).toBe(lightPalette.committed)
 	})
 
-	test('colour-by-session overrides the round colour with the session hue', () => {
+	test('colourBy: profile / balance (phase-1: no data) emit no hop fill — the entity rests neutral', () => {
 		const active = emptyActive()
-		active.nodes = [{ node: 1, round: 3, depth: 1 }]
-		active.edges = [{ tally: 1, round: 3, depth: 1, lastEventKind: 'query-sent' }]
-		const hue = '#123456'
-		const overlay = buildOverlay({ active, sleeping: new Set(), late: new Set(), palette: lightPalette, sessionColor: hue })
-		expect(overlay.nodes.get('1')?.color).toBe(hue)
-		expect(overlay.edges.get('T1')?.color).toBe(hue)
+		active.nodes = [{ node: 3, round: 0, depth: 0 }]
+		for (const colourBy of ['profile', 'balance'] as const) {
+			const overlay = buildOverlay({
+				active,
+				sleeping: new Set(),
+				late: new Set(),
+				palette: lightPalette,
+				colourBy,
+				hops: hops([[3, 2]]),
+			})
+			expect(overlay.nodes.get('3')?.color).toBeUndefined()
+		}
+	})
+})
+
+describe('buildOverlay — role rings', () => {
+	const base = {
+		active: emptyActive(),
+		sleeping: new Set<number>(),
+		late: new Set<number>(),
+		palette: lightPalette,
+		colourBy: 'hops' as const,
+	}
+
+	test('payer, recipient, offline and slow rings emit from the query ends and the conditioned sets', () => {
+		const overlay = buildOverlay({
+			...base,
+			payer: 0,
+			recipient: 9,
+			sleeping: new Set([3]),
+			late: new Set([4]),
+		})
+		expect(overlay.nodes.get('0')?.ring).toBe('payer')
+		expect(overlay.nodes.get('9')?.ring).toBe('recipient')
+		expect(overlay.nodes.get('3')?.ring).toBe('offline')
+		expect(overlay.nodes.get('4')?.ring).toBe('slow')
+	})
+
+	test('a voter ring emits for a participant voter, and a fault ring for an equivocator', () => {
+		const overlay = buildOverlay({
+			...base,
+			consensus: consensusState({
+				voters: [{ key: 'mA', node: 5, role: 'participant', vote: 'C' }],
+				equivocators: [6],
+			}),
+			currentTime: 10,
+		})
+		expect(overlay.nodes.get('5')?.ring).toBe('voter')
+		expect(overlay.nodes.get('6')?.ring).toBe('fault')
+	})
+
+	test('ring precedence: payer > recipient > fault > offline > slow > voter', () => {
+		const overlay = buildOverlay({
+			...base,
+			payer: 1,
+			recipient: 2,
+			sleeping: new Set([4]),
+			late: new Set([5, 4]), // 4 is both late and sleeping
+			consensus: consensusState({
+				voters: [
+					{ key: 'm1', node: 1, role: 'participant', vote: 'C' }, // also payer → payer wins
+					{ key: 'm2', node: 2, role: 'participant', vote: 'C' }, // also recipient → recipient wins
+					{ key: 'm3', node: 3, role: 'participant', vote: 'C' }, // also fault → fault wins
+					{ key: 'm4', node: 4, role: 'participant', vote: 'C' }, // also sleeping+late → offline wins
+					{ key: 'm5', node: 5, role: 'participant', vote: 'C' }, // also late → slow wins
+					{ key: 'm7', node: 7, role: 'participant', vote: 'C' }, // voter only
+				],
+				equivocators: [3],
+			}),
+			currentTime: 10,
+		})
+		expect(overlay.nodes.get('1')?.ring).toBe('payer')
+		expect(overlay.nodes.get('2')?.ring).toBe('recipient')
+		expect(overlay.nodes.get('3')?.ring).toBe('fault')
+		expect(overlay.nodes.get('4')?.ring).toBe('offline') // sleeping wins over late
+		expect(overlay.nodes.get('5')?.ring).toBe('slow')
+		expect(overlay.nodes.get('7')?.ring).toBe('voter')
+	})
+})
+
+describe('buildOverlay — vote badges', () => {
+	const base = {
+		active: emptyActive(),
+		sleeping: new Set<number>(),
+		late: new Set<number>(),
+		palette: lightPalette,
+		colourBy: 'hops' as const,
+	}
+
+	test('C / V badges from a participant commit / no-commit vote, ! from an equivocator, ↓ from a pull', () => {
+		const overlay = buildOverlay({
+			...base,
+			consensus: consensusState({
+				voters: [
+					{ key: 'mC', node: 1, role: 'participant', vote: 'C' },
+					{ key: 'mNC', node: 2, role: 'participant', vote: 'NC' },
+				],
+				equivocators: [3],
+				pulled: [4],
+			}),
+			currentTime: 10,
+		})
+		expect(overlay.nodes.get('1')?.badges).toEqual(['C'])
+		expect(overlay.nodes.get('2')?.badges).toEqual(['V'])
+		expect(overlay.nodes.get('3')?.badges).toEqual(['!'])
+		expect(overlay.nodes.get('4')?.badges).toEqual(['↓'])
+	})
+
+	test('a node can carry several badges in the fixed order C/V, !, ↓', () => {
+		const overlay = buildOverlay({
+			...base,
+			consensus: consensusState({
+				voters: [{ key: 'm8', node: 8, role: 'participant', vote: 'C' }],
+				pulled: [8], // voted commit AND recovered by pull
+			}),
+			currentTime: 10,
+		})
+		expect(overlay.nodes.get('8')?.badges).toEqual(['C', '↓'])
+	})
+
+	test('an off-route referee voter (no node) produces no ring/badge and no graph key', () => {
+		const overlay = buildOverlay({
+			...base,
+			consensus: consensusState({ voters: [{ key: 'mRef', role: 'referee', vote: 'NC' }] }),
+			currentTime: 10,
+		})
+		expect(overlay.nodes.size).toBe(0)
+	})
+})
+
+describe('buildOverlay — hop fill and marks compose', () => {
+	test('a lit payer carries both its hop-0 fill and its payer ring (fill + mark coexist)', () => {
+		const active = emptyActive()
+		active.nodes = [{ node: 0, round: 0, depth: 0 }]
+		const overlay = buildOverlay({
+			active,
+			sleeping: new Set(),
+			late: new Set(),
+			palette: lightPalette,
+			colourBy: 'hops',
+			hops: hops([[0, 0]]),
+			payer: 0,
+		})
+		expect(overlay.nodes.get('0')?.color).toBe(lightPalette.hopScale[0])
+		expect(overlay.nodes.get('0')?.ring).toBe('payer')
 	})
 })
 
 describe('buildOverlay — isolate', () => {
-	test('keys only the route nodes/edges in found and sets dim', () => {
+	test('keys only the route nodes/edges in found, sets dim, and suppresses hop fill / rings / badges', () => {
 		const active = emptyActive()
-		// Spreading data is present but must be ignored in isolate mode.
 		active.nodes = [{ node: 9, round: 0, depth: 0 }]
 		active.edges = [{ tally: 9, round: 0, depth: 0, lastEventKind: 'query-sent' }]
 		const overlay = buildOverlay({
@@ -89,38 +340,41 @@ describe('buildOverlay — isolate', () => {
 			sleeping: new Set([9]),
 			late: new Set(),
 			palette: lightPalette,
+			colourBy: 'hops',
+			hops: hops([[9, 1]], [[9, 1]]),
+			payer: 9,
+			consensus: consensusState({ equivocators: [9] }),
+			currentTime: 10,
 			isolate: { nodes: [0, 1, 2], tallies: [3, 4] },
 		})
-
 		expect([...overlay.nodes.keys()].sort()).toEqual(['0', '1', '2'])
 		expect([...overlay.edges.keys()].sort()).toEqual(['T3', 'T4'])
 		expect(overlay.nodes.get('0')?.color).toBe(lightPalette.found)
 		expect(overlay.edges.get('T3')?.color).toBe(lightPalette.found)
 		expect(overlay.dim).toEqual({ node: lightPalette.dimmed, edge: lightPalette.dimmed })
-		// The asleep/lit node 9 is not keyed — it dims with everything else.
+		// Node 9 (lit, asleep, payer, equivocator) is not keyed at all — it dims with everything else.
 		expect(overlay.nodes.has('9')).toBe(false)
 	})
 })
 
-describe('buildOverlay — consensus layer', () => {
+describe('buildOverlay — consensus / payment-state layer', () => {
 	const SETTLED = 40
+	const base = {
+		active: emptyActive(),
+		sleeping: new Set<number>(),
+		late: new Set<number>(),
+		palette: lightPalette,
+		colourBy: 'hops' as const,
+	}
 
 	test('a committed lift solidifies every route edge and settles its nodes', () => {
-		const consensus: ConsensusState = {
-			transactionCode: 'TX1',
+		const consensus = consensusState({
 			edges: [{ tally: 0, phase: 'committed' }, { tally: 1, phase: 'committed' }],
 			nodes: [{ node: 0, phase: 'settled' }, { node: 1, phase: 'settled' }, { node: 2, phase: 'settled', vote: 'C' }],
 			decision: 'commit',
 			settledTime: SETTLED,
-			voters: [],
-			pulled: [],
-			equivocators: [],
-			contradictions: [],
-			unresolved: [],
-		}
-		const overlay = buildOverlay({ active: emptyActive(), sleeping: new Set(), late: new Set(), palette: lightPalette, consensus, currentTime: 1000 })
-		// Every tallyPath edge reads solid committed (colour + size boost, risen highest). Commit never flashes,
-		// so a `currentTime` far past the settle still shows solid.
+		})
+		const overlay = buildOverlay({ ...base, consensus, currentTime: 1000 })
 		for (const key of ['T0', 'T1']) {
 			expect(overlay.edges.get(key)?.color).toBe(lightPalette.committed)
 			expect(overlay.edges.get(key)?.size).toBe(6)
@@ -131,211 +385,90 @@ describe('buildOverlay — consensus layer', () => {
 	})
 
 	test('a voided lift flashes its released hop inside the window, then clears to resting after', () => {
-		const consensus: ConsensusState = {
-			transactionCode: 'TX1',
+		const consensus = consensusState({
 			edges: [{ tally: 0, phase: 'released' }],
 			nodes: [{ node: 0, phase: 'settled' }, { node: 2, phase: 'settled', vote: 'NC' }],
 			decision: 'void',
 			settledTime: SETTLED,
-			voters: [],
-			pulled: [],
-			equivocators: [],
-			contradictions: [],
-			unresolved: [],
-		}
-		// Inside the flash window: the released hop (and its nodes) flash the void colour.
-		const flashing = buildOverlay({ active: emptyActive(), sleeping: new Set(), late: new Set(), palette: lightPalette, consensus, currentTime: SETTLED + VOID_FLASH_MS })
+		})
+		const flashing = buildOverlay({ ...base, consensus, currentTime: SETTLED + VOID_FLASH_MS })
 		expect(flashing.edges.get('T0')?.color).toBe(lightPalette.voidFlash)
 		expect(flashing.nodes.get('0')?.color).toBe(lightPalette.voidFlash)
 
-		// Past the window: the hop is not keyed — it falls back to its resting/discovery style (absent here).
-		const cleared = buildOverlay({ active: emptyActive(), sleeping: new Set(), late: new Set(), palette: lightPalette, consensus, currentTime: SETTLED + VOID_FLASH_MS + 1 })
+		const cleared = buildOverlay({ ...base, consensus, currentTime: SETTLED + VOID_FLASH_MS + 1 })
 		expect(cleared.edges.has('T0')).toBe(false)
 		expect(cleared.nodes.has('0')).toBe(false)
 	})
 
 	test('a stalled (undecided) lift keeps its promised hops promised', () => {
-		const consensus: ConsensusState = {
-			transactionCode: 'TX1',
+		const consensus = consensusState({
 			edges: [{ tally: 0, phase: 'promised' }, { tally: 1, phase: 'promised' }],
 			nodes: [{ node: 0, phase: 'promised' }, { node: 1, phase: 'promised' }],
-			decision: undefined,
-			settledTime: undefined,
-			voters: [],
-			pulled: [],
-			equivocators: [],
-			contradictions: [],
-			unresolved: [],
-		}
-		const overlay = buildOverlay({ active: emptyActive(), sleeping: new Set(), late: new Set(), palette: lightPalette, consensus, currentTime: 1000 })
+		})
+		const overlay = buildOverlay({ ...base, consensus, currentTime: 1000 })
 		expect(overlay.edges.get('T0')?.color).toBe(lightPalette.promised)
 		expect(overlay.edges.get('T0')?.zIndex).toBe(2)
-		expect(overlay.edges.get('T0')?.size).toBeUndefined() // promised keeps the resting capacity thickness
+		expect(overlay.edges.get('T0')?.size).toBeUndefined()
 		expect(overlay.nodes.get('1')?.color).toBe(lightPalette.promised)
 	})
 
 	test('an in-flight vote previews differently for commit-pending (C) vs no-commit (NC)', () => {
-		const consensus: ConsensusState = {
-			transactionCode: 'TX1',
-			edges: [],
+		const consensus = consensusState({
 			nodes: [{ node: 1, phase: 'voted', vote: 'C' }, { node: 2, phase: 'voted', vote: 'NC' }],
-			decision: undefined,
-			settledTime: undefined,
-			voters: [],
-			pulled: [],
-			equivocators: [],
-			contradictions: [],
-			unresolved: [],
-		}
-		const overlay = buildOverlay({ active: emptyActive(), sleeping: new Set(), late: new Set(), palette: lightPalette, consensus, currentTime: 20 })
-		expect(overlay.nodes.get('1')?.color).toBe(lightPalette.committed) // commit-pending
-		expect(overlay.nodes.get('2')?.color).toBe(lightPalette.voidFlash) // no-commit
+		})
+		const overlay = buildOverlay({ ...base, consensus, currentTime: 20 })
+		expect(overlay.nodes.get('1')?.color).toBe(lightPalette.committed)
+		expect(overlay.nodes.get('2')?.color).toBe(lightPalette.voidFlash)
 	})
 
-	test('the consensus layer composes over the discovery spread, winning the hops it touches', () => {
+	test('the consensus layer composes over the hop fill, winning the hops it touches — and keeps the ring', () => {
 		const active = emptyActive()
-		// A discovery-lit edge + node that the committed lift will override.
 		active.nodes = [{ node: 0, round: 1, depth: 1 }]
 		active.edges = [{ tally: 0, round: 1, depth: 1, lastEventKind: 'query-sent' }]
-		const consensus: ConsensusState = {
-			transactionCode: 'TX1',
+		const consensus = consensusState({
 			edges: [{ tally: 0, phase: 'committed' }],
 			nodes: [{ node: 0, phase: 'settled' }],
 			decision: 'commit',
 			settledTime: SETTLED,
-			voters: [],
-			pulled: [],
-			equivocators: [],
-			contradictions: [],
-			unresolved: [],
-		}
-		const overlay = buildOverlay({ active, sleeping: new Set(), late: new Set(), palette: lightPalette, consensus, currentTime: 1000 })
-		// Consensus is later in event time, so it wins over the discovery round colour on the shared edge/node.
-		expect(overlay.edges.get('T0')?.color).toBe(lightPalette.committed)
-		expect(overlay.nodes.get('0')?.color).toBe(lightPalette.committed)
-	})
-
-	test('isolate mode suppresses the consensus layer (the route selection stays the found green)', () => {
-		const consensus: ConsensusState = {
-			transactionCode: 'TX1',
-			edges: [{ tally: 3, phase: 'committed' }],
-			nodes: [{ node: 0, phase: 'settled' }],
-			decision: 'commit',
-			settledTime: SETTLED,
-			voters: [],
-			pulled: [],
-			equivocators: [],
-			contradictions: [],
-			unresolved: [],
-		}
+		})
 		const overlay = buildOverlay({
-			active: emptyActive(),
-			sleeping: new Set(),
-			late: new Set(),
-			palette: lightPalette,
-			isolate: { nodes: [0, 1], tallies: [3] },
+			...base,
+			active,
+			hops: hops([[0, 0]], [[0, 0]]),
+			payer: 0,
 			consensus,
 			currentTime: 1000,
 		})
-		// Isolate wins: the edge is the found-route green, not the committed colour, and dim is set.
-		expect(overlay.edges.get('T3')?.color).toBe(lightPalette.found)
-		expect(overlay.dim).toEqual({ node: lightPalette.dimmed, edge: lightPalette.dimmed })
+		// Consensus is later in event time, so it wins the fill over the hop colour — but the payer ring survives.
+		expect(overlay.edges.get('T0')?.color).toBe(lightPalette.committed)
+		expect(overlay.nodes.get('0')?.color).toBe(lightPalette.committed)
+		expect(overlay.nodes.get('0')?.ring).toBe('payer')
 	})
-})
 
-describe('buildOverlay — voter-model markers', () => {
-	/** A committed lift whose settled nodes the voter-model accents layer over; tests fill the marker fields. */
-	function markerConsensus(over: Partial<ConsensusState>): ConsensusState {
-		return {
-			transactionCode: 'TX1',
-			edges: [{ tally: 0, phase: 'committed' }, { tally: 1, phase: 'committed' }],
-			nodes: [{ node: 0, phase: 'settled' }, { node: 1, phase: 'settled' }, { node: 2, phase: 'settled', vote: 'C' }],
-			voters: [],
-			pulled: [],
-			equivocators: [],
-			contradictions: [],
+	test('a pulled member takes the recovery accent while keeping its settled size boost and gains the ↓ badge', () => {
+		const consensus = consensusState({
+			edges: [{ tally: 0, phase: 'committed' }],
+			nodes: [{ node: 2, phase: 'settled', vote: 'C' }],
+			voters: [{ key: 'm2', node: 2, role: 'participant', vote: 'C' }], // the vote badge is sourced from voters
 			decision: 'commit',
-			settledTime: 40,
-			unresolved: [],
-			...over,
-		}
-	}
-
-	test('a pulled member takes the recovery accent while keeping its settled size boost', () => {
-		const overlay = buildOverlay({
-			active: emptyActive(),
-			sleeping: new Set(),
-			late: new Set(),
-			palette: lightPalette,
-			consensus: markerConsensus({ pulled: [2] }),
-			currentTime: 1000,
+			settledTime: SETTLED,
+			pulled: [2],
 		})
-		// The pull accent recolours node 2 (recolour-only: the settled commit size boost underneath is kept).
+		const overlay = buildOverlay({ ...base, consensus, currentTime: 1000 })
 		expect(overlay.nodes.get('2')?.color).toBe(lightPalette.pulled)
 		expect(overlay.nodes.get('2')?.size).toBe(7)
-		// A non-pulled settled member keeps the plain committed colour.
+		expect(overlay.nodes.get('2')?.badges).toEqual(['C', '↓'])
+	})
+
+	test('payment-state wins past settlement regardless of colourBy', () => {
+		const consensus = consensusState({
+			edges: [{ tally: 0, phase: 'committed' }],
+			nodes: [{ node: 0, phase: 'settled' }],
+			decision: 'commit',
+			settledTime: SETTLED,
+		})
+		const overlay = buildOverlay({ ...base, colourBy: 'payment-state', consensus, currentTime: 100000 })
 		expect(overlay.nodes.get('0')?.color).toBe(lightPalette.committed)
-	})
-
-	test('equivocator and contradiction members take their own accents', () => {
-		const overlay = buildOverlay({
-			active: emptyActive(),
-			sleeping: new Set(),
-			late: new Set(),
-			palette: lightPalette,
-			consensus: markerConsensus({ equivocators: [1], contradictions: [2] }),
-			currentTime: 1000,
-		})
-		expect(overlay.nodes.get('1')?.color).toBe(lightPalette.equivocator)
-		expect(overlay.nodes.get('2')?.color).toBe(lightPalette.contradiction)
-	})
-
-	test('a misbehaving mark wins over the recovery mark on a node that is both', () => {
-		const overlay = buildOverlay({
-			active: emptyActive(),
-			sleeping: new Set(),
-			late: new Set(),
-			palette: lightPalette,
-			consensus: markerConsensus({ pulled: [1], equivocators: [1] }),
-			currentTime: 1000,
-		})
-		// pulled is applied first, equivocator after — so the equivocation accent wins.
-		expect(overlay.nodes.get('1')?.color).toBe(lightPalette.equivocator)
-	})
-
-	test('an off-route referee voter (no node) produces no graph key', () => {
-		const overlay = buildOverlay({
-			active: emptyActive(),
-			sleeping: new Set(),
-			late: new Set(),
-			palette: lightPalette,
-			// A referee voter lives only in `voters` (no node); paint never reads `voters`, so no stray key appears.
-			consensus: markerConsensus({ nodes: [], voters: [{ key: 'mRef', role: 'referee', vote: 'NC' }], decision: undefined, settledTime: undefined }),
-			currentTime: 1000,
-		})
-		expect(overlay.nodes.size).toBe(0)
-	})
-})
-
-describe('mergeOverlays', () => {
-	test('merges node/edge maps with the later overlay winning a conflict', () => {
-		const a = buildOverlay({
-			active: { ...emptyActive(), nodes: [{ node: 0, round: 0, depth: 0 }] },
-			sleeping: new Set(),
-			late: new Set(),
-			palette: lightPalette,
-			sessionColor: '#aaaaaa',
-		})
-		const b = buildOverlay({
-			active: { ...emptyActive(), nodes: [{ node: 0, round: 0, depth: 0 }, { node: 1, round: 0, depth: 0 }] },
-			sleeping: new Set(),
-			late: new Set(),
-			palette: lightPalette,
-			sessionColor: '#bbbbbb',
-		})
-		const merged = mergeOverlays([a, b])
-		expect(merged.nodes.get('0')?.color).toBe('#bbbbbb') // b (later) wins the shared key
-		expect(merged.nodes.get('1')?.color).toBe('#bbbbbb')
-		expect(merged.dim).toBeUndefined()
+		expect(overlay.edges.get('T0')?.color).toBe(lightPalette.committed)
 	})
 })
