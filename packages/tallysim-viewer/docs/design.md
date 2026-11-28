@@ -214,9 +214,12 @@ the shell's search, Focus/Filter/Lens are shell-level phase-3 stubs, and a shell
   reset on a payment change) and when a path is selected (`toggleLiftIsolate` turning isolate on).
 - **Top-left toolbar** (`shell.ts`): `[+] [-] [Fit] [Fit to payment] [Rotate L] [Rotate R] [Reset] | Find |
   [Focus ▾] [Filter ▾] [Lens]`, in a `#tsv-toolbar-host` that is a sibling of the graph cell (`grid-area: graph`,
-  pointer-events through) so it survives teardown, mirroring `#tsv-legend-host`. Focus/Filter/Lens are disabled
-  phase-3 stubs (each with a "Large networks (phase 3)." title, per the disabled-control house rule). The Find box
-  moved here from the task panel; its miss note sits inline under the input.
+  pointer-events through) so it survives teardown, mirroring `#tsv-legend-host`. **Focus** is a live control — a
+  native `<select>` (`Off / Payment / Path / Neighbourhood 1–3 hops`, the hops an `<optgroup>`) whose change calls
+  `ReplayControls.setFocus`; it preselects **Payment** when a loaded payment has more than 300 entities (else Off),
+  and each inert option's `title` says what enables it (per the disabled-control house rule). Filter/Lens are still
+  disabled phase-3 stubs (each with a "Large networks (phase 3)." title). The Find box moved here from the task
+  panel; its miss note sits inline under the input.
 - **Page-wide keyboard shortcuts** (`shell.ts`, one `keydown` listener on `window`, added once at mount): `+`/`=`
   zoom in, `-`/`_` zoom out, `F` fit, `P` fit-to-payment, arrow keys pan (step scaled by the camera's current
   `ratio`), `[`/`]` rotate, `0` reset, `/` focus Find, `Esc` clear selection (+ the pinned inspector), `Space`
@@ -367,7 +370,7 @@ the browser.
 |---|---|---|
 | `clock.ts` | The pure rAF-clock math: `advanceClock`, `clampToBounds`, `progressFraction`, `timeAtFraction`. | jest |
 | `routes.ts` | Pure found-route reconstruction + the explicit `SessionFoundState` classifier. | jest |
-| `paint.ts` | Pure `ActiveSet` + hop model + conditions + consensus + isolate → a plain `ReplayOverlay` (hop-ramp fill gated by `colourBy`, per-node role ring + vote badges, pruned fade, consensus/payment-state layer). No sigma. | jest |
+| `paint.ts` | Pure `ActiveSet` + hop model + conditions + consensus + isolate → a plain `ReplayOverlay` (hop-ramp fill gated by `colourBy`, per-node role ring + vote badges, pruned fade, consensus/payment-state layer). `OverlayNodeStyle`/`OverlayEdgeStyle` also carry a `hidden?` flag (the Focus **hide** channel), which `buildOverlay` never sets — the Focus fold in `controls.ts` writes it. No sigma. | jest |
 | `controls.ts` | The single replay controller: the rAF clock + the four regions it drives — the task-panel **five-step walkthrough** (a thin DOM over `core/steps.ts`), the **bottom bar** (narration line, `[|<] [<] [Play] [>] [>|]` + speed transport, phase-segmented timeline, collapsible event log), the bottom-left **legend panel** (the live-row set from `core/legend.ts`, colour resolved from the palette), and the right-hand **inspector** (the one pinned selection re-derived through `core/inspector.ts` each frame, rendered by `inspector-view.ts`). Owns the **selection bus** (below). Binds `core/narration.ts` + `core/phases.ts`. Browser-only. | build + manual |
 | `inspector-view.ts` | Pure DOM builder for the pinned-details panel: renders `core/inspector.ts`'s `InspectorContent` into the inspector body (clickable Balances rows + what-happened lines), omitting every absent optional, all colour from `--tsv-*` vars. No clock, no selection state. | build + manual |
 
@@ -413,13 +416,26 @@ change its fill.
 
 ### Overlay + palette (how the paint reaches the screen)
 
-`paint.ts` emits a plain `ReplayOverlay` — `{ nodes: Map<nodeKey,{color?,size?,ring?,badges?}>, edges:
+`paint.ts` emits a plain `ReplayOverlay` — `{ nodes: Map<nodeKey,{color?,size?,ring?,badges?,hidden?}>, edges:
 Map<edgeKey,{color?,size?,zIndex?,hidden?,note?}>, dim? }` — with **no** sigma import, keyed by the one
 documented conventions (`edgeKeyForTally`, `entityName`). `render.ts` gains `setReplayOverlay(overlay)`; its
 node/edge reducers compose three layers in order: the resting capacity/neutral style, then the overlay (the keyed
 style, or the `dim` colour for everything outside a selected route), then the built-in hover/selection accent,
-which **wins on top**. The overlay is a separate channel from sigma's `isHovered`/`isHighlighted` state, so the
-two never collide.
+which **wins on top**. A `hidden` node/edge returns `visibility: 'hidden'` (sigma's default programs cull it),
+except a hovered/searched one — the accent forces it visible, so hovering a Focus-hidden item reveals it. The
+overlay is a separate channel from sigma's `isHovered`/`isHighlighted` state, so the two never collide.
+
+**The Focus fold (large networks).** The toolbar's Focus setting dims or hides the part of a payment the user is
+not studying (ux.md § Large networks). The pure rule is `core/focus.ts` (`computeFocus`: which entity ids / tally
+indices to hide or dim); `controls.ts` folds its result into the built overlay each frame, right after
+`buildOverlay`, inside `computeOverlay` — hidden ids get `hidden: true` (and lose any role ring/badge so
+`marks.ts` drops the floating mark), dimmed ids key to `palette.dimmed`. The fold runs every frame because the
+payment-touched set grows as the spread advances. It builds the `FocusInput` from state the controller already
+holds: the active-set touched ids/tallies, the step-3 `currentIsolate()` for Focus=Path (**one** isolate state —
+`setFocus({kind:'path'})` turns the same `liftIsolated` on, never a parallel isolate), the pinned entity for
+Focus=Neighbourhood, and the network-fixed node count / tally endpoints / undirected adjacency (memoised once per
+mount). Focus lives in the replay controller for now; **phase-6 Long run will call the same pure `core/focus.ts`
+(and later `core/filter.ts`) from its own controller** — only the wiring is replay-tier.
 
 **What the fill encodes.** The lit-entity fill is the **hop ramp** — `hopScale`, a lit entity coloured by its
 breadth-first distance from the payer (payer = hop 0 → the first step; a searched tally takes its asker's hop;

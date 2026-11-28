@@ -68,6 +68,8 @@ export interface OverlayNodeStyle {
 	ring?: NodeRing
 	/** Zero or more vote/status badges (a node can e.g. vote commit (`C`) and recover by pull (`↓`)). */
 	badges?: NodeBadge[]
+	/** When `true`, the node is not drawn — the Focus **hide** channel (see `controls.ts`'s focus fold). */
+	hidden?: boolean
 }
 
 /** Overlay styling for one edge (keyed by edge key). `note` extends the hover tooltip (e.g. a prune reason). */

@@ -783,6 +783,24 @@ html, body, #app {
 	min-width: 2rem;
 }
 
+/* The large-network Focus control: a "Focus" label + a <select>, both catching pointer events within the toolbar. */
+.tsv-toolbar-focus-group {
+	display: flex;
+	align-items: center;
+	gap: 0.3rem;
+	pointer-events: auto;
+}
+
+.tsv-toolbar-focus-group > span {
+	color: var(--tsv-text-secondary);
+	font-size: 0.8rem;
+}
+
+#tsv-app .tsv-toolbar-select {
+	font-size: 0.8rem;
+	padding: 0.25rem 0.3rem;
+}
+
 .tsv-toolbar-sep {
 	align-self: stretch;
 	width: 1px;

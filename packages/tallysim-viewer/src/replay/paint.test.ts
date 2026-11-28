@@ -7,6 +7,7 @@
  */
 
 import { buildOverlay, hopRampIndex, VOID_FLASH_MS } from './paint.js'
+import type { OverlayEdgeStyle, OverlayNodeStyle, ReplayOverlay } from './paint.js'
 import { lightPalette } from '../app/theme.js'
 import type { ActiveSet, ConsensusState } from '../core/timeline.js'
 import type { HopModel } from '../core/hops.js'
@@ -374,6 +375,28 @@ describe('buildOverlay — isolate', () => {
 		expect(overlay.dim).toEqual({ node: lightPalette.dimmed, edge: lightPalette.dimmed })
 		// Node 9 (lit, asleep, payer, equivocator) is not keyed at all — it dims with everything else.
 		expect(overlay.nodes.has('9')).toBe(false)
+	})
+})
+
+describe('overlay — the Focus hide / dim carrier (styling the controller fold writes)', () => {
+	// The Focus *rule* (which ids land hidden/dimmed) is tested in `core/focus.test.ts`; `buildOverlay` itself never
+	// sets `hidden` — the fold that does lives in `controls.ts`. These lock only the overlay's carrier fields: a
+	// hidden node round-trips, and a dimmed node/edge keys to `palette.dimmed`.
+	test('a node style carries `hidden: true` through the overlay', () => {
+		const node: OverlayNodeStyle = { hidden: true }
+		const overlay: ReplayOverlay = { nodes: new Map([['3', node]]), edges: new Map() }
+		expect(overlay.nodes.get('3')?.hidden).toBe(true)
+	})
+
+	test('a dimmed node and edge key to the dim colour', () => {
+		const dimNode: OverlayNodeStyle = { color: lightPalette.dimmed }
+		const dimEdge: OverlayEdgeStyle = { color: lightPalette.dimmed }
+		const overlay: ReplayOverlay = {
+			nodes: new Map([['4', dimNode]]),
+			edges: new Map([['T2', dimEdge]]),
+		}
+		expect(overlay.nodes.get('4')?.color).toBe(lightPalette.dimmed)
+		expect(overlay.edges.get('T2')?.color).toBe(lightPalette.dimmed)
 	})
 })
 

@@ -298,11 +298,13 @@ function nodeStyle(
 	const lit = state.isHovered || state.isHighlighted
 	let color = palette.node
 	let size = base
+	let hidden = false
 	if (overlay !== undefined) {
 		const styled = overlay.nodes.get(key)
 		if (styled !== undefined) {
 			color = styled.color ?? color
 			size = styled.size ?? size
+			hidden = styled.hidden ?? false
 		} else if (overlay.dim !== undefined) {
 			color = overlay.dim.node
 		}
@@ -319,6 +321,7 @@ function nodeStyle(
 	if (lit) {
 		color = palette.highlight
 		size = NODE_SIZE_LIT
+		hidden = false // a hovered/searched node is always shown, even if the Focus overlay hid it (mirrors edgeStyle).
 	}
 	return {
 		label: attrs.label,
@@ -327,6 +330,9 @@ function nodeStyle(
 		size,
 		highlighted: lit,
 		labelVisibility: lit ? 'visible' : 'auto',
+		// sigma 4's default node program honours `visibility` ('hidden' culls the node); `hidden` is not a
+		// NodeDisplayData field, so we drive the same channel the edge program uses.
+		visibility: hidden ? 'hidden' : 'visible',
 	}
 }
 

@@ -53,6 +53,7 @@ import { buildGraph } from '../graph/model.js'
 import { createGraphView, ROTATE_STEP, type GraphView } from '../graph/render.js'
 import { runLayout, type LayoutController } from '../graph/layout.js'
 import { mountDisabledReplayControls, mountReplayControls, type ReplayControls } from '../replay/controls.js'
+import type { FocusMode } from '../core/focus.js'
 import { mountLiveControls, type LiveControls, type LiveRunHost } from '../live/controls.js'
 import { mountSweepView, type SweepView } from '../sweeps/view.js'
 import { buildHelpContent } from './help-content.js'
@@ -156,6 +157,59 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, id?: string): HTMLEle
 /** The human message for a caught value (a `parseTrace` version error carries a clear `.message`). */
 function errorMessage(err: unknown): string {
 	return err instanceof Error ? err.message : String(err)
+}
+
+/**
+ * At or above this many entities, a freshly-loaded payment preselects Focus=Payment, so the untouched crowd dims
+ * from the first paint (ux.md § Large networks). A smaller network reads fine whole, so it starts Focus=Off.
+ */
+const FOCUS_DEFAULT_ENTITY_THRESHOLD = 300
+
+/** Map the toolbar Focus `<select>` value to a {@link FocusMode} (the `nb-N` values carry the neighbourhood hops). */
+function focusModeForSelect(value: string): FocusMode {
+	switch (value) {
+		case 'payment': {
+			return { kind: 'payment' }
+		}
+		case 'path': {
+			return { kind: 'path' }
+		}
+		case 'nb-1': {
+			return { kind: 'neighbourhood', hops: 1 }
+		}
+		case 'nb-2': {
+			return { kind: 'neighbourhood', hops: 2 }
+		}
+		case 'nb-3': {
+			return { kind: 'neighbourhood', hops: 3 }
+		}
+		default: {
+			return { kind: 'off' }
+		}
+	}
+}
+
+/** The Focus `<select>` value that reflects a {@link FocusMode} (the inverse of {@link focusModeForSelect}). */
+function selectValueForMode(mode: FocusMode): string {
+	switch (mode.kind) {
+		case 'payment': {
+			return 'payment'
+		}
+		case 'path': {
+			return 'path'
+		}
+		case 'neighbourhood': {
+			return `nb-${mode.hops}`
+		}
+		default: {
+			return 'off'
+		}
+	}
+}
+
+/** The Focus mode a freshly-loaded payment starts in: Payment on a big network, else Off (see {@link FOCUS_DEFAULT_ENTITY_THRESHOLD}). */
+function defaultFocusMode(entityCount: number): FocusMode {
+	return entityCount > FOCUS_DEFAULT_ENTITY_THRESHOLD ? { kind: 'payment' } : { kind: 'off' }
 }
 
 /** Inject the shell stylesheet once (idempotent on the element id). */
@@ -575,6 +629,41 @@ export function mountShell(root: HTMLElement): void {
 		return button
 	}
 
+	// The large-network **Focus** control (ux.md § Large networks item 1): dim or hide the part of the payment the
+	// developer is not studying, so a payment on a 2,000-entity network reads like one on 30. A native <select>
+	// (keyboard-accessible); the Neighbourhood hop sub-choice is an <optgroup>. The pure rule is `core/focus.ts`;
+	// the replay controller folds it into the overlay. House rule: each option's `title` says what enables it.
+	const addFocusOption = (parent: HTMLElement, value: string, label: string, title?: string): void => {
+		const option = el('option')
+		option.value = value
+		option.textContent = label
+		if (title !== undefined) {
+			option.title = title
+		}
+		parent.append(option)
+	}
+	const focusGroup = el('label')
+	focusGroup.className = 'tsv-toolbar-focus-group'
+	const focusLabel = el('span')
+	focusLabel.textContent = 'Focus'
+	const focusSelect = el('select')
+	focusSelect.className = 'tsv-toolbar-select'
+	focusSelect.title = 'Dim or hide the part of the payment you are not studying.'
+	addFocusOption(focusSelect, 'off', 'Off')
+	addFocusOption(focusSelect, 'payment', 'Payment', 'Loads once a payment is on screen.')
+	addFocusOption(focusSelect, 'path', 'Path', 'Pick a path in step 3 first.')
+	const focusNeighbourhood = el('optgroup')
+	focusNeighbourhood.label = 'Neighbourhood'
+	focusNeighbourhood.title = 'Select an entity first.'
+	addFocusOption(focusNeighbourhood, 'nb-1', '1 hop', 'Select an entity first.')
+	addFocusOption(focusNeighbourhood, 'nb-2', '2 hops', 'Select an entity first.')
+	addFocusOption(focusNeighbourhood, 'nb-3', '3 hops', 'Select an entity first.')
+	focusSelect.append(focusNeighbourhood)
+	focusSelect.addEventListener('change', () => {
+		state.replay?.setFocus(focusModeForSelect(focusSelect.value))
+	})
+	focusGroup.append(focusLabel, focusSelect)
+
 	// Order from ux.md § View controls: [+] [-] [Fit] [Fit to payment] [Rotate L] [Rotate R] [Reset] | Find | Focus/Filter/Lens.
 	toolbar.append(
 		toolbarButton('+', 'Zoom in.', 'Zoom in', () => state.view?.zoomIn()),
@@ -587,7 +676,7 @@ export function mountShell(root: HTMLElement): void {
 		toolbarSeparator(),
 		findGroup,
 		toolbarSeparator(),
-		disabledToolButton('Focus ▾'),
+		focusGroup,
 		disabledToolButton('Filter ▾'),
 		disabledToolButton('Lens'),
 	)
@@ -702,6 +791,7 @@ export function mountShell(root: HTMLElement): void {
 		renderSummary(summaryHost, summary)
 		searchInput.value = ''
 		searchMiss.textContent = ''
+		focusSelect.value = 'off' // no payment loaded ⇒ Focus rests Off; the disabled panel no-ops setFocus anyway.
 		return view
 	}
 
@@ -715,6 +805,10 @@ export function mountShell(root: HTMLElement): void {
 	function loadNetwork(network: Network, summary: NetworkSummary, trace?: TraceContext, opts?: LoadOpts): void {
 		const view = renderNetwork(network, summary)
 		if (trace !== undefined && view !== undefined && view.webglAvailable) {
+			// Default Focus for a big network (ux.md § Large networks): preselect Payment so the untouched crowd dims
+			// from the first paint; reflect it in the toolbar `<select>` and pass it so there is no Off→Payment flash.
+			const initialFocus = defaultFocusMode(network.entityCount)
+			focusSelect.value = selectValueForMode(initialFocus)
 			setReplay(() =>
 				mountReplayControls({
 					host: replayHost,
@@ -731,6 +825,7 @@ export function mountShell(root: HTMLElement): void {
 					saveOutput: () => saveOutput?.(),
 					autoplay: opts?.autoplay,
 					autoplaySpeed: opts?.autoplaySpeed,
+					initialFocus,
 				}),
 			)
 		}
@@ -993,6 +1088,8 @@ export function mountShell(root: HTMLElement): void {
 			if (view === undefined) {
 				return
 			}
+			const initialFocus = defaultFocusMode(p.index.network.entityCount)
+			focusSelect.value = selectValueForMode(initialFocus)
 			setReplay(() =>
 				mountReplayControls({
 					host: replayHost,
@@ -1007,6 +1104,7 @@ export function mountShell(root: HTMLElement): void {
 					saveOutput: () => saveOutput?.(),
 					autoplay: p.autoplay,
 					palette: paletteFor(state.theme),
+					initialFocus,
 				}),
 			)
 		},

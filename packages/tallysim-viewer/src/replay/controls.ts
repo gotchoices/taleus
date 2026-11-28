@@ -68,16 +68,18 @@ import {
 	play,
 	seek,
 	setSpeed,
+	type ActiveSet,
 	type ConsensusBinding,
 	type PlaybackState,
 	type Timeline,
 } from '../core/timeline.js'
+import { computeFocus, type FocusMode, type FocusTally } from '../core/focus.js'
 import { deriveSteps, findRefuser, type PaymentStepModel, type SettleChecklist, type StepId, type StepLine } from '../core/steps.js'
 import { deriveHops, type HopModel } from '../core/hops.js'
 import { deriveLegend, type ColourBy, type LegendChannels, type LegendRow } from '../core/legend.js'
 import { deriveInspector, type InspectorSelection } from '../core/inspector.js'
 import { renderInspectorContent, type InspectorCallbacks } from './inspector-view.js'
-import { tallyOfEdgeKey } from '../graph/model.js'
+import { edgeKeyForTally, tallyOfEdgeKey } from '../graph/model.js'
 import { advanceClock, clampToBounds, progressFraction, timeAtFraction, type TimeBounds } from './clock.js'
 import { narrate, headEvent, type NarrationContext } from '../core/narration.js'
 import { derivePhaseBoundaries, nextPhaseBoundary, prevPhaseBoundary, type PhaseBoundaries } from '../core/phases.js'
@@ -120,6 +122,13 @@ export interface ReplayControls {
 	 * fit. The toolbar button and the page-wide `P` key both route here (via the shell's `fitToPayment`).
 	 */
 	fitToPayment(): boolean
+	/**
+	 * Set the large-network **Focus** mode (ux.md § Large networks): dim or hide the part of the payment the user
+	 * is not studying. The pure rule lives in `core/focus.ts`; this folds its result into the overlay each frame.
+	 * `{kind:'path'}` turns the step-3 lift isolate **on** (Focus reads the isolated route back as its path). No-op
+	 * on the disabled panel. A mode with no data to act on (Payment with no payment, …) falls back to Off (`inert`).
+	 */
+	setFocus(mode: FocusMode): void
 	/** Stop the rAF loop, clear the graph overlay, and remove the panel + bottom-bar DOM. Idempotent. */
 	destroy(): void
 }
@@ -411,6 +420,7 @@ export function mountDisabledReplayControls(
 		fitToPayment(): boolean {
 			return false
 		},
+		setFocus(): void {},
 		destroy(): void {
 			hint.remove()
 			bottomWrap.remove()
@@ -520,6 +530,11 @@ export function mountReplayControls(params: {
 	 * an off-list value leaves the select at its default while playback runs at this speed.
 	 */
 	autoplaySpeed?: number
+	/**
+	 * The large-network Focus mode to start in (the shell preselects Payment for a big network, else Off). Applied
+	 * to the first paint so there is no Off→Payment flash; the toolbar `<select>` reflects it. Omit ⇒ Off.
+	 */
+	initialFocus?: FocusMode
 }): ReplayControls {
 	const { host, bottomBar, legendHost, inspectorBody, view, index, deanon, conditions, routeSource } = params
 	let palette = params.palette
@@ -532,6 +547,14 @@ export function mountReplayControls(params: {
 	}
 	// A non-optional alias so the nested rAF/seek closures see a narrowed `TimeBounds`, not `… | undefined`.
 	const bounds: TimeBounds = rawBounds
+
+	// ── Focus (ux.md § Large networks): the network-fixed inputs the pure `computeFocus` needs, built ONCE here.
+	// The whole controller is torn down + remounted on every trace load, so the node universe, the tally endpoints
+	// and the undirected adjacency never change under a mount — no per-frame or per-selection rebuild.
+	let focusMode: FocusMode = params.initialFocus ?? { kind: 'off' }
+	const focusNodeCount = index.network.entityCount
+	const focusTallies: FocusTally[] = index.network.tallies.map((tally, i) => ({ index: i, a: tally.stock, b: tally.foil }))
+	const focusNeighbours = buildFocusNeighbours(focusTallies)
 
 	const timelines = new Map<string, Timeline>()
 	for (const session of sessions) {
@@ -728,20 +751,7 @@ export function mountReplayControls(params: {
 		}
 		const active = timelineFor(selected).deriveActiveSet(playback.currentTime)
 		const query = index.queryFor(selected)
-		const ids = new Set<number>()
-		for (const node of active.nodes) {
-			ids.add(node.node)
-		}
-		for (const node of active.consensus?.nodes ?? []) {
-			ids.add(node.node)
-		}
-		if (query?.from !== undefined) {
-			ids.add(query.from)
-		}
-		if (query?.to !== undefined) {
-			ids.add(query.to)
-		}
-		return [...ids].map(entityName)
+		return [...activeTouchedIds(active, query)].map(entityName)
 	}
 
 	/** Build the overlay for the current time (the selected session's spread + settlement, honouring any isolate). */
@@ -749,7 +759,7 @@ export function mountReplayControls(params: {
 		const time = playback.currentTime
 		const active = timelineFor(selected).deriveActiveSet(time)
 		const query = index.queryFor(selected)
-		return buildOverlay({
+		const overlay = buildOverlay({
 			active,
 			sleeping: conditions.sleeping,
 			late: conditions.late,
@@ -765,6 +775,64 @@ export function mountReplayControls(params: {
 			consensus: active.consensus,
 			currentTime: time,
 		})
+		applyFocus(overlay, active, query)
+		return overlay
+	}
+
+	/**
+	 * Fold the pure {@link computeFocus} result into the built overlay, in place — the browser-wiring half of Focus
+	 * (ux.md § Large networks item 1). Rejected alternative: threading a `focus` input into `buildOverlay` — this
+	 * post-process keeps `paint.ts`'s signature untouched and is the same shape the consensus layer composes with.
+	 *
+	 * **One isolate state (the step-3 reconcile).** Focus=Path reads its path nodes/edges from `currentIsolate()`,
+	 * the *same* `liftIsolated` the step-3 "Isolate this path" button drives — `setFocus({kind:'path'})` turns that
+	 * isolate on, so there is never a second isolate. When `liftIsolated` is on, `buildOverlay` has already keyed
+	 * the route green + set `overlay.dim`; this fold then additionally *hides* the off-path nodes, leaving the green
+	 * route plus the path entities' direct (kept) tallies shown and everything else gone — a coherent compose.
+	 *
+	 * NOTE: the per-frame fold is O(nodes + tallies), run alongside the ×4 active-set derivations (see the NOTE in
+	 * `renderFrame`). Fine for planned trace sizes; if the 2,000-entity sample ever stutters, memoise the
+	 * `FocusResult` on (focus mode, active-set signature) rather than recomputing it each frame.
+	 * NOTE: Focus (and later Filter) live in the replay controller for now; phase-6 Long run will call the same
+	 * pure `core/focus.ts` from its own controller — only this wiring is replay-tier (see `docs/design.md`).
+	 */
+	function applyFocus(overlay: ReplayOverlay, active: ActiveSet, query: TraceQueryEntry | undefined): void {
+		if (focusMode.kind === 'off') {
+			return
+		}
+		const isolate = currentIsolate()
+		const result = computeFocus({
+			mode: focusMode,
+			nodeCount: focusNodeCount,
+			tallies: focusTallies,
+			neighbours: focusNeighbours,
+			touchedNodes: activeTouchedIds(active, query),
+			touchedEdges: activeTouchedEdges(active),
+			pathNodes: isolate !== undefined ? new Set(isolate.nodes) : undefined,
+			pathEdges: isolate !== undefined ? new Set(isolate.tallies) : undefined,
+			selected: pinned?.kind === 'entity' ? pinned.entity : undefined,
+		})
+		if (result.inert) {
+			return // the mode has no data to act on → behave as Off (never blank the canvas).
+		}
+		for (const id of result.hiddenNodes) {
+			const key = entityName(id)
+			// Strip the role ring/badges too: `marks.ts` drops a mark whose node style has neither, so a hidden but
+			// roled node (a payer, say) leaves no floating ring over empty space.
+			overlay.nodes.set(key, { ...overlay.nodes.get(key), ring: undefined, badges: undefined, hidden: true })
+		}
+		for (const tally of result.hiddenEdges) {
+			const key = edgeKeyForTally(tally)
+			overlay.edges.set(key, { ...overlay.edges.get(key), hidden: true })
+		}
+		for (const id of result.dimmedNodes) {
+			const key = entityName(id)
+			overlay.nodes.set(key, { ...overlay.nodes.get(key), color: palette.dimmed })
+		}
+		for (const tally of result.dimmedEdges) {
+			const key = edgeKeyForTally(tally)
+			overlay.edges.set(key, { ...overlay.edges.get(key), color: palette.dimmed })
+		}
 	}
 
 	/** Repaint the graph overlay and refresh the transport readout, step panel, legend, and bottom bar for the time. */
@@ -1506,6 +1574,17 @@ export function mountReplayControls(params: {
 			view.fitToNodes(keys)
 			return true
 		},
+		setFocus(mode: FocusMode): void {
+			focusMode = mode
+			// One isolate state: Focus=Path turns the step-3 lift isolate ON (so `currentIsolate()` feeds the path
+			// sets); `lastStepSignature` is reset so the step-3 "Isolate" button repaints its active class. Turning
+			// Focus OFF leaves `liftIsolated` untouched — Focus just stops hiding; the step-3 selection stays as set.
+			if (mode.kind === 'path') {
+				liftIsolated = true
+				lastStepSignature = ''
+			}
+			renderFrame()
+		},
 		destroy(): void {
 			stopLoop()
 			view.setReplayOverlay(undefined)
@@ -1515,6 +1594,64 @@ export function mountReplayControls(params: {
 			inspectorBody.textContent = '' // the host is shared across mounts; leave it clean for the next one
 		},
 	}
+}
+
+/**
+ * The entity ids the current payment has touched by now, for a Focus=Payment dim: the search-reached active nodes,
+ * the settlement route members, and the payer/recipient (the recipient often emits no query of its own, so it is
+ * added explicitly). The node analogue of {@link activeTouchedEdges}; mirrors the id-set `touchedNodeKeys` maps.
+ */
+function activeTouchedIds(active: ActiveSet, query: TraceQueryEntry | undefined): Set<number> {
+	const ids = new Set<number>()
+	for (const node of active.nodes) {
+		ids.add(node.node)
+	}
+	for (const node of active.consensus?.nodes ?? []) {
+		ids.add(node.node)
+	}
+	if (query?.from !== undefined) {
+		ids.add(query.from)
+	}
+	if (query?.to !== undefined) {
+		ids.add(query.to)
+	}
+	return ids
+}
+
+/** The tally indices the current payment has touched by now (active edges + settlement route edges) — Focus=Payment. */
+function activeTouchedEdges(active: ActiveSet): Set<number> {
+	const tallies = new Set<number>()
+	for (const edge of active.edges) {
+		tallies.add(edge.tally)
+	}
+	for (const edge of active.consensus?.edges ?? []) {
+		tallies.add(edge.tally)
+	}
+	return tallies
+}
+
+/**
+ * Build the undirected adjacency `core/focus.ts` needs for a Neighbourhood BFS: each tally links both its
+ * endpoints. Returns a lookup `(id) => neighbour ids`. A self-loop (`a === b`) adds the id to its own list once,
+ * harmless to the BFS (the visited set absorbs it). Built once per mount (the network is fixed under a mount).
+ */
+function buildFocusNeighbours(tallies: readonly FocusTally[]): (id: number) => Iterable<number> {
+	const adjacency = new Map<number, number[]>()
+	const link = (from: number, to: number): void => {
+		const list = adjacency.get(from)
+		if (list === undefined) {
+			adjacency.set(from, [to])
+		} else {
+			list.push(to)
+		}
+	}
+	for (const tally of tallies) {
+		link(tally.a, tally.b)
+		if (tally.a !== tally.b) {
+			link(tally.b, tally.a)
+		}
+	}
+	return (id) => adjacency.get(id) ?? []
 }
 
 /** Build the per-entity partner-count map from the network's tallies (each tally is one partner for both ends). */
