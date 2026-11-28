@@ -730,9 +730,11 @@ export function mountShell(root: HTMLElement): void {
 
 	/**
 	 * Switch the empty↔loaded chrome (one view at a time):
-	 * - `empty`: only the start card — task panel, inspector, bottom bar (via the `tsv-empty` grid collapse) plus the
-	 *   Save menu and mode tabs are hidden; the top bar shows only Open, Help and theme.
-	 * - `trace`: the loaded-world chrome (task panel + inspector + bottom bar + Save + tabs), live form hidden.
+	 * - `empty`: only the start card — task panel, inspector and bottom bar collapse (via the `tsv-empty` grid) and
+	 *   the Save menu hides (nothing to save yet). The mode tabs stay — Experiments draws its own charts and must
+	 *   stay reachable without first loading a one-payment trace (ux.md § First use only hides the task panel and
+	 *   inspector).
+	 * - `trace`: the loaded-world chrome (task panel + inspector + bottom bar + Save), live form hidden.
 	 * - `build`: the loaded chrome plus the live form revealed — its replay mounts into the task panel's Playback
 	 *   host, so the task panel must be visible (summary/find/playback sit empty until Generate fills them).
 	 */
@@ -741,7 +743,6 @@ export function mountShell(root: HTMLElement): void {
 		graphLayout.classList.toggle('tsv-empty', empty)
 		startCard.style.display = empty ? '' : 'none'
 		saveMenu.container.style.display = empty ? 'none' : ''
-		modeTabs.style.display = empty ? 'none' : ''
 		liveSubPanel.style.display = view === 'build' ? '' : 'none'
 	}
 

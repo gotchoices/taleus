@@ -197,8 +197,9 @@ per iteration — too heavy for the main thread at thousands of nodes. So:
   keeps its own two-region layout (sweep pickers + chart).
 - **Empty↔loaded chrome (`showView`).** Before a world is loaded the shell is in the **empty** state: the graph
   layout collapses to a single column (a `tsv-empty` class hides the task panel, inspector and bottom bar), the
-  top bar shows only Open / Help / theme (Save menu and mode tabs hidden), and a **start card** overlays the
-  graph region. The start card is a **sibling of the graph** (a child of `graphLayout` in the `graph` grid cell),
+  top bar hides the Save menu (nothing to save yet) but keeps Open / mode tabs / Help / theme — the **Experiments**
+  tab draws its own charts and stays reachable without first loading a one-payment trace — and a **start card**
+  overlays the graph region. The start card is a **sibling of the graph** (a child of `graphLayout` in the `graph` grid cell),
   never a child of the renderer host, so `teardown()`'s `graph.textContent = ''` cannot remove it. It offers three
   choices — **Watch a sample payment** (the one primary; loads the commit sample), **Build a network and pay**
   (reveals the retained live form, the `build` state), **Open a file** (the file picker) — plus a More-samples
