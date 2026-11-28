@@ -226,21 +226,27 @@ function handleMessage(host: WorldHost, sender: ClientSender, data: Buffer | Arr
  * Wire one accepted connection: register the broadcast listener + capture the snapshot atomically, then send the
  * snapshot and start streaming. A `close`/`error` on the socket detaches the listener (a reconnecting client
  * calls `attach` again and gets a **fresh** snapshot, not a replay of what it missed).
+ *
+ * The `close`/`error` handlers are registered **before** awaiting {@link WorldHost.attach}: if a command is in
+ * flight, attach waits behind it in the dispatch lane, and a client that drops during that wait would otherwise
+ * fire its `close` with no handler installed — leaving the listener attach registered live on a dead socket
+ * until some later command's send noticed the closed socket. Dropping early sets the sender's dropped flag, and
+ * {@link ClientSender.bindDetach} then unsubscribes the moment attach hands back its `detach`.
  */
 async function onConnection(host: WorldHost, socket: WebSocket): Promise<void> {
 	const sender = new ClientSender(socket)
+	socket.on('close', () => {
+		sender.drop()
+	})
+	socket.on('error', () => {
+		sender.drop()
+	})
 	const { snapshot, detach } = await host.attach((result) => {
 		sender.onApplied(result)
 	})
 	sender.bindDetach(detach)
 	socket.on('message', (data) => {
 		handleMessage(host, sender, data)
-	})
-	socket.on('close', () => {
-		sender.drop()
-	})
-	socket.on('error', () => {
-		sender.drop()
 	})
 	sender.start(snapshot)
 }

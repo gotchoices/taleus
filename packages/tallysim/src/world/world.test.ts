@@ -292,6 +292,44 @@ describe('World command set', () => {
 	})
 })
 
+describe('World.snapshot', () => {
+	it('is empty/zeroed before any generate and never appends to the command log', () => {
+		const world = new World(VERSIONS)
+		const snapshot = world.snapshot()
+		expect(snapshot.network).toBeUndefined()
+		expect(snapshot.faults).toEqual([])
+		expect(snapshot.payment).toEqual({ what: 'payment', active: false, found: false })
+		expect(snapshot.log).toEqual([])
+		// A read, not a command: capturing a snapshot must not grow the log a live client is tailing.
+		world.snapshot()
+		expect(world.log()).toEqual([])
+	})
+
+	it('reflects the settled attempt: the payment answer matches query payment and carries the full log + network', async () => {
+		const world = await settleDiamond()
+		const snapshot = world.snapshot()
+		expect(snapshot.network?.entityCount).toBe(4)
+		expect(snapshot.log.map((entry) => entry.cmd)).toEqual(['load', 'startPayment', 'discover', 'proceed'])
+
+		// The snapshot's payment is the exact `query payment` answer, so a late client reads the attempt
+		// identically to one that watched from the start.
+		const queried = (await world.dispatch({ cmd: 'query', what: 'payment' }, 'agent')).answer as PaymentAnswer
+		expect(snapshot.payment).toEqual(queried)
+		expect(snapshot.payment.outcome).toBe('commit')
+	})
+
+	it('carries an injected fault in insertion order with a concrete fromTime', async () => {
+		const world = await settleDiamondReady()
+		await world.dispatch({ cmd: 'injectFault', target: { tally: 1 }, kind: 'cut-link', fromTime: 'atCursor' }, 'agent')
+		const snapshot = world.snapshot()
+		expect(snapshot.faults).toHaveLength(1)
+		expect(snapshot.faults[0].kind).toBe('cut-link')
+		expect(snapshot.faults[0].target).toEqual({ tally: 1 })
+		// 'atCursor' is resolved to a concrete number at inject time — the snapshot never carries the sentinel.
+		expect(typeof snapshot.faults[0].fromTime).toBe('number')
+	})
+})
+
 /** A diamond World discovered but not yet settled (for the out-of-range proceed test). */
 async function settleDiamondReady(): Promise<World> {
 	const world = await loaded(diamond())
