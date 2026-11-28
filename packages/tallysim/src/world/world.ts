@@ -29,7 +29,7 @@
 
 import type { TraceEvent, TraceSink } from 'tallynet'
 import { VirtualClock } from 'tallynet/testing'
-import { type Network, networkFromSerialized } from '../model.js'
+import { type Network, networkFromSerialized, networkToSerialized } from '../model.js'
 import { Oracle } from '../oracle.js'
 import { DEFAULT_CONSENSUS_IDENTITY_SEED, type NetworkSource, type SimScenario, type WorkloadSpec } from '../scenario.js'
 import { runLiftForOutcome, type LiftResult, type RunLiftOptions } from '../sim/consensus-harness.js'
@@ -52,7 +52,7 @@ import { analyzeLift } from '../sim/consensus-metrics.js'
 import { analyzeQuery } from '../sim/protocol-metrics.js'
 import { makeTraceWriter } from '../sim/trace-writer.js'
 import { materializeNetwork } from '../workload.js'
-import type { Command, CommandLogEntry, CommandResult, FaultKind, FaultTarget, Issuer } from './command.js'
+import type { Command, CommandLogEntry, CommandResult, FaultKind, FaultTarget, Issuer, WorldSnapshot } from './command.js'
 import { type Fault, type FaultWiring, installFaults, isTallyTargetedKind, mergeFaultWiring } from './fault.js'
 import { summarizePlans } from './plans.js'
 import { queryEntity, queryMetrics, queryPayment, type QueryAnswer, queryTally } from './state-query.js'
@@ -154,6 +154,23 @@ export class World {
 	/** The command log so far (read-only copy): every dispatched command with its issuer and `seq`. */
 	log(): CommandLogEntry[] {
 		return [...this.commandLog]
+	}
+
+	/**
+	 * A read-only {@link WorldSnapshot} of the current state — the installed network (serialised), the active
+	 * fault set, the payment attempt's state, and the command log — built WITHOUT appending to the command log
+	 * (unlike {@link dispatch}, which logs every command). A live transport hands this to a newly-attached client
+	 * so it renders the current state directly instead of replaying every event from zero. The `payment` field
+	 * reuses the exact `query { what: 'payment' }` reader, so a late client reads the attempt identically to one
+	 * that watched from the start.
+	 */
+	snapshot(): WorldSnapshot {
+		return {
+			network: this.network !== undefined ? networkToSerialized(this.network) : undefined,
+			faults: this.faults.map((fault) => ({ id: fault.id, target: fault.target, kind: fault.kind, fromTime: fault.fromTime })),
+			payment: queryPayment(this.payment !== undefined, this.outcome, this.lift, this.chosenPlanIndex, this.trace, this.settleError),
+			log: this.log(),
+		}
 	}
 
 	/**

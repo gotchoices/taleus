@@ -18,7 +18,7 @@ import type { TraceEvent } from 'tallynet'
 import type { CapacityDistribution } from '../distributions.js'
 import type { SerializedNetwork } from '../model.js'
 import type { PlanSummary } from './plans.js'
-import type { QueryAnswer } from './state-query.js'
+import type { PaymentAnswer, QueryAnswer } from './state-query.js'
 
 /** Who issued a command. Core trusts the caller's tag; the host sets it per transport (it is never inferred). */
 export type Issuer = 'agent' | 'cli' | 'viewer'
@@ -101,4 +101,39 @@ export interface CommandLogEntry {
 	seq: number
 	issuer: Issuer
 	cmd: Command['cmd']
+}
+
+/**
+ * One injected fault as a snapshot carries it — the JSON view a reader needs to label the attempt, without the
+ * internal wiring. The World's live fault set resolves `'atCursor'` to a concrete `fromTime` at inject time, so
+ * the number here is always concrete.
+ */
+export interface SnapshotFault {
+	/** The fault's id (addressable by `removeFault`). */
+	id: string
+	/** What the fault targets — an entity by id, or a single tally by index. */
+	target: FaultTarget
+	/** How the fault misbehaves. */
+	kind: FaultKind
+	/** The simulated time (ms) the fault becomes active. */
+	fromTime: number
+}
+
+/**
+ * A read-only picture of the World's current state, flat and JSON-serialisable, produced by
+ * {@link import('./world.js').World.snapshot} **without** touching the command log. It carries exactly what a
+ * client attaching to a running session needs to render the current state directly, rather than replaying every
+ * event from zero: the installed network (its serialised form, or absent before any `generate` / `load`), the
+ * active injected faults, the current payment attempt's state (the same answer `query { what: 'payment' }`
+ * returns), and the command log so far. A later live viewer transport hands this to a newly-attached client.
+ */
+export interface WorldSnapshot {
+	/** The installed network in its serialised (JSON-safe) form, or `undefined` before any `generate` / `load`. */
+	network?: SerializedNetwork
+	/** The faults active on the current attempt, in insertion order (empty when none are injected). */
+	faults: SnapshotFault[]
+	/** The current payment attempt's found / chosen / outcome state (`active: false` before any `startPayment`). */
+	payment: PaymentAnswer
+	/** Every command dispatched so far, each with its issuer and `seq` — the command log, not the recorded trace. */
+	log: CommandLogEntry[]
 }

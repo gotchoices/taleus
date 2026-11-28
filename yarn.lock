@@ -7698,6 +7698,7 @@ __metadata:
     ts-jest: "npm:29.4.11"
     typescript: "npm:6.0.3"
     typescript-eslint: "npm:8.63.0"
+    ws: "npm:^8.18.3"
     zod: "npm:^3.25.76"
   bin:
     tallysim-server: ./dist/bin.js
