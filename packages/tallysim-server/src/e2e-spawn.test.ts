@@ -17,7 +17,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -66,13 +66,23 @@ function diamond(): SerializedNetwork {
 	}
 }
 
-/** Spawn `dist/bin.js` as a child over stdio, its root + out under a fresh tmp dir. Returns the connected client + transport. */
-async function spawnServer(): Promise<{ client: Client; transport: StdioClientTransport }> {
+/**
+ * Spawn `dist/bin.js` as a child over stdio, its root + out under a fresh tmp dir. Returns the connected
+ * client + transport. When `setupNetwork` is given, it is written as a serialised-network file inside the root
+ * and passed as `--setup`, so the child comes up with that world already loaded (the boot path).
+ */
+async function spawnServer(setupNetwork?: SerializedNetwork): Promise<{ client: Client; transport: StdioClientTransport }> {
 	const root = mkdtempSync(join(tmpdir(), 'tallysim-server-e2e-'))
 	tmpDirs.push(root)
+	const extraArgs: string[] = []
+	if (setupNetwork !== undefined) {
+		const setupPath = join(root, 'setup.json')
+		writeFileSync(setupPath, JSON.stringify(setupNetwork))
+		extraArgs.push('--setup', setupPath)
+	}
 	const transport = new StdioClientTransport({
 		command: process.execPath,
-		args: [binPath, '--root', root, '--out', join(root, 'out')],
+		args: [binPath, '--root', root, '--out', join(root, 'out'), ...extraArgs],
 		stderr: 'pipe',
 	})
 	const client = new Client({ name: 'tallysim-server-e2e', version: '0.0.0-test' })
@@ -130,6 +140,16 @@ describe('MCP server end-to-end (spawned child over stdio)', () => {
 
 		const payment = (await call(client, 'query', { what: 'payment' })) as CommandResult
 		expect((payment.answer as PaymentAnswer).outcome).toBe('commit')
+	})
+
+	it('boots with a --setup world already loaded: a payment routes without an explicit load', async () => {
+		// The boot path: bin.ts reads the --setup file, classifies it, and dispatches the install before the
+		// client attaches. So start_payment/discover work immediately, with no load tool call.
+		const { client } = await spawnServer(diamond())
+		await call(client, 'start_payment', { from: 0, to: 3, amount: 10, depth: 4 })
+		const discovered = (await call(client, 'discover')) as CommandResult
+		expect(discovered.discovered?.found).toBe(true)
+		expect(((await call(client, 'proceed')) as CommandResult).settled?.outcome).toBe('commit')
 	})
 
 	it('is deterministic across two separately spawned servers: byte-identical saved trace + metrics', async () => {
