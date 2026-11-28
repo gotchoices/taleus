@@ -180,6 +180,26 @@ describe('buildOverlay — colourBy gates only the hop fill', () => {
 		expect(overlay.edges.get('T0')?.color).toBe(lightPalette.committed)
 	})
 
+	test('rings and badges are a separate channel from the fill — they still emit when colourBy is not hops', () => {
+		const active = emptyActive()
+		active.nodes = [{ node: 1, round: 0, depth: 0 }]
+		const overlay = buildOverlay({
+			active,
+			sleeping: new Set(),
+			late: new Set(),
+			palette: lightPalette,
+			colourBy: 'payment-state', // fill off…
+			hops: hops([[1, 0]]),
+			payer: 1,
+			consensus: consensusState({ voters: [{ key: 'm1', node: 1, role: 'participant', vote: 'C' }] }),
+			currentTime: 10,
+		})
+		// …but the role ring + vote badge survive: the hop fill is gated, the marks are not.
+		expect(overlay.nodes.get('1')?.color).toBeUndefined()
+		expect(overlay.nodes.get('1')?.ring).toBe('payer')
+		expect(overlay.nodes.get('1')?.badges).toEqual(['C'])
+	})
+
 	test('colourBy: profile / balance (phase-1: no data) emit no hop fill — the entity rests neutral', () => {
 		const active = emptyActive()
 		active.nodes = [{ node: 3, round: 0, depth: 0 }]

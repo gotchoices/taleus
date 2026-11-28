@@ -298,9 +298,10 @@ stay correct on a reordered trace) mapped through `progressFraction`. A playing 
 Edge lighting is **precise, never inferred**. Each session gets its own `Timeline`, built with a
 `resolveTally` bound to the whole-network `Deanonymiser` (`deanon.tallyOfNonce(code, nonce)`), so every
 nonce-bearing event resolves to the exact tally edge it touched (see *The de-anonymiser insight*). A
-`late-answer-folded` event re-touches an already-lit edge at a **later** round in place (the reducer keeps the
-max round), and `paint.ts` colours it at that later round — so a folded late answer reads as reaching further
-out, not as a duplicate.
+`late-answer-folded` event re-touches an already-lit edge in place rather than adding a duplicate (the reducer
+keeps the edge's max round for the event log / narration). Edge *colour* is no longer taken from that round:
+`paint.ts` colours a searched tally by its asker's hop (static, from the hop model), so a re-touch does not
+change its fill.
 
 ### Overlay + palette (how the paint reaches the screen)
 
