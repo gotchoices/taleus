@@ -79,16 +79,21 @@ describe('MemoryTrxStore', () => {
 		expect(await store.getPeerRecord('tx-2', 'alice')).toBeUndefined()
 	})
 
-	it('is the release-once flag, idempotent and per transaction', async () => {
+	it('is the release-once flag, records the decision, idempotent and per transaction', async () => {
 		const store = new MemoryTrxStore<TTerms, TPayload>()
 		expect(await store.isReleased('tx-1')).toBe(false)
-		await store.setReleased('tx-1')
+		expect(await store.getReleaseDecision('tx-1')).toBeUndefined()
+		await store.setReleased('tx-1', true)
 		expect(await store.isReleased('tx-1')).toBe(true)
-		// Idempotent: setting again is harmless.
-		await store.setReleased('tx-1')
-		expect(await store.isReleased('tx-1')).toBe(true)
-		// A different transaction is unaffected.
-		expect(await store.isReleased('tx-2')).toBe(false)
+		expect(await store.getReleaseDecision('tx-1')).toBe('commit') // the decision is recorded
+		// Idempotent + first-writer-wins: a later opposite release never overwrites the recorded decision.
+		await store.setReleased('tx-1', false)
+		expect(await store.getReleaseDecision('tx-1')).toBe('commit')
+		// A void release on a different transaction records 'void'.
+		await store.setReleased('tx-2', false)
+		expect(await store.getReleaseDecision('tx-2')).toBe('void')
+		// A never-released transaction is unaffected.
+		expect(await store.isReleased('tx-3')).toBe(false)
 	})
 })
 

@@ -567,7 +567,7 @@ describe('consensus end to end — delivery lifecycle', () => {
 })
 
 describe('consensus end to end — adversarial signatures cannot flip a route', () => {
-	it('a post-commit equivocating voter is refused; the settled commit stands and no one re-releases', async () => {
+	it('a post-commit equivocating voter is kept as proof; the settled commit stands and no one re-releases', async () => {
 		const seed = 'equivocate'
 		const graph = makeGraph(['A', 'B', 'R'], [['ab', 'A', 'B']])
 		const members: LiftMemberSpec[] = [
@@ -576,7 +576,7 @@ describe('consensus end to end — adversarial signatures cannot flip a route', 
 			{ name: 'R', roles: [VOTER], physical: true },
 		]
 		const { net, doubles, traces } = makeNet({ graph, seed })
-		const tx = await runLift(net, { members, route: ['A', 'B'], payload: PAYLOAD })
+		const tx = await runLift(net, { members, route: ['A', 'B'], payload: PAYLOAD }) // the 'neither' default
 		expect(await net.consensusNode('A').outcome(tx)).toBe('commit')
 
 		// The voter now signs the opposite face (NC) over the same, complete promise set and we deliver it.
@@ -585,9 +585,13 @@ describe('consensus end to end — adversarial signatures cannot flip a route', 
 		await net.consensusNode('A').update({ ...settled!, commits: [refVoid] })
 		await net.clock.runUntilIdle()
 
-		expect(rejectReasons(traces)).toContain('equivocation') // the second face is refused; the first stands
+		// Under 'neither' the second face is KEPT (not rejected). A already released commit, so its decision is
+		// locked; the incoming void copy contradicts that decision, and both faces are retained as proof. No re-release.
+		expect(rejectReasons(traces)).not.toContain('equivocation')
 		expect(await net.consensusNode('A').outcome(tx)).toBe('commit')
 		expect(doubles.get('A')!.releaseSuccesses).toEqual([true]) // still exactly one release
+		expect(await net.consensusNode('A').contradicts(tx)).toBe(true) // our locked commit vs the voided copy
+		expect(await net.consensusStoreOf('A').getProof(tx, net.memberKey('R'))).toHaveLength(2) // both faces kept as proof
 		expect(net.clock.pendingTimers).toBe(0)
 	})
 
@@ -723,8 +727,16 @@ describe('consensus end to end — a forged commit cannot shadow a genuine vote 
 		// with the promise phase still incomplete. On delivery 2 the promises complete and the pooled `C` drains,
 		// collides with the already-authoritative `NC` (equivocation, both faces kept as proof), and is dropped;
 		// the void (the earliest *authoritative* face) stands. This reverses the old "earliest pooled face wins".
+		// This test PINS the legacy 'first-vote' rule on purpose, to keep one explicit end-to-end check of the
+		// opposite-face-rejected behaviour alive. Under the 'neither' default the pooled C would instead be kept
+		// and R excluded (that convergence is covered by the participant-level tests).
 		const { net, traces } = makeNet({ graph, seed })
-		const { record, transactionCode: tx } = net.buildLift({ members, route: ['A', 'B'], payload: PAYLOAD })
+		const { record, transactionCode: tx } = net.buildLift({
+			members,
+			route: ['A', 'B'],
+			payload: PAYLOAD,
+			method: { ...DEFAULT_CONSENSUS_METHOD, equivocation: 'first-vote' },
+		})
 		const complete = await completeOf(record)
 		const refCommit = await signRecord(makeSigner(seed, 'R'), 'C', complete)
 		const refVoid = await signRecord(makeSigner(seed, 'R'), 'NC', complete)

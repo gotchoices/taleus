@@ -953,26 +953,41 @@ describe('TrxParticipant — consensus-method validation', () => {
 })
 
 describe('TrxParticipant — equivocation (a voter signs both faces)', () => {
-	it('refuses the second face on merge, keeps the first, and logs', async () => {
+	// Build a 2-participant, 1-voter lift plus the voter's two opposite commit faces over the complete
+	// promise set. `method` pins the equivocation rule the lift settles under (omit → the 'neither' default).
+	async function equivocationLift(method?: ConsensusMethod) {
 		const alice = makeParty()
 		const bob = makeParty()
 		const ref = makeParty()
 		const members = [member(alice, [MemberTypes.participant]), member(bob, [MemberTypes.participant]), member(ref, [MemberTypes.voter])]
-		const base = makeRecord(members, { n1: link(alice, bob) })
+		const base = makeRecord(members, { n1: link(alice, bob) }, method ? { method } : {})
 		const complete: TrxRecord<TTerms, TPayload> = { ...base, promises: [await sign(alice, 'P', base), await sign(bob, 'P', base)] }
-		const refCommit = await sign(ref, 'C', complete)
-		const refVoid = await sign(ref, 'NC', complete) // a genuine second, different face
+		return { alice, bob, ref, base, complete, refCommit: await sign(ref, 'C', complete), refVoid: await sign(ref, 'NC', complete) }
+	}
+
+	it("under 'first-vote' (legacy), refuses the second face on merge, keeps the first, and logs", async () => {
+		const { base, complete, refCommit, refVoid } = await equivocationLift({ ...DEFAULT_CONSENSUS_METHOD, equivocation: 'first-vote' })
 		const { participant, store, events, logs } = harness({ self: makeParty() }) // relay observes the merge
 		await participant.update({ ...complete, commits: [refCommit] })
 		const merged = await participant.update({ ...complete, commits: [refVoid] })
-		expect(merged.commits).toEqual([refCommit]) // the first face stands
+		expect(merged.commits).toEqual([refCommit]) // the first face stands; the opposite is rejected
 		expect(rejectReasons(events)).toContain('equivocation')
 		expect(logs.length).toBeGreaterThan(0)
-		const stored = await store.getRecord(base.transactionCode)
-		expect(stored?.commits).toEqual([refCommit])
+		expect((await store.getRecord(base.transactionCode))?.commits).toEqual([refCommit])
 	})
 
-	it('for a sole voter, the first face wins and a later opposite face cannot re-settle', async () => {
+	it("under 'neither' (default), keeps BOTH faces in the authoritative set and emits no equivocation reject", async () => {
+		const { base, complete, refCommit, refVoid, ref } = await equivocationLift()
+		const { participant, store, events } = harness({ self: makeParty() })
+		await participant.update({ ...complete, commits: [refCommit] })
+		const merged = await participant.update({ ...complete, commits: [refVoid] })
+		expect(merged.commits.map((s) => s.type).sort()).toEqual(['C', 'NC']) // both faces kept
+		expect(rejectReasons(events)).not.toContain('equivocation')
+		expect((await store.getRecord(base.transactionCode))?.commits.map((s) => s.type).sort()).toEqual(['C', 'NC'])
+		expect((await store.getProof(base.transactionCode, ref.key)).map((s) => s.type)).toEqual(['C', 'NC']) // proof retained
+	})
+
+	it("for a sole voter under 'neither', the released commit is locked against a later NC and the split is flagged", async () => {
 		const alice = makeParty()
 		const bob = makeParty()
 		const ref = makeParty()
@@ -985,15 +1000,20 @@ describe('TrxParticipant — equivocation (a voter signs both faces)', () => {
 		const refCommit = await sign(ref, 'C', complete)
 		const refVoid = await sign(ref, 'NC', complete)
 		const resource = makeResource()
-		const { participant, events } = harness({ self: alice, resource: resource.resource })
-		// Delivery 1: bob's promise + ref's commit; alice promises herself → promises complete → commit counts → consensus.
+		const { participant, events, store } = harness({ self: alice, resource: resource.resource })
+		// Delivery 1: bob's promise + ref's commit; alice promises herself → phase completes → commit → consensus → release.
 		await participant.update({ ...base, promises: [bobP], commits: [refCommit] })
 		expect(eventsOfType(events, 'settled').map((e) => e.decision)).toEqual(['commit'])
 		expect(resource.releaseSuccesses).toEqual([true])
-		// Delivery 2: ref now equivocates with NC — refused on merge; already-released, so no second release.
+		expect(await store.getReleaseDecision(base.transactionCode)).toBe('commit') // the decision is locked
+		// Delivery 2: ref equivocates with NC — KEPT (not rejected) under 'neither'; proof retained; but the released
+		// decision is authoritative, so no re-classification flips us and there is no second release.
 		await participant.update({ ...base, promises: [aliceP, bobP], commits: [refVoid] })
-		expect(rejectReasons(events)).toContain('equivocation')
-		expect(resource.releaseSuccesses).toEqual([true]) // still exactly one release; the commit outcome stands
+		expect(rejectReasons(events)).not.toContain('equivocation')
+		expect(await participant.outcome(base.transactionCode)).toBe('commit') // locked by the release decision
+		expect(resource.releaseSuccesses).toEqual([true]) // still exactly one release
+		expect(await participant.contradicts(base.transactionCode)).toBe(true) // our commit vs the incoming void copy
+		expect((await participant.equivocationProof(base.transactionCode, ref.key)).map((s) => s.type)).toEqual(['C', 'NC'])
 	})
 })
 
@@ -1108,12 +1128,13 @@ describe('TrxParticipant — commit-phase side pool (forged-commit-shadows-vote)
 		expect(await participant.outcome(base.transactionCode)).toBe('commit')
 	})
 
-	it('a genuine equivocation pre-promise: the NC promotes on arrival and the drained C collides → void', async () => {
+	it('a genuine equivocation pre-promise: the NC promotes on arrival, the drained C is kept, and the voter is excluded', async () => {
 		// An equivocating voter sends both faces before the promise phase completes. The `NC` binds only the
 		// core, so it is verified and promoted the instant it arrives (never pooled); the `C` cannot verify
-		// against the incomplete set yet, so it waits in the pool. The void face therefore wins the
-		// authoritative slot — a reversal of the old "earliest pooled face stands" behaviour — and on drain
-		// the genuine C collides as `equivocation`, both faces retained as proof, the outcome staying void.
+		// against the incomplete set yet, so it waits in the pool. Until the C drains the sole voter reads as a
+		// void. On drain the C verifies and — under the 'neither' default — is KEPT alongside the NC (both faces
+		// retained as proof, no `equivocation` reject); the voter now holds both faces, so it is excluded from
+		// the tally and the sole-voter route reads `pending` (no counted vote remains).
 		const alice = makeParty()
 		const bob = makeParty()
 		const ref = makeParty()
@@ -1128,14 +1149,14 @@ describe('TrxParticipant — commit-phase side pool (forged-commit-shadows-vote)
 		// Both genuine faces delivered pre-promise, commit first: only the C pools; the NC promotes at once.
 		await participant.update({ ...base, promises: [], commits: [refCommit, refVoid] })
 		expect(await store.getPendingCommits(base.transactionCode)).toHaveLength(1) // only the C waits in the pool
-		expect(await participant.outcome(base.transactionCode)).toBe('void') // the promoted NC (sole voter) already voids
+		expect(await participant.outcome(base.transactionCode)).toBe('void') // until the C drains, the promoted NC voids
 
-		// Promises complete (neither face re-carried): the pooled C drains, collides with the promoted NC.
+		// Promises complete (neither face re-carried): the pooled C drains and is kept beside the promoted NC.
 		const settled = await participant.update({ ...base, promises: [aliceP, bobP], commits: [] })
-		expect(settled.commits.map((s) => s.type)).toEqual(['NC']) // the void face stands in the authoritative slot
-		expect(rejectReasons(events)).toContain('equivocation')
+		expect(settled.commits.map((s) => s.type).sort()).toEqual(['C', 'NC']) // both faces now in the authoritative set
+		expect(rejectReasons(events)).not.toContain('equivocation')
 		expect(await participant.equivocationProof(base.transactionCode, ref.key)).toHaveLength(2) // both faces kept as proof
-		expect(await participant.outcome(base.transactionCode)).toBe('void')
+		expect(await participant.outcome(base.transactionCode)).toBe('pending') // the equivocator is excluded → no counted vote
 	})
 })
 
@@ -1412,7 +1433,7 @@ describe('TrxParticipant — record availability (fetchOutcome pulls a settled r
 })
 
 describe('TrxParticipant — equivocation proof kept (both signed faces retained as evidence)', () => {
-	it('retains both commit faces (C and NC) as proof while the first face still settles', async () => {
+	it('retains both commit faces (C and NC) as proof and keeps both in the authoritative set', async () => {
 		const alice = makeParty()
 		const bob = makeParty()
 		const ref = makeParty()
@@ -1424,8 +1445,8 @@ describe('TrxParticipant — equivocation proof kept (both signed faces retained
 		const { participant, store, events } = harness({ self: makeParty() }) // a relay observes the merge
 		await participant.update({ ...complete, commits: [refCommit] })
 		const merged = await participant.update({ ...complete, commits: [refVoid] })
-		expect(merged.commits.map((s) => s.type)).toEqual(['C']) // the authoritative set is unchanged — the first face stands
-		expect(rejectReasons(events)).toContain('equivocation')
+		expect(merged.commits.map((s) => s.type).sort()).toEqual(['C', 'NC']) // under 'neither' both faces ride the authoritative set
+		expect(rejectReasons(events)).not.toContain('equivocation')
 		const proof = await store.getProof(base.transactionCode, ref.key)
 		expect(proof.map((s) => s.type)).toEqual(['C', 'NC']) // both faces retained as proof
 		expect(await store.getProofSigners(base.transactionCode)).toEqual([ref.key])
@@ -1628,7 +1649,7 @@ describe('TrxParticipant — deadline timer', () => {
 		// Released transaction: the release flag short-circuits.
 		const releasedStore = new MemoryTrxStore<TTerms, TPayload>()
 		await releasedStore.saveRecord(base)
-		await releasedStore.setReleased(base.transactionCode)
+		await releasedStore.setReleased(base.transactionCode, true)
 		const rel = harness({ self: ref, store: releasedStore })
 		await rel.participant.onDeadline(base.transactionCode)
 		expect(eventsOfType(rel.events, 'deadline-reached')).toEqual([])
@@ -1858,7 +1879,7 @@ describe('TrxParticipant — recovery loop (periodic re-push/pull after the dead
 
 		const releasedStore = new MemoryTrxStore<TTerms, TPayload>()
 		await releasedStore.saveRecord(base)
-		await releasedStore.setReleased(base.transactionCode)
+		await releasedStore.setReleased(base.transactionCode, true)
 		const rel = harness({ self: ref, store: releasedStore })
 		await rel.participant.onRecoveryTick(base.transactionCode)
 		expect(eventsOfType(rel.events, 'recovery-tick')).toEqual([])
