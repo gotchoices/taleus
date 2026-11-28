@@ -32,8 +32,8 @@
  *     primary channel) and a step apart from {@link Palette.node} so tally and entity read as separate channels.
  *     The render tier (sibling `tallysim-viewer-visual-render`) is the reader that switches tallies to it,
  *     dropping the old blue capacity hue; this ticket only defines the colour.
- *   - **pruned** is the fade a dropped candidate edge takes — a muted rose, deliberately *not* the blue of a
- *     never-reached edge, so "explored then discarded" reads differently from "never touched".
+ *   - **pruned** is the fade a dropped candidate edge takes — a muted rose, deliberately *not* the neutral grey
+ *     of a never-reached tally, so "explored then discarded" reads differently from "never touched".
  *   - **sleeping** (a node that never answers) and **late** (a node that answers only after a long delay) are
  *     two distinct dim marks — slate for asleep, gold for late — so the two conditions are told apart. They are
  *     markers only; they carry no "the query failed" meaning (a sleeping *target* can still be resolved by a
@@ -43,7 +43,7 @@
  *   - **promised / committed / voidFlash** animate a lift's sign-and-settle phase (the consensus overlay): a
  *     teal/cyan **promised** as a record is pushed over a hop, a solid green **committed** when the whole route
  *     settles, and a crimson **voidFlash** for a brief flash as a voided lift lets its held hops go (and on a
- *     no-commit vote). The triad is chosen to separate from the other roles (blue capacity edges, warm
+ *     no-commit vote). The triad is chosen to separate from the other roles (grey capacity tallies, warm
  *     hopScale, violet unlimited, rose pruned) and from each other; its one colour-blind-risky pair —
  *     committed (green) vs voidFlash (red) — never co-occurs (commit XOR void) and is backed by the
  *     found-routes outcome **badge** text, so colour is never the sole channel.
@@ -109,7 +109,7 @@ export interface Palette {
 	 * fills and the status triad. Validated as an ordinal ramp (monotone lightness), not the categorical CVD check.
 	 */
 	hopScale: readonly string[]
-	/** The fade a pruned (dropped) candidate edge takes — distinct from a never-reached (blue) edge. */
+	/** The fade a pruned (dropped) candidate edge takes — distinct from a never-reached (neutral-grey) tally. */
 	pruned: string
 	/** A node made to sleep (never answers): a distinct dim mark, told apart from {@link Palette.late}. */
 	sleeping: string
@@ -117,7 +117,7 @@ export interface Palette {
 	late: string
 	/** The recede colour for items outside a selected (isolated) route, so the route stands alone. */
 	dimmed: string
-	/** A hop with a promise in flight (a record pushed over it, not yet settled): teal/cyan, distinct from blue. */
+	/** A hop with a promise in flight (a record pushed over it, not yet settled): teal/cyan, distinct from the indigo pulled accent. */
 	promised: string
 	/** A hop (and node) of a committed lift — the whole route reads solid: a success green, its own step. */
 	committed: string
@@ -125,8 +125,8 @@ export interface Palette {
 	voidFlash: string
 	/**
 	 * A route member that recovered via a **pull** (the push could not reach it, so it fetched the outcome from a
-	 * reachable peer): an indigo-blue accent, layered over its settled node. Distinct from the capacity-blue edges
-	 * (this marks nodes), the teal promise and the green commit.
+	 * reachable peer): an indigo-blue accent, layered over its settled node. Distinct from the teal promise and
+	 * the green commit; it marks nodes, not tallies.
 	 */
 	pulled: string
 	/** A member caught **equivocating** (signed both faces): a vivid magenta node accent, distinct from the muted-rose pruned fade. */
