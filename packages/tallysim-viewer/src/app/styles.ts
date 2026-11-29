@@ -82,6 +82,18 @@ html, body, #app {
 	color: var(--tsv-surface);
 }
 
+#tsv-runlive {
+	font-size: 0.7rem;
+	font-weight: 600;
+	padding: 0.15rem 0.5rem;
+	border-radius: 3px;
+}
+
+#tsv-runlive:disabled {
+	opacity: 0.5;
+	cursor: not-allowed;
+}
+
 #tsv-topbar-right {
 	margin-left: auto;
 	display: flex;

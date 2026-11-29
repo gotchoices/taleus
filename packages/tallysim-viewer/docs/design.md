@@ -793,6 +793,59 @@ network and derives a coarse phase from it; a payment already running under anot
 here (the World's playback cursor is global and the snapshot carries no recorded trace), so the panel asks the
 user to start a New payment instead.
 
+### Run it live (a recorded output → a live run)
+
+A loaded recorded output can be turned back into a live run: the **Run it live** button (shell top bar, beside the
+`Recorded` badge) rebuilds the same world against the live service so the developer can change it and watch it
+unfold for real. The shell assembles a `RecordedSetup` (`{ scenario, serializedNetwork, queries }`) from the loaded
+index — `index.header.scenario`, `index.header.queries`, and the network **re-serialised** from the decoded
+`index.network` via `makeNetworkSnapshot(...).network`. (The trace's raw `SerializedNetwork` line is not kept —
+`parseTrace` decodes it on read — so the shell re-serialises; `networkToSerialized` is the exact inverse of the
+decode, so the `Infinity ↔ null` sentinel round-trips and an unlimited-credit network rebuilds correctly. Carrying
+the raw bytes through `parseTrace`/`TraceIndex` instead would be a cross-package change for a viewer-local feature,
+so it was not done — reach for it only if a second consumer later needs the authoritative bytes.)
+
+Pressing the button clears the `Recorded` badge, reveals the build view, lazily connects the service, and calls
+`LiveControls.runItLive(setup)`. The panel rebuilds by dispatching **one** of:
+
+- `load { network: serializedNetwork }` — the default. The ws `load` is inline-network only (a browser never asks
+  the server to read disk; the recorded bytes travel in the command). This path is also what carries a
+  **materialized** scenario: the `{ materialized }` network is never sent as a scenario (JSON cannot encode
+  `Infinity`); its re-serialised `null`-sentinel line is sent instead.
+- `generate { generator, params, capacity, seed }` — only when the stored `scenario.network` is a bare generator
+  recipe (`'generator' in source`). This keeps full provenance, so a later **Save ▸ Output** of the re-run
+  re-embeds the recipe rather than a materialized network.
+
+Either command auto-issues `query { what: 'network' }`, so the panel's existing draw reaction (phase `generating` →
+`ready`) lights the network identically to a hand-driven Generate. The panel then leaves the user at **step 1**
+with the first recorded query (`queries[0]`) pre-filled into the source-of-truth payer/recipient/amount/depth
+inputs, ready to press Search — the least-surprising default (it does **not** auto-drive discover/proceed, which
+would be brittle because a live re-run can renumber the found plans).
+
+**Connect timing (why the rebuild is deferred).** `connect()` opens the socket asynchronously, and a `send()` while
+the socket is still `connecting` is silently dropped. Worse, the server's one attach snapshot (a fresh, empty
+world) runs the panel's snapshot-reset, which would stomp a `generate`/`load` dispatched before it back to phase
+`idle`. So `runItLive` stashes the setup in `pendingRebuild` and the rebuild is dispatched at the **end of the
+attach-snapshot handler** — once the socket is `connected` and the reset is done. The one exception is a socket a
+prior build this session already left open: no new snapshot arrives, so the rebuild dispatches immediately.
+
+**Fallbacks.**
+
+- *Older/opaque output.* The `RecordedSetup` assembly (chiefly the re-serialise) is wrapped in `try/catch`; on a
+  throw the setup is left undefined and the button shows **disabled with the reason in its title**, leaving the
+  recorded replay intact — a malformed `load` is never dispatched. This diverges slightly from the ux.md sketch,
+  which pointed at the "Saved by an older version…" *banner*: because the trace did parse and the graph did draw,
+  a banner over a visibly-loaded graph would contradict it, so the reason lives in the button's title (right
+  beside the badge) instead.
+- *Materialized scenario / unlimited credit.* Covered above — the `null`-sentinel network line, never the scenario.
+- *No service when pressed.* `connect()` sets the indicator offline and the panel shows the service-down hint; the
+  rebuild waits in `pendingRebuild` for a snapshot that never comes. The recorded view has already been replaced by
+  the (pre-filled) build form, so the developer can start `tallysim-server` and press Generate. (Keeping the
+  recorded graph on screen until the first rebuild frame drew would need a larger reshuffle of the
+  connect/teardown order; it was judged not worth it for this pass.)
+- *Degenerate / zero-event output.* An output with no recorded queries yields no `RecordedSetup`, so the button is
+  disabled with its reason.
+
 ### Browser-side outcome checks (oracle + harm by hop)
 
 Two step-level explanations are computed **in the browser on the loaded network** (never a service round-trip),

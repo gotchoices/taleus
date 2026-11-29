@@ -45,7 +45,7 @@
  * first so repeated loads do not leak a sigma instance or a running worker.
  */
 
-import { compileConditions, type Network } from 'tallysim'
+import { compileConditions, makeNetworkSnapshot, type Network } from 'tallysim'
 import { classifyFileKind } from '../core/file-kind.js'
 import { indexTrace, type TraceIndex } from '../core/trace-index.js'
 import { createDeanonymiser, type Deanonymiser } from '../core/deanonymise.js'
@@ -56,7 +56,7 @@ import { runLayout, type LayoutController } from '../graph/layout.js'
 import { mountDisabledReplayControls, mountReplayControls, type ReplayControls } from '../replay/controls.js'
 import type { FocusMode } from '../core/focus.js'
 import { availableCriteria, type FilterCriteria, type FilterResult } from '../core/filter.js'
-import { mountLiveControls, type LiveControls, type LiveRunHost } from '../live/controls.js'
+import { mountLiveControls, type LiveControls, type LiveRunHost, type RecordedSetup } from '../live/controls.js'
 import type { ConnectionState } from '../live/service-client.js'
 import { mountSweepView, type SweepView } from '../sweeps/view.js'
 import { buildHelpContent } from './help-content.js'
@@ -443,6 +443,10 @@ export function mountShell(root: HTMLElement): void {
 	let liveConnectionHint = ''
 	let shellView: 'empty' | 'trace' | 'build' = 'empty'
 
+	// The loaded recorded run's setup (scenario + re-serialised network + queries), or `undefined` when the current
+	// view is not a rebuildable recorded run. The top-bar Run-it-live button rebuilds the world live from it.
+	let recordedSetup: RecordedSetup | undefined
+
 	let inspectorCollapsed = readInspectorCollapsed()
 
 	// ── Fisheye-lens gesture state (phase-3; ux.md § Large networks item 6) ──
@@ -467,7 +471,13 @@ export function mountShell(root: HTMLElement): void {
 	badge.textContent = 'Recorded'
 	badge.title = 'A recorded run: its controls replay what was recorded.'
 	badge.style.display = 'none'
-	worldbar.append(worldName, badge)
+	// Shown only for a recorded run (next to the badge, where ux.md points the "Press Run it live" hint): rebuilds
+	// the recorded world live so the developer can change it and watch it unfold for real.
+	const runItLiveButton = el('button', 'tsv-runlive')
+	runItLiveButton.type = 'button'
+	runItLiveButton.textContent = 'Run it live'
+	runItLiveButton.style.display = 'none'
+	worldbar.append(worldName, badge, runItLiveButton)
 
 	// A hidden file input reused by Open ▸ Choose file(s)… (the only wired Open action in phase 1).
 	const fileInput = el('input', 'tsv-file')
@@ -940,9 +950,25 @@ export function mountShell(root: HTMLElement): void {
 		worldName.textContent = name
 	}
 
-	/** Show/hide the `Recorded` badge (everything loaded in phase 1 is a recorded run). */
+	/**
+	 * Show/hide the `Recorded` badge and its sibling Run-it-live button. Leaving the recorded view (`false`) also
+	 * clears the stashed {@link recordedSetup}. The button is enabled only when a rebuildable setup is in hand — an
+	 * older/opaque or zero-event output leaves `recordedSetup` undefined, so the button shows disabled with a reason.
+	 *
+	 * Ordering contract: assemble `recordedSetup` BEFORE calling `setRecorded(true)` — this reads it for enablement
+	 * and never clears it (only `false` clears).
+	 */
 	function setRecorded(recorded: boolean): void {
 		badge.style.display = recorded ? '' : 'none'
+		if (!recorded) {
+			recordedSetup = undefined
+		}
+		runItLiveButton.style.display = recorded ? '' : 'none'
+		const rebuildable = recordedSetup !== undefined
+		runItLiveButton.disabled = !rebuildable
+		runItLiveButton.title = rebuildable
+			? 'Rebuild this recorded run as a live one you can change.'
+			: 'This recording can’t be rebuilt live — its setup is unavailable (saved by an older version, or a zero-event run).'
 	}
 
 	/**
@@ -1083,6 +1109,23 @@ export function mountShell(root: HTMLElement): void {
 		saveOutput = () => downloadNdjson(fileName, text)
 		saveNetwork = undefined
 		setWorldName(context.index.network.meta.generator)
+		// Assemble the Run-it-live setup from the loaded index (scenario + re-serialised network + queries), guarded:
+		// a network written by older/opaque code may fail to re-serialise — then leave `recordedSetup` undefined so the
+		// button shows disabled (with a reason in its title) rather than dispatching a malformed rebuild. A zero-event
+		// output (no queries) is likewise not rebuildable. Must run BEFORE setRecorded(true), which reads it.
+		try {
+			// NOTE: re-serialises the decoded network on every trace load (makeNetworkSnapshot → networkToSerialized,
+			// O(tallies)); cheap beside the parse that just ran, but if very large networks ever make load feel slow,
+			// carry the raw SerializedNetwork line through parseTrace/TraceIndex instead (see design.md § Run it live).
+			const setup: RecordedSetup = {
+				scenario: context.index.header.scenario,
+				serializedNetwork: makeNetworkSnapshot(context.index.network).network,
+				queries: [...context.index.header.queries],
+			}
+			recordedSetup = setup.queries.length > 0 ? setup : undefined
+		} catch {
+			recordedSetup = undefined
+		}
 		setRecorded(context.index.sessions().length >= 1)
 	}
 
@@ -1491,6 +1534,16 @@ export function mountShell(root: HTMLElement): void {
 	buildCard.addEventListener('click', () => {
 		showView('build') // reveal the live form and drive the build→pay flow through the simulation service.
 		liveControls.connect() // lazy connect: a user who never builds never opens a socket.
+	})
+	runItLiveButton.addEventListener('click', () => {
+		if (recordedSetup === undefined) {
+			return
+		}
+		const setup = recordedSetup // capture first — setRecorded(false) nulls recordedSetup.
+		setRecorded(false) // clear the Recorded badge + hide the button (no longer a recorded run).
+		showView('build') // reveal the live form; updateConnectionIndicator flips ○ replay → live state.
+		liveControls.connect() // lazy connect (buildActive = true); the indicator shows connecting…
+		liveControls.runItLive(setup) // rebuild the recorded world live and pre-fill the first recorded payment.
 	})
 	openCard.addEventListener('click', () => {
 		fileInput.click()

@@ -29,7 +29,7 @@ The viewer holds **one world** at a time: a network of entities and tallies, plu
 | **Long run** | macro: the population trades; trends | running or frozen |
 | **Experiments** | charts of checked-in experiment outputs (secondary) | none |
 
-**Replay is not a mode.** Opening a saved output puts the viewer in the mode that produced it (a one-payment trace opens One payment; a long-run output opens Long run) with a `Recorded` badge in the top bar. The same controls play it; controls that would change the run are disabled with the hint "Recorded run. Press *Run it live* to change it." *Run it live* rebuilds the world from the setup stored in the output.
+**Replay is not a mode.** Opening a saved output puts the viewer in the mode that produced it (a one-payment trace opens One payment; a long-run output opens Long run) with a `Recorded` badge in the top bar. The same controls play it; controls that would change the run are disabled with the hint "Recorded run. Press *Run it live* to change it." *Run it live* is a button beside the `Recorded` badge: it rebuilds the world from the setup stored in the output — sending the recorded network inline (so an unlimited-credit network re-runs correctly), or re-running its generator recipe when the output stored one — connects the live service, and leaves the user at step 1 with the first recorded payment pre-filled, ready to press Search. When an output cannot be rebuilt (saved by an older version, or a run with no recorded payment) the button is disabled with the reason.
 
 Moving between modes:
 

@@ -42,7 +42,10 @@ import {
 	type Network,
 	type PaymentAnswer,
 	type PlanSummary,
+	type SerializedNetwork,
+	type SimScenario,
 	type SnapshotFault,
+	type TraceQueryEntry,
 } from 'tallysim'
 import { buildNetworkSource, type GeneratorId, type LiveRunParams } from './build-scenario.js'
 import { createServiceClient, DEFAULT_SERVICE_PORT, type ConnectionState, type ServiceClient } from './service-client.js'
@@ -93,10 +96,27 @@ export interface LiveRunHost {
 	setSaveableNetwork(fn: (() => void) | undefined): void
 }
 
+/**
+ * The setup a loaded recorded output carries, enough to rebuild the same world live. The shell assembles this from
+ * the loaded trace's index (header scenario + queries + the re-serialised network) and hands it to
+ * {@link LiveControls.runItLive}. The `serializedNetwork` is the on-disk `Infinity ↔ null` network line
+ * ({@link makeNetworkSnapshot}'s output), so an unlimited-credit network re-runs correctly over the `load` command.
+ */
+export interface RecordedSetup {
+	/** The recorded scenario (`index.header.scenario`); its `.network` is the {@link NetworkSource} to branch on. */
+	scenario: SimScenario
+	/** The re-serialised recorded network (`makeNetworkSnapshot(index.network).network`) — the `load`-path bytes. */
+	serializedNetwork: SerializedNetwork
+	/** The recorded queries (`index.header.queries`); the first one pre-fills the live form. */
+	queries: TraceQueryEntry[]
+}
+
 /** The mounted live-run panel handle. */
 export interface LiveControls {
 	/** Lazily open the service socket + session (the shell calls this when the build view is first revealed). */
 	connect(): void
+	/** Rebuild a loaded recorded run as a live one the user can change (the shell calls this right after connect()). */
+	runItLive(setup: RecordedSetup): void
 	/** The shell calls this when a file/sample load replaces the drawn view out from under the live tab. */
 	invalidate(): void
 	/** Close the socket and clear the panel DOM. */
@@ -313,6 +333,13 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	let listPlansSent = false
 	/** The found-plan index the user selected in step 3, or `undefined`. */
 	let selectedPlanIndex: number | undefined
+	/**
+	 * A Run-it-live setup waiting for the attach snapshot before its world rebuild is dispatched. Set by
+	 * {@link runItLive} when the socket is still connecting (the fresh-session case), fired — and cleared — at the
+	 * end of {@link handleSnapshot}. Deferring is mandatory: a `generate`/`load` sent before the snapshot either
+	 * drops (the socket is not `connected` yet) or has its `phase` stomped back to `idle` by the snapshot reset.
+	 */
+	let pendingRebuild: RecordedSetup | undefined
 
 	// ── DOM ──
 	host.textContent = ''
@@ -739,6 +766,13 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		}
 		updateUi(state)
 		renderStepArea(state)
+		// The fresh-world reset is done; now it is safe to dispatch a deferred Run-it-live rebuild (its `generate`/
+		// `load` would otherwise have been dropped mid-connect or had its phase stomped by this very reset).
+		if (pendingRebuild !== undefined) {
+			const setup = pendingRebuild
+			pendingRebuild = undefined
+			startRebuild(setup)
+		}
 	}
 
 	// ── Button actions (fire-and-forget dispatch sequences) ──
@@ -1192,6 +1226,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		liveHost.setSaveableNetwork(undefined)
 		clearStepArea()
 		selectedPlanIndex = undefined
+		pendingRebuild = undefined // a file/sample load over the build view cancels any deferred rebuild.
 		phase = 'idle'
 	}
 
@@ -1214,6 +1249,70 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		const st = client?.state ?? 'disconnected'
 		liveHost.setConnection(st, connectionHint(st))
 		setStatus(st === 'connected' ? 'Pick a size, then Generate.' : 'Connecting to the simulation service…')
+		refreshUi()
+	}
+
+	/**
+	 * Pre-fill the first recorded query's payer/recipient/amount/depth into the source-of-truth number inputs and
+	 * reflect the picks; the user is left at step 1 to press Search. Called early (even while connecting) so the
+	 * intended payment is visible straight away; `reflectPicks` re-applies it onto the graph once it draws.
+	 */
+	function prefillFirstQuery(setup: RecordedSetup): void {
+		const q = setup.queries[0]
+		if (q === undefined) {
+			return
+		}
+		fromInput.value = String(q.from)
+		toInput.value = String(q.to)
+		amountField.input.value = String(q.amount)
+		depthField.input.value = String(q.depth)
+		reflectPicks()
+	}
+
+	/**
+	 * Dispatch the world rebuild: `generate` for a bare generator recipe (keeps full provenance so a later Save
+	 * re-embeds the recipe), else `load` the re-serialised network bytes (the `Infinity ↔ null` line — never the
+	 * `{ materialized }` scenario, which JSON cannot carry). Reaction A then draws the network and reaches `ready`,
+	 * exactly as a hand-driven Generate does.
+	 */
+	function startRebuild(setup: RecordedSetup): void {
+		if (session === undefined) {
+			return
+		}
+		phase = 'generating'
+		selectedPlanIndex = undefined
+		liveHost.isolateRoute(undefined)
+		clearError()
+		clearStepArea()
+		setStatus('Rebuilding the recorded world…')
+		const source = setup.scenario.network
+		if ('generator' in source) {
+			session.dispatch({ cmd: 'generate', generator: source.generator, params: source.params, capacity: source.capacity, seed: source.seed })
+		} else {
+			session.dispatch({ cmd: 'load', network: setup.serializedNetwork })
+		}
+		refreshUi()
+	}
+
+	/**
+	 * Rebuild a loaded recorded run as a live one (the shell calls this right after {@link connect}). The rebuild
+	 * dispatch must wait for the attach snapshot (see {@link pendingRebuild}): while the socket is still connecting a
+	 * `generate`/`load` would drop, and the fresh-world snapshot reset would stomp its phase. So defer unless the
+	 * socket is already open (a prior build left it connected — no new snapshot will arrive to clobber the dispatch).
+	 */
+	function runItLive(setup: RecordedSetup): void {
+		if (session === undefined) {
+			return
+		}
+		buildActive = true // connect() set it, but onChange/handleSnapshot are gated on it — be explicit.
+		prefillFirstQuery(setup)
+		if ((client?.state ?? 'disconnected') === 'connected') {
+			pendingRebuild = undefined
+			startRebuild(setup)
+		} else {
+			pendingRebuild = setup
+			setStatus('Connecting to the simulation service…')
+		}
 		refreshUi()
 	}
 
@@ -1242,6 +1341,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 
 	return {
 		connect,
+		runItLive,
 		invalidate,
 		destroy(): void {
 			client?.close()
