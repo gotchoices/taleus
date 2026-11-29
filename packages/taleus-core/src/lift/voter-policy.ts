@@ -170,6 +170,13 @@ export class VoterPolicy {
 	 * nominations and an acceptable set passes through unchanged.
 	 */
 	negotiatePlan<TTerms, TPayload>(plan: Plan<TTerms, TPayload>): Plan<TTerms, TPayload> | undefined {
+		// NOTE: refusal is judged on the INCOMING members, then nominees are appended without re-checking
+		// the result — a node trusts the voter it itself nominates even though it is obscure to everyone
+		// else. Two consequences, both dormant until `nominate` is actually used (default nominates nobody):
+		// (1) a thin/stacked incoming set is dropped even when this node's nominee would have fixed it;
+		// (2) nominees are appended without dedup, so if several nodes on a path nominate the same key (or
+		// a nominee is already present) the record's voter set carries a duplicate member. Revisit both if
+		// nomination gains a production consumer.
 		if (this.refusesVoterSet(plan.members)) {
 			return undefined
 		}
