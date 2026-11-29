@@ -50,7 +50,8 @@ import { classifyFileKind } from '../core/file-kind.js'
 import { indexTrace, type TraceIndex } from '../core/trace-index.js'
 import { createDeanonymiser, type Deanonymiser } from '../core/deanonymise.js'
 import { buildGraph } from '../graph/model.js'
-import { createGraphView, ROTATE_STEP, type GraphView } from '../graph/render.js'
+import { createGraphView, LENS_RADIUS_MAX, LENS_RADIUS_MIN, ROTATE_STEP, type GraphView } from '../graph/render.js'
+import type { LensParams } from '../graph/lens.js'
 import { runLayout, type LayoutController } from '../graph/layout.js'
 import { mountDisabledReplayControls, mountReplayControls, type ReplayControls } from '../replay/controls.js'
 import type { FocusMode } from '../core/focus.js'
@@ -212,6 +213,19 @@ function selectValueForMode(mode: FocusMode): string {
 function defaultFocusMode(entityCount: number): FocusMode {
 	return entityCount > FOCUS_DEFAULT_ENTITY_THRESHOLD ? { kind: 'payment' } : { kind: 'off' }
 }
+
+/**
+ * Fisheye-lens gesture defaults (ux.md § Large networks item 6 + § View controls). The round magnifier shows while
+ * `Shift` is held (momentary) or the toolbar **Lens** toggle is on (sticky); the wheel resizes it. The radius is
+ * clamped to the same {@link LENS_RADIUS_MIN}/{@link LENS_RADIUS_MAX} the renderer enforces, so the ring the shell
+ * draws never disagrees with the distortion the renderer applies. The magnification is fixed — the wheel is the one
+ * size control, so the gesture stays predictable — and `rim` (the width of the compression band that keeps a tally
+ * crossing the lens edge an unbroken line; see `graph/lens.ts`) is a fraction of the radius.
+ */
+const LENS_RADIUS_DEFAULT = 120 // px; the radius a fresh gesture starts at (inside [LENS_RADIUS_MIN, LENS_RADIUS_MAX])
+const LENS_MAGNIFICATION = 2.5 // fixed peak enlargement at the centre (inside the renderer's [1.2, 6] clamp)
+const LENS_RIM_FRACTION = 0.5 // the rim (compression band) width as a fraction of the radius
+const LENS_WHEEL_FACTOR = 1.15 // one wheel notch scales the radius by this (wheel up = larger lens)
 
 /** Inject the shell stylesheet once (idempotent on the element id). */
 function injectStyles(): void {
@@ -422,6 +436,17 @@ export function mountShell(root: HTMLElement): void {
 
 	let inspectorCollapsed = readInspectorCollapsed()
 
+	// ── Fisheye-lens gesture state (phase-3; ux.md § Large networks item 6) ──
+	// The lens shows while `Shift` is held (momentary) OR the toolbar Lens toggle is on (sticky), the pointer is over
+	// the graph, a graph mode is active and WebGL is available. `lensCentre` is the cursor position in viewport px
+	// relative to the graph container (what `GraphView.setLens` expects); `lensRadius` is the wheel-resizable radius.
+	// All of these vanish with the closure; the only persistent DOM is the ring (a shell sibling, cleared on teardown).
+	let lensSticky = false
+	let lensShiftHeld = false
+	let lensPointerInGraph = false
+	let lensCentre: { x: number; y: number } | undefined
+	let lensRadius = LENS_RADIUS_DEFAULT
+
 	// ── Top bar ──
 	const app = el('div', 'tsv-app')
 	const topbar = el('div', 'tsv-topbar')
@@ -620,15 +645,6 @@ export function mountShell(root: HTMLElement): void {
 		sep.className = 'tsv-toolbar-sep'
 		return sep
 	}
-	// House rule: every disabled control's title says why and what enables it (phase 3 = the large-network tools).
-	const disabledToolButton = (label: string): HTMLButtonElement => {
-		const button = el('button')
-		button.className = 'tsv-toolbar-button'
-		button.textContent = label
-		button.disabled = true
-		button.title = 'Large networks (phase 3).'
-		return button
-	}
 
 	// The large-network **Focus** control (ux.md § Large networks item 1): dim or hide the part of the payment the
 	// developer is not studying, so a payment on a 2,000-entity network reads like one on 30. A native <select>
@@ -795,6 +811,18 @@ export function mountShell(root: HTMLElement): void {
 	// live). A click inside the group (the trigger, an input, the chip) is `contains`ed, so it leaves the popup open.
 	menus.push({ container: filterGroup, close: () => { filterPopup.style.display = 'none' } })
 
+	// The large-network **Lens** control (ux.md § Large networks item 6): a sticky toggle for the fisheye magnifier.
+	// A click gives a lens that stays on and follows the cursor (sticky); holding `Shift` gives the same lens
+	// momentarily (both wired page-wide below). The wheel resizes the active lens. The pressed/filled look + the
+	// live `title` are kept by `updateLensButton`. House rule: a title that says what it does.
+	const lensButton = toolbarButton(
+		'Lens',
+		'Magnify a dense area: click for a lens that stays on, or hold Shift for a momentary one. Wheel resizes it.',
+		'Toggle magnifying lens',
+		() => toggleStickyLens(),
+	)
+	lensButton.setAttribute('aria-pressed', 'false')
+
 	// Order from ux.md § View controls: [+] [-] [Fit] [Fit to payment] [Rotate L] [Rotate R] [Reset] | Find | Focus/Filter/Lens.
 	toolbar.append(
 		toolbarButton('+', 'Zoom in.', 'Zoom in', () => state.view?.zoomIn()),
@@ -809,7 +837,7 @@ export function mountShell(root: HTMLElement): void {
 		toolbarSeparator(),
 		focusGroup,
 		filterGroup,
-		disabledToolButton('Lens'),
+		lensButton,
 	)
 	toolbarHost.append(toolbar)
 
@@ -822,7 +850,18 @@ export function mountShell(root: HTMLElement): void {
 	arranging.style.display = 'none'
 	arranging.setAttribute('aria-live', 'polite')
 
-	graphLayout.append(taskPanel, graph, inspector, bottomBar, startCard, legendHost, toolbarHost, arranging)
+	// Lens ring host (ux.md § Large networks item 6): the faint round outline that follows the cursor while the
+	// fisheye lens is active, so the user sees the lens edge. A SIBLING of the graph cell (grid-area: graph), NOT a
+	// child of the renderer host, so `teardown()`'s `graph.textContent = ''` can never remove it (the same pattern as
+	// `legendHost`/`toolbarHost`); the host passes pointer events through and clips the ring at the graph edge. The
+	// ring is hidden until a gesture shows it; `refreshLens` sizes and positions it.
+	const lensHost = el('div', 'tsv-lens-host')
+	const lensRing = el('div')
+	lensRing.className = 'tsv-lens-ring'
+	lensRing.style.display = 'none'
+	lensHost.append(lensRing)
+
+	graphLayout.append(taskPanel, graph, inspector, bottomBar, startCard, legendHost, toolbarHost, arranging, lensHost)
 
 	// Experiments keeps its own two-region layout (sweep pickers + chart), NOT the five-region grid.
 	const experimentsLayout = el('div', 'tsv-experiments-layout')
@@ -910,6 +949,13 @@ export function mountShell(root: HTMLElement): void {
 	}
 
 	function teardown(): void {
+		// Clear the fisheye lens before the view is destroyed, and hide the ring (a shell sibling the view teardown
+		// cannot touch), so a load leaves no lingering distortion, ring, or captured wheel (the wheel only intercepts
+		// while the lens shows). Sticky/Shift state resets only on a mode switch (clearLens); a same-mode reload keeps
+		// the toggle, and the lens reappears on the next mousemove over the fresh graph.
+		state.view?.setLens(undefined)
+		lensRing.style.display = 'none'
+		lensPointerInGraph = false
 		state.replay?.destroy()
 		state.replay = undefined
 		state.layout?.stop()
@@ -1137,6 +1183,87 @@ export function mountShell(root: HTMLElement): void {
 		}
 	}
 
+	// ── Fisheye lens gesture (ux.md § Large networks item 6) ──
+
+	/**
+	 * The lens is only available in a graph mode with a live WebGL view — never on the WebGL-missing fallback (where
+	 * `state.view` is an inert stub with `webglAvailable: false`) and never in Experiments. Every lens reaction gates
+	 * on this, so switching to Experiments simply stops them even though the page-wide key listeners stay mounted.
+	 */
+	function lensEligible(): boolean {
+		return state.mode !== 'experiments' && state.view?.webglAvailable === true
+	}
+
+	/** The lens is displayed right now when it is wanted (Shift or sticky), {@link lensEligible}, and the cursor is over the graph. */
+	function lensShowing(): boolean {
+		return (lensShiftHeld || lensSticky) && lensEligible() && lensPointerInGraph && lensCentre !== undefined
+	}
+
+	/** Clamp a lens radius to the renderer's sane range, so the ring never disagrees with the applied distortion. */
+	function clampLensRadius(radius: number): number {
+		return Math.min(LENS_RADIUS_MAX, Math.max(LENS_RADIUS_MIN, radius))
+	}
+
+	/** Cursor position in viewport px relative to the graph container — the space `setLens` and the ring both use. */
+	function lensPointerPos(event: MouseEvent): { x: number; y: number } {
+		const rect = graph.getBoundingClientRect()
+		return { x: event.clientX - rect.left, y: event.clientY - rect.top }
+	}
+
+	/**
+	 * Drive the renderer's lens AND the ring outline from the current gesture state — the single owner of the on/off
+	 * logic, called on every change that can affect the lens (Shift down/up, the sticky toggle, a mousemove, a wheel
+	 * resize, a mode switch/teardown). When {@link lensShowing} it re-applies the lens at the cursor (the renderer
+	 * recomputes against the current camera each call) and sizes/positions the ring; otherwise it clears both. The
+	 * ring diameter is `2·radius` — the magnified-disc boundary, which is the lens edge the user reaches for.
+	 */
+	function refreshLens(): void {
+		if (!lensShowing() || lensCentre === undefined) {
+			state.view?.setLens(undefined)
+			lensRing.style.display = 'none'
+			return
+		}
+		const { x, y } = lensCentre
+		const radius = lensRadius
+		const params: LensParams = { cx: x, cy: y, radius, rim: radius * LENS_RIM_FRACTION, magnification: LENS_MAGNIFICATION }
+		state.view?.setLens(params)
+		lensRing.style.display = ''
+		lensRing.style.left = `${x}px`
+		lensRing.style.top = `${y}px`
+		lensRing.style.width = `${radius * 2}px`
+		lensRing.style.height = `${radius * 2}px`
+	}
+
+	/** Reflect the sticky toggle on the Lens button (filled while on) and keep its `title` honest (house rule). */
+	function updateLensButton(): void {
+		lensButton.classList.toggle('tsv-lens-active', lensSticky)
+		lensButton.setAttribute('aria-pressed', lensSticky ? 'true' : 'false')
+		lensButton.title = lensSticky
+			? 'Magnifying lens on — it follows the cursor. Click to turn it off. Wheel resizes it.'
+			: 'Magnify a dense area: click for a lens that stays on, or hold Shift for a momentary one. Wheel resizes it.'
+	}
+
+	/** Toggle the sticky lens (the toolbar Lens button): flip the flag, refresh the button and the lens. */
+	function toggleStickyLens(): void {
+		lensSticky = !lensSticky
+		updateLensButton()
+		refreshLens()
+	}
+
+	/**
+	 * Clear every lens gesture — the sticky toggle, the momentary Shift state, the distortion and the ring. Used by
+	 * {@link teardown} (a load) and on a mode switch, so a new graph or the Experiments view never inherits a lingering
+	 * lens or a captured wheel (the wheel handler only intercepts while {@link lensShowing}, which is now false).
+	 */
+	function clearLens(): void {
+		lensSticky = false
+		lensShiftHeld = false
+		lensPointerInGraph = false
+		updateLensButton()
+		state.view?.setLens(undefined)
+		lensRing.style.display = 'none'
+	}
+
 	/**
 	 * Build the one-time camera gesture strip across the top of the graph, unless it was dismissed before. While it
 	 * shows, `tsv-has-strip` on the toolbar host drops the toolbar below it (see styles.ts); the dismiss button
@@ -1208,6 +1335,9 @@ export function mountShell(root: HTMLElement): void {
 		experimentsLayout.style.display = experiments ? '' : 'none'
 		tabOne.classList.toggle('tsv-mode-active', next === 'one-payment')
 		tabExperiments.classList.toggle('tsv-mode-active', experiments)
+		// A mode switch cancels any active lens and resets the sticky toggle (the lens is per graph session) — so
+		// leaving One payment for Experiments leaves no distortion, no ring, and no captured wheel behind.
+		clearLens()
 		if (experiments) {
 			sweepView.relayout()
 		}
@@ -1382,6 +1512,58 @@ export function mountShell(root: HTMLElement): void {
 			})
 	})
 
+	// ── Fisheye-lens gesture listeners (ux.md § Large networks item 6; all added once at mount, like the camera keys) ──
+	// They attach to the graph CONTAINER (a shell element that survives teardown — only its children are cleared), so
+	// events bubbling up from the sigma canvas are caught. Every reaction is gated through `refreshLens`/`lensShowing`,
+	// which are false in Experiments or without a WebGL view — so the handlers stay mounted but simply do nothing there.
+	graph.addEventListener('mousemove', (event) => {
+		lensPointerInGraph = true
+		lensCentre = lensPointerPos(event)
+		// Only touch the lens while a gesture wants it; an idle mousemove must not churn `setLens` on every pixel.
+		if (lensShiftHeld || lensSticky) {
+			refreshLens()
+		}
+	})
+	graph.addEventListener('mouseleave', () => {
+		// The cursor left the graph: the lens and ring go away (they only make sense over the graph), but Shift/sticky
+		// state is kept so re-entering restores the lens. `refreshLens` clears both because `lensShowing` is now false.
+		lensPointerInGraph = false
+		refreshLens()
+	})
+	// Wheel resize: while the lens is showing, the wheel changes its RADIUS (not the camera zoom). A CAPTURE-phase
+	// listener on the graph container runs before sigma's own wheel handler (which sits on a descendant), so
+	// `stopPropagation` reliably prevents the camera from zooming; `preventDefault` stops the page from scrolling
+	// (passive:false is required for that on a non-root element). While the lens is NOT showing we touch nothing, so
+	// the camera's wheel-zoom is left exactly as it was — including the instant the lens is dismissed.
+	graph.addEventListener(
+		'wheel',
+		(event) => {
+			if (!lensShowing()) {
+				return
+			}
+			event.preventDefault()
+			event.stopPropagation()
+			lensRadius = clampLensRadius(lensRadius * (event.deltaY < 0 ? LENS_WHEEL_FACTOR : 1 / LENS_WHEEL_FACTOR))
+			refreshLens()
+		},
+		{ capture: true, passive: false },
+	)
+	// Shift released anywhere ends the momentary lens — unguarded by the text-field check so a release while a field
+	// has focus can never strand a lens on. A window blur (focus lost with Shift still down, so no keyup arrives)
+	// clears it for the same reason.
+	window.addEventListener('keyup', (event) => {
+		if (event.key === 'Shift' && lensShiftHeld) {
+			lensShiftHeld = false
+			refreshLens()
+		}
+	})
+	window.addEventListener('blur', () => {
+		if (lensShiftHeld) {
+			lensShiftHeld = false
+			refreshLens()
+		}
+	})
+
 	// Page-wide keyboard shortcuts (added once at mount; ux.md § View controls). Guarded so typing in the Find box
 	// or any field never pans/zooms/steps. Routes to the camera (`state.view`), the transport (`state.replay`), Help
 	// and the selection. Replaces the old graph-container-scoped listener the renderer used to own (now removed), so
@@ -1398,6 +1580,17 @@ export function mountShell(root: HTMLElement): void {
 			return
 		}
 		switch (event.key) {
+			case 'Shift': {
+				// Bare Shift-hold = the momentary lens (ux.md § Large networks item 6). No preventDefault — Shift stays a
+				// plain modifier for every other shortcut (e.g. Shift+F still fits). `refreshLens` gates on eligibility +
+				// pointer-over-graph, so Shift does nothing when a graph view is not showing or the cursor is elsewhere.
+				// Guard on the current flag so an auto-repeat keydown does not re-apply the lens every tick.
+				if (!lensShiftHeld) {
+					lensShiftHeld = true
+					refreshLens()
+				}
+				break
+			}
 			case 'ArrowUp': {
 				event.preventDefault()
 				state.view?.pan(0, -1)

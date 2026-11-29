@@ -210,6 +210,7 @@ html, body, #app {
 #tsv-graph-layout.tsv-empty #tsv-inspector,
 #tsv-graph-layout.tsv-empty #tsv-bottombar,
 #tsv-graph-layout.tsv-empty #tsv-toolbar-host,
+#tsv-graph-layout.tsv-empty #tsv-lens-host,
 #tsv-graph-layout.tsv-empty #tsv-legend-host {
 	display: none;
 }
@@ -783,6 +784,14 @@ html, body, #app {
 	min-width: 2rem;
 }
 
+/* The Lens toolbar button when the sticky lens is on: the filled/pressed look (mirrors the mode-tab active state),
+   so the toggle's state is visible. The momentary Shift lens leaves the button alone. */
+#tsv-app .tsv-toolbar-button.tsv-lens-active {
+	background: var(--tsv-text);
+	color: var(--tsv-surface);
+	border-color: var(--tsv-text);
+}
+
 /* The large-network Focus control: a "Focus" label + a <select>, both catching pointer events within the toolbar. */
 .tsv-toolbar-focus-group {
 	display: flex;
@@ -907,6 +916,34 @@ html, body, #app {
 	min-width: 0;
 	padding: 0 0.3rem;
 	line-height: 1.2;
+}
+
+/* ── Lens ring (shell.ts; the round outline that follows the cursor while the fisheye lens is active) ── */
+/* A SIBLING of the graph cell (grid-area: graph), like #tsv-toolbar-host, so teardown()'s graph.textContent clear
+   never wipes it. It passes pointer events through (the ring must never catch a pan/hover) and clips the ring at
+   the graph edge. z-index 5: above the canvas (0) and the mark layer (4), below the toolbar/legend (6) and tooltip
+   (10) — purely a paint order, since pointer-events is none. */
+#tsv-lens-host {
+	grid-area: graph;
+	position: relative;
+	pointer-events: none;
+	z-index: 5;
+	overflow: hidden;
+}
+
+/* The ring itself: an outline-only circle centred on the cursor (left/top = the cursor's viewport px within the
+   graph, then pulled back by half its own size so the centre sits under the cursor). Its diameter tracks the lens
+   radius, set inline by shell.ts. Colours ride the chrome vars so it re-themes; the faint 1px surface halo keeps it
+   visible over both dark hubs and the light surface. */
+.tsv-lens-ring {
+	position: absolute;
+	box-sizing: border-box;
+	border-radius: 50%;
+	pointer-events: none;
+	transform: translate(-50%, -50%);
+	border: 1.5px solid var(--tsv-text-secondary);
+	box-shadow: 0 0 0 1px var(--tsv-surface);
+	opacity: 0.6;
 }
 
 .tsv-webgl-missing {
