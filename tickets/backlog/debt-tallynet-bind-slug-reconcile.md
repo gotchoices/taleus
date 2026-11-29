@@ -42,8 +42,23 @@ Tess tickets — these carry live `prereq:` headers and body references, so edit
 
 ## Note on the renamed slug
 
-The new ticket also split further: `9.2-tallynet-bind-and-settle.md` references a parent
-`9.1-feat-tallynet-bind-taleus-core`. Confirm the intended target when reconciling — the
-binding work may map to `9.2-tallynet-bind-and-settle` and/or its siblings
-(`9.2-tallysim-entity-interface`). Pick the correct live slug per reference; do not assume a
-single rename covers every site.
+The binding ticket has split **again** at the plan stage: `9.2-tallynet-bind-and-settle.md`
+was deleted and replaced by five implement tickets in `tickets/implement/`:
+`9.21-tallynet-bind-engines`, `9.22-tallynet-default-lift-contract`,
+`9.23-tallynet-agent-voter-settlement`, `9.24-tallynet-deadbeat-and-dispute`,
+`9.25-tallynet-lift-e2e-tests`. So any reference to `feat-tallynet-bind-taleus-core` **or**
+`tallynet-bind-and-settle` is now stale.
+
+When reconciling, pick the correct live slug per reference (do not assume a single rename
+covers every site):
+- The `prereq:` on `9.2-tallysim-entity-interface`, `feat-taleus-node-service`, and
+  `feat-tallynet-multi-denomination` should name the appropriate binding slug — the terminal
+  code ticket `tallynet-deadbeat-and-dispute` for anything that drives a lift end-to-end
+  (the simulator entity interface, the node service); `tallynet-bind-engines` where only the
+  bound engines/types are needed. Keep `prereq` sequences ≤ the dependent's.
+- The source-comment references in `packages/taleus-core/src/lift/referee.ts` and
+  `.../commit.ts` are removed **by the voter-settlement ticket itself**
+  (`tallynet-agent-voter-settlement` deletes `referee.ts` and rewrites `commit.ts`), so those
+  two sites need no action here once that ticket lands — verify rather than re-edit.
+- `docs/tally-lifecycle.md:103`'s broken link now targets a deleted file; point it at
+  `tickets/implement/9.21-tallynet-bind-engines.md` (or the group) or drop the link.
