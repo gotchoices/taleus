@@ -1,3 +1,9 @@
+export {
+	DEFAULT_LIFT_CONTRACT_CID,
+	defaultLiftContractPolicy,
+	LiftContractPolicy,
+	type LiftContractPolicyOptions,
+} from './contract-policy.js'
 export { convertBoundary, type ConversionBoundary } from './convert.js'
 export {
 	buildCommsTerms,

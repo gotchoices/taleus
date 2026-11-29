@@ -1,0 +1,31 @@
+# New for Taleus: the remedy when a Voter equivocates (signs both faces of a vote) or a Party's settled
+# outcome is later shown to contradict another Party's for the same Lift. The Taleus protocol surfaces
+# the signed proof and the contradiction and keeps an equivocating Voter out of the tally; the remedy
+# stated here is a matter of contract and each Party's own policy, not of protocol. Drafted
+# jurisdiction-neutral: venue follows the governing Tally Agreement's dispute-resolution clause, so the
+# default Lift contract needs no separate court/arbitration variant. Draft; not yet published.
+stroc: '1.0'
+language: en
+title: Equivocation and Contradiction Remedies
+author: sereus.org
+published: '2026-11-29'
+text: >-
+  A Voter that signs both faces of a vote for the same Lift -- both to Commit and to Void -- has equivocated.
+  Equivocation, and any case in which a Party's own settled outcome is later shown to contradict another Party's for the same Lift, are addressed as follows.
+sections:
+  - title: Proof Retained
+    text: >-
+      The Taleus protocol retains both signed votes of an equivocating Voter as proof, excludes that Voter from the tally so the honest Voters still decide the Lift, and surfaces any contradiction between settled outcomes.
+      A Party holding such proof may keep it as part of its dispute file and rely on it in any proceeding under this Agreement.
+  - title: Accountability Through Consent
+    text: >-
+      A Voter votes in a Lift only because the Parties accepted the Lift's Voter set; responsibility for an equivocating or colluding Voter therefore runs to the Party that nominated that Voter.
+      A Party harmed by a Voter it did not nominate may look for remedy to the Party that did, and each Party agrees to cooperate in good faith in attributing and rectifying the harm.
+  - title: Correction
+    text: >-
+      A Party whose Lift Voided while another Party's settled as committed may decline further dealing with the responsible Party and may enter a new, correcting Lift to restore the intended position.
+      A Party whose Lift committed while a counterpart's Voided may build a compensating reversal with its own partners.
+      Nothing in this clause requires a Party to absorb a loss caused by another Party's dishonesty.
+  - title: Dispute Resolution
+    text: >-
+      A dispute arising from equivocation or contradiction that the Parties cannot resolve between themselves is resolved as a dispute under the governing Tally Agreement, through the dispute-resolution provisions the Parties accepted there, whether by court or by arbitration.
