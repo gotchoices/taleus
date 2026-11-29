@@ -17,9 +17,9 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { CommandResult, PaymentAnswer, SerializedNetwork } from 'tallysim'
+import type { Command, CommandResult, PaymentAnswer, SerializedNetwork } from 'tallysim'
 import { buildMcpServer } from './mcp-server.js'
-import type { ClientFrame, ServerFrame, WsServerHandle } from './ws-server.js'
+import type { AppliedResult, ClientFrame, ServerFrame, WsServerHandle } from './ws-server.js'
 import { buildWsServer } from './ws-server.js'
 import { WorldHost } from './world-host.js'
 
@@ -339,5 +339,130 @@ describe('websocket transport over one shared WorldHost', () => {
 		const first = await startWs(host) // an ephemeral port
 		// A second server on the SAME concrete port must reject (EADDRINUSE), not hang.
 		await expect(buildWsServer(host, { port: first.port })).rejects.toThrow()
+	})
+})
+
+// ── The viewer flow end to end (the frame contract `tallysim-viewer/src/live/service-session.ts` reads) ──────────
+//
+// Drives one WorldHost over the real ws transport through the EXACT command sequence the viewer's live panel
+// (`tallysim-viewer/src/live/controls.ts`) sends, and asserts the applied/snapshot frames carry every field the
+// viewer's adapter (`service-session.ts`) reads back off them. It is a contract guard: the viewer's live path has no
+// jest gate of its own (its gate is `vite build` + a hand check), so if the server ever stopped carrying one of these
+// fields the live path would break silently — this is the automated floor under that. The simulation OUTCOMES are
+// tallysim/tallynet's own tests; here we assert the frames' SHAPE, not specific numbers (bar the one found/outcome
+// each leg needs so there is something to carry).
+
+/** Send one command frame and resolve with the single `applied` frame it produced (one driver, in `seq` order). */
+async function drive(client: TestClient, command: Command): Promise<AppliedResult> {
+	const before = applied(client.frames).length
+	client.send({ type: 'command', command })
+	await client.waitFor((frames) => applied(frames).length > before)
+	return applied(client.frames)[before].result
+}
+
+/**
+ * The small seeded generator recipe the viewer's `generate` path produces, verified (by driving the live server)
+ * to route {@link GENERATED_FROM} → {@link GENERATED_TO} to a settled commit. The assertions below are shape-only,
+ * so a generator change that still routes keeps the test green; one that stops routing fails loudly at the
+ * `discovered.found` assertion — re-pick the recipe/pair then (do NOT relax the assertion to paper over it).
+ */
+const GENERATED: Extract<Command, { cmd: 'generate' }> = {
+	cmd: 'generate',
+	generator: 'uniform',
+	params: { entityCount: 12, meanDegree: 4 },
+	capacity: { kind: 'constant', limit: 100 },
+	seed: 1,
+}
+const GENERATED_FROM = 0
+const GENERATED_TO = 11
+
+describe('the viewer flow end to end over the ws transport (the service-session.ts frame contract)', () => {
+	it('carries network bytes, plan paths, crossed events + the settled outcome, and the payment/metrics answers', async () => {
+		const host = makeHost()
+		const { port } = await startWs(host)
+		const viewer = await openClient(port)
+		await viewer.waitFor(hasSnapshot)
+
+		// generate → the viewer then auto-asks `query { what: 'network' }` before drawing (service-session.ts reaction A).
+		const generated = await drive(viewer, GENERATED)
+		expect(generated.setup?.entityCount).toBe(12)
+		const networkAnswer = await drive(viewer, { cmd: 'query', what: 'network' })
+		// The adapter decodes `answer.network` into the drawn Network, so it must carry the serialised bytes.
+		expect(networkAnswer.answer?.what).toBe('network')
+		const serialized = networkAnswer.answer?.what === 'network' ? networkAnswer.answer.network : undefined
+		expect(serialized).toBeDefined()
+		expect(serialized?.entityCount).toBe(12)
+
+		// A SECOND client attaching now must get a snapshot carrying the SAME network bytes — the attach-snapshot path
+		// the adapter's `receiveSnapshot` decodes (a reconnect, or a viewer attaching after the world was built).
+		const late = await openClient(port)
+		await late.waitFor(hasSnapshot)
+		expect(snapshotOf(late.frames).snapshot.network).toEqual(serialized)
+
+		// startPayment → discover → listPlans: each plan carries the link-nonce `path[]` the viewer walks through the
+		// de-anonymiser to reconstruct the route (service-session.ts `refreshRouteInputs`).
+		await drive(viewer, { cmd: 'startPayment', from: GENERATED_FROM, to: GENERATED_TO, amount: 10, depth: 8 })
+		const discovered = await drive(viewer, { cmd: 'discover' })
+		expect(discovered.discovered?.found).toBe(true)
+		const listed = await drive(viewer, { cmd: 'listPlans' })
+		expect(listed.plans?.length).toBeGreaterThan(0)
+		for (const plan of listed.plans ?? []) {
+			expect(plan.path).toHaveLength(plan.hops)
+			expect(plan.path.every((nonce) => typeof nonce === 'string')).toBe(true)
+		}
+
+		// proceed → run: the run's applied carries the recorded trace's `cursor.crossed[]` — each a TraceEvent with a
+		// `sessionCode` (the viewer mints its index lazily from `crossed[0].sessionCode`), and the stream includes the
+		// consensus `settled` outcome for the chosen route.
+		const proceeded = await drive(viewer, { cmd: 'proceed', planIndex: 0 })
+		expect(proceeded.settled?.outcome).toBe('commit')
+		const ran = await drive(viewer, { cmd: 'run' })
+		const crossed = ran.cursor?.crossed ?? []
+		expect(crossed.length).toBeGreaterThan(0)
+		expect(crossed.every((event) => typeof event.sessionCode === 'string' && event.sessionCode.length > 0)).toBe(true)
+		expect(crossed.some((event) => event.type === 'settled' && event.decision === 'commit')).toBe(true)
+
+		// The final payment + metrics answers the live panel's step-5 outcome/cost block reads.
+		const payment = await drive(viewer, { cmd: 'query', what: 'payment' })
+		expect((payment.answer as PaymentAnswer).outcome).toBe('commit')
+		const metrics = await drive(viewer, { cmd: 'query', what: 'metrics' })
+		expect(metrics.answer?.what).toBe('metrics')
+		if (metrics.answer?.what !== 'metrics') {
+			throw new Error('expected a metrics answer')
+		}
+		expect(metrics.answer.query).toBeDefined()
+		expect(metrics.answer.lift?.outcome).toBe('commit')
+	})
+
+	it('drives the fault re-run leg: injectFault returns a faultId and the re-run reflects the fault', async () => {
+		// The diamond (A→D two disjoint ways) gives a deterministic topology for the one thing a generated net can't
+		// guarantee: that taking a known interior entity offline changes the discovered plan set. This mirrors the
+		// viewer's `paths`-phase fault re-drive (controls.ts `redriveAfterFaultChange`: discover → listPlans → run),
+		// then removeFault. The fault SEMANTICS are tallysim/tallynet's own tests; this is a frame-contract guard only.
+		const host = makeHost()
+		const { port } = await startWs(host)
+		const viewer = await openClient(port)
+		await viewer.waitFor(hasSnapshot)
+
+		await drive(viewer, { cmd: 'load', network: diamond() })
+		await drive(viewer, { cmd: 'startPayment', from: 0, to: 3, amount: 10, depth: 4 })
+		expect((await drive(viewer, { cmd: 'discover' })).discovered?.planCount).toBe(2)
+		expect((await drive(viewer, { cmd: 'listPlans' })).plans).toHaveLength(2)
+
+		// injectFault on interior entity 1 (offline from t=0, exactly as the inspector's fault group sends it): the
+		// applied frame must carry the `faultId` the adapter pairs with its pending inject (service-session.ts).
+		const injected = await drive(viewer, { cmd: 'injectFault', target: { entity: 1 }, kind: 'offline', fromTime: 0 })
+		expect(injected.faultId).toBeDefined()
+
+		// The re-run reflects the fault: entity 1's plan (A→B→D) drops, so discovery now finds one plan, and the
+		// re-run's `cursor.crossed` is a fresh event stream under the recovered session code.
+		expect((await drive(viewer, { cmd: 'discover' })).discovered?.planCount).toBe(1)
+		expect((await drive(viewer, { cmd: 'listPlans' })).plans).toHaveLength(1)
+		expect(((await drive(viewer, { cmd: 'run' })).cursor?.crossed ?? []).length).toBeGreaterThan(0)
+
+		// removeFault (the adapter + the build-panel list's ✕) re-runs the attempt without it: the dropped plan returns.
+		const removed = await drive(viewer, { cmd: 'removeFault', faultId: injected.faultId as string })
+		expect(removed.ok).toBe(true)
+		expect((await drive(viewer, { cmd: 'discover' })).discovered?.planCount).toBe(2)
 	})
 })
