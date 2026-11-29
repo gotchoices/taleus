@@ -307,4 +307,41 @@ describe('TallynetConsensusAdapter — real consensus run', () => {
 
 		await expect(makeAdapter(net, stash, ref, cidMap).resolve(liftRecord)).rejects.toThrow(/needs the LiftPlan/)
 	})
+
+	it('throws when no TallyNet plan was retained for the lift (discovery did not run / stash expired)', async () => {
+		const net = makeNetwork()
+		const sessionCode = generate(600_000, { now: net.clock.now(), random: new SeededRandom(17) })
+		const { path } = buildTallynetStash(net, sessionCode)
+		const { ref, key } = referee()
+		const specs: EdgeSpec[] = [{ liftId: 'L1', cid: 'cid-1', issuer: 'F', units: 300n, nonce: path[0].nonce }]
+		const { cidMap, recordEdges } = buildTaleusRoute(specs)
+		const liftRecord: LiftRecord = { sessionCode, transactionCode: 'placeholder', refereeKey: key, edges: recordEdges }
+		// planLookup returns undefined: the stash lookup fails before any node interaction.
+		const adapter = new TallynetConsensusAdapter({
+			node: net.consensusNode('A'),
+			planLookup: () => undefined,
+			settle: () => net.clock.runUntilIdle(),
+			referee: ref,
+			cidFor: (liftId) => cidMap.get(liftId)!,
+		})
+
+		await expect(adapter.resolve(liftRecord, buildLiftPlan('WL1', specs))).rejects.toThrow(/no retained TallyNet plan/)
+	})
+
+	it('throws when no stashed candidate path matches the selected route nonces (D2 hand-off mismatch)', async () => {
+		const net = makeNetwork()
+		const sessionCode = generate(600_000, { now: net.clock.now(), random: new SeededRandom(19) })
+		const { stash, path } = buildTallynetStash(net, sessionCode)
+		const { ref, key } = referee()
+		const specs: EdgeSpec[] = [
+			{ liftId: 'L1', cid: 'cid-1', issuer: 'F', units: 300n, nonce: path[0].nonce },
+			{ liftId: 'L2', cid: 'cid-2', issuer: 'S', units: 1500n, nonce: path[1].nonce },
+		]
+		const { cidMap, recordEdges } = buildTaleusRoute(specs)
+		const liftRecord: LiftRecord = { sessionCode, transactionCode: 'placeholder', refereeKey: key, edges: recordEdges }
+		// A LiftPlan whose edge nonces do NOT match the stashed candidate's path nonces: selectPlan finds no candidate.
+		const mismatched = buildLiftPlan('WL1', [{ ...specs[0], nonce: 'nonce-x' }, { ...specs[1], nonce: 'nonce-y' }])
+
+		await expect(makeAdapter(net, stash, ref, cidMap).resolve(liftRecord, mismatched)).rejects.toThrow(/no stashed candidate's path matches/)
+	})
 })

@@ -1,10 +1,12 @@
 /**
  * Wire-safe encoding of the Taleus `L`/`C` intent terms (src/lift/terms.ts) that ride inside a
  * TallyNet discovery message. TallyNet frames an edge's intent terms as JSON / DAG-CBOR
- * (src/transport/comms.ts, and the consensus record's `canonicalEncode`), and BOTH reject a
- * `bigint` — yet `LiftTerms.freeUnits` / `rewardedUnits` are `bigint` (exact, arbitrarily large; a
- * route can cross large divisors). So the wire form string-encodes exactly those two fields and
- * decodes them back to `bigint` here.
+ * (src/transport/comms.ts, and the consensus record's `canonicalEncode`): JSON rejects EVERY
+ * `bigint` (`JSON.stringify` throws), and DAG-CBOR encodes a `bigint` only within the 64-bit
+ * integer range — a larger one is rejected by the dag-cbor codec. Yet `LiftTerms.freeUnits` /
+ * `rewardedUnits` are `bigint` (exact, arbitrarily large; a route can cross large divisors), so the
+ * wire form string-encodes exactly those two fields and decodes them back to `bigint` here, which
+ * is safe on both encoders at any magnitude.
  *
  * This is the single encode/decode pair the binding reuses: the discovery adapter
  * (src/lift/discovery-adapter.ts) builds `L` link/query terms with it, and the consensus slice
@@ -25,7 +27,7 @@ export interface WireLiftTerms {
 	intent: 'L'
 	denom: string
 	divisor: number
-	/** {@link LiftTerms.freeUnits} as a decimal integer string (a `bigint` is not JSON/DAG-CBOR encodable). */
+	/** {@link LiftTerms.freeUnits} as a decimal integer string (JSON rejects any bigint; DAG-CBOR rejects one past 64-bit). */
 	freeUnits: string
 	/** {@link LiftTerms.rewardedUnits} as a decimal integer string. */
 	rewardedUnits: string
