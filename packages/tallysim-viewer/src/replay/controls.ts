@@ -11,28 +11,34 @@
  * opts into a jsdom environment to mount this controller and guard the Find → `pinEntity` → Focus ▸ Neighbourhood
  * regression (`8.52-...-hops`) — a bug that lives entirely in this DOM-wiring glue, so no pure function captures it.
  *
- * ── The five-step task panel (ux.md § One payment; model: `core/steps.ts`) ─────────────────────────────
- * The panel is a thin DOM over {@link deriveSteps}: each frame it re-derives the {@link PaymentStepModel} at the
- * current head (cheap, pure, direction-independent) and, when the model or the open step changes, rebuilds the
- * numbered list (Payment, Search, Paths, Settle, Outcome). The furthest step reached (`model.current`) is
- * expanded and holds the one primary button; earlier (`done`) steps collapse to a one-line summary and reopen on
- * click (only one step is open at a time — reopening one collapses the rest); `unreached` steps are inert.
+ * ── The payment task panel: a heading + four numbered steps (ux.md § One payment; model: `core/steps.ts`) ──
+ * The panel is a thin DOM over {@link deriveSteps} (called with `mode: 'recorded'`): each frame it re-derives the
+ * {@link PaymentStepModel} at the current head (cheap, pure, direction-independent) and, when the model or the
+ * open step changes, rebuilds an **unnumbered payment heading** followed by the **four numbered steps** (Search,
+ * Paths, Settle, Outcome). A recorded run's payment is already chosen, so it is not an actionable step — it is the
+ * heading. The furthest step reached (`model.current`) is expanded and holds the one primary button; earlier
+ * (`done`) steps collapse to a one-line summary and reopen on click (only one *reopened* step at a time —
+ * reopening one collapses the rest, and clears the heading); `unreached` steps are inert.
  *
- *   - **Step 1 Payment** is a recorded-payment picker over `index.sessions()` ("29 pays 6, 10: committed"); it
- *     replaces the old session `<select>`. Picking one drives the shared `selected`-change (rebinds that
- *     session's {@link Timeline}, resets the isolate/open state cleanly). The **colour-by-session toggle is gone**
- *     (ux.md change-list 7 — one payment is studied at a time).
- *   - **Step 2 Search** reads the live reach ("reached N of M entities, K paths so far"); at the terminal no-path
+ *   - **The payment heading** is the selected payment ("29 pays 6, 10: committed"), reopenable to a
+ *     recorded-payment picker over `index.sessions()` (it replaces the old session `<select>`). It carries no
+ *     numeral and no step phase — the picker is always available, not gated on where the head is. Picking one
+ *     drives the shared `selected`-change (rebinds that session's {@link Timeline}, resets the isolate/open state
+ *     cleanly). The **colour-by-session toggle is gone** (ux.md change-list 7 — one payment is studied at a time).
+ *   - **Step 1 Search** reads the live reach ("reached N of M entities, K paths so far"); at the terminal no-path
  *     state it reads "No path found." + the searched depth + the whole-network oracle comparison (`core/oracle-check.ts`,
  *     run once per selection in `onSelectionChanged`, never per frame — see the `NOTE` there).
- *   - **Step 3 Paths** shows the settled lift's chosen route with isolate-on-select (the same `liftIsolate` +
+ *   - **Step 2 Paths** shows the settled lift's chosen route with isolate-on-select (the same `liftIsolate` +
  *     overlay `dim` the old found-routes list used) and the voter breakdown below it; other found plans are a
  *     markers-only count ("N other paths were found (shape not recorded)" — the trace-format gap, see below).
- *   - **Step 4 Settle** is the four sub-phase checklist (record out / promises / votes / outcome spreads),
+ *   - **Step 3 Settle** is the four sub-phase checklist (record out / promises / votes / outcome spreads),
  *     mirrored by the bottom bar's phase-segmented timeline (search | promise | vote | settle).
- *   - **Step 5 Outcome** reads the plain result line (Committed / Voided: … / Unsettled: …) and the
+ *   - **Step 4 Outcome** reads the plain result line (Committed / Voided: … / Unsettled: …) and the
  *     trace-carried cost, with **Save output** (the shell's Save ▸ Output closure) and **New payment** (reopen
- *     the step-1 picker).
+ *     the payment heading's picker).
+ *
+ * The numerals above are the rendered `displayNumber` (1–4); each step keeps its stable logical `id` (2–5) so
+ * `model.current` and every `id`-keyed branch is unchanged. See `core/steps.ts` § Recorded vs live.
  *
  * ── One seek path ──────────────────────────────────────────────────────────────────────────────────
  * Playing and scrubbing share exactly one definition of "where the head is": each frame the clock advances the
@@ -650,6 +656,9 @@ export function mountReplayControls(params: {
 	let pinned: InspectorSelection | undefined
 	// The step the user has manually reopened (a `done` step); `undefined` ⇒ the current step is the open one.
 	let expandedStep: StepId | undefined
+	// Whether the unnumbered payment heading (the recorded-payment picker) is open. Mutually exclusive with a
+	// reopened `expandedStep`: opening the heading clears `expandedStep`, and reopening a step clears this.
+	let headingOpen = false
 	let rafId: number | undefined
 	let lastTs: number | undefined
 	let lastStepSignature = ''
@@ -1234,6 +1243,7 @@ export function mountReplayControls(params: {
 	/** Derive the {@link PaymentStepModel} for the selected session at the current head. */
 	function buildStepModel(query: TraceQueryEntry): PaymentStepModel {
 		const model = deriveSteps({
+			mode: 'recorded', // a loaded trace: the payment is the panel heading, the numbered list starts at Search
 			query,
 			lift: index.liftFor(selected),
 			active: timelineFor(selected).deriveActiveSet(playback.currentTime),
@@ -1255,7 +1265,7 @@ export function mountReplayControls(params: {
 		// isolate toggle, the selected session) for a cheap change check — the same pattern the found panel used.
 		// NOTE: re-stringifies the whole step model every frame; trivial for the five fixed steps, but if the model
 		// ever grows (per-hop rows, many found plans), hash the fields that drive the DOM instead of JSON.stringify.
-		const signature = JSON.stringify({ selected, expandedStep, liftIsolated, model })
+		const signature = JSON.stringify({ selected, expandedStep, headingOpen, liftIsolated, model })
 		if (signature === lastStepSignature) {
 			return
 		}
@@ -1274,13 +1284,47 @@ export function mountReplayControls(params: {
 		return model.current
 	}
 
-	/** Rebuild the whole numbered step list from the model. */
+	/** Rebuild the payment heading + the whole numbered step list from the model. */
 	function renderSteps(model: PaymentStepModel): void {
 		stepsHost.textContent = ''
+		// The recorded panel leads with an unnumbered heading (the current payment, reopenable to the picker); the
+		// numbered steps (Search…Outcome) follow it. A model with no heading (live mode) renders steps only.
+		if (model.heading !== undefined) {
+			stepsHost.append(renderHeading(model))
+		}
 		const open = effectiveExpanded(model)
 		for (const step of model.steps) {
 			stepsHost.append(renderStep(step, model, step.id === open))
 		}
+	}
+
+	/**
+	 * The unnumbered payment heading above the numbered steps: the current payment as its title, reopenable to the
+	 * recorded-payment picker ({@link renderPaymentBody}). Styled like a step head but with no numeral and no
+	 * `done`/`current`/`unreached` phase — it is informational, and the picker is always available (not gated on
+	 * where the head is), exactly as the old step-1 picker was.
+	 */
+	function renderHeading(model: PaymentStepModel): HTMLElement {
+		const row = document.createElement('div')
+		row.className = `tsv-step tsv-step-heading${headingOpen ? ' tsv-step-open' : ''}`
+		const head = document.createElement('button')
+		head.className = 'tsv-step-head'
+		const title = document.createElement('span')
+		title.className = 'tsv-step-title'
+		title.textContent = model.heading ?? ''
+		const chevron = document.createElement('span')
+		chevron.className = 'tsv-step-chevron'
+		chevron.textContent = headingOpen ? '▾' : '▸'
+		head.title = headingOpen ? 'Collapse the payment list.' : 'Pick a different recorded payment.'
+		head.append(title, chevron)
+		head.addEventListener('click', () => {
+			toggleHeading()
+		})
+		row.append(head)
+		if (headingOpen) {
+			row.append(renderPaymentBody())
+		}
+		return row
 	}
 
 	/** One step row: a numbered header, then either its one-line summary (collapsed) or its expanded body. */
@@ -1294,7 +1338,8 @@ export function mountReplayControls(params: {
 		head.className = 'tsv-step-head'
 		const num = document.createElement('span')
 		num.className = 'tsv-step-num'
-		num.textContent = String(step.id)
+		// The rendered numeral is `displayNumber`, not the stable logical `id` (recorded: Search="1"…Outcome="4").
+		num.textContent = String(step.displayNumber)
 		const title = document.createElement('span')
 		title.className = 'tsv-step-title'
 		title.textContent = step.title
@@ -1315,13 +1360,14 @@ export function mountReplayControls(params: {
 		return row
 	}
 
-	/** Dispatch the expanded body for a step. The primary button is added only to the *current* step's body. */
+	/**
+	 * Dispatch the expanded body for a numbered step. The primary button is added only to the *current* step's body.
+	 * There is no `case 1`: the recorded panel never puts step 1 (Payment) in the numbered list — it is the heading
+	 * ({@link renderHeading} → {@link renderPaymentBody}) — and this module only ever derives in recorded mode.
+	 */
 	function renderStepBody(step: StepLine, model: PaymentStepModel): HTMLElement {
 		const isCurrent = step.phase === 'current'
 		switch (step.id) {
-			case 1: {
-				return renderPaymentBody()
-			}
 			case 2: {
 				return renderSearchBody(model, isCurrent)
 			}
@@ -1340,7 +1386,7 @@ export function mountReplayControls(params: {
 		}
 	}
 
-	/** Step 1: the recorded-payment picker (replaces the old session dropdown). */
+	/** The recorded-payment picker (the heading's expanded body; replaces the old session dropdown). */
 	function renderPaymentBody(): HTMLElement {
 		const body = document.createElement('div')
 		body.className = 'tsv-step-body'
@@ -1485,9 +1531,9 @@ export function mountReplayControls(params: {
 		})
 		buttons.append(save)
 		if (isCurrent) {
-			// "New payment" reopens step 1's recorded-payment picker (the shell's start card is reached from the top bar).
+			// "New payment" reopens the heading's recorded-payment picker (the shell's start card is reached from the top bar).
 			buttons.append(primaryButton('New payment', 'Pick another recorded payment.', () => {
-				toggleStep(1, true)
+				toggleHeading(true)
 			}))
 		}
 		body.append(buttons)
@@ -1567,6 +1613,23 @@ export function mountReplayControls(params: {
 	/** Reopen (or, with `forceOpen`, open) a `done` step; reopening collapses the rest (one open at a time). */
 	function toggleStep(id: StepId, forceOpen = false): void {
 		expandedStep = !forceOpen && expandedStep === id ? undefined : id
+		headingOpen = false // a reopened step and the heading are mutually exclusive
+		lastStepSignature = '' // force the list to rebuild
+		const query = index.queryFor(selected)
+		if (query !== undefined) {
+			refreshSteps(buildStepModel(query))
+		}
+	}
+
+	/**
+	 * Toggle (or, with `forceOpen`, open) the payment heading's recorded-payment picker. Opening it clears any
+	 * reopened step (the two are mutually exclusive); the current numbered step stays expanded below, as always.
+	 */
+	function toggleHeading(forceOpen = false): void {
+		headingOpen = forceOpen ? true : !headingOpen
+		if (headingOpen) {
+			expandedStep = undefined
+		}
 		lastStepSignature = '' // force the list to rebuild
 		const query = index.queryFor(selected)
 		if (query !== undefined) {
@@ -1583,6 +1646,7 @@ export function mountReplayControls(params: {
 		isolatedRoute = undefined
 		liftIsolated = false
 		expandedStep = undefined
+		headingOpen = false // picking a payment closes the picker; the new payment's walkthrough shows below
 		lastStepSignature = ''
 		onSelectionChanged()
 		renderFrame()

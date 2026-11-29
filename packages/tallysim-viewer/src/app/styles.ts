@@ -1287,7 +1287,24 @@ html, body, #app {
 	line-height: 1.4;
 }
 
-/* Step 1: the recorded-payment picker (replaces the old session dropdown). */
+/*
+ * The unnumbered payment heading above the numbered steps: same card language as a step (border + surface from
+ * the .tsv-step base) but no numeral badge and no done/current/unreached phase styling — it is informational. A
+ * little extra bottom gap sets it apart from the numbered sequence, and its picker body needs no numeral indent.
+ */
+.tsv-step-heading {
+	margin-bottom: 0.2rem;
+}
+
+.tsv-step-heading .tsv-step-title {
+	color: var(--tsv-text);
+}
+
+.tsv-step-heading .tsv-step-body {
+	padding-left: 0.6rem;
+}
+
+/* The payment heading's recorded-payment picker (replaces the old session dropdown). */
 .tsv-payment-list {
 	list-style: none;
 	margin: 0;

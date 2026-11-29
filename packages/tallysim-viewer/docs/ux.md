@@ -148,8 +148,8 @@ One meaning per channel. The legend panel shows the rows in use; Help shows them
 | Setting | Scale | Default when |
 |---|---|---|
 | Profile | one colour per profile (categorical, at most 9 plus "other") | at rest; Long run |
-| Hops from payer | 6-step sequential ramp: 1, 2, 3, 4, 5, 6+; unreached is neutral | One payment, steps 2 and 3 |
-| Payment state | promised (teal), committed (green), voided (crimson flash, then clears) | One payment, steps 4 and 5 |
+| Hops from payer | 6-step sequential ramp: 1, 2, 3, 4, 5, 6+; unreached is neutral | One payment, the Search and Paths steps |
+| Payment state | promised (teal), committed (green), voided (crimson flash, then clears) | One payment, the Settle and Outcome steps |
 | Balance | diverging: owes, even, is owed | never; user choice |
 | Hops from bad actor | 0, 1, 2+ (three steps), harmed entities ringed | a bad actor is selected in Long run |
 
@@ -188,12 +188,15 @@ The task panel is a five-step list. Completed steps collapse to one summary line
 +--------------------------------------------------------------------------------------------------+
 ```
 
-### Step 1: Payment
+### Step 1: Choose payer and recipient
+
+In a **live** run this is a numbered action — you are choosing who the payment is between:
 
 - Fields: payer, recipient, amount. Click an entity on the graph to fill the field that has focus (payer first, then recipient); typing an id also works. The chosen two take their rings at once.
 - Under "More": search depth, payment kind (pay someone, or clear around a loop back to the payer), deadline.
 - Primary button: **Search**. Disabled until payer, recipient and amount are valid; the hint names what is missing.
-- Recorded run: the step lists the recorded payments ("4 pays 27, 50: committed") and the user picks one.
+
+In a **recorded** run the payment is already chosen, so it is not a numbered step — it is the panel **heading** above the numbered list: who pays whom and how much (e.g. "4 pays 27, 50: committed"), reopenable to pick a different recorded payment in the file. Below the heading the numbered steps run Search (1), Paths (2), Settle (3), Outcome (4) — the same steps as the live run, numbered one lower because the payment is no longer among them.
 
 ### Step 2: Search
 
@@ -435,7 +438,7 @@ Tags: **[now]** builds on today's traces and in-browser engine. **[sim: X]** nee
 1. **Replace** the `Graph | Sweep` toggle and the `File | Live-run` source tabs with the top bar (Open, Save, mode tabs `One payment | Long run | Experiments`, Help, theme). Long run tab present but disabled ("needs a world with trading").
 2. **Add** the empty-state start card and bundled samples (commit, void, no path, 2,000 entities; the others join as their phases land), with their setups and a regenerate script. **Remove** the 3,000-entity "Load sample" that has no payment.
 3. **Add** drag-and-drop open with kind detection; errors in a banner.
-4. **Rebuild** the left panel as the five-step list, driven by a recorded trace: step 1 lists recorded payments (replaces the session dropdown), steps 2 to 5 follow the timeline.
+4. **Rebuild** the left panel as the step list, driven by a recorded trace: a payment **heading** lists the recorded payments (replaces the session dropdown) and the four numbered steps below it — Search (1), Paths (2), Settle (3), Outcome (4) — follow the timeline. (A live run keeps the payment as numbered step 1, "Choose payer and recipient", so its steps run 1 to 5.)
 5. **Add** the bottom bar: narration line, transport with step forward/back by message and by phase, phase-segmented timeline, event log. **Merge** the replay panel's play, speed and scrub into it.
 6. **Add** the legend panel with Colour by (Hops from payer, Payment state; Profile and Balance appear when data has them) and the Help overlay.
 7. **Change** search colouring from "round" to **hops from payer** with the fixed 6-step legend; **remove** the "colour by session" toggle (one payment is studied at a time).

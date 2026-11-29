@@ -25,6 +25,14 @@
  * a found plan ⇒ 3; otherwise 2 (step 1 is `done` the moment a payment is selected, which replay always has).
  * A run that ends at step 4 with no decision (a **stalled** lift) is shown at step 5 with the "Unsettled"
  * outcome — the run is over, so its (non-)result is the current thing to read, never a spinner.
+ *
+ * ── Recorded vs live ({@link DeriveStepsInput.mode}) ────────────────────────────────────────────────
+ * A **recorded** run (a loaded trace) never has an actionable step 1 — the payment is already chosen — so this
+ * model splits it out as {@link PaymentStepModel.heading} and returns only the four numbered steps (Search…
+ * Outcome), whose {@link StepLine.displayNumber} runs 1–4 while their logical {@link StepLine.id} stays 2–5. A
+ * **live** run keeps all five steps (step 1 titled "Choose payer and recipient"), numbered 1–5. The ids never
+ * move, so `current` and every id-keyed branch is mode-independent; only the heading split and the rendered
+ * numeral differ.
  */
 
 import type { TraceEvent } from 'tallynet'
@@ -47,9 +55,16 @@ export type StepId = 1 | 2 | 3 | 4 | 5
  */
 export type StepPhase = 'done' | 'current' | 'unreached'
 
-/** One step's row in the task panel: its number, title, phase, and collapsed one-line summary. */
+/** One step's row in the task panel: its stable id, rendered numeral, title, phase, and collapsed summary. */
 export interface StepLine {
+	/** The stable logical step id (1 Payment … 5 Outcome) — fixed across modes, keyed by every switch/comparison. */
 	id: StepId
+	/**
+	 * The numeral the UI renders for this step, independent of the stable logical {@link id}. Live: `=== id`
+	 * (1–5). Recorded: `id - 1` (Search reads "1" … Outcome "4"), since the recorded panel shows no numbered
+	 * step 1 — the payment is the panel's heading instead.
+	 */
+	displayNumber: number
 	title: string
 	phase: StepPhase
 	/** The collapsed one-liner the UI shows under the title (always meaningful, even when unreached). */
@@ -122,7 +137,13 @@ export interface PaymentPathsModel {
 export interface PaymentStepModel {
 	/** The furthest step the head has reached (what the panel highlights as current). */
 	current: StepId
-	/** All five step rows, in order, each with its phase + summary. */
+	/**
+	 * The panel heading above the numbered steps — the selected payment ("{from} pays {to}, {amount}", with the
+	 * outcome appended once decided). Set for a **recorded** run only (where the payment is a heading, not a
+	 * numbered step); `undefined` for a live run (there the payment is the numbered step 1).
+	 */
+	heading?: string
+	/** The step rows, in order, each with its phase + summary: four for a recorded run (Search…Outcome), five for live. */
 	steps: StepLine[]
 	/** The Paths step data (chosen route + other-plans count). */
 	paths: PaymentPathsModel
@@ -136,6 +157,13 @@ export interface PaymentStepModel {
 
 /** What {@link deriveSteps} needs: the session's header entries, its active set, and two run-level facts. */
 export interface DeriveStepsInput {
+	/**
+	 * Which panel this model feeds. `recorded` (a loaded trace) splits the payment out as the panel
+	 * {@link PaymentStepModel.heading} and drops it from {@link PaymentStepModel.steps}, so the numbered list
+	 * starts at Search; `live` keeps the payment as numbered step 1 (titled "Choose payer and recipient").
+	 * Required — the two panels number their steps differently, so no safe default exists.
+	 */
+	mode: 'recorded' | 'live'
 	/** The selected payment's header entry (payer/recipient/amount/depth). */
 	query: TraceQueryEntry
 	/** The lift the session settled into, if any (absent on a discovery-only / no-path run). */
@@ -153,6 +181,15 @@ export interface DeriveStepsInput {
 }
 
 const STEP_TITLES: Record<StepId, string> = { 1: 'Payment', 2: 'Search', 3: 'Paths', 4: 'Settle', 5: 'Outcome' }
+
+/**
+ * A step's title for a given mode. Only step 1 differs: a **live** run keeps it as a numbered action, so it
+ * reads "Choose payer and recipient"; every other title (and recorded step 1, which is sliced out of the
+ * rendered list) comes straight from {@link STEP_TITLES}.
+ */
+function stepTitle(id: StepId, mode: 'recorded' | 'live'): string {
+	return id === 1 && mode === 'live' ? 'Choose payer and recipient' : STEP_TITLES[id]
+}
 
 /** `"n thing"` / `"n things"` — simple count pluralisation for the summary lines. */
 function plural(n: number, singular: string): string {
@@ -340,14 +377,22 @@ export function deriveSteps(input: DeriveStepsInput): PaymentStepModel {
 		4: settle !== undefined ? settle.promises : 'not started',
 		5: outcome !== undefined ? outcome.text : 'pending',
 	}
-	const steps: StepLine[] = ([1, 2, 3, 4, 5] as StepId[]).map((id) => ({
+	const allSteps: StepLine[] = ([1, 2, 3, 4, 5] as StepId[]).map((id) => ({
 		id,
-		title: STEP_TITLES[id],
+		// Recorded hides the step-1 payment (it becomes the heading), so the numbered list starts at Search = 1.
+		displayNumber: input.mode === 'recorded' ? id - 1 : id,
+		title: stepTitle(id, input.mode),
 		phase: phaseOf(id, current),
 		summary: summaries[id],
 	}))
+	// Recorded: drop step 1 from the rendered list (it is the heading). The id-1..5 meaning stays internal, so
+	// `current` and every id-keyed switch in the replay panel keep working against the unchanged ids 2..5.
+	const steps = input.mode === 'recorded' ? allSteps.slice(1) : allSteps
 
 	const model: PaymentStepModel = { current, steps, paths }
+	if (input.mode === 'recorded') {
+		model.heading = paymentSummary(input)
+	}
 	if (settle !== undefined) {
 		model.settle = settle
 	}

@@ -437,7 +437,9 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		sectionLabel('Capacity'),
 		capacityField.row,
 		capParamsHost,
-		sectionLabel('Payment'),
+		// The live payment section is an action (nothing is chosen yet), so it is worded as the action — matching the
+		// `mode: 'live'` step-1 title in core/steps.ts (the five-step merge, ux.md Phase 2, will consume that model here).
+		sectionLabel('Choose payer and recipient'),
 		amountField.row,
 		depthField.row,
 		fromField.row,

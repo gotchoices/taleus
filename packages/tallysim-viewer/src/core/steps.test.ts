@@ -31,6 +31,7 @@ function stepsAtEndOfSample(file: string): ReturnType<typeof deriveSteps> {
 	const refuserEntity =
 		lift !== undefined && resolver !== undefined ? findRefuser(index.eventsForSession(query.sessionCode), lift, resolver) : undefined
 	return deriveSteps({
+		mode: 'recorded',
 		query,
 		lift,
 		active,
@@ -45,8 +46,11 @@ describe('deriveSteps — sample end states', () => {
 	it('a committed run reaches step 5 Committed, with the chosen route and settle checklist', () => {
 		const model = stepsAtEndOfSample('commit.trace.ndjson')
 		expect(model.current).toBe(5)
-		expect(model.steps.map((s) => s.phase)).toEqual(['done', 'done', 'done', 'done', 'current'])
-		expect(model.steps[0].summary).toBe('29 pays 6, 10: committed')
+		// Four numbered steps (Search…Outcome): step 1 Payment is the heading, not a row.
+		expect(model.steps.map((s) => s.id)).toEqual([2, 3, 4, 5])
+		expect(model.steps.map((s) => s.displayNumber)).toEqual([1, 2, 3, 4])
+		expect(model.steps.map((s) => s.phase)).toEqual(['done', 'done', 'done', 'current'])
+		expect(model.heading).toBe('29 pays 6, 10: committed')
 		expect(model.paths.route).toMatchObject({ kind: 'path', nodes: [29, 19, 10, 6], tallies: [55, 35, 17], hops: 3 })
 		// Two plans were found; only the settled one has a shape, so one other is a marker-only count.
 		expect(model.paths.otherPathsFound).toBe(1)
@@ -65,7 +69,7 @@ describe('deriveSteps — sample end states', () => {
 	it('a voided run reaches step 5 Voided, naming the entity that refused', () => {
 		const model = stepsAtEndOfSample('void.trace.ndjson')
 		expect(model.current).toBe(5)
-		expect(model.steps[0].summary).toBe('19 pays 18, 10: voided')
+		expect(model.heading).toBe('19 pays 18, 10: voided')
 		// No voter cast a vote in the void run (the refusal path), so both tallies read zero — never fabricated.
 		expect(model.settle?.votes).toBe('commit 0, no-commit 0')
 		expect(model.settle?.outcomeSpreads).toBe('holds released')
@@ -76,8 +80,9 @@ describe('deriveSteps — sample end states', () => {
 	it('a no-path run stops at step 2, terminal, with the searched depth', () => {
 		const model = stepsAtEndOfSample('no-path.trace.ndjson')
 		expect(model.current).toBe(2)
-		expect(model.steps.map((s) => s.phase)).toEqual(['done', 'current', 'unreached', 'unreached', 'unreached'])
-		expect(model.steps[1].summary).toBe('No path found.')
+		// Search is now the first numbered row (index 0), already current; the payment is the heading.
+		expect(model.steps.map((s) => s.phase)).toEqual(['current', 'unreached', 'unreached', 'unreached'])
+		expect(model.steps[0].summary).toBe('No path found.')
 		expect(model.noPath).toEqual({ searchedDepth: 3 })
 		// The whole-network comparison is a phase-2 oracle job; this module never fills it.
 		expect(model.noPath?.comparison).toBeUndefined()
@@ -120,27 +125,29 @@ const LAST = 40
 /** Build the step model at `t` for the committing hand fixture (lift always known from the header). */
 function commitStepsAt(t: number): ReturnType<typeof deriveSteps> {
 	const timeline = createTimeline({ sessionCode: 'S1', events: commitEvents, resolveTally, consensus: { lift: LIFT, resolver } })
-	return deriveSteps({ query: QUERY, lift: LIFT, active: timeline.deriveActiveSet(t), entityCount: 10, atEnd: t >= LAST, startTime: 1 })
+	return deriveSteps({ mode: 'recorded', query: QUERY, lift: LIFT, active: timeline.deriveActiveSet(t), entityCount: 10, atEnd: t >= LAST, startTime: 1 })
 }
 
 describe('deriveSteps — step transitions over a timed run', () => {
 	it('step 2 Search while nothing has been reached yet', () => {
 		const model = commitStepsAt(0)
 		expect(model.current).toBe(2)
-		expect(model.steps[1].summary).toBe('reached 0 of 10 entities, 0 paths so far')
+		// Search is the first numbered row (index 0) in the recorded panel.
+		expect(model.steps[0].summary).toBe('reached 0 of 10 entities, 0 paths so far')
 		expect(model.noPath).toBeUndefined() // not at end: an empty search is "still searching", not "no path"
 	})
 
 	it('step 3 Paths once a plan is found', () => {
 		const model = commitStepsAt(5)
 		expect(model.current).toBe(3)
-		expect(model.steps[2].phase).toBe('current')
+		// Paths (id 3) is now index 1 of the four numbered rows.
+		expect(model.steps[1].phase).toBe('current')
 		// The chosen route is the only shaped plan so far, so there are no markers-only others yet.
 		expect(model.paths).toEqual({
 			route: { kind: 'path', nodes: [0, 1, 2], tallies: [0, 1], hops: 2, transactionCode: 'TX1' },
 			otherPathsFound: 0,
 		})
-		expect(model.steps[2].summary).toBe('chose path A (2 hops)')
+		expect(model.steps[1].summary).toBe('chose path A (2 hops)')
 	})
 
 	it('step 4 Settle once a promise is in flight, counts climbing hop by hop', () => {
@@ -166,13 +173,37 @@ describe('deriveSteps — step transitions over a timed run', () => {
 
 	it('derives the same model scrubbing backward as deriving it fresh (never replays)', () => {
 		const timeline = createTimeline({ sessionCode: 'S1', events: commitEvents, resolveTally, consensus: { lift: LIFT, resolver } })
-		const at = (t: number) => deriveSteps({ query: QUERY, lift: LIFT, active: timeline.deriveActiveSet(t), entityCount: 10, atEnd: t >= LAST, startTime: 1 })
+		const at = (t: number) => deriveSteps({ mode: 'recorded', query: QUERY, lift: LIFT, active: timeline.deriveActiveSet(t), entityCount: 10, atEnd: t >= LAST, startTime: 1 })
 		const early = at(5)
 		at(40) // advance past settle...
 		const backToEarly = at(5) // ...then scrub back
 		expect(backToEarly).toEqual(early)
 		// ...and it matches a model derived on a brand-new timeline at the same time.
 		expect(backToEarly).toEqual(commitStepsAt(5))
+	})
+})
+
+// ── The live model keeps step 1 (forward groundwork for the ux.md Phase 2 live/recorded merge) ───────
+
+describe('deriveSteps — mode: live keeps an actionable step 1', () => {
+	it('carries no heading, keeps all five numbered steps, and renames step 1 to the action', () => {
+		const timeline = createTimeline({ sessionCode: 'S1', events: commitEvents, resolveTally, consensus: { lift: LIFT, resolver } })
+		const model = deriveSteps({
+			mode: 'live',
+			query: QUERY,
+			lift: LIFT,
+			active: timeline.deriveActiveSet(0),
+			entityCount: 10,
+			atEnd: false,
+			startTime: 1,
+		})
+		// The recorded panel splits the payment out as a heading; the live panel keeps it as numbered step 1.
+		expect(model.heading).toBeUndefined()
+		expect(model.steps.map((s) => s.id)).toEqual([1, 2, 3, 4, 5])
+		expect(model.steps.map((s) => s.displayNumber)).toEqual([1, 2, 3, 4, 5])
+		expect(model.steps[0].title).toBe('Choose payer and recipient')
+		// Only the title word changes; the summary (the chosen payment) is the same text in both modes.
+		expect(model.steps[0].summary).toBe('0 pays 2, 100')
 	})
 })
 
@@ -187,7 +218,7 @@ describe('deriveSteps — a stalled lift at the end of the run', () => {
 		{ time: 12, nodeId: 'm1', sessionCode: 'S1', type: 'record-pushed', transactionCode: 'TX1', to: 'm2', promiseCount: 2, commitCount: 0, ok: true },
 	]
 	const timeline = createTimeline({ sessionCode: 'S1', events: stalledEvents, resolveTally, consensus: { lift: LIFT, resolver } })
-	const base = { query: QUERY, lift: LIFT, entityCount: 10, startTime: 1 } satisfies Partial<DeriveStepsInput>
+	const base = { mode: 'recorded', query: QUERY, lift: LIFT, entityCount: 10, startTime: 1 } satisfies Partial<DeriveStepsInput>
 
 	it('mid-scrub it reads as step 4 (settling), not yet an outcome', () => {
 		const model = deriveSteps({ ...base, active: timeline.deriveActiveSet(50), atEnd: false })
@@ -212,10 +243,11 @@ describe('deriveSteps — a discovery-only run (no lift)', () => {
 	const timeline = createTimeline({ sessionCode: 'S1', events: discoveryEvents, resolveTally })
 
 	it('stops at step 3 with markers-only paths when a plan is found but no lift is recorded', () => {
-		const model = deriveSteps({ query: QUERY, lift: undefined, active: timeline.deriveActiveSet(5), entityCount: 10, atEnd: true })
+		const model = deriveSteps({ mode: 'recorded', query: QUERY, lift: undefined, active: timeline.deriveActiveSet(5), entityCount: 10, atEnd: true })
 		expect(model.current).toBe(3)
 		expect(model.paths).toEqual({ otherPathsFound: 1 }) // no shaped route; the one found plan is a marker only
-		expect(model.steps[2].summary).toBe('1 path found (shape not recorded)')
+		// Paths (id 3) is index 1 of the four numbered rows.
+		expect(model.steps[1].summary).toBe('1 path found (shape not recorded)')
 		expect(model.noPath).toBeUndefined() // a plan WAS found, so this is not the terminal no-path state
 	})
 })
@@ -252,7 +284,7 @@ describe('deriveSteps — the void reason falls back when the refuser is unknown
 	const timeline = createTimeline({ sessionCode: 'S1', events: voidEvents, resolveTally, consensus: { lift: LIFT, resolver } })
 
 	it('says "a partner refused to promise" with no refuserEntity', () => {
-		const model = deriveSteps({ query: QUERY, lift: LIFT, active: timeline.deriveActiveSet(40), entityCount: 10, atEnd: true, startTime: 1 })
+		const model = deriveSteps({ mode: 'recorded', query: QUERY, lift: LIFT, active: timeline.deriveActiveSet(40), entityCount: 10, atEnd: true, startTime: 1 })
 		expect(model.outcome?.text).toBe('Voided: a partner refused to promise')
 	})
 })
