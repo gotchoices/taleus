@@ -489,7 +489,7 @@ html, body, #app {
 	background: rgba(0, 0, 0, 0.45);
 }
 
-.tsv-help-panel {
+#tsv-help-panel {
 	background: var(--tsv-surface);
 	color: var(--tsv-text);
 	border: 1px solid var(--tsv-border);
@@ -501,7 +501,7 @@ html, body, #app {
 	box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
 }
 
-.tsv-help-header {
+#tsv-help-header {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
@@ -509,12 +509,12 @@ html, body, #app {
 	border-bottom: 1px solid var(--tsv-border);
 }
 
-#tsv-app .tsv-help-close {
+#tsv-app #tsv-help-close {
 	min-width: 1.75rem;
 	line-height: 1.1;
 }
 
-.tsv-help-body {
+#tsv-help-body {
 	padding: 1rem;
 	color: var(--tsv-text-secondary);
 	font-size: 0.9rem;
