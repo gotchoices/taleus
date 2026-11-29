@@ -191,7 +191,7 @@ export class TallynetConsensusAdapter implements ConsensusEngine {
 			return await this.node.proceed({ plan, query: stash.query, payload })
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error)
-			throw new Error(`TallynetConsensusAdapter: proceed failed (payload not canonically encodable, or an invalid plan): ${message}`)
+			throw new Error(`TallynetConsensusAdapter: proceed failed (payload not canonically encodable, or an invalid plan): ${message}`, { cause: error })
 		}
 	}
 
