@@ -30,8 +30,21 @@ export interface Settings {
 	unitStyle: UnitStyle
 	/** Belongs to the device in hand. */
 	appearance: 'system' | 'light' | 'dark'
+	/**
+	 * Whether explanations stay open everywhere, or fold behind an ⓘ once read
+	 * (`global/ui.md` § Words and help). Belongs to the device in hand.
+	 */
+	explanations: 'fold' | 'open'
+	/** The concepts this device has shown expanded once, which then fold. Device state, not a choice. */
+	explained: string[]
 	availableLocales: Locale[]
 	unitsHeld: HeldUnit[]
+	/**
+	 * Whether the choices that follow the party actually reach their other devices. They travel in
+	 * the party's portfolio (story 42 § Open); until the engine keeps one, every choice is this
+	 * device's own and the app says so.
+	 */
+	travels: boolean
 }
 
 /**
@@ -41,7 +54,7 @@ export interface Settings {
  * in the wrong group.
  */
 export const followsParty = ['locale', 'displayUnit', 'unitStyle'] as const
-export const belongsToDevice = ['appearance'] as const
+export const belongsToDevice = ['appearance', 'explanations'] as const
 
 /** What a screen can read and do about settings. Both the mock and the engine implement it. */
 export interface SettingsModel {

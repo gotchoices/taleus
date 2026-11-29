@@ -15,6 +15,7 @@ import { ErrorBoundary } from './src/components/ErrorBoundary'
 import { modelStarted, startModel } from './src/data/config'
 import { useStoredPreferences } from './src/hooks/usePreferences'
 import { AppNavigator } from './src/navigation'
+import { HelpProvider } from './src/help'
 import { SessionProvider } from './src/session'
 import { ThemeProvider, useTheme } from './src/theme'
 
@@ -59,7 +60,9 @@ function App(): React.JSX.Element {
 					<ErrorBoundary>
 						<ModelGate>
 							<SessionProvider>
-								<Themed />
+								<HelpProvider>
+									<Themed />
+								</HelpProvider>
 							</SessionProvider>
 						</ModelGate>
 					</ErrorBoundary>

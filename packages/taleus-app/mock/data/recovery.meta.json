@@ -1,0 +1,13 @@
+{
+  "namespace": "recovery",
+  "variants": [
+    "happy",
+    "empty"
+  ],
+  "shape": "taleus-model recovery.ts",
+  "notes": [
+    "Story 12. `ownerHere` is whether this device holds an owner key; a recovery key is a Sereus backup grant",
+    "`cadrons` and `alwaysOnElsewhere` are not stored: the mock reads them from the party's devices, as the engine reads them from the cadre",
+    "`happy` holds one recovery key the party noted as kept in a safe; `empty` has none, the case the screen urges against"
+  ]
+}

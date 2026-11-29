@@ -12,8 +12,10 @@ export const retireDevice = (...args: Parameters<DevicesModel['retireDevice']>):
 	getModel().devices.retireDevice(...args)
 export const planRetire = (...args: Parameters<DevicesModel['planRetire']>): ReturnType<DevicesModel['planRetire']> =>
 	getModel().devices.planRetire(...args)
-export const addDevice = (...args: Parameters<DevicesModel['addDevice']>): ReturnType<DevicesModel['addDevice']> =>
-	getModel().devices.addDevice(...args)
+export const inspectNode = (...args: Parameters<DevicesModel['inspectNode']>): ReturnType<DevicesModel['inspectNode']> =>
+	getModel().devices.inspectNode(...args)
+export const claimNode = (...args: Parameters<DevicesModel['claimNode']>): ReturnType<DevicesModel['claimNode']> =>
+	getModel().devices.claimNode(...args)
 
 /** Forget this namespace's mock writes. Tests and scenario capture only. */
 export function resetDevices(): void {

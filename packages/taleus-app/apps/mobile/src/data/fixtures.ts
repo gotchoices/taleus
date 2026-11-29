@@ -36,6 +36,8 @@ const FIXTURES: Record<string, () => unknown> = {
 	'profile.happy': () => require('../../mock/data/profile.happy.json'),
 	'rates.error': () => require('../../mock/data/rates.error.json'),
 	'rates.happy': () => require('../../mock/data/rates.happy.json'),
+	'recovery.empty': () => require('../../mock/data/recovery.empty.json'),
+	'recovery.happy': () => require('../../mock/data/recovery.happy.json'),
 	'requests.empty': () => require('../../mock/data/requests.empty.json'),
 	'requests.happy': () => require('../../mock/data/requests.happy.json'),
 	'settings.happy': () => require('../../mock/data/settings.happy.json'),

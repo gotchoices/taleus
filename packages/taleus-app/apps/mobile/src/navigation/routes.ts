@@ -61,12 +61,12 @@ export type SettingsParams = {
 	DisclosureView: { tallyId: string }
 	/** One set of terms anyone may take up (story 01 path C, story 10 path E). */
 	StandingInvitation: undefined
-	/** What interrupts, and what merely informs (story 43). */
+	/** The check-in reminder and notices (story 43). */
 	Notifications: undefined
-	/** What can act as this party (story 13). */
-	Devices: undefined
-	/** The machines acting for this party, and what each contributes (story 14). */
+	/** This party's cadrons, devices and nodes in one list (stories 13, 14). */
 	Cadre: undefined
+	/** The owner key, and recovery keys against losing every device (story 12). */
+	RecoverySetup: undefined
 	/** Whose agreements this party trusts (story 08). */
 	TrustedPublishers: undefined
 }
@@ -108,8 +108,8 @@ export const tabForRoute: Record<RouteName, TabName> = {
 	DisclosureView: 'SettingsTab',
 	StandingInvitation: 'SettingsTab',
 	Notifications: 'SettingsTab',
-	Devices: 'SettingsTab',
 	Cadre: 'SettingsTab',
+	RecoverySetup: 'SettingsTab',
 	TrustedPublishers: 'SettingsTab',
 }
 
@@ -211,8 +211,8 @@ interface ScreenPropsByRoute {
 	DisclosureView: SettingsScreenProps<'DisclosureView'>
 	StandingInvitation: SettingsScreenProps<'StandingInvitation'>
 	Notifications: SettingsScreenProps<'Notifications'>
-	Devices: SettingsScreenProps<'Devices'>
 	Cadre: SettingsScreenProps<'Cadre'>
+	RecoverySetup: SettingsScreenProps<'RecoverySetup'>
 	TrustedPublishers: SettingsScreenProps<'TrustedPublishers'>
 }
 

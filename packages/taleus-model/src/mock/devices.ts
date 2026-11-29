@@ -1,4 +1,4 @@
-import type { RetirePlan } from '../devices.js'
+import type { NodePreview, RetirePlan } from '../devices.js'
 import type { Device } from '../party.js'
 import { readParty } from './party.js'
 import type { Result } from '../types.js'
@@ -76,33 +76,41 @@ export async function planRetire(id: string): Promise<Result<RetirePlan>> {
 	return { ok: true, value: { refusal: null, invitations: 1, tallies: { now: 2, later: 0, partner: 1 } } }
 }
 
-/**
- * Adding one. *How* a party stands up something that stays on is a platform
- * question still settling (story 13 § Open), so this records the decision and
- * not the provisioning.
- */
-export async function addDevice(draft: {
-	name: string
-	kind: Device['kind']
-	hostedBy?: string | null
-}): Promise<Result<Device[]>> {
+/** A node code is Sereus's `sereus-join:` text; the mock reads any such text as the sample node. */
+const SAMPLE_NODE: NodePreview = { id: 'dev:home-node', reach: 'anywhere', ownerFingerprint: 'k7Qm2x' }
+
+function readCode(code: string): Result<NodePreview> {
+	return code.trim().startsWith('sereus-join:')
+		? { ok: true, value: SAMPLE_NODE }
+		: { ok: false, error: { kind: 'invalid-node-code', message: 'That is not a node code.', retryable: false } }
+}
+
+export async function inspectNode(code: string): Promise<Result<NodePreview>> {
+	return readCode(code)
+}
+
+/** Story 14 step 5: the node joins and shows up as a cadron that stays on. */
+export async function claimNode(code: string): Promise<Result<Device[]>> {
+	const preview = readCode(code)
+	if (!preview.ok) {
+		return preview
+	}
 	const current = await listDevices()
 	if (!current.ok) {
 		return current
 	}
 	const now = new Date().toISOString()
-	const alwaysOn = draft.kind === 'node'
 	written = [
-		...current.value,
+		...current.value.filter(device => device.id !== preview.value.id),
 		{
-			id: `dev:new-${Date.now().toString(36)}`,
-			name: draft.name,
-			kind: draft.kind,
+			id: preview.value.id,
+			name: '',
+			kind: 'node',
 			lastActive: now,
-			alwaysOn,
-			contributes: alwaysOn ? ['durability', 'availability'] : ['durability'],
-			hostedBy: draft.hostedBy ?? null,
-			lastParticipated: alwaysOn ? now : undefined,
+			alwaysOn: true,
+			contributes: ['durability', 'availability'],
+			hostedBy: null,
+			reachable: true,
 		},
 	]
 	return { ok: true, value: written }

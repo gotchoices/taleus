@@ -1,33 +1,41 @@
-import { useCallback } from 'react'
-import { ScrollView, Text } from 'react-native'
+import Ionicons from '@react-native-vector-icons/ionicons'
+import { useCallback, useState } from 'react'
+import { Pressable, Text, View } from 'react-native'
 
-import { Action, Card, Failed, Loading, Row } from '../components'
-import { listDevices, type Device } from '../data/devices'
+import { Action, Card, Chip, Explain, Failed, FormScroll, Input, Loading, Row, type IconName } from '../components'
+import {
+	claimNode,
+	inspectNode,
+	isQuiet,
+	listDevices,
+	planRetire,
+	quietFor,
+	renameDevice,
+	retireDevice,
+	type Device,
+	type NodePreview,
+	type RetirePlan,
+} from '../data/devices'
+import type { DataError } from '../data/types'
 import { useLoad } from '../hooks/useLoad'
 import { t } from '../i18n'
 import type { ScreenProps } from '../navigation/routes'
-import { useStyles, spacing, type as typography, type Tokens } from '../theme'
+import { useStyles, useTokens, spacing, type as typography, type Tokens } from '../theme'
+import { formatInstant } from '../util/date'
 
 type Props = ScreenProps<'Cadre'>
 
 /**
- * Cadre (stories 14, 51) — where this party's records live.
- *
- * The story's demand is an honest split, and the screen is built around it. A
- * party's *tallies* are the less fragile part, because the counterparty holds
- * them too — but that safety is borrowed, and saying so is the point: a partner
- * who vanishes or keeps careless records leaves the party with nothing of their
- * own to point at. A party's *own* records — rates, preferences, their view of
- * their affairs — have no copy anywhere else, because none of it is any
- * counterparty's business.
- *
- * Everything here is stated in terms of what the party would lose, never in
- * terms of nodes and replication, and a party running only a phone is told once
- * rather than nagged.
+ * Cadre (stories 13, 14, 51) — the party's cadrons, devices and nodes in one list, as Sereus has
+ * them. Lean by default: each cadron is a row with its presence; what a cadre is, what lives where,
+ * and what having only a phone costs sit behind ⓘs that open the first time.
  */
-export function Cadre({ navigation }: Props): React.JSX.Element {
+export function Cadre(_props: Props): React.JSX.Element {
 	const styles = useStyles(make)
 	const { state, value, error, reload } = useLoad(useCallback(() => listDevices(), []))
+	const [renaming, setRenaming] = useState<{ id: string; name: string } | undefined>()
+	const [removing, setRemoving] = useState<{ device: Device; plan: RetirePlan } | undefined>()
+	const [failure, setFailure] = useState<{ id: string; text: string } | undefined>()
 
 	if (state === 'loading') {
 		return <Loading />
@@ -36,86 +44,376 @@ export function Cadre({ navigation }: Props): React.JSX.Element {
 		return <Failed title={t('screens.cadre.unreadable-title')} error={error} onRetry={reload} />
 	}
 
-	const machines = value
-	const alone = machines.length <= 1
+	const devices = value
+	const alwaysOn = devices.find(device => device.alwaysOn && !device.thisDevice)
+	const last = devices.length <= 1
+
+	// Story 13 step 6: say what else removing changes, then let the party confirm.
+	const askRemove = async (device: Device) => {
+		setFailure(undefined)
+		const plan = await planRetire(device.id)
+		if (!plan.ok || plan.value.refusal === 'not-an-owner') {
+			setFailure({ id: device.id, text: t(plan.ok ? 'screens.cadre.remove-not-an-owner' : 'screens.cadre.remove-failed') })
+			return
+		}
+		if (plan.value.refusal === null) setRemoving({ device, plan: plan.value })
+	}
+
+	const remove = async (id: string) => {
+		setRemoving(undefined)
+		const result = await retireDevice(id)
+		if (!result.ok) {
+			setFailure({ id, text: removalFailure(result.error) })
+			return
+		}
+		reload()
+	}
+
+	const rename = async (id: string, name: string) => {
+		await renameDevice(id, name)
+		setRenaming(undefined)
+		reload()
+	}
 
 	return (
-		<ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-			<Card title={t('screens.cadre.today')}>
-				{alone ? (
-					<Text style={styles.body}>{t('screens.cadre.today-one')}</Text>
-				) : (
-					machines.map(machine => (
-						<Row key={machine.id} label={machine.name} note={contribution(machine)} />
-					))
+		<FormScroll style={styles.screen} contentContainerStyle={styles.content}>
+			<Explain concept="cadre" label={t('screens.cadre.about')} />
+
+			<Card title={t('screens.cadre.cadrons')} icon="git-network-outline" help={{ concept: 'cadron' }}>
+				{devices.map(device =>
+					renaming?.id === device.id ? (
+						<RenameRow
+							key={device.id}
+							name={renaming.name}
+							onChange={name => setRenaming({ id: device.id, name })}
+							onCancel={() => setRenaming(undefined)}
+							onSave={() => void rename(device.id, renaming.name.trim())}
+						/>
+					) : (
+						<CadronRow
+							key={device.id}
+							device={device}
+							last={last}
+							failure={failure?.id === device.id ? failure.text : undefined}
+							onRename={() => setRenaming({ id: device.id, name: device.name })}
+							onRemove={() => void askRemove(device)}
+						/>
+					),
 				)}
 			</Card>
 
-			{/* Step 3. The good news and its condition, in that order — the condition
-			    is the part a party will not work out for themselves. */}
-			<Card title={t('screens.cadre.tallies-title')}>
-				<Text style={styles.body}>{t('screens.cadre.tallies-body')}</Text>
-				<Text style={styles.caption}>{t('screens.cadre.tallies-borrowed')}</Text>
-			</Card>
+			{removing ? (
+				<RemoveConfirm
+					device={removing.device}
+					plan={removing.plan}
+					leavesOne={devices.length === 2}
+					onCancel={() => setRemoving(undefined)}
+					onRemove={() => void remove(removing.device.id)}
+				/>
+			) : null}
 
-			{/* Step 4, and path A: what they would lose, in their own terms. */}
-			<Card title={t('screens.cadre.private-title')}>
-				<Text style={styles.body}>{t('screens.cadre.private-body')}</Text>
-				{alone ? <Text style={styles.warning}>{t('screens.cadre.private-one')}</Text> : null}
-			</Card>
+			{/* Stories 13 and 14, path A: the consequence of having only a phone, stated once. */}
+			{last ? (
+				<Explain concept="cadre-one-phone" label={t('screens.cadre.one-phone')} />
+			) : alwaysOn ? (
+				<Text style={styles.meta}>{t('screens.cadre.node-working', { name: nameOf(alwaysOn) })}</Text>
+			) : (
+				<Explain concept="cadre-no-node" label={t('screens.cadre.no-node')} />
+			)}
 
-			<Card title={t('screens.cadre.add')}>
-				<Text style={styles.caption}>{t('screens.cadre.add-what')}</Text>
-				{/* Story 14 § Open. What a node is and how one is stood up is a
-				    platform matter; this screen is where the party decides they want
-				    one, and `Devices` is where machines are actually added and retired. */}
-				<Text style={styles.caption}>{t('screens.cadre.add-how')}</Text>
-				{/* Step 7: told what they would be giving up, before they go and do it. */}
-				{machines.length === 2 ? (
-					<Text style={styles.warning}>{t('screens.cadre.remove-last-warning')}</Text>
-				) : null}
-				{alone ? null : <Text style={styles.caption}>{t('screens.cadre.remove-note')}</Text>}
-				<Action
-					label={t('screens.cadre.machines')}
-					onPress={() => navigation.navigate('Devices')}
-					secondary
+			<Card title={t('screens.cadre.records')} icon="layers-outline" help={{ concept: 'cadre-records' }}>
+				<Row label={t('screens.cadre.records-tallies')} note={t('screens.cadre.records-tallies-where')} />
+				<Row
+					label={t('screens.cadre.records-private')}
+					note={t('screens.cadre.records-private-where', { count: devices.length })}
 				/>
 			</Card>
 
-			{/* Path B: a different decision from adding one of your own, and the app
-			    does not blur them. Stated, with nothing to press — the offer comes
-			    from a friend, not from here. */}
-			<Card title={t('screens.cadre.hosted-title')}>
-				<Text style={styles.caption}>{t('screens.cadre.hosted-body')}</Text>
-			</Card>
+			<AddNode onAdded={reload} />
 
-			{/* Path D, path E, and story 51: nothing to arrange, and reachability is
-			    not something the party maintains by hand. */}
-			<Card title={t('screens.cadre.nothing-to-arrange')}>
-				<Text style={styles.caption}>{t('screens.cadre.nothing-to-arrange-body')}</Text>
-				<Text style={styles.caption}>{t('screens.cadre.contact-separate')}</Text>
-			</Card>
-		</ScrollView>
+			<Explain concept="node-elsewhere" label={t('screens.cadre.node-elsewhere')} />
+			<Explain concept="cadre-nothing-to-arrange" label={t('screens.cadre.nothing-to-arrange')} />
+		</FormScroll>
 	)
 }
 
-/** What one machine is actually doing for the party — never both by default. */
-function contribution(machine: Device): string {
-	const durability = machine.contributes.includes('durability')
-	const availability = machine.contributes.includes('availability')
-	if (durability && availability) {
-		return t('screens.cadre.contributes-both')
+/** A cadron's own name, or a short form of its id until the party names it. */
+function nameOf(device: Device): string {
+	return device.name || t('screens.cadre.unnamed', { id: device.id.slice(-6) })
+}
+
+const KIND_ICON: Record<Device['kind'], IconName> = {
+	phone: 'phone-portrait-outline',
+	tablet: 'tablet-portrait-outline',
+	node: 'server-outline',
+}
+
+/** How long since it was heard from, never why (story 13 path B). */
+function presenceOf(device: Device): { text: string; quiet: boolean } {
+	if (device.thisDevice) return { text: t('screens.cadre.this-device-running'), quiet: false }
+	if (isQuiet(device)) return { text: t('screens.cadre.quiet-for', { count: quietFor(device), days: quietFor(device) }), quiet: true }
+	if (device.reachable !== false) return { text: t('screens.cadre.connected'), quiet: false }
+	return { text: t('screens.cadre.last-seen', { date: formatInstant(device.lastActive) }), quiet: false }
+}
+
+function removalFailure(error: DataError): string {
+	if (error.kind === 'removal-refused') return t('screens.cadre.remove-not-an-owner')
+	if (error.kind === 'last-device') return t('screens.cadre.remove-last')
+	return t('screens.cadre.remove-failed')
+}
+
+function CadronRow({
+	device,
+	last,
+	failure,
+	onRename,
+	onRemove,
+}: {
+	device: Device
+	last: boolean
+	failure?: string
+	onRename(): void
+	onRemove(): void
+}): React.JSX.Element {
+	const styles = useStyles(make)
+	const tokens = useTokens()
+	const name = nameOf(device)
+	const presence = presenceOf(device)
+	// Path E: the one in hand is removed from another cadron.
+	const removable = !device.thisDevice && !last
+	const connected = device.thisDevice || device.reachable !== false
+
+	return (
+		<View style={styles.cadron}>
+			<View style={styles.top}>
+				<Ionicons name={KIND_ICON[device.kind]} size={22} color={tokens.accent} />
+				<Text style={[styles.body, styles.grow]}>{name}</Text>
+				{device.thisDevice ? <Chip label={t('screens.cadre.this-device')} /> : null}
+				<IconAction icon="pencil-outline" label={t('screens.cadre.a11y-rename', { name })} onPress={onRename} />
+				{removable ? (
+					<IconAction icon="trash-outline" label={t('screens.cadre.a11y-remove', { name })} onPress={onRemove} danger />
+				) : null}
+			</View>
+			<View style={styles.top}>
+				<View
+					style={[styles.dot, { backgroundColor: connected ? tokens.positive : tokens.textSecondary }]}
+					accessible
+					accessibilityLabel={t(connected ? 'screens.cadre.a11y-connected' : 'screens.cadre.a11y-not-connected')}
+				/>
+				<Text style={presence.quiet ? styles.warning : styles.meta}>
+					{device.alwaysOn ? `${t('screens.cadre.stays-on')} · ${presence.text}` : presence.text}
+				</Text>
+			</View>
+			{failure ? <Text style={styles.warning}>{failure}</Text> : null}
+			{last ? (
+				<Text style={styles.meta}>{t('screens.cadre.remove-last')}</Text>
+			) : device.thisDevice ? (
+				<Text style={styles.meta}>{t('screens.cadre.remove-from-another')}</Text>
+			) : null}
+		</View>
+	)
+}
+
+function RenameRow({
+	name,
+	onChange,
+	onCancel,
+	onSave,
+}: {
+	name: string
+	onChange(name: string): void
+	onCancel(): void
+	onSave(): void
+}): React.JSX.Element {
+	const styles = useStyles(make)
+	return (
+		<View style={styles.cadron}>
+			<Input label={t('screens.cadre.rename')} value={name} onChangeText={onChange} autoFocus />
+			<View style={styles.actions}>
+				<Action label={t('screens.cadre.cancel')} onPress={onCancel} secondary />
+				<Action label={t('screens.cadre.save')} icon="checkmark" onPress={name.trim() ? onSave : undefined} />
+			</View>
+		</View>
+	)
+}
+
+/** Story 13 step 6, and path C 1.4: what else removing changes, said before it happens. */
+function RemoveConfirm({
+	device,
+	plan,
+	leavesOne,
+	onCancel,
+	onRemove,
+}: {
+	device: Device
+	plan: RetirePlan
+	leavesOne: boolean
+	onCancel(): void
+	onRemove(): void
+}): React.JSX.Element {
+	const styles = useStyles(make)
+	const { invitations, tallies } = plan
+	return (
+		<Card title={t('screens.cadre.remove-confirm', { name: nameOf(device) })} icon="trash-outline">
+			<Text style={styles.body}>{t('screens.cadre.remove-what')}</Text>
+			{invitations > 0 ? <Text style={styles.caption}>{t('screens.cadre.remove-invitations', { count: invitations })}</Text> : null}
+			{tallies.now > 0 ? <Text style={styles.caption}>{t('screens.cadre.remove-tallies-now', { count: tallies.now })}</Text> : null}
+			{tallies.later > 0 ? (
+				<Text style={styles.caption}>{t('screens.cadre.remove-tallies-later', { count: tallies.later })}</Text>
+			) : null}
+			{tallies.partner > 0 ? (
+				<Text style={styles.warning}>{t('screens.cadre.remove-tallies-partner', { count: tallies.partner })}</Text>
+			) : null}
+			{/* Story 14 step 7: told what they would give up, when this leaves one. */}
+			{leavesOne ? <Text style={styles.warning}>{t('screens.cadre.remove-leaves-one')}</Text> : null}
+			<View style={styles.actions}>
+				<Action label={t('screens.cadre.cancel')} onPress={onCancel} secondary />
+				<Action label={t('screens.cadre.remove')} icon="trash-outline" onPress={onRemove} />
+			</View>
+		</Card>
+	)
+}
+
+type Adding =
+	| { step: 'code'; code: string; error?: string }
+	| { step: 'preview'; code: string; preview: NodePreview }
+	| { step: 'claiming' }
+
+/**
+ * Story 14 step 5: a node is added by the code it shows, and joins only after the party approves
+ * what that code says. A claim can take two minutes when no address answers.
+ */
+function AddNode({ onAdded }: { onAdded(): void }): React.JSX.Element {
+	const styles = useStyles(make)
+	const [adding, setAdding] = useState<Adding | undefined>()
+
+	if (!adding) {
+		return (
+			<Action
+				label={t('screens.cadre.add-node')}
+				icon="add-circle-outline"
+				onPress={() => setAdding({ step: 'code', code: '' })}
+				secondary
+			/>
+		)
 	}
-	if (availability) {
-		return t('screens.cadre.contributes-availability')
+
+	const inspect = async (code: string) => {
+		const preview = await inspectNode(code.trim())
+		setAdding(
+			preview.ok ? { step: 'preview', code: code.trim(), preview: preview.value } : { step: 'code', code, error: claimFailure(preview.error) },
+		)
 	}
-	return t('screens.cadre.contributes-durability')
+
+	const claim = async (code: string) => {
+		setAdding({ step: 'claiming' })
+		const claimed = await claimNode(code)
+		if (!claimed.ok) {
+			setAdding({ step: 'code', code, error: claimFailure(claimed.error) })
+			return
+		}
+		setAdding(undefined)
+		onAdded()
+	}
+
+	return (
+		<Card title={t('screens.cadre.add-node')} icon="add-circle-outline" help={{ concept: 'node-code' }}>
+			{adding.step === 'code' ? (
+				<>
+					<Input
+						label={t('screens.cadre.node-code')}
+						value={adding.code}
+						onChangeText={code => setAdding({ step: 'code', code })}
+						autoFocus
+						autoCapitalize="none"
+						autoCorrect={false}
+					/>
+					{adding.error ? <Text style={styles.warning}>{adding.error}</Text> : null}
+					<View style={styles.actions}>
+						<Action label={t('screens.cadre.cancel')} onPress={() => setAdding(undefined)} secondary />
+						<Action
+							label={t('screens.cadre.node-read')}
+							icon="search-outline"
+							onPress={adding.code.trim() ? () => void inspect(adding.code) : undefined}
+						/>
+					</View>
+				</>
+			) : adding.step === 'preview' ? (
+				<>
+					<Row label={t('screens.cadre.node-id')} value={`…${adding.preview.id.slice(-8)}`} />
+					<Row label={t('screens.cadre.node-reach')} value={t(`screens.cadre.reach-${adding.preview.reach}`)} />
+					{adding.preview.ownerFingerprint ? (
+						<Text style={styles.caption}>
+							{t('screens.cadre.node-owner', { fingerprint: adding.preview.ownerFingerprint })}
+						</Text>
+					) : null}
+					<View style={styles.actions}>
+						<Action label={t('screens.cadre.cancel')} onPress={() => setAdding(undefined)} secondary />
+						<Action label={t('screens.cadre.node-approve')} icon="checkmark" onPress={() => void claim(adding.code)} />
+					</View>
+				</>
+			) : (
+				<Text style={styles.caption}>{t('screens.cadre.node-claiming')}</Text>
+			)}
+		</Card>
+	)
+}
+
+function claimFailure(error: DataError): string {
+	switch (error.kind) {
+		case 'invalid-node-code':
+			return t('screens.cadre.node-invalid')
+		case 'node-unreachable':
+			return t('screens.cadre.node-unreachable')
+		case 'claim-refused':
+			return t('screens.cadre.node-refused')
+		case 'unsupported':
+			return t('screens.cadre.node-unsupported')
+		default:
+			return t('screens.cadre.node-failed')
+	}
+}
+
+/** An icon in a row, with a touch target larger than the glyph. */
+function IconAction({
+	icon,
+	label,
+	onPress,
+	danger,
+}: {
+	icon: IconName
+	label: string
+	onPress(): void
+	danger?: boolean
+}): React.JSX.Element {
+	const tokens = useTokens()
+	return (
+		<Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} hitSlop={12}>
+			<Ionicons name={icon} size={20} color={danger ? tokens.negative : tokens.textSecondary} />
+		</Pressable>
+	)
 }
 
 const make = (tokens: Tokens) => ({
 	screen: { flex: 1, backgroundColor: tokens.background },
 	content: { padding: spacing[3], gap: spacing[3] },
-	body: { ...typography.body, color: tokens.textPrimary },
+	cadron: {
+		gap: spacing[1],
+		paddingVertical: spacing[2],
+		borderBottomWidth: 0.5,
+		borderBottomColor: tokens.border,
+	},
+	top: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing[2] },
+	grow: { flex: 1 },
+	dot: { width: 8, height: 8, borderRadius: 4, marginLeft: 7 },
+	actions: {
+		flexDirection: 'row' as const,
+		justifyContent: 'flex-end' as const,
+		gap: spacing[2],
+		marginTop: spacing[1],
+	},
+	body: { ...typography.body, color: tokens.textPrimary, flexShrink: 1 },
 	caption: { ...typography.caption, color: tokens.textSecondary },
 	warning: { ...typography.caption, color: tokens.negative },
+	meta: { ...typography.small, color: tokens.textSecondary },
 })

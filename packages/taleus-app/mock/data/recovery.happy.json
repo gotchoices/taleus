@@ -1,0 +1,12 @@
+{
+  "recovery": {
+    "ownerHere": true,
+    "keys": [
+      {
+        "id": "grant:safe",
+        "label": "Paper, in the safe",
+        "live": true
+      }
+    ]
+  }
+}

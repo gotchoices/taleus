@@ -46,6 +46,20 @@ export interface CadreMachine {
  */
 export interface CadrePort {
 	machines(): Promise<Result<CadreMachine[]>>
+	/** What a node code names, for the party to approve before claiming (story 14 step 5). */
+	inspect(code: string): Promise<Result<NodePreview>>
+	/** Claim the node a code names, after the party approved. Can take two minutes. */
+	claim(code: string): Promise<Result<void>>
+	/** Whether this device holds an owner key, so it can add and remove cadrons. */
+	ownerHere(): Promise<Result<boolean>>
+	/** This device's owner key as export text, locked with `passphrase` (story 12 step 3). */
+	exportOwnerKey(passphrase: string): Promise<Result<string>>
+	/** The recovery keys (Sereus backup grants) this device issued and holds. */
+	recoveryKeys(): Promise<Result<RecoveryKey[]>>
+	/** Mint a recovery key: no expiry, one use. Returns its text, shown once. */
+	createRecoveryKey(label: string): Promise<Result<string>>
+	/** Withdraw a recovery key; keys it already seated stay owners. */
+	withdrawRecoveryKey(id: string): Promise<Result<void>>
 	/** What removing a machine would change, without changing anything. */
 	plan(id: string): Promise<Result<RetirePlan>>
 	/** Name a machine other than this one. */
@@ -54,8 +68,26 @@ export interface CadrePort {
 	remove(id: string): Promise<Result<void>>
 }
 
+/** What a node code says, shown for approval before a claim. Never the code's secret. */
+export interface NodePreview {
+	id: string
+	/** Where this device can reach it from. */
+	reach: 'anywhere' | 'home-network'
+	/** The owner fingerprint the node will show once it joins, for the party to compare. */
+	ownerFingerprint: string | null
+}
+
+/** One recovery key this party issued (a Sereus backup grant). */
+export interface RecoveryKey {
+	id: string
+	/** The party's own note on where it is kept. */
+	label: string | null
+	/** False once withdrawn or used up. */
+	live: boolean
+}
+
 /**
- * What retiring a device would change, told before the party confirms (story 13 step 8). `refusal`
+ * What removing a device would change, told before the party confirms (story 13 step 8). `refusal`
  * says why it is not offered at all: the party's last device (path D), the device in hand, which is
  * retired from another (path F), or this device holding no owner key, so it cannot retire anything.
  */
@@ -83,14 +115,8 @@ export interface DevicesModel {
 	retireDevice(id: string): Promise<Result<Device[]>>
 	/** What retiring it would change, for the confirmation; changes nothing. */
 	planRetire(id: string): Promise<Result<RetirePlan>>
-	/**
-	 * Adding one. *How* a party stands up something that stays on is a platform
-	 * question still settling (story 13 § Open), so this records the decision and
-	 * not the provisioning.
-	 */
-	addDevice(draft: {
-		name: string
-		kind: Device['kind']
-		hostedBy?: string | null
-	}): Promise<Result<Device[]>>
+	/** What a node code names, before the party approves adding it (story 14 step 5). */
+	inspectNode(code: string): Promise<Result<NodePreview>>
+	/** Add the node a code names to the party's cadre, after they approved. */
+	claimNode(code: string): Promise<Result<Device[]>>
 }

@@ -18,8 +18,8 @@ import { EntryDetail } from '../screens/EntryDetail'
 import { Profile } from '../screens/Profile'
 import { Settings } from '../screens/Settings'
 import { Cadre } from '../screens/Cadre'
-import { Devices } from '../screens/Devices'
 import { Notifications } from '../screens/Notifications'
+import { RecoverySetup } from '../screens/RecoverySetup'
 import { Agreement } from '../screens/Agreement'
 import { StandingInvitation } from '../screens/StandingInvitation'
 import { PayPartner } from '../screens/PayPartner'
@@ -240,14 +240,14 @@ function SettingsRoot(): React.JSX.Element {
 				options={{ title: t('screens.notifications.title') }}
 			/>
 			<SettingsStack.Screen
-				name="Devices"
-				component={Devices}
-				options={{ title: t('screens.devices.title') }}
-			/>
-			<SettingsStack.Screen
 				name="Cadre"
 				component={Cadre}
 				options={{ title: t('screens.cadre.title') }}
+			/>
+			<SettingsStack.Screen
+				name="RecoverySetup"
+				component={RecoverySetup}
+				options={{ title: t('screens.recovery.title') }}
 			/>
 			<SettingsStack.Screen
 				name="TrustedPublishers"

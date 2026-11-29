@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import { readSettings } from '../data/settings'
+import { useHelp } from '../help'
 import { setLocale } from '../i18n'
 import { useTheme } from '../theme'
 import { setUnitStyle } from '../util/amount'
@@ -9,7 +10,8 @@ import { setUnitStyle } from '../util/amount'
  * Stored preferences, applied before the app paints (story 42 step 7).
  *
  * The three that follow the party — language, display unit, how units are
- * written — and the one that belongs to this device: its appearance. They are
+ * written — and the two that belong to this device: its appearance, and whether
+ * explanations stay open. They are
  * applied here rather than by the settings screen, because a party who set them
  * on another device has never opened that screen on this one.
  *
@@ -19,6 +21,7 @@ import { setUnitStyle } from '../util/amount'
  */
 export function useStoredPreferences(): boolean {
 	const { setChoice } = useTheme()
+	const { load } = useHelp()
 	const [ready, setReady] = useState(false)
 
 	useEffect(() => {
@@ -30,6 +33,7 @@ export function useStoredPreferences(): boolean {
 					setLocale(result.value.locale)
 					setUnitStyle(result.value.unitStyle)
 					setChoice(result.value.appearance)
+					load(result.value.explanations, result.value.explained)
 				}
 			} finally {
 				if (live) {
@@ -42,7 +46,7 @@ export function useStoredPreferences(): boolean {
 		return () => {
 			live = false
 		}
-	}, [setChoice])
+	}, [setChoice, load])
 
 	return ready
 }

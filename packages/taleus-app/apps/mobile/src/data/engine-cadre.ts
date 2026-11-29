@@ -122,7 +122,7 @@ export async function startCadreEngine(relayAddrs: readonly string[]): Promise<T
 		},
 		// Every contract document this party has seen, kept beside the device state.
 		documents: slotDocumentCache(cid => kvStoreSlot(session, `${DOCUMENT_KEY_PREFIX}${cid}`)),
-		cadre: cadrePort(cadre),
+		cadre: cadrePort(cadre, phone),
 	})
 	installDevBridge(engine.model, () => {
 		const running = phone.node

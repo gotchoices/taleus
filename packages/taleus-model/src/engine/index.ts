@@ -52,6 +52,7 @@ export async function createEngineModel(options: SessionOptions): Promise<Engine
 		notifications: local.notifications,
 		rates: local.rates,
 		devices: local.devices,
+		recovery: local.recovery,
 		profile: local.profile,
 		publishers: guarded(publishersModel(session)),
 		standing: local.standing,

@@ -4,6 +4,9 @@
     "displayUnit": "iso4217:USD",
     "unitStyle": "mark",
     "appearance": "system",
+    "explanations": "fold",
+    "explained": [],
+    "travels": true,
     "availableLocales": [
       {
         "tag": "en",

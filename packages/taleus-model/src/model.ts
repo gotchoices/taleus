@@ -21,6 +21,7 @@ import type { PositionModel } from './position.js'
 import type { ProfileModel } from './profile.js'
 import type { PublishersModel } from './publishers.js'
 import type { RatesModel } from './rates.js'
+import type { RecoveryModel } from './recovery.js'
 import type { RequestsModel } from './requests.js'
 import type { SettingsModel } from './settings.js'
 import type { StandingModel } from './standing.js'
@@ -40,6 +41,7 @@ export interface TaleusModel {
 	profile: ProfileModel
 	publishers: PublishersModel
 	rates: RatesModel
+	recovery: RecoveryModel
 	requests: RequestsModel
 	settings: SettingsModel
 	standing: StandingModel

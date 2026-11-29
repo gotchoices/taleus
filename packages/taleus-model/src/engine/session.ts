@@ -76,7 +76,7 @@ export interface LocalState {
 	 */
 	units: Record<string, Unit>
 	setAside: Record<string, string>
-	settings: Omit<Settings, 'unitsHeld'>
+	settings: Omit<Settings, 'unitsHeld' | 'travels'>
 	notifications: NotificationSettings
 	rates: Rate[]
 	deviceName: string
@@ -126,6 +126,8 @@ export function initialLocalState(): LocalState {
 			displayUnit: 'CHIP',
 			unitStyle: 'mark',
 			appearance: 'system',
+			explanations: 'fold',
+			explained: [],
 			availableLocales: [{ tag: 'en', name: 'English' }],
 		},
 		notifications: {
@@ -262,7 +264,9 @@ export class Session {
 		const text = await this.options.storage?.state.load()
 		if (text === undefined) return
 		try {
-			Object.assign(this.local, JSON.parse(text) as Partial<LocalState>)
+			const saved = JSON.parse(text) as Partial<LocalState>
+			// Settings are one record: a field added since it was saved keeps its default too.
+			Object.assign(this.local, saved, { settings: { ...this.local.settings, ...saved.settings } })
 		} catch (error) {
 			console.warn('taleus-model: ignoring unreadable saved device state:', error)
 		}

@@ -1,11 +1,11 @@
 import { useCallback } from 'react'
 import { ScrollView, Text } from 'react-native'
 
-import { Action, Amount, Card, Failed, Loading, Options, OpenableRow } from '../components'
+import { Action, Amount, Card, Explain, Failed, Loading, Options, OpenableRow, Segmented, type IconName } from '../components'
 import { readSettings, writeSettings, type HeldUnit, type Settings as Prefs } from '../data/settings'
+import { useHelp, type ExplanationMode } from '../help'
 import { useLoad } from '../hooks/useLoad'
-import { setLocale } from '../i18n'
-import { t } from '../i18n'
+import { setLocale, t } from '../i18n'
 import type { ScreenProps } from '../navigation/routes'
 import { useStyles, useTheme, spacing, type as typography, type Tokens } from '../theme'
 import { setUnitStyle, unitLabel, type UnitStyle } from '../util/amount'
@@ -14,21 +14,15 @@ import type { ThemeChoice } from '../theme'
 type Props = ScreenProps<'Settings'>
 
 /**
- * Settings (story 42) — language, the unit overall figures are read in, and how
- * the app looks.
- *
- * The story's own emphasis, and this screen's shape: the choices are grouped by
- * *whether they follow the party or belong to this device*, because step 6 asks
- * for exactly that and a party setting up a second phone needs to know it before
- * they start. Everything here is a preference and nothing else — what a partner
- * may owe, and how value may move, are agreements and signed permissions, and
- * path C is explicit that they must not sit among choices about colours and
- * language. They are named at the bottom, with where they actually live, rather
- * than left out and wondered about.
+ * Settings (story 42) — the places the party's other settings live, then the preferences: language,
+ * the unit overall figures are read in, how units are written, how the app looks, and whether
+ * explanations stay open. Grouped by whether a choice follows the party (step 6), which today none
+ * do: the engine keeps no portfolio yet.
  */
 export function Settings({ navigation }: Props): React.JSX.Element {
 	const styles = useStyles(make)
 	const { choice, setChoice } = useTheme()
+	const help = useHelp()
 	const { state, value, error, reload } = useLoad(useCallback(() => readSettings(), []))
 
 	if (state === 'loading') {
@@ -56,60 +50,65 @@ export function Settings({ navigation }: Props): React.JSX.Element {
 	}
 
 	const displayUnit = value.unitsHeld.find(unit => unit.denom === value.displayUnit)
+	// The samples need a unit held; a display unit the party holds nothing in borrows the first.
+	const sampleUnit = displayUnit ?? value.unitsHeld[0]
 
 	// Built here rather than in a render prop: the choice is between two forms of
 	// the same figure, so both are composed once and the row picks one.
 	const samples: Record<UnitStyle, React.ReactNode> = {
-		mark: <Sample unit={displayUnit} unitStyle="mark" />,
-		code: <Sample unit={displayUnit} unitStyle="code" />,
+		mark: <Sample unit={sampleUnit} unitStyle="mark" />,
+		code: <Sample unit={sampleUnit} unitStyle="code" />,
 	}
 
 	return (
 		<ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-			<Text style={styles.group}>{t('screens.settings.follows-you')}</Text>
-			<Text style={styles.caption}>{t('screens.settings.follows-you-note')}</Text>
+			<Card>
+				{PLACES.map(place => (
+					<OpenableRow
+						key={place.route}
+						icon={place.icon}
+						onPress={() => navigation.navigate(place.route)}
+						accessibilityLabel={t(`screens.settings.${place.key}`)}
+					>
+						<Text style={styles.body}>{t(`screens.settings.${place.key}`)}</Text>
+						<Text style={styles.meta}>{t(`screens.settings.${place.key}-note`)}</Text>
+					</OpenableRow>
+				))}
+			</Card>
 
-			<Card title={t('screens.settings.language')}>
+			{/* Steps 6-7: which choices follow the party. Until the engine keeps a portfolio
+			    none do, and the screen says so rather than implying they travel. */}
+			<Text style={styles.group}>{t(value.travels ? 'screens.settings.follows-you' : 'screens.settings.this-device')}</Text>
+			<Explain
+				concept={value.travels ? 'settings-follows' : 'settings-device-only'}
+				label={t(value.travels ? 'screens.settings.follows-you-about' : 'screens.settings.device-only-about')}
+			/>
+
+			<Card title={t('screens.settings.language')} icon="language-outline" help={{ concept: 'settings-language' }}>
 				<Options
-					options={value.availableLocales.map(locale => ({
-						value: locale.tag,
-						label: locale.name,
-					}))}
+					options={value.availableLocales.map(locale => ({ value: locale.tag, label: locale.name }))}
 					chosen={[value.locale]}
 					onChoose={chooseLocale}
 				/>
 				{/* Path A: told what there is, rather than left in a half-translated app. */}
-				{value.availableLocales.length === 1 ? (
-					<Text style={styles.caption}>{t('screens.settings.only-language')}</Text>
-				) : null}
-				{/* Steps 2 and 3 — the two things language does not reach. */}
-				<Text style={styles.caption}>{t('screens.settings.quoted-note')}</Text>
-				<Text style={styles.caption}>{t('screens.settings.agreement-note')}</Text>
+				{value.availableLocales.length === 1 ? <Text style={styles.meta}>{t('screens.settings.only-language')}</Text> : null}
 			</Card>
 
-			<Card title={t('screens.settings.display-unit')}>
+			<Card title={t('screens.settings.display-unit')} icon="calculator-outline" help={{ concept: 'display-unit' }}>
 				<Options
-					options={value.unitsHeld.map(unit => ({
-						value: unit.denom,
-						label: unitLabel(unit.denom, unit.label),
-					}))}
+					options={value.unitsHeld.map(unit => ({ value: unit.denom, label: unitLabel(unit.denom, unit.label) }))}
 					chosen={[value.displayUnit]}
 					onChoose={denom => save({ displayUnit: denom })}
 				/>
-				<Text style={styles.caption}>{t('screens.settings.display-unit-note')}</Text>
 				{/* Path B: a unit with no rate behind it, said plainly, with the way on. */}
 				{displayUnit && !displayUnit.priced ? (
 					<>
 						<Text style={styles.warning}>
-							{t('screens.settings.no-rate', {
-								unit: unitLabel(displayUnit.denom, displayUnit.label),
-							})}
+							{t('screens.settings.no-rate', { unit: unitLabel(displayUnit.denom, displayUnit.label) })}
 						</Text>
-						<Text style={styles.caption}>{t('screens.settings.no-rate-fix')}</Text>
-						{/* Path B says the way forward is offered, not merely described.
-						    Until this slice there was no screen to offer. */}
 						<Action
 							label={t('screens.settings.rates-open')}
+							icon="swap-horizontal-outline"
 							onPress={() => navigation.navigate('PositionTab', { screen: 'ExchangeRates' })}
 							secondary
 						/>
@@ -117,7 +116,7 @@ export function Settings({ navigation }: Props): React.JSX.Element {
 				) : null}
 			</Card>
 
-			<Card title={t('screens.settings.unit-style')}>
+			<Card title={t('screens.settings.unit-style')} icon="pricetag-outline" help={{ concept: 'settings-unit-style' }}>
 				<Options<UnitStyle>
 					options={[
 						{ value: 'mark', label: t('screens.settings.unit-style-mark') },
@@ -129,79 +128,50 @@ export function Settings({ navigation }: Props): React.JSX.Element {
 					// so the row shows the figure rather than describing it.
 					trailing={style => samples[style]}
 				/>
-				<Text style={styles.caption}>{t('screens.settings.unit-style-note')}</Text>
 			</Card>
 
-			<Text style={styles.group}>{t('screens.settings.this-device')}</Text>
-			<Text style={styles.caption}>{t('screens.settings.this-device-note')}</Text>
+			{value.travels ? <Text style={styles.group}>{t('screens.settings.this-device')}</Text> : null}
 
-			<Card title={t('screens.settings.appearance')}>
-				<Options<ThemeChoice>
-					options={[
+			<Card title={t('screens.settings.appearance')} icon="contrast-outline">
+				<Segmented<ThemeChoice>
+					label={t('screens.settings.appearance')}
+					segments={[
 						{ value: 'system', label: t('screens.settings.appearance-system') },
 						{ value: 'light', label: t('screens.settings.appearance-light') },
 						{ value: 'dark', label: t('screens.settings.appearance-dark') },
 					]}
-					chosen={[choice]}
+					chosen={choice}
 					onChoose={chooseAppearance}
 				/>
 			</Card>
 
-			<Card>
-				<OpenableRow
-					onPress={() => navigation.navigate('Profile')}
-					accessibilityLabel={t('screens.settings.about-me')}
-				>
-					<Text style={styles.body}>{t('screens.settings.about-me')}</Text>
-					<Text style={styles.meta}>{t('screens.settings.about-me-note')}</Text>
-				</OpenableRow>
-				<OpenableRow
-					onPress={() => navigation.navigate('TrustedPublishers')}
-					accessibilityLabel={t('screens.settings.publishers-open')}
-				>
-					<Text style={styles.body}>{t('screens.settings.publishers-open')}</Text>
-					<Text style={styles.meta}>{t('screens.settings.publishers-note')}</Text>
-				</OpenableRow>
-				<OpenableRow
-					onPress={() => navigation.navigate('StandingInvitation')}
-					accessibilityLabel={t('screens.settings.standing-open')}
-				>
-					<Text style={styles.body}>{t('screens.settings.standing-open')}</Text>
-					<Text style={styles.meta}>{t('screens.settings.standing-note')}</Text>
-				</OpenableRow>
-				<OpenableRow
-					onPress={() => navigation.navigate('Notifications')}
-					accessibilityLabel={t('screens.settings.notifications-open')}
-				>
-					<Text style={styles.body}>{t('screens.settings.notifications-open')}</Text>
-					<Text style={styles.meta}>{t('screens.settings.notifications-note')}</Text>
-				</OpenableRow>
-				<OpenableRow
-					onPress={() => navigation.navigate('Devices')}
-					accessibilityLabel={t('screens.settings.devices-open')}
-				>
-					<Text style={styles.body}>{t('screens.settings.devices-open')}</Text>
-					<Text style={styles.meta}>{t('screens.settings.devices-note')}</Text>
-				</OpenableRow>
-				<OpenableRow
-					onPress={() => navigation.navigate('Cadre')}
-					accessibilityLabel={t('screens.settings.cadre-open')}
-				>
-					<Text style={styles.body}>{t('screens.settings.cadre-open')}</Text>
-					<Text style={styles.meta}>{t('screens.settings.cadre-note')}</Text>
-				</OpenableRow>
+			<Card title={t('screens.settings.explanations')} icon="information-circle-outline" help={{ concept: 'settings-explanations' }}>
+				<Segmented<ExplanationMode>
+					label={t('screens.settings.explanations')}
+					segments={[
+						{ value: 'fold', label: t('screens.settings.explanations-fold') },
+						{ value: 'open', label: t('screens.settings.explanations-open') },
+					]}
+					chosen={help.mode}
+					onChoose={help.setMode}
+				/>
 			</Card>
 
-			{/* Path C. Naming these here, with where they live, is the point: a party
-			    who goes looking for them in settings must find the answer, not a gap. */}
-			<Card title={t('screens.settings.not-settings')}>
-				<Text style={styles.caption}>{t('screens.settings.not-settings-owe')}</Text>
-				<Text style={styles.caption}>{t('screens.settings.not-settings-move')}</Text>
-				<Text style={styles.caption}>{t('screens.settings.not-settings-why')}</Text>
-			</Card>
+			{/* Path C: a party who looks here for credit limits finds where they live. */}
+			<Explain concept="settings-not-here" label={t('screens.settings.not-here')} />
 		</ScrollView>
 	)
 }
+
+/** Where the party's other settings live, each a row with its icon (`global/ui.md` § Interaction). */
+const PLACES: { route: 'Profile' | 'Cadre' | 'RecoverySetup' | 'StandingInvitation' | 'Notifications' | 'TrustedPublishers'; key: string; icon: IconName }[] = [
+	{ route: 'Profile', key: 'profile', icon: 'person-circle-outline' },
+	{ route: 'Cadre', key: 'cadre', icon: 'git-network-outline' },
+	{ route: 'RecoverySetup', key: 'recovery', icon: 'key-outline' },
+	{ route: 'StandingInvitation', key: 'standing', icon: 'qr-code-outline' },
+	{ route: 'Notifications', key: 'notifications', icon: 'notifications-outline' },
+	{ route: 'TrustedPublishers', key: 'publishers', icon: 'ribbon-outline' },
+]
 
 /**
  * One hundred and eighty of the display unit, written the row's way. A round

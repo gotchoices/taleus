@@ -1,5 +1,6 @@
 export { Amount, amountText, directionOf, unitNamesFor } from './Amount'
-export { Action, Card, OpenableRow, Row } from './Card'
+export { Action, Card, OpenableRow, Row, type CardHelp, type IconName } from './Card'
+export { Explain, HelpToggle } from './Explain'
 export { ChitMark } from './ChitMark'
 export { CodeCamera } from './CodeCamera'
 export { Chip } from './Chip'

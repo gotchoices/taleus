@@ -11,6 +11,7 @@ import type { Result } from '../types.js'
 import type { NotificationsModel } from '../notifications.js'
 import type { Delivery, Field, Profile, ProfileModel } from '../profile.js'
 import type { RatesModel } from '../rates.js'
+import type { Recovery, RecoveryModel } from '../recovery.js'
 import type { HeldUnit, SettingsModel } from '../settings.js'
 import type { StandingModel } from '../standing.js'
 import type { Session } from './session.js'
@@ -22,6 +23,7 @@ export interface LocalAreas {
 	notifications: NotificationsModel
 	rates: RatesModel
 	devices: DevicesModel
+	recovery: RecoveryModel
 	profile: ProfileModel
 	standing: StandingModel
 	displayUnit(): string
@@ -99,11 +101,44 @@ export function localAreas(session: Session): LocalAreas {
 				if (current.value.length <= 1) return ok(refusedPlan('last-device'))
 				return cadre.plan(id)
 			},
-			addDevice: addUnsupported,
+			inspectNode: code => cadre.inspect(code),
+			async claimNode(code) {
+				return thenList(await cadre.claim(code))
+			},
 		}
 	}
 
-	const readSettings = async () => ok({ ...local.settings, unitsHeld: await unitsHeld() })
+	/** Recovery over the party's cadre (story 12): the owner key, and the recovery keys it issued. */
+	function cadreRecovery(cadre: CadrePort): RecoveryModel {
+		async function readRecovery(): Promise<Result<Recovery>> {
+			const [owner, machines, keys] = await Promise.all([cadre.ownerHere(), cadre.machines(), cadre.recoveryKeys()])
+			if (!owner.ok) return owner
+			if (!machines.ok) return machines
+			if (!keys.ok) return keys
+			return ok({
+				ownerHere: owner.value,
+				cadrons: machines.value.length,
+				alwaysOnElsewhere: machines.value.some(m => !m.thisDevice && m.alwaysOn === true),
+				keys: keys.value,
+			})
+		}
+		return {
+			readRecovery,
+			exportOwnerKey: passphrase => cadre.exportOwnerKey(passphrase),
+			async createRecoveryKey(label) {
+				const text = await cadre.createRecoveryKey(label)
+				if (!text.ok) return text
+				const recovery = await readRecovery()
+				return recovery.ok ? ok({ text: text.value, recovery: recovery.value }) : recovery
+			},
+			async withdrawRecoveryKey(id) {
+				const withdrawn = await cadre.withdrawRecoveryKey(id)
+				return withdrawn.ok ? readRecovery() : withdrawn
+			},
+		}
+	}
+
+	const readSettings = async () => ok({ ...local.settings, unitsHeld: await unitsHeld(), travels: false })
 	const readRates = async () =>
 		ok({
 			against: local.settings.displayUnit,
@@ -147,7 +182,7 @@ export function localAreas(session: Session): LocalAreas {
 		settings: {
 			readSettings,
 			async writeSettings(change) {
-				const { unitsHeld: _ignored, ...rest } = change
+				const { unitsHeld: _held, travels: _travels, ...rest } = change
 				Object.assign(local.settings, rest)
 				session.changed()
 				return readSettings()
@@ -202,7 +237,17 @@ export function localAreas(session: Session): LocalAreas {
 			},
 			// Without a cadre the engine knows only this device, which is the last one.
 			planRetire: () => Promise.resolve(ok(refusedPlan('last-device'))),
-			addDevice: addUnsupported,
+			inspectNode: async () => cadreUnsupported('Adding a node'),
+			claimNode: async () => cadreUnsupported('Adding a node'),
+		},
+
+		recovery: session.options.cadre ? cadreRecovery(session.options.cadre) : {
+			async readRecovery() {
+				return ok({ ownerHere: false, cadrons: 1, alwaysOnElsewhere: false, keys: [] })
+			},
+			exportOwnerKey: async () => cadreUnsupported('Exporting the owner key'),
+			createRecoveryKey: async () => cadreUnsupported('Making a recovery key'),
+			withdrawRecoveryKey: async () => cadreUnsupported('Withdrawing a recovery key'),
 		},
 
 		profile: {
@@ -251,9 +296,9 @@ export function localAreas(session: Session): LocalAreas {
 	}
 }
 
-/** Adding a device needs the node-code flow on the device screen (`@serfab/cadre-client` `claimNode`). */
-function addUnsupported(): Promise<Result<Device[]>> {
-	return Promise.resolve(unsupported('Adding a device', 'feat-device-and-recovery-surface'))
+/** What needs the party's cadre, in an engine running without one (a local store). */
+function cadreUnsupported<T>(what: string): Result<T> {
+	return unsupported(what, 'engine + cadre mode')
 }
 
 /** A plan that is a refusal: nothing would change. */

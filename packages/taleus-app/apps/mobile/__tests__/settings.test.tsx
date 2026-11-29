@@ -18,21 +18,35 @@ beforeEach(() => {
 test('the choices are grouped by whether they follow the party or the device', async () => {
 	const view = await renderScreen(<Settings {...props()} />)
 	await waitFor(() => expect(view.getByText('Follows you')).toBeTruthy())
-	expect(view.getByText('This device only')).toBeTruthy()
-	// Story 42 step 6 is about knowing which is which, so the app must say it.
-	expect(view.getByText(/On any device you add/)).toBeTruthy()
-	expect(view.getByText(/replacement phone starts fresh/)).toBeTruthy()
-	// Appearance is the device's; language and the units are the party's.
+	expect(view.getByText('This device')).toBeTruthy()
+	// Story 42 step 6: which is which is explained, the first time.
+	expect(view.getByText(/follow you to every cadron/)).toBeTruthy()
 	expect(followsParty).toContain('locale')
 	expect(followsParty).not.toContain('appearance')
+})
+
+test('until preferences travel, the screen says they are this device’s own', async () => {
+	await writeSettings({ travels: false })
+	const view = await renderScreen(<Settings {...props()} />)
+	await waitFor(() => expect(view.getByText(/this device's own for now/)).toBeTruthy())
+	expect(view.queryByText('Follows you')).toBeNull()
+})
+
+test('the other settings are rows with their real names', async () => {
+	const navigate = jest.fn()
+	const view = await renderScreen(<Settings {...props(navigate)} />)
+	await waitFor(() => expect(view.getByText('Cadre')).toBeTruthy())
+	expect(view.getByText('Keys and recovery')).toBeTruthy()
+	expect(view.getByText('Standing invitation')).toBeTruthy()
+	fireEvent.press(view.getByLabelText('Keys and recovery'))
+	expect(navigate).toHaveBeenCalledWith('RecoverySetup')
 })
 
 test('language says what it does not reach', async () => {
 	const view = await renderScreen(<Settings {...props()} />)
 	await waitFor(() => expect(view.getByText('English')).toBeTruthy())
-	// Path A: told what there is, rather than left in a half-translated app.
-	expect(view.getByText(/half-translated app would be worse/)).toBeTruthy()
-	// Steps 2 and 3.
+	// Path A, and steps 2 and 3 behind the card's explanation.
+	expect(view.getByText(/The only language so far/)).toBeTruthy()
 	expect(view.getByText(/stays in their words, shown as a quote/)).toBeTruthy()
 	expect(view.getByText(/stays in the language it was signed in/)).toBeTruthy()
 })
@@ -40,18 +54,25 @@ test('language says what it does not reach', async () => {
 test('a display unit with no rate behind it is explained, with the way forward', async () => {
 	const view = await renderScreen(<Settings {...props()} />)
 	await waitFor(() => expect(view.getByText('Dave-hours')).toBeTruthy())
-	// US dollars is priced, so nothing is wrong yet.
 	expect(view.queryByText(/cannot be estimated in it/)).toBeNull()
-
 	fireEvent.press(view.getByLabelText('Dave-hours'))
-	// Path B: said plainly, and pointed at rates rather than left as a dead end.
 	await waitFor(() => expect(view.getByText(/cannot be estimated in it/)).toBeTruthy())
-	expect(view.getByText(/Rates live with your exchange rates/)).toBeTruthy()
+	expect(view.getByText('Set your rates')).toBeTruthy()
 })
 
 test('per-tally units are not offered as changeable here', async () => {
 	const view = await renderScreen(<Settings {...props()} />)
-	await waitFor(() => expect(view.getByText(/not yours to change/)).toBeTruthy())
+	await waitFor(() => expect(view.getByText(/Each tally keeps counting in its own unit/)).toBeTruthy())
+})
+
+test('explanations can be kept open, and the choice is stored', async () => {
+	const view = await renderScreen(<Settings {...props()} />)
+	await waitFor(() => expect(view.getByText('Keep open')).toBeTruthy())
+	fireEvent.press(view.getByText('Keep open'))
+	await waitFor(async () => {
+		const stored = await readSettings()
+		expect(stored.ok && stored.value.explanations).toBe('open')
+	})
 })
 
 test('mark or code is the reader’s choice and reaches every figure', async () => {
@@ -70,12 +91,11 @@ test('mark or code is the reader’s choice and reaches every figure', async () 
 
 test('agreements and signed permissions are named, not presented as preferences', async () => {
 	const view = await renderScreen(<Settings {...props()} />)
-	await waitFor(() => expect(view.getByText('Not settings')).toBeTruthy())
-	// Path C: a party who comes looking must find the answer, not a gap.
-	expect(view.getByText(/term of that tally/)).toBeTruthy()
+	// Path C: a party who comes looking finds the answer, not a gap.
+	await waitFor(() => expect(view.getByText(/term of that tally/)).toBeTruthy())
 	expect(view.getByText(/permission you sign/)).toBeTruthy()
-	// And no control for either.
-	expect(view.queryByLabelText(/credit/i)).toBeNull()
+	// The only thing named for credit here is the explanation's own ⓘ: no control.
+	expect(view.queryAllByLabelText(/credit/i).every(node => /explanation/.test(String(node.props.accessibilityLabel)))).toBe(true)
 })
 
 test('what follows the party is stored, so a second device starts there', async () => {

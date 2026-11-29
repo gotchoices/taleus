@@ -1,5 +1,6 @@
 import { render } from '@testing-library/react-native'
 
+import { HelpProvider } from './src/help'
 import { ThemeProvider } from './src/theme'
 import type { RouteName, RouteParams, ScreenProps } from './src/navigation/routes'
 
@@ -8,7 +9,11 @@ import type { RouteName, RouteParams, ScreenProps } from './src/navigation/route
  * `render` is asynchronous in RNTL 14 — awaiting it is not optional.
  */
 export function renderScreen(element: React.ReactElement) {
-	return render(<ThemeProvider>{element}</ThemeProvider>)
+	return render(
+		<ThemeProvider>
+			<HelpProvider>{element}</HelpProvider>
+		</ThemeProvider>,
+	)
 }
 
 /**

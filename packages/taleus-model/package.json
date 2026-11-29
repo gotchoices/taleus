@@ -54,6 +54,10 @@
 			"types": "./dist/rates.d.ts",
 			"default": "./dist/rates.js"
 		},
+		"./recovery": {
+			"types": "./dist/recovery.d.ts",
+			"default": "./dist/recovery.js"
+		},
 		"./requests": {
 			"types": "./dist/requests.d.ts",
 			"default": "./dist/requests.js"
