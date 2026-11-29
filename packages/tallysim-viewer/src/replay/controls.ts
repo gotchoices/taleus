@@ -795,6 +795,23 @@ export function mountReplayControls(params: {
 	}
 
 	/**
+	 * The chosen route to light **in place** (not isolated) once a plan has been found — the found-route green
+	 * mark the recipient joins before the promise colours walk (ux.md § Large networks item 10). `undefined`
+	 * until the head reaches the first `plan-found` (`active.foundPlans` is non-empty), and `undefined` when no
+	 * lift is bound for the selected session (a discovery-only run keeps the markers-only story); otherwise the
+	 * settled lift's exact route from the header — the same nodes + tallies {@link liftIsolate} returns for the
+	 * isolate view, but shown over the whole graph rather than isolating it. The caller gates isolate mode out
+	 * (there the isolate overlay already owns the route), so this never double-lights with `currentIsolate()`.
+	 */
+	function foundRouteToShow(active: ActiveSet): IsolatedRoute | undefined {
+		if (active.foundPlans.length === 0) {
+			return undefined
+		}
+		const lift = index.liftFor(selected)
+		return lift !== undefined ? liftIsolate(lift) : undefined
+	}
+
+	/**
 	 * The node keys the current payment has reached — for "fit to payment". If a route is isolated, just that
 	 * route; otherwise the union of the active search-reached entities, the settlement route members, and the
 	 * payer/recipient (the recipient often emits no query event of its own, so include it explicitly). Entity ids
@@ -810,7 +827,9 @@ export function mountReplayControls(params: {
 		}
 		const active = timelineFor(selected).deriveActiveSet(playback.currentTime)
 		const query = index.queryFor(selected)
-		return [...activeTouchedIds(active, query)].map(entityName)
+		// Fold the chosen found route in so *Fit to payment* (and the auto-fit on search-end) frame the recipient
+		// and final tally too — they are never in a search frame, so the active set alone would omit them.
+		return [...activeTouchedIds(active, query, foundRouteToShow(active))].map(entityName)
 	}
 
 	/**
@@ -837,6 +856,11 @@ export function mountReplayControls(params: {
 		const active = timelineFor(selected).deriveActiveSet(time)
 		const query = index.queryFor(selected)
 		const faulted = faultedSets()
+		const isolate = currentIsolate()
+		// Light the chosen route in place once a plan is found — but NOT while isolating (the isolate overlay
+		// already owns the route). The same `foundRoute` is threaded into Focus below so Focus=Payment does not
+		// dim the newly-lit recipient (ux.md § Large networks item 10).
+		const foundRoute = isolate === undefined ? foundRouteToShow(active) : undefined
 		const overlay = buildOverlay({
 			active,
 			sleeping: conditions.sleeping,
@@ -852,13 +876,14 @@ export function mountReplayControls(params: {
 			// The pinned entity counts as "important" for level-of-detail (keeps its label at any zoom, ux.md §
 			// Large networks item 4); paint.ts folds it into the overlay's `important` set.
 			selected: pinned?.kind === 'entity' ? pinned.entity : undefined,
-			isolate: currentIsolate(),
+			isolate,
+			foundRoute,
 			// `active.consensus` is present only when the selected session has a bound lift; buildOverlay
 			// suppresses it (and the hop fill / rings / badges) in isolate mode anyway.
 			consensus: active.consensus,
 			currentTime: time,
 		})
-		applyFocus(overlay, active, query)
+		applyFocus(overlay, active, query, foundRoute)
 		applyFilterFold(overlay)
 		return overlay
 	}
@@ -880,7 +905,7 @@ export function mountReplayControls(params: {
 	 * NOTE: Focus and Filter both live in the replay controller for now; phase-6 Long run will call the same pure
 	 * `core/focus.ts` / `core/filter.ts` from its own controller — only this wiring is replay-tier (see `docs/design.md`).
 	 */
-	function applyFocus(overlay: ReplayOverlay, active: ActiveSet, query: TraceQueryEntry | undefined): void {
+	function applyFocus(overlay: ReplayOverlay, active: ActiveSet, query: TraceQueryEntry | undefined, foundRoute: IsolatedRoute | undefined): void {
 		if (focusMode.kind === 'off') {
 			return
 		}
@@ -890,8 +915,11 @@ export function mountReplayControls(params: {
 			nodeCount: focusNodeCount,
 			tallies: focusTallies,
 			neighbours: focusNeighbours,
-			touchedNodes: activeTouchedIds(active, query),
-			touchedEdges: activeTouchedEdges(active),
+			// Fold the chosen found route into the touched sets so Focus=Payment treats the recipient / final tally /
+			// interior route hops as reached — otherwise the dim fold would overwrite the green fill `foundRoute` just
+			// set (they are in neither the active set nor consensus yet at `plan-found`). See ux.md item 10.
+			touchedNodes: activeTouchedIds(active, query, foundRoute),
+			touchedEdges: activeTouchedEdges(active, foundRoute),
 			pathNodes: isolate !== undefined ? new Set(isolate.nodes) : undefined,
 			pathEdges: isolate !== undefined ? new Set(isolate.tallies) : undefined,
 			selected: pinned?.kind === 'entity' ? pinned.entity : undefined,
@@ -1749,10 +1777,13 @@ export function mountReplayControls(params: {
 
 /**
  * The entity ids the current payment has touched by now, for a Focus=Payment dim: the search-reached active nodes,
- * the settlement route members, and the payer/recipient (the recipient often emits no query of its own, so it is
- * added explicitly). The node analogue of {@link activeTouchedEdges}; mirrors the id-set `touchedNodeKeys` maps.
+ * the settlement route members, the payer/recipient (the recipient often emits no query of its own, so it is
+ * added explicitly), and — when given — the chosen found route's nodes. The found-route fold is what keeps
+ * Focus=Payment from dimming the recipient / final tally / interior route hops lit at `plan-found`: those are in
+ * neither the active set nor consensus yet, so without it the dim fold would overwrite their green fill (ux.md §
+ * Large networks item 10). The node analogue of {@link activeTouchedEdges}; mirrors the id-set `touchedNodeKeys` maps.
  */
-function activeTouchedIds(active: ActiveSet, query: TraceQueryEntry | undefined): Set<number> {
+function activeTouchedIds(active: ActiveSet, query: TraceQueryEntry | undefined, foundRoute?: IsolatedRoute): Set<number> {
 	const ids = new Set<number>()
 	for (const node of active.nodes) {
 		ids.add(node.node)
@@ -1766,17 +1797,27 @@ function activeTouchedIds(active: ActiveSet, query: TraceQueryEntry | undefined)
 	if (query?.to !== undefined) {
 		ids.add(query.to)
 	}
+	for (const id of foundRoute?.nodes ?? []) {
+		ids.add(id)
+	}
 	return ids
 }
 
-/** The tally indices the current payment has touched by now (active edges + settlement route edges) — Focus=Payment. */
-function activeTouchedEdges(active: ActiveSet): Set<number> {
+/**
+ * The tally indices the current payment has touched by now (active edges + settlement route edges, plus — when
+ * given — the chosen found route's tallies) — Focus=Payment. The found-route fold adds the final tally (1843 on
+ * the large sample), which no discovery event lights, so Focus does not dim it and *Fit to payment* frames it.
+ */
+function activeTouchedEdges(active: ActiveSet, foundRoute?: IsolatedRoute): Set<number> {
 	const tallies = new Set<number>()
 	for (const edge of active.edges) {
 		tallies.add(edge.tally)
 	}
 	for (const edge of active.consensus?.edges ?? []) {
 		tallies.add(edge.tally)
+	}
+	for (const tally of foundRoute?.tallies ?? []) {
+		tallies.add(tally)
 	}
 	return tallies
 }

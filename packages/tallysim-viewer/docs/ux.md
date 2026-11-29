@@ -222,6 +222,8 @@ Four sub-phases, shown as segments on the timeline and as a checklist in the ste
 
 The record's own flow is the moving dot: the user sees which entity holds the deciding evidence first and how it reaches the rest, including an entity that fetches it from a peer (`↓` badge).
 
+By the time settlement begins, the chosen path is already lit green all the way to the recipient — it lights the moment a path is found, before the promise colours start walking it. On a large network the search spread never reaches the recipient on its own (the last relay recognises the target and stops forwarding), so without this the picture would jump from the first hops straight to the settled path; instead the recipient is visibly reached in turn. Each hop's green is then overwritten by the promise/commit colour as settlement walks it.
+
 ### Step 5: Outcome
 
 - One line: **Committed** / **Voided: entity 9 refused to promise** / **Unsettled: voters could not be reached**. Reasons are plain sentences, one per protocol reason.
@@ -504,5 +506,5 @@ Agents prepare the samples first. Run `yarn workspace tallysim-viewer dev`, open
 7. Press `?`. See: a list of every control and every colour.
 8. Press **Open > Samples > A payment that is voided**. See: the path flash crimson and clear; step 5 reads "Voided".
 9. Press **Open > Samples > No path exists**. See: the spread stop; step 2 reads "No path found".
-10. Press **Open > Samples > 2,000 entities**, press Play, then press **Fit to payment**. See: the view frame the coloured part of the network.
+10. Press **Open > Samples > 2,000 entities**, press Play, then press **Fit to payment**. See: the view frame the coloured part of the network, the search spread hop by hop, and the path light green all the way to the recipient before the promise colours walk it — not a jump from the first hops to Settle.
 11. Hover the disabled **Long run** tab. See: a hint saying why.

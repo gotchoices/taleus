@@ -385,6 +385,118 @@ describe('buildOverlay — isolate', () => {
 	})
 })
 
+describe('buildOverlay — found route (foundRoute: light the chosen route in place)', () => {
+	const base = {
+		sleeping: new Set<number>(),
+		late: new Set<number>(),
+		palette: lightPalette,
+		colourBy: 'hops' as const,
+	}
+
+	// A compact fixture mirroring the large sample's shape: the search spread reached the payer (0) and two
+	// relays (1, 2) and lit two hops (T5, T6), but the recipient (9) and the final tally (T8) are NOT in the
+	// active set — on the real trace they never appear in a discovery event (the last relay recognises the
+	// target by peer-match and emits `plan-found` without forwarding). The chosen route (from the header lift)
+	// is the only place 9 and T8 appear.
+	function spreadReachedRelays(): ActiveSet {
+		const active = emptyActive()
+		active.nodes = [
+			{ node: 0, round: 0, depth: 0 }, // payer, hop 0
+			{ node: 1, round: 1, depth: 1 }, // hop 1
+			{ node: 2, round: 2, depth: 2 }, // hop 2
+		]
+		active.edges = [
+			{ tally: 5, round: 1, depth: 1, lastEventKind: 'query-received' },
+			{ tally: 6, round: 2, depth: 2, lastEventKind: 'query-received' },
+		]
+		return active
+	}
+	const route = { nodes: [0, 1, 2, 9], tallies: [5, 6, 8] }
+
+	test('lights the whole chosen route — recipient and final tally included — green at the found rank, edges touched', () => {
+		const overlay = buildOverlay({
+			...base,
+			active: spreadReachedRelays(),
+			hops: hops([[0, 0], [1, 1], [2, 2]], [[5, 1], [6, 2]]),
+			payer: 0,
+			recipient: 9,
+			foundRoute: route,
+		})
+		// Every route node — including recipient 9, which was absent from the active set — is lit `found`.
+		for (const id of route.nodes) {
+			expect(overlay.nodes.get(String(id))?.color).toBe(lightPalette.found)
+			expect(overlay.nodes.get(String(id))?.zIndex).toBe(drawRank('found'))
+		}
+		// Every route edge — including final tally T8, absent from the active set — is lit `found` and touched.
+		for (const tally of route.tallies) {
+			expect(overlay.edges.get(`T${tally}`)?.color).toBe(lightPalette.found)
+			expect(overlay.edges.get(`T${tally}`)?.zIndex).toBe(drawRank('found'))
+			expect(overlay.edges.get(`T${tally}`)?.touched).toBe(true)
+		}
+		// The green fill sits ABOVE the searched spread: found rank > searched rank.
+		expect(drawRank('found')).toBeGreaterThan(drawRank('searched'))
+	})
+
+	test('merges over the spread: a route node keeps its ring and a route edge is still keyed when it was already searched', () => {
+		const overlay = buildOverlay({
+			...base,
+			active: spreadReachedRelays(),
+			hops: hops([[0, 0], [1, 1], [2, 2]], [[5, 1], [6, 2]]),
+			payer: 0,
+			recipient: 9,
+			foundRoute: route,
+		})
+		// The payer ring (set in the spread path) survives the found-route recolour (merge, not replace).
+		expect(overlay.nodes.get('0')?.ring).toBe('payer')
+		expect(overlay.nodes.get('0')?.color).toBe(lightPalette.found)
+		// The recipient ring likewise survives on the route's end node.
+		expect(overlay.nodes.get('9')?.ring).toBe('recipient')
+	})
+
+	test('the consensus walk composes OVER the found route, winning the hops it has reached', () => {
+		const consensus = consensusState({
+			edges: [{ tally: 5, phase: 'committed' }], // the first hop has committed…
+			nodes: [{ node: 0, phase: 'settled' }],
+			decision: 'commit',
+			settledTime: 40,
+		})
+		const overlay = buildOverlay({
+			...base,
+			active: spreadReachedRelays(),
+			hops: hops([[0, 0], [1, 1], [2, 2]], [[5, 1], [6, 2]]),
+			payer: 0,
+			recipient: 9,
+			foundRoute: route,
+			consensus,
+			currentTime: 1000,
+		})
+		// The committed hop wins (consensus is layered after the found route)…
+		expect(overlay.edges.get('T5')?.color).toBe(lightPalette.committed)
+		expect(overlay.edges.get('T5')?.zIndex).toBe(drawRank('settled'))
+		// …while a route hop the walk has not reached yet stays the found green.
+		expect(overlay.edges.get('T6')?.color).toBe(lightPalette.found)
+		expect(overlay.edges.get('T8')?.color).toBe(lightPalette.found)
+	})
+
+	test('foundRoute is ignored in isolate mode — the isolate overlay owns the route and nothing else is keyed', () => {
+		const overlay = buildOverlay({
+			...base,
+			active: spreadReachedRelays(),
+			hops: hops([[0, 0], [1, 1], [2, 2]], [[5, 1], [6, 2]]),
+			payer: 0,
+			recipient: 9,
+			isolate: { nodes: [0, 1], tallies: [5] },
+			foundRoute: route, // present, but must be suppressed by the isolate early-return
+		})
+		// Only the isolate route is keyed; the found route's extra nodes/edges (2, 9, T6, T8) are absent.
+		expect([...overlay.nodes.keys()].sort()).toEqual(['0', '1'])
+		expect([...overlay.edges.keys()].sort()).toEqual(['T5'])
+		// The isolate route sits in the top settled tier, not the found tier — the two paths are distinct.
+		expect(overlay.nodes.get('0')?.zIndex).toBe(drawRank('settled'))
+		expect(overlay.dim).toEqual({ node: lightPalette.dimmed, edge: lightPalette.dimmed })
+	})
+})
+
 describe('overlay — the Focus hide / dim carrier (styling the controller fold writes)', () => {
 	// The Focus *rule* (which ids land hidden/dimmed) is tested in `core/focus.test.ts`; `buildOverlay` itself never
 	// sets `hidden` — the fold that does lives in `controls.ts`. These lock only the overlay's carrier fields: a

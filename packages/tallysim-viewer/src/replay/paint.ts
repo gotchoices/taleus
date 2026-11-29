@@ -27,6 +27,13 @@
  *     {@link Palette.found}) and sets {@link ReplayOverlay.dim}, so the renderer recedes everything else and the
  *     one route stands alone. In isolate mode the hop fill, the rings/badges, and the consensus layer are all
  *     suppressed by design (isolate stays the single green route selection).
+ *   - **Found route** — when {@link PaintInput.foundRoute} is set (a plan has been found but the route is *not*
+ *     isolated), the overlay keys that chosen route's nodes/edges in {@link Palette.found} at the `found` draw
+ *     rank, **merging** over the spread (the route keeps its ring/hop fill underneath) and **leaving the rest of
+ *     the graph shown**. It sits below the consensus layer, so the promise/commit walk overwrites each hop as it
+ *     reaches it. This lights the recipient (and the final tally) the moment the plan is found — they never
+ *     appear in a discovery frame — so the route visibly reaches them before the settlement colours walk
+ *     (ux.md § Large networks item 10). Suppressed in isolate mode (isolate already owns the route).
  *   - **Consensus** — when {@link PaintInput.consensus} is set (a settling lift's state at `currentTime`), the
  *     sign-and-settle phase is layered **over** the spread marks: promised hops take {@link Palette.promised},
  *     a committed route turns solid {@link Palette.committed}, and a voided route's held hops flash
@@ -142,6 +149,15 @@ export interface PaintInput {
 	/** When set, isolate just this route: key only its nodes/edges and dim everything else. */
 	isolate?: IsolatedRoute
 	/**
+	 * When set, light the chosen route **in place** (not isolated): key its nodes/edges in {@link Palette.found}
+	 * once a plan has been found, layered under the consensus walk so the recipient is visibly reached before the
+	 * promise colours arrive (ux.md § Large networks item 10). Reuses the {@link IsolatedRoute} `{nodes, tallies}`
+	 * shape — exactly what `liftIsolate(lift)` returns — but, unlike {@link isolate}, keeps the rest of the graph
+	 * shown. Ignored in isolate mode (the isolate overlay already owns the route). The caller (`controls.ts`
+	 * `foundRouteToShow`) supplies it only after `active.foundPlans` is non-empty and a lift is bound.
+	 */
+	foundRoute?: IsolatedRoute
+	/**
 	 * When set, the selected lift's settlement state at {@link currentTime} — layered over the spread marks
 	 * (never in isolate mode). Omit for a discovery-only timeline (no lift bound).
 	 */
@@ -211,10 +227,34 @@ function buildPaintOverlay(input: PaintInput): ReplayOverlay {
 		return isolateOverlay(input.isolate, input.palette)
 	}
 	const overlay = spreadOverlay(input)
+	// Light the chosen route once a plan is found (but not isolated), BELOW the consensus walk: the recipient and
+	// final tally join the lit route at `plan-found` even though no discovery event ever reaches them (the far
+	// hops arrive by member key in the record-walk, not a search frame). See `docs/design.md` § Found routes.
+	if (input.foundRoute !== undefined) {
+		applyFoundRoute(overlay, input.foundRoute, input.palette)
+	}
 	if (input.consensus !== undefined) {
 		applyConsensus(overlay, input.consensus, input.currentTime, input.palette)
 	}
 	return overlay
+}
+
+/**
+ * Key the chosen found route's nodes/edges in {@link Palette.found} (merging over any spread fill/ring so the
+ * route keeps its ring and hop badge), at the `found` draw rank — above the searched spread, below the
+ * settlement walk. {@link applyConsensus} runs next and overwrites each hop as it promises/commits (green →
+ * teal → green per hop): the intended "found, then settling" story. No size boost — the green fill + edges are
+ * the signal; a boost would shout mid-spread.
+ */
+function applyFoundRoute(overlay: ReplayOverlay, route: IsolatedRoute, palette: Palette): void {
+	for (const id of route.nodes) {
+		const key = entityName(id)
+		overlay.nodes.set(key, { ...overlay.nodes.get(key), color: palette.found, zIndex: drawRank('found') })
+	}
+	for (const tally of route.tallies) {
+		const key = edgeKeyForTally(tally)
+		overlay.edges.set(key, { ...overlay.edges.get(key), color: palette.found, zIndex: drawRank('found'), touched: true })
+	}
 }
 
 /**

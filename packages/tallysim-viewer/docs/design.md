@@ -628,6 +628,20 @@ chosen route that settled *is* in the format and is drawn precisely — no infer
 discovery's *other* found plans (a session can find several routes but settle only one); recovering those still
 needs the deferred `plan-found`-carries-path fix above.
 
+**That chosen route is lit *in place* at `plan-found`, not only when isolated** (`paint.ts`'s `foundRoute`
+input; `controls.ts`'s `foundRouteToShow`). On a large, well-connected network the discovery spread never
+reaches the recipient: the last relay recognises the target by peer-match and emits `plan-found` *without
+forwarding*, so the recipient (and the final tally) appear only later in the record-walk, addressed by member
+key. Left to the spread alone, the picture would jump from the first hops straight to settlement. So once
+`active.foundPlans` is non-empty and a lift is bound, the controller passes the header lift's route to the
+painter, which keys it green (`palette.found`) at the `found` draw rank — **above** the searched spread, **below**
+the consensus walk, which overwrites each hop as it promises/commits (green → teal → green). The recipient thus
+joins the lit route the moment the plan is found, visibly reached before the promise colours walk. This is
+distinct from **isolate** (step 3's "Isolate this path"): isolate keys *only* the route and dims the rest;
+`foundRoute` keeps the whole graph shown and is suppressed when isolate is on, so the two never double-light.
+The same route is folded into Focus=Payment's "touched" sets and into `touchedNodeKeys` (`activeTouchedIds` /
+`activeTouchedEdges`), so Focus does not dim the newly-lit recipient and *Fit to payment* frames it.
+
 ### Consensus phase
 
 A v2 trace produced from a scenario with a `consensus` block drives each query's **lift** (the atomic
