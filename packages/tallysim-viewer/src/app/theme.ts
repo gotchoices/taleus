@@ -30,6 +30,12 @@
  *     clears a normal-vision and a colour-blind ΔE minimum from the data-viz method — a stronger criterion than
  *     the old ordinal-only (monotone-lightness) check, which is what let neighbours look alike. Hops past the
  *     6th step clamp to it. (This replaces the old round-lit ramp: colour means distance-from-payer, not rounds.)
+ *     **NOTE (tripwire)**: the ramp's red step sits close to {@link Palette.voidFlash} (nearest normal ΔE:
+ *     light 7.8, dark 6.5) and its orange step close to {@link Palette.highlight} (nearest normal ΔE: light 9.6,
+ *     dark 8.3). Fine today — voidFlash is a transient consensus flash on a *settling* route (backed by badge
+ *     text + narration) and highlight is a transient hover/selection accent, not a fill — so neither competes
+ *     with a resting hop fill at a glance. Revisit if either overlay ever needs to co-read with a resting hop
+ *     fill.
  *   - **tallyResting** is the neutral grey a thickness-only resting tally takes (its capacity is the thickness —
  *     colour carries no magnitude here). Deliberately recessive (sub-3:1 contrast is fine — thickness is the
  *     primary channel) and a step apart from {@link Palette.node} so tally and entity read as separate channels.
