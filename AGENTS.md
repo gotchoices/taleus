@@ -63,7 +63,7 @@ Boundaries: code/commits/PRs written normal.
 
 ## Tickets (tess)
 
-This project uses [tess](tess/) for AI-driven ticket management.
+This project uses [tess](tess/) for AI-driven ticket management (unless an individual package is structured otherwise).
 Read and follow the ticket workflow rules in tess/agent-rules/tickets.md.
 Tickets are in the [tickets/](tickets/) directory.
 
