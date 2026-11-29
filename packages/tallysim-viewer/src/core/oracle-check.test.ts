@@ -129,6 +129,41 @@ describe('checkNoRoute — self-payment (a cycle back to the payer, never a leng
 		expect(result.maxFlow).toBeUndefined() // maxFlow(from, from) is 0 and meaningless; not consulted
 		expect(result.text).toBe('No loop found. The whole-network check finds no loop back to the payer that can carry 50.')
 	})
+
+	it('reports kind none with the loop wording when a cycle exists WITHIN the searched depth', () => {
+		// Directed cycle 0→1→2→0 (shortest loop 3); the search looked 5 deep, so depth is not the cause.
+		const network = networkOf(3, [directed(0, 1, 100), directed(1, 2, 100), directed(2, 0, 100)])
+		const result = checkNoRoute({ network, from: 0, to: 0, amount: 50, searchedDepth: 5 })
+		expect(result.kind).toBe('none')
+		expect(result.shortestHops).toBe(3)
+		expect(result.maxFlow).toBeUndefined()
+		expect(result.text).toBe('No loop found. The whole-network check says a loop back to the payer exists (3 hops) within the searched depth of 5 — the network could carry it, so the live search or an active fault, not the network, blocked it.')
+	})
+})
+
+describe('checkNoRoute — capacity-shortfall boundaries', () => {
+	it('reports capacity-shortfall with max-flow 0 when the recipient is unreachable (disconnected)', () => {
+		// Entity 2 has no tally at all: no path, and the max s→t flow between 0 and 2 is 0.
+		const network = networkOf(3, [edge(0, 1, 100)])
+		const result = checkNoRoute({ network, from: 0, to: 2, amount: 50, searchedDepth: 6 })
+		expect(result.kind).toBe('capacity-shortfall')
+		expect(result.maxFlow).toBe(0)
+		expect(result.text).toBe('No path found. The whole-network check says no path can carry 50 (max 0).')
+	})
+
+	it('reports kind none (not capacity-shortfall) when the aggregate max-flow exactly equals the amount', () => {
+		// Two parallel routes, each bottlenecked at 25: no single route carries 50, but max-flow is exactly 25+25=50.
+		const network = networkOf(4, [
+			edge(0, 1, 100),
+			edge(1, 3, 25),
+			edge(0, 2, 100),
+			edge(2, 3, 25),
+		])
+		const result = checkNoRoute({ network, from: 0, to: 3, amount: 50, searchedDepth: 6 })
+		expect(result.kind).toBe('none') // flow (50) is not < amount (50)
+		expect(result.maxFlow).toBe(50)
+		expect(result.shortestHops).toBeUndefined()
+	})
 })
 
 describe('checkNoRoute — amount/depth guards (never passed through to the oracle to throw)', () => {
