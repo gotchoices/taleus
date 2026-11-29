@@ -181,6 +181,6 @@ Saved networks and states need not load after the code changes; a setup regenera
 ## Not in scope
 
 - Multiple currencies (planned; a currency becomes an entity property and tallies gain a denomination).
-- Real networking or real Sereus strands; those belong to the Taleus-level integration tests.
+- Real networking or real Sereus strands; those belong to the Taleus-level integration tests. Later, a real device (a phone running the Taleus app) may join a simulated world as one entity through a gateway on the same transport and shared-tally seams, so a payment made in the app paints in the viewer.
 - A comparison UI; outputs are compared outside.
 - **Distributed simulation** (several servers, each running part of the population). Not built, but kept possible by these rules: entities interact only through the transport and the shared-tally store; all timing goes through one scheduler; commands address entities by id; metrics are per-entity counters that sum; events are ordered deterministically (time, sender, sequence). Then entities can be split across workers or servers under a coordinator that keeps the command API, the oracle and generation, with cross-server time kept safe by a lookahead bounded by the smallest cross-server delay. The test: one server and several produce byte-identical output.

@@ -1,4 +1,4 @@
-description: Run the Taleus app over a real Sereus cadre — each tally its own Optimystic-backed strand, persisted on the device and shared with a real counterparty by invitation — waiting on the phone-node bring-up moving into Sereus's React Native kit so Taleus need not copy it.
+description: Run the Taleus phone app over a real Sereus cadre (each tally its own Optimystic-backed strand on the device), once Sereus's React Native kit carries the phone-node bring-up. Deferred: the non-phone cadre work moved to feat-engine-cadre-cli.
 prereq: feat-engine-run-modes
 files: packages/taleus-model/src/engine/, packages/taleus-app/apps/mobile/src/data/config.ts, packages/taleus-app/apps/mobile/src/data/engine.ts, packages/taleus-core/src/api/types.ts
 difficulty: hard
@@ -41,25 +41,11 @@ code, so the six Taleus-registered scalars (`DayNumber`, `ValidDate`, `ValidDeno
   tested across a restart.
 - **Network-watch tags** on every tally table, for nodes running `strandReactivity`.
 
-## Remaining
+## Remaining (phone only; the rest moved to `feat-engine-cadre-cli`)
 
 - **Mode C in the app** (needs `@serfab/cadre-rn` with `/phone-node` and `/lifecycle`, merged to
   sereus master, not yet released): `createPhoneNode` with a `react-native-keychain` adapter for the
   secure store, the lifecycle runner, the tally sApp under `configure` (unsigned for now:
   `requireSignedSchemas: false`), `cadreStoreProvider` behind `config.ts`'s `USE_CADRE`, and
   `SessionStorage` over the app's storage (identity slot in the keychain).
-- **An acceptance that outlives `joinPatienceMs`.** When the inviter's side has not answered in time,
-  `join` fails; the party keeps asking and the strand is attached when it arrives, but the engine's
-  seating never ran. The model should keep the accepted invitation and take the seat when the strand
-  appears.
-- **Reads while the counterparty is offline** can fail (`BlockUnavailableError … cohort-unreachable`),
-  seen in the restart test while the invitee was down; the agent logs and carries on, but a screen
-  reading then would show an error. Related upstream: gotchoices/Optimystic#25.
-- **Reactivity on the phone node**: `strandReactivity: { enabled: true }` once Optimystic's
-  registration-burst issue is fixed (sereus docs/strands.md); the backstop poll stays until then.
-- **Partial commits.** A seating act spans several tables, each its own Optimystic collection, so it can
-  half-commit (`CoordinatorPartialCommitError`). The engine's read-before-write recovery covers a retry;
-  whether the engine should detect and finish a half-committed seating is open.
-- **A signed tally sApp** (`signSchema` with a Taleus author key, the signature shipped with the app),
-  so nodes need not relax schema signing.
 - **Verify** with two emulators, then two phones.
