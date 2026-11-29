@@ -99,8 +99,9 @@ export interface NoPathInfo {
 	/** The search depth the query ran to (from the header), so the UI can say how far it looked. */
 	searchedDepth: number
 	/**
-	 * The whole-network comparison ("…a path exists (5 hops) but the search depth was 4"). **Phase 2** runs the
-	 * oracle in the browser to fill this; this module never runs an oracle, so it is left undefined here.
+	 * The whole-network comparison ("…a path exists (5 hops) but the search depth was 4"). The caller fills this
+	 * after `deriveSteps` returns, from `core/oracle-check.ts` (`checkNoRoute`); this module never runs an oracle,
+	 * so it is left undefined here.
 	 */
 	comparison?: string
 }

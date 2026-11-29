@@ -343,10 +343,13 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	let pendingRebuild: RecordedSetup | undefined
 	/**
 	 * Memoised whole-network oracle comparison for the Paths area's no-path note (`ensureNoRouteComparison`): the
-	 * key's components (from/to/amount/depth/entityCount/tallyCount) are exactly what `checkNoRoute` depends on, so
-	 * a cache hit skips re-running Edmonds–Karp on every `onChange`/`renderStepArea`.
+	 * key (from/to/amount/depth) plus the network *reference* are exactly what `checkNoRoute` depends on, so a cache
+	 * hit skips re-running Edmonds–Karp on every `onChange`/`renderStepArea`. Keying on the network reference (not
+	 * its entity/tally counts) is collision-free: a regenerate swaps in a new `Network` object, so a fresh network
+	 * with the same counts but different topology never reuses a stale verdict.
 	 */
 	let noRouteComparisonKey: string | undefined
+	let noRouteComparisonNetwork: Network | undefined
 	let noRouteComparison: string | undefined
 
 	// ── DOM ──
@@ -1006,9 +1009,9 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	/**
 	 * Memoised whole-network oracle comparison for the Paths area's no-path note. The form fields are the source
 	 * of truth for the search just run (they are not mutated after a search — the `pick` handler is guarded to
-	 * `phase === 'ready'`), so reading them here still reflects that search. The key is exactly what `checkNoRoute`
-	 * depends on, so a cache hit skips re-running Edmonds–Karp (O(V·E²)) on every `onChange`/`renderStepArea` —
-	 * only a real change to the payment or network re-runs it.
+	 * `phase === 'ready'`), so reading them here still reflects that search. The key (payment fields) plus the
+	 * network reference are exactly what `checkNoRoute` depends on, so a cache hit skips re-running Edmonds–Karp
+	 * (O(V·E²)) on every `onChange`/`renderStepArea` — only a real change to the payment or network re-runs it.
 	 */
 	function ensureNoRouteComparison(network: Network): string | undefined {
 		const { from, to } = readPicked()
@@ -1017,10 +1020,11 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		}
 		const amount = readNum(amountField.input, 1)
 		const depth = readNum(depthField.input, 6)
-		const key = `${from}|${to}|${amount}|${depth}|${network.entityCount}|${network.tallies.length}`
-		if (key !== noRouteComparisonKey) {
+		const key = `${from}|${to}|${amount}|${depth}`
+		if (key !== noRouteComparisonKey || network !== noRouteComparisonNetwork) {
 			noRouteComparisonKey = key
-			// NOTE: Edmonds–Karp max-flow (inside checkNoRoute) runs here only on a cache-key change — never per frame.
+			noRouteComparisonNetwork = network
+			// NOTE: Edmonds–Karp max-flow (inside checkNoRoute) runs here only on a payment/network change — never per frame.
 			noRouteComparison = checkNoRoute({ network, from, to, amount, searchedDepth: depth }).text
 		}
 		return noRouteComparison
