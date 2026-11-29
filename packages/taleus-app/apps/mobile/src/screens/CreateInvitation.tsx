@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react'
 import { Pressable, Share, Text, TextInput, useWindowDimensions, View } from 'react-native'
 import QRCode from 'react-native-qrcode-svg'
 
-import { Action, Amount, Card, Chip, Failed, FormScroll, Input as LabelledInput, Loading, OpenableRow, PublisherNote, Row } from '../components'
+import { Action, Amount, Card, Chip, Explain, Failed, FormScroll, Input as LabelledInput, Loading, OpenableRow, PublisherNote, Row } from '../components'
 import {
 	DEFAULT_NOTICE_DAYS,
 	createInvitation,
@@ -130,13 +130,13 @@ export function CreateInvitation({ navigation }: Props): React.JSX.Element {
 
 	return (
 		<FormScroll style={styles.screen} contentContainerStyle={styles.content}>
-			<Text style={styles.caption}>{t('screens.create-invitation.no-recipient')}</Text>
+			<Explain concept="invitation" label={t('screens.create-invitation.about')} />
 
-			<Field label={t('screens.create-invitation.note-label')} note={t('screens.create-invitation.note-note')}>
+			<Field label={t('screens.create-invitation.note-label')}>
 				<Input value={note} onChangeText={setNote} placeholder={t('screens.create-invitation.note-placeholder')} />
 			</Field>
 
-			<Card footnote={t('screens.create-invitation.yours-only')}>
+			<Card title={t('screens.create-invitation.terms')} icon="document-text-outline" help={{ concept: 'invitation-terms' }}>
 				<Field label={t('screens.create-invitation.limit-label')}>
 					<Input value={limit} onChangeText={setLimit} keyboardType="numeric" />
 				</Field>
@@ -156,10 +156,7 @@ export function CreateInvitation({ navigation }: Props): React.JSX.Element {
 				/>
 			</Field>
 
-			<Field
-				label={t('screens.create-invitation.agreement-label')}
-				note={t('screens.create-invitation.agreement-note')}
-			>
+			<Field label={t('screens.create-invitation.agreement-label')}>
 				{agreements.length > 0 ? (
 					<Choices
 						options={agreements.map(a => ({ key: a.id, label: a.title }))}
@@ -173,6 +170,7 @@ export function CreateInvitation({ navigation }: Props): React.JSX.Element {
 					<Card>
 						<PublisherNote agreement={chosen} />
 						<OpenableRow
+							icon="book-outline"
 							onPress={() => navigation.navigate('Agreement', { agreementId: chosen.id })}
 							accessibilityLabel={t('screens.create-invitation.agreement-read')}
 						>
@@ -182,7 +180,7 @@ export function CreateInvitation({ navigation }: Props): React.JSX.Element {
 				) : null}
 			</Field>
 
-			<Card title={t('screens.create-invitation.other-title')} footnote={t('screens.create-invitation.other-note')}>
+			<Card title={t('screens.create-invitation.other-title')} icon="link-outline" help={{ concept: 'agreement-elsewhere' }}>
 				<LabelledInput
 					label={t('screens.create-invitation.other-label')}
 					value={link}
@@ -192,18 +190,19 @@ export function CreateInvitation({ navigation }: Props): React.JSX.Element {
 					keyboardType="url"
 				/>
 				{linkProblem ? <Text style={styles.error}>{linkProblem}</Text> : null}
-				<Action label={t('screens.create-invitation.other-look')} onPress={link.trim() ? () => void look() : undefined} secondary />
+				<Action label={t('screens.create-invitation.other-look')} icon="search-outline" onPress={link.trim() ? () => void look() : undefined} secondary />
 				{found ? (
 					<View style={styles.field}>
 						<Text style={styles.body}>{found.title}</Text>
 						<PublisherNote agreement={found} />
 						<OpenableRow
+							icon="book-outline"
 							onPress={() => navigation.navigate('Agreement', { agreementId: found.id })}
 							accessibilityLabel={t('screens.create-invitation.agreement-read')}
 						>
 							<Text style={styles.body}>{t('screens.create-invitation.agreement-read')}</Text>
 						</OpenableRow>
-						<Action label={t('screens.create-invitation.other-use')} onPress={() => void take('agreement')} />
+						<Action label={t('screens.create-invitation.other-use')} icon="checkmark" onPress={() => void take('agreement')} />
 						{found.standing?.publisherConfirms === 'yes' && found.standing.trust === 'none' ? (
 							<Action
 								label={t('screens.create-invitation.other-trust', { publisher: found.publisher })}
@@ -229,17 +228,18 @@ export function CreateInvitation({ navigation }: Props): React.JSX.Element {
 			    slow phone. Said, so a slow step does not read as a dead button. */}
 			<Action
 				label={making ? t('screens.create-invitation.making') : t('screens.create-invitation.share')}
+				icon="share-social-outline"
 				onPress={making ? undefined : () => void share()}
 			/>
 			{making ? <Text style={styles.caption}>{t('screens.create-invitation.making-note')}</Text> : null}
 
 			{outstanding.state === 'loading' ? (
-				<Card title={t('screens.create-invitation.outstanding-title')}>
-					<Text style={styles.caption}>{t('screens.create-invitation.outstanding-loading')}</Text>
+				<Card title={t('screens.create-invitation.outstanding-title')} icon="hourglass-outline">
+					<Text style={styles.meta}>{t('screens.create-invitation.outstanding-loading')}</Text>
 				</Card>
 			) : null}
 			{invitations.length > 0 ? (
-				<Card title={t('screens.create-invitation.outstanding-title')}>
+				<Card title={t('screens.create-invitation.outstanding-title')} icon="hourglass-outline">
 					{invitations.map(invitation =>
 						invitation.state === 'outstanding' ? (
 							// Still good: it can be shared again (story 01).
@@ -293,26 +293,26 @@ function ShareInvitation({ invitation, onDone }: { invitation: Invitation; onDon
 	}
 	return (
 		<FormScroll style={styles.screen} contentContainerStyle={styles.content}>
-			<Card title={t('screens.create-invitation.made-title')} footnote={t('screens.create-invitation.made-body')}>
+			<Card title={t('screens.create-invitation.made-title')} icon="checkmark-circle-outline" footnote={t('screens.create-invitation.made-body')}>
 				{invitation.note ? <Text style={styles.body}>{invitation.note}</Text> : null}
 				<Text style={styles.caption}>{t('screens.create-invitation.expires', { date: formatInstant(invitation.expires) })}</Text>
 			</Card>
 
-			<Card title={t('screens.create-invitation.in-person')} footnote={t('screens.create-invitation.in-person-note')}>
+			<Card title={t('screens.create-invitation.in-person')} icon="qr-code-outline" help={{ concept: 'invite-in-person' }}>
 				{/* Dark on white whatever the theme, with a quiet zone: what a camera needs. */}
 				<View style={styles.code} accessibilityLabel={t('screens.create-invitation.code-label')}>
 					<QRCode value={link} size={Math.min(width - spacing[3] * 6, 360)} ecl="L" quietZone={12} color="#000000" backgroundColor="#ffffff" />
 				</View>
 			</Card>
 
-			<Card title={t('screens.create-invitation.apart')} footnote={t('screens.create-invitation.apart-note')}>
-				<Action label={t('screens.create-invitation.send')} onPress={() => void send()} />
+			<Card title={t('screens.create-invitation.apart')} icon="send-outline" footnote={t('screens.create-invitation.apart-note')}>
+				<Action label={t('screens.create-invitation.send')} icon="share-social-outline" onPress={() => void send()} />
 				<Text style={styles.link} selectable numberOfLines={3}>
 					{link}
 				</Text>
 			</Card>
 
-			<Action label={t('screens.create-invitation.done')} onPress={onDone} secondary />
+			<Action label={t('screens.create-invitation.done')} icon="checkmark" onPress={onDone} secondary />
 		</FormScroll>
 	)
 }
@@ -392,6 +392,7 @@ const make = (tokens: Tokens) => ({
 	field: { gap: spacing[1] },
 	body: { ...typography.body, color: tokens.textPrimary },
 	caption: { ...typography.caption, color: tokens.textSecondary },
+	meta: { ...typography.small, color: tokens.textSecondary },
 	error: { ...typography.caption, color: tokens.negative },
 	link: { ...typography.small, color: tokens.textSecondary },
 	code: { alignItems: 'center' as const, backgroundColor: '#ffffff', borderRadius: spacing[1], padding: spacing[2] },

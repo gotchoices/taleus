@@ -53,10 +53,10 @@ describe('handing an invitation over (story 01 step 8, path D)', () => {
 	test('once made, it can be scanned in person or sent', async () => {
 		const send = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'sharedAction', activityType: undefined })
 		const view = await renderScreen(<CreateInvitation {...screenProps('CreateInvitation', undefined)} />)
-		await waitFor(() => expect(view.getByText('Share this invitation')).toBeTruthy())
+		await waitFor(() => expect(view.getByText('Share')).toBeTruthy())
 		fireEvent.changeText(view.getByLabelText('Sam, the bike'), 'Sam, the bike')
 		await waitFor(() => expect(view.getByLabelText('Sam, the bike').props.value).toBe('Sam, the bike'))
-		fireEvent.press(view.getByRole('button', { name: 'Share this invitation' }))
+		fireEvent.press(view.getByRole('button', { name: 'Share' }))
 
 		await waitFor(() => expect(view.getByTestId('qr-code')).toBeTruthy())
 		const link = view.getByTestId('qr-code').props.children as string

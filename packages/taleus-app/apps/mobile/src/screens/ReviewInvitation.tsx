@@ -48,12 +48,8 @@ export function ReviewInvitation({ route, navigation }: Props): React.JSX.Elemen
 	// Story 02 path C: expiry is a distinct screen with a way forward, not an error.
 	if (value.state === 'expired') {
 		return (
-			<Empty
-				title={t('screens.review-invitation.expired-title')}
-				body={t('screens.review-invitation.expired-body')}
-			>
-				<Action label={t('screens.review-invitation.expired-action')} />
-			</Empty>
+			// Asking for another happens between the two of them, outside the app: no button here.
+			<Empty title={t('screens.review-invitation.expired-title')} body={t('screens.review-invitation.expired-body')} />
 		)
 	}
 
@@ -98,7 +94,12 @@ export function ReviewInvitation({ route, navigation }: Props): React.JSX.Elemen
 				{t('screens.review-invitation.who', { name: inviterName(value) })}
 			</Text>
 
-			<Card footnote={t('screens.review-invitation.nothing-disclosed')}>
+			<Card
+				title={t('screens.review-invitation.their-terms')}
+				icon="document-text-outline"
+				help={{ concept: 'terms' }}
+				footnote={t('screens.review-invitation.nothing-disclosed')}
+			>
 				<Row
 					label={t('screens.review-invitation.their-limit')}
 					value={<Amount value={value.theirCreditLimit} unit={value.unit} />}
@@ -117,11 +118,12 @@ export function ReviewInvitation({ route, navigation }: Props): React.JSX.Elemen
 				/>
 			</Card>
 
-			<Card title={t('screens.review-invitation.agreement')} footnote={agreement.summary}>
+			<Card title={t('screens.review-invitation.agreement')} icon="reader-outline" help={{ concept: 'agreement' }} footnote={agreement.summary}>
 				<Text style={styles.body}>{agreement.title}</Text>
 				<PublisherNote agreement={agreement} />
 				{readable ? (
 					<OpenableRow
+						icon="book-outline"
 						onPress={() => navigation.navigate('Agreement', { agreementId: agreement.id })}
 						accessibilityLabel={t('screens.review-invitation.agreement-read')}
 					>
@@ -132,7 +134,7 @@ export function ReviewInvitation({ route, navigation }: Props): React.JSX.Elemen
 				)}
 			</Card>
 
-			<Card title={t('screens.review-invitation.about-you')}>
+			<Card title={t('screens.review-invitation.about-you')} icon="eye-outline" help={{ concept: 'disclosure' }}>
 				{value.asks.map(ask => (
 					<View key={ask.field} style={styles.field}>
 						<Text style={styles.body}>
@@ -153,7 +155,7 @@ export function ReviewInvitation({ route, navigation }: Props): React.JSX.Elemen
 				))}
 			</Card>
 
-			<Card footnote={t('screens.review-invitation.zero-is-fine')}>
+			<Card title={t('screens.review-invitation.your-terms-title')} icon="create-outline" help={{ concept: 'review-your-terms' }}>
 				<View style={styles.field}>
 					<Text style={styles.body}>{t('screens.review-invitation.your-terms')}</Text>
 					<Input label={t('screens.review-invitation.your-terms')} value={limit} onChangeText={setLimit} keyboardType="numeric" />
@@ -168,7 +170,7 @@ export function ReviewInvitation({ route, navigation }: Props): React.JSX.Elemen
 				{t('screens.create-invitation.expires', { date: formatInstant(value.expires) })}
 			</Text>
 			{askTrust ? (
-				<Card title={t('screens.review-invitation.trust-title')} footnote={t('screens.review-invitation.trust-note')}>
+				<Card title={t('screens.review-invitation.trust-title')} icon="ribbon-outline" help={{ concept: 'review-trust' }}>
 					<Options<TrustChoice>
 						options={[
 							{ value: 'neither', label: t('screens.review-invitation.trust-neither') },
@@ -192,6 +194,7 @@ export function ReviewInvitation({ route, navigation }: Props): React.JSX.Elemen
 			{problem ? <Text style={styles.warn}>{problem}</Text> : null}
 			<Action
 				label={t('screens.review-invitation.accept')}
+				icon="checkmark"
 				onPress={name && readable && !busy ? () => void respond('accept') : undefined}
 			/>
 			{busy ? (
@@ -201,7 +204,7 @@ export function ReviewInvitation({ route, navigation }: Props): React.JSX.Elemen
 			) : name ? null : (
 				<Text style={styles.caption}>{t('screens.review-invitation.name-needed')}</Text>
 			)}
-			<Action label={t('screens.review-invitation.refuse')} onPress={busy ? undefined : () => void respond('refuse')} secondary />
+			<Action label={t('screens.review-invitation.refuse')} icon="close" onPress={busy ? undefined : () => void respond('refuse')} secondary />
 		</FormScroll>
 	)
 }

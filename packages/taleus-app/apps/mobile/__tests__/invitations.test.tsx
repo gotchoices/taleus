@@ -86,12 +86,14 @@ test('an expired invitation is explained, with a way forward — not an error', 
 		<ReviewInvitation {...screenProps('ReviewInvitation', { token: 'inv:jan-bike-7c1' })} />,
 	)
 	await waitFor(() => expect(view.getByText('This invitation has expired')).toBeTruthy())
-	expect(view.getByText('Ask for another')).toBeTruthy()
+	// The way forward is between the two of them, so it is said, not offered as a dead button.
+	expect(view.getByText(/You can ask them for another/)).toBeTruthy()
+	expect(view.queryByRole('button')).toBeNull()
 })
 
 test('the unit is chosen at invitation time and the party is warned it is permanent', async () => {
 	const view = await renderScreen(<CreateInvitation {...screenProps('CreateInvitation', undefined)} />)
-	await waitFor(() => expect(view.getByText('What does this tally count in?')).toBeTruthy())
+	await waitFor(() => expect(view.getByText('Unit')).toBeTruthy())
 	expect(view.getByText('This cannot be changed once the tally exists.')).toBeTruthy()
 	expect(view.getByLabelText('USD')).toBeTruthy()
 	expect(view.getByLabelText('CHIP')).toBeTruthy()

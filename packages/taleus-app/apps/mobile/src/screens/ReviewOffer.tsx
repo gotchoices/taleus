@@ -80,7 +80,7 @@ export function ReviewOffer({ route, navigation }: Props): React.JSX.Element {
 			<Text style={styles.lead}>{t('screens.review-offer.who', { name })}</Text>
 
 			{/* Step 3: exactly what changed, before the terms themselves. */}
-			<Card title={t('screens.review-offer.changed-title')}>
+			<Card title={t('screens.review-offer.changed-title')} icon="git-compare-outline">
 				{value.changes.length === 0 ? (
 					<Text style={styles.caption}>{t('screens.review-offer.changed-none')}</Text>
 				) : (
@@ -98,6 +98,8 @@ export function ReviewOffer({ route, navigation }: Props): React.JSX.Element {
 
 			<Card
 				title={t('screens.review-offer.proposed-title')}
+				icon="document-text-outline"
+				help={{ concept: 'terms' }}
 				footnote={
 					value.inForce
 						? t('screens.review-offer.in-force-note')
@@ -125,11 +127,12 @@ export function ReviewOffer({ route, navigation }: Props): React.JSX.Element {
 			</Card>
 
 			{/* What the terms are arguments to, and who stands behind it (stories 03, 08). */}
-			<Card title={t('screens.review-offer.agreement-title')}>
+			<Card title={t('screens.review-offer.agreement-title')} icon="reader-outline" help={{ concept: 'agreement' }}>
 				<Text style={styles.body}>{value.agreement.title}</Text>
 				<PublisherNote agreement={value.agreement} />
 				{readable ? (
 					<OpenableRow
+						icon="book-outline"
 						onPress={() => navigation.navigate('Agreement', { agreementId: value.agreement.id, tallyId })}
 						accessibilityLabel={t('screens.review-offer.agreement-read')}
 					>
@@ -146,11 +149,12 @@ export function ReviewOffer({ route, navigation }: Props): React.JSX.Element {
 				</Text>
 			) : null}
 
-			<Action label={t('screens.review-offer.accept')} onPress={readable ? () => void send('accept') : undefined} />
+			<Action label={t('screens.review-offer.accept')} icon="checkmark" onPress={readable ? () => void send('accept') : undefined} />
 
 			<Card
 				title={t('screens.review-offer.counter-title')}
-				footnote={t('screens.review-offer.counter-note', { name })}
+				icon="swap-horizontal-outline"
+				help={{ concept: 'offer-counter', text: t('help.offer-counter', { name }) }}
 			>
 				<View style={styles.field}>
 					<Text style={styles.body}>{t('screens.review-offer.counter-mine-limit')}</Text>
@@ -174,6 +178,7 @@ export function ReviewOffer({ route, navigation }: Props): React.JSX.Element {
 				</View>
 				<Action
 					label={t('screens.review-offer.counter-send')}
+					icon="send-outline"
 					onPress={() => void send('counter')}
 					secondary
 				/>
