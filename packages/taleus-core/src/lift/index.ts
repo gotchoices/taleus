@@ -6,6 +6,11 @@ export {
 } from './contract-policy.js'
 export { convertBoundary, type ConversionBoundary } from './convert.js'
 export {
+	defaultVoterPolicy,
+	VoterPolicy,
+	type VoterPolicyOptions,
+} from './voter-policy.js'
+export {
 	buildCommsTerms,
 	buildLiftTerms,
 	resolveBoundaryQuote,

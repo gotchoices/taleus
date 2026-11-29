@@ -58,6 +58,13 @@ export interface TallynetConsensusAdapterDeps {
 	 * The originator's OWN consensus node. In-memory tests pull it from the harness
 	 * (`net.consensusNode(name)`); production builds it from the same deps `InMemoryNetwork.buildConsensusNode`
 	 * uses, with a no-op hold (SEAM 3). Its `TPayload` is {@link TrxPayload}, matching the stashed plan's.
+	 *
+	 * NOTE: no production `ConsensusNode` builder exists in taleus-core yet (only the `tallynet/testing`
+	 * harness builds one). When that builder is created, its `resource` is `VoterPolicy.resource(noOpHold)`
+	 * (`src/lift/voter-policy.ts`) — the host voter-set gate that signs `NP` on a refused set. That is the
+	 * one voter-policy seam still unwired in production; the discovery half is wired on the adapter
+	 * (`discovery-adapter.ts` hooks + `scorePlan`), and the resource is proven by injecting it through the
+	 * harness `resourceFor` (`voter-policy.test.ts`).
 	 */
 	node: ConsensusNode<WireTerms, TrxPayload>
 	/**

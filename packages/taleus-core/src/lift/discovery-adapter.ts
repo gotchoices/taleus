@@ -105,9 +105,23 @@ export interface TallynetDiscoveryAdapterDeps<TPayload> {
 	/**
 	 * Originator plan scorer. Default: TallyNet's `defaultScorePlan` (fewer voters, then shorter path).
 	 * NOTE: the final cheapest-source-cost choice still happens in Taleus's `selectRoute` over the
-	 * returned candidates — this only ranks what the bounded search returns.
+	 * returned candidates — this only ranks what the bounded search returns. A node's voter policy passes
+	 * its `scorePlan` here (a refused set scores `-Infinity`, dropping that route).
 	 */
 	scorePlan?: ScorePlan<WireTerms, TPayload>
+	/**
+	 * Discovery-time proposal gate (host policy): refuse a search whose `method`/`liftContract` this node
+	 * will not honour, up front, rather than relay one it will later decline at promise time. `false` ⇒
+	 * this node answers no-plans/no-reentrance. A node's voter policy passes its `acceptsQuery` here.
+	 * Default (omitted): accept every query ({@link defaultHooks}).
+	 */
+	acceptsQuery?: (query: UniQuery<WireTerms>) => boolean
+	/**
+	 * Return-trip voter-set hook: fold in the `V`-only voters this node nominates, or return `undefined`
+	 * to drop a plan whose partial voter set it refuses (a thin or stacked set). A node's voter policy
+	 * passes its `negotiatePlan` here. Default (omitted): identity — accept every plan unchanged.
+	 */
+	negotiatePlan?: (plan: Plan<WireTerms, TPayload>) => Plan<WireTerms, TPayload> | undefined
 	/**
 	 * Tuning merged over TallyNet's originator/participant defaults. If it carries a non-default
 	 * `method` or `maxDepth`, pass it so the stashed {@link UniQuery} mirrors the node's effective query.
@@ -163,6 +177,8 @@ export class TallynetDiscoveryAdapter<TPayload = unknown> implements DiscoveryEn
 		const hooks: DiscoveryHooks<WireTerms, TPayload> = {
 			...defaultHooks<WireTerms, TPayload>(),
 			negotiateIntent: (ctx) => this.negotiateIntent(ctx),
+			...(deps.acceptsQuery ? { acceptsQuery: deps.acceptsQuery } : {}),
+			...(deps.negotiatePlan ? { negotiatePlan: deps.negotiatePlan } : {}),
 		}
 		this.node = new DiscoveryNode<WireTerms, TPayload>({
 			nodeId: deps.nodeId,
