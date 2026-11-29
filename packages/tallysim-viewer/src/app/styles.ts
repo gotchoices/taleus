@@ -696,6 +696,53 @@ html, body, #app {
 	padding: 0.05rem 0.1rem;
 }
 
+/* ── Live-run active-faults list (ux.md § Faults: one row per injected fault + a remove button, in the build panel) ── */
+.tsv-live-faults {
+	display: flex;
+	flex-direction: column;
+	gap: 0.2rem;
+	margin-top: 0.25rem;
+}
+
+.tsv-live-faults-list {
+	display: flex;
+	flex-direction: column;
+	gap: 0.15rem;
+}
+
+.tsv-live-fault {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.4rem;
+	font-size: 0.8rem;
+	font-variant-numeric: tabular-nums;
+}
+
+.tsv-live-fault-label {
+	color: var(--tsv-text);
+}
+
+#tsv-app button.tsv-live-fault-remove {
+	padding: 0 0.3rem;
+	line-height: 1.4;
+	font-size: 0.75rem;
+	color: var(--tsv-text-secondary);
+}
+
+/* ── Inspector fault group (ux.md § Faults: "Make this entity" / "Cut or slow this link"; live runs only) ── */
+.tsv-inspector-faults {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.3rem;
+	margin-top: 0.15rem;
+}
+
+#tsv-app button.tsv-inspector-fault {
+	font-size: 0.8rem;
+	padding: 0.2rem 0.4rem;
+}
+
 /* ── Live-service connection indicator (top bar) ── */
 .tsv-conn {
 	font-size: 0.78rem;

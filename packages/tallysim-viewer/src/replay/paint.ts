@@ -141,6 +141,10 @@ export interface PaintInput {
 	consensus?: ConsensusState
 	/** The playback head time, for the void-flash window (`currentTime − settledTime ≤ VOID_FLASH_MS`). */
 	currentTime?: number
+	/** Entities carrying an injected fault — take the red `fault` ring (outranks offline/slow; payer/recipient win). */
+	faultedEntities?: ReadonlySet<number>
+	/** Tallies carrying an injected link fault (`cut-link`/`slow-link`) — their edge is coloured red. */
+	faultedTallies?: ReadonlySet<number>
 }
 
 /** A route to isolate, as entity ids and the tally indices its links traverse (from `routes.ts`). */
@@ -374,6 +378,14 @@ function spreadOverlay(input: PaintInput): ReplayOverlay {
 	// layer's isolate suppression.
 	applyRolesAndBadges(nodes, input)
 
+	// Faulted link edges (`cut-link`/`slow-link`) read red (live faults), merged over any hop/pruned style on the
+	// same tally. A dropped cut-link stays red (it is never promised/committed); a slow-link still on the committed
+	// route is later overwritten by the consensus layer's committed colour — acceptable (committed is the better read).
+	for (const tally of input.faultedTallies ?? []) {
+		const key = edgeKeyForTally(tally)
+		edges.set(key, { ...edges.get(key), color: palette.voidFlash, note: 'faulted', touched: true })
+	}
+
 	return { nodes, edges }
 }
 
@@ -454,11 +466,15 @@ function computeRings(input: PaintInput): Map<number, NodeRing> {
 		rings.set(id, 'offline')
 	}
 	if (consensus !== undefined) {
-		// `fault` = equivocators: the only "bad actor"-ish signal a phase-1 sample trace carries. A dedicated
-		// injected-fault channel is backlog (`tallysim-viewer-hostile-markers`).
+		// `fault` = equivocators: a "bad actor" signal a consensus trace carries on its own.
 		for (const id of consensus.equivocators) {
 			rings.set(id, 'fault')
 		}
+	}
+	// Injected-fault entities (live faults) take the same red `fault` ring, at the same precedence level as
+	// equivocators (after offline/slow, before recipient/payer) — a faulted payer/recipient still shows its own ring.
+	for (const id of input.faultedEntities ?? []) {
+		rings.set(id, 'fault')
 	}
 	if (input.recipient !== undefined) {
 		rings.set(input.recipient, 'recipient')

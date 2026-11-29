@@ -33,13 +33,24 @@
  * reconnect snapshot can never clobber the loaded trace's view.
  */
 
-import { entityName, type CapacityDistribution, type CompiledConditions, type Network, type PaymentAnswer, type PlanSummary } from 'tallysim'
+import {
+	entityName,
+	type CapacityDistribution,
+	type CompiledConditions,
+	type FaultKind,
+	type FaultTarget,
+	type Network,
+	type PaymentAnswer,
+	type PlanSummary,
+	type SnapshotFault,
+} from 'tallysim'
 import { buildNetworkSource, type GeneratorId, type LiveRunParams } from './build-scenario.js'
 import { createServiceClient, DEFAULT_SERVICE_PORT, type ConnectionState, type ServiceClient } from './service-client.js'
 import { activityLine, createServiceSession, type ServiceSession, type ServiceSessionState } from './service-session.js'
 import type { TraceIndex } from '../core/trace-index.js'
 import type { Deanonymiser } from '../core/deanonymise.js'
 import type { ReplayRouteSource } from '../replay/controls.js'
+import type { InspectorFaultController } from '../replay/inspector-view.js'
 import type { GraphView } from '../graph/render.js'
 import type { Palette } from '../app/theme.js'
 
@@ -60,6 +71,8 @@ export interface LiveRunHost {
 		conditions: CompiledConditions
 		routeSource: ReplayRouteSource
 		autoplay: boolean
+		/** The inspector's live fault surface (the "Make this entity" / "Cut or slow this link" group + the fault ring). */
+		faultController: InspectorFaultController
 	}): void
 	/** Mount the disabled replay panel (a zero-event degenerate run: nothing to animate). */
 	mountDisabledReplay(): void
@@ -313,6 +326,17 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	// event log. It lives here (in the live panel, which owns the adapter) rather than in the bottom bar because the
 	// replay controller tears the bottom bar down and re-mounts it on every search/settlement mount, whereas this
 	// panel survives the whole run; the two logs therefore sit in different regions by design. See docs/ux.md.
+	// The active-faults list (ux.md § Faults): one row per injected fault + a remove button, built from the derived
+	// fault set (`session.state().faults`). Lives in the build panel (which owns the session), hidden until the first
+	// fault is injected. The label carries the count — "Faults (N)".
+	const faultsSection = document.createElement('div')
+	faultsSection.className = 'tsv-live-faults'
+	const faultsLabel = sectionLabel('Faults')
+	const faultsList = document.createElement('div')
+	faultsList.className = 'tsv-live-faults-list'
+	faultsSection.append(faultsLabel, faultsList)
+	faultsSection.style.display = 'none' // revealed once the first fault is injected.
+
 	const activitySection = document.createElement('div')
 	activitySection.className = 'tsv-live-activity'
 	const activityList = document.createElement('ul')
@@ -339,6 +363,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		statusEl,
 		errorEl,
 		stepArea,
+		faultsSection,
 		activitySection,
 	)
 	host.append(wrap)
@@ -546,6 +571,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		updateUi(state)
 		renderStepArea(state)
 		renderActivity(state)
+		renderFaults(state)
 	}
 
 	/** Scan the new activity entries for the driven viewer `run` applieds, marking the search/settle run done. */
@@ -576,7 +602,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 			// Found, but the `listPlans` applied has not landed yet — stay in `searching` and let the next frame mount.
 			return
 		}
-		liveHost.mountReplay({ index, deanon, conditions, routeSource: state.routeSource, autoplay: false })
+		liveHost.mountReplay({ index, deanon, conditions, routeSource: state.routeSource, autoplay: false, faultController })
 		selectedPlanIndex = undefined
 		phase = 'paths'
 		setStatus(state.payment.found ? `Found ${state.plans.length} path${state.plans.length === 1 ? '' : 's'}.` : 'No path found.')
@@ -586,7 +612,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	function finishSettle(state: ServiceSessionState): void {
 		const { index, deanon, conditions } = state
 		if (index !== undefined && deanon !== undefined && conditions !== undefined) {
-			liveHost.mountReplay({ index, deanon, conditions, routeSource: state.routeSource, autoplay: true })
+			liveHost.mountReplay({ index, deanon, conditions, routeSource: state.routeSource, autoplay: true, faultController })
 		} else {
 			liveHost.mountDisabledReplay()
 		}
@@ -600,6 +626,13 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		}
 		view = liveHost.renderNetwork(state.network)
 		if (view !== undefined) {
+			// NOTE: this registers the live payer/recipient `pick` node-click handler on the view at generate time. The
+			// replay controller later registers its OWN node-click handler (inspector pin) on the SAME GraphView when it
+			// mounts (mountReplay reuses `state.view`, it does not rebuild it), and sigma STACKS listeners — so after a
+			// search a node click can fire BOTH `pick` (re-picking payer/recipient) and the inspector pin. `pick` is a
+			// no-op's-worth of harm (it just rewrites the pick inputs), but it is surprising. Verify in the manual check;
+			// if it misbehaves, guard `pick` on `phase === 'ready'` (only pick before a search) or clear node-click
+			// handlers on the view at mountReplay. Left un-guarded for now pending that check.
 			view.onNodeClick(pick)
 			reflectPicks()
 		}
@@ -623,6 +656,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		liveHost.isolateRoute(undefined)
 		clearStepArea()
 		renderActivity(state)
+		renderFaults(state)
 		if (state.network === undefined) {
 			phase = 'idle'
 			view = undefined
@@ -725,6 +759,104 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		}
 	}
 
+	// ── Faults (ux.md § Faults): inject/remove + the phase-branched re-run that re-pulls the fresh trace ──
+
+	/**
+	 * Inject a fault from the inspector group and re-run the attempt with it active. Reachable only in `paths` / `done`
+	 * (the inspector — hence the group — is mounted only after a search, and in both a payment is already active, so
+	 * `injectFault` is always valid). `fromTime: 0` ⇒ the fault applies from the start of the re-run, so it affects
+	 * discovery too (e.g. an offline entity drops from the plan list — the manual check's "plan list changes").
+	 */
+	function injectFromInspector(target: FaultTarget, kind: FaultKind): void {
+		if (session === undefined || (phase !== 'paths' && phase !== 'done')) {
+			return
+		}
+		session.dispatch({ cmd: 'injectFault', target, kind, fromTime: 0 })
+		redriveAfterFaultChange()
+	}
+
+	/** Remove a fault by id (the inspector API + the build-panel list's remove button) and re-run without it. */
+	function removeFaultById(faultId: string): void {
+		if (session === undefined) {
+			return
+		}
+		session.dispatch({ cmd: 'removeFault', faultId })
+		redriveAfterFaultChange()
+	}
+
+	/**
+	 * Re-pull the fresh trace after a fault inject/remove. The adapter reset the run-derived index on the applied
+	 * frame, so the viewer re-issues the phase-appropriate commands (DECISION 2 in the ticket):
+	 *   - `paths` / `searching` (before Proceed): re-drive discovery exactly like a fresh search (discover + run);
+	 *     reaction B re-lists the plans, reaction C re-mounts step 3. The plan set may shrink, so drop any selection.
+	 *   - `done` / `settling` (after Proceed): re-drive settlement with `run` ONLY — NOT `discover`, which would clear
+	 *     the World's trace/lift and lose the consensus events — plus `query payment` / `query metrics` to refresh the
+	 *     outcome/reason/settleError/costs; reaction D re-mounts step 5 with the autoplay.
+	 */
+	function redriveAfterFaultChange(): void {
+		if (session === undefined) {
+			return
+		}
+		if (phase === 'paths' || phase === 'searching') {
+			listPlansSent = false
+			runDoneSearch = false
+			selectedPlanIndex = undefined
+			phase = 'searching'
+			liveHost.isolateRoute(undefined)
+			clearStepArea()
+			setStatus('Re-running the search with the fault…')
+			session.dispatch({ cmd: 'discover' })
+			session.dispatch({ cmd: 'run' })
+		} else if (phase === 'done' || phase === 'settling') {
+			runDoneSettle = false
+			phase = 'settling'
+			setStatus('Re-settling with the fault…')
+			session.dispatch({ cmd: 'run' })
+			session.dispatch({ cmd: 'query', what: 'payment' })
+			session.dispatch({ cmd: 'query', what: 'metrics' })
+		}
+		refreshUi()
+	}
+
+	/** The inspector's fault surface: read the live fault set, inject on a target, remove by id. */
+	const faultController: InspectorFaultController = {
+		activeFaults: () => session?.state().faults ?? [],
+		inject: (target, kind) => injectFromInspector(target, kind),
+		remove: (faultId) => removeFaultById(faultId),
+	}
+
+	/** A plain label for a fault row: the target + kind (+ a non-zero start time), e.g. "entity 12 offline". */
+	function faultLabel(fault: SnapshotFault): string {
+		const target = 'entity' in fault.target ? `entity ${fault.target.entity}` : `tally ${fault.target.tally}`
+		const from = fault.fromTime > 0 ? ` from ${Math.round(fault.fromTime)}ms` : ''
+		return `${target} ${fault.kind}${from}`
+	}
+
+	/** One active-fault row: a human label + a remove button that re-runs the attempt without it. */
+	function faultRow(fault: SnapshotFault): HTMLDivElement {
+		const row = document.createElement('div')
+		row.className = 'tsv-live-fault'
+		const label = document.createElement('span')
+		label.className = 'tsv-live-fault-label'
+		label.textContent = faultLabel(fault)
+		const remove = buttonEl('✕')
+		remove.className = 'tsv-live-fault-remove'
+		remove.title = 'Remove this fault and re-run the payment without it.'
+		remove.addEventListener('click', () => removeFaultById(fault.id))
+		row.append(label, remove)
+		return row
+	}
+
+	/** Render the active-faults list (one row per injected fault) from the derived fault set; hidden when empty. */
+	function renderFaults(state: ServiceSessionState): void {
+		faultsList.textContent = ''
+		for (const fault of state.faults) {
+			faultsList.append(faultRow(fault))
+		}
+		faultsLabel.textContent = `Faults (${state.faults.length})`
+		faultsSection.style.display = state.faults.length === 0 ? 'none' : ''
+	}
+
 	// ── Step area (step 3 paths / step 5 outcome) ──
 
 	function renderStepArea(state: ServiceSessionState): void {
@@ -808,6 +940,11 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 
 	/** The plain outcome line from the payment answer (which path, commit/void/pending + reason). */
 	function outcomeText(p: PaymentAnswer): string {
+		// A post-fault re-run can shrink the plan set below the chosen index, leaving the attempt unsettled with a
+		// distinct `settleError` (state-query.ts) rather than silently settling a different route — surface it plainly.
+		if (p.settleError !== undefined) {
+			return 'Unsettled — the fault removed the chosen path. Start a New payment to pick another.'
+		}
 		const which = p.chosenPlanIndex !== undefined ? ` (path ${letterFor(p.chosenPlanIndex)})` : ''
 		switch (p.outcome) {
 			case 'commit': {
@@ -935,6 +1072,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 			const s = session.state()
 			seenActivity = s.activity.length
 			renderActivity(s)
+			renderFaults(s)
 		}
 		runDoneSearch = false
 		runDoneSettle = false

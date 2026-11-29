@@ -19,6 +19,7 @@
  * `setPalette` needs no inspector repaint.
  */
 
+import type { FaultKind, FaultTarget, SnapshotFault } from 'tallysim'
 import type {
 	EntityRole,
 	EntityTallyRow,
@@ -37,21 +38,65 @@ export interface InspectorCallbacks {
 }
 
 /**
+ * The live-run fault surface the inspector's "Make this entity" / "Cut or slow this link" group drives. Present
+ * **only** in a live run (a running simulation service behind the panel); a loaded trace file / the disabled panel
+ * passes none, so the fault group is omitted (never a row of dead buttons). `inject` injects a timed fault and
+ * re-runs the attempt with it active; `remove` drops one by id and re-runs; `activeFaults` is the current set (for
+ * the red fault ring / faulted-edge feed). Implemented in `live/controls.ts` over the service session.
+ */
+export interface InspectorFaultController {
+	/** The faults active on the current attempt (for the fault ring + the build-panel list). */
+	activeFaults(): readonly SnapshotFault[]
+	/** Inject a fault on `target` of kind `kind` and re-run the attempt with it active. */
+	inject(target: FaultTarget, kind: FaultKind): void
+	/** Remove the fault with `faultId` and re-run the attempt without it. */
+	remove(faultId: string): void
+}
+
+/** One entity/tally fault kind the viewer exposes, with its button label + hint (ux.md § Faults). */
+interface FaultChoice {
+	kind: FaultKind
+	label: string
+	title: string
+}
+
+/**
+ * The entity fault kinds the viewer drives live — the model's "break it" set it can actually inject here (ux.md §
+ * Faults). The phase-5 kinds (`non-relay`, entity-wide `slow`, equivocate/forged) are deliberately NOT offered.
+ */
+const ENTITY_FAULT_KINDS: readonly FaultChoice[] = [
+	{ kind: 'offline', label: 'Go offline', title: 'Take this entity offline (both its links drop) and re-run the payment.' },
+	{ kind: 'refuse', label: 'Refuse', title: 'Make this entity refuse to promise (the lift voids) and re-run the payment.' },
+	{ kind: 'vote-void', label: 'Vote void', title: 'Make this entity vote no-commit and re-run the payment.' },
+]
+
+/** The tally (link) fault kinds (ux.md § Faults): cut or slow the one link. */
+const TALLY_FAULT_KINDS: readonly FaultChoice[] = [
+	{ kind: 'cut-link', label: 'Cut this link', title: 'Drop this tally’s link and re-run the payment.' },
+	{ kind: 'slow-link', label: 'Slow this link', title: 'Make this tally’s link slow and re-run the payment.' },
+]
+
+/**
  * Render `content` into `host`, clearing whatever was there. `undefined` content is the neutral empty state
  * ("nothing pinned"), never a half-built panel. Pure DOM — repeated calls rebuild rather than append, so a
  * per-frame re-derive never stacks rows.
  */
-export function renderInspectorContent(host: HTMLElement, content: InspectorContent | undefined, cb: InspectorCallbacks): void {
+export function renderInspectorContent(
+	host: HTMLElement,
+	content: InspectorContent | undefined,
+	cb: InspectorCallbacks,
+	faultController?: InspectorFaultController,
+): void {
 	host.textContent = ''
 	if (content === undefined) {
 		host.append(emptyState())
 		return
 	}
 	if (content.kind === 'entity') {
-		renderEntity(host, content, cb)
+		renderEntity(host, content, cb, faultController)
 		return
 	}
-	renderTally(host, content, cb)
+	renderTally(host, content, cb, faultController)
 }
 
 /** Format a credit limit / capacity: `Infinity` as `∞`, every finite number as-is (matches `render.ts`'s `formatCapacity`). */
@@ -67,7 +112,7 @@ function emptyState(): HTMLElement {
 // ── Entity ──────────────────────────────────────────────────────────────────────────────────────────
 
 /** Render a pinned entity: what it is, its Balances rows, its role, and its timed what-happened list. */
-function renderEntity(host: HTMLElement, content: InspectorEntityContent, cb: InspectorCallbacks): void {
+function renderEntity(host: HTMLElement, content: InspectorEntityContent, cb: InspectorCallbacks, faultController?: InspectorFaultController): void {
 	host.append(headerDiv(`Entity ${content.id}`))
 
 	const whatItIs = section()
@@ -87,8 +132,33 @@ function renderEntity(host: HTMLElement, content: InspectorEntityContent, cb: In
 	if (content.events.length > 0) {
 		host.append(whatHappenedSection(content.events, cb))
 	}
-	// ux.md allows a disabled "Make this entity" fault group or omission; phase-1 omits it (no faults until the
-	// later fault phase), so a reader never meets a row of dead, un-wired buttons.
+	// The "Make this entity" fault group (ux.md § Faults). Rendered ONLY in a live run (a fault controller present);
+	// a loaded trace / the disabled panel passes none and the group is omitted, so a reader never meets dead buttons.
+	if (faultController !== undefined) {
+		host.append(faultGroup('Make this entity', ENTITY_FAULT_KINDS, { entity: content.id }, faultController))
+	}
+}
+
+/**
+ * The "Make this entity" / "Cut or slow this link" fault group: one button per valid kind. A click injects the
+ * fault and re-runs the attempt (the live panel owns the phase-branched re-drive). Rendered only when live.
+ */
+function faultGroup(title: string, kinds: readonly FaultChoice[], target: FaultTarget, fc: InspectorFaultController): HTMLElement {
+	const box = section(title)
+	const row = document.createElement('div')
+	row.className = 'tsv-inspector-faults'
+	for (const choice of kinds) {
+		const button = document.createElement('button')
+		button.className = 'tsv-inspector-fault'
+		button.textContent = choice.label
+		button.title = choice.title
+		button.addEventListener('click', () => {
+			fc.inject(target, choice.kind)
+		})
+		row.append(button)
+	}
+	box.append(row)
+	return box
 }
 
 /** The Balances section: a net-balance line when carried, then one clickable row per tally the entity holds. */
@@ -174,7 +244,7 @@ function eventButton(line: InspectorEventLine, cb: InspectorCallbacks): HTMLButt
 // ── Tally ───────────────────────────────────────────────────────────────────────────────────────────
 
 /** Render a pinned tally: its static facts (partners + limits), then its state in this payment. */
-function renderTally(host: HTMLElement, content: InspectorTallyContent, _cb: InspectorCallbacks): void {
+function renderTally(host: HTMLElement, content: InspectorTallyContent, _cb: InspectorCallbacks, faultController?: InspectorFaultController): void {
 	const facts = content.facts
 	host.append(headerDiv(`Tally ${facts.tally}`))
 
@@ -194,6 +264,10 @@ function renderTally(host: HTMLElement, content: InspectorTallyContent, _cb: Ins
 	const payment = tallyPaymentSection(content)
 	if (payment !== undefined) {
 		host.append(payment)
+	}
+	// The "Cut or slow this link" fault group — live-run only (see the entity group's note).
+	if (faultController !== undefined) {
+		host.append(faultGroup('Cut or slow this link', TALLY_FAULT_KINDS, { tally: facts.tally }, faultController))
 	}
 }
 

@@ -253,7 +253,12 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 		}
 	}
 
-	/** Reset every run-derived field (a new attempt or a fresh snapshot). Does NOT touch the network. */
+	/**
+	 * Reset every run-derived field (a new attempt, a post-fault re-run, or a fresh snapshot). Does NOT touch the
+	 * network, the accumulated fault set, or the active payment, and — crucially — does NOT clear the provenance FIFOs:
+	 * a post-fault re-run (injectFault/removeFault applied) calls this to rebuild the index, and must keep a still-queued
+	 * inject/remove's provenance alive. Only a reconnect (receiveSnapshot) genuinely abandons in-flight commands.
+	 */
 	function resetAttempt(): void {
 		sessionCode = undefined
 		index = undefined
@@ -263,8 +268,6 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 		routeInputs = []
 		metrics = undefined
 		stepError = undefined
-		pendingInjects.length = 0
-		pendingRemovals.length = 0
 	}
 
 	/** The header scenario's network source: the captured `generate` recipe, else the materialised network (`load`). */
@@ -331,6 +334,10 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 	function receiveSnapshot(snapshot: WorldSnapshot): void {
 		// A snapshot (attach OR reconnect) is a full reset: render from it, never assume an empty world.
 		resetAttempt()
+		// A reconnect genuinely abandons any in-flight viewer inject/remove, so clear the provenance FIFOs HERE (not in
+		// resetAttempt, which a post-fault re-run also calls — a re-run must keep a still-queued command's provenance).
+		pendingInjects.length = 0
+		pendingRemovals.length = 0
 		generateSource = undefined
 		queryParams = undefined
 		awaitingNetwork = false
@@ -413,26 +420,31 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 				break
 			}
 			case 'injectFault': {
-				// NOTE: a successful inject/remove makes the service re-run the attempt (a NEW trace, usually the same
-				// sessionCode), but the already-built index/deanon/routes are NOT reset here — 8.44 (live faults) owns the
-				// re-run reset + resync (re-issue run/discover/listPlans) so a post-fault `run` rebuilds the timeline
-				// rather than `addAll`-ing the fresh events on top of the stale ones under the same sessionCode.
-				// Pair the returned id with the earliest pending viewer inject; an agent/cli inject carries no
-				// provenance here, so it is reflected only on the next snapshot (reconnect/attach).
+				// A successful inject makes the service re-run the attempt (a NEW trace, usually the same sessionCode).
+				// Reset the run-derived index/deanon/routes so the viewer's follow-up `run` rebuilds a CLEAN index under
+				// the recovered sessionCode rather than `addAll`-ing the fresh events on top of the stale ones. The
+				// accumulated fault set + active payment survive (resetAttempt touches neither). The live panel owns the
+				// phase-branched re-drive that re-pulls the fresh trace (paths ⇒ discover+run; done ⇒ run+query).
+				// Pair the returned id with the earliest pending viewer inject; an agent/cli inject carries no provenance
+				// here, so it is reflected only on the next snapshot (reconnect/attach).
 				if (result.issuer === 'viewer' && result.faultId !== undefined) {
 					const prov = pendingInjects.shift()
 					if (prov !== undefined) {
 						faults = [...faults, { id: result.faultId, target: prov.target, kind: prov.kind, fromTime: prov.fromTime }]
 					}
+					resetAttempt()
 				}
 				break
 			}
 			case 'removeFault': {
+				// A successful remove also re-runs the attempt — reset the run-derived index so the follow-up `run`
+				// rebuilds it (same reasoning as injectFault above); the fault set (minus the removed id) + payment survive.
 				if (result.issuer === 'viewer') {
 					const id = pendingRemovals.shift()
 					if (id !== undefined) {
 						faults = faults.filter((fault) => fault.id !== id)
 					}
+					resetAttempt()
 				}
 				break
 			}

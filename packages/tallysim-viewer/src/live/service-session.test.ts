@@ -251,6 +251,39 @@ describe('createServiceSession — faults, errors, disconnect', () => {
 		expect(h.session.state().faults).toEqual([])
 	})
 
+	it('resets the run-derived index on a viewer inject/remove so a follow-up run rebuilds a clean one (faults + payment survive)', async () => {
+		const h = makeHarness()
+		h.session.setConnection('connected')
+		h.session.receiveSnapshot(h.world.snapshot())
+		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
+		await h.drive(DIAMOND_PAYMENT)
+		await h.drive({ cmd: 'discover' })
+		await h.drive({ cmd: 'run' })
+		expect(h.session.state().index).toBeDefined() // the discovery run built the index
+
+		// A viewer inject makes the service re-run the attempt (a NEW trace under the same session code). The adapter
+		// must DROP the stale index so the next run rebuilds a clean one — not `addAll` fresh events onto stale ones —
+		// while the accumulated fault set and the active payment survive the reset.
+		await h.drive({ cmd: 'injectFault', target: { entity: 1 }, kind: 'offline', fromTime: 0 })
+		const afterInject = h.session.state()
+		expect(afterInject.faults).toHaveLength(1)
+		expect(afterInject.index).toBeUndefined()
+		expect(afterInject.sessionCode).toBeUndefined()
+		expect(afterInject.payment.active).toBe(true)
+
+		// Re-driving the fresh trace (the live panel's `paths`-phase re-drive sends discover+run; here `run` alone over
+		// the already-rebuilt World trace suffices) rebuilds a clean index.
+		await h.drive({ cmd: 'run' })
+		expect(h.session.state().index).toBeDefined()
+
+		// Removing the fault resets the index again; the next run rebuilds once more, with the fault gone.
+		await h.drive({ cmd: 'removeFault', faultId: afterInject.faults[0].id })
+		expect(h.session.state().index).toBeUndefined()
+		expect(h.session.state().faults).toEqual([])
+		await h.drive({ cmd: 'run' })
+		expect(h.session.state().index).toBeDefined()
+	})
+
 	it('surfaces a doomed command (proceed before discover) as a step error, never a hang', async () => {
 		const h = makeHarness()
 		h.session.setConnection('connected')

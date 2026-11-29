@@ -1431,6 +1431,7 @@ export function mountShell(root: HTMLElement): void {
 					autoplay: p.autoplay,
 					palette: paletteFor(state.theme),
 					initialFocus,
+					faultController: p.faultController,
 				}),
 			)
 			// This path does NOT go through `renderNetwork` (the network was drawn at generate time), so realign the

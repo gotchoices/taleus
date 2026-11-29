@@ -79,7 +79,7 @@ import { deriveSteps, findRefuser, type PaymentStepModel, type SettleChecklist, 
 import { deriveHops, type HopModel } from '../core/hops.js'
 import { deriveLegend, type ColourBy, type LegendChannels, type LegendRow } from '../core/legend.js'
 import { deriveInspector, type InspectorSelection } from '../core/inspector.js'
-import { renderInspectorContent, type InspectorCallbacks } from './inspector-view.js'
+import { renderInspectorContent, type InspectorCallbacks, type InspectorFaultController } from './inspector-view.js'
 import { edgeKeyForTally, tallyOfEdgeKey } from '../graph/model.js'
 import { advanceClock, clampToBounds, progressFraction, timeAtFraction, type TimeBounds } from './clock.js'
 import { narrate, headEvent, type NarrationContext } from '../core/narration.js'
@@ -562,8 +562,14 @@ export function mountReplayControls(params: {
 	 * to the first paint so there is no Off→Payment flash; the toolbar `<select>` reflects it. Omit ⇒ Off.
 	 */
 	initialFocus?: FocusMode
+	/**
+	 * The live-run fault surface (ux.md § Faults). Present only for a live run; a loaded trace omits it, so the
+	 * inspector fault group is not rendered and no fault ring/edge is painted. Read live (`activeFaults()`) each frame.
+	 */
+	faultController?: InspectorFaultController
 }): ReplayControls {
 	const { host, bottomBar, legendHost, inspectorBody, view, index, deanon, conditions, routeSource } = params
+	const faultController = params.faultController
 	let palette = params.palette
 
 	const sessions = index.sessions()
@@ -803,11 +809,30 @@ export function mountReplayControls(params: {
 		return [...activeTouchedIds(active, query)].map(entityName)
 	}
 
+	/**
+	 * The entities / tallies carrying an injected fault right now, for the red fault ring + faulted-edge paint (live
+	 * runs only). Discriminate `SnapshotFault.target` by `'entity' in` (it is `{entity}` | `{tally}`). Empty for a
+	 * loaded trace (no fault controller).
+	 */
+	function faultedSets(): { entities: Set<number>; tallies: Set<number> } {
+		const entities = new Set<number>()
+		const tallies = new Set<number>()
+		for (const fault of faultController?.activeFaults() ?? []) {
+			if ('entity' in fault.target) {
+				entities.add(fault.target.entity)
+			} else {
+				tallies.add(fault.target.tally)
+			}
+		}
+		return { entities, tallies }
+	}
+
 	/** Build the overlay for the current time (the selected session's spread + settlement, honouring any isolate). */
 	function computeOverlay(currentStep: StepId): ReplayOverlay {
 		const time = playback.currentTime
 		const active = timelineFor(selected).deriveActiveSet(time)
 		const query = index.queryFor(selected)
+		const faulted = faultedSets()
 		const overlay = buildOverlay({
 			active,
 			sleeping: conditions.sleeping,
@@ -818,6 +843,8 @@ export function mountReplayControls(params: {
 			hops: selectedHops,
 			payer: query?.from,
 			recipient: query?.to,
+			faultedEntities: faulted.entities,
+			faultedTallies: faulted.tallies,
 			// The pinned entity counts as "important" for level-of-detail (keeps its label at any zoom, ux.md §
 			// Large networks item 4); paint.ts folds it into the overlay's `important` set.
 			selected: pinned?.kind === 'entity' ? pinned.entity : undefined,
@@ -1075,7 +1102,7 @@ export function mountReplayControls(params: {
 			resolver: selectedResolver,
 			currentTime: playback.currentTime,
 		})
-		renderInspectorContent(inspectorBody, content, inspectorCallbacks)
+		renderInspectorContent(inspectorBody, content, inspectorCallbacks, faultController)
 	}
 
 	/** Pin a selection (a graph node/edge click, a Balances row, or an event-log entity) and repaint the inspector. */
