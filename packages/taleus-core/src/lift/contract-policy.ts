@@ -24,12 +24,15 @@
 /**
  * The default lift contract sereus.org publishes (`contracts/Lift_Contract.yaml`), by Stroc CID.
  *
- * PINNED to the committed document's computed CID. An edit to `Lift_Contract.yaml`, or to either clause
- * it includes (`Lift_Settlement.yaml`, `Lift_Equivocation.yaml`), moves this CID — content addressing
- * is transitive. The CID-parity test (`contract-policy.cid.test.ts`) recomputes the document CID from
- * the committed file and asserts it still equals this constant, so a drift fails the suite loudly
- * rather than silently rejecting every lift. To recompute by hand: `./draft.sh cid Lift_Contract.yaml`
- * from `contracts/`.
+ * PINNED to the committed document's computed CID. An edit to `Lift_Contract.yaml`'s own bytes moves
+ * this CID directly; an edit to a clause it includes (`Lift_Settlement.yaml`, `Lift_Equivocation.yaml`)
+ * moves the top CID only once the document is relinked to the clause's new CID, since the contract
+ * embeds each clause by CID, not by content. The CID-parity test (`contract-policy.cid.test.ts`) covers
+ * both: it recomputes the document CID and asserts it equals this constant, AND recomputes each clause
+ * file's CID and asserts it matches the one the contract embeds — so either kind of drift (a moved top
+ * CID, or a clause edited without a relink) fails the suite loudly rather than the node silently
+ * rejecting every lift or publishing a stale include. To recompute by hand: `./draft.sh cid
+ * Lift_Contract.yaml` from `contracts/`.
  */
 export const DEFAULT_LIFT_CONTRACT_CID = 'baguqeerabogfgjptqivtths6vodssbwozfwdgtgznabbde57b3bsbqchiusa'
 
