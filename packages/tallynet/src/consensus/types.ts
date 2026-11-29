@@ -38,8 +38,11 @@ export const SignatureTypes = { promise: 'P', noPromise: 'NP', commit: 'C', noCo
  * - `attachment` is OPAQUE host data a signer may ride alongside its signature. At commit a Taleus
  *   voter attaches its per-edge settlement signatures here (see docs/design.md § The commit
  *   attachment seam). TallyNet never inspects, digests, or validates `attachment`; it travels by
- *   union with the signature and is deliberately **not** part of the signed preimage. Promise-phase
- *   signatures never carry one; omit the field rather than setting it to `undefined`.
+ *   union with the signature and is deliberately **not** part of the signed preimage. A promise may
+ *   also carry one — Taleus rides a debtor's issuer-signed per-edge pledge on its phase-1 promise so a
+ *   cooperating tally partner can write it (docs/design.md § Record availability); the commit digest drops
+ *   every promise's `attachment` before hashing (`digest.ts`), so it is never signed either way. Omit the
+ *   field rather than setting it to `undefined`.
  */
 export interface Signature {
 	type: SignatureType

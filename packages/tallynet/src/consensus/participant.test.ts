@@ -698,7 +698,7 @@ describe('TrxParticipant — commit phase and settlement', () => {
 		return makeRecord([member(solo, [MemberTypes.participant, MemberTypes.voter])], { n1: link(solo, solo) })
 	}
 
-	it('a solo node promises, commits (carrying its attachment), and releases on consensus', async () => {
+	it('a solo node promises and commits (each carrying its attachment), and releases on consensus', async () => {
 		const solo = makeParty()
 		const resource = makeResource({ attachment: 'edge-sig-bundle' })
 		const { participant, events } = harness({ self: solo, resource: resource.resource })
@@ -706,6 +706,7 @@ describe('TrxParticipant — commit phase and settlement', () => {
 		expect(merged.promises.map((s) => s.type)).toEqual(['P'])
 		expect(merged.commits.map((s) => s.type)).toEqual(['C'])
 		expect(merged.commits[0].attachment).toBe('edge-sig-bundle') // the opaque per-edge bundle rides the vote
+		expect(merged.promises[0].attachment).toBe('edge-sig-bundle') // and the promise too — the pledge carrier (tallynet-deadbeat-finalise)
 		expect(eventsOfType(events, 'voter-vote').map((e) => e.decision)).toEqual(['C'])
 		expect(eventsOfType(events, 'settled').map((e) => e.decision)).toEqual(['commit'])
 		expect(resource.releaseSuccesses).toEqual([true])

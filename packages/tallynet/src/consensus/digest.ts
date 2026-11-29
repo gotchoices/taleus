@@ -28,8 +28,9 @@
  *     `(transactionCode, sessionCode)` with topology T fails under a different `(tx, sc)` with the
  *     same T — the replay defence.
  *   - **`pr` (the commit face `C` only)** is the promise set the vote is cast over, canonicalised: each
- *     promise is reduced to `{ type, address, value }` (its opaque `attachment` is dropped — promises
- *     never carry one anyway) and the list is **sorted by `address`, then `type`, then `value`**
+ *     promise is reduced to `{ type, address, value }` (its opaque `attachment` is dropped before hashing —
+ *     a promise may carry one, e.g. Taleus's issuer-signed per-edge pledge, but it is never signed) and the
+ *     list is **sorted by `address`, then `type`, then `value`**
  *     (bytewise on the base64url strings). Arrays are order-sensitive under DAG-CBOR, so this explicit
  *     sort is mandatory — insertion order must not change the bytes. A `C` binds the promise set because
  *     that set is the proof every participant promised; a void (`NC`) binds no such proof — the whole

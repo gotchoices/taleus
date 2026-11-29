@@ -892,12 +892,17 @@ export class TrxParticipant<TTerms, TPayload> {
 	/**
 	 * Cast our promise: decide `P` vs `NP` (via {@link promiseDecision}), sign it, and trace it. The
 	 * `promise-signed` trace already carries the `'P'`/`'NP'` face, so the refusal is observable without
-	 * a new trace field.
+	 * a new trace field. The host's opaque per-edge `attachment` (if any) rides along, exactly as
+	 * {@link castCommit} does — Taleus carries a debtor's issuer-signed pledge here so a cooperating tally
+	 * partner can write it on their shared strand (docs/design.md § Record availability). The attachment is
+	 * never part of the signed preimage (`digest.ts` drops it from the commit promise set), so carrying one
+	 * changes no digest.
 	 */
 	private async castPromise(record: TrxRecord<TTerms, TPayload>): Promise<void> {
 		const context = this.resourceContext(record)
 		const decision = await this.promiseDecision(record, context)
-		await this.sign(record, decision, 'promises')
+		const attachment = await this.resource.resolveAttachment?.(decision, context)
+		await this.sign(record, decision, 'promises', attachment)
 		this.traceSink({ ...this.traceBase(record), type: 'promise-signed', transactionCode: record.transactionCode, signatureType: decision })
 	}
 

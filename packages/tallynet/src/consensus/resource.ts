@@ -106,10 +106,14 @@ export interface TrxParticipantResource<TTerms, TPayload> {
 	shouldCommit?(ctx: ResourceContext<TTerms, TPayload>): boolean | Promise<boolean>
 
 	/**
-	 * Voter only: opaque per-edge settlement data to ride alongside our `C`/`NC` signature as its
-	 * `attachment` (see docs/design.md § The commit attachment seam). TallyNet never inspects what this
-	 * returns — it travels by union with the signature and is not part of the signed preimage. Default
-	 * when omitted: no attachment.
+	 * Opaque host data to ride alongside our signature as its `attachment`, resolved per phase: at commit
+	 * (`decision` `'C'`/`'NC'`, voters only) and at promise (`decision` `'P'`/`'NP'`, participants). TallyNet
+	 * never inspects what this returns — it travels by union with the signature and is **not** part of the
+	 * signed preimage (the commit digest drops each promise's `attachment` before hashing, see `digest.ts`),
+	 * so a promise-phase attachment changes no digest and is never signed either way. Taleus rides a debtor's
+	 * issuer-signed per-edge pledge here at promise time, so a cooperating tally partner can write that pledge
+	 * on their shared strand if the debtor went silent before writing its own (docs/design.md § Record
+	 * availability, principle 3). Default when omitted: no attachment.
 	 */
-	resolveAttachment?(decision: 'C' | 'NC', ctx: ResourceContext<TTerms, TPayload>): unknown
+	resolveAttachment?(decision: 'P' | 'NP' | 'C' | 'NC', ctx: ResourceContext<TTerms, TPayload>): unknown
 }
