@@ -1,21 +1,62 @@
 import {
 	TALLYNET_PROTOCOL,
 	TallyNetTransport,
-	computeNonce,
 	type TallyNetTransportHost,
 	type DialTarget,
 	type PushWakeResult,
+} from './tallynet-protocol.js'
+import {
+	DEFAULT_CONSENSUS_METHOD,
+	MemberTypes,
+	makeNonce,
+	type QueryRequest,
 	type QueryResponse,
 	type TrxRecord,
-} from './tallynet-protocol.js'
+	type UniQuery,
+} from 'tallynet'
 import { readFrame, writeFrame } from './comms.js'
 import { addr, InMemoryNode } from './test-harness.js'
 
-interface TestResponse extends QueryResponse {
-	result: string
+const SESSION = 's1'
+const LINK = 'tally-1'
+
+/** A minimal, well-formed discovery request: a first-visit `entrance` carrying the query + empty plan. */
+function makeRequest(sessionCode: string = SESSION): QueryRequest<unknown, unknown> {
+	const query: UniQuery<unknown> = {
+		target: { address: { key: 'target-key' } },
+		sessionCode,
+		intents: {},
+		maxDepth: 4,
+		method: DEFAULT_CONSENSUS_METHOD,
+	}
+	return { entrance: { query, plan: { path: [], members: [] } }, budgetMs: 1000 }
 }
-interface TestRecord extends TrxRecord {
-	note: string
+
+/** A minimal discovery response. `stats.gross` doubles as a round-trip marker in tests. */
+function makeResponse(gross = 0): QueryResponse<unknown, unknown> {
+	return { stats: { earliest: 0, latest: 0, gross, outstanding: 0 } }
+}
+
+/** A minimal, well-formed transaction record: two members (one a voter), one link, no signatures yet. */
+function makeRecord(overrides: Partial<TrxRecord<unknown, unknown>> = {}): TrxRecord<unknown, unknown> {
+	return {
+		transactionCode: 't1',
+		sessionCode: SESSION,
+		payload: 'commit-vote', // a round-trip marker (opaque to the transport)
+		topology: {
+			members: [
+				{ types: [MemberTypes.participant], address: { key: 'A-key' } },
+				{ types: [MemberTypes.participant, MemberTypes.voter], address: { key: 'B-key' } },
+			],
+			links: {
+				[makeNonce(SESSION, LINK)]: { source: 'A-key', target: 'B-key', intents: {} },
+			},
+		},
+		method: DEFAULT_CONSENSUS_METHOD,
+		promises: [],
+		commits: [],
+		...overrides,
+	}
 }
 
 /** Build a host whose defaults are harmless; each test overrides what it exercises. */
@@ -42,9 +83,6 @@ async function rawExchange(
 }
 
 describe('TallyNetTransport', () => {
-	const SESSION = 's1'
-	const LINK = 'tally-1'
-
 	function twoNodes(): { registry: Map<string, InMemoryNode>; a: InMemoryNode; b: InMemoryNode } {
 		const registry = new Map<string, InMemoryNode>()
 		return { registry, a: new InMemoryNode('A', registry), b: new InMemoryNode('B', registry) }
@@ -59,27 +97,26 @@ describe('TallyNetTransport', () => {
 		transportB.registerEdge(SESSION, LINK)
 		transportB.registerResponder((request, link) => {
 			seenLink = link
-			seenSession = request.sessionCode
-			const response: TestResponse = { sessionCode: request.sessionCode, result: 'capacity-42' }
-			return Promise.resolve(response)
+			seenSession = request.entrance?.query.sessionCode ?? null
+			return Promise.resolve(makeResponse(42))
 		})
 		await transportB.start()
 
 		const transportA = new TallyNetTransport(makeHost(a, { resolveEdge: () => Promise.resolve({ peerId: 'B', addrs: [addr('B')] }) }))
-		const response = (await transportA.queryPeer({ sessionCode: SESSION }, LINK)) as TestResponse
+		const response = await transportA.queryPeer(makeRequest(), LINK)
 
-		expect(response.result).toBe('capacity-42')
+		expect(response.stats.gross).toBe(42)
 		expect(seenLink).toBe(LINK)
 		expect(seenSession).toBe(SESSION)
 	})
 
 	it('pushes an updatePeer record to the addressed member', async () => {
 		const { a, b } = twoNodes()
-		const received: Array<{ record: TestRecord; from: string }> = []
+		const received: Array<{ record: TrxRecord<unknown, unknown>; from: string }> = []
 
 		const transportB = new TallyNetTransport(makeHost(b))
 		transportB.registerParticipant((record, from) => {
-			received.push({ record: record as TestRecord, from })
+			received.push({ record, from })
 			return Promise.resolve()
 		})
 		await transportB.start()
@@ -87,12 +124,12 @@ describe('TallyNetTransport', () => {
 		const target: DialTarget = { peerId: 'B', addrs: [addr('B')], strandHint: LINK }
 		const transportA = new TallyNetTransport(makeHost(a, { resolveAddress: () => Promise.resolve(target) }))
 
-		const record: TestRecord = { sessionCode: SESSION, transactionCode: 't1', note: 'commit-vote' }
-		await transportA.updatePeer({ key: 'B-agent-key' }, record)
+		// Arg order is (record, to), matching tallynet's TrxParticipant.updatePeer.
+		await transportA.updatePeer(makeRecord(), { key: 'B-agent-key' })
 
 		expect(received).toHaveLength(1)
 		expect(received[0].record.transactionCode).toBe('t1')
-		expect(received[0].record.note).toBe('commit-vote')
+		expect(received[0].record.payload).toBe('commit-vote')
 		expect(received[0].from).toBe('A')
 	})
 
@@ -100,7 +137,7 @@ describe('TallyNetTransport', () => {
 		const { a, b } = twoNodes()
 		const transportB = new TallyNetTransport(makeHost(b))
 		transportB.registerEdge(SESSION, 'reachable')
-		transportB.registerResponder((request) => Promise.resolve({ sessionCode: request.sessionCode } as QueryResponse))
+		transportB.registerResponder(() => Promise.resolve(makeResponse()))
 		await transportB.start()
 
 		const transportA = new TallyNetTransport(
@@ -111,9 +148,9 @@ describe('TallyNetTransport', () => {
 			{ dialTimeoutMs: 100 },
 		)
 
-		await expect(transportA.queryPeer({ sessionCode: SESSION }, 'asleep')).rejects.toThrow(/unreachable/)
+		await expect(transportA.queryPeer(makeRequest(), 'asleep')).rejects.toThrow(/unreachable/)
 		// The dead edge did not poison the live one.
-		await expect(transportA.queryPeer({ sessionCode: SESSION }, 'reachable')).resolves.toBeDefined()
+		await expect(transportA.queryPeer(makeRequest(), 'reachable')).resolves.toBeDefined()
 	})
 
 	it('rejects an edge that never responds within the dial timeout', async () => {
@@ -125,9 +162,9 @@ describe('TallyNetTransport', () => {
 
 		const transportB = new TallyNetTransport(makeHost(b))
 		transportB.registerEdge(SESSION, LINK)
-		transportB.registerResponder(async (request) => {
+		transportB.registerResponder(async () => {
 			await gate
-			return { sessionCode: request.sessionCode }
+			return makeResponse()
 		})
 		await transportB.start()
 
@@ -136,7 +173,7 @@ describe('TallyNetTransport', () => {
 			{ dialTimeoutMs: 40 },
 		)
 		try {
-			await expect(transportA.queryPeer({ sessionCode: SESSION }, LINK)).rejects.toThrow(/timed out after 40ms/)
+			await expect(transportA.queryPeer(makeRequest(), LINK)).rejects.toThrow(/timed out after 40ms/)
 		} finally {
 			release()
 		}
@@ -149,15 +186,15 @@ describe('TallyNetTransport', () => {
 		// Deliberately do NOT registerEdge, so the nonce maps to nothing.
 		transportB.registerResponder(() => {
 			responderCalls++
-			return Promise.resolve({ sessionCode: SESSION } as QueryResponse)
+			return Promise.resolve(makeResponse())
 		})
 		await transportB.start()
 
 		const reply = await rawExchange(a, 'B', {
 			kind: 'query-request',
-			nonce: computeNonce(SESSION, LINK),
+			nonce: makeNonce(SESSION, LINK),
 			sessionCode: SESSION,
-			body: { sessionCode: SESSION },
+			body: makeRequest(),
 		})
 
 		expect(reply.kind).toBe('query-response')
@@ -173,15 +210,15 @@ describe('TallyNetTransport', () => {
 		transportB.registerEdge(SESSION, LINK)
 		transportB.registerResponder(() => {
 			responderCalls++
-			return Promise.resolve({ sessionCode: SESSION } as QueryResponse)
+			return Promise.resolve(makeResponse())
 		})
 		await transportB.start()
 
 		const reply = await rawExchange(a, 'B', {
 			kind: 'query-request',
-			nonce: computeNonce(SESSION, LINK),
+			nonce: makeNonce(SESSION, LINK),
 			sessionCode: SESSION,
-			body: { sessionCode: SESSION },
+			body: makeRequest(),
 		})
 
 		expect(reply.kind).toBe('error')
@@ -216,21 +253,21 @@ describe('TallyNetTransport', () => {
 			{ maxConcurrent: 1 },
 		)
 		transportB.registerEdge(SESSION, LINK)
-		transportB.registerResponder(async (request) => {
+		transportB.registerResponder(async () => {
 			responderCalls++
 			entered()
 			await gate
-			return { sessionCode: request.sessionCode }
+			return makeResponse()
 		})
 		await transportB.start()
 
 		const transportA = new TallyNetTransport(makeHost(a, { resolveEdge: () => Promise.resolve({ peerId: 'B', addrs: [addr('B')] }) }))
 
-		const first = transportA.queryPeer({ sessionCode: SESSION }, LINK)
+		const first = transportA.queryPeer(makeRequest(), LINK)
 		await inFlight
 		expect(transportB.activeCount).toBe(1)
 
-		await expect(transportA.queryPeer({ sessionCode: SESSION }, LINK)).rejects.toThrow(/too many concurrent streams/)
+		await expect(transportA.queryPeer(makeRequest(), LINK)).rejects.toThrow(/too many concurrent streams/)
 		expect(responderCalls).toBe(1)
 
 		release()
@@ -239,7 +276,7 @@ describe('TallyNetTransport', () => {
 
 	it('push-wakes then retries a commit dial to a hibernating member', async () => {
 		const { a, b } = twoNodes()
-		const received: TrxRecord[] = []
+		const received: TrxRecord<unknown, unknown>[] = []
 		const transportB = new TallyNetTransport(makeHost(b))
 		transportB.registerParticipant((record) => {
 			received.push(record)
@@ -267,12 +304,11 @@ describe('TallyNetTransport', () => {
 			}),
 		)
 
-		const record: TestRecord = { sessionCode: SESSION, transactionCode: 't2', note: 'commit' }
-		await transportA.updatePeer({ key: 'B' }, record)
+		await transportA.updatePeer(makeRecord({ transactionCode: 't2' }), { key: 'B' })
 
 		expect(wakeCalls).toEqual([{ peerId: 'B', strandId: LINK, reason: 'lift-commit' }])
 		expect(received).toHaveLength(1)
-		expect((received[0] as TestRecord).transactionCode).toBe('t2')
+		expect(received[0].transactionCode).toBe('t2')
 	})
 
 	it('fails the commit dial (not hang) when push-wake is refused', async () => {
@@ -285,24 +321,8 @@ describe('TallyNetTransport', () => {
 		)
 
 		await expect(
-			transportA.updatePeer({ key: 'B' }, { sessionCode: SESSION, transactionCode: 't3' }),
+			transportA.updatePeer(makeRecord({ transactionCode: 't3' }), { key: 'B' }),
 		).rejects.toThrow(/unreachable/)
-	})
-
-	it('derives a deterministic, session-salted nonce and never the raw linkId', () => {
-		const n1 = computeNonce(SESSION, LINK)
-		const n2 = computeNonce(SESSION, LINK)
-		expect(n1).toBe(n2)
-		expect(n1).not.toContain(LINK)
-		expect(computeNonce('s2', LINK)).not.toBe(n1)
-		expect(computeNonce(SESSION, 'tally-2')).not.toBe(n1)
-		expect(n1).toMatch(/^[A-Za-z0-9+/]+=*$/)
-	})
-
-	it('does not collide when the session/link boundary shifts (unambiguous concat)', () => {
-		// A bare delimiter would hash ("a b","c") and ("a","b c") identically.
-		expect(computeNonce('a b', 'c')).not.toBe(computeNonce('a', 'b c'))
-		expect(computeNonce('ab', '')).not.toBe(computeNonce('a', 'b'))
 	})
 
 	it('start() and stop() are idempotent', async () => {
@@ -313,5 +333,43 @@ describe('TallyNetTransport', () => {
 		await transportB.stop()
 		await transportB.stop()
 		expect(transportB.activeCount).toBe(0)
+	})
+})
+
+describe('makeNonce parity (adopted from tallynet)', () => {
+	it('is deterministic and session-salted, and never leaks the raw linkId', () => {
+		const n1 = makeNonce(SESSION, LINK)
+		const n2 = makeNonce(SESSION, LINK)
+		expect(n1).toBe(n2)
+		expect(n1).not.toContain(LINK)
+		expect(makeNonce('s2', LINK)).not.toBe(n1)
+		expect(makeNonce(SESSION, 'tally-2')).not.toBe(n1)
+	})
+
+	it('emits unpadded base64url (URL/filename-safe: no +, /, or =)', () => {
+		const nonce = makeNonce(SESSION, LINK)
+		expect(nonce).toMatch(/^[A-Za-z0-9_-]+$/)
+		expect(nonce).not.toContain('+')
+		expect(nonce).not.toContain('/')
+		expect(nonce).not.toContain('=')
+	})
+
+	it('does not collide when the session/link boundary shifts (length-prefixed, not bare-concatenated)', () => {
+		// A bare delimiter would hash ("a","bc") and ("ab","c") identically; the 4-byte length prefix prevents it.
+		expect(makeNonce('a', 'bc')).not.toBe(makeNonce('ab', 'c'))
+		expect(makeNonce('a b', 'c')).not.toBe(makeNonce('a', 'b c'))
+		expect(makeNonce('ab', '')).not.toBe(makeNonce('a', 'b'))
+	})
+
+	it('handles an empty session code', () => {
+		const nonce = makeNonce('', LINK)
+		expect(nonce).toMatch(/^[A-Za-z0-9_-]+$/)
+		expect(nonce).not.toBe(makeNonce(SESSION, LINK))
+	})
+
+	it('handles a multibyte-UTF-8 link id', () => {
+		const nonce = makeNonce(SESSION, '🙂xＡ')
+		expect(nonce).toMatch(/^[A-Za-z0-9_-]+$/)
+		expect(nonce).not.toBe(makeNonce(SESSION, LINK))
 	})
 })

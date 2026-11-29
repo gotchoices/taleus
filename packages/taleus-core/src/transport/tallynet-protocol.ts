@@ -7,27 +7,35 @@
  * state machines but delegates *communications* to host callbacks. This module
  * implements those two callbacks over libp2p and nothing above them:
  *
- *   - `queryPeer(request, linkId)`   — discovery request/response.
- *   - `updatePeer(address, record)`  — commit/consensus push.
+ *   - `queryPeer(request, linkId)` — discovery request/response.
+ *   - `updatePeer(record, to)`     — commit/consensus push.
  *
  * plus the inbound handler that dispatches received frames up to the agent's
  * registered responder/participant. It does NOT implement discovery or commit
- * logic (those are `feat-lift-agent-discovery` / `feat-lift-referee-commit`) —
- * only the message pipe, frame correlation, and the identity/address resolution
- * beneath them.
+ * logic (those are the engine adapters in later slices) — only the message pipe,
+ * frame correlation, and the identity/address resolution beneath them.
  *
  * ── TallyNet binding ─────────────────────────────────────────────────────────
- * NOTE: the TallyNet message types below (`QueryRequest`, `QueryResponse`,
- * `TrxRecord`, `Address`) are a LOCAL PORT that captures only the fields THIS
- * transport reads for routing/correlation. Every message's substantive content
- * rides in an opaque `body` the transport frames verbatim and never interprets —
- * faithful to TallyNet's design, where terms and the transaction payload are an
- * opaque `Record<string, unknown>`. The port is bound to the real `tallynet`
- * workspace package in `9.2-tallynet-bind-and-settle`; the wire envelope stays
- * unchanged.
+ * The typed port the frames carry is the REAL `tallynet` package: `QueryRequest`,
+ * `QueryResponse`, `TrxRecord` and `Address` are imported from `tallynet`, and the
+ * two comms callbacks match tallynet's own `QueryPeerFunc` / `UpdatePeerFunc`
+ * byte-for-byte, so an engine adapter can hand `transport.queryPeer` straight to a
+ * `DiscoveryNode` and `transport.updatePeer` to a `ConsensusNode`. Every message's
+ * substantive content still rides in an opaque `body` the transport frames verbatim
+ * and never interprets — faithful to TallyNet's design, where terms (`TTerms`) and
+ * the transaction payload (`TPayload`) are host values TallyNet never inspects. The
+ * transport is generic over both; the wire envelope is Taleus-owned and unchanged.
  */
 
-import { sha256 } from '../crypto/index.js'
+import { makeNonce } from 'tallynet'
+import type {
+	Address,
+	QueryPeerFunc,
+	QueryRequest,
+	QueryResponse,
+	TrxRecord,
+	UpdatePeerFunc,
+} from 'tallynet'
 import {
 	type CommsStream,
 	type DialAddr,
@@ -50,55 +58,24 @@ const DEFAULT_READ_TIMEOUT_MS = 10_000
 /** Default cap on concurrent inbound streams (mirrors Sereus seed's maxConcurrentSeeds). */
 const DEFAULT_MAX_CONCURRENT = 100
 
-/* ── TallyNet message port (opaque bodies) ─────────────────────────────────── */
+/* ── Inbound dispatch seam (registered by the engine adapters) ─────────────── */
 
 /**
- * TallyNet's member identity. `key` is the lift agent's signing key for the
- * party (an authorized cadre key). `cuid` is optional extra identity, disclosed
- * only where intended. The transport uses these solely to resolve a dial target.
+ * Answer an inbound discovery query for an edge the agent owns. Registered by the
+ * discovery adapter (its `DiscoveryNode.query`). `linkId` has already been resolved
+ * from the on-wire nonce via the private map, and the sender has already been
+ * verified as this edge's counterparty. Shaped to match `DiscoveryNode.query`.
  */
-export interface Address {
-	key: string
-	cuid?: string
-}
-
-/** TallyNet discovery request. The transport reads only `sessionCode`; the rest is opaque. */
-export interface QueryRequest {
-	readonly sessionCode: string
-}
-
-/** TallyNet discovery response. */
-export interface QueryResponse {
-	readonly sessionCode: string
-}
-
-/** TallyNet commit/consensus record. The transport reads `sessionCode`/`transactionCode`; the rest is opaque. */
-export interface TrxRecord {
-	readonly sessionCode: string
-	readonly transactionCode: string
-}
-
-/** TallyNet's discovery comms callback: resolve `linkId` (a tally), dial, round-trip one frame. */
-export type QueryPeerFunc = (request: QueryRequest, linkId: string) => Promise<QueryResponse>
-
-/** TallyNet's `TrxParticipant.updatePeer`: push a record to a reachable member, addressed by cadre. */
-export type UpdatePeerFunc = (address: Address, record: TrxRecord) => Promise<void>
-
-/* ── Inbound dispatch seam (registered by downstream tickets) ──────────────── */
+export type QueryResponder<TTerms, TPayload> =
+	(request: QueryRequest<TTerms, TPayload>, linkId: string) => Promise<QueryResponse<TTerms, TPayload>>
 
 /**
- * Answer an inbound discovery query for an edge the agent owns. Registered by
- * `feat-lift-agent-discovery`. `linkId` has already been resolved from the
- * on-wire nonce via the private map, and the sender has already been verified
- * as this edge's counterparty.
+ * Ingest an inbound commit/consensus record. Registered by the consensus adapter.
+ * `fromPeerId` is the verified sending cadre peer; the adapter bridges it to
+ * tallynet's `TrxParticipant.update(record, from?: Address)` in its own slice.
  */
-export type QueryResponder = (request: QueryRequest, linkId: string) => Promise<QueryResponse>
-
-/**
- * Ingest an inbound commit/consensus record. Registered by
- * `feat-lift-referee-commit`. `fromPeerId` is the verified sending cadre peer.
- */
-export type RecordParticipant = (record: TrxRecord, fromPeerId: string) => Promise<void>
+export type RecordParticipant<TTerms, TPayload> =
+	(record: TrxRecord<TTerms, TPayload>, fromPeerId: string) => Promise<void>
 
 /* ── Host ports (satisfied in production by a Sereus CadreNode) ────────────── */
 
@@ -135,6 +112,9 @@ export interface PushWakeResult {
  *   - `resolveAddress`  → TallyNet `Address` → cadre → `resolvePeerAddrs`.
  *   - `isCounterparty`  → tally membership check on an inbound sender.
  *   - `pushWake`        → `CadreNode.pushWake` (`/sereus/strand-wake` + `DeviceToken`).
+ *
+ * `Address` is tallynet's key-only member identity (no `cuid`): a party is exactly
+ * whoever holds the private key registered at a link.
  */
 export interface TallyNetTransportHost {
 	node: TransportNode
@@ -178,7 +158,7 @@ type FrameKind = 'query-request' | 'query-response' | 'trx-record' | 'trx-ack' |
  */
 interface TallyNetFrame {
 	kind: FrameKind
-	/** Anonymized tally id: base64(sha256(sessionCode ‖ linkId)). The only tally reference on the wire. */
+	/** Anonymized tally id: base64url(sha256(sessionCode ‖ linkId)). The only tally reference on the wire. */
 	nonce?: string
 	sessionCode?: string
 	transactionCode?: string
@@ -189,54 +169,18 @@ interface TallyNetFrame {
 	reason?: string
 }
 
-const B64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
-
-/** Standard base64 encode of raw bytes. Cross-platform (no Buffer/btoa dependency). */
-function base64(bytes: Uint8Array): string {
-	let out = ''
-	for (let i = 0; i < bytes.length; i += 3) {
-		const b0 = bytes[i]
-		const b1 = i + 1 < bytes.length ? bytes[i + 1] : 0
-		const b2 = i + 2 < bytes.length ? bytes[i + 2] : 0
-		out += B64_ALPHABET[b0 >> 2]
-		out += B64_ALPHABET[((b0 & 0x03) << 4) | (b1 >> 4)]
-		out += i + 1 < bytes.length ? B64_ALPHABET[((b1 & 0x0f) << 2) | (b2 >> 6)] : '='
-		out += i + 2 < bytes.length ? B64_ALPHABET[b2 & 0x3f] : '='
-	}
-	return out
-}
-
-/**
- * Derive the anonymized tally nonce TallyNet uses to hide graph identities:
- * `base64(sha256(sessionCode ‖ linkId))`. Salted per session, so an intermediary
- * sees a different hash each session and cannot correlate a tally across them.
- *
- * NOTE: The exact byte layout of the `sessionCode ‖ linkId` concatenation must be
- * reconciled with the `tallynet` package's own `AnonymityService` when the port is
- * bound in `9.2-tallynet-bind-and-settle`; both Taleus sides agree regardless, since
- * they run this same function. The session length prefix keeps the boundary unambiguous - a
- * bare delimiter (space or NUL) collides ("a b","c") with ("a","b c"),
- * and a nonce collision would let a peer conflate two tallies.
- */
-export function computeNonce(sessionCode: string, linkId: string): string {
-	const enc = new TextEncoder()
-	const session = enc.encode(sessionCode)
-	const link = enc.encode(linkId)
-	const buf = new Uint8Array(4 + session.length + link.length)
-	new DataView(buf.buffer).setUint32(0, session.length, false)
-	buf.set(session, 4)
-	buf.set(link, 4 + session.length)
-	return base64(sha256(buf))
-}
-
 /**
  * The `/tallynet/1.0.0` transport. Construct it, `registerResponder` /
- * `registerParticipant` (downstream tickets), `registerEdge` the agent's own
+ * `registerParticipant` (the engine adapters), `registerEdge` the agent's own
  * tally edges for each session, then `start()` to accept inbound frames. The
  * two TallyNet comms callbacks are exposed as bound methods `queryPeer` /
- * `updatePeer`.
+ * `updatePeer`, matching tallynet's own `QueryPeerFunc` / `UpdatePeerFunc`.
+ *
+ * Generic over `TTerms` (a host's per-intent link terms) and `TPayload` (a host
+ * value carried end to end), exactly as tallynet's discovery/consensus engines
+ * are — the transport never inspects either; it frames them as opaque bodies.
  */
-export class TallyNetTransport {
+export class TallyNetTransport<TTerms, TPayload> {
 	private readonly host: TallyNetTransportHost
 	private readonly maxFrameBytes: number
 	private readonly dialTimeoutMs: number
@@ -250,8 +194,8 @@ export class TallyNetTransport {
 	 */
 	private readonly nonceToLinkMap = new Map<string, string>()
 
-	private responder: QueryResponder | null = null
-	private participant: RecordParticipant | null = null
+	private responder: QueryResponder<TTerms, TPayload> | null = null
+	private participant: RecordParticipant<TTerms, TPayload> | null = null
 	private started = false
 	private activeStreams = 0
 
@@ -269,13 +213,13 @@ export class TallyNetTransport {
 		return this.activeStreams
 	}
 
-	/** Register the discovery responder. Called once by `feat-lift-agent-discovery`. */
-	registerResponder(responder: QueryResponder): void {
+	/** Register the discovery responder. Called once by the discovery adapter. */
+	registerResponder(responder: QueryResponder<TTerms, TPayload>): void {
 		this.responder = responder
 	}
 
-	/** Register the commit/consensus participant. Called once by `feat-lift-referee-commit`. */
-	registerParticipant(participant: RecordParticipant): void {
+	/** Register the commit/consensus participant. Called once by the consensus adapter. */
+	registerParticipant(participant: RecordParticipant<TTerms, TPayload>): void {
 		this.participant = participant
 	}
 
@@ -286,14 +230,14 @@ export class TallyNetTransport {
 	 * edge).
 	 */
 	registerEdge(sessionCode: string, linkId: string): string {
-		const nonce = computeNonce(sessionCode, linkId)
+		const nonce = makeNonce(sessionCode, linkId)
 		this.nonceToLinkMap.set(nonce, linkId)
 		return nonce
 	}
 
 	/** Drop a session's edge nonce once a lift completes, so the map does not grow unbounded. */
 	forgetEdge(sessionCode: string, linkId: string): void {
-		this.nonceToLinkMap.delete(computeNonce(sessionCode, linkId))
+		this.nonceToLinkMap.delete(makeNonce(sessionCode, linkId))
 	}
 
 	/** Register the inbound protocol handler on the cadre node. */
@@ -324,6 +268,20 @@ export class TallyNetTransport {
 	}
 
 	/**
+	 * The session code a discovery request runs under. TallyNet carries it nested,
+	 * not top-level: on an `entrance` (first visit) it lives on the query, on a
+	 * `reentrance` (continue deeper) on the ticket. Exactly one is present (the
+	 * `QueryRequest` invariant); a request with neither is malformed.
+	 */
+	private sessionCodeOf(request: QueryRequest<TTerms, TPayload>): string {
+		const sessionCode = request.entrance?.query.sessionCode ?? request.reentrance?.sessionCode
+		if (sessionCode === undefined) {
+			throw new Error('tallynet query: request carries neither an entrance nor a reentrance session code')
+		}
+		return sessionCode
+	}
+
+	/**
 	 * TallyNet `QueryPeerFunc`: resolve `linkId` to the counterparty cadre, dial
 	 * `/tallynet/1.0.0`, send one `QueryRequest` frame, await one
 	 * `QueryResponse`. Bounded by `dialTimeoutMs` and rejects promptly on an
@@ -331,35 +289,43 @@ export class TallyNetTransport {
 	 * that edge and folds any late response into the next phase. It does NOT retry
 	 * beyond trying each resolved address once.
 	 */
-	queryPeer: QueryPeerFunc = async (request: QueryRequest, linkId: string): Promise<QueryResponse> => {
+	queryPeer: QueryPeerFunc<TTerms, TPayload> = async (
+		request: QueryRequest<TTerms, TPayload>,
+		linkId: string,
+	): Promise<QueryResponse<TTerms, TPayload>> => {
 		const target = await this.host.resolveEdge(linkId)
-		const nonce = computeNonce(request.sessionCode, linkId)
+		const sessionCode = this.sessionCodeOf(request)
+		const nonce = makeNonce(sessionCode, linkId)
 		const frame: TallyNetFrame = {
 			kind: 'query-request',
 			nonce,
-			sessionCode: request.sessionCode,
+			sessionCode,
 			body: request,
 		}
 		const response = await this.roundTrip(target.addrs, frame, 'tallynet query')
 		if (response.kind === 'error' || response.body === undefined) {
 			throw new Error(`tallynet query rejected: ${response.reason ?? 'no response body'}`)
 		}
-		return response.body as QueryResponse
+		return response.body as QueryResponse<TTerms, TPayload>
 	}
 
 	/**
-	 * TallyNet `TrxParticipant.updatePeer`: push a `TrxRecord` to a member,
-	 * addressed by its cadre. This is the commit path, so a hibernating phone-only
-	 * participant is push-woken (Sereus `/sereus/strand-wake` + `DeviceToken`) and
-	 * the dial retried once.
+	 * TallyNet `UpdatePeerFunc`: push a `TrxRecord` to a member `to`, addressed by
+	 * its cadre. (Arg order is `(record, to)`, matching tallynet's
+	 * `TrxParticipant.updatePeer`.) This is the commit path, so a hibernating
+	 * phone-only participant is push-woken (Sereus `/sereus/strand-wake` +
+	 * `DeviceToken`) and the dial retried once.
 	 *
 	 * NOTE: Push-wake can fail (token stale, phone off). On failure this throws
-	 * rather than hanging, so `feat-lift-referee-commit` degrades the commit to a
+	 * rather than hanging, so the consensus adapter degrades the commit to a
 	 * referee timeout-void instead of stalling the whole route. That contract is
-	 * owned jointly with `feat-lift-referee-commit`.
+	 * owned jointly with the consensus adapter.
 	 */
-	updatePeer: UpdatePeerFunc = async (address: Address, record: TrxRecord): Promise<void> => {
-		const target = await this.host.resolveAddress(address)
+	updatePeer: UpdatePeerFunc<TTerms, TPayload> = async (
+		record: TrxRecord<TTerms, TPayload>,
+		to: Address,
+	): Promise<void> => {
+		const target = await this.host.resolveAddress(to)
 		const frame: TallyNetFrame = {
 			kind: 'trx-record',
 			sessionCode: record.sessionCode,
@@ -373,7 +339,7 @@ export class TallyNetTransport {
 			// NOTE: this catch fires on ANY push failure, including an application-level
 			// ack rejection (participant threw), not only an unreachable dial — so the
 			// push-wake retry below can re-deliver a record the participant already saw.
-			// The registered RecordParticipant (feat-lift-referee-commit) must therefore
+			// The registered RecordParticipant (the consensus adapter) must therefore
 			// be idempotent (correlate by transactionCode) and not double-apply.
 			this.log('updatePeer initial dial failed for %s: %o', target.peerId, dialErr)
 			const woke = await this.tryPushWake(target)
@@ -381,7 +347,7 @@ export class TallyNetTransport {
 				throw dialErr instanceof Error ? dialErr : new Error(String(dialErr))
 			}
 			// Re-resolve: a just-woken phone may have published a fresh address.
-			const rewoken = await this.host.resolveAddress(address)
+			const rewoken = await this.host.resolveAddress(to)
 			await this.pushRecord(rewoken.addrs, frame)
 		}
 	}
@@ -528,7 +494,7 @@ export class TallyNetTransport {
 		if (!this.responder) {
 			return { kind: 'error', reason: 'no responder registered' }
 		}
-		const response = await this.responder(frame.body as QueryRequest, linkId)
+		const response = await this.responder(frame.body as QueryRequest<TTerms, TPayload>, linkId)
 		return { kind: 'query-response', nonce: frame.nonce, sessionCode: frame.sessionCode, body: response }
 	}
 
@@ -550,7 +516,7 @@ export class TallyNetTransport {
 		if (!this.participant) {
 			return { kind: 'error', reason: 'no participant registered' }
 		}
-		await this.participant(frame.body as TrxRecord, remotePeerId)
+		await this.participant(frame.body as TrxRecord<TTerms, TPayload>, remotePeerId)
 		return { kind: 'trx-ack', ok: true, transactionCode: frame.transactionCode, sessionCode: frame.sessionCode }
 	}
 

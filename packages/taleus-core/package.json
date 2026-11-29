@@ -41,7 +41,8 @@
 		"@noble/curves": "^2.4.0",
 		"@noble/hashes": "^2.2.0",
 		"@optimystic/quereus-plugin-crypto": "^1.29.1",
-		"@quereus/quereus": "^5.6.1"
+		"@quereus/quereus": "^5.6.1",
+		"tallynet": "workspace:^"
 	},
 	"devDependencies": {
 		"@eslint/js": "10.0.1",
