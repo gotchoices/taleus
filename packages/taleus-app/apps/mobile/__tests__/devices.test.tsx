@@ -1,4 +1,4 @@
-import { fireEvent, waitFor } from '@testing-library/react-native'
+import { act, fireEvent, waitFor } from '@testing-library/react-native'
 
 import {
 	claimNode,
@@ -136,9 +136,15 @@ test('a node is added by its code, after the party approves what it says', async
 	// Story 14 step 5.
 	expect((await inspectNode('not a code')).ok).toBe(false)
 	setVariant('empty')
-	const view = await cadre()
+	// A list that can be added to has its add in the header (`global/ui.md`).
+	const props = screenProps('Cadre', undefined)
+	const view = await renderScreen(<Cadre {...props} />)
+	await waitFor(() => expect(view.getByText('Cadrons')).toBeTruthy())
+	const setOptions = props.navigation.setOptions as jest.Mock
+	const options = setOptions.mock.calls.at(-1)?.[0] as { headerRight: () => React.ReactElement<{ onPress(): void }> }
+	// Pressed in place: a second render tree would leave this one's state behind.
+	await act(async () => options.headerRight().props.onPress())
 	await waitFor(() => expect(view.getByText('Add a node')).toBeTruthy())
-	fireEvent.press(view.getByText('Add a node'))
 	await waitFor(() => expect(view.getByLabelText('Node code')).toBeTruthy())
 	fireEvent.changeText(view.getByLabelText('Node code'), 'sereus-join:1.sample')
 	await waitFor(() => expect(view.getByLabelText('Node code').props.value).toBe('sereus-join:1.sample'))

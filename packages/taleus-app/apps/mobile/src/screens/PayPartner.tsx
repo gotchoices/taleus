@@ -135,7 +135,12 @@ export function PayPartner({ route }: Props): React.JSX.Element {
 			</View>
 
 			{preview ? (
-				<Card title={t('screens.pay-partner.effect-title')} icon="eye-outline" help={{ concept: 'pay-own-act' }}>
+				<Card
+					title={t('screens.pay-partner.effect-title')}
+					icon="eye-outline"
+					help={{ concept: 'pay-own-act' }}
+					footnote={t('screens.pay-partner.final')}
+				>
 					<Row
 						label={t('screens.pay-partner.balance-after')}
 						value={

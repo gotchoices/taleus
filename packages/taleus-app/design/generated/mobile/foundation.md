@@ -32,13 +32,16 @@ it is exactly the code twenty-five more screens will inherit.
 | `src/util/date.ts` | civil dates in UTC, instants locally | `domain/interfaces.md` § Dates and instants |
 | `src/components/Amount.tsx` | the figure: unit, sign, fraction, colour, spoken form | `domain/amounts.md` |
 | `src/components/ChitMark.tsx` | the CHIP glyph, drawn | `domain/amounts.md` § The chit mark |
-| `src/components/Card.tsx` | `Card`, `Row`, `OpenableRow`, `Action` | `components/index.md` |
-| `src/components/Chip.tsx` | state and waiting-on chips | `components/index.md` |
+| `src/components/Card.tsx` | `Card` (with `icon` and `help`), `Row`, `OpenableRow` (with `icon`), `Action` (with `icon`) | `components/index.md`, `global/ui.md` |
+| `src/components/Explain.tsx` | `Explain` (one concept's explanation, folded to an ⓘ once read) and `HelpToggle` | `global/ui.md` § Words and help |
+| `src/components/ActionBar.tsx` | a screen's actions as one row of icons with short labels | `global/ui.md` § Interaction |
+| `src/help/index.tsx` | `HelpProvider`, `useHelp`, `useExplanation`: which concepts this device has explained, and whether explanations stay open | `global/ui.md` § Words and help |
+| `src/components/Chip.tsx` | state and waiting-on chips, with an optional icon | `components/index.md` |
 | `src/components/Screen.tsx` | `Loading`, `Failed`, `Empty` | `components/index.md` |
 | `src/components/ErrorBoundary.tsx` | says what failed instead of going blank | `components/index.md` |
 | `src/components/Options.tsx` | a set of choices, one or several at a time | story 42 |
 | `src/components/PublisherNote.tsx` | who stands behind an agreement, said one way everywhere | story 08 |
-| `src/components/Segmented.tsx` | one choice from a few, in a row rather than a column | story 43 |
+| `src/components/Segmented.tsx` | one choice from a few, in a row rather than a column | story 42 |
 | `src/components/Input.tsx` | a labelled text field | — |
 | `src/components/index.ts` | the barrel every screen imports from | — |
 | `src/navigation/routes.ts` | route names, params, tab set, screen prop types | `navigation.md` |
@@ -52,7 +55,7 @@ it is exactly the code twenty-five more screens will inherit.
 | `src/i18n/intl.ts` | the `Intl` polyfill chain Hermes needs, loaded before any string | `global/i18n.md` |
 | `jest.setup.js` | strips what Hermes lacks so tests run the device's runtime | — |
 | `src/data/settings.ts` | the party's preferences, and which follow them | story 42 |
-| `src/hooks/usePreferences.ts` | stored preferences applied before the first paint | story 42 |
+| `src/hooks/usePreferences.ts` | stored preferences applied before the first paint, the explanations setting included | story 42 |
 | `src/util/fields.ts` | the field vocabulary both disclosure directions read | story 11 |
 | `src/session/index.tsx` | whether a party exists — the root state the navigator gates on | story 10 |
 | `src/mock/variant.ts` | variant from a deep link; screens never see it | `appeus/reference/mock-variants.md` |
@@ -60,6 +63,17 @@ it is exactly the code twenty-five more screens will inherit.
 | `testUtils.tsx` | `renderScreen`, typed navigation stubs for tests | — |
 
 ## Decisions worth not re-litigating
+
+- **Help on demand, from one place.** A screen names the concepts it explains; the text is
+  `help.<concept>` in `en.json`, one per concept, reused everywhere the concept appears. `Card`'s
+  `help` prop puts the ⓘ in the card's title row; `Explain` is the standalone form, a one-line label
+  while folded. `useExplanation` decides once per mount: a concept met for the first time stays open
+  for that visit and is recorded as explained at once (the settings' `explained` list, device state),
+  so it folds next time; `explanations: 'open'` keeps them all open. Statements about money or risk are
+  not help and never fold: they stay plain `caption` text or a card `footnote`.
+- **Icons lead, and never speak.** Rows, actions, chips and card titles carry Ionicons; an `Action`
+  is named by its words alone (`accessibilityLabel={label}`), so a glyph is never read aloud or
+  matched by a test. A screen with several actions uses `ActionBar` rather than a column of buttons.
 
 - **Every screen with a text field scrolls in `FormScroll`** (`components/FormScroll.tsx`, `global/ui.md`
   "The on-screen keyboard"), never a bare `ScrollView`. React Native 0.87 draws edge-to-edge on

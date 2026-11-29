@@ -1,6 +1,6 @@
 ---
 provides: ["screen:TallyTerms"]
-mocks: [terms]
+mocks: [tally, terms]
 dependsOn:
   - design/specs/project.md
   - design/specs/domain/interfaces.md
@@ -12,11 +12,11 @@ dependsOn:
   - design/specs/mobile/global/i18n.md
   - design/specs/mobile/global/toolchain.md
   - design/generated/mobile/foundation.md
-  - design/stories/mobile/07-review-the-agreement.md
   - design/stories/mobile/03-negotiate-terms.md
-  - design/generated/mobile/screens/TallyTerms.md
+  - design/stories/mobile/07-review-the-agreement.md
   - design/stories/mobile/08-publishers-i-trust.md
   - design/generated/mobile/screens/Agreement.md
+  - design/generated/mobile/screens/TallyTerms.md
 depHashes: {}
 ---
 
@@ -26,49 +26,48 @@ depHashes: {}
 
 | File | Role |
 |------|------|
-| `apps/mobile/src/screens/TallyTerms.tsx` | The screen |
-| `apps/mobile/src/data/tally.ts` | `readTerms`, `readAgreement`, and the shapes behind them |
-| `mock/data/terms.{happy,error}.json` | How the terms got here, and the contract |
-
-`TallyView` gained the row that opens it. Its terms card has been readable since the second slice
-with nowhere to go from it.
+| `apps/mobile/src/screens/TallyTerms.tsx` | The screen; `Proposal`, `Change`, `previousOnSameSide` |
+| `apps/mobile/src/data/tally.ts` | `readTally`, `readTerms` — history of agreed changes and any proposal |
+| `apps/mobile/src/components/PublisherNote.tsx` | Who stands behind the agreement (foundation) |
+| `mock/data/terms.{happy,error}.json` | Terms history, proposals, and the agreement documents |
 
 ## Decisions
 
-- **Three places a figure can be, kept apart.** In force today, agreed and waiting, merely proposed.
-  A raise applies at once; a reduction waits out the notice period and even then does not reach back.
-  Collapsing any two of those would tell the reader they may do something they may not, or the
-  reverse — which is the whole reason story 07 exists.
-- **What governs what is stated, not implied.** With a balance outstanding, the screen says the
-  outstanding stays under the terms it was advanced under; with nothing outstanding it says the
-  opposite — there is no runway to shorten, so the reduction applies at once (paths D and E).
-- **A proposal is not history.** `proposals` is a separate field for that reason. Nothing about a
-  proposal changes what either party may do today, and the card says so.
-- **The contract is named here and read on `Agreement`.** The card shows its title and
-  `PublisherNote`, and opens `Agreement` with the tally, which reads the document from the tally
-  itself (story 07 step 5). The terms in force no longer wait on the document at all, so story 07's
-  error case (the contract unreadable, the terms readable) holds by construction; the failure and its
-  retry are `Agreement`'s. Which figures fill the contract in is said there too.
-- **Figures are rendered, never interpolated.** `amountText` returns the *spoken* form, which puts a
-  decimal point back into the sentence — the one notation this app does not use. Every figure here
-  goes through `Amount`, so "Becomes, on Oct 1" carries a rendered fraction rather than a string.
-- **A tally with no recorded history derives its opening pair** from the terms in force. A tally
-  nobody has amended has no history to show, which is story 07's `empty` case; a fixture repeating
-  what `readTally` already answers would be a second copy to keep in step.
+- **Three places a figure can be, kept apart** (story 07 paths A, B): In force today
+  (`document-text-outline`), Agreed, not yet in force (`calendar-outline`, soonest first), and
+  Proposed, not agreed (`chatbubble-ellipses-outline`). Collapsing any two would tell the reader they
+  may do something they may not.
+- **Layout after those:** How the terms got here (`time-outline`, newest first, each change against
+  the previous one on the same side), The agreement (`reader-outline`), and Who {name} says they are
+  (`person-outline`). A tally not `Open` leads with its state chip and "Everything about it stays
+  readable" (path F).
+- **Behind an ⓘ:** In force today (`help.terms`), Agreed, not yet in force (`help.terms-coming`: a
+  reduction waits out notice and stacks on the future), The agreement (`help.agreement`), and Who they
+  say they are (`help.tally-who`).
+- **Always visible, because they decide what governs money:** under coming changes, either "What is
+  already outstanding stays under the terms it was advanced under" or, with nothing outstanding, that
+  the reduction applies at once (paths D, E); "Governs what happens from then on" on a change that
+  governs new activity; the proposal footnote that nothing about it changes what either party may do
+  today.
+- **Both directions from the reader's side, each with its own effective date**, as on `TallyView`.
+- **A tally nobody amended** derives its opening pair from the terms in force and says so ("These are
+  the terms you opened with"), rather than a fixture repeating what `readTally` answers.
+- **The contract is named here and read on `Agreement`.** The card shows the title and
+  `PublisherNote`, and an `OpenableRow` (`book-outline`) opens `Agreement` with the tally. The terms
+  never wait on the document, so a contract that cannot be read leaves the terms readable.
+- **Disclosure opens across tabs**: an `OpenableRow` (`eye-outline`) navigates to `SettingsTab` →
+  `DisclosureView` with the tally (path C).
+- **Figures are rendered, never interpolated**; `amountText` would put a decimal point back.
 
 ## Not built here
 
-Changing one's own limit — story 03's proposing side. This screen reads; nothing on it binds.
-A `Closed` tally: no fixture produces one, so path F is demonstrated on a `Closing` tally instead,
-which exercises the same state-independence.
+Proposing or changing one's own terms, or calling the balance in (story 03 paths C, D, E). This
+screen reads; nothing on it binds.
 
 ## Validation
 
-- `npx tsc --noEmit` clean; `npx jest` 116 tests in 14 suites; `npm run lint` no errors.
-- Ten tests in `__tests__/terms.test.tsx`, one per acceptance criterion this screen owns.
-- Captured on `emulator-5566`.
-
-## Contracts (2026-10-11)
-
-The inline document (flat heading/body sections) gave way to the `Agreement` screen once agreements
-became Stroc documents with numbered, nested sections and a publisher's standing (story 08).
+- `__tests__/terms.test.tsx`, ten tests for this screen: both directions in force, a reduction's today
+  and coming figures, stacking without reaching back, a proposal apart from what binds, previous terms,
+  an unamended tally, the contract named and opened, terms readable when the contract is not, the
+  disclosure opened, and a closing tally fully reviewable.
+- `yarn jest __tests__/terms.test.tsx` passes.

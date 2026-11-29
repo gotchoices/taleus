@@ -1,5 +1,6 @@
-import { useCallback, useState } from 'react'
-import { FlatList, Text, View } from 'react-native'
+import Ionicons from '@react-native-vector-icons/ionicons'
+import { useCallback, useLayoutEffect, useState } from 'react'
+import { FlatList, Pressable, Text, View } from 'react-native'
 
 import { Action, Amount, Chip, Empty, Failed, Loading, OpenableRow } from '../components'
 import { listAttention, setAside, soonWithinDays, type AttentionItem } from '../data/attention'
@@ -7,7 +8,7 @@ import { useLoad } from '../hooks/useLoad'
 import { t } from '../i18n'
 import { unitOf } from '../data/types'
 import { isTallyRoute, type ScreenProps } from '../navigation/routes'
-import { useStyles, spacing, type as typography, type Tokens } from '../theme'
+import { useStyles, useTokens, spacing, type as typography, type Tokens } from '../theme'
 
 type Props = ScreenProps<'Attention'>
 
@@ -33,6 +34,23 @@ export function Attention({ navigation }: Props): React.JSX.Element {
 	// session is what lets a party work through eleven things without losing
 	// their place.
 	const [handled, setHandled] = useState(0)
+	const tokens = useTokens()
+
+	// Story 23 path E: what has been through here is always in reach, not only from an empty list.
+	useLayoutEffect(() => {
+		navigation.setOptions({
+			headerRight: () => (
+				<Pressable
+					onPress={() => navigation.navigate('AttentionHistory')}
+					accessibilityRole="button"
+					accessibilityLabel={t('screens.attention.see-history')}
+					hitSlop={8}
+				>
+					<Ionicons name="time-outline" size={26} color={tokens.accent} />
+				</Pressable>
+			),
+		})
+	}, [navigation, tokens.accent])
 
 	if (state === 'loading') {
 		return <Loading />

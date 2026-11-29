@@ -53,8 +53,8 @@ should always be one tap from an explanation.
 
 - **Names are the real terms.** Titles, rows, buttons and chips use the term from the
   [vocabulary](../../domain/interfaces.md#vocabulary) — Cadre, Cadron, Node, Strand, Owner key,
-  Standing invitation — never a paraphrase standing in for it. A screen's title is its story's title
-  unless a screen spec says otherwise.
+  Standing invitation — never a paraphrase standing in for it. A screen's title is the real term
+  for its story's subject (Cadre, not My cadre) unless a screen spec says otherwise.
 - **Explanations sit beside the term, not in place of it.** The gentle, plain-language voice of the
   stories is kept: it is the explanation, written under or behind the name.
 - **Lean by default, help on demand.** A screen shows icons, names, figures and state. Anything

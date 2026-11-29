@@ -5,14 +5,17 @@ dependsOn:
   - design/specs/project.md
   - design/specs/domain/interfaces.md
   - design/specs/domain/rules.md
+  - design/specs/domain/amounts.md
   - design/specs/mobile/navigation.md
   - design/specs/mobile/screens/index.md
   - design/specs/mobile/screens/tally-list.md
   - design/specs/mobile/global/ui.md
   - design/specs/mobile/global/i18n.md
   - design/specs/mobile/global/toolchain.md
+  - design/generated/mobile/foundation.md
   - design/stories/mobile/04-first-look-at-an-open-tally.md
   - design/stories/mobile/06-find-a-tally.md
+  - design/stories/mobile/15-what-reaches-my-partner.md
   - design/generated/mobile/screens/TallyList.md
 depHashes: {}
 ---
@@ -21,80 +24,45 @@ depHashes: {}
 
 ## What was built
 
-`apps/mobile/src/screens/TallyList.tsx`, plus the plumbing this first slice necessarily establishes:
-
 | File | Role |
 |------|------|
-| `src/data/config.ts` | The single mock/engine switch (`interfaces.md` § Run modes) |
-| `src/data/types.ts` | App-side shapes mirroring `interfaces.md` |
-| `src/data/tallies.ts` | `listTallies()` — fixtures in mock mode, engine later |
-| `src/mock/variant.ts` | Variant selection from a deep link; screens never see it |
-| `src/i18n/` | `t()` plus bundled `en` strings |
-| `src/theme/tokens.ts` | Semantic tokens from `global/ui.md` |
-| `src/util/amount.ts` | Whole-number amounts formatted with their unit |
-| `metro.config.js` | Watches the project root so `mock/data` resolves |
-| `mock/data` (symlink) | Points at the shared fixtures, as `ser/health` does |
+| `apps/mobile/src/screens/TallyList.tsx` | The launch route once a party exists; `TallyRow`, `AddTally` |
+| `apps/mobile/src/data/tallies.ts` | `listTallies()` (re-exported from `taleus-model/tallies`) |
+| `mock/data/tallies.{happy,empty,error,unreadable}.json` | Fixtures; `unreadable` lists tallies as last read, each saying why |
 
-## Decisions this slice had to make
+## Decisions
 
-- **Results, not exceptions.** `listTallies()` returns `{ ok }` so an unreadable list is a state the
-  screen renders rather than a crash. The error variant's fixture carries `retryable`, and the retry
-  affordance appears only when it is true.
-- **i18n without a library.** `global/i18n.md` requires that no user-visible string sit in a screen,
-  from the first slice. A minimal `t()` satisfies that today; moving to i18next is mechanical because
-  screens only ever call `t()`.
-- **Perspective drives the direction, not sign arithmetic.** `balance.perspective` decides the
-  wording, the sign glyph, and the colour; no screen infers a direction from a number.
-- **Tabular figures** on balances, per `global/ui.md` § Amounts.
-- **A row that opens something looks like one.** `OpenableRow` — pressed state, chevron, 48dp — so a
-  reader can tell a list of things to open from a document.
-
-## Revised after review
-
-- **An offer is no longer shown with a balance.** `Rae Whitfield — settled — 0.000 CHIP` was wrong
-  twice: an offer has no balance and is not settled. States before `Open` now lead with the state
-  chip and suppress the figure (story 06 path C).
-- **`lastActivity` is rendered.** It was in the fixture and the string table and nowhere on screen —
-  story 06 path B is three Chens told apart by recency.
-- **States and *needs you* are chips, not grey text.** Invisible on a list of forty, which is exactly
-  the case story 06 path A is about.
-
-## Starting another tally
-
-A large `+` (Ionicons `add`) in the header's upper right opens `CreateInvitation`, as well as the
-empty state's "Invite someone": the empty state was the only way in, so a party's second tally had
-none. In the header, not at the foot of the list, so it stays in reach however long the list grows.
-It is set from the screen (`navigation.setOptions`), which owns the navigation it uses.
-
-## An invitation nobody has taken up
-
-It is listed like any forming tally, but has no counterparty to name: the row shows the party's own
-note ("Sam, the bike"), or "An invitation" without one, with the chip "Not yet accepted" and the date
-it was made (`TallySummary.invitation`). The empty state's "I have an invitation" opens `Scan`.
+- **Layout.** A flat list of `OpenableRow`s, one per tally: the name and balance on the first line;
+  chips, the perspective word, and "Last activity" on the second. Each row opens `TallyView`.
+- **No total** (tally-list spec override). Units are not combined; the cross-unit estimate belongs to
+  `Position`.
+- **A tally that has not begun trading gets no balance** (spec override, story 06 path C). Offered,
+  Forming and Expired rows suppress the figure and show "Nothing traded yet" with their state chip.
+- **An invitation nobody has taken up** has no partner to name, so the row shows the party's own note
+  (or "An invitation") with the chip "Not yet accepted" (`TallySummary.invitation`).
+- **Chips lead, with icons:** `warning-outline` for an unreadable tally (urgent unless it is merely
+  starting or unreachable), `alert-circle` for "Needs you" (urgent), `cloud-upload-outline` for what
+  is not yet with the partner (story 15 step 3), plus a plain state chip when not `Open`.
+- **Perspective drives direction**, never sign arithmetic: `balance.perspective` sets the wording,
+  sign and colour through `Amount`.
+- **Starting another tally stays one tap away** (spec override): a large Ionicons `add` in the header
+  right, set by the screen with `navigation.setOptions`, opens `CreateInvitation`. The empty state
+  offers "Invite someone" (`person-add-outline`) and "I have an invitation" (`qr-code-outline`, to
+  `Scan`).
+- **No ⓘ here.** The list is names, figures and state. The empty state's body says in one sentence
+  what a tally is, since a party with no tallies has nothing else on screen.
+- The row keeps `alignItems: 'center'` rather than `'baseline'`: `Amount` is a View, and Yoga gives a
+  baseline row with a non-text child zero height.
 
 ## Not built here
 
-Sorting, filtering, and search (story 06); the cross-unit estimate, which belongs to `Position` and is
-deliberately absent from a list where units differ.
-
-## Amount notation
-
-Figures are written as a whole number and a common fraction, per
-[`domain/amounts.md`](../../../specs/domain/amounts.md) — no decimal point anywhere, because
-`1.000 CHIP` is one CHIP to an American and a thousand to a German. `src/util/amount.ts` splits by
-integer arithmetic (quotient and remainder against the unit's divisor, sign held aside) and
-`components/Amount.tsx` draws it. No screen does either itself.
-
-## Loading
-
-`src/hooks/useLoad.ts`. Five screens had five copies of the same state machine, and three of them
-dropped `result.error` — losing both the message and the adapter's word on whether retrying could
-help. One hook now owns it, so the next twenty-five screens inherit the fix rather than the bug. It
-still wraps the load defensively: in a release build an unhandled rejection is silent, and a
-permanent spinner is the worst of both worlds.
+Sorting, filtering and search — by partner, unit, disclosed details, or state (story 06 sequence and
+paths B, E, F). Closed tallies are listed among the rest rather than apart (path F). Outstanding
+invitations appear as rows but cannot be filtered to.
 
 ## Validation
 
-- `npx tsc --noEmit` clean.
-- `npx jest` passes (the scaffold's render test now renders `TallyList`).
-- Variants exercised by `taleus://screen/TallyList?variant=happy|empty|error`.
+- `__tests__/screens.test.tsx`: an offered tally has no balance, every row says when it last moved,
+  and the header `add` opens `CreateInvitation`.
+- `__tests__/scan.test.tsx`: the empty state's "I have an invitation" opens `Scan`.
+- The `unreadable` variant has no test; check it through `taleus://screen/TallyList?variant=unreadable`.

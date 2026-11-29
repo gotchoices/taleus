@@ -3,8 +3,9 @@ import { Text, TextInput, View } from 'react-native'
 
 import { Action, Amount, Card, Empty, Failed, FormScroll, Loading, OpenableRow, PublisherNote, Row, unitNamesFor } from '../components'
 import { readOffer, respondToOffer, type Change, type Offer, type ProposedTerms } from '../data/offers'
+import type { DataError } from '../data/types'
 import { useLoad } from '../hooks/useLoad'
-import { t } from '../i18n'
+import { errorText, t } from '../i18n'
 import type { ScreenProps } from '../navigation/routes'
 import { useStyles, useTokens, spacing, touchTarget, type as typography, type Tokens } from '../theme'
 import { formatInstant } from '../util/date'
@@ -35,6 +36,7 @@ export function ReviewOffer({ route, navigation }: Props): React.JSX.Element {
 	const [limit, setLimit] = useState('')
 	const [notice, setNotice] = useState('')
 	const [outcome, setOutcome] = useState<'accepted' | 'countered' | undefined>()
+	const [failure, setFailure] = useState<DataError | undefined>()
 
 	if (state === 'loading') {
 		return <Loading />
@@ -67,9 +69,12 @@ export function ReviewOffer({ route, navigation }: Props): React.JSX.Element {
 			},
 			theirs: value.proposed.theirs,
 		}
+		setFailure(undefined)
 		const result = await respondToOffer(tallyId, answer, terms)
 		if (result.ok) {
 			setOutcome(result.value)
+		} else {
+			setFailure(result.error)
 		}
 	}
 	// Story 02 path E: nobody should be bound by text they cannot read.
@@ -149,6 +154,7 @@ export function ReviewOffer({ route, navigation }: Props): React.JSX.Element {
 				</Text>
 			) : null}
 
+			{failure ? <Text style={styles.warn}>{errorText(failure)}</Text> : null}
 			<Action label={t('screens.review-offer.accept')} icon="checkmark" onPress={readable ? () => void send('accept') : undefined} />
 
 			<Card

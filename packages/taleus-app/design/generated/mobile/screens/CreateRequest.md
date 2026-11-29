@@ -11,38 +11,51 @@ dependsOn:
   - design/specs/mobile/global/ui.md
   - design/specs/mobile/global/i18n.md
   - design/specs/mobile/global/toolchain.md
-  - design/stories/mobile/21-ask-to-be-paid.md
   - design/generated/mobile/foundation.md
+  - design/stories/mobile/21-ask-to-be-paid.md
+  - design/stories/mobile/15-what-reaches-my-partner.md
   - design/generated/mobile/screens/CreateRequest.md
-  - mock/data/tally.happy.json
-  - mock/data/requests.happy.json
 depHashes: {}
 ---
 
 # Consolidation: CreateRequest
 
-Built from story 21 with no screen spec.
+Built from story 21 (with 15 for delivery); no screen spec. Reached from `TallyView`'s Ask action.
 
-## The decision that shaped the screen
+## What was built
 
-**There is no expiry field, and its absence is the point.** Step 3: a request is not set ticking. It
-stands until the payer answers it or the requester takes it back — an unpaid bill does not stop
-existing because a month went by. Every form of this kind invites a "valid until" control, and adding
-one would have contradicted the story at the level of the data model, not just the wording. The
-screen says why nothing is there.
+| File | Role |
+|------|------|
+| `apps/mobile/src/screens/CreateRequest.tsx` | Asking a partner to be paid |
+| `apps/mobile/src/data/tally.ts` | `readTally` for the unit and partner |
+| `apps/mobile/src/data/requests.ts` | `createRequest(tallyId, { amount, memo })` |
 
-The other half is said out loud too: a request obliges the other party to nothing by itself, and only
-signed entries move the balance. That is the distinction `TallyHistory` already draws by keeping
-requests beside the ledger rather than in it; this is where a party first meets it.
+## Decisions
+
+- **There is no expiry field, and its absence is the point** (step 3). A request stands until the
+  payer answers it or the requester takes it back; a "valid until" control would contradict the
+  model, not just the wording.
+- **Layout:** lead "What are you asking {name} for?"; Amount; "What is it for?" memo; an `Explain`
+  "About requests"; **Ask for it** (`send-outline`), live only with an amount.
+- **Behind ⓘ:** `request-standing` — a request is a statement of what is owed, obliges nobody by
+  itself, only signed chits move the balance, and it does not tick. It opens the first time it is met,
+  which is normally here, where a party first meets a request.
+- **Delivery** (story 15): on success an `Empty` "Asked" says the partner is asked to answer it; when
+  `delivery` is not `delivered`, the body says it is on its way, or goes when their side can be
+  reached, and that the request is marked until they hold it.
+- A failed `createRequest` shows the error in place, in the negative colour.
+- Amounts are typed as a decimal and converted with the unit's divisor.
 
 ## Not built here
 
-Withdrawing a request, watching it age, and seeing it answered in part are `RequestView` (stories 21
-and 22), unsliced — so this screen can create a request but not follow one. A newcomer with no tally
-gets an invitation rather than a request (path A), which is `CreateInvitation`'s and already built;
-nothing here routes to it yet.
+- From the "Asked" screen there is no way on to the request itself; it is followed in `RequestView`,
+  reached from `Attention` or `EntryDetail`.
+- A newcomer with no tally (path A) gets an invitation rather than a request; nothing here routes to
+  `CreateInvitation` or `StandingInvitation`.
+- Asking for more room rather than paying past the limit is story 03 path C.
 
 ## Validation
 
-`npx tsc --noEmit` clean; `npx jest` covers that a new request is `asked-by-me`, `waiting`, with
-nothing applied, and that the screen carries both statements.
+`__tests__/paying.test.tsx`: the screen says a request obliges nobody and does not tick; no expiry
+control exists; asking shows "They are asked to answer it"; a new request is `asked-by-me`,
+`waiting`, with nothing applied.

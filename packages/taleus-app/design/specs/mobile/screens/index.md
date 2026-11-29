@@ -32,14 +32,14 @@ and should not acquire one.
 | Pay through the network | PayThroughNetwork | — | 30 | happy, empty, error | draft |
 | Create request | CreateRequest | — | 21 | happy | generated |
 | Request view | RequestView | — | 21, 22 | happy | generated |
-| Scan | Scan | — | 01, 02, 21, 30 | happy, error | draft |
+| Scan | Scan | scan.md | 01, 02, 21, 30 | happy | generated |
 | Position | Position | — | 40 | happy, empty, error | generated |
 | Exchange rates | ExchangeRates | — | 41 | happy, error | generated |
 | Settings | Settings | — | 42 | happy | generated |
 | Profile | Profile | — | 11 | happy, empty, error | generated |
 | Disclosure view | DisclosureView | — | 11 | happy, empty | generated |
 | Cadre | Cadre | — | 13, 14, 51 | happy, empty | generated |
-| Recovery setup | RecoverySetup | — | 12, 50 | happy, error | draft |
+| Recovery setup | RecoverySetup | — | 12, 50 | happy, empty | generated |
 | Notifications | Notifications | — | 43 | happy, error | generated |
 | Trusted publishers | TrustedPublishers | — | 08, 42 | happy, empty | generated |
 

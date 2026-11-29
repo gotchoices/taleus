@@ -20,8 +20,8 @@ test('terms in force read from this party’s own side, both directions', async 
 	await waitFor(() => expect(view.getByText('In force today')).toBeTruthy())
 	// The same label appears again under what is coming and in the history, so
 	// the assertion is that it is here at all, not that it is unique.
-	expect(view.getAllByText('I let Sam Ortiz owe me').length).toBeGreaterThan(0)
-	expect(view.getAllByText('Sam Ortiz lets me owe them').length).toBeGreaterThan(0)
+	expect(view.getAllByText('You let Sam Ortiz owe').length).toBeGreaterThan(0)
+	expect(view.getAllByText('Sam Ortiz lets you owe').length).toBeGreaterThan(0)
 	// Each side took effect on its own day, so each carries its own date.
 	expect(view.getByText(/21 days’ notice · Since Mar 2, 2026/)).toBeTruthy()
 	expect(view.getByText(/21 days’ notice · Since Nov 14, 2025/)).toBeTruthy()
@@ -93,7 +93,7 @@ test('the terms stay readable whether or not the contract can be', async () => {
 	const view = await renderScreen(<TallyTerms {...termsProps('tally:sam-bike')} />)
 	// The terms in force are this party's own record and do not depend on it.
 	await waitFor(() => expect(view.getByText('In force today')).toBeTruthy())
-	expect(view.getAllByText('I let Sam Ortiz owe me').length).toBeGreaterThan(0)
+	expect(view.getAllByText('You let Sam Ortiz owe').length).toBeGreaterThan(0)
 })
 
 test('the counterparty’s disclosure is their claim, and openable', async () => {
@@ -128,7 +128,7 @@ test('one entry says who signed it and what it answered', async () => {
 	)
 	await waitFor(() => expect(view.getByText('Toward the brake service')).toBeTruthy())
 	// Step 3: the one who gave the value signed it.
-	expect(view.getByText(/You did. The party who gives the value signs the entry/)).toBeTruthy()
+	expect(view.getByText(/The party who gives the value signs it/)).toBeTruthy()
 	// Step 6: recognisably tied to the request it answered, not just money that
 	// moved that day.
 	expect(view.getByText('What it answered')).toBeTruthy()

@@ -1,6 +1,6 @@
 ---
 provides: ["screen:EntryDetail"]
-mocks: [entries]
+mocks: [tally, entries, requests]
 dependsOn:
   - design/specs/project.md
   - design/specs/domain/interfaces.md
@@ -12,6 +12,7 @@ dependsOn:
   - design/specs/mobile/global/i18n.md
   - design/specs/mobile/global/toolchain.md
   - design/generated/mobile/foundation.md
+  - design/stories/mobile/15-what-reaches-my-partner.md
   - design/stories/mobile/24-tally-history.md
   - design/generated/mobile/screens/EntryDetail.md
 depHashes: {}
@@ -23,36 +24,38 @@ depHashes: {}
 
 | File | Role |
 |------|------|
-| `apps/mobile/src/screens/EntryDetail.tsx` | The screen |
-| `apps/mobile/src/data/entries.ts` | `readEntry` |
-| `mock/data/entries.error.json` | A routed entry that has not committed |
-
-`TallyHistory`'s rows are pressable now. They have listed entries since the sixth slice with nothing
-behind them.
+| `apps/mobile/src/screens/EntryDetail.tsx` | The screen, titled "Chit" |
+| `apps/mobile/src/data/entries.ts` | `readEntry(tallyId, entryId)` |
+| `apps/mobile/src/data/requests.ts` | `listRequests` — filtered to the requests this entry answers |
+| `apps/mobile/src/data/tally.ts` | `readTally` — unit and partner name |
+| `mock/data/entries.error.json` | A routed entry that has not committed (story 24 path A) |
 
 ## Decisions
 
-- **Built for the entry nobody recognises.** Path C is the reason this screen exists, so it answers
-  the questions a reader would ask in the order they would ask them: how much, which way, when, what
-  was written down, who signed it, what it answered. The closing line says that is everything the
-  record holds — an honest end to the search, rather than leaving them wondering what else to press.
-- **Who signed it, and why that is the rule.** The party who gives the value signs the entry (step 3),
-  so the screen states the rule alongside the name rather than only the name.
-- **Routed value is said differently.** Nobody handed it over: it moved because a payment found its
-  way through this tally (step 5). "You gave Mara this" would be false for it.
-- **Unsettled movement was unexercised until now.** The chip and the prospective balance were built
-  five slices ago and no fixture ever produced one, so `entries.error.json` now does — story 24 path
-  A, and the story's own error variant.
-- **The row keeps its layout.** `TallyHistory` uses a bare `Pressable`, not `OpenableRow`: what a
-  reader scans there is the figure and the balance after it, and a chevron column would push both.
+- **Built for the entry nobody recognises** (path C). It answers, in the order a reader asks: how
+  much and which way (display-size `Amount` and a sentence: "{name} gave you this" / "You gave
+  {name} this", or "Value reached you / left through this tally" for a routed entry), then what it was
+  for, when (`formatInstantTime`, which already carries the date), and where the balance stood after.
+- **Behind an ⓘ:** the Who signed it card (`create-outline`) carries `help.chit` — what a chit is and
+  that the party who gives value signs it; the What it answered card (`checkmark-done-outline`)
+  carries `help.request`; the closing `Explain` "Don't recognise it?" opens `help.entry-complete`,
+  which says this is everything the record holds and nothing in the history is anonymous.
+- **Always visible:** who signed, stated with the rule ("You did. The party who gives the value signs
+  the entry."), or that neither party typed it; the unsettled note that the figure is what it would
+  come to and is not done (path A); each delivery or dated-ahead mark with its longer note (story 15,
+  path F).
+- **Routed value is said differently** because nobody handed it over (step 5); "You gave Mara this"
+  would be false for it.
+- **What it answered** lists each request with its amount and an "Open the request" action
+  (`open-outline`) to `RequestView`.
 
 ## Not built here
 
-Narrowing a long history, the running balance over a period, and export (story 24 paths B and E) —
-all `TallyHistory`'s, and all still deferred.
+Nothing beyond `TallyHistory`'s own gaps (narrowing, running balance, export).
 
 ## Validation
 
-- `npx tsc --noEmit` clean; `npx jest` 116 tests in 14 suites; `npm run lint` no errors.
-- Four tests in `__tests__/terms.test.tsx`.
-- Captured on `emulator-5566`.
+- `__tests__/terms.test.tsx`, four tests: who signed and what it answered (opening `RequestView`), an
+  entry neither party typed, an unsettled movement visibly unfinished, and the unrecognised entry told
+  everything held about it.
+- `yarn jest __tests__/terms.test.tsx` passes.

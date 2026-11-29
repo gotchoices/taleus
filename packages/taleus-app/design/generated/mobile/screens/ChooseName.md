@@ -9,67 +9,61 @@ dependsOn:
   - design/specs/mobile/global/ui.md
   - design/specs/mobile/global/i18n.md
   - design/specs/mobile/global/toolchain.md
+  - design/generated/mobile/foundation.md
   - design/stories/mobile/10-first-run.md
   - design/stories/mobile/11-my-profile-and-disclosure.md
-  - design/generated/mobile/foundation.md
+  - design/stories/mobile/12-keys-and-backup.md
   - design/generated/mobile/screens/ChooseName.md
-  - mock/data/party.happy.json
-  - mock/data/party.first-run.json
 depHashes: {}
 ---
 
 # Consolidation: ChooseName
 
-Built from stories 10 and 11 with no screen spec.
+Built from story 10 steps 3–5 and story 11; no screen spec. The second onboarding screen; the
+`naming` party variant (an identity with no name) makes it reachable for review.
 
 ## What was built
 
-`src/screens/ChooseName.tsx`, plus the navigator gate that decides whether first run is showing at
-all (`src/navigation/index.tsx`).
+| File | Role |
+|------|------|
+| `apps/mobile/src/screens/ChooseName.tsx` | Told the identity exists, then asked for a name |
+| `apps/mobile/src/data/party.ts` | `setDisplayName` |
+| `apps/mobile/src/navigation/index.tsx` | The onboarding stack and the gate (`isOnboarded`) that replaces it with the tabs |
+| `mock/data/party.naming.json` | An identity whose `displayName` is empty |
 
-## Decisions this slice had to make
+## Decisions
 
-- **Told, then asked.** Step 4 (this identity lives on this device, protect it before you hold value)
-  sits above the name field rather than on its own screen. It is the last thing the party is told and
-  the story says it happens "plainly and once" — a screen of its own would make it a step to dismiss
-  rather than a fact to read.
-- **The name is required; nothing else is.** Continue does nothing without one, and says why. Story
-  10 is explicit that only a display name is wanted up front — so there is no optional field here at
-  all, not even a skippable one, because an optional field is still an ask.
-- **The promise about later is made here.** Story 10 step 5 and story 11 together: the party is told
-  more will be asked *when it matters and by whom*. That sentence is what makes deferring everything
-  else honest rather than merely convenient, so it is on screen, not in a help page.
-- **A name is the first disclosure.** `setDisplayName` writes it into `disclosed` as well, because
-  story 11 step 1 has Sam's name already among what Jan holds. The two are not separate acts.
-- **First run is complete when an identity has a name on it** (`isOnboarded`), not when an identity
-  exists. That distinction is what lets Welcome create one and still keep the party in first run.
-
-## The navigator gate
-
-`AppNavigator` renders the onboarding stack instead of the tabs until `isOnboarded(party)`. Two
-consequences worth recording:
-
-- **The tabs do not exist during first run.** A deep link arriving then matches nothing, so the link
-  is held by the session and re-delivered once the tabs mount — story 10 path A, a party arriving via
-  an invitation sets up on the way and lands on the invitation. `whenLaunchedByLink` in
-  `navigation/linking.ts` is the hook; `session.remember` / `session.resume` are the two halves.
-- **The onboarding stack has no linking config.** Its screens are reached by being in first run, not
-  by URL; `?variant=empty` is what makes first run reachable for review.
-- **Launch parameters are applied before anything reads data.** This slice is the first where that
-  ordering matters and it was wrong on the first build: React Navigation asks for the initial URL
-  only after the container mounts, by which time the session had already read the party from the
-  *default* fixture — so `?variant=empty` produced the tabs, not first run. `applyLaunchParams()` now
-  runs at the head of the session's load and the container reuses its result. Any future state that
-  is read before navigation exists has the same hazard.
+- **Told, then asked.** A **Your identity** card (`key-outline`) comes first: "Your owner key has been
+  made, on this device", using the vocabulary's term for what was made (step 3, told rather than
+  asked), and "Before you hold anything of value, protect it: Settings › Keys and recovery" (step 4).
+  Then the one ask, "What should people you tally with see?".
+- **Behind ⓘ:** `owner-key` on the identity card (what the key does, where it lives, export and
+  recovery keys). It is open on first meeting, which is normally here.
+- **Always visible:** that the key was made on this device and should be protected before holding
+  value (it decides what losing the phone costs); "Nothing else is needed yet… you will be told who is
+  asking" (story 11's promise, which makes deferring everything else honest); and "A name is needed
+  before you can continue" while the field is empty.
+- **The name is required; nothing else is.** No optional field at all, not even a skippable one.
+  **Continue** (`arrow-forward`) is inert without a trimmed name or while saving; the keyboard's done
+  key saves too.
+- **A name is the first disclosure.** `setDisplayName` writes it into `disclosed` as well (story 11
+  step 1).
+- **First run is complete when the identity has a name** (`isOnboarded`), not when it exists; that is
+  what lets Welcome create one and still keep the party here. `onDone` lets the gate move on.
+- A failed save shows "That name could not be saved" with the error, in place.
+- **The gate:** the tabs do not exist during first run, so a deep link arriving then is held by the
+  session (`whenLinkArrives`) and delivered once they mount (story 10 path A). The onboarding stack
+  has no linking config. `applyLaunchParams` runs at the head of the session's load, so a `?variant=`
+  launch parameter applies before the party is read.
 
 ## Not built here
 
-Everything else about a profile — what is held, what was disclosed to whom, adding to it later — is
-story 11 and belongs to `Profile` and `DisclosureView`.
+- Everything else about a profile (what is held, what was disclosed to whom) is `Profile` and
+  `DisclosureView`.
+- Protecting the owner key is `RecoverySetup`, named here only by its Settings path.
 
 ## Validation
 
-`npx tsc --noEmit` clean; `npx jest` 37 tests, six of them covering this flow: no identity is a value
-not an error, an identity is created with no choices, first run is incomplete until named, Welcome
-creates nothing until told to, Continue refuses an empty name, and an established identity skips
-first run entirely.
+`__tests__/onboarding.test.tsx`: first run is incomplete until a name is on the identity, and the name
+is the only thing disclosed; ChooseName will not continue without a name, trims it, saves it and
+reports done.

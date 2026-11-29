@@ -46,7 +46,7 @@ export function TallyHistory({ route, navigation }: Props): React.JSX.Element {
 			value: {
 				tally: detail.value,
 				entries: history.ok ? history.value : [],
-				requests: asked.ok ? asked.value.filter(r => r.state !== 'answered') : [],
+				requests: asked.ok ? asked.value.filter(r => r.state !== 'answered' && r.state !== 'withdrawn') : [],
 			},
 		}
 	}, [tallyId])

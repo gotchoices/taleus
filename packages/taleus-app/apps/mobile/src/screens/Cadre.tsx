@@ -1,5 +1,5 @@
 import Ionicons from '@react-native-vector-icons/ionicons'
-import { useCallback, useState } from 'react'
+import { useCallback, useLayoutEffect, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 
 import { Action, Card, Chip, Explain, Failed, FormScroll, Input, Loading, Row, type IconName } from '../components'
@@ -17,6 +17,7 @@ import {
 	type RetirePlan,
 } from '../data/devices'
 import type { DataError } from '../data/types'
+import { readSettings } from '../data/settings'
 import { useLoad } from '../hooks/useLoad'
 import { t } from '../i18n'
 import type { ScreenProps } from '../navigation/routes'
@@ -30,9 +31,24 @@ type Props = ScreenProps<'Cadre'>
  * them. Lean by default: each cadron is a row with its presence; what a cadre is, what lives where,
  * and what having only a phone costs sit behind ⓘs that open the first time.
  */
-export function Cadre(_props: Props): React.JSX.Element {
+export function Cadre({ navigation }: Props): React.JSX.Element {
 	const styles = useStyles(make)
+	const tokens = useTokens()
 	const { state, value, error, reload } = useLoad(useCallback(() => listDevices(), []))
+	// Whether private records reach the other cadrons yet: only once the engine keeps a portfolio.
+	const travels = useLoad(useCallback(() => readSettings(), [])).value?.travels ?? false
+	const [adding, setAdding] = useState(false)
+
+	// A list that can be added to has its large add in the upper right (`global/ui.md`).
+	useLayoutEffect(() => {
+		navigation.setOptions({
+			headerRight: () => (
+				<Pressable onPress={() => setAdding(true)} accessibilityRole="button" accessibilityLabel={t('screens.cadre.add-node')} hitSlop={8}>
+					<Ionicons name="add" size={32} color={tokens.accent} />
+				</Pressable>
+			),
+		})
+	}, [navigation, tokens.accent])
 	const [renaming, setRenaming] = useState<{ id: string; name: string } | undefined>()
 	const [removing, setRemoving] = useState<{ device: Device; plan: RetirePlan } | undefined>()
 	const [failure, setFailure] = useState<{ id: string; text: string } | undefined>()
@@ -125,11 +141,23 @@ export function Cadre(_props: Props): React.JSX.Element {
 				<Row label={t('screens.cadre.records-tallies')} note={t('screens.cadre.records-tallies-where')} />
 				<Row
 					label={t('screens.cadre.records-private')}
-					note={t('screens.cadre.records-private-where', { count: devices.length })}
+					note={
+						travels
+							? t('screens.cadre.records-private-where', { count: devices.length })
+							: t('screens.cadre.records-private-here')
+					}
 				/>
 			</Card>
 
-			<AddNode onAdded={reload} />
+			{adding ? (
+				<AddNode
+					onClose={() => setAdding(false)}
+					onAdded={() => {
+						setAdding(false)
+						reload()
+					}}
+				/>
+			) : null}
 
 			<Explain concept="node-elsewhere" label={t('screens.cadre.node-elsewhere')} />
 			<Explain concept="cadre-nothing-to-arrange" label={t('screens.cadre.nothing-to-arrange')} />
@@ -283,20 +311,9 @@ type Adding =
  * Story 14 step 5: a node is added by the code it shows, and joins only after the party approves
  * what that code says. A claim can take two minutes when no address answers.
  */
-function AddNode({ onAdded }: { onAdded(): void }): React.JSX.Element {
+function AddNode({ onAdded, onClose }: { onAdded(): void; onClose(): void }): React.JSX.Element {
 	const styles = useStyles(make)
-	const [adding, setAdding] = useState<Adding | undefined>()
-
-	if (!adding) {
-		return (
-			<Action
-				label={t('screens.cadre.add-node')}
-				icon="add-circle-outline"
-				onPress={() => setAdding({ step: 'code', code: '' })}
-				secondary
-			/>
-		)
-	}
+	const [adding, setAdding] = useState<Adding>({ step: 'code', code: '' })
 
 	const inspect = async (code: string) => {
 		const preview = await inspectNode(code.trim())
@@ -312,7 +329,6 @@ function AddNode({ onAdded }: { onAdded(): void }): React.JSX.Element {
 			setAdding({ step: 'code', code, error: claimFailure(claimed.error) })
 			return
 		}
-		setAdding(undefined)
 		onAdded()
 	}
 
@@ -330,7 +346,7 @@ function AddNode({ onAdded }: { onAdded(): void }): React.JSX.Element {
 					/>
 					{adding.error ? <Text style={styles.warning}>{adding.error}</Text> : null}
 					<View style={styles.actions}>
-						<Action label={t('screens.cadre.cancel')} onPress={() => setAdding(undefined)} secondary />
+						<Action label={t('screens.cadre.cancel')} onPress={onClose} secondary />
 						<Action
 							label={t('screens.cadre.node-read')}
 							icon="search-outline"
@@ -348,7 +364,7 @@ function AddNode({ onAdded }: { onAdded(): void }): React.JSX.Element {
 						</Text>
 					) : null}
 					<View style={styles.actions}>
-						<Action label={t('screens.cadre.cancel')} onPress={() => setAdding(undefined)} secondary />
+						<Action label={t('screens.cadre.cancel')} onPress={onClose} secondary />
 						<Action label={t('screens.cadre.node-approve')} icon="checkmark" onPress={() => void claim(adding.code)} />
 					</View>
 				</>

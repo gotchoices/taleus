@@ -49,7 +49,7 @@ stories in `design/stories/mobile/`; each area below names the stories it serves
     - `DisclosureView` — what was disclosed to whom (11)
   - `Cadre` — this party's cadrons, devices and nodes in one list (13, 14, 51)
   - `RecoverySetup` — owner key export and recovery keys (12, 50)
-  - `Notifications` — check-in reminder and notice settings (43)
+  - `Notifications` — what reaches the party, and what does not yet (43)
   - `StandingInvitation` — one invitation anyone may use (01 path C, 10 path E)
   - `TrustedPublishers` — whose agreements this party trusts; kept for them, viewable and editable (08)
 

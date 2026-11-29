@@ -133,6 +133,7 @@ function RecoveryKeys({
 	const [making, setMaking] = useState<string | undefined>()
 	const [text, setText] = useState<string | undefined>()
 	const [failure, setFailure] = useState<string | undefined>()
+	const [confirming, setConfirming] = useState<string | undefined>()
 
 	const make_ = async (label: string) => {
 		setFailure(undefined)
@@ -147,6 +148,7 @@ function RecoveryKeys({
 	}
 
 	const withdraw = async (key: RecoveryKey) => {
+		setConfirming(undefined)
 		setFailure(undefined)
 		const done = await withdrawRecoveryKey(key.id)
 		if (!done.ok) setFailure(failureText(done.error))
@@ -155,9 +157,21 @@ function RecoveryKeys({
 
 	return (
 		<Card title={t('screens.recovery.recovery-keys')} icon="document-lock-outline" help={{ concept: 'recovery-key' }}>
-			{recovery.keys.map(key => (
-				<KeyRow key={key.id} recoveryKey={key} onWithdraw={() => void withdraw(key)} />
-			))}
+			{recovery.keys.map(key =>
+				confirming === key.id ? (
+					<View key={key.id} style={styles.confirm}>
+						<Text style={styles.body}>
+							{t('screens.recovery.withdraw-confirm', { label: key.label ?? t('screens.recovery.unlabelled') })}
+						</Text>
+						<View style={styles.actions}>
+							<Action label={t('screens.recovery.cancel')} onPress={() => setConfirming(undefined)} secondary />
+							<Action label={t('screens.recovery.withdraw')} icon="close-circle-outline" onPress={() => void withdraw(key)} />
+						</View>
+					</View>
+				) : (
+					<KeyRow key={key.id} recoveryKey={key} onWithdraw={() => setConfirming(key.id)} />
+				),
+			)}
 			{recovery.keys.length === 0 ? <Text style={styles.meta}>{t('screens.recovery.none')}</Text> : null}
 			{/* Path C 1.3: told when making one, not when needing it. */}
 			{recovery.alwaysOnElsewhere ? null : <Text style={styles.warning}>{t('screens.recovery.no-node')}</Text>}
@@ -251,6 +265,7 @@ const make = (tokens: Tokens) => ({
 		paddingVertical: spacing[1],
 	},
 	grow: { flex: 1 },
+	confirm: { gap: spacing[1], paddingVertical: spacing[1] },
 	secret: {
 		...typography.small,
 		color: tokens.textPrimary,

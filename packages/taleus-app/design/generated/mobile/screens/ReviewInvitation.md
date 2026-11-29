@@ -11,74 +11,73 @@ dependsOn:
   - design/specs/mobile/global/ui.md
   - design/specs/mobile/global/i18n.md
   - design/specs/mobile/global/toolchain.md
-  - design/stories/mobile/02-respond-to-an-invitation.md
-  - design/stories/mobile/11-my-profile-and-disclosure.md
   - design/generated/mobile/foundation.md
-  - design/generated/mobile/screens/ReviewInvitation.md
-  - mock/data/invitation.happy.json
-  - mock/data/invitation.expired.json
+  - design/stories/mobile/02-respond-to-an-invitation.md
   - design/stories/mobile/08-publishers-i-trust.md
-  - design/stories/mobile/01-invite-a-partner.md
-  - design/generated/mobile/screens/Agreement.md
+  - design/stories/mobile/11-my-profile-and-disclosure.md
+  - design/generated/mobile/screens/ReviewInvitation.md
 depHashes: {}
 ---
 
 # Consolidation: ReviewInvitation
 
-Built from story 02 with no screen spec.
+Built from story 02 (with 08 for trust and 11 for disclosure); no screen spec. It is also the
+universal-link landing: `https://sereus.org/taleus/invite/#<token>`, the older path form, and
+`taleus://invite/<token>` all route here (`navigation/linking.ts`).
 
-## The decision that shaped the screen
+## What was built
 
-**Order is the design.** What is being offered, and under which agreement, comes first — read while
-the party has disclosed nothing (step 4). Only then is anything asked of them (steps 5 and 6). The
-screen says "you have disclosed nothing so far" at exactly the point where that is still true.
-Reversing it — collect details, then show terms — is the ordinary sign-up shape and would have them
-paying before knowing the price.
+| File | Role |
+|------|------|
+| `apps/mobile/src/screens/ReviewInvitation.tsx` | The invitee's side of an invitation |
+| `apps/mobile/src/data/invitations.ts` | `readInvitation`, `respondToInvitation`, `DEFAULT_NOTICE_DAYS` |
+| `apps/mobile/src/data/publishers.ts` | `trustAgreement`, `trustPublisher`, applied after a successful accept |
 
-## Other decisions
+## Decisions
 
-- **Needed and offered are visually distinct** (step 5). The inviter's `asks` carry `required`, so
-  the screen shows it rather than inferring from field names. Accept is inert without a name and says
-  why; nothing else blocks.
-- **The limit defaults to zero** (step 6) with "zero is a normal answer, you can change it later"
-  beside it. Defaulting to anything else would make the story's own answer look like a refusal.
-- **Expiry is a screen, not an error** (path C): explained, with a way to ask for another. It has its
-  own fixture variant for that reason.
-- **A refusal states that it is final for this offer**, and that a fresh offer on new terms can
-  follow (path B) — the story is careful that refusing ends the offer and not the relationship.
-- **The inviter's name comes only from what the inviter disclosed.** `inviterName()` reads
-  `inviter.disclosed.name` and falls back to the sid; nothing the invitee types can affect it.
-
-## The universal link
-
-`navigation.md` § Deep Links says `https://sereus.org/taleus/invite/<token>` lands here. The linking
-config now carries both that alias and the `screen/ReviewInvitation/:token` form used for review, so
-the same screen answers a real invitation and a scenario link.
+- **Order is the design.** The lead ("{name} is inviting you to keep a tally"), **Their terms**
+  (Credit limit, notice, Unit by its code, never `iso4217:USD`) and **Agreement** come first, read
+  while nothing has been disclosed; only then **Disclosure** and **Your terms** ask anything.
+- **Behind ⓘ:** `terms` (Their terms), `agreement`, `disclosure`, `review-your-terms` (zero is a
+  normal answer; notice is how long before settlement can be required), `review-trust`.
+- **Always visible:** "You have disclosed nothing so far" as the terms card's footnote, at exactly
+  the point it is true; each disclosure field marked "needed" or "your choice" (from the inviter's
+  `asks[].required`, not inferred); the expiry date; an unreadable agreement's refusal text; and the
+  reason Accept is inert (a name is needed, the agreement cannot be read, or the inviter's side is
+  being asked).
+- **Icons:** Their terms `document-text-outline`, Agreement `reader-outline`, Disclosure
+  `eye-outline`, Your terms `create-outline`, Trust `ribbon-outline`, Read row `book-outline`, Accept
+  `checkmark`, Refuse `close`.
+- **Your credit limit defaults to zero**, so the story's own answer does not look like a refusal;
+  notice defaults to `DEFAULT_NOTICE_DAYS`.
+- **The inviter's name comes only from what the inviter disclosed** (`inviterName`: `disclosed.name`,
+  else the sid); nothing the invitee types affects it.
+- **An unreadable agreement cannot be accepted** (path E): the model marks `agreement.readable`,
+  Accept is disabled with the reason, refusing stays available, and the model refuses such an accept
+  too.
+- **Trust is asked as the party accepts** (story 08 step 3), only for an agreement nobody vouched for
+  (`standing.trust === 'none'`) and never when the claimed publisher denies it; "Trust everything
+  {publisher} publishes" only when the publisher confirmed it. The default is "Trust neither";
+  accepting never requires trusting.
+- **Outcomes are screens, not toasts:** accepted (the tally opens once they agree), waiting (this
+  phone keeps asking the inviter's side and finishes on its own), refused (final for this offer; they
+  can come back with different terms).
+- **Expiry is a screen, not an error** (path C): an `Empty` saying it is no longer good and that they
+  can ask for another. That happens between the two of them, so no button is offered.
 
 ## Not built here
 
-Countering — changing the terms, which makes it the invitee's offer (path A) — is story 03 and
-`ReviewOffer`. The screen says so rather than offering a button.
-
-Reading the agreement in full (step 4) opens `Agreement`; this screen shows its title, summary and
-`PublisherNote`. Step 2, a person without the app being told what Taleus is,
-is the web page in `taleus/web`, not this screen. Step 8 — the inviter told what was disclosed and
-proposed — is `Attention`'s and the notification work.
+- Countering from the invitation (path A, "accept, counter, refuse, or ignore"): only Accept and
+  Refuse are here; countering an offer is `ReviewOffer`.
+- A reason with a refusal (path B "can say why").
+- The person without the app (step 2) is `web/invite/index.html`; the inviter being told what was
+  disclosed (step 8) is `Attention`'s.
 
 ## Validation
 
-`npx tsc --noEmit` clean; `npx jest` covers terms-before-disclosure, needed vs offered, accept
-requiring a name, zero credit accepted untouched, refusal finality, and the expired screen.
-
-## Contracts (2026-10-11)
-
-- **Who stands behind it, before anything is asked.** The agreement card carries `PublisherNote`
-  (story 02 step 4, story 08) and opens `Agreement`.
-- **An agreement that cannot be read in full cannot be accepted** (story 02 path E). The model reads
-  it before accepting — from the invitation's `agreementSource` hint, since the tally that carries it
-  is not the invitee's yet — and marks `agreement.readable`. Accept is disabled with the reason;
-  refusing stays available. The model refuses such an accept as well.
-- **The trust choice is asked as the party accepts** (story 08 step 3): only for an agreement nobody
-  vouched for to them (`standing.trust === 'none'`), never when the claimed publisher does not stand
-  behind it (path B), and "trust the publisher" only when the publisher confirmed it. Neither is the
-  default; accepting never requires trusting. Applied after a successful accept.
+- `__tests__/invitations.test.tsx`: terms and agreement before any disclosure; needed vs your choice;
+  accept needs a name and zero credit is accepted untouched; refusal is final; the expired screen has
+  no button.
+- `__tests__/agreements.test.tsx`: an unreadable agreement cannot be accepted and says the inviter
+  will learn why; the trust choice is asked and applied on accept.
+- `__tests__/scan.test.tsx` and `sharing.test.tsx` reach it from a scanned or pasted link.

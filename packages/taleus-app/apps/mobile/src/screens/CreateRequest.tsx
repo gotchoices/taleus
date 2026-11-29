@@ -101,6 +101,8 @@ export function CreateRequest({ route }: Props): React.JSX.Element {
 				/>
 			</View>
 
+			{/* A money fact, so it stays in sight; the rest of how a request works is behind the ⓘ. */}
+			<Text style={styles.fact}>{t('screens.create-request.moves-nothing')}</Text>
 			<Explain concept="request-standing" label={t('screens.create-request.about')} />
 
 			{failure ? <Text style={styles.error}>{errorText(failure)}</Text> : null}
@@ -116,6 +118,7 @@ const make = (tokens: Tokens) => ({
 	lead: { ...typography.title, color: tokens.textPrimary },
 	body: { ...typography.body, color: tokens.textPrimary },
 	caption: { ...typography.caption, color: tokens.textSecondary },
+	fact: { ...typography.caption, color: tokens.textPrimary },
 	error: { ...typography.caption, color: tokens.negative },
 	input: {
 		...typography.body,

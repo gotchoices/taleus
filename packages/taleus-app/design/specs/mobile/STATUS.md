@@ -28,14 +28,11 @@ Phases are defined in `appeus/docs/DESIGN.md` (authoritative).
   `StandingInvitation`, `Agreement`, `TrustedPublishers`
 - [x] Value: `PayPartner`, `CreateRequest`, `RequestView`, `Attention`, `AttentionHistory`
 - [x] Position and settings: `Position`, `ExchangeRates`, `Settings`, `Profile`, `DisclosureView`,
-  `Notifications`, `Devices`, `Cadre`
-- [ ] The remaining 5 screens in `screens/index.md`: `PayChooser` and `Scan` blocked on a platform
-  API and on `PayThroughNetwork`; `TradingSettings` and `PayThroughNetwork` on engine decisions;
-  `RecoverySetup` now unblocked (Sereus owner-key export and backup grants)
-- [ ] Regenerate against the vocabulary and help rules (`global/ui.md` § Words and help, the
-  vocabulary in `domain/interfaces.md`) and the revised stories 12, 13, 14, 42, 43, 50: `Settings`,
-  `Cadre` (absorbing `Devices`), `RecoverySetup`, `Notifications`, `StandingInvitation`, then every
-  screen to the icon-led, help-on-demand pattern
+  `Notifications`, `Cadre` (devices and nodes in one list), `RecoverySetup`
+- [x] Every screen regenerated to the vocabulary and help rules (`global/ui.md` § Words and help,
+  `domain/interfaces.md` § Vocabulary) and the revised stories 12, 13, 14, 42, 43, 50
+- [ ] The remaining 3 screens in `screens/index.md`: `PayChooser` and `PayThroughNetwork` wait on
+  lifts; `TradingSettings` on engine decisions
 
 ## Mock mode (this target)
 - [x] `mock/data/` fixtures, shaped to the domain contract

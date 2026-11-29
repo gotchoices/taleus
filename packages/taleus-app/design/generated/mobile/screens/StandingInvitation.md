@@ -1,6 +1,6 @@
 ---
 provides: ["screen:StandingInvitation"]
-mocks: [standing]
+mocks: [standing, agreements, profile]
 dependsOn:
   - design/specs/project.md
   - design/specs/domain/interfaces.md
@@ -26,46 +26,44 @@ depHashes: {}
 
 | File | Role |
 |------|------|
-| `apps/mobile/src/screens/StandingInvitation.tsx` | The screen |
+| `apps/mobile/src/screens/StandingInvitation.tsx` | The screen, with local `Published` and `Publisher` (the form) |
 | `apps/mobile/src/data/standing.ts` | `readStanding`, `publishStanding`, `withdrawStanding` |
-| `mock/data/standing.{happy,empty}.json` | One published, and a party who has none |
-
-`Settings` gained the row that opens it — `navigation.md` has listed it under that tab since the
-first slice.
+| `apps/mobile/src/data/invitations.ts` | `listAgreements`, for the agreement choice and the published agreement's title |
+| `apps/mobile/src/data/profile.ts` | `readProfile`: what the party holds, which is what it can choose to disclose |
+| `apps/mobile/src/util/fields.ts` | Field labels and lists for disclosure |
+| `mock/data/standing.{happy,empty}.json` | One published with takers; and a party who has none |
 
 ## Decisions
 
-- **The disclosure warning is on the form, not on the result.** Story 11 path C says the party is
-  told this is effectively public *before* publishing. Afterwards is too late for the only decision
-  that mattered, so the warning sits above the picker, nothing is pre-selected, and publishing waits
-  on the party saying they understand.
-- **"There is no directory" is on the screen.** Story 10 path E step 2. A party who expects to be
-  findable will otherwise wait to be found; the screen says the only way to be found is to hand
-  something out, and what to hand out.
-- **Extending nothing is the ordinary answer, and presented as useful.** Story 21 path A: the taker
-  hands over value, it is recorded, and they spend it from there — which may be worth a better price,
-  since they have in effect lent the money up front. A zero limit reads as a working offer, not a
-  grudging one.
-- **Each taker is a separate relationship from the moment it opens.** Story 01 path C.4. The list
-  says none of them is bound to what was published, and each row opens its own tally.
-- **Withdrawing touches nothing that came from it.** Those tallies stopped being this invitation's
-  business when they opened, and the screen says so rather than leaving a party to wonder whether
-  withdrawing unpicks them.
-- **No expiry.** An ordinary invitation runs out on a timer because it waits for one answer. This
-  waits for any number and stands until withdrawn — which is the difference the whole screen turns
-  on, not a field that was left out.
+- **Layout.** Two `Explain`s first, then one of: the form (publishing), the published invitation, or
+  a "None published" card with "Publish" (`qr-code-outline`).
+- **Behind ⓘ:** `standing-invitation` (one invitation, one set of terms, anyone may use it, each
+  taker gets their own tally), `standing-findable` (no directory; findable only through what is
+  handed out — story 10 path E), `standing-terms` on the Terms card (credit limit per newcomer,
+  extending nothing still works — story 21 path A — and the terms bind only the publisher), and
+  `standing-taken-up` on the takers card (each its own tally, not bound to what was published).
+- **Visible, never folded:** the disclosure warning that whatever is chosen goes to everyone (story 11
+  path C). It sits above the field picker on the form, nothing is pre-selected, and "Publish now"
+  waits on the party ticking that they understand; it is repeated on the published invitation,
+  where the party is deciding whether to leave it up.
+- **Published invitation.** "Hand this out" (`share-outline`) shows the selectable link, when it
+  went live, and a "Share" action through React Native's `Share`. Terms (`document-text-outline`):
+  limit as an `Amount`, notice days, unit, agreement title. Disclosure (`eye-outline`). Tallies from it
+  (`people-outline`): one `OpenableRow` per taker into `Tallies > TallyView`. Withdraw
+  (`close-circle-outline`) with a footnote that tallies already opened are untouched; a withdrawn
+  invitation offers "Publish again".
+- **The form** defaults to a zero limit in US dollars, 14 days' notice and the recommended
+  agreement. No expiry: it stands until withdrawn, which is what distinguishes it from an
+  ordinary invitation.
 
 ## Not built here
 
-Actually copying to the clipboard, sharing to another app, and rendering the code for print — the
-screen shows the link and marks it copied. `CreateInvitation` has the same gap, and it is the one
-thing here that needs a platform API rather than a decision. A printable link: a token carries a
-colon, so it reaches the card as `inv%3Ajan-standing-4b2`. Fixing that means tokens without colons,
-which is an identifier decision for the engine rather than something a screen should paper over. A responder's side is `ReviewInvitation`,
-which already handles a token it did not expect.
+Rendering the code for print or as a QR image: the screen shows the link and shares it as text. The
+unit is fixed to US dollars on the form. The responder's side is `ReviewInvitation`.
 
 ## Validation
 
-- `npx tsc --noEmit` clean; `npx jest` 139 tests in 16 suites; `npm run lint` no errors.
-- Nine tests in `__tests__/standing.test.tsx`.
-- Captured on `emulator-5566`.
+`__tests__/standing.test.tsx`, 9 tests: no directory stated, one set of terms with a separate tally
+per taker, extending nothing presented as useful, the terms binding only the publisher, disclosure
+shown as public on the published invitation and before publishing, publishing gated on the
+acknowledgement, the published link, and withdrawing leaving tallies alone.

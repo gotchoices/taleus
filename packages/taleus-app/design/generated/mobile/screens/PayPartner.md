@@ -11,73 +11,64 @@ dependsOn:
   - design/specs/mobile/global/ui.md
   - design/specs/mobile/global/i18n.md
   - design/specs/mobile/global/toolchain.md
+  - design/generated/mobile/foundation.md
   - design/stories/mobile/20-pay-a-partner.md
   - design/stories/mobile/05-close-a-tally.md
-  - design/generated/mobile/foundation.md
+  - design/stories/mobile/15-what-reaches-my-partner.md
+  - design/stories/mobile/22-respond-to-a-request.md
   - design/generated/mobile/screens/PayPartner.md
-  - mock/data/tally.happy.json
-  - mock/data/tally.error.json
-  - mock/data/tally.closing.json
-  - mock/data/entries.happy.json
 depHashes: {}
 ---
 
 # Consolidation: PayPartner
 
-Built from story 20 with no screen spec.
+Built from story 20 (with 05 for a closing tally, 15 for delivery, 22 for answering a request); no
+screen spec. Reached from `TallyView`'s Pay action, `RequestView` (pay it / pay part) and `CloseTally`.
 
-## Three decisions the story forced
+## What was built
 
-**It needs nobody's agreement.** Step 4: recording value is the giver's own act, and the counterparty
-does not agree to receive it. So there is no "send for approval", no pending state, no waiting-on-them
-— the party signs and it is done. The screen says so, because the ordinary payment-app shape teaches
-the opposite.
+| File | Role |
+|------|------|
+| `apps/mobile/src/screens/PayPartner.tsx` | Recording value this party gives, as a signed chit |
+| `apps/mobile/src/data/tally.ts` | `readTally` for the unit and partner |
+| `apps/mobile/src/data/entries.ts` | `previewEntry` (balance after, room after, `beyondLimit`, `growsClosing`), `recordEntry` |
 
-**The effect is shown before signing** (step 2): where the balance would stand, and what room would
-be left of what the counterparty agreed to be owed. `previewEntry` derives this in the data layer
-rather than in the screen, so the arithmetic happens once and in the same place in engine mode.
+## Decisions
 
-**The limit warns; it does not block** (path A). Going past what the counterparty agreed to be owed
-is a pledge the party is entitled to make — refusing to let them make it protects nobody, since the
-counterparty has given up nothing by holding it. The warning names how far past it goes and the
-button stays live. Making the limit a wall would have been the natural reading of a "credit limit",
-and it is the wrong one; `rules.md` § Credit already says limits warn rather than block.
-
-**A closing tally warns too** (story 05 step 4). While a tally is closing, an entry that would move
-its balance away from zero, or past it, is still recorded: a chit is its maker's own promise, and
-closing gates only lifts. `previewEntry` reports it as `growsClosing`, and the screen shows a warning
-alongside the effect; the button stays live. A closed tally refuses the entry (`closed`).
-
-## Which side of zero
-
-Path F: a payment that crosses zero is not a different kind of act. `previewEntry` computes a signed
-balance and reports the resulting perspective, so paying $200 into a tally that owes this party $180
-simply lands at `$20 owed-by-me`. No branch in the screen, and no separate "settle up" flow.
-
-## Not going through
-
-Path D is the sharpest requirement in the story and the reason the write returns a `Result`: with the
-counterparty wholly absent there is nowhere for the entry to land. It does not go through, the party
-is told plainly, and **nothing is left half-done** — "did that go through" gets a straight answer.
-
-`recordEntry` takes an `actId` the screen generates once per attempt, so retrying cannot record twice.
-The engine will need to honour something equivalent — `packages/taleus-app/design/notes/core-asks.md` question 4. The
-story's own *Open* section says the reachability boundary is undecided; the user-visible rule holds
-either way, and this screen only depends on the rule.
-
-## What this closes
-
-`TallyView` now offers its next actions (story 04 step 7). They were deliberately absent through five
-slices because there was nowhere to send them.
+- **It needs nobody's agreement** (step 4): no approval step, no pending-on-them state. That fact sits
+  behind the ⓘ on the **Before you sign** card (`help.pay-own-act`, which also says a signed chit is
+  never edited; a correction is a further chit).
+- **The effect is shown before signing** (step 2): Before you sign shows "Where you would stand"
+  (`Amount` with the resulting perspective) and "Room left of what they let you owe". `previewEntry`
+  does the arithmetic once, in the model.
+- **Which side of zero is arithmetic** (path F): a payment that crosses zero is the same act; the
+  preview just reports the new perspective. No "settle up" flow.
+- **Always visible, because money depends on them:** going past the partner's limit warns with how far
+  (`beyond-title`, `warning-outline`) and does not block — a pledge is the party's own promise; on a
+  closing tally an entry that moves the balance from zero warns (`hourglass-outline`) and still
+  records; a failure (`close-circle-outline`) says nothing changed and that retrying will not record
+  twice; the done screen says whether the chit is with the partner or only recorded on this side.
+- **Delivery** (story 15): `Entry.delivery` other than `delivered` gives "Recorded on your side", with
+  a body for on-its-way vs waiting for their side to be reachable.
+- **One act, one id.** `actId` is minted once per tally visit, so retrying cannot record twice.
+- **Answering a request** (story 22): `amount` prefills the requester's figure; `answers` ties the
+  chit to the request. Paying part arrives with no prefill.
+- **Layout:** lead "What are you giving {name}?"; Amount; "What is it for?" memo; the cards above;
+  **Sign it** (`create-outline`), live whenever there is an amount, with "An amount is needed" otherwise.
+- Amounts are typed as a decimal and converted with the unit's divisor; shown with `Amount`.
 
 ## Not built here
 
-Correcting a mistake (path C) is a further entry plus a request — the entry half works today, the
-asking half is `CreateRequest`, and neither is wired as a "correct this" affordance. Paying with value
-someone else owes (path B) is `PayThroughNetwork`. Warning the *receiving* party that a pledge exceeds
-what they extended (path A step 4) belongs to `Attention`.
+- Correcting a mistake as one affordance (path C): the further chit works, the asking half is
+  `CreateRequest`, but nothing joins them.
+- Paying with value someone else owes (path B) is `PayThroughNetwork`, a draft.
+- In-screen confirmation for this binding route (`navigation.md` § Route options): signing is one tap
+  after the preview.
 
 ## Validation
 
-`npx tsc --noEmit` clean; `npx jest` — eight tests over this arc, including that an unreachable
-counterparty leaves the history unchanged and that the same `actId` records once.
+`__tests__/paying.test.tsx`: the preview shows balance after and room left; crossing zero is
+arithmetic; past the limit warns with how far and still signs; a closing tally warns and still signs;
+an entry lands in the history needing nobody; an unreachable partner leaves the history unchanged;
+the same `actId` records once. `__tests__/answering.test.tsx`: paying hands over the requester's
+amount, paying part opens empty, and an answering entry records what was applied.
