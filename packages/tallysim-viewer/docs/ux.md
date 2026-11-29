@@ -63,6 +63,8 @@ Five fixed regions. Nothing moves between modes except the contents of the task 
 
 Rule: exactly one **primary button** is visible at any time (filled style), and it is the next sensible action. Every control has a `title` hint; every disabled control's hint says why and what enables it.
 
+Rule: a step's action buttons (e.g. Generate, Search, Proceed, Cancel) sit in a row above that step's fields, never below them, so they are on screen without scrolling past the settings. Rarely used settings collapse under a **More** disclosure, open/closed remembered for the session.
+
 ## First use
 
 ### Empty state
@@ -193,7 +195,7 @@ The task panel is a five-step list. Completed steps collapse to one summary line
 In a **live** run this is a numbered action — you are choosing who the payment is between:
 
 - Fields: payer, recipient, amount. Click an entity on the graph to fill the field that has focus (payer first, then recipient); typing an id also works. The chosen two take their rings at once.
-- Under "More": search depth, payment kind (pay someone, or clear around a loop back to the payer), deadline.
+- Under "More" (collapsed by default; open/closed remembered for the session): search depth, payment kind (pay someone, or clear around a loop back to the payer), deadline — and, while the live-run build panel still shares this one step with "Build a network" (ahead of the Phase 2 merge), the generator's seed and its generator/capacity-specific parameters too.
 - Primary button: **Search**. Disabled until payer, recipient and amount are valid; the hint names what is missing.
 
 In a **recorded** run the payment is already chosen, so it is not a numbered step — it is the panel **heading** above the numbered list: who pays whom and how much (e.g. "4 pays 27, 50: committed"), reopenable to pick a different recorded payment in the file. Below the heading the numbered steps run Search (1), Paths (2), Settle (3), Outcome (4) — the same steps as the live run, numbered one lower because the payment is no longer among them.

@@ -127,6 +127,13 @@ export interface LiveControls {
 /** The panel's phase: which driven command sequence is in flight. */
 type Phase = 'idle' | 'generating' | 'ready' | 'searching' | 'paths' | 'settling' | 'done'
 
+/**
+ * Whether the panel's "More" (rare settings) disclosure is open. Module-level, so it survives a remount within the
+ * same page load (the shell mounts the live panel once) — "remembered for the session" the same way the graph
+ * lens's wheel settings are (see `graph/render.ts`), not a `localStorage` key.
+ */
+let moreSettingsOpen = false
+
 /** One numeric generator param: its exact `tallysim` key, a human label, a default, and input hints. */
 interface ParamSpec {
 	key: string
@@ -393,9 +400,15 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	buttons.className = 'tsv-live-buttons'
 	const generateButton = buttonEl('Generate')
 	const searchButton = buttonEl('Search')
+	const proceedButton = buttonEl('Proceed')
+	const cancelButton = buttonEl('Cancel')
 	generateButton.disabled = true
 	searchButton.disabled = true
-	buttons.append(generateButton, searchButton)
+	proceedButton.className = 'tsv-live-proceed'
+	proceedButton.style.display = 'none'
+	cancelButton.className = 'tsv-live-cancel'
+	cancelButton.disabled = true
+	buttons.append(generateButton, searchButton, proceedButton, cancelButton)
 
 	const statusEl = document.createElement('div')
 	statusEl.className = 'tsv-live-status'
@@ -428,24 +441,36 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	activitySection.append(sectionLabel('Activity'), activityList)
 	activitySection.style.display = 'none' // revealed once the first command lands.
 
+	// Rare settings (seed, depth, generator/capacity-specific params) fold under one collapsed "More" disclosure,
+	// below the common fields — see `moreSettingsOpen`'s doc for why its open/closed state is module-level.
+	const moreDetails = document.createElement('details')
+	moreDetails.className = 'tsv-live-more'
+	moreDetails.open = moreSettingsOpen
+	const moreSummary = document.createElement('summary')
+	moreSummary.className = 'tsv-section-title'
+	moreSummary.textContent = 'More'
+	moreDetails.append(moreSummary, seedField.row, depthField.row, genParamsHost, capParamsHost)
+	moreDetails.addEventListener('toggle', () => {
+		moreSettingsOpen = moreDetails.open
+	})
+
 	wrap.append(
+		// Action row pinned at the top, above every setting, so Generate/Search/Proceed/Cancel never scroll out of
+		// view behind a long settings list; `updateUi`/`renderStepArea` toggle which of these show and are enabled.
+		buttons,
 		sectionLabel('Generator'),
 		generatorField.row,
 		entityCountField.row,
-		seedField.row,
-		genParamsHost,
 		sectionLabel('Capacity'),
 		capacityField.row,
-		capParamsHost,
 		// The live payment section is an action (nothing is chosen yet), so it is worded as the action — matching the
 		// `mode: 'live'` step-1 title in core/steps.ts (the five-step merge, ux.md Phase 2, will consume that model here).
 		sectionLabel('Choose payer and recipient'),
-		amountField.row,
-		depthField.row,
 		fromField.row,
 		toField.row,
 		readout,
-		buttons,
+		amountField.row,
+		moreDetails,
 		statusEl,
 		errorEl,
 		stepArea,
@@ -863,6 +888,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		const s = session?.state()
 		if (s !== undefined) {
 			renderStepArea(s)
+			updateUi(s)
 		}
 	}
 
@@ -1033,7 +1059,6 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	}
 
 	function renderPaths(state: ServiceSessionState): void {
-		const connected = state.connection === 'connected'
 		if (state.index === undefined) {
 			stepArea.append(sectionLabel('Paths'), noteLine('Nothing to animate — this network produced no search events.'))
 			appendNewPayment('Start over')
@@ -1062,17 +1087,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 			list.append(row)
 		}
 		stepArea.append(list)
-		const proceed = buttonEl(selectedPlanIndex === undefined ? 'Proceed' : `Proceed with ${letterFor(selectedPlanIndex)}`)
-		proceed.className = 'tsv-live-proceed'
-		proceed.disabled = selectedPlanIndex === undefined || !connected
-		proceed.title = !connected
-			? SERVICE_DOWN_HINT
-			: selectedPlanIndex === undefined
-				? 'Select a path to settle.'
-				: `Settle path ${letterFor(selectedPlanIndex)}.`
-		proceed.addEventListener('click', onProceed)
-		stepArea.append(proceed)
-		liveHost.setPrimary(proceed)
+		// The Proceed button itself lives in the pinned action row (`updateUi` drives its label/enablement/primary).
 	}
 
 	/** The plain outcome line from the payment answer (which path, commit/void/pending + reason). */
@@ -1278,12 +1293,30 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 						: from === to
 							? 'Search for a self-payment loop.'
 							: 'Search for payment paths.'
+		const pathsFound = phase === 'paths' && state.payment.found && state.plans.length > 0
+		proceedButton.style.display = pathsFound ? '' : 'none'
+		if (pathsFound) {
+			proceedButton.textContent = selectedPlanIndex === undefined ? 'Proceed' : `Proceed with ${letterFor(selectedPlanIndex)}`
+			proceedButton.disabled = selectedPlanIndex === undefined || !connected
+			proceedButton.title = !connected
+				? SERVICE_DOWN_HINT
+				: selectedPlanIndex === undefined
+					? 'Select a path to settle.'
+					: `Settle path ${letterFor(selectedPlanIndex)}.`
+		}
+		// Cancel abandons the current attempt and returns to step 1 (same reset `onNewPayment` does) — there is
+		// nothing to cancel before a search starts, and once settled/no-path the step area's own button covers it.
+		cancelButton.disabled = phase === 'idle' || phase === 'generating' || phase === 'ready'
+		cancelButton.title = cancelButton.disabled ? 'Nothing to cancel yet.' : 'Cancel this payment attempt and return to step 1.'
 		errorEl.textContent = state.stepError ?? ''
-		// One primary for the form phases; `renderStepArea` owns the primary for `paths` / `done` (Proceed / New payment).
+		// One primary for the form phases and Proceed; `renderStepArea` owns the primary for a no-path `paths` or `done`
+		// outcome (its own "Start over" / "New payment" button).
 		if (phase === 'idle' || phase === 'generating') {
 			liveHost.setPrimary(generateButton)
 		} else if (phase === 'ready' || phase === 'searching') {
 			liveHost.setPrimary(searchButton)
+		} else if (pathsFound) {
+			liveHost.setPrimary(proceedButton)
 		}
 	}
 
@@ -1421,6 +1454,8 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	toInput.addEventListener('input', syncPicked)
 	generateButton.addEventListener('click', onGenerate)
 	searchButton.addEventListener('click', onSearch)
+	proceedButton.addEventListener('click', onProceed)
+	cancelButton.addEventListener('click', onNewPayment)
 
 	// ── Init ──
 	rebuildGenParams()
