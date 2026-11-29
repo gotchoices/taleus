@@ -219,6 +219,10 @@ export function verifyVoterMajority(ev: VoterEvidence, decision: 'commit' | 'voi
 	if (equivocationRule(ev.method) === 'neither') {
 		// A voter that also signed the opposite face is an equivocator — count it in neither tally (its
 		// weight stays in totalWeight). Mirrors tallynet's getRecordState exactly.
+		// NOTE: under the non-default 'first-vote' rule we do NOT de-dup here — we rely on tallynet's merge
+		// having already kept one face per voter in the served record (getRecordState's invariant). If a
+		// first-vote record ever reaches this path with both faces for a voter (only a forged/unmerged one
+		// could), its first-vote winner is unrecoverable from a static record; the default 'neither' is safe.
 		for (const key of verifiedVoterKeys(ev, face === 'C' ? 'NC' : 'C', voters)) {
 			deciding.delete(key)
 		}
@@ -330,7 +334,7 @@ export async function applyResolution(
 	return { decision, edges }
 }
 
-/** Apply one edge: majority (a) → policy (c) → contradiction guard → edge-in-record (b) → idempotency → write. */
+/** Apply one edge: majority (a) → policy (c) → edge-in-record (b) → contradiction guard → idempotency → write. */
 async function applyToEdge(
 	ev: VoterEvidence,
 	decision: 'commit' | 'void',
@@ -351,21 +355,25 @@ async function applyToEdge(
 		return { liftId: edge.liftId, applied: 'skipped-contract' }
 	}
 
-	// Voter-equivocation guard across deliveries: only a VERIFIED, contract-ok decision becomes the
-	// baseline, so a forged or contract-refused opposite record can never be mistaken for a contradiction.
-	// Within-record equivocation is already excluded in verifyVoterMajority (→ one decision or no majority);
-	// a cross-delivery commit-then-void for one LiftId (possible only when voters equivocated) is caught here.
+	// (b) This edge must be in the voter-signed route with matching settlement terms. Checked BEFORE the
+	// contradiction guard so a record that does not actually carry this edge never writes a seenDecisions
+	// baseline for it — otherwise a verified-but-edge-absent record could poison the baseline and make a
+	// later genuine opposite settlement for the same LiftId look like voter equivocation.
+	if (!edgeInRecord(ev, edge.linkId, edge)) {
+		return { liftId: edge.liftId, applied: 'skipped-no-edge' }
+	}
+
+	// Voter-equivocation guard across deliveries: only a VERIFIED, contract-ok decision for an edge genuinely
+	// in this record becomes the baseline, so a forged or contract-refused opposite record can never be
+	// mistaken for a contradiction. Within-record equivocation is already excluded in verifyVoterMajority
+	// (→ one decision or no majority); a cross-delivery commit-then-void for one LiftId (possible only when
+	// voters equivocated) is caught here.
 	const prior = seenDecisions.get(edge.liftId)
 	if (prior !== undefined && prior !== decision) {
 		log('CONTRADICTION: voters settled both %s and %s for LiftId %s (voter equivocation across deliveries)', prior, decision, edge.liftId)
 		return { liftId: edge.liftId, applied: 'skipped-contradiction' }
 	}
 	seenDecisions.set(edge.liftId, decision)
-
-	// (b) This edge must be in the voter-signed route with matching settlement terms.
-	if (!edgeInRecord(ev, edge.linkId, edge)) {
-		return { liftId: edge.liftId, applied: 'skipped-no-edge' }
-	}
 
 	// Idempotent ingest: the transport's push-wake retry can re-deliver a record, so a strand already
 	// resolved the same way is a no-op. status() is the authoritative check (the schema also rejects a

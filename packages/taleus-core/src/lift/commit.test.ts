@@ -321,6 +321,26 @@ describe('safety: verify before acting', () => {
 		expect(strands.get('L1')!.settledBalance()).toBe(300n) // commit stands, void ignored
 	})
 
+	it('does not poison the contradiction baseline for an edge absent from the record (edge-in-record precedes the guard)', async () => {
+		const voters = [voter()]
+		const { signer, strands, owned, record, edgeInputs } = buildRoute([{ liftId: 'L1', linkId: 'lk-1', cid: 'cid-1', issuer: 'F', units: 300n }], { voters })
+		await pledgeAll(owned, signer)
+		const seen = new Map<string, 'commit' | 'void'>()
+		const logs: string[] = []
+		const log = (m: string): number => logs.push(m)
+
+		// A verified-majority commit record that does NOT carry L1's edge (empty payload/topology) → skipped-no-edge.
+		const absent = buildVoterEvidence({ sessionCode: SESSION, transactionCode: TX, edges: [], voters, votes: voters.map((v) => ({ voter: v, face: 'C' as const })) })
+		const first = await applyResolution({ ...record, decision: 'commit', evidence: absent }, owned, seen, POLICY, log)
+		expect(first.edges[0].applied).toBe('skipped-no-edge')
+
+		// A genuine void majority for L1 arriving later must still void it — the absent-edge record left NO baseline.
+		const result = await applyResolution({ ...record, decision: 'void', evidence: unanimous(edgeInputs, voters, 'NC') }, owned, seen, POLICY, log)
+		expect(result.edges[0].applied).toBe('voided')
+		expect(logs.some((m) => m.includes('CONTRADICTION'))).toBe(false)
+		expect(strands.get('L1')!.reservedBalance()).toBe(0n) // reservation released
+	})
+
 	it('detects and logs voter equivocation across deliveries (commit then void for one LiftId)', async () => {
 		const { voters, signer, owned, record, edgeInputs } = buildRoute([{ liftId: 'L1', linkId: 'lk-1', cid: 'cid-1', issuer: 'F', units: 300n }])
 		await pledgeAll(owned, signer)
