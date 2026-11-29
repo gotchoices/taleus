@@ -340,7 +340,14 @@ export class LiftParticipant {
  * release is backlog/feat-lift-timeout-release).
  */
 export interface ConsensusEngine {
-	resolve(record: LiftRecord): Promise<LiftRecord>
+	/**
+	 * Resolve a record to the referee-RESOLVED `LiftRecord`. `plan` is OPTIONAL in the port so the
+	 * scripted {@link ScriptedConsensusEngine} double (and `commit.test.ts`, which calls `resolve(record)`
+	 * directly) stay green; the REAL `TallynetConsensusAdapter` needs it (the `LiftRecord` carries no
+	 * `liftId`, and its `transactionCode` is a placeholder the engine replaces when it mints the real one),
+	 * and {@link LiftCommit.commit} always passes it.
+	 */
+	resolve(record: LiftRecord, plan?: LiftPlan): Promise<LiftRecord>
 }
 
 export type CommitOutcome =
@@ -394,7 +401,7 @@ export class LiftCommit {
 		}
 		await this.state.record(plan.liftId, 'pending', journalEdgesOf(plan), record.refereeKey)
 
-		const resolved = await this.engine.resolve(record)
+		const resolved = await this.engine.resolve(record, plan)
 		const result = await applyResolution(resolved, owned, this.seenDecisions, this.log)
 
 		if (result.decision === 'commit') {

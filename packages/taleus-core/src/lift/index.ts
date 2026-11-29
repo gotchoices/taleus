@@ -37,6 +37,11 @@ export {
 	type TallynetDiscoveryAdapterDeps,
 } from './discovery-adapter.js'
 export {
+	TallynetConsensusAdapter,
+	type TallynetConsensusAdapterDeps,
+	type TrxPayload,
+} from './consensus-adapter.js'
+export {
 	decodeLiftTerms,
 	decodeToMathEdge,
 	encodeLiftTerms,

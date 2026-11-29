@@ -20,7 +20,7 @@ import type { CandidateEdge, CandidateRoute, LiftQuery, NegotiateCallbacks, Rout
 import { digest, publicKeyText, verifyLiftTerms, verifyLiftVoid, type LiftEdgeTerms } from './digest.js'
 import { SingleReferee, type RefereeEdge } from './referee.js'
 import type { ConsensusEngine, EdgeSigner, EdgeStatus, EdgeStrand, LiftRecord, PledgeRow } from './commit.js'
-import type { EdgeDenomination, EdgeLading, RateQuote, TermSource } from './terms.js'
+import type { EdgeDenomination, EdgeLading, LiftPlan, RateQuote, TermSource } from './terms.js'
 
 /** A candidate route the scripted engine will offer; `sleeping` models a non-responding hop. */
 export interface RouteSpec {
@@ -277,7 +277,7 @@ export class ScriptedConsensusEngine implements ConsensusEngine {
 		private readonly decision: 'commit' | 'void',
 	) {}
 
-	resolve(record: LiftRecord): Promise<LiftRecord> {
+	resolve(record: LiftRecord, _plan?: LiftPlan): Promise<LiftRecord> {
 		const edges = record.edges.map((e): RefereeEdge => {
 			const cid = this.cids.get(e.liftId)
 			if (cid === undefined) {
