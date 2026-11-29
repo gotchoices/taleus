@@ -89,8 +89,8 @@ test('a request obliges nothing, does not tick, and says both', async () => {
 	const view = await renderScreen(
 		<CreateRequest {...screenProps('CreateRequest', { tallyId: 'tally:sam-bike' })} />,
 	)
-	await waitFor(() => expect(view.getByText(/obliges them to nothing by itself/)).toBeTruthy())
-	expect(view.getByText(/A request does not tick/)).toBeTruthy()
+	await waitFor(() => expect(view.getByText(/obliges nobody by itself/)).toBeTruthy())
+	expect(view.getByText(/It does not tick/)).toBeTruthy()
 	// No expiry control exists, because there is nothing to set.
 	expect(view.queryByLabelText(/expir/i)).toBeNull()
 

@@ -63,7 +63,7 @@ export function Welcome({ navigation }: Props): React.JSX.Element {
 				<Text style={styles.body}>{t('screens.welcome.what-value-is')}</Text>
 				<Text style={styles.caption}>{t('screens.welcome.no-obligation')}</Text>
 			</View>
-			<Action label={t('screens.welcome.start')} onPress={busy ? undefined : () => void start()} />
+			<Action label={t('screens.welcome.start')} icon="arrow-forward" onPress={busy ? undefined : () => void start()} />
 		</ScrollView>
 	)
 }

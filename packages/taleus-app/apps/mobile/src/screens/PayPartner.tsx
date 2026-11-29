@@ -132,14 +132,10 @@ export function PayPartner({ route }: Props): React.JSX.Element {
 					placeholderTextColor={tokens.textSecondary}
 					style={styles.input}
 				/>
-				<Text style={styles.caption}>{t('screens.pay-partner.memo-note')}</Text>
 			</View>
 
 			{preview ? (
-				<Card
-					title={t('screens.pay-partner.effect-title')}
-					footnote={t('screens.pay-partner.no-agreement-needed')}
-				>
+				<Card title={t('screens.pay-partner.effect-title')} icon="eye-outline" help={{ concept: 'pay-own-act' }}>
 					<Row
 						label={t('screens.pay-partner.balance-after')}
 						value={
@@ -158,7 +154,7 @@ export function PayPartner({ route }: Props): React.JSX.Element {
 			) : null}
 
 			{preview?.beyondLimit ? (
-				<Card title={t('screens.pay-partner.beyond-title')}>
+				<Card title={t('screens.pay-partner.beyond-title')} icon="warning-outline">
 					<Text style={styles.caption}>
 						{t('screens.pay-partner.beyond-body', {
 							amount: amountText(preview.beyondLimit, tally.unit),
@@ -170,20 +166,20 @@ export function PayPartner({ route }: Props): React.JSX.Element {
 
 			{/* Story 05 step 4: a closing tally still records the entry; it only says so. */}
 			{preview?.growsClosing ? (
-				<Card title={t('screens.pay-partner.closing-title')}>
+				<Card title={t('screens.pay-partner.closing-title')} icon="hourglass-outline">
 					<Text style={styles.caption}>{t('screens.pay-partner.closing-body')}</Text>
 				</Card>
 			) : null}
 
 			{failure ? (
-				<Card title={t('screens.pay-partner.failed-title')}>
+				<Card title={t('screens.pay-partner.failed-title')} icon="close-circle-outline">
 					<Text style={styles.caption}>{errorText(failure)}</Text>
 					<Text style={styles.caption}>{t('screens.pay-partner.nothing-changed')}</Text>
 				</Card>
 			) : null}
 
 			{/* Live whenever there is an amount: past the limit is a warning, not a wall. */}
-			<Action label={t('screens.pay-partner.sign')} onPress={units ? () => void sign() : undefined} />
+			<Action label={t('screens.pay-partner.sign')} icon="create-outline" onPress={units ? () => void sign() : undefined} />
 			{units ? null : <Text style={styles.caption}>{t('screens.pay-partner.amount-needed')}</Text>}
 		</FormScroll>
 	)

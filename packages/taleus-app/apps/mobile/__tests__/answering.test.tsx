@@ -32,7 +32,7 @@ test('there is no expiry anywhere — it shows how long it has waited instead', 
 	const view = await renderScreen(<RequestView {...screenProps('RequestView', { requestId: asked })} />)
 	await waitFor(() => expect(view.getByText(/Waiting \d+ days/)).toBeTruthy())
 	expect(view.queryByText(/expire|runs out|valid until/i)).toBeNull()
-	expect(view.getByText(/does not lapse on its own/)).toBeTruthy()
+	expect(view.getByText(/does not tick/)).toBeTruthy()
 })
 
 test('paying hands over the requester s amount, not an empty field', async () => {

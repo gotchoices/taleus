@@ -54,8 +54,8 @@ export function ChooseName({ onDone }: Props & { onDone?: () => void }): React.J
 
 	return (
 		<FormScroll style={styles.screen} contentContainerStyle={styles.content}>
-			<Card>
-				<Text style={styles.caption}>{t('screens.choose-name.identity-made')}</Text>
+			<Card title={t('screens.choose-name.identity')} icon="key-outline" help={{ concept: 'owner-key' }}>
+				<Text style={styles.body}>{t('screens.choose-name.identity-made')}</Text>
 				<Text style={styles.caption}>{t('screens.choose-name.on-this-device')}</Text>
 			</Card>
 
@@ -85,6 +85,7 @@ export function ChooseName({ onDone }: Props & { onDone?: () => void }): React.J
 
 			<Action
 				label={t('screens.choose-name.continue')}
+				icon="arrow-forward"
 				onPress={trimmed && !busy ? () => void save() : undefined}
 			/>
 			{trimmed ? null : <Text style={styles.caption}>{t('screens.choose-name.needed')}</Text>}

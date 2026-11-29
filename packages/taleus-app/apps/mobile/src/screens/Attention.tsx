@@ -51,6 +51,7 @@ export function Attention({ navigation }: Props): React.JSX.Element {
 				<Text style={styles.sectionNote}>{t('screens.attention.empty-history')}</Text>
 				<Action
 					label={t('screens.attention.see-history')}
+					icon="time-outline"
 					onPress={() => navigation.navigate('AttentionHistory')}
 					secondary
 				/>
@@ -162,7 +163,7 @@ function Item({
 		</OpenableRow>
 		{onAside ? (
 			<View style={styles.asideRow}>
-				<Action label={t('screens.attention.set-aside')} onPress={onAside} secondary />
+				<Action label={t('screens.attention.set-aside')} icon="archive-outline" onPress={onAside} secondary />
 			</View>
 		) : null}
 		</View>

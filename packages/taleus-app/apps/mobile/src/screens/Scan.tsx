@@ -36,11 +36,11 @@ export function Scan({ navigation }: Props): React.JSX.Element {
 
 	return (
 		<FormScroll style={styles.screen} contentContainerStyle={styles.content}>
-			<Card title={t('screens.scan.camera')}>
+			<Card title={t('screens.scan.camera')} icon="camera-outline">
 				<CodeCamera active={focused} onCode={scanned} />
 				{unknown ? <Text style={styles.warn}>{t('screens.scan.not-invitation')}</Text> : null}
 			</Card>
-			<Card title={t('screens.scan.paste')}>
+			<Card title={t('screens.scan.paste')} icon="clipboard-outline">
 				<Input
 					label={t('screens.scan.paste-label')}
 					note={t('screens.scan.paste-note')}
@@ -49,7 +49,7 @@ export function Scan({ navigation }: Props): React.JSX.Element {
 					autoCapitalize="none"
 					autoCorrect={false}
 				/>
-				<Action label={t('screens.scan.open')} onPress={pasted.trim() ? open : undefined} />
+				<Action label={t('screens.scan.open')} icon="open-outline" onPress={pasted.trim() ? open : undefined} />
 			</Card>
 		</FormScroll>
 	)

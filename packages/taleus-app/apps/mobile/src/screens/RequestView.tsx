@@ -77,7 +77,7 @@ export function RequestView({ route, navigation }: Props): React.JSX.Element {
 			{/* Story 15: this party's own act on it -- its request, or its refusal -- until they hold it. */}
 			<Marks act={request} name={counterparty} />
 
-			<Card>
+			<Card title={t('screens.request-view.details')} icon="document-text-outline" help={{ concept: 'request-standing' }}>
 				<Row label={t('screens.request-view.for')} value={request.memo ?? '—'} />
 				<Row
 					label={t('screens.request-view.waiting', {
@@ -99,7 +99,6 @@ export function RequestView({ route, navigation }: Props): React.JSX.Element {
 						<Text style={styles.caption}>{t('screens.request-view.part-note')}</Text>
 					</>
 				) : null}
-				<Text style={styles.caption}>{t('screens.request-view.no-clock')}</Text>
 			</Card>
 
 			{settled ? (
@@ -111,19 +110,20 @@ export function RequestView({ route, navigation }: Props): React.JSX.Element {
 					</Text>
 				</Card>
 			) : mine ? (
-				<Card footnote={t('screens.request-view.withdraw-note')}>
+				<Card title={t('screens.request-view.withdraw-title')} icon="arrow-undo-outline" help={{ concept: 'request-withdraw' }}>
 					<Action
 						label={t('screens.request-view.withdraw')}
+						icon="arrow-undo-outline"
 						onPress={() => void withdrawRequest(requestId).then(reload)}
 						secondary
 					/>
 				</Card>
 			) : (
 				<>
-					<Card footnote={t('screens.request-view.pay-note')}>
-						<Text style={styles.caption}>{t('screens.request-view.not-a-commitment')}</Text>
+					<Card title={t('screens.request-view.answer')} icon="arrow-up-circle-outline" help={{ concept: 'request-answer' }}>
 						<Action
 							label={t('screens.request-view.pay-full')}
+							icon="arrow-up-circle-outline"
 							onPress={() =>
 								navigation.navigate('PayPartner', {
 									tallyId: request.tallyId,
@@ -134,6 +134,7 @@ export function RequestView({ route, navigation }: Props): React.JSX.Element {
 						/>
 						<Action
 							label={t('screens.request-view.pay-part')}
+							icon="pie-chart-outline"
 							onPress={() =>
 								navigation.navigate('PayPartner', {
 									tallyId: request.tallyId,
@@ -144,7 +145,7 @@ export function RequestView({ route, navigation }: Props): React.JSX.Element {
 						/>
 					</Card>
 
-					<Card footnote={t('screens.request-view.decline-note')}>
+					<Card title={t('screens.request-view.decline-title')} icon="close-circle-outline" help={{ concept: 'request-decline' }}>
 						<TextInput
 							accessibilityLabel={t('screens.request-view.decline-why')}
 							value={why}
@@ -155,6 +156,7 @@ export function RequestView({ route, navigation }: Props): React.JSX.Element {
 						/>
 						<Action
 							label={t('screens.request-view.decline')}
+							icon="close-circle-outline"
 							onPress={() => void declineRequest(requestId, why.trim() || undefined).then(reload)}
 							secondary
 						/>
@@ -163,10 +165,11 @@ export function RequestView({ route, navigation }: Props): React.JSX.Element {
 			)}
 
 			{/* Path E: enough to tell a forgotten obligation from a mistake. */}
-			<Card title={t('screens.request-view.who-title')}>
+			<Card title={t('screens.request-view.who-title')} icon="person-outline">
 				<Text style={styles.body}>{t('screens.request-view.on-tally', { name: counterparty })}</Text>
 				<Action
 					label={t('screens.request-view.see-history')}
+					icon="time-outline"
 					onPress={() => navigation.navigate('TallyHistory', { tallyId: request.tallyId })}
 					secondary
 				/>

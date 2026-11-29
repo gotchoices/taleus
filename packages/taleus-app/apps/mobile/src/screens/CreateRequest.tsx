@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 import { Text, TextInput, View } from 'react-native'
 
-import { Action, Card, Empty, Failed, FormScroll, Loading } from '../components'
+import { Action, Empty, Explain, Failed, FormScroll, Loading } from '../components'
 import { createRequest, type PaymentRequest } from '../data/requests'
 import { readTally } from '../data/tally'
 import type { DataError } from '../data/types'
@@ -99,15 +99,12 @@ export function CreateRequest({ route }: Props): React.JSX.Element {
 					placeholderTextColor={tokens.textSecondary}
 					style={styles.input}
 				/>
-				<Text style={styles.caption}>{t('screens.create-request.memo-note')}</Text>
 			</View>
 
-			<Card footnote={t('screens.create-request.not-a-clock')}>
-				<Text style={styles.caption}>{t('screens.create-request.obliges-nothing')}</Text>
-			</Card>
+			<Explain concept="request-standing" label={t('screens.create-request.about')} />
 
 			{failure ? <Text style={styles.error}>{errorText(failure)}</Text> : null}
-			<Action label={t('screens.create-request.send')} onPress={units ? () => void ask() : undefined} />
+			<Action label={t('screens.create-request.send')} icon="send-outline" onPress={units ? () => void ask() : undefined} />
 		</FormScroll>
 	)
 }

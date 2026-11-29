@@ -128,7 +128,7 @@ function PastRow({
 			{/* Path F step 4: back whenever the party likes. */}
 			{item.outcome === 'set-aside' ? (
 				<View style={styles.actions}>
-					<Action label={t('screens.attention-history.bring-back')} onPress={onBringBack} secondary />
+					<Action label={t('screens.attention-history.bring-back')} icon="arrow-undo-outline" onPress={onBringBack} secondary />
 				</View>
 			) : null}
 		</View>
