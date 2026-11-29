@@ -1,7 +1,10 @@
-import { lensInverse, lensTransform, type LensParams } from './lens.js'
+import { CORE_FRACTION, lensInverse, lensTransform, type LensParams } from './lens.js'
 
 /** A representative active lens: an off-origin centre catches bugs that only vanish when `cx = cy = 0`. */
-const LENS: LensParams = { cx: 200, cy: 150, radius: 100, rim: 40, magnification: 3 }
+const LENS: LensParams = { cx: 200, cy: 150, radius: 100, magnification: 3 }
+
+/** The core's INPUT radius (in the lens's units): points closer than this are in the uniform `magnification`× zoom. */
+const coreInputRadius = (p: LensParams = LENS): number => (CORE_FRACTION / p.magnification) * p.radius
 
 /** The output distance from the centre for a point `d` out along `+x`, under `fn` (default the forward transform). */
 function mappedRadius(d: number, p: LensParams = LENS, fn = lensTransform): number {
@@ -10,9 +13,16 @@ function mappedRadius(d: number, p: LensParams = LENS, fn = lensTransform): numb
 }
 
 describe('lensTransform — regions', () => {
-	it('leaves a point beyond radius + rim exactly where it was', () => {
-		const pt = { x: LENS.cx + 500, y: LENS.cy - 300 } // d well past radius + rim
+	it('leaves a point beyond the radius exactly where it was', () => {
+		const pt = { x: LENS.cx + 500, y: LENS.cy - 300 } // d well past the radius
 		expect(lensTransform(pt.x, pt.y, LENS)).toEqual(pt)
+	})
+
+	it('leaves a point exactly on the radius just barely outside unchanged (identity at and beyond R)', () => {
+		const pt = { x: LENS.cx + LENS.radius + 0.01, y: LENS.cy }
+		const out = lensTransform(pt.x, pt.y, LENS)
+		expect(out.x).toBeCloseTo(pt.x, 6)
+		expect(out.y).toBeCloseTo(pt.y, 6)
 	})
 
 	it('pins the lens centre', () => {
@@ -20,32 +30,32 @@ describe('lensTransform — regions', () => {
 	})
 
 	it('pins the lens boundary circle (a point at d = radius does not move)', () => {
-		expect(mappedRadius(LENS.radius)).toBeCloseTo(LENS.radius, 9)
+		expect(mappedRadius(LENS.radius)).toBeCloseTo(LENS.radius, 6)
 	})
 
-	it('pins the outer rim circle (a point at d = radius + rim does not move)', () => {
-		expect(mappedRadius(LENS.radius + LENS.rim)).toBeCloseTo(LENS.radius + LENS.rim, 9)
+	it('scales a point INSIDE THE CORE by exactly magnification (a genuine, uniform local zoom)', () => {
+		const core = coreInputRadius() // = 20 for this lens (CORE_FRACTION/M · radius = 0.6/3 · 100)
+		for (const d of [0.001, core * 0.25, core * 0.5, core * 0.9]) {
+			expect(d).toBeLessThan(core)
+			expect(mappedRadius(d)).toBeCloseTo(d * LENS.magnification, 6)
+		}
 	})
 
-	it('magnifies inside the disc — an interior point moves outward toward the rim', () => {
-		const d = LENS.radius / 2 // d = 50, well inside
-		expect(mappedRadius(d)).toBeGreaterThan(d)
-	})
-
-	it('compresses in the rim band — a point just outside the disc moves inward', () => {
-		const d = LENS.radius + LENS.rim / 2 // d = 120, mid-band
-		const out = mappedRadius(d)
-		expect(out).toBeLessThan(d) // squeezed back toward the disc
-		expect(out).toBeGreaterThan(LENS.radius) // but not past the boundary
+	it('magnifies (pushes outward) throughout the inside of the disc', () => {
+		// Every interior point (core AND ring) sits at or beyond its input distance — nothing inside moves inward.
+		for (let d = 1; d < LENS.radius; d += 1) {
+			expect(mappedRadius(d)).toBeGreaterThanOrEqual(d - 1e-9)
+		}
 	})
 })
 
 describe('lensTransform — monotonic radial mapping (no fold-over)', () => {
 	it('maps strictly increasing input distance to strictly increasing output distance along a ray', () => {
-		// Sample densely across all three regions (inside, rim, outside).
+		// Sample densely across the core, the transition ring, and the identity outside — this is the fold-over guard
+		// the Gregory–Delbourgo transition exists to pass (a Hermite would dip below zero here for M > ~4).
 		let prevIn = -1
 		let prevOut = -Infinity
-		for (let d = 0; d <= LENS.radius + LENS.rim + 60; d += 0.5) {
+		for (let d = 0; d <= LENS.radius * 1.3; d += 0.25) {
 			const out = mappedRadius(d)
 			if (prevIn >= 0) {
 				expect(d).toBeGreaterThan(prevIn)
@@ -55,44 +65,59 @@ describe('lensTransform — monotonic radial mapping (no fold-over)', () => {
 			prevOut = out
 		}
 	})
+
+	// A strong magnification is where a polynomial transition folds over; the rational transition must still be monotone.
+	it.each([1.5, 4, 6, 8])('stays strictly monotone at magnification %p', (magnification) => {
+		const p: LensParams = { ...LENS, magnification }
+		let prevOut = -Infinity
+		for (let d = 0; d <= LENS.radius * 1.3; d += 0.25) {
+			const out = mappedRadius(d, p)
+			expect(out).toBeGreaterThan(prevOut)
+			prevOut = out
+		}
+	})
 })
 
-describe('lensTransform — continuity at the region boundaries', () => {
+describe('lensTransform — continuity at the joins', () => {
 	const eps = 1e-5
 
-	it('has no position jump across the inner boundary (d = radius)', () => {
+	it('has no position jump across the core edge (d = CORE_FRACTION/M · radius)', () => {
+		const a = coreInputRadius()
+		const below = mappedRadius(a - eps)
+		const above = mappedRadius(a + eps)
+		expect(Math.abs(above - below)).toBeLessThan(1e-3)
+	})
+
+	it('has no position jump across the boundary (d = radius)', () => {
 		const below = mappedRadius(LENS.radius - eps)
 		const above = mappedRadius(LENS.radius + eps)
 		expect(Math.abs(above - below)).toBeLessThan(1e-3)
 	})
 
-	it('has no position jump across the outer boundary (d = radius + rim)', () => {
-		const below = mappedRadius(LENS.radius + LENS.rim - eps)
-		const above = mappedRadius(LENS.radius + LENS.rim + eps)
-		expect(Math.abs(above - below)).toBeLessThan(1e-3)
+	it('has no slope kink at the core edge (C1: one-sided slopes ≈ magnification)', () => {
+		const a = coreInputRadius()
+		const slopeBelow = (mappedRadius(a) - mappedRadius(a - eps)) / eps
+		const slopeAbove = (mappedRadius(a + eps) - mappedRadius(a)) / eps
+		expect(slopeBelow).toBeCloseTo(LENS.magnification, 2)
+		expect(slopeAbove).toBeCloseTo(LENS.magnification, 2)
 	})
 
-	it('has no slope kink at the inner boundary (C1: one-sided slopes agree)', () => {
-		const slopeBelow = (mappedRadius(LENS.radius) - mappedRadius(LENS.radius - eps)) / eps
-		const slopeAbove = (mappedRadius(LENS.radius + eps) - mappedRadius(LENS.radius)) / eps
-		expect(Math.abs(slopeAbove - slopeBelow)).toBeLessThan(1e-2)
-	})
-
-	it('has no slope kink at the outer boundary (C1: one-sided slopes agree)', () => {
-		const b = LENS.radius + LENS.rim
+	it('has no slope kink at the boundary (C1: one-sided slopes ≈ 1, matching the identity outside)', () => {
+		const b = LENS.radius
 		const slopeBelow = (mappedRadius(b) - mappedRadius(b - eps)) / eps
 		const slopeAbove = (mappedRadius(b + eps) - mappedRadius(b)) / eps
-		expect(Math.abs(slopeAbove - slopeBelow)).toBeLessThan(1e-2)
+		expect(slopeBelow).toBeCloseTo(1, 2)
+		expect(slopeAbove).toBeCloseTo(1, 2)
 	})
 })
 
 describe('lensInverse — round-trips the forward transform', () => {
-	// Points chosen to land in each region (inside, rim, outside) and off-axis to exercise the angle too.
+	// Points chosen to land in each region (core, transition ring, outside) and off-axis to exercise the angle too.
 	const samples = [
-		{ x: LENS.cx + 30, y: LENS.cy + 20 }, // inside
-		{ x: LENS.cx - 40, y: LENS.cy + 55 }, // inside, other quadrant
-		{ x: LENS.cx + 110, y: LENS.cy - 20 }, // rim band
-		{ x: LENS.cx + 90, y: LENS.cy + 90 }, // rim band, diagonal
+		{ x: LENS.cx + 8, y: LENS.cy + 5 }, // core (d ≈ 9.4 < 20)
+		{ x: LENS.cx - 10, y: LENS.cy + 12 }, // core, other quadrant (d ≈ 15.6 < 20)
+		{ x: LENS.cx + 60, y: LENS.cy - 20 }, // transition ring (d ≈ 63 in (20,100))
+		{ x: LENS.cx + 55, y: LENS.cy + 55 }, // transition ring, diagonal (d ≈ 78)
 		{ x: LENS.cx + 400, y: LENS.cy + 10 }, // outside
 		{ x: LENS.cx, y: LENS.cy }, // the centre itself
 	]
@@ -113,7 +138,18 @@ describe('lensInverse — round-trips the forward transform', () => {
 		}
 	})
 
-	it('leaves a point beyond radius + rim unchanged (identity outside, inverse)', () => {
+	// Round-trips must hold across the full magnification range, since the transition shape changes with M.
+	it.each([1.5, 4, 6, 8])('round-trips across the ring at magnification %p', (magnification) => {
+		const p: LensParams = { ...LENS, magnification }
+		for (let d = 0; d <= LENS.radius * 1.2; d += 3) {
+			const fwd = lensTransform(p.cx + d, p.cy, p)
+			const back = lensInverse(fwd.x, fwd.y, p)
+			expect(back.x).toBeCloseTo(p.cx + d, 5)
+			expect(back.y).toBeCloseTo(p.cy, 5)
+		}
+	})
+
+	it('leaves a point beyond the radius unchanged (identity outside, inverse)', () => {
 		const pt = { x: LENS.cx + 500, y: LENS.cy - 300 }
 		expect(lensInverse(pt.x, pt.y, LENS)).toEqual(pt)
 	})
@@ -124,7 +160,7 @@ describe('lensInverse — round-trips the forward transform', () => {
 })
 
 describe('angle preservation — the output stays on the same ray from the centre', () => {
-	// A spread of directions and distances across all three regions.
+	// A spread of directions and distances across the core, the ring and the outside.
 	const dirs = [
 		{ dx: 1, dy: 0 },
 		{ dx: 0, dy: 1 },
@@ -132,7 +168,7 @@ describe('angle preservation — the output stays on the same ray from the centr
 		{ dx: -2, dy: 5 },
 		{ dx: -1, dy: -1 },
 	]
-	const dists = [15, 70, 100, 118, 140, 260]
+	const dists = [8, 15, 50, 90, 100, 260]
 
 	for (const dir of dirs) {
 		const len = Math.hypot(dir.dx, dir.dy)
@@ -156,12 +192,11 @@ describe('angle preservation — the output stays on the same ray from the centr
 })
 
 describe('degenerate parameters fall back to identity', () => {
-	const pt = { x: LENS.cx + 25, y: LENS.cy + 25 } // a point that WOULD be distorted by an active lens
+	const pt = { x: LENS.cx + 10, y: LENS.cy + 10 } // a point that WOULD be distorted by an active lens (d ≈ 14 < core)
 
 	const degenerate: Array<[string, LensParams]> = [
 		['radius = 0', { ...LENS, radius: 0 }],
 		['radius < 0', { ...LENS, radius: -10 }],
-		['rim < 0', { ...LENS, rim: -5 }],
 		['magnification = 1 (no lens)', { ...LENS, magnification: 1 }],
 		['magnification < 1', { ...LENS, magnification: 0.5 }],
 	]
@@ -172,15 +207,5 @@ describe('degenerate parameters fall back to identity', () => {
 
 	it.each(degenerate)('%s → inverse is identity', (_label, p) => {
 		expect(lensInverse(pt.x, pt.y, p)).toEqual(pt)
-	})
-
-	it('rim = 0 is a valid lens (no band): inside still magnifies, outside is identity', () => {
-		const p: LensParams = { ...LENS, rim: 0 }
-		// Inside still magnifies.
-		const inside = LENS.radius / 2
-		expect(mappedRadius(inside, p)).toBeGreaterThan(inside)
-		// The boundary is still fixed, and just past it is identity (no band to compress).
-		expect(mappedRadius(LENS.radius, p)).toBeCloseTo(LENS.radius, 9)
-		expect(mappedRadius(LENS.radius + 20, p)).toBeCloseTo(LENS.radius + 20, 9)
 	})
 })

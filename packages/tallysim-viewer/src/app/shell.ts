@@ -50,7 +50,15 @@ import { classifyFileKind } from '../core/file-kind.js'
 import { indexTrace, type TraceIndex } from '../core/trace-index.js'
 import { createDeanonymiser, type Deanonymiser } from '../core/deanonymise.js'
 import { buildGraph } from '../graph/model.js'
-import { createGraphView, LENS_RADIUS_MAX, LENS_RADIUS_MIN, ROTATE_STEP, type GraphView } from '../graph/render.js'
+import {
+	createGraphView,
+	LENS_MAGNIFICATION_MAX,
+	LENS_MAGNIFICATION_MIN,
+	LENS_RADIUS_MAX,
+	LENS_RADIUS_MIN,
+	ROTATE_STEP,
+	type GraphView,
+} from '../graph/render.js'
 import type { LensParams } from '../graph/lens.js'
 import { runLayout, type LayoutController } from '../graph/layout.js'
 import { mountDisabledReplayControls, mountReplayControls, type ReplayControls } from '../replay/controls.js'
@@ -218,17 +226,19 @@ function defaultFocusMode(entityCount: number): FocusMode {
 }
 
 /**
- * Fisheye-lens gesture defaults (ux.md § Large networks item 6 + § View controls). The round magnifier shows while
- * `Shift` is held (momentary) or the toolbar **Lens** toggle is on (sticky); the wheel resizes it. The radius is
- * clamped to the same {@link LENS_RADIUS_MIN}/{@link LENS_RADIUS_MAX} the renderer enforces, so the ring the shell
- * draws never disagrees with the distortion the renderer applies. The magnification is fixed — the wheel is the one
- * size control, so the gesture stays predictable — and `rim` (the width of the compression band that keeps a tally
- * crossing the lens edge an unbroken line; see `graph/lens.ts`) is a fraction of the radius.
+ * Magnifying-lens gesture defaults (ux.md § Large networks item 6 + § View controls). The round loupe shows while
+ * `Shift` is held (momentary) or the toolbar **Lens** toggle is on (sticky). The **wheel magnifies** it (how strong
+ * the local zoom is) and **Alt + wheel resizes** it — two controls, so magnification is a real knob, not fixed.
+ * Both the radius and the magnification are clamped to the same renderer ranges ({@link LENS_RADIUS_MIN}/
+ * {@link LENS_RADIUS_MAX}, {@link LENS_MAGNIFICATION_MIN}/{@link LENS_MAGNIFICATION_MAX}), so the ring the shell
+ * draws never disagrees with the distortion the renderer applies. The whole distortion lives inside the radius now
+ * (no external compression band — see `graph/lens.ts`), so the ring at `2·radius` is both the lens edge and the
+ * "inside = zoomed, outside = untouched" line.
  */
 const LENS_RADIUS_DEFAULT = 120 // px; the radius a fresh gesture starts at (inside [LENS_RADIUS_MIN, LENS_RADIUS_MAX])
-const LENS_MAGNIFICATION = 2.5 // fixed peak enlargement at the centre (inside the renderer's [1.2, 6] clamp)
-const LENS_RIM_FRACTION = 0.5 // the rim (compression band) width as a fraction of the radius
-const LENS_WHEEL_FACTOR = 1.15 // one wheel notch scales the radius by this (wheel up = larger lens)
+const LENS_MAGNIFICATION_DEFAULT = 4 // the core zoom factor a fresh gesture starts at (inside the renderer's [1.5, 8] clamp)
+const LENS_WHEEL_FACTOR = 1.15 // one wheel notch scales the RADIUS by this (Alt + wheel; up = larger lens)
+const LENS_MAG_WHEEL_FACTOR = 1.1 // one wheel notch scales the MAGNIFICATION by this (plain wheel; up = stronger zoom)
 
 /** Inject the shell stylesheet once (idempotent on the element id). */
 function injectStyles(): void {
@@ -449,16 +459,20 @@ export function mountShell(root: HTMLElement): void {
 
 	let inspectorCollapsed = readInspectorCollapsed()
 
-	// ── Fisheye-lens gesture state (phase-3; ux.md § Large networks item 6) ──
+	// ── Magnifying-lens gesture state (phase-3; ux.md § Large networks item 6) ──
 	// The lens shows while `Shift` is held (momentary) OR the toolbar Lens toggle is on (sticky), the pointer is over
 	// the graph, a graph mode is active and WebGL is available. `lensCentre` is the cursor position in viewport px
-	// relative to the graph container (what `GraphView.setLens` expects); `lensRadius` is the wheel-resizable radius.
-	// All of these vanish with the closure; the only persistent DOM is the ring (a shell sibling, cleared on teardown).
+	// relative to the graph container (what `GraphView.setLens` expects). `lensRadius` (Alt + wheel) and
+	// `lensMagnification` (plain wheel) are both session-persistent: plain closure `let`s that survive a load and a
+	// mode switch (neither `teardown` nor `clearLens` resets them), so the developer's last loupe strength/size is
+	// remembered for the session. All of these vanish with the closure on unmount; the only persistent DOM is the
+	// ring (a shell sibling, cleared on teardown).
 	let lensSticky = false
 	let lensShiftHeld = false
 	let lensPointerInGraph = false
 	let lensCentre: { x: number; y: number } | undefined
 	let lensRadius = LENS_RADIUS_DEFAULT
+	let lensMagnification = LENS_MAGNIFICATION_DEFAULT
 
 	// ── Top bar ──
 	const app = el('div', 'tsv-app')
@@ -834,13 +848,13 @@ export function mountShell(root: HTMLElement): void {
 	// live). A click inside the group (the trigger, an input, the chip) is `contains`ed, so it leaves the popup open.
 	menus.push({ container: filterGroup, close: () => { filterPopup.style.display = 'none' } })
 
-	// The large-network **Lens** control (ux.md § Large networks item 6): a sticky toggle for the fisheye magnifier.
+	// The large-network **Lens** control (ux.md § Large networks item 6): a sticky toggle for the magnifying loupe.
 	// A click gives a lens that stays on and follows the cursor (sticky); holding `Shift` gives the same lens
-	// momentarily (both wired page-wide below). The wheel resizes the active lens. The pressed/filled look + the
-	// live `title` are kept by `updateLensButton`. House rule: a title that says what it does.
+	// momentarily (both wired page-wide below). The wheel magnifies the active lens; Alt + wheel resizes it. The
+	// pressed/filled look + the live `title` are kept by `updateLensButton`. House rule: a title that says what it does.
 	const lensButton = toolbarButton(
 		'Lens',
-		'Magnify a dense area: click for a lens that stays on, or hold Shift for a momentary one. Wheel resizes it.',
+		'Magnify a dense area: click for a lens that stays on, or hold Shift for a momentary one. Wheel magnifies; Alt + wheel resizes.',
 		'Toggle magnifying lens',
 		() => toggleStickyLens(),
 	)
@@ -874,7 +888,7 @@ export function mountShell(root: HTMLElement): void {
 	arranging.setAttribute('aria-live', 'polite')
 
 	// Lens ring host (ux.md § Large networks item 6): the faint round outline that follows the cursor while the
-	// fisheye lens is active, so the user sees the lens edge. A SIBLING of the graph cell (grid-area: graph), NOT a
+	// magnifying lens is active, so the user sees the lens edge. A SIBLING of the graph cell (grid-area: graph), NOT a
 	// child of the renderer host, so `teardown()`'s `graph.textContent = ''` can never remove it (the same pattern as
 	// `legendHost`/`toolbarHost`); the host passes pointer events through and clips the ring at the graph edge. The
 	// ring is hidden until a gesture shows it; `refreshLens` sizes and positions it.
@@ -988,7 +1002,7 @@ export function mountShell(root: HTMLElement): void {
 	}
 
 	function teardown(): void {
-		// Clear the fisheye lens before the view is destroyed, and hide the ring (a shell sibling the view teardown
+		// Clear the magnifying lens before the view is destroyed, and hide the ring (a shell sibling the view teardown
 		// cannot touch), so a load leaves no lingering distortion, ring, or captured wheel (the wheel only intercepts
 		// while the lens shows). Sticky/Shift state resets only on a mode switch (clearLens); a same-mode reload keeps
 		// the toggle, and the lens reappears on the next mousemove over the fresh graph.
@@ -1268,6 +1282,11 @@ export function mountShell(root: HTMLElement): void {
 		return Math.min(LENS_RADIUS_MAX, Math.max(LENS_RADIUS_MIN, radius))
 	}
 
+	/** Clamp a lens magnification to the renderer's sane range, mirroring {@link clampLensRadius}. */
+	function clampLensMagnification(magnification: number): number {
+		return Math.min(LENS_MAGNIFICATION_MAX, Math.max(LENS_MAGNIFICATION_MIN, magnification))
+	}
+
 	/** Cursor position in viewport px relative to the graph container — the space `setLens` and the ring both use. */
 	function lensPointerPos(event: MouseEvent): { x: number; y: number } {
 		const rect = graph.getBoundingClientRect()
@@ -1277,9 +1296,10 @@ export function mountShell(root: HTMLElement): void {
 	/**
 	 * Drive the renderer's lens AND the ring outline from the current gesture state — the single owner of the on/off
 	 * logic, called on every change that can affect the lens (Shift down/up, the sticky toggle, a mousemove, a wheel
-	 * resize, a mode switch/teardown). When {@link lensShowing} it re-applies the lens at the cursor (the renderer
-	 * recomputes against the current camera each call) and sizes/positions the ring; otherwise it clears both. The
-	 * ring diameter is `2·radius` — the magnified-disc boundary, which is the lens edge the user reaches for.
+	 * magnify/resize, a mode switch/teardown). When {@link lensShowing} it re-applies the lens at the cursor (the
+	 * renderer recomputes against the current camera each call) and sizes/positions the ring; otherwise it clears both.
+	 * The ring diameter is `2·radius` — the lens boundary, which is both the edge the user reaches for and the
+	 * "inside = zoomed, outside = untouched" line (the whole distortion lives inside the radius now).
 	 */
 	function refreshLens(): void {
 		if (!lensShowing() || lensCentre === undefined) {
@@ -1289,7 +1309,7 @@ export function mountShell(root: HTMLElement): void {
 		}
 		const { x, y } = lensCentre
 		const radius = lensRadius
-		const params: LensParams = { cx: x, cy: y, radius, rim: radius * LENS_RIM_FRACTION, magnification: LENS_MAGNIFICATION }
+		const params: LensParams = { cx: x, cy: y, radius, magnification: lensMagnification }
 		state.view?.setLens(params)
 		lensRing.style.display = ''
 		lensRing.style.left = `${x}px`
@@ -1303,8 +1323,8 @@ export function mountShell(root: HTMLElement): void {
 		lensButton.classList.toggle('tsv-lens-active', lensSticky)
 		lensButton.setAttribute('aria-pressed', lensSticky ? 'true' : 'false')
 		lensButton.title = lensSticky
-			? 'Magnifying lens on — it follows the cursor. Click to turn it off. Wheel resizes it.'
-			: 'Magnify a dense area: click for a lens that stays on, or hold Shift for a momentary one. Wheel resizes it.'
+			? 'Magnifying lens on — it follows the cursor. Click to turn it off. Wheel magnifies; Alt + wheel resizes.'
+			: 'Magnify a dense area: click for a lens that stays on, or hold Shift for a momentary one. Wheel magnifies; Alt + wheel resizes.'
 	}
 
 	/** Toggle the sticky lens (the toolbar Lens button): flip the flag, refresh the button and the lens. */
@@ -1647,11 +1667,14 @@ export function mountShell(root: HTMLElement): void {
 		lensPointerInGraph = false
 		refreshLens()
 	})
-	// Wheel resize: while the lens is showing, the wheel changes its RADIUS (not the camera zoom). A CAPTURE-phase
-	// listener on the graph container runs before sigma's own wheel handler (which sits on a descendant), so
-	// `stopPropagation` reliably prevents the camera from zooming; `preventDefault` stops the page from scrolling
-	// (passive:false is required for that on a non-root element). While the lens is NOT showing we touch nothing, so
-	// the camera's wheel-zoom is left exactly as it was — including the instant the lens is dismissed.
+	// Wheel magnify / resize: while the lens is showing, the wheel changes the lens, not the camera zoom. **Plain
+	// wheel magnifies** (how strong the local zoom is); **Alt + wheel resizes** (the radius). Each notch scales its
+	// value multiplicatively and clamps to the renderer's range. A CAPTURE-phase listener on the graph container runs
+	// before sigma's own wheel handler (which sits on a descendant), so `stopPropagation` reliably prevents the camera
+	// from zooming; `preventDefault` stops the page from scrolling (passive:false is required for that on a non-root
+	// element). While the lens is NOT showing we touch nothing, so the camera's wheel-zoom is left exactly as it was —
+	// including the instant the lens is dismissed. (Shift is already implied by the momentary lens, so it is NOT an
+	// extra discriminator here — only Alt switches the wheel between magnify and resize.)
 	graph.addEventListener(
 		'wheel',
 		(event) => {
@@ -1660,7 +1683,12 @@ export function mountShell(root: HTMLElement): void {
 			}
 			event.preventDefault()
 			event.stopPropagation()
-			lensRadius = clampLensRadius(lensRadius * (event.deltaY < 0 ? LENS_WHEEL_FACTOR : 1 / LENS_WHEEL_FACTOR))
+			const up = event.deltaY < 0
+			if (event.altKey) {
+				lensRadius = clampLensRadius(lensRadius * (up ? LENS_WHEEL_FACTOR : 1 / LENS_WHEEL_FACTOR))
+			} else {
+				lensMagnification = clampLensMagnification(lensMagnification * (up ? LENS_MAG_WHEEL_FACTOR : 1 / LENS_MAG_WHEEL_FACTOR))
+			}
 			refreshLens()
 		},
 		{ capture: true, passive: false },

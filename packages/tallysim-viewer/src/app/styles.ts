@@ -1075,7 +1075,7 @@ html, body, #app {
 	line-height: 1.2;
 }
 
-/* ── Lens ring (shell.ts; the round outline that follows the cursor while the fisheye lens is active) ── */
+/* ── Lens ring (shell.ts; the round outline that follows the cursor while the magnifying lens is active) ── */
 /* A SIBLING of the graph cell (grid-area: graph), like #tsv-toolbar-host, so teardown()'s graph.textContent clear
    never wipes it. It passes pointer events through (the ring must never catch a pan/hover) and clips the ring at
    the graph edge. z-index 5: above the canvas (0) and the mark layer (4), below the toolbar/legend (6) and tooltip

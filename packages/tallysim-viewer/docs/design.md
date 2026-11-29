@@ -288,13 +288,24 @@ of `core/focus.ts` / `core/filter.ts`); only the raw sigma thresholds live in `r
   through timed tally colour changes; live per-message stepping is phase 5), so the function is wired + tested but has no caller; a `NOTE:` in
   `paint.ts` marks the future dot-draw site. The rule activates with phase-5 live stepping.
 
-### Lens (fisheye magnifier)
+### Lens (magnifying loupe)
 
-A graphical **fisheye lens** lets the viewer hold a magnifying region over a dense patch of the drawn network:
-nodes inside a round region are spread apart (readable), a thin rim band just outside is squeezed to make room,
-and everything further out is untouched — so a tally crossing the boundary stays an unbroken line. The radial
-maths is **pure and jest-tested** (`graph/lens.ts`, `lensTransform` / `lensInverse`, the classic Sarkar–Brown
-distortion); it changes **displayed positions only**, never the layout or the model.
+A graphical **magnifying loupe** lets the viewer hold a local-zoom region over a dense patch of the drawn network.
+The whole distortion lives **inside** the lens radius `R`: an inner **core** disc is a genuine, uniform
+`magnification`× zoom, and a **transition ring** out to `R` compresses to pay for the core's magnification, reaching
+the boundary with both the same position (`R ↦ R`) and the same slope (1) as the untouched outside — so a tally
+crossing the boundary stays an unbroken line, and nothing at or beyond `R` moves (there is **no external rim band**).
+The profile is a uniform core on `[0, a]` + a **Gregory–Delbourgo monotone rational cubic** transition on `[a, R]`
+(C1 at both joins, invertible by bisection); `CORE_FRACTION` fixes the core's share of the output radius (0.6 — the
+one knob for how hard the ring compresses). The radial maths is **pure and jest-tested** (`graph/lens.ts`,
+`lensTransform` / `lensInverse`); it changes **displayed positions only**, never the layout or the model.
+
+This **replaced** an earlier boundary-pinned **Sarkar–Brown fisheye** with an external compression band. The reason:
+Sarkar–Brown pins the boundary and spreads the inside toward that fixed rim, so the net magnification across the disc
+is ~zero (the centre spreads but past a small inner radius everything compresses) and cranking `magnification` makes
+it worse — it "does not magnify in a meaningful way". A plain cubic-Hermite transition does not work either (it folds
+over — dips below zero — for `magnification > ~4`, for any core fraction); the rational cubic has no forced polynomial
+oscillation and stays monotone with margin across the whole range. Do not restore either; see `graph/lens.ts`.
 
 - **Display-only, in the node reducer.** The lens is applied in `render.ts`'s node reducer: after the resting +
   overlay + hover style is computed, `applyLens` overwrites the node's display `x`/`y`. **The reducer works in
@@ -302,7 +313,7 @@ distortion); it changes **displayed positions only**, never the layout or the mo
   whatever the reducer returns — so the apply path is **graph → viewport (`graphToViewport`) → `lensTransform`
   (in viewport px) → viewport → graph (`viewportToGraph`) → returned as the node's display `x`/`y`**. Writing
   graph coords (never framed) is what makes sigma redraw the node exactly at the lensed viewport position. A
-  hidden node is not lensed; `lensTransform` is identity beyond `radius + rim`, so a node outside the region keeps
+  hidden node is not lensed; `lensTransform` is identity at and beyond `radius`, so a node outside the region keeps
   its layout position for free.
 - **Hit-testing — decision taken.** No hand-inversion. sigma's WebGL **pick framebuffer** is rebuilt from the
   reduced (lensed) node coords on every render, so a click/hover lands on the **drawn (enlarged) entity** under
@@ -320,8 +331,8 @@ distortion); it changes **displayed positions only**, never the layout or the mo
   to find the near-lens set, then re-runs the reducer only over that set (∪ the nodes that just left it) via
   `partialGraph`. The reducer work is bounded by the near-lens set; per-frame cost is still O(N) (this scan, plus
   sigma's `processNodes` rebuilding the full node-position texture each refresh) — fine at the dev tool's scale.
-  The tunable clamps live in `render.ts` (`LENS_RADIUS_*` / `LENS_MAGNIFICATION_*`, exported for the gesture
-  layer's wheel handlers).
+  The tunable clamps live in `render.ts` (`LENS_RADIUS_*` / `LENS_MAGNIFICATION_*` — magnification is **1.5–8** —
+  exported for the gesture layer's wheel handlers).
 - **Normalisation frozen while active.** `computeNodeExtent` reads the post-reducer (lensed) coords, so under the
   default auto-rescale the lensed positions would feed back into the auto-extent and shift the whole graph.
   `setLens` pins the current bbox (`setCustomBBox(getBBox())`) on activation and restores it (`setCustomBBox(null)`)
@@ -333,8 +344,9 @@ distortion); it changes **displayed positions only**, never the layout or the mo
 - **2D only.** This is the 2D sigma view's lens; a lens for the future 3D view is left to
   `feat-tallysim-viewer-3d` — nothing 3D is built here.
 
-The Shift-hold gesture, toolbar toggle, wheel-to-resize and the on-screen ring are the **gesture layer** (a
-separate piece); this tier exposes only `GraphView.setLens(params | undefined)`.
+The Shift-hold gesture, toolbar toggle, the **wheel-magnifies / `Alt`+wheel-resizes** controls (both settings
+remembered for the session), and the on-screen ring are the **gesture layer** (a separate piece); this tier exposes
+only `GraphView.setLens(params | undefined)`.
 
 ### "Arranging network…" indicator
 

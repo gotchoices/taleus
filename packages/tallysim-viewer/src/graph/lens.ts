@@ -1,99 +1,127 @@
 /**
- * A graphical fisheye lens — the pure radial maths, DOM-free and jest-tested.
+ * A graphical magnifying loupe — the pure radial maths, DOM-free and jest-tested.
  *
- * A fisheye lens is a magnifying glass the viewer holds over a dense patch of the drawn network: points inside
- * a round region are spread apart (magnified) so a crowded cluster becomes readable, points in a thin band just
- * OUTSIDE that region are squeezed back toward it to make room, and everything further out is left exactly where
- * it was. Because the squeeze band joins the magnified disc on one side and the untouched outside on the other
- * with no position jump (and no slope kink), a tally (edge) that crosses the lens boundary stays an unbroken
- * line. This is the classic Sarkar–Brown graphical fisheye distortion.
+ * The lens is a round magnifier the viewer holds over a dense patch of the drawn network to read a crowded
+ * cluster: points inside a round region of radius `R` are pushed outward (magnified) so the cluster becomes
+ * readable, and everything at or beyond `R` is left exactly where it was. The whole distortion lives INSIDE `R`
+ * — there is no external compression band — so a tally (edge) that crosses the lens boundary stays an unbroken
+ * line, because the profile reaches the boundary with both the SAME position (`R ↦ R`) and the SAME slope (1) as
+ * the untouched outside.
  *
  * It changes **displayed positions only** — never the graph layout, never the model. The function operates in
  * whatever space the caller feeds it (the renderer uses viewport pixels, where "a round lens at the mouse" is
  * well-defined), but the maths here is space-agnostic: it just takes numbers.
  *
- * ── Three radial regions (the output keeps the input's angle; only distance `d` from the centre is remapped) ──
- *   - **Inside** (`d ≤ radius`): magnified. The normalised radius `r = d / radius ∈ [0,1]` runs through the
- *     Sarkar–Brown curve {@link fisheye}, then scales back by `radius`. The curve fixes `r = 0` (centre stays
- *     put) and `r = 1` (lens boundary circle stays put) and pushes everything between them outward toward the
- *     rim — that outward spread is the magnification.
- *   - **Rim band** (`radius < d ≤ radius + rim`): compressed. A cubic blend {@link rimBlend} maps
- *     `[radius, radius+rim]` onto itself, meeting the inside at `d = radius` with the SAME value and the SAME
- *     slope, and reaching identity (`d' = d`, slope 1) at `d = radius + rim`. The band exists to absorb the
- *     slope difference between the compressed inner edge of the magnified disc and the untouched outside, so the
- *     join has neither a position jump nor a slope kink.
- *   - **Outside** (`d > radius + rim`): identity. `d' = d`.
+ * ── The radial profile (output keeps the input's angle; only distance `d` from the centre is remapped) ─────────
+ * Work in normalised radius `r = d / R`. A fixed shape constant {@link CORE_FRACTION} = the fraction of the lens
+ * OUTPUT radius the uniformly-magnified core fills; with `M` = {@link LensParams.magnification} and `a =
+ * CORE_FRACTION / M` (the core's INPUT radius fraction, so `M·a = CORE_FRACTION` always), the profile `g(r)` is:
+ *   - **Core** (`r ≤ a`): `g(r) = M·r`. A genuine, uniform magnification — every point in the core is scaled from
+ *     the centre by exactly `M`. The core maps `[0, a] → [0, CORE_FRACTION]`.
+ *   - **Transition ring** (`a < r ≤ 1`): a {@link https://doi.org/10.1016/0021-9045(85)90026-5 Gregory–Delbourgo}
+ *     monotone rational cubic from `(a, CORE_FRACTION)` to `(1, 1)`, with slope `M` at `r = a` (C1 with the core)
+ *     and slope `1` at `r = 1` (C1 with the untouched outside). See {@link transition}. The ring always maps
+ *     `[a, 1] → [CORE_FRACTION, 1]`, so it repays the core's "borrowed" space as compression — the inherent cost
+ *     of any bounded loupe that pins its edge.
+ *   - **Outside** (`r ≥ 1`): identity, `g(r) = r`.
  *
- * Because every region boundary is a fixed point (`0 ↦ 0`, `radius ↦ radius`, `radius+rim ↦ radius+rim`), the
- * three output intervals coincide with the three input intervals — so {@link lensInverse} classifies a display
- * point by distance exactly as the forward pass does, with no extra bookkeeping.
+ * ── Why this curve, and NOT the old one ────────────────────────────────────────────────────────────────────────
+ * This replaced the classic **Sarkar–Brown fisheye** (`(M·r)/((M-1)·r + 1)`, boundary-pinned with an external rim
+ * band). The root cause it fixes: Sarkar–Brown is a *redistribution*, not a zoom — it pins the boundary and spreads
+ * the inside toward that fixed rim, so the net magnification across the disc is ~zero (the centre spreads but past a
+ * small inner radius everything COMPRESSES), and cranking `M` makes it worse. The feedback was that it "does not
+ * magnify in a meaningful way". The uniform core here IS a real local zoom. **Do not restore Sarkar–Brown.**
  *
- * **Continuity achieved: C1 at both boundaries** (no position jump AND no slope kink). The inside's slope at the
- * boundary is `1/magnification`, which is exactly {@link rimBlend}'s start slope; the rim's end slope is 1,
- * matching the outside.
+ * A **cubic Hermite** transition (the shape originally proposed as the replacement) also does not work: forced to
+ * slope `M` at the core edge and slope `1` at `R`, pinned, its secant sits far below both end-slopes, so it dips
+ * below zero in the middle (fold-over) for `M > ~4` — provably, for any core fraction. **Do not use a polynomial
+ * Hermite here either.** The Gregory–Delbourgo rational cubic avoids this: it has no forced polynomial oscillation,
+ * and its shape parameter `s = 1 + (d0 + d1)/Δ` is exactly the Delbourgo–Gregory monotonicity condition (for
+ * positive end-derivatives and positive secant). Verified numerically monotone with positive margin, pinned to the
+ * boundary, and C1 at both joins across the whole `M ∈ [1.5, 8]` range (and well past it).
  *
- * ── `magnification` ────────────────────────────────────────────────────────────────────────────────────────
- * The field is the peak enlargement factor at the very centre (`magnification = 2` ⇒ the centre appears twice as
- * large). The Sarkar–Brown "distortion factor" `d` used in some write-ups equals `magnification - 1`, so the
- * cited form `((d+1)·r)/(d·r+1)` becomes `(magnification·r)/((magnification-1)·r + 1)` here — identical curve,
- * stated so that `magnification = 1` is cleanly "no lens" (identity).
+ * ── `magnification` ────────────────────────────────────────────────────────────────────────────────────────────
+ * The field is the (now literal, uniform) zoom factor of the core: `magnification = 4` ⇒ the core disc is a real
+ * 4× local zoom. `magnification = 1` is cleanly "no lens" (identity).
  */
 
-/** Parameters of a fisheye lens, all in the SAME space the transform operates on (viewport px, in the renderer). */
+/**
+ * The fraction of the lens OUTPUT radius the uniformly-magnified core fills (the core maps `[0, a]` to
+ * `[0, CORE_FRACTION]` of the output, where `a = CORE_FRACTION / magnification`). The outer `1 - CORE_FRACTION` of
+ * the radius is the transition ring, which compresses to pay for the core's magnification.
+ *
+ * NOTE: this is the one tuning knob for the ring's harshness. A bounded loupe that pins its edge MUST repay the
+ * magnified core's "borrowed" space as compression somewhere inside `R`; a larger CORE_FRACTION means a bigger
+ * magnified core but a narrower, harder-compressed ring (local scale dips to ~0.13 at M=4, ~0.06 at M=8 at 0.6).
+ * Lower it for a gentler ring at the cost of a smaller magnified core. 0.6 was the author's starting choice.
+ */
+export const CORE_FRACTION = 0.6
+
+/** Parameters of a magnifying lens, all in the SAME space the transform operates on (viewport px, in the renderer). */
 export interface LensParams {
 	/** Lens centre x. */
 	cx: number
 	/** Lens centre y. */
 	cy: number
-	/** Lens radius — the magnified region. */
+	/** Lens radius — the whole distortion lives inside this; at and beyond it, identity. */
 	radius: number
-	/** Width of the compression band OUTSIDE `radius`. May be 0 (no band; the join is then only C0). */
-	rim: number
-	/** Peak enlargement at the centre; `> 1`. Exactly `1` means "no lens". */
+	/** Core zoom factor; `> 1`. Exactly `1` means "no lens". The inner core is a literal, uniform `magnification`× zoom. */
 	magnification: number
 }
 
-/** Bisection steps for inverting the rim cubic — 60 halvings of `[0,1]` reach well below double precision. */
+/** Bisection steps for inverting the (strictly monotone) profile — 60 halvings of `[0,1]` reach well below double precision. */
 const BISECTION_STEPS = 60
 
 /**
- * The Sarkar–Brown normalised fisheye curve: `r ∈ [0,1] → [0,1]`, fixing `0 ↦ 0` and `1 ↦ 1`, with slope
- * `magnification` at `r = 0` (the peak enlargement) tapering to `1/magnification` at `r = 1`. Monotone for
- * `magnification > 1`, and `g(r) ≥ r` throughout (every interior point moves outward — the magnification).
- */
-function fisheye(r: number, magnification: number): number {
-	return (magnification * r) / ((magnification - 1) * r + 1)
-}
-
-/** The exact inverse of {@link fisheye}: given `R ∈ [0,1]`, the `r` with `fisheye(r) = R`. */
-function fisheyeInverse(R: number, magnification: number): number {
-	return R / (magnification - (magnification - 1) * R)
-}
-
-/**
- * The rim band's normalised blend `u(t)`, `t ∈ [0,1] → [0,1]`: a cubic Hermite fixing `u(0) = 0`, `u(1) = 1`,
- * with `u'(0) = s0` (to meet the magnified disc's boundary slope) and `u'(1) = 1` (to meet the identity
- * outside). Strictly increasing for `s0 ∈ (0,1)` — `u'(t) = s0 + (1-s0)·t·(4-3t) ≥ s0 > 0` on `[0,1]` — so the
- * band never folds over.
- */
-function rimBlend(t: number, s0: number): number {
-	return s0 * (t ** 3 - 2 * t ** 2 + t) + (-(t ** 3) + 2 * t ** 2)
-}
-
-/**
- * The inverse of {@link rimBlend} by bisection (the cubic is monotone, so the root in `[0,1]` is unique).
+ * The transition ring's normalised profile on `r ∈ [a, 1] → [CORE_FRACTION, 1]`: a Gregory–Delbourgo monotone
+ * rational cubic pinned to `(a, CORE_FRACTION)` and `(1, 1)` with slope `magnification` at `r = a` (C1 with the
+ * core) and slope `1` at `r = 1` (C1 with the identity outside). Strictly increasing for `magnification > 1`.
  *
- * NOTE: bisection costs ~60 `rimBlend` evaluations per call. That is negligible for hit-testing (one call per
- * pointer interaction). If this ever runs per frame, replace it with a Newton step or the closed-form cubic root.
+ * Derivation of the θ-space derivatives: with `θ = (r - a)/(1 - a)`, `dr = (1 - a)·dθ`, so a target slope `dg/dr`
+ * becomes a θ-space derivative `dg/dr · (1 - a)`. Hence `dth0 = M·(1 - a)` (slope M at the core edge) and
+ * `dth1 = 1·(1 - a)` (slope 1 at the boundary).
  */
-function rimBlendInverse(U: number, s0: number): number {
-	if (U <= 0) return 0
-	if (U >= 1) return 1
-	let lo = 0
+function transition(r: number, a: number, magnification: number): number {
+	const theta = (r - a) / (1 - a)
+	const u = 1 - theta
+	const f0 = magnification * a // === CORE_FRACTION
+	const f1 = 1
+	const dth0 = magnification * (1 - a)
+	const dth1 = 1 - a
+	const delta = f1 - f0 // secant over the unit θ interval; > 0 since f0 = CORE_FRACTION < 1
+	const s = 1 + (dth0 + dth1) / delta // Delbourgo–Gregory monotonicity shape parameter
+	const n = f0 * u ** 3 + (s * f0 + dth0) * u ** 2 * theta + (s * f1 - dth1) * u * theta ** 2 + f1 * theta ** 3
+	const d = u ** 3 + s * u ** 2 * theta + s * u * theta ** 2 + theta ** 3
+	return n / d
+}
+
+/**
+ * The normalised radial profile `g(r) = d'/R` for `r = d/R ≥ 0`: a uniform `magnification`× core on `[0, a]`, the
+ * Gregory–Delbourgo monotone {@link transition} on `[a, 1]`, and identity for `r ≥ 1`. Strictly increasing on
+ * `[0, 1]` (verified monotone with margin for `magnification ∈ [1.5, 8]`), so it is invertible by bisection.
+ */
+function profile(r: number, a: number, magnification: number): number {
+	if (r <= a) return magnification * r
+	if (r >= 1) return r
+	return transition(r, a, magnification)
+}
+
+/**
+ * The inverse of the normalised {@link profile}: given `R' = d'/R`, the `r` with `profile(r) = R'`. Closed form for
+ * the core and the identity outside; bisection over the strictly-monotone transition between them (the same pattern
+ * the forward profile's monotonicity guarantees a unique root for).
+ *
+ * NOTE: bisection costs ~60 `transition` evaluations per call inside the ring. Negligible for hit-testing (one call
+ * per pointer interaction). If this ever runs per frame, replace it with a Newton step from the forward profile.
+ */
+function profileInverse(rp: number, a: number, magnification: number): number {
+	if (rp <= magnification * a) return rp / magnification // core: g(r) = M·r (also covers rp ≤ 0)
+	if (rp >= 1) return rp // identity outside
+	let lo = a
 	let hi = 1
 	for (let i = 0; i < BISECTION_STEPS; i++) {
 		const mid = (lo + hi) / 2
-		if (rimBlend(mid, s0) < U) {
+		if (transition(mid, a, magnification) < rp) {
 			lo = mid
 		} else {
 			hi = mid
@@ -104,27 +132,26 @@ function rimBlendInverse(U: number, s0: number): number {
 
 /** True when the parameters describe a real lens; degenerate params (see the guards) make the maths identity. */
 function isActive(p: LensParams): boolean {
-	return p.radius > 0 && p.rim >= 0 && p.magnification > 1
+	return p.radius > 0 && p.magnification > 1
 }
 
-/** Forward radial profile: input distance `d` from the centre → distorted distance `d'`. Assumes `isActive`. */
+/**
+ * Forward radial profile: input distance `d` from the centre → distorted distance `d'`. Assumes `isActive`. At and
+ * beyond `radius` it returns `d` **exactly** (not `radius · (d/radius)`, which can drift by an ULP) — so an outside
+ * node's display position is bit-for-bit its layout position, which is what `render.ts`'s `applyLens` identity
+ * short-circuit relies on, and the boundary is pinned exactly.
+ */
 function forwardRadius(d: number, p: LensParams): number {
-	if (d <= p.radius) return p.radius * fisheye(d / p.radius, p.magnification)
-	if (d <= p.radius + p.rim) {
-		const s0 = 1 / p.magnification // the inside curve's slope at the boundary (fisheye'(1))
-		return p.radius + p.rim * rimBlend((d - p.radius) / p.rim, s0)
-	}
-	return d
+	if (d >= p.radius) return d
+	const a = CORE_FRACTION / p.magnification
+	return p.radius * profile(d / p.radius, a, p.magnification)
 }
 
 /** Inverse radial profile: distorted distance `d'` → the original distance `d`. Exact inverse of {@link forwardRadius}. */
 function inverseRadius(dp: number, p: LensParams): number {
-	if (dp <= p.radius) return p.radius * fisheyeInverse(dp / p.radius, p.magnification)
-	if (dp <= p.radius + p.rim) {
-		const s0 = 1 / p.magnification
-		return p.radius + p.rim * rimBlendInverse((dp - p.radius) / p.rim, s0)
-	}
-	return dp
+	if (dp >= p.radius) return dp
+	const a = CORE_FRACTION / p.magnification
+	return p.radius * profileInverse(dp / p.radius, a, p.magnification)
 }
 
 /**
@@ -142,8 +169,9 @@ function remap(x: number, y: number, p: LensParams, radial: (d: number, p: LensP
 }
 
 /**
- * Remap a point radially around the lens centre: magnified inside `radius`, compressed in the rim band, identity
- * beyond `radius + rim`. Continuous (C1) across both boundaries — no jump, no fold-over.
+ * Remap a point radially around the lens centre: a uniform `magnification`× zoom inside the core, a monotone
+ * compressing transition ring out to `radius`, identity at and beyond `radius`. Continuous (C1) across the core
+ * edge and the boundary — no jump, no fold-over.
  */
 export function lensTransform(x: number, y: number, p: LensParams): { x: number; y: number } {
 	return remap(x, y, p, forwardRadius)

@@ -120,7 +120,7 @@ Toolbar at the **top-left** of the graph, labelled buttons, always visible:
 | rotate | | `[` `]` |
 | reset (fit, unrotated) | | `0` |
 | find an entity | | `/` |
-| magnifying lens | hold `Shift` or click **Lens**; wheel resizes it | |
+| magnifying lens | hold `Shift` or click **Lens**; wheel magnifies, `Alt` + wheel resizes | |
 | clear selection or focus | click background | `Esc` |
 | play or pause | | `Space` |
 | step forward, back | | `.` `,` |
@@ -401,7 +401,7 @@ Target: a payment on 2,000 entities is as readable as on 30. The means, in order
    - message dots: above 200 simultaneous messages, drawn as tally colour changes only;
    - layout: a "Arranging network…" indicator while positions settle; the same network always settles to the same picture.
 5. **Find** centres and selects an entity by id.
-6. **Lens**: hold `Shift` for a round magnifier at the cursor (momentary), or press the toolbar **Lens** button for one that stays on and follows the cursor (sticky); a faint ring marks its edge. The wheel changes its size while it is active (and does not zoom the camera). Positions are distorted for display only; clicking and hovering work through it. 2D only.
+6. **Lens**: hold `Shift` for a round magnifier at the cursor (momentary), or press the toolbar **Lens** button for one that stays on and follows the cursor (sticky); a faint ring marks its edge. Inside the ring is a real local zoom (a uniform-magnification core, then a compressing ring to the edge); outside it nothing moves. While it is active the **wheel magnifies** it (how strong the zoom is) and **`Alt` + wheel resizes** it (neither zooms the camera); both settings are remembered for the session. Positions are distorted for display only; clicking and hovering work through it. 2D only.
 
 **Recommendation.**
 - **Lens: build with the large-network phase.** It is a display-only change in the 2D renderer and helps exactly where focus cannot (dense hubs inside the touched region).
@@ -459,7 +459,7 @@ Tags: **[now]** builds on today's traces and in-browser engine. **[sim: X]** nee
 1. ✓ Focus (payment, path, neighbourhood), Fit to payment auto-runs.
 2. ✓ Filter menu and count chip (profile filter appears when profiles exist).
 3. ✓ Level-of-detail rules; "Arranging network…" indicator. (Message-dot colour-only rule wired but dormant until phase-5 live stepping — no per-message dot animation exists yet.)
-4. ✓ Lens: hold `Shift` for a momentary magnifier at the cursor, or the toolbar **Lens** button for a sticky one; the wheel resizes it. 2D renderer only (`feat-tallysim-viewer-3d` stays in backlog).
+4. ✓ Lens: hold `Shift` for a momentary magnifier at the cursor, or the toolbar **Lens** button for a sticky one; the wheel magnifies it (a real local zoom) and `Alt` + wheel resizes it. 2D renderer only (`feat-tallysim-viewer-3d` stays in backlog).
 
 ### Phase 4: worlds, populations, files [sim: profiles, real-entity runs, save formats]
 

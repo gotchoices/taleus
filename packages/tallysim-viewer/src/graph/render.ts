@@ -97,9 +97,10 @@ export interface GraphView {
 	 */
 	setPicked(from: string | undefined, to: string | undefined): void
 	/**
-	 * Apply (or clear, with `undefined`) a graphical fisheye lens: a display-only distortion that magnifies the
-	 * nodes inside a round region and squeezes the rim band just outside it, so a dense cluster becomes readable
-	 * without touching the layout or the model (the pure maths is {@link lensTransform} in `lens.ts`). `params` are
+	 * Apply (or clear, with `undefined`) a graphical magnifying lens: a display-only distortion that zooms the
+	 * nodes inside a round region (a uniform-magnification core, a compressing transition ring to the edge), so a
+	 * dense cluster becomes readable without touching the layout or the model (the pure maths is {@link lensTransform}
+	 * in `lens.ts`; the whole distortion lives inside `radius`, nothing outside it moves). `params` are
 	 * in **viewport pixels relative to the graph container** and are computed against the **current camera**, so a
 	 * caller that pans/zooms/rotates the camera while the lens is active must re-call `setLens` with fresh params —
 	 * even a pure camera move with the cursor stationary (piece 3's `mousemove`/`wheel` path re-calls naturally).
@@ -200,16 +201,15 @@ const FIT_ANIMATE_DURATION = 400
  */
 export const LENS_RADIUS_MIN = 24 // px; below this the lens is unusably small
 export const LENS_RADIUS_MAX = 600 // px; generous sane cap
-export const LENS_MAGNIFICATION_MIN = 1.2 // > 1 so an active lens is always visibly magnifying
-export const LENS_MAGNIFICATION_MAX = 6 // sane cap; the fisheye stays monotone well past this
+export const LENS_MAGNIFICATION_MIN = 1.5 // > 1 so an active lens is always visibly magnifying
+export const LENS_MAGNIFICATION_MAX = 8 // sane cap; the rational profile stays monotone with margin across this
 
-/** Clamp a lens's `radius`/`magnification` into their sane ranges and `rim` to `>= 0`; `cx`/`cy` pass through. */
+/** Clamp a lens's `radius`/`magnification` into their sane ranges; `cx`/`cy` pass through. */
 function clampLens(p: LensParams): LensParams {
 	return {
 		cx: p.cx,
 		cy: p.cy,
 		radius: Math.min(LENS_RADIUS_MAX, Math.max(LENS_RADIUS_MIN, p.radius)),
-		rim: Math.max(0, p.rim),
 		magnification: Math.min(LENS_MAGNIFICATION_MAX, Math.max(LENS_MAGNIFICATION_MIN, p.magnification)),
 	}
 }
@@ -551,7 +551,7 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 	let palette = initialPalette
 	let overlay: ReplayOverlay | undefined
 	let picked: PickedPair = { from: undefined, to: undefined }
-	// The active fisheye lens (display-only), or `undefined` for no lens. `lensNodes` is the set of node keys the
+	// The active magnifying lens (display-only), or `undefined` for no lens. `lensNodes` is the set of node keys the
 	// lens currently displaces (its near-lens set) — kept so a param change or clear can reset exactly the nodes
 	// that were moved (and the ones that just left the region) without re-running the reducer over the whole graph.
 	// Both vanish with the closure on `destroy()`, like `overlay`/`picked` — no explicit teardown.
@@ -635,9 +635,9 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 	 * Displace one node's DISPLAY position under the active lens. At reducer time `data.x`/`data.y` are the node's
 	 * raw GRAPH (layout) coords — sigma normalises whatever we return afterwards, so we must write graph coords
 	 * back, never framed ones. The apply path: graph → viewport (`graphToViewport`) → `lensTransform` (the pure
-	 * fisheye, in viewport px) → viewport → graph (`viewportToGraph`) → the node's display `x`/`y`. A hidden node
+	 * loupe maths, in viewport px) → viewport → graph (`viewportToGraph`) → the node's display `x`/`y`. A hidden node
 	 * is not drawn, so it is not lensed (the display-only / visible-only invariant). `lensTransform` is identity
-	 * outside `radius + rim`, so a node that has left the lensed region keeps its layout position for free.
+	 * at and beyond `radius`, so a node that has left the lensed region keeps its layout position for free.
 	 */
 	function applyLens(data: NodeDisplayData, style: Partial<NodeDisplayData>): void {
 		if (lens === undefined || style.visibility === 'hidden') {
@@ -653,9 +653,9 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 		style.y = g.y
 	}
 
-	/** The near-lens set: node keys whose UNDISTORTED viewport position is within `radius + rim` of the lens centre. */
+	/** The near-lens set: node keys whose UNDISTORTED viewport position is within `radius` of the lens centre. */
 	function nodesWithinLens(p: LensParams): Set<string> {
-		const reach = p.radius + p.rim
+		const reach = p.radius
 		const near = new Set<string>()
 		graph.forEachNode((key, attrs) => {
 			const v = sigma.graphToViewport({ x: attrs.x, y: attrs.y })
