@@ -47,6 +47,16 @@ describe('lensTransform — regions', () => {
 			expect(mappedRadius(d)).toBeGreaterThanOrEqual(d - 1e-9)
 		}
 	})
+
+	// The "nothing moves inward" guarantee must hold across the whole magnification range, not just the default —
+	// the ring's shape (and its worst-case compression) changes with M, so a weaker M could in principle dip g(r)
+	// below r near the boundary. It must not.
+	it.each([1.5, 4, 6, 8])('still pushes every interior point outward at magnification %p', (magnification) => {
+		const p: LensParams = { ...LENS, magnification }
+		for (let d = 1; d < LENS.radius; d += 1) {
+			expect(mappedRadius(d, p)).toBeGreaterThanOrEqual(d - 1e-9)
+		}
+	})
 })
 
 describe('lensTransform — monotonic radial mapping (no fold-over)', () => {

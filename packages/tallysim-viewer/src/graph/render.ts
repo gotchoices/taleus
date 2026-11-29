@@ -194,7 +194,7 @@ const FIT_PADDING = 1.3
 const FIT_ANIMATE_DURATION = 400
 
 /**
- * Fisheye-lens parameter clamps. The pure {@link lensTransform} is identity for degenerate params, but rather
+ * Magnifying-lens parameter clamps. The pure {@link lensTransform} is identity for degenerate params, but rather
  * than lean on that fallback we keep the live params inside a sane, always-visibly-magnifying range (piece-1
  * review carry-forward). Exported so piece 3's wheel-to-resize / wheel-to-magnify handlers clamp to the same
  * bounds the renderer enforces.
