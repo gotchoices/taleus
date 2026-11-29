@@ -697,6 +697,30 @@ each plan's link-nonce path directly.
 | `sim-protocol.ts` | The type-only `postMessage` contract between the worker and the panel. | — |
 | `sim-worker.ts` | The Web Worker: generate the network, run the discovery search, stream the trace envelope back. | build + manual |
 | `controls.ts` | The panel (the form, the one worker, the generate → pick → run → download flow). Browser-only. | build + manual |
+| `service-client.ts` | Thin browser `WebSocket` wrapper over the `tallysim-server` frame protocol: connect/send/close, a `disconnected→connecting→connected` state machine, one reconnect, and the `?service=`/`localStorage`/default URL resolution (`DEFAULT_SERVICE_PORT`). | build + manual |
+| `service-session.ts` | The pure live-service adapter: hold the network, mint the trace header/index lazily from the first streamed event's session code, stream events into the index, build the found-route source, and expose issuer-tagged derived UI state. | jest |
+
+### The live simulation service (`service-client.ts` / `service-session.ts`)
+
+A second live source attaches the viewer to a running **simulation service** (`tallysim-server --ws-port <n>`)
+instead of an in-page worker: one websocket, a one-shot `WorldSnapshot` to render the current state, then an
+ordered stream of applied commands (every client's — an agent, the CLI, or this viewer, in strict `seq` order).
+`service-client.ts` owns the wire (frame parse, connection state, reconnect); `service-session.ts` is the pure,
+jest-tested adapter that maps those frames onto the same `trace-index → timeline → deanon → routeSource` pipeline
+a loaded trace feeds. The panel/shell wiring that renders this derived state is a later ticket; these two are the
+data layer only.
+
+**Service URL.** No port is baked in (`--ws-port` is operator-chosen), so the target resolves in order: a
+`?service=ws://host:port` query param, else a `localStorage` override (`tallysim-viewer:service-url`), else
+`ws://localhost:8787` (`DEFAULT_SERVICE_PORT`). A live run therefore needs `tallysim-server --ws-port 8787`
+running; with no service the viewer stays replay-only (open a saved output).
+
+**The session-code gap.** The service protocol carries the trace's session code on no metadata frame — only on a
+streamed `TraceEvent` — so the header + index are minted lazily on the first event-bearing `applied`. A degenerate
+zero-event run (`from === to`, `< 2` entities, an edge-less net) has no event to read it from, so its index stays
+unbuilt and the disabled replay panel shows. The service `generate` also carries no conditions/latency, so a live
+network's events cluster near `t = 0` (a near-instant spread); the deferred fix is
+`feat-tallysim-service-generate-conditions`.
 
 ### Generate and discover in a worker
 

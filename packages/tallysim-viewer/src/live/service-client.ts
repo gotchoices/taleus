@@ -1,0 +1,278 @@
+/**
+ * The browser side of the **live simulation service** transport — a thin, typed wrapper over the platform
+ * `WebSocket` that speaks the `tallysim-server` frame protocol (one JSON frame per message). It does **no**
+ * interpretation of the simulation: it opens one socket to a running `tallysim-server --ws-port <n>`, forwards
+ * raw {@link Command}s as `command` frames, parses each inbound frame to the {@link ServerFrame} union, and hands
+ * the typed frame to a callback. The headless {@link import('./service-session.js').ServiceSession} turns those
+ * frames into the viewer's replay pipeline; this file only owns the wire.
+ *
+ * ── The frame protocol (mirrors `tallysim-server/src/ws-server.ts`) ──────────────────────────────────────────
+ * - **client → server:** `{ type: 'command', command: <Command> }` — a raw camelCase {@link Command}, dispatched
+ *   by the server as `issuer: 'viewer'`.
+ * - **server → client:** `{ type: 'snapshot', snapshot }` once on attach; `{ type: 'applied', result }` per
+ *   dispatched command (every client's, in strict `seq` order — a client's own command comes back here too, there
+ *   is no separate reply); `{ type: 'error', error }` for a malformed frame, to the offending client only.
+ * A reconnect gets a **fresh** snapshot (the server does not replay missed frames), so a new snapshot is a full
+ * reset of the session's derived state — see {@link ServiceSession}.
+ *
+ * ── Connection state machine ─────────────────────────────────────────────────────────────────────────────────
+ * `disconnected → connecting → connected → disconnected`. The UI top-bar indicator (8.43) reads {@link state}. A
+ * single automatic reconnect-with-backoff is attempted on an unexpected drop — enough for a dev tool; a manual
+ * {@link close} is final (no reconnect).
+ *
+ * ── Service URL ──────────────────────────────────────────────────────────────────────────────────────────────
+ * The server port is operator-chosen (`--ws-port <n>`, nothing is baked in), so the viewer resolves its target in
+ * order: a `?service=ws://host:port` query param, else a `localStorage` override, else the documented default
+ * `ws://localhost:${DEFAULT_SERVICE_PORT}`. A live run therefore needs `tallysim-server --ws-port <that port>`
+ * running; with no service the viewer stays replay-only (open a saved output). See `docs/design.md` § Live-run tier.
+ *
+ * Browser-only (it touches `WebSocket`/`window`/`localStorage`): its gate is `vite build` + a manual check, not
+ * jest. The frame-to-pipeline mapping that *is* jest-tested lives in `service-session.ts`.
+ */
+
+import type { Command, CommandResult, WorldSnapshot } from 'tallysim'
+
+/**
+ * An `applied` frame's result — a {@link CommandResult} with the `save` **bytes** reduced to presence booleans
+ * (the server never broadcasts megabyte traces). Mirrors `tallysim-server/src/ws-server.ts`'s `AppliedResult`;
+ * kept here so the viewer never depends on the node-only server package — keep the two in lock-step.
+ */
+export type AppliedResult = Omit<CommandResult, 'saved'> & { saved?: { trace: boolean; metrics: boolean } }
+
+/** A server → client frame (JSON on the wire), discriminated by `type`. Mirrors `tallysim-server/src/ws-server.ts`. */
+export type ServerFrame =
+	| { type: 'snapshot'; snapshot: WorldSnapshot }
+	| { type: 'applied'; result: AppliedResult }
+	| { type: 'error'; error: string }
+
+/** A client → server frame: a raw {@link Command} the server dispatches as `issuer: 'viewer'`. */
+export type ClientFrame = { type: 'command'; command: Command }
+
+/** The connection state the UI top-bar indicator reads. */
+export type ConnectionState = 'disconnected' | 'connecting' | 'connected'
+
+/**
+ * The default service port, used when neither a `?service=` query param nor a `localStorage` override is set. The
+ * **single source of truth** for the default — `design.md` documents that a live run needs
+ * `tallysim-server --ws-port 8787` (or this value, if changed here).
+ */
+export const DEFAULT_SERVICE_PORT = 8787
+
+/** The `localStorage` key an operator may set to override the resolved service URL (dev convenience). */
+export const SERVICE_URL_KEY = 'tallysim-viewer:service-url'
+
+/** The one automatic reconnect's backoff (ms) after an unexpected drop. One attempt is enough for a dev tool. */
+const RECONNECT_BACKOFF_MS = 1000
+
+/** The typed callbacks a {@link ServiceClient} fires; all optional, none ever receives a thrown parse error. */
+export interface ServiceClientCallbacks {
+	onSnapshot?(snapshot: WorldSnapshot): void
+	onApplied?(result: AppliedResult): void
+	/** A server `error` frame, or a locally-detected malformed inbound frame (surfaced, never thrown). */
+	onError?(error: string): void
+	onOpen?(): void
+	onClose?(): void
+	/** Fired on every connection-state transition (the top-bar indicator reads it). */
+	onState?(state: ConnectionState): void
+}
+
+/** The thin websocket wrapper's surface: connect, send one command, close, and read the live connection state. */
+export interface ServiceClient {
+	connect(): void
+	send(command: Command): void
+	/** Close the socket and suppress any pending/automatic reconnect — a manual close is final. */
+	close(): void
+	/** The current connection state (the UI reads this for the indicator). */
+	readonly state: ConnectionState
+}
+
+/**
+ * Resolve the live-service URL: a `?service=ws://host:port` query param wins, else a `localStorage` override, else
+ * the documented default. Every lookup is guarded so a missing/disabled `window`/`localStorage` falls through to
+ * the default rather than throwing (the function is pure of side effects, so it is safe to call eagerly).
+ */
+export function resolveServiceUrl(): string {
+	try {
+		const fromQuery = new URLSearchParams(window.location.search).get('service')
+		if (fromQuery !== null && fromQuery !== '') {
+			return fromQuery
+		}
+	} catch {
+		// No window / unparsable location: fall through to the override, then the default.
+	}
+	try {
+		const override = localStorage.getItem(SERVICE_URL_KEY)
+		if (override !== null && override !== '') {
+			return override
+		}
+	} catch {
+		// localStorage can be disabled/unavailable; the default is always valid.
+	}
+	return `ws://localhost:${DEFAULT_SERVICE_PORT}`
+}
+
+/**
+ * Narrow one parsed JSON value to a {@link ServerFrame}, or `undefined` for anything that fails the shape check (a
+ * malformed frame the caller surfaces through `onError`, never throws). Only the discriminant + the one payload
+ * field each frame carries is checked — the deep shape is the session's concern.
+ */
+function parseServerFrame(value: unknown): ServerFrame | undefined {
+	if (typeof value !== 'object' || value === null) {
+		return undefined
+	}
+	const frame = value as { type?: unknown; snapshot?: unknown; result?: unknown; error?: unknown }
+	switch (frame.type) {
+		case 'snapshot': {
+			return typeof frame.snapshot === 'object' && frame.snapshot !== null ? (frame as ServerFrame) : undefined
+		}
+		case 'applied': {
+			return typeof frame.result === 'object' && frame.result !== null ? (frame as ServerFrame) : undefined
+		}
+		case 'error': {
+			return typeof frame.error === 'string' ? (frame as ServerFrame) : undefined
+		}
+		default: {
+			return undefined
+		}
+	}
+}
+
+/**
+ * Build a {@link ServiceClient} over `url` (default {@link resolveServiceUrl}), wiring the browser `WebSocket` to
+ * the typed callbacks. One socket at a time; {@link ServiceClient.connect} on an already-open client is a no-op.
+ */
+export function createServiceClient(callbacks: ServiceClientCallbacks, url: string = resolveServiceUrl()): ServiceClient {
+	let socket: WebSocket | undefined
+	let connectionState: ConnectionState = 'disconnected'
+	/** `true` once the single automatic reconnect has been used (reset on a clean open). */
+	let reconnectUsed = false
+	/** `true` after a manual {@link close}: suppress the automatic reconnect for good. */
+	let closedByUser = false
+	let reconnectTimer: ReturnType<typeof setTimeout> | undefined
+
+	function setState(next: ConnectionState): void {
+		if (next === connectionState) {
+			return
+		}
+		connectionState = next
+		callbacks.onState?.(next)
+	}
+
+	function clearReconnectTimer(): void {
+		if (reconnectTimer !== undefined) {
+			clearTimeout(reconnectTimer)
+			reconnectTimer = undefined
+		}
+	}
+
+	function onMessage(data: string): void {
+		let json: unknown
+		try {
+			json = JSON.parse(data)
+		} catch {
+			callbacks.onError?.('service frame was not valid JSON')
+			return
+		}
+		const frame = parseServerFrame(json)
+		if (frame === undefined) {
+			callbacks.onError?.('service frame failed the shape check (unknown type or missing payload)')
+			return
+		}
+		switch (frame.type) {
+			case 'snapshot': {
+				callbacks.onSnapshot?.(frame.snapshot)
+				break
+			}
+			case 'applied': {
+				callbacks.onApplied?.(frame.result)
+				break
+			}
+			case 'error': {
+				callbacks.onError?.(frame.error)
+				break
+			}
+		}
+	}
+
+	function connect(): void {
+		if (socket !== undefined && (connectionState === 'connecting' || connectionState === 'connected')) {
+			return
+		}
+		closedByUser = false
+		clearReconnectTimer()
+		setState('connecting')
+		let ws: WebSocket
+		try {
+			ws = new WebSocket(url)
+		} catch (error) {
+			// A bad URL throws synchronously on construction — surface it and stay disconnected.
+			callbacks.onError?.(`could not open the service socket: ${(error as Error).message}`)
+			setState('disconnected')
+			return
+		}
+		socket = ws
+		ws.onopen = (): void => {
+			reconnectUsed = false
+			setState('connected')
+			callbacks.onOpen?.()
+		}
+		ws.onmessage = (event: MessageEvent): void => {
+			onMessage(typeof event.data === 'string' ? event.data : String(event.data))
+		}
+		ws.onerror = (): void => {
+			// `onerror` is always followed by `onclose`; surface it but let `onclose` own the state transition.
+			callbacks.onError?.('service socket error')
+		}
+		ws.onclose = (): void => {
+			socket = undefined
+			setState('disconnected')
+			callbacks.onClose?.()
+			// One automatic reconnect after an UNEXPECTED drop (not a manual close). A reconnect yields a fresh
+			// snapshot, which the session treats as a full reset of derived state.
+			if (!closedByUser && !reconnectUsed) {
+				reconnectUsed = true
+				reconnectTimer = setTimeout(() => {
+					reconnectTimer = undefined
+					connect()
+				}, RECONNECT_BACKOFF_MS)
+			}
+		}
+	}
+
+	function send(command: Command): void {
+		if (socket === undefined || connectionState !== 'connected') {
+			callbacks.onError?.('cannot send a command: the service is not connected')
+			return
+		}
+		const frame: ClientFrame = { type: 'command', command }
+		try {
+			socket.send(JSON.stringify(frame))
+		} catch (error) {
+			callbacks.onError?.(`could not send a command: ${(error as Error).message}`)
+		}
+	}
+
+	function close(): void {
+		closedByUser = true
+		clearReconnectTimer()
+		const ws = socket
+		socket = undefined
+		if (ws !== undefined) {
+			try {
+				ws.close()
+			} catch {
+				// A socket already closing/closed throws on close(); the onclose handler (if any) still runs.
+			}
+		}
+		setState('disconnected')
+	}
+
+	return {
+		connect,
+		send,
+		close,
+		get state(): ConnectionState {
+			return connectionState
+		},
+	}
+}

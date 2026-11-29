@@ -1,0 +1,248 @@
+/**
+ * Drives the pure {@link createServiceSession} adapter against a **real** `World` (the same platform-neutral
+ * `tallysim` core the live service runs), so the authentic session codes + link nonces genuinely exercise the
+ * de-anonymiser and the found-route reconstruction — not hand-faked nonces. The fake frame source dispatches each
+ * command through the World, wraps its `CommandResult` into an `applied` frame (stripping `saved`), and feeds it
+ * back; the session's own `send` sink pushes commands the test then mirrors through the same World, so the auto
+ * `query { what: 'network' }` / `query { what: 'payment' }` the adapter issues are driven to completion too.
+ */
+
+import {
+	FORMAT_VERSION,
+	World,
+	networkToSerialized,
+	type Command,
+	type CommandResult,
+	type Issuer,
+	type Network,
+	type Tally,
+} from 'tallysim'
+import { createServiceSession, type ServiceSession } from './service-session.js'
+import type { AppliedResult } from './service-client.js'
+
+const VERSIONS = { tallysimVersion: 't', tallynetVersion: 't' }
+
+/** A finite-capacity tally with square balance (limits 100 ⇒ an amount-10 lift routes + commits). */
+function tally(stock: number, foil: number): Tally {
+	return { stock, foil, balance: 0, stockCreditLimit: 100, foilCreditLimit: 100 }
+}
+
+/** A diamond A(0)→D(3): two disjoint routes A→B→D (tallies 0,1) and A→C→D (tallies 2,3) — always commits. */
+function diamond(): Network {
+	return {
+		entityCount: 4,
+		tallies: [tally(0, 1), tally(1, 3), tally(0, 2), tally(2, 3)],
+		meta: { generator: 'test', params: {}, seed: 0, formatVersion: FORMAT_VERSION },
+	}
+}
+
+/** Reduce a {@link CommandResult} to an `applied` frame's result (strip the `save` bytes → presence booleans). */
+function toApplied(result: CommandResult): AppliedResult {
+	const { saved, ...rest } = result
+	return saved === undefined ? rest : { ...rest, saved: { trace: saved.trace !== undefined, metrics: saved.metrics !== undefined } }
+}
+
+/** A fake frame source over one real World: `deliver` dispatches + feeds back; `pump` drains the session's sends. */
+interface Harness {
+	world: World
+	session: ServiceSession
+	deliver(command: Command, issuer: Issuer): Promise<void>
+	pump(): Promise<void>
+	/** Dispatch one viewer command through the session, then drain it (and any it triggers). */
+	drive(command: Command): Promise<void>
+}
+
+function makeHarness(): Harness {
+	const world = new World(VERSIONS)
+	const outbound: Command[] = []
+	const session = createServiceSession({ send: (command) => outbound.push(command) })
+	async function deliver(command: Command, issuer: Issuer): Promise<void> {
+		const result = await world.dispatch(command, issuer)
+		session.receiveApplied(toApplied(result))
+	}
+	async function pump(): Promise<void> {
+		while (outbound.length > 0) {
+			await deliver(outbound.shift() as Command, 'viewer')
+		}
+	}
+	async function drive(command: Command): Promise<void> {
+		session.dispatch(command)
+		await pump()
+	}
+	return { world, session, deliver, pump, drive }
+}
+
+/** The diamond's standard A(0)→D(3) payment command. */
+const DIAMOND_PAYMENT: Command = { cmd: 'startPayment', from: 0, to: 3, amount: 10, depth: 4 }
+
+describe('createServiceSession — generate pipeline', () => {
+	it('attach(empty) → generate → query(network) → startPayment → discover → listPlans → proceed → run builds the index', async () => {
+		const h = makeHarness()
+		h.session.setConnection('connected')
+		h.session.receiveSnapshot(h.world.snapshot()) // attach to an empty world
+
+		await h.drive({ cmd: 'generate', generator: 'uniform', params: { entityCount: 8, meanDegree: 4 }, capacity: { kind: 'constant', limit: 100 }, seed: 1 })
+		// The generate applied carries only setup counts; the adapter auto-queries the network before drawing.
+		expect(h.session.state().awaitingNetwork).toBe(false)
+		expect(h.session.state().network?.entityCount).toBe(8)
+
+		await h.drive(DIAMOND_PAYMENT)
+		await h.drive({ cmd: 'discover' })
+		await h.drive({ cmd: 'listPlans' }) // may be a no-route failure for this generator/seed; route assertions live in the load test
+		await h.drive({ cmd: 'proceed' })
+		await h.drive({ cmd: 'run' })
+
+		const state = h.session.state()
+		// The index/session code are minted lazily from the first streamed event (never from a metadata frame).
+		expect(state.sessionCode).toBeDefined()
+		expect(state.index).toBeDefined()
+		const code = state.sessionCode as string
+		const events = state.index?.eventsForSession(code) ?? []
+		expect(events.length).toBeGreaterThan(0)
+		// Arrival order is time order (the writer emits in (time, seq) order).
+		const times = events.map((event) => event.time)
+		expect(times).toEqual([...times].sort((a, b) => a - b))
+		expect(state.index?.timeBounds()).toBeDefined()
+		// The header embeds the generate recipe verbatim (provenance), not a materialised network.
+		const source = state.index?.header.scenario.network
+		expect(source && 'generator' in source ? source.generator : undefined).toBe('uniform')
+		// The activity list is issuer-tagged, one entry per applied command (incl. the auto network query).
+		expect(state.activity.some((entry) => entry.cmd === 'generate' && entry.issuer === 'viewer')).toBe(true)
+		expect(state.activity.some((entry) => entry.cmd === 'query')).toBe(true)
+	})
+
+	it('round-trips an unlimited-capacity network (Infinity ↔ null)', async () => {
+		const h = makeHarness()
+		h.session.setConnection('connected')
+		h.session.receiveSnapshot(h.world.snapshot())
+		await h.drive({ cmd: 'generate', generator: 'uniform', params: { entityCount: 6, meanDegree: 3 }, capacity: { kind: 'unlimited' }, seed: 2 })
+
+		const state = h.session.state()
+		expect(state.serializedNetwork?.tallies.some((t) => t.stockCreditLimit === null || t.foilCreditLimit === null)).toBe(true)
+		expect(state.network?.tallies.some((t) => t.stockCreditLimit === Infinity || t.foilCreditLimit === Infinity)).toBe(true)
+	})
+})
+
+describe('createServiceSession — found routes + settlement (load diamond)', () => {
+	it('reconstructs found-plan routes that deanonymise to contiguous node paths and settles to commit', async () => {
+		const h = makeHarness()
+		h.session.setConnection('connected')
+		h.session.receiveSnapshot(h.world.snapshot())
+
+		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
+		await h.drive(DIAMOND_PAYMENT)
+		await h.drive({ cmd: 'discover' })
+		await h.drive({ cmd: 'listPlans' })
+		await h.drive({ cmd: 'proceed', planIndex: 0 })
+		await h.drive({ cmd: 'run' })
+
+		const state = h.session.state()
+		const code = state.sessionCode as string
+		expect(state.plans).toHaveLength(2)
+
+		const routes = state.routeSource.routesForSession(code)
+		expect(routes).toHaveLength(2)
+		// The nonces resolve to a contiguous node path via the REAL de-anonymiser (authentic makeNonce inversion).
+		for (const route of routes ?? []) {
+			const nodes = state.deanon?.nodePathOfPlanPath(code, route.from, route.linkNonces)
+			expect(nodes).toBeDefined()
+			expect((nodes as number[])[0]).toBe(0)
+			expect((nodes as number[])[(nodes as number[]).length - 1]).toBe(3)
+		}
+		// A session code that was never issued yields no routes (the exact gate controls.ts relies on).
+		expect(state.routeSource.routesForSession('not-a-session')).toBeUndefined()
+
+		// The derived payment reader carries the authoritative found / chosen / outcome (via the auto query payment).
+		expect(state.payment.found).toBe(true)
+		expect(state.payment.chosenPlanIndex).toBe(0)
+		expect(state.payment.outcome).toBe('commit')
+		expect(state.conditions).toBeDefined()
+	})
+})
+
+describe('createServiceSession — snapshot paths', () => {
+	it('renders an agent-driven world from the attach snapshot (not an empty world)', async () => {
+		// An agent drove this world to a committed payment BEFORE the viewer attaches.
+		const world = new World(VERSIONS)
+		await world.dispatch({ cmd: 'load', network: networkToSerialized(diamond()) }, 'cli')
+		await world.dispatch(DIAMOND_PAYMENT, 'agent')
+		await world.dispatch({ cmd: 'discover' }, 'agent')
+		await world.dispatch({ cmd: 'proceed', planIndex: 0 }, 'agent')
+
+		const session = createServiceSession({ send: () => undefined })
+		session.setConnection('connected')
+		session.receiveSnapshot(world.snapshot())
+
+		const state = session.state()
+		expect(state.network?.entityCount).toBe(4)
+		expect(state.serializedNetwork).toBeDefined()
+		expect(state.payment.found).toBe(true)
+		expect(state.payment.outcome).toBe('commit')
+		// The activity list seeds from the command log, carrying each entry's real issuer.
+		expect(state.activity.map((entry) => entry.cmd)).toEqual(['load', 'startPayment', 'discover', 'proceed'])
+		expect(state.activity[0].issuer).toBe('cli')
+		expect(state.activity[1].issuer).toBe('agent')
+	})
+
+	it('treats a fresh snapshot as a full reset (reconnect yields a fresh snapshot, not a replay)', async () => {
+		const h = makeHarness()
+		h.session.setConnection('connected')
+		h.session.receiveSnapshot(h.world.snapshot())
+		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
+		await h.drive(DIAMOND_PAYMENT)
+		await h.drive({ cmd: 'discover' })
+		await h.drive({ cmd: 'listPlans' })
+		await h.drive({ cmd: 'proceed', planIndex: 0 })
+		await h.drive({ cmd: 'run' })
+		expect(h.session.state().index).toBeDefined() // built up derived state…
+
+		// A reconnect delivers a brand-new snapshot from a fresh (empty) world.
+		h.session.receiveSnapshot(new World(VERSIONS).snapshot())
+		const reset = h.session.state()
+		expect(reset.network).toBeUndefined()
+		expect(reset.index).toBeUndefined()
+		expect(reset.sessionCode).toBeUndefined()
+		expect(reset.plans).toEqual([])
+		expect(reset.payment).toEqual({ what: 'payment', active: false, found: false })
+		expect(reset.faults).toEqual([])
+	})
+})
+
+describe('createServiceSession — faults, errors, disconnect', () => {
+	it('tracks viewer injectFault / removeFault off the applied stream', async () => {
+		const h = makeHarness()
+		h.session.setConnection('connected')
+		h.session.receiveSnapshot(h.world.snapshot())
+		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
+		await h.drive(DIAMOND_PAYMENT)
+		await h.drive({ cmd: 'discover' })
+
+		await h.drive({ cmd: 'injectFault', target: { entity: 1 }, kind: 'offline', fromTime: 0 })
+		const faults = h.session.state().faults
+		expect(faults).toHaveLength(1)
+		expect(faults[0]).toMatchObject({ target: { entity: 1 }, kind: 'offline', fromTime: 0 })
+
+		await h.drive({ cmd: 'removeFault', faultId: faults[0].id })
+		expect(h.session.state().faults).toEqual([])
+	})
+
+	it('surfaces a doomed command (proceed before discover) as a step error, never a hang', async () => {
+		const h = makeHarness()
+		h.session.setConnection('connected')
+		h.session.receiveSnapshot(h.world.snapshot())
+		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
+		await h.drive(DIAMOND_PAYMENT)
+		await h.drive({ cmd: 'proceed' }) // no discover has run
+		expect(h.session.state().stepError).toBeDefined()
+	})
+
+	it('tolerates a mid-run disconnect (surfaces the state, does not throw)', async () => {
+		const h = makeHarness()
+		h.session.setConnection('connected')
+		h.session.receiveSnapshot(h.world.snapshot())
+		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
+		expect(() => h.session.setConnection('disconnected')).not.toThrow()
+		expect(h.session.state().connection).toBe('disconnected')
+		expect(h.session.state().network?.entityCount).toBe(4) // the already-built network survives the drop
+	})
+})

@@ -1,0 +1,440 @@
+/**
+ * The **live-service adapter** — the pure, jest-tested half of the viewer's live path. It consumes the frame
+ * events a {@link import('./service-client.js').ServiceClient} produces (a one-shot `snapshot`, then an ordered
+ * stream of `applied` command results) and produces exactly the pipeline the replay tier already mounts: a
+ * {@link Network}, a {@link TraceIndexBuilder} fed the streamed `TraceEvent`s, a {@link Deanonymiser}, compiled
+ * {@link CompiledConditions}, and a {@link ReplayRouteSource} for found-path isolate-on-select. It owns **no**
+ * `WebSocket` and **no** DOM — the frame stream and the `send(command)` sink are injected — so 8.43 can drive the
+ * DOM against a stable derived-state object without re-touching frames.
+ *
+ * ── Lazy header/index minting (the sessionCode gap) ──────────────────────────────────────────────────────────
+ * The service protocol carries the trace's `sessionCode` on **no** metadata frame — not on `snapshot`, not on the
+ * `discovered`/`plans`/`payment` payloads — it appears only on a {@link TraceEvent} inside a `step`/`run`
+ * `cursor.crossed[]`. So the header + index are built **lazily** on the first event-bearing `applied` frame,
+ * reading `crossed[0].sessionCode`. The nonces in `plans[].path` are `makeNonce(sessionCode, linkId)`, so the
+ * de-anonymiser (and hence route reconstruction) also key off that same code. A **degenerate zero-event run**
+ * (`from === to`, `< 2` entities, an edge-less net) emits no events, so its sessionCode is unknowable over this
+ * protocol and the index/deanon stay `undefined` — 8.43 then shows the disabled replay panel. This is the one
+ * genuine gap versus the retired in-browser worker (which learned the code from its `done` message).
+ *
+ * ── Provenance is captured at dispatch, never recovered from `applied` ───────────────────────────────────────
+ * A `generate` `applied` carries only `setup` counts; `startPayment` carries `{}`; `injectFault` carries only a
+ * `faultId`. None of the recipe/target survives the round-trip. So {@link ServiceSession.dispatch} records what it
+ * needs (the generate recipe → the header scenario; the startPayment params → the query entry + route from/to; a
+ * pending injectFault target/kind/fromTime to pair with the returned id) **before** handing the command to `send`.
+ *
+ * ── Conditions / latency gap (flagged, not fixed here) ───────────────────────────────────────────────────────
+ * The service `generate` command carries no conditions/latency/budget, so a live network's events cluster near
+ * `t = 0` and the spread can animate near-instantly (unlike the latency-carrying bundled samples). This is
+ * acceptable for the wiring; the deferred fix is `feat-tallysim-service-generate-conditions`. See the NOTE at
+ * {@link buildHeader}. Do not re-add fraction-based conditions client-side.
+ */
+
+import {
+	buildTraceHeader,
+	compileConditions,
+	networkFromSerialized,
+	type CompiledConditions,
+	type Command,
+	type Issuer,
+	type Network,
+	type NetworkSource,
+	type PaymentAnswer,
+	type PlanSummary,
+	type SerializedNetwork,
+	type SimScenario,
+	type SnapshotFault,
+	type TraceHeader,
+	type TraceQueryEntry,
+	type WorkloadSpec,
+	type WorldSnapshot,
+} from 'tallysim'
+import type { TraceEvent } from 'tallynet'
+import { createDeanonymiser, type Deanonymiser } from '../core/deanonymise.js'
+import { createTraceIndex, type TraceIndexBuilder } from '../core/trace-index.js'
+import type { RouteInput } from '../replay/routes.js'
+import type { ReplayRouteSource } from '../replay/controls.js'
+import type { AppliedResult, ConnectionState } from './service-client.js'
+
+/**
+ * The viewer's bundled provenance versions, stamped into the trace header. Provenance only — `parseTrace`
+ * validates the trace-format envelope, never these — so they record which viewer build produced the run. Copied
+ * from the retired worker's `sim-run.ts` (removed in 8.45), so the live-service header shape matches a `tallysim
+ * trace` of the same seeds. Keep in step with the bundled `tallysim`/`tallynet` versions if exact provenance is wanted.
+ */
+export const VIEWER_VERSIONS = { tallysimVersion: '0.1.0', tallynetVersion: '0.1.0' }
+
+/** The run seed the live path always uses (the developer's seed lives in the network source). */
+export const DEFAULT_RUN_SEED = 0
+
+/** One issuer-tagged activity entry: the command-log line the event-log issuer lines render (`viewer` → "you"). */
+export interface ServiceActivity {
+	seq: number
+	issuer: Issuer
+	cmd: Command['cmd']
+}
+
+/** The derived, UI-ready state 8.43 renders without re-touching frames. Rebuilt on every frame event. */
+export interface ServiceSessionState {
+	/** The transport's connection state (the top-bar indicator). */
+	connection: ConnectionState
+	/** The installed network (decoded), or `undefined` before any `generate`/`load`/network-bearing snapshot. */
+	network?: Network
+	/** The installed network's serialised bytes (the Save ▸ Network source, 8.45), or `undefined`. */
+	serializedNetwork?: SerializedNetwork
+	/** `true` after a `generate`/`load` whose `query { what: 'network' }` has not yet answered — do not draw yet. */
+	awaitingNetwork: boolean
+	/** The run's session code, once recovered from the first event-bearing `applied` frame. */
+	sessionCode?: string
+	/** The streamed-trace index (built lazily on the first event), or `undefined` for a zero-event run. */
+	index?: TraceIndexBuilder
+	/** The de-anonymiser over {@link network} (built with the index), or `undefined`. */
+	deanon?: Deanonymiser
+	/** The compiled conditions for `mountReplay` (service generate ⇒ the empty/ideal set), or `undefined`. */
+	conditions?: CompiledConditions
+	/** The found-path route source — `routesForSession(code)` yields the live replacement for `plansToRoutes`. */
+	routeSource: ReplayRouteSource
+	/** The latest payment answer (found / chosen / outcome / reason). */
+	payment: PaymentAnswer
+	/** The found plans, from the latest `listPlans`. */
+	plans: PlanSummary[]
+	/** The active faults (from the snapshot + viewer `injectFault`/`removeFault` applieds). */
+	faults: SnapshotFault[]
+	/** One entry per applied command, issuer-tagged, for the event-log issuer lines. */
+	activity: ServiceActivity[]
+	/** The last schema-valid-but-doomed command's error (proceed-before-discover, a bad route), or `undefined`. */
+	stepError?: string
+}
+
+/** {@link createServiceSession} injection points: the command sink and an optional derived-state change hook. */
+export interface ServiceSessionOptions {
+	/** Forward one command to the service (the `ServiceClient.send` in the app; a fake sink in tests). */
+	send(command: Command): void
+	/** Fired whenever the derived state changes — 8.43 re-renders off it. */
+	onChange?(state: ServiceSessionState): void
+}
+
+/** The adapter surface: frame intake, the dispatch driver, and the derived-state reader. */
+export interface ServiceSession {
+	/** Intake the one-shot attach snapshot (or a reconnect's fresh snapshot ⇒ a full reset of derived state). */
+	receiveSnapshot(snapshot: WorldSnapshot): void
+	/** Intake one `applied` command result (in `seq` order; any issuer's). */
+	receiveApplied(result: AppliedResult): void
+	/** Intake a server/transport error (surfaced as the step error; never thrown). */
+	receiveError(error: string): void
+	/** Report a transport connection-state transition (for the indicator + mid-run-disconnect tolerance). */
+	setConnection(state: ConnectionState): void
+	/** Drive one command: record its provenance (generate/load/startPayment/injectFault/removeFault), then `send`. */
+	dispatch(command: Command): void
+	/** The current derived state (a fresh snapshot each call). */
+	state(): ServiceSessionState
+}
+
+/** The nominal single-query payment workload the header embeds (see `build-scenario.ts` on why it is nominal). */
+function nominalWorkload(amount: number, depth: number): WorkloadSpec {
+	return { kind: 'payment', queries: 1, amount: { dist: 'constant', params: { value: amount } }, depth, seed: 0 }
+}
+
+/**
+ * Build a {@link ServiceSession}. The adapter holds the current network, mints the trace header + index lazily on
+ * the first streamed event, builds the de-anonymiser + route source off the recovered session code, and exposes a
+ * single derived-state object. Reset-all-derived-state happens on a new snapshot (reconnect) and on a new
+ * `startPayment`/`generate` attempt (one run at a time — a fresh attempt resets the index/routes).
+ */
+export function createServiceSession(options: ServiceSessionOptions): ServiceSession {
+	// ── Connection + network ──
+	let connection: ConnectionState = 'disconnected'
+	let network: Network | undefined
+	let serializedNetwork: SerializedNetwork | undefined
+	let awaitingNetwork = false
+
+	// ── Run-derived (reset per attempt / per snapshot) ──
+	let sessionCode: string | undefined
+	let index: TraceIndexBuilder | undefined
+	let deanon: Deanonymiser | undefined
+	let conditions: CompiledConditions | undefined
+	let plans: PlanSummary[] = []
+	let routeInputs: RouteInput[] = []
+	let payment: PaymentAnswer = { what: 'payment', active: false, found: false }
+	let faults: SnapshotFault[] = []
+	let activity: ServiceActivity[] = []
+	let stepError: string | undefined
+
+	// ── Provenance captured at dispatch (never recoverable from applied frames) ──
+	/** The `generate` recipe → the header scenario's `NetworkSource`. `undefined` after a `load` (use materialized). */
+	let generateSource: NetworkSource | undefined
+	/** The `startPayment` params → the header query entry + the route from/to. */
+	let queryParams: { from: number; to: number; amount: number; depth: number } | undefined
+	/** Pending viewer `injectFault` provenance, paired FIFO with the returned `faultId`s. */
+	const pendingInjects: { target: SnapshotFault['target']; kind: SnapshotFault['kind']; fromTime: number }[] = []
+	/** Pending viewer `removeFault` ids, popped FIFO on the matching `applied`. */
+	const pendingRemovals: string[] = []
+
+	/** The route source: the exact seam `controls.ts` uses — routes only for the recovered session code. */
+	const routeSource: ReplayRouteSource = {
+		routesForSession: (code: string): readonly RouteInput[] | undefined =>
+			sessionCode !== undefined && code === sessionCode ? routeInputs : undefined,
+	}
+
+	function notify(): void {
+		options.onChange?.(snapshotState())
+	}
+
+	function snapshotState(): ServiceSessionState {
+		return {
+			connection,
+			network,
+			serializedNetwork,
+			awaitingNetwork,
+			sessionCode,
+			index,
+			deanon,
+			conditions,
+			routeSource,
+			payment,
+			plans,
+			faults,
+			activity,
+			stepError,
+		}
+	}
+
+	/** Reset every run-derived field (a new attempt or a fresh snapshot). Does NOT touch the network. */
+	function resetAttempt(): void {
+		sessionCode = undefined
+		index = undefined
+		deanon = undefined
+		conditions = undefined
+		plans = []
+		routeInputs = []
+		stepError = undefined
+		pendingInjects.length = 0
+		pendingRemovals.length = 0
+	}
+
+	/** The header scenario's network source: the captured `generate` recipe, else the materialised network (`load`). */
+	function headerNetworkSource(): NetworkSource {
+		if (generateSource !== undefined) {
+			return generateSource
+		}
+		// NOTE: a `load`ed/attached world has no generator recipe, so the header embeds the materialised network;
+		// unlimited (Infinity) credit limits serialise lossily to null in this header copy — harmless, as the index's
+		// own network (decoded from the authoritative snapshot/query bytes) is what replay reads. `load`-provenance
+		// is deferred: if a consumer ever rebuilds a net from the header scenario, carry the generate recipe through.
+		return { materialized: network as Network }
+	}
+
+	/** Build the trace header for a recovered session code from the captured generate/startPayment provenance. */
+	function buildHeader(code: string): TraceHeader {
+		const q = queryParams ?? { from: 0, to: 0, amount: 0, depth: 0 }
+		const queryEntry: TraceQueryEntry = { sessionCode: code, from: q.from, to: q.to, amount: q.amount, depth: q.depth }
+		// NOTE: the service `generate` carries no conditions/latency, so a live network emits events clustered near
+		// t = 0 and the discovery spread can animate near-instantly (unlike the latency-carrying bundled samples).
+		// Deferred: feat-tallysim-service-generate-conditions. Do not re-add fraction-based conditions client-side.
+		const scenario: SimScenario = { network: headerNetworkSource(), workload: nominalWorkload(q.amount, q.depth) }
+		return buildTraceHeader({ ...VIEWER_VERSIONS, scenario, runSeed: DEFAULT_RUN_SEED, queries: [queryEntry] })
+	}
+
+	/** Rebuild the found-route inputs from the latest plans + the startPayment from/to (needs both, order-independent). */
+	function refreshRouteInputs(): void {
+		if (queryParams === undefined) {
+			routeInputs = []
+			return
+		}
+		const { from, to } = queryParams
+		routeInputs = plans.map((plan) => ({ from, to, linkNonces: plan.path, terms: plan.terms }))
+	}
+
+	/**
+	 * Ensure the index/deanon/conditions exist, building them on the first event-bearing frame from the recovered
+	 * `sessionCode`. A no-network state (should not happen — the network is queried before any run) leaves them
+	 * unbuilt rather than throwing.
+	 */
+	function ensureIndex(code: string): void {
+		if (index !== undefined || network === undefined) {
+			return
+		}
+		sessionCode = code
+		index = createTraceIndex(buildHeader(code), network)
+		deanon = createDeanonymiser(network)
+		// Service generate carries no conditions ⇒ the empty/ideal set (`mountReplay` reads `.sleeping`/`.late`).
+		conditions = compileConditions(network, {}, 0)
+		refreshRouteInputs()
+	}
+
+	/** Feed a `cursor.crossed` event run into the index (building it lazily on the first event). */
+	function streamEvents(crossed: readonly TraceEvent[]): void {
+		if (crossed.length === 0) {
+			return
+		}
+		ensureIndex(crossed[0].sessionCode)
+		index?.addAll(crossed)
+	}
+
+	// ── Frame intake ──
+
+	function receiveSnapshot(snapshot: WorldSnapshot): void {
+		// A snapshot (attach OR reconnect) is a full reset: render from it, never assume an empty world.
+		resetAttempt()
+		generateSource = undefined
+		queryParams = undefined
+		awaitingNetwork = false
+		if (snapshot.network !== undefined) {
+			serializedNetwork = snapshot.network
+			network = networkFromSerialized(snapshot.network)
+		} else {
+			network = undefined
+			serializedNetwork = undefined
+		}
+		faults = [...snapshot.faults]
+		payment = snapshot.payment
+		activity = snapshot.log.map((entry) => ({ seq: entry.seq, issuer: entry.issuer, cmd: entry.cmd }))
+		notify()
+	}
+
+	function receiveApplied(result: AppliedResult): void {
+		activity.push({ seq: result.seq, issuer: result.issuer, cmd: result.cmd })
+		if (!result.ok) {
+			// A schema-valid but doomed command (proceed-before-discover, a bad route) — a step error, never a hang.
+			stepError = result.error
+			notify()
+			return
+		}
+		switch (result.cmd) {
+			case 'generate':
+			case 'load': {
+				// The applied carries only `setup` counts (generate) / nothing (load) — ask for the network before drawing.
+				if (result.issuer === 'viewer') {
+					awaitingNetwork = true
+					options.send({ cmd: 'query', what: 'network' })
+				}
+				break
+			}
+			case 'startPayment': {
+				// A new attempt: reset the index/routes/sessionCode and the payment state (one run at a time).
+				resetAttempt()
+				payment = { what: 'payment', active: true, found: false }
+				break
+			}
+			case 'discover': {
+				payment = { ...payment, active: true, found: result.discovered?.found ?? payment.found }
+				break
+			}
+			case 'listPlans': {
+				plans = result.plans ?? []
+				refreshRouteInputs()
+				break
+			}
+			case 'proceed': {
+				// The authoritative payment answer (incl. the void reason) is a `query { what: 'payment' }` — ask for it.
+				if (result.issuer === 'viewer') {
+					options.send({ cmd: 'query', what: 'payment' })
+				}
+				break
+			}
+			case 'step':
+			case 'run': {
+				streamEvents(result.cursor?.crossed ?? [])
+				break
+			}
+			case 'query': {
+				applyAnswer(result)
+				break
+			}
+			case 'injectFault': {
+				// Pair the returned id with the earliest pending viewer inject; an agent/cli inject carries no
+				// provenance here, so it is reflected only on the next snapshot (reconnect/attach).
+				if (result.issuer === 'viewer' && result.faultId !== undefined) {
+					const prov = pendingInjects.shift()
+					if (prov !== undefined) {
+						faults = [...faults, { id: result.faultId, target: prov.target, kind: prov.kind, fromTime: prov.fromTime }]
+					}
+				}
+				break
+			}
+			case 'removeFault': {
+				if (result.issuer === 'viewer') {
+					const id = pendingRemovals.shift()
+					if (id !== undefined) {
+						faults = faults.filter((fault) => fault.id !== id)
+					}
+				}
+				break
+			}
+			default: {
+				break
+			}
+		}
+		notify()
+	}
+
+	/** Fold a `query` answer into derived state — the network answer clears "awaiting network"; the payment answer sets it. */
+	function applyAnswer(result: AppliedResult): void {
+		const answer = result.answer
+		if (answer === undefined) {
+			return
+		}
+		if (answer.what === 'network') {
+			if (answer.network !== undefined) {
+				serializedNetwork = answer.network
+				network = networkFromSerialized(answer.network)
+			}
+			awaitingNetwork = false
+			return
+		}
+		if (answer.what === 'payment') {
+			payment = answer
+		}
+	}
+
+	function receiveError(error: string): void {
+		stepError = error
+		notify()
+	}
+
+	function setConnection(state: ConnectionState): void {
+		connection = state
+		// A mid-run disconnect must stop feeding the index, not throw — simply surfacing the state is enough; the
+		// index/routes already built stay valid and a later reconnect delivers a fresh snapshot that resets them.
+		notify()
+	}
+
+	// ── Dispatch (provenance capture, then send) ──
+
+	function dispatch(command: Command): void {
+		switch (command.cmd) {
+			case 'generate': {
+				generateSource = { generator: command.generator, params: command.params, capacity: command.capacity, seed: command.seed }
+				break
+			}
+			case 'load': {
+				generateSource = undefined
+				break
+			}
+			case 'startPayment': {
+				// A circular attempt routes back to the origin, so the World sets `to = from` — mirror that here.
+				const shape = command.shape === 'circular' ? 'circular' : 'linear'
+				const to = shape === 'circular' ? command.from : command.to
+				queryParams = { from: command.from, to, amount: command.amount, depth: command.depth }
+				break
+			}
+			case 'injectFault': {
+				// `fromTime: 'atCursor'` is resolved server-side and not echoed on the applied frame; record 0 as a
+				// best-effort display time for the live inject (the authoritative value lands on the next snapshot).
+				const fromTime = typeof command.fromTime === 'number' ? command.fromTime : 0
+				pendingInjects.push({ target: command.target, kind: command.kind, fromTime })
+				break
+			}
+			case 'removeFault': {
+				pendingRemovals.push(command.faultId)
+				break
+			}
+			default: {
+				break
+			}
+		}
+		options.send(command)
+	}
+
+	return { receiveSnapshot, receiveApplied, receiveError, setConnection, dispatch, state: snapshotState }
+}
