@@ -482,8 +482,19 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		refreshUi()
 	}
 
-	/** A node click fills the next picked slot (payer, then payee), writing into the source-of-truth input. */
+	/**
+	 * A node click fills the next picked slot (payer, then payee), writing into the source-of-truth input. Guarded to
+	 * `ready`: `pick` and the replay controller's inspector-pin handler BOTH ride the same (stacked) sigma `clickNode`
+	 * listener on the shared GraphView, so after a search a node click fires both. Picking only makes sense before a
+	 * search — and, unguarded, `pick`'s `syncPicked → invalidateAttempt` would drop the live attempt back to `ready`
+	 * on every post-search node click, defeating the inspector fault group (its inject no-ops outside `paths`/`done`).
+	 * The guard lets a node click in `paths`/`done` do nothing but pin + inject; re-picking a payer/recipient needs a
+	 * New payment first (back to `ready`), which matches the step-based UX.
+	 */
 	function pick(nodeKey: string): void {
+		if (phase !== 'ready') {
+			return
+		}
 		const target = pickTarget === 'from' ? fromInput : toInput
 		target.value = String(Number(nodeKey))
 		pickTarget = pickTarget === 'from' ? 'to' : 'from'
@@ -626,13 +637,14 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		}
 		view = liveHost.renderNetwork(state.network)
 		if (view !== undefined) {
-			// NOTE: this registers the live payer/recipient `pick` node-click handler on the view at generate time. The
-			// replay controller later registers its OWN node-click handler (inspector pin) on the SAME GraphView when it
-			// mounts (mountReplay reuses `state.view`, it does not rebuild it), and sigma STACKS listeners — so after a
-			// search a node click can fire BOTH `pick` (re-picking payer/recipient) and the inspector pin. `pick` is a
-			// no-op's-worth of harm (it just rewrites the pick inputs), but it is surprising. Verify in the manual check;
-			// if it misbehaves, guard `pick` on `phase === 'ready'` (only pick before a search) or clear node-click
-			// handlers on the view at mountReplay. Left un-guarded for now pending that check.
+			// This registers the live payer/recipient `pick` node-click handler on the view at generate time. The replay
+			// controller later registers its OWN node-click handler (inspector pin) on the SAME GraphView when it mounts
+			// (mountReplay reuses `state.view`, it does not rebuild it), and sigma STACKS listeners — so after a search a
+			// node click fires BOTH `pick` and the inspector pin. `pick` is guarded to `phase === 'ready'` (see its doc)
+			// so a post-search click only pins (+ injects via the fault group), never clobbers the live attempt.
+			// NOTE: each mountReplay re-registers the inspector pin/edge handlers on the persistent view (sigma has no
+			// removal), so a live run that re-drives faults accumulates stacked (idempotent) inspector listeners; if a
+			// long fault session ever leaks noticeably, give GraphView a clear-handlers hook and call it at mountReplay.
 			view.onNodeClick(pick)
 			reflectPicks()
 		}
