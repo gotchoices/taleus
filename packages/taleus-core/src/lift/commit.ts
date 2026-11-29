@@ -497,6 +497,26 @@ async function applyToEdge(
 	}
 }
 
+/**
+ * Whether this resolution is a genuine, settled outcome for an owned edge worth freezing as a dispute
+ * file. A `skipped-unverified` edge is the forged / `C`-relayed case whose voter majority did NOT verify
+ * (the real safety boundary in {@link applyToEdge}) — it must NEVER be kept, because the dispute store is
+ * keyed by `transactionCode` and an unverifiable record would clobber a genuine one. `skipped-contract`
+ * (we refused the contract) and `skipped-no-edge` (the verified record does not carry our edge) did not
+ * settle for us. What remains is kept: a fresh `finalized`/`voided`, an already-settled `skipped-idempotent`
+ * (e.g. a partner finalised the shared strand first), and a verified cross-delivery `skipped-contradiction`
+ * — the equivocation case the dispute file most exists to capture.
+ */
+function keepsDisputeFile(result: SettleResult): boolean {
+	return result.edges.some(
+		(e) =>
+			e.applied === 'finalized' ||
+			e.applied === 'voided' ||
+			e.applied === 'skipped-idempotent' ||
+			e.applied === 'skipped-contradiction',
+	)
+}
+
 /* ── Inbound participant (registered with the TallyNet transport) ─────────────── */
 
 /**
@@ -538,9 +558,11 @@ export class LiftParticipant {
 		const touched = record.edges.map((e) => this.owned.get(e.liftId)).filter((e): e is OwnedEdge => e !== undefined)
 		const result = await applyResolution(record, touched, this.seenDecisions, this.policy, this.log)
 		// Dispute file (principle 5): keep the signed evidence for a lift this party actually settles. A record
-		// relayed past us (no owned edge) is not ours to keep; an unresolved record carries no evidence. Snapshot
-		// AFTER settling, so a proof-store hiccup never changes the settlement already applied above.
-		if (this.dispute !== undefined && touched.length > 0 && record.evidence !== undefined) {
+		// relayed past us (no owned edge) or one whose voter majority did not verify (forged / `C`-relayed) is
+		// NOT ours to keep — see {@link keepsDisputeFile}; storing an unverifiable record would clobber a genuine
+		// dispute file by `transactionCode`. Snapshot AFTER settling, so a proof-store hiccup never changes the
+		// settlement already applied above.
+		if (this.dispute !== undefined && record.evidence !== undefined && keepsDisputeFile(result)) {
 			await recordDisputeSafely(this.dispute, record.evidence, this.log)
 		}
 		return result
@@ -625,9 +647,10 @@ export class LiftCommit {
 		const result = await applyResolution(resolved, owned, this.seenDecisions, this.policy, this.log)
 
 		// Dispute file (principle 5): keep the signed evidence for the lift we originated — commit OR void, both
-		// are settled outcomes a user may need to prove. Snapshot AFTER settling, so a proof-store hiccup never
-		// changes the settlement already applied above.
-		if (this.dispute !== undefined && resolved.evidence !== undefined) {
+		// are settled outcomes a user may need to prove, so long as the resolution actually settled an owned edge
+		// (see {@link keepsDisputeFile}; an unverifiable resolution is never frozen). Snapshot AFTER settling, so
+		// a proof-store hiccup never changes the settlement already applied above.
+		if (this.dispute !== undefined && resolved.evidence !== undefined && keepsDisputeFile(result)) {
 			await recordDisputeSafely(this.dispute, resolved.evidence, this.log)
 		}
 

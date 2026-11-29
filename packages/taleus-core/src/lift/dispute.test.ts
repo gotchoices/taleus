@@ -31,7 +31,7 @@ import {
 	type VoterEvidence,
 } from './commit.js'
 import { defaultLiftContractPolicy } from './contract-policy.js'
-import { fromText } from './digest.js'
+import { fromText, toText } from './digest.js'
 import {
 	buildDisputeEvidence,
 	DisputeRecorder,
@@ -106,6 +106,21 @@ function everyCommitVerifies(ev: VoterEvidence): boolean {
 /** Hand-build settled evidence over the single `EDGE` for `voters` casting `votes`. */
 function evidence(voters: Voter[], votes: { voter: Voter; face: 'C' | 'NC' }[]): VoterEvidence {
 	return buildVoterEvidence({ sessionCode: SESSION, transactionCode: TX, edges: [EDGE], voters, votes })
+}
+
+/**
+ * A forged / `C`-relayed record: every vote is re-signed by a fresh WRONG key, so the signature is
+ * well-formed but `verifyVoterMajority` rejects it (the voter address no longer matches the signer). A new
+ * object — the source evidence is left intact.
+ */
+function forgeCommits(ev: VoterEvidence): VoterEvidence {
+	const wrong = generateKeyPair()
+	const cPre = recordDigest('C', ev, ev.promises, nobleHasher)
+	const ncPre = recordDigest('NC', ev, undefined, nobleHasher)
+	return {
+		...ev,
+		commits: ev.commits.map((c) => ({ ...c, value: toText(sign(wrong.secretKey, c.type === 'C' ? cPre : ncPre)) })),
+	}
 }
 
 describe('dispute file — unit (hand-built evidence + stub proof source)', () => {
@@ -274,6 +289,43 @@ describe('dispute file — wiring into the resolve path', () => {
 		expect(outcome.committed).toBe(true) // settlement unchanged
 		const kept = await store.get(TX)
 		expect(kept).toBeDefined()
+		expect(verifyVoterMajority(kept!.record, 'commit')).toBe(true)
+	})
+
+	it('LiftParticipant.ingest does NOT keep a dispute file for a forged record whose voter majority fails to verify', async () => {
+		const v = voter()
+		const forged = forgeCommits(evidence([v], [{ voter: v, face: 'C' }]))
+		const { owned, recordEdge, tally } = ownedEdge()
+		await pledgeEdge(owned, ANCHOR, identity().signer)
+		const store = new InMemoryDisputeStore()
+		const participant = new LiftParticipant(noop, POLICY, new DisputeRecorder(store, CLEAN_SOURCE))
+		participant.register(owned)
+
+		const result = await participant.ingest({ sessionCode: SESSION, transactionCode: TX, edges: [recordEdge], decision: 'commit', evidence: forged })
+
+		expect(result.edges[0].applied).toBe('skipped-unverified') // the forged majority never settled…
+		expect(tally.settledBalance()).toBe(0n)
+		expect(await store.get(TX)).toBeUndefined() // …and no dispute file was kept for it
+	})
+
+	it('a forged record cannot clobber a genuine dispute file already kept for the same transactionCode', async () => {
+		const v = voter()
+		const genuine = evidence([v], [{ voter: v, face: 'C' }])
+		const forged = forgeCommits(genuine)
+		const { owned, recordEdge } = ownedEdge()
+		await pledgeEdge(owned, ANCHOR, identity().signer)
+		const store = new InMemoryDisputeStore()
+		const participant = new LiftParticipant(noop, POLICY, new DisputeRecorder(store, CLEAN_SOURCE))
+		participant.register(owned)
+
+		// The genuine record settles and is kept…
+		await participant.ingest({ sessionCode: SESSION, transactionCode: TX, edges: [recordEdge], decision: 'commit', evidence: genuine })
+		expect((await store.get(TX))!.record).toBe(genuine)
+
+		// …then a forged record for the SAME transaction is ingested and must NOT overwrite it.
+		await participant.ingest({ sessionCode: SESSION, transactionCode: TX, edges: [recordEdge], decision: 'commit', evidence: forged })
+		const kept = await store.get(TX)
+		expect(kept!.record).toBe(genuine) // still the genuine, verifiable record
 		expect(verifyVoterMajority(kept!.record, 'commit')).toBe(true)
 	})
 })
