@@ -10,11 +10,9 @@
  * peer conflate two distinct tallies. Since both ends of a tally run this same function, they agree
  * on the nonce without exchanging it.
  *
- * Preimage parity with `taleus-core`: the byte layout here is identical to `computeNonce` in
- * `packages/taleus-core/src/transport/tallynet-protocol.ts`. The **text encoding differs** —
- * TallyNet emits base64url (URL/filename-safe), `taleus-core`'s current `computeNonce` emits
- * standard padded base64. The binding ticket (`feat-tallynet-bind-taleus-core`) unifies them by having
- * the transport import this function; until then the two must not be compared as strings.
+ * This is the single nonce implementation: `taleus-core`'s transport imports `makeNonce` directly
+ * (see `packages/taleus-core/src/transport/tallynet-protocol.ts`), so both ends of a tally derive
+ * the same base64url (URL/filename-safe) token. There is no second copy to keep byte-compatible.
  */
 
 import { nobleHasher, type Hasher } from './crypto.js'

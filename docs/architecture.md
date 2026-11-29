@@ -297,7 +297,7 @@ An `L`-intent link therefore *is* a tally with lift capacity; a `C`-only link is
 A lightweight libp2p protocol between the two cadres of a tally carries TallyNet's messages. It sits alongside the tally's own strand network (it is a direct cadre-to-cadre request/response channel, not a strand write) and maps TallyNet's two comms callbacks onto request/response frames:
 
 - **`QueryPeerFunc(request, linkId) → QueryResponse`** — discovery. The agent resolves `linkId` to the counterparty's cadre address (Sereus `resolvePeerAddrs`), dials `/tallynet/1.0.0`, and round-trips one `QueryRequest`/`QueryResponse`.
-- **`TrxParticipant.updatePeer(address, record) → void`** — commit/consensus. Push a `TrxRecord` to a reachable member; the transport addresses members by their cadre, using `Address`/`topology.members[].physical`.
+- **`TrxParticipant.updatePeer(record, to) → void`** — commit/consensus. Push a `TrxRecord` to a reachable member `to`; the transport addresses members by their cadre, using `Address`/`topology.members[].physical`.
 
 Which cadre node speaks for a party: the **always-on lift-agent node** by default (it holds the `LiftJournal`, replicates every tally strand, and is continuously dialable). A phone-only party's phone speaks when awake; see [Mobile and offline participation](#mobile-and-offline-participation).
 

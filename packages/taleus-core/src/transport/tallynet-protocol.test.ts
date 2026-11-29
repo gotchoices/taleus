@@ -32,6 +32,11 @@ function makeRequest(sessionCode: string = SESSION): QueryRequest<unknown, unkno
 	return { entrance: { query, plan: { path: [], members: [] } }, budgetMs: 1000 }
 }
 
+/** A `reentrance` request (continue a prior visit deeper): its session code lives on the ticket, not a query. */
+function makeReentranceRequest(sessionCode: string = SESSION): QueryRequest<unknown, unknown> {
+	return { reentrance: { sessionCode, path: [] }, budgetMs: 1000 }
+}
+
 /** A minimal discovery response. `stats.gross` doubles as a round-trip marker in tests. */
 function makeResponse(gross = 0): QueryResponse<unknown, unknown> {
 	return { stats: { earliest: 0, latest: 0, gross, outstanding: 0 } }
@@ -108,6 +113,35 @@ describe('TallyNetTransport', () => {
 		expect(response.stats.gross).toBe(42)
 		expect(seenLink).toBe(LINK)
 		expect(seenSession).toBe(SESSION)
+	})
+
+	it('derives the nonce from a reentrance request whose session code rides on the ticket', async () => {
+		const { a, b } = twoNodes()
+		let reached = false
+
+		const transportB = new TallyNetTransport(makeHost(b))
+		transportB.registerEdge(SESSION, LINK)
+		transportB.registerResponder(() => {
+			reached = true
+			return Promise.resolve(makeResponse(7))
+		})
+		await transportB.start()
+
+		const transportA = new TallyNetTransport(makeHost(a, { resolveEdge: () => Promise.resolve({ peerId: 'B', addrs: [addr('B')] }) }))
+		// The responder is only reached if `sessionCodeOf` read the code off the reentrance ticket:
+		// a wrong code would compute a nonce B never registered → "unknown edge".
+		const response = await transportA.queryPeer(makeReentranceRequest(), LINK)
+
+		expect(response.stats.gross).toBe(7)
+		expect(reached).toBe(true)
+	})
+
+	it('rejects a request that carries neither an entrance nor a reentrance', async () => {
+		const { a } = twoNodes()
+		const transportA = new TallyNetTransport(makeHost(a, { resolveEdge: () => Promise.resolve({ peerId: 'B', addrs: [addr('B')] }) }))
+
+		const malformed: QueryRequest<unknown, unknown> = { budgetMs: 1000 }
+		await expect(transportA.queryPeer(malformed, LINK)).rejects.toThrow(/neither an entrance nor a reentrance/)
 	})
 
 	it('pushes an updatePeer record to the addressed member', async () => {

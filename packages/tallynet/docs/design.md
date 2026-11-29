@@ -42,9 +42,9 @@ Amounts and other integers that can exceed 2^53 are `bigint` in memory and **dec
 | `NegotiateCallbacks { negotiateIntent, negotiatePlan }` | `src/lift/discovery.ts:316` | The hook points discovery calls. Taleus's implementations already exist (`makeNegotiateCallbacks`). Their signatures will change with the hop-context work (below). |
 | `ConsensusEngine.resolve(record) → record` | `src/lift/commit.ts:341` | The promise/commit state machine driving a `LiftRecord` to commit or void. |
 | `EdgeStrand`, `EdgeSigner`, `LiftParticipant` | `src/lift/commit.ts` | Stay Taleus-side; they back TallyNet's resource and state ports (`promise`, `release`, record store). |
-| `QueryRequest`/`QueryResponse`/`TrxRecord`/`Address` (local port) | `src/transport/tallynet-protocol.ts:61-86` | Replace with TallyNet's exported types; keep the transport's wire envelope (an opaque framed `body`). |
-| `QueryPeerFunc`, `UpdatePeerFunc` | `src/transport/tallynet-protocol.ts:83-86` | Same callback roles. `TallyNetTransport` already implements them over libp2p ports. |
-| `computeNonce(sessionCode, linkId)` | `src/transport/tallynet-protocol.ts:222` | TallyNet's nonce function. Keep one implementation, in TallyNet, and have the transport import it. |
+| `QueryRequest`/`QueryResponse`/`TrxRecord`/`Address` | `src/transport/tallynet-protocol.ts` | **Bound** (`9.205-tallynet-bind-deps-nonce-transport`): the local stand-in types were deleted; the transport imports these from `tallynet` and carries them as the opaque framed `body`. `TallyNetTransport` is now generic over `TTerms`/`TPayload`. |
+| `QueryPeerFunc`, `UpdatePeerFunc` | `src/transport/tallynet-protocol.ts` | **Bound** (`9.205`): imported from `tallynet`; `queryPeer`/`updatePeer` match them byte-for-byte (note `updatePeer(record, to)` arg order). |
+| `makeNonce(sessionCode, linkId)` | `src/nonce.ts` | **Bound** (`9.205`): one implementation, here in TallyNet; the transport imports it (the old `taleus-core` `computeNonce` was deleted). |
 | `SingleReferee` + `getCommitDigest` injection | `src/lift/referee.ts:83` | TallyNet exports its record-digest function so the referee signs exactly what TallyNet verifies. **Retired by the voter model** (`9.2-tallynet-bind-and-settle`): the single-referee shape gives way to voter sets + majority settlement; kept here as the current schema shape. |
 
 `taleus-core` lift/transport tests (`yarn test src/lift src/transport` in that package, 104 passing at handoff) are the regression floor for the binding step.
