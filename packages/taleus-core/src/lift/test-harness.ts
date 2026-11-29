@@ -200,6 +200,12 @@ export function buildVoterEvidence(o: {
 	votes: { voter: Voter; face: 'C' | 'NC' }[]
 	method?: ConsensusMethod
 	liftContract?: string
+	/**
+	 * Promise-phase faces carrying their opaque `attachment` (e.g. Taleus's per-edge pledge the deadbeat-finalise
+	 * path reads via `pledgeFromEvidence`). Each entry becomes one `P` signature. The simplest way to script a
+	 * carried pledge for the commit unit tests, mirroring what a real `castPromise` + `resolveAttachment` produces.
+	 */
+	promiseAttachments?: Array<{ key: string; attachment: unknown }>
 }): VoterEvidence {
 	const members: DependentMember[] = o.voters.map((v) => ({ types: [MemberTypes.voter], address: { key: v.key } }))
 	const links: Record<string, TrxLink<unknown>> = {}
@@ -215,7 +221,14 @@ export function buildVoterEvidence(o: {
 		payload: { edges },
 		topology: { members, links },
 		method: o.method ?? DEFAULT_CONSENSUS_METHOD,
-		promises: [] as Signature[],
+		// Stamp the pledge-carrying promises BEFORE signing the votes: a commit (`C`) binds the promise SET
+		// (`canonicalPromiseSet` keeps each promise's `{type,address,value}`, dropping only the `attachment`),
+		// so a promise present at verify time but absent when the voters signed would change the `C` digest and
+		// break `verifyVoterMajority`. The `value` is a stable placeholder — a promise signature is never
+		// verified here (only the voter commits are), so its bytes need only match between sign and verify.
+		promises: (o.promiseAttachments ?? []).map(
+			({ key, attachment }): Signature => ({ type: 'P', address: key, value: `promise:${key}`, attachment }),
+		),
 		commits: [] as Signature[],
 		...(o.liftContract !== undefined ? { liftContract: o.liftContract } : {}),
 	}

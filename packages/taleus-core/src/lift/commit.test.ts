@@ -4,14 +4,18 @@ import { verify } from '../crypto/index.js'
 import { LiftJournalOriginatorState } from './agent.js'
 import {
 	applyResolution,
+	buildPledgeRow,
+	encodeWirePledge,
 	LiftCommit,
 	LiftParticipant,
 	pledgeEdge,
+	pledgeFromEvidence,
 	rebuildEdgePhase,
 	verifyVoterMajority,
 	type EdgeSigner,
 	type LiftRecord,
 	type OwnedEdge,
+	type PledgeAttachment,
 	type RecordEdge,
 	type VoterEvidence,
 } from './commit.js'
@@ -465,5 +469,106 @@ describe('crash/restart rebuild', () => {
 		expect(await rebuildEdgePhase(owned[0])).toBe('pending')
 		await applyResolution({ ...record, decision: 'commit', evidence: unanimous(edgeInputs, voters, 'C') }, owned, new Map(), POLICY, noop)
 		expect(await rebuildEdgePhase(owned[0])).toBe('finalized')
+	})
+})
+
+/**
+ * Deadbeat finalise (docs/design.md principle 3, "promised means resolvable"): a Sereus tally is ONE shared
+ * strand either partner may finalise. If the issuing partner goes silent after promising — before writing its
+ * own `PendingLift` row — the cooperating partner writes the issuer's pledge from the evidence (it rode the
+ * silent partner's phase-1 promise `attachment`) and finalises the shared strand. These unit tests drive that
+ * path with scripted evidence (the real-consensus acceptance run is in `deadbeat.test.ts`).
+ */
+describe('deadbeat finalise — pledge carried on a promise', () => {
+	/** The issuer-signed pledge for an owned edge, encoded as it rides a phase-1 promise `attachment`. */
+	function carriedPledge(edge: OwnedEdge, signer: EdgeSigner): PledgeAttachment {
+		return { kind: 'taleus-pledge', pledges: [encodeWirePledge(buildPledgeRow(edge, ANCHOR, signer))] }
+	}
+
+	/** A settled commit record carrying the issuer's pledge on one promise face (stamped before the votes sign). */
+	function evidenceCarrying(edgeInputs: EdgeInput[], voters: Voter[], owned: OwnedEdge, signer: EdgeSigner): VoterEvidence {
+		return buildVoterEvidence({
+			sessionCode: SESSION,
+			transactionCode: TX,
+			edges: edgeInputs,
+			voters,
+			votes: voters.map((v) => ({ voter: v, face: 'C' as const })),
+			promiseAttachments: [{ key: 'issuer-key', attachment: carriedPledge(owned, signer) }],
+		})
+	}
+
+	it('pledgeFromEvidence reconstructs the carried pledge (units back to bigint) and rejects non-matches', () => {
+		const { voters, signer, owned, edgeInputs } = buildRoute([{ liftId: 'L1', linkId: 'lk-1', cid: 'cid-1', issuer: 'F', units: 300n }])
+		const ev = evidenceCarrying(edgeInputs, voters, owned[0], signer)
+		const found = pledgeFromEvidence(ev, 'L1')
+		expect(found).toBeDefined()
+		expect(found!.liftId).toBe('L1')
+		expect(found!.units).toBe(300n) // decimal-string → bigint
+		expect(typeof found!.units).toBe('bigint')
+		expect(pledgeFromEvidence(ev, 'L-nope')).toBeUndefined() // non-matching liftId
+	})
+
+	it('pledgeFromEvidence ignores a plain promise and a foreign (non-Taleus) attachment', () => {
+		const { voters, edgeInputs } = buildRoute([{ liftId: 'L1', linkId: 'lk-1', cid: 'cid-1', issuer: 'F', units: 300n }])
+		// A record whose promises carry no attachment at all.
+		const plain = unanimous(edgeInputs, voters, 'C')
+		expect(pledgeFromEvidence(plain, 'L1')).toBeUndefined()
+		// A promise carrying some other host's attachment shape → not a Taleus pledge.
+		const foreign = buildVoterEvidence({
+			sessionCode: SESSION,
+			transactionCode: TX,
+			edges: edgeInputs,
+			voters,
+			votes: voters.map((v) => ({ voter: v, face: 'C' as const })),
+			promiseAttachments: [{ key: 'issuer-key', attachment: { kind: 'other-host', pledges: [] } }],
+		})
+		expect(pledgeFromEvidence(foreign, 'L1')).toBeUndefined()
+	})
+
+	it('a partner writes the issuer pledge carried on a promise, then finalises an un-pledged strand in one call', async () => {
+		const { voters, signer, strands, owned, record, edgeInputs } = buildRoute([{ liftId: 'L1', linkId: 'lk-1', cid: 'cid-1', issuer: 'F', units: 300n }])
+		// The silent issuer never wrote its own PendingLift → the shared strand is un-pledged here.
+		expect(await strands.get('L1')!.status('L1')).toEqual({ pledged: false, finalized: false, voided: false })
+
+		const ev = evidenceCarrying(edgeInputs, voters, owned[0], signer)
+		const result = await applyResolution({ ...record, decision: 'commit', evidence: ev }, owned, new Map(), POLICY, noop)
+
+		expect(result.edges[0].applied).toBe('finalized')
+		expect(strands.get('L1')!.settledBalance()).toBe(300n)
+		expect(await strands.get('L1')!.status('L1')).toEqual({ pledged: true, finalized: true, voided: false })
+	})
+
+	it('the returning debtor re-applying the record is idempotent (no double settlement)', async () => {
+		const { voters, signer, strands, owned, record, edgeInputs } = buildRoute([{ liftId: 'L1', linkId: 'lk-1', cid: 'cid-1', issuer: 'F', units: 300n }])
+		const ev = evidenceCarrying(edgeInputs, voters, owned[0], signer)
+		await applyResolution({ ...record, decision: 'commit', evidence: ev }, owned, new Map(), POLICY, noop)
+
+		// The debtor comes back online and re-ingests the same settled record (fresh seen-map): a no-op.
+		const again = await applyResolution({ ...record, decision: 'commit', evidence: ev }, owned, new Map(), POLICY, noop)
+		expect(again.edges[0].applied).toBe('skipped-idempotent')
+		expect(strands.get('L1')!.finalizedLedger).toHaveLength(1)
+		// A direct re-pledge of the same row PK-collides; a direct second finalize is single-finalize.
+		await expect(strands.get('L1')!.pledge(buildPledgeRow(owned[0], ANCHOR, signer))).rejects.toThrow(/PK collision/)
+		await expect(strands.get('L1')!.finalize('L1', ev)).rejects.toThrow(/single-finalize/)
+	})
+
+	it('an un-pledged strand with NO carried pledge is a liveness gap: skipped-error, never a throw', async () => {
+		const { voters, strands, owned, record, edgeInputs } = buildRoute([{ liftId: 'L1', linkId: 'lk-1', cid: 'cid-1', issuer: 'F', units: 300n }])
+		const ev = unanimous(edgeInputs, voters, 'C') // no promise carries a pledge
+		const logs: string[] = []
+		const result = await applyResolution({ ...record, decision: 'commit', evidence: ev }, owned, new Map(), POLICY, (m) => logs.push(m))
+		expect(result.edges[0].applied).toBe('skipped-error') // finalize throws "no PendingLift"; caught, not thrown out
+		expect(result.edges[0].error).toMatch(/no PendingLift/)
+		expect(strands.get('L1')!.settledBalance()).toBe(0n)
+	})
+
+	it('a pre-pledged strand still finalises — the ensure-pledged fold is a no-op (never PK-collides)', async () => {
+		const { voters, signer, strands, owned, record, edgeInputs } = buildRoute([{ liftId: 'L1', linkId: 'lk-1', cid: 'cid-1', issuer: 'F', units: 300n }])
+		await pledgeAll(owned, signer) // the issuer wrote its OWN pledge locally
+		// The evidence ALSO carries the pledge; the fold must NOT fire (status.pledged already true) or it would collide.
+		const ev = evidenceCarrying(edgeInputs, voters, owned[0], signer)
+		const result = await applyResolution({ ...record, decision: 'commit', evidence: ev }, owned, new Map(), POLICY, noop)
+		expect(result.edges[0].applied).toBe('finalized')
+		expect(strands.get('L1')!.settledBalance()).toBe(300n)
 	})
 })
