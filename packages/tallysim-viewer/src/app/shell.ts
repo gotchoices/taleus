@@ -1516,6 +1516,10 @@ export function mountShell(root: HTMLElement): void {
 	// They attach to the graph CONTAINER (a shell element that survives teardown — only its children are cleared), so
 	// events bubbling up from the sigma canvas are caught. Every reaction is gated through `refreshLens`/`lensShowing`,
 	// which are false in Experiments or without a WebGL view — so the handlers stay mounted but simply do nothing there.
+	// NOTE: the lens re-applies on mousemove and wheel, not on a camera move. Pan/zoom by KEY (arrows, +/-, F/P/0)
+	// while a lens is held leaves the magnified blob attached to the graph (not the cursor) and the ring at the
+	// cursor until the next mousemove re-aligns them. Harmless and self-correcting; if it ever reads badly, re-apply
+	// on the camera's `updated` event — but mind that `setLens` is O(N) and `updated` fires every animation frame.
 	graph.addEventListener('mousemove', (event) => {
 		lensPointerInGraph = true
 		lensCentre = lensPointerPos(event)

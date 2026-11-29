@@ -121,7 +121,7 @@ Toolbar at the **top-left** of the graph, labelled buttons, always visible:
 | rotate | | `[` `]` |
 | reset (fit, unrotated) | | `0` |
 | find an entity | | `/` |
-| magnifying lens | hold `Shift` | |
+| magnifying lens | hold `Shift` or click **Lens**; wheel resizes it | |
 | clear selection or focus | click background | `Esc` |
 | play or pause | | `Space` |
 | step forward, back | | `.` `,` |
