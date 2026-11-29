@@ -168,6 +168,27 @@ describe('TallynetDiscoveryAdapter.discover', () => {
 		await expect(resultP).resolves.toEqual([])
 	})
 
+	it('returns no candidates (not a throw) when the originator is itself the target — the round-0 self-match empty plan', async () => {
+		// A circular lift targets `selfKey`, so O self-matches at round 0 with a zero-hop (empty-path) plan.
+		// That plan cannot be costed (accumulateRoute rejects an empty route); the adapter must drop it, not
+		// throw. (Real clearing-lift routing is debt-tallynet-adapter-circular-lift; here we only pin the
+		// contract that discovery never throws for "not found".)
+		const { adapter, clock } = buildAdapter()
+		const resultP = adapter.discover(baseQuery({ liftId: 'L-circular', kind: 'circular' }), makeNegotiateCallbacks())
+		await clock.runUntilIdle()
+		await expect(resultP).resolves.toEqual([])
+	})
+
+	it("yields no candidates when the originator's OWN source edge has zero capacity (adapter hook drops the L code)", async () => {
+		// omFree = 0 makes the Taleus negotiateIntent reject O's own `om` hop, so the adapter's hook returns
+		// undefined and the `L` code is dropped at the originator — no plan can satisfy, and discovery is
+		// empty (exercises the adapter's negotiateIntent drop path, distinct from the originator-side prune).
+		const { adapter, clock } = buildAdapter({ omFree: 0n })
+		const resultP = adapter.discover(baseQuery({ liftId: 'L-om-zero' }), makeNegotiateCallbacks())
+		await clock.runUntilIdle()
+		await expect(resultP).resolves.toEqual([])
+	})
+
 	it("throws a clear error when a 'payment' query omits payeeKey", async () => {
 		const { adapter } = buildAdapter()
 		const { payeeKey: _omit, ...noKey } = baseQuery()

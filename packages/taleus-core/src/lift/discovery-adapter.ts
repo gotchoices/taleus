@@ -197,10 +197,19 @@ export class TallynetDiscoveryAdapter<TPayload = unknown> implements DiscoveryEn
 		const owned = await this.store.getNonceToLinkMap(result.sessionCode)
 		const uniQuery = this.reconstructUniQuery(target, intents, result.sessionCode, query.maxDepth)
 
-		const paired = result.plans.map((plan) => {
-			const edges = this.planToCandidateEdges(plan, owned, query.date)
-			return { candidate: callbacks.negotiatePlan(edges, query), plan }
-		})
+		// Drop any empty-path plan before costing it. TallyNet returns a degenerate zero-hop plan when the
+		// originator is itself the target — a round-0 self-match: a `circular` lift (target = `selfKey`), or
+		// a `payment` whose `payeeKey` is our own key. `negotiatePlan` → `accumulateRoute` throws on an empty
+		// route, so passing one through would break the port's "never throw for not-found" contract. An empty
+		// path is never a viable route, so dropping it is correct. NOTE: this makes a `circular` lift return
+		// `[]` (found: false) rather than a real loop — full clearing-lift discovery (suppressing the
+		// round-0 self-match so a genuine loop is found) is tracked in `debt-tallynet-adapter-circular-lift`.
+		const paired = result.plans
+			.filter((plan) => plan.path.length > 0)
+			.map((plan) => {
+				const edges = this.planToCandidateEdges(plan, owned, query.date)
+				return { candidate: callbacks.negotiatePlan(edges, query), plan }
+			})
 		this.stash.set(query.liftId, { sessionCode: result.sessionCode, query: uniQuery, candidates: paired })
 		return paired.map((entry) => entry.candidate)
 	}
