@@ -90,10 +90,13 @@ export {
 } from './digest.js'
 export {
 	applyResolution,
+	buildPledgeRow,
 	edgeInRecord,
+	encodeWirePledge,
 	LiftCommit,
 	LiftParticipant,
 	pledgeEdge,
+	pledgeFromEvidence,
 	rebuildEdgePhase,
 	verifyVoterMajority,
 	type CommitOutcome,
@@ -107,8 +110,10 @@ export {
 	type LiftRecord,
 	type Logger,
 	type OwnedEdge,
+	type PledgeAttachment,
 	type PledgeRow,
 	type RecordEdge,
 	type SettleResult,
 	type VoterEvidence,
+	type WirePledge,
 } from './commit.js'

@@ -178,15 +178,13 @@ function ownedTerms(edge: OwnedEdge, refereeKey: string): LiftEdgeTerms {
 /* ── Pledge ──────────────────────────────────────────────────────────────────── */
 
 /**
- * Write the issuer-signed `PendingLift` pledge for one owned edge. The issuer signs the lift-terms
- * digest with its own authorized key. `refereeKey` is the settlement-anchor key the frozen schema column
- * binds (see {@link PledgeRow.refereeKey}) — the originator's own agent key, not a voting referee. A
- * pledge insert that fails throws, which the caller treats as a failed promise, never a stranded pledge.
+ * Build the issuer-signed `PendingLift` pledge row for one owned edge (the row {@link pledgeEdge} writes).
+ * The issuer signs the lift-terms digest with its own authorized key. `refereeKey` is the settlement-anchor
+ * key the frozen schema column binds (see {@link PledgeRow.refereeKey}) — the originator's own agent key,
+ * not a voting referee. Shared by the local pledge path and the deadbeat-finalise carrier below.
  */
-export async function pledgeEdge(edge: OwnedEdge, refereeKey: string, signer: EdgeSigner): Promise<void> {
-	const terms = ownedTerms(edge, refereeKey)
-	const signature = toText(signer.sign(liftTermsDigest(terms)))
-	await edge.strand.pledge({
+export function buildPledgeRow(edge: OwnedEdge, refereeKey: string, signer: EdgeSigner): PledgeRow {
+	return {
 		liftId: edge.liftId,
 		refereeKey,
 		issuer: edge.issuer,
@@ -194,8 +192,87 @@ export async function pledgeEdge(edge: OwnedEdge, refereeKey: string, signer: Ed
 		date: edge.date,
 		expiry: edge.expiry,
 		signerKey: signer.signerKey,
-		signature,
-	})
+		signature: toText(signer.sign(liftTermsDigest(ownedTerms(edge, refereeKey)))),
+	}
+}
+
+/**
+ * Write the issuer-signed `PendingLift` pledge for one owned edge. A pledge insert that fails throws,
+ * which the caller treats as a failed promise, never a stranded pledge.
+ */
+export async function pledgeEdge(edge: OwnedEdge, refereeKey: string, signer: EdgeSigner): Promise<void> {
+	await edge.strand.pledge(buildPledgeRow(edge, refereeKey, signer))
+}
+
+/* ── Deadbeat-finalise pledge carrier (principle 3: "promised means resolvable") ──────────── */
+
+/**
+ * The issuer-signed pledge as it rides a phase-1 promise `Signature.attachment` (docs/design.md § Record
+ * availability, principle 3), DAG-CBOR-safe. A node issuing more than one edge carries one pledge per edge.
+ * TallyNet never inspects it — the promise set drops each `attachment` before hashing (tallynet's
+ * `consensus/digest.ts`), so carrying a pledge changes no digest and is never signed.
+ */
+export interface PledgeAttachment {
+	kind: 'taleus-pledge'
+	pledges: WirePledge[]
+}
+
+/** One pledge inside a {@link PledgeAttachment}: a {@link PledgeRow} with `units` decimal-encoded for the wire. */
+export interface WirePledge extends Omit<PledgeRow, 'units'> {
+	units: string
+}
+
+/** Encode an issuer-signed pledge for the promise-attachment carrier (`units` → decimal string, DAG-CBOR-safe). */
+export function encodeWirePledge(row: PledgeRow): WirePledge {
+	return { ...row, units: row.units.toString() }
+}
+
+/** The pledges carried on one promise, ignoring any non-Taleus attachment. */
+function pledgesFromAttachment(attachment: unknown): WirePledge[] {
+	if (typeof attachment !== 'object' || attachment === null) {
+		return []
+	}
+	const a = attachment as { kind?: unknown; pledges?: unknown }
+	if (a.kind !== 'taleus-pledge' || !Array.isArray(a.pledges)) {
+		return []
+	}
+	return a.pledges.filter(isWirePledge)
+}
+
+/** Structural guard for one {@link WirePledge} (a hostile peer could stamp any shape on a promise attachment). */
+function isWirePledge(x: unknown): x is WirePledge {
+	if (typeof x !== 'object' || x === null) {
+		return false
+	}
+	const p = x as Record<string, unknown>
+	return (
+		typeof p.liftId === 'string' &&
+		typeof p.refereeKey === 'string' &&
+		(p.issuer === 'S' || p.issuer === 'F') &&
+		typeof p.units === 'string' &&
+		typeof p.date === 'string' &&
+		typeof p.expiry === 'string' &&
+		typeof p.signerKey === 'string' &&
+		typeof p.signature === 'string'
+	)
+}
+
+/**
+ * The issuer-signed pledge for `liftId` carried on any promise in the evidence, reconstructed into a
+ * strand-ready {@link PledgeRow} (`units` back to bigint). Undefined when no promise carries it — a partner
+ * holding no pledge cannot write one (a LIVENESS gap, never a wrong settle: the pledge, not the finalise,
+ * is what a silent debtor withholds). The pledge's own issuer signature is the strand's authority to write
+ * it; this function copies, it does not mint.
+ */
+export function pledgeFromEvidence(ev: VoterEvidence, liftId: string): PledgeRow | undefined {
+	for (const promise of ev.promises) {
+		for (const wire of pledgesFromAttachment(promise.attachment)) {
+			if (wire.liftId === liftId) {
+				return { ...wire, units: BigInt(wire.units) }
+			}
+		}
+	}
+	return undefined
 }
 
 /* ── Voter-majority verification (the shared core of ingest + the strand) ──────── */
@@ -385,6 +462,19 @@ async function applyToEdge(
 
 	try {
 		if (decision === 'commit') {
+			// Deadbeat finalise (principle 3): a Sereus tally is one shared strand either partner may finalise.
+			// If the issuing partner went silent before writing its own PendingLift row, write it here from the
+			// issuer's OWN signed pledge, which rode its phase-1 promise (ev.promises[i].attachment). Gated on
+			// !status.pledged; a strand already pledged (incl. the returning issuer's own write) PK-collides →
+			// caught below as skipped-error. Commit only — a void of a never-reserved strand has nothing to release.
+			// NOTE: void of a never-pledged strand is unchanged (skipped-error); the deadbeat path materialises a
+			// pledge only to finalise it. Revisit if void-of-unreserved ever needs a no-op.
+			if (!status.pledged) {
+				const carried = pledgeFromEvidence(ev, edge.liftId)
+				if (carried !== undefined) {
+					await edge.strand.pledge(carried)
+				}
+			}
 			await edge.strand.finalize(edge.liftId, ev)
 			return { liftId: edge.liftId, applied: 'finalized' }
 		}
