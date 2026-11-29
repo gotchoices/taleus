@@ -57,17 +57,17 @@ List the apps to be built:
 - Framework: react-native
 - Runtime: bare
 - Language: typescript
-- Package manager: npm
+- Package manager: yarn
 
 ### Web (when applicable)
 
 - Framework: sveltekit
 - Language: typescript
-- Package manager: npm
+- Package manager: yarn
 
 ### Both
 
-- Each `apps/<target>/` is a standalone npm project, not a member of the taleus root yarn
+- Each `apps/<target>/` is a standalone yarn project, not a member of the taleus root yarn
   workspaces. The `taleus` engine is consumed as a package.
 
 ## Data Strategy

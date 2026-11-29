@@ -14,7 +14,8 @@ Where app-observable behavior comes from.
 
 Apps read and write tally state only through the app model, package `taleus-model`, which stands on
 the `taleus-core` engine. Quereus, Optimystic, and the cadre are engine-internal; no target depends on
-them directly.
+them directly. The one exception is managing the party's cadre (stories 12–14), which follows the
+other Sereus apps over `@serfab/cadre-client`, wired in each target's data layer.
 
 The model is the Taleus *product's* model: every Taleus target (mobile, a future web build) shares it,
 and each keeps only its own platform glue — UI bindings, startup, storage, formatting. A different
@@ -22,9 +23,8 @@ product built on Taleus builds on `taleus-core` directly instead.
 
 ## Run modes
 
-One switch point, in each target's data layer (`src/data/config.ts` on mobile). **Screens distinguish
-nothing**: they call the data layer, which forwards to one `TaleusModel`, and only the switch knows
-which implementation that is.
+One switch point, in each target's data layer. **Screens distinguish nothing**: they call the data
+layer, which forwards to one `TaleusModel`, and only the switch knows which implementation that is.
 
 | Mode | Behavior |
 |------|----------|
@@ -32,70 +32,25 @@ which implementation that is.
 | engine + local store | Engine over a local database, single device, no peers; a simulated counterparty takes up invitations. |
 | engine + cadre | Engine over the embedded cadre node: real strands, peers, lifts. |
 
-## Tally states
-
-Derived by the engine, not stored. The apps display them and build attention lists from them.
-
-| State | Who acts next |
-|-------|---------------|
-| Forming | the inviting party |
-| Offered | the party who has not signed |
-| Expired | either — re-offer or abandon |
-| Open | either — trade |
-| Amending | the party who did not make the later offer |
-| Closing | either — settle |
-| Closed | nobody |
-
 ## What the apps ask of the engine
 
-The engine does not exist yet (`packages/taleus-core/src` is crypto, lift, and transport). Mock mode is
-therefore where the app-facing surface gets defined, and this is that surface stated in concepts
-rather than types — enough for `feat-engine-tally-api` to build against, and for the app to be
-rewired when it differs.
-
-| Ask | Answers | Stories |
-|-----|---------|---------|
-| my party | who I am, my display unit, what I have disclosed | 10, 11, 42 |
-| my tallies | one row per tally: counterparty, unit, balance, state, whose turn, last activity | 04, 06 |
-| a tally | terms in force both directions, agreement, counterparty disclosure, close state | 04, 07 |
-| a tally's entries | signed entries with running balance, each marked direct or routed | 24 |
-| a tally's requests | outstanding and settled requests, what was applied, how long outstanding | 21, 22, 24 |
-| what needs me | items across all tallies waiting on this party, with deadline and cost | 23 |
-| my position | owed and owing per unit, an estimate in my display unit, spending power | 40, 41 |
-| agreements I can offer | my trusted publishers' tally contracts plus any I chose to use: title, publisher | 01, 08 |
-| bring in an agreement | from a code or link: fetched whole and checked; who published it and whether I trust them | 01, 08 |
-| an agreement | its full text, numbered; its publisher, whether that publisher stands behind it, whether I trust them, who else recommends it, whether it is still recommended; whether it can be read in full at all | 01, 02, 07, 08 |
-| publishers I trust | the list, sereus.org fixed in it; trust an agreement or a publisher (usually on accepting); add by name; remove | 02, 08 |
-| offer terms | propose, counter, accept, refuse — each a signed act | 01, 02, 03 |
-| record value | give value on a tally, optionally answering one or more requests | 20, 22 |
-| request value | ask, withdraw, see ageing | 21 |
-| close | request (not reversible), see why it has not completed | 05 |
-| reach someone | can value reach this payee, how much, at what cost, right now | 30 |
-
-Two properties every ask carries, because the stories depend on them: an act either happened or did
-not (never partially), and the app is told which — see story 20 path D.
+The app-facing surface is `TaleusModel` in `taleus-model`; its mock and engine implementations answer
+the same calls, and the mock fixtures are its examples. Tally states are derived by the engine, never
+stored. One property every act carries, because the stories depend on it: an act either happened or
+did not (never partially), and the app is told which (story 20 path D).
 
 ## Agreements
 
-A tally signs only its agreement's content address; the agreement itself (a Stroc document and the
-clauses it includes) travels in the tally, so either party reads it from there, and each keeps a
-copy of every agreement it has seen. Publishers (sereus.org to start with) list the agreements meant
-for tallies; the apps never hold a list of their own, and a party never needs to know where an
-agreement is kept. Every copy is checked against its address before it is shown or used, so a
-document that does not match, or a part that cannot be found, makes the agreement unreadable — and
-an unreadable agreement is never accepted ([`contracts/`](../../../../../contracts/README.md),
-`taleus-model` `contracts/`).
+A tally signs only its agreement's content address; the agreement travels in the tally, and every
+copy is checked against its address before it is shown or used. An agreement that cannot be read in
+full is never accepted ([`contracts/`](../../../../../contracts/README.md)). The apps keep no list of
+agreements of their own; publishers list them.
 
-Few parties can judge an agreement by reading it, so the apps say who stands behind it, and leave
-the choice to the party ([story 08](../../stories/mobile/08-publishers-i-trust.md)). Three separate
-facts, never merged into one verdict:
-
-- **the text** is exactly what its address names — checked on every copy, never a judgement;
-- **the publisher stands behind it** — the domain the agreement names lists it as its own (a claim
-  that does not hold is a stronger warning than an unknown publisher);
-- **the party trusts that publisher** — their own list, sereus.org built in, kept for them as they
-  decide on agreements. A recommendation by another publisher (a catalog `endorse`) is reported as
-  information, never as trust.
+Three facts about an agreement are shown, and never merged into one verdict
+([story 08](../../stories/mobile/08-publishers-i-trust.md)): **the text** is exactly what its address
+names; **the publisher stands behind it** (a claim that does not hold is a stronger warning than an
+unknown publisher); and **the party trusts that publisher** (their own list, sereus.org built in). A
+recommendation by another publisher is information, never trust.
 
 ## Dates and instants
 

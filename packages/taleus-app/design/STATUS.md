@@ -25,11 +25,10 @@ Specs say what the app should do. They do not record what has not been done yet.
 | Sort, filter, search on the tally list | Story 06's own paths; belongs to a slice of its own | — |
 | `bundle install` after the Gemfile gained `nkf` | Only matters for iOS tooling, which is untouched | — |
 | A `Closed` tally in the fixtures | Nothing produces one, so story 07 path F and story 24 path D are demonstrated on a tally that has stopped trading instead. The screens do not branch on the state, which is the substance of both paths | — |
-| Progressive disclosure of captions | Right idea, wrong time — `Card` has the slot it would hang off | — |
 | Fixtures for `Attention` and `Position` error states | Declared in their specs, nothing produces them; a storyboard cannot show a state no fixture makes | — |
 | Fixtures at story scale — forty tallies, a year of entries, eleven waiting items | The happy fixtures are six, three and three; the stories describe volumes the screens have never been shown | — |
 | Story 25, *My records in my books* | Waiting on how sApps share between strands | — |
-| Raising an actual notification | No push transport, no permission request, no background task. `Notifications` is the policy those will read — the half that is a design decision rather than a platform integration | — |
+| Waking a sleeping phone for a notice | Sereus offers apps no push transport yet (story 43). Reminders and running-app notices are in scope; push waits on Sereus | — |
 | A printable invitation link | A token carries a colon, so a link reaches a card as `inv%3A…`. Tokens without colons is an identifier decision for the engine, not something a screen should paper over | — |
 | Clipboard, share-sheet and printable codes | `CreateInvitation` and `StandingInvitation` both show a link and mark it copied. The only thing here needing a platform API rather than a decision | — |
 | Migrating six screens onto the shared `Input` | `ChooseName`, `CreateInvitation`, `ReviewInvitation`, `ReviewOffer`, `PayPartner`, `CreateRequest` and `RequestView` each grew their own labelled text field before one existed. `components/Input.tsx` is now the one worth keeping; switching them over marks all six stale and is a pass of its own, not a rider on the settings slice | — |
