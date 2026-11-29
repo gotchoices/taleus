@@ -440,10 +440,10 @@ per iteration — too heavy for the main thread at thousands of nodes. So:
   `setSaveableNetwork` (the kept snapshot as one NDJSON `network` line, on a generated network) — and clears both
   on `invalidate()`. In phase 1 the live form is hidden, so Save ▸ Network is effectively always disabled until
   that form is revealed; Save ▸ Output is enabled by any loaded trace.
-- **Live tier retained, reached from the start card.** The in-browser live-run form is **not** deleted — it is
-  kept mounted but hidden (there is no simulation service in phase 1, so the viewer is replay-only). The old
-  `File | Live-run` source sub-tab chrome is gone; the start card's "Build a network and pay" option reveals the
-  unchanged form.
+- **Live tier reached from the start card.** The live-run form is kept mounted but hidden; the start card's
+  "Build a network and pay" option reveals it and lazily connects to the simulation service, which drives the
+  whole generate → pick → search → paths → proceed → settle flow (see § Live-run tier). The old
+  `File | Live-run` source sub-tab chrome is gone.
 - **Help** toggles an overlay (close button + click-backdrop-to-close) **filled** with the full keyboard/mouse
   control table and the complete legend — every channel/variant the viewer can draw, always listed (`app/help-
   content.ts`'s `buildHelpContent`, rebuilt on every theme switch by `applyTheme`). This is static reference
@@ -696,7 +696,7 @@ each plan's link-nonce path directly.
 | `sim-run.ts` | Pure per-run core: build the trace `header` for a minted session code; map found `QueryOutcome.plans` → `RouteInput`s. | jest |
 | `sim-protocol.ts` | The type-only `postMessage` contract between the worker and the panel. | — |
 | `sim-worker.ts` | The Web Worker: generate the network, run the discovery search, stream the trace envelope back. | build + manual |
-| `controls.ts` | The panel (the form, the one worker, the generate → pick → run → download flow). Browser-only. | build + manual |
+| `controls.ts` | The panel (the form + the generate → pick → search → paths → proceed → settle flow, driven **through the simulation service** via the `service-client`/`service-session` adapter). Browser-only. | build + manual |
 | `service-client.ts` | Thin browser `WebSocket` wrapper over the `tallysim-server` frame protocol: connect/send/close, a `disconnected→connecting→connected` state machine, one reconnect, and the `?service=`/`localStorage`/default URL resolution (`DEFAULT_SERVICE_PORT`). | build + manual |
 | `service-session.ts` | The pure live-service adapter: hold the network, mint the trace header/index lazily from the first streamed event's session code, stream events into the index, build the found-route source, and expose issuer-tagged derived UI state. | jest |
 
@@ -707,8 +707,31 @@ instead of an in-page worker: one websocket, a one-shot `WorldSnapshot` to rende
 ordered stream of applied commands (every client's — an agent, the CLI, or this viewer, in strict `seq` order).
 `service-client.ts` owns the wire (frame parse, connection state, reconnect); `service-session.ts` is the pure,
 jest-tested adapter that maps those frames onto the same `trace-index → timeline → deanon → routeSource` pipeline
-a loaded trace feeds. The panel/shell wiring that renders this derived state is a later ticket; these two are the
-data layer only.
+a loaded trace feeds. The panel (`controls.ts`) drives the build→pay flow off this derived state — see § The
+build→pay flow through the service.
+
+### The build→pay flow through the service
+
+The start card's **Build a network and pay** reveals the live form and lazily opens the socket (a user who never
+builds never connects). Because `dispatch` is fire-and-forget (results arrive async as `applied` frames that the
+adapter folds into the derived state), the panel is a small phase machine — `idle → generating → ready → searching
+→ paths → settling → done` — that dispatches commands and reacts to each state change:
+
+- **Generate** sends `generate`; once its auto-issued `query { what: 'network' }` answers, the panel draws the
+  network and wires click-to-pick (phase `ready`).
+- **Search** (enabled once a payer + recipient are picked) sends `startPayment` → `discover` → `run`. A
+  self-payment (`from === to`) sends `shape: 'circular'`. When `discover` reports a route the panel sends
+  `listPlans` (guarded — `listPlans` errors on zero plans, so a no-route run never sends it). When the discovery
+  `run` completes the panel mounts the replay (paused) and lists **every found path's exact shape** (letter, hops,
+  capacity, voters) from `plans` — the full found-routes list the recorded trace could not carry.
+- **Selecting a path** isolates it on the graph (the replay controller's `isolateRoute`, which auto-fits);
+  **Proceed with _X_** sends `proceed { planIndex }` → `run` → `query { what: 'metrics' }`. When the settlement
+  `run` completes the panel re-mounts the replay (autoplaying the whole run) and shows the outcome + cost (phase
+  `done`). **New payment** clears back to `ready`.
+
+Because the replay controller reads the index once at mount, the panel mounts **after** the discovery run and
+**re-mounts after** the settlement run (the single clock animates; no second clock is ever opened). The in-browser
+worker path (below) is retained but unused by this flow; 8.45 removes it once the service path is proven.
 
 **Service URL.** No port is baked in (`--ws-port` is operator-chosen), so the target resolves in order: a
 `?service=ws://host:port` query param, else a `localStorage` override (`tallysim-viewer:service-url`), else
@@ -759,17 +782,23 @@ own via **Save ▸ Network** (the kept snapshot as a single NDJSON `network` lin
 
 ### The panel and the shell (host contract)
 
-`controls.ts` owns the worker and the form; it does **not** own the graph or the replay panel — the shell does.
-The panel defines a `LiveRunHost` the shell implements (`renderNetwork` draws a generated network and returns
-the view to wire click-to-pick onto; `mountReplay`/`mountDisabledReplay` swap the replay panel; `palette` hands
-over the theme; `setSaveableOutput`/`setSaveableNetwork` report the run's trace / the generated network to the
-shell's Save menu). The live form is **kept mounted but hidden** in phase 1 (the viewer is replay-only until a
-simulation service exists); the start card's "Build a network and pay" option reveals it. It feeds the one
-shared graph view and replay panel, so a theme toggle re-palettes a live run for free (the picked
-payer/recipient marks re-theme with it). Click-to-pick writes into number `from`/`to` inputs that are the
-**source of truth** (the editable fallback when WebGL or clicking is unavailable); Run reads them. **Cancel** is
-a hard `Worker.terminate()` + a fresh worker (which loses the kept network), followed by a **silent** re-generate
-that refreshes the worker's network scope without re-drawing — so the graph and the picks survive a cancel.
+`controls.ts` owns the service session and the form; it does **not** own the graph or the replay panel — the
+shell does. The panel defines a `LiveRunHost` the shell implements: `renderNetwork` draws a generated network and
+returns the view to wire click-to-pick onto; `mountReplay`/`mountDisabledReplay` swap the replay panel;
+`isolateRoute` lights one found route on the graph (the replay controller's discovery isolate seam);
+`setPrimary` makes one button the app-wide primary; `setConnection` reflects the service connection in the
+top-bar indicator (live state in build mode, a neutral "replay" over a loaded trace, hidden in the empty state);
+`palette` hands over the theme; `setSaveableOutput`/`setSaveableNetwork` are kept for the deferred live-run Save
+(8.45). The live form feeds the one shared graph view and replay panel, so a theme toggle re-palettes a live run
+for free (the picked payer/recipient marks re-theme with it). Click-to-pick writes into number `from`/`to`
+inputs that are the **source of truth** (the editable fallback when WebGL or clicking is unavailable); Search
+reads them.
+
+While a trace is loaded over the build view the panel stops driving the shell (so an agent-driven frame or a
+reconnect snapshot can never clobber the loaded trace). On an attach/reconnect snapshot the panel redraws the
+network and derives a coarse phase from it; a payment already running under another driver cannot be re-animated
+here (the World's playback cursor is global and the snapshot carries no recorded trace), so the panel asks the
+user to start a New payment instead.
 
 ## Sweeps view (`src/sweeps/`)
 

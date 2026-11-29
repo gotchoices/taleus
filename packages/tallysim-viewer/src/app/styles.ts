@@ -623,6 +623,78 @@ html, body, #app {
 	white-space: pre-wrap;
 }
 
+/* ── Live-run step area (step 3 paths list / step 5 outcome + cost) ── */
+.tsv-live-steps {
+	display: flex;
+	flex-direction: column;
+	gap: 0.35rem;
+	margin-top: 0.25rem;
+}
+
+.tsv-live-note {
+	font-size: 0.85rem;
+	color: var(--tsv-text-secondary);
+	white-space: pre-wrap;
+}
+
+.tsv-live-paths {
+	display: flex;
+	flex-direction: column;
+	gap: 0.25rem;
+}
+
+#tsv-app button.tsv-live-path {
+	text-align: left;
+	font-variant-numeric: tabular-nums;
+	font-size: 0.85rem;
+	padding: 0.25rem 0.4rem;
+	width: 100%;
+}
+
+#tsv-app button.tsv-live-path.tsv-live-path-selected {
+	border-color: var(--tsv-text);
+	font-weight: 600;
+}
+
+.tsv-live-cost {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 0.5rem;
+	font-size: 0.8rem;
+	color: var(--tsv-text-secondary);
+}
+
+.tsv-live-cost-value {
+	font-variant-numeric: tabular-nums;
+	color: var(--tsv-text);
+}
+
+/* ── Live-service connection indicator (top bar) ── */
+.tsv-conn {
+	font-size: 0.78rem;
+	font-variant-numeric: tabular-nums;
+	padding: 0.1rem 0.4rem;
+	border-radius: 0.3rem;
+	white-space: nowrap;
+}
+
+.tsv-conn-connected {
+	color: #1e8e3e;
+}
+
+.tsv-conn-connecting {
+	color: var(--tsv-text-secondary);
+}
+
+.tsv-conn-disconnected {
+	color: #c0392b;
+}
+
+.tsv-conn-neutral {
+	color: var(--tsv-text-secondary);
+}
+
 /* ── Sweep chart main container ── */
 .tsv-chart-host {
 	display: flex;

@@ -57,6 +57,7 @@ import { mountDisabledReplayControls, mountReplayControls, type ReplayControls }
 import type { FocusMode } from '../core/focus.js'
 import { availableCriteria, type FilterCriteria, type FilterResult } from '../core/filter.js'
 import { mountLiveControls, type LiveControls, type LiveRunHost } from '../live/controls.js'
+import type { ConnectionState } from '../live/service-client.js'
 import { mountSweepView, type SweepView } from '../sweeps/view.js'
 import { buildHelpContent } from './help-content.js'
 import { SHELL_CSS } from './styles.js'
@@ -436,6 +437,12 @@ export function mountShell(root: HTMLElement): void {
 	let saveOutput: (() => void) | undefined
 	let saveNetwork: (() => void) | undefined
 
+	// Live-service connection state the top-bar indicator reflects (set by the live panel via `liveHost.setConnection`),
+	// and the current empty/trace/build view (which decides whether the indicator shows live state, "replay", or hides).
+	let liveConnection: ConnectionState = 'disconnected'
+	let liveConnectionHint = ''
+	let shellView: 'empty' | 'trace' | 'build' = 'empty'
+
 	let inspectorCollapsed = readInspectorCollapsed()
 
 	// ── Fisheye-lens gesture state (phase-3; ux.md § Large networks item 6) ──
@@ -514,12 +521,16 @@ export function mountShell(root: HTMLElement): void {
 	modeTabs.append(tabOne, tabLong, tabExperiments)
 
 	const rightGroup = el('div', 'tsv-topbar-right')
+	// Live-service connection indicator (seam #3). Its meaning depends on the current view: the live connection
+	// state in build mode, a neutral "replay" when a saved output is open, hidden in the empty state.
+	const connIndicator = el('span', 'tsv-conn')
+	connIndicator.style.display = 'none'
 	const helpButton = el('button', 'tsv-help-button')
 	helpButton.textContent = '?'
 	helpButton.title = 'Show all controls and the legend.'
 	const themeButton = el('button', 'tsv-theme')
 	themeButton.title = 'Switch between the light and dark theme.'
-	rightGroup.append(helpButton, themeButton)
+	rightGroup.append(connIndicator, helpButton, themeButton)
 
 	topbar.append(worldbar, openMenu.container, saveMenu.container, modeTabs, rightGroup, fileInput)
 
@@ -1319,10 +1330,36 @@ export function mountShell(root: HTMLElement): void {
 	 */
 	function showView(view: 'empty' | 'trace' | 'build'): void {
 		const empty = view === 'empty'
+		shellView = view
 		graphLayout.classList.toggle('tsv-empty', empty)
 		startCard.style.display = empty ? '' : 'none'
 		saveMenu.container.style.display = empty ? 'none' : ''
 		liveSubPanel.style.display = view === 'build' ? '' : 'none'
+		updateConnectionIndicator()
+	}
+
+	/**
+	 * Reflect the live-service connection in the top-bar indicator. In **build** mode it shows the live state
+	 * (connected / connecting / disconnected, with the hint the live panel supplied); for a loaded saved output it
+	 * shows a neutral "replay" (no live service needed); in the empty state it hides.
+	 */
+	function updateConnectionIndicator(): void {
+		if (shellView === 'empty') {
+			connIndicator.style.display = 'none'
+			return
+		}
+		connIndicator.style.display = ''
+		if (shellView !== 'build') {
+			connIndicator.textContent = '○ replay'
+			connIndicator.className = 'tsv-conn tsv-conn-neutral'
+			connIndicator.title = 'Replaying a recorded run — no live service needed.'
+			return
+		}
+		const label = liveConnection === 'connected' ? 'live' : liveConnection === 'connecting' ? 'connecting…' : 'offline'
+		const dot = liveConnection === 'connected' ? '●' : '○'
+		connIndicator.textContent = `${dot} ${label}`
+		connIndicator.className = `tsv-conn tsv-conn-${liveConnection}`
+		connIndicator.title = liveConnectionHint !== '' ? liveConnectionHint : 'Live simulation service.'
 	}
 
 	/**
@@ -1403,6 +1440,17 @@ export function mountShell(root: HTMLElement): void {
 		mountDisabledReplay(): void {
 			setReplay(() => mountDisabledReplayControls(replayHost, bottomBar, legendHost, inspectorBody))
 		},
+		isolateRoute(index: number | undefined): void {
+			state.replay?.isolateRoute(index)
+		},
+		setPrimary(button: HTMLButtonElement): void {
+			setPrimary(button)
+		},
+		setConnection(connState: ConnectionState, hint?: string): void {
+			liveConnection = connState
+			liveConnectionHint = hint ?? ''
+			updateConnectionIndicator()
+		},
 		palette(): Palette {
 			return paletteFor(state.theme)
 		},
@@ -1440,7 +1488,8 @@ export function mountShell(root: HTMLElement): void {
 		loadSampleFile(SAMPLES.commit)
 	})
 	buildCard.addEventListener('click', () => {
-		showView('build') // reveal the retained live form (interim phase-1 stopgap until the real World block lands).
+		showView('build') // reveal the live form and drive the build→pay flow through the simulation service.
+		liveControls.connect() // lazy connect: a user who never builds never opens a socket.
 	})
 	openCard.addEventListener('click', () => {
 		fileInput.click()

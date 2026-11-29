@@ -1,58 +1,54 @@
 /**
  * The live-run **panel** — the one browser-only driver of the live-run tier. It builds the generate → pick →
- * run form, owns the single {@link Worker} that generates a network and runs the real `tallynet`
- * discovery search off the main thread, and feeds the streamed trace envelope into the **same**
- * `trace-index → timeline → replay` pipeline a loaded trace file uses. So a live run animates identically to
- * the trace it can save, and its saveables — reported to the shell's top-bar Save menu (Save ▸ Output /
- * Save ▸ Network), not an in-panel Download button — produce a byte-compatible trace / network.
+ * search → settle form and drives a real payment **through the live simulation service** (8.42's
+ * {@link ServiceClient} + {@link ServiceSession} adapter), feeding the streamed trace into the **same**
+ * `trace-index → timeline → replay` pipeline a loaded trace file uses. So a live run animates identically to the
+ * trace it could save, and the whole discovery/settlement is driven by sending the service `generate` →
+ * `startPayment` → `discover` → `listPlans` → `proceed` → `run` → `query` commands and reacting to the derived
+ * {@link ServiceSessionState} the adapter rebuilds on each applied/snapshot/error frame.
  *
- * It touches `document`, `Worker` and `URL.createObjectURL`, so — like the renderer and the replay transport —
- * its gate is `vite build` + a manual check, not jest; the pure translation it drives (`build-scenario.ts`,
- * `sim-run.ts`) is unit-tested with no browser.
+ * It touches `document` + `WebSocket` (via the client), so — like the renderer and the transport — its gate is
+ * `vite build` + a manual check, not jest; the pure halves it leans on (`build-scenario.ts`, `service-session.ts`)
+ * are unit-tested with no browser.
  *
- * ── The host contract ──────────────────────────────────────────────────────────────────────────────
- * The panel does not own the graph or the replay panel — the shell does. This module defines the
- * {@link LiveRunHost} the shell implements: render a generated network (returning the view to wire clicks to),
- * mount the replay panel for a finished run (or the disabled panel for a degenerate zero-event run), and hand
- * over the active palette. The panel keeps only the worker, the form, and the per-run index.
+ * ── The service drive is a small state machine (no awaits) ─────────────────────────────────────────────────────
+ * `dispatch` is fire-and-forget over the socket; results arrive async as `applied` frames → the adapter folds them
+ * into {@link ServiceSessionState} and fires `onChange`. There is no `await`. So the panel is a phase machine
+ * (`idle → generating → ready → searching → paths → settling → done`): a button dispatches commands and sets the
+ * next phase, and `onChange` reacts — drawing the network once the network query answers, dispatching `listPlans`
+ * once discovery reports a route, mounting the replay once the discovery `run` completes, and re-mounting it (with
+ * autoplay) once the settlement `run` completes. The replay controller reads the index once at mount, so the index
+ * must be populated first — hence **mount after the discovery run, re-mount after the settlement run**.
  *
- * ── One worker, one run at a time ───────────────────────────────────────────────────────────────────
- * The {@link MainToWorker}/{@link WorkerToMain} contract carries no run-correlation id, so the panel drives one
- * run to its `done`/`error` before issuing the next. Generate materialises the network once (kept in worker
- * scope); each Run searches one picked payment over it. Cancel is a hard {@link Worker.terminate} + a fresh
- * worker (which loses the kept network), followed by a **silent** re-generate that refreshes the worker's
- * network scope without re-drawing the graph — so the drawn graph and the picked payer/recipient survive a cancel.
+ * ── The host contract ──────────────────────────────────────────────────────────────────────────────────────────
+ * The panel does not own the graph or the replay panel — the shell does. {@link LiveRunHost} is what the panel
+ * needs from the shell: render a generated network (returning the view to wire clicks to), mount/replace the replay
+ * panel, isolate a found route on the graph, set the app-wide primary button, and reflect the service connection
+ * state in the top bar.
+ *
+ * ── Lazy connect ───────────────────────────────────────────────────────────────────────────────────────────────
+ * The {@link ServiceClient}/{@link ServiceSession} are created lazily in {@link LiveControls.connect}, which the
+ * shell calls when the build view is first revealed — a user who never builds never opens a socket. While the build
+ * view is not active (a trace is loaded over it), `onChange` does not touch the shell, so an agent-driven frame or a
+ * reconnect snapshot can never clobber the loaded trace's view.
  */
 
-import {
-	compileConditions,
-	entityName,
-	networkFromSerialized,
-	serializeTraceLine,
-	type CapacityDistribution,
-	type ConditionsSpec,
-	type Network,
-	type QuerySpec,
-	type SimScenario,
-	type TraceHeader,
-	type TraceNetworkSnapshot,
-} from 'tallysim'
-import type { TraceEvent } from 'tallynet'
-import { buildQuery, buildScenario, DEFAULT_RUN_SEED, type BudgetParams, type GeneratorId, type LiveRunParams } from './build-scenario.js'
-import type { MainToWorker, WorkerToMain } from './sim-protocol.js'
-import { createTraceIndex, type TraceIndex, type TraceIndexBuilder } from '../core/trace-index.js'
-import { createDeanonymiser, type Deanonymiser } from '../core/deanonymise.js'
-import type { CompiledConditions } from 'tallysim'
+import { entityName, type CapacityDistribution, type CompiledConditions, type Network, type PaymentAnswer, type PlanSummary } from 'tallysim'
+import { buildNetworkSource, type GeneratorId, type LiveRunParams } from './build-scenario.js'
+import { createServiceClient, DEFAULT_SERVICE_PORT, type ConnectionState, type ServiceClient } from './service-client.js'
+import { createServiceSession, type ServiceSession, type ServiceSessionState } from './service-session.js'
+import type { TraceIndex } from '../core/trace-index.js'
+import type { Deanonymiser } from '../core/deanonymise.js'
 import type { ReplayRouteSource } from '../replay/controls.js'
 import type { GraphView } from '../graph/render.js'
 import type { Palette } from '../app/theme.js'
-import { downloadNdjson } from '../download.js'
 
 /**
- * What the live-run panel needs from the shell. The shell owns the graph view and the replay panel; the panel
- * owns the worker and the form. `renderNetwork` draws the generated network (computing the one-line summary)
- * and returns the view so the panel can wire click-to-pick; `mountReplay`/`mountDisabledReplay` swap the
- * replay panel for a finished (or degenerate) run; `palette` hands over the active theme palette.
+ * What the live-run panel needs from the shell. The shell owns the graph view and the replay panel; the panel owns
+ * the form and the service session. `renderNetwork` draws the generated network and returns the view so the panel
+ * can wire click-to-pick; `mountReplay`/`mountDisabledReplay` swap the replay panel for a finished (or degenerate)
+ * run; `isolateRoute` lights one found route on the graph (seam #1); `setPrimary` makes one button the app-wide
+ * primary; `setConnection` reflects the service connection in the top bar (seam #3); `palette` hands over the theme.
  */
 export interface LiveRunHost {
 	/** Render the generated network's summary + graph and return the mounted view (or `undefined` on failure). */
@@ -67,28 +63,32 @@ export interface LiveRunHost {
 	}): void
 	/** Mount the disabled replay panel (a zero-event degenerate run: nothing to animate). */
 	mountDisabledReplay(): void
+	/** Isolate one discovery found-plan route on the graph by its index (auto-fits), or clear with `undefined`. */
+	isolateRoute(index: number | undefined): void
+	/** Make `button` the single app-wide primary (the shell clears `.tsv-primary` from every other button). */
+	setPrimary(button: HTMLButtonElement): void
+	/** Reflect the service connection state (+ a hint) in the top-bar indicator. Seam #3. */
+	setConnection(state: ConnectionState, hint?: string): void
 	/** The shell's active palette (kept per the host contract; the shell re-palettes the view/replay itself). */
 	palette(): Palette
-	/**
-	 * Report the saveable **output** for a finished run — a closure that downloads a byte-compatible trace — or
-	 * `undefined` to clear it. The shell wires this to the top-bar Save ▸ Output item (the live panel no longer
-	 * owns a Download button).
-	 */
+	/** Report (or clear) the saveable output closure for the top-bar Save ▸ Output item. Live-run Save is 8.45. */
 	setSaveableOutput(fn: (() => void) | undefined): void
-	/**
-	 * Report the saveable **network** for a generated network — a closure that downloads the kept snapshot as one
-	 * NDJSON `network` line — or `undefined` to clear it. The shell wires this to the top-bar Save ▸ Network item.
-	 */
+	/** Report (or clear) the saveable network closure for the top-bar Save ▸ Network item. Live-run Save is 8.45. */
 	setSaveableNetwork(fn: (() => void) | undefined): void
 }
 
 /** The mounted live-run panel handle. */
 export interface LiveControls {
+	/** Lazily open the service socket + session (the shell calls this when the build view is first revealed). */
+	connect(): void
 	/** The shell calls this when a file/sample load replaces the drawn view out from under the live tab. */
 	invalidate(): void
-	/** Terminate the worker and clear the panel DOM. */
+	/** Close the socket and clear the panel DOM. */
 	destroy(): void
 }
+
+/** The panel's phase: which driven command sequence is in flight. */
+type Phase = 'idle' | 'generating' | 'ready' | 'searching' | 'paths' | 'settling' | 'done'
 
 /** One numeric generator param: its exact `tallysim` key, a human label, a default, and input hints. */
 interface ParamSpec {
@@ -127,11 +127,6 @@ const CAPACITY_PARAMS: Record<CapacityKind, readonly ParamSpec[]> = {
 		{ key: 'mu', label: 'mu', value: 3, step: 0.1 },
 		{ key: 'sigma', label: 'sigma', value: 1, min: 0, step: 0.1 },
 	],
-}
-
-/** The human message for a caught value. */
-function errorMessage(err: unknown): string {
-	return err instanceof Error ? err.message : String(err)
 }
 
 /** A labelled field row (label left, control right), matching the `.tsv-live-*` CSS conventions. */
@@ -190,6 +185,33 @@ function buttonEl(text: string): HTMLButtonElement {
 	return button
 }
 
+/** A muted one-line note (a no-path / degenerate / outcome line). */
+function noteLine(text: string): HTMLDivElement {
+	const el = document.createElement('div')
+	el.className = 'tsv-live-note'
+	el.textContent = text
+	return el
+}
+
+/** A labelled cost row (label left, value right). */
+function costRow(label: string, value: string): HTMLDivElement {
+	const row = document.createElement('div')
+	row.className = 'tsv-live-cost'
+	const l = document.createElement('span')
+	l.className = 'tsv-live-cost-label'
+	l.textContent = label
+	const v = document.createElement('span')
+	v.className = 'tsv-live-cost-value'
+	v.textContent = value
+	row.append(l, v)
+	return row
+}
+
+/** The found-path letter for a discovery index (A, B, C…; `#N` past 26). */
+function letterFor(index: number): string {
+	return index >= 0 && index < 26 ? String.fromCharCode(65 + index) : `#${index}`
+}
+
 /** Read a numeric input, falling back when blank / not a number (populated fields, so the fallback is rare). */
 function readNum(input: HTMLInputElement, fallback: number): number {
 	const value = Number(input.value)
@@ -207,32 +229,31 @@ function readOptionalNum(input: HTMLInputElement): number | undefined {
 }
 
 /**
- * Mount the live-run panel into `host`, driving the shell via `liveHost`. Creates the worker eagerly (so an
- * unsupported environment surfaces a clear error at once, not on the first Generate). Returns a
- * {@link LiveControls} the shell uses to invalidate (on a file/sample load) and tear down.
+ * Mount the live-run panel into `host`, driving the shell via `liveHost`. The service socket/session are created
+ * lazily in {@link LiveControls.connect} (the shell calls it when the build view is first revealed). Returns a
+ * {@link LiveControls} the shell uses to connect, invalidate (on a file/sample load), and tear down.
  */
 export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): LiveControls {
-	// ── Worker + run state ──
-	let worker: Worker | undefined
-	let workerBroken = false
-	let generating = false
-	let generated = false
-	let running = false
-	/** The next `network` message is a silent post-cancel regen: refresh scope only, do not re-render. */
-	let silentRegen = false
+	const SERVICE_DOWN_HINT = `The simulation service is not connected. Start it with: tallysim-server --ws-port ${DEFAULT_SERVICE_PORT}`
+
+	// ── Service + run state ──
+	let client: ServiceClient | undefined
+	let session: ServiceSession | undefined
+	/** Whether the build view is the active one — gates every shell mutation in `onChange`. */
+	let buildActive = false
+	let phase: Phase = 'idle'
 	let view: GraphView | undefined
-	/** The exact scenario the current network was generated from (Run reuses its network source). */
-	let generatedScenario: SimScenario | undefined
-	/** The worker's network snapshot (byte-identical for download) and the Network it decodes to. */
-	let keptSnapshot: TraceNetworkSnapshot | undefined
-	let materializedNetwork: Network | undefined
-	/** The scenario + query the current run used (for conditions compilation + the self-payment status). */
-	let runScenario: SimScenario | undefined
-	let runQuerySpec: QuerySpec | undefined
-	/** The index being built from the current run's streamed events (header → events → done). */
-	let runIndex: TraceIndexBuilder | undefined
 	/** Which picked slot a node click fills next (toggles payer → recipient → payer …). */
 	let pickTarget: 'from' | 'to' = 'from'
+	/** True only while the client's `onSnapshot` is folding a fresh snapshot — `onChange` then takes the reset path. */
+	let snapshotIncoming = false
+	/** How far into `state.activity` we have scanned for the driven `run` applieds. */
+	let seenActivity = 0
+	let runDoneSearch = false
+	let runDoneSettle = false
+	let listPlansSent = false
+	/** The found-plan index the user selected in step 3, or `undefined`. */
+	let selectedPlanIndex: number | undefined
 
 	// ── DOM ──
 	host.textContent = ''
@@ -261,16 +282,6 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	const capParamsHost = document.createElement('div')
 	const capParamInputs = new Map<string, HTMLInputElement>()
 
-	const sleepingField = numberField('sleeping fraction', undefined, { min: 0, step: 0.05 })
-	const lateField = numberField('late fraction', undefined, { min: 0, step: 0.05 })
-	const dropField = numberField('drop fraction', undefined, { min: 0, step: 0.05 })
-	const lateLatencyField = numberField('late latency (ms)', undefined, { min: 0, step: 100 })
-	const latencyField = numberField('latency (ms)', undefined, { min: 0, step: 10 })
-	const conditionsSeedField = numberField('conditions seed', undefined, { step: 1 })
-
-	const initialBudgetField = numberField('initial budget (ms)', undefined, { min: 0, step: 100 })
-	const perHopBudgetField = numberField('per-hop budget (ms)', undefined, { min: 0, step: 100 })
-
 	const amountField = numberField('amount', 1, { min: 0, step: 1 })
 	const depthField = numberField('depth', 6, { min: 1, step: 1 })
 	const fromField = numberField('payer', undefined, { min: 0, step: 1 })
@@ -284,16 +295,18 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	const buttons = document.createElement('div')
 	buttons.className = 'tsv-live-buttons'
 	const generateButton = buttonEl('Generate')
-	const runButton = buttonEl('Run')
-	const cancelButton = buttonEl('Cancel')
-	// No Download button here — a finished run / generated network reports its saveable to the shell, which
-	// exposes them through the top-bar Save ▸ Output / Save ▸ Network menu (see the LiveRunHost callbacks).
-	buttons.append(generateButton, runButton, cancelButton)
+	const searchButton = buttonEl('Search')
+	generateButton.disabled = true
+	searchButton.disabled = true
+	buttons.append(generateButton, searchButton)
 
 	const statusEl = document.createElement('div')
 	statusEl.className = 'tsv-live-status'
 	const errorEl = document.createElement('div')
 	errorEl.className = 'tsv-live-error'
+	// The step-3 (paths list + Proceed) / step-5 (outcome + cost + New payment) area, rebuilt from the derived state.
+	const stepArea = document.createElement('div')
+	stepArea.className = 'tsv-live-steps'
 
 	wrap.append(
 		sectionLabel('Generator'),
@@ -304,16 +317,6 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		sectionLabel('Capacity'),
 		capacityField.row,
 		capParamsHost,
-		sectionLabel('Conditions (optional)'),
-		sleepingField.row,
-		lateField.row,
-		dropField.row,
-		lateLatencyField.row,
-		latencyField.row,
-		conditionsSeedField.row,
-		sectionLabel('Budget (optional)'),
-		initialBudgetField.row,
-		perHopBudgetField.row,
 		sectionLabel('Payment'),
 		amountField.row,
 		depthField.row,
@@ -323,6 +326,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		buttons,
 		statusEl,
 		errorEl,
+		stepArea,
 	)
 	host.append(wrap)
 
@@ -330,12 +334,12 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		statusEl.textContent = message
 	}
 
-	function setError(message: string): void {
-		errorEl.textContent = message
-	}
-
 	function clearError(): void {
 		errorEl.textContent = ''
+	}
+
+	function clearStepArea(): void {
+		stepArea.textContent = ''
 	}
 
 	// ── Form rebuild (dynamic per-generator / per-capacity params) ──
@@ -389,65 +393,22 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		}
 	}
 
-	/** Build a `ConditionsSpec` from only the filled condition fields; none filled ⇒ no conditions (ideal net). */
-	function readConditions(): { conditions?: ConditionsSpec; conditionsSeed?: number } {
-		const spec: ConditionsSpec = {}
-		const sleeping = readOptionalNum(sleepingField.input)
-		if (sleeping !== undefined) {
-			spec.sleepingFraction = sleeping
-		}
-		const late = readOptionalNum(lateField.input)
-		if (late !== undefined) {
-			spec.lateFraction = late
-		}
-		const drop = readOptionalNum(dropField.input)
-		if (drop !== undefined) {
-			spec.dropFraction = drop
-		}
-		const lateLatency = readOptionalNum(lateLatencyField.input)
-		if (lateLatency !== undefined) {
-			spec.lateLatencyMs = lateLatency
-		}
-		const latency = readOptionalNum(latencyField.input)
-		if (latency !== undefined) {
-			spec.latency = { kind: 'constant', value: latency }
-		}
-		if (Object.keys(spec).length === 0) {
-			return {}
-		}
-		// Any condition set ⇒ default the conditions seed to 0 (so the compiled sleeping/late sets are stable).
-		return { conditions: spec, conditionsSeed: readOptionalNum(conditionsSeedField.input) ?? 0 }
-	}
-
-	/** The optional discovery budget, from the two budget fields (omitted when both blank). */
-	function readBudget(): BudgetParams | undefined {
-		const initial = readOptionalNum(initialBudgetField.input)
-		const perHop = readOptionalNum(perHopBudgetField.input)
-		if (initial === undefined && perHop === undefined) {
-			return undefined
-		}
-		const budget: BudgetParams = {}
-		if (initial !== undefined) {
-			budget.initialBudgetMs = initial
-		}
-		if (perHop !== undefined) {
-			budget.perHopBudgetMs = perHop
-		}
-		return budget
-	}
-
 	/** The picked payer/payee, read from the (source-of-truth) number inputs. */
 	function readPicked(): { from: number | undefined; to: number | undefined } {
 		return { from: readOptionalNum(fromInput), to: readOptionalNum(toInput) }
 	}
 
-	/** Read the whole form into {@link LiveRunParams}. */
+	/**
+	 * Read the network-shaping half of the form into {@link LiveRunParams}, so `buildNetworkSource` can build the
+	 * `generate` command's `{ generator, params, capacity, seed }`. Conditions/budget are gone — the service
+	 * `generate` carries none (see `service-session.ts`'s conditions gap NOTE); amount/depth are carried for the
+	 * nominal shape only (the real payment is the separate `startPayment`).
+	 */
 	function readParams(): LiveRunParams {
 		const generatorParams: Record<string, number> = {}
 		for (const [key, input] of genParamInputs) {
 			generatorParams[key] = Number(input.value)
 		}
-		const { conditions, conditionsSeed } = readConditions()
 		const { from, to } = readPicked()
 		const params: LiveRunParams = {
 			generator: genSelect.value as GeneratorId,
@@ -457,16 +418,6 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 			seed: readNum(seedField.input, 0),
 			amount: readNum(amountField.input, 1),
 			depth: readNum(depthField.input, 6),
-		}
-		if (conditions !== undefined) {
-			params.conditions = conditions
-		}
-		if (conditionsSeed !== undefined) {
-			params.conditionsSeed = conditionsSeed
-		}
-		const budget = readBudget()
-		if (budget !== undefined) {
-			params.budget = budget
 		}
 		if (from !== undefined) {
 			params.from = from
@@ -479,12 +430,18 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 
 	// ── Picking ──
 
-	/** Reflect the picked payer/payee onto the graph marks + readout, and refresh the buttons. */
-	function syncPicked(): void {
+	/** Reflect the picked payer/payee onto the graph marks + readout (no phase change). */
+	function reflectPicks(): void {
 		const { from, to } = readPicked()
 		view?.setPicked(from !== undefined ? entityName(from) : undefined, to !== undefined ? entityName(to) : undefined)
 		readout.textContent = `payer ${from ?? '—'} → recipient ${to ?? '—'}`
-		updateButtons()
+	}
+
+	/** A payment-field edit (pick or amount/depth): reflect, reset any in-flight/finished attempt, refresh the UI. */
+	function syncPicked(): void {
+		reflectPicks()
+		invalidateAttempt()
+		refreshUi()
 	}
 
 	/** A node click fills the next picked slot (payer, then payee), writing into the source-of-truth input. */
@@ -495,253 +452,462 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		syncPicked()
 	}
 
-	// ── Worker ──
+	// ── Service session ──
 
-	/** Create the worker, guarding an unsupported environment (never leave the page blank — show an error). */
-	function makeWorker(): Worker | undefined {
-		if (typeof Worker === 'undefined') {
-			workerBroken = true
-			setError('This browser does not support Web Workers, so live runs cannot run here.')
-			return undefined
+	/** The hint text for the current connection state (the top-bar indicator title). */
+	function connectionHint(state: ConnectionState): string {
+		if (state === 'connected') {
+			return 'Connected to the simulation service.'
 		}
-		try {
-			// `.ts` so Vite resolves + bundles the worker; it is a plain string to `new URL`, so `tsc` NodeNext
-			// does not apply its extension rules here.
-			const created = new Worker(new URL('./sim-worker.ts', import.meta.url), { type: 'module' })
-			created.onmessage = (event: MessageEvent<WorkerToMain>): void => {
-				handleMessage(event.data)
-			}
-			created.onerror = (event): void => {
-				console.error('sim-worker error', event)
-				workerBroken = true
-				setError('The live-run worker failed in this environment.')
-				updateButtons()
-			}
-			return created
-		} catch (err) {
-			console.error('sim-worker creation failed', err)
-			workerBroken = true
-			setError('This environment cannot start the live-run worker (module workers unsupported).')
-			return undefined
+		if (state === 'connecting') {
+			return 'Connecting to the simulation service…'
 		}
+		return SERVICE_DOWN_HINT
 	}
 
-	function post(message: MainToWorker): void {
-		worker?.postMessage(message)
-	}
-
-	// ── Worker message handling ──
-
-	function handleMessage(message: WorkerToMain): void {
-		switch (message.type) {
-			case 'network': {
-				onNetwork(message)
-				break
-			}
-			case 'header': {
-				onHeader(message)
-				break
-			}
-			case 'event': {
-				runIndex?.add(message.event)
-				break
-			}
-			case 'done': {
-				onDone(message)
-				break
-			}
-			case 'error': {
-				onError(message)
-				break
-			}
-		}
-	}
-
-	function onNetwork(message: Extract<WorkerToMain, { type: 'network' }>): void {
-		keptSnapshot = message.snapshot
-		materializedNetwork = networkFromSerialized(message.snapshot.network)
-		generating = false
-		if (silentRegen) {
-			// A post-cancel regen only refreshes the worker's network scope; the drawn graph + picks are untouched.
-			silentRegen = false
-			updateButtons()
+	/** Create the client + session on first use (lazy). The session's `onChange` is the one reactor below. */
+	function ensureSession(): void {
+		if (session !== undefined) {
 			return
 		}
-		generated = true
-		view = liveHost.renderNetwork(materializedNetwork)
-		if (view !== undefined) {
-			view.onNodeClick(pick)
-			syncPicked()
-		}
-		// A freshly-generated network can be saved as one NDJSON `network` line (the kept snapshot verbatim).
-		const snapshot = message.snapshot
-		liveHost.setSaveableNetwork(() => downloadNetwork(snapshot))
-		setStatus('Network ready. Pick a payer and a recipient, then Run.')
-		updateButtons()
+		const c = createServiceClient({
+			onSnapshot: (snapshot) => {
+				snapshotIncoming = true
+				session?.receiveSnapshot(snapshot)
+				snapshotIncoming = false
+			},
+			onApplied: (result) => session?.receiveApplied(result),
+			onError: (error) => session?.receiveError(error),
+			onState: (state) => {
+				session?.setConnection(state)
+				liveHost.setConnection(state, connectionHint(state))
+			},
+		})
+		client = c
+		session = createServiceSession({ send: (command) => c.send(command), onChange: (state) => onChange(state) })
 	}
 
-	function onHeader(message: Extract<WorkerToMain, { type: 'header' }>): void {
-		if (materializedNetwork === undefined) {
+	// ── The one reactor ──
+
+	/**
+	 * React to one derived-state change (an applied / snapshot / error / connection frame). Gated on `buildActive`
+	 * so an agent-driven frame or a reconnect snapshot never clobbers a loaded trace's view. A snapshot takes the
+	 * reset path; otherwise the four reactions drive the generate → search → settle sequence, then the UI + step
+	 * area re-render off the latest state.
+	 */
+	function onChange(state: ServiceSessionState): void {
+		if (!buildActive) {
+			// The build view is not active (a trace is loaded over it) — the connection indicator still updates via the
+			// client's `onState`, but we must not mutate the shell's graph/replay out from under the loaded trace.
 			return
 		}
-		runIndex = createTraceIndex(message.header, materializedNetwork)
+		if (snapshotIncoming) {
+			handleSnapshot(state)
+			return
+		}
+		drainActivity(state)
+		// Reaction A — draw the generated network once its `query { what: 'network' }` has answered.
+		if (phase === 'generating' && state.network !== undefined && !state.awaitingNetwork) {
+			redrawFromState(state)
+			phase = 'ready'
+			setStatus('Network ready. Pick a payer and a recipient, then Search.')
+		}
+		// Reaction B — once discovery reports a route, ask for the plan list (guarded: `listPlans` errors with none).
+		if (phase === 'searching' && state.payment.found && !listPlansSent && session !== undefined) {
+			session.dispatch({ cmd: 'listPlans' })
+			listPlansSent = true
+		}
+		// Reaction C — the discovery `run` finished: mount the replay + show step 3.
+		if (phase === 'searching' && runDoneSearch) {
+			finishSearch(state)
+		}
+		// Reaction D — the settlement `run` finished: re-mount the replay (autoplay) + show step 5.
+		if (phase === 'settling' && runDoneSettle) {
+			finishSettle(state)
+		}
+		updateUi(state)
+		renderStepArea(state)
 	}
 
-	function onDone(message: Extract<WorkerToMain, { type: 'done' }>): void {
-		running = false
-		// `view === undefined` means the shell replaced the drawn view mid-run (a file/sample load called
-		// invalidate()); the run is now orphaned, so drop it rather than mount its replay over the new graph.
-		if (view === undefined || materializedNetwork === undefined || runIndex === undefined || runScenario === undefined || runQuerySpec === undefined || keptSnapshot === undefined) {
-			updateButtons()
+	/** Scan the new activity entries for the driven viewer `run` applieds, marking the search/settle run done. */
+	function drainActivity(state: ServiceSessionState): void {
+		for (let i = seenActivity; i < state.activity.length; i++) {
+			const entry = state.activity[i]
+			if (entry.issuer === 'viewer' && entry.cmd === 'run') {
+				if (phase === 'searching') {
+					runDoneSearch = true
+				} else if (phase === 'settling') {
+					runDoneSettle = true
+				}
+			}
+		}
+		seenActivity = state.activity.length
+	}
+
+	/** Mount the discovery replay + transition to step 3 (paths), or the disabled panel for a zero-event run. */
+	function finishSearch(state: ServiceSessionState): void {
+		const { index, deanon, conditions } = state
+		if (index === undefined || deanon === undefined || conditions === undefined) {
+			// A degenerate zero-event run (< 2 entities / an edge-less net): the adapter never minted an index.
+			liveHost.mountDisabledReplay()
+			phase = 'paths'
 			return
 		}
-		const index = runIndex
-		const query = runQuerySpec
-		const deanon = createDeanonymiser(materializedNetwork)
-		const conditions = compileConditions(materializedNetwork, runScenario.conditions ?? {}, runScenario.conditionsSeed ?? 0)
-		const routeSource: ReplayRouteSource = {
-			routesForSession: (code) => (code === message.sessionCode ? message.routes : undefined),
+		if (state.payment.found && state.plans.length === 0) {
+			// Found, but the `listPlans` applied has not landed yet — stay in `searching` and let the next frame mount.
+			return
 		}
-		if (index.timeBounds() !== undefined) {
-			liveHost.mountReplay({ index, deanon, conditions, routeSource, autoplay: true })
+		liveHost.mountReplay({ index, deanon, conditions, routeSource: state.routeSource, autoplay: false })
+		selectedPlanIndex = undefined
+		phase = 'paths'
+		setStatus(state.payment.found ? `Found ${state.plans.length} path${state.plans.length === 1 ? '' : 's'}.` : 'No path found.')
+	}
+
+	/** Re-mount the replay over the full (discovery + settlement) index and autoplay it; transition to step 5. */
+	function finishSettle(state: ServiceSessionState): void {
+		const { index, deanon, conditions } = state
+		if (index !== undefined && deanon !== undefined && conditions !== undefined) {
+			liveHost.mountReplay({ index, deanon, conditions, routeSource: state.routeSource, autoplay: true })
 		} else {
-			// A degenerate run emitted zero events (e.g. < 2 entities / an edge-less net): nothing to animate.
 			liveHost.mountDisabledReplay()
 		}
-		const run = { header: index.header, snapshot: keptSnapshot, events: index.allEvents() }
-		// Save ▸ Output downloads this finished run as a byte-compatible trace.
-		liveHost.setSaveableOutput(() => downloadTrace(run))
-		setStatus(doneStatus(message, query))
-		updateButtons()
+		phase = 'done'
 	}
 
-	/** The terse per-run status: a self-payment loop, a not-found, or a path count. */
-	function doneStatus(message: Extract<WorkerToMain, { type: 'done' }>, query: QuerySpec): string {
-		const count = message.routes.length
-		if (query.from === query.to) {
-			return `Self-payment loop: ${count} path${count === 1 ? '' : 's'}.`
+	/** Redraw the graph from the derived network and re-wire click-to-pick (generate reaction + snapshot reset). */
+	function redrawFromState(state: ServiceSessionState): void {
+		if (state.network === undefined) {
+			return
 		}
-		if (!message.found || count === 0) {
-			return 'No path found.'
+		view = liveHost.renderNetwork(state.network)
+		if (view !== undefined) {
+			view.onNodeClick(pick)
+			reflectPicks()
 		}
-		return `Found ${count} path${count === 1 ? '' : 's'}.`
 	}
 
-	function onError(message: Extract<WorkerToMain, { type: 'error' }>): void {
-		if (message.phase === 'generate') {
-			generating = false
-			generated = false
+	/**
+	 * A fresh attach/reconnect snapshot: reset the local run cursors and derive a coarse phase from the snapshot.
+	 *
+	 * NOTE (tripwire): the World's playback cursor is global, not per-client, and a snapshot carries no recorded
+	 * trace or plans — so a viewer attaching while an agent/cli is mid-payment cannot re-pull the events that
+	 * agent's `run` already consumed. We therefore do not animate a payment already running elsewhere; the user must
+	 * start a New payment to drive one they can watch. If per-client replay is ever needed, the snapshot must carry
+	 * the trace (a server change), not this client.
+	 */
+	function handleSnapshot(state: ServiceSessionState): void {
+		seenActivity = state.activity.length
+		runDoneSearch = false
+		runDoneSettle = false
+		listPlansSent = false
+		selectedPlanIndex = undefined
+		liveHost.isolateRoute(undefined)
+		clearStepArea()
+		if (state.network === undefined) {
+			phase = 'idle'
+			view = undefined
+			setStatus('Pick a size, then Generate.')
+			updateUi(state)
+			return
+		}
+		redrawFromState(state)
+		if (!state.payment.active) {
+			phase = 'ready'
+			setStatus('Network ready. Pick a payer and a recipient, then Search.')
+		} else if (state.payment.outcome !== undefined) {
+			// A finished payment is in the snapshot — show its outcome (no trace/plans to animate).
+			phase = 'done'
+			setStatus('A payment already settled on this session.')
 		} else {
-			running = false
+			// A payment is running, driven by someone else — see the tripwire NOTE above.
+			phase = 'ready'
+			setStatus('A payment is already running (an agent is driving it); its events can’t be replayed here — start a New payment to drive one yourself.')
 		}
-		setError(`${message.phase} failed: ${message.message}`)
-		updateButtons()
+		updateUi(state)
+		renderStepArea(state)
 	}
 
-	// ── Buttons ──
+	// ── Button actions (fire-and-forget dispatch sequences) ──
 
 	function onGenerate(): void {
-		if (worker === undefined) {
+		if (session === undefined) {
 			return
 		}
-		const scenario = buildScenario(readParams())
-		generatedScenario = scenario
-		generating = true
-		generated = false
-		silentRegen = false
+		phase = 'generating'
+		selectedPlanIndex = undefined
+		liveHost.isolateRoute(undefined)
 		clearError()
+		clearStepArea()
 		setStatus('Generating network…')
-		updateButtons()
-		post({ type: 'generate', scenario, runSeed: DEFAULT_RUN_SEED })
+		// `buildNetworkSource` always returns the generator-recipe shape here (never the `{ materialized }` form), but
+		// its return type is the `NetworkSource` union — narrow it before building the `generate` command.
+		const source = buildNetworkSource(readParams())
+		if ('generator' in source) {
+			session.dispatch({ cmd: 'generate', generator: source.generator, params: source.params, capacity: source.capacity, seed: source.seed })
+		}
+		refreshUi()
 	}
 
-	function onRun(): void {
-		if (worker === undefined || generatedScenario === undefined) {
+	function onSearch(): void {
+		if (session === undefined) {
 			return
 		}
-		let scenario: SimScenario
-		let query: QuerySpec
-		try {
-			const params = readParams()
-			scenario = buildScenario(params)
-			// Reuse the exact generated network source, so the run's header provenance matches the drawn network.
-			scenario.network = generatedScenario.network
-			query = buildQuery(params)
-		} catch (err) {
-			setError(errorMessage(err))
-			return
-		}
-		runScenario = scenario
-		runQuerySpec = query
-		runIndex = undefined
-		running = true
-		clearError()
-		setStatus('Running search…')
-		updateButtons()
-		post({ type: 'run', scenario, query })
-	}
-
-	function onCancel(): void {
-		if (worker === undefined) {
-			return
-		}
-		// A hard terminate drops the worker's kept network, so a fresh worker needs the network re-generated.
-		worker.terminate()
-		worker = makeWorker()
-		running = false
-		if (worker !== undefined && generatedScenario !== undefined) {
-			// Silently re-generate: refresh the worker's network scope without re-drawing (keeps graph + picks).
-			silentRegen = true
-			setStatus('Run cancelled.')
-			post({ type: 'generate', scenario: generatedScenario, runSeed: DEFAULT_RUN_SEED })
-		}
-		updateButtons()
-	}
-
-	/** Serialise a finished run to a byte-compatible NDJSON trace (header + kept snapshot + recorded events). */
-	function downloadTrace(run: { header: TraceHeader; snapshot: TraceNetworkSnapshot; events: readonly TraceEvent[] }): void {
-		// Reuse the kept snapshot (byte-identical to the worker's) so a reload via Open replays identically.
-		const text =
-			[serializeTraceLine(run.header), serializeTraceLine(run.snapshot), ...run.events.map((event) => serializeTraceLine({ kind: 'event', event }))].join('\n') + '\n'
-		downloadNdjson('live-run.ndjson', text)
-	}
-
-	/** Serialise a generated network to one NDJSON `network` line (the snapshot-only Save ▸ Network format). */
-	function downloadNetwork(snapshot: TraceNetworkSnapshot): void {
-		// NOTE: this header-less `network` line is NOT reloadable via Open — `parseTrace` expects header→network,
-		// and there is no network-only loader until phase 4. Add one with the phase-4 network-save work, or Open
-		// will reject a file this Save produced.
-		downloadNdjson('network.ndjson', serializeTraceLine(snapshot) + '\n')
-	}
-
-	/** Enable/disable the buttons from the current phase + pick state. */
-	function updateButtons(): void {
 		const { from, to } = readPicked()
-		const ready = !workerBroken && worker !== undefined
-		// Generate is blocked while a run is in flight: re-generating mid-run would tear down the running
-		// view/replay out from under the still-streaming run (one-run-at-a-time). Cancel first to re-generate.
-		generateButton.disabled = !ready || generating || running
-		runButton.disabled = !ready || !generated || running || from === undefined || to === undefined
-		cancelButton.disabled = !ready || !running
+		if (from === undefined || to === undefined) {
+			return
+		}
+		const amount = readNum(amountField.input, 1)
+		const depth = readNum(depthField.input, 6)
+		listPlansSent = false
+		runDoneSearch = false
+		selectedPlanIndex = undefined
+		phase = 'searching'
+		clearError()
+		clearStepArea()
+		setStatus('Searching for paths…')
+		// A self-payment routes back to the origin (the adapter normalises `to = from` for a circular attempt).
+		const shape = from === to ? 'circular' : 'linear'
+		session.dispatch({ cmd: 'startPayment', from, to, amount, depth, shape })
+		session.dispatch({ cmd: 'discover' })
+		session.dispatch({ cmd: 'run' })
+		refreshUi()
+	}
+
+	function onProceed(): void {
+		if (session === undefined || selectedPlanIndex === undefined) {
+			return
+		}
+		runDoneSettle = false
+		phase = 'settling'
+		setStatus('Settling…')
+		session.dispatch({ cmd: 'proceed', planIndex: selectedPlanIndex })
+		session.dispatch({ cmd: 'run' })
+		session.dispatch({ cmd: 'query', what: 'metrics' })
+		refreshUi()
+	}
+
+	function onNewPayment(): void {
+		liveHost.isolateRoute(undefined)
+		clearStepArea()
+		selectedPlanIndex = undefined
+		phase = 'ready'
+		setStatus('Pick a payer and a recipient, then Search.')
+		refreshUi()
+	}
+
+	/** Select a found-plan row: isolate it on the graph (seam #1 auto-fits) and re-render step 3. */
+	function selectPath(index: number): void {
+		selectedPlanIndex = index
+		liveHost.isolateRoute(index)
+		const s = session?.state()
+		if (s !== undefined) {
+			renderStepArea(s)
+		}
+	}
+
+	// ── Step area (step 3 paths / step 5 outcome) ──
+
+	function renderStepArea(state: ServiceSessionState): void {
+		clearStepArea()
+		if (phase === 'paths') {
+			renderPaths(state)
+		} else if (phase === 'done') {
+			renderOutcome(state)
+		}
+	}
+
+	/** Append a "New payment" button and make it the primary (the paths no-route/degenerate + any escape case). */
+	function appendNewPayment(label: string): void {
+		const btn = buttonEl(label)
+		btn.className = 'tsv-live-newpay'
+		btn.title = 'Clear this result and set up another payment.'
+		btn.addEventListener('click', onNewPayment)
+		stepArea.append(btn)
+		liveHost.setPrimary(btn)
+	}
+
+	/** One found-plan row: letter · hops · capacity · voters. */
+	function pathRow(plan: PlanSummary): HTMLButtonElement {
+		const row = document.createElement('button')
+		row.className = 'tsv-live-path'
+		const cap = plan.capacity === undefined ? '—' : String(plan.capacity)
+		row.textContent = `${letterFor(plan.index)} · ${plan.hops} hop${plan.hops === 1 ? '' : 's'} · cap ${cap} · ${plan.voters.length} voter${plan.voters.length === 1 ? '' : 's'}`
+		row.title = `Isolate path ${letterFor(plan.index)} on the graph.`
+		return row
+	}
+
+	function renderPaths(state: ServiceSessionState): void {
+		const connected = state.connection === 'connected'
+		if (state.index === undefined) {
+			stepArea.append(sectionLabel('Paths'), noteLine('Nothing to animate — this network produced no search events.'))
+			appendNewPayment('Start over')
+			return
+		}
+		if (!state.payment.found) {
+			stepArea.append(sectionLabel('Paths'), noteLine('No path found. The search is depth-limited — try a larger depth, more capacity, or a different pair.'))
+			appendNewPayment('Start over')
+			return
+		}
+		stepArea.append(sectionLabel(`${state.plans.length} path${state.plans.length === 1 ? '' : 's'} found`))
+		const list = document.createElement('div')
+		list.className = 'tsv-live-paths'
+		for (const plan of state.plans) {
+			const row = pathRow(plan)
+			if (plan.index === selectedPlanIndex) {
+				row.classList.add('tsv-live-path-selected')
+			}
+			row.addEventListener('click', () => selectPath(plan.index))
+			list.append(row)
+		}
+		stepArea.append(list)
+		const proceed = buttonEl(selectedPlanIndex === undefined ? 'Proceed' : `Proceed with ${letterFor(selectedPlanIndex)}`)
+		proceed.className = 'tsv-live-proceed'
+		proceed.disabled = selectedPlanIndex === undefined || !connected
+		proceed.title = !connected
+			? SERVICE_DOWN_HINT
+			: selectedPlanIndex === undefined
+				? 'Select a path to settle.'
+				: `Settle path ${letterFor(selectedPlanIndex)}.`
+		proceed.addEventListener('click', onProceed)
+		stepArea.append(proceed)
+		liveHost.setPrimary(proceed)
+	}
+
+	/** The plain outcome line from the payment answer (which path, commit/void/pending + reason). */
+	function outcomeText(p: PaymentAnswer): string {
+		const which = p.chosenPlanIndex !== undefined ? ` (path ${letterFor(p.chosenPlanIndex)})` : ''
+		switch (p.outcome) {
+			case 'commit': {
+				return `Committed${which}.`
+			}
+			case 'void': {
+				return `Voided${which}${p.reason !== undefined ? ` — ${p.reason}` : ''}.`
+			}
+			case 'pending': {
+				return `Unsettled${which}${p.reason !== undefined ? ` — ${p.reason}` : ''}.`
+			}
+			default: {
+				return 'Settling…'
+			}
+		}
+	}
+
+	function renderOutcome(state: ServiceSessionState): void {
+		const p = state.payment
+		const line = outcomeText(p)
+		stepArea.append(sectionLabel('Outcome'), noteLine(line))
+		setStatus(line)
+		const m = state.metrics
+		if (m?.query !== undefined) {
+			stepArea.append(costRow('paths found', String(m.query.plansFound)))
+			if (m.query.timeToFirstPlanMs !== undefined) {
+				stepArea.append(costRow('time to first path', `${Math.round(m.query.timeToFirstPlanMs)} ms`))
+			}
+			stepArea.append(costRow('search sub-requests', String(m.query.messages)))
+			stepArea.append(costRow('entities touched', String(m.query.nodesTouched)))
+		}
+		if (m?.lift !== undefined) {
+			if (m.lift.timeToSettleMs !== undefined) {
+				stepArea.append(costRow('time to settle', `${Math.round(m.lift.timeToSettleMs)} ms`))
+			}
+			stepArea.append(costRow('consensus messages', String(m.lift.messages)))
+			stepArea.append(costRow('cooperating members', `${m.lift.cooperatingCommitted} / ${m.lift.cooperatingMembers}`))
+			if (m.lift.creditHeldMs !== undefined) {
+				stepArea.append(costRow('credit held', `${Math.round(m.lift.creditHeldMs)} ms`))
+			}
+		}
+		appendNewPayment('New payment')
+	}
+
+	// ── UI state (buttons / primary / connection-driven disable) ──
+
+	function refreshUi(): void {
+		const s = session?.state()
+		if (s !== undefined) {
+			updateUi(s)
+		}
+	}
+
+	function updateUi(state: ServiceSessionState): void {
+		const connected = state.connection === 'connected'
+		const { from, to } = readPicked()
+		const picksOk = from !== undefined && to !== undefined
+		generateButton.disabled = !connected || phase === 'generating' || phase === 'searching' || phase === 'settling'
+		generateButton.title = !connected ? SERVICE_DOWN_HINT : phase === 'generating' ? 'Generating the network…' : 'Generate a network to run a payment on.'
+		searchButton.disabled = !connected || phase !== 'ready' || !picksOk
+		searchButton.title = !connected
+			? SERVICE_DOWN_HINT
+			: phase === 'idle' || phase === 'generating'
+				? 'Generate a network first.'
+				: phase !== 'ready'
+					? 'Finish or clear the current payment first (New payment).'
+					: !picksOk
+						? 'Pick a payer and a recipient (click two entities).'
+						: from === to
+							? 'Search for a self-payment loop.'
+							: 'Search for payment paths.'
+		errorEl.textContent = state.stepError ?? ''
+		// One primary for the form phases; `renderStepArea` owns the primary for `paths` / `done` (Proceed / New payment).
+		if (phase === 'idle' || phase === 'generating') {
+			liveHost.setPrimary(generateButton)
+		} else if (phase === 'ready' || phase === 'searching') {
+			liveHost.setPrimary(searchButton)
+		}
 	}
 
 	// ── Invalidation ──
 
-	/** A local structural-field change: the drawn network no longer matches the form; keep the view, force re-Generate. */
+	/** A structural-field change (generator/entities/seed/capacity/params): the drawn network no longer matches — re-Generate. */
 	function invalidateGenerated(): void {
-		generated = false
-		updateButtons()
+		if (phase === 'idle' || phase === 'generating') {
+			return
+		}
+		liveHost.isolateRoute(undefined)
+		clearStepArea()
+		selectedPlanIndex = undefined
+		phase = 'idle'
+		setStatus('Network params changed — Generate again.')
+		refreshUi()
 	}
 
-	/** The shell replaced the drawn view (a file/sample load): drop our stale view + saveables, force re-Generate. */
+	/** A payment-field change after a search started: clear the attempt + isolate and fall back to `ready`. */
+	function invalidateAttempt(): void {
+		if (phase === 'searching' || phase === 'paths' || phase === 'settling' || phase === 'done') {
+			liveHost.isolateRoute(undefined)
+			clearStepArea()
+			selectedPlanIndex = undefined
+			phase = 'ready'
+		}
+	}
+
+	/** The shell replaced the drawn view (a file/sample load): stop driving + clear our saveables. */
 	function invalidate(): void {
-		generated = false
+		buildActive = false
 		view = undefined
-		// Our generated network / finished run no longer matches what is on screen — clear both saveables so the
-		// shell's Save menu does not offer a stale live network/output under a file the user just opened.
 		liveHost.setSaveableOutput(undefined)
 		liveHost.setSaveableNetwork(undefined)
-		updateButtons()
+		clearStepArea()
+		selectedPlanIndex = undefined
+		phase = 'idle'
+	}
+
+	/** Lazily open the service socket + session, and make the build view the active one (the shell calls this). */
+	function connect(): void {
+		ensureSession()
+		buildActive = true
+		phase = 'idle'
+		selectedPlanIndex = undefined
+		clearStepArea()
+		if (session !== undefined) {
+			seenActivity = session.state().activity.length
+		}
+		runDoneSearch = false
+		runDoneSettle = false
+		client?.connect()
+		const st = client?.state ?? 'disconnected'
+		liveHost.setConnection(st, connectionHint(st))
+		setStatus(st === 'connected' ? 'Pick a size, then Generate.' : 'Connecting to the simulation service…')
+		refreshUi()
 	}
 
 	// ── Wiring ──
@@ -755,24 +921,25 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		rebuildCapParams()
 		invalidateGenerated()
 	})
+	amountField.input.addEventListener('input', syncPicked)
+	depthField.input.addEventListener('input', syncPicked)
 	fromInput.addEventListener('input', syncPicked)
 	toInput.addEventListener('input', syncPicked)
 	generateButton.addEventListener('click', onGenerate)
-	runButton.addEventListener('click', onRun)
-	cancelButton.addEventListener('click', onCancel)
+	searchButton.addEventListener('click', onSearch)
 
 	// ── Init ──
 	rebuildGenParams()
 	rebuildCapParams()
-	worker = makeWorker()
-	syncPicked()
-	updateButtons()
+	reflectPicks()
 
 	return {
+		connect,
 		invalidate,
 		destroy(): void {
-			worker?.terminate()
-			worker = undefined
+			client?.close()
+			client = undefined
+			session = undefined
 			host.textContent = ''
 		},
 	}
