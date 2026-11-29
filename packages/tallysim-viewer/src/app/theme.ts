@@ -18,15 +18,18 @@
  *     invent a second green.
  *
  * ── What encodes what (replay tier) ────────────────────────────────────────────────────────────────
- *   - **hopScale** is a sequential, ordinal ramp (6 steps) for *how far from the payer* a lit entity sits: a lit
+ *   - **hopScale** is a sequential ramp (6 steps) for *how far from the payer* a lit entity sits: a lit
  *     node is coloured by its breadth-first hop distance (payer = hop 0, mapped to the first step; a searched
- *     tally takes its asker's hop). It is a **warm** ramp (deep-purple→amber light, violet→yellow dark) on
- *     purpose — it separates from the neutral node/tally fills it is painted over, from the status greens/teals
- *     of the payment-state triad, and from the orange highlight. Each theme has its own steps, chosen for
- *     contrast on that surface (the dark steps are brighter, not inverted). Validated as an **ordinal ramp**
- *     (monotone lightness, visible step gaps, legible light end) — not the categorical/CVD check, which is for
- *     identity palettes; a sequential ramp reads magnitude from the gradient. Hops past the 6th step clamp to it.
- *     (This replaces the old round-lit ramp: colour means distance-from-payer now, not search rounds.)
+ *     tally takes its asker's hop). It is a **warm, multi-hue** ramp (deep-purple→magenta→red→orange→amber→
+ *     lime-gold) with monotone-increasing lightness — the hue rotation is deliberate: it separates each step
+ *     from its immediate NEIGHBOUR (not only from the surface), which a single-hue ordinal ramp could not do
+ *     (finding 2: adjacent hops looked too alike). It still separates from the neutral node/tally fills it is
+ *     painted over, from the status greens/teals of the payment-state triad, the violet unlimited edge, and the
+ *     orange highlight. Each theme has its own steps, chosen for its surface (the dark steps are brighter, not
+ *     inverted). Validated by an **adjacent-neighbour contrast** gate (`theme.test.ts`): every adjacent pair
+ *     clears a normal-vision and a colour-blind ΔE minimum from the data-viz method — a stronger criterion than
+ *     the old ordinal-only (monotone-lightness) check, which is what let neighbours look alike. Hops past the
+ *     6th step clamp to it. (This replaces the old round-lit ramp: colour means distance-from-payer, not rounds.)
  *   - **tallyResting** is the neutral grey a thickness-only resting tally takes (its capacity is the thickness —
  *     colour carries no magnitude here). Deliberately recessive (sub-3:1 contrast is fine — thickness is the
  *     primary channel) and a step apart from {@link Palette.node} so tally and entity read as separate channels.
@@ -104,9 +107,11 @@ export interface Palette {
 	/** The replay's "route found" mark (status good green). */
 	found: string
 	/**
-	 * The hop ramp: a sequential ordinal scale (6 steps) a lit entity is coloured by its hop distance from the
-	 * payer (hop 0/1 → step 0 … hop ≥ 6 → the last step). Warm, so it separates from the neutral node/tally
-	 * fills and the status triad. Validated as an ordinal ramp (monotone lightness), not the categorical CVD check.
+	 * The hop ramp: a sequential, warm, multi-hue scale (6 steps) a lit entity is coloured by its hop distance
+	 * from the payer (hop 0/1 → step 0 … hop ≥ 6 → the last step). Monotone-increasing lightness AND a rotating
+	 * hue, so it separates from the neutral node/tally fills and the status triad AND so each step is clearly
+	 * distinct from its immediate neighbour. Validated by the adjacent-neighbour ΔE gate in `theme.test.ts`
+	 * (every adjacent pair clears a normal-vision and a colour-blind minimum), not the old ordinal-only check.
 	 */
 	hopScale: readonly string[]
 	/** The fade a pruned (dropped) candidate edge takes — distinct from a never-reached (neutral-grey) tally. */
@@ -160,9 +165,11 @@ export const lightPalette: Palette = {
 	roleRing: '#191919', // = textPrimary: a near-black role-ring ink on the light surface.
 	highlight: '#f47230',
 	found: '#0aac23',
-	// Hop ramp (deep-purple→amber). Validated as an ORDINAL ramp on white: monotone lightness, all adjacent gaps
-	// ≥ 0.06, lightest step 2.17:1 (clears the 2:1 floor). Separates from the neutral fills + the status triad.
-	hopScale: ['#521578', '#842a83', '#b23c73', '#d55a56', '#e37d2c', '#e3a51c'],
+	// Hop ramp (deep-purple→magenta→red→orange→amber→lime-gold). A warm, multi-hue sequential ramp: monotone
+	// lightness (L 0.33→0.77) PLUS a rotating hue so each step reads distinct from its NEIGHBOUR, not just from
+	// white. Adjacent-neighbour ΔE (theme.test.ts, OKLab ×100): worst normal-vision pair 11.5, worst colour-blind
+	// pair 7.0 — both clear the data-viz floors (normal ≥ 8, min-CVD ≥ 6). Lightest step 2.01:1 (clears 2:1).
+	hopScale: ['#53006c', '#8b004f', '#bb0c00', '#c66500', '#c99400', '#b2c000'],
 	pruned: '#c49ca2',
 	sleeping: '#8a94a6',
 	late: '#b98f36',
@@ -198,9 +205,12 @@ export const darkPalette: Palette = {
 	roleRing: '#efefef', // = textPrimary: a near-white role-ring ink on the dark surface.
 	highlight: '#e76624',
 	found: '#0aac23',
-	// Hop ramp (violet→yellow), its own steps for the dark surface (not an inversion). Validated as an ORDINAL
-	// ramp on #191919: monotone lightness, all adjacent gaps ≥ 0.06, lightest step (violet) 2.68:1.
-	hopScale: ['#7a3bbf', '#b84f9c', '#e06a77', '#f0924a', '#f4bf3e', '#f6e85a'],
+	// Hop ramp (violet→magenta→red→orange→amber→lime-yellow), its own brighter steps for the dark surface (not an
+	// inversion). A warm, multi-hue sequential ramp: monotone lightness (L 0.48→0.93) PLUS a rotating hue so each
+	// step reads distinct from its NEIGHBOUR. Adjacent-neighbour ΔE (theme.test.ts, OKLab ×100): worst normal-vision
+	// pair 14.6, worst colour-blind pair 7.5 — both clear the data-viz floors (normal ≥ 8, min-CVD ≥ 6). Darkest
+	// step (violet) 2.35:1 on #191919.
+	hopScale: ['#771acc', '#c90084', '#f92434', '#fd8400', '#fbc400', '#d6fc00'],
 	pruned: '#6e5156',
 	sleeping: '#6b7585',
 	late: '#b9923f',
