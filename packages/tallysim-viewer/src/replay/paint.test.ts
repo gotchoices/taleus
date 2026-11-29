@@ -515,3 +515,101 @@ describe('buildOverlay — consensus / payment-state layer', () => {
 		expect(overlay.edges.get('T0')?.color).toBe(lightPalette.committed)
 	})
 })
+
+describe('buildOverlay — level-of-detail carriers (ux.md § Large networks item 4)', () => {
+	const base = {
+		sleeping: new Set<number>(),
+		late: new Set<number>(),
+		palette: lightPalette,
+		colourBy: 'hops' as const,
+	}
+
+	// `touched` is the flag the zoomed-out renderer reads to KEEP a payment tally's colour/width while thinning
+	// every untouched resting tally to a hairline. It must ride on every payment-keying site; these lock that it
+	// does (the renderer's thinning itself is build-gated and eyeballed, not jest-covered).
+	test('a searched (lit) tally is marked touched — both with and without a hop colour', () => {
+		const active = emptyActive()
+		active.edges = [
+			{ tally: 5, round: 1, depth: 1, lastEventKind: 'query-sent' }, // searched (in tallyHops) → hop colour
+			{ tally: 8, round: 1, depth: 1, lastEventKind: 'query-received' }, // lit but unsearched → no colour
+		]
+		const overlay = buildOverlay({ ...base, active, hops: hops([], [[5, 3]]) })
+		expect(overlay.edges.get('T5')?.touched).toBe(true)
+		expect(overlay.edges.get('T8')?.touched).toBe(true)
+	})
+
+	test('a lit tally is marked touched even when colourBy is not hops (the no-hop-fill branch)', () => {
+		const active = emptyActive()
+		active.edges = [{ tally: 8, round: 1, depth: 1, lastEventKind: 'query-received' }]
+		const overlay = buildOverlay({ ...base, active, colourBy: 'payment-state', hops: hops([]) })
+		expect(overlay.edges.get('T8')?.touched).toBe(true)
+	})
+
+	test('a pruned tally is marked touched', () => {
+		const active = emptyActive()
+		active.edges = [{ tally: 2, round: 1, depth: 1, lastEventKind: 'candidate-pruned' }]
+		active.pruned = [{ tally: 2, reason: 'cycle' }]
+		const overlay = buildOverlay({ ...base, active, hops: hops([], [[2, 1]]) })
+		expect(overlay.edges.get('T2')?.touched).toBe(true)
+	})
+
+	test('committed / promised / isolate route edges are all marked touched', () => {
+		const committed = buildOverlay({
+			...base,
+			active: emptyActive(),
+			consensus: consensusState({ edges: [{ tally: 0, phase: 'committed' }], decision: 'commit', settledTime: 40 }),
+			currentTime: 1000,
+		})
+		expect(committed.edges.get('T0')?.touched).toBe(true)
+
+		const promised = buildOverlay({
+			...base,
+			active: emptyActive(),
+			consensus: consensusState({ edges: [{ tally: 0, phase: 'promised' }] }),
+			currentTime: 1000,
+		})
+		expect(promised.edges.get('T0')?.touched).toBe(true)
+
+		const isolated = buildOverlay({ ...base, active: emptyActive(), isolate: { nodes: [0, 1], tallies: [3] } })
+		expect(isolated.edges.get('T3')?.touched).toBe(true)
+	})
+
+	// `important` is the entity-id set the zoomed-out renderer reads to KEEP a node's label/ring at any zoom.
+	test('buildOverlay attaches an `important` set from payer / recipient / selected / voters — but NOT the hovered node', () => {
+		const overlay = buildOverlay({
+			...base,
+			active: emptyActive(),
+			payer: 1,
+			recipient: 2,
+			selected: 7,
+			consensus: consensusState({
+				voters: [
+					{ key: 'm1', node: 3, role: 'participant', vote: 'C' },
+					{ key: 'mRef', role: 'referee', vote: 'C' }, // off-route referee (no node) → not a voter id
+				],
+			}),
+			currentTime: 20,
+		})
+		expect(overlay.important).toBeDefined()
+		expect(overlay.important?.payer).toBe(1)
+		expect(overlay.important?.recipient).toBe(2)
+		expect(overlay.important?.selected).toBe(7)
+		expect([...(overlay.important?.voters ?? [])]).toEqual([3]) // the off-route referee carries no node id
+		expect(overlay.important?.hovered).toBeUndefined() // the render tier adds the hovered node, not paint.ts
+		expect([...(overlay.important?.path ?? [])]).toEqual([]) // no isolate ⇒ empty path
+	})
+
+	test('in isolate mode the `important` path is the isolated route and voters are suppressed', () => {
+		const overlay = buildOverlay({
+			...base,
+			active: emptyActive(),
+			payer: 9,
+			consensus: consensusState({ voters: [{ key: 'm1', node: 3, role: 'participant', vote: 'C' }] }),
+			isolate: { nodes: [0, 1, 2], tallies: [3, 4] },
+			currentTime: 10,
+		})
+		expect([...(overlay.important?.path ?? [])].sort()).toEqual([0, 1, 2])
+		expect([...(overlay.important?.voters ?? [])]).toEqual([]) // isolate suppresses voters, matching the overlay
+		expect(overlay.important?.payer).toBe(9)
+	})
+})
