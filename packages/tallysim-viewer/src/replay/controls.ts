@@ -7,7 +7,9 @@
  * and speed, and the collapsible event log). The task-panel `host` holds the **five-step payment walkthrough**.
  * It touches `document` and `rAF`, so — like the renderer — its gate is `vite build` + a manual check, not jest;
  * every piece of *logic* it calls (the clock math, the active-set reducer, the overlay builder, the step model,
- * the narration/phase helpers) is pure and tested elsewhere.
+ * the narration/phase helpers) is pure and tested elsewhere. The **one exception** is `controls.test.ts`, which
+ * opts into a jsdom environment to mount this controller and guard the Find → `pinEntity` → Focus ▸ Neighbourhood
+ * regression (`8.52-...-hops`) — a bug that lives entirely in this DOM-wiring glue, so no pure function captures it.
  *
  * ── The five-step task panel (ux.md § One payment; model: `core/steps.ts`) ─────────────────────────────
  * The panel is a thin DOM over {@link deriveSteps}: each frame it re-derives the {@link PaymentStepModel} at the
