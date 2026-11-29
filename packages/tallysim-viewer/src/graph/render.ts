@@ -645,9 +645,10 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 	 *
 	 * NOTE: per `setLens` (i.e. per mousemove under piece 3) this scans ALL nodes once (`graphToViewport` + a
 	 * distance test) to find the near-lens set, then re-runs the node reducer only over that set (∪ the
-	 * previously-displaced set) via `partialGraph` — so per-frame cost is proportional to the near-lens set, not
-	 * the whole graph. Edges follow for free (GPU node-texture indices) and marks follow for free (`afterRender`
-	 * reads `getNodeDisplayData`). If the O(N) scan janks at ~2k entities, throttle `setLens` to
+	 * previously-displaced set) via `partialGraph`. So the *reducer* work is bounded by the near-lens set, but
+	 * per-frame cost is still O(N): this whole-graph scan, plus sigma's `processNodes` rebuilding the full
+	 * node-position texture on every refresh. Edges follow for free (GPU node-texture indices) and marks follow
+	 * for free (`afterRender` reads `getNodeDisplayData`). If it janks at ~2k entities, throttle `setLens` to
 	 * requestAnimationFrame or add a spatial index over node viewport positions.
 	 */
 	function setLens(params: LensParams | undefined): void {

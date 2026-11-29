@@ -308,10 +308,12 @@ distortion); it changes **displayed positions only**, never the layout or the mo
   `getNodeDisplayData`, which returns the normalised (lensed) framed coords, and reposition on `afterRender`
   (a `refresh()` emits one) — so rings/badges ride the lensed positions unchanged. Neither file needs a lens code
   path.
-- **Perf — the near-lens set only.** `setLens` scans all nodes once (a `graphToViewport` + distance test) to find
-  the near-lens set, then refreshes only that set (∪ the nodes that just left it) via `partialGraph` — per-frame
-  work is proportional to the near-lens set, not the whole graph. The tunable clamps live in `render.ts`
-  (`LENS_RADIUS_*` / `LENS_MAGNIFICATION_*`, exported for the gesture layer's wheel handlers).
+- **Perf — reducer work is near-lens-only.** `setLens` scans all nodes once (a `graphToViewport` + distance test)
+  to find the near-lens set, then re-runs the reducer only over that set (∪ the nodes that just left it) via
+  `partialGraph`. The reducer work is bounded by the near-lens set; per-frame cost is still O(N) (this scan, plus
+  sigma's `processNodes` rebuilding the full node-position texture each refresh) — fine at the dev tool's scale.
+  The tunable clamps live in `render.ts` (`LENS_RADIUS_*` / `LENS_MAGNIFICATION_*`, exported for the gesture
+  layer's wheel handlers).
 - **Normalisation frozen while active.** `computeNodeExtent` reads the post-reducer (lensed) coords, so under the
   default auto-rescale the lensed positions would feed back into the auto-extent and shift the whole graph.
   `setLens` pins the current bbox (`setCustomBBox(getBBox())`) on activation and restores it (`setCustomBBox(null)`)
