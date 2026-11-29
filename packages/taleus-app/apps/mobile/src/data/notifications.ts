@@ -6,10 +6,6 @@ export * from 'taleus-model/notifications'
 
 export const readNotifications = (...args: Parameters<NotificationsModel['readNotifications']>): ReturnType<NotificationsModel['readNotifications']> =>
 	getModel().notifications.readNotifications(...args)
-export const setDelivery = (...args: Parameters<NotificationsModel['setDelivery']>): ReturnType<NotificationsModel['setDelivery']> =>
-	getModel().notifications.setDelivery(...args)
-export const setNotifications = (...args: Parameters<NotificationsModel['setNotifications']>): ReturnType<NotificationsModel['setNotifications']> =>
-	getModel().notifications.setNotifications(...args)
 
 /** Forget this namespace's mock writes. Tests and scenario capture only. */
 export function resetNotifications(): void {

@@ -20,8 +20,6 @@ const FIXTURES: Record<string, () => unknown> = {
 	'invitation.happy': () => require('../../mock/data/invitation.happy.json'),
 	'invitations.empty': () => require('../../mock/data/invitations.empty.json'),
 	'invitations.happy': () => require('../../mock/data/invitations.happy.json'),
-	'notifications.error': () => require('../../mock/data/notifications.error.json'),
-	'notifications.happy': () => require('../../mock/data/notifications.happy.json'),
 	'offer.empty': () => require('../../mock/data/offer.empty.json'),
 	'offer.happy': () => require('../../mock/data/offer.happy.json'),
 	'offer.superseded': () => require('../../mock/data/offer.superseded.json'),

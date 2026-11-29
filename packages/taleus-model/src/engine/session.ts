@@ -15,7 +15,6 @@ import {
 } from 'taleus-core'
 
 import type { CadrePort } from '../devices.js'
-import type { NotificationSettings } from '../notifications.js'
 import type { Rate } from '../rates.js'
 import type { Settings } from '../settings.js'
 import type { InvitationAnswer } from '../invitations.js'
@@ -77,7 +76,6 @@ export interface LocalState {
 	units: Record<string, Unit>
 	setAside: Record<string, string>
 	settings: Omit<Settings, 'unitsHeld' | 'travels'>
-	notifications: NotificationSettings
 	rates: Rate[]
 	deviceName: string
 	/**
@@ -129,18 +127,6 @@ export function initialLocalState(): LocalState {
 			explanations: 'fold',
 			explained: [],
 			availableLocales: [{ tag: 'en', name: 'English' }],
-		},
-		notifications: {
-			permission: 'unasked',
-			classes: [
-				{ id: 'signature', delivery: 'interrupt' },
-				{ id: 'asked', delivery: 'interrupt' },
-				{ id: 'arrived', delivery: 'inform' },
-				{ id: 'automatic', delivery: 'silent', fixed: true },
-			],
-			lockScreenDetail: 'minimal',
-			backgroundParticipation: false,
-			hasAlwaysOnDevice: false,
 		},
 		rates: [],
 		deviceName: 'This device',

@@ -28,6 +28,7 @@ Specs say what the app should do. They do not record what has not been done yet.
 | Fixtures for `Attention` and `Position` error states | Declared in their specs, nothing produces them; a storyboard cannot show a state no fixture makes | — |
 | Fixtures at story scale — forty tallies, a year of entries, eleven waiting items | The happy fixtures are six, three and three; the stories describe volumes the screens have never been shown | — |
 | Story 25, *My records in my books* | Waiting on how sApps share between strands | — |
+| A check-in reminder, and notices while the app runs (story 43) | Both need a local-notification library and a native rebuild; chat has none either. Until one is chosen, `Notifications` says the app raises no notices and offers no control that would do nothing | — |
 | Waking a sleeping phone for a notice | Sereus offers apps no push transport yet (story 43). Reminders and running-app notices are in scope; push waits on Sereus | — |
 | A printable invitation link | A token carries a colon, so a link reaches a card as `inv%3A…`. Tokens without colons is an identifier decision for the engine, not something a screen should paper over | — |
 | Clipboard, share-sheet and printable codes | `CreateInvitation` and `StandingInvitation` both show a link and mark it copied. The only thing here needing a platform API rather than a decision | — |

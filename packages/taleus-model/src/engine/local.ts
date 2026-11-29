@@ -191,17 +191,9 @@ export function localAreas(session: Session): LocalAreas {
 
 		notifications: {
 			async readNotifications() {
-				return ok({ ...local.notifications })
-			},
-			async setDelivery(id, delivery) {
-				local.notifications.classes = local.notifications.classes.map(c => (c.id === id && !c.fixed ? { ...c, delivery } : c))
-				session.changed()
-				return ok({ ...local.notifications })
-			},
-			async setNotifications(change) {
-				Object.assign(local.notifications, change)
-				session.changed()
-				return ok({ ...local.notifications })
+				const devices = session.options.cadre ? await session.options.cadre.machines() : ok([])
+				if (!devices.ok) return devices
+				return ok({ canNotify: false, hasAlwaysOnDevice: devices.value.some(m => !m.thisDevice && m.alwaysOn === true) })
 			},
 		},
 
