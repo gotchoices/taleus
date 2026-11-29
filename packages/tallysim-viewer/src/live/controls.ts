@@ -58,6 +58,7 @@ import type { GraphView } from '../graph/render.js'
 import type { Palette } from '../app/theme.js'
 import { reconstructRoute } from '../replay/routes.js'
 import { harmByHop, voidReasonSentence } from '../core/outcome-detail.js'
+import { checkNoRoute } from '../core/oracle-check.js'
 import { downloadNdjson } from '../download.js'
 
 /**
@@ -340,6 +341,13 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	 * drops (the socket is not `connected` yet) or has its `phase` stomped back to `idle` by the snapshot reset.
 	 */
 	let pendingRebuild: RecordedSetup | undefined
+	/**
+	 * Memoised whole-network oracle comparison for the Paths area's no-path note (`ensureNoRouteComparison`): the
+	 * key's components (from/to/amount/depth/entityCount/tallyCount) are exactly what `checkNoRoute` depends on, so
+	 * a cache hit skips re-running Edmonds–Karp on every `onChange`/`renderStepArea`.
+	 */
+	let noRouteComparisonKey: string | undefined
+	let noRouteComparison: string | undefined
 
 	// ── DOM ──
 	host.textContent = ''
@@ -995,6 +1003,29 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		return row
 	}
 
+	/**
+	 * Memoised whole-network oracle comparison for the Paths area's no-path note. The form fields are the source
+	 * of truth for the search just run (they are not mutated after a search — the `pick` handler is guarded to
+	 * `phase === 'ready'`), so reading them here still reflects that search. The key is exactly what `checkNoRoute`
+	 * depends on, so a cache hit skips re-running Edmonds–Karp (O(V·E²)) on every `onChange`/`renderStepArea` —
+	 * only a real change to the payment or network re-runs it.
+	 */
+	function ensureNoRouteComparison(network: Network): string | undefined {
+		const { from, to } = readPicked()
+		if (from === undefined || to === undefined) {
+			return undefined
+		}
+		const amount = readNum(amountField.input, 1)
+		const depth = readNum(depthField.input, 6)
+		const key = `${from}|${to}|${amount}|${depth}|${network.entityCount}|${network.tallies.length}`
+		if (key !== noRouteComparisonKey) {
+			noRouteComparisonKey = key
+			// NOTE: Edmonds–Karp max-flow (inside checkNoRoute) runs here only on a cache-key change — never per frame.
+			noRouteComparison = checkNoRoute({ network, from, to, amount, searchedDepth: depth }).text
+		}
+		return noRouteComparison
+	}
+
 	function renderPaths(state: ServiceSessionState): void {
 		const connected = state.connection === 'connected'
 		if (state.index === undefined) {
@@ -1004,6 +1035,12 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		}
 		if (!state.payment.found) {
 			stepArea.append(sectionLabel('Paths'), noteLine('No path found. The search is depth-limited — try a larger depth, more capacity, or a different pair.'))
+			if (state.network !== undefined) {
+				const comparison = ensureNoRouteComparison(state.network)
+				if (comparison !== undefined) {
+					stepArea.append(noteLine(comparison))
+				}
+			}
 			appendNewPayment('Start over')
 			return
 		}

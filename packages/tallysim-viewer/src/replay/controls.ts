@@ -21,8 +21,8 @@
  *     session's {@link Timeline}, resets the isolate/open state cleanly). The **colour-by-session toggle is gone**
  *     (ux.md change-list 7 — one payment is studied at a time).
  *   - **Step 2 Search** reads the live reach ("reached N of M entities, K paths so far"); at the terminal no-path
- *     state it reads "No path found." + the searched depth. The whole-network comparison is a phase-2 oracle job
- *     (`model.noPath.comparison` is always `undefined` here — the seam is left).
+ *     state it reads "No path found." + the searched depth + the whole-network oracle comparison (`core/oracle-check.ts`,
+ *     run once per selection in `onSelectionChanged`, never per frame — see the `NOTE` there).
  *   - **Step 3 Paths** shows the settled lift's chosen route with isolate-on-select (the same `liftIsolate` +
  *     overlay `dim` the old found-routes list used) and the voter breakdown below it; other found plans are a
  *     markers-only count ("N other paths were found (shape not recorded)" — the trace-format gap, see below).
@@ -76,6 +76,7 @@ import {
 import { computeFocus, type FocusMode, type FocusTally } from '../core/focus.js'
 import { applyFilter, type FilterCriteria, type FilterEntity, type FilterResult, type FilterTally } from '../core/filter.js'
 import { deriveSteps, findRefuser, type PaymentStepModel, type SettleChecklist, type StepId, type StepLine } from '../core/steps.js'
+import { checkNoRoute } from '../core/oracle-check.js'
 import { deriveHops, type HopModel } from '../core/hops.js'
 import { deriveLegend, type ColourBy, type LegendChannels, type LegendRow } from '../core/legend.js'
 import { deriveInspector, type InspectorSelection } from '../core/inspector.js'
@@ -663,6 +664,9 @@ export function mountReplayControls(params: {
 	let selectedHops: HopModel | undefined
 	let selectedBoundaries: PhaseBoundaries | undefined
 	let selectedEventTimes: readonly number[] = []
+	// The whole-network oracle comparison for a no-lift selection (`undefined` for a selection that settled, which
+	// never reaches the no-path state). Built once per selection in onSelectionChanged; see the `NOTE` there.
+	let selectedNoRouteComparison: string | undefined
 	let logEntries: EventLogEntry[] = []
 	let lastLogHighlight: HTMLButtonElement | undefined
 	let logCollapsed = true
@@ -1149,6 +1153,13 @@ export function mountReplayControls(params: {
 		selectedBoundaries = derivePhaseBoundaries(index.eventsForSession(selected))
 		selectedEventTimes = timelineFor(selected).eventTimes()
 		selectedHops = buildHopsFor(selected)
+		const query = index.queryFor(selected)
+		// NOTE: Edmonds–Karp max-flow (inside checkNoRoute) runs once per selection here, on the no-lift path only —
+		// never per frame. A session with a lift has settled, so it never reaches the no-path state; skip it there.
+		selectedNoRouteComparison =
+			lift === undefined && query !== undefined
+				? checkNoRoute({ network: index.network, from: query.from, to: query.to, amount: query.amount, searchedDepth: query.depth }).text
+				: undefined
 		renderPhaseSegments(transport.segments, selectedBoundaries, bounds)
 		logEntries = renderEventLog(eventLogList, index.eventsForSession(selected), selectedCtx, onEventLogClick)
 		lastLogHighlight = undefined
@@ -1186,7 +1197,7 @@ export function mountReplayControls(params: {
 
 	/** Derive the {@link PaymentStepModel} for the selected session at the current head. */
 	function buildStepModel(query: TraceQueryEntry): PaymentStepModel {
-		return deriveSteps({
+		const model = deriveSteps({
 			query,
 			lift: index.liftFor(selected),
 			active: timelineFor(selected).deriveActiveSet(playback.currentTime),
@@ -1195,6 +1206,11 @@ export function mountReplayControls(params: {
 			startTime: bounds.min,
 			refuserEntity: selectedRefuser,
 		})
+		// Plain assignment of the cached (per-selection) sentence — no recompute per frame.
+		if (model.noPath !== undefined) {
+			model.noPath.comparison = selectedNoRouteComparison
+		}
+		return model
 	}
 
 	/** Rebuild the step panel DOM only when the model or the open step changes (not every frame); the model is derived in `renderFrame`. */
@@ -1320,7 +1336,6 @@ export function mountReplayControls(params: {
 		body.append(textDiv('tsv-step-line', model.steps[1].summary))
 		if (model.noPath !== undefined) {
 			body.append(textDiv('tsv-step-note', `Searched to depth ${model.noPath.searchedDepth}.`))
-			// Phase-2 oracle seam: `comparison` is always undefined here; render it only if a later phase fills it.
 			if (model.noPath.comparison !== undefined) {
 				body.append(textDiv('tsv-step-note', model.noPath.comparison))
 			}
