@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 import { Text, View } from 'react-native'
 
-import { Action, Card, Failed, FormScroll, Input, Loading, Row } from '../components'
+import { Action, Card, Explain, Failed, FormScroll, Input, Loading, Row } from '../components'
 import { listTrusted, trustPublisher, untrustPublisher, type TrustedPublisher } from '../data/publishers'
 import { useLoad } from '../hooks/useLoad'
 import { errorText, t } from '../i18n'
@@ -56,9 +56,9 @@ export function TrustedPublishers(_props: Props): React.JSX.Element {
 
 	return (
 		<FormScroll style={styles.screen} contentContainerStyle={styles.content}>
-			<Text style={styles.caption}>{t('screens.publishers.intro')}</Text>
+			<Explain concept="publisher" label={t('screens.publishers.about')} />
 
-			<Card title={t('screens.publishers.list')} footnote={t('screens.publishers.kept-for-you')}>
+			<Card title={t('screens.publishers.list')} icon="ribbon-outline" help={{ concept: 'publishers-kept' }}>
 				{value.map(publisher => (
 					<Publisher
 						key={publisher.domain}
@@ -71,7 +71,7 @@ export function TrustedPublishers(_props: Props): React.JSX.Element {
 				))}
 			</Card>
 
-			<Card title={t('screens.publishers.add')}>
+			<Card title={t('screens.publishers.add')} icon="add-circle-outline">
 				<Input
 					label={t('screens.publishers.add-label')}
 					note={t('screens.publishers.add-note')}
@@ -82,7 +82,7 @@ export function TrustedPublishers(_props: Props): React.JSX.Element {
 					keyboardType="url"
 				/>
 				{problem ? <Text style={styles.error}>{problem}</Text> : null}
-				<Action label={t('screens.publishers.add-do')} onPress={name.trim() ? () => void add() : undefined} />
+				<Action label={t('screens.publishers.add-do')} icon="ribbon-outline" onPress={name.trim() ? () => void add() : undefined} />
 			</Card>
 		</FormScroll>
 	)
@@ -117,11 +117,11 @@ function Publisher({
 			{publisher.builtIn ? null : confirming ? (
 				<View style={styles.block}>
 					<Text style={styles.caption}>{t('screens.publishers.remove-what', { publisher: publisher.domain })}</Text>
-					<Action label={t('screens.publishers.remove-confirm')} onPress={onConfirm} />
+					<Action label={t('screens.publishers.remove-confirm')} icon="close-circle-outline" onPress={onConfirm} />
 					<Action label={t('screens.publishers.cancel')} onPress={onCancel} secondary />
 				</View>
 			) : (
-				<Action label={t('screens.publishers.remove')} onPress={onRemove} secondary />
+				<Action label={t('screens.publishers.remove')} icon="close-circle-outline" onPress={onRemove} secondary />
 			)}
 		</View>
 	)

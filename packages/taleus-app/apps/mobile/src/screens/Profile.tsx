@@ -78,7 +78,7 @@ export function Profile({ navigation }: Props): React.JSX.Element {
 
 	return (
 		<FormScroll style={styles.screen} contentContainerStyle={styles.content}>
-			<Card title={t('screens.profile.held')} footnote={t('screens.profile.held-note')}>
+			<Card title={t('screens.profile.held')} icon="person-circle-outline" help={{ concept: 'profile-held' }}>
 				{held.map(field =>
 					editing?.key === field.key ? (
 						<Editor
@@ -133,7 +133,7 @@ export function Profile({ navigation }: Props): React.JSX.Element {
 			) : null}
 
 			{missing.length > 0 ? (
-				<Card title={t('screens.profile.add')} footnote={t('screens.profile.add-note')}>
+				<Card title={t('screens.profile.add')} icon="add-circle-outline">
 					{missing.map(key =>
 						editing?.key === key ? (
 							<Editor
@@ -147,6 +147,7 @@ export function Profile({ navigation }: Props): React.JSX.Element {
 						) : (
 							<OpenableRow
 								key={key}
+								icon="add-outline"
 								onPress={() => setEditing({ key, draft: '' })}
 								accessibilityLabel={fieldLabel(key)}
 							>
@@ -157,13 +158,14 @@ export function Profile({ navigation }: Props): React.JSX.Element {
 				</Card>
 			) : null}
 
-			<Card title={t('screens.profile.disclosures')}>
+			<Card title={t('screens.profile.disclosures')} icon="eye-outline" help={{ concept: 'disclosure' }}>
 				{value.disclosures.length === 0 ? (
-					<Text style={styles.caption}>{t('screens.profile.disclosures-none')}</Text>
+					<Text style={styles.meta}>{t('screens.profile.disclosures-none')}</Text>
 				) : (
 					value.disclosures.map(disclosure => (
 						<OpenableRow
 							key={disclosure.tallyId}
+							icon="person-outline"
 							onPress={() => navigation.navigate('DisclosureView', { tallyId: disclosure.tallyId })}
 							accessibilityLabel={disclosure.counterparty.name}
 						>
@@ -212,7 +214,7 @@ function Editor({
 			/>
 			<View style={styles.actions}>
 				<Action label={t('screens.profile.cancel')} onPress={onCancel} secondary />
-				<Action label={t('screens.profile.save')} onPress={draft.trim() ? onSave : undefined} />
+				<Action label={t('screens.profile.save')} icon="checkmark" onPress={draft.trim() ? onSave : undefined} />
 			</View>
 		</View>
 	)
@@ -273,7 +275,7 @@ function CorrectionCard({
 	}
 
 	return (
-		<Card title={t('screens.profile.correction-title')}>
+		<Card title={t('screens.profile.correction-title')} icon="sync-outline">
 			<Text style={styles.caption}>
 				{t('screens.profile.correction-body', { count: correction.holders.length, field })}
 			</Text>
@@ -294,6 +296,7 @@ function CorrectionCard({
 				<Action label={t('screens.profile.correction-later')} onPress={onDecline} secondary />
 				<Action
 					label={t('screens.profile.correction-send')}
+					icon="send-outline"
 					onPress={correction.picked.length > 0 ? () => void onSend() : undefined}
 				/>
 			</View>

@@ -144,6 +144,8 @@ export function Action({
 	return (
 		<Pressable
 			accessibilityRole="button"
+			// Named by its words alone: an icon's glyph is not part of what it says.
+			accessibilityLabel={label}
 			onPress={onPress}
 			android_ripple={{ borderless: false }}
 			style={({ pressed }) => [

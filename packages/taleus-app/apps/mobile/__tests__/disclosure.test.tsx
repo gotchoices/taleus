@@ -37,8 +37,8 @@ test('holding something is not disclosing it', async () => {
 	expect(maraAfter && maraAfter.sent.map(f => f.key)).toEqual(['name'])
 
 	const view = await renderScreen(<Profile {...profileProps()} />)
-	await waitFor(() => expect(view.getByText('What I hold')).toBeTruthy())
-	expect(view.getByText(/Writing it down tells nobody/)).toBeTruthy()
+	await waitFor(() => expect(view.getByText('Details')).toBeTruthy())
+	expect(view.getByText(/Nothing goes to a partner until you choose to tell them/)).toBeTruthy()
 })
 
 test('who has what is answerable after the fact', async () => {
@@ -133,7 +133,7 @@ test('more can be disclosed on a tally that already exists', async () => {
 	const view = await renderScreen(<DisclosureView {...disclosureProps('tally:mara-shop')} />)
 	await waitFor(() => expect(view.getByText('Tell them more')).toBeTruthy())
 	// No new tally and no renegotiated terms — and they are told (step 7).
-	expect(view.getByText(/No new tally and no change to the terms/)).toBeTruthy()
+	expect(view.getByText(/no new tally and no change to the terms/)).toBeTruthy()
 
 	fireEvent.press(view.getByLabelText('Address'))
 	await waitFor(() => expect(view.getByText('Send what I picked')).toBeTruthy())
@@ -225,7 +225,7 @@ test('a party who has disclosed only a name, to one person', async () => {
 	await waitFor(() => expect(view.getByText('Sam Ortiz')).toBeTruthy())
 	expect(view.getByText('They have name')).toBeTruthy()
 	// Everything else is offered to fill in, not implied to be missing from them.
-	expect(view.getByText('Add something')).toBeTruthy()
+	expect(view.getByText('Add')).toBeTruthy()
 	expect(view.getByLabelText('Address')).toBeTruthy()
 })
 

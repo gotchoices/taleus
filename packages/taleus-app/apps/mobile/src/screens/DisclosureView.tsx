@@ -64,9 +64,9 @@ export function DisclosureView({ route }: Props): React.JSX.Element {
 
 	return (
 		<FormScroll style={styles.screen} contentContainerStyle={styles.content}>
-			<Card title={t('screens.disclosure.i-told', { name })}>
+			<Card title={t('screens.disclosure.i-told', { name })} icon="arrow-up-circle-outline">
 				{disclosure.sent.length === 0 ? (
-					<Text style={styles.caption}>{t('screens.disclosure.i-told-none')}</Text>
+					<Text style={styles.meta}>{t('screens.disclosure.i-told-none')}</Text>
 				) : (
 					disclosure.sent.map((field, index) => (
 						<SentField
@@ -90,10 +90,7 @@ export function DisclosureView({ route }: Props): React.JSX.Element {
 			    no renegotiated terms — and they are told, because this is not
 			    something to file silently into a record they may never reread. */}
 			{untold.length > 0 ? (
-				<Card
-					title={t('screens.disclosure.tell-more')}
-					footnote={t('screens.disclosure.tell-more-note')}
-				>
+				<Card title={t('screens.disclosure.tell-more')} icon="add-circle-outline" help={{ concept: 'disclosure-tell-more' }}>
 					<Options
 						multiple
 						options={untold.map(field => ({
@@ -109,6 +106,7 @@ export function DisclosureView({ route }: Props): React.JSX.Element {
 					/>
 					<Action
 						label={t('screens.disclosure.tell-more-send')}
+						icon="send-outline"
 						onPress={
 							picked.length > 0
 								? () =>
@@ -128,10 +126,11 @@ export function DisclosureView({ route }: Props): React.JSX.Element {
 
 			<Card
 				title={t('screens.disclosure.they-say', { name })}
+				icon="arrow-down-circle-outline"
 				footnote={t('screens.disclosure.they-say-note')}
 			>
 				{disclosure.received.length === 0 ? (
-					<Text style={styles.caption}>{t('screens.disclosure.they-say-none')}</Text>
+					<Text style={styles.meta}>{t('screens.disclosure.they-say-none')}</Text>
 				) : (
 					disclosure.received.map(field => (
 						<View key={field.key} style={styles.field}>
@@ -145,8 +144,8 @@ export function DisclosureView({ route }: Props): React.JSX.Element {
 			{/* Path E step 3, and the answer to it in step 4: absence says nothing, so
 			    the only way past it is to ask. */}
 			{absent.length > 0 ? (
-				<Card title={t('screens.disclosure.missing')}>
-					<Text style={styles.caption}>
+				<Card title={t('screens.disclosure.missing')} icon="help-circle-outline" help={{ concept: 'disclosure-missing' }}>
+					<Text style={styles.body}>
 						{t('screens.disclosure.missing-body', { fields: fieldList(absent) })}
 					</Text>
 					{asking ? (
@@ -172,6 +171,7 @@ export function DisclosureView({ route }: Props): React.JSX.Element {
 							/>
 							<Action
 								label={t('screens.disclosure.ask-send')}
+								icon="send-outline"
 								onPress={
 									asking.keys.length > 0
 										? () =>
@@ -184,14 +184,12 @@ export function DisclosureView({ route }: Props): React.JSX.Element {
 							/>
 						</>
 					) : (
-						<>
-							<Text style={styles.caption}>{t('screens.disclosure.ask-note')}</Text>
-							<Action
-								label={t('screens.disclosure.ask')}
-								onPress={() => setAsking({ keys: [], why: '' })}
-								secondary
-							/>
-						</>
+						<Action
+							label={t('screens.disclosure.ask')}
+							icon="chatbubble-ellipses-outline"
+							onPress={() => setAsking({ keys: [], why: '' })}
+							secondary
+						/>
 					)}
 				</Card>
 			) : null}

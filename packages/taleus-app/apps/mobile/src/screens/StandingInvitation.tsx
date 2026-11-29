@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
-import { Text, View } from 'react-native'
+import { Share, Text, View } from 'react-native'
 
-import { Action, Amount, Card, Failed, FormScroll, Input, Loading, OpenableRow, Options, Row } from '../components'
+import { Action, Amount, Card, Explain, Failed, FormScroll, Input, Loading, OpenableRow, Options, Row } from '../components'
 import { listAgreements, type Agreement } from '../data/invitations'
 import { readProfile, type Profile } from '../data/profile'
 import {
@@ -39,15 +39,12 @@ interface Draft {
 const DOLLARS: Unit = { denom: 'iso4217:USD', divisor: 100 }
 
 /**
- * StandingInvitation (story 01 path C, story 10 path E) — one set of terms that
- * anyone may take up.
+ * StandingInvitation (story 01 path C, story 10 path E) — one invitation, on one set of terms, that
+ * anyone may use; each person who uses it gets their own tally.
  *
- * An ordinary invitation waits for one answer. This waits for any number, and
- * that difference drives everything here: it does not run out on a timer, each
- * responder becomes a separate relationship the moment they accept, and what it
- * carries goes to people this party has not met. Which is why the disclosure it
- * carries is presented as public *before* it is published (story 11 path C) —
- * afterwards is too late for the only decision that mattered.
+ * Lean: the link to hand out, the terms, who has used it. What it is, how a party is found, and what
+ * the terms bind sit behind ⓘs. What it discloses stays in plain sight as a warning, because it goes
+ * to people this party has not met (story 11 path C), and is said before it is published.
  */
 export function StandingInvitation({ navigation }: Props): React.JSX.Element {
 	const styles = useStyles(make)
@@ -106,13 +103,9 @@ export function StandingInvitation({ navigation }: Props): React.JSX.Element {
 
 	return (
 		<FormScroll style={styles.screen} contentContainerStyle={styles.content}>
-			<Card>
-				<Text style={styles.body}>{t('screens.standing.what')}</Text>
-				{/* Story 10 path E step 2. Saying it here is the point: a party who
-				    expects to be findable will otherwise wait to be found. */}
-				<Text style={styles.caption}>{t('screens.standing.no-directory')}</Text>
-				<Text style={styles.caption}>{t('screens.standing.before-any')}</Text>
-			</Card>
+			<Explain concept="standing-invitation" label={t('screens.standing.about')} />
+			{/* Story 10 path E step 2: a party who expects to be findable would otherwise wait. */}
+			<Explain concept="standing-findable" label={t('screens.standing.findable')} />
 
 			{draft ? (
 				<Publisher
@@ -134,8 +127,8 @@ export function StandingInvitation({ navigation }: Props): React.JSX.Element {
 					onPublishAgain={begin}
 				/>
 			) : (
-				<Card title={t('screens.standing.none-yet')}>
-					<Action label={t('screens.standing.publish')} onPress={begin} />
+				<Card title={t('screens.standing.none-yet')} icon="qr-code-outline">
+					<Action label={t('screens.standing.publish')} icon="add-circle-outline" onPress={begin} />
 				</Card>
 			)}
 		</FormScroll>
@@ -156,40 +149,38 @@ function Published({
 	onPublishAgain(): void
 }): React.JSX.Element {
 	const styles = useStyles(make)
-	const [copied, setCopied] = useState(false)
 	const withdrawn = standing.state === 'withdrawn'
 	const agreement = agreements.find(item => item.id === standing.agreementId)
 
 	return (
 		<>
 			{withdrawn ? (
-				<Card title={t('screens.standing.withdrawn')}>
-					<Text style={styles.caption}>{t('screens.standing.withdrawn-note')}</Text>
-					<Action label={t('screens.standing.publish-again')} onPress={onPublishAgain} />
+				<Card title={t('screens.standing.withdrawn')} icon="close-circle-outline">
+					<Text style={styles.meta}>{t('screens.standing.withdrawn-note')}</Text>
+					<Action label={t('screens.standing.publish-again')} icon="add-circle-outline" onPress={onPublishAgain} />
 				</Card>
 			) : (
-				<Card title={t('screens.standing.hand-out')} footnote={t('screens.standing.hand-out-note')}>
-					<Text style={styles.link}>{standing.link}</Text>
+				<Card title={t('screens.standing.hand-out')} icon="share-outline">
+					<Text style={styles.link} selectable>
+						{standing.link}
+					</Text>
 					<Text style={styles.meta}>
 						{t('screens.standing.live', { date: formatInstant(standing.published) })}
 					</Text>
 					<Action
-						label={copied ? t('screens.standing.copied') : t('screens.standing.copy')}
-						onPress={() => setCopied(true)}
+						label={t('screens.standing.share')}
+						icon="share-social-outline"
+						onPress={() => void Share.share({ message: standing.link })}
 						secondary
 					/>
 				</Card>
 			)}
 
-			<Card title={t('screens.standing.terms')} footnote={t('screens.standing.binds-you')}>
+			<Card title={t('screens.standing.terms')} icon="document-text-outline" help={{ concept: 'standing-terms' }}>
 				<Row
 					label={t('screens.standing.limit')}
 					value={<Amount value={standing.creditLimit} unit={standing.unit} />}
 				/>
-				{standing.creditLimit.units === 0 ? (
-					// Story 21 path A: extending nothing is not a lesser offer.
-					<Text style={styles.caption}>{t('screens.standing.limit-note')}</Text>
-				) : null}
 				<Row
 					label={t('screens.standing.notice')}
 					value={t('screens.standing.notice-days', {
@@ -197,19 +188,11 @@ function Published({
 						days: standing.noticeDays,
 					})}
 				/>
-				<Row
-					label={t('screens.standing.unit')}
-					note={t('screens.standing.unit-note')}
-					value={unitLabel(standing.unit.denom, standing.unit.label)}
-				/>
-				<Row
-					label={t('screens.standing.agreement')}
-					note={t('screens.standing.agreement-note')}
-					value={agreement?.title ?? standing.agreementId}
-				/>
+				<Row label={t('screens.standing.unit')} value={unitLabel(standing.unit.denom, standing.unit.label)} />
+				<Row label={t('screens.standing.agreement')} value={agreement?.title ?? standing.agreementId} />
 			</Card>
 
-			<Card title={t('screens.standing.disclose')}>
+			<Card title={t('screens.standing.disclose')} icon="eye-outline">
 				<Text style={styles.body}>
 					{standing.disclose.length > 0
 						? fieldList(standing.disclose)
@@ -220,16 +203,14 @@ function Published({
 				<Text style={styles.warning}>{t('screens.standing.disclose-public')}</Text>
 			</Card>
 
-			<Card
-				title={t('screens.standing.taken-up')}
-				footnote={t('screens.standing.taken-up-note')}
-			>
+			<Card title={t('screens.standing.taken-up')} icon="people-outline" help={{ concept: 'standing-taken-up' }}>
 				{standing.takenUp.length === 0 ? (
-					<Text style={styles.caption}>{t('screens.standing.taken-up-none')}</Text>
+					<Text style={styles.meta}>{t('screens.standing.taken-up-none')}</Text>
 				) : (
 					standing.takenUp.map(taker => (
 						<OpenableRow
 							key={taker.tallyId}
+							icon="person-outline"
 							onPress={() => onOpenTally(taker.tallyId)}
 							accessibilityLabel={taker.name}
 						>
@@ -244,7 +225,7 @@ function Published({
 
 			{withdrawn ? null : (
 				<Card footnote={t('screens.standing.withdraw-note')}>
-					<Action label={t('screens.standing.withdraw')} onPress={onWithdraw} secondary />
+					<Action label={t('screens.standing.withdraw')} icon="close-circle-outline" onPress={onWithdraw} secondary />
 				</Card>
 			)}
 		</>
@@ -271,13 +252,12 @@ function Publisher({
 
 	return (
 		<>
-			<Card title={t('screens.standing.terms')} footnote={t('screens.standing.binds-you')}>
+			<Card title={t('screens.standing.terms')} icon="document-text-outline" help={{ concept: 'standing-terms' }}>
 				<Input
 					label={t('screens.standing.limit')}
 					value={draft.limit}
 					onChangeText={limit => set({ limit })}
 					keyboardType="numeric"
-					note={t('screens.standing.limit-note')}
 				/>
 				<Input
 					label={t('screens.standing.notice')}
@@ -295,8 +275,6 @@ function Publisher({
 					chosen={[draft.agreementId]}
 					onChoose={agreementId => set({ agreementId })}
 				/>
-				<Text style={styles.caption}>{t('screens.standing.agreement-note')}</Text>
-				<Text style={styles.caption}>{t('screens.standing.unit-note')}</Text>
 			</Card>
 
 			{/*
@@ -304,7 +282,7 @@ function Publisher({
 			 * invitation form with the expiry taken out. Whatever goes in here goes
 			 * to everyone, so the party is told before they choose, not after.
 			 */}
-			<Card title={t('screens.standing.disclose')}>
+			<Card title={t('screens.standing.disclose')} icon="eye-outline">
 				<Text style={styles.warning}>{t('screens.standing.disclose-public')}</Text>
 				<Options
 					multiple
@@ -318,9 +296,7 @@ function Publisher({
 						})
 					}
 				/>
-				{draft.disclose.length === 0 ? (
-					<Text style={styles.caption}>{t('screens.standing.disclose-none')}</Text>
-				) : null}
+				{draft.disclose.length === 0 ? <Text style={styles.meta}>{t('screens.standing.disclose-none')}</Text> : null}
 				<Options
 					multiple
 					options={[{ value: 'yes', label: t('screens.standing.confirm') }]}
@@ -333,6 +309,7 @@ function Publisher({
 				<Action label={t('screens.standing.cancel')} onPress={onCancel} secondary />
 				<Action
 					label={t('screens.standing.publish-now')}
+					icon="checkmark"
 					onPress={draft.understood ? onPublish : undefined}
 				/>
 			</View>

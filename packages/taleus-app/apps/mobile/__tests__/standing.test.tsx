@@ -17,18 +17,18 @@ beforeEach(() => {
 test('there is no directory, and the party is told so', async () => {
 	const view = await renderScreen(<StandingInvitation {...props()} />)
 	// Story 10 path E step 2: findable only if you hand something out.
-	await waitFor(() => expect(view.getByText(/There is no directory/)).toBeTruthy())
-	expect(view.getByText(/findable only if you hand something out/)).toBeTruthy()
+	await waitFor(() => expect(view.getByText(/there is no directory/)).toBeTruthy())
+	expect(view.getByText(/findable only through what you hand out/)).toBeTruthy()
 	// Step 4: before you have ever tallied with anybody.
-	expect(view.getByText(/before you have ever tallied with anybody/)).toBeTruthy()
+	expect(view.getByText(/before you have tallied with anyone/)).toBeTruthy()
 })
 
 test('one set of terms, and one separate tally per responder', async () => {
 	const navigate = jest.fn()
 	const view = await renderScreen(<StandingInvitation {...props(navigate)} />)
-	await waitFor(() => expect(view.getByText('Who has taken it up')).toBeTruthy())
+	await waitFor(() => expect(view.getByText('Tallies from it')).toBeTruthy())
 	// Story 01 path C.4: separate relationships, negotiable individually.
-	expect(view.getByText(/none of them is bound to what you published/)).toBeTruthy()
+	expect(view.getByText(/none is bound to what you published/)).toBeTruthy()
 	fireEvent.press(view.getByLabelText('Priya Raman'))
 	expect(navigate).toHaveBeenCalledWith('Tallies', {
 		screen: 'TallyView',
@@ -38,25 +38,21 @@ test('one set of terms, and one separate tally per responder', async () => {
 
 test('extending a stranger nothing is presented as useful, not as a lesser offer', async () => {
 	const view = await renderScreen(<StandingInvitation {...props()} />)
-	await waitFor(() => expect(view.getByText('What I will let a stranger owe me')).toBeTruthy())
-	// Story 21 path A: they fund it themselves, and that may be worth a discount.
-	expect(view.getByText(/hands you value, it is recorded, and they spend it with you from there/)).toBeTruthy()
-	expect(view.getByText(/lent you the money up front/)).toBeTruthy()
+	await waitFor(() => expect(view.getByText('Credit limit')).toBeTruthy())
+	// Story 21 path A: they fund it themselves.
+	expect(view.getByText(/Nothing is the ordinary answer and still works/)).toBeTruthy()
 })
 
 test('the terms bind only the publisher', async () => {
 	const view = await renderScreen(<StandingInvitation {...props()} />)
 	// Story 01 step 4, which a standing invitation does not change.
-	await waitFor(() => expect(view.getByText(/These are your numbers only/)).toBeTruthy())
-	expect(view.getByText(/Whoever takes it up accepts the same one, and is free to refuse it/)).toBeTruthy()
-	expect(view.getByText(/Fixed once it is published/)).toBeTruthy()
+	await waitFor(() => expect(view.getByText(/Whether anyone extends credit back is theirs to decide/)).toBeTruthy())
+	expect(view.getByText(/which they are free to refuse/)).toBeTruthy()
 })
 
 test('what it discloses is presented as public, on the published invitation', async () => {
 	const view = await renderScreen(<StandingInvitation {...props()} />)
-	await waitFor(() =>
-		expect(view.getByText('What everyone who takes it up will learn about you')).toBeTruthy(),
-	)
+	await waitFor(() => expect(view.getByText('Disclosure')).toBeTruthy())
 	expect(view.getByText('name, business name and phone number')).toBeTruthy()
 	// Story 11 path C.
 	expect(view.getByText(/It goes to every person who takes this up/)).toBeTruthy()
@@ -66,13 +62,13 @@ test('what it discloses is presented as public, on the published invitation', as
 test('a party with none is offered one, and told what it is public before publishing', async () => {
 	setVariant('empty')
 	const view = await renderScreen(<StandingInvitation {...props()} />)
-	await waitFor(() => expect(view.getByText('You have not published one')).toBeTruthy())
+	await waitFor(() => expect(view.getByText('None published')).toBeTruthy())
 	fireEvent.press(view.getByText('Publish one'))
 
 	// The warning is on the form, before anything is chosen — afterwards is too
 	// late for the only decision that mattered.
 	await waitFor(() => expect(view.getByText(/It goes to every person/)).toBeTruthy())
-	expect(view.getByText('What I will let a stranger owe me')).toBeTruthy()
+	expect(view.getByText('Credit limit')).toBeTruthy()
 	// Nothing is pre-selected for disclosure.
 	expect(view.getByText(/Nothing at all. That is allowed/)).toBeTruthy()
 })
@@ -82,11 +78,11 @@ test('publishing waits on the party saying they understand', async () => {
 	const view = await renderScreen(<StandingInvitation {...props()} />)
 	await waitFor(() => expect(view.getByText('Publish one')).toBeTruthy())
 	fireEvent.press(view.getByText('Publish one'))
-	await waitFor(() => expect(view.getByText('Publish it')).toBeTruthy())
+	await waitFor(() => expect(view.getByText('Publish')).toBeTruthy())
 
 	// Pressing it does nothing until the acknowledgement is ticked.
-	fireEvent.press(view.getByText('Publish it'))
-	await waitFor(() => expect(view.getByText('Publish it')).toBeTruthy())
+	fireEvent.press(view.getByText('Publish'))
+	await waitFor(() => expect(view.getByText('Publish')).toBeTruthy())
 	const before = await readStanding()
 	expect(before.ok && before.value).toBeNull()
 
@@ -96,7 +92,7 @@ test('publishing waits on the party saying they understand', async () => {
 			view.getByLabelText('I understand this goes to everyone').props.accessibilityState.checked,
 		).toBe(true),
 	)
-	fireEvent.press(view.getByText('Publish it'))
+	fireEvent.press(view.getByText('Publish'))
 	await waitFor(() => expect(view.getByText('Hand this out')).toBeTruthy())
 })
 
