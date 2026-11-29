@@ -1684,8 +1684,9 @@ export function mountReplayControls(params: {
 			return applyFilter({ entities: filterEntities, tallies: filterTallies, criteria })
 		},
 		isolateRoute(index: number | undefined): void {
+			// Only the overlay reflects the isolated route (`currentIsolate()` feeds the paint); the step panel does
+			// not, so — unlike `toggleLiftIsolate` — there is no step active-state class to force-repaint here.
 			isolatedRoute = index
-			lastStepSignature = '' // force the active-state class to repaint
 			renderFrame()
 			// Selecting a route auto-fits to it (mirrors `toggleLiftIsolate`'s select behaviour); clearing it leaves
 			// the camera where it is.
