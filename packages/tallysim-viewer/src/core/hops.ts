@@ -66,12 +66,16 @@ export interface HopInput {
 }
 
 /**
- * Breadth-first hop distance from `payer` to every entity reachable over the **undirected** tally graph
- * (each tally is one edge between its `stock` and `foil`, capacity ignored — this is structural distance, not a
- * capacity-feasible route). The payer is hop 0. An entity with no path from the payer is absent. Out-of-range
- * endpoints are skipped defensively; an out-of-range payer yields just `{payer: 0}`.
+ * Breadth-first hop distance from **any of** `sources` to every entity reachable over the **undirected** tally
+ * graph, with every source at hop 0 (a multi-seed BFS). Each tally is one edge between its `stock` and `foil`,
+ * capacity ignored — this is structural distance, not a capacity-feasible route. An entity with no path from any
+ * source is absent. Out-of-range endpoints and out-of-range sources are skipped defensively, so a source set
+ * that is entirely out of range yields an empty map.
+ *
+ * Used both for payer-distance colouring (via {@link hopsFromPayer}) and for harm-by-hop from an injected fault
+ * (`core/outcome-detail.ts`), where the seeds are the faulted entity, or both endpoints of a faulted tally.
  */
-export function hopsFromPayer(network: Network, payer: number): Map<number, number> {
+export function hopsFromSources(network: Network, sources: readonly number[]): Map<number, number> {
 	const { entityCount, tallies } = network
 	const adjacency: number[][] = Array.from({ length: entityCount }, () => [])
 	const inRange = (id: number): boolean => Number.isInteger(id) && id >= 0 && id < entityCount
@@ -83,11 +87,13 @@ export function hopsFromPayer(network: Network, payer: number): Map<number, numb
 	}
 
 	const hops = new Map<number, number>()
-	hops.set(payer, 0)
-	if (!inRange(payer)) {
-		return hops // a payer outside the graph has no neighbours to reach
+	const queue: number[] = []
+	for (const source of sources) {
+		if (inRange(source) && !hops.has(source)) {
+			hops.set(source, 0) // every seed starts at hop 0
+			queue.push(source)
+		}
 	}
-	const queue: number[] = [payer]
 	for (let head = 0; head < queue.length; head++) {
 		const current = queue[head]
 		const nextHop = hops.get(current)! + 1
@@ -97,6 +103,20 @@ export function hopsFromPayer(network: Network, payer: number): Map<number, numb
 				queue.push(neighbour)
 			}
 		}
+	}
+	return hops
+}
+
+/**
+ * Breadth-first hop distance from `payer` to every entity reachable over the undirected tally graph — the
+ * single-source case of {@link hopsFromSources}. The payer is hop 0. An entity with no path from the payer is
+ * absent; an out-of-range payer (no graph seed) yields just `{payer: 0}`, the long-standing contract this
+ * module's callers rely on.
+ */
+export function hopsFromPayer(network: Network, payer: number): Map<number, number> {
+	const hops = hopsFromSources(network, [payer])
+	if (!hops.has(payer)) {
+		hops.set(payer, 0) // an out-of-range payer is not seeded by hopsFromSources; preserve the {payer: 0} contract
 	}
 	return hops
 }

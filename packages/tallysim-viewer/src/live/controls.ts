@@ -53,6 +53,8 @@ import type { ReplayRouteSource } from '../replay/controls.js'
 import type { InspectorFaultController } from '../replay/inspector-view.js'
 import type { GraphView } from '../graph/render.js'
 import type { Palette } from '../app/theme.js'
+import { reconstructRoute } from '../replay/routes.js'
+import { harmByHop, voidReasonSentence } from '../core/outcome-detail.js'
 
 /**
  * What the live-run panel needs from the shell. The shell owns the graph view and the replay panel; the panel owns
@@ -223,6 +225,49 @@ function costRow(label: string, value: string): HTMLDivElement {
 /** The found-path letter for a discovery index (A, B, C…; `#N` past 26). */
 function letterFor(index: number): string {
 	return index >= 0 && index < 26 ? String.fromCharCode(65 + index) : `#${index}`
+}
+
+/**
+ * The distinct route-member entity ids of the faulted attempt's chosen plan, reconstructed the same way
+ * `replay/controls.ts`'s `currentIsolate` does: the chosen plan's link-nonces → node path via the
+ * de-anonymiser. Empty when there is no chosen plan, or the pieces to decode it (deanon / sessionCode / a
+ * plan at that index) are absent, or the path fails to decode — the caller then renders no harm figure.
+ */
+function faultedRouteMembers(state: ServiceSessionState): number[] {
+	const { payment, deanon, sessionCode } = state
+	if (deanon === undefined || sessionCode === undefined || payment.chosenPlanIndex === undefined) {
+		return []
+	}
+	const inputs = state.routeSource.routesForSession(sessionCode)
+	if (inputs === undefined || payment.chosenPlanIndex < 0 || payment.chosenPlanIndex >= inputs.length) {
+		return []
+	}
+	const route = reconstructRoute(deanon, sessionCode, inputs[payment.chosenPlanIndex])
+	if (route.kind !== 'path' && route.kind !== 'loop') {
+		return []
+	}
+	return [...new Set(route.nodes)] // distinct entities (a loop repeats its origin; count it once)
+}
+
+/**
+ * The hop-0 seeds for harm-by-hop: every injected fault's target resolved to entity id(s). An entity fault
+ * seeds its entity; a tally fault seeds **both** endpoints of that tally (both sit on the faulted link, hop 0).
+ * An out-of-range tally index is skipped defensively.
+ */
+function faultSeedsOf(state: ServiceSessionState): number[] {
+	const seeds: number[] = []
+	const tallies = state.network?.tallies
+	for (const fault of state.faults) {
+		if ('entity' in fault.target) {
+			seeds.push(fault.target.entity)
+		} else if (tallies !== undefined) {
+			const tally = tallies[fault.target.tally]
+			if (tally !== undefined) {
+				seeds.push(tally.stock, tally.foil)
+			}
+		}
+	}
+	return seeds
 }
 
 /** Read a numeric input, falling back when blank / not a number (populated fields, so the fallback is rare). */
@@ -963,10 +1008,11 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 				return `Committed${which}.`
 			}
 			case 'void': {
-				return `Voided${which}${p.reason !== undefined ? ` — ${p.reason}` : ''}.`
+				// `p.reason` is a VoidReason CODE (state-query.ts), not a sentence — put it in plain words.
+				return `Voided${which} — ${voidReasonSentence(p.reason)}.`
 			}
 			case 'pending': {
-				return `Unsettled${which}${p.reason !== undefined ? ` — ${p.reason}` : ''}.`
+				return `Unsettled${which} — ${voidReasonSentence(p.reason)}.`
 			}
 			default: {
 				return 'Settling…'
@@ -993,12 +1039,47 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 				stepArea.append(costRow('time to settle', `${Math.round(m.lift.timeToSettleMs)} ms`))
 			}
 			stepArea.append(costRow('consensus messages', String(m.lift.messages)))
-			stepArea.append(costRow('cooperating members', `${m.lift.cooperatingCommitted} / ${m.lift.cooperatingMembers}`))
+			// "members settled", NOT a per-tally records breakdown: this is the route-member completion count
+			// (`cooperatingCommitted` of `cooperatingMembers`); the live answer carries no per-tally settled/pending
+			// figure, so the label names members to avoid reading it as tallies.
+			stepArea.append(costRow('members settled', `${m.lift.cooperatingCommitted} of ${m.lift.cooperatingMembers}`))
 			if (m.lift.creditHeldMs !== undefined) {
 				stepArea.append(costRow('credit held', `${Math.round(m.lift.creditHeldMs)} ms`))
 			}
 		}
+		if (state.faults.length > 0) {
+			appendHarmByHop(state)
+		}
 		appendNewPayment('New payment')
+	}
+
+	/**
+	 * The step-5 "Harm by distance" block, shown only on a settled **faulted** run (ux.md § Step 5). It measures
+	 * the chosen route's members by hop distance from the injected fault(s) and marks the lift-containment
+	 * pass/fail — route members by hop plus the completion shortfall, **not** a per-entity value lost (the live
+	 * answer carries none). Kept out of the no-fault path entirely.
+	 */
+	function appendHarmByHop(state: ServiceSessionState): void {
+		const lift = state.metrics?.lift
+		if (lift === undefined || state.network === undefined) {
+			return // no settlement metrics (e.g. a fault removed the chosen path) ⇒ nothing to measure
+		}
+		const routeMembers = faultedRouteMembers(state)
+		const faultSeeds = faultSeedsOf(state)
+		if (routeMembers.length === 0 || faultSeeds.length === 0) {
+			return // cannot place the route or the fault on the graph ⇒ do not fabricate a harm figure
+		}
+		// NOTE: hopsFromSources BFS runs once here, on the settled faulted path only — never per frame — so the
+		// cost is fine even on the 2,000-entity sample (the step-2 oracle max-flow has the same once-per-end property).
+		const stranded = Math.max(0, lift.cooperatingMembers - lift.cooperatingCommitted)
+		const harm = harmByHop({ network: state.network, faultSeeds, routeMembers, stranded })
+		stepArea.append(sectionLabel('Harm by distance'))
+		stepArea.append(noteLine('Route members by hops from the fault, plus the settlement shortfall — not a per-entity value lost.'))
+		stepArea.append(costRow('at the fault (hop 0)', String(harm.buckets.hop0)))
+		stepArea.append(costRow('direct partners (hop 1)', String(harm.buckets.hop1)))
+		stepArea.append(costRow('two or more hops (hop 2+)', String(harm.buckets.hop2plus)))
+		stepArea.append(costRow('members not settled', String(harm.stranded)))
+		stepArea.append(noteLine(`${harm.contained ? '✓' : '✗'} no harm beyond the fault's direct partners (hop 2+)`))
 	}
 
 	// ── UI state (buttons / primary / connection-driven disable) ──

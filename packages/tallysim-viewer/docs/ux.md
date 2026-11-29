@@ -227,7 +227,7 @@ The record's own flow is the moving dot: the user sees which entity holds the de
 - One line: **Committed** / **Voided: entity 9 refused to promise** / **Unsettled: voters could not be reached**. Reasons are plain sentences, one per protocol reason.
 - Cost: time from request to settlement, messages, signatures, entities reached, credit held and for how long.
 - Records: tallies settled vs left pending; for each pending tally, whether a cooperating partner could have completed it.
-- If a fault was injected: harm by hop distance from the faulty entity (0, 1, 2+), with a pass or fail mark for "no harm at 2+".
+- If a fault was injected: harm by hop distance from the fault (0, 1, 2+) — counted as route members at each hop plus the settlement shortfall (members that did not reach commit), **not** a per-entity value lost, which the live answer does not carry — with a pass or fail mark for "no harm beyond the fault's direct partners (hop 2+)".
 - Buttons: **Save output**, **Run again**, **New payment** (primary).
 
 ### Stepping
@@ -447,7 +447,7 @@ Tags: **[now]** builds on today's traces and in-browser engine. **[sim: X]** nee
 1. **Merge** the live-run form into "Build a network" (step-1 World block, Plain network row, settings under More) and One payment step 1 (click to pick payer and recipient, amount).
 2. Step 3 lists every found path with exact shape; select, preview, **Proceed with** the chosen one. [sim: small: proceed with a caller-chosen path instead of the payer's own choice]
 3. Run settlement live through the simulation service and stream it, so steps 4 and 5 work without a file.
-4. Step 5 outcome with void reasons in words and cost figures; the whole-network check for "no path found" (run in the browser on the loaded network).
+4. Step 5 outcome with void reasons in words and cost figures; the whole-network check for "no path found" (run in the browser on the loaded network); and, when a fault was injected, harm by hop distance from the fault with the containment pass/fail.
 5. Save > Output and Save > Network for a live run; *Run it live* from a recorded output.
 6. Faults chosen **before Search or before Proceed** on a named entity or tally (offline, refuse, cut link, slow link, vote void). [sim: small: per-entity fault list rather than fractions]
 
@@ -470,7 +470,7 @@ Tags: **[now]** builds on today's traces and in-browser engine. **[sim: X]** nee
 1. Forward step past the newest event runs the world one message.
 2. Inject or remove a fault at the current step; replay from its marker; fault list and timeline markers.
 3. The remaining behaviours (stop relaying, vanish until after the deadline, sign both ways, forged records, flooding, false capacity).
-4. Harm by hop distance in step 5.
+4. Harm by hop distance in step 5 for faults injected **mid-run** (the before-Search / before-Proceed fault subset already shows it in phase 2, measured as route members by hop plus the settlement shortfall).
 5. Off-path voters drawn with nominator links (needs them in the lift data).
 
 ### Phase 6: long run [sim: long-run trading]

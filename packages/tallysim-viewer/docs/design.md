@@ -813,6 +813,31 @@ network and derives a coarse phase from it; a payment already running under anot
 here (the World's playback cursor is global and the snapshot carries no recorded trace), so the panel asks the
 user to start a New payment instead.
 
+### Browser-side outcome checks (oracle + harm by hop)
+
+Two step-level explanations are computed **in the browser on the loaded network** (never a service round-trip),
+each **once per outcome / search end, on the relevant path only** — never per frame:
+
+- **The no-route oracle check** (`core/oracle-check.ts`, step 2). When a search ends finding no usable route,
+  `checkNoRoute` runs `tallysim`'s whole-graph `Oracle` (a bounded BFS + Edmonds–Karp max-flow) against the
+  loaded network and returns one plain sentence: a route exists but deeper than the search looked, no route can
+  carry the amount, or the network could have carried it (so the live search or an active fault — not the
+  network — blocked it). The viewer already holds the network, so this is a local check.
+- **Harm by hop** (`core/outcome-detail.ts`, step 5, faulted runs only). When a payment settled with a fault
+  injected, `harmByHop` buckets the chosen route's members by hop distance from the fault(s) (a multi-seed BFS,
+  `hopsFromSources`) into 0 / 1 / 2+, and marks the lift-containment pass/fail: a byzantine actor can only alter
+  the ledgers of entities it shares a tally with — its direct partners, hop ≤ 1 (principle 5) — so any
+  un-completed member must lie within hop ≤ 1 for containment to hold. It measures reach (route members by hop)
+  plus the completion shortfall (`cooperatingMembers − cooperatingCommitted`), **not** a per-entity value lost —
+  the live answer carries no such figure. Step 5 also words the void reason plainly (`voidReasonSentence`)
+  instead of printing the raw `VoidReason` code.
+
+Both are pure `core/` modules (unit-tested headless); the live panel (`controls.ts`) only wires them. The
+fault **re-run** that precedes these — injecting or removing a fault re-runs the attempt under a fresh trace —
+resets the run-derived index/deanon/routes via `service-session.ts`'s `resetAttempt` on the
+`injectFault`/`removeFault` applied frame (the `tallysim-viewer-live-fault-controls` adapter reset), so the
+follow-up `run` rebuilds a clean index before either check reads it.
+
 ## Sweeps view (`src/sweeps/`)
 
 The sweeps view charts a **parameter sweep**: one measured outcome against one varied parameter, one line per
