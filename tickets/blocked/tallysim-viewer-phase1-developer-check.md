@@ -1,5 +1,5 @@
-----
 description: Hands-on check that phase 1 of the tally-network viewer works end to end before it's called done.
+prereq: feat-tallysim-sample-trace-event-times
 files: packages/tallysim-viewer/docs/ux.md, packages/tallysim-viewer/src/app/shell.ts
 ----
 

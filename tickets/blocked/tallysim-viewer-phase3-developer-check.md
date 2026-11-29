@@ -1,4 +1,3 @@
-----
 description: Hands-on check that the large-network tools in the tally-network viewer — Focus, Filter, level-of-detail and the magnifying lens — work on a 2,000-entity network before phase 3 is called done.
 prereq: tallysim-viewer-focus, tallysim-viewer-filter, tallysim-viewer-level-of-detail, tallysim-viewer-lens
 files: packages/tallysim-viewer/docs/ux.md, packages/tallysim-viewer/src/app/shell.ts

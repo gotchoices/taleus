@@ -1,4 +1,3 @@
-----
 description: Make the app actually create, find, and keep up to date each user's private portfolio store when the app runs — the runtime plumbing around the portfolio, which can't be built until the app itself exists.
 files: docs/architecture.md, packages/taleus-core/schema/portfolio.qsql
 ----

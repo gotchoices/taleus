@@ -1,4 +1,3 @@
-----
 description: Let one running simulation server hold several independent tally-network simulations at once, so multiple AI agents can each drive their own without stepping on each other, instead of today's one-simulation-per-process limit.
 files: packages/tallysim-server/src/world-host.ts, packages/tallysim-server/src/mcp-server.ts, packages/tallysim-server/src/bin.ts
 ----

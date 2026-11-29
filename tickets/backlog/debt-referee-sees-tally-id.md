@@ -1,4 +1,3 @@
-----
 description: The referee who finalizes a lift currently has to sign over each tally's real identifier, so it learns which tallies took part, which the rest of the lift protocol is careful to hide.
 files: packages/taleus-core/schema/draft1.qsql, packages/taleus-core/src/lift/digest.ts, packages/taleus-core/src/lift/referee.ts, docs/architecture.md
 ----
