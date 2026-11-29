@@ -1369,9 +1369,12 @@ dispatched command (and an `error` when `!ok`). Entities are addressed by intege
 - **`discover`** — build the sim (consensus on, origin self-voting) and run route discovery to idle, recording
   the ordered discovery trace; returns `found` + the plan count. Circular discovery is the graph-built stand-in
   (`buildCircularOutcome`) until real clearing discovery lands (`feat-tallysim-clearing-discovery`).
-- **`listPlans`** — each found plan's **capacity** (min negotiated forward capacity over its hops — omitted for a
-  circular plan, whose links carry no terms), **hop count**, and **voters** (its folded `['V']` members), read
-  from the plan itself, never a whole-graph lookup. Index order is discovery order — what `proceed` addresses.
+- **`listPlans`** — each found plan's **path** (its ordered link **nonces**, which a client walks through a
+  de-anonymiser to recover the exact node route the viewer draws), **terms** (the per-hop negotiated intents,
+  index-aligned to `path`, carried opaquely so a client can rebuild full route inputs), **capacity** (min
+  negotiated forward capacity over its hops — omitted for a circular plan, whose links carry no terms), **hop
+  count**, and **voters** (its folded `['V']` members), read from the plan itself, never a whole-graph lookup.
+  Index order is discovery order — what `proceed` addresses.
 - **`proceed`** `{ planIndex? }` — settle the **caller-chosen** plan (omit `planIndex` ⇒ the originator's
   `shortest` policy pick), booking a commit into the per-node ledgers + projecting capacity exactly as the
   consensus sweep runner does. An empty-plan outcome is skipped (`outcome: 'skipped'`, lift left unset). Settles
@@ -1388,7 +1391,10 @@ makes 8.22's "inject a fault at step N = re-run from the start with the fault at
 
 - **`query`** `{ what, id? }` — read the **completed internal run's** authoritative state: `entity` → a node's
   own ledger balances; `tally` → a tally's balance + directed capacities; `payment` → found / chosen plan /
-  `commit|void|pending` + reason; `metrics` → `analyzeQuery` / `analyzeLift` for the attempt. Stepping produces
+  `commit|void|pending` + reason; `metrics` → `analyzeQuery` / `analyzeLift` for the attempt; `network` → the
+  installed network in its serialised form (the same bytes `snapshot` / `save` hold, absent before any
+  `generate` / `load`), so a client that attaches after installing a network can read it back to draw without
+  reconnecting for a fresh snapshot. Stepping produces
   **no** intermediate authoritative ledger states — the cursor is presentation only, and the numbers `query`
   returns are end-of-run. (A future mid-lift-pause mode is out of scope; the re-run model makes it unnecessary.)
 - **`save`** `{ what }` — return the recorded NDJSON trace and/or the metrics JSON as **bytes**; the host writes

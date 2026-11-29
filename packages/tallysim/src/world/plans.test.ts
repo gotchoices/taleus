@@ -1,15 +1,14 @@
 /**
  * The {@link summarizePlans} tests: each summary's `path` (ordered link nonces) and `terms` (per-hop intents),
  * exercised over real discovery output and the circular (self-payment) stand-in. The load-bearing property is
- * that the `path` nonces a client receives walk back — through the same `makeNonce(sessionCode, linkId)` a
- * de-anonymiser recomputes — to a contiguous node path from the originator, exactly as the viewer draws it.
+ * that the `path` nonces a client receives are the plan's own nonces verbatim, and that those nonces walk back —
+ * through the in-package {@link reconstructRoute} decoder (the same `makeNonce(sessionCode, linkId)` inversion a
+ * client's de-anonymiser performs) — to a contiguous node path from the originator, exactly as the viewer draws.
  */
 
-import { makeNonce } from 'tallynet'
 import { FORMAT_VERSION, type Network, type Tally } from '../model.js'
 import { buildSimNetwork, runQuery } from '../sim/harness.js'
-import { linkIdForTally } from '../sim/naming.js'
-import { buildCircularOutcome } from '../sim/route.js'
+import { buildCircularOutcome, reconstructRoute } from '../sim/route.js'
 import { summarizePlans } from './plans.js'
 
 /** A tally between two entities, square (balance 0) with equal credit limits in both directions. */
@@ -32,37 +31,8 @@ function triangle(): Network {
 	return net(3, [tally(0, 1), tally(1, 2), tally(2, 0)])
 }
 
-/**
- * Walk a plan's ordered link nonces from `from`, returning the node (entity id) sequence — the de-anonymiser's
- * job, replicated inline so this stays in `tallysim` (the viewer's `createDeanonymiser` lives downstream). The
- * reverse map is `makeNonce(sessionCode, linkIdForTally(i)) → i` for every tally; a nonce that does not resolve
- * or a non-contiguous step (a tally not incident to the current node) yields `undefined`.
- */
-function walkPath(network: Network, sessionCode: string, from: number, path: string[]): number[] | undefined {
-	const nonceToTally = new Map<string, number>()
-	for (let i = 0; i < network.tallies.length; i++) {
-		nonceToTally.set(makeNonce(sessionCode, linkIdForTally(i)), i)
-	}
-	const nodes = [from]
-	let current = from
-	for (const nonce of path) {
-		const resolved = nonceToTally.get(nonce)
-		if (resolved === undefined) {
-			return undefined
-		}
-		const { stock, foil } = network.tallies[resolved]
-		const next = stock === current ? foil : foil === current ? stock : undefined
-		if (next === undefined) {
-			return undefined
-		}
-		nodes.push(next)
-		current = next
-	}
-	return nodes
-}
-
 describe('summarizePlans — the plan path', () => {
-	it('carries each plan\'s ordered link nonces, which walk to a contiguous node path from the originator', async () => {
+	it('carries each plan\'s ordered link nonces verbatim, which reconstruct to a contiguous node path from the originator', async () => {
 		const network = diamond()
 		const sim = buildSimNetwork(network, {}, 0)
 		const outcome = await runQuery(sim, { from: 0, to: 3, amount: 10, depth: 4 })
@@ -70,16 +40,17 @@ describe('summarizePlans — the plan path', () => {
 
 		const summaries = summarizePlans(outcome.plans)
 		expect(summaries).toHaveLength(2)
-		for (const summary of summaries) {
-			// path is index-aligned to the hops, and every nonce resolves.
+		summaries.forEach((summary, i) => {
+			const plan = outcome.plans[i]
+			// The summary ships the plan's own link nonces, index-aligned to the hops.
+			expect(summary.path).toEqual(plan.path.map((link) => link.nonce))
 			expect(summary.path).toHaveLength(summary.hops)
-			const walked = walkPath(network, outcome.sessionCode, 0, summary.path)
-			// A contiguous route A(0) → … → D(3): length hops + 1, origin 0, terminus 3.
-			expect(walked).toBeDefined()
-			expect(walked).toHaveLength(summary.hops + 1)
-			expect(walked?.[0]).toBe(0)
-			expect(walked?.[walked.length - 1]).toBe(3)
-		}
+			// Those nonces reconstruct — via the in-package decoder — to a contiguous A(0) → … → D(3) route.
+			const { route } = reconstructRoute(network, outcome.sessionCode, 0, plan)
+			expect(route).toHaveLength(summary.hops + 1)
+			expect(route[0]).toBe(0)
+			expect(route[route.length - 1]).toBe(3)
+		})
 	})
 
 	it('carries per-hop terms index-aligned to the path, all finite (unlimited ⇒ MAX_SAFE_INTEGER, never Infinity)', async () => {
@@ -110,15 +81,16 @@ describe('summarizePlans — the plan path', () => {
 		const sessionCode = 'session-ring'
 		const outcome = buildCircularOutcome(network, sessionCode, 0)
 		expect(outcome).toBeDefined()
+		const plans = outcome?.plans ?? []
 
-		const summaries = summarizePlans(outcome?.plans ?? [])
+		const summaries = summarizePlans(plans)
 		expect(summaries).toHaveLength(1)
 		const loop = summaries[0]
-		// The loop's nonces walk back to a closed cycle through the origin (first === last === 0).
-		const walked = walkPath(network, sessionCode, 0, loop.path)
-		expect(walked).toBeDefined()
-		expect(walked?.[0]).toBe(0)
-		expect(walked?.[walked.length - 1]).toBe(0)
+		// The summary ships the loop's own nonces, which reconstruct to a closed cycle through the origin.
+		expect(loop.path).toEqual(plans[0].path.map((link) => link.nonce))
+		const { route } = reconstructRoute(network, sessionCode, 0, plans[0])
+		expect(route[0]).toBe(0)
+		expect(route[route.length - 1]).toBe(0)
 		// Every hop's terms are the empty intents — a circular plan negotiates no 'L', and capacity is omitted.
 		expect(loop.terms).toHaveLength(loop.hops)
 		for (const hopTerms of loop.terms) {

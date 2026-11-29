@@ -47,11 +47,11 @@ snake_case tool names map to the camelCase `World` command discriminants. All to
 | `load` | install a pre-built network — inline `network`, or a `path` to a serialised-network file (within the root) |
 | `start_payment` | start one attempt (`from`, `to`, `amount`, `depth`, optional `shape: linear\|circular`) |
 | `discover` | run route discovery on the current attempt; returns `{ found, planCount }` |
-| `list_plans` | the found plans (capacity / hops / voters), in discovery order |
+| `list_plans` | the found plans (path / terms / capacity / hops / voters), in discovery order |
 | `proceed` | settle a plan (omit `planIndex` ⇒ the shortest-plan default; or pass one from `list_plans`) |
 | `step` | advance the recorded-trace playback cursor by `event` or `phase` |
 | `run` | advance the cursor to the end of the recorded trace |
-| `query` | read end-of-run state: `entity`/`tally` (needs `id`), `payment`, `metrics` |
+| `query` | read end-of-run state: `entity`/`tally` (needs `id`), `payment`, `metrics`, `network` (the installed serialised network, absent before any generate/load) |
 | `save` | write the trace and/or metrics to the out dir; see the 64 KiB rule below |
 | `inject_fault` | inject a timed fault (`target`, `kind`, `fromTime`) and re-run the attempt; returns a `faultId` |
 | `remove_fault` | remove a fault by `faultId` and re-run the attempt without it |
@@ -67,7 +67,7 @@ input is auto-rejected by the SDK at the boundary (surfaced as an `isError` resu
 load { network: <diamond> }                         → ok, setup: { entityCount: 4, tallyCount: 4 }
 start_payment { from: 0, to: 3, amount: 10, depth: 4 } → ok
 discover                                             → discovered: { found: true, planCount: 2 }
-list_plans                                           → plans: [ { index:0, hops:2, capacity:100, voters:[0] }, … ]
+list_plans                                           → plans: [ { index:0, hops:2, path:["…","…"], terms:[{…},{…}], capacity:100, voters:[0] }, … ]
 inject_fault { target:{entity:2}, kind:'refuse', fromTime:0 } → faultId: "f0"
 proceed { planIndex: 1 }                             → settled: { planIndex:1, outcome:'void' }
 query { what:'payment' }                             → answer: { outcome:'void', reason:'refused-promise' }
