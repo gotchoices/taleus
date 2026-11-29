@@ -69,7 +69,8 @@ export function isImportantNode(id: number, sets: ImportantNodeSets): boolean {
 /**
  * Whether message dots should degrade to tally **colour changes only** at the current in-flight count (ux.md: above
  * 200 simultaneous messages). `true` once `simultaneousMessages` exceeds `cap`. **Forward-looking:** the viewer has
- * no per-message dot animation yet (phase-1 traces are static end-states; live stepping is phase 5), so this policy
+ * no per-message dot animation yet (the payment unfolds through timed tally colour changes; live per-message
+ * stepping is phase 5), so this policy
  * is wired but dormant — see the NOTE at its would-be draw site in the replay tier.
  */
 export function dotsAsColourOnly(simultaneousMessages: number, cap = 200): boolean {

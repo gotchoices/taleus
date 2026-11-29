@@ -276,8 +276,8 @@ of `core/focus.ts` / `core/filter.ts`); only the raw sigma thresholds live in `r
   still applies to every mark; `offline`/`slow` rings (whole conditioned sets, not important) still degrade with
   labels.
 - **Message dots (dormant).** `dotsAsColourOnly(count, cap = 200)` is the policy for ux.md's "above 200 simultaneous
-  messages, draw the tally colour change only". There is **no per-message dot animation yet** (phase-1 traces are
-  static end-states; live stepping is phase 5), so the function is wired + tested but has no caller; a `NOTE:` in
+  messages, draw the tally colour change only". There is **no per-message dot animation yet** (the payment unfolds
+  through timed tally colour changes; live per-message stepping is phase 5), so the function is wired + tested but has no caller; a `NOTE:` in
   `paint.ts` marks the future dot-draw site. The rule activates with phase-5 live stepping.
 
 ### Lens (fisheye magnifier)

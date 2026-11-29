@@ -343,8 +343,9 @@ function spreadOverlay(input: PaintInput): ReplayOverlay {
 
 	const prunedTallies = new Set(active.pruned.map((p) => p.tally))
 
-	// NOTE: message dots are not drawn yet — phase-1 traces are static end-states and live per-message stepping is
-	// phase 5 (see docs/ux.md § First use). When a dot layer lands, gate it with `dotsAsColourOnly(count)` from
+	// NOTE: per-message dots are not drawn yet — the payment unfolds through timed tally colour changes, but the
+	// per-message dot layer (live per-message stepping) is phase 5 (see docs/ux.md § First use). When a dot layer
+	// lands, gate it with `dotsAsColourOnly(count)` from
 	// `core/lod.ts`: above the cap (200 simultaneous messages), show the tally colour change only, no per-message dot
 	// (ux.md § Large networks item 4). The policy function is wired + tested now so the rule is a one-call hook then.
 
