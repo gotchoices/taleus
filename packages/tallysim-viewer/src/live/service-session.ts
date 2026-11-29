@@ -348,6 +348,10 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 	}
 
 	function receiveApplied(result: AppliedResult): void {
+		// NOTE: every applied command is logged here, including a doomed one (`!result.ok`, e.g. proceed-before-discover).
+		// The Activity strip is a record of commands *issued*, not outcomes — a failed `proceed` reads "you: settle" like
+		// a successful one (outcomes live in the step-area Outcome line + the bottom-bar protocol log). Fine while the
+		// viewer auto-drives its own sequence (failures are rare); if ad-hoc failing commands become common, tag the line.
 		activity = [...activity, { seq: result.seq, issuer: result.issuer, cmd: result.cmd }]
 		if (!result.ok) {
 			// A schema-valid but doomed command (proceed-before-discover, a bad route) — a step error, never a hang.
