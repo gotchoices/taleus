@@ -34,6 +34,7 @@ import {
 	buildTraceHeader,
 	compileConditions,
 	networkFromSerialized,
+	serializeTraceLine,
 	type CompiledConditions,
 	type Command,
 	type Issuer,
@@ -52,16 +53,16 @@ import {
 } from 'tallysim'
 import type { TraceEvent } from 'tallynet'
 import { createDeanonymiser, type Deanonymiser } from '../core/deanonymise.js'
-import { createTraceIndex, type TraceIndexBuilder } from '../core/trace-index.js'
+import { createTraceIndex, type TraceIndex, type TraceIndexBuilder } from '../core/trace-index.js'
 import type { RouteInput } from '../replay/routes.js'
 import type { ReplayRouteSource } from '../replay/controls.js'
 import type { AppliedResult, ConnectionState } from './service-client.js'
 
 /**
  * The viewer's bundled provenance versions, stamped into the trace header. Provenance only — `parseTrace`
- * validates the trace-format envelope, never these — so they record which viewer build produced the run. Copied
- * from the retired worker's `sim-run.ts` (removed in 8.45), so the live-service header shape matches a `tallysim
- * trace` of the same seeds. Keep in step with the bundled `tallysim`/`tallynet` versions if exact provenance is wanted.
+ * validates the trace-format envelope, never these — so they record which viewer build produced the run. They
+ * match the header shape a `tallysim trace` of the same seeds writes. Keep in step with the bundled
+ * `tallysim`/`tallynet` versions if exact provenance is wanted.
  */
 export const VIEWER_VERSIONS = { tallysimVersion: '0.1.0', tallynetVersion: '0.1.0' }
 
@@ -185,6 +186,29 @@ export interface ServiceSession {
 /** The nominal single-query payment workload the header embeds (see `build-scenario.ts` on why it is nominal). */
 function nominalWorkload(amount: number, depth: number): WorkloadSpec {
 	return { kind: 'payment', queries: 1, amount: { dist: 'constant', params: { value: amount } }, depth, seed: 0 }
+}
+
+/**
+ * Reconstruct a byte-compatible NDJSON trace (header + network snapshot + events) from an accumulated live run —
+ * the Save ▸ Output source. The ws `applied` frame for a `save` strips the trace bytes to presence booleans, so
+ * the browser cannot fetch the trace back; it rebuilds it from what the adapter already holds (the lazily-minted
+ * {@link TraceIndex} and the authoritative {@link SerializedNetwork} bytes). The lines match the CLI's writer:
+ * {@link TraceHeader}, then one `network` line (the kept snapshot **verbatim** — authoritative server bytes that
+ * round-trip exactly, incl. the `Infinity ↔ null` encoding), then one `event` line per recorded event in time
+ * order. Each line (the last too) ends with `\n`, as the CLI writes. Pure: no DOM, unit-testable.
+ */
+export function reconstructTraceText(index: TraceIndex, serializedNetwork: SerializedNetwork): string {
+	const lines = [
+		serializeTraceLine(index.header),
+		serializeTraceLine({ kind: 'network', network: serializedNetwork }),
+		...index.allEvents().map((event) => serializeTraceLine({ kind: 'event', event })),
+	]
+	return lines.map((line) => `${line}\n`).join('')
+}
+
+/** Reconstruct the one-line `network` NDJSON (Save ▸ Network) from the held snapshot bytes, verbatim. Pure. */
+export function reconstructNetworkText(serializedNetwork: SerializedNetwork): string {
+	return `${serializeTraceLine({ kind: 'network', network: serializedNetwork })}\n`
 }
 
 /**

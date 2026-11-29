@@ -15,9 +15,11 @@ import {
 	type CommandResult,
 	type Issuer,
 	type Network,
+	type SerializedNetwork,
 	type Tally,
 } from 'tallysim'
-import { activityLine, createServiceSession, type ServiceSession } from './service-session.js'
+import { activityLine, createServiceSession, reconstructNetworkText, reconstructTraceText, type ServiceSession } from './service-session.js'
+import { indexTrace, type TraceIndex } from '../core/trace-index.js'
 import type { AppliedResult } from './service-client.js'
 
 const VERSIONS = { tallysimVersion: 't', tallynetVersion: 't' }
@@ -182,6 +184,53 @@ describe('createServiceSession — found routes + settlement (load diamond)', ()
 		// A fresh attempt (startPayment) clears the stale cost reading.
 		await h.drive(DIAMOND_PAYMENT)
 		expect(h.session.state().metrics).toBeUndefined()
+	})
+})
+
+describe('createServiceSession — reconstructed saveables (8.45 Save ▸ Output / Network)', () => {
+	it('round-trips a reconstructed trace back to the same events, network and header', async () => {
+		const h = makeHarness()
+		h.session.setConnection('connected')
+		h.session.receiveSnapshot(h.world.snapshot())
+
+		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
+		await h.drive(DIAMOND_PAYMENT)
+		await h.drive({ cmd: 'discover' })
+		await h.drive({ cmd: 'listPlans' })
+		await h.drive({ cmd: 'proceed', planIndex: 0 })
+		await h.drive({ cmd: 'run' })
+
+		const state = h.session.state()
+		const index = state.index as TraceIndex
+		const serializedNetwork = state.serializedNetwork as SerializedNetwork
+		expect(index).toBeDefined()
+		expect(serializedNetwork).toBeDefined()
+		expect(index.allEvents().length).toBeGreaterThan(0)
+
+		const text = reconstructTraceText(index, serializedNetwork)
+		// NDJSON: every line, the last one included, ends with a newline (the CLI writer's shape).
+		expect(text.endsWith('\n')).toBe(true)
+
+		// Reloading the reconstructed trace rebuilds the identical run.
+		const rebuilt = indexTrace(text.split('\n'))
+		expect(rebuilt.allEvents()).toEqual(index.allEvents())
+		expect(networkToSerialized(rebuilt.network)).toEqual(serializedNetwork)
+		expect(rebuilt.header).toEqual(index.header)
+	})
+
+	it('reconstructs a lone `network` NDJSON line (Save ▸ Network)', async () => {
+		const h = makeHarness()
+		h.session.setConnection('connected')
+		h.session.receiveSnapshot(h.world.snapshot())
+		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
+
+		const serializedNetwork = h.session.state().serializedNetwork as SerializedNetwork
+		const netText = reconstructNetworkText(serializedNetwork)
+		const lines = netText.split('\n').filter((line) => line.trim() !== '')
+		expect(lines).toHaveLength(1)
+		const parsed = JSON.parse(lines[0]) as { kind: string; network: SerializedNetwork }
+		expect(parsed.kind).toBe('network')
+		expect(parsed.network).toEqual(serializedNetwork)
 	})
 })
 

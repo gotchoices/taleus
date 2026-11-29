@@ -14,7 +14,7 @@ This document is the canonical design and grows one ticket at a time. It current
 world name + `Recorded` badge, Open/Save menus, the `One payment | Long run | Experiments` mode tabs, Help and
 theme — over a five-region graph layout and a separate Experiments layout), the **replay tier** (the transport
 that plays a payment search across the graph), the **sweeps view** (parameter-sweep charts), the **live-run
-tier** (generate + search a network in the browser), and the settled **stack decision**.
+tier** (generate + search a network through a local simulation service), and the settled **stack decision**.
 
 Read first: [`packages/tallysim/docs/design.md`](../../tallysim/docs/design.md) (the simulator whose output
 this viewer reads — especially its *Trace & replay format* and *Discovery simulation* sections) and
@@ -693,10 +693,7 @@ each plan's link-nonce path directly.
 | Module | Responsibility | Tested |
 |---|---|---|
 | `build-scenario.ts` | Pure form-values → `SimScenario` + `QuerySpec` translation (the nominal single-query workload, the fixed run seed). | jest |
-| `sim-run.ts` | Pure per-run core: build the trace `header` for a minted session code; map found `QueryOutcome.plans` → `RouteInput`s. | jest |
-| `sim-protocol.ts` | The type-only `postMessage` contract between the worker and the panel. | — |
-| `sim-worker.ts` | The Web Worker: generate the network, run the discovery search, stream the trace envelope back. | build + manual |
-| `controls.ts` | The panel (the form + the generate → pick → search → paths → proceed → settle flow, driven **through the simulation service** via the `service-client`/`service-session` adapter). Also renders the **Activity** strip — the adapter's issuer-tagged `activity` as "you / agent / cli" command lines in `seq` order (`activityLine` from `service-session.ts`). Browser-only. | build + manual |
+| `controls.ts` | The panel (the form + the generate → pick → search → paths → proceed → settle flow, driven **through the simulation service** via the `service-client`/`service-session` adapter). Also renders the **Activity** strip — the adapter's issuer-tagged `activity` as "you / agent / cli" command lines in `seq` order (`activityLine` from `service-session.ts`) — and wires Save ▸ Output / Save ▸ Network off the derived state. Browser-only. | build + manual |
 | `service-client.ts` | Thin browser `WebSocket` wrapper over the `tallysim-server` frame protocol: connect/send/close, a `disconnected→connecting→connected` state machine, one reconnect, and the `?service=`/`localStorage`/default URL resolution (`DEFAULT_SERVICE_PORT`). | build + manual |
 | `service-session.ts` | The pure live-service adapter: hold the network, mint the trace header/index lazily from the first streamed event's session code, stream events into the index, build the found-route source, and expose issuer-tagged derived UI state. | jest |
 
@@ -730,8 +727,7 @@ adapter folds into the derived state), the panel is a small phase machine — `i
   `done`). **New payment** clears back to `ready`.
 
 Because the replay controller reads the index once at mount, the panel mounts **after** the discovery run and
-**re-mounts after** the settlement run (the single clock animates; no second clock is ever opened). The in-browser
-worker path (below) is retained but unused by this flow; 8.45 removes it once the service path is proven.
+**re-mounts after** the settlement run (the single clock animates; no second clock is ever opened).
 
 **The Activity strip (who drove each command).** The adapter tags every applied command with its issuer
 (`viewer` | `agent` | `cli`) in `ServiceSessionState.activity`. The panel renders these as a labelled **Activity**
@@ -758,40 +754,23 @@ unbuilt and the disabled replay panel shows. The service `generate` also carries
 network's events cluster near `t = 0` (a near-instant spread); the deferred fix is
 `feat-tallysim-service-generate-conditions`.
 
-### Generate and discover in a worker
-
-Generation (a settled graph + layout) and the discovery search are expensive and must not freeze the page, so
-both run in a module Web Worker (`sim-worker.ts`). Only two things cross back to the main thread: the **network
-snapshot** (drawn once) and the **streamed trace events** (one per `postMessage`, in time order). The in-worker
-engine is the *same* platform-neutral `tallysim` core + `tallynet` the CLI records with — no server, no Node —
-so a live run behaves exactly as a recorded one. The contract is **one run at a time** (no run-correlation id):
-the panel drives each run to its `done`/`error` before issuing the next.
-
-Two phases share one kept network: `generate` materialises it once (kept read-only in worker scope), and each
-`run` builds a fresh `buildSimNetwork` over it and searches the one picked payment. A fresh `buildSimNetwork`
-per run restarts the session-code RNG at its fixed seed, so a single-query live run byte-matches a
-`tallysim trace` single-query trace of the same seeds — the cleanest reading of *same params + seed ⇒
-byte-identical trace*.
-
-### Header from the first event (determinism note)
-
-A trace header lists the query's session code, but the code is minted *inside* `discover()` and is not knowable
-synchronously. Unlike the Node CLI (which reruns to learn it), the live path never needs a second pass — it
-animates the one real run it observes, and every `TraceEvent` carries its `sessionCode`. So the worker builds +
-posts the header on the **first** event; a zero-event degenerate run (`from === to`, `< 2` entities, or an
-edge-less network) posts the header from the resolved `outcome.sessionCode` instead, so the panel can still
-build an index.
-
 ### The trace-envelope reuse (a live run is a byte-compatible trace)
 
-The live path reuses the trace machinery end-to-end: `buildTraceHeader` + `makeNetworkSnapshot` +
-`serializeTraceLine` produce the same `header`/`network`/`event` lines the CLI writes, and the panel feeds the
-streamed events into the **same** `trace-index → timeline → paint → replay` path a file load uses (via the
-incremental `TraceIndexBuilder`). So a finished live run animates through the identical replay, and **Save ▸
-Output** (routed through the shell's top-bar Save menu — the panel no longer owns a Download button) emits a
-byte-compatible NDJSON trace (reusing the kept snapshot verbatim) that, reloaded via Open, replays identically —
-it replays the *recorded* events, it never re-runs the search. A generated network is likewise saveable on its
-own via **Save ▸ Network** (the kept snapshot as a single NDJSON `network` line).
+The live path reuses the trace machinery end-to-end: the adapter mints the `header` with `buildTraceHeader`, feeds
+the streamed events into the **same** `trace-index → timeline → paint → replay` path a file load uses (via the
+incremental `TraceIndexBuilder`), and so a finished live run animates through the identical replay. **Save**
+rebuilds the NDJSON **client-side** from that accumulated derived state, because the ws `applied` frame for a
+`save` strips the trace bytes to presence booleans (the ws-server never floods a viewer with a megabyte trace), so
+the browser cannot fetch the trace back over the socket. `service-session.ts`'s pure `reconstructTraceText`
+serialises the held header, the kept network snapshot **verbatim** (the authoritative server bytes, which
+round-trip exactly, incl. the `Infinity ↔ null` encoding), and one `event` line per recorded event with
+`serializeTraceLine` — the same lines the CLI writes. So **Save ▸ Output** (routed through the shell's top-bar Save
+menu — the panel owns no Download button) emits a byte-compatible NDJSON trace that, reloaded via Open, replays
+identically — it replays the *recorded* events, it never re-runs the search. A generated network is likewise
+saveable on its own via **Save ▸ Network** (`reconstructNetworkText`: the kept snapshot as a single NDJSON
+`network` line). The panel drives both Save items' enablement off the derived state each frame: Network iff a
+network is drawn, Output iff a run produced at least one event (a degenerate zero-event run has no index, so Output
+stays disabled).
 
 ### The panel and the shell (host contract)
 
@@ -801,8 +780,9 @@ returns the view to wire click-to-pick onto; `mountReplay`/`mountDisabledReplay`
 `isolateRoute` lights one found route on the graph (the replay controller's discovery isolate seam);
 `setPrimary` makes one button the app-wide primary; `setConnection` reflects the service connection in the
 top-bar indicator (live state in build mode, a neutral "replay" over a loaded trace, hidden in the empty state);
-`palette` hands over the theme; `setSaveableOutput`/`setSaveableNetwork` are kept for the deferred live-run Save
-(8.45). The live form feeds the one shared graph view and replay panel, so a theme toggle re-palettes a live run
+`palette` hands over the theme; `setSaveableOutput`/`setSaveableNetwork` report the live run's saveable trace /
+network to the shell's top-bar Save menu (see § The trace-envelope reuse). The live form feeds the one shared
+graph view and replay panel, so a theme toggle re-palettes a live run
 for free (the picked payer/recipient marks re-theme with it). Click-to-pick writes into number `from`/`to`
 inputs that are the **source of truth** (the editable fallback when WebGL or clicking is unavailable); Search
 reads them.

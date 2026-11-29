@@ -46,7 +46,7 @@ import {
 } from 'tallysim'
 import { buildNetworkSource, type GeneratorId, type LiveRunParams } from './build-scenario.js'
 import { createServiceClient, DEFAULT_SERVICE_PORT, type ConnectionState, type ServiceClient } from './service-client.js'
-import { activityLine, createServiceSession, type ServiceSession, type ServiceSessionState } from './service-session.js'
+import { activityLine, createServiceSession, reconstructNetworkText, reconstructTraceText, type ServiceSession, type ServiceSessionState } from './service-session.js'
 import type { TraceIndex } from '../core/trace-index.js'
 import type { Deanonymiser } from '../core/deanonymise.js'
 import type { ReplayRouteSource } from '../replay/controls.js'
@@ -55,6 +55,7 @@ import type { GraphView } from '../graph/render.js'
 import type { Palette } from '../app/theme.js'
 import { reconstructRoute } from '../replay/routes.js'
 import { harmByHop, voidReasonSentence } from '../core/outcome-detail.js'
+import { downloadNdjson } from '../download.js'
 
 /**
  * What the live-run panel needs from the shell. The shell owns the graph view and the replay panel; the panel owns
@@ -86,9 +87,9 @@ export interface LiveRunHost {
 	setConnection(state: ConnectionState, hint?: string): void
 	/** The shell's active palette (kept per the host contract; the shell re-palettes the view/replay itself). */
 	palette(): Palette
-	/** Report (or clear) the saveable output closure for the top-bar Save ▸ Output item. Live-run Save is 8.45. */
+	/** Report (or clear) the saveable output closure for the top-bar Save ▸ Output item (a run's recorded trace). */
 	setSaveableOutput(fn: (() => void) | undefined): void
-	/** Report (or clear) the saveable network closure for the top-bar Save ▸ Network item. Live-run Save is 8.45. */
+	/** Report (or clear) the saveable network closure for the top-bar Save ▸ Network item (the drawn network). */
 	setSaveableNetwork(fn: (() => void) | undefined): void
 }
 
@@ -628,6 +629,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		renderStepArea(state)
 		renderActivity(state)
 		renderFaults(state)
+		updateSaveables(state)
 	}
 
 	/** Scan the new activity entries for the driven viewer `run` applieds, marking the search/settle run done. */
@@ -714,6 +716,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		clearStepArea()
 		renderActivity(state)
 		renderFaults(state)
+		updateSaveables(state)
 		if (state.network === undefined) {
 			phase = 'idle'
 			view = undefined
@@ -1080,6 +1083,44 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		stepArea.append(costRow('two or more hops (hop 2+)', String(harm.buckets.hop2plus)))
 		stepArea.append(costRow('members not settled', String(harm.stranded)))
 		stepArea.append(noteLine(`${harm.contained ? '✓' : '✗'} no harm beyond the fault's direct partners (hop 2+)`))
+	}
+
+	// ── Save ▸ Output / Save ▸ Network (client-reconstructed from the accumulated run) ──
+
+	/**
+	 * Download the current run's recorded trace (Save ▸ Output). Reads `session.state()` at CLICK time — not a
+	 * captured frame — so it always saves the live run as it stands (a re-generate / fresh search / fault re-run is
+	 * picked up for free). The guard mirrors {@link updateSaveables}'s enablement: a run with no index/network yet is
+	 * not offered, so this closure is only reachable once there is something to save.
+	 */
+	function saveableOutput(): void {
+		const s = session?.state()
+		if (s?.index === undefined || s.serializedNetwork === undefined) {
+			return
+		}
+		downloadNdjson('tallysim-run.ndjson', reconstructTraceText(s.index, s.serializedNetwork))
+	}
+
+	/** Download the current drawn network as a one-line `network` NDJSON (Save ▸ Network); reads state at click time. */
+	function saveableNetwork(): void {
+		const s = session?.state()
+		if (s?.serializedNetwork === undefined) {
+			return
+		}
+		downloadNdjson('tallysim-network.ndjson', reconstructNetworkText(s.serializedNetwork))
+	}
+
+	/**
+	 * Drive the top-bar Save enablement off the derived state, every frame: Save ▸ Network iff a network is drawn
+	 * (`serializedNetwork` set), Save ▸ Output iff a run produced ≥ 1 event (an index with events — a degenerate
+	 * zero-event run has no index, so Output stays disabled). Only reached when `buildActive` (via `onChange` /
+	 * `handleSnapshot`), so a loaded trace's own Save ▸ Output (set by the shell after `invalidate()` cleared these)
+	 * is never clobbered.
+	 */
+	function updateSaveables(state: ServiceSessionState): void {
+		liveHost.setSaveableNetwork(state.serializedNetwork !== undefined ? saveableNetwork : undefined)
+		const hasRun = state.index !== undefined && state.index.allEvents().length > 0
+		liveHost.setSaveableOutput(hasRun ? saveableOutput : undefined)
 	}
 
 	// ── UI state (buttons / primary / connection-driven disable) ──
