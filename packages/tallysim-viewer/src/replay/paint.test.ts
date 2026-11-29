@@ -455,7 +455,8 @@ describe('buildOverlay — found route (foundRoute: light the chosen route in pl
 
 	test('the consensus walk composes OVER the found route, winning the hops it has reached', () => {
 		const consensus = consensusState({
-			edges: [{ tally: 5, phase: 'committed' }], // the first hop has committed…
+			// The first hop has committed; the second is still a promise in flight — both must overwrite the found green.
+			edges: [{ tally: 5, phase: 'committed' }, { tally: 6, phase: 'promised' }],
 			nodes: [{ node: 0, phase: 'settled' }],
 			decision: 'commit',
 			settledTime: 40,
@@ -473,8 +474,12 @@ describe('buildOverlay — found route (foundRoute: light the chosen route in pl
 		// The committed hop wins (consensus is layered after the found route)…
 		expect(overlay.edges.get('T5')?.color).toBe(lightPalette.committed)
 		expect(overlay.edges.get('T5')?.zIndex).toBe(drawRank('settled'))
-		// …while a route hop the walk has not reached yet stays the found green.
-		expect(overlay.edges.get('T6')?.color).toBe(lightPalette.found)
+		// …a promise-in-flight hop likewise overwrites the found green, drawing at the promised rank (which the
+		// draw-order chain keeps ABOVE `found` — the promise colour must walk over the lit route, not under it)…
+		expect(overlay.edges.get('T6')?.color).toBe(lightPalette.promised)
+		expect(overlay.edges.get('T6')?.zIndex).toBe(drawRank('promised'))
+		expect(drawRank('promised')).toBeGreaterThan(drawRank('found'))
+		// …while a route hop the walk has not reached at all stays the found green.
 		expect(overlay.edges.get('T8')?.color).toBe(lightPalette.found)
 	})
 

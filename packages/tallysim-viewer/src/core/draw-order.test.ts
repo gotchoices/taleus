@@ -9,8 +9,8 @@ import { drawRank } from './draw-order.js'
 import type { DrawCategory } from './draw-order.js'
 
 describe('drawRank', () => {
-	test('the full chain is strictly increasing: dimmed < resting < pruned < searched < promised < settled < lit', () => {
-		const chain: DrawCategory[] = ['dimmed', 'resting', 'pruned', 'searched', 'promised', 'settled', 'lit']
+	test('the full chain is strictly increasing: dimmed < resting < pruned < searched < found < promised < settled < lit', () => {
+		const chain: DrawCategory[] = ['dimmed', 'resting', 'pruned', 'searched', 'found', 'promised', 'settled', 'lit']
 		const ranks = chain.map(drawRank)
 		for (let i = 1; i < ranks.length; i += 1) {
 			expect(ranks[i]).toBeGreaterThan(ranks[i - 1])
@@ -26,7 +26,7 @@ describe('drawRank', () => {
 	})
 
 	test('the lit (hovered/picked) item outranks every other category', () => {
-		const others: DrawCategory[] = ['dimmed', 'resting', 'pruned', 'searched', 'promised', 'settled']
+		const others: DrawCategory[] = ['dimmed', 'resting', 'pruned', 'searched', 'found', 'promised', 'settled']
 		for (const category of others) {
 			expect(drawRank('lit')).toBeGreaterThan(drawRank(category))
 		}
