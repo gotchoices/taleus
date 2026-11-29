@@ -538,9 +538,13 @@ at the `dimmed` rank for everything outside a selected route), then the built-in
 cull it), except a hovered/searched one — the accent forces it visible, so hovering a Focus-hidden item reveals it.
 The overlay is a separate channel from sigma's `isHovered`/`isHighlighted` state, so the two never collide.
 
-**The Focus fold keeps composing.** A Focus/isolate-dimmed item recedes to the `dimmed` rank — the lowest — so the
-dimmed crowd sinks beneath both the resting network and any payment marks; the recessive-translucency pass (above)
-then fades its fill, and its draw order still folds cleanly with the resting/active ranks.
+**The two dim paths keep composing.** They recede differently, by design. The **isolate** view's `dim` (everything
+outside the selected green route) is the only path that *sinks the rank*: the renderer keys any un-styled node/edge
+to the `dimmed` rank — the lowest — so the isolate crowd draws beneath both the resting network and the route's
+marks. The **Focus fold** (`controls.ts`, below) instead only *recolours* its dimmed ids to `palette.dimmed`,
+leaving whatever rank they already carry (a background node stays at `resting`; a node Focus dims that was also
+roled keeps its `searched` rank, so its ring still reads over the crowd). In both paths the `dimmed` colour plus
+the recessive-translucency pass (above) is what fades the fill; only the isolate path also lowers the draw order.
 
 **The Focus fold (large networks).** The toolbar's Focus setting dims or hides the part of a payment the user is
 not studying (ux.md § Large networks). The pure rule is `core/focus.ts` (`computeFocus`: which entity ids / tally

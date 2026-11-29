@@ -17,6 +17,14 @@ This ticket is to add a **headless-browser smoke test** (Playwright or equivalen
   moving nodes; the parse-error path surfacing in the panel status for a bad file; and the load→teardown→load
   cycle leaving no orphaned Web Worker (the lifecycle the review's worker-leak fix depends on).
 
+Also assert the **payment-route draw order + recessive translucency** (added in `8.51-tallysim-viewer-path-draw-order`):
+with a trace loaded, the resting/dimmed crowd goes translucent at the zoomed-in band while the coloured route draws
+on top; with **no** trace loaded (`overlay === undefined`) the network stays fully opaque, unchanged. The second is
+the key regression and is currently eyeball-only. (Cheaper alternative worth weighing: the style resolvers
+`edgeStyle`/`nodeStyle` in `render.ts` are pure data transforms — their only browser coupling is that `render.ts`
+imports `sigma` at module top. Lifting them into a sigma-free module would let jest lock the fade/zIndex/opaque-gate
+logic directly, without a browser harness.)
+
 It is filed as backlog rather than done inline because it requires a headless-browser harness that is not
 reliably runnable inside the ticket agent — it belongs in CI or on a human's machine. Decide where the
 harness lives (a new `test:browser` script in the `tallysim-viewer` workspace, wired into CI) as part of the
