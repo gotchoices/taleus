@@ -562,6 +562,26 @@ describe('deadbeat finalise — pledge carried on a promise', () => {
 		expect(strands.get('L1')!.settledBalance()).toBe(0n)
 	})
 
+	it('a carried pledge whose terms mismatch the record edge is not written — clean skipped-error, no stranded reservation', async () => {
+		const { voters, signer, strands, owned, record, edgeInputs } = buildRoute([{ liftId: 'L1', linkId: 'lk-1', cid: 'cid-1', issuer: 'F', units: 300n }])
+		// A byzantine issuer carries a pledge for L1 signed over INFLATED units (999 ≠ the record edge's 300).
+		const mismatched: OwnedEdge = { ...owned[0], units: 999n }
+		const ev = buildVoterEvidence({
+			sessionCode: SESSION,
+			transactionCode: TX,
+			edges: edgeInputs,
+			voters,
+			votes: voters.map((v) => ({ voter: v, face: 'C' as const })),
+			promiseAttachments: [{ key: 'issuer-key', attachment: carriedPledge(mismatched, signer) }],
+		})
+		const result = await applyResolution({ ...record, decision: 'commit', evidence: ev }, owned, new Map(), POLICY, noop)
+		// The fold refuses to write a pledge finalize could not honour → no PendingLift → skipped-error, nothing stranded.
+		expect(result.edges[0].applied).toBe('skipped-error')
+		expect(result.edges[0].error).toMatch(/no PendingLift/)
+		expect(strands.get('L1')!.reservedBalance()).toBe(0n)
+		expect(strands.get('L1')!.settledBalance()).toBe(0n)
+	})
+
 	it('a pre-pledged strand still finalises — the ensure-pledged fold is a no-op (never PK-collides)', async () => {
 		const { voters, signer, strands, owned, record, edgeInputs } = buildRoute([{ liftId: 'L1', linkId: 'lk-1', cid: 'cid-1', issuer: 'F', units: 300n }])
 		await pledgeAll(owned, signer) // the issuer wrote its OWN pledge locally

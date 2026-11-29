@@ -470,8 +470,15 @@ async function applyToEdge(
 			// NOTE: void of a never-pledged strand is unchanged (skipped-error); the deadbeat path materialises a
 			// pledge only to finalise it. Revisit if void-of-unreserved ever needs a no-op.
 			if (!status.pledged) {
+				// Only write a carried pledge we can actually finalise: its terms must match THIS voter-signed
+				// record edge — the same `edgeInRecord` check `finalize` makes. A byzantine issuer could sign a
+				// pledge over terms (e.g. inflated units) that differ from the record it promised in; writing that
+				// unmatchable pledge would strand an open reservation on the shared strand once `finalize` rejects
+				// it (harm contained to a direct partner, principle 5, but needless). Guarding here keeps the write
+				// consistent with the finalise: a mismatch writes nothing and falls through to a clean
+				// skipped-error (finalize: no PendingLift).
 				const carried = pledgeFromEvidence(ev, edge.liftId)
-				if (carried !== undefined) {
+				if (carried !== undefined && edgeInRecord(ev, edge.linkId, carried)) {
 					await edge.strand.pledge(carried)
 				}
 			}
