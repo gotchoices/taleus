@@ -437,8 +437,9 @@ describe('the viewer flow end to end over the ws transport (the service-session.
 	it('drives the fault re-run leg: injectFault returns a faultId and the re-run reflects the fault', async () => {
 		// The diamond (A→D two disjoint ways) gives a deterministic topology for the one thing a generated net can't
 		// guarantee: that taking a known interior entity offline changes the discovered plan set. This mirrors the
-		// viewer's `paths`-phase fault re-drive (controls.ts `redriveAfterFaultChange`: discover → listPlans → run),
-		// then removeFault. The fault SEMANTICS are tallysim/tallynet's own tests; this is a frame-contract guard only.
+		// viewer's `paths`-phase fault re-drive (controls.ts `redriveAfterFaultChange` dispatches discover → run; the
+		// listPlans is re-issued by reaction B on the discover applied), then removeFault. The fault SEMANTICS are
+		// tallysim/tallynet's own tests; this is a frame-contract guard only.
 		const host = makeHost()
 		const { port } = await startWs(host)
 		const viewer = await openClient(port)
