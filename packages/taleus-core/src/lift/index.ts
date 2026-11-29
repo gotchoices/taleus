@@ -32,6 +32,20 @@ export {
 	type RouteMathEdge,
 } from './discovery.js'
 export {
+	TallynetDiscoveryAdapter,
+	type StashedDiscovery,
+	type TallynetDiscoveryAdapterDeps,
+} from './discovery-adapter.js'
+export {
+	decodeLiftTerms,
+	decodeToMathEdge,
+	encodeLiftTerms,
+	encodeQueryTerms,
+	type WireCommsTerms,
+	type WireLiftTerms,
+	type WireTerms,
+} from './lift-wire-terms.js'
+export {
 	LiftAgent,
 	LiftJournalOriginatorState,
 	type DiscoveryEngine,

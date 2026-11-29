@@ -44,6 +44,13 @@ export interface LiftQuery {
 	/** Payee edge denomination + divisor (the downstream-most edge of every candidate). */
 	payeeDenom: string
 	payeeDivisor: number
+	/**
+	 * The payee's party key — the search target for a `payment`. Optional so the scripted engine (which
+	 * ignores the target) and `agent.test.ts` need not set it; the real TallyNet adapter requires it for
+	 * a `payment` and throws a clear error if absent. A `circular` lift ignores it (the target is the
+	 * originator's own node — the adapter supplies its own key).
+	 */
+	payeeKey?: string
 	/** Decision date: quote-validity cutoff and the pledge date the reserved-credit gate keys off. */
 	date: string
 	/** TallyNet depth/cost cut-off (advisory here; the real engine enforces query economics). */
