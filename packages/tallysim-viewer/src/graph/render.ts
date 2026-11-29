@@ -40,6 +40,7 @@ import type { Palette } from '../app/theme.js'
 import type { ReplayOverlay } from '../replay/paint.js'
 import { detailBand, isImportantNode, type DetailBand, type DetailThresholds } from '../core/lod.js'
 import { createMarkLayer } from './marks.js'
+import { lensTransform, type LensParams } from './lens.js'
 
 /** The interactive view a mounted graph exposes to the shell. */
 export interface GraphView {
@@ -94,6 +95,17 @@ export interface GraphView {
 	 * node still wins on top), and re-theme for free on the next {@link setPalette} refresh.
 	 */
 	setPicked(from: string | undefined, to: string | undefined): void
+	/**
+	 * Apply (or clear, with `undefined`) a graphical fisheye lens: a display-only distortion that magnifies the
+	 * nodes inside a round region and squeezes the rim band just outside it, so a dense cluster becomes readable
+	 * without touching the layout or the model (the pure maths is {@link lensTransform} in `lens.ts`). `params` are
+	 * in **viewport pixels relative to the graph container** and are computed against the **current camera**, so a
+	 * caller that pans/zooms/rotates the camera while the lens is active must re-call `setLens` with fresh params —
+	 * even a pure camera move with the cursor stationary (piece 3's `mousemove`/`wheel` path re-calls naturally).
+	 * Params are clamped ({@link clampLens}); `undefined` clears the lens, restoring every node to its layout
+	 * position and unfreezing the auto-rescale that is held while the lens is active.
+	 */
+	setLens(params: LensParams | undefined): void
 	/** Tear down sigma and remove the tooltip/message DOM. Idempotent-safe to call once on unmount. */
 	destroy(): void
 }
@@ -171,6 +183,28 @@ const FIT_MIN_SPAN = 0.1
 const FIT_PADDING = 1.3
 /** fitToNodes animation duration (ms) — a touch longer than a button nudge, since it is a bigger camera jump. */
 const FIT_ANIMATE_DURATION = 400
+
+/**
+ * Fisheye-lens parameter clamps. The pure {@link lensTransform} is identity for degenerate params, but rather
+ * than lean on that fallback we keep the live params inside a sane, always-visibly-magnifying range (piece-1
+ * review carry-forward). Exported so piece 3's wheel-to-resize / wheel-to-magnify handlers clamp to the same
+ * bounds the renderer enforces.
+ */
+export const LENS_RADIUS_MIN = 24 // px; below this the lens is unusably small
+export const LENS_RADIUS_MAX = 600 // px; generous sane cap
+export const LENS_MAGNIFICATION_MIN = 1.2 // > 1 so an active lens is always visibly magnifying
+export const LENS_MAGNIFICATION_MAX = 6 // sane cap; the fisheye stays monotone well past this
+
+/** Clamp a lens's `radius`/`magnification` into their sane ranges and `rim` to `>= 0`; `cx`/`cy` pass through. */
+function clampLens(p: LensParams): LensParams {
+	return {
+		cx: p.cx,
+		cy: p.cy,
+		radius: Math.min(LENS_RADIUS_MAX, Math.max(LENS_RADIUS_MIN, p.radius)),
+		rim: Math.max(0, p.rim),
+		magnification: Math.min(LENS_MAGNIFICATION_MAX, Math.max(LENS_MAGNIFICATION_MIN, p.magnification)),
+	}
+}
 
 /** Is WebGL2 available in this document? A dev tool must degrade to a message, not a blank canvas. */
 function webgl2Supported(): boolean {
@@ -461,6 +495,7 @@ function stubView(message: HTMLElement): GraphView {
 		onNodeClick(): void {},
 		onEdgeClick(): void {},
 		setPicked(): void {},
+		setLens(): void {},
 		destroy(): void {
 			message.remove()
 		},
@@ -483,6 +518,12 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 	let palette = initialPalette
 	let overlay: ReplayOverlay | undefined
 	let picked: PickedPair = { from: undefined, to: undefined }
+	// The active fisheye lens (display-only), or `undefined` for no lens. `lensNodes` is the set of node keys the
+	// lens currently displaces (its near-lens set) — kept so a param change or clear can reset exactly the nodes
+	// that were moved (and the ones that just left the region) without re-running the reducer over the whole graph.
+	// Both vanish with the closure on `destroy()`, like `overlay`/`picked` — no explicit teardown.
+	let lens: LensParams | undefined
+	let lensNodes = new Set<string>()
 	const range = finiteCapacityRange(graph)
 	const degreeRange = nodeDegreeRange(graph)
 	// The current level-of-detail band (ux.md § Large networks item 4). Updated on camera zoom; the edge reducer
@@ -498,8 +539,11 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 			enableEdgeEvents: true,
 			allowInvalidContainer: true,
 		},
-		nodeReducer: (key, _data, attrs, state) =>
-				nodeStyle(key, attrs, state, palette, overlay, picked, degreeSize(graph.degree(key), degreeRange)),
+		nodeReducer: (key, data, attrs, state) => {
+			const style = nodeStyle(key, attrs, state, palette, overlay, picked, degreeSize(graph.degree(key), degreeRange))
+			applyLens(data, style)
+			return style
+		},
 		edgeReducer: (key, _data, attrs, state) => edgeStyle(key, attrs, state, palette, range, overlay, currentBand),
 	})
 
@@ -553,6 +597,91 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 	// The role-ring / vote-badge marks sigma's node program cannot draw: a DOM layer over the canvas, fed the
 	// overlay's plain ring/badge names and repositioned on each `afterRender` (see `marks.ts`).
 	const marks = createMarkLayer(container, sigma, graph, palette)
+
+	/**
+	 * Displace one node's DISPLAY position under the active lens. At reducer time `data.x`/`data.y` are the node's
+	 * raw GRAPH (layout) coords — sigma normalises whatever we return afterwards, so we must write graph coords
+	 * back, never framed ones. The apply path: graph → viewport (`graphToViewport`) → `lensTransform` (the pure
+	 * fisheye, in viewport px) → viewport → graph (`viewportToGraph`) → the node's display `x`/`y`. A hidden node
+	 * is not drawn, so it is not lensed (the display-only / visible-only invariant). `lensTransform` is identity
+	 * outside `radius + rim`, so a node that has left the lensed region keeps its layout position for free.
+	 */
+	function applyLens(data: NodeDisplayData, style: Partial<NodeDisplayData>): void {
+		if (lens === undefined || style.visibility === 'hidden') {
+			return
+		}
+		const v = sigma.graphToViewport({ x: data.x, y: data.y })
+		const lv = lensTransform(v.x, v.y, lens)
+		if (lv.x === v.x && lv.y === v.y) {
+			return // identity (outside the lens, or degenerate) → leave the node where the layout put it
+		}
+		const g = sigma.viewportToGraph(lv)
+		style.x = g.x
+		style.y = g.y
+	}
+
+	/** The near-lens set: node keys whose UNDISTORTED viewport position is within `radius + rim` of the lens centre. */
+	function nodesWithinLens(p: LensParams): Set<string> {
+		const reach = p.radius + p.rim
+		const near = new Set<string>()
+		graph.forEachNode((key, attrs) => {
+			const v = sigma.graphToViewport({ x: attrs.x, y: attrs.y })
+			if (Math.hypot(v.x - p.cx, v.y - p.cy) <= reach) {
+				near.add(key)
+			}
+		})
+		return near
+	}
+
+	/**
+	 * Set or clear the lens. Clearing restores the moved nodes and unfreezes the auto-rescale that is pinned while
+	 * the lens is active; setting freezes it (on first activation) and refreshes only the near-lens set.
+	 *
+	 * Why freeze: `computeNodeExtent` reads the post-reducer (lensed) coords, so with the default `autoRescale`
+	 * a node-only reprocess would fold the lensed positions back into the auto-extent and shift the whole graph
+	 * (worst at the graph's extreme corner). Pinning the current bbox makes `processNodes` use it directly (no
+	 * refit), which both removes that feedback and keeps `graphToViewport`/`viewportToGraph` on a stable
+	 * normalisation — so the round-trip in `applyLens` is exact and there is no activate-time jump.
+	 *
+	 * NOTE: per `setLens` (i.e. per mousemove under piece 3) this scans ALL nodes once (`graphToViewport` + a
+	 * distance test) to find the near-lens set, then re-runs the node reducer only over that set (∪ the
+	 * previously-displaced set) via `partialGraph` — so per-frame cost is proportional to the near-lens set, not
+	 * the whole graph. Edges follow for free (GPU node-texture indices) and marks follow for free (`afterRender`
+	 * reads `getNodeDisplayData`). If the O(N) scan janks at ~2k entities, throttle `setLens` to
+	 * requestAnimationFrame or add a spatial index over node viewport positions.
+	 */
+	function setLens(params: LensParams | undefined): void {
+		const previouslyDisplaced = lensNodes
+		if (params === undefined) {
+			lens = undefined
+			lensNodes = new Set<string>()
+			// NOTE: while frozen, a still-running layout worker cannot re-fit the view. Fine for a momentary gesture;
+			// if a sticky lens is ever held across a long relayout and the framing looks stale, recompute the bbox or
+			// unfreeze here. Restore auto-rescale now that the lens is gone.
+			sigma.setCustomBBox(null)
+			if (previouslyDisplaced.size > 0) {
+				sigma.refresh({ partialGraph: { nodes: [...previouslyDisplaced] } })
+			}
+			return
+		}
+		const clamped = clampLens(params)
+		if (lens === undefined) {
+			sigma.setCustomBBox(sigma.getBBox()) // freeze normalisation on activation (drift fix; see above)
+		}
+		lens = clamped
+		const near = nodesWithinLens(clamped)
+		lensNodes = near
+		// Refresh the current near-lens set PLUS any node that just left the region, so a departed node resets to
+		// its (identity) layout position instead of staying frozen at its last lensed spot.
+		const toRefresh = new Set<string>(near)
+		for (const key of previouslyDisplaced) {
+			toRefresh.add(key)
+		}
+		// partialGraph (NOT skipIndexation): re-runs the reducer only for these nodes and reprocesses them on the
+		// next render, which rebuilds the WebGL pick index from the lensed coords — so a click/hover lands on the
+		// enlarged node under the cursor with no hand-inversion. We modify x/y, so the pick index must rebuild.
+		sigma.refresh({ partialGraph: { nodes: [...toRefresh] } })
+	}
 
 	let selected: string | undefined
 
@@ -656,6 +785,7 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 			picked = { from, to }
 			sigma.refresh()
 		},
+		setLens,
 		destroy(): void {
 			// Remove the mark layer before killing sigma — the flag it sets guards any stray `afterRender` in
 			// between, and `sigma.kill()` then drops the `afterRender` listener for good. The camera keys now live

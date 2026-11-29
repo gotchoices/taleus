@@ -280,6 +280,52 @@ of `core/focus.ts` / `core/filter.ts`); only the raw sigma thresholds live in `r
   static end-states; live stepping is phase 5), so the function is wired + tested but has no caller; a `NOTE:` in
   `paint.ts` marks the future dot-draw site. The rule activates with phase-5 live stepping.
 
+### Lens (fisheye magnifier)
+
+A graphical **fisheye lens** lets the viewer hold a magnifying region over a dense patch of the drawn network:
+nodes inside a round region are spread apart (readable), a thin rim band just outside is squeezed to make room,
+and everything further out is untouched — so a tally crossing the boundary stays an unbroken line. The radial
+maths is **pure and jest-tested** (`graph/lens.ts`, `lensTransform` / `lensInverse`, the classic Sarkar–Brown
+distortion); it changes **displayed positions only**, never the layout or the model.
+
+- **Display-only, in the node reducer.** The lens is applied in `render.ts`'s node reducer: after the resting +
+  overlay + hover style is computed, `applyLens` overwrites the node's display `x`/`y`. **The reducer works in
+  sigma's graph space** — at reducer time `data.x`/`data.y` are the raw layout coords, and sigma normalises
+  whatever the reducer returns — so the apply path is **graph → viewport (`graphToViewport`) → `lensTransform`
+  (in viewport px) → viewport → graph (`viewportToGraph`) → returned as the node's display `x`/`y`**. Writing
+  graph coords (never framed) is what makes sigma redraw the node exactly at the lensed viewport position. A
+  hidden node is not lensed; `lensTransform` is identity beyond `radius + rim`, so a node outside the region keeps
+  its layout position for free.
+- **Hit-testing — decision taken.** No hand-inversion. sigma's WebGL **pick framebuffer** is rebuilt from the
+  reduced (lensed) node coords on every render, so a click/hover lands on the **drawn (enlarged) entity** under
+  the cursor with no `lensInverse` in the render path (`lensInverse` is unused in the renderer — it exists in
+  `lens.ts` for any future caller that must map a display point back to a layout point). The `partialGraph`
+  refresh deliberately does **not** pass `skipIndexation`, because the moved x/y require the pick index and label
+  grid to rebuild.
+- **Edges and marks ride for free.** Edges are not transformed: the edge shader reads endpoint positions from the
+  node data texture by node index at draw time, and a node-only partial refresh updates those positions — so
+  edges follow the lensed endpoints on the GPU with no edge reducer. Marks (`marks.ts`) read
+  `getNodeDisplayData`, which returns the normalised (lensed) framed coords, and reposition on `afterRender`
+  (a `refresh()` emits one) — so rings/badges ride the lensed positions unchanged. Neither file needs a lens code
+  path.
+- **Perf — the near-lens set only.** `setLens` scans all nodes once (a `graphToViewport` + distance test) to find
+  the near-lens set, then refreshes only that set (∪ the nodes that just left it) via `partialGraph` — per-frame
+  work is proportional to the near-lens set, not the whole graph. The tunable clamps live in `render.ts`
+  (`LENS_RADIUS_*` / `LENS_MAGNIFICATION_*`, exported for the gesture layer's wheel handlers).
+- **Normalisation frozen while active.** `computeNodeExtent` reads the post-reducer (lensed) coords, so under the
+  default auto-rescale the lensed positions would feed back into the auto-extent and shift the whole graph.
+  `setLens` pins the current bbox (`setCustomBBox(getBBox())`) on activation and restores it (`setCustomBBox(null)`)
+  on clear — freezing the auto-fit for the brief duration of a gesture, which removes the feedback and keeps the
+  `graphToViewport`/`viewportToGraph` round-trip exact (no activate-time jump, no drift).
+- **Camera coupling.** The lens params are viewport px against the **current camera**, so a caller that moves the
+  camera while the lens is active must re-call `setLens` with fresh params (the gesture layer's `mousemove`/`wheel`
+  path does this naturally; a *pure* camera move needs an explicit re-call).
+- **2D only.** This is the 2D sigma view's lens; a lens for the future 3D view is left to
+  `feat-tallysim-viewer-3d` — nothing 3D is built here.
+
+The Shift-hold gesture, toolbar toggle, wheel-to-resize and the on-screen ring are the **gesture layer** (a
+separate piece); this tier exposes only `GraphView.setLens(params | undefined)`.
+
 ### "Arranging network…" indicator
 
 While a freshly-loaded network settles into its layout, the shell shows a small, non-blocking **"Arranging
