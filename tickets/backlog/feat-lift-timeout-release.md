@@ -1,7 +1,10 @@
-description: When the neutral third party overseeing a value-clearing lift goes silent forever, the credit each participant set aside for that lift is frozen with no way to reclaim it — design a safe way to release it.
+description: When a majority of a lift's voters stays silent past its deadline after every promise is in, the credit each participant set aside stays held; design a safe way to release it (low priority: size voter sets so this is rare).
 prereq: feat-schema-lift-chits
 files: packages/taleus-core/schema/draft1.qsql
 ----
+
+> **Reframed (2026-11-29):** written for the old single-referee design. Under voters (tallynet design.md principles 3, 5; 6.5 deadline void) incomplete promises void at the deadline and a voter majority decides, so holds freeze only when a majority of voters is silent. Re-read the text below with that substitution.
+
 
 ## The problem
 

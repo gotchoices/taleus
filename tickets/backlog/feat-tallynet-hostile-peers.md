@@ -1,6 +1,10 @@
-description: Decide how Taleus notices and deals with peers that misbehave during lifts (stalling, dropping or delaying messages, flooding, sending junk, a referee voting both ways), using evidence, a local reputation for each neighbour, and ways to stop routing through or trading with offenders.
+description: One policy for noticing and handling peers that misbehave during lifts (stalling, dropping or delaying messages, flooding, junk, false capacity), using evidence and local reputation; re-planned together with the simulator's hostile-actor tickets once real entities run.
+prereq: feat-tallysim-taleus-tier
 files: packages/tallynet/docs/design.md, packages/tallynet/src/discovery/, packages/tallynet/src/consensus/, packages/taleus-core/src/lift/, docs/architecture.md
 ----
+
+> **Reframed (2026-11-29):** "referee voting both ways" is done (equivocation rule, 7.15). Overlaps `debt-tallynet-query-economics` (flood limits) and the tallysim hostile tickets; plan them as one set after `feat-tallysim-taleus-tier`.
+
 
 ## The class
 

@@ -3,6 +3,9 @@ prereq: tallynet-discovery
 files: packages/tallynet/docs/design.md, packages/tallynet/src/discovery/
 ----
 
+> **Deferred (2026-11-29):** off the current mission (payments and lifts). Revisit after discovery and lifts are on solid ground.
+
+
 Owner's use case (2026-11-24): a ride-share style app wants to know, before a trip, whether any of my trusted associates tallies directly with the driver, and more generally how many degrees separate me from a potential trading partner.
 
 - **Degrees of separation.** A discovery-only query (no consensus phase, nothing held or moved) toward a target, returning the shortest paths found and their length. TallyNet's discovery is generic over intent codes and terms, so this is a new intent (a "trust" or "reach" intent alongside lift `L` and comms `C`) plus a satisfaction predicate, not a new protocol.

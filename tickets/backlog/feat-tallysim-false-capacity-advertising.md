@@ -1,4 +1,5 @@
 description: Simulate a node that lies during route-finding — claiming it can carry more payment than it really can — so payments get routed through it and then fail, and measure how much that kind of lie pollutes the network.
+prereq: feat-tallysim-taleus-tier
 files: packages/tallysim/src/sim/harness.ts, packages/tallysim/src/sim/terms.ts, packages/tallysim/src/sim/sim-runner.ts, packages/tallysim/src/sim/protocol-metrics.ts
 ----
 
