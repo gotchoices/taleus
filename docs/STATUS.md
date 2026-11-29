@@ -349,8 +349,9 @@ module keeps its in-process suite against doubles until direct chits work on a r
 
 ## Taleus open decisions / small items
 
-- [ ] **Rename `chipnet` → `tallyNet`** (or similar): branding sweep across docs, code (`src/lift/`,
-  `src/transport/`, `/taleus/chipnet/1.0.0`), and tickets. (Noted in `docs/index.md`; sweep not yet done.)
+- [x] **Rename `chipnet` → `TallyNet`** (done in `9.1-tallynet-rename-sweep`): branding sweep across docs and
+  code (`src/lift/`, `src/transport/`, protocol id now `/tallynet/1.0.0`). Surviving `ChipNet` mentions are
+  deliberate upstream-origin references — the `tallynet` package is a port of gotchoices/chipnet.
 - [x] **Offline mode (plan in order; the CLI stays synchronous).** (1) Ledger as a set: done, below.
   (2) **Delivery marks, done (2026-11-03):** a single-row act runs as one `insert ... returning
   StampId() as Tx`; the store reports `delivery(tx)` from `commitDurability` (`here-only` /
@@ -813,4 +814,4 @@ Filed as tickets from the app design pass:
 - `tickets/backlog/debt-tally-close-no-reopen.md` — terminal close / no reversal of a mistaken final payment.
 - `tickets/backlog/feat-lift-healing.md` — repair a half-broken lift (partition / refuser / silent referee). **Speculative** — needs a dedicated design pass before implementation.
 - Existing, re-scoped by this analysis: `feat-lift-timeout-release.md` (stuck pending lift),
-  `feat-tallynet-bind-taleus-core.md` (single-referee third-party value-loss).
+  `9.2-tallynet-bind-and-settle.md` (single-referee third-party value-loss).

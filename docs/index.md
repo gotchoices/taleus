@@ -69,5 +69,5 @@ Design intentions still under analysis; not yet timeless. See [`drafts/`](drafts
   in-progress/uncertain design goes in `drafts/` or `STATUS.md`, not in doc TODO sections.
 - **Nomenclature stays MyCHIPs-compatible** where it carries over (stock/foil, chit, lift, tally,
   trading variables). Note the reframings: *stock/foil* are role labels on one shared record (Party S =
-  expected creditor, Party F = expected debtor), **not** two database halves; and **ChipNet** is expected
-  to be rebranded **tallyNet** (see STATUS).
+  expected creditor, Party F = expected debtor), **not** two database halves; and the lift protocol
+  Taleus runs is **TallyNet** (Taleus's in-repo port of ChipNet).

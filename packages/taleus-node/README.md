@@ -1,8 +1,8 @@
 # taleus-node
 
 The always-on **Taleus trading service**: a headless process that runs a party's
-[lift agent](../../docs/architecture.md#lifts-and-chipnet) and serves the
-`/taleus/chipnet/1.0.0` endpoint continuously. It plays the role MyCHIPs site
+[lift agent](../../docs/architecture.md#lifts-and-tallynet) and serves the
+`/tallynet/1.0.0` endpoint continuously. It plays the role MyCHIPs site
 servers played — now the party's own always-on node.
 
 ## Deployment stance (v1)
@@ -12,7 +12,7 @@ cadre plugin:
 
 - It connects to a running cadre node to read/write the party's tally strands and
   private [portfolio](../../docs/architecture.md#portfolio) strand.
-- It opens the ChipNet transport to counterparties itself and drives lift
+- It opens the TallyNet transport to counterparties itself and drives lift
   discovery/commit from the portfolio `LiftJournal`.
 
 Folding the agent into the cadre process as a Sereus plugin is deferred — keeping
