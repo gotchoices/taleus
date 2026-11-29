@@ -131,5 +131,15 @@ the unit.
 
 ## Vocabulary
 
-User-facing terms map to platform terms: **tally** is a two-party strand, a party's devices form a
-**cadre**. Stories and specs use the user-facing term.
+The app uses the real terms of Taleus, MyCHIPs and Sereus as names, and teaches them as the party
+meets them ([`mobile/global/ui.md`](../mobile/global/ui.md#words-and-help)). It never substitutes a
+paraphrase. Definitions come from their sources: Taleus and MyCHIPs terms from `docs/architecture.md`,
+Sereus terms from Sereus's glossary (`sereus/docs/concepts.md`).
+
+Where there is a choice of name, the app uses these:
+
+- **Tally**, not strand, for a two-party strand
+- **Partner** for the other party on a tally
+- **Cadron** for every machine of the party's cadre, devices and nodes alike
+- **Invitation** for Sereus's formation invitation; **standing invitation** for one anyone may use
+- **Recovery key** for Sereus's backup grant

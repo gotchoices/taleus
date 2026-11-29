@@ -40,10 +40,33 @@ Dark:
 
 - Title: 20 / 600
 - Body: 16 / 400
-- Caption: 14 / 400 — the explanatory lines that teach; read on every visit
+- Caption: 14 / 400 — explanations ([Words and help](#words-and-help))
 - Small: 12 / 400 — metadata only (dates, who signed, ageing)
 
-The captions are the product's voice, not chrome. They do not get the metadata size.
+Explanations do not get the metadata size: when one is showing, it is there to be read.
+
+## Words and help
+
+The app teaches the party the language of Taleus and Sereus as they go, rather than avoiding it.
+A party who has learned it should be able to move through the app quickly; a party who has not
+should always be one tap from an explanation.
+
+- **Names are the real terms.** Titles, rows, buttons and chips use the term from the
+  [vocabulary](../../domain/interfaces.md#vocabulary) — Cadre, Cadron, Node, Strand, Owner key,
+  Standing invitation — never a paraphrase standing in for it. A screen's title is its story's title
+  unless a screen spec says otherwise.
+- **Explanations sit beside the term, not in place of it.** The gentle, plain-language voice of the
+  stories is kept: it is the explanation, written under or behind the name.
+- **Lean by default, help on demand.** A screen shows icons, names, figures and state. Anything
+  that needs explaining carries an ⓘ (or answers a long press) that opens its explanation in place.
+  The first time a party meets a concept, its explanation is shown expanded; once read, it
+  collapses to the ⓘ. A setting, **Show explanations**, keeps them all expanded for a party who
+  wants that.
+- **Never hidden: what money depends on.** Explanations that prevent a mistake with value — an
+  estimate is not a balance, credit is not value held, an act is not yet delivered — stay visible
+  however expert the party is. These are statements of fact on the figure, not help.
+- **Explanations come from one place.** Each term has one explanation, reused wherever the
+  term appears, so the app does not explain the same thing five ways.
 
 ## Amounts
 
@@ -77,9 +100,12 @@ Cross-screen conventions, so thirty screens do not each invent one.
   to finish sits under the keyboard. On every Android version, edge-to-edge included.
 - **Tally states and waiting-on** appear as filled chips, not inline gray text — the *waiting on me*
   case is what a party opened the app to find.
-- **Icons** appear in five places and nowhere else: the tab bar (always with its label), the row
-  chevron, the direction of an amount, state chips, and a large `add` in the upper right of a list
-  that can be added to (labelled for accessibility). An icon without a label must be one every
-  user already knows.
+- **Icons lead.** Actions, settings rows, state chips, the direction of an amount and the tab bar
+  each carry an icon, so a practiced party can move by shape. Every icon has a visible label or an
+  explanation behind it ([Words and help](#words-and-help)), and an accessibility label always. An
+  icon is never decoration and never stands in for a word that carries perspective (whose side a
+  balance is on). The tab bar keeps its labels. A list that can be added to has a large `add` in
+  the upper right.
+- **No control leads nowhere.** An action whose screen is not built yet is absent, not a stub.
 - **Accessibility** is not deferred: roles on anything actionable, selected state on the active tab,
   and an amount's direction in its label, not only in its color.

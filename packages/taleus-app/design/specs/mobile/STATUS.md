@@ -25,9 +25,9 @@ Phases are defined in `appeus/docs/DESIGN.md` (authoritative).
 - [x] Five screens sliced end to end — `TallyList`, `TallyView`, `TallyHistory`, `Attention`,
   `Position` — each with a spec, a consolidation, generated code, a registry entry, and hashed
   dependencies. All five read `false | hash` from `check-stale.sh`.
-- [x] All five re-generated against `design/ui-review.md` — correctness fixes, the shared UI
+- [x] All five re-generated after a review of the first pass — correctness fixes, the shared UI
   foundation (`useLoad`, `useTokens`, `Amount`, `Card`/`Row`, `Chip`), hardware back, touch targets,
-  and accessibility roles. Responses and deferrals: `design/ui-review-response.md`.
+  and accessibility roles. The conventions it settled are in `global/ui.md`.
 - [x] React Native upgraded 0.82.1 → 0.87.1, which unblocked React Navigation and Ionicons. The
   hand-rolled navigator is deleted; the tab bar has icons; back is the platform's own.
 - [x] The shared layer every screen sits on is recorded in
@@ -78,9 +78,13 @@ Phases are defined in `appeus/docs/DESIGN.md` (authoritative).
   stands behind it (`PublisherNote`); an agreement that cannot be read in full cannot be agreed to;
   trust is decided as the party accepts, and the list is kept for them. Importing by link is built;
   by scanning its code waits on `Scan`
-- [ ] The remaining 5 screens in `screens/index.md`, all blocked: `PayChooser` and `Scan` on a
-  platform API and on `PayThroughNetwork`; `TradingSettings`, `PayThroughNetwork` and
-  `RecoverySetup` on engine decisions
+- [ ] The remaining 5 screens in `screens/index.md`: `PayChooser` and `Scan` blocked on a platform
+  API and on `PayThroughNetwork`; `TradingSettings` and `PayThroughNetwork` on engine decisions;
+  `RecoverySetup` now unblocked (Sereus owner-key export and backup grants)
+- [ ] Regenerate against the vocabulary and help rules (`global/ui.md` § Words and help, the
+  glossary in `domain/interfaces.md`) and the revised stories 12, 13, 14, 42, 43, 50: `Settings`,
+  `Cadre` (absorbing `Devices`), `RecoverySetup`, `Notifications`, `StandingInvitation`, then every
+  screen to the icon-led, help-on-demand pattern
 
 ## Mock mode (this target)
 - [x] `mock/data/` carries the first fixtures — party, tallies, tally, entries, requests, attention,

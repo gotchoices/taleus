@@ -38,8 +38,7 @@ and should not acquire one.
 | Settings | Settings | — | 42 | happy | generated |
 | Profile | Profile | — | 11 | happy, empty, error | generated |
 | Disclosure view | DisclosureView | — | 11 | happy, empty | generated |
-| Devices | Devices | — | 13, 12 | happy, empty | generated |
-| Cadre | Cadre | — | 14, 51 | happy, empty | generated |
+| Cadre | Cadre | — | 13, 14, 51 | happy, empty | generated |
 | Recovery setup | RecoverySetup | — | 12, 50 | happy, error | draft |
 | Notifications | Notifications | — | 43 | happy, error | generated |
 | Trusted publishers | TrustedPublishers | — | 08, 42 | happy, empty | generated |
@@ -58,7 +57,11 @@ Least exposed to design still in flight, and the arc a new party actually walks:
 8. Everything else
 
 Deferred until the engine settles the open questions: `PayThroughNetwork` (routes and capacity),
-`TradingSettings` (pricing behaviour), `RecoverySetup` (off-device custody).
+`TradingSettings` (pricing behaviour). `RecoverySetup` is no longer blocked: Sereus provides owner-key
+export and backup grants (story 12).
+
+`Cadre` follows the cadre screens of the other Sereus apps, over `@serfab/cadre-client` and its
+example screens; `Devices` is folded into it, since Sereus has one list of cadrons.
 
 ## Notes
 

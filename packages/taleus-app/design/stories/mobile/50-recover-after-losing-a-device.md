@@ -21,8 +21,8 @@ because it happens outside the app entirely.
 
 1. Sam realises the phone is gone. The first thing he wants is for it to stop being able to act as
    him.
-2. From his tablet, he retires the lost phone. A thief could not have acted as Sam anyway without
-   being able to unlock it; retiring it closes the question rather than leaving him to hope.
+2. From his tablet, he removes the lost phone. A thief could not have acted as Sam anyway without
+   being able to unlock it; removing it closes the question rather than leaving him to hope.
 3. He is told what that did and did not do: nothing signed on that phone from now on will be
    accepted as his; anything it already committed stands. Something it signed but never got onto the
    record cannot be slipped in afterwards.
@@ -35,13 +35,14 @@ because it happens outside the app entirely.
    signed. → [13](13-my-devices.md), [31](31-trading-variables.md)
 
 ### Alternative Path A: Steve has nothing left, but planned ahead
-1.1. Steve lost every device and has no second one to work from.
-1.2. He retrieves what he put away for this ([12](12-keys-and-backup.md)) and re-establishes himself
-     on a new device with it.
+1.1. Steve lost every device he carries and has no second one to work from. A node of his is still
+     running.
+1.2. He retrieves his recovery key ([12](12-keys-and-backup.md)) and rejoins his cadre on a new device
+     with it.
 1.3. He does this alone. Nobody he trades with is involved or even aware.
 
 ### Alternative Path B: Steve has nothing left and did not plan ahead
-1.1. No devices, nothing put away.
+1.1. No cadron left, and no recovery key.
 1.2. His tallies still exist — they live with his counterparties as much as with him — but he has no
      way to act on them.
 1.3. Nothing about this is solved inside the app. Steve contacts Jan the way he would if a bank card
@@ -74,30 +75,31 @@ because it happens outside the app entirely.
      that new tally — rather than hand over Steve's whole identity.
 
 ### Alternative Path E: the thief moves first
-2.1. Sam cannot reach any device to retire the stolen phone — he is somewhere without connectivity.
-2.2. The app is honest that retiring cannot take effect until he can reach the network, and does not
+2.1. Sam cannot reach any device to remove the stolen phone — he is somewhere without connectivity.
+2.2. The app is honest that removing cannot take effect until he can reach the network, and does not
      claim it has been done when it has not.
 
 ### Alternative Path F: getting the old phone back
-2.1. The phone turns up a week later, after Sam retired it.
-2.2. It cannot sign as him any more, and retiring is not undone. If he wants the phone back in
-     service he enrols it afresh — a new key on a device he still owns, not a resurrection of the
-     old one.
+2.1. The phone turns up a week later, after Sam removed it.
+2.2. It cannot sign as him any more, and removing is not undone. If he wants the phone back in
+     service he adds it afresh as a new cadron, not a resurrection of the old one.
 
 ## Acceptance Criteria
 
 **Recovering party**
-- [ ] Retiring a lost device is reachable from any other device the party controls
-- [ ] The party is told what retiring does and does not undo, including that work already committed
+- [ ] Removing a lost device is reachable from any other device the party controls
+- [ ] The party is told what removing does and does not undo, including that work already committed
       stands and work signed but never recorded cannot be added later
-- [ ] A retired device can only return by being enrolled afresh, never by reversing the retirement
+- [ ] A removed device can only return by being added afresh as a new cadron, never by reversing
+      the removal
 - [ ] A tally opened to replace a lost one records what it replaces and what was carried across
 - [ ] Tallies, balances, history, and terms survive the loss of any or all devices
 - [ ] A party with another device can restore themselves without involving a counterparty
-- [ ] A party with something put away can restore themselves without involving a counterparty
+- [ ] A party with a recovery key and a running cadron can restore themselves without involving a
+      counterparty
 - [ ] A party with neither is directed to their counterparties directly, outside the app
 - [ ] Losing everything costs the party their ability to act, not the value their counterparties owe
-- [ ] Retiring that cannot yet take effect is reported honestly, never as done
+- [ ] Removing that cannot yet take effect is reported honestly, never as done
 
 **Surviving counterparty**
 - [ ] The app never presents an unsolicited request to re-authorize or vouch for anyone
@@ -106,16 +108,16 @@ because it happens outside the app entirely.
 - [ ] What one counterparty decides does not affect the party's other tallies
 
 ## Variants
-- happy: lost phone retired, replacement set up from a second device
-- empty: a party with a single device and nothing put away — the hardest case
-- error: no connectivity to retire; a caller who cannot be verified
+- happy: lost phone removed, replacement set up from a second device
+- empty: a party with a single device and no recovery key — the hardest case
+- error: no connectivity to remove; a caller who cannot be verified
 
 ## Open
 
-Two things here are deliberately left to the engine project, and this story is written to survive
-either answer:
+What a party can put away in advance is Sereus's: owner-key export and backup grants
+([12](12-keys-and-backup.md)). One thing is deliberately left to the engine project, and this story
+is written to survive either answer:
 
-- What a party can put away in advance, and what it can do — `feat-master-key-custody`.
 - Whether a surviving counterparty can ever admit a *new* signing identity to an *existing* tally,
   rather than settling up and starting a fresh one. That would preserve the relationship's history,
   but it is an identity-substitution path and needs a security analysis before it is designed —

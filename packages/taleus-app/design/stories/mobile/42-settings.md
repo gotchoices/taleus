@@ -25,7 +25,9 @@ Any party. Nothing here affects any counterparty or any tally.
    they were agreed in — that is not his to change ([03](03-negotiate-terms.md)) — but where he has
    said what a unit is worth to him, he can see the dollar equivalent alongside the real figure
    ([41](41-my-exchange-rates.md)).
-5. He picks how the app looks: following his device, or always light, or always dark.
+5. He picks how the app looks: following his device, or always light, or always dark. And whether
+   explanations stay open everywhere, or fold away behind an ⓘ once he has read them — new to the
+   app, he keeps them open; a month later he lets them fold.
 6. He can see which of these choices are his and follow him everywhere, and which belong to the
    device in his hand.
 7. He picks up his tablet. It is in Spanish, showing dollars, without being told again.
@@ -64,6 +66,7 @@ Any party. Nothing here affects any counterparty or any tally.
 - [ ] Per-tally units are not presented as changeable here
 - [ ] Choosing a display unit the party has no rates for is explained, with the way forward offered
 - [ ] The party can choose the app's appearance, including following the device
+- [ ] The party can keep explanations open everywhere, or let them fold once read
 - [ ] It is clear which choices follow the party and which belong to a single device
 - [ ] Choices that follow the party are present on a newly added device without re-entry
 - [ ] Agreements and signed permissions are not presented as preferences
@@ -72,3 +75,10 @@ Any party. Nothing here affects any counterparty or any tally.
 - happy: language, unit, and appearance set; carried to a second device
 - empty: a party who changes nothing — defaults are sensible
 - error: an unavailable language; a display unit with no rates behind it
+
+## Open
+
+Choices that follow the party travel the Sereus way: in the party's portfolio, a strand of one party
+across its cadrons (`docs/architecture.md` § Portfolio). The engine does not keep a portfolio yet, so
+today every choice is the device's own; until it does, the app says so rather than implying they
+follow.

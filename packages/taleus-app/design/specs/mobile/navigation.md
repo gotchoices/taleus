@@ -47,11 +47,10 @@ stories in `design/stories/mobile/`; each area below names the stories it serves
 - `Settings` (root) — language, display unit, appearance (42)
   - `Profile` — what this party holds about itself (11)
     - `DisclosureView` — what was disclosed to whom (11)
-  - `Devices` — what can sign as this party (13, 12)
-  - `Cadre` — machines holding this party's records (14, 51)
-  - `RecoverySetup` — protection before value accumulates (12, 50)
-  - `Notifications` — what interrupts, what merely informs (43)
-  - `StandingInvitation` — a code others can take up (01 path C, 10 path E)
+  - `Cadre` — this party's cadrons, devices and nodes in one list (13, 14, 51)
+  - `RecoverySetup` — owner key export and recovery keys (12, 50)
+  - `Notifications` — check-in reminder and notice settings (43)
+  - `StandingInvitation` — one invitation anyone may use (01 path C, 10 path E)
   - `TrustedPublishers` — whose agreements this party trusts; kept for them, viewable and editable (08)
 
 ## Deep Links
