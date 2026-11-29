@@ -69,8 +69,8 @@ test('a closing tally is presented as awaiting settlement, not broken', async ()
 	setVariant('closing')
 	const view = await renderScreen(<CloseTally {...props('tally:sam-bike')} />)
 	await waitFor(() => expect(view.getByText('This tally is closing')).toBeTruthy())
-	expect(view.getByText(/waiting on settlement, not finished and not broken/)).toBeTruthy()
-	expect(view.getByText(/only moves the balance toward zero now/)).toBeTruthy()
+	expect(view.getByText(/waits on settlement, not finished and not broken/)).toBeTruthy()
+	expect(view.getByText(/only moves the balance toward zero/)).toBeTruthy()
 })
 
 test('the write-off is offered only to the party owed, and does not nag', async () => {

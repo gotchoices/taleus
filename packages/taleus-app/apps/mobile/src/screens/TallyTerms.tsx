@@ -84,7 +84,7 @@ export function TallyTerms({ route, navigation }: Props): React.JSX.Element {
 
 			{/* Both directions, from this party's own point of view, each with the
 			    date it took effect — the two sides took effect on different days. */}
-			<Card title={t('screens.tally-terms.in-force')}>
+			<Card title={t('screens.tally-terms.in-force')} icon="document-text-outline" help={{ concept: 'terms' }}>
 				<Row
 					label={t('screens.tally-terms.i-extend', { name })}
 					note={`${notice(tally.terms.mine.noticeDays)} · ${t('screens.tally-terms.since', { date: formatCivilDate(tally.terms.mine.effective) })}`}
@@ -98,7 +98,7 @@ export function TallyTerms({ route, navigation }: Props): React.JSX.Element {
 			</Card>
 
 			{coming.length > 0 ? (
-				<Card title={t('screens.tally-terms.coming')} footnote={t('screens.tally-terms.coming-note')}>
+				<Card title={t('screens.tally-terms.coming')} icon="calendar-outline" help={{ concept: 'terms-coming' }}>
 					{coming.map(change => (
 						<View key={change.id} style={styles.block}>
 							{/* The figure is rendered, never interpolated: the app's notation
@@ -127,17 +127,14 @@ export function TallyTerms({ route, navigation }: Props): React.JSX.Element {
 							? t('screens.tally-terms.immediate')
 							: t('screens.tally-terms.governs-outstanding')}
 					</Text>
-					{coming.length > 1 ? (
-						<Text style={styles.caption}>{t('screens.tally-terms.stacking')}</Text>
-					) : null}
 				</Card>
 			) : null}
 
 			{terms.proposal ? <Proposal proposal={terms.proposal} name={name} unit={tally.unit} /> : null}
 
-			<Card title={t('screens.tally-terms.history')}>
+			<Card title={t('screens.tally-terms.history')} icon="time-outline">
 				{terms.history.every(change => change.opening) ? (
-					<Text style={styles.caption}>{t('screens.tally-terms.no-amendments')}</Text>
+					<Text style={styles.meta}>{t('screens.tally-terms.no-amendments')}</Text>
 				) : null}
 				{terms.history.map((change, index) => (
 					<Change
@@ -154,10 +151,11 @@ export function TallyTerms({ route, navigation }: Props): React.JSX.Element {
 			{/* Step 5: which contract the terms are arguments to, and who stands behind it. The
 			    text itself is the Agreement screen's, read from the tally; reading it there may
 			    fail (story 07's error case) while these terms stay readable here. */}
-			<Card title={t('screens.tally-terms.agreement')}>
+			<Card title={t('screens.tally-terms.agreement')} icon="reader-outline" help={{ concept: 'agreement' }}>
 				<Text style={styles.body}>{agreement.title}</Text>
 				<PublisherNote agreement={agreement} />
 				<OpenableRow
+					icon="book-outline"
 					onPress={() => navigation.navigate('Agreement', { agreementId: agreement.id, tallyId: tally.id })}
 					accessibilityLabel={t('screens.tally-terms.agreement-read')}
 				>
@@ -165,12 +163,13 @@ export function TallyTerms({ route, navigation }: Props): React.JSX.Element {
 				</OpenableRow>
 			</Card>
 
-			<Card title={t('screens.tally-terms.who', { name })} footnote={t('screens.tally-terms.who-note')}>
+			<Card title={t('screens.tally-terms.who', { name })} icon="person-outline" help={{ concept: 'tally-who' }}>
 				{Object.entries(tally.counterparty.disclosed ?? {}).map(([field, disclosed]) => (
 					<Row key={field} label={fieldLabel(field)} value={disclosed} />
 				))}
 				{/* Path C: if what is absent matters, asking is the way past it. */}
 				<OpenableRow
+					icon="eye-outline"
 					// `DisclosureView` lives in the settings stack, so this crosses tabs
 					// rather than pushing — the same move `Attention` makes the other way.
 					onPress={() =>
@@ -204,10 +203,7 @@ function Proposal({
 	const styles = useStyles(make)
 	const params = { name, date: formatCivilDate(proposal.proposed) }
 	return (
-		<Card
-			title={t('screens.tally-terms.proposed')}
-			footnote={t('screens.tally-terms.proposed-note')}
-		>
+		<Card title={t('screens.tally-terms.proposed')} icon="chatbubble-ellipses-outline" footnote={t('screens.tally-terms.proposed-note')}>
 			<Row
 				label={
 					proposal.side === 'mine'

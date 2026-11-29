@@ -1,7 +1,7 @@
 import { useCallback } from 'react'
 import { ScrollView, Text, View } from 'react-native'
 
-import { Action, Amount, Card, Chip, Failed, Loading, Row, directionOf } from '../components'
+import { Action, Amount, Card, Chip, directionOf, Explain, Failed, Loading, Row } from '../components'
 import { readEntry, type Entry } from '../data/entries'
 import { listRequests, type PaymentRequest } from '../data/requests'
 import { readTally, type TallyDetail } from '../data/tally'
@@ -129,7 +129,7 @@ export function EntryDetail({ route, navigation }: Props): React.JSX.Element {
 
 			{/* Step 3: the one who gave the value signed it, so there is never a
 			    question of who said what. */}
-			<Card title={t('screens.entry-detail.who-signed')}>
+			<Card title={t('screens.entry-detail.who-signed')} icon="create-outline" help={{ concept: 'chit' }}>
 				<Text style={styles.body}>
 					{entry.kind === 'routed'
 						? t('screens.entry-detail.signed-network')
@@ -140,10 +140,7 @@ export function EntryDetail({ route, navigation }: Props): React.JSX.Element {
 			</Card>
 
 			{answered.length > 0 ? (
-				<Card
-					title={t('screens.entry-detail.answered')}
-					footnote={t('screens.entry-detail.answered-note')}
-				>
+				<Card title={t('screens.entry-detail.answered')} icon="checkmark-done-outline" help={{ concept: 'request' }}>
 					{answered.map(request => (
 						<View key={request.id} style={styles.block}>
 							<Row
@@ -152,6 +149,7 @@ export function EntryDetail({ route, navigation }: Props): React.JSX.Element {
 							/>
 							<Action
 								label={t('screens.entry-detail.open-request')}
+								icon="open-outline"
 								onPress={() => navigation.navigate('RequestView', { requestId: request.id })}
 								secondary
 							/>
@@ -160,7 +158,7 @@ export function EntryDetail({ route, navigation }: Props): React.JSX.Element {
 				</Card>
 			) : null}
 
-			<Text style={styles.caption}>{t('screens.entry-detail.unrecognised')}</Text>
+			<Explain concept="entry-complete" label={t('screens.entry-detail.unrecognised-label')} />
 		</ScrollView>
 	)
 }

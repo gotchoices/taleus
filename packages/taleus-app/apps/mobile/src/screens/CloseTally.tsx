@@ -50,12 +50,13 @@ export function CloseTally({ route, navigation }: Props): React.JSX.Element {
 	if (!closing) {
 		return (
 			<ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-				<Card title={t('screens.close-tally.before-title')}>
+				<Card title={t('screens.close-tally.before-title')} icon="warning-outline">
 					<Text style={styles.body}>{t('screens.close-tally.before-1')}</Text>
 					<Text style={styles.caption}>{t('screens.close-tally.no-permission')}</Text>
 				</Card>
 				<Action
 					label={t('screens.close-tally.request')}
+					icon="close-circle-outline"
 					onPress={() => void requestClose(tallyId).then(reload)}
 				/>
 			</ScrollView>
@@ -76,7 +77,7 @@ export function CloseTally({ route, navigation }: Props): React.JSX.Element {
 			{/* Story 15: this party's close request, until they hold it. */}
 			<Marks act={closing} name={name} />
 
-			<Card footnote={t('screens.close-tally.narrowed')}>
+			<Card title={t('screens.close-tally.status')} icon="hourglass-outline" help={{ concept: 'closing' }}>
 				{owed ? (
 					<>
 						<Row
@@ -89,7 +90,6 @@ export function CloseTally({ route, navigation }: Props): React.JSX.Element {
 								/>
 							}
 						/>
-						<Text style={styles.caption}>{t('screens.close-tally.awaiting')}</Text>
 					</>
 				) : (
 					<Text style={styles.body}>{t('screens.close-tally.nothing-owed')}</Text>
@@ -103,7 +103,7 @@ export function CloseTally({ route, navigation }: Props): React.JSX.Element {
 			</Card>
 
 			{!tally.counterpartyReachable ? (
-				<Card title={t('screens.close-tally.unworkable-title')}>
+				<Card title={t('screens.close-tally.unworkable-title')} icon="cloud-offline-outline">
 					<Text style={styles.caption}>{t('screens.close-tally.unworkable-body')}</Text>
 				</Card>
 			) : null}
@@ -113,6 +113,7 @@ export function CloseTally({ route, navigation }: Props): React.JSX.Element {
 			{owed && !owedToMe ? (
 				<Action
 					label={t('screens.close-tally.settle')}
+					icon="arrow-up-circle-outline"
 					onPress={() =>
 						navigation.navigate('PayPartner', {
 							tallyId,
@@ -123,9 +124,10 @@ export function CloseTally({ route, navigation }: Props): React.JSX.Element {
 			) : null}
 
 			{owed && owedToMe && !closing.offerWriteOff ? (
-				<Card footnote={t('screens.close-tally.return-note')}>
+				<Card help={{ concept: 'close-return' }} title={t('screens.close-tally.return-title')} icon="arrow-undo-outline">
 					<Action
 						label={t('screens.close-tally.return-balance')}
+						icon="arrow-undo-outline"
 						onPress={() =>
 							navigation.navigate('PayPartner', {
 								tallyId,
@@ -139,7 +141,7 @@ export function CloseTally({ route, navigation }: Props): React.JSX.Element {
 
 			{/* Path A: offered only to the party owed it, once, without nagging. */}
 			{owed && owedToMe && closing.offerWriteOff && !writeOffDeclined ? (
-				<Card title={t('screens.close-tally.writeoff-title')}>
+				<Card title={t('screens.close-tally.writeoff-title')} icon="cut-outline">
 					<Text style={styles.caption}>
 						{t('screens.close-tally.writeoff-body', { amount: figure(tally) })}
 					</Text>

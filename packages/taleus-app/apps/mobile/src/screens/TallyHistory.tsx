@@ -1,7 +1,7 @@
 import { useCallback } from 'react'
 import { FlatList, Pressable, Text, View } from 'react-native'
 
-import { Amount, Chip, Empty, Failed, Loading, Marks, amountText, directionOf } from '../components'
+import { Amount, amountText, Chip, directionOf, Empty, Explain, Failed, Loading, Marks } from '../components'
 import { listEntries, type Entry } from '../data/entries'
 import { listRequests, type PaymentRequest } from '../data/requests'
 import { readTally, type TallyDetail } from '../data/tally'
@@ -120,7 +120,7 @@ function Asked({ requests, unit, name }: { requests: PaymentRequest[]; unit: Uni
 					<Amount value={request.stillAsked} unit={unit} />
 				</View>
 			))}
-			<Text style={styles.caption}>{t('screens.tally-history.asked-note')}</Text>
+			<Explain concept="request" label={t('screens.tally-history.about-requests')} />
 		</View>
 	)
 }
@@ -188,8 +188,8 @@ function EntryRow({
 			</View>
 			{entry.answers?.length || entry.unsettled || marks.length ? (
 				<View style={styles.entryChips}>
-					{entry.answers?.length ? <Chip label={t('screens.tally-history.answered')} /> : null}
-					{entry.unsettled ? <Chip label={t('screens.tally-history.unsettled')} urgent /> : null}
+					{entry.answers?.length ? <Chip icon="checkmark-done-outline" label={t('screens.tally-history.answered')} /> : null}
+					{entry.unsettled ? <Chip icon="hourglass-outline" label={t('screens.tally-history.unsettled')} urgent /> : null}
 					{marks.map(mark => (
 						<Chip key={mark.key} label={t(`marks.${mark.key}`, { name })} urgent={mark.urgent} />
 					))}

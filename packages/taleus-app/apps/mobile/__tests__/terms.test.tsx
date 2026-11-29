@@ -102,7 +102,7 @@ test('the counterparty’s disclosure is their claim, and openable', async () =>
 	await waitFor(() => expect(view.getByText('Who Sam Ortiz says they are')).toBeTruthy())
 	expect(view.getByText(/Taleus has not checked any of it/)).toBeTruthy()
 	// Path C: absence is not evidence, and asking is the way past it.
-	expect(view.getByText(/withheld or never written down/)).toBeTruthy()
+	expect(view.getByText(/withheld or simply not held/)).toBeTruthy()
 	fireEvent.press(view.getByLabelText('What we know of each other'))
 	expect(navigate).toHaveBeenCalledWith('SettingsTab', {
 		screen: 'DisclosureView',
