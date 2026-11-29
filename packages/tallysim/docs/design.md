@@ -1038,8 +1038,14 @@ round-trips through a trace header).
   `Duplicate member entry in topology` and aborted the whole sweep). `prependMatch` treats a dependent naming the
   match's own member the same way `selfVotes` does; see `tallynet` `consensus.test` "an on-route node that
   nominates ITSELF folds to ONE [P,V]" and `tallysim` `voter-harness.test` "the well-known hub ON its own route
-  nominates ITSELF". So `well-known` is safe with both off-route hubs (the cleanest third-party voter) and
-  on-route hubs.
+  nominates ITSELF". It also includes the **upstream** case: a nominated on-route hub sitting EARLIER on the
+  route than its nominator — most pointedly the originator/payer, which every node nominates when the payer is
+  the busiest hub. The hub prepends itself LAST, so a downstream nominator first appended a stray `[V]` copy;
+  `prependMatch` now folds that earlier copy into the hub's own `[P, V]` member when it self-prepends (the same
+  `Duplicate member entry in topology` crash, now closed). See `tallynet` `consensus.test` "an on-route node
+  nominating an UPSTREAM route node (the originator)" and `tallysim` `voter-harness.test` "the well-known hub is
+  the ORIGINATOR". So `well-known` is safe with off-route hubs (the cleanest third-party voter) and with on-route
+  hubs whether a node nominates one downstream of itself, itself, or upstream of itself.
 
 - **Well-known is a graph property, not a flag (`wellKnownFraction`).** There is no "well-known" field in the
   `Network` model and we do not add one — a flag would ripple through serialisation and perturb the pinned,
