@@ -29,7 +29,8 @@ Run the viewer: in a second terminal, `yarn workspace tallysim-viewer dev`, then
    "payer N → recipient M". Press **Search**. → The search spreads out across the graph and a "paths found" list
    appears on the left.
 
-4. Click a path in the list. → That one route is isolated on the graph and the view fits to it. Press
+4. Click a path in the list. → That one route is isolated on the graph and the view fits to it. 
+Press
    **Proceed with A** (the letter of the path you picked). → It settles and an **Outcome** line plus cost rows
    (paths found, messages, members settled…) appear.
 
@@ -41,7 +42,6 @@ Run the viewer: in a second terminal, `yarn workspace tallysim-viewer dev`, then
 6. Select a remaining path and **Proceed** with it. → It settles, and a **Harm by distance** block appears under
    the costs with a pass/fail line ("✓ / ✗ no harm beyond the fault's direct partners"). Press the **✕** on the
    Faults row. → The fault clears and the attempt re-runs without it.
-
 7. In the top bar open **Save ▸ Output** and save the run to a file. Then **Open** that file. → It loads and the
    top bar shows a **Recorded** badge (the connection light now reads neutral "replay"). Press **Run it live**. →
    The **Recorded** badge clears, the connection light goes live again, and the build controls become editable.
@@ -57,3 +57,10 @@ Run the viewer: in a second terminal, `yarn workspace tallysim-viewer dev`, then
 Anything that looks wrong or confusing — the light that never goes live, a fault that changes nothing, a saved
 file that will not reload, an Activity line with the wrong issuer — tell the agent in a sentence or two and it
 files the fix.
+
+## Result (developer, 2026-11-29)
+
+Steps 1–8 run. Findings filed: step 4 route highlight misses the last segment → `8.57-bug-tallysim-viewer-isolate-last-segment`;
+step 6 Harm by distance misreads the lift model → folded into `8.50-tallysim-viewer-harm-by-hop-void-false-fail`.
+The agent could command and query the shared world over MCP but not follow it live → backlog
+`feat-tallysim-server-event-subscription`. Step 9 (agent: line) pending.
