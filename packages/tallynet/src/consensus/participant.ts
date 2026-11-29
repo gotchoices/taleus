@@ -39,7 +39,7 @@ import { Rule, RuleSet, type RuleResponse } from '../rule.js'
 import { DEFAULT_MAX_TTL_MS, expiresAt, generate, isExpired, isValid } from '../session-code.js'
 import { noopTraceSink, safeTraceSink, type TraceBase, type TraceSink } from '../trace.js'
 import type { SessionCodeValidators } from '../discovery/participant.js'
-import { consensusMethodError, equivocationRule, MemberTypes, type Address, type DependentMember, type MemberType, type Plan, type UniQuery } from '../discovery/types.js'
+import { consensusMethodError, equivocationRule, MemberTypes, settlesUnder, type Address, type DependentMember, type MemberType, type Plan, type UniQuery } from '../discovery/types.js'
 import { recordDigest } from './digest.js'
 import { mintRecord } from './mint.js'
 import { signRecord, verifySignature } from './signature.js'
@@ -753,15 +753,9 @@ export class TrxParticipant<TTerms, TPayload> {
 			this.log('tallynet consensus: empty voter set on transaction %s (invalid)', record.transactionCode)
 			return 'propagating'
 		}
-		// A side settles when it holds a strict majority AND reaches the method's threshold. The
-		// strict-majority floor (`count*2 > W`) keeps commit and void mutually exclusive for any
-		// threshold (two strict majorities over distinct voters would sum to more than W); the threshold
-		// only ever raises the bar. Integer arithmetic throughout, so the comparison is exact and
-		// deterministic. With the default 1/2, `count*thresholdDen >= thresholdNum*W` becomes `count*2 >=
-		// W`, which combined with the floor is just `count*2 > W` — byte-identical to a plain strict majority.
+		// A side settles under the method's rule — see {@link settlesUnder} for the exact rationale.
 		const totalWeight = voters.length // the only v1 weighting is distinct-voter: total weight = voter count
-		const { thresholdNum, thresholdDen } = record.method
-		const settles = (count: number): boolean => count * 2 > totalWeight && count * thresholdDen >= thresholdNum * totalWeight
+		const settles = (count: number): boolean => settlesUnder(record.method, count, totalWeight)
 		// Tally over the verified voters, EXCLUDING equivocators from both sides. A voter that signs both faces
 		// (possible only under the `'neither'` rule, which keeps both in the authoritative set) is in neither the
 		// commit nor the void count — but its weight STAYS in `totalWeight`, so it can never both drop itself from

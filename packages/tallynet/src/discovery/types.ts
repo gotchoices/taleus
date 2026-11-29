@@ -169,6 +169,21 @@ export function consensusMethodError(method: ConsensusMethod | undefined): strin
 }
 
 /**
+ * Whether `count` of `totalWeight` votes settles a side under `method`: a strict majority
+ * (`count*2 > totalWeight`) that ALSO reaches the method's threshold
+ * (`count*thresholdDen >= thresholdNum*totalWeight`). Integer arithmetic throughout, so the
+ * comparison is exact and deterministic. The strict-majority floor keeps commit and void mutually
+ * exclusive for any threshold (two strict majorities over distinct voters would sum past
+ * `totalWeight`); the threshold only ever raises the bar. With the default 1/2 this reduces to
+ * `count*2 > totalWeight` — byte-identical to a plain strict majority. THE single settlement-math
+ * implementation: tallynet's {@link getRecordState} and Taleus's voter-settlement path both call it,
+ * so the tie rule can never drift between the two.
+ */
+export function settlesUnder(method: ConsensusMethod, count: number, totalWeight: number): boolean {
+	return count * 2 > totalWeight && count * method.thresholdDen >= method.thresholdNum * totalWeight
+}
+
+/**
  * The originator's query, carried unchanged to every node a search reaches. `maxDepth` rides on the
  * query so every node agrees on the ceiling (it is authoritative per-search; a node's own options
  * only supply a default when minting a query).
