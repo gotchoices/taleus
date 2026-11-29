@@ -6,7 +6,7 @@ export interface KeyPair {
 
 /**
  * The hash + signature primitives every signed row in the tally schema is
- * built on. ChipNet's referee signature (`chipcryptbase`'s `CryptoHash` /
+ * built on. TallyNet's referee signature (`chipcryptbase`'s `CryptoHash` /
  * `Asymmetric`) and the Quereus schema's `Digest()` / `SignatureValid()`
  * scalar functions must resolve to the exact same algorithms — sha256 for
  * the digest, ed25519 for the signature (see docs/architecture.md § Referee

@@ -1,14 +1,14 @@
 /**
  * The lift **referee**: the single agreed arbiter whose one decision finalizes every
  * pledge on a route or cancels them all (see docs/architecture.md § Referee model and
- * the commit seam). ChipNet's commit phase is referee-voted; the Taleus schema names
+ * the commit seam). TallyNet's commit phase is referee-voted; the Taleus schema names
  * ONE `RefereeKey` per `PendingLift` and settles each edge on ONE `RefereeSignature`.
  * v1 reconciles these as a referee set of size 1 (a "majority" of one).
  *
  * At commit the referee emits BOTH signatures the docs require — they are complementary
  * layers, not redundant:
- *   1. the ChipNet whole-record commit signature — drives ChipNet **liveness/coordination**
- *      (ring/star propagation, void-on-timeout, network-split handling). ChipNet's
+ *   1. the TallyNet whole-record commit signature — drives TallyNet **liveness/coordination**
+ *      (propagation, void-on-timeout, network-split handling). TallyNet's
  *      `getCommitDigest` signs the whole record; that primitive is unbound here (see the
  *      port NOTE below), so this module signs an injected record digest.
  *   2. one **per-edge Taleus signature** for each edge, over that edge's lift-terms digest
@@ -19,11 +19,11 @@
  *
  * Void is symmetric: one per-edge signature over the DISTINCT void digest
  * `Digest(Cid, LiftId, 'void')` (`LiftVoid.RefereeVoidValid`), plus the record signature
- * that propagates the void through ChipNet.
+ * that propagates the void through TallyNet.
  *
  * NOTE (single-referee equivocation — documented v1 risk): a referee set of one is a
  * single point of both liveness and trust. A malicious referee could `commit` some edges
- * and `void` others, breaking atomicity (ChipNet's "lying referee"), with no majority to
+ * and `void` others, breaking atomicity (TallyNet's "lying referee"), with no majority to
  * outvote it. v1 accepts this — the reference default is the originator's own agent, which
  * has no incentive to equivocate against its own lift. Multi-referee majority is deferred
  * to backlog/feat-tallynet-bind-taleus-core (a schema change: `RefereeKey` → set + threshold,
@@ -45,19 +45,19 @@ import { toText, liftTermsDigest, liftVoidDigest, type LiftEdgeTerms } from './d
 export type RefereeEdge = LiftEdgeTerms
 
 /**
- * ChipNet's whole-record commit digest, injected. ChipNet's `getCommitDigest` derives it
+ * TallyNet's whole-record commit digest, injected. TallyNet's `getCommitDigest` derives it
  * from `transactionCode + sessionCode + payload + topology + promises`; that engine is
- * unbound today (tickets/blocked/chipnet-npm-publish-needed.md), so the caller passes the
- * digest bytes and this module signs them. The exact `getCommitDigest` preimage is
- * reconciled when ChipNet lands — it does not affect the per-edge Taleus digests, which are
- * the schema's settlement proof and are fully pinned here.
+ * unbound here (it binds via the `tallynet` package in `9.2-tallynet-bind-and-settle`), so
+ * the caller passes the digest bytes and this module signs them. The exact `getCommitDigest`
+ * preimage is reconciled when TallyNet binds — it does not affect the per-edge Taleus
+ * digests, which are the schema's settlement proof and are fully pinned here.
  */
 export type RecordDigest = Uint8Array
 
 /** The referee's commit: the record (liveness) signature + one Taleus edge signature per LiftId. */
 export interface RefereeCommit {
 	decision: 'commit'
-	/** ChipNet whole-record commit signature (hex) — propagation/liveness. */
+	/** TallyNet whole-record commit signature (hex) — propagation/liveness. */
 	recordSignature: string
 	/** `{ LiftId → per-edge Taleus commit signature (hex) }` — the schema settlement proof. */
 	edgeSignatures: Record<string, string>
@@ -66,7 +66,7 @@ export interface RefereeCommit {
 /** The referee's void: the record signature + one void signature per LiftId. */
 export interface RefereeVoidResult {
 	decision: 'void'
-	/** ChipNet whole-record void signature (hex) — propagation/liveness. */
+	/** TallyNet whole-record void signature (hex) — propagation/liveness. */
 	recordSignature: string
 	/** `{ LiftId → per-edge void signature (hex) }` over the DISTINCT void digest. */
 	edgeSignatures: Record<string, string>
@@ -88,7 +88,7 @@ export class SingleReferee {
 	) {}
 
 	/**
-	 * Commit the whole route: sign the ChipNet record digest, and sign each edge's
+	 * Commit the whole route: sign the TallyNet record digest, and sign each edge's
 	 * lift-terms digest. Returns the record signature plus a `{ LiftId → edgeSignature }`
 	 * map the agent distributes to each strand's finalize.
 	 */

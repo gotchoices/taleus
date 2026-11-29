@@ -1,9 +1,9 @@
 /**
- * The `/taleus/chipnet/1.0.0` transport: a lightweight libp2p request/response
- * channel between the two cadres of a tally that carries ChipNet's messages
+ * The `/tallynet/1.0.0` transport: a lightweight libp2p request/response
+ * channel between the two cadres of a tally that carries TallyNet's messages
  * (see docs/architecture.md § Transport and § Identity and address mapping).
  *
- * ChipNet is a meta-protocol — it owns the discovery search and commit-consensus
+ * TallyNet is a meta-protocol — it owns the discovery search and commit-consensus
  * state machines but delegates *communications* to host callbacks. This module
  * implements those two callbacks over libp2p and nothing above them:
  *
@@ -16,16 +16,15 @@
  * only the message pipe, frame correlation, and the identity/address resolution
  * beneath them.
  *
- * ── ChipNet binding is deferred ──────────────────────────────────────────────
- * NOTE: `chipnet`/`chipcryptbase` are not installable today (unpublished; see
- * tickets/blocked/chipnet-npm-publish-needed.md). Until they land, the ChipNet
- * message types below (`QueryRequest`, `QueryResponse`, `TrxRecord`, `Address`)
- * are a LOCAL PORT that captures only the fields THIS transport reads for
- * routing/correlation. Every message's substantive content rides in an opaque
- * `body` the transport frames verbatim and never interprets — faithful to
- * ChipNet's design, where terms and the transaction payload are an opaque
- * `Record<string, unknown>`. When the packages are consumable, replace this port
- * with imports from `chipnet` and keep the wire envelope unchanged.
+ * ── TallyNet binding ─────────────────────────────────────────────────────────
+ * NOTE: the TallyNet message types below (`QueryRequest`, `QueryResponse`,
+ * `TrxRecord`, `Address`) are a LOCAL PORT that captures only the fields THIS
+ * transport reads for routing/correlation. Every message's substantive content
+ * rides in an opaque `body` the transport frames verbatim and never interprets —
+ * faithful to TallyNet's design, where terms and the transaction payload are an
+ * opaque `Record<string, unknown>`. The port is bound to the real `tallynet`
+ * workspace package in `9.2-tallynet-bind-and-settle`; the wire envelope stays
+ * unchanged.
  */
 
 import { sha256 } from '../crypto/index.js'
@@ -39,10 +38,10 @@ import {
 	writeFrame,
 } from './comms.js'
 
-/** libp2p protocol id for the cadre-to-cadre ChipNet channel. */
-export const CHIPNET_PROTOCOL = '/taleus/chipnet/1.0.0'
+/** libp2p protocol id for the cadre-to-cadre TallyNet channel. */
+export const TALLYNET_PROTOCOL = '/tallynet/1.0.0'
 
-/** Default cap on a single ChipNet frame; discovery/commit messages are small. */
+/** Default cap on a single TallyNet frame; discovery/commit messages are small. */
 const DEFAULT_MAX_FRAME_BYTES = 256 * 1024
 /** Default time to wait for a response before abandoning a dial (ms). */
 const DEFAULT_DIAL_TIMEOUT_MS = 10_000
@@ -51,10 +50,10 @@ const DEFAULT_READ_TIMEOUT_MS = 10_000
 /** Default cap on concurrent inbound streams (mirrors Sereus seed's maxConcurrentSeeds). */
 const DEFAULT_MAX_CONCURRENT = 100
 
-/* ── ChipNet message port (opaque bodies) ─────────────────────────────────── */
+/* ── TallyNet message port (opaque bodies) ─────────────────────────────────── */
 
 /**
- * ChipNet's member identity. `key` is the lift agent's signing key for the
+ * TallyNet's member identity. `key` is the lift agent's signing key for the
  * party (an authorized cadre key). `cuid` is optional extra identity, disclosed
  * only where intended. The transport uses these solely to resolve a dial target.
  */
@@ -63,26 +62,26 @@ export interface Address {
 	cuid?: string
 }
 
-/** ChipNet discovery request. The transport reads only `sessionCode`; the rest is opaque. */
+/** TallyNet discovery request. The transport reads only `sessionCode`; the rest is opaque. */
 export interface QueryRequest {
 	readonly sessionCode: string
 }
 
-/** ChipNet discovery response. */
+/** TallyNet discovery response. */
 export interface QueryResponse {
 	readonly sessionCode: string
 }
 
-/** ChipNet commit/consensus record. The transport reads `sessionCode`/`transactionCode`; the rest is opaque. */
+/** TallyNet commit/consensus record. The transport reads `sessionCode`/`transactionCode`; the rest is opaque. */
 export interface TrxRecord {
 	readonly sessionCode: string
 	readonly transactionCode: string
 }
 
-/** ChipNet's discovery comms callback: resolve `linkId` (a tally), dial, round-trip one frame. */
+/** TallyNet's discovery comms callback: resolve `linkId` (a tally), dial, round-trip one frame. */
 export type QueryPeerFunc = (request: QueryRequest, linkId: string) => Promise<QueryResponse>
 
-/** ChipNet's `TrxParticipant.updatePeer`: push a record to a reachable member, addressed by cadre. */
+/** TallyNet's `TrxParticipant.updatePeer`: push a record to a reachable member, addressed by cadre. */
 export type UpdatePeerFunc = (address: Address, record: TrxRecord) => Promise<void>
 
 /* ── Inbound dispatch seam (registered by downstream tickets) ──────────────── */
@@ -133,15 +132,15 @@ export interface PushWakeResult {
  *
  *   - `node`            → the cadre's libp2p node (`handle`/`dialProtocol`).
  *   - `resolveEdge`     → `linkId` → tally membership → counterparty → `resolvePeerAddrs`.
- *   - `resolveAddress`  → ChipNet `Address` → cadre → `resolvePeerAddrs`.
+ *   - `resolveAddress`  → TallyNet `Address` → cadre → `resolvePeerAddrs`.
  *   - `isCounterparty`  → tally membership check on an inbound sender.
  *   - `pushWake`        → `CadreNode.pushWake` (`/sereus/strand-wake` + `DeviceToken`).
  */
-export interface ChipNetTransportHost {
+export interface TallyNetTransportHost {
 	node: TransportNode
 	/** Resolve a tally edge to its counterparty cadre dial target. Discovery path. */
 	resolveEdge(linkId: string): Promise<DialTarget>
-	/** Resolve a ChipNet member `Address` to a cadre dial target. Commit path. */
+	/** Resolve a TallyNet member `Address` to a cadre dial target. Commit path. */
 	resolveAddress(address: Address): Promise<DialTarget>
 	/**
 	 * Membership gate: is `remotePeerId` the counterparty cadre of the tally
@@ -158,7 +157,7 @@ export interface ChipNetTransportHost {
 }
 
 /** Tuning knobs; each falls back to a conservative default. */
-export interface ChipNetTransportOptions {
+export interface TallyNetTransportOptions {
 	maxFrameBytes?: number
 	dialTimeoutMs?: number
 	readTimeoutMs?: number
@@ -167,7 +166,7 @@ export interface ChipNetTransportOptions {
 	log?: (message: string, ...args: unknown[]) => void
 }
 
-/* ── Wire envelope (Taleus-owned; ChipNet body is opaque) ──────────────────── */
+/* ── Wire envelope (Taleus-owned; TallyNet body is opaque) ──────────────────── */
 
 type FrameKind = 'query-request' | 'query-response' | 'trx-record' | 'trx-ack' | 'error'
 
@@ -175,15 +174,15 @@ type FrameKind = 'query-request' | 'query-response' | 'trx-record' | 'trx-ack' |
  * The on-wire frame. Only a per-session `nonce` (never a raw `linkId` or tally
  * id) identifies the tally, preserving the graph-privacy property: a peer can
  * recognize a tally it already knows but learns nothing about ones it doesn't.
- * `body` carries the opaque ChipNet message.
+ * `body` carries the opaque TallyNet message.
  */
-interface ChipNetFrame {
+interface TallyNetFrame {
 	kind: FrameKind
 	/** Anonymized tally id: base64(sha256(sessionCode ‖ linkId)). The only tally reference on the wire. */
 	nonce?: string
 	sessionCode?: string
 	transactionCode?: string
-	/** Opaque ChipNet message (QueryRequest / QueryResponse / TrxRecord). */
+	/** Opaque TallyNet message (QueryRequest / QueryResponse / TrxRecord). */
 	body?: unknown
 	/** Ack/error signalling. */
 	ok?: boolean
@@ -208,13 +207,13 @@ function base64(bytes: Uint8Array): string {
 }
 
 /**
- * Derive the anonymized tally nonce ChipNet uses to hide graph identities:
+ * Derive the anonymized tally nonce TallyNet uses to hide graph identities:
  * `base64(sha256(sessionCode ‖ linkId))`. Salted per session, so an intermediary
  * sees a different hash each session and cannot correlate a tally across them.
  *
  * NOTE: The exact byte layout of the `sessionCode ‖ linkId` concatenation must be
- * reconciled with ChipNet's own `AnonymityService` when `chipnet` is installable
- * (blocked/chipnet-npm-publish-needed); both Taleus sides agree regardless, since
+ * reconciled with the `tallynet` package's own `AnonymityService` when the port is
+ * bound in `9.2-tallynet-bind-and-settle`; both Taleus sides agree regardless, since
  * they run this same function. The session length prefix keeps the boundary unambiguous - a
  * bare delimiter (space or NUL) collides ("a b","c") with ("a","b c"),
  * and a nonce collision would let a peer conflate two tallies.
@@ -231,14 +230,14 @@ export function computeNonce(sessionCode: string, linkId: string): string {
 }
 
 /**
- * The `/taleus/chipnet/1.0.0` transport. Construct it, `registerResponder` /
+ * The `/tallynet/1.0.0` transport. Construct it, `registerResponder` /
  * `registerParticipant` (downstream tickets), `registerEdge` the agent's own
  * tally edges for each session, then `start()` to accept inbound frames. The
- * two ChipNet comms callbacks are exposed as bound methods `queryPeer` /
+ * two TallyNet comms callbacks are exposed as bound methods `queryPeer` /
  * `updatePeer`.
  */
-export class ChipNetTransport {
-	private readonly host: ChipNetTransportHost
+export class TallyNetTransport {
+	private readonly host: TallyNetTransportHost
 	private readonly maxFrameBytes: number
 	private readonly dialTimeoutMs: number
 	private readonly readTimeoutMs: number
@@ -256,7 +255,7 @@ export class ChipNetTransport {
 	private started = false
 	private activeStreams = 0
 
-	constructor(host: ChipNetTransportHost, options: ChipNetTransportOptions = {}) {
+	constructor(host: TallyNetTransportHost, options: TallyNetTransportOptions = {}) {
 		this.host = host
 		this.maxFrameBytes = options.maxFrameBytes ?? DEFAULT_MAX_FRAME_BYTES
 		this.dialTimeoutMs = options.dialTimeoutMs ?? DEFAULT_DIAL_TIMEOUT_MS
@@ -307,7 +306,7 @@ export class ChipNetTransport {
 		// marks "limited". Without this the receiver would refuse the inbound
 		// stream on exactly the connection a phone↔phone tally depends on.
 		await this.host.node.handle(
-			CHIPNET_PROTOCOL,
+			TALLYNET_PROTOCOL,
 			(stream: CommsStream, connection: InboundConnection) =>
 				this.handleInbound(stream, connection.remotePeer.toString()),
 			{ runOnLimitedConnection: true },
@@ -320,36 +319,36 @@ export class ChipNetTransport {
 		if (!this.started) {
 			return
 		}
-		await this.host.node.unhandle(CHIPNET_PROTOCOL)
+		await this.host.node.unhandle(TALLYNET_PROTOCOL)
 		this.started = false
 	}
 
 	/**
-	 * ChipNet `QueryPeerFunc`: resolve `linkId` to the counterparty cadre, dial
-	 * `/taleus/chipnet/1.0.0`, send one `QueryRequest` frame, await one
+	 * TallyNet `QueryPeerFunc`: resolve `linkId` to the counterparty cadre, dial
+	 * `/tallynet/1.0.0`, send one `QueryRequest` frame, await one
 	 * `QueryResponse`. Bounded by `dialTimeoutMs` and rejects promptly on an
-	 * unreachable/sleeping edge — so ChipNet's per-query time budget simply skips
+	 * unreachable/sleeping edge — so TallyNet's per-query time budget simply skips
 	 * that edge and folds any late response into the next phase. It does NOT retry
 	 * beyond trying each resolved address once.
 	 */
 	queryPeer: QueryPeerFunc = async (request: QueryRequest, linkId: string): Promise<QueryResponse> => {
 		const target = await this.host.resolveEdge(linkId)
 		const nonce = computeNonce(request.sessionCode, linkId)
-		const frame: ChipNetFrame = {
+		const frame: TallyNetFrame = {
 			kind: 'query-request',
 			nonce,
 			sessionCode: request.sessionCode,
 			body: request,
 		}
-		const response = await this.roundTrip(target.addrs, frame, 'chipnet query')
+		const response = await this.roundTrip(target.addrs, frame, 'tallynet query')
 		if (response.kind === 'error' || response.body === undefined) {
-			throw new Error(`chipnet query rejected: ${response.reason ?? 'no response body'}`)
+			throw new Error(`tallynet query rejected: ${response.reason ?? 'no response body'}`)
 		}
 		return response.body as QueryResponse
 	}
 
 	/**
-	 * ChipNet `TrxParticipant.updatePeer`: push a `TrxRecord` to a member,
+	 * TallyNet `TrxParticipant.updatePeer`: push a `TrxRecord` to a member,
 	 * addressed by its cadre. This is the commit path, so a hibernating phone-only
 	 * participant is push-woken (Sereus `/sereus/strand-wake` + `DeviceToken`) and
 	 * the dial retried once.
@@ -361,7 +360,7 @@ export class ChipNetTransport {
 	 */
 	updatePeer: UpdatePeerFunc = async (address: Address, record: TrxRecord): Promise<void> => {
 		const target = await this.host.resolveAddress(address)
-		const frame: ChipNetFrame = {
+		const frame: TallyNetFrame = {
 			kind: 'trx-record',
 			sessionCode: record.sessionCode,
 			transactionCode: record.transactionCode,
@@ -402,7 +401,7 @@ export class ChipNetTransport {
 	}
 
 	/** Dial each candidate address in turn, sending the frame and reading one response frame. */
-	private async roundTrip(addrs: DialAddr[], frame: ChipNetFrame, label: string): Promise<ChipNetFrame> {
+	private async roundTrip(addrs: DialAddr[], frame: TallyNetFrame, label: string): Promise<TallyNetFrame> {
 		if (addrs.length === 0) {
 			throw new Error(`${label}: no dialable address for target`)
 		}
@@ -428,12 +427,12 @@ export class ChipNetTransport {
 	}
 
 	/** Open one stream, send `frame`, half-close, and read the single response frame. */
-	private async sendAndRead(addr: DialAddr, frame: ChipNetFrame, signal: AbortSignal): Promise<ChipNetFrame> {
-		const stream = await this.host.node.dialProtocol(addr, CHIPNET_PROTOCOL, {
+	private async sendAndRead(addr: DialAddr, frame: TallyNetFrame, signal: AbortSignal): Promise<TallyNetFrame> {
+		const stream = await this.host.node.dialProtocol(addr, TALLYNET_PROTOCOL, {
 			runOnLimitedConnection: true,
 			signal,
 		})
-		const abortErr = new Error('chipnet dial aborted by timeout')
+		const abortErr = new Error('tallynet dial aborted by timeout')
 		const onAbort = (): void => stream.abort(abortErr)
 		if (signal.aborted) {
 			onAbort()
@@ -444,10 +443,10 @@ export class ChipNetTransport {
 			writeFrame(stream, frame)
 			// Half-close the write end (EOF) while the read end stays open for the response.
 			await stream.close()
-			return await readFrame<ChipNetFrame>(stream, {
+			return await readFrame<TallyNetFrame>(stream, {
 				maxBytes: this.maxFrameBytes,
 				timeoutMs: this.dialTimeoutMs,
-				label: 'chipnet response',
+				label: 'tallynet response',
 			})
 		} finally {
 			signal.removeEventListener('abort', onAbort)
@@ -455,10 +454,10 @@ export class ChipNetTransport {
 	}
 
 	/** Push a record frame and consume the ack (one round trip, ack ignored beyond delivery). */
-	private async pushRecord(addrs: DialAddr[], frame: ChipNetFrame): Promise<void> {
-		const ack = await this.roundTrip(addrs, frame, 'chipnet record')
+	private async pushRecord(addrs: DialAddr[], frame: TallyNetFrame): Promise<void> {
+		const ack = await this.roundTrip(addrs, frame, 'tallynet record')
 		if (ack.kind === 'error' || ack.ok === false) {
-			throw new Error(`chipnet record rejected: ${ack.reason ?? 'not acked'}`)
+			throw new Error(`tallynet record rejected: ${ack.reason ?? 'not acked'}`)
 		}
 	}
 
@@ -477,10 +476,10 @@ export class ChipNetTransport {
 		}
 		this.activeStreams++
 		try {
-			const frame = await readFrame<ChipNetFrame>(stream, {
+			const frame = await readFrame<TallyNetFrame>(stream, {
 				maxBytes: this.maxFrameBytes,
 				timeoutMs: this.readTimeoutMs,
-				label: 'chipnet inbound',
+				label: 'tallynet inbound',
 			})
 			const reply = await this.dispatch(frame, remotePeerId)
 			writeFrame(stream, reply)
@@ -502,7 +501,7 @@ export class ChipNetTransport {
 	}
 
 	/** Route a decoded inbound frame to the right seam and produce the reply frame. */
-	private async dispatch(frame: ChipNetFrame, remotePeerId: string): Promise<ChipNetFrame> {
+	private async dispatch(frame: TallyNetFrame, remotePeerId: string): Promise<TallyNetFrame> {
 		switch (frame.kind) {
 			case 'query-request':
 				return this.dispatchQuery(frame, remotePeerId)
@@ -514,7 +513,7 @@ export class ChipNetTransport {
 	}
 
 	/** Handle an inbound discovery query: nonce → edge, membership-gate, responder. */
-	private async dispatchQuery(frame: ChipNetFrame, remotePeerId: string): Promise<ChipNetFrame> {
+	private async dispatchQuery(frame: TallyNetFrame, remotePeerId: string): Promise<TallyNetFrame> {
 		if (frame.nonce === undefined || frame.body === undefined) {
 			return { kind: 'error', reason: 'query missing nonce or body' }
 		}
@@ -534,7 +533,7 @@ export class ChipNetTransport {
 	}
 
 	/** Handle an inbound commit/consensus record: membership-gate (if the edge is known), participant. */
-	private async dispatchRecord(frame: ChipNetFrame, remotePeerId: string): Promise<ChipNetFrame> {
+	private async dispatchRecord(frame: TallyNetFrame, remotePeerId: string): Promise<TallyNetFrame> {
 		if (frame.body === undefined) {
 			return { kind: 'error', reason: 'record missing body' }
 		}
@@ -556,7 +555,7 @@ export class ChipNetTransport {
 	}
 
 	/** Best-effort write-then-close for reject paths that never dispatch. */
-	private async replyAndClose(stream: CommsStream, frame: ChipNetFrame): Promise<void> {
+	private async replyAndClose(stream: CommsStream, frame: TallyNetFrame): Promise<void> {
 		try {
 			writeFrame(stream, frame)
 		} catch {

@@ -2,7 +2,7 @@
  * In-memory test doubles for the lift module. Discovery half: a scripted
  * `DiscoveryEngine`, an in-memory `LiftJournalStore`, a stub `TermSource`, and candidate
  * builders. Commit half: a schema-EMULATING `InMemoryTally` (`EdgeStrand`), a scripted
- * `ConsensusEngine`, and key/identity builders. No ChipNet, no strand, no portfolio —
+ * `ConsensusEngine`, and key/identity builders. No TallyNet, no strand, no portfolio —
  * enough to exercise the accumulator, term population, route selection, journal
  * correlation, the sleeping-edge / concurrency paths, and the whole pledge → commit → void
  * settlement contract in-process.
@@ -25,7 +25,7 @@ import type { EdgeDenomination, EdgeLading, RateQuote, TermSource } from './term
 /** A candidate route the scripted engine will offer; `sleeping` models a non-responding hop. */
 export interface RouteSpec {
 	edges: CandidateEdge[]
-	/** When true, ChipNet's time budget would skip this route — the engine omits it (not an error). */
+	/** When true, TallyNet's time budget would skip this route — the engine omits it (not an error). */
 	sleeping?: boolean
 }
 
@@ -285,7 +285,7 @@ export class ScriptedConsensusEngine implements ConsensusEngine {
 			}
 			return { cid, liftId: e.liftId, refereeKey: record.refereeKey, issuer: e.issuer, units: BigInt(e.units), date: e.date, expiry: e.expiry }
 		})
-		// The ChipNet whole-record commit-digest preimage is unbound; any deterministic digest
+		// The TallyNet whole-record commit-digest preimage is unbound; any deterministic digest
 		// serves the liveness signature here (the settlement proof is the per-edge digests).
 		const recordDigest = digest([record.transactionCode, record.sessionCode])
 		const resolution = this.decision === 'commit' ? this.ref.commit(recordDigest, edges) : this.ref.void(recordDigest, edges)

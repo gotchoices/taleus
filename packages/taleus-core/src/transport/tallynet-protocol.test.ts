@@ -1,13 +1,13 @@
 import {
-	CHIPNET_PROTOCOL,
-	ChipNetTransport,
+	TALLYNET_PROTOCOL,
+	TallyNetTransport,
 	computeNonce,
-	type ChipNetTransportHost,
+	type TallyNetTransportHost,
 	type DialTarget,
 	type PushWakeResult,
 	type QueryResponse,
 	type TrxRecord,
-} from './chipnet-protocol.js'
+} from './tallynet-protocol.js'
 import { readFrame, writeFrame } from './comms.js'
 import { addr, InMemoryNode } from './test-harness.js'
 
@@ -19,7 +19,7 @@ interface TestRecord extends TrxRecord {
 }
 
 /** Build a host whose defaults are harmless; each test overrides what it exercises. */
-function makeHost(node: InMemoryNode, overrides: Partial<ChipNetTransportHost> = {}): ChipNetTransportHost {
+function makeHost(node: InMemoryNode, overrides: Partial<TallyNetTransportHost> = {}): TallyNetTransportHost {
 	return {
 		node,
 		resolveEdge: () => Promise.reject(new Error('resolveEdge not stubbed')),
@@ -35,13 +35,13 @@ async function rawExchange(
 	targetPeerId: string,
 	frame: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
-	const stream = await from.dialProtocol(addr(targetPeerId), CHIPNET_PROTOCOL, {})
+	const stream = await from.dialProtocol(addr(targetPeerId), TALLYNET_PROTOCOL, {})
 	writeFrame(stream, frame)
 	await stream.close()
 	return readFrame<Record<string, unknown>>(stream, { maxBytes: 4096, timeoutMs: 1000, label: 'raw' })
 }
 
-describe('ChipNetTransport', () => {
+describe('TallyNetTransport', () => {
 	const SESSION = 's1'
 	const LINK = 'tally-1'
 
@@ -55,7 +55,7 @@ describe('ChipNetTransport', () => {
 		let seenLink: string | null = null
 		let seenSession: string | null = null
 
-		const transportB = new ChipNetTransport(makeHost(b, { isCounterparty: (peer, link) => Promise.resolve(peer === 'A' && link === LINK) }))
+		const transportB = new TallyNetTransport(makeHost(b, { isCounterparty: (peer, link) => Promise.resolve(peer === 'A' && link === LINK) }))
 		transportB.registerEdge(SESSION, LINK)
 		transportB.registerResponder((request, link) => {
 			seenLink = link
@@ -65,7 +65,7 @@ describe('ChipNetTransport', () => {
 		})
 		await transportB.start()
 
-		const transportA = new ChipNetTransport(makeHost(a, { resolveEdge: () => Promise.resolve({ peerId: 'B', addrs: [addr('B')] }) }))
+		const transportA = new TallyNetTransport(makeHost(a, { resolveEdge: () => Promise.resolve({ peerId: 'B', addrs: [addr('B')] }) }))
 		const response = (await transportA.queryPeer({ sessionCode: SESSION }, LINK)) as TestResponse
 
 		expect(response.result).toBe('capacity-42')
@@ -77,7 +77,7 @@ describe('ChipNetTransport', () => {
 		const { a, b } = twoNodes()
 		const received: Array<{ record: TestRecord; from: string }> = []
 
-		const transportB = new ChipNetTransport(makeHost(b))
+		const transportB = new TallyNetTransport(makeHost(b))
 		transportB.registerParticipant((record, from) => {
 			received.push({ record: record as TestRecord, from })
 			return Promise.resolve()
@@ -85,7 +85,7 @@ describe('ChipNetTransport', () => {
 		await transportB.start()
 
 		const target: DialTarget = { peerId: 'B', addrs: [addr('B')], strandHint: LINK }
-		const transportA = new ChipNetTransport(makeHost(a, { resolveAddress: () => Promise.resolve(target) }))
+		const transportA = new TallyNetTransport(makeHost(a, { resolveAddress: () => Promise.resolve(target) }))
 
 		const record: TestRecord = { sessionCode: SESSION, transactionCode: 't1', note: 'commit-vote' }
 		await transportA.updatePeer({ key: 'B-agent-key' }, record)
@@ -98,12 +98,12 @@ describe('ChipNetTransport', () => {
 
 	it('skips an unreachable/sleeping edge without failing sibling queries', async () => {
 		const { a, b } = twoNodes()
-		const transportB = new ChipNetTransport(makeHost(b))
+		const transportB = new TallyNetTransport(makeHost(b))
 		transportB.registerEdge(SESSION, 'reachable')
 		transportB.registerResponder((request) => Promise.resolve({ sessionCode: request.sessionCode } as QueryResponse))
 		await transportB.start()
 
-		const transportA = new ChipNetTransport(
+		const transportA = new TallyNetTransport(
 			makeHost(a, {
 				// A sleeping counterparty resolves to an address nobody answers on.
 				resolveEdge: (link) => Promise.resolve({ peerId: link === 'asleep' ? 'ghost' : 'B', addrs: [addr(link === 'asleep' ? 'ghost' : 'B')] }),
@@ -123,7 +123,7 @@ describe('ChipNetTransport', () => {
 			release = resolve
 		})
 
-		const transportB = new ChipNetTransport(makeHost(b))
+		const transportB = new TallyNetTransport(makeHost(b))
 		transportB.registerEdge(SESSION, LINK)
 		transportB.registerResponder(async (request) => {
 			await gate
@@ -131,7 +131,7 @@ describe('ChipNetTransport', () => {
 		})
 		await transportB.start()
 
-		const transportA = new ChipNetTransport(
+		const transportA = new TallyNetTransport(
 			makeHost(a, { resolveEdge: () => Promise.resolve({ peerId: 'B', addrs: [addr('B')] }) }),
 			{ dialTimeoutMs: 40 },
 		)
@@ -145,7 +145,7 @@ describe('ChipNetTransport', () => {
 	it('treats an unmappable nonce as an unknown edge, not an error, and does not invoke the responder', async () => {
 		const { a, b } = twoNodes()
 		let responderCalls = 0
-		const transportB = new ChipNetTransport(makeHost(b))
+		const transportB = new TallyNetTransport(makeHost(b))
 		// Deliberately do NOT registerEdge, so the nonce maps to nothing.
 		transportB.registerResponder(() => {
 			responderCalls++
@@ -169,7 +169,7 @@ describe('ChipNetTransport', () => {
 	it('rejects an inbound query whose sender is not the edge counterparty', async () => {
 		const { a, b } = twoNodes()
 		let responderCalls = 0
-		const transportB = new ChipNetTransport(makeHost(b, { isCounterparty: () => Promise.resolve(false) }))
+		const transportB = new TallyNetTransport(makeHost(b, { isCounterparty: () => Promise.resolve(false) }))
 		transportB.registerEdge(SESSION, LINK)
 		transportB.registerResponder(() => {
 			responderCalls++
@@ -191,7 +191,7 @@ describe('ChipNetTransport', () => {
 
 	it('replies with an error for an unexpected frame kind', async () => {
 		const { a, b } = twoNodes()
-		const transportB = new ChipNetTransport(makeHost(b))
+		const transportB = new TallyNetTransport(makeHost(b))
 		await transportB.start()
 
 		const reply = await rawExchange(a, 'B', { kind: 'bogus', body: {} })
@@ -211,7 +211,7 @@ describe('ChipNetTransport', () => {
 		})
 		let responderCalls = 0
 
-		const transportB = new ChipNetTransport(
+		const transportB = new TallyNetTransport(
 			makeHost(b, { isCounterparty: () => Promise.resolve(true) }),
 			{ maxConcurrent: 1 },
 		)
@@ -224,7 +224,7 @@ describe('ChipNetTransport', () => {
 		})
 		await transportB.start()
 
-		const transportA = new ChipNetTransport(makeHost(a, { resolveEdge: () => Promise.resolve({ peerId: 'B', addrs: [addr('B')] }) }))
+		const transportA = new TallyNetTransport(makeHost(a, { resolveEdge: () => Promise.resolve({ peerId: 'B', addrs: [addr('B')] }) }))
 
 		const first = transportA.queryPeer({ sessionCode: SESSION }, LINK)
 		await inFlight
@@ -240,7 +240,7 @@ describe('ChipNetTransport', () => {
 	it('push-wakes then retries a commit dial to a hibernating member', async () => {
 		const { a, b } = twoNodes()
 		const received: TrxRecord[] = []
-		const transportB = new ChipNetTransport(makeHost(b))
+		const transportB = new TallyNetTransport(makeHost(b))
 		transportB.registerParticipant((record) => {
 			received.push(record)
 			return Promise.resolve()
@@ -249,7 +249,7 @@ describe('ChipNetTransport', () => {
 
 		const wakeCalls: Array<{ peerId: string; strandId: string; reason?: string }> = []
 		let resolveCalls = 0
-		const transportA = new ChipNetTransport(
+		const transportA = new TallyNetTransport(
 			makeHost(a, {
 				resolveAddress: () => {
 					resolveCalls++
@@ -277,7 +277,7 @@ describe('ChipNetTransport', () => {
 
 	it('fails the commit dial (not hang) when push-wake is refused', async () => {
 		const { a } = twoNodes()
-		const transportA = new ChipNetTransport(
+		const transportA = new TallyNetTransport(
 			makeHost(a, {
 				resolveAddress: () => Promise.resolve({ peerId: 'B', addrs: [addr('ghost')], strandHint: LINK }),
 				pushWake: () => Promise.resolve({ accepted: false, reason: 'token stale' }),
@@ -307,7 +307,7 @@ describe('ChipNetTransport', () => {
 
 	it('start() and stop() are idempotent', async () => {
 		const { b } = twoNodes()
-		const transportB = new ChipNetTransport(makeHost(b))
+		const transportB = new TallyNetTransport(makeHost(b))
 		await transportB.start()
 		await transportB.start()
 		await transportB.stop()

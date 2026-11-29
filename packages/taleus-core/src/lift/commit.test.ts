@@ -34,7 +34,7 @@ interface EdgeSpec {
 	units: bigint
 }
 
-/** Build a route: one `InMemoryTally` per edge, the owned edges, the ChipNet record, and the referee cid map. */
+/** Build a route: one `InMemoryTally` per edge, the owned edges, the TallyNet record, and the referee cid map. */
 function buildRoute(refKey: string, specs: EdgeSpec[], signer = identity().signer) {
 	const cids = new Map<string, string>()
 	const strands = new Map<string, InMemoryTally>()

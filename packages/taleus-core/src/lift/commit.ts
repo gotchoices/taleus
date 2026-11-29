@@ -1,13 +1,13 @@
 /**
  * The **commit half** of the lift agent (see docs/architecture.md § Referee model and
  * the commit seam, § State mapping). It consumes the selected `LiftPlan` from discovery
- * (src/lift/agent.ts) and runs ChipNet's promise → commit → consensus flow, writing the
+ * (src/lift/agent.ts) and runs TallyNet's promise → commit → consensus flow, writing the
  * pledge / finalize / void rows the tally schema (schema/draft1.qsql) enforces:
  *
  *   - **Pledge** — for each edge THIS party owns, an issuer-signed `PendingLift` row.
  *     It reserves capacity (counted in `ReservedBalance` and `LiftLading`) but does not move the
  *     settled balance; it settles only on referee commit, or is released on void.
- *   - **Settle (commit)** — on ChipNet consensus, copy the referee's per-edge signature
+ *   - **Settle (commit)** — on TallyNet consensus, copy the referee's per-edge signature
  *     into a finalize `Ledger` row (`Kind='lift'`); the schema's `LiftFinalize` verifies
  *     it locally against the pledge, moving the reserved delta into the settled balance.
  *   - **Settle (void)** — on abort/timeout, write the referee's `LiftVoid`, releasing the
@@ -19,17 +19,18 @@
  * binds its own tally `Cid` (schema `Ledger.LiftFinalize`), so the referee emits a
  * DISTINCT per-edge signature, and the record `payload` `{ LiftId → refereeEdgeSignature }`
  * map can only key those signatures apart if `LiftId` is per-edge. The whole lift is
- * correlated by the ChipNet `transactionCode` and the originator's `LiftJournal` row
+ * correlated by the TallyNet `transactionCode` and the originator's `LiftJournal` row
  * (keyed by the discovery `liftId`); the per-edge pledge ids live only on the strands and
  * in the record. See docs/architecture.md § Referee model.
  *
- * ── Ports (ChipNet + Quereus are both injected) ──────────────────────────────
- * NOTE: ChipNet is unbound (tickets/blocked/chipnet-npm-publish-needed.md) and there is no
- * live Quereus runner yet, so — as discovery/transport did — the ChipNet consensus and the
- * per-edge strand are injected ports (`ConsensusEngine`, `EdgeStrand`). Production backs
- * `EdgeStrand` with Quereus writes against a tally strand and `ConsensusEngine` with
- * ChipNet's cluster consensus over the `/taleus/chipnet/1.0.0` transport; tests back them
- * with the in-memory, schema-emulating doubles in src/lift/test-harness.ts.
+ * ── Ports (TallyNet + Quereus are both injected) ──────────────────────────────
+ * NOTE: the TallyNet consensus is bound to the real `tallynet` package in
+ * `9.2-tallynet-bind-and-settle`, and there is no live Quereus runner yet, so — as
+ * discovery/transport do — the TallyNet consensus and the per-edge strand are injected
+ * ports (`ConsensusEngine`, `EdgeStrand`). Production backs `EdgeStrand` with Quereus
+ * writes against a tally strand and `ConsensusEngine` with TallyNet's cluster consensus
+ * over the `/tallynet/1.0.0` transport; tests back them with the in-memory,
+ * schema-emulating doubles in src/lift/test-harness.ts.
  */
 
 import { toText, liftTermsDigest, verifyLiftTerms, verifyLiftVoid, type LiftEdgeTerms } from './digest.js'
@@ -86,7 +87,7 @@ export interface EdgeSigner {
 	sign(digest: Uint8Array): Uint8Array
 }
 
-/* ── The ChipNet transaction record (Taleus payload; opaque to ChipNet) ───────── */
+/* ── The TallyNet transaction record (Taleus payload; opaque to TallyNet) ───────── */
 
 /** One edge in the transaction record. Carries NO `cid` — that stays private to each strand. */
 export interface RecordEdge {
@@ -102,8 +103,8 @@ export interface RecordEdge {
 }
 
 /**
- * The Taleus payload that rides inside a ChipNet `TrxRecord` (`record.body`, opaque to
- * ChipNet). Extends the transport's correlation fields; the resolution fields are absent
+ * The Taleus payload that rides inside a TallyNet `TrxRecord` (`record.body`, opaque to
+ * TallyNet). Extends the transport's correlation fields; the resolution fields are absent
  * until the referee commits/voids.
  */
 export interface LiftRecord {
@@ -114,7 +115,7 @@ export interface LiftRecord {
 	edges: RecordEdge[]
 	/** Referee resolution — absent until resolved. */
 	decision?: 'commit' | 'void'
-	/** ChipNet whole-record commit/void signature (liveness; not the settlement proof). */
+	/** TallyNet whole-record commit/void signature (liveness; not the settlement proof). */
 	recordSignature?: string
 	/** `{ LiftId → per-edge referee signature (hex) }` — the schema settlement proof. */
 	edgeSignatures?: Record<string, string>
@@ -286,11 +287,11 @@ async function applyToEdge(
 	}
 }
 
-/* ── Inbound participant (registered with the ChipNet transport) ─────────────── */
+/* ── Inbound participant (registered with the TallyNet transport) ─────────────── */
 
 /**
- * The `RecordParticipant` the `/taleus/chipnet/1.0.0` transport dispatches inbound records
- * to (src/transport/chipnet-protocol.ts). Owns the party's in-flight owned edges (indexed
+ * The `RecordParticipant` the `/tallynet/1.0.0` transport dispatches inbound records
+ * to (src/transport/tallynet-protocol.ts). Owns the party's in-flight owned edges (indexed
  * by LiftId), verifies + idempotently settles each inbound resolved record, and detects
  * referee contradictions across deliveries. Registered once via
  * `transport.registerParticipant(participant.ingest)`.
@@ -329,9 +330,9 @@ export class LiftParticipant {
 /* ── Originator driver ───────────────────────────────────────────────────────── */
 
 /**
- * ChipNet's cluster consensus over one record, injected. Production wraps ChipNet's
+ * TallyNet's cluster consensus over one record, injected. Production wraps TallyNet's
  * promise → commit → consensus state machine (driven by the referee, propagated over the
- * `/taleus/chipnet/1.0.0` transport); it returns the referee-RESOLVED record (a `commit`
+ * `/tallynet/1.0.0` transport); it returns the referee-RESOLVED record (a `commit`
  * with per-edge signatures, or a `void` — including a **pre-promise void** when not every
  * participant promised in time, so the originator never pledges-then-strands a partly
  * promised route). A referee that never resolves surfaces as a `void` with `timedout`
@@ -380,7 +381,7 @@ export class LiftCommit {
 	/**
 	 * Pledge → consensus → settle for one plan. `owned` are the edges this party holds
 	 * (each with its strand + per-edge LiftId, index-aligned to `record.edges` by LiftId).
-	 * `record` is the ChipNet transaction record for the whole route (built by the caller so
+	 * `record` is the TallyNet transaction record for the whole route (built by the caller so
 	 * every participant agrees on the per-edge LiftIds). Journals `pending`, then `committed`
 	 * or `aborted`/`timedout`.
 	 */
