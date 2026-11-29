@@ -45,7 +45,7 @@
  * first so repeated loads do not leak a sigma instance or a running worker.
  */
 
-import { compileConditions, makeNetworkSnapshot, type Network } from 'tallysim'
+import { compileConditions, entityId, makeNetworkSnapshot, type Network } from 'tallysim'
 import { classifyFileKind } from '../core/file-kind.js'
 import { indexTrace, type TraceIndex } from '../core/trace-index.js'
 import { createDeanonymiser, type Deanonymiser } from '../core/deanonymise.js'
@@ -1225,6 +1225,14 @@ export function mountShell(root: HTMLElement): void {
 		}
 		const found = state.view?.search(value) ?? false
 		searchMiss.textContent = found ? '' : `No entity "${value}" in this network.`
+		if (found) {
+			// ux.md promises Find both centres AND selects the entity — pin it the same as a node click, so
+			// Focus ▸ Neighbourhood (and the inspector) have a selection to key off.
+			const id = entityId(value)
+			if (!Number.isNaN(id)) {
+				state.replay?.pinEntity(id)
+			}
+		}
 	}
 
 	/**

@@ -111,6 +111,11 @@ export interface ReplayControls {
 	 * re-plumbing the selection bus.
 	 */
 	clearPinned(): void
+	/**
+	 * Pin an entity from outside the canvas (the toolbar Find box uses this once it has matched) — same effect as a
+	 * node click: joins the selection bus just like a graph node/edge click, an event-log line, or a Balances row.
+	 */
+	pinEntity(entity: number): void
 	/** Toggle play/pause — the hook the shell's page-wide `Space` key routes to. No-op on the disabled panel. */
 	togglePlay(): void
 	/** Step one message forward — the shell's page-wide `.` key. No-op on the disabled panel. */
@@ -438,6 +443,7 @@ export function mountDisabledReplayControls(
 	return {
 		setPalette(): void {},
 		clearPinned(): void {},
+		pinEntity(): void {},
 		togglePlay(): void {},
 		stepForward(): void {},
 		stepBack(): void {},
@@ -1724,6 +1730,9 @@ export function mountReplayControls(params: {
 			renderFrame()
 		},
 		clearPinned,
+		pinEntity(entity: number): void {
+			setPinned({ kind: 'entity', entity })
+		},
 		togglePlay,
 		stepForward: stepForwardOne,
 		stepBack: stepBackOne,
