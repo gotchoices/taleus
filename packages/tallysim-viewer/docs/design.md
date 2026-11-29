@@ -860,10 +860,24 @@ each **once per outcome / search end, on the relevant path only** — never per 
   injected, `harmByHop` buckets the chosen route's members by hop distance from the fault(s) (a multi-seed BFS,
   `hopsFromSources`) into 0 / 1 / 2+, and marks the lift-containment pass/fail: a byzantine actor can only alter
   the ledgers of entities it shares a tally with — its direct partners, hop ≤ 1 (principle 5) — so any
-  un-completed member must lie within hop ≤ 1 for containment to hold. It measures reach (route members by hop)
-  plus the completion shortfall (`cooperatingMembers − cooperatingCommitted`), **not** a per-entity value lost —
-  the live answer carries no such figure. Step 5 also words the void reason plainly (`voidReasonSentence`)
-  instead of printing the raw `VoidReason` code.
+  **harmed** member must lie within hop ≤ 1 for containment to hold. "Harm" is **outcome-aware**: it counts the
+  members whose settled state *diverged* from the lift's overall outcome, computed from `lift.outcome` plus the
+  raw completion counts — on a `commit` the members that did not commit (`cooperatingMembers −
+  cooperatingCommitted`), on a `void` the members that *did* commit despite the abort (`cooperatingCommitted`),
+  and on a `pending` zero (no decision to diverge from). This is deliberately **not** a raw completion gap: a
+  lift is atomic, so on a perfectly correct void *no* member commits and the completion gap equals every member
+  — treating that as "stranded/harmed" produced a false ✗ on the most common faulted outcome (a clean void),
+  which is the bug this check was rewritten to fix. Under correct protocol behaviour the harm figure is 0 for
+  **all three** outcomes (clean commit, clean void, pending), so the ✓ holds everywhere; the ✗ fires only on a
+  genuinely torn outcome (broken atomicity) that reached beyond hop 1 — the "break it and see" alarm. It
+  measures reach (route members by hop) plus this divergence count, **not** a per-entity value lost — the live
+  answer carries no such figure. Step 5 also words the void reason plainly (`voidReasonSentence`) instead of
+  printing the raw `VoidReason` code.
+
+  **Pending note.** A tally stays `pending` only when *both* of its partners are absent, and only those two are
+  affected. Both are, by construction, within hop ≤ 1 of the cut (a tally fault seeds both endpoints at hop 0; an
+  entity fault puts the cut member at hop 0 and its partner at hop 1), so containment holds trivially. Step 5
+  reports the held/unsettled state honestly and raises no ✗.
 
 Both are pure `core/` modules (unit-tested headless); the live panel (`controls.ts`) only wires them. The
 fault **re-run** that precedes these — injecting or removing a fault re-runs the attempt under a fresh trace —

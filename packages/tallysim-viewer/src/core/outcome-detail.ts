@@ -43,7 +43,11 @@ export function voidReasonSentence(reason: string | undefined): string {
 	}
 }
 
-/** What {@link harmByHop} measures over: the network graph, the fault seeds (hop 0), the route, and the shortfall. */
+/**
+ * What {@link harmByHop} measures over: the network graph, the fault seeds (hop 0), the route, and the raw
+ * outcome facts it needs to decide how many route members were actually **harmed** (diverged from the lift's
+ * overall outcome). The helper owns the harm semantics — the caller just forwards the settled lift's facts.
+ */
 export interface HarmByHopInput {
 	/** The network whose undirected tally graph the hop distances are measured over. */
 	network: Network
@@ -58,41 +62,85 @@ export interface HarmByHopInput {
 	 */
 	routeMembers: readonly number[]
 	/**
-	 * The settlement shortfall: route members that did **not** reach commit (`cooperatingMembers −
-	 * cooperatingCommitted`, clamped ≥ 0). Omitted ⇒ 0 (a clean commit, or a clean void with holds released).
+	 * The lift's settled outcome (`lift.outcome`) — decides whether a completion gap counts as divergence/harm.
+	 * A lift is atomic: on a clean `commit` every member commits and on a clean `void` none does, so it is the
+	 * outcome, not the raw completion count, that says who (if anyone) was torn away from the group decision.
 	 */
-	stranded?: number
+	outcome: 'commit' | 'void' | 'pending'
+	/** Route members that reached commit (`lift.cooperatingCommitted`). */
+	cooperatingCommitted: number
+	/** Cooperating route members (`lift.cooperatingMembers`) — the completion denominator. */
+	cooperatingMembers: number
 }
 
 /**
- * The harm-by-hop verdict: how many route members sit at each hop-from-fault bucket, the settlement shortfall,
- * and the containment pass/fail. This is **not** a per-entity value-lost figure (the live answer carries none)
- * — it measures reach (route members by hop) plus the completion shortfall.
+ * The harm-by-hop verdict: how many route members sit at each hop-from-fault bucket, the **harmed** member
+ * count, and the containment pass/fail. This is **not** a per-entity value-lost figure (the live answer carries
+ * none) — it measures reach (route members by hop) plus how many members diverged from the lift's outcome.
  */
 export interface HarmByHop {
 	/** Route members bucketed by hop-from-fault: at the fault (0), its direct partners (1), and 2-or-more. */
 	buckets: { hop0: number; hop1: number; hop2plus: number }
-	/** The settlement shortfall carried through from the input (route members that did not reach commit). */
-	stranded: number
 	/**
-	 * The lift-containment pass/fail: PASS iff `stranded <= hop0 + hop1`. A byzantine actor can only alter the
+	 * Members whose settled state **diverged** from the lift's overall outcome — the harm figure (see
+	 * {@link harmFromOutcome}). 0 under correct protocol behaviour for every outcome; non-zero only on a torn
+	 * (non-atomic) outcome.
+	 */
+	harmed: number
+	/**
+	 * The lift-containment pass/fail: PASS iff `harmed <= hop0 + hop1`. A byzantine actor can only alter the
 	 * ledgers of entities it shares a tally with — its direct partners, hop ≤ 1 (design.md principle 5). An
-	 * entity at hop ≥ 2 shares no tally with the fault and is structurally immune, so any un-completed member
-	 * must lie within hop ≤ 1 for containment to hold. Under correct behaviour this is always PASS; it flips to
-	 * FAIL only if a loss ever leaked beyond the fault's direct reach — the "break it and see" alarm.
+	 * entity at hop ≥ 2 shares no tally with the fault and is structurally immune, so any **harmed** (diverged)
+	 * member must lie within hop ≤ 1 for containment to hold.
+	 *
+	 * "Harm" is outcome-aware, not a raw completion gap: a clean **void** harms nobody (every hold released, no
+	 * ledger moved — `harmed` 0), a clean **commit** harms nobody (everyone committed), and a **pending** lift
+	 * made no decision for anyone to diverge from (`harmed` 0). So under correct behaviour this is PASS for
+	 * **all three** outcomes. It flips to FAIL only on a genuinely torn outcome — a member that did not commit
+	 * under an overall commit, or one that *did* commit under an overall void (broken atomicity) — beyond the
+	 * fault's direct reach. That is the "break it and see" alarm; a correct faulted run never trips it.
 	 */
 	contained: boolean
 }
 
 /**
+ * The harm figure for a settled lift: how many route members **diverged** from the lift's overall outcome,
+ * computed from the outcome plus the raw completion counts. A lift is atomic, so divergence is the honest
+ * measure of harm — not the raw completion gap, which is non-zero for every member on a perfectly correct void.
+ *
+ *   - `commit` ⇒ members that did **not** commit despite the commit decision (`cooperatingMembers −
+ *     cooperatingCommitted`) — a torn commit.
+ *   - `void`   ⇒ members that **did** commit despite the void decision (`cooperatingCommitted`) — a torn void.
+ *   - `pending`⇒ 0 — no decision was reached, so there is nothing to diverge from (credit may still be held,
+ *     but a held hold is not a ledger divergence; see the pending note in design.md).
+ *
+ * All three are 0 under correct protocol behaviour. Clamped ≥ 0 and truncated defensively.
+ */
+function harmFromOutcome(outcome: HarmByHopInput['outcome'], cooperatingMembers: number, cooperatingCommitted: number): number {
+	const members = Math.max(0, Math.trunc(cooperatingMembers))
+	const committed = Math.max(0, Math.trunc(cooperatingCommitted))
+	switch (outcome) {
+		case 'commit': {
+			return Math.max(0, members - committed) // torn commit: members that failed to commit
+		}
+		case 'void': {
+			return committed // torn void: members that committed despite the overall void
+		}
+		case 'pending': {
+			return 0 // no decision ⇒ nothing to diverge from
+		}
+	}
+}
+
+/**
  * Bucket a faulted payment's route members by their hop distance from the injected fault(s) and judge
  * containment. Pure: a single multi-seed BFS over the undirected tally graph ({@link hopsFromSources}), then a
- * 0 / 1 / 2+ bucketing of the route members. A route member unreachable from every fault seed (a different
- * graph component) is bucketed as 2+ — it is structurally beyond the fault's direct reach. See
- * {@link HarmByHop.contained} for the pass/fail rationale.
+ * 0 / 1 / 2+ bucketing of the route members, and an outcome-aware harm figure ({@link harmFromOutcome}). A route
+ * member unreachable from every fault seed (a different graph component) is bucketed as 2+ — it is structurally
+ * beyond the fault's direct reach. See {@link HarmByHop.contained} for the pass/fail rationale.
  */
 export function harmByHop(input: HarmByHopInput): HarmByHop {
-	const stranded = Math.max(0, Math.trunc(input.stranded ?? 0))
+	const harmed = harmFromOutcome(input.outcome, input.cooperatingMembers, input.cooperatingCommitted)
 	const hops = hopsFromSources(input.network, input.faultSeeds)
 	let hop0 = 0
 	let hop1 = 0
@@ -108,5 +156,5 @@ export function harmByHop(input: HarmByHopInput): HarmByHop {
 			hop2plus += 1
 		}
 	}
-	return { buckets: { hop0, hop1, hop2plus }, stranded, contained: stranded <= hop0 + hop1 }
+	return { buckets: { hop0, hop1, hop2plus }, harmed, contained: harmed <= hop0 + hop1 }
 }

@@ -57,7 +57,7 @@ import type { InspectorFaultController } from '../replay/inspector-view.js'
 import type { GraphView } from '../graph/render.js'
 import type { Palette } from '../app/theme.js'
 import { reconstructRoute } from '../replay/routes.js'
-import { harmByHop, voidReasonSentence } from '../core/outcome-detail.js'
+import { harmByHop, voidReasonSentence, type HarmByHop, type HarmByHopInput } from '../core/outcome-detail.js'
 import { checkNoRoute } from '../core/oracle-check.js'
 import { downloadNdjson } from '../download.js'
 
@@ -1134,8 +1134,10 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	/**
 	 * The step-5 "Harm by distance" block, shown only on a settled **faulted** run (ux.md § Step 5). It measures
 	 * the chosen route's members by hop distance from the injected fault(s) and marks the lift-containment
-	 * pass/fail — route members by hop plus the completion shortfall, **not** a per-entity value lost (the live
-	 * answer carries none). Kept out of the no-fault path entirely.
+	 * pass/fail. Harm is **outcome-aware**: it counts members whose settled state diverged from the lift's overall
+	 * outcome (0 on a clean commit *or* a clean void), **not** a raw completion gap (which is non-zero for every
+	 * member on a perfectly correct void — the false-alarm this block used to raise). It is **not** a per-entity
+	 * value lost (the live answer carries none). Kept out of the no-fault path entirely.
 	 */
 	function appendHarmByHop(state: ServiceSessionState): void {
 		const lift = state.metrics?.lift
@@ -1149,15 +1151,56 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		}
 		// NOTE: hopsFromSources BFS runs once here, on the settled faulted path only — never per frame — so the
 		// cost is fine even on the 2,000-entity sample (the step-2 oracle max-flow has the same once-per-end property).
-		const stranded = Math.max(0, lift.cooperatingMembers - lift.cooperatingCommitted)
-		const harm = harmByHop({ network: state.network, faultSeeds, routeMembers, stranded })
+		// The helper owns the outcome-aware harm decision; we just forward the settled lift's raw facts.
+		const harm = harmByHop({
+			network: state.network,
+			faultSeeds,
+			routeMembers,
+			outcome: lift.outcome,
+			cooperatingCommitted: lift.cooperatingCommitted,
+			cooperatingMembers: lift.cooperatingMembers,
+		})
 		stepArea.append(sectionLabel('Harm by distance'))
-		stepArea.append(noteLine('Route members by hops from the fault, plus the settlement shortfall — not a per-entity value lost.'))
+		stepArea.append(noteLine('Route members by hops from the fault — showing how close to the fault the chosen route ran. Not a per-entity value lost.'))
 		stepArea.append(costRow('at the fault (hop 0)', String(harm.buckets.hop0)))
 		stepArea.append(costRow('direct partners (hop 1)', String(harm.buckets.hop1)))
 		stepArea.append(costRow('two or more hops (hop 2+)', String(harm.buckets.hop2plus)))
-		stepArea.append(costRow('members not settled', String(harm.stranded)))
-		stepArea.append(noteLine(`${harm.contained ? '✓' : '✗'} no harm beyond the fault's direct partners (hop 2+)`))
+		appendContainmentVerdict(lift.outcome, harm)
+	}
+
+	/**
+	 * The outcome-aware containment verdict line(s) under the hop buckets. A clean void or pending reads as a
+	 * success (the abort / hold is the correct behaviour, nobody harmed); the ✗ appears only on a genuinely torn
+	 * outcome — a member whose settled state diverged from the lift's overall outcome beyond the fault's direct
+	 * reach. `harm.harmed` is 0 under correct behaviour for all three outcomes (see {@link harmByHop}).
+	 */
+	function appendContainmentVerdict(outcome: HarmByHopInput['outcome'], harm: HarmByHop): void {
+		switch (outcome) {
+			case 'void': {
+				// A clean void is an abort, not harm: every hold is released and no ledger moved. A TORN void (some
+				// member committed despite the overall void — broken atomicity) does move a ledger, so the "no ledger
+				// moved" line would be a lie there: show the ✗ divergence line instead, never both.
+				if (harm.contained) {
+					stepArea.append(noteLine('✓ Aborted — every hold released; no ledger moved.'))
+				} else {
+					stepArea.append(noteLine(`✗ ${harm.harmed} member(s) committed despite the void, beyond the fault's direct partners (hop 2+).`))
+				}
+				break
+			}
+			case 'pending': {
+				// Unsettled: a tally stays pending only when both of its partners are absent, and only those two are
+				// affected — both within hop ≤ 1 of the cut by construction, so containment holds trivially.
+				stepArea.append(noteLine('✓ Unsettled — credit held at the cut; only the cut tally\'s partners are affected (hop ≤ 1).'))
+				break
+			}
+			default: {
+				// commit: the "members settled N of M" row above carries the completion count; here the harm figure
+				// is the diverged (un-committed) members. 0 on a clean commit ⇒ ✓.
+				stepArea.append(costRow('diverged members', String(harm.harmed)))
+				stepArea.append(noteLine(`${harm.contained ? '✓' : '✗'} no divergence beyond the fault's direct partners (hop 2+)`))
+				break
+			}
+		}
 	}
 
 	// ── Save ▸ Output / Save ▸ Network (client-reconstructed from the accumulated run) ──
