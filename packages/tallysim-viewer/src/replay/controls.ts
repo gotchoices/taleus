@@ -382,6 +382,15 @@ function buildSizeSwatch(swatch: HTMLElement, palette: Palette): void {
 /** The resting narration line (before any event has happened at the current head). */
 const RESTING_NARRATION = 'Press Play, step, or drag the timeline to watch the payment.'
 
+/**
+ * A numbered step's collapsed summary, looked up by its **stable logical id** — never by array position, which
+ * shifts between modes (recorded slices step 1 out, so `model.steps` starts at Search). Returns `''` if the id
+ * is not in the list (a live-only step the recorded model omitted, or vice versa).
+ */
+function stepSummary(model: PaymentStepModel, id: StepId): string {
+	return model.steps.find((step) => step.id === id)?.summary ?? ''
+}
+
 /** The labels for the four settle sub-phase checklist rows (ux.md § Step 4). */
 const SETTLE_ROWS: readonly [label: string, key: keyof SettleChecklist][] = [
 	['Record goes out', 'recordGoesOut'],
@@ -1415,7 +1424,7 @@ export function mountReplayControls(params: {
 	function renderSearchBody(model: PaymentStepModel, isCurrent: boolean): HTMLElement {
 		const body = document.createElement('div')
 		body.className = 'tsv-step-body'
-		body.append(textDiv('tsv-step-line', model.steps[1].summary))
+		body.append(textDiv('tsv-step-line', stepSummary(model, 2)))
 		if (model.noPath !== undefined) {
 			body.append(textDiv('tsv-step-note', `Searched to depth ${model.noPath.searchedDepth}.`))
 			if (model.noPath.comparison !== undefined) {
@@ -1436,7 +1445,7 @@ export function mountReplayControls(params: {
 		const route = model.paths.route
 		if (route === undefined) {
 			// No shaped route (discovery-only / markers only): the model's summary says how many, path unrecorded.
-			body.append(textDiv('tsv-step-note', model.steps[2].summary))
+			body.append(textDiv('tsv-step-note', stepSummary(model, 3)))
 			return body
 		}
 

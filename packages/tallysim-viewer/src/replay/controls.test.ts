@@ -81,12 +81,13 @@ function fakeGraphView(): { view: GraphView; latestOverlay: () => ReplayOverlay 
 	return { view, latestOverlay: () => overlay }
 }
 
-/** Mount a fresh controller over the fixture path network, returning it plus a way to read its latest overlay. */
-function mount(): { controls: ReplayControls; latestOverlay: () => ReplayOverlay | undefined } {
+/** Mount a fresh controller over the fixture path network, returning it, its host, and a reader for its overlay. */
+function mount(): { controls: ReplayControls; host: HTMLElement; latestOverlay: () => ReplayOverlay | undefined } {
 	const { view, latestOverlay } = fakeGraphView()
 	const index = indexTrace(traceLines())
+	const host = document.createElement('div')
 	const controls = mountReplayControls({
-		host: document.createElement('div'),
+		host,
 		bottomBar: document.createElement('div'),
 		legendHost: document.createElement('div'),
 		inspectorBody: document.createElement('div'),
@@ -96,7 +97,7 @@ function mount(): { controls: ReplayControls; latestOverlay: () => ReplayOverlay
 		conditions: compileConditions(index.network, {}, 0),
 		palette: lightPalette,
 	})
-	return { controls, latestOverlay }
+	return { controls, host, latestOverlay }
 }
 
 /** How many of the fixture's 6 entities the latest overlay marks `hidden: true`. */
@@ -143,5 +144,26 @@ describe('pinEntity → Focus ▸ Neighbourhood (regression for 8.52)', () => {
 		const hidden = hiddenCount(overlay)
 		expect(hidden).toBeGreaterThan(0)
 		expect(hidden).toBeLessThan(network.entityCount)
+	})
+})
+
+describe('step body reads the right step (regression for the recorded step-1 → heading renumber)', () => {
+	// The recorded panel slices step 1 (Payment) out of `model.steps` and makes it the heading, so the array now
+	// starts at Search (id 2). A step body that reached into `model.steps` by array position (not logical id)
+	// silently shifted one row down — the open Search body rendered the Paths summary. The fixture ends terminal
+	// at the search, so the Search body must read "No path found.", never the Paths step's "no paths yet".
+	it('renders the Search step body from the Search summary, not the next step along', () => {
+		const { host } = mount()
+		const rows = Array.from(host.querySelectorAll('.tsv-steps .tsv-step:not(.tsv-step-heading)'))
+		const search = rows.find((row) => row.querySelector('.tsv-step-title')?.textContent === 'Search')
+		expect(search).toBeDefined()
+		expect(search?.classList.contains('tsv-step-open')).toBe(true) // it is the current step, so it is expanded
+		expect(search?.querySelector('.tsv-step-num')?.textContent).toBe('1') // displayNumber, not the logical id 2
+		expect(search?.querySelector('.tsv-step-line')?.textContent).toBe('No path found.')
+	})
+
+	it('leads with the payment heading above the numbered steps', () => {
+		const { host } = mount()
+		expect(host.querySelector('.tsv-step-heading .tsv-step-title')?.textContent).toBe('0 pays 5, 1')
 	})
 })
