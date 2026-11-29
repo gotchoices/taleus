@@ -507,6 +507,11 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		}
 		drainActivity(state)
 		// Reaction A — draw the generated network once its `query { what: 'network' }` has answered.
+		// NOTE (tripwire): on a *re*-generate (a network already drawn), `state.network` still holds the PRIOR network
+		// in the window between this viewer's `generate` send and its applied frame (which sets `awaitingNetwork`). A
+		// frame arriving in that window — only possible with a concurrent external driver, which this adapter assumes
+		// away (see service-session.ts's "viewer-driven session" NOTEs) — would redraw the stale network and advance to
+		// `ready` early. If concurrent drivers ever become supported, gate this on the network object changing identity.
 		if (phase === 'generating' && state.network !== undefined && !state.awaitingNetwork) {
 			redrawFromState(state)
 			phase = 'ready'
