@@ -756,6 +756,14 @@ table Ledger (
 -- referee-committed others finalize). Inherent to a referee-arbitrated, no-cross-strand-transaction model;
 -- referee reliability is the mitigation. A bounded party-driven release is parked in
 -- backlog/feat-lift-timeout-release -- do NOT add a unilateral party void here.
+-- NOTE (voter-majority settlement — this schema is intentionally still single-referee): the agent +
+-- in-memory strand (src/lift/commit.ts, src/lift/test-harness.ts) settle a lift on a VOTER MAJORITY over
+-- TallyNet's DAG-CBOR record digest, NOT on one referee signature. This schema cannot: its framed-tuple
+-- digest() cannot recompute TallyNet's DAG-CBOR record digest, so the live-schema generalisation (voter
+-- set + record-digest verification in place of RefereeKey/RefereeSignature) is BLOCKED on the
+-- lift-settlement-schema-enforcement ticket (see the schema-cannot-recompute-tallynet-digest design note).
+-- The RefereeKey column still exists and its pledge binds it, but its VALUE is now the originator's
+-- settlement-anchor key, not a voting referee. The agent + in-memory strand are the authoritative spec.
 table PendingLift (
     LiftId text,           -- globally-unique lift id (from the ChipNet route); one pending chit per lift per strand
     RefereeKey text,       -- agreed referee's public key; every resolution signature verifies against THIS key

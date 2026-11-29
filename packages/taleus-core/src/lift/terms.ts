@@ -213,19 +213,23 @@ export interface LiftPlan {
 	kind: 'payment' | 'circular'
 	/** Ordered originator → payee (circular: originator → … → originator). */
 	edges: RouteEdge[]
-	/** Chosen referee: the agreed cadre node whose key every `PendingLift.RefereeKey` will name. */
+	/** The lift's settlement-anchor key (see {@link RefereeSlot}) — the value every `PendingLift.RefereeKey` pledge binds. */
 	referee: RefereeSlot
 	source: SourceCost
 }
 
 /**
- * The referee agreed during discovery — a TallyNet member address every participant
- * must accept in the promise phase. Reference default (§ Referee model and the
- * commit seam): the originator's own always-on agent. Ported minimally here (the
- * full `Address` lives in src/transport) to keep the handoff self-contained.
+ * The originator's **settlement-anchor key**, used only as the value the pledge digest's
+ * `RefereeKey` slot (the frozen schema column `PendingLift.RefereeKey`) binds — NOT a voting
+ * referee. Lift settlement is by **voter majority**: the voter set lives in the settled record's
+ * `topology.members` (`V` members), not here. Reference default: the originator's own always-on
+ * agent key (exact continuity with the retired single-referee default, which WAS the originator's
+ * agent). Ported minimally here (the full `Address` lives in src/transport) to keep the handoff
+ * self-contained. Dropping the pledge-digest field entirely is a schema-shape change parked in the
+ * blocked `lift-settlement-schema-enforcement` ticket.
  */
 export interface RefereeSlot {
-	/** The referee's signing key — what a `PendingLift.RefereeKey` names. */
+	/** The settlement-anchor signing key — the value a `PendingLift.RefereeKey` pledge binds. */
 	key: string
 	cuid?: string
 }

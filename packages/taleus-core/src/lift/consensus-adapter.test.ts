@@ -2,28 +2,26 @@
  * In-memory binding test for {@link TallynetConsensusAdapter}: drive a REAL tallynet
  * {@link ConsensusNode} through a live promise → commit → consensus run over an
  * {@link InMemoryNetwork} + {@link VirtualClock}, and prove the adapter maps the settled tallynet
- * decision back into the resolved {@link LiftRecord} shape `applyResolution` (src/lift/commit.ts)
- * already consumes. Where `commit.test.ts` drives settlement through the scripted double, these
- * scenarios run the actual consensus engine end to end — the whole point of this binding slice.
+ * decision + record back into the resolved {@link LiftRecord} shape `applyResolution` (src/lift/commit.ts)
+ * consumes. Where `commit.test.ts` drives settlement through the scripted double + hand-built evidence,
+ * these scenarios run the actual consensus engine end to end — so the voter `C`/`NC` signatures that
+ * settle each strand are the REAL ones the node produced (SEAM 1 is retired: there is no referee bridge).
  *
- * The topology is the proven hand-built-plan shape from `tallynet`'s own
- * `consensus.test.ts` ("proceed starts a lift from a hand-built plan; it commits everywhere"): a
- * linear A—B—C route with C the sole `[participant, voter]`, reached over tally links (no contact
- * point needed). The tallynet route only produces the commit/void DECISION; the Taleus owned edges
- * + per-edge referee signatures are a separate concern the adapter bridges — so the number of owned
- * strands is independent of route length. The one coupling is the nonce hand-off: the `LiftPlan`'s
- * edge nonces must equal the stashed tallynet plan's path nonces (D2), so the adapter's `selectPlan`
- * matches the right candidate.
+ * The topology is the proven hand-built-plan shape from `tallynet`'s own `consensus.test.ts`: a linear
+ * A—B—C route with C the sole `[participant, voter]`, reached over tally links `ab`/`bc`. The owned edges'
+ * `linkId`s are those real link ids, so each strand's check (b) — `makeNonce(sessionCode, linkId)` must be
+ * in the settled record's topology + payload — matches the path nonces the voters signed.
  *
  * Crypto note: the tallynet `Signer`/`Verifier` are built from taleus-core's own ed25519 crypto
- * (`../crypto`), the same curve tallynet verifies with — so no `@noble/curves` import is needed here.
+ * (`../crypto`), the same curve + default sha256 hasher tallynet signs the record digest with — so the
+ * Taleus voter check reproduces the exact signed bytes.
  */
 
 import {
 	DEFAULT_CONSENSUS_METHOD,
-	MemberTypes,
 	generate,
 	makeNonce,
+	MemberTypes,
 	type DependentMember,
 	type Link,
 	type Plan,
@@ -36,18 +34,21 @@ import { InMemoryNetwork, SeededRandom, VirtualClock, type NetworkGraph } from '
 
 import { generateKeyPair, sign, verify } from '../crypto/index.js'
 import { applyResolution, pledgeEdge, type LiftRecord, type OwnedEdge, type RecordEdge } from './commit.js'
+import { defaultLiftContractPolicy } from './contract-policy.js'
 import { TallynetConsensusAdapter, type TrxPayload } from './consensus-adapter.js'
 import type { CandidateRoute } from './discovery.js'
 import type { StashedDiscovery } from './discovery-adapter.js'
 import { encodeQueryTerms, type WireTerms } from './lift-wire-terms.js'
-import { InMemoryTally, identity, referee } from './test-harness.js'
+import { identity, InMemoryTally } from './test-harness.js'
 import type { LiftPlan } from './terms.js'
 
 const DATE = '2026-07-13'
 const EXPIRY = '2026-07-20'
 const PART = MemberTypes.participant
 const VOTER = MemberTypes.voter
+const ANCHOR = 'anchor-key'
 const noop = (): void => {}
+const POLICY = defaultLiftContractPolicy()
 
 /** The L-intent wire terms every graph edge / plan link / query carries (consensus never reads them). */
 const WIRE: WireTerms = encodeQueryTerms('CHIP', 1, 100n)
@@ -128,31 +129,30 @@ function buildTallynetStash(net: InMemoryNetwork<WireTerms, TrxPayload>, session
 
 interface EdgeSpec {
 	liftId: string
+	/** The real tally link id (`ab`/`bc`) — the strand recomputes the record nonce from it (check (b)). */
+	linkId: string
 	cid: string
 	issuer: 'S' | 'F'
 	units: bigint
 	nonce: string
 }
 
-/** Build the Taleus side: one `InMemoryTally` per owned edge, the owned edges, record edges, and the cid map. */
+/** Build the Taleus side: one `InMemoryTally` per owned edge, the owned edges, and the record edges. */
 function buildTaleusRoute(specs: EdgeSpec[]): {
-	cidMap: Map<string, string>
 	strands: Map<string, InMemoryTally>
 	owned: OwnedEdge[]
 	recordEdges: RecordEdge[]
 } {
-	const cidMap = new Map<string, string>()
 	const strands = new Map<string, InMemoryTally>()
 	const owned: OwnedEdge[] = []
 	const recordEdges: RecordEdge[] = []
 	for (const spec of specs) {
-		const tally = new InMemoryTally(spec.cid)
-		cidMap.set(spec.liftId, spec.cid)
+		const tally = new InMemoryTally(spec.cid, spec.linkId)
 		strands.set(spec.liftId, tally)
-		owned.push({ liftId: spec.liftId, strand: tally, issuer: spec.issuer, units: spec.units, date: DATE, expiry: EXPIRY })
+		owned.push({ liftId: spec.liftId, linkId: spec.linkId, strand: tally, issuer: spec.issuer, units: spec.units, date: DATE, expiry: EXPIRY })
 		recordEdges.push({ liftId: spec.liftId, nonce: spec.nonce, issuer: spec.issuer, units: spec.units.toString(), date: DATE, expiry: EXPIRY })
 	}
-	return { cidMap, strands, owned, recordEdges }
+	return { strands, owned, recordEdges }
 }
 
 /** A `LiftPlan` whose edge nonces equal the tallynet plan's path nonces (the D2 hand-off), one per spec. */
@@ -162,38 +162,25 @@ function buildLiftPlan(liftId: string, specs: EdgeSpec[]): LiftPlan {
 		sessionCode: 's1',
 		kind: 'circular',
 		edges: specs.map((spec) => ({ nonce: spec.nonce, denom: 'CHIP', divisor: 1, units: spec.units })),
-		referee: { key: 'ref' },
+		referee: { key: ANCHOR },
 		source: { denom: 'CHIP', divisor: 1, units: 0n, feeRatioPpm: 0 },
 	}
 }
 
 /** Pledge every owned edge first, exactly as `LiftCommit.commit` does before calling `resolve` (SEAM 3 / D7). */
-async function pledgeAll(owned: OwnedEdge[], refereeKey: string): Promise<void> {
+async function pledgeAll(owned: OwnedEdge[]): Promise<void> {
 	const signer = identity().signer
 	for (const edge of owned) {
-		await pledgeEdge(edge, refereeKey, signer)
+		await pledgeEdge(edge, ANCHOR, signer)
 	}
 }
 
-/** Construct the adapter against node A, with the stash lookup, the clock-drain settle seam, and the referee bridge. */
-function makeAdapter(
-	net: InMemoryNetwork<WireTerms, TrxPayload>,
-	stash: StashedDiscovery<TrxPayload>,
-	ref: ReturnType<typeof referee>['ref'],
-	cidMap: Map<string, string>,
-): TallynetConsensusAdapter {
+/** Construct the adapter against node A, with the stash lookup and the clock-drain settle seam. */
+function makeAdapter(net: InMemoryNetwork<WireTerms, TrxPayload>, stash: StashedDiscovery<TrxPayload>): TallynetConsensusAdapter {
 	return new TallynetConsensusAdapter({
 		node: net.consensusNode('A'),
 		planLookup: () => stash,
 		settle: () => net.clock.runUntilIdle(),
-		referee: ref,
-		cidFor: (liftId) => {
-			const cid = cidMap.get(liftId)
-			if (cid === undefined) {
-				throw new Error(`test: no cid for ${liftId}`)
-			}
-			return cid
-		},
 	})
 }
 
@@ -202,22 +189,22 @@ describe('TallynetConsensusAdapter — real consensus run', () => {
 		const net = makeNetwork()
 		const sessionCode = generate(600_000, { now: net.clock.now(), random: new SeededRandom(7) })
 		const { stash, path } = buildTallynetStash(net, sessionCode)
-		const { ref, key } = referee()
 		const specs: EdgeSpec[] = [
-			{ liftId: 'L1', cid: 'cid-1', issuer: 'F', units: 300n, nonce: path[0].nonce }, // +300
-			{ liftId: 'L2', cid: 'cid-2', issuer: 'S', units: 1500n, nonce: path[1].nonce }, // -1500
+			{ liftId: 'L1', linkId: 'ab', cid: 'cid-1', issuer: 'F', units: 300n, nonce: path[0].nonce }, // +300
+			{ liftId: 'L2', linkId: 'bc', cid: 'cid-2', issuer: 'S', units: 1500n, nonce: path[1].nonce }, // -1500
 		]
-		const { cidMap, strands, owned, recordEdges } = buildTaleusRoute(specs)
-		const liftRecord: LiftRecord = { sessionCode, transactionCode: 'placeholder', refereeKey: key, edges: recordEdges }
-		await pledgeAll(owned, key)
+		const { strands, owned, recordEdges } = buildTaleusRoute(specs)
+		const liftRecord: LiftRecord = { sessionCode, transactionCode: 'placeholder', edges: recordEdges }
+		await pledgeAll(owned)
 
-		const returned = await makeAdapter(net, stash, ref, cidMap).resolve(liftRecord, buildLiftPlan('WL1', specs))
+		const returned = await makeAdapter(net, stash).resolve(liftRecord, buildLiftPlan('WL1', specs))
 
 		expect(returned.decision).toBe('commit')
 		expect(returned.transactionCode).not.toBe('placeholder') // D6: the REAL minted transaction code, not the input placeholder
+		expect(returned.evidence).toBeDefined() // the settled voter record the strands verify
 		expect(await net.consensusNode('A').outcome(returned.transactionCode)).toBe('commit')
 
-		const result = await applyResolution(returned, owned, new Map(), noop)
+		const result = await applyResolution(returned, owned, new Map(), POLICY, noop)
 		expect(result.edges.map((edge) => edge.applied)).toEqual(['finalized', 'finalized'])
 		expect(strands.get('L1')!.settledBalance()).toBe(300n)
 		expect(strands.get('L2')!.settledBalance()).toBe(-1500n)
@@ -233,19 +220,18 @@ describe('TallynetConsensusAdapter — real consensus run', () => {
 		const net = makeNetwork(resourceFor)
 		const sessionCode = generate(600_000, { now: net.clock.now(), random: new SeededRandom(9) })
 		const { stash, path } = buildTallynetStash(net, sessionCode)
-		const { ref, key } = referee()
 		const specs: EdgeSpec[] = [
-			{ liftId: 'L1', cid: 'cid-1', issuer: 'F', units: 300n, nonce: path[0].nonce },
-			{ liftId: 'L2', cid: 'cid-2', issuer: 'F', units: 1500n, nonce: path[1].nonce },
+			{ liftId: 'L1', linkId: 'ab', cid: 'cid-1', issuer: 'F', units: 300n, nonce: path[0].nonce },
+			{ liftId: 'L2', linkId: 'bc', cid: 'cid-2', issuer: 'F', units: 1500n, nonce: path[1].nonce },
 		]
-		const { cidMap, strands, owned, recordEdges } = buildTaleusRoute(specs)
-		const liftRecord: LiftRecord = { sessionCode, transactionCode: 'placeholder', refereeKey: key, edges: recordEdges }
-		await pledgeAll(owned, key)
+		const { strands, owned, recordEdges } = buildTaleusRoute(specs)
+		const liftRecord: LiftRecord = { sessionCode, transactionCode: 'placeholder', edges: recordEdges }
+		await pledgeAll(owned)
 
-		const returned = await makeAdapter(net, stash, ref, cidMap).resolve(liftRecord, buildLiftPlan('WL1', specs))
+		const returned = await makeAdapter(net, stash).resolve(liftRecord, buildLiftPlan('WL1', specs))
 
 		expect(returned.decision).toBe('void')
-		const result = await applyResolution(returned, owned, new Map(), noop)
+		const result = await applyResolution(returned, owned, new Map(), POLICY, noop)
 		expect(result.edges.map((edge) => edge.applied)).toEqual(['voided', 'voided'])
 		for (const liftId of ['L1', 'L2']) {
 			expect(strands.get(liftId)!.settledBalance()).toBe(0n)
@@ -259,20 +245,19 @@ describe('TallynetConsensusAdapter — real consensus run', () => {
 		const net = makeNetwork()
 		const sessionCode = generate(600_000, { now: net.clock.now(), random: new SeededRandom(11) })
 		const { stash, path } = buildTallynetStash(net, sessionCode)
-		const { ref, key } = referee()
 		const huge = BigInt(Number.MAX_SAFE_INTEGER) + 1000n
 		const specs: EdgeSpec[] = [
-			{ liftId: 'L1', cid: 'cid-1', issuer: 'F', units: huge, nonce: path[0].nonce },
-			{ liftId: 'L2', cid: 'cid-2', issuer: 'F', units: 42n, nonce: path[1].nonce },
+			{ liftId: 'L1', linkId: 'ab', cid: 'cid-1', issuer: 'F', units: huge, nonce: path[0].nonce },
+			{ liftId: 'L2', linkId: 'bc', cid: 'cid-2', issuer: 'F', units: 42n, nonce: path[1].nonce },
 		]
-		const { cidMap, strands, owned, recordEdges } = buildTaleusRoute(specs)
-		const liftRecord: LiftRecord = { sessionCode, transactionCode: 'placeholder', refereeKey: key, edges: recordEdges }
-		await pledgeAll(owned, key)
+		const { strands, owned, recordEdges } = buildTaleusRoute(specs)
+		const liftRecord: LiftRecord = { sessionCode, transactionCode: 'placeholder', edges: recordEdges }
+		await pledgeAll(owned)
 
-		const returned = await makeAdapter(net, stash, ref, cidMap).resolve(liftRecord, buildLiftPlan('WL1', specs))
+		const returned = await makeAdapter(net, stash).resolve(liftRecord, buildLiftPlan('WL1', specs))
 
 		expect(returned.decision).toBe('commit')
-		await applyResolution(returned, owned, new Map(), noop)
+		await applyResolution(returned, owned, new Map(), POLICY, noop)
 		expect(strands.get('L1')!.settledBalance()).toBe(huge) // decimal-string units survived the DAG-CBOR round trip
 	})
 
@@ -280,49 +265,44 @@ describe('TallynetConsensusAdapter — real consensus run', () => {
 		const net = makeNetwork()
 		const sessionCode = generate(600_000, { now: net.clock.now(), random: new SeededRandom(13) })
 		const { stash, path } = buildTallynetStash(net, sessionCode)
-		const { ref, key } = referee()
 		const specs: EdgeSpec[] = [
-			{ liftId: 'L1', cid: 'cid-1', issuer: 'F', units: 300n, nonce: path[0].nonce },
-			{ liftId: 'L2', cid: 'cid-2', issuer: 'S', units: 1500n, nonce: path[1].nonce },
+			{ liftId: 'L1', linkId: 'ab', cid: 'cid-1', issuer: 'F', units: 300n, nonce: path[0].nonce },
+			{ liftId: 'L2', linkId: 'bc', cid: 'cid-2', issuer: 'S', units: 1500n, nonce: path[1].nonce },
 		]
-		const { cidMap, owned, recordEdges } = buildTaleusRoute(specs)
+		const { owned, recordEdges } = buildTaleusRoute(specs)
 		// Force a non-encodable payload: a `Date` in place of a string field. DAG-CBOR (consensus/digest.ts's
 		// canonicalEncode) throws on a Date/function/undefined — a bigint, by contrast, DOES encode (why the
 		// big-units edge above round-trips). The adapter's `proceed` try/catch surfaces a clean message.
 		const badEdges: RecordEdge[] = recordEdges.map((edge, i) => (i === 0 ? { ...edge, date: new Date() as unknown as string } : edge))
-		const liftRecord: LiftRecord = { sessionCode, transactionCode: 'placeholder', refereeKey: key, edges: badEdges }
-		await pledgeAll(owned, key)
+		const liftRecord: LiftRecord = { sessionCode, transactionCode: 'placeholder', edges: badEdges }
+		await pledgeAll(owned)
 
-		await expect(makeAdapter(net, stash, ref, cidMap).resolve(liftRecord, buildLiftPlan('WL1', specs))).rejects.toThrow(/not canonically encodable/)
+		await expect(makeAdapter(net, stash).resolve(liftRecord, buildLiftPlan('WL1', specs))).rejects.toThrow(/not canonically encodable/)
 	})
 
 	it('throws when no plan is given (the real engine needs the LiftPlan)', async () => {
 		const net = makeNetwork()
 		const sessionCode = generate(600_000, { now: net.clock.now(), random: new SeededRandom(15) })
 		const { stash, path } = buildTallynetStash(net, sessionCode)
-		const { ref, key } = referee()
-		const specs: EdgeSpec[] = [{ liftId: 'L1', cid: 'cid-1', issuer: 'F', units: 300n, nonce: path[0].nonce }]
-		const { cidMap, recordEdges } = buildTaleusRoute(specs)
-		const liftRecord: LiftRecord = { sessionCode, transactionCode: 'placeholder', refereeKey: key, edges: recordEdges }
+		const specs: EdgeSpec[] = [{ liftId: 'L1', linkId: 'ab', cid: 'cid-1', issuer: 'F', units: 300n, nonce: path[0].nonce }]
+		const { recordEdges } = buildTaleusRoute(specs)
+		const liftRecord: LiftRecord = { sessionCode, transactionCode: 'placeholder', edges: recordEdges }
 
-		await expect(makeAdapter(net, stash, ref, cidMap).resolve(liftRecord)).rejects.toThrow(/needs the LiftPlan/)
+		await expect(makeAdapter(net, stash).resolve(liftRecord)).rejects.toThrow(/needs the LiftPlan/)
 	})
 
 	it('throws when no TallyNet plan was retained for the lift (discovery did not run / stash expired)', async () => {
 		const net = makeNetwork()
 		const sessionCode = generate(600_000, { now: net.clock.now(), random: new SeededRandom(17) })
 		const { path } = buildTallynetStash(net, sessionCode)
-		const { ref, key } = referee()
-		const specs: EdgeSpec[] = [{ liftId: 'L1', cid: 'cid-1', issuer: 'F', units: 300n, nonce: path[0].nonce }]
-		const { cidMap, recordEdges } = buildTaleusRoute(specs)
-		const liftRecord: LiftRecord = { sessionCode, transactionCode: 'placeholder', refereeKey: key, edges: recordEdges }
+		const specs: EdgeSpec[] = [{ liftId: 'L1', linkId: 'ab', cid: 'cid-1', issuer: 'F', units: 300n, nonce: path[0].nonce }]
+		const { recordEdges } = buildTaleusRoute(specs)
+		const liftRecord: LiftRecord = { sessionCode, transactionCode: 'placeholder', edges: recordEdges }
 		// planLookup returns undefined: the stash lookup fails before any node interaction.
 		const adapter = new TallynetConsensusAdapter({
 			node: net.consensusNode('A'),
 			planLookup: () => undefined,
 			settle: () => net.clock.runUntilIdle(),
-			referee: ref,
-			cidFor: (liftId) => cidMap.get(liftId)!,
 		})
 
 		await expect(adapter.resolve(liftRecord, buildLiftPlan('WL1', specs))).rejects.toThrow(/no retained TallyNet plan/)
@@ -332,16 +312,15 @@ describe('TallynetConsensusAdapter — real consensus run', () => {
 		const net = makeNetwork()
 		const sessionCode = generate(600_000, { now: net.clock.now(), random: new SeededRandom(19) })
 		const { stash, path } = buildTallynetStash(net, sessionCode)
-		const { ref, key } = referee()
 		const specs: EdgeSpec[] = [
-			{ liftId: 'L1', cid: 'cid-1', issuer: 'F', units: 300n, nonce: path[0].nonce },
-			{ liftId: 'L2', cid: 'cid-2', issuer: 'S', units: 1500n, nonce: path[1].nonce },
+			{ liftId: 'L1', linkId: 'ab', cid: 'cid-1', issuer: 'F', units: 300n, nonce: path[0].nonce },
+			{ liftId: 'L2', linkId: 'bc', cid: 'cid-2', issuer: 'S', units: 1500n, nonce: path[1].nonce },
 		]
-		const { cidMap, recordEdges } = buildTaleusRoute(specs)
-		const liftRecord: LiftRecord = { sessionCode, transactionCode: 'placeholder', refereeKey: key, edges: recordEdges }
+		const { recordEdges } = buildTaleusRoute(specs)
+		const liftRecord: LiftRecord = { sessionCode, transactionCode: 'placeholder', edges: recordEdges }
 		// A LiftPlan whose edge nonces do NOT match the stashed candidate's path nonces: selectPlan finds no candidate.
 		const mismatched = buildLiftPlan('WL1', [{ ...specs[0], nonce: 'nonce-x' }, { ...specs[1], nonce: 'nonce-y' }])
 
-		await expect(makeAdapter(net, stash, ref, cidMap).resolve(liftRecord, mismatched)).rejects.toThrow(/no stashed candidate's path matches/)
+		await expect(makeAdapter(net, stash).resolve(liftRecord, mismatched)).rejects.toThrow(/no stashed candidate's path matches/)
 	})
 })

@@ -1,41 +1,56 @@
 /**
- * The **commit half** of the lift agent (see docs/architecture.md § Referee model and
- * the commit seam, § State mapping). It consumes the selected `LiftPlan` from discovery
- * (src/lift/agent.ts) and runs TallyNet's promise → commit → consensus flow, writing the
- * pledge / finalize / void rows the tally schema (schema/draft1.qsql) enforces:
+ * The **commit half** of the lift agent (see docs/architecture.md § Tally settlement — voters sign
+ * the record once, and the commit seam). It consumes the selected `LiftPlan` from discovery
+ * (src/lift/agent.ts) and runs TallyNet's promise → commit → consensus flow, writing the pledge /
+ * finalize / void rows the tally schema (schema/draft1.qsql) enforces:
  *
- *   - **Pledge** — for each edge THIS party owns, an issuer-signed `PendingLift` row.
- *     It reserves capacity (counted in `ReservedBalance` and `LiftLading`) but does not move the
- *     settled balance; it settles only on referee commit, or is released on void.
- *   - **Settle (commit)** — on TallyNet consensus, copy the referee's per-edge signature
- *     into a finalize `Ledger` row (`Kind='lift'`); the schema's `LiftFinalize` verifies
- *     it locally against the pledge, moving the reserved delta into the settled balance.
- *   - **Settle (void)** — on abort/timeout, write the referee's `LiftVoid`, releasing the
- *     reservation with no settled row.
+ *   - **Pledge** — for each edge THIS party owns, an issuer-signed `PendingLift` row. It reserves
+ *     capacity (counted in `ReservedBalance` and `LiftLading`) but does not move the settled balance;
+ *     it settles only when the lift's voters commit, or is released on void.
+ *   - **Settle (commit)** — when a deciding majority of the record's voter set signed `C` over
+ *     TallyNet's record digest, finalize the edge (moving the reserved delta into the settled
+ *     balance). No per-edge referee signature is copied: the voter evidence IS the settlement proof.
+ *   - **Settle (void)** — on a voter `NC` majority (an abort or a deadline void), write `LiftVoid`,
+ *     releasing the reservation with no settled row.
  *
- * ── Per-edge LiftId (a decision this ticket owns) ─────────────────────────────
- * NOTE: each route edge carries its OWN `LiftId` (the strand's `PendingLift.LiftId` PK).
- * It MUST be per-edge, not one id shared across the route: every edge's finalize digest
- * binds its own tally `Cid` (schema `Ledger.LiftFinalize`), so the referee emits a
- * DISTINCT per-edge signature, and the record `payload` `{ LiftId → refereeEdgeSignature }`
- * map can only key those signatures apart if `LiftId` is per-edge. The whole lift is
- * correlated by the TallyNet `transactionCode` and the originator's `LiftJournal` row
- * (keyed by the discovery `liftId`); the per-edge pledge ids live only on the strands and
- * in the record. See docs/architecture.md § Referee model.
+ * ── Voter-majority settlement (this is decision 2 of the bind-and-settle plan) ─────────────────
+ * A lift settles on a strict majority of its **voter set** (`V` members), per the record's consensus
+ * method + threshold (`ConsensusMethod`, default `distinct-voter` 1/2). Each strand settles its edge
+ * by verifying, with NO per-edge signature:
+ *   - **(a)** a deciding majority of the record's voter set signed `C` (commit) / `NC` (void) over
+ *     TallyNet's record digest (`recordDigest`, the canonical DAG-CBOR preimage); {@link verifyVoterMajority};
+ *   - **(b)** the record's `topology.links[nonce]` contains this edge (the strand recomputes its own
+ *     nonce from `sessionCode` + its `linkId`) with matching settlement terms; {@link edgeInRecord};
+ *   - **(c)** host policy accepts the record's `liftContract` CID (`LiftContractPolicy.accepts`).
  *
- * ── Ports (TallyNet + Quereus are both injected) ──────────────────────────────
- * NOTE: the TallyNet consensus is bound to the real `tallynet` package in
- * `9.2-tallynet-bind-and-settle`, and there is no live Quereus runner yet, so — as
- * discovery/transport do — the TallyNet consensus and the per-edge strand are injected
- * ports (`ConsensusEngine`, `EdgeStrand`). Production backs `EdgeStrand` with Quereus
- * writes against a tally strand and `ConsensusEngine` with TallyNet's cluster consensus
- * over the `/tallynet/1.0.0` transport; tests back them with the in-memory,
- * schema-emulating doubles in src/lift/test-harness.ts.
+ * ── Per-edge LiftId ───────────────────────────────────────────────────────────────────────────
+ * NOTE: each route edge carries its OWN `LiftId` (the strand's `PendingLift.LiftId` PK). The whole
+ * lift is correlated by the TallyNet `transactionCode` and the originator's `LiftJournal` row; the
+ * per-edge pledge ids live only on the strands and in the record payload.
+ *
+ * ── Ports (TallyNet + Quereus are both injected) ──────────────────────────────────────────────
+ * NOTE: there is no live Quereus runner yet, so — as discovery/transport do — the TallyNet consensus
+ * and the per-edge strand are injected ports (`ConsensusEngine`, `EdgeStrand`). Production backs
+ * `EdgeStrand` with Quereus writes against a tally strand and `ConsensusEngine` with TallyNet's
+ * cluster consensus; tests back them with the in-memory, schema-emulating doubles in
+ * src/lift/test-harness.ts.
  */
 
-import { toText, liftTermsDigest, verifyLiftTerms, verifyLiftVoid, type LiftEdgeTerms } from './digest.js'
-import type { OriginatorState } from './agent.js'
-import type { JournalEdge } from './agent.js'
+import { verify } from '../crypto/index.js'
+import {
+	equivocationRule,
+	makeNonce,
+	MemberTypes,
+	nobleHasher,
+	recordDigest,
+	settlesUnder,
+	type DependentMember,
+	type TrxRecord,
+} from 'tallynet'
+
+import { fromText, liftTermsDigest, toText, type LiftEdgeTerms } from './digest.js'
+import type { JournalEdge, OriginatorState } from './agent.js'
+import { defaultLiftContractPolicy, type LiftContractPolicy } from './contract-policy.js'
 import type { LiftPlan } from './terms.js'
 
 /* ── Per-edge strand port (Quereus PendingLift / Ledger / LiftVoid) ──────────── */
@@ -43,6 +58,12 @@ import type { LiftPlan } from './terms.js'
 /** An issuer-signed pledge row, as `PendingLift` (schema/draft1.qsql) stores it. */
 export interface PledgeRow {
 	liftId: string
+	/**
+	 * The frozen schema column `PendingLift.RefereeKey` (its field NAME is unchanged so the digest
+	 * stays byte-identical). Its VALUE is no longer a voting referee: with the single referee retired,
+	 * it carries the originator's own settlement-anchor key — a stable per-lift value the pledging party
+	 * holds at pledge time. The only signature that ever binds it is the issuer's own pledge.
+	 */
 	refereeKey: string
 	issuer: 'S' | 'F'
 	units: bigint
@@ -50,7 +71,7 @@ export interface PledgeRow {
 	expiry: string
 	/** The issuing party's authorized `PartyKey` text. */
 	signerKey: string
-	/** Issuer signature (hex) over `Digest(Cid, LiftId, RefereeKey, Issuer, Units, Date, Expiry)`. */
+	/** Issuer signature (text) over `Digest(Cid, LiftId, RefereeKey, Issuer, Units, Date, Expiry)`. */
 	signature: string
 }
 
@@ -62,21 +83,23 @@ export interface EdgeStatus {
 }
 
 /**
- * One tally strand as the commit half writes it. Backed in production by Quereus
- * inserts/reads against the strand's `PendingLift` / `Ledger` / `LiftVoid` tables; the
- * strand's own schema constraints are the authoritative gate (reserved credit, single
- * finalize, finalize/void exclusion, balance chaining) — this port never re-implements
- * them, it surfaces the insert and reports what committed.
+ * One tally strand as the commit half writes it. Backed in production by Quereus inserts/reads against
+ * the strand's `PendingLift` / `Ledger` / `LiftVoid` tables; the strand's own schema constraints are
+ * the authoritative gate (reserved credit, single finalize, finalize/void exclusion, balance chaining)
+ * — this port never re-implements them, it surfaces the insert and reports what committed. A finalize
+ * / void carries the settled voter evidence the strand verifies (checks (a)+(b)), NOT a referee signature.
  */
 export interface EdgeStrand {
 	/** The tally CID (`TallyCore.Cid`) — the per-strand value every digest on this edge binds. */
 	readonly cid: string
+	/** This edge's real tally link id — the strand recomputes its own per-session nonce from it (check (b)). */
+	readonly linkId: string
 	/** Insert the `PendingLift` pledge (schema gates it against reserved credit). */
 	pledge(row: PledgeRow): Promise<void>
-	/** Insert the finalize `Ledger` row (`Kind='lift'`) carrying the referee commit signature. */
-	finalize(liftId: string, refereeSignature: string): Promise<void>
-	/** Insert the `LiftVoid` row carrying the referee void signature. */
-	void(liftId: string, refereeSignature: string): Promise<void>
+	/** Finalize this edge from the settled voter evidence (verifies the commit majority + that this edge is in the route). */
+	finalize(liftId: string, evidence: VoterEvidence): Promise<void>
+	/** Void this edge from the settled voter evidence (verifies the void majority + that this edge is in the route). */
+	void(liftId: string, evidence: VoterEvidence): Promise<void>
 	/** Read pledge/finalize/void existence for a lift (idempotent ingest + crash-restart rebuild). */
 	status(liftId: string): Promise<EdgeStatus>
 }
@@ -93,39 +116,45 @@ export interface EdgeSigner {
 export interface RecordEdge {
 	/** Per-edge pledge id (this edge's `PendingLift.LiftId`). */
 	liftId: string
-	/** Anonymized tally id (graph privacy). */
+	/** Anonymized tally id (graph privacy): `makeNonce(sessionCode, linkId)`. */
 	nonce: string
 	issuer: 'S' | 'F'
-	/** Decimal-encoded units (JSON has no bigint). */
+	/** Decimal-encoded units (JSON/DAG-CBOR safe). */
 	units: string
 	date: string
 	expiry: string
 }
 
 /**
- * The Taleus payload that rides inside a TallyNet `TrxRecord` (`record.body`, opaque to
- * TallyNet). Extends the transport's correlation fields; the resolution fields are absent
- * until the referee commits/voids.
+ * The settled TallyNet voter record a strand verifies to finalize/void its edge (checks (a)+(b)). It is
+ * the real tallynet {@link TrxRecord} carrying the Taleus edge payload — the voter `C`/`NC` signatures in
+ * `commits`, the promise set, the topology, the method, and the optional lift-contract CID. Aliased
+ * structurally (not re-imported from the consensus adapter) so `commit.ts` stays dependency-light; the
+ * adapter's `TrxRecord<WireTerms, TrxPayload>` widens to it for free.
+ */
+export type VoterEvidence = TrxRecord<unknown, { edges: RecordEdge[] }>
+
+/**
+ * The Taleus payload that rides inside a TallyNet record. Correlation fields plus the unresolved edge
+ * list; `decision`/`evidence` are absent until the lift's voters settle it.
  */
 export interface LiftRecord {
 	sessionCode: string
 	transactionCode: string
-	/** The agreed referee's public key text — every edge signature verifies against THIS. */
-	refereeKey: string
 	edges: RecordEdge[]
-	/** Referee resolution — absent until resolved. */
+	/** Settled outcome — absent until resolved. */
 	decision?: 'commit' | 'void'
-	/** TallyNet whole-record commit/void signature (liveness; not the settlement proof). */
-	recordSignature?: string
-	/** `{ LiftId → per-edge referee signature (hex) }` — the schema settlement proof. */
-	edgeSignatures?: Record<string, string>
+	/** The settled voter record (checks (a)+(b)+(c) read from it) — absent until resolved. */
+	evidence?: VoterEvidence
 }
 
 /* ── An edge this party owns (pledges + settles) ─────────────────────────────── */
 
-/** A route edge this party holds: the strand to write, plus this edge's pledge terms. */
+/** A route edge this party holds: the strand to write, its real link id, plus this edge's pledge terms. */
 export interface OwnedEdge {
 	liftId: string
+	/** Real tally link id (from `RouteEdge.linkId`) — the owner recomputes the record nonce from it (check (b)). */
+	linkId: string
 	strand: EdgeStrand
 	issuer: 'S' | 'F'
 	units: bigint
@@ -149,11 +178,10 @@ function ownedTerms(edge: OwnedEdge, refereeKey: string): LiftEdgeTerms {
 /* ── Pledge ──────────────────────────────────────────────────────────────────── */
 
 /**
- * Write the issuer-signed `PendingLift` pledge for one owned edge. The issuer signs the
- * lift-terms digest with its own authorized key. The schema has no credit gate; how much to
- * pledge is the agent's trading-variable policy. A pledge insert that fails (a bad signature,
- * an unavailable store) throws, which the caller treats as a failed promise, never a
- * stranded pledge.
+ * Write the issuer-signed `PendingLift` pledge for one owned edge. The issuer signs the lift-terms
+ * digest with its own authorized key. `refereeKey` is the settlement-anchor key the frozen schema column
+ * binds (see {@link PledgeRow.refereeKey}) — the originator's own agent key, not a voting referee. A
+ * pledge insert that fails throws, which the caller treats as a failed promise, never a stranded pledge.
  */
 export async function pledgeEdge(edge: OwnedEdge, refereeKey: string, signer: EdgeSigner): Promise<void> {
 	const terms = ownedTerms(edge, refereeKey)
@@ -170,6 +198,82 @@ export async function pledgeEdge(edge: OwnedEdge, refereeKey: string, signer: Ed
 	})
 }
 
+/* ── Voter-majority verification (the shared core of ingest + the strand) ──────── */
+
+/**
+ * Check (a): a deciding majority of the record's voter set signed `decision` over TallyNet's record
+ * digest. Counts distinct voters (`V` members) whose `C` (commit) / `NC` (void) signature in
+ * `evidence.commits` verifies against the record digest, EXCLUDES equivocators under the `'neither'`
+ * rule (a voter with both faces counts in neither tally; its weight stays in the total), and applies
+ * the method's strict-majority + threshold rule via {@link settlesUnder} — the SAME helper tallynet's
+ * `getRecordState` uses, so the tie math can never drift between the two layers.
+ */
+export function verifyVoterMajority(ev: VoterEvidence, decision: 'commit' | 'void', log: Logger = () => {}): boolean {
+	const voters = ev.topology.members.filter((m) => m.types.includes(MemberTypes.voter))
+	if (voters.length === 0) {
+		log('voter settlement: empty voter set on transaction %s — refusing to settle', ev.transactionCode)
+		return false
+	}
+	const face: 'C' | 'NC' = decision === 'commit' ? 'C' : 'NC'
+	const deciding = verifiedVoterKeys(ev, face, voters)
+	if (equivocationRule(ev.method) === 'neither') {
+		// A voter that also signed the opposite face is an equivocator — count it in neither tally (its
+		// weight stays in totalWeight). Mirrors tallynet's getRecordState exactly.
+		for (const key of verifiedVoterKeys(ev, face === 'C' ? 'NC' : 'C', voters)) {
+			deciding.delete(key)
+		}
+	}
+	return settlesUnder(ev.method, deciding.size, voters.length)
+}
+
+/** The distinct voter keys whose `type` signature verifies against the record digest (same hasher tallynet signs with). */
+function verifiedVoterKeys(ev: VoterEvidence, type: 'C' | 'NC', voters: readonly DependentMember[]): Set<string> {
+	// A commit (`C`) binds the promise set; a void (`NC`) binds the immutable core alone (see tallynet's
+	// consensus/digest.ts). Use nobleHasher — the exact hasher tallynet signs with — or the bytes won't match.
+	const preimage = type === 'C' ? recordDigest('C', ev, ev.promises, nobleHasher) : recordDigest('NC', ev, undefined, nobleHasher)
+	const voterKeys = new Set(voters.map((m) => m.address.key))
+	const counted = new Set<string>()
+	for (const sig of ev.commits) {
+		if (sig.type !== type || counted.has(sig.address) || !voterKeys.has(sig.address)) {
+			continue
+		}
+		try {
+			if (verify(fromText(sig.address), preimage, fromText(sig.value))) {
+				counted.add(sig.address)
+			}
+		} catch {
+			// A non-canonical base64url key/value cannot verify — a failed check, not a throw.
+		}
+	}
+	return counted
+}
+
+/**
+ * Check (b): this edge is genuinely in the voter-signed route, with matching settlement terms. The strand
+ * recomputes its own per-session nonce from `linkId`, confirms the record's topology carries that nonce
+ * (the edge is in the route the voters signed), and matches the payload `RecordEdge` for it against the
+ * pledged issuer/units/date/expiry. NOTE the privacy layering: `topology.links[nonce].intents` carries
+ * the discovery wire terms, while the *settlement* terms live in the record payload, correlated by nonce.
+ */
+export function edgeInRecord(
+	ev: VoterEvidence,
+	linkId: string,
+	pledged: { issuer: 'S' | 'F'; units: bigint; date: string; expiry: string },
+): boolean {
+	const nonce = makeNonce(ev.sessionCode, linkId, nobleHasher)
+	if (ev.topology.links[nonce] === undefined) {
+		return false
+	}
+	const edge = ev.payload.edges.find((x) => x.nonce === nonce)
+	return (
+		edge !== undefined &&
+		edge.issuer === pledged.issuer &&
+		edge.units === pledged.units.toString() &&
+		edge.date === pledged.date &&
+		edge.expiry === pledged.expiry
+	)
+}
+
 /* ── Settlement (the reusable core of ingest + the driver) ───────────────────── */
 
 /** How one owned edge resolved when a record was applied. */
@@ -177,9 +281,10 @@ export type EdgeApplied =
 	| 'finalized'
 	| 'voided'
 	| 'skipped-idempotent' // already finalized/voided the same way — a re-delivered record no-ops
-	| 'skipped-unverified' // the referee signature did not verify against RefereeKey — never acted on
-	| 'skipped-no-signature' // the record carried no signature for this edge's LiftId
-	| 'skipped-contradiction' // a verified commit+void contradiction was already seen for this LiftId
+	| 'skipped-unverified' // the record's voter majority did not verify — never acted on (the real safety boundary)
+	| 'skipped-contract' // host policy refused the record's liftContract CID (check (c))
+	| 'skipped-no-edge' // this edge is not in the voter-signed route, or its settlement terms mismatch (check (b))
+	| 'skipped-contradiction' // a verified commit+void contradiction was already seen for this LiftId (voter equivocation across deliveries)
 	| 'skipped-error' // the strand rejected the settle write (e.g. a racing resolution) — see `error`
 
 export interface EdgeOutcome {
@@ -193,78 +298,78 @@ export interface SettleResult {
 	edges: EdgeOutcome[]
 }
 
-/** Structured logger; caught errors and referee contradictions are reported here, never swallowed. */
+/** Structured logger; caught errors and voter contradictions are reported here, never swallowed. */
 export type Logger = (message: string, ...args: unknown[]) => void
 
 /**
- * Apply a referee-resolved record to the owned edges it names. The heart of both the
- * originator driver and the inbound participant. For each owned edge:
- *   1. verify the referee signature (over the reconstructed per-edge digest, against the
- *      record's `RefereeKey`) BEFORE acting — a record from the transport gate is NOT
- *      trusted on its own (docs § edge cases: the per-edge referee-signature check is the
- *      real safety boundary; a `C`-relayed record arrives ungated);
- *   2. no-op if the strand already resolved this lift the same way (idempotent ingest);
- *   3. finalize (commit) or void the strand.
- * A contradictory decision (commit after void seen, or vice versa, for one LiftId) is
- * detected-and-logged — the single-referee "lying referee" case; recovery is out of scope
- * (backlog/feat-tallynet-bind-taleus-core).
+ * Apply a resolved record to the owned edges it names. The heart of both the originator driver and the
+ * inbound participant. The record-level checks (a) voter majority and (c) host policy are computed ONCE;
+ * then each owned edge runs the per-edge check (b) + idempotency + write. A record from the transport
+ * gate is NOT trusted on its own — a `C`-relayed or forged record arrives ungated, and an unverified
+ * voter majority never settles any edge.
  */
 export async function applyResolution(
 	record: LiftRecord,
 	owned: OwnedEdge[],
 	seenDecisions: Map<string, 'commit' | 'void'>,
+	policy: LiftContractPolicy,
 	log: Logger,
 ): Promise<SettleResult> {
-	if (record.decision === undefined || record.edgeSignatures === undefined) {
-		throw new Error(`applyResolution: record ${record.transactionCode} is not resolved (no decision)`)
+	if (record.decision === undefined || record.evidence === undefined) {
+		throw new Error(`applyResolution: record ${record.transactionCode} is not resolved (no decision/evidence)`)
 	}
 	const decision = record.decision
+	const ev = record.evidence
+	// (a) voter majority and (c) host policy are record-level — compute each once, not per edge.
+	const majorityOk = verifyVoterMajority(ev, decision, log)
+	const contractOk = policy.accepts(ev.liftContract)
 	const edges: EdgeOutcome[] = []
 	for (const edge of owned) {
-		edges.push(await applyToEdge(record, decision, edge, seenDecisions, log))
+		edges.push(await applyToEdge(ev, decision, majorityOk, contractOk, edge, seenDecisions, log))
 	}
 	return { decision, edges }
 }
 
-/** Apply one edge of a resolved record: contradiction check → signature check → idempotency → write. */
+/** Apply one edge: majority (a) → policy (c) → contradiction guard → edge-in-record (b) → idempotency → write. */
 async function applyToEdge(
-	record: LiftRecord,
+	ev: VoterEvidence,
 	decision: 'commit' | 'void',
+	majorityOk: boolean,
+	contractOk: boolean,
 	edge: OwnedEdge,
 	seenDecisions: Map<string, 'commit' | 'void'>,
 	log: Logger,
 ): Promise<EdgeOutcome> {
-	const signature = record.edgeSignatures?.[edge.liftId]
-	if (signature === undefined) {
-		return { liftId: edge.liftId, applied: 'skipped-no-signature' }
-	}
-
-	// Verify the referee signature FIRST, against RefereeKey over THIS edge's reconstructed
-	// digest (the strand's own cid). A record is never trusted from the transport gate alone —
-	// and only a VERIFIED decision may become the equivocation baseline below, so a forged or
-	// corrupt opposite record can never be mistaken for the referee contradicting itself.
-	const verified =
-		decision === 'commit'
-			? verifyLiftTerms(record.refereeKey, ownedTerms(edge, record.refereeKey), signature)
-			: verifyLiftVoid(record.refereeKey, edge.strand.cid, edge.liftId, signature)
-	if (!verified) {
-		log('rejected unverifiable referee %s signature for LiftId %s on tally %s', decision, edge.liftId, edge.strand.cid)
+	// (a) The voter majority is the real safety boundary: a `C`-relayed or forged record never settles.
+	if (!majorityOk) {
+		log('rejected record %s: voter %s majority did not verify — never settling LiftId %s', ev.transactionCode, decision, edge.liftId)
 		return { liftId: edge.liftId, applied: 'skipped-unverified' }
 	}
+	// (c) Host policy must accept the lift-contract CID (covers both the absent-CID and unknown-CID cases).
+	if (!contractOk) {
+		log('rejected record %s: host policy refuses lift contract %s — not settling LiftId %s', ev.transactionCode, String(ev.liftContract), edge.liftId)
+		return { liftId: edge.liftId, applied: 'skipped-contract' }
+	}
 
-	// Referee equivocation guard: a single referee could sign a verified commit for some edges
-	// and a verified void for others (docs § edge cases). Detect + log a contradiction; never act
-	// on the second face. `seenDecisions` only ever holds already-verified decisions.
+	// Voter-equivocation guard across deliveries: only a VERIFIED, contract-ok decision becomes the
+	// baseline, so a forged or contract-refused opposite record can never be mistaken for a contradiction.
+	// Within-record equivocation is already excluded in verifyVoterMajority (→ one decision or no majority);
+	// a cross-delivery commit-then-void for one LiftId (possible only when voters equivocated) is caught here.
 	const prior = seenDecisions.get(edge.liftId)
 	if (prior !== undefined && prior !== decision) {
-		log('CONTRADICTION: referee signed both %s and %s for LiftId %s (single-referee equivocation; see backlog/feat-tallynet-bind-taleus-core)', prior, decision, edge.liftId)
+		log('CONTRADICTION: voters settled both %s and %s for LiftId %s (voter equivocation across deliveries)', prior, decision, edge.liftId)
 		return { liftId: edge.liftId, applied: 'skipped-contradiction' }
 	}
 	seenDecisions.set(edge.liftId, decision)
 
-	// Idempotent ingest: the transport's push-wake retry can re-deliver a record, so a strand
-	// already resolved the same way is a no-op (never a double-apply). status() is the
-	// authoritative check (schema also rejects a second finalize / a finalize-after-void).
+	// (b) This edge must be in the voter-signed route with matching settlement terms.
+	if (!edgeInRecord(ev, edge.linkId, edge)) {
+		return { liftId: edge.liftId, applied: 'skipped-no-edge' }
+	}
+
+	// Idempotent ingest: the transport's push-wake retry can re-deliver a record, so a strand already
+	// resolved the same way is a no-op. status() is the authoritative check (the schema also rejects a
+	// second finalize / a finalize-after-void).
 	const status = await edge.strand.status(edge.liftId)
 	if ((decision === 'commit' && status.finalized) || (decision === 'void' && status.voided)) {
 		return { liftId: edge.liftId, applied: 'skipped-idempotent' }
@@ -272,15 +377,14 @@ async function applyToEdge(
 
 	try {
 		if (decision === 'commit') {
-			await edge.strand.finalize(edge.liftId, signature)
+			await edge.strand.finalize(edge.liftId, ev)
 			return { liftId: edge.liftId, applied: 'finalized' }
 		}
-		await edge.strand.void(edge.liftId, signature)
+		await edge.strand.void(edge.liftId, ev)
 		return { liftId: edge.liftId, applied: 'voided' }
 	} catch (err) {
-		// The schema rejected the write (e.g. a racing void already committed). Surface, don't eat.
-		// It is neither a signature failure nor an equivocation — its own `skipped-error` outcome,
-		// so observers do not miscount strand races as unverifiable signatures or contradictions.
+		// The schema rejected the write (e.g. a racing void already committed). Surface, don't eat. Its own
+		// `skipped-error` outcome, so observers do not miscount strand races as unverified or contradictions.
 		const message = err instanceof Error ? err.message : String(err)
 		log('strand rejected %s for LiftId %s on tally %s: %s', decision, edge.liftId, edge.strand.cid, message)
 		return { liftId: edge.liftId, applied: 'skipped-error', error: message }
@@ -290,19 +394,20 @@ async function applyToEdge(
 /* ── Inbound participant (registered with the TallyNet transport) ─────────────── */
 
 /**
- * The `RecordParticipant` the `/tallynet/1.0.0` transport dispatches inbound records
- * to (src/transport/tallynet-protocol.ts). Owns the party's in-flight owned edges (indexed
- * by LiftId), verifies + idempotently settles each inbound resolved record, and detects
- * referee contradictions across deliveries. Registered once via
- * `transport.registerParticipant(participant.ingest)`.
+ * The `RecordParticipant` the `/tallynet/1.0.0` transport dispatches inbound records to. Owns the
+ * party's in-flight owned edges (indexed by LiftId), verifies + idempotently settles each inbound
+ * resolved record against the voter majority, and detects voter equivocation across deliveries.
+ * Registered once via `transport.registerParticipant(participant.ingest)`.
  */
 export class LiftParticipant {
 	private readonly owned = new Map<string, OwnedEdge>()
 	private readonly seenDecisions = new Map<string, 'commit' | 'void'>()
 	private readonly log: Logger
+	private readonly policy: LiftContractPolicy
 
-	constructor(log: Logger = () => {}) {
+	constructor(log: Logger = () => {}, policy: LiftContractPolicy = defaultLiftContractPolicy()) {
 		this.log = log
+		this.policy = policy
 	}
 
 	/** Register an owned edge (this party's pledge on one strand) so inbound records can settle it. */
@@ -317,32 +422,26 @@ export class LiftParticipant {
 
 	/**
 	 * Ingest one inbound resolved record: settle every owned edge it names. Idempotent and
-	 * signature-verified per `applyResolution`. Records naming no owned edge (relayed past us)
-	 * are a no-op. Bound as an arrow so it can be passed directly as the transport's
-	 * `RecordParticipant`.
+	 * voter-majority-verified per {@link applyResolution}. Records naming no owned edge (relayed past us)
+	 * are a no-op. Bound as an arrow so it can be passed directly as the transport's `RecordParticipant`.
 	 */
 	ingest = async (record: LiftRecord): Promise<SettleResult> => {
 		const touched = record.edges.map((e) => this.owned.get(e.liftId)).filter((e): e is OwnedEdge => e !== undefined)
-		return applyResolution(record, touched, this.seenDecisions, this.log)
+		return applyResolution(record, touched, this.seenDecisions, this.policy, this.log)
 	}
 }
 
 /* ── Originator driver ───────────────────────────────────────────────────────── */
 
 /**
- * TallyNet's cluster consensus over one record, injected. Production wraps TallyNet's
- * promise → commit → consensus state machine (driven by the referee, propagated over the
- * `/tallynet/1.0.0` transport); it returns the referee-RESOLVED record (a `commit`
- * with per-edge signatures, or a `void` — including a **pre-promise void** when not every
- * participant promised in time, so the originator never pledges-then-strands a partly
- * promised route). A referee that never resolves surfaces as a `void` with `timedout`
- * (coordinated with the transport's push-wake failure path; the bounded party-driven
- * release is backlog/feat-lift-timeout-release).
+ * TallyNet's cluster consensus over one record, injected. Production wraps TallyNet's promise → commit →
+ * consensus state machine; it returns the RESOLVED record — a `commit` or a `void` (including a
+ * pre-promise void when not every participant promised in time) — carrying the settled voter evidence.
  */
 export interface ConsensusEngine {
 	/**
-	 * Resolve a record to the referee-RESOLVED `LiftRecord`. `plan` is OPTIONAL in the port so the
-	 * scripted {@link ScriptedConsensusEngine} double (and `commit.test.ts`, which calls `resolve(record)`
+	 * Resolve a record to the RESOLVED `LiftRecord` (its `decision` + settled voter `evidence`). `plan` is
+	 * OPTIONAL in the port so the scripted double (and `commit.test.ts`, which calls `resolve(record)`
 	 * directly) stay green; the REAL `TallynetConsensusAdapter` needs it (the `LiftRecord` carries no
 	 * `liftId`, and its `transactionCode` is a placeholder the engine replaces when it mints the real one),
 	 * and {@link LiftCommit.commit} always passes it.
@@ -360,20 +459,22 @@ export interface LiftCommitDeps {
 	state: OriginatorState
 	signer: EdgeSigner
 	log?: Logger
+	/** Host lift-contract acceptance policy (check (c)). Default: the reference node's accept-default policy. */
+	policy?: LiftContractPolicy
 	/** Whether the consensus returned a plain void vs a timeout void (for the journal state). */
 	timedOut?: (record: LiftRecord) => boolean
 }
 
 /**
- * The originator's commit driver: pledge the owned edges of a selected `LiftPlan`, run
- * consensus, and settle. Ends at "route committed" or "route voided" — the mirror of the
- * discovery half's `LiftAgent`.
+ * The originator's commit driver: pledge the owned edges of a selected `LiftPlan`, run consensus, and
+ * settle. Ends at "route committed" or "route voided" — the mirror of the discovery half's `LiftAgent`.
  */
 export class LiftCommit {
 	private readonly engine: ConsensusEngine
 	private readonly state: OriginatorState
 	private readonly signer: EdgeSigner
 	private readonly log: Logger
+	private readonly policy: LiftContractPolicy
 	private readonly timedOut: (record: LiftRecord) => boolean
 	private readonly seenDecisions = new Map<string, 'commit' | 'void'>()
 
@@ -382,34 +483,33 @@ export class LiftCommit {
 		this.state = deps.state
 		this.signer = deps.signer
 		this.log = deps.log ?? ((): void => {})
+		this.policy = deps.policy ?? defaultLiftContractPolicy()
 		this.timedOut = deps.timedOut ?? ((): boolean => false)
 	}
 
 	/**
-	 * Pledge → consensus → settle for one plan. `owned` are the edges this party holds
-	 * (each with its strand + per-edge LiftId, index-aligned to `record.edges` by LiftId).
-	 * `record` is the TallyNet transaction record for the whole route (built by the caller so
-	 * every participant agrees on the per-edge LiftIds). Journals `pending`, then `committed`
-	 * or `aborted`/`timedout`.
+	 * Pledge → consensus → settle for one plan. `owned` are the edges this party holds (each with its
+	 * strand + per-edge LiftId + linkId). `record` is the TallyNet transaction record for the whole route.
+	 * The pledge binds the plan's settlement-anchor key (`plan.referee.key`), not a voting referee.
+	 * Journals `pending`, then `committed` or `aborted`/`timedout`.
 	 */
 	async commit(plan: LiftPlan, record: LiftRecord, owned: OwnedEdge[]): Promise<CommitOutcome> {
-		// Pledge every owned edge. A pledge whose insert fails throws here,
-		// BEFORE consensus — so a route that cannot be fully pledged is abandoned, never left
-		// with a stranded reservation (the pre-promise-void invariant on the local side).
+		// Pledge every owned edge BEFORE consensus — a route that cannot be fully pledged is abandoned,
+		// never left with a stranded reservation (the pre-promise-void invariant on the local side).
 		for (const edge of owned) {
-			await pledgeEdge(edge, record.refereeKey, this.signer)
+			await pledgeEdge(edge, plan.referee.key, this.signer)
 		}
-		await this.state.record(plan.liftId, 'pending', journalEdgesOf(plan), record.refereeKey)
+		await this.state.record(plan.liftId, 'pending', journalEdgesOf(plan), plan.referee.key)
 
 		const resolved = await this.engine.resolve(record, plan)
-		const result = await applyResolution(resolved, owned, this.seenDecisions, this.log)
+		const result = await applyResolution(resolved, owned, this.seenDecisions, this.policy, this.log)
 
 		if (result.decision === 'commit') {
-			await this.state.record(plan.liftId, 'committed', journalEdgesOf(plan), record.refereeKey)
+			await this.state.record(plan.liftId, 'committed', journalEdgesOf(plan), plan.referee.key)
 			return { committed: true, result }
 		}
 		const reason = this.timedOut(resolved) ? 'timedout' : 'voided'
-		await this.state.record(plan.liftId, reason === 'timedout' ? 'timedout' : 'aborted', journalEdgesOf(plan), record.refereeKey)
+		await this.state.record(plan.liftId, reason === 'timedout' ? 'timedout' : 'aborted', journalEdgesOf(plan), plan.referee.key)
 		return { committed: false, reason, result }
 	}
 }
@@ -428,10 +528,9 @@ function journalEdgesOf(plan: LiftPlan): JournalEdge[] {
 /* ── Crash / restart rebuild ─────────────────────────────────────────────────── */
 
 /**
- * Rebuild an owned edge's in-flight phase from the STRAND, not the journal. The
- * authoritative per-edge state is `PendingLift`/`Ledger`/`LiftVoid` (the journal is
- * reconstructible bookkeeping), so on restart the agent reads `status()` to decide whether
- * an edge still needs settling. Returns the phase the strand is actually in.
+ * Rebuild an owned edge's in-flight phase from the STRAND, not the journal. The authoritative per-edge
+ * state is `PendingLift`/`Ledger`/`LiftVoid` (the journal is reconstructible bookkeeping), so on restart
+ * the agent reads `status()` to decide whether an edge still needs settling.
  */
 export async function rebuildEdgePhase(edge: OwnedEdge): Promise<'unpledged' | 'pending' | 'finalized' | 'voided'> {
 	const status = await edge.strand.status(edge.liftId)

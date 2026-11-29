@@ -84,19 +84,13 @@ export {
 	type LiftEdgeTerms,
 } from './digest.js'
 export {
-	SingleReferee,
-	type RecordDigest,
-	type RefereeCommit,
-	type RefereeEdge,
-	type RefereeResolution,
-	type RefereeVoidResult,
-} from './referee.js'
-export {
 	applyResolution,
+	edgeInRecord,
 	LiftCommit,
 	LiftParticipant,
 	pledgeEdge,
 	rebuildEdgePhase,
+	verifyVoterMajority,
 	type CommitOutcome,
 	type ConsensusEngine,
 	type EdgeApplied,
@@ -111,4 +105,5 @@ export {
 	type PledgeRow,
 	type RecordEdge,
 	type SettleResult,
+	type VoterEvidence,
 } from './commit.js'

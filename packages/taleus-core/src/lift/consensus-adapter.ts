@@ -1,9 +1,8 @@
 /**
  * The real {@link ConsensusEngine} (src/lift/commit.ts): a thin adapter over TallyNet's
- * {@link ConsensusNode}. It replaces the scripted {@link ScriptedConsensusEngine} double with a live
- * promise → commit → consensus run, mapping Taleus's {@link LiftPlan}/{@link LiftRecord} onto TallyNet's
- * `proceed` + settled {@link TrxRecord}, then back into the resolved {@link LiftRecord} the commit half's
- * `applyResolution` already consumes. The adapter:
+ * {@link ConsensusNode}. It drives a live promise → commit → consensus run, mapping Taleus's
+ * {@link LiftPlan}/{@link LiftRecord} onto TallyNet's `proceed` + settled {@link TrxRecord}, then back
+ * into the resolved {@link LiftRecord} the commit half's `applyResolution` consumes. The adapter:
  *
  *   1. looks up the TallyNet {@link Plan} the discovery adapter retained for this lift
  *      (`discoveryAdapter.tallynetPlanFor(liftId)` → {@link StashedDiscovery}),
@@ -11,59 +10,45 @@
  *      hand-off — WRINKLE 2 of src/lift/discovery-adapter.ts),
  *   3. drives `node.proceed({ plan, query, payload })` (minting the real transaction code), then an
  *      injected `settle` seam to quiescence, and reads the settled commit/void outcome back,
- *   4. produces the per-edge `edgeSignatures` the Taleus schema settles on via an injected
- *      {@link SingleReferee}, **gated by the real TallyNet outcome**, and returns the mapped
- *      {@link LiftRecord}.
+ *   4. returns the settled {@link TrxRecord} itself as the **voter evidence** — the record's voter
+ *      `C`/`NC` signatures ARE the Taleus settlement proof (`applyResolution` verifies the voter majority
+ *      over the record digest + that each owned edge is in the voter-signed route).
  *
- * The `ConsensusEngine` port interface stays satisfiable by the scripted double, so `commit.test.ts`
- * stays green (its `resolve` just ignores the new optional `plan` arg).
+ * ── Two seams this slice still embodies (each retired by a downstream ticket) ──────────────────────
  *
- * ── Three seams this slice embodies (each retired by a downstream ticket) ──────────────────────────
- *
- * SEAM 1 — the edge-signature bridge is test-scoped (tallynet-agent-voter-settlement replaces it).
- *   TallyNet's real consensus produces voter `C`/`NC` signatures over the record digest — NOT the
- *   per-edge Taleus settlement signatures `applyResolution` verifies against each strand's `cid`. So the
- *   real node drives the DECISION + liveness; THEN this adapter re-derives `record.edgeSignatures` +
- *   `recordSignature` via an injected {@link SingleReferee} (reference default: the originator's own
- *   agent), gated by the real outcome. The referee needs each edge's `cid` — supplied by an injected
- *   {@link TallynetConsensusAdapterDeps.cidFor}. The next ticket deletes this bridge and attaches real
- *   per-edge/voter signatures through the commit-attachment seam (`TrxParticipantResource.resolveAttachment`).
+ * SEAM 1 (RETIRED — tallynet-agent-voter-settlement) — the edge-signature bridge is gone. The adapter no
+ *   longer re-derives per-edge referee signatures via an injected `SingleReferee`; the real node already
+ *   produces voter `C`/`NC` signatures over the record digest, which are the settlement proof. The adapter
+ *   reads the settled record back with `node.serveRecord(transactionCode)` and returns it as evidence.
  *
  * SEAM 2 — the settlement driver is injected (`settle`), because a single node never settles itself.
  *   `node.proceed` returns the SEEDED record (our own `P` signed, pushes scheduled) — not the settled
  *   one. Settlement diffuses across peers (the in-memory `VirtualClock`, or a real transport). So the
  *   adapter blocks on an injected `settle(transactionCode)` until the outcome is non-pending, then reads
- *   `node.outcome`. In-memory: `settle = () => net.clock.runUntilIdle()`. The e2e ticket
- *   (`tallynet-lift-e2e-tests`) leans on this seam either way.
+ *   `node.outcome` + `node.serveRecord`. In-memory: `settle = () => net.clock.runUntilIdle()`.
  *
- * SEAM 3 — who owns the value hold is unchanged this slice (the double-write trap).
- *   `LiftCommit.commit` already pledges every owned edge (`pledgeEdge`) BEFORE calling `resolve`, so the
- *   originator node's own `TrxParticipantResource.promise` must be a lightweight NO-OP hold this slice
- *   (the authoritative Taleus hold is the unchanged `LiftCommit` pledge) — otherwise a real hold would
- *   double-pledge the same `liftId`. The in-memory `cooperativeResource` is exactly this no-op shape.
- *   The voter-settlement ticket reworks who owns the hold.
+ * SEAM 3 — who owns the value hold is unchanged (the double-write trap). `LiftCommit.commit` already
+ *   pledges every owned edge (`pledgeEdge`) BEFORE calling `resolve`, so the originator node's own
+ *   `TrxParticipantResource.promise` is a lightweight NO-OP hold (the authoritative Taleus hold is the
+ *   unchanged `LiftCommit` pledge) — otherwise a real hold would double-pledge the same `liftId`.
  */
 
 import { ConsensusNode, type Plan, type TrxRecord } from 'tallynet'
 
 import type { ConsensusEngine, LiftRecord, Logger, RecordEdge } from './commit.js'
-import { digest } from './digest.js'
 import type { StashedDiscovery } from './discovery-adapter.js'
 import type { WireTerms } from './lift-wire-terms.js'
-import { SingleReferee, type RefereeEdge } from './referee.js'
 import type { LiftPlan } from './terms.js'
 
 /**
  * The opaque Taleus value that rides inside a TallyNet {@link TrxRecord} (its `payload`, covered by the
  * record digest). Every field is JSON / DAG-CBOR safe: {@link RecordEdge.units} is already a decimal
  * string, so a route whose units exceed `Number.MAX_SAFE_INTEGER` round-trips without precision loss. It
- * carries NEITHER `sessionCode`/`transactionCode` (they are `TrxRecord` top-level) NOR
- * `decision`/`recordSignature`/`edgeSignatures` (resolution-only, absent at mint).
+ * carries NEITHER `sessionCode`/`transactionCode` (they are `TrxRecord` top-level) NOR `decision`/`evidence`
+ * (resolution-only, absent at mint).
  */
 export interface TrxPayload {
-	/** The agreed referee's public key text — every edge signature verifies against THIS. */
-	refereeKey: string
-	/** The route's per-edge pledge terms (`units` decimal-string-encoded). */
+	/** The route's per-edge pledge terms (`units` decimal-string-encoded), correlated by nonce. */
 	edges: RecordEdge[]
 }
 
@@ -85,17 +70,6 @@ export interface TallynetConsensusAdapterDeps {
 	 * `() => net.clock.runUntilIdle()`; production awaits real network settlement.
 	 */
 	settle: (transactionCode: string) => Promise<void>
-	/**
-	 * The edge-signature bridge (SEAM 1). Reference default: the originator's own agent. Produces the
-	 * per-edge `edgeSignatures` gated on the real outcome.
-	 */
-	referee: SingleReferee
-	/**
-	 * Each edge's tally `cid`, which the referee bridge needs to reconstruct the per-edge settlement
-	 * digest. The originator legitimately knows its OWN edges' cids; for a test, the test supplies the map
-	 * (exactly as `buildRoute` / `ScriptedConsensusEngine` do). Retired with SEAM 1.
-	 */
-	cidFor: (liftId: string) => string
 	/** Structured logger for the deferred timeout-vs-void case; never swallows. Default: no-op. */
 	log?: Logger
 }
@@ -108,16 +82,12 @@ export class TallynetConsensusAdapter implements ConsensusEngine {
 	private readonly node: ConsensusNode<WireTerms, TrxPayload>
 	private readonly planLookup: (liftId: string) => StashedDiscovery<TrxPayload> | undefined
 	private readonly settle: (transactionCode: string) => Promise<void>
-	private readonly referee: SingleReferee
-	private readonly cidFor: (liftId: string) => string
 	private readonly log: Logger
 
 	constructor(deps: TallynetConsensusAdapterDeps) {
 		this.node = deps.node
 		this.planLookup = deps.planLookup
 		this.settle = deps.settle
-		this.referee = deps.referee
-		this.cidFor = deps.cidFor
 		this.log = deps.log ?? ((): void => {})
 	}
 
@@ -127,7 +97,7 @@ export class TallynetConsensusAdapter implements ConsensusEngine {
 	 * `LiftRecord` carries no `liftId`, and its `transactionCode` is a placeholder — `proceed` mints the
 	 * real one); the scripted double ignores it. The adapter: looks up the retained TallyNet plan by
 	 * `plan.liftId`, selects the candidate whose path nonces match `plan.edges`, drives `proceed` + `settle`,
-	 * reads the outcome, and bridges the per-edge `edgeSignatures` gated on it.
+	 * reads the outcome, and returns the settled voter record as evidence.
 	 */
 	async resolve(record: LiftRecord, plan?: LiftPlan): Promise<LiftRecord> {
 		if (plan === undefined) {
@@ -139,21 +109,23 @@ export class TallynetConsensusAdapter implements ConsensusEngine {
 		}
 		const tallynetPlan = this.selectPlan(stash, plan)
 
-		const payload: TrxPayload = { refereeKey: record.refereeKey, edges: record.edges }
+		const payload: TrxPayload = { edges: record.edges }
 		const minted = await this.proceed(tallynetPlan, stash.query.sessionCode, payload, stash)
 		const transactionCode = minted.transactionCode
 
 		await this.settle(transactionCode)
 		const outcome = await this.node.outcome(transactionCode)
-
 		const decision = this.decisionFor(outcome, transactionCode)
-		const resolution = this.bridgeSignatures(record, decision, minted)
+
+		const evidence = await this.node.serveRecord(transactionCode)
+		if (evidence === undefined) {
+			throw new Error(`TallynetConsensusAdapter: no settled record for transaction ${transactionCode} after settle (the node holds no record to prove the voter majority)`)
+		}
 		return {
 			...record,
-			transactionCode, // the REAL minted code, not the input placeholder (observability — applyResolution keys off per-edge liftId)
-			decision: resolution.decision,
-			recordSignature: resolution.recordSignature,
-			edgeSignatures: resolution.edgeSignatures,
+			transactionCode, // the REAL minted code, not the input placeholder (applyResolution keys off per-edge liftId)
+			decision,
+			evidence, // the settled voter record — the C/NC signatures over its digest ARE the settlement proof
 		}
 	}
 
@@ -207,28 +179,6 @@ export class TallynetConsensusAdapter implements ConsensusEngine {
 			return 'void'
 		}
 		return outcome
-	}
-
-	/**
-	 * The edge-signature bridge (SEAM 1): produce the per-edge `edgeSignatures` + the record (liveness)
-	 * signature the Taleus schema settles on, via the injected {@link SingleReferee}, GATED on the real
-	 * TallyNet outcome. Each `record.edges[]` maps to a {@link RefereeEdge} with its own tally `cid`. The
-	 * TallyNet record-commit preimage is unbound on the Taleus side this slice, so any deterministic digest
-	 * serves the referee's liveness signature (the per-edge digests are the settlement proof) — derive it
-	 * from the settled record's own codes.
-	 */
-	private bridgeSignatures(record: LiftRecord, decision: 'commit' | 'void', minted: { transactionCode: string; sessionCode: string }) {
-		const edges: RefereeEdge[] = record.edges.map((edge) => ({
-			cid: this.cidFor(edge.liftId),
-			liftId: edge.liftId,
-			refereeKey: record.refereeKey,
-			issuer: edge.issuer,
-			units: BigInt(edge.units),
-			date: edge.date,
-			expiry: edge.expiry,
-		}))
-		const recordDigest = digest([minted.transactionCode, minted.sessionCode])
-		return decision === 'commit' ? this.referee.commit(recordDigest, edges) : this.referee.void(recordDigest, edges)
 	}
 }
 

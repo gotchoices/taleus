@@ -1,14 +1,27 @@
 /**
  * In-memory test doubles for the lift module. Discovery half: a scripted
  * `DiscoveryEngine`, an in-memory `LiftJournalStore`, a stub `TermSource`, and candidate
- * builders. Commit half: a schema-EMULATING `InMemoryTally` (`EdgeStrand`), a scripted
- * `ConsensusEngine`, and key/identity builders. No TallyNet, no strand, no portfolio —
- * enough to exercise the accumulator, term population, route selection, journal
+ * builders. Commit half: a schema-EMULATING `InMemoryTally` (`EdgeStrand`), voter-set
+ * builders that produce a settled `TrxRecord` (voter evidence) with a real voter majority,
+ * a scripted `ConsensusEngine`, and key/identity builders. No TallyNet node, no strand, no
+ * portfolio — enough to exercise the accumulator, term population, route selection, journal
  * correlation, the sleeping-edge / concurrency paths, and the whole pledge → commit → void
  * settlement contract in-process.
  *
  * Excluded from the production build (see tsconfig.build.json `src/**\/test-harness.ts`).
  */
+
+import {
+	DEFAULT_CONSENSUS_METHOD,
+	makeNonce,
+	MemberTypes,
+	nobleHasher,
+	recordDigest,
+	type ConsensusMethod,
+	type DependentMember,
+	type Signature,
+	type TrxLink,
+} from 'tallynet'
 
 import { generateKeyPair, sign } from '../crypto/index.js'
 import type {
@@ -17,9 +30,19 @@ import type {
 	LiftJournalStore,
 } from './agent.js'
 import type { CandidateEdge, CandidateRoute, LiftQuery, NegotiateCallbacks, RouteMathEdge } from './discovery.js'
-import { digest, publicKeyText, verifyLiftTerms, verifyLiftVoid, type LiftEdgeTerms } from './digest.js'
-import { SingleReferee, type RefereeEdge } from './referee.js'
-import type { ConsensusEngine, EdgeSigner, EdgeStatus, EdgeStrand, LiftRecord, PledgeRow } from './commit.js'
+import { publicKeyText, toText } from './digest.js'
+import {
+	edgeInRecord,
+	verifyVoterMajority,
+	type ConsensusEngine,
+	type EdgeSigner,
+	type EdgeStatus,
+	type EdgeStrand,
+	type LiftRecord,
+	type PledgeRow,
+	type RecordEdge,
+	type VoterEvidence,
+} from './commit.js'
 import type { EdgeDenomination, EdgeLading, LiftPlan, RateQuote, TermSource } from './terms.js'
 
 /** A candidate route the scripted engine will offer; `sleeping` models a non-responding hop. */
@@ -138,10 +161,72 @@ export function identity(): Identity {
 	}
 }
 
-/** Generate a single-referee identity plus its `SingleReferee`. */
-export function referee(): { ref: SingleReferee; key: string; secretKey: Uint8Array } {
-	const id = identity()
-	return { ref: new SingleReferee(id.secretKey, id.publicKeyText), key: id.publicKeyText, secretKey: id.secretKey }
+/* ── Commit half: voter-set builders ─────────────────────────────────────────── */
+
+/** A generated voter identity: its schema text key and the raw secret key it casts `C`/`NC` with. */
+export interface Voter {
+	key: string
+	secretKey: Uint8Array
+}
+
+/** Generate a voter identity (an ed25519 key pair surfaced as a voter). */
+export function voter(): Voter {
+	const kp = generateKeyPair()
+	return { key: publicKeyText(kp.publicKey), secretKey: kp.secretKey }
+}
+
+/** One edge of a hand-built voter record: its pledge id, real link id (→ nonce), and settlement terms. */
+export interface EdgeInput {
+	liftId: string
+	linkId: string
+	issuer: 'S' | 'F'
+	units: bigint
+	date: string
+	expiry: string
+}
+
+/**
+ * Hand-build a settled {@link VoterEvidence} (a real tallynet `TrxRecord`): the voters as `V` members,
+ * the route links keyed by nonce, the payload edges, and the signed `commits`. Each vote signs
+ * TallyNet's `recordDigest` (the same preimage + hasher the real consensus signs), so
+ * `verifyVoterMajority` reproduces the exact bytes. The simplest voter-side driver for the pure
+ * `commit.test.ts` unit tests — the adapter-level test drives a real node instead.
+ */
+export function buildVoterEvidence(o: {
+	sessionCode: string
+	transactionCode: string
+	edges: EdgeInput[]
+	voters: Voter[]
+	votes: { voter: Voter; face: 'C' | 'NC' }[]
+	method?: ConsensusMethod
+	liftContract?: string
+}): VoterEvidence {
+	const members: DependentMember[] = o.voters.map((v) => ({ types: [MemberTypes.voter], address: { key: v.key } }))
+	const links: Record<string, TrxLink<unknown>> = {}
+	const edges: RecordEdge[] = []
+	for (const e of o.edges) {
+		const nonce = makeNonce(o.sessionCode, e.linkId)
+		links[nonce] = { source: '', target: '', intents: {} }
+		edges.push({ liftId: e.liftId, nonce, issuer: e.issuer, units: e.units.toString(), date: e.date, expiry: e.expiry })
+	}
+	const core: VoterEvidence = {
+		transactionCode: o.transactionCode,
+		sessionCode: o.sessionCode,
+		payload: { edges },
+		topology: { members, links },
+		method: o.method ?? DEFAULT_CONSENSUS_METHOD,
+		promises: [] as Signature[],
+		commits: [] as Signature[],
+		...(o.liftContract !== undefined ? { liftContract: o.liftContract } : {}),
+	}
+	// commits are NOT part of the record digest preimage, so signing over `core` (commits still empty) is
+	// correct. A commit (`C`) binds the promise set; a void (`NC`) binds the immutable core alone.
+	core.commits = o.votes.map(({ voter: v, face }) => ({
+		type: face,
+		address: v.key,
+		value: toText(sign(v.secretKey, recordDigest(face, core, face === 'C' ? core.promises : undefined, nobleHasher))),
+	}))
+	return core
 }
 
 /* ── Commit half: a schema-emulating in-memory tally strand ──────────────────── */
@@ -161,11 +246,11 @@ interface StoredPledge {
 /**
  * One tally strand's lift state, reproducing the schema's lift gates in-memory
  * (schema/draft1.qsql): single-finalize + finalize-after-void exclusion (`Ledger.LiftFinalize`), void-after-
- * finalize exclusion (`LiftVoid.NotFinalized`), the referee-signature checks
- * (`LiftFinalize` / `RefereeVoidValid`), and the settled balance (`SettledBalance`, a sum).
- * The AUTHORITATIVE gate is Quereus; this is agent-layer behavioral parity while no runner
- * exists (the feat-schema-lift-chits review's caveat). Re-run these flows against a runner
- * when one lands.
+ * finalize exclusion (`LiftVoid.NotFinalized`), PK collision, and the settled balance (`SettledBalance`, a
+ * sum). The referee-signature checks are replaced by the **voter-majority** verification over the record
+ * digest (check (a)) plus the this-edge-is-in-the-route check (check (b)). The AUTHORITATIVE gate is
+ * Quereus; this is agent-layer behavioral parity while no runner exists. Re-run these flows against a
+ * runner when one lands.
  */
 export class InMemoryTally implements EdgeStrand {
 	private readonly pledges = new Map<string, StoredPledge>()
@@ -176,6 +261,7 @@ export class InMemoryTally implements EdgeStrand {
 
 	constructor(
 		readonly cid: string,
+		readonly linkId: string,
 		initialSettled = 0n,
 	) {
 		this.settled = initialSettled
@@ -203,8 +289,8 @@ export class InMemoryTally implements EdgeStrand {
 	}
 
 	// Mutators return a REJECTED promise on a rejected insert (never a synchronous throw — a
-	// Promise-returning method must not throw before it returns), faithful to a real async
-	// Quereus insert failing. `fail()` keeps the guard bodies terse.
+	// Promise-returning method must not throw before it returns), faithful to a real async Quereus insert
+	// failing. `fail()` keeps the guard bodies terse.
 	pledge(row: PledgeRow): Promise<void> {
 		if (this.pledges.has(row.liftId)) {
 			return fail(`PendingLift PK collision: duplicate LiftId ${row.liftId}`)
@@ -213,7 +299,7 @@ export class InMemoryTally implements EdgeStrand {
 		return Promise.resolve()
 	}
 
-	finalize(liftId: string, refereeSignature: string): Promise<void> {
+	finalize(liftId: string, evidence: VoterEvidence): Promise<void> {
 		const p = this.pledges.get(liftId)
 		if (!p) {
 			return fail(`LiftFinalize: no PendingLift for LiftId ${liftId}`)
@@ -224,8 +310,13 @@ export class InMemoryTally implements EdgeStrand {
 		if (p.finalized) {
 			return fail(`LiftFinalize single-finalize: LiftId ${liftId} already finalized`)
 		}
-		if (!verifyLiftTerms(p.row.refereeKey, this.termsOf(p.row), refereeSignature)) {
-			return fail(`LiftFinalize: referee commit signature does not verify for LiftId ${liftId}`)
+		// NOTE: re-verifies the voter set per strand; fine at lift scale (a handful of voters, 1-2 owned
+		// edges). If voter sets grow, cache verification per (record, signature).
+		if (!verifyVoterMajority(evidence, 'commit')) {
+			return fail(`LiftFinalize: voter commit majority does not verify for LiftId ${liftId}`)
+		}
+		if (!edgeInRecord(evidence, this.linkId, p.row)) {
+			return fail(`LiftFinalize: edge not in the voter-signed record for LiftId ${liftId}`)
 		}
 		p.finalized = true
 		this.settled += InMemoryTally.delta(p.row)
@@ -233,7 +324,7 @@ export class InMemoryTally implements EdgeStrand {
 		return Promise.resolve()
 	}
 
-	void(liftId: string, refereeSignature: string): Promise<void> {
+	void(liftId: string, evidence: VoterEvidence): Promise<void> {
 		const p = this.pledges.get(liftId)
 		if (!p) {
 			return fail(`LiftVoid.PendingExists: no PendingLift for LiftId ${liftId}`)
@@ -244,8 +335,11 @@ export class InMemoryTally implements EdgeStrand {
 		if (p.voided) {
 			return fail(`LiftVoid PK collision: LiftId ${liftId} already voided`)
 		}
-		if (!verifyLiftVoid(p.row.refereeKey, this.cid, liftId, refereeSignature)) {
-			return fail(`LiftVoid.RefereeVoidValid: referee void signature does not verify for LiftId ${liftId}`)
+		if (!verifyVoterMajority(evidence, 'void')) {
+			return fail(`LiftVoid.RefereeVoidValid: voter void majority does not verify for LiftId ${liftId}`)
+		}
+		if (!edgeInRecord(evidence, this.linkId, p.row)) {
+			return fail(`LiftVoid: edge not in the voter-signed record for LiftId ${liftId}`)
 		}
 		p.voided = true
 		return Promise.resolve()
@@ -255,45 +349,23 @@ export class InMemoryTally implements EdgeStrand {
 		const p = this.pledges.get(liftId)
 		return Promise.resolve({ pledged: p !== undefined, finalized: p?.finalized ?? false, voided: p?.voided ?? false })
 	}
-
-	/** Reconstruct the lift-terms this strand's pledge signed — the `LiftFinalize` digest form. */
-	private termsOf(row: PledgeRow): LiftEdgeTerms {
-		return { cid: this.cid, liftId: row.liftId, refereeKey: row.refereeKey, issuer: row.issuer, units: row.units, date: row.date, expiry: row.expiry }
-	}
 }
 
 /* ── Commit half: scripted consensus ─────────────────────────────────────────── */
 
 /**
- * A `ConsensusEngine` that resolves a record deterministically to a fixed decision using a
- * real `SingleReferee`, so the referee's actual signatures flow through settlement. The
- * referee legitimately knows each edge's `cid` (it is the route arbiter) — supplied here as
- * a `liftId → cid` map. A `void` models both an explicit abort and a pre-promise void.
+ * A `ConsensusEngine` that resolves a record deterministically to a fixed decision plus a prebuilt
+ * voter record (its `commits` carry a real voter majority's `C`/`NC` signatures). The evidence must be
+ * keyed to the same `sessionCode` + edge `linkId`s the owned edges use, so each strand's check (b)
+ * matches. A `void` models both an explicit abort and a pre-promise void.
  */
 export class ScriptedConsensusEngine implements ConsensusEngine {
 	constructor(
-		private readonly ref: SingleReferee,
-		private readonly cids: Map<string, string>,
 		private readonly decision: 'commit' | 'void',
+		private readonly evidence: VoterEvidence,
 	) {}
 
 	resolve(record: LiftRecord, _plan?: LiftPlan): Promise<LiftRecord> {
-		const edges = record.edges.map((e): RefereeEdge => {
-			const cid = this.cids.get(e.liftId)
-			if (cid === undefined) {
-				throw new Error(`ScriptedConsensusEngine: no cid known for LiftId ${e.liftId}`)
-			}
-			return { cid, liftId: e.liftId, refereeKey: record.refereeKey, issuer: e.issuer, units: BigInt(e.units), date: e.date, expiry: e.expiry }
-		})
-		// The TallyNet whole-record commit-digest preimage is unbound; any deterministic digest
-		// serves the liveness signature here (the settlement proof is the per-edge digests).
-		const recordDigest = digest([record.transactionCode, record.sessionCode])
-		const resolution = this.decision === 'commit' ? this.ref.commit(recordDigest, edges) : this.ref.void(recordDigest, edges)
-		return Promise.resolve({
-			...record,
-			decision: resolution.decision,
-			recordSignature: resolution.recordSignature,
-			edgeSignatures: resolution.edgeSignatures,
-		})
+		return Promise.resolve({ ...record, decision: this.decision, evidence: this.evidence })
 	}
 }
