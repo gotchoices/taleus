@@ -10,7 +10,6 @@ Run it: in a terminal, `yarn workspace tallysim-viewer dev`, then open the addre
 1. Open the **2,000 entities** sample. In the top-left toolbar, open **Focus ▾**. → Because this network has more than 300 entities and has a payment, Focus is already on **Payment**: the part of the network the payment reached is in colour, and the rest is dimmed to a faint background. Set Focus to **Off**. → The whole crowd returns to full strength.
 
 2. With Focus back on **Payment**, open **Focus ▾ ▸ Neighbourhood ▸ 2 hops**, then click one entity on the coloured payment path. → Only that entity and everything within two tallies of it stays drawn; the rest of the network disappears (hidden, not just dimmed). Press **Esc**. → The selection clears and the whole network returns (Focus does not strand you on a blank canvas).
-
 3. Open **Filter ▾**. Set **Tallies ≥** to a number a little above the typical count (try 4 or 5). → Only the better-connected entities and their links remain; a chip near the toolbar reads "showing _M_ of 2,000". Press the chip's **×** (clear). → Every entity returns and the chip disappears.
 
 4. Set **Filter ▾ ▸ Capacity ≥** to a mid value. → Only the higher-capacity tallies (and the entities still joined by them) remain; the chip updates. Clear it again.
@@ -26,3 +25,13 @@ Run it: in a terminal, `yarn workspace tallysim-viewer dev`, then open the addre
 9. Press the toolbar **Lens** button (no Shift). → The lens turns on and stays on (sticky) and follows the cursor; press **Lens** again to turn it off.
 
 Anything that looks wrong or confusing — a tool that hides the wrong things, a lens that picks the wrong entity, a label that never comes back, a notice that never clears — tell the agent in a sentence or two and it files the fix.
+
+## Result (developer, 2026-11-29)
+
+Run through. Everything else passed; findings filed as fixes:
+
+- Step 1, dimmed tallies come to the front and cover the payment's → `8.51-tallysim-viewer-path-visibility`.
+- Step 2, Neighbourhood 1/2/3 hops look the same → `8.52-bug-tallysim-viewer-focus-neighbourhood-hops`.
+- Lens magnifies too little; wheel should change magnification as well as size → `8.53-tallysim-viewer-lens-magnification`.
+
+Rechecks: `tallysim-viewer-phase1-3-recheck`.

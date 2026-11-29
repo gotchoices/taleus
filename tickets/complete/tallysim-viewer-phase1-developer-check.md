@@ -46,3 +46,15 @@ Run it: in a terminal, `yarn workspace tallysim-viewer dev`, then open the addre
     a world with trading).
 
 Anything that looks wrong or confusing: tell the agent in a sentence or two and it files the fix.
+
+## Result (developer, 2026-11-29)
+
+Run through. Everything else passed; findings filed as fixes:
+
+- Step 7, help overlay hard to read over the graph → `8.54-tallysim-viewer-help-overlay-backdrop`.
+- Step 10, 2,000-entity sample: only the payer and one hop-1 segment seen, recipient never shown reached, jumps to
+  Settle; earlier hops hidden behind grey tallies; hop colours too alike → `8.51-tallysim-viewer-path-visibility`.
+- Task panel step 1 reads as a header, not a step → `8.55-tallysim-viewer-task-step1-header`.
+- Resting tallies should be translucent / active ones on top → `8.51`.
+
+Rechecks: `tallysim-viewer-phase1-3-recheck`.
