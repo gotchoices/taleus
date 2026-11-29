@@ -5,8 +5,6 @@ files: packages/tallysim-viewer/docs/ux.md, packages/tallysim-viewer/src/app/she
 
 Phase 3 of the TallySim viewer (the large-network tools — **Focus**, **Filter**, automatic **level of detail**, and the magnifying **Lens**) is built and every automated check passes. But its browser-only parts have only ever been machine-built, never watched by a person. Agents are headless, so a human has to look. The 2,000-entity sample payment was bundled back in phase 1, so this is a few clicks and a look — about 5 minutes.
 
-**Before you start — the same known caveat as phase 1.** The bundled sample traces record *every* event at `time: 0` (the simulator that made them is synchronous), so **autoplay and the scrub bar are visible no-ops** — the committed end-state appears at once, not spread over ~20 s. That does not affect any check below: Focus, Filter, level-of-detail and the lens all act on the standing picture, not on an animation.
-
 Run it: in a terminal, `yarn workspace tallysim-viewer dev`, then open the address it prints. Use the **2,000 entities** sample throughout: **Open ▾ ▸ Samples ▸ 2,000 entities** (or the "2,000 entities" link on the start card).
 
 1. Open the **2,000 entities** sample. In the top-left toolbar, open **Focus ▾**. → Because this network has more than 300 entities and has a payment, Focus is already on **Payment**: the part of the network the payment reached is in colour, and the rest is dimmed to a faint background. Set Focus to **Off**. → The whole crowd returns to full strength.
