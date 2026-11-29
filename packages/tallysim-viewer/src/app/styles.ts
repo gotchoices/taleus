@@ -670,6 +670,32 @@ html, body, #app {
 	color: var(--tsv-text);
 }
 
+/* ── Live-run activity log (issuer-tagged command strip: who drove each action — you / agent / cli, in seq order) ── */
+.tsv-live-activity {
+	display: flex;
+	flex-direction: column;
+	gap: 0.2rem;
+	margin-top: 0.25rem;
+}
+
+.tsv-live-activity-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	max-height: 7rem;
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	gap: 0.1rem;
+}
+
+.tsv-live-activity-line {
+	font-size: 0.8rem;
+	color: var(--tsv-text-secondary);
+	font-variant-numeric: tabular-nums;
+	padding: 0.05rem 0.1rem;
+}
+
 /* ── Live-service connection indicator (top bar) ── */
 .tsv-conn {
 	font-size: 0.78rem;

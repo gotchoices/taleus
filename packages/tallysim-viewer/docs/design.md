@@ -696,7 +696,7 @@ each plan's link-nonce path directly.
 | `sim-run.ts` | Pure per-run core: build the trace `header` for a minted session code; map found `QueryOutcome.plans` → `RouteInput`s. | jest |
 | `sim-protocol.ts` | The type-only `postMessage` contract between the worker and the panel. | — |
 | `sim-worker.ts` | The Web Worker: generate the network, run the discovery search, stream the trace envelope back. | build + manual |
-| `controls.ts` | The panel (the form + the generate → pick → search → paths → proceed → settle flow, driven **through the simulation service** via the `service-client`/`service-session` adapter). Browser-only. | build + manual |
+| `controls.ts` | The panel (the form + the generate → pick → search → paths → proceed → settle flow, driven **through the simulation service** via the `service-client`/`service-session` adapter). Also renders the **Activity** strip — the adapter's issuer-tagged `activity` as "you / agent / cli" command lines in `seq` order (`activityLine` from `service-session.ts`). Browser-only. | build + manual |
 | `service-client.ts` | Thin browser `WebSocket` wrapper over the `tallysim-server` frame protocol: connect/send/close, a `disconnected→connecting→connected` state machine, one reconnect, and the `?service=`/`localStorage`/default URL resolution (`DEFAULT_SERVICE_PORT`). | build + manual |
 | `service-session.ts` | The pure live-service adapter: hold the network, mint the trace header/index lazily from the first streamed event's session code, stream events into the index, build the found-route source, and expose issuer-tagged derived UI state. | jest |
 
@@ -732,6 +732,19 @@ adapter folds into the derived state), the panel is a small phase machine — `i
 Because the replay controller reads the index once at mount, the panel mounts **after** the discovery run and
 **re-mounts after** the settlement run (the single clock animates; no second clock is ever opened). The in-browser
 worker path (below) is retained but unused by this flow; 8.45 removes it once the service path is proven.
+
+**The Activity strip (who drove each command).** The adapter tags every applied command with its issuer
+(`viewer` | `agent` | `cli`) in `ServiceSessionState.activity`. The panel renders these as a labelled **Activity**
+strip in its own left-panel DOM — `activityLine` maps each entry to a plain line ("you: generate network",
+"agent: inject fault"), the viewer reading as "you", in `seq` order. This is deliberately a **sibling command
+strip** (ux.md Option B), *not* interleaved into the bottom-bar protocol event log: the two index different axes
+(command `seq` vs protocol-event `time`) and answer different questions (who sent what vs what the protocol did).
+The strip lives in the panel — which survives the whole run — rather than in the bottom bar, because the replay
+controller tears the bottom bar down and re-mounts it on every search/settlement mount; keeping the strip out of
+that lifecycle means it never has to be re-fed. A loaded trace file has no live issuers, so it shows no strip. The
+`activity` entries carry only the command *kind*, not its params, so a line names the action ("search for paths"),
+not its ids ("search 4 → 27") — carrying from/to and the fault target/kind through would let a line read
+"agent: entity 12 offline" (faults land in 8.44).
 
 **Service URL.** No port is baked in (`--ws-port` is operator-chosen), so the target resolves in order: a
 `?service=ws://host:port` query param, else a `localStorage` override (`tallysim-viewer:service-url`), else

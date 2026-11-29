@@ -17,7 +17,7 @@ import {
 	type Network,
 	type Tally,
 } from 'tallysim'
-import { createServiceSession, type ServiceSession } from './service-session.js'
+import { activityLine, createServiceSession, type ServiceSession } from './service-session.js'
 import type { AppliedResult } from './service-client.js'
 
 const VERSIONS = { tallysimVersion: 't', tallynetVersion: 't' }
@@ -304,5 +304,23 @@ describe('createServiceSession — faults, errors, disconnect', () => {
 		expect(() => h.session.setConnection('disconnected')).not.toThrow()
 		expect(h.session.state().connection).toBe('disconnected')
 		expect(h.session.state().network?.entityCount).toBe(4) // the already-built network survives the drop
+	})
+})
+
+describe('activityLine — issuer-tagged command log line (8.435)', () => {
+	it('labels the viewer "you" and keeps agent / cli as-is', () => {
+		expect(activityLine({ seq: 1, issuer: 'viewer', cmd: 'generate' })).toBe('you: generate network')
+		expect(activityLine({ seq: 2, issuer: 'agent', cmd: 'injectFault' })).toBe('agent: inject fault')
+		expect(activityLine({ seq: 3, issuer: 'cli', cmd: 'proceed' })).toBe('cli: settle')
+	})
+
+	it('phrases every command kind in plain screen words (no node / edge / query / session jargon)', () => {
+		const say = (cmd: Parameters<typeof activityLine>[0]['cmd']): string => activityLine({ seq: 0, issuer: 'viewer', cmd })
+		expect(say('startPayment')).toBe('you: start payment')
+		expect(say('discover')).toBe('you: search for paths')
+		expect(say('listPlans')).toBe('you: list paths')
+		expect(say('run')).toBe('you: run')
+		expect(say('query')).toBe('you: query state')
+		expect(say('load')).toBe('you: load network')
 	})
 })

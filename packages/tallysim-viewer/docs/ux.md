@@ -235,7 +235,8 @@ The record's own flow is the moving dot: the user sees which entity holds the de
 - `[>]` advances one message; `[>|]` jumps to the next sub-phase; `[<]` and `[|<]` go back. Play runs at the chosen speed (0.25x to 16x, and "one phase per second").
 - Going back never re-runs anything: it re-reads what was recorded. Stepping forward past the newest event runs the world just far enough to produce the next one.
 - The timeline is segmented by phase and can be dragged. Fault markers sit on it.
-- The event log lists every message, newest first; clicking a line jumps there and selects the entities involved.
+- The event log lists every message, newest first; clicking a line jumps there and selects the entities involved. These protocol messages (promise, record, path found) are not themselves issuer-tagged — they are what the protocol emitted, not a command someone sent.
+- A **live** run also keeps a separate **Activity** strip that names *who drove each command* — "you" for your own actions, "agent" or "cli" for another client sharing the same world (e.g. "you: generate network", "you: search for paths", "agent: inject fault"). The strip lists the commands in the order they were issued. It sits in the build panel on the left (beside the step controls), not interleaved into the bottom-bar event log: the two logs are different things — one is the commands people sent, the other is the protocol messages those commands produced — and keeping them apart keeps each readable. (Only a live session has issuers; a loaded trace file has no Activity strip.)
 
 ### Faults
 

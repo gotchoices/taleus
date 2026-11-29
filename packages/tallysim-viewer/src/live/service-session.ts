@@ -75,6 +75,55 @@ export interface ServiceActivity {
 	cmd: Command['cmd']
 }
 
+/** The issuer label a command line shows: the viewer reads as "you"; an agent / cli keeps its own name. */
+export function issuerLabel(issuer: Issuer): string {
+	return issuer === 'viewer' ? 'you' : issuer
+}
+
+/**
+ * A readable, screen-word phrase for a command kind — ux.md's plain words (never the protocol's node / edge /
+ * query / session vocabulary). A {@link ServiceActivity} entry carries only the command KIND (no params), so a
+ * line names the action, not its ids ("search for paths", not "search 4 → 27").
+ *
+ * NOTE: `activity` entries carry only the command KIND, so a fault reads "inject fault", never "agent: entity 12
+ * offline" (ux.md's example). To get the ids/fault detail, carry from/to + the fault target/kind into
+ * {@link ServiceActivity} and widen `commandLabel` — natural to fold into 8.44 (live faults), where the fault
+ * detail first has real data. Until then, the action name is the honest label.
+ */
+export function commandLabel(cmd: Command['cmd']): string {
+	switch (cmd) {
+		case 'generate':
+			return 'generate network'
+		case 'load':
+			return 'load network'
+		case 'startPayment':
+			return 'start payment'
+		case 'discover':
+			return 'search for paths'
+		case 'listPlans':
+			return 'list paths'
+		case 'proceed':
+			return 'settle'
+		case 'step':
+			return 'step'
+		case 'run':
+			return 'run'
+		case 'query':
+			return 'query state'
+		case 'save':
+			return 'save'
+		case 'injectFault':
+			return 'inject fault'
+		case 'removeFault':
+			return 'remove fault'
+	}
+}
+
+/** One issuer-tagged command-log line: `"<issuer>: <command>"`, e.g. `"you: generate network"` (seq-ordered). */
+export function activityLine(entry: ServiceActivity): string {
+	return `${issuerLabel(entry.issuer)}: ${commandLabel(entry.cmd)}`
+}
+
 /** The derived, UI-ready state 8.43 renders without re-touching frames. Rebuilt on every frame event. */
 export interface ServiceSessionState {
 	/** The transport's connection state (the top-bar indicator). */

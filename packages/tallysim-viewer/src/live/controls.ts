@@ -36,7 +36,7 @@
 import { entityName, type CapacityDistribution, type CompiledConditions, type Network, type PaymentAnswer, type PlanSummary } from 'tallysim'
 import { buildNetworkSource, type GeneratorId, type LiveRunParams } from './build-scenario.js'
 import { createServiceClient, DEFAULT_SERVICE_PORT, type ConnectionState, type ServiceClient } from './service-client.js'
-import { createServiceSession, type ServiceSession, type ServiceSessionState } from './service-session.js'
+import { activityLine, createServiceSession, type ServiceSession, type ServiceSessionState } from './service-session.js'
 import type { TraceIndex } from '../core/trace-index.js'
 import type { Deanonymiser } from '../core/deanonymise.js'
 import type { ReplayRouteSource } from '../replay/controls.js'
@@ -308,6 +308,18 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	const stepArea = document.createElement('div')
 	stepArea.className = 'tsv-live-steps'
 
+	// The issuer-tagged command log: every applied command, labelled by who drove it (you / agent / cli), in `seq`
+	// order. This is Option B from the ticket — a sibling command strip, NOT interleaved with the bottom-bar protocol
+	// event log. It lives here (in the live panel, which owns the adapter) rather than in the bottom bar because the
+	// replay controller tears the bottom bar down and re-mounts it on every search/settlement mount, whereas this
+	// panel survives the whole run; the two logs therefore sit in different regions by design. See docs/ux.md.
+	const activitySection = document.createElement('div')
+	activitySection.className = 'tsv-live-activity'
+	const activityList = document.createElement('ul')
+	activityList.className = 'tsv-live-activity-list'
+	activitySection.append(sectionLabel('Activity'), activityList)
+	activitySection.style.display = 'none' // revealed once the first command lands.
+
 	wrap.append(
 		sectionLabel('Generator'),
 		generatorField.row,
@@ -327,6 +339,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		statusEl,
 		errorEl,
 		stepArea,
+		activitySection,
 	)
 	host.append(wrap)
 
@@ -532,6 +545,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		}
 		updateUi(state)
 		renderStepArea(state)
+		renderActivity(state)
 	}
 
 	/** Scan the new activity entries for the driven viewer `run` applieds, marking the search/settle run done. */
@@ -608,6 +622,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		selectedPlanIndex = undefined
 		liveHost.isolateRoute(undefined)
 		clearStepArea()
+		renderActivity(state)
 		if (state.network === undefined) {
 			phase = 'idle'
 			view = undefined
@@ -719,6 +734,19 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		} else if (phase === 'done') {
 			renderOutcome(state)
 		}
+	}
+
+	/** Render the issuer-tagged command log (who drove each action — you / agent / cli) from `activity`, in `seq` order. */
+	function renderActivity(state: ServiceSessionState): void {
+		activityList.textContent = ''
+		const ordered = [...state.activity].sort((a, b) => a.seq - b.seq)
+		for (const entry of ordered) {
+			const item = document.createElement('li')
+			item.className = 'tsv-live-activity-line'
+			item.textContent = activityLine(entry)
+			activityList.append(item)
+		}
+		activitySection.style.display = ordered.length === 0 ? 'none' : ''
 	}
 
 	/** Append a "New payment" button and make it the primary (the paths no-route/degenerate + any escape case). */
@@ -904,7 +932,9 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		selectedPlanIndex = undefined
 		clearStepArea()
 		if (session !== undefined) {
-			seenActivity = session.state().activity.length
+			const s = session.state()
+			seenActivity = s.activity.length
+			renderActivity(s)
 		}
 		runDoneSearch = false
 		runDoneSettle = false
