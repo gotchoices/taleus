@@ -16,34 +16,33 @@ test('a rate is the party’s own valuation, never presented as a market figure'
 	const view = await renderScreen(<ExchangeRates />)
 	await waitFor(() => expect(view.getByText(/Taleus has no opinion/)).toBeTruthy())
 	// Path C, and § Roles: private, and nobody else's applied to their holdings.
-	expect(view.getByText(/No partner sees them/)).toBeTruthy()
+	expect(view.getByText(/no partner sees it/)).toBeTruthy()
 	expect(view.queryByText(/market value/i)).toBeNull()
 })
 
 test('an unpriced unit is shown sitting outside everything, and why', async () => {
 	const view = await renderScreen(<ExchangeRates />)
-	await waitFor(() => expect(view.getByText('Sitting outside everything else')).toBeTruthy())
-	expect(view.getByText(/never said what Dave-hours is worth to you/)).toBeTruthy()
-	// Path E: a coherent state, not a broken one.
+	await waitFor(() => expect(view.getByText('Not priced')).toBeTruthy())
+	expect(view.getByText('Dave-hours')).toBeTruthy()
+	expect(view.getByText(/Not counted in your overall figures/)).toBeTruthy()
+	// Path E: a coherent state, not a broken one; the tallies themselves still work.
 	expect(view.getByText(/coherent place to leave it/)).toBeTruthy()
-	// And the tallies themselves still work.
-	expect(view.getByText(/tallies themselves work exactly as they always did/)).toBeTruthy()
+	expect(view.getByText(/tallies themselves work exactly as before/)).toBeTruthy()
 })
 
 test('both directions are asked about, and the estimate takes the worse one', async () => {
 	const view = await renderScreen(<ExchangeRates />)
-	await waitFor(() => expect(view.getByText('I will take one for')).toBeTruthy())
-	expect(view.getByText('Parting with one costs')).toBeTruthy()
-	// Step 5: the difference is the party's own reluctance, not a fee.
+	await waitFor(() => expect(view.getAllByText('I take one for').length).toBeGreaterThan(0))
+	expect(view.getAllByText('Parting with one costs').length).toBeGreaterThan(0)
+	// Steps 5 and 6, behind each card's explanation.
 	expect(view.getAllByText(/your own reluctance/).length).toBeGreaterThan(0)
-	// Step 6: one set of rates, and the figures take the less flattering side.
-	expect(view.getByText(/no second set of numbers/)).toBeTruthy()
+	expect(view.getAllByText(/no second set of numbers/).length).toBeGreaterThan(0)
 })
 
 test('a rate applies to every tally in that unit, not per partner', async () => {
 	const view = await renderScreen(<ExchangeRates />)
-	await waitFor(() => expect(view.getByText(/on every tally you hold in it/)).toBeTruthy())
-	expect(view.getByText(/that is a different unit, not a different rate/)).toBeTruthy()
+	await waitFor(() => expect(view.getAllByText(/on every tally you hold in it/).length).toBeGreaterThan(0))
+	expect(view.getAllByText(/that is a different unit, not a different rate/).length).toBeGreaterThan(0)
 })
 
 test('following a source signs the instruction, not each day’s figure', async () => {
@@ -66,9 +65,10 @@ test('pricing a widely-held unit is presented as a market position, with ways to
 
 test('what a rate enables is stated, and movement is separable from valuing', async () => {
 	const view = await renderScreen(<ExchangeRates />)
-	await waitFor(() => expect(view.getByText('What this lets happen')).toBeTruthy())
-	expect(view.getAllByText(/count toward your overall estimate/).length).toBeGreaterThan(0)
-	expect(view.getByText(/Value can move between your CHIP tallies/)).toBeTruthy()
+	await waitFor(() => expect(view.getAllByText(/counts toward your overall estimate/).length).toBeGreaterThan(0))
+	// Path D: routing is its own row, allowed for CHIP here.
+	expect(view.getAllByText('Routing').length).toBeGreaterThan(0)
+	expect(view.getByText('Allowed')).toBeTruthy()
 	// Path D: the two decisions are separate, and the second lives elsewhere.
 	expect(view.getAllByText(/lives with your trading settings/).length).toBeGreaterThan(0)
 })
@@ -88,9 +88,10 @@ test('a fixed rate left alone is a live instruction, not a dormant preference', 
 	const hours = page.ok && page.value.rates.find(rate => rate.denom === 'cid:bafy-dave-hours')
 	expect(hours && isStale(hours)).toBe(true)
 	const view = await renderScreen(<ExchangeRates />)
-	await waitFor(() => expect(view.getByText(/value is still moving at it/)).toBeTruthy())
-	// Path B step 3: about their neglect, not a market Taleus is watching.
-	expect(view.getByText(/not about a market Taleus is watching for you/)).toBeTruthy()
+	await waitFor(() => expect(view.getByText(/not looked at since/)).toBeTruthy())
+	// Path B step 3: a live instruction, and not a market Taleus is watching.
+	expect(view.getAllByText(/value is still moving at it/).length).toBeGreaterThan(0)
+	expect(view.getAllByText(/Taleus is not watching a market for you/).length).toBeGreaterThan(0)
 })
 
 test('a unit only one circle uses is presented as the low-risk case it is', async () => {

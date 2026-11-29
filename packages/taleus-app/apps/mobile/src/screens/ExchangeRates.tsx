@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 import { I18nManager, Text, View } from 'react-native'
 
-import { Action, Amount, Card, Chip, Failed, FormScroll, Input, Loading, Options, Row } from '../components'
+import { Action, Amount, Card, Chip, Explain, Failed, FormScroll, Input, Loading, Options, Row } from '../components'
 import {
 	clearRate,
 	isStale,
@@ -33,15 +33,10 @@ interface Draft {
 /**
  * ExchangeRates (story 41) — what each unit is worth to this party.
  *
- * The story is only half about setting a number. The other half is what setting
- * one *means*: a rate is not a display preference but the price value actually
- * converts at through this party, standing until they change it, against people
- * who may be watching that market far more closely. So the screen says what a
- * rate enables, what it exposes them to, and how to limit that — alongside how
- * to set it, never after.
- *
- * Taleus has no opinion of its own about what anything is worth, and the screen
- * never presents a figure as a market or a true value.
+ * Lean: each unit's two rates, how they are set, whether value may route across it. What a rate
+ * enables, and why the two directions differ, sit behind ⓘs. What a rate exposes the party to stays
+ * in plain sight: a widely traded unit makes them an exchange, and a stale rate or an unreachable
+ * source is still what value converts at. Taleus never presents a figure as a market value.
  */
 export function ExchangeRates(): React.JSX.Element {
 	const styles = useStyles(make)
@@ -97,12 +92,8 @@ export function ExchangeRates(): React.JSX.Element {
 
 	return (
 		<FormScroll style={styles.screen} contentContainerStyle={styles.content}>
-			<Card>
-				<Text style={styles.caption}>{t('screens.rates.private')}</Text>
-				{/* Path C: a rate is the party's own valuation, and the app never
-				    supplies one or dresses one up as a market figure. */}
-				<Text style={styles.caption}>{t('screens.rates.no-opinion')}</Text>
-			</Card>
+			{/* Path C: a rate is the party's own valuation, never a market figure. */}
+			<Explain concept="exchange-rate" label={t('screens.rates.about')} />
 
 			{value.unpriced.length === 0 && value.rates.length === 0 ? (
 				<Card>
@@ -158,13 +149,12 @@ function Unpriced({ unit, onPrice }: { unit: HeldUnit; onPrice: () => void }): R
 	const styles = useStyles(make)
 	const label = unitLabel(unit.denom, unit.label)
 	return (
-		<Card title={t('screens.rates.unpriced')}>
+		<Card title={t('screens.rates.unpriced')} icon="help-circle-outline" help={{ concept: 'rates-unpriced' }}>
 			<Text style={styles.body}>{label}</Text>
-			<Text style={styles.caption}>{t('screens.rates.unpriced-why', { unit: label })}</Text>
-			{/* Path E: holding something you cannot price is a coherent state, and
-			    the screen says so rather than nagging. */}
-			<Text style={styles.caption}>{t('screens.rates.unpriced-fine')}</Text>
-			<Action label={t('screens.rates.price-it')} onPress={onPrice} />
+			{/* Step 1: shown that it sits outside everything else. Path E, that this is a coherent
+			    state, is in the explanation, so the card does not nag. */}
+			<Text style={styles.meta}>{t('screens.rates.unpriced-why')}</Text>
+			<Action label={t('screens.rates.price-it')} icon="pricetag-outline" onPress={onPrice} />
 		</Card>
 	)
 }
@@ -185,7 +175,7 @@ function Priced({
 	const stale = isStale(rate)
 
 	return (
-		<Card title={label}>
+		<Card title={label} icon="swap-horizontal-outline" help={{ concept: 'rates-directions' }}>
 			{/* Both directions, because the story asks about both and they differ. */}
 			<Row
 				label={t('screens.rates.accept')}
@@ -195,8 +185,6 @@ function Priced({
 				label={t('screens.rates.part')}
 				value={<Amount value={{ units: rate.part }} unit={against} />}
 			/>
-			<Text style={styles.caption}>{t('screens.rates.direction-note')}</Text>
-			<Text style={styles.caption}>{t('screens.rates.conservative')}</Text>
 
 			<Text style={styles.meta}>
 				{rate.basis === 'source' && rate.source
@@ -223,29 +211,20 @@ function Priced({
 				</Text>
 			) : null}
 			{stale ? (
-				<>
-					<Chip label={t('screens.rates.stale', { date: formatInstant(rate.updated) })} urgent />
-					<Text style={styles.caption}>{t('screens.rates.stale-note')}</Text>
-				</>
+				<Chip label={t('screens.rates.stale', { date: formatInstant(rate.updated) })} urgent icon="time-outline" />
 			) : null}
 
-			<Text style={styles.heading}>{t('screens.rates.enables')}</Text>
-			<Text style={styles.caption}>{t('screens.rates.enables-figures')}</Text>
-			{rate.permitsMovement ? (
-				<Text style={styles.caption}>{t('screens.rates.enables-movement', { unit: label })}</Text>
-			) : (
-				// Path D: valuing a unit and permitting movement across it are
-				// separate decisions, and this party made only the first.
-				<Text style={styles.caption}>{t('screens.rates.figures-only')}</Text>
-			)}
-			<Text style={styles.caption}>{t('screens.rates.movement-lives')}</Text>
-
-			<Text style={styles.caption}>{t('screens.rates.scope', { unit: label })}</Text>
+			{/* Path D: valuing a unit and permitting movement across it are separate decisions. */}
+			<Row
+				label={t('screens.rates.routing')}
+				value={t(rate.permitsMovement ? 'screens.rates.routing-yes' : 'screens.rates.routing-no')}
+			/>
+			<Explain concept="rates-enables" label={t('screens.rates.enables')} />
 
 			{/* Path G, and path F for the case where none of it applies. */}
 			{rate.widelyTraded ? (
 				<View style={styles.warningBlock}>
-					<Text style={styles.heading}>{t('screens.rates.market-position')}</Text>
+					<Text style={styles.warningHeading}>{t('screens.rates.market-position')}</Text>
 					<Text style={styles.caption}>
 						{t('screens.rates.market-position-body', { unit: label })}
 					</Text>
@@ -253,12 +232,12 @@ function Priced({
 				</View>
 			) : null}
 			{rate.circleOnly ? (
-				<Text style={styles.caption}>{t('screens.rates.circle', { unit: label })}</Text>
+				<Text style={styles.meta}>{t('screens.rates.circle', { unit: label })}</Text>
 			) : null}
 
 			<View style={styles.actions}>
-				<Action label={t('screens.rates.stop')} onPress={onStop} secondary />
-				<Action label={t('screens.rates.change')} onPress={onChange} />
+				<Action label={t('screens.rates.stop')} icon="close-circle-outline" onPress={onStop} secondary />
+				<Action label={t('screens.rates.change')} icon="create-outline" onPress={onChange} />
 			</View>
 		</Card>
 	)
@@ -282,7 +261,7 @@ function Editor({
 	const set = (patch: Partial<Draft>) => onChange({ ...draft, ...patch })
 
 	return (
-		<Card title={t('screens.rates.editing', { unit: label })}>
+		<Card title={t('screens.rates.editing', { unit: label })} icon="create-outline" help={{ concept: 'rates-directions' }}>
 			<Text style={styles.heading}>{t('screens.rates.basis-question')}</Text>
 			<Options<'fixed' | 'source'>
 				options={[
@@ -303,7 +282,7 @@ function Editor({
 			{draft.basis === 'source' ? (
 				<>
 					{/* Step 8 and path C: the party chooses the source and the margin. */}
-					<Text style={styles.caption}>{t('screens.rates.source-yours')}</Text>
+					<Text style={styles.meta}>{t('screens.rates.source-yours')}</Text>
 					<Input
 						label={t('screens.rates.margin-field')}
 						value={draft.margin}
@@ -324,7 +303,6 @@ function Editor({
 				value={draft.part}
 				onChangeText={part => set({ part })}
 				keyboardType="numeric"
-				note={t('screens.rates.direction-note')}
 			/>
 
 			<Text style={styles.heading}>{t('screens.rates.movement-question')}</Text>
@@ -337,11 +315,7 @@ function Editor({
 				onChoose={answer => set({ permitsMovement: answer === 'yes' })}
 			/>
 
-			<Text style={styles.caption}>{t('screens.rates.enables-figures')}</Text>
-			{draft.permitsMovement ? (
-				<Text style={styles.caption}>{t('screens.rates.enables-movement', { unit: label })}</Text>
-			) : null}
-			<Text style={styles.caption}>{t('screens.rates.scope', { unit: label })}</Text>
+			<Explain concept="rates-enables" label={t('screens.rates.enables')} />
 
 			{failure ? (
 				<Text style={styles.warning}>
@@ -353,7 +327,7 @@ function Editor({
 				<Action label={t('screens.rates.cancel')} onPress={onCancel} secondary />
 				{/* Step 9: signed, like anything governing movement that happens
 				    without the party being asked again. */}
-				<Action label={t('screens.rates.sign')} onPress={draft.accept ? onSign : undefined} />
+				<Action label={t('screens.rates.sign')} icon="create-outline" onPress={draft.accept ? onSign : undefined} />
 			</View>
 		</Card>
 	)
@@ -363,9 +337,9 @@ function Editor({
 function Converted({ page }: { page: RatesPage }): React.JSX.Element {
 	const styles = useStyles(make)
 	return (
-		<Card title={t('screens.rates.converted')}>
+		<Card title={t('screens.rates.converted')} icon="repeat-outline">
 			{page.conversions.length === 0 ? (
-				<Text style={styles.caption}>{t('screens.rates.converted-none')}</Text>
+				<Text style={styles.meta}>{t('screens.rates.converted-none')}</Text>
 			) : (
 				page.conversions.map(conversion => (
 					<ConversionRow key={conversion.id} conversion={conversion} against={page.against} />
@@ -412,7 +386,7 @@ function ConversionRow({
  * plainly rather than through `Amount`, which would give it a unit it does not
  * have.
  */
-function formatRate(rate: number, against: string): string {
+function formatRate(rate: number, _against: string): string {
 	const divisor = 100
 	return `${(rate / divisor).toFixed(String(divisor - 1).length)}`
 }
@@ -430,6 +404,7 @@ const make = (tokens: Tokens) => ({
 		marginTop: spacing[1],
 	},
 	heading: { ...typography.small, color: tokens.textSecondary, marginTop: spacing[1] },
+	warningHeading: { ...typography.caption, color: tokens.negative, fontWeight: '600' as const },
 	body: { ...typography.body, color: tokens.textPrimary },
 	caption: { ...typography.caption, color: tokens.textSecondary },
 	warning: { ...typography.caption, color: tokens.negative },
