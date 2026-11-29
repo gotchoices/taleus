@@ -763,7 +763,7 @@
   "help.review-your-terms": "Your credit limit is what you are willing to be owed by them; zero is a normal answer, and you can change it later. Your notice is how long before you can require settlement.",
   "help.review-trust": "Accepting does not require trusting anyone. Trusting saves you this question next time.",
   "help.offer-counter": "Countering replaces the offer rather than editing it: it is a new offer, and {name} has to agree to it before anything is settled.",
-  "help.pay-own-act": "This is your own act: they do not have to agree to receive value. Once signed it cannot be edited or removed; a correction is a further chit, and both stay visible.",
+  "help.pay-own-act": "This is your own act: they do not have to agree to receive value. What you see is where the tally would stand once it is signed.",
   "help.request-standing": "A request is your statement of what you think is owed; it obliges nobody by itself, and only signed chits move the balance. It does not tick: it stands until it is answered or taken back.",
   "help.request-answer": "This is what they say is owed. It is not yours until you give it. Paying part is a normal answer, and you say which you are doing.",
   "help.request-decline": "Declining costs you nothing and moves nothing. They are told, and it stops waiting on you.",
