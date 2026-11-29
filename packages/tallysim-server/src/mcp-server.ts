@@ -93,7 +93,7 @@ export function buildMcpServer(host: WorldHost, version: string = serverVersion(
 
 	server.registerTool(
 		'list_plans',
-		{ description: 'List the plans discovery found for the current attempt, each with its capacity, hop count and voters, in discovery order.' },
+		{ description: 'List the plans discovery found for the current attempt, each with its ordered link nonces (path), per-hop terms, capacity, hop count and voters, in discovery order.' },
 		async () => jsonResult(await host.dispatch({ cmd: 'listPlans' }, 'agent')),
 	)
 
@@ -127,9 +127,9 @@ export function buildMcpServer(host: WorldHost, version: string = serverVersion(
 		'query',
 		{
 			description:
-				'Read the current attempt\'s end-of-run state: "entity" (an entity\'s ledger view of its tallies — needs id), "tally" (a tally\'s balance + directed capacities — needs id), "payment" (the attempt\'s found/chosen/outcome status), or "metrics" (per-query and per-lift metrics).',
+				'Read the current attempt\'s end-of-run state: "entity" (an entity\'s ledger view of its tallies — needs id), "tally" (a tally\'s balance + directed capacities — needs id), "payment" (the attempt\'s found/chosen/outcome status), "metrics" (per-query and per-lift metrics), or "network" (the installed network in its serialised form, absent before any generate/load).',
 			inputSchema: {
-				what: z.enum(['entity', 'tally', 'payment', 'metrics']),
+				what: z.enum(['entity', 'tally', 'payment', 'metrics', 'network']),
 				id: z.number().optional(),
 			},
 		},

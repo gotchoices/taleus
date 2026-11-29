@@ -22,6 +22,22 @@ export interface PlanSummary {
 	/** Hop count = `plan.path.length`. */
 	hops: number
 	/**
+	 * The plan's ordered link **nonces** (`plan.path[i].nonce`), index-aligned to the hops. A client walks these
+	 * through a de-anonymiser (recomputing `makeNonce(sessionCode, linkId)` per tally) to recover the plan's exact
+	 * node path — the viewer draws the found route from them. Discloses nothing new: the caller is the search
+	 * originator (it drove `discover`) and already owns the whole plan.
+	 */
+	path: string[]
+	/**
+	 * The per-hop negotiated intents (`intent code → terms`), index-aligned to `path`, carried opaquely so a
+	 * client can rebuild full route inputs (nonces + terms) exactly as the retired in-browser worker did. Every
+	 * term is already finite: `buildSimNetwork` finite-caps an unlimited tally's `Infinity` capacity to
+	 * `Number.MAX_SAFE_INTEGER` where it builds each discovery link's intents (`finiteCap`), so a plan link never
+	 * carries `Infinity` and this summary JSON-serialises with no `Infinity ↔ null` step. A circular plan's hops
+	 * carry the empty intents `{}` (`buildCircularOutcome` sets no `'L'` term).
+	 */
+	terms: Record<string, LiftTerms>[]
+	/**
 	 * The plan's bottleneck forward capacity: the minimum negotiated `capFwd` over its hops. **Omitted** when a
 	 * link carries no `'L'` intent — a circular plan from `buildCircularOutcome` sets every link's `intents: {}`,
 	 * and reaching into the whole graph to fill it in would break the no-god-view rule, so it stays absent there.
@@ -36,9 +52,21 @@ export function summarizePlans(plans: Plan<LiftTerms, unknown>[]): PlanSummary[]
 	return plans.map((plan, index) => summarizePlan(plan, index))
 }
 
-/** One plan's summary: hop count, bottleneck forward capacity (when every hop carries an `'L'` intent), voters. */
+/**
+ * One plan's summary: hop count, the ordered link nonces + per-hop terms (both index-aligned to `plan.path`),
+ * bottleneck forward capacity (when every hop carries an `'L'` intent), voters.
+ */
 function summarizePlan(plan: Plan<LiftTerms, unknown>, index: number): PlanSummary {
-	const summary: PlanSummary = { index, hops: plan.path.length, voters: planVoters(plan) }
+	// NOTE: `terms` is emitted raw (no Infinity↔null step) because `buildSimNetwork`/`projectTally` finite-cap
+	// every discovery-link capacity at construction (`finiteCap`), so a plan link's terms never carry Infinity. If
+	// discovery links ever carry Infinity again, map it to the `null` sentinel here before this crosses JSON.
+	const summary: PlanSummary = {
+		index,
+		hops: plan.path.length,
+		path: plan.path.map((link) => link.nonce),
+		terms: plan.path.map((link) => link.intents),
+		voters: planVoters(plan),
+	}
 	const capacity = planCapacity(plan)
 	if (capacity !== undefined) {
 		summary.capacity = capacity

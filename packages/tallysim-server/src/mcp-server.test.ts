@@ -15,7 +15,7 @@ import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
-import type { CommandResult, PaymentAnswer, SerializedNetwork, TallyAnswer } from 'tallysim'
+import type { CommandResult, NetworkAnswer, PaymentAnswer, SerializedNetwork, TallyAnswer } from 'tallysim'
 import { buildMcpServer } from './mcp-server.js'
 import type { SaveToolResult } from './world-host.js'
 import { SAVE_INLINE_MAX_BYTES, WorldHost } from './world-host.js'
@@ -173,6 +173,37 @@ describe('MCP tool surface (in-memory)', () => {
 		const listed = (await call(client2, 'list_plans')) as CommandResult
 		expect(listed.ok).toBe(false)
 		expect(listed.error).toMatch(/no route/i)
+	})
+
+	it('list_plans surfaces each plan\'s path (ordered link nonces) and per-hop terms', async () => {
+		const client = await connect(makeHost())
+		await call(client, 'load', { network: diamond() })
+		await call(client, 'start_payment', { from: 0, to: 3, amount: 10, depth: 4 })
+		await call(client, 'discover')
+
+		const listed = (await call(client, 'list_plans')) as CommandResult
+		expect(listed.plans).toHaveLength(2)
+		for (const plan of listed.plans ?? []) {
+			// The path/terms flow through the MCP JSON result unchanged (PlanSummary verbatim).
+			expect(plan.path).toHaveLength(plan.hops)
+			expect(plan.terms).toHaveLength(plan.hops)
+			expect(plan.path.every((nonce) => typeof nonce === 'string' && nonce.length > 0)).toBe(true)
+		}
+	})
+
+	it('query network returns the installed network (absent before load, present after)', async () => {
+		const client = await connect(makeHost())
+
+		// Before any load: the network is absent, ok:true (a degenerate read, not an error).
+		const early = (await call(client, 'query', { what: 'network' })) as CommandResult
+		expect(early.ok).toBe(true)
+		expect((early.answer as NetworkAnswer).network).toBeUndefined()
+
+		await call(client, 'load', { network: diamond() })
+		const after = (await call(client, 'query', { what: 'network' })) as CommandResult
+		const serialized = (after.answer as NetworkAnswer).network
+		expect(serialized?.entityCount).toBe(4)
+		expect(serialized?.tallies).toHaveLength(4)
 	})
 
 	it('rejects schema-invalid input at the protocol boundary (the SDK, before the handler)', async () => {

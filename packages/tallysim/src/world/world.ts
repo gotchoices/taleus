@@ -55,7 +55,7 @@ import { materializeNetwork } from '../workload.js'
 import type { Command, CommandLogEntry, CommandResult, FaultKind, FaultTarget, Issuer, WorldSnapshot } from './command.js'
 import { type Fault, type FaultWiring, installFaults, isTallyTargetedKind, mergeFaultWiring } from './fault.js'
 import { summarizePlans } from './plans.js'
-import { queryEntity, queryMetrics, queryPayment, type QueryAnswer, queryTally } from './state-query.js'
+import { queryEntity, queryMetrics, queryNetwork, queryPayment, type QueryAnswer, queryTally } from './state-query.js'
 
 /** The single run seed: the World drives one attempt, so the net is generated exactly from the command's `seed`. */
 const RUN_SEED = 0
@@ -417,7 +417,7 @@ export class World {
 	}
 
 	/** Answer one `query { what, id }` from the completed internal run's authoritative state. */
-	private answerQuery(what: 'entity' | 'tally' | 'payment' | 'metrics', id?: number): QueryAnswer {
+	private answerQuery(what: 'entity' | 'tally' | 'payment' | 'metrics' | 'network', id?: number): QueryAnswer {
 		switch (what) {
 			case 'entity': {
 				return queryEntity(this.ledgers, this.network?.entityCount ?? 0, id ?? -1)
@@ -430,6 +430,10 @@ export class World {
 			}
 			case 'metrics': {
 				return queryMetrics(this.trace, this.outcome, this.routeExists(), this.timing, this.lift)
+			}
+			case 'network': {
+				// The in-memory network's serialised form — the same bytes `snapshot()` holds; read it, never re-derive from ledgers.
+				return queryNetwork(this.network)
 			}
 		}
 	}

@@ -91,7 +91,7 @@ export const commandSchema = z.discriminatedUnion('cmd', [
 	z.object({ cmd: z.literal('proceed'), planIndex: z.number().optional() }),
 	z.object({ cmd: z.literal('step'), by: z.enum(['event', 'phase']) }),
 	z.object({ cmd: z.literal('run') }),
-	z.object({ cmd: z.literal('query'), what: z.enum(['entity', 'tally', 'payment', 'metrics']), id: z.number().optional() }),
+	z.object({ cmd: z.literal('query'), what: z.enum(['entity', 'tally', 'payment', 'metrics', 'network']), id: z.number().optional() }),
 	z.object({ cmd: z.literal('save'), what: z.enum(['trace', 'metrics', 'both']) }),
 	z.object({ cmd: z.literal('injectFault'), target: faultTargetSchema, kind: faultKindSchema, fromTime: z.union([z.number(), z.literal('atCursor')]) }),
 	z.object({ cmd: z.literal('removeFault'), faultId: z.string() }),

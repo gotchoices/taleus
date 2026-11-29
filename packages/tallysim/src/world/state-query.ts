@@ -13,7 +13,7 @@
 
 import type { TraceEvent } from 'tallynet'
 import { capFoilToStock, capStockToFoil } from '../capacity.js'
-import type { Network } from '../model.js'
+import { type Network, networkToSerialized, type SerializedNetwork } from '../model.js'
 import type { LiftResult } from '../sim/consensus-harness.js'
 import { analyzeLift, type ConsensusLiftMetrics } from '../sim/consensus-metrics.js'
 import type { QueryOutcome } from '../sim/harness.js'
@@ -78,8 +78,20 @@ export interface MetricsAnswer {
 	lift?: ConsensusLiftMetrics
 }
 
+/** `query network`: the installed network in its serialised (JSON-safe) form (absent before any `generate` / `load`). */
+export interface NetworkAnswer {
+	what: 'network'
+	/**
+	 * The installed network, serialised — the SAME bytes `snapshot()` / `save` produce (`networkToSerialized`
+	 * maps an unlimited tally's `Infinity` limit to the `null` sentinel JSON can carry). **Absent** before any
+	 * `generate` / `load`, so a client that reads the network back before installing one gets no network rather
+	 * than an empty object that would decode to a zero-entity net.
+	 */
+	network?: SerializedNetwork
+}
+
 /** The `query` answer union, discriminated by `what`. */
-export type QueryAnswer = EntityAnswer | TallyAnswer | PaymentAnswer | MetricsAnswer
+export type QueryAnswer = EntityAnswer | TallyAnswer | PaymentAnswer | MetricsAnswer | NetworkAnswer
 
 /** `query entity`: the entity's own ledger mirror of each tally it is party to, sorted by tally index. */
 export function queryEntity(ledgers: NodeLedgers | undefined, entityCount: number, id: number): EntityAnswer {
@@ -149,6 +161,19 @@ export function queryPayment(
 		answer.settleError = settleError
 	}
 	return answer
+}
+
+/**
+ * `query network`: the installed network in its serialised form — the SAME bytes `snapshot()` / `save` emit
+ * (`networkToSerialized` maps an unlimited tally's `Infinity` limit to the `null` sentinel JSON can carry, so a
+ * round-trip through `networkFromSerialized` reproduces the same network). `network` is absent before any
+ * `generate` / `load`, mirroring the other readers' degenerate-input behaviour (not an error, not an empty net).
+ */
+export function queryNetwork(network: Network | undefined): NetworkAnswer {
+	if (network === undefined) {
+		return { what: 'network' }
+	}
+	return { what: 'network', network: networkToSerialized(network) }
 }
 
 /**

@@ -56,7 +56,7 @@ export type Command =
 	| { cmd: 'proceed'; planIndex?: number } // settle the caller-chosen plan (omit ⇒ the policy's shortest pick).
 	| { cmd: 'step'; by: 'event' | 'phase' } // advance the playback cursor over the recorded trace.
 	| { cmd: 'run' } // advance the cursor to the end of the recorded trace.
-	| { cmd: 'query'; what: 'entity' | 'tally' | 'payment' | 'metrics'; id?: number }
+	| { cmd: 'query'; what: 'entity' | 'tally' | 'payment' | 'metrics' | 'network'; id?: number }
 	| { cmd: 'save'; what: 'trace' | 'metrics' | 'both' } // returns the bytes; the host writes disk (8.23).
 	// Inject a timed fault (returns a `faultId`); `fromTime: 'atCursor'` resolves to the cursor event's time.
 	| { cmd: 'injectFault'; target: FaultTarget; kind: FaultKind; fromTime: number | 'atCursor' }

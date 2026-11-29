@@ -5,9 +5,9 @@
  * byte-identical determinism, and every `ok: false` edge case. See `docs/design.md` § Control / the command set.
  */
 
-import { FORMAT_VERSION, networkToSerialized, type Network, type Tally } from '../model.js'
+import { FORMAT_VERSION, networkFromSerialized, networkToSerialized, type Network, type Tally } from '../model.js'
 import { parseTrace } from '../sim/trace-format.js'
-import type { EntityAnswer, PaymentAnswer, TallyAnswer } from './state-query.js'
+import type { EntityAnswer, NetworkAnswer, PaymentAnswer, TallyAnswer } from './state-query.js'
 import { World } from './world.js'
 
 const VERSIONS = { tallysimVersion: '0.0.0-test', tallynetVersion: '0.0.0-test' }
@@ -102,6 +102,9 @@ describe('World command set', () => {
 			expect(plan.hops).toBe(2)
 			expect(plan.capacity).toBe(100)
 			expect(plan.voters).toContain(0) // the self-voting origin
+			// The found path: two ordered link nonces + two per-hop intents, index-aligned to the hops.
+			expect(plan.path).toHaveLength(2)
+			expect(plan.terms).toHaveLength(2)
 		}
 
 		const settled = await world.dispatch({ cmd: 'proceed', planIndex: 0 }, 'agent')
@@ -289,6 +292,37 @@ describe('World command set', () => {
 
 		const payment = await world.dispatch({ cmd: 'query', what: 'payment' }, 'cli')
 		expect((payment.answer as PaymentAnswer).active).toBe(false)
+	})
+
+	it('query network before any generate/load reports an absent network, not an empty one', async () => {
+		const world = new World(VERSIONS)
+		const result = await world.dispatch({ cmd: 'query', what: 'network' }, 'cli')
+		expect(result.ok).toBe(true)
+		expect((result.answer as NetworkAnswer).network).toBeUndefined()
+	})
+
+	it('query network after load returns bytes that reconstruct to the same entity/tally counts', async () => {
+		const world = await loaded(diamond())
+		const result = await world.dispatch({ cmd: 'query', what: 'network' }, 'cli')
+		const serialized = (result.answer as NetworkAnswer).network
+		expect(serialized).toBeDefined()
+		const rebuilt = networkFromSerialized(serialized!)
+		expect(rebuilt.entityCount).toBe(4)
+		expect(rebuilt.tallies).toHaveLength(4)
+	})
+
+	it('query network preserves an Infinity (unlimited) credit limit through the null sentinel', async () => {
+		const unlimited = net(2, [{ stock: 0, foil: 1, balance: 0, stockCreditLimit: Infinity, foilCreditLimit: Infinity }])
+		const world = await loaded(unlimited)
+		const result = await world.dispatch({ cmd: 'query', what: 'network' }, 'cli')
+		const serialized = (result.answer as NetworkAnswer).network
+		expect(serialized).toBeDefined()
+		// JSON cannot carry Infinity: the serialised limit is the `null` sentinel on the wire…
+		expect(serialized?.tallies[0].stockCreditLimit).toBeNull()
+		// …and a round-trip back through networkFromSerialized reproduces the true Infinity limit.
+		const rebuilt = networkFromSerialized(serialized!)
+		expect(rebuilt.tallies[0].stockCreditLimit).toBe(Infinity)
+		expect(rebuilt.tallies[0].foilCreditLimit).toBe(Infinity)
 	})
 })
 
