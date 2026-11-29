@@ -47,9 +47,15 @@ export function TallyList({ navigation }: Props): React.JSX.Element {
 			>
 				<Action
 					label={t('screens.tally-list.invite')}
+					icon="person-add-outline"
 					onPress={() => navigation.navigate('CreateInvitation')}
 				/>
-				<Action label={t('screens.tally-list.empty-accept')} onPress={() => navigation.navigate('Scan')} secondary />
+				<Action
+					label={t('screens.tally-list.empty-accept')}
+					icon="qr-code-outline"
+					onPress={() => navigation.navigate('Scan')}
+					secondary
+				/>
 			</Empty>
 		)
 	}
@@ -106,12 +112,12 @@ function TallyRow({ tally, onOpen }: { tally: TallySummary; onOpen: () => void }
 			<View style={styles.rowMeta}>
 				{/* A tally that could not be read now is listed as last read, saying why. */}
 				{tally.unreadable ? (
-					<Chip label={t(`screens.tally-list.unreadable-${tally.unreadable}`)} urgent={tally.unreadable !== 'unreachable' && tally.unreadable !== 'starting'} />
+					<Chip icon="warning-outline" label={t(`screens.tally-list.unreadable-${tally.unreadable}`)} urgent={tally.unreadable !== 'unreachable' && tally.unreadable !== 'starting'} />
 				) : null}
-				{tally.waitingOn === 'me' ? <Chip label={t('screens.tally-list.waiting-on-me')} urgent /> : null}
+				{tally.waitingOn === 'me' ? <Chip icon="alert-circle" label={t('screens.tally-list.waiting-on-me')} urgent /> : null}
 				{/* Story 15 step 3: the balance includes what the counterparty does not hold yet. */}
 				{tally.undelivered ? (
-					<Chip label={t('screens.tally-list.undelivered', { amount: amountText(tally.undelivered, tally.unit) })} />
+					<Chip icon="cloud-upload-outline" label={t('screens.tally-list.undelivered', { amount: amountText(tally.undelivered, tally.unit) })} />
 				) : null}
 				{tally.state !== 'Open' ? (
 					<Chip label={tally.invitation ? t('screens.tally-list.state-invited') : t(`screens.tally-list.state-${tally.state.toLowerCase()}`)} />

@@ -45,6 +45,7 @@ export function Position({ navigation }: Props): React.JSX.Element {
 			{value.estimate ? <EstimateCard estimate={value.estimate} /> : null}
 			<Action
 				label={t('screens.position.see-rates')}
+				icon="swap-horizontal-outline"
 				onPress={() => navigation.navigate('ExchangeRates')}
 				secondary
 			/>
@@ -52,6 +53,7 @@ export function Position({ navigation }: Props): React.JSX.Element {
 			{value.spendingPower ? (
 				<Card
 					title={t('screens.position.spending-title')}
+					icon="wallet-outline"
 					footnote={t('screens.position.spending-note')}
 				>
 					<Row
@@ -82,7 +84,7 @@ function UnitCard({ position }: { position: PerUnitPosition }): React.JSX.Elemen
 		label: position.label,
 	}
 	return (
-		<Card title={unitLabel(position.denom, position.label)}>
+		<Card title={unitLabel(position.denom, position.label)} icon="cash-outline">
 			<Row
 				label={t('screens.position.owed-to-me')}
 				value={<Amount value={position.owedToMe} unit={unit} perspective={sideOf(position.owedToMe.units, 'owed-to-me')} />}
@@ -99,7 +101,7 @@ function EstimateCard({ estimate }: { estimate: Estimate }): React.JSX.Element {
 	const styles = useStyles(make)
 	const unit: Unit = { denom: estimate.unit, divisor: estimate.divisor }
 	return (
-		<Card title={t('screens.position.estimate-title')}>
+		<Card title={t('screens.position.estimate-title')} icon="calculator-outline" help={{ concept: 'display-unit' }}>
 			{/* Story 40 step 2: owed and owing are shown separately here too, not
 			    collapsed into one figure under a word the rest of the app avoids. */}
 			<Row

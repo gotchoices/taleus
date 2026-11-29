@@ -1,7 +1,7 @@
 import { useCallback } from 'react'
 import { ScrollView, Text, View } from 'react-native'
 
-import { Action, Amount, Card, Chip, Failed, Loading, Marks, Row } from '../components'
+import { Action, ActionBar, Amount, Card, Chip, Failed, Loading, Marks, Row, type BarAction } from '../components'
 import { listRequests, type PaymentRequest } from '../data/requests'
 import { forgetTally } from '../data/tallies'
 import { acknowledgeUnrecorded, listUnrecorded, readTally, type TallyDetail, type UnrecordedAct } from '../data/tally'
@@ -107,8 +107,12 @@ export function TallyView({ route, navigation }: Props): React.JSX.Element {
 				) : null}
 			</View>
 
+			{/* Story 04 step 7: what to do next. A closed tally accepts nothing more (story 05 step 6),
+			    so it offers only what can still be read. */}
+			<ActionBar actions={actionsFor(tally, navigation)} />
+
 			{unrecorded.length ? (
-				<Card title={t('screens.tally-view.unrecorded-title')} footnote={t('screens.tally-view.unrecorded-note')}>
+				<Card title={t('screens.tally-view.unrecorded-title')} icon="close-circle-outline" footnote={t('screens.tally-view.unrecorded-note')}>
 					{unrecorded.map(act => (
 						<View key={act.id} style={styles.unrecorded}>
 							<Row
@@ -130,7 +134,7 @@ export function TallyView({ route, navigation }: Props): React.JSX.Element {
 			) : null}
 
 			{travellingCard(tally) ? (
-				<Card title={t(`screens.tally-view.${travellingCard(tally)}-title`)}>
+				<Card title={t(`screens.tally-view.${travellingCard(tally)}-title`)} icon="cloud-upload-outline">
 					<Text style={styles.caption}>{t(`screens.tally-view.${travellingCard(tally)}-body`)}</Text>
 					{(tally.pending ?? []).map((item, i) => (
 						<Row
@@ -143,7 +147,7 @@ export function TallyView({ route, navigation }: Props): React.JSX.Element {
 				</Card>
 			) : null}
 
-			<Card title={t('screens.tally-view.terms-title')}>
+			<Card title={t('screens.tally-view.terms-title')} icon="document-text-outline" help={{ concept: 'terms' }}>
 				<Row
 					label={t('screens.tally-view.i-extend')}
 					note={`${t('screens.tally-view.notice-days', { count: tally.terms.mine.noticeDays, days: tally.terms.mine.noticeDays })} · ${t('screens.tally-view.effective-since', { date: formatCivilDate(tally.terms.mine.effective) })}`}
@@ -164,7 +168,7 @@ export function TallyView({ route, navigation }: Props): React.JSX.Element {
 				)}
 			</Card>
 
-			<Card title={t('screens.tally-view.agreement-title')}>
+			<Card title={t('screens.tally-view.agreement-title')} icon="reader-outline" help={{ concept: 'agreement' }}>
 				<Text style={styles.body}>{tally.agreement.title}</Text>
 				<Text style={styles.meta}>
 					{t('screens.tally-view.agreement-meta', {
@@ -174,20 +178,14 @@ export function TallyView({ route, navigation }: Props): React.JSX.Element {
 				</Text>
 			</Card>
 
-			<Card
-				title={t('screens.tally-view.who-title')}
-				footnote={t('screens.tally-view.disclosure-note')}
-			>
+			<Card title={t('screens.tally-view.who-title')} icon="person-outline" help={{ concept: 'tally-who' }}>
 				{Object.entries(tally.counterparty.disclosed ?? {}).map(([field, disclosed]) => (
 					<Row key={field} label={t(`disclosure.${field}`)} value={disclosed} />
 				))}
 			</Card>
 
 			{open.length > 0 ? (
-				<Card
-					title={t('screens.tally-view.requests-title')}
-					footnote={t('screens.tally-view.requests-note')}
-				>
+				<Card title={t('screens.tally-view.requests-title')} icon="arrow-down-circle-outline" help={{ concept: 'request' }}>
 					{open.map(request => (
 						<Row
 							key={request.id}
@@ -199,42 +197,6 @@ export function TallyView({ route, navigation }: Props): React.JSX.Element {
 				</Card>
 			) : null}
 
-			{/*
-			 * Story 04 step 7: what to do next. These were deliberately absent while
-			 * Pay and Request were unsliced — a button routing nowhere is worse than
-			 * no button. Changing one's own limit is still unsliced, so it is still
-			 * absent.
-			 */}
-			{/* Story 04 step 7.5 / 05 step 6: a closed tally accepts nothing more, so it offers
-			    nothing to do on it; it stays readable. */}
-			{tally.state === 'Closed' ? null : (
-				<>
-					<Action
-						label={t('screens.tally-view.pay')}
-						onPress={() => navigation.navigate('PayPartner', { tallyId: tally.id })}
-					/>
-					<Action
-						label={t('screens.tally-view.ask')}
-						onPress={() => navigation.navigate('CreateRequest', { tallyId: tally.id })}
-						secondary
-					/>
-					<Action
-						label={t('screens.tally-view.close')}
-						onPress={() => navigation.navigate('CloseTally', { tallyId: tally.id })}
-						secondary
-					/>
-				</>
-			)}
-			<Action
-				label={t('screens.tally-view.see-terms')}
-				onPress={() => navigation.navigate('TallyTerms', { tallyId: tally.id })}
-				secondary
-			/>
-			<Action
-				label={t('screens.tally-view.see-history')}
-				onPress={() => navigation.navigate('TallyHistory', { tallyId: tally.id })}
-				secondary
-			/>
 		</ScrollView>
 	)
 }
@@ -256,6 +218,22 @@ const make = (tokens: Tokens) => ({
 	},
 	meta: { ...typography.small, color: tokens.textSecondary },
 })
+
+/** What can be done on this tally: paying, asking and closing while it is open; reading always. */
+function actionsFor(tally: TallyDetail, navigation: Props['navigation']): BarAction[] {
+	const id = { tallyId: tally.id }
+	const reading: BarAction[] = [
+		{ label: t('screens.tally-view.see-terms'), icon: 'document-text-outline', onPress: () => navigation.navigate('TallyTerms', id) },
+		{ label: t('screens.tally-view.see-history'), icon: 'time-outline', onPress: () => navigation.navigate('TallyHistory', id) },
+	]
+	if (tally.state === 'Closed') return reading
+	return [
+		{ label: t('screens.tally-view.pay'), icon: 'arrow-up-circle-outline', onPress: () => navigation.navigate('PayPartner', id), primary: true },
+		{ label: t('screens.tally-view.ask'), icon: 'arrow-down-circle-outline', onPress: () => navigation.navigate('CreateRequest', id) },
+		...reading,
+		{ label: t('screens.tally-view.close'), icon: 'close-circle-outline', onPress: () => navigation.navigate('CloseTally', id) },
+	]
+}
 
 /**
  * Why what this party did is not with them yet, when it matters (story 15): this phone is offline,
