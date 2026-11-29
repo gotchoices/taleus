@@ -1306,6 +1306,11 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		}
 		// Cancel abandons the current attempt and returns to step 1 (same reset `onNewPayment` does) — there is
 		// nothing to cancel before a search starts, and once settled/no-path the step area's own button covers it.
+		// NOTE: Cancel is enabled mid-flight (`searching`/`settling`) too, so a user can bail a hung/service-down
+		// attempt. A mid-flight cancel returns the panel to `ready` while the dispatched payment may still be active
+		// server-side; the next Search then issues a fresh `startPayment` over it — the same re-start the existing
+		// "New payment → Search again" flow already relies on. If the service ever rejects a re-start over an
+		// unfinished payment, gate Cancel on `paths`/`done` or add an explicit abort command.
 		cancelButton.disabled = phase === 'idle' || phase === 'generating' || phase === 'ready'
 		cancelButton.title = cancelButton.disabled ? 'Nothing to cancel yet.' : 'Cancel this payment attempt and return to step 1.'
 		errorEl.textContent = state.stepError ?? ''
