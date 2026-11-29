@@ -3,10 +3,12 @@
  * `DiscoveryEngine`, an in-memory `LiftJournalStore`, a stub `TermSource`, and candidate
  * builders. Commit half: a schema-EMULATING `InMemoryTally` (`EdgeStrand`), voter-set
  * builders that produce a settled `TrxRecord` (voter evidence) with a real voter majority,
- * a scripted `ConsensusEngine`, and key/identity builders. No TallyNet node, no strand, no
- * portfolio — enough to exercise the accumulator, term population, route selection, journal
- * correlation, the sleeping-edge / concurrency paths, and the whole pledge → commit → void
- * settlement contract in-process.
+ * a scripted `ConsensusEngine`, and key/identity builders. Also the bound-stack E2E plumbing
+ * (a real ed25519 `Verifier`, the `names==keys` node builder, and the `InMemoryNetwork`-backed
+ * `settle` seam) shared by `e2e.test.ts` and its sibling scenario suites — no TallyNet node is
+ * otherwise driven here; enough to exercise the accumulator, term population, route selection,
+ * journal correlation, the sleeping-edge / concurrency paths, and the whole pledge → commit →
+ * void settlement contract in-process.
  *
  * Excluded from the production build (see tsconfig.build.json `src/**\/test-harness.ts`).
  */
@@ -20,15 +22,20 @@ import {
 	type ConsensusMethod,
 	type DependentMember,
 	type Signature,
+	type Signer,
 	type TrxLink,
+	type Verifier,
 } from 'tallynet'
+import { InMemoryNetwork } from 'tallynet/testing'
 
-import { generateKeyPair, sign } from '../crypto/index.js'
+import { generateKeyPair, sign, verify } from '../crypto/index.js'
 import type {
 	DiscoveryEngine,
 	LiftJournalRow,
 	LiftJournalStore,
 } from './agent.js'
+import { defaultLiftContractPolicy } from './contract-policy.js'
+import type { TrxPayload } from './consensus-adapter.js'
 import type { CandidateEdge, CandidateRoute, LiftQuery, NegotiateCallbacks, RouteMathEdge } from './discovery.js'
 import { publicKeyText, toText } from './digest.js'
 import {
@@ -43,7 +50,101 @@ import {
 	type RecordEdge,
 	type VoterEvidence,
 } from './commit.js'
+import { encodeQueryTerms, type WireLiftTerms, type WireTerms } from './lift-wire-terms.js'
 import type { EdgeDenomination, EdgeLading, LiftPlan, RateQuote, TermSource } from './terms.js'
+
+/* ── Bound-stack E2E plumbing (shared by e2e.test.ts and its scenario siblings) ──────────── */
+
+export const DATE = '2026-07-13'
+export const EXPIRY = '2026-07-20'
+/** The settlement-anchor key a pledge binds (not a voting referee). The strand never checks it. */
+export const ANCHOR = 'anchor-key'
+export const noop = (): void => {}
+export const POLICY = defaultLiftContractPolicy()
+
+/** A real ed25519 verifier over taleus-core's crypto (a malformed input is `false`, never a throw). */
+export const VERIFIER: Verifier = {
+	verify: (publicKey, digest, signature) => {
+		try {
+			return verify(publicKey, digest, signature)
+		} catch {
+			return false
+		}
+	},
+}
+
+/** A CHIP `L`-intent wire term advertising `free` capacity — a fine single-denomination `wireLift`. */
+export function wireLift(free: bigint): WireLiftTerms {
+	return encodeQueryTerms('CHIP', 1, free)
+}
+
+/** A monotonic string clock so journal timestamps are deterministic. */
+export function clockFn(): () => string {
+	let t = 0
+	return () => `t${t++}`
+}
+
+/** One graph node whose NAME is its base64url ed25519 public key (the names==keys device). */
+export interface KeyedNode {
+	/** The node name == its consensus member key == `publicKeyText(keypair.publicKey)`. */
+	name: string
+	signer: Signer
+}
+
+/** Generate a keypair and surface it as a {@link KeyedNode}: name = base64url public key, with its signer. */
+export function makeKeyedNode(): KeyedNode {
+	const kp = generateKeyPair()
+	return { name: publicKeyText(kp.publicKey), signer: { publicKey: kp.publicKey, sign: (digest) => sign(kp.secretKey, digest) } }
+}
+
+/** A `signerFor(name)` over a set of keyed nodes — names==keys, so the lookup is by the node's own key. */
+export function signerForNodes(nodes: KeyedNode[]): (name: string) => Signer {
+	const byName = new Map(nodes.map((n) => [n.name, n.signer]))
+	return (name) => {
+		const signer = byName.get(name)
+		if (!signer) {
+			throw new Error(`signerForNodes: no signer for node ${name}`)
+		}
+		return signer
+	}
+}
+
+/** The `settle` seam that captures the REAL minted transaction code while draining the clock to quiescence. */
+export function captureTxSettle(net: InMemoryNetwork<WireTerms, TrxPayload>): { settle: (tx: string) => Promise<void>; getTx: () => string } {
+	let captured: string | undefined
+	return {
+		settle: (tx) => {
+			captured = tx
+			return net.clock.runUntilIdle()
+		},
+		getTx: () => {
+			if (captured === undefined) {
+				throw new Error('captureTxSettle: settle was never called (no transaction code captured)')
+			}
+			return captured
+		},
+	}
+}
+
+/** One record edge spec: its pledge id, the real route link id (→ nonce), issuer side and units. */
+export interface RecordEdgeSpec {
+	liftId: string
+	linkId: string
+	issuer: 'S' | 'F'
+	units: bigint
+}
+
+/** Build the record edges for a route, deriving each nonce from the MINTED session + its link id. */
+export function buildRecordEdges(mintedSession: string, specs: RecordEdgeSpec[]): RecordEdge[] {
+	return specs.map((spec) => ({
+		liftId: spec.liftId,
+		nonce: makeNonce(mintedSession, spec.linkId, nobleHasher),
+		issuer: spec.issuer,
+		units: spec.units.toString(),
+		date: DATE,
+		expiry: EXPIRY,
+	}))
+}
 
 /** A candidate route the scripted engine will offer; `sleeping` models a non-responding hop. */
 export interface RouteSpec {

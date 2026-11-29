@@ -22,131 +22,38 @@
  * party PLEDGE signers (`identity()`) are separate keys; a pledge's own issuer signature is never re-
  * verified by the voter check, so it need only round-trip its fields.
  *
- * The exported helpers at the top are the shared E2E plumbing the scenario groups in
- * `9.26-tallynet-lift-e2e-scenarios` reuse (they may be lifted into `test-harness.ts` when that ticket
- * needs them from a second file; kept here for now so the happy path stays self-contained).
+ * The shared E2E plumbing (constants, `VERIFIER`, the `names==keys` node builder, `captureTxSettle`,
+ * `buildRecordEdges`) lives in `test-harness.ts` so the scenario suites can import it without re-running
+ * this file's `describe`/`it`.
  */
 
-import {
-	makeNonce,
-	MemberTypes,
-	MemoryParticipantStore,
-	nobleHasher,
-	type FindAddressFunc,
-	type FindResult,
-	type Signer,
-	type Verifier,
-} from 'tallynet'
+import { makeNonce, MemberTypes, MemoryParticipantStore, nobleHasher, type FindAddressFunc, type FindResult } from 'tallynet'
 import { InMemoryNetwork, SeededRandom, VirtualClock, type NetworkGraph } from 'tallynet/testing'
 
-import { generateKeyPair, sign, verify } from '../crypto/index.js'
-import { LiftCommit, LiftParticipant, pledgeEdge, type LiftRecord, type OwnedEdge, type RecordEdge } from './commit.js'
+import { LiftCommit, LiftParticipant, pledgeEdge, type LiftRecord, type OwnedEdge } from './commit.js'
 import { TallynetConsensusAdapter, type TrxPayload } from './consensus-adapter.js'
 import { defaultLiftContractPolicy } from './contract-policy.js'
-import { publicKeyText } from './digest.js'
 import { LiftAgent, LiftJournalOriginatorState } from './agent.js'
 import type { LiftQuery } from './discovery.js'
 import { TallynetDiscoveryAdapter } from './discovery-adapter.js'
-import { encodeQueryTerms, type WireLiftTerms, type WireTerms } from './lift-wire-terms.js'
-import { identity, InMemoryLiftJournalStore, InMemoryTally } from './test-harness.js'
-
-/* ── Shared E2E constants + plumbing (reused by 9.26) ──────────────────────────── */
-
-// NOTE: these are exported for 9.26 to reuse. Importing them from THIS file (`./e2e.test.js`) also
-// re-executes its `describe`/`it`, so the happy path would run a second time inside 9.26's suite. Before
-// 9.26 imports them, lift this block into a non-`.test` helper module (e.g. test-harness.ts) so the
-// shared plumbing carries no test registration. Harmless until that import exists.
-
-export const DATE = '2026-07-13'
-export const EXPIRY = '2026-07-20'
-/** The settlement-anchor key a pledge binds (not a voting referee). The strand never checks it. */
-export const ANCHOR = 'anchor-key'
-export const noop = (): void => {}
-export const POLICY = defaultLiftContractPolicy()
-
-/** A real ed25519 verifier over taleus-core's crypto (a malformed input is `false`, never a throw). */
-export const VERIFIER: Verifier = {
-	verify: (publicKey, digest, signature) => {
-		try {
-			return verify(publicKey, digest, signature)
-		} catch {
-			return false
-		}
-	},
-}
-
-/** A CHIP `L`-intent wire term advertising `free` capacity — a fine single-denomination `wireLift`. */
-export function wireLift(free: bigint): WireLiftTerms {
-	return encodeQueryTerms('CHIP', 1, free)
-}
-
-/** A monotonic string clock so journal timestamps are deterministic. */
-export function clockFn(): () => string {
-	let t = 0
-	return () => `t${t++}`
-}
-
-/** One graph node whose NAME is its base64url ed25519 public key (the names==keys device). */
-export interface KeyedNode {
-	/** The node name == its consensus member key == `publicKeyText(keypair.publicKey)`. */
-	name: string
-	signer: Signer
-}
-
-/** Generate a keypair and surface it as a {@link KeyedNode}: name = base64url public key, with its signer. */
-export function makeKeyedNode(): KeyedNode {
-	const kp = generateKeyPair()
-	return { name: publicKeyText(kp.publicKey), signer: { publicKey: kp.publicKey, sign: (digest) => sign(kp.secretKey, digest) } }
-}
-
-/** A `signerFor(name)` over a set of keyed nodes — names==keys, so the lookup is by the node's own key. */
-export function signerForNodes(nodes: KeyedNode[]): (name: string) => Signer {
-	const byName = new Map(nodes.map((n) => [n.name, n.signer]))
-	return (name) => {
-		const signer = byName.get(name)
-		if (!signer) {
-			throw new Error(`signerForNodes: no signer for node ${name}`)
-		}
-		return signer
-	}
-}
-
-/** The `settle` seam that captures the REAL minted transaction code while draining the clock to quiescence. */
-export function captureTxSettle(net: InMemoryNetwork<WireTerms, TrxPayload>): { settle: (tx: string) => Promise<void>; getTx: () => string } {
-	let captured: string | undefined
-	return {
-		settle: (tx) => {
-			captured = tx
-			return net.clock.runUntilIdle()
-		},
-		getTx: () => {
-			if (captured === undefined) {
-				throw new Error('captureTxSettle: settle was never called (no transaction code captured)')
-			}
-			return captured
-		},
-	}
-}
-
-/** One record edge spec: its pledge id, the real route link id (→ nonce), issuer side and units. */
-export interface RecordEdgeSpec {
-	liftId: string
-	linkId: string
-	issuer: 'S' | 'F'
-	units: bigint
-}
-
-/** Build the record edges for a route, deriving each nonce from the MINTED session + its link id. */
-export function buildRecordEdges(mintedSession: string, specs: RecordEdgeSpec[]): RecordEdge[] {
-	return specs.map((spec) => ({
-		liftId: spec.liftId,
-		nonce: makeNonce(mintedSession, spec.linkId, nobleHasher),
-		issuer: spec.issuer,
-		units: spec.units.toString(),
-		date: DATE,
-		expiry: EXPIRY,
-	}))
-}
+import type { WireTerms } from './lift-wire-terms.js'
+import {
+	ANCHOR,
+	buildRecordEdges,
+	captureTxSettle,
+	clockFn,
+	DATE,
+	EXPIRY,
+	identity,
+	InMemoryLiftJournalStore,
+	InMemoryTally,
+	makeKeyedNode,
+	noop,
+	POLICY,
+	signerForNodes,
+	VERIFIER,
+	wireLift,
+} from './test-harness.js'
 
 /* ── The happy-path payment ────────────────────────────────────────────────────── */
 
