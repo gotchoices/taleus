@@ -26,9 +26,11 @@ import {
 	SMALL_WORLD_ID,
 	UNIFORM_ID,
 	type CapacityDistribution,
+	type Command,
 	type ConditionsSpec,
 	type NetworkSource,
 	type QuerySpec,
+	type SerializedNetwork,
 	type SimScenario,
 	type WorkloadSpec,
 } from 'tallysim'
@@ -107,6 +109,20 @@ export function buildNetworkSource(params: LiveRunParams): NetworkSource {
 		capacity: params.capacity,
 		seed: params.seed,
 	}
+}
+
+/**
+ * The world-rebuild {@link Command} for a recorded setup (Run-it-live). A bare generator recipe re-generates —
+ * keeping provenance, so a later Save ▸ Output re-embeds the recipe — while a materialized scenario loads the
+ * already-serialised network line (the `Infinity ↔ null` sentinel bytes: the `{ materialized }` scenario is
+ * never sent as-is because JSON cannot carry an `Infinity` credit limit, and the server's `load` deserialises
+ * the `null` sentinel straight back to `Infinity`, so an unlimited-credit network round-trips exactly).
+ */
+export function rebuildCommand(source: NetworkSource, serializedNetwork: SerializedNetwork): Command {
+	if ('generator' in source) {
+		return { cmd: 'generate', generator: source.generator, params: source.params, capacity: source.capacity, seed: source.seed }
+	}
+	return { cmd: 'load', network: serializedNetwork }
 }
 
 /** Build the nominal single-query payment {@link WorkloadSpec} (see the module header on why it is nominal). */

@@ -47,7 +47,7 @@ import {
 	type SnapshotFault,
 	type TraceQueryEntry,
 } from 'tallysim'
-import { buildNetworkSource, type GeneratorId, type LiveRunParams } from './build-scenario.js'
+import { buildNetworkSource, rebuildCommand, type GeneratorId, type LiveRunParams } from './build-scenario.js'
 import { createServiceClient, DEFAULT_SERVICE_PORT, type ConnectionState, type ServiceClient } from './service-client.js'
 import { activityLine, createServiceSession, reconstructNetworkText, reconstructTraceText, type ServiceSession, type ServiceSessionState } from './service-session.js'
 import type { TraceIndex } from '../core/trace-index.js'
@@ -1270,10 +1270,9 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	}
 
 	/**
-	 * Dispatch the world rebuild: `generate` for a bare generator recipe (keeps full provenance so a later Save
-	 * re-embeds the recipe), else `load` the re-serialised network bytes (the `Infinity ↔ null` line — never the
-	 * `{ materialized }` scenario, which JSON cannot carry). Reaction A then draws the network and reaches `ready`,
-	 * exactly as a hand-driven Generate does.
+	 * Dispatch the world rebuild ({@link rebuildCommand}: `generate` for a bare generator recipe, else `load` the
+	 * re-serialised network bytes). Reaction A then draws the network and reaches `ready`, exactly as a hand-driven
+	 * Generate does.
 	 */
 	function startRebuild(setup: RecordedSetup): void {
 		if (session === undefined) {
@@ -1285,12 +1284,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		clearError()
 		clearStepArea()
 		setStatus('Rebuilding the recorded world…')
-		const source = setup.scenario.network
-		if ('generator' in source) {
-			session.dispatch({ cmd: 'generate', generator: source.generator, params: source.params, capacity: source.capacity, seed: source.seed })
-		} else {
-			session.dispatch({ cmd: 'load', network: setup.serializedNetwork })
-		}
+		session.dispatch(rebuildCommand(setup.scenario.network, setup.serializedNetwork))
 		refreshUi()
 	}
 

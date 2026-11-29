@@ -5,6 +5,8 @@ import {
 	UNIFORM_ID,
 	type CapacityDistribution,
 	type ConditionsSpec,
+	type NetworkSource,
+	type SerializedNetwork,
 } from 'tallysim'
 import {
 	DEFAULT_RUN_SEED,
@@ -14,6 +16,7 @@ import {
 	buildScenario,
 	buildWorkload,
 	generatorIdOf,
+	rebuildCommand,
 	type LiveRunParams,
 } from './build-scenario.js'
 
@@ -140,6 +143,39 @@ describe('generatorIdOf', () => {
 		expect(SCALE_FREE_ID).toBe('scale-free')
 		expect(CLUSTERED_ID).toBe('clustered')
 		expect(SMALL_WORLD_ID).toBe('small-world')
+	})
+})
+
+describe('rebuildCommand', () => {
+	const serialized: SerializedNetwork = {
+		entityCount: 2,
+		// An unlimited-credit tally: the `null` sentinel is exactly what must reach the `load` command verbatim.
+		tallies: [{ stock: 0, foil: 1, balance: 0, stockCreditLimit: null, foilCreditLimit: null }],
+		meta: { generator: 'test', params: { entityCount: 2 }, seed: 3, formatVersion: 1 },
+	}
+
+	it('re-generates a bare generator recipe (keeps provenance; the serialised bytes are ignored)', () => {
+		const source: NetworkSource = { generator: 'scale-free', params: { entityCount: 50, edgesPerNode: 3 }, capacity: UNLIMITED, seed: 7 }
+		expect(rebuildCommand(source, serialized)).toEqual({
+			cmd: 'generate',
+			generator: 'scale-free',
+			params: { entityCount: 50, edgesPerNode: 3 },
+			capacity: UNLIMITED,
+			seed: 7,
+		})
+	})
+
+	it('loads the serialised network line for a materialized scenario (never sends the materialized network)', () => {
+		const source: NetworkSource = { materialized: { entityCount: 2, tallies: [], meta: { generator: 'test', params: {}, seed: 0, formatVersion: 1 } } }
+		expect(rebuildCommand(source, serialized)).toEqual({ cmd: 'load', network: serialized })
+	})
+
+	it('carries the `null`-sentinel (unlimited-credit) bytes through the load command unchanged', () => {
+		const source: NetworkSource = { materialized: { entityCount: 2, tallies: [], meta: { generator: 'test', params: {}, seed: 0, formatVersion: 1 } } }
+		const command = rebuildCommand(source, serialized)
+		expect(command.cmd).toBe('load')
+		// The null sentinel (Infinity on disk) must survive verbatim — the server's `load` turns it back into Infinity.
+		expect(command.cmd === 'load' && command.network.tallies[0].stockCreditLimit).toBe(null)
 	})
 })
 
