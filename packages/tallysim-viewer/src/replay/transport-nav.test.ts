@@ -63,7 +63,7 @@ describe('phaseSegmentsOf', () => {
 	})
 
 	it('names present stages honestly in equal widths on a zero-span trace (all events at one time)', () => {
-		// The bundled samples emit every event at time 0 — bounds.max <= bounds.min — so fractions would collapse.
+		// A zero-span trace (bounds.max <= bounds.min — e.g. a hand-built or degenerate fixture) collapses the fractions.
 		const zero: TimeBounds = { min: 0, max: 0 }
 		const boundaries: PhaseBoundaries = { searchStart: 0, promiseStart: 0, voteStart: 0, settleTime: 0 }
 		expect(phaseSegmentsOf(boundaries, zero)).toEqual([

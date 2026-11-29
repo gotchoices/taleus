@@ -51,8 +51,19 @@ regenerating, re-inspect each trace against its intended outcome: `commit`/`larg
 
 ### Scenario shape (if you edit `scenarios/*.json`)
 
-Each file is a **bare `SimScenario`** (not a sweep spec): one object with `network`, `workload`, a `consensus`
-block (its *presence* is what drives the sign-and-settle lift the viewer replays), and `consensusSeed`. The
-`--query <i>` index pinned in `regenerate.sh` selects the one drawn query recorded; re-pick it by generating
-with no `--query` and reading the header's `queries[]`/`lifts[]` plus the consensus events (`settled`,
-`promise-signed`, `voter-vote`). See `../../../tallysim/src/cli/trace.ts`.
+Each file is a **bare `SimScenario`** (not a sweep spec): one object with `network`, `workload`, a `conditions`
+block, a `consensus` block (its *presence* is what drives the sign-and-settle lift the viewer replays),
+`conditionsSeed` and `consensusSeed`. The `--query <i>` index pinned in `regenerate.sh` selects the one drawn
+query recorded; re-pick it by generating with no `--query` and reading the header's `queries[]`/`lifts[]` plus
+the consensus events (`settled`, `promise-signed`, `voter-vote`). See `../../../tallysim/src/cli/trace.ts`.
+
+The `conditions` block carries a **constant 200 ms per-link latency** (`{ "latency": { "kind": "constant",
+"value": 200 } }`), so every delivery advances the simulator's virtual clock and each recorded event gets a real,
+non-zero time — that is what makes the payment **visibly unfold** when the viewer plays it (without latency every
+event lands at `time: 0` and the replay is a still image). The latency is **constant**, so it draws no randomness
+and is **kept well under the smallest per-round discovery budget** (round 0 is 2000 ms), which means it changes
+only the timestamps — never which route is found or whether a lift commits/voids. The `conditionsSeed` is a no-op
+for a constant latency (nothing random is drawn) and is present only for convention. **If you change the latency**,
+keep it well under the round budget and re-verify every outcome above — a latency that overruns a round budget can
+silently shift which route is chosen, and one that overruns the ~600 000 ms code lifetime can turn a commit into an
+`expired` void.

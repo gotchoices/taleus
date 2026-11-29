@@ -139,13 +139,15 @@ const SAMPLES: Record<'commit' | 'void' | 'noPath' | 'large', SampleSpec> = {
 }
 
 /**
- * The speed the commit sample autoplays at from its card — the slowest the picker offers (0.25×), a deliberately
- * conservative value. NOTE: the bundled traces currently emit every event at `time: 0` (a synchronous sim with no
- * latency), so their time span is zero and autoplay auto-pauses at once — it is a visible no-op on today's samples.
- * The wiring is still correct and will animate (ux.md's "whole payment in ~20 s") the moment a trace carries real
- * per-event times; the exact multiplier cannot be tuned against zero-span data. See docs/ux.md § First use.
+ * The speed the commit sample autoplays at from its card. The bundled traces now carry real per-event times — each
+ * sample scenario models a constant 200 ms per-link latency (`public/samples/scenarios/*.json`), so the clock
+ * advances and the payment visibly unfolds. The commit trace spans ~2000 ms of modelled time, so this 0.1×
+ * multiplier plays the whole payment over ~20 s (span ÷ speed = 2000 / 0.1 = 20 000 ms), matching ux.md's "whole
+ * payment in about 20 s". 0.1× is below the picker's slowest listed step (0.25×), so the speed `<select>` shows its
+ * default while autoplay runs at this value (see the `autoplaySpeed` doc in `replay/controls.ts`) — intentional. The
+ * other three samples load paused; they only need a non-zero span (which they now have) for scrub/step/Play to move.
  */
-const AUTOPLAY_SPEED = 0.25
+const AUTOPLAY_SPEED = 0.1
 
 /** Create a styled element with an id, in one call. */
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, id?: string): HTMLElementTagNameMap[K] {

@@ -40,8 +40,9 @@ export function prevEventTimeBefore(times: readonly number[], t: number): number
  * The phase-segmented-timeline segments from the named {@link PhaseBoundaries} fields (never the sorted times —
  * so the stage labels stay correct even on a reordered trace; see `phases.ts`). Each present stage spans from its
  * start to the next present stage's start (the last runs to `bounds.max`). On a zero-span trace (every event at
- * the same time — today's bundled samples) the fractions all collapse, so the present stages are laid out in
- * equal widths instead, which still names the stages honestly even though time does not advance.
+ * the same time — a hand-built or degenerate fixture; the bundled samples now carry spread-out times) the fractions
+ * all collapse, so the present stages are laid out in equal widths instead, which still names the stages honestly
+ * even though time does not advance.
  */
 export function phaseSegmentsOf(boundaries: PhaseBoundaries | undefined, bounds: TimeBounds): PhaseSegment[] {
 	if (boundaries === undefined) {

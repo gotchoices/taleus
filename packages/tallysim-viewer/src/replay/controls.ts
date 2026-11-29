@@ -921,9 +921,10 @@ export function mountReplayControls(params: {
 	/**
 	 * Auto-fit once when the head first reaches the search-end — the moment the first plan was found (ux.md § Large
 	 * networks: "runs automatically when a search ends"). Latched (fires once per selection, reset in
-	 * `onSelectionChanged`) so playing through does not re-fit every frame. NOTE: the bundled samples emit every
-	 * event at `time: 0`, so `firstPlanFoundTime()` is 0 and this fires at load (a harmless degenerate fit to the
-	 * fully-reached set); it animates meaningfully only once a trace carries real per-event times.
+	 * `onSelectionChanged`) so playing through does not re-fit every frame. The bundled samples now carry real
+	 * per-event times, so `firstPlanFoundTime()` is non-zero and this fires as the search reaches its first plan
+	 * during playback — the intended animated fit. (A degenerate zero-span trace would fire it at load instead; the
+	 * `undefined` / `currentTime < planTime` guards below keep that harmless.)
 	 */
 	function maybeAutoFitSearchEnd(): void {
 		if (autoFitSearchEndDone) {

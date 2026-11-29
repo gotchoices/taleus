@@ -1,8 +1,8 @@
 import type { TraceEvent } from 'tallynet'
 import { derivePhaseBoundaries, nextPhaseBoundary, phaseBoundaryTimes, prevPhaseBoundary, type PhaseBoundaries } from './phases.js'
 
-// Hand fixtures with real per-event times (the bundled sample traces all emit at time 0 and so cannot
-// exercise stage ordering — the same caveat core/steps.test.ts and core/narration.test.ts note).
+// Hand fixtures with controlled per-event times, so stage ordering is exercised against known boundaries
+// (clearer and more direct than reading a bundled sample trace's spread-out times).
 
 /** A committing run: search (t1) → promise (t10) → vote (t20) → settle (t40), all four ascending. */
 const committingEvents: TraceEvent[] = [

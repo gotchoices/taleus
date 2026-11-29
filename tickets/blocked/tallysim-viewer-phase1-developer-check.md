@@ -9,26 +9,17 @@ parts have only ever been machine-built, never watched by a person. Agents are h
 look. The agent has already generated and bundled the sample payments, so this is a few clicks and a look —
 about 5 minutes.
 
-**Before you start — one known caveat.** The four bundled sample traces currently record *every* event at
-`time: 0` (the simulator that made them is synchronous, so its clock never advances). Because of that,
-**autoplay and the scrub/timeline bar are visible no-ops on this data**: the committed end-state appears all
-at once instead of spreading over ~20 seconds. This is expected and is not a bug in the viewer — it resolves
-itself the moment traces carry real per-event times. Everything else works: the step-by-step `[>]` stepping,
-and every click, inspect and camera check below. So when a step says "watch a sample payment", expect to see
-the finished end-state, not a 20-second animation.
-
 Run it: in a terminal, `yarn workspace tallysim-viewer dev`, then open the address it prints.
 
-1. The page shows three cards. Press **Watch a sample payment**. → A 30-entity network appears with the
-   committed route drawn (teal, then green) and the outcome line reading "Committed…". (The green end-state
-   shows at once — see the caveat above; you are not meant to watch it animate.)
+1. The page shows three cards. Press **Watch a sample payment**. → A 30-entity network appears and, over about
+   20 seconds, the payment **visibly unfolds**: the route colour spreads out hop by hop (teal, then green) and
+   the outcome line settles to "Committed…". You are meant to watch it animate, not see a finished picture.
 
 2. Look at the bottom-left corner of the graph. → A legend is shown whose rows change from hop colours to
    "promised" / "committed" as the payment plays.
 
 3. Press **[|<]** (jump to start), then press **[>]** five times. → One message advances per press, and the
-   narration sentence above the transport buttons changes each time. (Stepping works even though autoplay
-   does not animate on this data.)
+   narration sentence above the transport buttons changes each time.
 
 4. Click any entity on the green path. → The right-hand inspector names it, its role in the payment, and a
    timed list of what happened to it. Click a line in that list. → The timeline jumps to that moment.
@@ -41,13 +32,15 @@ Run it: in a terminal, `yarn workspace tallysim-viewer dev`, then open the addre
 
 7. Press **?**. → An overlay opens listing every control and every colour.
 
-8. Open **Open ▾ ▸ Samples ▸ A payment that is voided**. → The path flashes crimson and clears; step 5 of the
-   task panel reads "Voided".
+8. Open **Open ▾ ▸ Samples ▸ A payment that is voided**, then press **Play**. → The route lights up hop by hop,
+   then flashes **crimson and clears** as the refuser on the path voids it; step 5 of the task panel reads "Voided".
 
-9. Open **Open ▾ ▸ Samples ▸ No path exists**. → The search spread stops; step 2 reads "No path found".
+9. Open **Open ▾ ▸ Samples ▸ No path exists**, then press **Play**. → The search spread ripples outward and then
+   **stops at the depth bound** without reaching the recipient; step 2 reads "No path found".
 
-10. Open **Open ▾ ▸ Samples ▸ 2,000 entities**; press **Play**; then press **Fit to payment** in the toolbar.
-    → The view frames just the coloured part of the network, out of the crowd.
+10. Open **Open ▾ ▸ Samples ▸ 2,000 entities**; press **Play** and watch the coloured route spread out across the
+    crowd; then press **Fit to payment** in the toolbar. → The view frames just the coloured part of the network,
+    out of the crowd.
 
 11. Hover the greyed-out **Long run** tab in the top bar. → A hint appears saying why it is disabled (it needs
     a world with trading).

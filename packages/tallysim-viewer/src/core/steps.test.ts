@@ -8,9 +8,8 @@ import { createTimeline, type ResolveTally } from './timeline.js'
 import { createLiftResolver, indexTrace } from './trace-index.js'
 
 // ── Sample-trace end states (real data) ─────────────────────────────────────────────────────────────
-// The bundled samples emit every event at time 0 (a synchronous sim), so stepping/scrub are no-ops on them;
-// they are used here ONLY for the final end-state. The step-transition sequence is tested with hand fixtures
-// (below) that carry real per-event times.
+// The bundled samples are used here ONLY for the final end-state (the step model seeked to bounds.max). The
+// step-transition sequence is tested with hand fixtures (below) that carry controlled per-event times.
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 
@@ -57,7 +56,9 @@ describe('deriveSteps — sample end states', () => {
 			votes: 'commit 2, no-commit 0',
 			outcomeSpreads: 'settled on 3 of 3 tallies',
 		})
-		expect(model.outcome).toEqual({ outcome: 'committed', text: 'Committed', cost: { entitiesReached: 3, timeToSettle: 0 } })
+		// `timeToSettle` is the commit sample's settle time in modelled ms — it tracks the scenario's constant
+		// per-link latency (200 ms), so a change to that latency updates this value (see public/samples/README.md).
+		expect(model.outcome).toEqual({ outcome: 'committed', text: 'Committed', cost: { entitiesReached: 3, timeToSettle: 2000 } })
 		expect(model.noPath).toBeUndefined()
 	})
 
