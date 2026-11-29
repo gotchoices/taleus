@@ -52,6 +52,11 @@ import { identity, InMemoryLiftJournalStore, InMemoryTally } from './test-harnes
 
 /* ── Shared E2E constants + plumbing (reused by 9.26) ──────────────────────────── */
 
+// NOTE: these are exported for 9.26 to reuse. Importing them from THIS file (`./e2e.test.js`) also
+// re-executes its `describe`/`it`, so the happy path would run a second time inside 9.26's suite. Before
+// 9.26 imports them, lift this block into a non-`.test` helper module (e.g. test-harness.ts) so the
+// shared plumbing carries no test registration. Harmless until that import exists.
+
 export const DATE = '2026-07-13'
 export const EXPIRY = '2026-07-20'
 /** The settlement-anchor key a pledge binds (not a voting referee). The strand never checks it. */
