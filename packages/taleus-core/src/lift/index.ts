@@ -89,6 +89,16 @@ export {
 	type LiftEdgeTerms,
 } from './digest.js'
 export {
+	buildDisputeEvidence,
+	DisputeRecorder,
+	InMemoryDisputeStore,
+	recordDisputeSafely,
+	type DisputeEvidence,
+	type DisputeProofSource,
+	type DisputeStore,
+	type EquivocationProof,
+} from './dispute.js'
+export {
 	applyResolution,
 	buildPledgeRow,
 	edgeInRecord,

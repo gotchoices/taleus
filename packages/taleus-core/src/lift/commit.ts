@@ -51,6 +51,7 @@ import {
 import { fromText, liftTermsDigest, toText, type LiftEdgeTerms } from './digest.js'
 import type { JournalEdge, OriginatorState } from './agent.js'
 import { defaultLiftContractPolicy, type LiftContractPolicy } from './contract-policy.js'
+import { recordDisputeSafely, type DisputeRecorder } from './dispute.js'
 import type { LiftPlan } from './terms.js'
 
 /* ── Per-edge strand port (Quereus PendingLift / Ledger / LiftVoid) ──────────── */
@@ -509,10 +510,13 @@ export class LiftParticipant {
 	private readonly seenDecisions = new Map<string, 'commit' | 'void'>()
 	private readonly log: Logger
 	private readonly policy: LiftContractPolicy
+	/** Optional dispute-file recorder (principle 5). When wired, keeps a per-lift dispute file at resolve time. */
+	private readonly dispute?: DisputeRecorder
 
-	constructor(log: Logger = () => {}, policy: LiftContractPolicy = defaultLiftContractPolicy()) {
+	constructor(log: Logger = () => {}, policy: LiftContractPolicy = defaultLiftContractPolicy(), dispute?: DisputeRecorder) {
 		this.log = log
 		this.policy = policy
+		this.dispute = dispute
 	}
 
 	/** Register an owned edge (this party's pledge on one strand) so inbound records can settle it. */
@@ -532,7 +536,14 @@ export class LiftParticipant {
 	 */
 	ingest = async (record: LiftRecord): Promise<SettleResult> => {
 		const touched = record.edges.map((e) => this.owned.get(e.liftId)).filter((e): e is OwnedEdge => e !== undefined)
-		return applyResolution(record, touched, this.seenDecisions, this.policy, this.log)
+		const result = await applyResolution(record, touched, this.seenDecisions, this.policy, this.log)
+		// Dispute file (principle 5): keep the signed evidence for a lift this party actually settles. A record
+		// relayed past us (no owned edge) is not ours to keep; an unresolved record carries no evidence. Snapshot
+		// AFTER settling, so a proof-store hiccup never changes the settlement already applied above.
+		if (this.dispute !== undefined && touched.length > 0 && record.evidence !== undefined) {
+			await recordDisputeSafely(this.dispute, record.evidence, this.log)
+		}
+		return result
 	}
 }
 
@@ -568,6 +579,8 @@ export interface LiftCommitDeps {
 	policy?: LiftContractPolicy
 	/** Whether the consensus returned a plain void vs a timeout void (for the journal state). */
 	timedOut?: (record: LiftRecord) => boolean
+	/** Optional dispute-file recorder (principle 5). When wired, keeps a per-lift dispute file at resolve time. */
+	dispute?: DisputeRecorder
 }
 
 /**
@@ -581,6 +594,7 @@ export class LiftCommit {
 	private readonly log: Logger
 	private readonly policy: LiftContractPolicy
 	private readonly timedOut: (record: LiftRecord) => boolean
+	private readonly dispute?: DisputeRecorder
 	private readonly seenDecisions = new Map<string, 'commit' | 'void'>()
 
 	constructor(deps: LiftCommitDeps) {
@@ -590,6 +604,7 @@ export class LiftCommit {
 		this.log = deps.log ?? ((): void => {})
 		this.policy = deps.policy ?? defaultLiftContractPolicy()
 		this.timedOut = deps.timedOut ?? ((): boolean => false)
+		this.dispute = deps.dispute
 	}
 
 	/**
@@ -608,6 +623,13 @@ export class LiftCommit {
 
 		const resolved = await this.engine.resolve(record, plan)
 		const result = await applyResolution(resolved, owned, this.seenDecisions, this.policy, this.log)
+
+		// Dispute file (principle 5): keep the signed evidence for the lift we originated — commit OR void, both
+		// are settled outcomes a user may need to prove. Snapshot AFTER settling, so a proof-store hiccup never
+		// changes the settlement already applied above.
+		if (this.dispute !== undefined && resolved.evidence !== undefined) {
+			await recordDisputeSafely(this.dispute, resolved.evidence, this.log)
+		}
 
 		if (result.decision === 'commit') {
 			await this.state.record(plan.liftId, 'committed', journalEdgesOf(plan), plan.referee.key)
