@@ -158,6 +158,31 @@ describe('createServiceSession — found routes + settlement (load diamond)', ()
 		expect(state.payment.outcome).toBe('commit')
 		expect(state.conditions).toBeDefined()
 	})
+
+	it('folds a query(metrics) answer into derived state (query + settled lift)', async () => {
+		const h = makeHarness()
+		h.session.setConnection('connected')
+		h.session.receiveSnapshot(h.world.snapshot())
+
+		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
+		await h.drive(DIAMOND_PAYMENT)
+		await h.drive({ cmd: 'discover' })
+		expect(h.session.state().metrics).toBeUndefined() // not asked yet
+
+		await h.drive({ cmd: 'listPlans' })
+		await h.drive({ cmd: 'proceed', planIndex: 0 })
+		await h.drive({ cmd: 'run' })
+		await h.drive({ cmd: 'query', what: 'metrics' })
+
+		const metrics = h.session.state().metrics
+		expect(metrics?.what).toBe('metrics')
+		expect(metrics?.query).toBeDefined() // discovery ran
+		expect(metrics?.lift?.outcome).toBe('commit') // the lift settled
+
+		// A fresh attempt (startPayment) clears the stale cost reading.
+		await h.drive(DIAMOND_PAYMENT)
+		expect(h.session.state().metrics).toBeUndefined()
+	})
 })
 
 describe('createServiceSession — snapshot paths', () => {

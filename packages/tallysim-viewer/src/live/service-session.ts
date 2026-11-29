@@ -37,6 +37,7 @@ import {
 	type CompiledConditions,
 	type Command,
 	type Issuer,
+	type MetricsAnswer,
 	type Network,
 	type NetworkSource,
 	type PaymentAnswer,
@@ -96,6 +97,8 @@ export interface ServiceSessionState {
 	routeSource: ReplayRouteSource
 	/** The latest payment answer (found / chosen / outcome / reason). */
 	payment: PaymentAnswer
+	/** The latest `query { what: 'metrics' }` answer (the step-5 cost figures), or `undefined` before one is asked. */
+	metrics?: MetricsAnswer
 	/** The found plans, from the latest `listPlans`. */
 	plans: PlanSummary[]
 	/** The active faults (from the snapshot + viewer `injectFault`/`removeFault` applieds). */
@@ -156,6 +159,7 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 	let plans: PlanSummary[] = []
 	let routeInputs: RouteInput[] = []
 	let payment: PaymentAnswer = { what: 'payment', active: false, found: false }
+	let metrics: MetricsAnswer | undefined
 	let faults: SnapshotFault[] = []
 	let activity: ServiceActivity[] = []
 	let stepError: string | undefined
@@ -192,6 +196,7 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 			conditions,
 			routeSource,
 			payment,
+			metrics,
 			plans,
 			faults,
 			activity,
@@ -207,6 +212,7 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 		conditions = undefined
 		plans = []
 		routeInputs = []
+		metrics = undefined
 		stepError = undefined
 		pendingInjects.length = 0
 		pendingRemovals.length = 0
@@ -384,7 +390,7 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 		notify()
 	}
 
-	/** Fold a `query` answer into derived state — the network answer clears "awaiting network"; the payment answer sets it. */
+	/** Fold a `query` answer into derived state — network clears "awaiting network"; payment and metrics just set. */
 	function applyAnswer(result: AppliedResult): void {
 		const answer = result.answer
 		if (answer === undefined) {
@@ -400,6 +406,9 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 		}
 		if (answer.what === 'payment') {
 			payment = answer
+		}
+		if (answer.what === 'metrics') {
+			metrics = answer
 		}
 	}
 

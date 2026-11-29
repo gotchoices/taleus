@@ -139,6 +139,19 @@ export interface ReplayControls {
 	 * (returns an empty, inactive result) on the disabled panel.
 	 */
 	setFilter(criteria: FilterCriteria): FilterResult
+	/**
+	 * Isolate one discovery found-plan route on the graph by its index into the latest `listPlans` answer, or clear
+	 * the isolate with `undefined`. This is the **discovery** branch `currentIsolate()` already reads (via
+	 * `routeSource.routesForSession`) — dormant on a loaded trace because nothing calls it there, but live for a
+	 * route source such as the live-service adapter's `routeSource`. Selecting a route (`index !== undefined`) fits
+	 * the camera to it, mirroring `toggleLiftIsolate`'s select behaviour; clearing it (`undefined`) leaves the camera
+	 * where it is. No-op on the disabled panel.
+	 *
+	 * No separate non-committal hover preview (`previewRoute`) is offered — click-to-select via this one method is
+	 * enough for the live consumer; add `previewRoute(index | undefined)` (same effect, no fit) here and on the
+	 * disabled panel if a later ticket wants hover highlighting.
+	 */
+	isolateRoute(index: number | undefined): void
 	/** Stop the rAF loop, clear the graph overlay, and remove the panel + bottom-bar DOM. Idempotent. */
 	destroy(): void
 }
@@ -434,6 +447,7 @@ export function mountDisabledReplayControls(
 		setFilter(): FilterResult {
 			return { hiddenNodes: new Set(), hiddenEdges: new Set(), shownNodeCount: 0, totalNodeCount: 0, active: false }
 		},
+		isolateRoute(): void {},
 		destroy(): void {
 			hint.remove()
 			bottomWrap.remove()
@@ -751,8 +765,9 @@ export function mountReplayControls(params: {
 			const lift = index.liftFor(selected)
 			return lift !== undefined ? liftIsolate(lift) : undefined
 		}
-		// A discovery found-plan isolate (needs a route source + de-anonymisation) — retained for a live-run source;
-		// no step-panel control sets `isolatedRoute` today, so this stays dormant on a loaded trace.
+		// A discovery found-plan isolate (needs a route source + de-anonymisation): set via the public `isolateRoute`
+		// method, which a live-run consumer drives; no step-panel control calls it, so this stays dormant on a
+		// loaded trace (there is no route source for a loaded trace's discovery phase).
 		if (isolatedRoute === undefined) {
 			return undefined
 		}
@@ -1667,6 +1682,16 @@ export function mountReplayControls(params: {
 			// Return the pure result so the shell's count chip updates without re-deriving. shownNodeCount/totalNodeCount
 			// count ENTITIES passing the filter, ignoring Focus — so the chip reads "entities shown / entities total".
 			return applyFilter({ entities: filterEntities, tallies: filterTallies, criteria })
+		},
+		isolateRoute(index: number | undefined): void {
+			isolatedRoute = index
+			lastStepSignature = '' // force the active-state class to repaint
+			renderFrame()
+			// Selecting a route auto-fits to it (mirrors `toggleLiftIsolate`'s select behaviour); clearing it leaves
+			// the camera where it is.
+			if (index !== undefined) {
+				view.fitToNodes(touchedNodeKeys())
+			}
 		},
 		destroy(): void {
 			stopLoop()
