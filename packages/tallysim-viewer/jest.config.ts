@@ -15,6 +15,7 @@ const jestConfig: JestConfigWithTsJest = {
 		'^(\\.{1,2}/.*)\\.js$': '$1',
 	},
 	testEnvironment: 'node',
+	setupFiles: ['<rootDir>/jest.setup.ts'],
 	verbose: true,
 	testMatch: ['<rootDir>/src/**/*.test.ts'],
 }
