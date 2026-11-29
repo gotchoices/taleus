@@ -712,13 +712,23 @@ export class Participant<TTerms, TPayload> {
 
 /**
  * Return a new plan with `match` prepended as a member (the return-trip step). Rejects a match whose
- * member is not a participant, or whose `dependsOn` contains a participant. A dependent naming the match's
- * own member (a SELF-nomination — a node voting its own leg, e.g. the `well-known` hub nominating itself
- * while on the route) folds its roles into the prepended member (→ `[P,V]`, the same shape the `selfVotes`
- * knob produces), never a duplicate member. Other dependents already present are "upgraded" with any
- * physical/secret this match supplies; those not yet present are appended. The engine keeps this internal
- * rather than exposing it as a hook (see {@link DiscoveryHooks.annotateReturn}, which runs *before* it).
- * Ported from ChipNet's `prependMatch`.
+ * member is not a participant, or whose `dependsOn` contains a participant.
+ *
+ * **Invariant: a route participant appears exactly once, as a single `[P,…]` member**, regardless of who
+ * nominates it or in what order. Two foldings uphold it, both producing the `[P,V]` shape the `selfVotes`
+ * knob yields directly:
+ *
+ * - A dependent naming the match's OWN member is a SELF-nomination (a node voting its own leg, e.g. the
+ *   `well-known` hub nominating itself while on the route): its roles fold into the prepended member, never
+ *   a second member with the same key.
+ * - An earlier copy of the match's own member already on the plan — the stray `[V]` a DOWNSTREAM nominator's
+ *   `missing` branch appended before this (UPSTREAM) member had prepended itself, e.g. the originator
+ *   nominated by a later route node, or a `well-known` hub that IS the originator — folds into the prepended
+ *   member too, and is dropped from the scan, so it is not re-emitted.
+ *
+ * Other dependents already present are "upgraded" with any physical/secret this match supplies; those not
+ * yet present are appended. The engine keeps this internal rather than exposing it as a hook (see
+ * {@link DiscoveryHooks.annotateReturn}, which runs *before* it). Ported from ChipNet's `prependMatch`.
  */
 export function prependMatch<TTerms, TPayload>(plan: Plan<TTerms, TPayload>, match: Match): Plan<TTerms, TPayload> {
 	if (!match.member.types.includes(MemberTypes.participant)) {
@@ -738,9 +748,30 @@ export function prependMatch<TTerms, TPayload>(plan: Plan<TTerms, TPayload>, mat
 	const selfNominations = match.dependsOn?.filter((dependent) => addressesMatch(dependent.address, match.member.address)) ?? []
 	const otherDependents = match.dependsOn?.filter((dependent) => !addressesMatch(dependent.address, match.member.address)) ?? []
 
-	const selfTypes = selfNominations.reduce((types, dependent) => unionMemberTypes(types, dependent.types), match.member.types)
-	const selfPhysical = match.member.physical ?? selfNominations.find((dependent) => dependent.physical)?.physical
-	const selfSecret = match.member.secret ?? selfNominations.find((dependent) => dependent.secret)?.secret
+	let selfTypes = selfNominations.reduce((types, dependent) => unionMemberTypes(types, dependent.types), match.member.types)
+	let selfPhysical = match.member.physical ?? selfNominations.find((dependent) => dependent.physical)?.physical
+	let selfSecret = match.member.secret ?? selfNominations.find((dependent) => dependent.secret)?.secret
+
+	// A member sharing the matched member's OWN address may ALREADY be in `plan.members`: it was appended as a
+	// stray `[V]` by the `missing` branch of a DOWNSTREAM nominator's prepend, because the matched member is
+	// UPSTREAM of that nominator on the route and had not prepended itself yet. The canonical case is the
+	// originator nominated by a later route node (the originator prepends itself LAST), or the `well-known`
+	// hub being the originator. Fold that earlier copy into the member we are about to prepend — union its
+	// roles (member's own first, then the folded `[V]` ⇒ `[P,V]`), inherit any physical/secret — and drop it
+	// from the list the `upgraded`/`missing` scan runs over (`remaining`), so the matched participant surfaces
+	// exactly ONCE as a single `[P,…]` member. This is the symmetric counterpart of the self-nomination fold
+	// above (an upstream nominee of the member rather than the member's own vote); `priorSelf` can never be in
+	// `otherDependents` (that list excludes `match.member.address`), so there is no double-processing.
+	const priorSelf = plan.members.find((member) => addressesMatch(member.address, match.member.address))
+	if (priorSelf) {
+		selfTypes = unionMemberTypes(selfTypes, priorSelf.types)
+		selfPhysical = selfPhysical ?? priorSelf.physical
+		selfSecret = selfSecret ?? priorSelf.secret
+	}
+	const remaining = priorSelf
+		? plan.members.filter((member) => !addressesMatch(member.address, match.member.address))
+		: plan.members
+
 	// A self-reference is dropped from `dependsOn` (a member depending on itself is meaningless and consensus
 	// never reads `dependsOn`); the field is kept byte-identical for the no-self-nomination case (where
 	// `otherDependents === match.dependsOn` and the physical/secret spreads re-add the member's own values).
@@ -752,7 +783,7 @@ export function prependMatch<TTerms, TPayload>(plan: Plan<TTerms, TPayload>, mat
 		...(otherDependents.length ? { dependsOn: otherDependents.map((dependent) => dependent.address) } : {}),
 	}
 
-	const upgraded: DependentMember[] = plan.members.map((member) => {
+	const upgraded: DependentMember[] = remaining.map((member) => {
 		const dependent = otherDependents.find((candidate) => addressesMatch(member.address, candidate.address))
 		if (!dependent) {
 			return member // not named by this match — pass through byte-identical
@@ -771,18 +802,14 @@ export function prependMatch<TTerms, TPayload>(plan: Plan<TTerms, TPayload>, mat
 		return result
 	})
 
-	// A dependent already in `plan.members` took the `upgraded` branch above (its roles unioned); only
-	// dependents NOT yet present land here as fresh members. The match's OWN member is prepended as
-	// `asDependent`, and a self-nomination of it is folded there (above) and excluded from `otherDependents`,
-	// so it never reaches here — closing the duplicate it used to create. A nominee downstream of (or at) the
-	// nominator is already folded in, so it upgrades rather than duplicating. NOTE: a nominee that is on-path
-	// but UPSTREAM of its nominator (e.g. a node other than the originator nominating the originator, which
-	// prepends itself last) is not yet in `plan.members` when this folds, so it would be appended here AND
-	// again when it prepends its own self — two members sharing a key, which `NoDuplicateMembers` then rejects
-	// loudly at mint/update. Realistic nominations are off-path referees, self, or downstream members, so this
-	// is not reachable today; if upstream on-path nomination ever becomes a case, dedupe `missing` against the
-	// self-prepend key here.
-	const missing = otherDependents.filter((dependent) => !plan.members.some((member) => addressesMatch(member.address, dependent.address)))
+	// A dependent already in `remaining` took the `upgraded` branch above (its roles unioned); only dependents
+	// NOT yet present land here as fresh members. The match's OWN member is prepended as `asDependent`: a
+	// self-nomination of it is folded there (above) and excluded from `otherDependents`, and an earlier
+	// UPSTREAM copy of it (the stray `[V]` a downstream nominator's `missing` branch appended before this
+	// member prepended itself — the originator case) is folded via `priorSelf` and removed from `remaining`.
+	// So the matched member never duplicates here, whoever nominated it and in whatever order. A nominee
+	// downstream of (or at) the nominator is already present, so it upgrades rather than duplicating.
+	const missing = otherDependents.filter((dependent) => !remaining.some((member) => addressesMatch(member.address, dependent.address)))
 
 	return { ...plan, members: [asDependent, ...upgraded, ...missing] }
 }

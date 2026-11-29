@@ -29,7 +29,7 @@ TallyNet was developed and measured on its own first, with a simulator stand-in 
 - [x] Viewer: graph view, trace replay, live runs, sweep charts, consensus animation, camera controls, voter-set view
 - [x] Functional spec (`packages/tallysim/docs/spec.md`) and viewer UX spec (`packages/tallysim-viewer/docs/ux.md`, `feat-tallysim-viewer-ux-spec`)
 - [x] Fix the on-route well-known voter crash — a hub that nominates ITSELF on-route now folds to one `[P,V]` member instead of a duplicate (`bug-well-known-on-route-voter-duplicate`)
-- [ ] Fix the remaining upstream variant: when the well-known hub is the originator (or any node upstream of a nominator on its route) the hub is still minted twice and the record throws `Duplicate member entry in topology` (`bug-well-known-upstream-hub-voter-duplicate`)
+- [x] Fix the remaining upstream variant: when the well-known hub is the originator (or any node upstream of a nominator on its route) the hub folds to one `[P,V]` member instead of being minted twice and throwing `Duplicate member entry in topology` (`bug-well-known-upstream-hub-voter-duplicate`)
 - [ ] Viewer UX phase 1: layout, samples, legend, inspector, transport; recorded runs (`tallysim-viewer-ux-phase1`); developer click-through after
 - [ ] Simulation service: one command set; MCP, CLI and viewer clients; headless agent end-to-end tests; scheduler and event-order seams (`tallysim-service`)
 - [ ] Viewer UX phase 3: large networks, focus, filter, lens (`tallysim-viewer-ux-phase3`)

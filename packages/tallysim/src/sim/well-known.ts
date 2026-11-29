@@ -107,9 +107,12 @@ export function makeNomineesFor(
 	// high-degree hub as a `[V]` referee: OFF the route it folds as its own separate `[V]` member; ON the route
 	// `prependMatch` unions it to one `[P,V]` member (the on-path composition gap is closed), so the vote is
 	// dropped neither way. When the hub IS the nominating node (an on-route hub nominating ITSELF), that is a
-	// self-nomination `prependMatch` now folds into the hub's own `[P,V]` member too — not a duplicate member
-	// (the bug `tallynet`'s NoDuplicateMembers used to throw on). An off-route hub still makes the cleanest
-	// third-party voter.
+	// self-nomination `prependMatch` now folds into the hub's own `[P,V]` member. And when a node nominates an
+	// on-route hub that sits EARLIER on the route than itself — most notably the originator/payer, which every
+	// node nominates when the payer is the busiest hub — `prependMatch` folds that upstream hub into its own
+	// `[P,V]` member too (the hub prepends itself last and absorbs the earlier stray copy). All three cases
+	// yield ONE member, never a duplicate (the bug `tallynet`'s NoDuplicateMembers used to throw on). An
+	// off-route hub still makes the cleanest third-party voter.
 	switch (policy) {
 		case 'self': {
 			return () => []

@@ -368,6 +368,40 @@ describe('voter harness — referee nomination folds a well-known hub into the d
 		expect(result?.outcome).toBe('commit')
 		expect(result?.route).toEqual([0, 1, 2])
 	})
+
+	it("the well-known hub is the ORIGINATOR (upstream of its nominators) and still folds to ONE [P,V] — lift commits", async () => {
+		// The symmetric twin of the self-nomination case above, now the busiest hub is the PAYER. In a diamond
+		// every node has degree 2, so the "ties → lowest id" rule makes node 0 the single well-known hub — and
+		// node 0 is the originator. With the `well-known` policy every node nominates node 0, so on the route
+		// 0—1—3 the middle hop (node 1) nominates node 0, which is UPSTREAM of it (the originator prepends itself
+		// LAST). Before the fix node 0 was appended as a stray `[V]` by node 1's `missing` branch and then again
+		// as `[P]` when it prepended itself — two members sharing node 0's key, so `mintRecord`/`update` threw
+		// `Duplicate member entry in topology` and aborted the whole sweep. Now node 0's self-prepend folds that
+		// earlier stray copy in (the `priorSelf` fold): ONE `[P,V]` member, no duplicate, and the lift commits.
+		const network = diamond() // all degrees 2 ⇒ ties → lowest id ⇒ node 0 is the hub, and node 0 is the payer
+		const trusted = trustedVotersForNetwork(network, 0.25) // round(0.25 · 4) = 1 → the top hub = {0}
+		expect(trusted.trustedVotersFor(0)).toEqual(new Set([0]))
+		expect(trusted.hubFor(0)).toBe(0) // the hub IS the originator — the premise of this case
+		const nomineesFor = makeNomineesFor(trusted.hubFor, 'well-known') // every node nominates node 0 (the payer)
+		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, {
+			identitySeed: IDENTITY_SEED,
+			nomineesFor,
+			scorePlanFor: (id) => voterAwareScorePlan(trusted.trustedVotersFor(id)),
+		})
+		const q: QuerySpec = { from: 0, to: 3, amount: 5, depth: 3 }
+		const outcome = await runQuery(sim, q)
+		expect(outcome.found).toBe(true)
+
+		const plan = outcome.plans[0]
+		const hub = plan.members.filter((m) => m.address.key === '0')
+		expect(hub).toHaveLength(1) // ONE member for the originator hub — the upstream nomination left no stray duplicate
+		expect(hub[0].types.includes(PART)).toBe(true)
+		expect(hub[0].types.includes(VOTER)).toBe(true) // route `[P]` + its nominators' `[V]` ⇒ one `[P,V]`
+		expect(refereeCount(plan)).toBe(0) // folded into its participant member, not a separate `[V]`-only referee
+
+		const result = await runLiftForOutcome(sim, network, outcome, q) // did NOT throw "Duplicate member entry in topology"
+		expect(result?.outcome).toBe('commit')
+	})
 })
 
 describe('voter harness — the payer vets the voter set at discovery', () => {
