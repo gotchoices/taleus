@@ -470,7 +470,7 @@ Tags: **[now]** builds on today's traces and in-browser engine. **[sim: X]** nee
 1. Forward step past the newest event runs the world one message.
 2. Inject or remove a fault at the current step; replay from its marker; fault list and timeline markers.
 3. The remaining behaviours (stop relaying, vanish until after the deadline, sign both ways, forged records, flooding, false capacity).
-4. Harm by hop distance in step 5 for faults injected **mid-run** (the before-Search / before-Proceed fault subset already shows it in phase 2, measured as route members by hop plus the settlement shortfall).
+4. Harm by hop distance in step 5 for faults injected **mid-run** (the before-Search / before-Proceed fault subset already shows it in phase 2, measured as route members by hop plus the outcome-aware divergence count — members whose settled state diverged from the lift's overall outcome, not a raw completion shortfall).
 5. Off-path voters drawn with nominator links (needs them in the lift data).
 
 ### Phase 6: long run [sim: long-run trading]

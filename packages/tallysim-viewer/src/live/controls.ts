@@ -1174,16 +1174,24 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	 * outcome — a member whose settled state diverged from the lift's overall outcome beyond the fault's direct
 	 * reach. `harm.harmed` is 0 under correct behaviour for all three outcomes (see {@link harmByHop}).
 	 */
+	// NOTE: this outcome→copy selection is browser-only (jest never renders it), so a wrong line is a silent lie
+	// the way the pre-fix void branch was. If this grows a fourth case or the gating gets subtler, lift the pure
+	// decision (outcome + harm → which lines) into core/outcome-detail.ts where it can be unit-tested.
 	function appendContainmentVerdict(outcome: HarmByHopInput['outcome'], harm: HarmByHop): void {
 		switch (outcome) {
 			case 'void': {
-				// A clean void is an abort, not harm: every hold is released and no ledger moved. A TORN void (some
-				// member committed despite the overall void — broken atomicity) does move a ledger, so the "no ledger
-				// moved" line would be a lie there: show the ✗ divergence line instead, never both.
-				if (harm.contained) {
+				// A clean void is an abort, not harm: every hold is released and no ledger moved. A TORN void (any
+				// member committed despite the overall void — broken atomicity) DID move a ledger, so the "no ledger
+				// moved" line would be a lie there whether or not the tear stayed within the fault's direct reach.
+				// Gate the success line on `harmed === 0` (no member committed at all), NOT on `contained` (no member
+				// committed BEYOND hop 1) — a byzantine torn void lands its committed member at hop ≤ 1 (principle 5),
+				// so it is `contained` yet still moved a ledger. On a torn void report the divergence + containment
+				// honestly, mirroring the commit branch.
+				if (harm.harmed === 0) {
 					stepArea.append(noteLine('✓ Aborted — every hold released; no ledger moved.'))
 				} else {
-					stepArea.append(noteLine(`✗ ${harm.harmed} member(s) committed despite the void, beyond the fault's direct partners (hop 2+).`))
+					stepArea.append(costRow('committed despite the void', String(harm.harmed)))
+					stepArea.append(noteLine(`${harm.contained ? '✓' : '✗'} no divergence beyond the fault's direct partners (hop 2+)`))
 				}
 				break
 			}
