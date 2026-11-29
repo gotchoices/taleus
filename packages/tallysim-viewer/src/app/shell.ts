@@ -158,6 +158,9 @@ const SAMPLES: Record<'commit' | 'void' | 'noPath' | 'large', SampleSpec> = {
  */
 const AUTOPLAY_SPEED = 0.1
 
+// NOTE: the second arg becomes `node.id`, never a class. A CSS rule in styles.ts targeting an `el(tag, 'name')`
+// element must use the id selector `#name`, not `.name` — a `.name` rule silently matches nothing (this already
+// bit the help overlay and the start card). Elements that need a class set it explicitly via `.className =`.
 /** Create a styled element with an id, in one call. */
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, id?: string): HTMLElementTagNameMap[K] {
 	const node = document.createElement(tag)
