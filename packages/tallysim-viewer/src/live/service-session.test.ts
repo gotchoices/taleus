@@ -236,6 +236,41 @@ describe('createServiceSession — faults, errors, disconnect', () => {
 		expect(h.session.state().stepError).toBeDefined()
 	})
 
+	it('clears a stale step error once the viewer issues a new command', async () => {
+		const h = makeHarness()
+		h.session.setConnection('connected')
+		h.session.receiveSnapshot(h.world.snapshot())
+		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
+		await h.drive(DIAMOND_PAYMENT)
+		await h.drive({ cmd: 'proceed' }) // doomed: no discover yet
+		expect(h.session.state().stepError).toBeDefined()
+
+		// A new viewer action clears the stale error; the now-valid flow leaves it clear through to commit.
+		await h.drive({ cmd: 'discover' })
+		await h.drive({ cmd: 'proceed', planIndex: 0 })
+		expect(h.session.state().stepError).toBeUndefined()
+	})
+
+	it('a failed viewer inject does not desync later faults (the provenance FIFO stays aligned)', async () => {
+		const h = makeHarness()
+		h.session.setConnection('connected')
+		h.session.receiveSnapshot(h.world.snapshot())
+		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
+		await h.drive(DIAMOND_PAYMENT)
+		await h.drive({ cmd: 'discover' })
+
+		// A doomed inject (entity out of range) comes back ok:false — its pending provenance must be unwound.
+		await h.drive({ cmd: 'injectFault', target: { entity: 99 }, kind: 'offline', fromTime: 0 })
+		expect(h.session.state().stepError).toBeDefined()
+		expect(h.session.state().faults).toEqual([])
+
+		// The next good inject must record ITS OWN target (entity 1), not inherit the stale failed one (entity 99).
+		await h.drive({ cmd: 'injectFault', target: { entity: 1 }, kind: 'offline', fromTime: 0 })
+		const faults = h.session.state().faults
+		expect(faults).toHaveLength(1)
+		expect(faults[0]).toMatchObject({ target: { entity: 1 }, kind: 'offline' })
+	})
+
 	it('tolerates a mid-run disconnect (surfaces the state, does not throw)', async () => {
 		const h = makeHarness()
 		h.session.setConnection('connected')

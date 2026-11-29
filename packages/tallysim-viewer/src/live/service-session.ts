@@ -293,10 +293,19 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 	}
 
 	function receiveApplied(result: AppliedResult): void {
-		activity.push({ seq: result.seq, issuer: result.issuer, cmd: result.cmd })
+		activity = [...activity, { seq: result.seq, issuer: result.issuer, cmd: result.cmd }]
 		if (!result.ok) {
 			// A schema-valid but doomed command (proceed-before-discover, a bad route) — a step error, never a hang.
 			stepError = result.error
+			// A doomed viewer inject/remove still consumed its dispatch slot: unwind the paired provenance so the FIFO
+			// stays aligned with the applied stream — a later success must not inherit this failed command's target/id.
+			if (result.issuer === 'viewer') {
+				if (result.cmd === 'injectFault') {
+					pendingInjects.shift()
+				} else if (result.cmd === 'removeFault') {
+					pendingRemovals.shift()
+				}
+			}
 			notify()
 			return
 		}
@@ -304,6 +313,9 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 			case 'generate':
 			case 'load': {
 				// The applied carries only `setup` counts (generate) / nothing (load) — ask for the network before drawing.
+				// NOTE: this network re-query (and the proceed payment re-query below) fire only for a VIEWER-issued
+				// command — the adapter assumes a viewer-driven session (8.43). A non-viewer (agent/cli) generate/load/
+				// proceed mid-session will NOT refresh this viewer's network/payment until the next snapshot/reconnect.
 				if (result.issuer === 'viewer') {
 					awaitingNetwork = true
 					options.send({ cmd: 'query', what: 'network' })
@@ -342,6 +354,10 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 				break
 			}
 			case 'injectFault': {
+				// NOTE: a successful inject/remove makes the service re-run the attempt (a NEW trace, usually the same
+				// sessionCode), but the already-built index/deanon/routes are NOT reset here — 8.44 (live faults) owns the
+				// re-run reset + resync (re-issue run/discover/listPlans) so a post-fault `run` rebuilds the timeline
+				// rather than `addAll`-ing the fresh events on top of the stale ones under the same sessionCode.
 				// Pair the returned id with the earliest pending viewer inject; an agent/cli inject carries no
 				// provenance here, so it is reflected only on the next snapshot (reconnect/attach).
 				if (result.issuer === 'viewer' && result.faultId !== undefined) {
@@ -402,6 +418,9 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 	// ── Dispatch (provenance capture, then send) ──
 
 	function dispatch(command: Command): void {
+		// A new user action clears any stale step error from a prior doomed command (a doomed command re-sets it in
+		// receiveApplied). Auto-issued queries go through options.send directly, never here, so they never clear it.
+		stepError = undefined
 		switch (command.cmd) {
 			case 'generate': {
 				generateSource = { generator: command.generator, params: command.params, capacity: command.capacity, seed: command.seed }
