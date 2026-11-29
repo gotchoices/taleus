@@ -8,6 +8,7 @@
 
 import { buildOverlay, hopRampIndex, VOID_FLASH_MS } from './paint.js'
 import type { OverlayEdgeStyle, OverlayNodeStyle, ReplayOverlay } from './paint.js'
+import { drawRank } from '../core/draw-order.js'
 import { lightPalette } from '../app/theme.js'
 import type { ActiveSet, ConsensusState } from '../core/timeline.js'
 import type { HopModel } from '../core/hops.js'
@@ -73,6 +74,8 @@ describe('buildOverlay — hop fill (colourBy: hops)', () => {
 		expect(overlay.nodes.get('0')?.color).toBe(lightPalette.hopScale[0])
 		expect(overlay.nodes.get('4')?.color).toBe(lightPalette.hopScale[1]) // hop 2 → step 1
 		expect(overlay.nodes.get('9')?.color).toBe(lightPalette.hopScale[5]) // hop 6 → clamp to step 5
+		// A hop-filled node rises to the searched rank so it draws above the resting/dimmed crowd.
+		expect(overlay.nodes.get('0')?.zIndex).toBe(drawRank('searched'))
 		expect(overlay.dim).toBeUndefined()
 	})
 
@@ -131,10 +134,10 @@ describe('buildOverlay — hop fill (colourBy: hops)', () => {
 			hops: hops([], [[5, 3]]), // tally 5 asked at hop 3 → step 2
 		})
 		expect(overlay.edges.get('T5')?.color).toBe(lightPalette.hopScale[2])
-		expect(overlay.edges.get('T5')?.zIndex).toBe(1)
+		expect(overlay.edges.get('T5')?.zIndex).toBe(drawRank('searched'))
 		// The unsearched lit edge rises above un-lit ones but carries no hop colour (rests neutral).
 		expect(overlay.edges.get('T8')?.color).toBeUndefined()
-		expect(overlay.edges.get('T8')?.zIndex).toBe(1)
+		expect(overlay.edges.get('T8')?.zIndex).toBe(drawRank('searched'))
 	})
 
 	test('pruned edges fade and carry the reason, overriding the hop colour on the same tally', () => {
@@ -151,7 +154,7 @@ describe('buildOverlay — hop fill (colourBy: hops)', () => {
 		})
 		expect(overlay.edges.get('T2')?.color).toBe(lightPalette.pruned)
 		expect(overlay.edges.get('T2')?.note).toBe('pruned: cycle')
-		expect(overlay.edges.get('T2')?.zIndex).toBe(0)
+		expect(overlay.edges.get('T2')?.zIndex).toBe(drawRank('pruned'))
 	})
 })
 
@@ -239,6 +242,8 @@ describe('buildOverlay — role rings', () => {
 		expect(overlay.nodes.get('9')?.ring).toBe('recipient')
 		expect(overlay.nodes.get('3')?.ring).toBe('offline')
 		expect(overlay.nodes.get('4')?.ring).toBe('slow')
+		// A roled-but-unfilled node still rises to the searched rank so its ring draws above the resting crowd.
+		expect(overlay.nodes.get('0')?.zIndex).toBe(drawRank('searched'))
 	})
 
 	test('a voter ring emits for a participant voter, and a fault ring for an equivocator', () => {
@@ -371,7 +376,9 @@ describe('buildOverlay — isolate', () => {
 		expect([...overlay.nodes.keys()].sort()).toEqual(['0', '1', '2'])
 		expect([...overlay.edges.keys()].sort()).toEqual(['T3', 'T4'])
 		expect(overlay.nodes.get('0')?.color).toBe(lightPalette.found)
+		expect(overlay.nodes.get('0')?.zIndex).toBe(drawRank('settled')) // the isolated route sits in the top settled tier
 		expect(overlay.edges.get('T3')?.color).toBe(lightPalette.found)
+		expect(overlay.edges.get('T3')?.zIndex).toBe(drawRank('settled'))
 		expect(overlay.dim).toEqual({ node: lightPalette.dimmed, edge: lightPalette.dimmed })
 		// Node 9 (lit, asleep, payer, equivocator) is not keyed at all — it dims with everything else.
 		expect(overlay.nodes.has('9')).toBe(false)
@@ -421,9 +428,10 @@ describe('buildOverlay — consensus / payment-state layer', () => {
 		for (const key of ['T0', 'T1']) {
 			expect(overlay.edges.get(key)?.color).toBe(lightPalette.committed)
 			expect(overlay.edges.get(key)?.size).toBe(6)
-			expect(overlay.edges.get(key)?.zIndex).toBe(3)
+			expect(overlay.edges.get(key)?.zIndex).toBe(drawRank('settled'))
 		}
 		expect(overlay.nodes.get('0')?.color).toBe(lightPalette.committed)
+		expect(overlay.nodes.get('0')?.zIndex).toBe(drawRank('settled')) // a settled node draws in the top settled tier
 		expect(overlay.nodes.get('2')?.color).toBe(lightPalette.committed)
 	})
 
@@ -450,9 +458,10 @@ describe('buildOverlay — consensus / payment-state layer', () => {
 		})
 		const overlay = buildOverlay({ ...base, consensus, currentTime: 1000 })
 		expect(overlay.edges.get('T0')?.color).toBe(lightPalette.promised)
-		expect(overlay.edges.get('T0')?.zIndex).toBe(2)
+		expect(overlay.edges.get('T0')?.zIndex).toBe(drawRank('promised'))
 		expect(overlay.edges.get('T0')?.size).toBeUndefined()
 		expect(overlay.nodes.get('1')?.color).toBe(lightPalette.promised)
+		expect(overlay.nodes.get('1')?.zIndex).toBe(drawRank('promised')) // a promise in flight rises to the promised rank
 	})
 
 	test('an in-flight vote previews differently for commit-pending (C) vs no-commit (NC)', () => {

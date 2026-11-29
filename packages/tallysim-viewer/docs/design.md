@@ -268,8 +268,16 @@ of `core/focus.ts` / `core/filter.ts`); only the raw sigma thresholds live in `r
   Focus/Filter folds preserve it. At `near`, `head: 'arrow'` and the log-normalised `edgeBaseVisual` thickness are
   restored. **Untouched-alpha source (documented, single):** a resting untouched tally recedes via
   `withAlpha(tallyResting, …)`; a tally a Focus/Filter fold already **dimmed** (`color === palette.dimmed`) keeps
-  that recessive dim colour and is only *thinned*, so a dimmed untouched tally stays faintly visible (never
-  double-applied into invisibility) and the network's shape still reads.
+  that recessive dim colour and is only *thinned* (at the hairline band, now also faded — `withAlpha(dimmed, …)`),
+  so a dimmed untouched tally stays faintly visible (never double-applied into invisibility) and the network's
+  shape still reads.
+- **Translucent crowd at every band.** Beyond the zoomed-out hairline, both reducers recede the **resting and
+  dimmed** crowd to `withAlpha(…, RECESSIVE_ALPHA)` (≈ 0.4) at the `near` band too — but **only while a payment
+  overlay is active** (a loaded trace; `overlay !== undefined`). With no trace the crowd stays fully opaque, as
+  before. This makes the coloured route read *through* a dense network at any zoom, not only when zoomed out. Nodes
+  recede at every band (there is no node hairline); edges recede at `near` and collapse to the faded hairline below
+  it. A node's role ring/badge is drawn **opaque** over the receded dot by `marks.ts`, so an important entity stays
+  clearly marked even as its fill recedes. Hovered/selected/picked items and anything the payment touched are exempt.
 - **Role rings (marks).** `marks.ts` gates a ring on `labelRenderedSizeThreshold` in lock-step with labels, **except**
   an important node — whose ring (payer / recipient / voter) persists at any zoom, so a payer's ring is never lost
   in a zoomed-out crowd. It reads the same `overlay.important` set and calls `isImportantNode`. Off-viewport culling
@@ -516,14 +524,23 @@ change its fill.
 
 ### Overlay + palette (how the paint reaches the screen)
 
-`paint.ts` emits a plain `ReplayOverlay` — `{ nodes: Map<nodeKey,{color?,size?,ring?,badges?,hidden?}>, edges:
-Map<edgeKey,{color?,size?,zIndex?,hidden?,note?}>, dim? }` — with **no** sigma import, keyed by the one
-documented conventions (`edgeKeyForTally`, `entityName`). `render.ts` gains `setReplayOverlay(overlay)`; its
-node/edge reducers compose three layers in order: the resting capacity/neutral style, then the overlay (the keyed
-style, or the `dim` colour for everything outside a selected route), then the built-in hover/selection accent,
-which **wins on top**. A `hidden` node/edge returns `visibility: 'hidden'` (sigma's default programs cull it),
-except a hovered/searched one — the accent forces it visible, so hovering a Focus-hidden item reveals it. The
-overlay is a separate channel from sigma's `isHovered`/`isHighlighted` state, so the two never collide.
+`paint.ts` emits a plain `ReplayOverlay` — `{ nodes: Map<nodeKey,{color?,size?,zIndex?,ring?,badges?,hidden?}>,
+edges: Map<edgeKey,{color?,size?,zIndex?,hidden?,note?}>, dim? }` — with **no** sigma import, keyed by the one
+documented conventions (`edgeKeyForTally`, `entityName`). `OverlayNodeStyle` now carries a `zIndex` (mirroring
+`OverlayEdgeStyle`): both the node and the edge z come from the **one pure `core/draw-order.ts` rank**
+(`drawRank(category)`), whose ordering is `dimmed < resting < pruned < searched < promised < settled < lit` —
+higher draws later, so an active route always paints above the resting/dimmed crowd. sigma 4 honours a node
+reducer's `zIndex` exactly as it honours an edge's, so returning it reorders correctly on refresh. `render.ts`
+gains `setReplayOverlay(overlay)`; its node/edge reducers compose three layers in order: the resting
+capacity/neutral style (at the `resting` rank), then the overlay (the keyed style + its rank, or the `dim` colour
+at the `dimmed` rank for everything outside a selected route), then the built-in hover/selection accent (at the
+`lit` rank), which **wins on top**. A `hidden` node/edge returns `visibility: 'hidden'` (sigma's default programs
+cull it), except a hovered/searched one — the accent forces it visible, so hovering a Focus-hidden item reveals it.
+The overlay is a separate channel from sigma's `isHovered`/`isHighlighted` state, so the two never collide.
+
+**The Focus fold keeps composing.** A Focus/isolate-dimmed item recedes to the `dimmed` rank — the lowest — so the
+dimmed crowd sinks beneath both the resting network and any payment marks; the recessive-translucency pass (above)
+then fades its fill, and its draw order still folds cleanly with the resting/active ranks.
 
 **The Focus fold (large networks).** The toolbar's Focus setting dims or hides the part of a payment the user is
 not studying (ux.md § Large networks). The pure rule is `core/focus.ts` (`computeFocus`: which entity ids / tally

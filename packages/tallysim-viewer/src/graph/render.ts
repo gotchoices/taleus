@@ -39,6 +39,7 @@ import type { TallyGraph, TallyEdgeAttributes, TallyNodeAttributes } from './mod
 import type { Palette } from '../app/theme.js'
 import type { ReplayOverlay } from '../replay/paint.js'
 import { detailBand, isImportantNode, type DetailBand, type DetailThresholds } from '../core/lod.js'
+import { drawRank } from '../core/draw-order.js'
 import { createMarkLayer } from './marks.js'
 import { lensTransform, type LensParams } from './lens.js'
 
@@ -170,6 +171,13 @@ const LABEL_THRESHOLD_BY_BAND: Record<DetailBand, number> = { near: 3, mid: 6, f
 const HAIRLINE_SIZE = 0.6
 /** The alpha a resting untouched tally's neutral colour recedes to when zoomed out (still faintly visible). */
 const HAIRLINE_ALPHA = 0.25
+/**
+ * The opacity a resting/dimmed node or edge takes at the `near` band **while a payment overlay is active**, so the
+ * coloured route reads above the crowd without the crowd's shape vanishing. No overlay (no trace loaded) ⇒ the
+ * crowd stays fully opaque, unchanged from before. Kept above {@link HAIRLINE_ALPHA} (the zoomed-out fade) so a
+ * zoomed-in recede is gentler than the hairline fade.
+ */
+const RECESSIVE_ALPHA = 0.4
 
 /** Rotate-button/key step, one press = 15°. Exported so the shell's Rotate L/R buttons + `[`/`]` keys pass ±this. */
 export const ROTATE_STEP = Math.PI / 12
@@ -317,7 +325,7 @@ function edgeStyle(
 	const base = edgeBaseVisual(attrs, range, palette)
 	let color = base.color
 	let size = base.size
-	let zIndex = 0
+	let zIndex = drawRank('resting')
 	let hidden = false
 	let touched = false
 	if (overlay !== undefined) {
@@ -330,25 +338,32 @@ function edgeStyle(
 			touched = styled.touched ?? false
 		} else if (overlay.dim !== undefined) {
 			color = overlay.dim.edge
+			zIndex = drawRank('dimmed') // an isolate-dimmed edge sinks below the resting crowd (lowest rank)
 		}
 	}
 	const lit = state.isHovered || state.isHighlighted
-	// Level of detail (ux.md § Large networks item 4): below the `near` band, thin every UNTOUCHED resting tally to
-	// one hairline (collapsing the finite-thickness spread) and recede its neutral colour, so the payment's touched
-	// tallies — which keep their colour and width — read at any zoom. A Focus/Filter-dimmed tally keeps its recessive
-	// dim colour (just thinned, so the network's shape still reads); a hovered/selected edge is exempt (the accent
-	// below restores it). Arrowheads likewise appear only at `near`.
+	// Draw order + level of detail (ux.md § Large networks): a RECESSIVE tally (not hovered/selected, not touched by
+	// the payment) recedes so the payment's touched tallies read above it at any zoom. At `near` it keeps its full
+	// thickness but goes translucent whenever a payment overlay is active (a loaded trace), so the coloured route
+	// reads through the crowd; with no overlay it stays opaque, as before. Below `near` it also collapses to a single
+	// faint hairline (the LOD fade) — a dimmed edge keeps its dim hue, a resting edge its neutral grey, both only
+	// faded. A hovered/selected edge is exempt (the accent below restores it); arrowheads likewise appear only at `near`.
 	const near = band === 'near'
-	if (!near && !lit && !touched) {
-		size = HAIRLINE_SIZE
-		if (color !== palette.dimmed) {
-			color = withAlpha(palette.tallyResting, HAIRLINE_ALPHA)
+	const recessive = !lit && !touched
+	if (recessive) {
+		if (near) {
+			if (overlay !== undefined) {
+				color = withAlpha(color, RECESSIVE_ALPHA)
+			}
+		} else {
+			size = HAIRLINE_SIZE
+			color = withAlpha(color === palette.dimmed ? palette.dimmed : palette.tallyResting, HAIRLINE_ALPHA)
 		}
 	}
 	if (lit) {
 		color = palette.highlight
 		size = base.size + EDGE_SIZE_BOOST
-		zIndex = 1
+		zIndex = drawRank('lit')
 		hidden = false // a hovered edge is always shown, even if the overlay hid it.
 	}
 	return {
@@ -381,30 +396,47 @@ function nodeStyle(
 	const lit = state.isHovered || state.isHighlighted
 	let color = palette.node
 	let size = base
+	let zIndex = drawRank('resting')
 	let hidden = false
 	if (overlay !== undefined) {
 		const styled = overlay.nodes.get(key)
 		if (styled !== undefined) {
 			color = styled.color ?? color
 			size = styled.size ?? size
+			zIndex = styled.zIndex ?? zIndex
 			hidden = styled.hidden ?? false
 		} else if (overlay.dim !== undefined) {
 			color = overlay.dim.node
+			zIndex = drawRank('dimmed') // an isolate-dimmed node sinks below the resting crowd (lowest rank)
 		}
 	}
+	// A recessive fill is a node the payment never coloured (resting `palette.node`) or one a Focus/isolate fold
+	// merely dimmed (`palette.dimmed`). Captured here — after the overlay fold, before picked/lit overwrite `color`
+	// to an active colour — so only the recessive layer goes translucent below.
+	const recessiveFill = color === palette.node || color === palette.dimmed
 	// Click-picked payer/payee, over the replay overlay but under the hover/selection accent below. A
 	// self-payment (`from === to`) marks the node as the payer (the first branch wins).
 	if (key === picked.from) {
 		color = palette.highlight
 		size = NODE_SIZE_LIT
+		zIndex = drawRank('lit')
 	} else if (key === picked.to) {
 		color = palette.found
 		size = NODE_SIZE_LIT
+		zIndex = drawRank('lit')
 	}
 	if (lit) {
 		color = palette.highlight
 		size = NODE_SIZE_LIT
+		zIndex = drawRank('lit')
 		hidden = false // a hovered/searched node is always shown, even if the Focus overlay hid it (mirrors edgeStyle).
+	}
+	// Recede the recessive crowd whenever a payment overlay is active (a loaded trace), at any zoom, so the coloured
+	// route's nodes — which draw on top via their higher rank — read above the resting/dimmed dots. A node's role
+	// ring/badge is drawn opaque over this by `marks.ts`, so an important entity stays clearly marked even when its
+	// dot recedes. Picked and hovered/selected nodes are exempt (they carry an active colour, not a recessive fill).
+	if (overlay !== undefined && recessiveFill && !lit && key !== picked.from && key !== picked.to) {
+		color = withAlpha(color, RECESSIVE_ALPHA)
 	}
 	// Level of detail (ux.md § Large networks item 4): an important node (payer / recipient / voter / on the path /
 	// pinned — `core/lod.ts`) keeps its label at any zoom; the rest fall back to sigma's size/zoom gate (`'auto'`),
@@ -417,6 +449,7 @@ function nodeStyle(
 		labelColor: palette.nodeLabel,
 		color,
 		size,
+		zIndex,
 		highlighted: lit,
 		labelVisibility: lit || important ? 'visible' : 'auto',
 		// sigma 4's default node program honours `visibility` ('hidden' culls the node); `hidden` is not a

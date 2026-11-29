@@ -44,6 +44,7 @@
 
 import { entityName } from 'tallysim'
 import { edgeKeyForTally } from '../graph/model.js'
+import { drawRank } from '../core/draw-order.js'
 import type {
 	ActiveSet,
 	ConsensusDecision,
@@ -65,6 +66,12 @@ export type NodeBadge = 'C' | 'V' | '!' | '↓'
 export interface OverlayNodeStyle {
 	color?: string
 	size?: number
+	/**
+	 * The node's paint-order rank (from `core/draw-order.ts`, mirroring {@link OverlayEdgeStyle.zIndex}). Higher
+	 * draws on top, so an active route node always paints above the resting/dimmed crowd. Left `undefined` keeps
+	 * the renderer's resting rank.
+	 */
+	zIndex?: number
 	/** The node's single role ring, by precedence (payer > recipient > fault > offline > slow > voter). */
 	ring?: NodeRing
 	/** Zero or more vote/status badges (a node can e.g. vote commit (`C`) and recover by pull (`↓`)). */
@@ -283,13 +290,15 @@ function markNode(overlay: ReplayOverlay, id: number, color: string): void {
 function consensusEdgeStyle(state: ConsensusEdgeState, palette: Palette, flashing: boolean): OverlayEdgeStyle | undefined {
 	switch (state.phase) {
 		case 'promised': {
-			return { color: palette.promised, zIndex: 2, touched: true }
+			return { color: palette.promised, zIndex: drawRank('promised'), touched: true }
 		}
 		case 'committed': {
-			return { color: palette.committed, size: CONSENSUS_EDGE_SIZE, zIndex: 3, touched: true }
+			return { color: palette.committed, size: CONSENSUS_EDGE_SIZE, zIndex: drawRank('settled'), touched: true }
 		}
 		case 'released': {
-			return flashing ? { color: palette.voidFlash, size: CONSENSUS_EDGE_SIZE, zIndex: 3, touched: true } : undefined
+			return flashing
+				? { color: palette.voidFlash, size: CONSENSUS_EDGE_SIZE, zIndex: drawRank('settled'), touched: true }
+				: undefined
 		}
 	}
 }
@@ -309,16 +318,17 @@ function consensusNodeStyle(
 ): OverlayNodeStyle | undefined {
 	switch (state.phase) {
 		case 'promised': {
-			return { color: palette.promised }
+			return { color: palette.promised, zIndex: drawRank('promised') }
 		}
 		case 'voted': {
-			return { color: state.vote === 'NC' ? palette.voidFlash : palette.committed }
+			// A vote is a mid-settlement preview, so it rises to the promised rank (not yet the settled tier).
+			return { color: state.vote === 'NC' ? palette.voidFlash : palette.committed, zIndex: drawRank('promised') }
 		}
 		case 'settled': {
 			if (decision === 'commit') {
-				return { color: palette.committed, size: CONSENSUS_NODE_SIZE }
+				return { color: palette.committed, size: CONSENSUS_NODE_SIZE, zIndex: drawRank('settled') }
 			}
-			return flashing ? { color: palette.voidFlash, size: CONSENSUS_NODE_SIZE } : undefined
+			return flashing ? { color: palette.voidFlash, size: CONSENSUS_NODE_SIZE, zIndex: drawRank('settled') } : undefined
 		}
 	}
 }
@@ -328,10 +338,10 @@ function isolateOverlay(route: IsolatedRoute, palette: Palette): ReplayOverlay {
 	const nodes = new Map<string, OverlayNodeStyle>()
 	const edges = new Map<string, OverlayEdgeStyle>()
 	for (const id of route.nodes) {
-		nodes.set(entityName(id), { color: palette.found, size: ISOLATE_NODE_SIZE })
+		nodes.set(entityName(id), { color: palette.found, size: ISOLATE_NODE_SIZE, zIndex: drawRank('settled') })
 	}
 	for (const tally of route.tallies) {
-		edges.set(edgeKeyForTally(tally), { color: palette.found, size: ISOLATE_EDGE_SIZE, zIndex: 2, touched: true })
+		edges.set(edgeKeyForTally(tally), { color: palette.found, size: ISOLATE_EDGE_SIZE, zIndex: drawRank('settled'), touched: true })
 	}
 	return { nodes, edges, dim: { node: palette.dimmed, edge: palette.dimmed } }
 }
@@ -362,7 +372,7 @@ function spreadOverlay(input: PaintInput): ReplayOverlay {
 		// resting (neutral) colour. (The hop-fill path does this and also colours the searched ones.)
 		for (const edge of active.edges) {
 			if (!prunedTallies.has(edge.tally)) {
-				edges.set(edgeKeyForTally(edge.tally), { zIndex: 1, touched: true })
+				edges.set(edgeKeyForTally(edge.tally), { zIndex: drawRank('searched'), touched: true })
 			}
 		}
 	}
@@ -370,7 +380,7 @@ function spreadOverlay(input: PaintInput): ReplayOverlay {
 	// Pruned edges fade and carry the reason as a hover note — regardless of colourBy (the search-rejected
 	// channel is its own legend row, not the fill). Pruning overrides any hop colour on the same tally.
 	for (const candidate of active.pruned) {
-		edges.set(edgeKeyForTally(candidate.tally), { color: palette.pruned, zIndex: 0, note: `pruned: ${candidate.reason}`, touched: true })
+		edges.set(edgeKeyForTally(candidate.tally), { color: palette.pruned, zIndex: drawRank('pruned'), note: `pruned: ${candidate.reason}`, touched: true })
 	}
 
 	// Role rings + vote badges (plain names; the render tier draws the marks and resolves their colour). Emitted
@@ -409,7 +419,7 @@ function applyHopFill(
 		if (hop === undefined) {
 			continue // graph-unreachable / not in the hop map → rests neutral (distinct from the keyed payer)
 		}
-		nodes.set(entityName(node.node), { color: hopColor(palette.hopScale, hopRampIndex(hop, rampLen)) })
+		nodes.set(entityName(node.node), { color: hopColor(palette.hopScale, hopRampIndex(hop, rampLen)), zIndex: drawRank('searched') })
 	}
 	for (const edge of active.edges) {
 		if (prunedTallies.has(edge.tally)) {
@@ -420,8 +430,8 @@ function applyHopFill(
 		// lit now via query-received whose query-sent fires later still colours by that asker's hop. Minor temporal
 		// slip, acceptable; the lit-set gate keeps un-reached tallies neutral, which is the correctness point.
 		const style: OverlayEdgeStyle = askerHop === undefined
-			? { zIndex: 1, touched: true }
-			: { color: hopColor(palette.hopScale, hopRampIndex(askerHop, rampLen)), zIndex: 1, touched: true }
+			? { zIndex: drawRank('searched'), touched: true }
+			: { color: hopColor(palette.hopScale, hopRampIndex(askerHop, rampLen)), zIndex: drawRank('searched'), touched: true }
 		edges.set(edgeKeyForTally(edge.tally), style)
 	}
 }
@@ -429,7 +439,9 @@ function applyHopFill(
 /** Attach each node's single role ring and its vote badges onto the node styles (merging over any hop fill). */
 function applyRolesAndBadges(nodes: Map<string, OverlayNodeStyle>, input: PaintInput): void {
 	for (const [id, ring] of computeRings(input)) {
-		mergeNode(nodes, id, { ring })
+		// A roled node rises to the searched rank so its mark draws above the resting crowd. Runs before
+		// `applyConsensus`, whose later merge spreads this and lets a settled node's higher rank win.
+		mergeNode(nodes, id, { ring, zIndex: drawRank('searched') })
 	}
 	for (const [id, badges] of computeBadges(input)) {
 		if (badges.length > 0) {

@@ -141,7 +141,7 @@ One meaning per channel. The legend panel shows the rows in use; Help shows them
 | Tally thickness | total credit capacity; unlimited is a fixed medium width in violet |
 | Tally arrow | stock holder to foil holder |
 | Tally colour | the payment's state on that tally (below); neutral grey otherwise |
-| Dimmed | not part of what is being studied (outside the focus, filter or selected path) |
+| Dimmed | not part of what is being studied (outside the focus, filter or selected path) — translucent and drawn beneath the rest, so what matters reads over it |
 
 **Colour by** (dropdown in the legend header) sets entity fill. It follows the task and can be overridden:
 
@@ -395,6 +395,7 @@ Target: a payment on 2,000 entities is as readable as on 30. The means, in order
 4. **Level of detail**, automatic:
    - labels: only for selected, hovered, path, payer, recipient and voters; all labels once zoomed in enough that they fit;
    - arrowheads and thickness differences: hidden until zoomed in; untouched tallies draw as hairlines at low opacity;
+   - resting and dimmed entities and tallies are translucent whenever a payment is loaded, at any zoom, and the payment's active items always draw on top — so the coloured route reads through the crowd even in a dense network (an entity's role ring stays solid, so it is never lost);
    - message dots: above 200 simultaneous messages, drawn as tally colour changes only;
    - layout: a "Arranging network…" indicator while positions settle; the same network always settles to the same picture.
 5. **Find** centres and selects an entity by id.
