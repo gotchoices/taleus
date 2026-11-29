@@ -80,7 +80,12 @@ function rimBlend(t: number, s0: number): number {
 	return s0 * (t ** 3 - 2 * t ** 2 + t) + (-(t ** 3) + 2 * t ** 2)
 }
 
-/** The inverse of {@link rimBlend} by bisection (the cubic is monotone, so the root in `[0,1]` is unique). */
+/**
+ * The inverse of {@link rimBlend} by bisection (the cubic is monotone, so the root in `[0,1]` is unique).
+ *
+ * NOTE: bisection costs ~60 `rimBlend` evaluations per call. That is negligible for hit-testing (one call per
+ * pointer interaction). If this ever runs per frame, replace it with a Newton step or the closed-form cubic root.
+ */
 function rimBlendInverse(U: number, s0: number): number {
 	if (U <= 0) return 0
 	if (U >= 1) return 1
