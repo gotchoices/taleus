@@ -1,0 +1,69 @@
+/**
+ * The two set commitments a transaction record's signed digest binds, plus the canonical per-edge
+ * settlement-terms string one route-link leaf commits to. Both roots are the storage stack's
+ * salted-leaf SET COMMITMENT (`@optimystic/quereus-plugin-crypto`'s `setCommit`) — the same primitive
+ * a Quereus `check` can recompute from table columns, which is the whole point of this chain: the tally
+ * database can rebuild exactly what the lift's voters signed. See `digest.ts` for how the two roots
+ * enter the record preimage.
+ *
+ * Platform-neutrality: this imports only the plugin's PURE `.` entry (noble + multiformats +
+ * uint8arrays, NO Quereus), so TallyNet stays browser/Node/React-Native safe. The coupling to the
+ * plugin is inherent — the signed bytes MUST be the plugin's framing to be schema-recomputable.
+ *
+ * Hashing: `setCommit` is called with the plugin's OWN default sha256 + base64url output (hasher and
+ * encoder omitted), because the schema's `set_commit(...)` uses exactly that default. An injected
+ * TallyNet `Hasher` must NOT be threaded here, or the off-database root and the on-database root would
+ * diverge and every finalize would silently fail. (This is why the new `recordDigest` no longer takes a
+ * hasher that influences the framing — the framing hash is the plugin's.)
+ */
+
+import { setCommit, type SaltedLeaf } from '@optimystic/quereus-plugin-crypto'
+
+/** One route-edge's settlement terms, as the `linksRoot` leaf commits to them. */
+export interface EdgeLeafTerms {
+	/** Pledging side on this edge. */
+	issuer: 'S' | 'F'
+	/** Edge amount, ALREADY a decimal string (never a bare bigint — the framing must never see an integer here). */
+	units: string
+	date: string
+	expiry: string
+}
+
+/** One route link as it enters `linksRoot`: its per-session nonce (the leaf name) + terms + salt. */
+export interface LinkLeaf {
+	/** The edge's per-session nonce (`makeNonce(sessionCode, linkId)`) — the leaf name. */
+	nonce: string
+	terms: EdgeLeafTerms
+	/** Per-link salt (≥128 bits, base64url), minted by the originator and carried on the record so the owning strand can disclose its leaf. */
+	salt: string
+}
+
+/**
+ * The canonical settlement-terms string one link leaf's VALUE commits to: `issuer|units|date|expiry`.
+ * `units` is already a decimal string, so the framing never sees a bare integer that a number/bigint
+ * collision could forge. The schema builds the identical string from its own columns.
+ */
+export function canonicalEdgeLeaf(terms: EdgeLeafTerms): string {
+	return `${terms.issuer}|${terms.units}|${terms.date}|${terms.expiry}`
+}
+
+/**
+ * `votersRoot` = `setCommit` over one leaf per voter key, with the salt set to the key itself (decision 2
+ * from planning: the voter set is public — always fully disclosed — so the salt is for primitive
+ * uniformity, not privacy; a key-as-salt rule the schema reproduces from its `VoterKeys` column with NO
+ * stored salt). Keys are unique, so leaf names never collide. Order-independent (`setCommit` sorts).
+ */
+export function votersRoot(voterKeys: readonly string[]): string {
+	const leaves: SaltedLeaf[] = voterKeys.map((key) => ({ name: key, value: key, salt: key }))
+	return setCommit(leaves) as string
+}
+
+/**
+ * `linksRoot` = `setCommit` over one leaf per route link: `{ name: nonce, value:
+ * canonicalEdgeLeaf(terms), salt }`. The per-link salt rides each `payload.edges[i]` so the owning strand
+ * can later disclose its own leaf against this root. Order-independent (`setCommit` sorts).
+ */
+export function linksRoot(links: readonly LinkLeaf[]): string {
+	const leaves: SaltedLeaf[] = links.map((link) => ({ name: link.nonce, value: canonicalEdgeLeaf(link.terms), salt: link.salt }))
+	return setCommit(leaves) as string
+}

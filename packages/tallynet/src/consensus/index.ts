@@ -6,6 +6,7 @@
  */
 
 export * from './types.js'
+export * from './commitments.js'
 export * from './digest.js'
 export * from './signature.js'
 export * from './store.js'
