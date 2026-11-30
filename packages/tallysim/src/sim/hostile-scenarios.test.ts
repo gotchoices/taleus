@@ -28,7 +28,8 @@ import { DEFAULT_CONSENSUS_METHOD, MemberTypes, type ConsensusMethod, type Membe
 import { FORMAT_VERSION, type Network, type Tally, cloneNetwork } from '../model.js'
 import { runLiftForOutcome } from './consensus-harness.js'
 import { makeSimResources } from './consensus-resource.js'
-import { buildSimNetwork, runQuery, type QuerySpec, type SimNetwork } from './harness.js'
+import { buildSim } from './sim-build.js'
+import { runQuery, type QuerySpec, type SimNetwork } from './harness.js'
 import { forgeFace, junkCommits, signAs } from './hostile-records.js'
 import { linkIdForTally } from './naming.js'
 import type { LiftTerms } from './terms.js'
@@ -111,7 +112,7 @@ describe('hostile actors — a forged signature never counts (real discovered ro
 	it("a commit forged in a voter's name is rejected `forged`; the genuine commit outcome stands", async () => {
 		const network = lineWithObserver(5) // 0—1—2—3—4 route; node 5 is an isolated observer (unused here)
 		const events: TraceEvent[] = []
-		const sim = buildSimNetwork(network, {}, 0, (e) => events.push(e), undefined, { identitySeed: IDENTITY_SEED, selfVotesFor: (id) => id === 4 })
+		const sim = buildSim(network, {}, 0, (e) => events.push(e), undefined, { identitySeed: IDENTITY_SEED, selfVotesFor: (id) => id === 4 })
 		const q: QuerySpec = { from: 0, to: 4, amount: 5, depth: 5 }
 		const outcome = await runQuery(sim, q)
 		expect(outcome.found).toBe(true)
@@ -142,7 +143,7 @@ describe('hostile actors — a forged signature never counts (real discovered ro
 	it("a promise forged in a participant's name is rejected `forged`; the record stays pending on it", async () => {
 		const network = lineWithObserver(5) // node 5 is the isolated observer we deliver the forged promise into
 		const events: TraceEvent[] = []
-		const sim = buildSimNetwork(network, {}, 0, (e) => events.push(e), undefined, { identitySeed: IDENTITY_SEED })
+		const sim = buildSim(network, {}, 0, (e) => events.push(e), undefined, { identitySeed: IDENTITY_SEED })
 		// A fresh minted record over the real route (topology only, no signatures yet).
 		const { record, transactionCode: tx } = sim.net.buildLift({
 			members: [
@@ -175,7 +176,7 @@ describe('hostile actors — a junk-commit flood all drops forged on arrival and
 	it('every junk commit fails verification on arrival (never pooled); the real vote then commits', async () => {
 		const network = lineWithObserver(3) // route 0—1—2; node 3 is an isolated observer
 		const events: TraceEvent[] = []
-		const sim = buildSimNetwork(network, {}, 0, (e) => events.push(e), undefined, { identitySeed: IDENTITY_SEED })
+		const sim = buildSim(network, {}, 0, (e) => events.push(e), undefined, { identitySeed: IDENTITY_SEED })
 		const { record, transactionCode: tx } = sim.net.buildLift({
 			members: [
 				{ name: '0', roles: [PART] },
@@ -212,7 +213,7 @@ describe('hostile actors — replaying a settled record is idempotent', () => {
 	it('re-pushing a committed record releases nothing twice and moves no money (real route)', async () => {
 		const network = line(3) // 0—1—2, cooperative
 		const { resourceFor, handles } = makeSimResources({})
-		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, resourceFor, selfVotesFor: (id) => id === 0 })
+		const sim = buildSim(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, resourceFor, selfVotesFor: (id) => id === 0 })
 		const q: QuerySpec = { from: 0, to: 2, amount: 5, depth: 3 }
 		const outcome = await runQuery(sim, q)
 		const result = await runLiftForOutcome(sim, network, outcome, q) // the originator (node 0) self-votes via discovery
@@ -242,7 +243,7 @@ describe('hostile actors — an equivocating voter in an honest majority cannot 
 	it('one of three voters signs both faces; every node still commits and the equivocator is proven', async () => {
 		const network = line(5) // 0—1—2—3—4, voters {1,2,3}
 		const events: TraceEvent[] = []
-		const sim = buildSimNetwork(network, {}, 0, (e) => events.push(e), undefined, { identitySeed: IDENTITY_SEED })
+		const sim = buildSim(network, {}, 0, (e) => events.push(e), undefined, { identitySeed: IDENTITY_SEED })
 		const { record, transactionCode: tx } = sim.net.buildLift({
 			members: equivocationMembers(),
 			route: ['0', '1', '2', '3', '4'],
@@ -290,7 +291,7 @@ describe('hostile actors — a voter MAJORITY that equivocates is the one attack
 		// protocol does not hide the resulting split — two honest members settle opposite ways — it DETECTS it.
 		const network = line(5)
 		const events: TraceEvent[] = []
-		const sim = buildSimNetwork(network, {}, 0, (e) => events.push(e), undefined, { identitySeed: IDENTITY_SEED })
+		const sim = buildSim(network, {}, 0, (e) => events.push(e), undefined, { identitySeed: IDENTITY_SEED })
 		const { record, transactionCode: tx } = sim.net.buildLift({
 			members: equivocationMembers(),
 			route: ['0', '1', '2', '3', '4'],
@@ -341,7 +342,7 @@ describe('hostile actors — determinism', () => {
 		async function pass(): Promise<{ reasons: string[]; contradicts2: boolean; contradicts3: boolean; equivocators2: string[] }> {
 			const network = cloneNetwork(line(5))
 			const events: TraceEvent[] = []
-			const sim = buildSimNetwork(network, {}, 0, (e) => events.push(e), undefined, { identitySeed: IDENTITY_SEED })
+			const sim = buildSim(network, {}, 0, (e) => events.push(e), undefined, { identitySeed: IDENTITY_SEED })
 			const { record, transactionCode: tx } = sim.net.buildLift({
 				members: equivocationMembers(),
 				route: ['0', '1', '2', '3', '4'],
@@ -387,7 +388,7 @@ describe('hostile actors — equivocation settlement converges across nodes (nei
 	// Route 0—1—2—3—4, voters {1,2,3}: node 1 votes an honest C, node 3 an honest NC, node 2 equivocates.
 	async function observe(method: ConsensusMethod, order: 'c-first' | 'nc-first'): Promise<'commit' | 'void' | 'pending'> {
 		const network = lineWithObserver(5) // node 5 is the isolated observer we deliver every face into
-		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED })
+		const sim = buildSim(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED })
 		const { record, transactionCode: tx } = sim.net.buildLift({
 			members: equivocationMembers(),
 			route: ['0', '1', '2', '3', '4'],

@@ -13,6 +13,7 @@
  * - `identity.ts` — the deterministic signer/verifier layer that gives consensus nodes reproducible keys.
  * - `consensus-resource.ts` — failure-injecting consensus resource ports (keyed by entity id) for tests.
  * - `harness.ts` — build a running discovery (and optionally consensus) network from a `Network`.
+ * - `sim-build.ts` — `buildSim`: instantiate the chosen entity's population, then `buildSimNetwork` with its ports.
  * - `plan-select.ts` — the originator's plan-selection policy (shortest-path) over a query's found plans.
  * - `route.ts` — invert a chosen plan's anonymised nonces back to the concrete tally route it walks.
  * - `consensus-harness.ts` — drive one found plan through the real sign-and-settle lift; move money on commit.
@@ -33,6 +34,7 @@ export * from './identity.js'
 export * from './consensus-resource.js'
 export * from './hostile-records.js'
 export * from './harness.js'
+export * from './sim-build.js'
 export * from './plan-select.js'
 export * from './route.js'
 export * from './consensus-harness.js'

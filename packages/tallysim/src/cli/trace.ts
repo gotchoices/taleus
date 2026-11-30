@@ -49,7 +49,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { SeededRandom } from 'tallynet/testing'
 import {
-	buildSimNetwork,
+	buildSim,
 	buildTraceHeader,
 	cloneNetwork,
 	consensusConfigFor,
@@ -192,7 +192,7 @@ export async function recordTrace(
 
 	// Pass 1: learn each query's session code (events discarded — memory stays flat). With consensus on, also
 	// drive each query's lift to settlement and collect its TraceLiftEntry (undefined when it found no route).
-	const pass1 = buildSimNetwork(network, conditions, conditionsSeed, undefined, options, consensus)
+	const pass1 = buildSim(network, conditions, conditionsSeed, undefined, options, consensus)
 	const sessionCodes: string[] = []
 	const liftEntries: (TraceLiftEntry | undefined)[] = []
 	for (const query of queries) {
@@ -236,7 +236,7 @@ export async function recordTrace(
 		// Pass 2: rebuild an identical sim and rerun the same queries (and lifts), streaming events to the sink.
 		// Deterministic ⇒ pass-2 codes/events match pass-1's recorded `lifts`; consensus events carry the reused
 		// discovery session code, so the writer's session filter records them for the selected queries too.
-		const pass2 = buildSimNetwork(network, conditions, conditionsSeed, writer.sink, options, consensus)
+		const pass2 = buildSim(network, conditions, conditionsSeed, writer.sink, options, consensus)
 		for (const query of queries) {
 			const outcome = await runQuery(pass2, query)
 			if (consensus) {

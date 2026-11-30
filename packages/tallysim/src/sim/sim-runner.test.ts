@@ -4,7 +4,8 @@ import { FORMAT_VERSION, type Network, type Tally } from '../model.js'
 import { Oracle } from '../oracle.js'
 import type { SimScenario, SimSweepSpec, WorkloadSpec } from '../scenario.js'
 import type { LatencyDistribution } from './conditions.js'
-import { buildSimNetwork, runQuery } from './harness.js'
+import { buildSim } from './sim-build.js'
+import { runQuery } from './harness.js'
 import { analyzeQuery } from './protocol-metrics.js'
 import { runSimSweep, runSimSweepToArray } from './sim-runner.js'
 
@@ -105,7 +106,7 @@ describe('runSimSweep — single-route graph, ideal conditions (pFoundGivenExist
 		// peer-match at relay 1 (the target 2 never emits an event, so only nodes {0,1} are touched).
 		const network = line(3)
 		const events: TraceEvent[] = []
-		const sim = buildSimNetwork(network, {}, 0, (event) => events.push(event))
+		const sim = buildSim(network, {}, 0, (event) => events.push(event))
 		const startMs = sim.net.clock.now()
 		const outcome = await runQuery(sim, { from: 0, to: 2, amount: 1, depth: 3 })
 		const endMs = sim.net.clock.now()
@@ -163,7 +164,7 @@ describe('runSimSweep — the degradation gap (a sleeping relay)', () => {
 		// The per-query facts behind the aggregate gap: 0→3 needs relay 1, which is asleep.
 		const network = line(4)
 		const events: TraceEvent[] = []
-		const sim = buildSimNetwork(network, { sleepingFraction: 0.25 }, 0, (event) => events.push(event))
+		const sim = buildSim(network, { sleepingFraction: 0.25 }, 0, (event) => events.push(event))
 		const startMs = sim.net.clock.now()
 		const outcome = await runQuery(sim, { from: 0, to: 3, amount: 1, depth: 6 })
 		const endMs = sim.net.clock.now()
@@ -180,7 +181,7 @@ describe('runSimSweep — a folded late answer is not double-counted', () => {
 		// into later rounds. Those folds must inflate neither the message count nor the round count.
 		const network = line(4)
 		const events: TraceEvent[] = []
-		const sim = buildSimNetwork(network, { lateFraction: 1, lateLatencyMs: 5000 }, 0, (event) => events.push(event), { maxDepth: 6, sessionTtlMs: 600_000 })
+		const sim = buildSim(network, { lateFraction: 1, lateLatencyMs: 5000 }, 0, (event) => events.push(event), { maxDepth: 6, sessionTtlMs: 600_000 })
 		const startMs = sim.net.clock.now()
 		const outcome = await runQuery(sim, { from: 0, to: 3, amount: 1, depth: 6 })
 		const endMs = sim.net.clock.now()

@@ -13,8 +13,10 @@
  * shared state) — offering one would make balances order-dependent and the sweep non-deterministic.
  *
  * ── Persistent nodes + the shared tally store (build the node set ONCE) ──────────────────────────────────
- * The node set is built ONCE per run (`buildSimNetwork` + the fast entity's `buildTallyStore`, reached through
- * `resolveEntity().instantiate`) and kept alive for every query: nodes do not rebuild. A committed lift is
+ * The node set is built ONCE per run: `resolveEntity().instantiate` builds the population (discovery hooks,
+ * consensus ports, and the fast entity's `buildTallyStore`) in a single call, whose hooks + ports wire
+ * `buildSimNetwork` and whose `store` holds the live balances — all kept alive for every query: nodes do not
+ * rebuild. A committed lift is
  * booked per hop into the one shared record per tally — gated on BOTH endpoints committing (see `sim/entity.ts`
  * and `sim/ledger.ts`) — then the changed directed capacities are projected from the store back into the live
  * discovery link terms (`InMemoryNetwork.updateLinkTerms`) so the next query sees them. The model's
@@ -207,10 +209,20 @@ async function runConsensusQueries(
 	const sink: TraceSink = (event) => {
 		events.push(event)
 	}
-	const sim = buildSimNetwork(network, conditions, conditionsSeed, sink, scenario.budget, persistent)
-	// The shared tally store holds the live balances from here on, built from the network's setup balances. Only
-	// `.store` is consumed; the throwaway hooks/ports are the cost of the deferred buildSimNetwork signature change.
-	const { store } = resolveEntity().instantiate({ network, consensus: persistent })
+	// Build the population ONCE: its hooks/ports wire the sim, and its `store` holds the live balances from here
+	// on (built from the network's setup balances). The single instantiate and the sole consumer of `.store`.
+	const population = resolveEntity().instantiate({ network, consensus: persistent })
+	const sim = buildSimNetwork(
+		network,
+		conditions,
+		conditionsSeed,
+		population.hooks,
+		population.consensusPorts,
+		sink,
+		scenario.budget,
+		persistent.recoveryGiveupMs,
+	)
+	const { store } = population
 
 	const liftMetrics: ConsensusLiftMetrics[] = []
 	for (const query of queries) {

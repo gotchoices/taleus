@@ -3,7 +3,8 @@ import type { LiftMemberSpec } from 'tallynet/testing'
 import { FORMAT_VERSION, type Network, type Tally, cloneNetwork, serialize } from '../model.js'
 import { runLiftForOutcome, settleRoute } from './consensus-harness.js'
 import { makeSimResources } from './consensus-resource.js'
-import { buildSimNetwork, runQuery, type QueryOutcome, type QuerySpec, type SimNetwork } from './harness.js'
+import { buildSim } from './sim-build.js'
+import { runQuery, type QueryOutcome, type QuerySpec, type SimNetwork } from './harness.js'
 import { linkIdForTally } from './naming.js'
 
 const PART: MemberType = MemberTypes.participant
@@ -55,15 +56,15 @@ function lineRouteLinkIds(n: number): string[] {
 	return Array.from({ length: n - 1 }, (_, i) => `T${i}`)
 }
 
-describe('buildSimNetwork — consensus opt-in', () => {
+describe('buildSim — consensus opt-in', () => {
 	it('without a consensus config, the harness is discovery-only (no consensus nodes)', () => {
-		const sim = buildSimNetwork(line(3), {}, 0)
+		const sim = buildSim(line(3), {}, 0)
 		expect(() => sim.net.consensusNode('0')).toThrow(/consensus is not configured/)
 	})
 
 	it('with a consensus config, a hand-built lift over a cooperative line commits at every node', async () => {
 		const n = 3
-		const sim = buildSimNetwork(line(n), {}, 0, undefined, undefined, { identitySeed: 7 })
+		const sim = buildSim(line(n), {}, 0, undefined, undefined, { identitySeed: 7 })
 		const net = sim.net
 		const { record, transactionCode } = net.buildLift({
 			members: lineMembers(n),
@@ -87,7 +88,7 @@ describe('buildSimNetwork — consensus opt-in', () => {
 		// proves the entity-id → node-name adaptation on ConsensusConfig.resourceFor.
 		const n = 3
 		const { resourceFor, handles } = makeSimResources({ 1: { shouldPromise: false } })
-		const sim = buildSimNetwork(line(n), {}, 0, undefined, undefined, { identitySeed: 7, resourceFor })
+		const sim = buildSim(line(n), {}, 0, undefined, undefined, { identitySeed: 7, resourceFor })
 		const net = sim.net
 		const { record, transactionCode } = net.buildLift({
 			members: lineMembers(n),
@@ -108,10 +109,10 @@ describe('buildSimNetwork — consensus opt-in', () => {
 	})
 
 	it('reuses the same deterministic keys for a given identitySeed', () => {
-		const a = buildSimNetwork(line(3), {}, 0, undefined, undefined, { identitySeed: 7 })
-		const b = buildSimNetwork(line(3), {}, 0, undefined, undefined, { identitySeed: 7 })
+		const a = buildSim(line(3), {}, 0, undefined, undefined, { identitySeed: 7 })
+		const b = buildSim(line(3), {}, 0, undefined, undefined, { identitySeed: 7 })
 		expect(a.net.memberKey('1')).toEqual(b.net.memberKey('1')) // same seed ⇒ same member key
-		const c = buildSimNetwork(line(3), {}, 0, undefined, undefined, { identitySeed: 8 })
+		const c = buildSim(line(3), {}, 0, undefined, undefined, { identitySeed: 8 })
 		expect(a.net.memberKey('1')).not.toEqual(c.net.memberKey('1')) // a different seed ⇒ a different key
 	})
 })
@@ -119,7 +120,7 @@ describe('buildSimNetwork — consensus opt-in', () => {
 describe('runLiftForOutcome — discovery + consensus end to end', () => {
 	it('all-cooperative: picks the shortest plan, the lift commits, balances move by the amount', async () => {
 		const network = line(3)
-		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, CONSENSUS)
+		const sim = buildSim(network, {}, 0, undefined, undefined, CONSENSUS)
 		const q: QuerySpec = { from: 0, to: 2, amount: 5, depth: 3 }
 		const outcome = await runQuery(sim, q)
 		expect(outcome.found).toBe(true)
@@ -141,7 +142,7 @@ describe('runLiftForOutcome — discovery + consensus end to end', () => {
 	it('one refuser voids the whole route; no money moves', async () => {
 		const network = line(3)
 		const { resourceFor, handles } = makeSimResources({ 1: { shouldPromise: false } })
-		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { ...CONSENSUS, resourceFor })
+		const sim = buildSim(network, {}, 0, undefined, undefined, { ...CONSENSUS, resourceFor })
 		const q: QuerySpec = { from: 0, to: 2, amount: 5, depth: 3 }
 		const outcome = await runQuery(sim, q)
 
@@ -160,7 +161,7 @@ describe('runLiftForOutcome — discovery + consensus end to end', () => {
 		// pending branch of the money-move guard end to end.
 		const network = line(3)
 		const { resourceFor } = makeSimResources({ 2: { shouldCommit: false } })
-		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { ...CONSENSUS, resourceFor, selfVotesFor: (id) => id === 0 || id === 2 })
+		const sim = buildSim(network, {}, 0, undefined, undefined, { ...CONSENSUS, resourceFor, selfVotesFor: (id) => id === 0 || id === 2 })
 		const q: QuerySpec = { from: 0, to: 2, amount: 5, depth: 3 }
 		const outcome = await runQuery(sim, q)
 
@@ -177,7 +178,7 @@ describe('runLiftForOutcome — discovery + consensus end to end', () => {
 		// entity id and only ever asks it of real graph nodes during discovery, so 99 is never consulted and never
 		// joins the voter set — the lift settles on node 0's own vote, exactly as a voter-set-of-one lift does.
 		const network = line(3)
-		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { ...CONSENSUS, selfVotesFor: (id) => id === 0 || id === 99 })
+		const sim = buildSim(network, {}, 0, undefined, undefined, { ...CONSENSUS, selfVotesFor: (id) => id === 0 || id === 99 })
 		const q: QuerySpec = { from: 0, to: 2, amount: 5, depth: 3 }
 		const outcome = await runQuery(sim, q)
 
@@ -188,7 +189,7 @@ describe('runLiftForOutcome — discovery + consensus end to end', () => {
 
 	it('conservation: only payer and payee change net position; every intermediary nets zero', async () => {
 		const network = line(4)
-		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, CONSENSUS)
+		const sim = buildSim(network, {}, 0, undefined, undefined, CONSENSUS)
 		const q: QuerySpec = { from: 0, to: 3, amount: 5, depth: 4 }
 		const before = [0, 1, 2, 3].map((e) => netPosition(network, e))
 		const outcome = await runQuery(sim, q)
@@ -207,14 +208,14 @@ describe('runLiftForOutcome — discovery + consensus end to end', () => {
 		const network = line(3, 10) // symmetric credit limits of 10
 		const q: QuerySpec = { from: 0, to: 2, amount: 10, depth: 3 }
 
-		const sim1 = buildSimNetwork(network, {}, 0, undefined, undefined, CONSENSUS)
+		const sim1 = buildSim(network, {}, 0, undefined, undefined, CONSENSUS)
 		const r1 = await runLiftForOutcome(sim1, network, await runQuery(sim1, q), q)
 		expect(r1?.outcome).toBe('commit')
 		settleRoute(network, r1!.route, r1!.tallyPath, q.amount) // book the committed route so the rebuilt sim sees the depleted edge
 		expect(network.tallies[0].balance).toBe(-10) // cap(0→1) is now 0
 
 		// Rebuild the sim from the mutated network — an already-built InMemoryNetwork froze the old capacity.
-		const sim2 = buildSimNetwork(network, {}, 0, undefined, undefined, CONSENSUS)
+		const sim2 = buildSim(network, {}, 0, undefined, undefined, CONSENSUS)
 		const out2 = await runQuery(sim2, q)
 		expect(out2.found).toBe(false) // the 0→1 edge can no longer carry 10
 		const r2 = await runLiftForOutcome(sim2, network, out2, q)
@@ -233,7 +234,7 @@ describe('runLiftForOutcome — discovery + consensus end to end', () => {
 			],
 			meta: { generator: 'test', params: {}, seed: 0, formatVersion: FORMAT_VERSION },
 		}
-		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, CONSENSUS)
+		const sim = buildSim(network, {}, 0, undefined, undefined, CONSENSUS)
 		const q: QuerySpec = { from: 0, to: 1, amount: 5, depth: 2 }
 		const outcome = await runQuery(sim, q)
 
@@ -247,7 +248,7 @@ describe('runLiftForOutcome — discovery + consensus end to end', () => {
 
 	it('Infinity-capacity route commits (proves unlimited capacity is a finite sentinel at construction)', async () => {
 		const network = line(3, Infinity) // unlimited credit both sides
-		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, CONSENSUS)
+		const sim = buildSim(network, {}, 0, undefined, undefined, CONSENSUS)
 		const q: QuerySpec = { from: 0, to: 2, amount: 5, depth: 3 }
 		const outcome = await runQuery(sim, q)
 		expect(outcome.found).toBe(true)
@@ -264,7 +265,7 @@ describe('runLiftForOutcome — discovery + consensus end to end', () => {
 		const q: QuerySpec = { from: 0, to: 2, amount: 5, depth: 3 }
 		async function pass() {
 			const network = cloneNetwork(base)
-			const sim = buildSimNetwork(network, {}, 0, undefined, undefined, CONSENSUS)
+			const sim = buildSim(network, {}, 0, undefined, undefined, CONSENSUS)
 			const result = await runLiftForOutcome(sim, network, await runQuery(sim, q), q)
 			// Book the committed route into the model so the serialized-network equality below still exercises a
 			// real, deterministic money-move (runLiftForOutcome itself no longer mutates the network).
@@ -291,7 +292,7 @@ describe('runLiftForOutcome — discovery + consensus end to end', () => {
 			],
 			meta: { generator: 'test', params: {}, seed: 0, formatVersion: FORMAT_VERSION },
 		}
-		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, CONSENSUS)
+		const sim = buildSim(network, {}, 0, undefined, undefined, CONSENSUS)
 		const q: QuerySpec = { from: 0, to: 0, amount: 5, depth: 3 }
 		const base = await runQuery(sim, q) // mints a real session code (its plans may be empty)
 		const outcome: QueryOutcome = {
@@ -331,7 +332,7 @@ describe('runLiftForOutcome — protocol self-recovery and the ttl / give-up kno
 		// the refuser. The simulator drives no pull of its own; the guarantee under test is the per-member commit
 		// below (the recovery counters moved onto the trace events, read by consensus-metrics.ts).
 		const network = line(5)
-		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: 7, refuseRelayFor: (id) => id === 2, selfVotesFor: (id) => id === 0 })
+		const sim = buildSim(network, {}, 0, undefined, undefined, { identitySeed: 7, refuseRelayFor: (id) => id === 2, selfVotesFor: (id) => id === 0 })
 		const q: QuerySpec = { from: 0, to: 4, amount: 5, depth: 5 }
 		const outcome = await runQuery(sim, q)
 		expect(outcome.found).toBe(true)
@@ -357,7 +358,7 @@ describe('runLiftForOutcome — protocol self-recovery and the ttl / give-up kno
 		// latency-independent proof that ttlMs actually reached buildLift's mint.
 		async function finalClock(ttlMs: number): Promise<number> {
 			const network = line(5)
-			const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: 7, refuseRelayFor: (id) => id === 2, selfVotesFor: (id) => id === 0 })
+			const sim = buildSim(network, {}, 0, undefined, undefined, { identitySeed: 7, refuseRelayFor: (id) => id === 2, selfVotesFor: (id) => id === 0 })
 			const q: QuerySpec = { from: 0, to: 4, amount: 5, depth: 5 }
 			const outcome = await runQuery(sim, q)
 			const result = await runLiftForOutcome(sim, network, outcome, q, { contactPoints: false, nonCooperating: [2], ttlMs })
@@ -373,7 +374,7 @@ describe('runLiftForOutcome — protocol self-recovery and the ttl / give-up kno
 		// abandons, so the final clock.now() is strictly larger. The originator commits and 3,4 stay pending in both.
 		async function finalClock(recoveryGiveupMs: number): Promise<number> {
 			const network = line(5)
-			const sim = buildSimNetwork(network, {}, 0, undefined, undefined, {
+			const sim = buildSim(network, {}, 0, undefined, undefined, {
 				identitySeed: 7,
 				refuseRelayFor: (id) => id === 2,
 				recoveryGiveupMs,

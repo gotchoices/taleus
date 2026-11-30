@@ -36,7 +36,6 @@ import { DEFAULT_CONSENSUS_IDENTITY_SEED, type NetworkSource, type SimScenario, 
 import { runLiftForOutcome, type LiftResult, type RunLiftOptions } from '../sim/consensus-harness.js'
 import { bookCommittedLift, consensusConfigFor } from '../sim/consensus-runner.js'
 import {
-	buildSimNetwork,
 	type ConsensusConfig,
 	type QueryOutcome,
 	type QuerySpec,
@@ -44,6 +43,7 @@ import {
 	type SimFaultWiring,
 	type SimNetwork,
 } from '../sim/harness.js'
+import { buildSim } from '../sim/sim-build.js'
 import { resolveEntity, type TallyStore } from '../sim/entity.js'
 import { entityName } from '../sim/naming.js'
 import { selectPlan } from '../sim/plan-select.js'
@@ -280,7 +280,7 @@ export class World {
 		this.chosenPlanIndex = undefined
 		this.settleError = undefined
 		// Install any injected faults onto a fresh clock, merge the behaviour predicates into `consensus`, and
-		// thread the clock + link layer into `buildSimNetwork`. With no faults we pass NO `faults` object, so the
+		// thread the clock + link layer into `buildSim`. With no faults we pass NO `faults` object, so the
 		// build is byte-identical to the pre-fault path (the harness makes its own clock, the base map is unchanged).
 		let faultsArg: SimFaultWiring | undefined
 		if (this.faults.length > 0) {
@@ -295,7 +295,7 @@ export class World {
 		const sink: TraceSink = (event) => {
 			this.trace.push(event)
 		}
-		this.sim = buildSimNetwork(this.network, {}, RUN_SEED, sink, undefined, consensus, faultsArg)
+		this.sim = buildSim(this.network, {}, RUN_SEED, sink, undefined, consensus, faultsArg)
 		const query: QuerySpec = { from, to: this.payment.to, amount, depth }
 		const startMs = this.sim.net.clock.now()
 		const base = await runQuery(this.sim, query)

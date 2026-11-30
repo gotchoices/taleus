@@ -71,6 +71,7 @@ const NODE_RUNTIME: Record<string, string> = {
  */
 const OBSERVER_SETUP: Record<string, string> = {
 	'harness.ts': 'world setup: buildSimNetwork materialises the whole graph into a running discovery/consensus network',
+	'sim-build.ts': 'the instantiate→build convenience: calls resolveEntity().instantiate then buildSimNetwork — a manager-side wiring helper',
 	'conditions.ts': 'fault injection: compiles a conditions spec over the whole graph into the per-link condition map',
 	'well-known.ts': 'world setup: degree math over the whole graph (wellKnownEntities); also holds the node-local runtime nomination helper makeNomineesFor, which reads a pre-resolved hub accessor, not the graph',
 	'entity.ts': 'the entity interface types + the name→entity registry; EntitySetup references the whole-graph Network, so observer/setup',
@@ -318,7 +319,7 @@ const WORLD_OBSERVER_SETUP: Record<string, string> = {
 	'fault.ts': 'manager/setup fault installer: reads the whole Network at setup to resolve each link fault\'s incident links, then returns clock-gated node-local predicates (its runtime predicates never re-read the graph) — observer/setup',
 	'plans.ts': "summarises a query's found plans (capacity / hops / voters) from the plan's own negotiated terms and folded members — a caller-choice helper, not a node-runtime decision",
 	'state-query.ts': "the manager's readers over the shared tally store + the run metrics (the booker/projection view, end-of-run) — observer, not node runtime",
-	'world.ts': 'the World manager: sequences buildSimNetwork / runQuery / runLiftForOutcome / bookCommittedLift, holds the whole network + oracle, and drives one attempt — observer/setup by construction',
+	'world.ts': 'the World manager: sequences buildSim / runQuery / runLiftForOutcome / bookCommittedLift, holds the whole network + oracle, and drives one attempt — observer/setup by construction',
 	'index.ts': 'the barrel re-exporting the control tier',
 }
 

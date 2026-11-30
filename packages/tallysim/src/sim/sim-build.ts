@@ -1,0 +1,41 @@
+/**
+ * The shared instantiate→build convenience. One wiring path the harness/voter/hostile tests, the discovery
+ * sweep, the trace recorder and the World share, so a run and a test build the ports identically (byte-identity).
+ * The `ConsensusConfig → ConsensusPorts` build lives behind the chosen entity's `instantiate`; this helper calls
+ * it and feeds the result to {@link buildSimNetwork}.
+ *
+ * Classified **observer/setup** (it reads the whole-graph {@link Network} at setup and calls
+ * `resolveEntity().instantiate`, both manager concerns).
+ */
+
+import type { OriginatorOptions, ParticipantOptions, TraceSink } from 'tallynet'
+import type { Network } from '../model.js'
+import type { ConditionsSpec } from './conditions.js'
+import { resolveEntity, type SimEntity } from './entity.js'
+import { buildSimNetwork, type ConsensusConfig, type SimFaultWiring, type SimNetwork } from './harness.js'
+
+/**
+ * Build a {@link SimNetwork} the way a run does: instantiate the chosen entity's population from the (optional)
+ * {@link ConsensusConfig} and feed its hooks + consensus ports to {@link buildSimNetwork}. The one wiring path
+ * the harness/voter/hostile tests, the discovery sweep, the trace recorder and the World share, so a run and a
+ * test build the ports identically (byte-identity). `entity` defaults to the registered default (the fast
+ * stand-in). A caller that also books commits instead calls `entity.instantiate(...)` itself to read
+ * `population.store` from the SAME instantiate (see `consensus-runner.ts`).
+ */
+// NOTE: `entity` is the 8th positional arg so the first 7 match the old buildSimNetwork order (a run or a test
+// that names no entity gets the registered default). If a caller ever needs to pass a non-default entity it must
+// also pass all seven preceding args; if that call shape shows up (e.g. feat-tallysim-taleus-tier selecting the
+// real entity per run), switch buildSim to a trailing options object rather than growing the positional list.
+export function buildSim(
+	network: Network,
+	conditions: ConditionsSpec,
+	conditionsSeed: number,
+	trace?: TraceSink,
+	options?: Partial<OriginatorOptions & ParticipantOptions>,
+	consensus?: ConsensusConfig,
+	faults?: SimFaultWiring,
+	entity: SimEntity = resolveEntity(),
+): SimNetwork {
+	const { hooks, consensusPorts } = entity.instantiate({ network, consensus })
+	return buildSimNetwork(network, conditions, conditionsSeed, hooks, consensusPorts, trace, options, consensus?.recoveryGiveupMs, faults)
+}

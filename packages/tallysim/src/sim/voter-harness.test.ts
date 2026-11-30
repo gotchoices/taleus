@@ -13,7 +13,8 @@ import { FORMAT_VERSION, type Network, type Tally, cloneNetwork, serialize } fro
 import { runLiftForOutcome, settleRoute } from './consensus-harness.js'
 import { analyzeLift } from './consensus-metrics.js'
 import { makeSimResources, refuseStackedPlanHook, type StackedVoterPolicy } from './consensus-resource.js'
-import { buildSimNetwork, runQuery, type QuerySpec, type SimNetwork } from './harness.js'
+import { buildSim } from './sim-build.js'
+import { runQuery, type QuerySpec, type SimNetwork } from './harness.js'
 import { entityName, linkIdForTally } from './naming.js'
 import { voterAwareScorePlan } from './plan-select.js'
 import { buildCircularOutcome } from './route.js'
@@ -84,7 +85,7 @@ describe('voter harness — record availability (principle 3: a pull routes arou
 		// publishes a contact point; the commit reaches 0,1,2 by push but node 2 forwards nothing, so 3 and 4
 		// are stranded — then pull node 0's settled record over its contact point and settle.
 		const network = line(5)
-		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, refuseRelayFor: (id) => id === 2, selfVotesFor: (id) => id === 0 })
+		const sim = buildSim(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, refuseRelayFor: (id) => id === 2, selfVotesFor: (id) => id === 0 })
 		const q: QuerySpec = { from: 0, to: 4, amount: 5, depth: 5 }
 		const outcome = await runQuery(sim, q)
 		expect(outcome.found).toBe(true)
@@ -115,7 +116,7 @@ describe('voter harness — record availability (principle 3: a pull routes arou
 		// voter and commits regardless, so the money still moves — the lift is logically committed, two members
 		// just have not learned it. This is the hard case principle 3 names: a straight line cannot route around.
 		const network = line(5)
-		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, refuseRelayFor: (id) => id === 2, selfVotesFor: (id) => id === 0 })
+		const sim = buildSim(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, refuseRelayFor: (id) => id === 2, selfVotesFor: (id) => id === 0 })
 		const q: QuerySpec = { from: 0, to: 4, amount: 5, depth: 5 }
 		const outcome = await runQuery(sim, q)
 
@@ -137,7 +138,7 @@ describe('voter harness — record availability (principle 3: a pull routes arou
 		// directly over the ring's two incident links, so node 2 is reached over T2 without ever going through
 		// node 1. The whole cooperating ring commits with nobody stranded. Mirrors tallynet consensus.test :1143.
 		const network = ring(3)
-		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, refuseRelayFor: (id) => id === 1 })
+		const sim = buildSim(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, refuseRelayFor: (id) => id === 1 })
 		const q: QuerySpec = { from: 0, to: 0, amount: 5, depth: 3 }
 		const base = await runQuery(sim, q) // mint a real session code (its discovery plans may be empty)
 		const outcome = buildCircularOutcome(network, base.sessionCode, 0)
@@ -180,7 +181,7 @@ describe('voter harness — a network split stays pending while cut off, then co
 		// NOTE: this hand-driven split/rejoin re-drives the lift (start → advance → runUntilIdle) on a 3-member
 		// triangle, so re-drive cost is negligible here. If this pattern is ever generalised to large routes,
 		// the re-drive-to-idle after the heal becomes the cost to watch — not work now, just where it would bite.
-		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, {
+		const sim = buildSim(network, {}, 0, undefined, undefined, {
 			identitySeed: IDENTITY_SEED,
 			refuseRelayFor: (id) => id === P0,
 			recoveryGiveupMs: 2_000_000,
@@ -236,7 +237,7 @@ describe('voter harness — a voter-set tie settles nowhere (a clean third outco
 		// one NC reaches neither the commit nor the void side — the lift settles nowhere and is `pending`.
 		const network = line(3)
 		const { resourceFor } = makeSimResources({ 1: { shouldCommit: false } })
-		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, resourceFor, selfVotesFor: (id) => id === 0 || id === 1 })
+		const sim = buildSim(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, resourceFor, selfVotesFor: (id) => id === 0 || id === 1 })
 		const q: QuerySpec = { from: 0, to: 2, amount: 5, depth: 3 }
 		const outcome = await runQuery(sim, q)
 
@@ -261,7 +262,7 @@ describe('voter harness — a raised consensus threshold leaves a split voter se
 			const network = line(5)
 			const events: TraceEvent[] = []
 			const { resourceFor } = makeSimResources({ 3: { shouldCommit: false }, 4: { shouldCommit: false } })
-			const sim = buildSimNetwork(network, {}, 0, (e) => events.push(e), undefined, { identitySeed: IDENTITY_SEED, resourceFor, selfVotesFor: () => true })
+			const sim = buildSim(network, {}, 0, (e) => events.push(e), undefined, { identitySeed: IDENTITY_SEED, resourceFor, selfVotesFor: () => true })
 			const outcome = await runQuery(sim, q)
 			const result = await runLiftForOutcome(sim, network, outcome, q, { consensusMethod })
 			expect(result).toBeDefined()
@@ -294,7 +295,7 @@ describe('voter harness — referee nomination folds a well-known hub into the d
 		expect(trusted.trustedVotersFor(0)).toEqual(new Set([3]))
 
 		const nomineesFor = makeNomineesFor(trusted.hubFor, 'well-known')
-		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, {
+		const sim = buildSim(network, {}, 0, undefined, undefined, {
 			identitySeed: IDENTITY_SEED,
 			nomineesFor,
 			scorePlanFor: (id) => voterAwareScorePlan(trusted.trustedVotersFor(id)),
@@ -319,7 +320,7 @@ describe('voter harness — referee nomination folds a well-known hub into the d
 		// the hub nominates ITSELF — is covered by the self-nomination test below.
 		const network = line(3) // 0—1—2
 		const nomineesFor = (id: number) => (id === 0 ? [{ name: '1' }] : [])
-		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, nomineesFor })
+		const sim = buildSim(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, nomineesFor })
 		const q: QuerySpec = { from: 0, to: 2, amount: 5, depth: 3 }
 		const outcome = await runQuery(sim, q)
 		expect(outcome.found).toBe(true)
@@ -348,7 +349,7 @@ describe('voter harness — referee nomination folds a well-known hub into the d
 		const trusted = trustedVotersForNetwork(network, 0.34) // round(0.34 · 3) = 1 → the top hub = {1}
 		expect(trusted.trustedVotersFor(0)).toEqual(new Set([1])) // the on-route middle hop is the hub
 		const nomineesFor = makeNomineesFor(trusted.hubFor, 'well-known') // every node nominates node 1 — node 1 nominates itself
-		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, {
+		const sim = buildSim(network, {}, 0, undefined, undefined, {
 			identitySeed: IDENTITY_SEED,
 			nomineesFor,
 			scorePlanFor: (id) => voterAwareScorePlan(trusted.trustedVotersFor(id)),
@@ -383,7 +384,7 @@ describe('voter harness — referee nomination folds a well-known hub into the d
 		expect(trusted.trustedVotersFor(0)).toEqual(new Set([0]))
 		expect(trusted.hubFor(0)).toBe(0) // the hub IS the originator — the premise of this case
 		const nomineesFor = makeNomineesFor(trusted.hubFor, 'well-known') // every node nominates node 0 (the payer)
-		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, {
+		const sim = buildSim(network, {}, 0, undefined, undefined, {
 			identitySeed: IDENTITY_SEED,
 			nomineesFor,
 			scorePlanFor: (id) => voterAwareScorePlan(trusted.trustedVotersFor(id)),
@@ -417,7 +418,7 @@ describe('voter harness — the payer vets the voter set at discovery', () => {
 		const network = diamond()
 		const extras: DependentMember[] = [0, 1].map((i) => ({ types: [VOTER], address: { key: `bv${i}` } }))
 		const negotiatePlanFor = (id: number) => (id === 1 ? stackingHook(extras) : undefined)
-		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, {
+		const sim = buildSim(network, {}, 0, undefined, undefined, {
 			identitySeed: IDENTITY_SEED,
 			negotiatePlanFor,
 			scorePlanFor: () => voterAwareScorePlan(new Set()),
@@ -445,7 +446,7 @@ describe('voter harness — the payer vets the voter set at discovery', () => {
 			}
 			return undefined
 		}
-		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, negotiatePlanFor })
+		const sim = buildSim(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, negotiatePlanFor })
 		const q: QuerySpec = { from: 0, to: 3, amount: 5, depth: 3 }
 		const outcome = await runQuery(sim, q)
 
@@ -459,7 +460,7 @@ describe('voter harness — determinism', () => {
 		const q: QuerySpec = { from: 0, to: 4, amount: 5, depth: 5 }
 		async function pass() {
 			const network = cloneNetwork(line(5))
-			const sim = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, refuseRelayFor: (id) => id === 2, selfVotesFor: (id) => id === 0 })
+			const sim = buildSim(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, refuseRelayFor: (id) => id === 2, selfVotesFor: (id) => id === 0 })
 			const result = await runLiftForOutcome(sim, network, await runQuery(sim, q), q, { contactPoints: true, nonCooperating: [2] })
 			// Book the committed route into the model so the serialized-network equality below exercises a real,
 			// deterministic money-move (runLiftForOutcome itself no longer mutates the network).

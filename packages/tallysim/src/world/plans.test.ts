@@ -7,7 +7,8 @@
  */
 
 import { FORMAT_VERSION, type Network, type Tally } from '../model.js'
-import { buildSimNetwork, runQuery } from '../sim/harness.js'
+import { buildSim } from '../sim/sim-build.js'
+import { runQuery } from '../sim/harness.js'
 import { buildCircularOutcome, reconstructRoute } from '../sim/route.js'
 import { summarizePlans } from './plans.js'
 
@@ -34,7 +35,7 @@ function triangle(): Network {
 describe('summarizePlans — the plan path', () => {
 	it('carries each plan\'s ordered link nonces verbatim, which reconstruct to a contiguous node path from the originator', async () => {
 		const network = diamond()
-		const sim = buildSimNetwork(network, {}, 0)
+		const sim = buildSim(network, {}, 0)
 		const outcome = await runQuery(sim, { from: 0, to: 3, amount: 10, depth: 4 })
 		expect(outcome.found).toBe(true)
 
@@ -62,7 +63,7 @@ describe('summarizePlans — the plan path', () => {
 			{ stock: 0, foil: 2, balance: 0, stockCreditLimit: Infinity, foilCreditLimit: Infinity },
 			{ stock: 2, foil: 3, balance: 0, stockCreditLimit: Infinity, foilCreditLimit: Infinity },
 		])
-		const sim = buildSimNetwork(network, {}, 0)
+		const sim = buildSim(network, {}, 0)
 		const outcome = await runQuery(sim, { from: 0, to: 3, amount: 10, depth: 4 })
 		const summaries = summarizePlans(outcome.plans)
 		expect(summaries.length).toBeGreaterThan(0)

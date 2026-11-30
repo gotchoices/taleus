@@ -136,7 +136,7 @@ export interface RunLiftOptions {
  * committed lift is booked per-node by the caller (the consensus runner books the endpoint ledgers and
  * projects the changed capacity; see `sim/ledger.ts`), so this harness drives the protocol and reports the
  * outcome only. The `sim` must have been built from `network` with consensus enabled
- * (`buildSimNetwork(network, …, { identitySeed })`).
+ * (`buildSim(network, …, { identitySeed })`, or `buildSimNetwork` with the entity's `consensusPorts`).
  */
 export async function runLiftForOutcome(
 	sim: SimNetwork,

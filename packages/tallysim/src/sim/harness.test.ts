@@ -5,7 +5,8 @@ import { buildGraphView } from '../graph-view.js'
 import { FORMAT_VERSION, type Network, type Tally } from '../model.js'
 import { Oracle } from '../oracle.js'
 import { compileConditions } from './conditions.js'
-import { buildSimNetwork, runQuery } from './harness.js'
+import { buildSim } from './sim-build.js'
+import { runQuery } from './harness.js'
 import { linkIdForTally } from './naming.js'
 
 /** A materialised network from a tally list. */
@@ -35,7 +36,7 @@ function completeNetwork(n: number, limit: number): Network {
 
 describe('harness — hand-built graphs', () => {
 	it('line: a 2-hop route is found at exactly depth 2, at path length 2 (one round per level)', async () => {
-		const sim = buildSimNetwork(line(3), {}, 0)
+		const sim = buildSim(line(3), {}, 0)
 		const out = await runQuery(sim, { from: 0, to: 2, amount: 1, depth: 2 })
 		expect(out.found).toBe(true)
 		expect(out.plans[0].path).toHaveLength(2)
@@ -43,7 +44,7 @@ describe('harness — hand-built graphs', () => {
 
 	it('line: the same 2-hop target is missed at depth 1 — one round short of the terminus', async () => {
 		// An L-hop peer-match terminus needs maxDepth ≥ L; L=2 ⇒ needs depth ≥ 2, so depth 1 misses.
-		const sim = buildSimNetwork(line(3), {}, 0)
+		const sim = buildSim(line(3), {}, 0)
 		const out = await runQuery(sim, { from: 0, to: 2, amount: 1, depth: 1 })
 		expect(out.found).toBe(false)
 	})
@@ -55,7 +56,7 @@ describe('harness — hand-built graphs', () => {
 			{ stock: 0, foil: 2, balance: 0, stockCreditLimit: 1000, foilCreditLimit: 1000 },
 			{ stock: 2, foil: 3, balance: 0, stockCreditLimit: 1000, foilCreditLimit: 1000 },
 		])
-		const out = await runQuery(buildSimNetwork(network, {}, 0), { from: 0, to: 3, amount: 1, depth: 3 })
+		const out = await runQuery(buildSim(network, {}, 0), { from: 0, to: 3, amount: 1, depth: 3 })
 		expect(out.found).toBe(true)
 		for (const plan of out.plans) {
 			expect(plan.path).toHaveLength(2)
@@ -68,7 +69,7 @@ describe('harness — hand-built graphs', () => {
 			{ stock: 0, foil: 1, balance: 0, stockCreditLimit: 1000, foilCreditLimit: 1000 },
 			{ stock: 1, foil: 2, balance: 0, stockCreditLimit: 1000, foilCreditLimit: 1000 },
 		])
-		const out = await runQuery(buildSimNetwork(network, {}, 0), { from: 0, to: 3, amount: 1, depth: 5 })
+		const out = await runQuery(buildSim(network, {}, 0), { from: 0, to: 3, amount: 1, depth: 5 })
 		expect(out.found).toBe(false)
 		expect(out.plans).toEqual([])
 	})
@@ -76,7 +77,7 @@ describe('harness — hand-built graphs', () => {
 	it('zero-capacity gate: the open direction routes; the bound direction is pruned (oracle agrees)', async () => {
 		// stock 0 / foil 1, balance at the upper bound ⇒ cap(0→1)=20, cap(1→0)=0.
 		const network = makeNetwork(2, [{ stock: 0, foil: 1, balance: 10, stockCreditLimit: 10, foilCreditLimit: 10 }])
-		const sim = buildSimNetwork(network, {}, 0)
+		const sim = buildSim(network, {}, 0)
 		const open = await runQuery(sim, { from: 0, to: 1, amount: 5, depth: 3 })
 		const blocked = await runQuery(sim, { from: 1, to: 0, amount: 5, depth: 3 })
 		expect(open.found).toBe(true)
@@ -94,20 +95,20 @@ describe('harness — rounds↔hops boundary (mirrors tallynet maxDepth boundary
 	const chain = line(4)
 
 	it('is FOUND at exactly depth 3 (= hop count), at path length 3 — matching the oracle at the same depth', async () => {
-		const out = await runQuery(buildSimNetwork(chain, {}, 0), { from: 0, to: 3, amount: 1, depth: 3 })
+		const out = await runQuery(buildSim(chain, {}, 0), { from: 0, to: 3, amount: 1, depth: 3 })
 		expect(out.found).toBe(true)
 		expect(out.plans[0].path).toHaveLength(3)
 		expect(new Oracle(buildGraphView(chain)).routeExistence(0, 3, 1, 3).exists).toBe(true)
 	})
 
 	it('is MISSED one ceiling shallower (depth 2) — one round short of the 3-hop terminus; the oracle agrees', async () => {
-		const out = await runQuery(buildSimNetwork(chain, {}, 0), { from: 0, to: 3, amount: 1, depth: 2 })
+		const out = await runQuery(buildSim(chain, {}, 0), { from: 0, to: 3, amount: 1, depth: 2 })
 		expect(out.found).toBe(false)
 		expect(new Oracle(buildGraphView(chain)).routeExistence(0, 3, 1, 2).exists).toBe(false)
 	})
 
 	it('every found route respects the depth bound across a sweep (the robust invariant)', async () => {
-		const sim = buildSimNetwork(chain, {}, 0)
+		const sim = buildSim(chain, {}, 0)
 		for (const depth of [1, 2, 3, 4, 5, 6]) {
 			const out = await runQuery(sim, { from: 0, to: 3, amount: 1, depth })
 			for (const plan of out.plans) {
@@ -121,7 +122,7 @@ describe('harness — found ⊆ oracle', () => {
 	it('on a seeded uniform graph with no conditions, every found plan is an oracle-confirmed route', async () => {
 		const network = uniform({ entityCount: 12, meanDegree: 4, capacity: { kind: 'uniform', min: 1, max: 10 }, seed: 99 })
 		const oracle = new Oracle(buildGraphView(network))
-		const sim = buildSimNetwork(network, {}, 0)
+		const sim = buildSim(network, {}, 0)
 		const depth = 5
 		const amount = 2
 		let foundAny = false
@@ -154,7 +155,7 @@ describe('harness — degradation gap', () => {
 		expect(new Oracle(buildGraphView(network)).routeExistence(0, 3, 1, 6).exists).toBe(true)
 		const seed = 0
 		expect([...compileConditions(network, { sleepingFraction: 0.25 }, seed).sleeping]).toEqual([1])
-		const sim = buildSimNetwork(network, { sleepingFraction: 0.25 }, seed)
+		const sim = buildSim(network, { sleepingFraction: 0.25 }, seed)
 		const out = await runQuery(sim, { from: 0, to: 3, amount: 1, depth: 6 })
 		expect(out.found).toBe(false)
 	})
@@ -163,7 +164,7 @@ describe('harness — degradation gap', () => {
 describe('harness — a late answer folds into a later round', () => {
 	it('still finds the route when a large link latency exceeds a round budget, given depth and TTL', async () => {
 		const network = line(3) // 0-1-2
-		const sim = buildSimNetwork(
+		const sim = buildSim(
 			network,
 			{ lateFraction: 1, lateLatencyMs: 3000 },
 			0,
@@ -177,7 +178,7 @@ describe('harness — a late answer folds into a later round', () => {
 
 describe('harness — reuse and per-query amount', () => {
 	it('serves many queries on one network; each reads its own amount from the query (not a closure)', async () => {
-		const sim = buildSimNetwork(completeNetwork(4, 10), {}, 0)
+		const sim = buildSim(completeNetwork(4, 10), {}, 0)
 		const small = await runQuery(sim, { from: 0, to: 1, amount: 5, depth: 3 })
 		const tooBig = await runQuery(sim, { from: 0, to: 1, amount: 100, depth: 3 })
 		const smallAgain = await runQuery(sim, { from: 0, to: 1, amount: 5, depth: 3 })
@@ -188,7 +189,7 @@ describe('harness — reuse and per-query amount', () => {
 })
 
 describe('harness — fault seam (SimFaultWiring)', () => {
-	// The scheduler-seam half of timed faults: buildSimNetwork can take THE clock the whole sim runs on plus a
+	// The scheduler-seam half of timed faults: buildSim threads THE clock the whole sim runs on plus a
 	// clock-reading per-link fault layer composed over the compiled base map. These prove the layer is off by
 	// default (byte-identical), switches a link at a chosen `now`, composes in the right precedence, and leaves
 	// the live base-map seam the split tests rely on intact.
@@ -203,11 +204,11 @@ describe('harness — fault seam (SimFaultWiring)', () => {
 		const query = { from: 0, to: 3, amount: 1, depth: 4 }
 
 		const baseEvents: TraceEvent[] = []
-		const baseSim = buildSimNetwork(network, spec, 0, (event) => baseEvents.push(event))
+		const baseSim = buildSim(network, spec, 0, (event) => baseEvents.push(event))
 		const baseOut = await runQuery(baseSim, query)
 
 		const faultEvents: TraceEvent[] = []
-		const faultSim = buildSimNetwork(network, spec, 0, (event) => faultEvents.push(event), undefined, undefined, {
+		const faultSim = buildSim(network, spec, 0, (event) => faultEvents.push(event), undefined, undefined, {
 			clock: new VirtualClock(),
 			linkCondition: () => undefined, // never fires ⇒ the base map applies on every delivery
 		})
@@ -228,7 +229,7 @@ describe('harness — fault seam (SimFaultWiring)', () => {
 		const droppedLink = linkIdForTally(0) // T0, the 0-1 tally the originator delivers over
 		const T = 100_000
 		const clock = new VirtualClock()
-		const sim = buildSimNetwork(network, {}, 0, undefined, undefined, undefined, {
+		const sim = buildSim(network, {}, 0, undefined, undefined, undefined, {
 			clock,
 			linkCondition: (linkId, now) => (linkId === droppedLink && now >= T ? { drop: true } : undefined),
 		})
@@ -250,10 +251,10 @@ describe('harness — fault seam (SimFaultWiring)', () => {
 		const link0 = linkIdForTally(0)
 		const spec = { latency: { kind: 'constant' as const, value: 50 } } // 50ms « the 2000ms round-0 budget
 
-		const control = buildSimNetwork(network, spec, 0)
+		const control = buildSim(network, spec, 0)
 		expect((await runQuery(control, { from: 0, to: 2, amount: 1, depth: 2 })).found).toBe(true)
 
-		const faulted = buildSimNetwork(network, spec, 0, undefined, undefined, undefined, {
+		const faulted = buildSim(network, spec, 0, undefined, undefined, undefined, {
 			clock: new VirtualClock(),
 			linkCondition: (linkId) => (linkId === link0 ? { drop: true } : undefined),
 		})
@@ -267,11 +268,11 @@ describe('harness — fault seam (SimFaultWiring)', () => {
 		const network = line(3)
 		const link0 = linkIdForTally(0)
 
-		const control = buildSimNetwork(network, {}, 0)
+		const control = buildSim(network, {}, 0)
 		control.conditions[link0] = { drop: true } // base drop, no fault layer ⇒ unroutable
 		expect((await runQuery(control, { from: 0, to: 2, amount: 1, depth: 2 })).found).toBe(false)
 
-		const faulted = buildSimNetwork(network, {}, 0, undefined, undefined, undefined, {
+		const faulted = buildSim(network, {}, 0, undefined, undefined, undefined, {
 			clock: new VirtualClock(),
 			linkCondition: (linkId) => (linkId === link0 ? { latencyMs: 10 } : undefined),
 		})
@@ -283,7 +284,7 @@ describe('harness — fault seam (SimFaultWiring)', () => {
 		// Guards the seam the hand-driven split tests (voter-harness / hostile-scenarios) depend on: with no
 		// `faults`, SimNetwork.conditions is the very static map the net reads per delivery, so mutating it between
 		// drives takes effect on the next one.
-		const sim = buildSimNetwork(line(3), {}, 0)
+		const sim = buildSim(line(3), {}, 0)
 		const link0 = linkIdForTally(0)
 
 		const open = await runQuery(sim, { from: 0, to: 2, amount: 1, depth: 2 })

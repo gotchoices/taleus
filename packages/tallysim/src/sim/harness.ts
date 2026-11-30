@@ -57,7 +57,7 @@ import { drawAmount, drawPaymentPair } from '../workload.js'
 import { type ConditionsSpec, compileConditions } from './conditions.js'
 import { entityId, entityName, linkIdForTally } from './naming.js'
 import { type LiftTerms, finiteCap, invertLiftTerms } from './terms.js'
-import { consensusHooks, consensusPorts } from './fast-entity.js'
+import type { ConsensusPorts } from './entity.js'
 
 /** The single lift intent code this tier negotiates (single-denomination; multi-denomination is later work). */
 const LIFT_CODE = 'L'
@@ -224,10 +224,16 @@ export interface QueryOutcome {
  * `options` tunes the originator/participant for every node (e.g. `sessionTtlMs`, budgets); a per-query
  * `maxDepth` is supplied later by {@link runQuery} and overrides any here.
  *
- * `consensus` (optional) turns on the atomic promise/commit engine: the harness builds a consensus node per
- * graph node with a deterministic identity and (optionally) a failure-injecting resource port. When it is
- * omitted the discovery-only wiring is **identical** to before — nothing new is passed to the harness, so
- * the pinned discovery sweep is byte-for-byte unchanged.
+ * `hooks` and `consensusPorts` come from a chosen {@link EntityPopulation} (an entity's `instantiate`): `hooks`
+ * is the discovery-hooks object (or a per-node factory), and `consensusPorts` (optional) turns on the atomic
+ * promise/commit engine — `signerFor` / `verifier` switch {@link InMemoryNetwork} from discovery-only to
+ * consensus, plus the optional voter-model / fault ports. Omit `consensusPorts` for a discovery-only run: the
+ * wiring is then **identical** to before — nothing new is passed to the harness, so the pinned discovery sweep
+ * is byte-for-byte unchanged. The `ConsensusConfig → ConsensusPorts` build lives behind `fastEntity.instantiate`;
+ * `buildSim` ({@link ./sim-build.js}) is the convenience that does the instantiate-then-build in one call.
+ *
+ * `recoveryGiveupMs` (optional) overrides {@link SIM_RECOVERY_GIVEUP_MS} for a run that studies abandonment
+ * timing; `buildSim` threads the chosen `ConsensusConfig.recoveryGiveupMs` through here.
  *
  * `faults` (optional) threads in the clock the whole sim runs on plus a clock-reading per-link fault layer (see
  * {@link SimFaultWiring}): the layer is composed OVER the compiled base map so a timed link fault reads
@@ -235,16 +241,15 @@ export interface QueryOutcome {
  * the base map unchanged — byte-for-byte the pre-fault path. A `faults` whose `linkCondition` never fires (always
  * returns `undefined`) is likewise indistinguishable from omitting `faults` entirely.
  */
-// NOTE: buildSimNetwork still takes a ConsensusConfig and calls the fast-entity-owned consensusHooks/
-// consensusPorts. The spec's "take hooks+consensusPorts from the EntityPopulation" is deferred — a literal
-// signature swap touches ~80 call sites and risks the byte-identity pins; do it as its own churn ticket.
 export function buildSimNetwork(
 	network: Network,
 	conditions: ConditionsSpec,
 	conditionsSeed: number,
+	hooks: DiscoveryHooks<LiftTerms, unknown> | ((nodeName: string) => DiscoveryHooks<LiftTerms, unknown>),
+	consensusPorts?: ConsensusPorts,
 	trace?: TraceSink,
 	options?: Partial<OriginatorOptions & ParticipantOptions>,
-	consensus?: ConsensusConfig,
+	recoveryGiveupMs?: number,
 	faults?: SimFaultWiring,
 ): SimNetwork {
 	const nodes: string[] = []
@@ -281,13 +286,13 @@ export function buildSimNetwork(
 		graph,
 		clock,
 		baseSeed: BASE_CODE_SEED,
-		hooks: consensusHooks(consensus),
+		hooks,
 		invertTerms: invertLiftTerms,
 		conditions: conditionsArg,
 		trace,
 		options,
-		recoveryGiveupMs: consensus?.recoveryGiveupMs ?? SIM_RECOVERY_GIVEUP_MS,
-		...consensusPorts(consensus),
+		recoveryGiveupMs: recoveryGiveupMs ?? SIM_RECOVERY_GIVEUP_MS,
+		...(consensusPorts ?? {}),
 	})
 	// Return the SAME compiled base map object the network reads per delivery (directly when no fault layer is
 	// installed, or UNDER the composed layer when one is), so a test can still mutate it mid-drive to impose or

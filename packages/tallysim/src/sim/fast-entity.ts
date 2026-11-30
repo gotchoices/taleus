@@ -1,7 +1,8 @@
 /**
  * The **fast entity**: today's simulated stand-in behind the {@link SimEntity} interface. It owns the
  * discovery/consensus **port construction** ({@link consensusHooks} / {@link consensusPorts}, lifted out of
- * `harness.ts`) and assembles them plus the {@link TallyStore} at {@link instantiate}. It is observer/setup:
+ * `harness.ts` and now module-private, invoked only by {@link instantiate}) and assembles them plus the
+ * {@link TallyStore} at {@link instantiate}. It is observer/setup:
  * the factory reads the whole-graph `Network` at setup; its ports delegate to the node-runtime producers
  * (`terms.ts`'s `makeCapacityHooks`, `identity.ts`'s `signerForSeed`), never inlining a node decision.
  *
@@ -27,7 +28,7 @@ import type { ConsensusPorts, EntityCapability, EntityPopulation, EntitySetup, S
  * shared {@link makeCapacityHooks} object — byte-for-byte what the harness passed before consensus existed, so
  * the pinned discovery sweep never moves. When at least one node supplies a gate it becomes a per-node factory.
  */
-export function consensusHooks(
+function consensusHooks(
 	consensus: ConsensusConfig | undefined,
 ): DiscoveryHooks<LiftTerms, unknown> | ((nodeId: string) => DiscoveryHooks<LiftTerms, unknown>) {
 	const base = makeCapacityHooks()
@@ -46,7 +47,7 @@ export function consensusHooks(
  * switch {@link InMemoryNetwork} from discovery-only to consensus; the entity-id-keyed ports are each adapted to
  * the node-name key the harness calls with. Byte-for-byte the harness's old private helper.
  */
-export function consensusPorts(consensus: ConsensusConfig | undefined): ConsensusPorts | Record<string, never> {
+function consensusPorts(consensus: ConsensusConfig | undefined): ConsensusPorts | Record<string, never> {
 	if (!consensus) {
 		return {}
 	}

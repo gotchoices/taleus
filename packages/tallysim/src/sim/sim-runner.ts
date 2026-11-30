@@ -49,7 +49,8 @@ import { materializeNetwork } from '../workload.js'
 import type { ConditionsSpec } from './conditions.js'
 import { assertScenarioRunnable } from '../world/capability.js'
 import { resolveEntity } from './entity.js'
-import { buildSimNetwork, drawPaymentQueries, issueQuery, type QueryOutcome, type QuerySpec } from './harness.js'
+import { drawPaymentQueries, issueQuery, type QueryOutcome, type QuerySpec } from './harness.js'
+import { buildSim } from './sim-build.js'
 import {
 	analyzeQuery,
 	summarizeProtocolMetrics,
@@ -162,7 +163,7 @@ async function runProtocolQueries(
 	}
 	// Conditions get their own run-offset stream, independent of the network / workload seeds.
 	const conditionsSeed = (scenario.conditionsSeed ?? 0) + runSeed
-	const sim = buildSimNetwork(network, scenario.conditions ?? {}, conditionsSeed, sink, scenario.budget)
+	const sim = buildSim(network, scenario.conditions ?? {}, conditionsSeed, sink, scenario.budget)
 
 	const windows: { outcome: QueryOutcome; startMs: number; endMs: number }[] = []
 	// NOTE: concurrent and sequential modes produce identical records (roundsUsed/timing included) by the

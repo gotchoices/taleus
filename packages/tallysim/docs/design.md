@@ -554,8 +554,8 @@ entity modules are **observer/setup** under the isolation guard; the runtime por
 node-local producers (`terms.ts`'s capacity hooks, `identity.ts`'s signer), so no node decision is inlined.
 
 Today the only implementation is the **fast** entity (`fast-entity.ts`): the deliberately-simple stand-in. It
-owns the discovery/consensus port construction (`consensusHooks` / `consensusPorts`, lifted out of `harness.ts`)
-and backs the store with a plain in-memory map. Each implementation declares the `EntityCapability` set it can
+owns the discovery/consensus port construction (`consensusHooks` / `consensusPorts`, lifted out of `harness.ts`
+and now module-private, invoked only by its `instantiate`) and backs the store with a plain in-memory map. Each implementation declares the `EntityCapability` set it can
 answer; the fast entity declares only what it honestly answers — `route-existence`, `capacity`,
 `discovery-reach`, `discovery-cost`, `consensus-commit` (cooperative sign-and-settle) and `network-conditions`
 (sleeping / late / dropped-link degradation). It does **not** declare `bad-actors` (hostile resource ports),
@@ -599,11 +599,6 @@ a future fault kind).
 > tests (a `refused-promise` void, non-relay recovery via contact points, a voted-no-commit by a gated
 > self-voter); and (c) the `deadbeat` scenario and the partial-commit-via-shared-record balance assertion. 9.4
 > need only add the real entity plus these — it does not re-create the protocol-defence suite.
-
-> **Deferred:** `buildSimNetwork` still takes a `ConsensusConfig` and calls the fast-entity-owned
-> `consensusHooks` / `consensusPorts`, rather than taking `hooks` + `consensusPorts` from an `EntityPopulation`
-> directly. That literal signature swap touches ~80 call sites and risks the byte-identity pins, so it is a
-> follow-up churn ticket (tripwire `NOTE` at `buildSimNetwork`), not part of this change.
 
 ### Scale
 
@@ -748,8 +743,10 @@ distinguish a tally's two directions and does not need to for this tier.
 
 ### Running one query
 
-`buildSimNetwork(network, conditions, conditionsSeed, trace?, options?, consensus?)` materialises the
-discovery graph, compiles the conditions, and wires an `InMemoryNetwork` over a fresh `VirtualClock`.
+`buildSim(network, conditions, conditionsSeed, trace?, options?, consensus?)` (in `sim/sim-build.ts`, the
+convenience the running-one-query path uses) instantiates the chosen entity's population from the optional
+`consensus` config, then hands its discovery `hooks` + `consensusPorts` to `buildSimNetwork`, which materialises
+the discovery graph, compiles the conditions, and wires an `InMemoryNetwork` over a fresh `VirtualClock`.
 `runQuery(sim, { from, to, amount, depth })` issues `discover`, drives `clock.runUntilIdle()` to settle it,
 and returns `{ sessionCode, plans, found }`. It never throws for "not found" (empty plans), for `from ===
 to`, or for a network with fewer than two entities. One `InMemoryNetwork` serves every query in a run (no
@@ -877,10 +874,11 @@ Discovery answers *did the protocol find a route*. The **consensus simulation** 
 sign-and-settle lift commit, and what does it do to the network?* It takes a settled `QueryOutcome`, picks one
 plan, drives the actual `tallynet` promise/commit engine over that exact route on the same `VirtualClock`, reads
 commit/void/stall, and — on commit — moves each tally's balance along the route so the next query sees the
-changed capacity. The consensus engine itself is **not** rebuilt here: the prereq wired `buildSimNetwork`'s
-`consensus?: { identitySeed, resourceFor? }` option, which builds one `ConsensusNode` per graph node over the
-existing harness (deterministic ed25519 identities from `sim/identity.ts`; failure-injecting resource ports from
-`sim/consensus-resource.ts`). This tier composes that wiring into one call, `runLiftForOutcome`.
+changed capacity. The consensus engine itself is **not** rebuilt here: a run's `consensus?: { identitySeed,
+resourceFor? }` config flows through `buildSim` → the entity's `instantiate`, which produces the `ConsensusPorts`
+`buildSimNetwork` wires into one `ConsensusNode` per graph node over the existing harness (deterministic ed25519
+identities from `sim/identity.ts`; failure-injecting resource ports from `sim/consensus-resource.ts`). This tier
+composes that wiring into one call, `runLiftForOutcome`.
 
 ### Picking a plan
 

@@ -44,7 +44,8 @@ import { FORMAT_VERSION, type Network, type Tally, cloneNetwork, serialize } fro
 import type { StructuralMetrics } from '../metrics.js'
 import { type LiftResult, runLiftForOutcome } from './consensus-harness.js'
 import { analyzeLift, type ConsensusLiftMetrics, summarizeConsensusMetrics } from './consensus-metrics.js'
-import { buildSimNetwork, runQuery, type QuerySpec, type SimNetwork } from './harness.js'
+import { buildSim } from './sim-build.js'
+import { runQuery, type QuerySpec, type SimNetwork } from './harness.js'
 
 /** The fixed consensus seed every scenario shares (deterministic keys; see `identity.ts`). */
 const IDENTITY_SEED = 7
@@ -121,13 +122,13 @@ async function runLateVoterVoids(): Promise<DrivenLift> {
 	const q: QuerySpec = { from: 0, to: 1, amount: 5, depth: 2 }
 	// Discovery on a FAST sim (empty conditions): the slow sim would find no route (latency dwarfs the budget).
 	// The originator (node 0) self-votes at discovery, so the lift has a reachable sole voter to void on deadline.
-	const fast = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, selfVotesFor: (id) => id === 0 })
+	const fast = buildSim(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, selfVotesFor: (id) => id === 0 })
 	const outcome = await runQuery(fast, q)
 	// The lift on a SLOW sim over the same network: every link carries SLOW_LATENCY_MS, so the completing
 	// promise reaches the sole voter only after the short ttl → NC → void by deadline. A large recovery
 	// ceiling keeps the loop ticking to settlement rather than abandoning.
 	const events: TraceEvent[] = []
-	const slow = buildSimNetwork(
+	const slow = buildSim(
 		network,
 		{ latency: { kind: 'constant', value: SLOW_LATENCY_MS } },
 		0,
@@ -147,7 +148,7 @@ async function runLateVoterVoids(): Promise<DrivenLift> {
 async function runDroppedPushRecovers(): Promise<DrivenLift> {
 	const network = cloneNetwork(line(5))
 	const events: TraceEvent[] = []
-	const sim = buildSimNetwork(network, {}, 0, (e) => events.push(e), undefined, {
+	const sim = buildSim(network, {}, 0, (e) => events.push(e), undefined, {
 		identitySeed: IDENTITY_SEED,
 		refuseRelayFor: (id) => id === 2,
 		selfVotesFor: (id) => id === 0,
@@ -172,10 +173,10 @@ async function runPermanentlyStuck(): Promise<DrivenLift> {
 	// never exercised in discovery). The lift then runs on a sim whose sole link drops: `dropFraction: 1` on a
 	// one-link network picks that link deterministically (no node to re-derive from a seed).
 	// Node 1 (the payee) self-votes at discovery, so the dropped link cuts off the SOLE voter — the dead-voter case.
-	const fast = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, selfVotesFor: (id) => id === 1 })
+	const fast = buildSim(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, selfVotesFor: (id) => id === 1 })
 	const outcome = await runQuery(fast, q)
 	const events: TraceEvent[] = []
-	const dropped = buildSimNetwork(network, { dropFraction: 1 }, 0, (e) => events.push(e), undefined, {
+	const dropped = buildSim(network, { dropFraction: 1 }, 0, (e) => events.push(e), undefined, {
 		identitySeed: IDENTITY_SEED,
 		recoveryGiveupMs: STUCK_RECOVERY_GIVEUP_MS,
 	})
@@ -198,12 +199,12 @@ async function runIncompleteSetVoids(): Promise<DrivenLift> {
 	const network = cloneNetwork(line(2))
 	const q: QuerySpec = { from: 0, to: 1, amount: 5, depth: 2 }
 	// The originator (node 0) self-votes at discovery, so it is the reachable voter that voids the incomplete set.
-	const fast = buildSimNetwork(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, selfVotesFor: (id) => id === 0 })
+	const fast = buildSim(network, {}, 0, undefined, undefined, { identitySeed: IDENTITY_SEED, selfVotesFor: (id) => id === 0 })
 	const outcome = await runQuery(fast, q)
 	const events: TraceEvent[] = []
 	// The reachable voter (node 0) reaches its deadline and votes NC, so a large recovery ceiling (the loop
 	// ticks to the deadline, never abandoning early) is what separates this from the dead-voter scenario above.
-	const dropped = buildSimNetwork(network, { dropFraction: 1 }, 0, (e) => events.push(e), undefined, {
+	const dropped = buildSim(network, { dropFraction: 1 }, 0, (e) => events.push(e), undefined, {
 		identitySeed: IDENTITY_SEED,
 		recoveryGiveupMs: DEADLINE_RECOVERY_GIVEUP_MS,
 	})

@@ -1,7 +1,8 @@
 import type { TraceEvent } from 'tallynet'
 import { FORMAT_VERSION, type Network } from '../model.js'
 import type { SimScenario } from '../scenario.js'
-import { buildSimNetwork, runQuery } from './harness.js'
+import { buildSim } from './sim-build.js'
+import { runQuery } from './harness.js'
 import { type TraceHeader, buildTraceHeader, makeNetworkSnapshot, parseTrace } from './trace-format.js'
 import { makeTraceWriter } from './trace-writer.js'
 
@@ -82,7 +83,7 @@ describe('makeTraceWriter — over the real harness', () => {
 		const network = lineNetwork()
 		const lines: string[] = []
 		const writer = makeTraceWriter(header(), makeNetworkSnapshot(network), (l) => lines.push(l))
-		const sim = buildSimNetwork(network, {}, 0, writer.sink)
+		const sim = buildSim(network, {}, 0, writer.sink)
 		const outcome = await runQuery(sim, { from: 0, to: 2, amount: 100, depth: 7 })
 		expect(outcome.found).toBe(true) // sanity: the route exists, so events were emitted
 		return lines
