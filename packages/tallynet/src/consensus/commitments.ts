@@ -44,6 +44,10 @@ export interface LinkLeaf {
  * collision could forge. The schema builds the identical string from its own columns.
  */
 export function canonicalEdgeLeaf(terms: EdgeLeafTerms): string {
+	// NOTE: pipe-join is delimiter-safe only while no field can contain '|' (issuer ∈ {S,F},
+	// units decimal, date/expiry ISO). If any field ever admits a literal '|', two distinct term
+	// sets could collide on one string — and the schema's set_commit must stay byte-identical, so
+	// switch both sides to a length-prefixed framing together, never just one.
 	return `${terms.issuer}|${terms.units}|${terms.date}|${terms.expiry}`
 }
 
