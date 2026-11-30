@@ -239,6 +239,56 @@ describe('lift pledges while closing (gated toward zero)', () => {
 		).resolves.toMatch(/ClosingReducesReserved/)
 	})
 
+	it('refuses an outgoing pledge that an opposite pre-close pledge would mask (directional gate)', async () => {
+		// The netting defect this gate was rewritten to close. Settled is 30000. BEFORE the close,
+		// Sam pledges 25000 IN (foil-issued): no gate applies pre-close, so it is admitted and the
+		// *netted* reserved balance is now 55000. Then Jan files the close and pledges 55000 OUT
+		// (stock-issued). A netted gate saw "55000 reduced to exactly 0" and admitted it -- but the
+		// two pledges resolve independently (Jan's finalizes, Sam's voids), and the settled balance
+		// would land at 30000 - 55000 = -25000, a sign flip past zero. The directional gate measures
+		// the outgoing pledge against the FLOOR, which ignores Sam's incoming pledge: floor 30000 ->
+		// -25000, a sign-flip overshoot, refused.
+		const { tally, cid, chit, close, jan, sam } = await trading()
+		await tally.propose([chit({ seq: 1, units: 30000 })])
+		await tally.propose([pledge(cid, { liftId: 'lift:in', issuer: 'F', units: 25000, signer: sam })])
+		await tally.propose([close('S')])
+		await expect(
+			tally.refuses([pledge(cid, { liftId: 'lift:out', issuer: 'S', units: 55000, signer: jan })]),
+		).resolves.toMatch(/ClosingReducesReserved/)
+	})
+
+	it('admits a foil pledge lifting value out of a negative (foil-owed) balance', async () => {
+		// Symmetry: the gate is not accidentally stock-only. Jan (stock) issues 30000, so settled is
+		// -30000 (Sam the foil is owed). While closing, a foil-issued pledge lifts 10000 of that value
+		// out, moving the ceiling toward zero from below: ceiling -30000 -> -20000, admitted.
+		const { jan, sam, tally, cid, chit, close } = await trading()
+		await tally.propose([chit({ seq: 1, issuer: 'S', units: 30000 })])
+		await tally.propose([close('S')])
+		await tally.propose([pledge(cid, { liftId: 'lift:1', issuer: 'F', units: 10000, signer: sam })])
+
+		await expect(tally.seesOne(jan, 'select Balance from App.ReservedBalance')).resolves.toEqual({
+			Balance: -20000,
+		})
+	})
+
+	it('measures a second same-direction pledge against the floor the first already lowered', async () => {
+		// Two outgoing pledges open at once. Each is gated against the floor INCLUDING the pledges
+		// already open, not a fresh settled balance: settled 30000, first stock pledge takes the floor
+		// to 20000 (admitted), the second is measured from 20000 -> 10000 (admitted). A second pledge
+		// large enough to carry that already-lowered floor past zero is refused.
+		const { jan, tally, cid, chit, close } = await trading()
+		await tally.propose([chit({ seq: 1, units: 30000 })])
+		await tally.propose([close('S')])
+		await tally.propose([pledge(cid, { liftId: 'lift:a', issuer: 'S', units: 10000, signer: jan })])
+		await tally.propose([pledge(cid, { liftId: 'lift:b', issuer: 'S', units: 10000, signer: jan })])
+		await expect(tally.seesOne(jan, 'select Balance from App.ReservedBalance')).resolves.toEqual({
+			Balance: 10000,
+		})
+		await expect(
+			tally.refuses([pledge(cid, { liftId: 'lift:c', issuer: 'S', units: 15000, signer: jan })]),
+		).resolves.toMatch(/ClosingReducesReserved/)
+	})
+
 	it('holds a settled zero at closing while a pledge is still open', async () => {
 		// The load-bearing clause in `CloseState`: without the open-pledge test, this tally
 		// would read `closed` and then a later finalize would bump it off zero.

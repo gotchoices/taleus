@@ -1,4 +1,5 @@
 import { digest, newKey, signText } from '../store/index.js'
+import type { RowWrite } from '../store/strand.js'
 import { Tally, newInvitation, newParty, type Party } from '../store/test-harness.js'
 import { createTally, seatFoil, seatStock, tallyCid } from './formation.js'
 import { publishCreditTerms } from './negotiation.js'
@@ -41,6 +42,30 @@ const limitGrantedBy = (tally: Tally, reader: Party, grantor: Party) =>
 		reader,
 		`select CreditLimit from App.CurrentCreditLimit where Sid = '${grantor.sid}'`,
 	)
+
+/** An open, issuer-signed lift pledge, built by hand -- `src/tally/` has no lift surface yet (§ 10). */
+function openPledge(
+	cid: string,
+	over: { liftId: string; issuer: 'S' | 'F'; units: number; signer: Party },
+): RowWrite {
+	const expiry = '2026-04-01'
+	return {
+		table: 'PendingLift',
+		row: {
+			LiftId: over.liftId,
+			RefereeKey: newKey().publicKey,
+			Issuer: over.issuer,
+			Units: over.units,
+			Date: TODAY,
+			Expiry: expiry,
+			SignerKey: over.signer.keys[0].publicKey,
+			Signature: signText(
+				over.signer.keys[0],
+				digest(cid, over.liftId, over.issuer, over.units, TODAY, expiry),
+			),
+		},
+	}
+}
 
 describe('perspective', () => {
 	it('states one balance oppositely to each party', async () => {
@@ -152,6 +177,23 @@ describe('settled versus reserved', () => {
 		await expect(perspective(tally, jan)).resolves.toEqual({ Balance: 18000 })
 		await expect(reservedPerspective(tally, jan)).resolves.toEqual({ Balance: 13000 })
 		await expect(reservedPerspective(tally, sam)).resolves.toEqual({ Balance: -13000 })
+	})
+
+	it('brackets the reserved (expected) balance between the directional worst cases', async () => {
+		// ReservedBalance nets the two directions; ProjectedCeiling / ProjectedFloor are the one-sided
+		// worst cases the close gate reads. With a mix of open pledges the three must satisfy
+		// ceiling >= reserved >= floor, and reserved = ceiling + floor - settled (the netted middle).
+		const { jan, sam, tally, cid, chit } = await trading()
+		await tally.propose([chit({ seq: 1, units: 18000 })]) // foil-issued -> settled +18000
+		await tally.propose([openPledge(cid, { liftId: 'lift:out', issuer: 'S', units: 5000, signer: jan })])
+		await tally.propose([openPledge(cid, { liftId: 'lift:in', issuer: 'F', units: 3000, signer: sam })])
+
+		const one = (sql: string) => tally.seesOne<{ Balance: number }>(jan, sql)
+		await expect(one('select Balance from App.SettledBalance')).resolves.toEqual({ Balance: 18000 })
+		await expect(one('select Balance from App.ProjectedCeiling')).resolves.toEqual({ Balance: 21000 })
+		await expect(one('select Balance from App.ProjectedFloor')).resolves.toEqual({ Balance: 13000 })
+		// settled + (-5000 out) + (+3000 in) = 16000, between floor 13000 and ceiling 21000.
+		await expect(one('select Balance from App.ReservedBalance')).resolves.toEqual({ Balance: 16000 })
 	})
 })
 

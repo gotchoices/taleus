@@ -872,22 +872,46 @@ table PendingLift (
     constraint NotClosed check on insert (not exists (select 1 from TallyClosed)),  -- closed is terminal (TallyClosed)
     -- No credit gate: a pledge is a conditional chit, accepted when duly signed (see Ledger). Whether to
     -- pledge, and how much, is the issuer agent's trading-variable policy.
-    -- Closing gate: while any CloseRequest is filed, a new pledge may only move the RESERVED balance TOWARD
-    -- zero. Lifts are automated, so a closing tally must not be drawn into one that grows it; a direct
-    -- chit, a party's own promise, is not gated (see Ledger). ReservedBalance read with a plain ref already
-    -- includes this new pledge, so NR = reserved WITH this pledge, D = New.Units * (F:+1, S:-1) = this
-    -- pledge's delta, PR = NR - D = prior reserved. Same-sign / bounded form, no abs(): reduce a positive
-    -- reserved balance toward 0, or a negative one toward 0, and forbid a sign-flip overshoot.
-    -- NOTE: commit-time deferred CHECK reading `exists (select 1 from CloseRequest)` -- SAME open isolation
-    -- question already flagged for PartyKeyRevocation.NotLastKey; not re-solved here.
+    -- Closing gate: while any CloseRequest is filed, a new pledge may only move the balance TOWARD zero,
+    -- and may not overshoot (flip sign past zero). Lifts are automated, so a closing tally must not be
+    -- drawn into one that grows it; a direct chit, a party's own promise, is not gated (see Ledger).
+    -- DIRECTIONAL (feat-schema-directional-reserve): a pledge touches exactly one projection -- a foil-
+    -- issued pledge (delta +Units) can only move the ceiling, a stock-issued pledge (delta -Units) only
+    -- the floor -- so each pledge is gated on the ONE-SIDED worst case it moves, never the netted
+    -- ReservedBalance. Netting defeated the gate: an incoming (foil) pledge open from before the close
+    -- padded the netted number, so an oversized outgoing (stock) pledge could look like a reduction-to-
+    -- zero while actually setting up a sign-flip once the two resolve independently (one finalizes, one
+    -- voids). ProjectedCeiling / ProjectedFloor ignore the opposite direction, so that masking is gone.
+    -- Each projection, read with a plain ref, already includes this new pledge: NP = the projection WITH
+    -- this pledge, D = New.Units * (F:+1, S:-1) = this pledge's own delta, PP = NP - D = the prior
+    -- projection. Same-sign / bounded form, no abs(): reduce a positive projection toward 0, or a negative
+    -- one toward 0, and forbid a sign-flip overshoot. The foil branch (D = +Units) reads ProjectedCeiling,
+    -- so PP = ceiling - Units; the stock branch (D = -Units) reads ProjectedFloor, so PP = floor + Units.
+    -- NOTE: commit-time deferred CHECK reading `exists (select 1 from CloseRequest)` and the projections'
+    -- OpenPendingLift read -- SAME open isolation question already flagged for PartyKeyRevocation.NotLastKey;
+    -- not re-solved here.
     constraint ClosingReducesReserved check on insert (
         not exists (select 1 from CloseRequest)
-        or ((select Balance from ReservedBalance) - (New.Units * case when New.Issuer = 'F' then 1 else -1 end) > 0  -- PR > 0
-            and (select Balance from ReservedBalance) >= 0                                                           -- NR >= 0
-            and (select Balance from ReservedBalance) < (select Balance from ReservedBalance) - (New.Units * case when New.Issuer = 'F' then 1 else -1 end))  -- NR < PR
-        or ((select Balance from ReservedBalance) - (New.Units * case when New.Issuer = 'F' then 1 else -1 end) < 0  -- PR < 0
-            and (select Balance from ReservedBalance) <= 0                                                           -- NR <= 0
-            and (select Balance from ReservedBalance) > (select Balance from ReservedBalance) - (New.Units * case when New.Issuer = 'F' then 1 else -1 end))  -- NR > PR
+        -- Foil-issued pledge (delta +Units): gate on the upside projection alone, which ignores every
+        -- open stock-issued pledge. NP = ceiling WITH this pledge, PP = ceiling - Units = prior ceiling.
+        or (New.Issuer = 'F' and (
+            ((select Balance from ProjectedCeiling) - New.Units > 0                                 -- PP > 0
+                and (select Balance from ProjectedCeiling) >= 0                                     -- NP >= 0
+                and (select Balance from ProjectedCeiling) < (select Balance from ProjectedCeiling) - New.Units)  -- NP < PP
+            or ((select Balance from ProjectedCeiling) - New.Units < 0                              -- PP < 0
+                and (select Balance from ProjectedCeiling) <= 0                                     -- NP <= 0
+                and (select Balance from ProjectedCeiling) > (select Balance from ProjectedCeiling) - New.Units)  -- NP > PP
+        ))
+        -- Stock-issued pledge (delta -Units): gate on the downside projection alone, which ignores every
+        -- open foil-issued pledge. NP = floor WITH this pledge, PP = floor + Units = prior floor.
+        or (New.Issuer = 'S' and (
+            ((select Balance from ProjectedFloor) + New.Units > 0                                   -- PP > 0
+                and (select Balance from ProjectedFloor) >= 0                                       -- NP >= 0
+                and (select Balance from ProjectedFloor) < (select Balance from ProjectedFloor) + New.Units)  -- NP < PP
+            or ((select Balance from ProjectedFloor) + New.Units < 0                                -- PP < 0
+                and (select Balance from ProjectedFloor) <= 0                                       -- NP <= 0
+                and (select Balance from ProjectedFloor) > (select Balance from ProjectedFloor) + New.Units)  -- NP > PP
+        ))
     ),
     constraint InsertOnly check on delete, update (0)
 ) with tags ("optimystic.network_watch" = true);
@@ -1303,6 +1327,34 @@ view ReservedPerspectiveBalance as
             * (case when P.Sid = (select StockSid from TallyCore) then 1 else -1 end) as Balance
     from (select StockSid as Sid from TallyCore union select FoilSid as Sid from TallyCore) P;
 
+-- One-sided projections of the stock-perspective balance (feat-schema-directional-reserve). Each is a
+-- WORST CASE in one direction, used by the close gate (ClosingReducesReserved) to measure a pledge
+-- against only the direction it can move. ReservedBalance (above) stays the EXPECTED landing point --
+-- settled netted with every open pledge -- and is the honest figure to show a person; it is NOT a gate
+-- input. These are gate inputs, not display values.
+--   ProjectedCeiling = settled + every OPEN foil-issued pledge; it IGNORES stock-issued pledges. The
+--       highest the stock-perspective balance could reach if every incoming pledge finalizes and every
+--       outgoing one voids.
+--   ProjectedFloor   = settled - every OPEN stock-issued pledge; it IGNORES foil-issued pledges. The
+--       lowest it could reach (every outgoing pledge finalizes, every incoming one voids).
+-- Invariant: ProjectedCeiling >= settled >= ProjectedFloor, and
+-- ReservedBalance = ProjectedCeiling + ProjectedFloor - settled (the netted middle). Single row
+-- (TallyCore is one row). Each coalesces the empty-pledge sum to 0, so with no open pledges each equals
+-- SettledBalance -- a non-null Balance, which keeps the gate a definite boolean (no NULL-accepts), the
+-- same single-row, coalesce-guarded shape as ReservedBalance.
+-- NOTE: these read OpenPendingLift at commit exactly as ReservedBalance does; the cross-row deferred-
+-- CHECK isolation question flagged for PartyKeyRevocation.NotLastKey / InvoiceLink is neither introduced
+-- nor closed here.
+view ProjectedCeiling as
+    select (select Balance from SettledBalance)
+         + coalesce((select sum(Units) from OpenPendingLift where Issuer = 'F'), 0) as Balance
+    from TallyCore;
+
+view ProjectedFloor as
+    select (select Balance from SettledBalance)
+         - coalesce((select sum(Units) from OpenPendingLift where Issuer = 'S'), 0) as Balance
+    from TallyCore;
+
 -- Lift lading: what a lift may move through this tally, per direction.
 -- A direction is named by its receiver -- the party whose perspective balance rises;
 -- the counterparty releases the same value (perspective balances are negatives of each
@@ -1317,6 +1369,10 @@ view ReservedPerspectiveBalance as
 -- bound, and the schema enforces neither -- this view is what agents read to size and price a lift.
 -- Balance here is the RESERVED perspective balance (settled + open pending lifts), so an open pledge
 -- already subtracts from advertised free capacity -- concurrent lifts do not double-advertise the same room.
+-- NOTE: advertised capacity nets opposite-direction pledges (it reads the netted ReservedPerspectiveBalance),
+-- so it over-advertises when an open incoming pledge pads the figure -- the same masking the close gate no
+-- longer has. The directional projections (ProjectedCeiling / ProjectedFloor) exist if a future tightening
+-- wants to advertise a one-sided worst case here; tracked in backlog/feat-lift-lading-directional-advertise.
 view LiftLading as
     select
         RV.Sid as ReceiverSid,
