@@ -130,3 +130,32 @@ describe('compileConsensusConditions — refuser selection', () => {
 		expect([...a.refusers].sort((x, y) => x - y)).not.toEqual([...c.refusers].sort((x, y) => x - y))
 	})
 })
+
+describe('compileConsensusConditions — deadbeat selection', () => {
+	it('selects exactly round(deadbeatFraction · entityCount) deadbeats', () => {
+		const network = lineNetwork(10)
+		expect(compileConsensusConditions(network, { deadbeatFraction: 0.3 }, 7).deadbeats.size).toBe(3) // round(3.0)
+		expect(compileConsensusConditions(network, { deadbeatFraction: 0.25 }, 7).deadbeats.size).toBe(3) // round(2.5) → 3
+		expect(compileConsensusConditions(network, { deadbeatFraction: 1 }, 7).deadbeats.size).toBe(10)
+	})
+
+	it('deadbeatFraction 0 / undefined ⇒ empty set', () => {
+		const network = lineNetwork(10)
+		expect(compileConsensusConditions(network, { deadbeatFraction: 0 }, 7).deadbeats.size).toBe(0)
+		expect(compileConsensusConditions(network, {}, 7).deadbeats.size).toBe(0)
+	})
+
+	it('deadbeats drawn LAST: adding deadbeatFraction leaves the refuser / non-relayer / silent sets byte-identical', () => {
+		// The draw order is refusers → nonRelayers → silent → deadbeats on one shared stream, so appending a
+		// deadbeat draw consumes rng only AFTER the first three are fixed — they must replay unchanged.
+		const network = lineNetwork(10)
+		const base = { refuserFraction: 0.3, nonRelayerFraction: 0.2, silentAfterPromiseFraction: 0.2 }
+		const without = compileConsensusConditions(network, base, 11)
+		const withDeadbeats = compileConsensusConditions(network, { ...base, deadbeatFraction: 0.3 }, 11)
+		const sorted = (s: Set<number>): number[] => [...s].sort((x, y) => x - y)
+		expect(sorted(withDeadbeats.refusers)).toEqual(sorted(without.refusers))
+		expect(sorted(withDeadbeats.nonRelayers)).toEqual(sorted(without.nonRelayers))
+		expect(sorted(withDeadbeats.silent)).toEqual(sorted(without.silent))
+		expect(withDeadbeats.deadbeats.size).toBe(3) // and the new set is drawn
+	})
+})

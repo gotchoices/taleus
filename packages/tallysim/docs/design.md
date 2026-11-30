@@ -1171,6 +1171,35 @@ one is dark — is **phase-2** work, tracked in `tallynet-propagation-timeouts`;
 a dropped-target route as "the push was lost and the voter gave up at its deadline," and a `pending` as "a
 needed message was lost and no *voter* could even reach a deadline vote."
 
+**Deadbeats — promise, then offline until past the deadline, then return (`consensus.deadbeatFraction`).** A
+third dial injects **deadbeats**: `round(fraction · entityCount)` entities (drawn LAST on the dedicated
+consensus seed, after the refuser / non-relayer / silent sets, so adding the dial leaves those three
+byte-identical — § *Consensus metrics* and `conditions.ts`). A deadbeat **promises** in phase 1 — and the
+promise phase always propagates, through and to a silent node, so the voter set still completes and the lift
+still commits at the voter level — then goes **offline for the commit phase**: it neither sends nor receives a
+commit-phase record and serves no pulls, exactly like a silent-after-promise node, until it comes back past the
+deadline. Mechanically it is therefore folded into the **same** `silentAfterPromiseFor` port as the plain silent
+set. The headline guarantee this proves (`real-entity.test.ts` § *deadbeat / partial-commit behaviour*): **a
+partner who promises then goes silent never blocks a payment.** Each shared tally a deadbeat touches is finalised
+by its *cooperating* partner, straight from the deadbeat's **carried phase-1 pledge** — the issuer-signed pledge
+that rode the deadbeat's promise `attachment` and survived the merge into the live partner's record, which
+`applyResolution`'s deadbeat fold materialises when the shared strand is un-pledged (§ *The entity interface*,
+the OR-gate). So one cooperating endpoint per tally suffices to record it; the deadbeat finds its tallies already
+settled when it returns (idempotent, a `skipped-idempotent` re-book that moves no balance). The containment
+boundary (principle 5) is **both ends silent**: the one tally whose *both* parties are deadbeats has no
+cooperating endpoint to finalise it, so that single edge stays unrecorded — the harm contained strictly between
+the two silent parties, every other tally on the route still clearing. A deadbeat differs from a plain silent
+node in exactly **one** way: because it is expected to come back, it stays **IN** the cooperating-completion
+denominator — folded into `silentAfterPromiseFor` but deliberately **NOT** into the per-lift `nonCooperating`
+exclusion (which stays `nonRelayers ∪ silent`), whereas a plain silent node is excluded as permanently stranded
+(`consensus-runner.ts` `consensusConfigFromCompiled`). The deadbeat behaviour is the real entity's alone: it maps
+to the `deadbeat` capability (§ *The entity interface*, capability gate), which only the real entity declares, so
+a `consensus.deadbeatFraction` scenario is refused up front on the fast entity. The four Records metrics
+(`recordedCount` / `pendingCount` / `pendingProtocolFailure` / `pendingBothAbsent` per lift, summed to the four
+CSV columns — § *Consensus metrics*) are what measure all of this: a both-ends-silent tally lands in
+`pendingBothAbsent` (the only acceptable pend), and a cooperating-endpoint tally that nonetheless failed to
+finalise would land in `pendingProtocolFailure` — the bug surface a healthy deadbeat run keeps at 0.
+
 ### Voter model
 
 Beyond the two failure dials above, the consensus tier models **who votes on a lift and how a payer reacts to

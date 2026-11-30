@@ -88,6 +88,22 @@ describe('requiredCapabilities — the scenario → capability mapping', () => {
 		},
 	)
 
+	it('consensus.deadbeatFraction > 0 adds deadbeat, NOT bad-actors', () => {
+		const s = scenario({ consensus: { deadbeatFraction: 0.3 } })
+		expect(requiredCapabilities(s)).toContain('deadbeat')
+		expect(requiredCapabilities(s).has('bad-actors')).toBe(false)
+	})
+
+	it('consensus.deadbeatFraction 0 / absent does not add deadbeat', () => {
+		expect(requiredCapabilities(scenario({ consensus: { deadbeatFraction: 0 } })).has('deadbeat')).toBe(false)
+		expect(requiredCapabilities(scenario({ consensus: {} })).has('deadbeat')).toBe(false)
+	})
+
+	it('tags the deadbeat capability with consensus.deadbeatFraction', () => {
+		const reasons = requiredCapabilityReasons(scenario({ consensus: { deadbeatFraction: 0.3 } }))
+		expect(reasons).toContainEqual<RequiredCapability>({ capability: 'deadbeat', knob: 'consensus.deadbeatFraction' })
+	})
+
 	it('consensus.voterNomination = well-known adds voter-nomination (but self does not)', () => {
 		expect(requiredCapabilities(scenario({ consensus: { voterNomination: 'well-known' } }))).toContain('voter-nomination')
 		expect(requiredCapabilities(scenario({ consensus: { voterNomination: 'self' } })).has('voter-nomination')).toBe(false)
@@ -249,6 +265,17 @@ describe('the fast entity — its real declared gap', () => {
 		expect(message).toContain('bad-actors')
 		expect(message).toContain('consensus.refuserFraction')
 		expect(() => assertScenarioRunnable(fastEntity, s)).toThrow(/fast.*bad-actors/s)
+	})
+
+	it('refuses a consensus.deadbeatFraction scenario — the message names fast, deadbeat AND the knob', () => {
+		const s = scenario({ consensus: { deadbeatFraction: 0.3 } })
+		const missing = missingCapabilities(fastEntity, requiredCapabilityReasons(s))
+		expect(missing.map((m) => m.capability)).toContain('deadbeat')
+		const message = capabilityRefusal(fastEntity.name, missing) ?? ''
+		expect(message).toContain('fast')
+		expect(message).toContain('deadbeat')
+		expect(message).toContain('consensus.deadbeatFraction')
+		expect(() => assertScenarioRunnable(fastEntity, s)).toThrow(/fast.*deadbeat/s)
 	})
 
 	it('refuses a voter-nomination scenario (well-known voters / non-default threshold)', () => {

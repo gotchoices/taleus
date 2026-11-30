@@ -26,7 +26,8 @@
 import { SeededRandom } from 'tallynet/testing'
 import { FORMAT_VERSION, type Network, type Tally } from '../model.js'
 import type { SimScenario, SimSweepSpec } from '../scenario.js'
-import { runConsensusSweepToArray } from './consensus-runner.js'
+import { consensusConfigFor, runConsensusSweepToArray } from './consensus-runner.js'
+import { compileConsensusConditions } from './conditions.js'
 import { drawPaymentQueries } from './harness.js'
 
 /** A line `0 - 1 - … - (n-1)`, one tally per consecutive pair, with finite symmetric credit limits. */
@@ -85,6 +86,30 @@ describe('runConsensusSweep — all cooperative', () => {
 		expect(m.pendingTotal).toBe(0)
 		expect(m.pendingProtocolFailureTotal).toBe(0)
 		expect(m.pendingBothAbsentTotal).toBe(0)
+	})
+})
+
+describe('consensusConfigFor — deadbeats fold into silentAfterPromiseFor but NOT nonCooperating', () => {
+	it('a deadbeatFraction scenario marks the deadbeat set silent-after-promise yet keeps it out of nonCooperating', () => {
+		const network = line(10)
+		const base: SimScenario = {
+			network: { materialized: network },
+			workload: { kind: 'payment', queries: 1, amount: { dist: 'constant', params: { value: 5 } }, depth: 10, seed: 1 },
+			consensus: { deadbeatFraction: 0.3 },
+		}
+		const config = consensusConfigFor(base, network, 0)
+		const compiled = compileConsensusConditions(network, base.consensus!, (base.consensusSeed ?? 0) + 0)
+		expect(compiled.deadbeats.size).toBe(3)
+		// Every deadbeat reads silent-after-promise (it is mechanically offline for the commit phase)…
+		for (const id of compiled.deadbeats) {
+			expect(config.silentAfterPromiseFor?.(id)).toBe(true)
+		}
+		// …yet the separately-derived nonCooperating (nonRelayers + silent, NOT deadbeats) excludes every one of them,
+		// so a deadbeat stays IN the cooperating-completion denominator (it is expected to return).
+		const nonCooperating = new Set<number>([...compiled.nonRelayers, ...compiled.silent])
+		for (const id of compiled.deadbeats) {
+			expect(nonCooperating.has(id)).toBe(false)
+		}
 	})
 })
 
