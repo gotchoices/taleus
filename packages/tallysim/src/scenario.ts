@@ -261,6 +261,14 @@ export interface SimScenario {
 	 * discovery-only scenario.
 	 */
 	consensusSeed?: number
+	/**
+	 * Which entity implementation the run uses — the name a `resolveEntity(name)` resolves (see `sim/entity.ts`).
+	 * A whole-run choice (NOT a consensus-phase knob), so it lives top-level here, not on {@link ConsensusSpec}.
+	 * Omitted ⇒ the default `'fast'` stand-in (`DEFAULT_ENTITY_NAME`); `'real'` names the `taleus-core`-backed
+	 * entity, which resolves only once a host/CLI/test has called `registerRealEntity()`. Optional so it
+	 * round-trips through a trace header unchanged (an absent field is exactly the fast default).
+	 */
+	entity?: string
 }
 
 /**

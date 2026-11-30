@@ -23,9 +23,13 @@ import { buildSimNetwork, type ConsensusConfig, type SimFaultWiring, type SimNet
  * `population.store` from the SAME instantiate (see `consensus-runner.ts`).
  */
 // NOTE: `entity` is the 8th positional arg so the first 7 match the old buildSimNetwork order (a run or a test
-// that names no entity gets the registered default). If a caller ever needs to pass a non-default entity it must
-// also pass all seven preceding args; if that call shape shows up (e.g. feat-tallysim-taleus-tier selecting the
-// real entity per run), switch buildSim to a trailing options object rather than growing the positional list.
+// that names no entity gets the registered default). `sim-runner.ts` now passes it positionally when a scenario
+// names a non-default entity (`resolveEntity(scenario.entity)`) — the one discovery-path caller that needs it.
+// The World no longer calls buildSim at all: it inlines its own single `instantiate` + `buildSimNetwork` so it can
+// capture the population's `store` + `buildPayload` from ONE instantiate (see `world/world.ts` discover()).
+// The trailing-options-object refactor the earlier note floated is therefore deferred as a pure-cosmetic cleanup
+// (a tripwire, not a task): do it only if a future caller must pass BOTH a non-default entity AND several of the
+// middle positional args and the call reads badly.
 export function buildSim(
 	network: Network,
 	conditions: ConditionsSpec,

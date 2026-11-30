@@ -605,11 +605,22 @@ record), and leaves a tally pending only when neither endpoint served. `bookComm
 to run totals and four CSV columns. The real entity imports `taleus-core`, so like the strand it
 is node-only: excluded from the neutral build + browser bundle, classified observer/setup by the isolation
 guard, and registered through `registerRealEntity()` (`register-real.ts`, wired into the consensus CLI) rather
-than a static barrel import, so the neutral barrel never pulls `taleus-core` into the viewer. _Deferred:_ nothing
-selects the real entity through the sweep runner / World / scenario yet — that, and the sweep-level fast↔real
-cross-check, is a later ticket; `real-entity.test.ts` drives both entities directly to prove cooperative parity
-now (line / ring / mesh, per-tally balances, circular conservation, capacity bounds). _Capability set:_ the fast
-set **plus** `bad-actors`, `deadbeat` and `voter-nomination` (not `trading`).
+than a static barrel import, so the neutral barrel never pulls `taleus-core` into the viewer. `real-entity.test.ts`
+drives both entities directly to prove cooperative parity (line / ring / mesh, per-tally balances, circular
+conservation, capacity bounds). _Capability set:_ the fast set **plus** `bad-actors`, `deadbeat` and
+`voter-nomination` (not `trading`).
+
+**Entity selection.** A run names its entity by string, defaulting to `'fast'`. A scenario carries the name on
+`SimScenario.entity` (optional, so it round-trips through a trace header unchanged; absent ⇒ `'fast'`), and both
+sweep runners resolve per run with `resolveEntity(scenario.entity)` — the consensus runner also copies `entity`
+onto each swept cell's clone (`cloneSimScenario`), so a sweep does not silently drop back to the fast entity. The
+World takes the name as a second constructor argument (`new World(versions, 'real')`), resolved lazily at each use
+(`resolveEntity(this.entityName)`) rather than in the constructor, so a test that calls `registerRealEntity()` after
+constructing the World still resolves `'real'`. The capability gate always runs on the **resolved** entity, so
+selecting `'real'` still refuses a scenario needing a capability even the real entity lacks (e.g. `trading`), and
+`'fast'` still refuses bad-actors. The neutral build never imports the node-only real entity: a host/CLI/test calls
+`registerRealEntity()` to make `'real'` resolvable (the consensus CLI does so at startup). _Deferred:_ a CLI
+`--entity` flag / host option, and the sweep-level fast↔real cross-check suite, are later niceties.
 
 Because it books only cooperative commits, the fast store is simplified to match: `ledger.ts`'s `bookInto`
 decrements directed capacity along every hop of a fully-cooperative route — the sole shape its declared set can
@@ -1553,7 +1564,13 @@ dispatched command (and an `error` when `!ok`). Entities are addressed by intege
   `generate`/`load`) discards the prior attempt — its trace, cursor, settlement, and booked balances.
 - **`discover`** — build the sim (consensus on, origin self-voting) and run route discovery to idle, recording
   the ordered discovery trace; returns `found` + the plan count. Circular discovery is the graph-built stand-in
-  (`buildCircularOutcome`) until real clearing discovery lands (`feat-tallysim-clearing-discovery`).
+  (`buildCircularOutcome`) until real clearing discovery lands (`feat-tallysim-clearing-discovery`). `discover`
+  **instantiates the entity once** for the attempt — it inlines `instantiate` + `buildSimNetwork` (rather than
+  calling `buildSim`) so the discovery hooks, consensus ports, the shared tally **store** and the entity's
+  `buildPayload` all come from that one `instantiate`: the store a later `proceed` books into shares its strands
+  with the ports that pledged them (the real-entity correctness). The pre-discover store a `query` reads (seeded
+  by `resetStore` at `setup` / `startPayment`) is a throwaway that `discover` then reassigns — not the finalise
+  target — so there is no second finalise-time instantiate.
 - **`listPlans`** — each found plan's **path** (its ordered link **nonces**, which a client walks through a
   de-anonymiser to recover the exact node route the viewer draws), **terms** (the per-hop negotiated intents,
   index-aligned to `path`, carried opaquely so a client can rebuild full route inputs), **capacity** (min
@@ -1562,7 +1579,10 @@ dispatched command (and an `error` when `!ok`). Entities are addressed by intege
   Index order is discovery order — what `proceed` addresses.
 - **`proceed`** `{ planIndex? }` — settle the **caller-chosen** plan (omit `planIndex` ⇒ the originator's
   `shortest` policy pick), booking a commit into the shared tally store + projecting capacity exactly as the
-  consensus sweep runner does (it reuses that runner's exported `bookCommittedLift`). An empty-plan outcome is skipped (`outcome: 'skipped'`, lift left unset). Settles
+  consensus sweep runner does (it reuses that runner's exported `bookCommittedLift`). It threads the discover-phase
+  entity's `buildPayload` into the lift options when present, so the real entity's minted record carries the
+  `{ edges }` its store finalises from (the fast entity supplies none, leaving the options byte-identical). An
+  empty-plan outcome is skipped (`outcome: 'skipped'`, lift left unset). Settles
   **once** per attempt: a second `proceed` fails rather than re-booking — `startPayment` again to settle differently.
 - **`step`** `{ by: 'event' | 'phase' }` / **`run`** — advance a presentation cursor over the recorded trace.
 

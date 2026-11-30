@@ -121,7 +121,7 @@ export async function runConsensusSweepToArray(spec: SimSweepSpec): Promise<Cons
 async function runOne(scenario: SimScenario, coords: Record<string, number>, runSeed: number): Promise<ConsensusRunRecord> {
 	// Capability gate: refuse (throw) before any network is built when the chosen entity cannot answer a question
 	// this scenario needs (e.g. a consensus/bad-actor run on a discovery-only entity). Inert with the fast entity.
-	assertScenarioRunnable(resolveEntity(), scenario)
+	assertScenarioRunnable(resolveEntity(scenario.entity), scenario)
 	// Clone for defensive isolation of a `materialized`-by-reference network: the per-run network is now
 	// immutable at runtime (the live balances live in the shared tally store, built from this network's setup
 	// balances), but cloning keeps one run's setup view from aliasing the shared materialised reference.
@@ -201,7 +201,7 @@ async function runConsensusQueries(
 	// Build the population ONCE: its hooks/ports wire the sim, and its `store` holds the live balances from here
 	// on (built from the network's setup balances). The single instantiate and the sole consumer of `.store`.
 	// Built before `liftOptions` so the real entity's `buildPayload` can be threaded onto them.
-	const population = resolveEntity().instantiate({ network, consensus: persistent })
+	const population = resolveEntity(scenario.entity).instantiate({ network, consensus: persistent })
 	// Hoisted once: the per-lift options never change across queries (only the query does). `consensusMethod`,
 	// `ttlMs` and `buildPayload` are spread only when set, so a run without them (the fast entity) passes exactly
 	// the pre-existing options — the pinned discovery/commit sweeps stay byte-identical.
@@ -607,6 +607,11 @@ function cloneSimScenario(scenario: SimScenario): SimScenario {
 	}
 	if (scenario.consensusSeed !== undefined) {
 		clone.consensusSeed = scenario.consensusSeed
+	}
+	// Load-bearing: `applyVary` clones the base before each swept cell, so an un-copied `entity` would silently
+	// drop back to the fast default for every cell. Copy it onto the clone like the other optional scalar fields.
+	if (scenario.entity !== undefined) {
+		clone.entity = scenario.entity
 	}
 	return clone
 }

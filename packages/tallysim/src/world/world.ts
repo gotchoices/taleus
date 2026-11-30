@@ -36,6 +36,7 @@ import { DEFAULT_CONSENSUS_IDENTITY_SEED, type NetworkSource, type SimScenario, 
 import { runLiftForOutcome, type LiftResult, type RunLiftOptions } from '../sim/consensus-harness.js'
 import { bookCommittedLift, consensusConfigFor } from '../sim/consensus-runner.js'
 import {
+	buildSimNetwork,
 	type ConsensusConfig,
 	type QueryOutcome,
 	type QuerySpec,
@@ -43,8 +44,7 @@ import {
 	type SimFaultWiring,
 	type SimNetwork,
 } from '../sim/harness.js'
-import { buildSim } from '../sim/sim-build.js'
-import { resolveEntity, type TallyStore } from '../sim/entity.js'
+import { type BuildPayload, DEFAULT_ENTITY_NAME, resolveEntity, type TallyStore } from '../sim/entity.js'
 import { entityName } from '../sim/naming.js'
 import { selectPlan } from '../sim/plan-select.js'
 import { buildCircularOutcome } from '../sim/route.js'
@@ -137,8 +137,25 @@ export class World {
 	private proceedRequested = false
 	/** The literal `planIndex` the caller passed to `proceed` (or `undefined` for the policy pick) — replayed verbatim. */
 	private requestedPlanIndex?: number
+	/**
+	 * The discover-phase population's `buildPayload` (real entity ⇒ the taleus-core `{ edges }` builder; fast
+	 * entity ⇒ undefined). Threaded into the lift options by `proceed` so the minted record carries the real
+	 * edges the store books from. Set by `discover`, so it always matches the current attempt's instantiate.
+	 */
+	private buildPayload?: BuildPayload
 
-	constructor(private readonly versions: WorldVersions) {}
+	/**
+	 * @param versions   the package versions stamped into a saved trace header.
+	 * @param entityName which entity implementation each attempt runs on (`'fast'` default, `'real'` once a
+	 *   host/CLI/test has called `registerRealEntity()`). Resolved lazily per use (`resolveEntity(this.entityName)`),
+	 *   NOT in the constructor, so a test that registers the real entity after constructing the World still works —
+	 *   matching how the sweep runner resolves per run. The World stays platform-neutral: it never imports the
+	 *   node-only real entity; the host/CLI/test registers it.
+	 */
+	constructor(
+		private readonly versions: WorldVersions,
+		private readonly entityName: string = DEFAULT_ENTITY_NAME,
+	) {}
 
 	/** The command log so far (read-only copy): every dispatched command with its issuer and `seq`. */
 	log(): CommandLogEntry[] {
@@ -264,7 +281,7 @@ export class World {
 		// `refuse`/`vote-void`/`non-relay` fault here (and `injectFault` pre-checks the same gate so a refused
 		// fault surfaces at inject time rather than only on the next discover). Names the entity + every missing
 		// capability + the knob that needed it.
-		const refusal = scenarioRefusal(resolveEntity(), this.scenario(), capabilitiesForFaults(this.faults))
+		const refusal = scenarioRefusal(resolveEntity(this.entityName), this.scenario(), capabilitiesForFaults(this.faults))
 		if (refusal !== undefined) {
 			return fail(refusal)
 		}
@@ -295,7 +312,26 @@ export class World {
 		const sink: TraceSink = (event) => {
 			this.trace.push(event)
 		}
-		this.sim = buildSim(this.network, {}, RUN_SEED, sink, undefined, consensus, faultsArg)
+		// Single instantiate: the store, discovery hooks, consensus ports AND buildPayload all come from ONE
+		// `instantiate`, so the store `proceed` books into shares its strands with the ports that pledged them —
+		// the real-entity correctness. For the fast entity the store is consensus-independent, so reassigning
+		// `this.store` here (over resetStore's seed) is byte-identical in content. The args to `buildSimNetwork`
+		// match the old `buildSim` call exactly (`recoveryGiveupMs` is undefined for the World's stub scenario).
+		const entity = resolveEntity(this.entityName)
+		const population = entity.instantiate({ network: this.network, consensus })
+		this.store = population.store
+		this.buildPayload = population.buildPayload
+		this.sim = buildSimNetwork(
+			this.network,
+			{},
+			RUN_SEED,
+			population.hooks,
+			population.consensusPorts,
+			sink,
+			undefined,
+			consensus.recoveryGiveupMs,
+			faultsArg,
+		)
 		const query: QuerySpec = { from, to: this.payment.to, amount, depth }
 		const startMs = this.sim.net.clock.now()
 		const base = await runQuery(this.sim, query)
@@ -357,6 +393,12 @@ export class World {
 		// honest completion denominator (`nonCooperating`) plus `contactPoints`, so a stranded cooperating member
 		// can still pull the settled record (matching the design's "where a pull has somewhere to reach, it heals").
 		const liftOptions: RunLiftOptions = { planIndex: chosen }
+		// Thread the discover-phase entity's buildPayload so the minted record carries the real `{ edges }` the
+		// store's `book` finalises from. Only when present, so the fast entity (no buildPayload) keeps the exact
+		// pre-existing options object — byte-identical.
+		if (this.buildPayload) {
+			liftOptions.buildPayload = this.buildPayload
+		}
 		if (this.faultWiring?.hasNonRelay) {
 			liftOptions.nonCooperating = this.faultWiring.nonCooperating
 			liftOptions.contactPoints = true
@@ -518,9 +560,18 @@ export class World {
 		return { network: source, workload: STUB_WORKLOAD, consensus: { identitySeed: DEFAULT_CONSENSUS_IDENTITY_SEED } }
 	}
 
-	/** Rebuild the shared tally store from the current network's setup balances (clears any booked balances). */
+	/**
+	 * Rebuild the shared tally store from the current network's setup balances (clears any booked balances). This
+	 * store serves ONLY the PRE-discover reads (`query tally` / `query entity` at `setup` / `startPayment`, before
+	 * any `discover`): without it those reads would see a zeroed store instead of the setup topology + capacities.
+	 * It is a throwaway, NOT the finalise target — `discover` REASSIGNS `this.store` to its single-instantiate
+	 * population store (which shares strands with the consensus ports) before any `proceed` books, so a commit is
+	 * always booked into the port-sharing store, never this one. For the fast entity the two stores are identical
+	 * in content (the fast store is consensus-independent), so no byte drift; resolving with `this.entityName`
+	 * keeps a real-entity World's pre-discover reads on the real store too.
+	 */
 	private resetStore(): void {
-		this.store = this.network !== undefined ? resolveEntity().instantiate({ network: this.network }).store : undefined
+		this.store = this.network !== undefined ? resolveEntity(this.entityName).instantiate({ network: this.network }).store : undefined
 	}
 
 	/**
@@ -622,7 +673,7 @@ export class World {
 		// unmutated. Without this the refusal is swallowed inside `rebuildAttempt → discover()` (discover's own
 		// `fail(refusal)` return is discarded), leaving the attempt broken and the first symptom a later `proceed`'s
 		// "discover first". The prospective fault is folded in so the check reflects the set AFTER this inject.
-		const refusal = scenarioRefusal(resolveEntity(), this.scenario(), capabilitiesForFaults([...this.faults, { kind: command.kind }]))
+		const refusal = scenarioRefusal(resolveEntity(this.entityName), this.scenario(), capabilitiesForFaults([...this.faults, { kind: command.kind }]))
 		if (refusal !== undefined) {
 			return fail(refusal)
 		}

@@ -114,7 +114,7 @@ async function runOne(
 ): Promise<SimRunRecord> {
 	// Capability gate: refuse (throw) before any network is materialised when the chosen entity cannot answer a
 	// question this scenario needs. Inert with the fast entity today; keeps the sweep on the one source of truth.
-	assertScenarioRunnable(resolveEntity(), scenario)
+	assertScenarioRunnable(resolveEntity(scenario.entity), scenario)
 	const network = materializeNetwork(scenario.network, runSeed)
 	// Oracle on the FULL, undegraded network: conditions degrade only the protocol run, never ground truth.
 	const oracle = new Oracle(buildGraphView(network))
@@ -163,7 +163,10 @@ async function runProtocolQueries(
 	}
 	// Conditions get their own run-offset stream, independent of the network / workload seeds.
 	const conditionsSeed = (scenario.conditionsSeed ?? 0) + runSeed
-	const sim = buildSim(network, scenario.conditions ?? {}, conditionsSeed, sink, scenario.budget)
+	// Pass the scenario's entity positionally (the 8th buildSim arg). sim-runner is discovery-only, and the real
+	// entity's discovery hooks are byte-identical to the fast entity's, so this is for consistency / a future
+	// discovery-only real run — the fast default is unchanged.
+	const sim = buildSim(network, scenario.conditions ?? {}, conditionsSeed, sink, scenario.budget, undefined, undefined, resolveEntity(scenario.entity))
 
 	const windows: { outcome: QueryOutcome; startMs: number; endMs: number }[] = []
 	// NOTE: concurrent and sequential modes produce identical records (roundsUsed/timing included) by the
