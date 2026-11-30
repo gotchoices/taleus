@@ -493,8 +493,9 @@ The engine (Nathan's work) is consumed by apps. Kyle authors these using the **a
   npm, identity `org.sereus.taleus`, three data run modes, multi-language from the first slice.
 - [x] Scaffold the `mobile` target and draft the tally-negotiation stories (01–04, with a stubbed story
   map covering the rest of the MyCHIPs baseline).
-- [x] Each `apps/<target>/` is a standalone npm project, outside the root yarn workspaces.
-- [ ] Write the remaining stories (see `packages/taleus-app/design/stories/mobile/00-story-map.md`).
+- [x] Each `apps/<target>/` is a standalone yarn project, outside the root yarn workspaces.
+- [ ] Write the last stub story, 25 *My records in my books* (`packages/taleus-app/design/stories/mobile/index.md`);
+  it waits on how sApps share between strands.
 - [x] **`packages/taleus-model`: the apps' shared model.** One `TaleusModel` interface with two
   implementations -- the mock (moved out of the mobile app unchanged) and the engine over taleus-core,
   with a simulated counterparty for one-device use -- and one contract suite run against both. The
@@ -702,11 +703,60 @@ The engine (Nathan's work) is consumed by apps. Kyle authors these using the **a
   - A tally's last activity is its latest entry's signing instant. The day alone, read as UTC
     midnight, showed the day before west of Greenwich.
 
-- [ ] **`RecoverySetup`** (stories 12, 50: protection against losing every device): deferred until
-  off-device key custody is decided upstream.
+- [x] **`RecoverySetup`** (2026-11-29; stories 12, 50), on Sereus's owner keys: the owner key
+  exported locked with a passphrase, and recovery keys (Sereus backup grants: no expiry, one use)
+  made, listed and withdrawn. Making and withdrawing a real one checked on the S21.
+  - [ ] Rejoining with a recovery key on a fresh install (story 12 path C, story 50 path A): no first-run
+    entry yet (`joinWithOwnerGrant`), so a recovery key can be made but not used.
+- [x] **UI regenerated to the vocabulary and help rules** (2026-11-29; `global/ui.md` § Words and
+  help). Real Taleus and Sereus terms as names; explanations behind ⓘs (open the first time, then
+  folded; an Explanations setting keeps them open); money and risk statements always visible; icons on
+  rows, actions and chips; TallyView's actions as one icon bar. Devices folded into Cadre (cadrons,
+  claiming a node by its code through cadre-client). Notifications promises only what the app can do.
+  Every consolidation rewritten; `design/` STATUS files updated. Commits `3827827`..`5787040`.
+- [x] **A partner's payment did not reach an open phone** (2026-11-29; S7 paid the S21, two hours
+  undelivered). Two causes, both Taleus:
+  - The store moved its change watch only on `strand:writable`, but a wake from hibernation opens a
+    new database and emits `strand:waking`. After a wake the engine watched the closed database and
+    heard nothing until the 10-minute backstop poll, though the rows had arrived. Fixed (`9a98ff6`);
+    real-strand test "hears a partner entry made while its strand hibernated".
+  - cadre-client's lifecycle runner hibernates every strand in the background and wakes none on the
+    return, and the tally list reads cached summaries, so the S21's strand stayed down while the app
+    sat open. `wakeTallies` now wakes them when the runner settles to foreground (`da5b185`); test
+    "receives a partner entry while open", which fails without it. On the phones, after a background
+    and return, an S7 payment reached the S21's unopened list within a minute.
 
 (The `feat-taleus-app-shell` ticket has been retired — the app is scaffolded and now evolves through
 the appeus design/generation cycle. Toolchain decisions live in `design/specs/project.md`.)
+
+## App: next
+
+Found during the 2026-11-29 regeneration and phone tests, roughly in order.
+
+- [ ] **Exact amounts in every field.** Amount inputs parse typed text with `Number(text) * divisor`
+  (CreateInvitation, ReviewInvitation, ReviewOffer, PayPartner, CreateRequest); CloseTally hands
+  PayPartner `units / divisor`; ExchangeRates writes a rate with a decimal point. Wrong for a unit
+  that does not divide by ten, and against `design/specs/domain/amounts.md`.
+- [ ] **Confirm before a binding act.** Paying and accepting an offer sign in one tap;
+  `navigation.md` § Route options asks for an in-screen confirmation.
+- [ ] **Finish recovery**: the first-run "I have a recovery key" path (above), and `Scan` reading
+  node codes and recovery keys as well as invitations.
+- [ ] **Delivery while backgrounded.** Strands hibernate as soon as the app leaves the foreground,
+  so a partner's act waits until the phone is opened. Options: a grace period before hibernating; a
+  local-notification library (also story 43's check-in reminder, deferred in `design/STATUS.md`); a
+  party's own always-on node (above).
+- [ ] **The portfolio strand** (`docs/architecture.md` § Portfolio): preferences, rates and private
+  records across the party's cadrons (stories 14, 42). Until then Settings and Cadre say "this device".
+- [ ] **Navigation gaps**: nothing leads to a request after asking for it; requests in a tally's
+  history do not open; `Scan` is reachable only from the empty tally list.
+- [ ] **Standing invitations need Sereus support**: an invitation is used once today, and the
+  engine returns unsupported (`feat-standing-invitation`). Story 01 path C promises more.
+- [ ] **Refresh the scenario docs and screenshots** (`design/generated/mobile/scenarios/`, images):
+  they show the old wording; `TallyView/closing` has no registry entry.
+- [ ] **Lifts on the phone**: `PayChooser`, `PayThroughNetwork`, `TradingSettings` are the screens
+  not built, waiting on the engine's lift work.
+- [ ] `taleus-sereus` `src/node/host.test.ts` reports "suite failed to run" though its test passes
+  (seen 2026-11-29, before the day's changes too).
 
 ## Mode C: the phone app over a real cadre (`feat-engine-cadre-mode`)
 
@@ -775,7 +825,8 @@ Where it stands (Sereus 1.22–1.23, 2026-11-13/14):
   - The new late-join path hears both ways, in Node with the poll off and on the S7.
 
   It was confined to the process where the old code had left the tally unseated and it was then
-  re-accepted. Reopen if a tally is ever seen moving only every ten minutes.
+  re-accepted. Reopen if a tally is ever seen moving only every ten minutes. Likely the same cause as
+  the stale watch after a wake (2026-11-29, fixed): a database replaced under the store.
 
 ## Contracts (Stroc)
 

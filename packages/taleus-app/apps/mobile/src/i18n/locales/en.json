@@ -202,7 +202,7 @@
   "screens.review-invitation.accepted": "Accepted. They are told, and the tally opens once they agree.",
   "screens.review-invitation.refused": "Refused. They are told. This offer is finished, but they can come back with different terms.",
   "screens.review-invitation.expired-title": "This invitation has expired",
-  "screens.review-invitation.expired-body": "It is no longer good. You can ask them for another.",
+  "screens.review-invitation.expired-body": "It is no longer good. For another, reach out to them yourself.",
   "screens.review-invitation.unreadable-title": "This invitation could not be read",
   "screens.review-offer.title": "Offer",
   "screens.review-offer.who": "{name} proposed terms.",

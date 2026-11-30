@@ -87,7 +87,7 @@ test('an expired invitation is explained, with a way forward — not an error', 
 	)
 	await waitFor(() => expect(view.getByText('This invitation has expired')).toBeTruthy())
 	// The way forward is between the two of them, so it is said, not offered as a dead button.
-	expect(view.getByText(/You can ask them for another/)).toBeTruthy()
+	expect(view.getByText(/reach out to them yourself/)).toBeTruthy()
 	expect(view.queryByRole('button')).toBeNull()
 })
 

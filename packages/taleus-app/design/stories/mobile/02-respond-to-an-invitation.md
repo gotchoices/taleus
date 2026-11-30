@@ -51,7 +51,7 @@ and has extended nothing to anyone. Jan is waiting across the table.
 
 ### Alternative Path C: Sam is too late
 1.1. Sam finds the message a week later and opens it. The invitation has expired.
-1.2. He is told it is no longer good, and offered a way to ask Jan for another.
+1.2. He is told it is no longer good, and that he will have to reach out to Jan himself for another.
 
 ### Alternative Path E: the agreement cannot be read
 4.1. The agreement the invitation names cannot be read in full — part of it cannot be found, or a
@@ -91,7 +91,7 @@ and has extended nothing to anyone. Jan is waiting across the table.
 - [ ] The invitee can accept, counter, refuse, or ignore
 - [ ] A refusal reaches the inviter; an ignored invitation simply expires
 - [ ] A refused offer cannot be revived; a fresh offer on new terms can always be made
-- [ ] An expired invitation is explained as expired, with a way forward
+- [ ] An expired invitation is explained as expired, and says that getting another is up to him and Jan
 - [ ] The inviter is told when the invitee responds, and can see what was disclosed and proposed
 - [ ] A tally formed from a standing invitation involves only the two parties to it
 

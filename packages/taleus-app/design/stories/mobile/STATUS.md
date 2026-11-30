@@ -39,10 +39,10 @@ Group 1 — tally negotiation, one continuous thread (Jan and Sam, carried over 
 | 08 | [Publishers I trust](08-publishers-i-trust.md) | drafted (pending review) |
 | 10 | [First run](10-first-run.md) | reviewed |
 | 11 | [My profile and what I disclose](11-my-profile-and-disclosure.md) | revised — dropped withdrawal path; corrections now authorized |
-| 12 | [Keys and backup](12-keys-and-backup.md) | revised — owner key, export, recovery key named; pending review |
-| 13 | [My devices](13-my-devices.md) | revised — cadrons, on cadre-client; pending review |
+| 12 | [Keys and backup](12-keys-and-backup.md) | revised — owner key, export, recovery key named |
+| 13 | [My devices](13-my-devices.md) | revised — cadrons, on cadre-client |
 | 15 | [What reaches my partner](15-what-reaches-my-partner.md) | new — every act's delivery, generic; rules in specs/domain/rules.md § Delivery |
-| 50 | [Recover after losing a device](50-recover-after-losing-a-device.md) | revised — remove, recovery key; pending review |
+| 50 | [Recover after losing a device](50-recover-after-losing-a-device.md) | revised — remove, recovery key |
 | 20 | [Pay a partner](20-pay-a-partner.md) | revised — over-limit pledges warn, not block; path D: an unsent entry waits on the giver's phone (→ 15), the receiver trusts their own side |
 | 21 | [Ask to be paid](21-ask-to-be-paid.md) | revised — direct requests stay in-band; newcomer gets a tally |
 | 22 | [Respond to a request](22-respond-to-a-request.md) | reviewed |
@@ -52,9 +52,9 @@ Group 1 — tally negotiation, one continuous thread (Jan and Sam, carried over 
 | 31 | [Trading settings](31-trading-variables.md) | revised — cross-unit movement needs a rate first |
 | 40 | [My position](40-my-position.md) | reviewed |
 | 41 | [My exchange rates](41-my-exchange-rates.md) | revised — Goldback example, indexed rates, arbitrage risk |
-| 42 | [Settings](42-settings.md) | revised — explanations setting; portfolio note; pending review |
-| 14 | [My cadre](14-my-cadre.md) | revised — terms named; node claimed by code; pending review |
-| 43 | [Notifications](43-notifications.md) | revised — trimmed to what Sereus can do; pending review |
+| 42 | [Settings](42-settings.md) | revised — explanations setting; portfolio note |
+| 14 | [My cadre](14-my-cadre.md) | revised — terms named; node claimed by code |
+| 43 | [Notifications](43-notifications.md) | revised — trimmed to what Sereus can do |
 | 51 | [Staying reachable](51-change-my-address.md) | reviewed |
 
 Groups 1-2 (01-07) cover the tally lifecycle end to end; group 3 (10-13, 50) covers identity;
