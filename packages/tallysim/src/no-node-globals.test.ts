@@ -43,7 +43,7 @@ const FORBIDDEN: { pattern: RegExp; why: string }[] = [
  * (tsconfig.build.json) for the same reason; this skip keeps the guard from falsely certifying it as neutral.
  * Keyed by `src/`-relative path (these sit directly in `sim/`, so an exact match, not a prefix).
  */
-const NODE_ONLY_SKIP = new Set(['sim/real-strand.ts'])
+const NODE_ONLY_SKIP = new Set(['sim/real-strand.ts', 'sim/real-entity.ts', 'sim/register-real.ts'])
 
 /** Non-test `src/` files, as `src/`-relative paths, excluding the future Node-only `src/cli/` and node-only modules. */
 function sourceFiles(): string[] {

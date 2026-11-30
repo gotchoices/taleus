@@ -45,6 +45,40 @@ export interface EntitySetup {
 	consensus?: ConsensusConfig
 }
 
+/** The context an entity's {@link BuildPayload} builds the mint payload from (one hop per `tallyPath` entry). */
+export interface BuildPayloadContext {
+	/** Entity ids the lift traverses, `[from, …, to]` (circular ⇒ `route[0] === route[last]`). */
+	route: number[]
+	/** The tally index of each hop, in order (`route.length − 1` entries). */
+	tallyPath: number[]
+	/** The lift's session code (minted by discovery; the nonce/liftId seed every edge derives from). */
+	sessionCode: string
+	/** The payment amount for this lift. */
+	amount: number
+	/** The whole-graph network (tally endpoints/limits), so the builder can read each hop's direction. */
+	network: Network
+}
+
+/**
+ * Build the opaque mint payload a lift record carries. The **real** entity returns `{ edges: RecordEdge[] }`
+ * (the taleus-core edge list its shared strands finalize from); the **fast** entity supplies none, so the
+ * harness mints its placeholder. The return is `unknown` because this neutral module must not reference
+ * taleus-core types (the real entity is node-only; see `real-entity.ts`).
+ */
+export type BuildPayload = (ctx: BuildPayloadContext) => unknown
+
+/**
+ * What a committed lift's served record hands {@link TallyStore.book}: the lift's codes plus the originator's
+ * served voter record (the taleus-core `VoterEvidence`, kept `unknown` here so this neutral module does not
+ * import taleus-core). The fast store ignores it; the real store finalizes each hop from it.
+ */
+export interface BookSettlement {
+	sessionCode: string
+	transactionCode: string
+	/** The served `TrxRecord` (structurally the taleus-core `VoterEvidence`), opaque at this layer. */
+	servedRecord: unknown
+}
+
 /**
  * The shared record for one tally — ONE record both partners read and write, not two mirrored ledgers
  * (spec § What is real: a tally is one shared record, an in-process stand-in for a Sereus two-member strand).
@@ -64,8 +98,20 @@ export interface TallyStore {
 	 * it books fully-cooperative routes only, the sole shape its declared capability set can produce. The **real**
 	 * entity (feat-tallysim-taleus-tier) implements the partial-aware per-hop booking the parameter is kept for, so
 	 * the signature is stable across both and 9.4 adds no interface churn.
+	 *
+	 * `settlement` (the originator's served voter record + codes) is supplied by {@link bookCommittedLift} on a
+	 * commit. The **fast** store ignores it (a direct decrement needs no record); the **real** store finalizes each
+	 * hop onto its shared strand from it, so it is required there. `book` may be sync (fast) or async (real) — the
+	 * caller always `await`s the result, so a `number[]` and a `Promise<number[]>` are interchangeable.
 	 */
-	book(network: Network, route: number[], tallyPath: number[], amount: number, committed: (entity: number) => boolean): number[]
+	book(
+		network: Network,
+		route: number[],
+		tallyPath: number[],
+		amount: number,
+		committed: (entity: number) => boolean,
+		settlement?: BookSettlement,
+	): number[] | Promise<number[]>
 	/**
 	 * Forward (`node1 = stock`) discovery terms for a tally, recomputed from the store with `finiteCap` — the
 	 * projection a committed lift pushes into `InMemoryNetwork.updateLinkTerms` so the next query sees the change.
@@ -93,6 +139,12 @@ export interface EntityPopulation {
 	consensusPorts?: ConsensusPorts
 	/** The shared per-tally balance store. */
 	store: TallyStore
+	/**
+	 * Build the opaque mint payload the originator signs into its lift record (threaded into the lift options by
+	 * {@link runConsensusQueries}). The **real** entity supplies the taleus-core `{ edges }` payload its strands
+	 * finalize from; the **fast** entity omits it, so the harness mints its own placeholder.
+	 */
+	buildPayload?: BuildPayload
 }
 
 /** One interchangeable entity implementation, chosen per run. */
@@ -106,8 +158,17 @@ export interface SimEntity {
 /** The default entity name when a run does not name one. */
 export const DEFAULT_ENTITY_NAME = 'fast'
 
-/** name → implementation. The next tickets add `'real'`; today only the fast stand-in is registered. */
+/** name → implementation. The fast stand-in is always present; `registerRealEntity()` adds `'real'`. */
 const REGISTRY: Record<string, SimEntity> = { [fastEntity.name]: fastEntity }
+
+/**
+ * Add an entity implementation to the registry. The real entity registers itself through this
+ * (`register-real.ts`) rather than being statically imported here, so this neutral module never pulls the
+ * node-only `real-entity.ts` (and its taleus-core dependency) into the browser build.
+ */
+export function registerEntity(entity: SimEntity): void {
+	REGISTRY[entity.name] = entity
+}
 
 /** Resolve an entity by name; an unknown or omitted name resolves to the default (`'fast'`). */
 export function resolveEntity(name: string = DEFAULT_ENTITY_NAME): SimEntity {

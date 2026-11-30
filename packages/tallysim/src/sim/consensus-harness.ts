@@ -64,6 +64,7 @@ import type { QueryOutcome, QuerySpec, SimNetwork } from './harness.js'
 import { entityName } from './naming.js'
 import { type PlanPolicy, selectPlan } from './plan-select.js'
 import { reconstructRoute } from './route.js'
+import type { BuildPayload } from './entity.js'
 import type { LiftTerms } from './terms.js'
 
 const VOTER: MemberType = MemberTypes.voter
@@ -127,6 +128,13 @@ export interface RunLiftOptions {
 	 * so a genuinely-stuck lift reaches its deadline and abandons well before the test timeout.
 	 */
 	ttlMs?: number
+	/**
+	 * Build the opaque mint payload the originator signs into its record. Supplied by the **real** entity (it
+	 * returns the taleus-core `{ edges }` the shared strands finalize from); omitted ⇒ the harness mints its own
+	 * placeholder `{ amount }`, byte-identical to the pre-existing fast path. The closure is the entity's, so the
+	 * taleus-core types stay out of this neutral module (the payload is typed `unknown` here).
+	 */
+	buildPayload?: BuildPayload
 }
 
 /**
@@ -190,7 +198,11 @@ export async function runLiftForOutcome(
 	// recovery-loop ticks included — so the protocol self-recovers here: a member an interior non-relayer cut
 	// off from the commit push pulls the evidence from a reachable contact point/link-neighbour on its recovery
 	// loop, and a silent or split lift voids by its own deadline. The simulator drives no pull of its own.
-	const record = await net.proceed(originName, query, planToDrive, { amount: String(q.amount) }, options?.ttlMs !== undefined ? { ttlMs: options.ttlMs } : undefined)
+	// The payload rides UNHASHED into the record (opaque to tallynet). The real entity supplies the taleus-core
+	// `{ edges }` its strands finalize from; without a builder the harness mints its placeholder (the fast path).
+	const payload =
+		options?.buildPayload?.({ route, tallyPath, sessionCode: outcome.sessionCode, amount: q.amount, network }) ?? { amount: String(q.amount) }
+	const record = await net.proceed(originName, query, planToDrive, payload, options?.ttlMs !== undefined ? { ttlMs: options.ttlMs } : undefined)
 	await net.clock.runUntilIdle()
 	const transactionCode = record.transactionCode
 

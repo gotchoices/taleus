@@ -20,6 +20,12 @@ import {
 	runConsensusSweep,
 	type SimSweepSpec,
 } from '../index.js'
+// DIRECT import (not via the neutral `../index.js` barrel): this Node-only CLI registers the real entity so
+// `resolveEntity('real')` resolves, and emitting `register-real.ts` → `real-entity.ts` → `real-strand.ts` into the
+// CLI build. The barrel must NOT re-export these, or taleus-core would leak into the browser bundle.
+import { registerRealEntity } from '../sim/register-real.js'
+
+registerRealEntity()
 
 export interface CliArgs {
 	specPath: string

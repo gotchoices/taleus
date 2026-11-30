@@ -182,14 +182,6 @@ async function runConsensusQueries(
 	// query below — not a shared global set. Inert under the default `shortest` policy, but it keeps the node-local
 	// shape (`selectPlan` is listed as a voter-trust consumer). `undefined` ⇒ no voter-trust model, no `wellKnown`.
 	const trustedVotersFor = consensus.trustedVotersFor
-	// Hoisted once: the per-lift options never change across queries (only the query does). `consensusMethod` and
-	// `ttlMs` are spread only when set, so a run without them passes exactly the pre-existing options.
-	const liftOptions: RunLiftOptions = {
-		contactPoints: scenario.consensus?.contactPoints ?? false,
-		nonCooperating,
-		...(consensusMethod ? { consensusMethod } : {}),
-		...(ttlMs !== undefined ? { ttlMs } : {}),
-	}
 
 	// Build the node set ONCE per run and keep it alive for every query (see the module header). `currentOrigin`
 	// is the mutable "who is the originator right now"; `persistent.selfVotesFor` consults it, and because
@@ -203,15 +195,26 @@ async function runConsensusQueries(
 		...consensus,
 		selfVotesFor: (id) => id === currentOrigin || (consensus.selfVotesFor?.(id) ?? false),
 	}
+	// Build the population ONCE: its hooks/ports wire the sim, and its `store` holds the live balances from here
+	// on (built from the network's setup balances). The single instantiate and the sole consumer of `.store`.
+	// Built before `liftOptions` so the real entity's `buildPayload` can be threaded onto them.
+	const population = resolveEntity().instantiate({ network, consensus: persistent })
+	// Hoisted once: the per-lift options never change across queries (only the query does). `consensusMethod`,
+	// `ttlMs` and `buildPayload` are spread only when set, so a run without them (the fast entity) passes exactly
+	// the pre-existing options — the pinned discovery/commit sweeps stay byte-identical.
+	const liftOptions: RunLiftOptions = {
+		contactPoints: scenario.consensus?.contactPoints ?? false,
+		nonCooperating,
+		...(consensusMethod ? { consensusMethod } : {}),
+		...(ttlMs !== undefined ? { ttlMs } : {}),
+		...(population.buildPayload ? { buildPayload: population.buildPayload } : {}),
+	}
 	// One events array for the whole run, reset in place per query (the sink closes over this reference, so
 	// `events.length = 0` keeps it live where `events = []` would orphan the sink).
 	const events: TraceEvent[] = []
 	const sink: TraceSink = (event) => {
 		events.push(event)
 	}
-	// Build the population ONCE: its hooks/ports wire the sim, and its `store` holds the live balances from here
-	// on (built from the network's setup balances). The single instantiate and the sole consumer of `.store`.
-	const population = resolveEntity().instantiate({ network, consensus: persistent })
 	const sim = buildSimNetwork(
 		network,
 		conditions,
@@ -261,7 +264,14 @@ export async function bookCommittedLift(sim: SimNetwork, network: Network, store
 		outcomes.set(entity, await sim.net.consensusNode(entityName(entity)).outcome(result.transactionCode))
 	}
 	const committed = (entity: number): boolean => outcomes.get(entity) === 'commit'
-	const booked = store.book(network, result.route, result.tallyPath, result.amount, committed)
+	// Serve the settled record from the originator (route[0]), which holds the full record — both edges plus the
+	// voter majority — in this cooperative tier (every member commits, so the originator's served copy carries
+	// everything a real store needs to finalize each hop). Per-hop serving from each committed partner is a later
+	// (deadbeat / partial-commit) refinement. The fast store ignores `settlement`; the real store finalizes from it.
+	const served = await sim.net.consensusNode(entityName(result.route[0])).serveRecord(result.transactionCode)
+	const settlement = served ? { sessionCode: result.sessionCode, transactionCode: result.transactionCode, servedRecord: served } : undefined
+	// `book` is sync for the fast store and async for the real one; awaiting a plain `number[]` is harmless.
+	const booked = await store.book(network, result.route, result.tallyPath, result.amount, committed, settlement)
 	for (const tally of booked) {
 		sim.net.updateLinkTerms(linkIdForTally(tally), entityName(network.tallies[tally].stock), store.project(network, tally))
 	}

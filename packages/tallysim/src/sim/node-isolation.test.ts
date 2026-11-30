@@ -78,6 +78,8 @@ const OBSERVER_SETUP: Record<string, string> = {
 	'fast-entity.ts': 'the fast entity factory: reads the whole-graph Network at setup (buildTallyStore) and owns the discovery/consensus port construction (consensusHooks/consensusPorts), delegating to the node-runtime producers',
 	'ledger.ts': "the fast entity's tally store (manager booker/projection): books a whole committed route into one shared record per tally and reads tally topology off the Network",
 	'real-strand.ts': "the real entity's schema-emulating shared tally record (an in-memory EdgeStrand): a manager-side store component, not a per-node protocol decision — and it imports taleus-core, which the node-runtime import allow-list does not permit",
+	'real-entity.ts': "the real entity factory: reads the whole-graph Network at setup (one shared RealStrand per tally, like fast-entity.ts) and imports taleus-core (applyResolution / pledges), which the node-runtime import allow-list forbids — so observer/setup",
+	'register-real.ts': 'the Node-only registration shim: pulls in real-entity.ts (and its taleus-core dependency) so resolveEntity("real") resolves, kept out of the neutral barrel — a manager-side wiring helper, observer/setup',
 	'route.ts': 'the TWO labelled god-view stand-ins — buildCircularOutcome (clearing-discovery stand-in) and reconstructRoute (nonce→route inversion) — both read the whole Network',
 	'consensus-harness.ts': 'observer/driver: reconstructs the concrete route (reconstructRoute) and drives one found plan through the real lift, then books the money move',
 	'consensus-runner.ts': 'the sequential consensus sweep runner (manager): builds outcomes via buildCircularOutcome and sweeps cells × seeds',
