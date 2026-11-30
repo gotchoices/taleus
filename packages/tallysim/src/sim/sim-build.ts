@@ -36,6 +36,10 @@ export function buildSim(
 	faults?: SimFaultWiring,
 	entity: SimEntity = resolveEntity(),
 ): SimNetwork {
+	// NOTE: instantiate also builds the population's TallyStore, which a discovery-only buildSim (no consensus)
+	// discards — negligible for the fast entity (a Map over tallies). If the real entity (feat-tallysim-taleus-tier)
+	// backs the store with something expensive, split instantiate or make the store lazy so discovery-only sweeps
+	// don't pay for a store they never read. The store-consuming path (consensus-runner) calls instantiate itself.
 	const { hooks, consensusPorts } = entity.instantiate({ network, consensus })
 	return buildSimNetwork(network, conditions, conditionsSeed, hooks, consensusPorts, trace, options, consensus?.recoveryGiveupMs, faults)
 }
