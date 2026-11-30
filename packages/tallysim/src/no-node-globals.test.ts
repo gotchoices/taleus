@@ -91,4 +91,15 @@ describe('platform neutrality (src/)', () => {
 	it('does not false-positive on a comment that names the symbols in prose (no call parens)', () => {
 		expect(forbiddenMatch('// nothing here calls Math.random or Date.now or a Buffer')).toBeNull()
 	})
+
+	it('every NODE_ONLY_SKIP entry names a real src/ file (no stale skip lingers unseen)', () => {
+		// Mirrors the node-isolation guard's completeness check: a skip that no longer matches a file must fail
+		// here, so a renamed/removed node-only module cannot leave a dead exemption behind.
+		const onDisk = new Set(
+			readdirSync(SRC_DIR, { recursive: true })
+				.map((entry) => String(entry).replace(/\\/g, '/'))
+				.filter((name) => name.endsWith('.ts')),
+		)
+		expect([...NODE_ONLY_SKIP].filter((name) => !onDisk.has(name))).toEqual([])
+	})
 })
