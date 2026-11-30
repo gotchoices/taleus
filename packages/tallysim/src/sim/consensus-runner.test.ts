@@ -77,6 +77,14 @@ describe('runConsensusSweep — all cooperative', () => {
 		// `resources-released` and silently zeroes the metric (the hand-trace unit tests cannot catch that).
 		// Re-homed here from the deleted principle-3 sweep, which was the fast entity's old carrier of this lock.
 		expect(m.creditHeldMsPerLift.count).toBeGreaterThan(0)
+		// End-to-end lock on the Records aggregates through the live booker chain (bookCommittedLift → bookingReport →
+		// analyzeLift → summarizeConsensusMetrics), which the isolated unit tests exercise only with fabricated reports.
+		// Every cooperative commit books all of its tallies, so the run records a positive total with zero pends — and
+		// crucially zero `pendingProtocolFailureTotal`, the bug-surface red flag part 2 will drive non-zero and back.
+		expect(m.recordedTotal).toBeGreaterThan(0)
+		expect(m.pendingTotal).toBe(0)
+		expect(m.pendingProtocolFailureTotal).toBe(0)
+		expect(m.pendingBothAbsentTotal).toBe(0)
 	})
 })
 

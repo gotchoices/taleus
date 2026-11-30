@@ -578,24 +578,31 @@ lift-runner exists — if one ever lands in taleus-core, swap this strand for a 
 
 The **real entity** (`real-entity.ts`) swaps exactly the two things the fast entity fakes. Its `TallyStore`
 holds one shared `RealStrand` per tally (seeded from the network's setup balance) and books a committed hop by
-running `taleus-core`'s exported `applyResolution` — pledge the hop's owned edge locally, then finalize it onto
-the shared strand from the lift's settled voter record — so a payment moves settled balance under the real
-finalize gates, not a direct decrement. The issuer direction (`payer = stock ⇒ 'S'`, `payer = foil ⇒ 'F'`) is
+running `taleus-core`'s exported `applyResolution` — finalize the hop's owned edge onto the shared strand straight
+from the lift's settled voter record, whose `applyResolution` deadbeat fold materialises the issuer's carried
+pledge (which rode its phase-1 promise) when the strand is un-pledged and then finalises — so a payment moves
+settled balance under the real finalize gates, not a direct decrement. The issuer direction (`payer = stock ⇒ 'S'`, `payer = foil ⇒ 'F'`) is
 chosen so the strand's signed delta equals the fast store's `applyLiftToBalance` move exactly; `record()` reads
 the strand's settled balance back and `project()` is byte-identical to the fast store's projection, so discovery
 sees the same changed capacity. Its consensus `resourceFor` carries each node's issued-edge pledges on its
 phase-1 promise (composed over the cooperative / fault-injected base) — the seam a cooperating partner finalizes
-a silent partner's edge through; the cooperative path booked here pre-pledges locally and does not yet depend on
-it (the deadbeat / partial-commit path that does is the next ticket). Two mechanics are worth pinning: **(1)** the
+a silent partner's edge through; `book` now depends on it for every hop (no local pre-pledge), so the cooperative
+and the deadbeat / partial-commit routes book through the same carried-pledge path (the deadbeat *behaviour* knob
+and its end-to-end tests are the next ticket). Two mechanics are worth pinning: **(1)** the
 originator supplies the mint payload — the real entity returns `{ edges: RecordEdge[] }` from `buildPayload`
 (threaded onto the lift options), which rides **unhashed** into `mintRecord`, so the served record carries the
 Taleus edges the strands finalize from (each edge's nonce is `makeNonce(sessionCode, linkIdForTally(t))`, which
 matches both the plan's topology nonce and the owned edge's `edgeInRecord` recomputation; a per-edge `liftId` of
 `sessionCode:tally` is the one id available to the payload, the carried pledge and the booking alike, since the
-transaction code is not minted until after `buildPayload` runs). **(2)** on commit, `bookCommittedLift` serves
-the settled record from the originator and hands it to `book` — sufficient in this cooperative tier, where every
-member commits and the originator holds the full record (both edges plus the voter majority); per-hop serving
-from each committed partner is a later refinement. The real entity imports `taleus-core`, so like the strand it
+transaction code is not minted until after `buildPayload` runs). **(2)** on commit, `bookCommittedLift` serves the
+settled record from EACH committed partner (keyed by entity id in `servedByEntity`) and hands them to `book`, which
+runs an **OR-gate** per tally: it finalises a tally from EITHER endpoint's served copy (one cooperating endpoint
+suffices — the silent partner's pledge rode its phase-1 promise and is carried in the live partner's merged
+record), and leaves a tally pending only when neither endpoint served. `bookCommittedLift` returns a
+`BookingReport` classifying each tally — booked ⇒ recorded; pending-yet-an-endpoint-committed ⇒
+`pendingProtocolFailure` (the bug surface a healthy run keeps at 0); pending-with-neither-online ⇒
+`pendingBothAbsent` (the only acceptable pend) — which `analyzeLift` folds into four per-lift Records fields summed
+to run totals and four CSV columns. The real entity imports `taleus-core`, so like the strand it
 is node-only: excluded from the neutral build + browser bundle, classified observer/setup by the isolation
 guard, and registered through `registerRealEntity()` (`register-real.ts`, wired into the consensus CLI) rather
 than a static barrel import, so the neutral barrel never pulls `taleus-core` into the viewer. _Deferred:_ nothing
