@@ -73,9 +73,9 @@ describe('runConsensusSweep — all cooperative', () => {
 	})
 })
 
-describe('runConsensusSweep — committed lifts deplete capacity for the next query (ledger → discovery projection)', () => {
-	// The load-bearing claim of the persistent-nodes work: a committed lift books its endpoints' ledgers and the
-	// NEXT query's discovery sees the changed capacity (via `bookCommittedLift` → `projectTally` →
+describe('runConsensusSweep — committed lifts deplete capacity for the next query (store → discovery projection)', () => {
+	// The load-bearing claim of the persistent-nodes work: a committed lift books the shared tally store and the
+	// NEXT query's discovery sees the changed capacity (via `bookCommittedLift` → `store.project` →
 	// `updateLinkTerms`). Proven end-to-end on the smallest network that depletes — a single asymmetric tally so
 	// the outcome turns entirely on whether depletion reaches discovery, with no reliance on route-choice luck.
 	it('a committed lift\'s depletion is projected into discovery, so a later query over the same tally is refused', async () => {

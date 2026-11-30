@@ -51,6 +51,9 @@ export interface EntitySetup {
  * backs it with a plain in-memory map (`buildTallyStore` in `ledger.ts`).
  */
 export interface TallyStore {
+	// NOTE: record() returns the LIVE store object by reference — read-only by contract. Today every caller
+	// (queryEntity/queryTally, the storePosition test helper, project) only reads it. If a caller ever mutates
+	// the returned BalanceState it silently corrupts the store; make record() return a copy before that happens.
 	/** The one shared balance + credit-limit record for tally `t` (a {@link BalanceState} the capacity helpers read). */
 	record(tally: number): BalanceState
 	/**

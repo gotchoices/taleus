@@ -274,6 +274,26 @@ describe('World command set', () => {
 		expect(tally0.balance).toBe(-10)
 	})
 
+	it('query entity derives the stock/foil side from topology and reads the shared record (foil side is live, not stuck at 0)', async () => {
+		// Guards the state-query rewrite: old entries stored `isStock`; the new reader derives it as `stock === id`
+		// and reads balances off the one shared record. Diamond (0-1-3 / 0-2-3): payer 0 is stock on tallies 0,2;
+		// payee 3 is foil on tallies 1,3. Plan 0 routes 0→1→3, so tally 1 (3's foil side) must show the received value.
+		const world = await settleDiamond(0)
+		const payer = (await world.dispatch({ cmd: 'query', what: 'entity', id: 0 }, 'cli')).answer as EntityAnswer
+		expect(payer.tallies.map((t) => t.tally)).toEqual([0, 2])
+		expect(payer.tallies.every((t) => t.isStock)).toBe(true)
+		const payee = (await world.dispatch({ cmd: 'query', what: 'entity', id: 3 }, 'cli')).answer as EntityAnswer
+		expect(payee.tallies.map((t) => t.tally)).toEqual([1, 3])
+		expect(payee.tallies.every((t) => !t.isStock)).toBe(true)
+		// The foil-side read is live: tally 1 moved, and every entity-view tally agrees with `query tally`.
+		expect(payee.tallies.some((t) => t.balance !== 0)).toBe(true)
+		for (const view of [...payer.tallies, ...payee.tallies]) {
+			const shared = (await world.dispatch({ cmd: 'query', what: 'tally', id: view.tally }, 'cli')).answer as TallyAnswer
+			expect(view.balance).toBe(shared.balance)
+			expect([view.stockCreditLimit, view.foilCreditLimit]).toEqual([100, 100])
+		}
+	})
+
 	it('fails proceed with a planIndex out of range', async () => {
 		const world = await settleDiamondReady()
 		const result = await world.dispatch({ cmd: 'proceed', planIndex: 99 }, 'agent')

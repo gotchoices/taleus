@@ -57,7 +57,7 @@ export function summarizePlans(plans: Plan<LiftTerms, unknown>[]): PlanSummary[]
  * bottleneck forward capacity (when every hop carries an `'L'` intent), voters.
  */
 function summarizePlan(plan: Plan<LiftTerms, unknown>, index: number): PlanSummary {
-	// NOTE: `terms` is emitted raw (no Infinity↔null step) because `buildSimNetwork`/`projectTally` finite-cap
+	// NOTE: `terms` is emitted raw (no Infinity↔null step) because `buildSimNetwork`/`TallyStore.project` finite-cap
 	// every discovery-link capacity at construction (`finiteCap`), so a plan link's terms never carry Infinity. If
 	// discovery links ever carry Infinity again, map it to the `null` sentinel here before this crosses JSON.
 	const summary: PlanSummary = {
