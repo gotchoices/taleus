@@ -40,6 +40,7 @@ import { DEFAULT_MAX_TTL_MS, expiresAt, generate, isExpired, isValid } from '../
 import { noopTraceSink, safeTraceSink, type TraceBase, type TraceSink } from '../trace.js'
 import type { SessionCodeValidators } from '../discovery/participant.js'
 import { consensusMethodError, equivocationRule, MemberTypes, settlesUnder, type Address, type DependentMember, type MemberType, type Plan, type UniQuery } from '../discovery/types.js'
+import { canonicalEncode, type DigestValue } from '../digest.js'
 import { recordDigest } from './digest.js'
 import { mintRecord } from './mint.js'
 import { signRecord, verifySignature } from './signature.js'
@@ -119,9 +120,10 @@ export interface TrxParticipantConfig<TTerms, TPayload> {
 	/** How long past the deadline the recovery loop polls before abandoning (ms). Default {@link RECOVERY_GIVEUP_MS}. Per-node. */
 	recoveryGiveupMs?: number
 	/**
-	 * Cap on unverified (promise-phase-incomplete) commits this node holds **per voter** in the side pool
-	 * before the overflow drops as `pool-full`. Default {@link MAX_PENDING_COMMITS_PER_VOTER}. Per-node
-	 * (principle 0): the protocol enforces the cap; each node sets its value.
+	 * (INERT post record-digest-cutover.) Formerly the per-voter cap on unverified promise-phase-incomplete
+	 * commits held in the side pool before the overflow dropped as `pool-full`. A `C` now binds no promise set
+	 * and verifies on arrival, so nothing is ever pooled and this value is no longer read. Kept on the config
+	 * surface for shape stability; default {@link MAX_PENDING_COMMITS_PER_VOTER}.
 	 */
 	maxPendingCommitsPerVoter?: number
 	/**
@@ -140,8 +142,14 @@ export interface ProceedArgs<TTerms, TPayload> {
 	plan: Plan<TTerms, TPayload>
 	/** The originator's query: supplies `method`, optional `liftContract`, and the `sessionCode` to **reuse**. */
 	query: UniQuery<TTerms>
-	/** The opaque Taleus value stamped into the record once and carried, covered by the digest, to every node. */
+	/** The opaque Taleus value stamped into the record once and carried to every node (NOT covered by the digest). */
 	payload: TPayload
+	/**
+	 * The Taleus-computed `set_commit` over the route legs' settlement terms, bound opaquely by the record
+	 * digest (see {@link recordDigest}). The Taleus consensus adapter computes it from the payload's edges +
+	 * per-edge salts and passes it here; a generic originator with no settlement payload omits it (→ `''`).
+	 */
+	linksRoot?: string
 	/** Transaction-code lifetime in ms. Defaults to {@link DEFAULT_TTL}. */
 	ttlMs?: number
 }
@@ -181,7 +189,6 @@ export class TrxParticipant<TTerms, TPayload> {
 	private readonly recoveryBaseMs: number
 	private readonly recoveryMaxMs: number
 	private readonly recoveryGiveupMs: number
-	private readonly maxPendingCommitsPerVoter: number
 	private readonly maxTtlMs: number
 	/** Per-transaction recovery timers (one live per tx). In-memory only (restart re-arm is a seam; see design.md). */
 	private readonly recoveryTimers = new Map<string, TimerHandle>()
@@ -211,9 +218,9 @@ export class TrxParticipant<TTerms, TPayload> {
 		this.recoveryMaxMs = config.recoveryMaxMs ?? RECOVERY_MAX_MS
 		this.recoveryGiveupMs = config.recoveryGiveupMs ?? RECOVERY_GIVEUP_MS
 		// NOTE: option ranges are unguarded (as the constants always were a host-trust concern, not protocol
-		// safety): maxPendingCommitsPerVoter: 0 drops every pooled commit, maxTtlMs: 0 rejects every code. If a
-		// host ever misconfigures these from untrusted input, validate the ranges here.
-		this.maxPendingCommitsPerVoter = config.maxPendingCommitsPerVoter ?? MAX_PENDING_COMMITS_PER_VOTER
+		// safety): maxTtlMs: 0 rejects every code. If a host ever misconfigures these from untrusted input,
+		// validate the ranges here. (`maxPendingCommitsPerVoter` is now inert — the side pool never fills —
+		// so it is no longer read here; see the retired `poolCommit` note below.)
 		this.maxTtlMs = config.maxTtlMs ?? DEFAULT_MAX_TTL_MS
 		this.newRecordRules = this.buildNewRecordRules()
 
@@ -388,7 +395,7 @@ export class TrxParticipant<TTerms, TPayload> {
 		// update below. The two sites read one option so they can never disagree.
 		const ttlMs = Math.min(args.ttlMs ?? args.query.ttlMs ?? DEFAULT_TTL, this.maxTtlMs)
 		const transactionCode = generate(ttlMs, { now: this.clock.now(), random: this.random })
-		const record = mintRecord({ plan: args.plan, query: args.query, payload: args.payload, transactionCode })
+		const record = mintRecord({ plan: args.plan, query: args.query, payload: args.payload, transactionCode, linksRoot: args.linksRoot })
 		return this.update(record)
 	}
 
@@ -469,10 +476,10 @@ export class TrxParticipant<TTerms, TPayload> {
 			await this.mergeSignature(merged, signature, 'promises')
 		}
 
-		// Commit-phase side pool: durable, keyed by transactionCode, never part of the wire record. Drain
-		// any earlier-arrived (pooled) commits once the promise phase is complete — BEFORE the incoming
-		// commits, so a pooled vote wins the "first face stands" ordering over a same-update arrival — then
-		// merge the incoming commits (pooling the ones that still cannot be verified).
+		// Commit-phase side pool: durable, keyed by transactionCode, never part of the wire record. Post
+		// record-digest-cutover it is INERT — a `C` now verifies on arrival, so nothing is ever pooled (see
+		// {@link mergeCommit}). The drain + load/save are kept as no-ops over an always-empty pool for
+		// store-shape stability; they cost one empty read per merge.
 		const pending = await this.store.getPendingCommits(merged.transactionCode)
 		const hadPending = pending.length > 0
 		await this.drainPendingCommits(merged, pending)
@@ -516,12 +523,12 @@ export class TrxParticipant<TTerms, TPayload> {
 	 * in the authoritative set (so every member converges — any `NP` voids the lift the same everywhere). Its
 	 * proof is retained under both rules; a *forged* opposite face is never kept and is always rejected.
 	 *
-	 * **Commit phase.** A commit binds the full promise set, so it cannot be verified until the promise
-	 * phase completes. Verifying before the dedupe is therefore impossible early — and dedupe-before-verify
-	 * is exactly the forged-commit-shadows-vote hole (a garbage commit would occupy a voter's slot and
-	 * block the genuine vote). So commits route through {@link mergeCommit}: unverifiable ones wait in a
-	 * side pool and NEVER enter the authoritative `commits` set until they verify. See docs/design.md
-	 * § Protocol design (Consensus).
+	 * **Commit phase.** Commits route through {@link mergeCommit}, which verifies FIRST and only then runs the
+	 * dedupe/equivocation check — dedupe-before-verify is exactly the forged-commit-shadows-vote hole (a garbage
+	 * commit would occupy a voter's slot and block the genuine vote). Post record-digest-cutover a commit binds
+	 * no promise set, so every face verifies the instant it arrives; the old side pool that held
+	 * not-yet-verifiable `C` faces is now inert (see {@link mergeCommit}). See docs/design.md § Protocol design
+	 * (Consensus).
 	 */
 	private async mergeSignature(
 		merged: TrxRecord<TTerms, TPayload>,
@@ -586,23 +593,22 @@ export class TrxParticipant<TTerms, TPayload> {
 
 	/**
 	 * Merge one incoming commit (membership + role already checked). The authoritative `commits` set holds
-	 * **only verified** signatures, so the `changed`/`equivocation` dedupe can never be triggered by — nor
-	 * a genuine vote shadowed by — an unverified one (the forged-commit-shadows-vote fix):
+	 * **only verified** signatures, so the `changed`/`equivocation` dedupe can never be triggered by — nor a
+	 * genuine vote shadowed by — an unverified one (the forged-commit-shadows-vote fix): verify now and, on
+	 * success, promote into the authoritative set with the dedupe/equivocation check ({@link promoteCommit});
+	 * a failure is `forged`.
 	 *
-	 * - A **void** (`NC`), OR a commit (`C`) once the promise phase is **complete** → verify now and, on
-	 *   success, promote into the authoritative set with the dedupe/equivocation check ({@link promoteCommit});
-	 *   a failure is `forged`. A void binds only the immutable core (never the promise set, see `digest.ts`),
-	 *   so it verifies the instant it arrives, with or without a complete set — it is never pooled.
-	 * - A commit (`C`) while the promise phase is **incomplete** → it cannot be verified yet (its preimage
-	 *   binds the still-filling promise set). Hold it in the durable side pool ({@link poolCommit}), never in
-	 *   `merged.commits`. {@link drainPendingCommits} promotes or drops it once the promise set fills. The pool
-	 *   therefore holds **only** `C` faces.
+	 * NOTE: post record-digest-cutover every face — `C` included — binds the same immutable core and NO
+	 * promise set (`digest.ts`), so a `C` verifies the instant it arrives, exactly as an `NC` already did.
+	 * Both faces therefore route straight to {@link promoteCommit}; the durable side pool (the retired
+	 * `poolCommit` / the now-no-op {@link drainPendingCommits}) is now INERT — never filled — and the
+	 * store-side pool methods are kept only for shape stability (the `pool-full` reject reason is
+	 * unreachable). A `C` that promotes before the
+	 * promise phase completes still cannot *settle*: `getRecordState` gates the `consensus` outcome behind
+	 * `promisePhaseComplete`, so no early `C` majority settles anything (containment holds).
 	 */
-	private async mergeCommit(merged: TrxRecord<TTerms, TPayload>, signature: Signature, pending: Signature[]): Promise<void> {
-		if (signature.type === 'NC' || this.promisePhaseComplete(merged)) {
-			return this.promoteCommit(merged, signature)
-		}
-		this.poolCommit(merged, signature, pending)
+	private async mergeCommit(merged: TrxRecord<TTerms, TPayload>, signature: Signature, _pending: Signature[]): Promise<void> {
+		return this.promoteCommit(merged, signature)
 	}
 
 	/**
@@ -644,27 +650,12 @@ export class TrxParticipant<TTerms, TPayload> {
 		merged.commits = [...merged.commits, signature]
 	}
 
-	/**
-	 * Hold an unverifiable (promise-phase-incomplete) commit in the side `pending` pool. Idempotent on an
-	 * identical re-delivery; capped per signer at this node's `maxPendingCommitsPerVoter` (default
-	 * {@link MAX_PENDING_COMMITS_PER_VOTER}) so a peer cannot grow the pool without bound (the overflow drops
-	 * as `pool-full`). The pool is side state:
-	 * never merged into the record, never pushed, never digested. Appends to `pending` in place (the caller
-	 * persists it via `savePendingCommits`).
-	 */
-	private poolCommit(merged: TrxRecord<TTerms, TPayload>, signature: Signature, pending: Signature[]): void {
-		const identical = pending.some(
-			(candidate) => candidate.address === signature.address && candidate.type === signature.type && candidate.value === signature.value,
-		)
-		if (identical) {
-			return // already pooled: idempotent
-		}
-		const forThisSigner = pending.reduce((count, candidate) => (candidate.address === signature.address ? count + 1 : count), 0)
-		if (forThisSigner >= this.maxPendingCommitsPerVoter) {
-			return this.rejectSignature(merged, 'pool-full')
-		}
-		pending.push(signature)
-	}
+	// NOTE: the former `poolCommit` (held an unverifiable promise-phase-incomplete `C` in the side pool, capped
+	// per signer at `maxPendingCommitsPerVoter`, overflow → `pool-full`) is RETIRED by the record-digest-cutover:
+	// a `C` now binds no promise set and verifies on arrival, so nothing is ever pooled (see `mergeCommit`). The
+	// `pool-full` reject reason is therefore unreachable, and the `maxPendingCommitsPerVoter` config option is now
+	// inert (kept on the config/engine surface for shape stability; the participant no longer reads it). The
+	// `MAX_PENDING_COMMITS_PER_VOTER` constant stays exported — tests still import it.
 
 	/**
 	 * Drain the pending-commit pool once the promise phase is complete: run each pooled commit through
@@ -761,8 +752,10 @@ export class TrxParticipant<TTerms, TPayload> {
 		// commit nor the void count — but its weight STAYS in `totalWeight`, so it can never both drop itself from
 		// a tally and shrink the majority bar. This single path is rule-agnostic: under `'first-vote'` the merge
 		// keeps one face per voter, so `cSet ∩ ncSet = ∅`, the exclusion is vacuous, and the counts equal the old
-		// per-type counts. On an incomplete promise set no `C` is promoted (it waits in the pool), so `cSet` is
-		// empty, `equivocators` is empty, and this behaves exactly as the old `NC`-only count did below.
+		// per-type counts. Post record-digest-cutover a `C` verifies and promotes on arrival (it binds no promise
+		// set), so `cSet` may be non-empty even on an incomplete promise set — but the commit-settlement check
+		// (`settles(commitCount)` → `consensus`) stays gated behind `promisePhaseComplete` below, so an early `C`
+		// majority never settles; only the void branch here can settle on an incomplete set.
 		const cSet = await this.verifiedVoters(record, 'C', voters)
 		const ncSet = await this.verifiedVoters(record, 'NC', voters)
 		const equivocators = new Set([...cSet].filter((key) => ncSet.has(key)))
@@ -1348,12 +1341,14 @@ export class TrxParticipant<TTerms, TPayload> {
 		}
 	}
 
-	/** Whether two records share the same immutable core (tx, sc, payload, topology incl. member order). */
+	/** Whether two records share the same immutable, signed core (codes, method, voter set, contract, linksRoot). */
 	private coreEqual(a: TrxRecord<TTerms, TPayload>, b: TrxRecord<TTerms, TPayload>): boolean {
-		// recordDigest over kind 'P' covers exactly the immutable core (never the signature sets), so
-		// equal cores hash equal and any payload/topology/code difference (including member reordering)
-		// changes the bytes.
-		return bytesEqual(recordDigest('P', a, undefined, this.hasher), recordDigest('P', b, undefined, this.hasher))
+		// recordDigest over kind 'P' covers exactly the immutable signed core (never the signature sets, never
+		// `payload`), so equal cores hash equal. Post record-digest-cutover the bound core is narrower: a change
+		// to the VOTER set (votersRoot), a code, the method, the contract, or `linksRoot` is a core mismatch; a
+		// change to member `dependsOn`/`physical` or to a link's `intents` is NOT (those are discovery metadata,
+		// never settled on and never signed).
+		return bytesEqual(recordDigest('P', a), recordDigest('P', b))
 	}
 
 	/* ── validation rules ─────────────────────────────────────────────────────────────── */
@@ -1415,13 +1410,21 @@ export class TrxParticipant<TTerms, TPayload> {
 		return true
 	}
 
-	/** Whether the record's immutable core canonically encodes (payload/topology are digest-safe). */
+	/**
+	 * Whether the record's payload and signed core are both safe to store and sign. The record digest no
+	 * longer encodes `payload` (its settlement terms ride `linksRoot`), so this rule now checks payload
+	 * encodability EXPLICITLY — `canonicalEncode` throws on anything DAG-CBOR cannot persist (a `Date`, a
+	 * function, `undefined`, a non-finite number), which the durable store must still reject and which the
+	 * Taleus adapter (`consensus-adapter.ts`) relies on `proceed` throwing for. The `recordDigest('P', …)`
+	 * call additionally catches a malformed signed core (e.g. a bad `linksRoot` the framing refuses).
+	 */
 	private coreEncodable(record: TrxRecord<TTerms, TPayload>): RuleResponse {
 		try {
-			recordDigest('P', record, undefined, this.hasher)
-			return { passed: true, message: 'Core is canonically encodable' }
+			canonicalEncode(record.payload as DigestValue)
+			recordDigest('P', record)
+			return { passed: true, message: 'Payload and signed core are canonically encodable' }
 		} catch (error) {
-			return { passed: false, message: `Record core is not canonically encodable: ${error instanceof Error ? error.message : String(error)}` }
+			return { passed: false, message: `Record payload/core is not canonically encodable: ${error instanceof Error ? error.message : String(error)}` }
 		}
 	}
 

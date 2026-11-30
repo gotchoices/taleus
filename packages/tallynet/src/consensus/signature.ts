@@ -20,38 +20,38 @@ import { recordDigest } from './digest.js'
 import type { Signature, SignatureType, TrxRecord } from './types.js'
 
 /**
- * Produce a signature of `kind` over `record`, from `signer`'s key. Only the **commit** face (`C`) binds
- * the record's current promise set (passed through to {@link recordDigest}); a promise (`P`/`NP`) and a
- * **void** (`NC`) ignore the passed promise set — a void binds the immutable core alone, so it verifies
- * independent of the promise set (it may be cast on an incomplete set at the deadline). The opaque
- * `attachment` is the caller's to add afterward — it is never signed, so it is never set here.
+ * Produce a signature of `kind` over `record`, from `signer`'s key. Every face (`P`/`NP`/`C`/`NC`) binds
+ * the same immutable core (see {@link recordDigest}) and no signature set, so a commit no longer depends
+ * on the promise set — it verifies the instant it arrives. The opaque `attachment` is the caller's to add
+ * afterward — it is never signed, so it is never set here. `hasher` is kept in the signature for callers
+ * (the participant threads `this.hasher` at many sites), but is unused: the framing hash is the plugin's.
  */
 export async function signRecord<TTerms, TPayload>(
 	signer: Signer,
 	kind: SignatureType,
 	record: TrxRecord<TTerms, TPayload>,
-	hasher?: Hasher,
+	_hasher?: Hasher,
 ): Promise<Signature> {
-	const preimage = recordDigest(kind, record, record.promises, hasher)
+	const preimage = recordDigest(kind, record)
 	const value = bytesToBase64url(await signer.sign(preimage))
 	return { type: kind, address: bytesToBase64url(signer.publicKey), value }
 }
 
 /**
- * Check `signature` against `record`. Recomputes the preimage with the signature's **claimed** kind
- * (so a relabel fails); for a `C` that preimage binds the record's promise set, while a `P`/`NP`/`NC`
- * binds only the immutable core (so an `NC` verifies the same whether or not the promise set is
- * complete). Decodes the base64url key and value, and awaits the verifier. Returns `false` — never
- * throws — for a non-canonical base64url key/value or a verifier rejection; `Verifier` already
- * guarantees it never throws on malformed bytes.
+ * Check `signature` against `record`. Recomputes the preimage with the signature's **claimed** kind (so a
+ * relabel fails); that preimage binds only the immutable core (never any signature set), so every face —
+ * `C` included — verifies the same whether or not the promise set is complete. Decodes the base64url key
+ * and value, and awaits the verifier. Returns `false` — never throws — for a non-canonical base64url
+ * key/value or a verifier rejection; `Verifier` already guarantees it never throws on malformed bytes.
+ * `hasher` is kept for call-site symmetry but is unused (the framing hash is the plugin's).
  */
 export async function verifySignature<TTerms, TPayload>(
 	verifier: Verifier,
 	signature: Signature,
 	record: TrxRecord<TTerms, TPayload>,
-	hasher?: Hasher,
+	_hasher?: Hasher,
 ): Promise<boolean> {
-	const preimage = recordDigest(signature.type, record, record.promises, hasher)
+	const preimage = recordDigest(signature.type, record)
 	let publicKey: Uint8Array
 	let value: Uint8Array
 	try {

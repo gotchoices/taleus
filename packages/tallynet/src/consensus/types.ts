@@ -40,8 +40,8 @@ export const SignatureTypes = { promise: 'P', noPromise: 'NP', commit: 'C', noCo
  *   attachment seam). TallyNet never inspects, digests, or validates `attachment`; it travels by
  *   union with the signature and is deliberately **not** part of the signed preimage. A promise may
  *   also carry one — Taleus rides a debtor's issuer-signed per-edge pledge on its phase-1 promise so a
- *   cooperating tally partner can write it (docs/design.md § Record availability); the commit digest drops
- *   every promise's `attachment` before hashing (`digest.ts`), so it is never signed either way. Omit the
+ *   cooperating tally partner can write it (docs/design.md § Record availability); the preimage binds no
+ *   signature set at all (`digest.ts`), so neither a promise nor its `attachment` is ever signed. Omit the
  *   field rather than setting it to `undefined`.
  */
 export interface Signature {
@@ -84,15 +84,22 @@ export interface TrxTopology<TTerms> {
  * - `transactionCode` and `sessionCode` are self-expiring codes in `session-code.ts` format (reuse
  *   `isValid` / `isExpired` / `expiresAt` for **both**): the transaction code bounds the whole lift,
  *   the session code salts the edge nonces.
- * - `payload` is the opaque Taleus value and MUST canonically encode — it is covered by the digest, so
- *   a signing host must supply a `DigestValue`-compatible payload (see {@link recordDigest}).
- * - `method` and the optional `liftContract` are part of the immutable, promise-signed core: every
- *   signature binds them (see {@link recordDigest}), so a peer cannot alter the win condition or the
- *   referenced contract. `method` carries the vote weighting and threshold settlement reads; omit
- *   `liftContract` when absent (never set it to `undefined` — DAG-CBOR rejects it).
- * - `promises` and `commits` each accumulate by **union** as the record propagates; the signed
- *   preimage binds enough of the record (and, for commits, the promise set) that a merge can detect a
- *   forged, replayed, or equivocating signature (see {@link SignatureRejectReason}).
+ * - `payload` is the opaque Taleus value. It is NO LONGER bound by the record digest (its settlement
+ *   terms ride `linksRoot`), but it must still canonically encode so the durable store can persist it —
+ *   the participant's `CoreEncodable` rule checks this via `canonicalEncode` (see {@link recordDigest}).
+ * - `method`, the optional `liftContract`, the voter set (via `votersRoot`) and `linksRoot` are the
+ *   immutable, signed core: every signature binds them (see {@link recordDigest}), so a peer cannot
+ *   alter the win condition, the referenced contract, the voter set, or the settlement terms. `method`
+ *   carries the vote weighting and threshold settlement reads; omit `liftContract` when absent (never set
+ *   it to `undefined` — DAG-CBOR rejects it).
+ * - `linksRoot` is the Taleus-computed `set_commit` over the route legs' settlement terms, bound
+ *   OPAQUELY by `recordDigest` (Approach A): TallyNet never recomputes it. A record with no Taleus
+ *   payload uses `''`.
+ * - `promises` and `commits` each accumulate by **union** as the record propagates; the signed preimage
+ *   binds enough of the record that a merge can detect a forged, replayed, or equivocating signature (see
+ *   {@link SignatureRejectReason}). The preimage NO LONGER binds the promise set (a db-recomputable digest
+ *   cannot — the tally database holds no promise set), so a commit (`C`) verifies the instant it arrives,
+ *   exactly as a void (`NC`) already did.
  */
 export interface TrxRecord<TTerms, TPayload> {
 	transactionCode: string
@@ -103,6 +110,12 @@ export interface TrxRecord<TTerms, TPayload> {
 	method: ConsensusMethod
 	/** Optional reference (a Stroc CID) to the lift's written contract. Omit when absent — never `undefined`. */
 	liftContract?: string
+	/**
+	 * The Taleus-computed `set_commit` (base64url) over the route legs' settlement terms, bound opaquely by
+	 * {@link recordDigest} (Approach A); TallyNet never recomputes it — the Taleus layer computes it from
+	 * `payload.edges` + per-edge salts and stamps it here. A record with no Taleus settlement payload uses `''`.
+	 */
+	linksRoot: string
 	promises: Signature[]
 	commits: Signature[]
 }
@@ -120,4 +133,4 @@ export type SignatureRejectReason =
 	| 'equivocation'  // the signer contributed both faces of a phase (P&NP, or C&NC)
 	| 'core-mismatch' // the record's immutable core differs from the stored copy
 	| 'expired'       // transaction or session code expired
-	| 'pool-full'     // the pending-commit side pool cap was reached for this signer (an unverifiable `C`, dropped; only `C` is ever pooled — an `NC` verifies on arrival and never pools)
+	| 'pool-full'     // (now effectively UNREACHABLE) the pending-commit side pool cap. Post record-digest-cutover a `C` binds no promise set, so it verifies on arrival like an `NC` and is never pooled — the side pool stays inert. Kept in the union for the trace type + existing tests; see `participant.ts` `mergeCommit`.

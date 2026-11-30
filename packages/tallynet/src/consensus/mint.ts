@@ -28,10 +28,16 @@ export interface MintRecordArgs<TTerms, TPayload> {
 	plan: Plan<TTerms, TPayload>
 	/** The originator's query: supplies `method`, optional `liftContract`, `intents`, `maxDepth`, and the `sessionCode` to **reuse**. */
 	query: UniQuery<TTerms>
-	/** The opaque Taleus value the originator sets once; carried end to end and covered by the digest. */
+	/** The opaque Taleus value the originator sets once; carried end to end (not covered by the digest). */
 	payload: TPayload
 	/** The self-expiring transaction code the caller minted (kept out of here so `mintRecord` stays pure). */
 	transactionCode: string
+	/**
+	 * The Taleus-computed `set_commit` over the route legs' settlement terms, bound opaquely by the record
+	 * digest (see {@link recordDigest}). Generic TallyNet cannot read the Taleus payload, so the originator
+	 * passes the precomputed root in; default `''` for a record with no Taleus settlement payload.
+	 */
+	linksRoot?: string
 }
 
 /**
@@ -69,6 +75,9 @@ export function mintRecord<TTerms, TPayload>(args: MintRecordArgs<TTerms, TPaylo
 		method: query.method,
 		// Omit `liftContract` when absent — DAG-CBOR rejects an `undefined`-valued key.
 		...(query.liftContract !== undefined ? { liftContract: query.liftContract } : {}),
+		// The Taleus layer (consensus-adapter.ts) computes the real root over the payload's settlement terms
+		// and passes it in; a generic TallyNet originator with no Taleus payload carries the `''` sentinel.
+		linksRoot: args.linksRoot ?? '',
 		promises: [],
 		commits: [],
 	}

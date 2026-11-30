@@ -553,6 +553,9 @@ export class InMemoryNetwork<TTerms, TPayload> {
 			topology: { members, links },
 			method: spec.method ?? DEFAULT_CONSENSUS_METHOD,
 			...(spec.liftContract !== undefined ? { liftContract: spec.liftContract } : {}),
+			// tallynet's own harness carries no Taleus settlement payload, so `''` ("no links committed at this
+			// layer") is correct — stamped once and carried, so sign/verify stay consistent.
+			linksRoot: '',
 			promises: [],
 			commits: [],
 		}
