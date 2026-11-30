@@ -33,6 +33,7 @@ export type EntityCapability =
 	| 'bad-actors' // hostile resource ports (refuser, non-relayer, silent, no-voter, forger, …)
 	| 'deadbeat' // promise-then-offline-until-after-deadline (real entity only; feat-tallysim-taleus-tier)
 	| 'trading' // balance dynamics over a long run (backlog: feat-tallysim-trading-model)
+	| 'voter-nomination' // nominated / well-known voter sets or a non-default consensus threshold, beyond the originator's self-vote
 
 /**
  * Everything handed to the entity "as if at birth" (manager world setup). Omitting `consensus` is a
@@ -57,8 +58,12 @@ export interface TallyStore {
 	/** The one shared balance + credit-limit record for tally `t` (a {@link BalanceState} the capacity helpers read). */
 	record(tally: number): BalanceState
 	/**
-	 * Book a committed route into the store, gated per hop on BOTH endpoints having committed; returns the tally
-	 * indices actually booked (so the caller projects only those). Same gate/arithmetic as the old `bookCommit`.
+	 * Book a committed route into the store, decrementing directed capacity along every hop, and return the tally
+	 * indices booked. `committed` reports whether each member reached commit: the **fast** implementation reads it
+	 * only to detect a partial commit (a `commit` outcome with some member not yet committed) and throw loudly —
+	 * it books fully-cooperative routes only, the sole shape its declared capability set can produce. The **real**
+	 * entity (feat-tallysim-taleus-tier) implements the partial-aware per-hop booking the parameter is kept for, so
+	 * the signature is stable across both and 9.4 adds no interface churn.
 	 */
 	book(network: Network, route: number[], tallyPath: number[], amount: number, committed: (entity: number) => boolean): number[]
 	/**

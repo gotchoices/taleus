@@ -13,8 +13,10 @@
  *
  * NOTE: `trading` and `deadbeat` have **no** `SimScenario` knob today (no field expresses them), so the
  * scenario-derived required set never names them; they are reached only through {@link capabilitiesForFaults}
- * (the place a future `deadbeat` fault kind would map in) and the unit test's explicit reasons. The fast entity
- * omits both, so a trading/deadbeat scenario on the fast entity is exactly what the gate refuses.
+ * (the place a future `deadbeat` fault kind would map in) and the unit test's explicit reasons. `bad-actors`
+ * and `voter-nomination` DO have scenario knobs (below), and the fast entity declares none of these four — so a
+ * bad-actors, voter-nomination, trading or deadbeat scenario/fault on the fast entity is exactly what the gate
+ * refuses, deferring it to the real `taleus-core` entity (feat-tallysim-taleus-tier).
  */
 
 import type { EntityCapability, SimEntity } from '../sim/entity.js'
@@ -32,7 +34,7 @@ export interface RequiredCapability {
 /**
  * The capabilities `scenario` needs, each tagged with the knob that requires it. The ONE place the
  * scenario→capability mapping lives. Order is stable (route-existence/capacity first, then the opt-in metrics,
- * then consensus, then conditions, then bad-actors) so the refusal message is deterministic.
+ * then consensus, then conditions, then bad-actors, then voter-nomination) so the refusal message is deterministic.
  *
  * - **Always** (any payment/clearing workload): `route-existence` + `capacity` (knob `"workload"`).
  * - **discovery-reach / discovery-cost**: only when opted in via `workload.metrics` ids. No committed spec
@@ -90,6 +92,12 @@ export function requiredCapabilityReasons(scenario: SimScenario): RequiredCapabi
 		}
 		if ((consensus.stackedVoters ?? 0) > 0) {
 			reasons.push({ capability: 'bad-actors', knob: 'consensus.stackedVoters' })
+		}
+		if (consensus.voterNomination !== undefined && consensus.voterNomination !== 'self') {
+			reasons.push({ capability: 'voter-nomination', knob: 'consensus.voterNomination' })
+		}
+		if (consensus.consensusMethod !== undefined) {
+			reasons.push({ capability: 'voter-nomination', knob: 'consensus.consensusMethod' })
 		}
 	}
 

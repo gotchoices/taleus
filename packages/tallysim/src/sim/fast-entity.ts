@@ -5,8 +5,12 @@
  * the factory reads the whole-graph `Network` at setup; its ports delegate to the node-runtime producers
  * (`terms.ts`'s `makeCapacityHooks`, `identity.ts`'s `signerForSeed`), never inlining a node decision.
  *
- * Reshaping this into the deliberately-dumbed-down fast entity (fixed capacity, no running balances) is the
- * next ticket (`tallysim-fast-entity`); here it reproduces today's behaviour exactly (byte-identity gate).
+ * `tallysim-fast-entity` has now reshaped it into the deliberately-dumbed-down stand-in: its declared capability
+ * set is trimmed (it no longer claims `bad-actors` or `voter-nomination`) and its tally store books only
+ * fully-cooperative commits (`ledger.ts`'s `bookInto` throws loudly on a partial). The hostile / voter port
+ * wiring below stays — the hand-driven protocol-defence tests god-mint those records through `buildSimNetwork`,
+ * bypassing the capability gate — but the gate now refuses any scenario or fault that needs those capabilities on
+ * the fast entity, deferring it to the real `taleus-core` entity (`feat-tallysim-taleus-tier`).
  */
 
 import type { DiscoveryHooks } from 'tallynet'
@@ -60,8 +64,11 @@ export function consensusPorts(consensus: ConsensusConfig | undefined): Consensu
 }
 
 /**
- * The fast stand-in. Its capability set is what today's wiring genuinely answers — NOT `deadbeat` (needs the
- * real recovery loop) and NOT `trading` (needs the long-run balance model).
+ * The fast stand-in. Its capability set is only what it can honestly answer: routing, capacity, the discovery
+ * metrics, cooperative consensus-commit, and network-conditions degradation. It does NOT declare `bad-actors`
+ * (hostile resource ports), `voter-nomination` (nominated / non-default voter policy), `deadbeat` (needs the
+ * real recovery loop) or `trading` (the long-run balance model) — the capability gate refuses any scenario or
+ * fault that needs one, deferring it to the real entity (`feat-tallysim-taleus-tier`).
  */
 export const fastEntity: SimEntity = {
 	name: 'fast',
@@ -72,7 +79,6 @@ export const fastEntity: SimEntity = {
 		'discovery-cost',
 		'consensus-commit',
 		'network-conditions',
-		'bad-actors',
 	]),
 	instantiate(setup: EntitySetup): EntityPopulation {
 		// Annotated to document (and to the isolation guard, anchor) that the factory reads the whole graph at setup.
