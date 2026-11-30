@@ -1,5 +1,5 @@
 description: Short hands-on recheck of the viewer items the phase 1 and phase 3 checks found wrong, once their fixes land.
-prereq: tallysim-viewer-path-visibility, bug-tallysim-viewer-focus-neighbourhood-hops, tallysim-viewer-lens-magnification, tallysim-viewer-help-overlay-backdrop, tallysim-viewer-task-step1-header
+prereq: bug-tallysim-viewer-focus-neighbourhood-hops, tallysim-viewer-lens-magnification, tallysim-viewer-help-overlay-backdrop, tallysim-viewer-task-step1-header
 files: packages/tallysim-viewer/docs/ux.md
 ----
 
@@ -16,5 +16,9 @@ Only the items that failed before. About 5 minutes. Run `yarn workspace tallysim
    **Shift + Alt** and scroll. → The lens changes size.
 5. Press **?**. → The help panel is easy to read; the graph does not show through it.
 6. Look at the task panel. → The top says who pays whom and how much as a heading; the numbered steps start at Search.
+
+7. (Live, needs the service — the agent starts it.) **Build a network and pay** → Generate (scale-free, ~60) →
+   pick two distant entities → **Search** → click a path in the list. → The whole route lights up, **including the
+   last tally into the recipient**.
 
 Anything still wrong: tell the agent in a sentence or two.
