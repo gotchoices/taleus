@@ -44,13 +44,14 @@ import {
 	MemberTypes,
 	nobleHasher,
 	recordDigest,
+	setDisclose,
 	settlesUnder,
 	votersRoot,
 	type DependentMember,
 	type LinkLeaf,
+	type SaltedLeaf,
 	type TrxRecord,
 } from 'tallynet'
-import { setDisclose, type SaltedLeaf } from '@optimystic/quereus-plugin-crypto'
 
 import { fromText, liftTermsDigest, toText, type LiftEdgeTerms } from './digest.js'
 import type { JournalEdge, OriginatorState } from './agent.js'
