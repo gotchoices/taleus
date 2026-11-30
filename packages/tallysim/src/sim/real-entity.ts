@@ -335,6 +335,17 @@ function buildRealStore(network: Network, strands: RealStrand[], signerFor: (ent
 					`RealStore.book: tally ${tally} did not finalize (applied=${String(applied)}; ${resolved.edges[0]?.error ?? 'no detail'})`,
 				)
 			}
+			// Defence-in-depth, mirroring the fast store (`ledger.ts`): the RealStrand itself carries no credit-limit
+			// guard (kept pure for taleus-core parity), so correctness of the bound relies on discovery admitting only
+			// feasible lifts. While both entities run in parity this is pinned by the fast store's own check; once the
+			// real entity runs ALONE (the deferred sweep selection), this is the only thing that catches a sign/
+			// direction regression moving a settled balance past a bound. Cheap (one settled read already taken).
+			const after = record(tally)
+			if (after.balance < -after.foilCreditLimit || after.balance > after.stockCreditLimit) {
+				throw new Error(
+					`RealStore.book: tally ${tally} balance ${after.balance} out of bounds [${-after.foilCreditLimit}, ${after.stockCreditLimit}] after hop ${i}`,
+				)
+			}
 			booked.push(tally)
 		}
 		return booked
