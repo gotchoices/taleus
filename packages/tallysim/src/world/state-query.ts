@@ -6,7 +6,7 @@
  * `generate`, an id out of range, a sub-two-entity network) yields a zeroed/empty answer. See
  * `docs/design.md` § Control / the command set.
  *
- * The readers are pure functions over the World's own observer state (the per-node ledgers, the discovery
+ * The readers are pure functions over the World's own observer state (the shared tally store, the discovery
  * outcome, the settled lift, the recorded trace) — the booker/projection view, not a node-runtime read — so
  * they stay on the observer/setup side of the node-isolation seam.
  */
@@ -17,10 +17,10 @@ import { type Network, networkToSerialized, type SerializedNetwork } from '../mo
 import type { LiftResult } from '../sim/consensus-harness.js'
 import { analyzeLift, type ConsensusLiftMetrics } from '../sim/consensus-metrics.js'
 import type { QueryOutcome } from '../sim/harness.js'
-import { ledgerEntry, type NodeLedgers } from '../sim/ledger.js'
+import type { TallyStore } from '../sim/entity.js'
 import { analyzeQuery, type ProtocolQueryResult } from '../sim/protocol-metrics.js'
 
-/** One tally an entity is party to, as its own ledger mirror sees it. */
+/** One tally an entity is party to, as the shared tally record shows it. */
 export interface EntityTallyView {
 	tally: number
 	/** `true` ⇒ this entity is the tally's stock endpoint; `false` ⇒ the foil endpoint. */
@@ -30,7 +30,7 @@ export interface EntityTallyView {
 	foilCreditLimit: number
 }
 
-/** `query entity`: an entity's own ledger view of every tally it is party to (empty before `generate` / out of range). */
+/** `query entity`: an entity's view of every tally it is party to (empty before `generate` / out of range). */
 export interface EntityAnswer {
 	what: 'entity'
 	entity: number
@@ -93,44 +93,49 @@ export interface NetworkAnswer {
 /** The `query` answer union, discriminated by `what`. */
 export type QueryAnswer = EntityAnswer | TallyAnswer | PaymentAnswer | MetricsAnswer | NetworkAnswer
 
-/** `query entity`: the entity's own ledger mirror of each tally it is party to, sorted by tally index. */
-export function queryEntity(ledgers: NodeLedgers | undefined, entityCount: number, id: number): EntityAnswer {
+/**
+ * `query entity`: the entity's view of each tally it is party to (one shared record per tally), sorted by tally
+ * index. Enumerates the entity's tallies off the network so the output is identical to the old per-entity map
+ * iteration — same tallies, same numbers, now read from the one shared record rather than the entity's own mirror.
+ */
+export function queryEntity(store: TallyStore | undefined, network: Network | undefined, id: number): EntityAnswer {
 	const answer: EntityAnswer = { what: 'entity', entity: id, tallies: [] }
-	if (ledgers === undefined || id < 0 || id >= entityCount) {
+	if (store === undefined || network === undefined || id < 0 || id >= network.entityCount) {
 		return answer
 	}
-	const byTally = ledgers.get(id)
-	if (byTally === undefined) {
-		return answer
-	}
-	for (const entry of byTally.values()) {
+	for (let t = 0; t < network.tallies.length; t++) {
+		const { stock, foil } = network.tallies[t]
+		if (stock !== id && foil !== id) {
+			continue
+		}
+		const rec = store.record(t)
 		answer.tallies.push({
-			tally: entry.tally,
-			isStock: entry.isStock,
-			balance: entry.balance,
-			stockCreditLimit: entry.stockCreditLimit,
-			foilCreditLimit: entry.foilCreditLimit,
+			tally: t,
+			isStock: stock === id,
+			balance: rec.balance,
+			stockCreditLimit: rec.stockCreditLimit,
+			foilCreditLimit: rec.foilCreditLimit,
 		})
 	}
 	answer.tallies.sort((a, b) => a.tally - b.tally)
 	return answer
 }
 
-/** `query tally`: a tally's balance + both directed capacities, read off the stock party's (agreeing) ledger entry. */
-export function queryTally(ledgers: NodeLedgers | undefined, network: Network | undefined, id: number): TallyAnswer {
-	if (ledgers === undefined || network === undefined || id < 0 || id >= network.tallies.length) {
+/** `query tally`: a tally's balance + both directed capacities, read off the one shared record for that tally. */
+export function queryTally(store: TallyStore | undefined, network: Network | undefined, id: number): TallyAnswer {
+	if (store === undefined || network === undefined || id < 0 || id >= network.tallies.length) {
 		return { what: 'tally', tally: id, stock: 0, foil: 0, balance: 0, capStockToFoil: 0, capFoilToStock: 0 }
 	}
 	const { stock, foil } = network.tallies[id]
-	const entry = ledgerEntry(ledgers, stock, id)
+	const rec = store.record(id)
 	return {
 		what: 'tally',
 		tally: id,
 		stock,
 		foil,
-		balance: entry.balance,
-		capStockToFoil: capStockToFoil(entry),
-		capFoilToStock: capFoilToStock(entry),
+		balance: rec.balance,
+		capStockToFoil: capStockToFoil(rec),
+		capFoilToStock: capFoilToStock(rec),
 	}
 }
 

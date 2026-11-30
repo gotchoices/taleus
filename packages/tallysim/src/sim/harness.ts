@@ -55,9 +55,9 @@ import type { Network } from '../model.js'
 import type { WorkloadSpec } from '../scenario.js'
 import { drawAmount, drawPaymentPair } from '../workload.js'
 import { type ConditionsSpec, compileConditions } from './conditions.js'
-import { signerForSeed, simVerifier } from './identity.js'
 import { entityId, entityName, linkIdForTally } from './naming.js'
-import { type LiftTerms, finiteCap, invertLiftTerms, makeCapacityHooks } from './terms.js'
+import { type LiftTerms, finiteCap, invertLiftTerms } from './terms.js'
+import { consensusHooks, consensusPorts } from './fast-entity.js'
 
 /** The single lift intent code this tier negotiates (single-denomination; multi-denomination is later work). */
 const LIFT_CODE = 'L'
@@ -235,6 +235,9 @@ export interface QueryOutcome {
  * the base map unchanged — byte-for-byte the pre-fault path. A `faults` whose `linkCondition` never fires (always
  * returns `undefined`) is likewise indistinguishable from omitting `faults` entirely.
  */
+// NOTE: buildSimNetwork still takes a ConsensusConfig and calls the fast-entity-owned consensusHooks/
+// consensusPorts. The spec's "take hooks+consensusPorts from the EntityPopulation" is deferred — a literal
+// signature swap touches ~80 call sites and risks the byte-identity pins; do it as its own churn ticket.
 export function buildSimNetwork(
 	network: Network,
 	conditions: ConditionsSpec,
@@ -306,60 +309,6 @@ function composeFaultCondition(fault: LinkCondition | undefined, base: LinkCondi
 		return { latencyMs: fault.latencyMs }
 	}
 	return base
-}
-
-/**
- * The discovery hooks for the harness. Without a `negotiatePlanFor` gate (the common case — every discovery
- * run, and every consensus run that does not vet voter sets) this is the single shared {@link makeCapacityHooks}
- * object, byte-for-byte what the harness passed before consensus existed, so the pinned discovery sweep never
- * moves. When at least one node supplies a gate it becomes a per-node factory: the gated node's capacity hooks
- * gain its `negotiatePlan`, every other node keeps the plain shared object.
- */
-function consensusHooks(
-	consensus: ConsensusConfig | undefined,
-): DiscoveryHooks<LiftTerms, unknown> | ((nodeId: string) => DiscoveryHooks<LiftTerms, unknown>) {
-	const base = makeCapacityHooks()
-	const negotiatePlanFor = consensus?.negotiatePlanFor
-	if (!negotiatePlanFor) {
-		return base
-	}
-	return (name: string) => {
-		const negotiatePlan = negotiatePlanFor(entityId(name))
-		return negotiatePlan ? { ...base, negotiatePlan } : base
-	}
-}
-
-/**
- * The harness ports that turn consensus on, or `{}` when `consensus` is omitted. `signerFor` + `verifier`
- * together switch {@link InMemoryNetwork} from discovery-only to consensus; the entity-id-keyed ports
- * (`resourceFor`, `scorePlanFor`, `nomineesFor`, `selfVotesFor`, `refuseRelay`, `silentAfterPromise`) are each
- * adapted to the node-name key the harness calls with. Each is spread only when the config supplies it, and the
- * whole thing is `{}` when consensus is off — so the discovery-only config is byte-for-byte unchanged (nothing
- * new is passed to the harness) and a consensus run that sets none of the voter-model ports adds no keys beyond
- * `signerFor`/`verifier`.
- */
-function consensusPorts(
-	consensus: ConsensusConfig | undefined,
-):
-	| Pick<
-			InMemoryNetworkConfig<LiftTerms, unknown>,
-			'signerFor' | 'verifier' | 'resourceFor' | 'scorePlanFor' | 'nomineesFor' | 'selfVotes' | 'refuseRelay' | 'silentAfterPromise'
-	  >
-	| Record<string, never> {
-	if (!consensus) {
-		return {}
-	}
-	const { resourceFor, scorePlanFor, nomineesFor, selfVotesFor, refuseRelayFor, silentAfterPromiseFor } = consensus
-	return {
-		signerFor: signerForSeed(consensus.identitySeed),
-		verifier: simVerifier,
-		...(resourceFor ? { resourceFor: (name: string) => resourceFor(entityId(name)) } : {}),
-		...(scorePlanFor ? { scorePlanFor: (name: string) => scorePlanFor(entityId(name)) } : {}),
-		...(nomineesFor ? { nomineesFor: (name: string) => nomineesFor(entityId(name)) } : {}),
-		...(selfVotesFor ? { selfVotes: (name: string) => selfVotesFor(entityId(name)) } : {}),
-		...(refuseRelayFor ? { refuseRelay: (name: string) => refuseRelayFor(entityId(name)) } : {}),
-		...(silentAfterPromiseFor ? { silentAfterPromise: (name: string) => silentAfterPromiseFor(entityId(name)) } : {}),
-	}
 }
 
 /**

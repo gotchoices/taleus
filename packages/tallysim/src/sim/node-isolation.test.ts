@@ -73,7 +73,9 @@ const OBSERVER_SETUP: Record<string, string> = {
 	'harness.ts': 'world setup: buildSimNetwork materialises the whole graph into a running discovery/consensus network',
 	'conditions.ts': 'fault injection: compiles a conditions spec over the whole graph into the per-link condition map',
 	'well-known.ts': 'world setup: degree math over the whole graph (wellKnownEntities); also holds the node-local runtime nomination helper makeNomineesFor, which reads a pre-resolved hub accessor, not the graph',
-	'ledger.ts': "the manager's booker/projection: books a whole committed route into per-node ledgers and reads tally topology off the Network",
+	'entity.ts': 'the entity interface types + the name→entity registry; EntitySetup references the whole-graph Network, so observer/setup',
+	'fast-entity.ts': 'the fast entity factory: reads the whole-graph Network at setup (buildTallyStore) and owns the discovery/consensus port construction (consensusHooks/consensusPorts), delegating to the node-runtime producers',
+	'ledger.ts': "the fast entity's tally store (manager booker/projection): books a whole committed route into one shared record per tally and reads tally topology off the Network",
 	'route.ts': 'the TWO labelled god-view stand-ins — buildCircularOutcome (clearing-discovery stand-in) and reconstructRoute (nonce→route inversion) — both read the whole Network',
 	'consensus-harness.ts': 'observer/driver: reconstructs the concrete route (reconstructRoute) and drives one found plan through the real lift, then books the money move',
 	'consensus-runner.ts': 'the sequential consensus sweep runner (manager): builds outcomes via buildCircularOutcome and sweeps cells × seeds',
@@ -239,6 +241,15 @@ describe('node isolation guard (src/sim/)', () => {
 		expect(importSpecifiers(route)).toContain('../model.js')
 	})
 
+	it('keeps the fast entity factory in fast-entity.ts, classified observer/setup, delegating to the node-runtime port producers', () => {
+		expect('fast-entity.ts' in OBSERVER_SETUP).toBe(true)
+		expect('fast-entity.ts' in NODE_RUNTIME).toBe(false)
+		const fast = readSimModule('fast-entity.ts')
+		expect(fast).toMatch(/makeCapacityHooks\b/) // ports delegate, not inlined
+		expect(fast).toMatch(/signerForSeed\b/)
+		expect(importSpecifiers(fast)).toContain('../model.js') // the factory reads the whole graph at setup
+	})
+
 	// ── Self-tests: prove the extractor + allow-list on synthetic sources ───────────────────────────────────
 
 	it('flags a node-runtime module that reaches the whole-graph Network', () => {
@@ -305,8 +316,8 @@ const WORLD_OBSERVER_SETUP: Record<string, string> = {
 	'command.ts': 'pure data types: the Command / CommandResult union and the Issuer tag — no logic, no graph read',
 	'fault.ts': 'manager/setup fault installer: reads the whole Network at setup to resolve each link fault\'s incident links, then returns clock-gated node-local predicates (its runtime predicates never re-read the graph) — observer/setup',
 	'plans.ts': "summarises a query's found plans (capacity / hops / voters) from the plan's own negotiated terms and folded members — a caller-choice helper, not a node-runtime decision",
-	'state-query.ts': "the manager's readers over the per-node ledgers + the run metrics (the booker/projection view, end-of-run) — observer, not node runtime",
-	'world.ts': 'the World manager: sequences buildSimNetwork / runQuery / runLiftForOutcome / bookCommit, holds the whole network + oracle, and drives one attempt — observer/setup by construction',
+	'state-query.ts': "the manager's readers over the shared tally store + the run metrics (the booker/projection view, end-of-run) — observer, not node runtime",
+	'world.ts': 'the World manager: sequences buildSimNetwork / runQuery / runLiftForOutcome / bookCommittedLift, holds the whole network + oracle, and drives one attempt — observer/setup by construction',
 	'index.ts': 'the barrel re-exporting the control tier',
 }
 

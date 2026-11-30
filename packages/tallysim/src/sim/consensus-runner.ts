@@ -7,18 +7,18 @@
  * `docs/design.md` § Consensus simulation.
  *
  * ── Sequential, never concurrent (the load-bearing invariant) ───────────────────────────────────────────
- * A committed lift books value into its endpoints' own ledgers, and the next query must see that changed
- * capacity, so the lifts form an ordered sequence: a tally's balance between two lifts is defined only under a
- * fixed lift order. There is therefore NO concurrent mode here (unlike the discovery runner, whose queries
- * don't mutate shared state) — offering one would make balances order-dependent and the sweep non-deterministic.
+ * A committed lift books value into the shared tally store, and the next query must see that changed capacity,
+ * so the lifts form an ordered sequence: a tally's balance between two lifts is defined only under a fixed lift
+ * order. There is therefore NO concurrent mode here (unlike the discovery runner, whose queries don't mutate
+ * shared state) — offering one would make balances order-dependent and the sweep non-deterministic.
  *
- * ── Persistent nodes + per-node ledgers (build the node set ONCE) ────────────────────────────────────────
- * The node set is built ONCE per run (`buildSimNetwork` + `buildNodeLedgers`) and kept alive for every query:
- * nodes do not rebuild, and the manager never edits one shared balance sheet. A committed lift is booked per
- * hop into the two endpoints' own ledger entries — gated on BOTH endpoints committing (see `sim/ledger.ts`) —
- * then the changed directed capacities are projected from the ledger back into the live discovery link terms
- * (`InMemoryNetwork.updateLinkTerms`) so the next query sees them. The model's `network.tallies[*].balance`
- * stays at its setup value: the ledgers, not the model, hold the live balances.
+ * ── Persistent nodes + the shared tally store (build the node set ONCE) ──────────────────────────────────
+ * The node set is built ONCE per run (`buildSimNetwork` + the fast entity's `buildTallyStore`, reached through
+ * `resolveEntity().instantiate`) and kept alive for every query: nodes do not rebuild. A committed lift is
+ * booked per hop into the one shared record per tally — gated on BOTH endpoints committing (see `sim/entity.ts`
+ * and `sim/ledger.ts`) — then the changed directed capacities are projected from the store back into the live
+ * discovery link terms (`InMemoryNetwork.updateLinkTerms`) so the next query sees them. The model's
+ * `network.tallies[*].balance` stays at its setup value: the store, not the model, holds the live balances.
  *
  * Persisting the nodes means each node's own code stream ADVANCES across queries (the per-query rebuild it
  * replaces reseeded from a fixed constant every build and collided codes run to run). Every lift now mints
@@ -60,7 +60,7 @@ import { compileConsensusConditions } from './conditions.js'
 import { runLiftForOutcome, type LiftResult, type RunLiftOptions } from './consensus-harness.js'
 import { analyzeLift, summarizeConsensusMetrics, type ConsensusLiftMetrics, type ConsensusRunMetrics } from './consensus-metrics.js'
 import { makeSimResources, refusesStackedVoterSet, type SimResourceSpec, type StackedVoterPolicy } from './consensus-resource.js'
-import { bookCommit, buildNodeLedgers, projectTally, type NodeLedgers } from './ledger.js'
+import { resolveEntity, type TallyStore } from './entity.js'
 import { entityName, linkIdForTally } from './naming.js'
 import { buildCircularOutcome } from './route.js'
 import { voterAwareScorePlan } from './plan-select.js'
@@ -117,7 +117,7 @@ export async function runConsensusSweepToArray(spec: SimSweepSpec): Promise<Cons
 /** Run one resolved scenario at one run seed into a {@link ConsensusRunRecord}. */
 async function runOne(scenario: SimScenario, coords: Record<string, number>, runSeed: number): Promise<ConsensusRunRecord> {
 	// Clone for defensive isolation of a `materialized`-by-reference network: the per-run network is now
-	// immutable at runtime (the live balances live in the per-node ledgers, built from this network's setup
+	// immutable at runtime (the live balances live in the shared tally store, built from this network's setup
 	// balances), but cloning keeps one run's setup view from aliasing the shared materialised reference.
 	const network = cloneNetwork(materializeNetwork(scenario.network, runSeed))
 	const structural = structuralMetrics(network)
@@ -148,8 +148,8 @@ async function runOne(scenario: SimScenario, coords: Record<string, number>, run
 
 /**
  * Drive every query to a settled lift against ONE persistent node set, in order (see the module header). The
- * sim and the per-node ledgers are built once; a committed lift books its endpoints' ledgers and projects the
- * changed capacity into the live link terms. A query that finds no route contributes no lift.
+ * sim and the shared tally store are built once; a committed lift books the store and projects the changed
+ * capacity into the live link terms. A query that finds no route contributes no lift.
  */
 async function runConsensusQueries(
 	network: Network,
@@ -204,8 +204,9 @@ async function runConsensusQueries(
 		events.push(event)
 	}
 	const sim = buildSimNetwork(network, conditions, conditionsSeed, sink, scenario.budget, persistent)
-	// The per-node ledgers hold the live balances from here on, built from the network's setup balances.
-	const ledgers = buildNodeLedgers(network)
+	// The shared tally store holds the live balances from here on, built from the network's setup balances. Only
+	// `.store` is consumed; the throwaway hooks/ports are the cost of the deferred buildSimNetwork signature change.
+	const { store } = resolveEntity().instantiate({ network, consensus: persistent })
 
 	const liftMetrics: ConsensusLiftMetrics[] = []
 	for (const query of queries) {
@@ -221,7 +222,7 @@ async function runConsensusQueries(
 		const result = await runLiftForOutcome(sim, network, outcome, query, liftOpts)
 		if (result) {
 			if (result.outcome === 'commit') {
-				await bookCommittedLift(sim, network, ledgers, result)
+				await bookCommittedLift(sim, network, store, result)
 			}
 			liftMetrics.push(analyzeLift(events, result))
 		}
@@ -230,22 +231,23 @@ async function runConsensusQueries(
 }
 
 /**
- * Book one committed lift into the endpoint ledgers and project the changed capacity back into discovery.
+ * Book one committed lift into the shared tally store and project the changed capacity back into discovery.
  * Re-reads each distinct route node's OWN outcome (not the originator's single verdict), so the per-hop
- * both-committed gate in {@link bookCommit} uses each party's real view — the thing that keeps the two mirrored
- * ledger entries in agreement when a partial commit strands part of a line. Then pushes each booked tally's new
- * directed capacities (derived from the agreeing ledger) into the live link terms so the next query's discovery
- * sees the balance change.
+ * both-committed gate in {@link TallyStore.book} uses each party's real view — the thing that keeps a partial
+ * commit (a non-relayer stranding part of a line) from moving a tally whose two parties disagree. Then pushes
+ * each booked tally's new directed capacities (derived from the shared record) into the live link terms so the
+ * next query's discovery sees the balance change. Exported so the World (`world/world.ts`) books identically —
+ * one booker, so the sweep and the interactive World cannot drift.
  */
-async function bookCommittedLift(sim: SimNetwork, network: Network, ledgers: NodeLedgers, result: LiftResult): Promise<void> {
+export async function bookCommittedLift(sim: SimNetwork, network: Network, store: TallyStore, result: LiftResult): Promise<void> {
 	const outcomes = new Map<number, string>()
 	for (const entity of new Set(result.route)) {
 		outcomes.set(entity, await sim.net.consensusNode(entityName(entity)).outcome(result.transactionCode))
 	}
 	const committed = (entity: number): boolean => outcomes.get(entity) === 'commit'
-	const booked = bookCommit(ledgers, network, result.route, result.tallyPath, result.amount, committed)
+	const booked = store.book(network, result.route, result.tallyPath, result.amount, committed)
 	for (const tally of booked) {
-		sim.net.updateLinkTerms(linkIdForTally(tally), entityName(network.tallies[tally].stock), projectTally(ledgers, network, tally))
+		sim.net.updateLinkTerms(linkIdForTally(tally), entityName(network.tallies[tally].stock), store.project(network, tally))
 	}
 }
 

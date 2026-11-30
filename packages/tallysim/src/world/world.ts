@@ -3,7 +3,8 @@
  * log, and sequences the existing `tallynet`/tallysim engine calls behind a single {@link Command} vocabulary.
  * It adds no lift / tally / policy logic of its own — it generates or loads a network, starts one payment
  * attempt, runs route discovery, lists the found plans, settles a caller-chosen plan (booking the commit into
- * the per-node ledgers exactly as the consensus sweep runner does), reads authoritative end-of-run state, and
+ * the shared tally store exactly as the consensus sweep runner does — it reuses that runner's exported booker),
+ * reads authoritative end-of-run state, and
  * hands back the recorded trace / metrics bytes. The host (8.23+) wires a transport and writes files; the
  * World stays platform-neutral (no Node globals). See `docs/design.md` § Control / the command set.
  *
@@ -22,7 +23,7 @@
  *
  * ── One attempt at a time ─────────────────────────────────────────────────────────────────────────────────
  * `startPayment` (and `generate` / `load`) resets the recorded trace, cursor and all attempt state and discards
- * the prior attempt's booked balances (`resetLedgers`): the World holds exactly one payment attempt. Concurrent
+ * the prior attempt's booked balances (`resetStore`): the World holds exactly one payment attempt. Concurrent
  * attempts, the macro long-run mode and freeze/resume are out of scope (see § Must not foreclose in the ticket)
  * — the command surface is shaped so they drop in additively.
  */
@@ -33,7 +34,7 @@ import { type Network, networkFromSerialized, networkToSerialized } from '../mod
 import { Oracle } from '../oracle.js'
 import { DEFAULT_CONSENSUS_IDENTITY_SEED, type NetworkSource, type SimScenario, type WorkloadSpec } from '../scenario.js'
 import { runLiftForOutcome, type LiftResult, type RunLiftOptions } from '../sim/consensus-harness.js'
-import { consensusConfigFor } from '../sim/consensus-runner.js'
+import { bookCommittedLift, consensusConfigFor } from '../sim/consensus-runner.js'
 import {
 	buildSimNetwork,
 	type ConsensusConfig,
@@ -43,8 +44,8 @@ import {
 	type SimFaultWiring,
 	type SimNetwork,
 } from '../sim/harness.js'
-import { bookCommit, buildNodeLedgers, type NodeLedgers, projectTally } from '../sim/ledger.js'
-import { entityName, linkIdForTally } from '../sim/naming.js'
+import { resolveEntity, type TallyStore } from '../sim/entity.js'
+import { entityName } from '../sim/naming.js'
 import { selectPlan } from '../sim/plan-select.js'
 import { buildCircularOutcome } from '../sim/route.js'
 import { buildTraceHeader, liftMemberKeys, makeNetworkSnapshot, type TraceLiftEntry, type TraceQueryEntry } from '../sim/trace-format.js'
@@ -107,7 +108,7 @@ export class World {
 	private network?: Network
 	private networkSource?: NetworkSource
 	private oracle?: Oracle
-	private ledgers?: NodeLedgers
+	private store?: TallyStore
 	private payment?: PaymentAttempt
 	private sim?: SimNetwork
 	private outcome?: QueryOutcome
@@ -236,7 +237,7 @@ export class World {
 		this.payment = undefined
 		this.resetHistory()
 		this.resetAttempt()
-		this.resetLedgers()
+		this.resetStore()
 		return { setup: { entityCount: network.entityCount, tallyCount: network.tallies.length } }
 	}
 
@@ -248,7 +249,7 @@ export class World {
 		this.payment = { from: command.from, to, amount: command.amount, depth: command.depth, shape }
 		this.resetHistory()
 		this.resetAttempt()
-		this.resetLedgers()
+		this.resetStore()
 		return {}
 	}
 
@@ -309,13 +310,18 @@ export class World {
 		return { plans: summarizePlans(this.outcome.plans) }
 	}
 
-	/** Settle the caller-chosen plan (default: the policy's shortest pick), booking a commit into the ledgers. */
+	/** Settle the caller-chosen plan (default: the policy's shortest pick), booking a commit into the tally store. */
 	private async proceed(planIndex?: number): Promise<Partial<CommandResult>> {
-		if (this.network === undefined || this.sim === undefined || this.outcome === undefined || this.payment === undefined || this.ledgers === undefined) {
+		if (this.network === undefined || this.sim === undefined || this.outcome === undefined || this.payment === undefined || this.store === undefined) {
 			return fail('discover first (nothing to settle)')
 		}
+		// Capture the narrowed engine locals so they survive the `await runLiftForOutcome` below (TS widens `this.*`
+		// back to `| undefined` across an await); the exported booker takes them explicitly.
+		const sim = this.sim
+		const network = this.network
+		const store = this.store
 		if (this.lift !== undefined) {
-			// Settle-once: a second proceed would re-run the lift on the same sim and double-book the ledgers
+			// Settle-once: a second proceed would re-run the lift on the same sim and double-book the store
 			// (balances move twice, consensus events append twice). To settle a different plan, startPayment again.
 			return fail('payment already settled (startPayment again to settle a different plan)')
 		}
@@ -345,14 +351,14 @@ export class World {
 			liftOptions.nonCooperating = this.faultWiring.nonCooperating
 			liftOptions.contactPoints = true
 		}
-		const result = await runLiftForOutcome(this.sim, this.network, this.outcome, query, liftOptions)
+		const result = await runLiftForOutcome(sim, network, this.outcome, query, liftOptions)
 		if (result === undefined) {
 			return fail('lift produced no result')
 		}
 		this.lift = result
 		this.chosenPlanIndex = chosen
 		if (result.outcome === 'commit') {
-			await this.bookCommittedLift(result)
+			await bookCommittedLift(sim, network, store, result)
 		}
 		// The cursor is left unchanged — it keeps playing into the newly-appended consensus events.
 		return { settled: { planIndex: chosen, outcome: result.outcome } }
@@ -367,28 +373,6 @@ export class World {
 		}
 		const index = plans.indexOf(chosen)
 		return index < 0 ? 0 : index
-	}
-
-	/**
-	 * Book one committed lift into the endpoint ledgers and project the changed capacity back into the live link
-	 * terms — copied from `consensus-runner.ts`'s `bookCommittedLift` so the World books exactly as the sweep does.
-	 */
-	private async bookCommittedLift(result: LiftResult): Promise<void> {
-		const sim = this.sim
-		const network = this.network
-		const ledgers = this.ledgers
-		if (sim === undefined || network === undefined || ledgers === undefined) {
-			return
-		}
-		const outcomes = new Map<number, string>()
-		for (const entity of new Set(result.route)) {
-			outcomes.set(entity, await sim.net.consensusNode(entityName(entity)).outcome(result.transactionCode))
-		}
-		const committed = (entity: number): boolean => outcomes.get(entity) === 'commit'
-		const booked = bookCommit(ledgers, network, result.route, result.tallyPath, result.amount, committed)
-		for (const tally of booked) {
-			sim.net.updateLinkTerms(linkIdForTally(tally), entityName(network.tallies[tally].stock), projectTally(ledgers, network, tally))
-		}
 	}
 
 	/** Cross one recorded event (empty at the end of the trace). */
@@ -420,10 +404,10 @@ export class World {
 	private answerQuery(what: 'entity' | 'tally' | 'payment' | 'metrics' | 'network', id?: number): QueryAnswer {
 		switch (what) {
 			case 'entity': {
-				return queryEntity(this.ledgers, this.network?.entityCount ?? 0, id ?? -1)
+				return queryEntity(this.store, this.network, id ?? -1)
 			}
 			case 'tally': {
-				return queryTally(this.ledgers, this.network, id ?? -1)
+				return queryTally(this.store, this.network, id ?? -1)
 			}
 			case 'payment': {
 				return queryPayment(this.payment !== undefined, this.outcome, this.lift, this.chosenPlanIndex, this.trace, this.settleError)
@@ -432,7 +416,7 @@ export class World {
 				return queryMetrics(this.trace, this.outcome, this.routeExists(), this.timing, this.lift)
 			}
 			case 'network': {
-				// The in-memory network's serialised form — the same bytes `snapshot()` holds; read it, never re-derive from ledgers.
+				// The in-memory network's serialised form — the same bytes `snapshot()` holds; read it, never re-derive from the store.
 				return queryNetwork(this.network)
 			}
 		}
@@ -524,9 +508,9 @@ export class World {
 		return { network: source, workload: STUB_WORKLOAD, consensus: { identitySeed: DEFAULT_CONSENSUS_IDENTITY_SEED } }
 	}
 
-	/** Rebuild the per-node ledgers from the current network's setup balances (clears any booked balances). */
-	private resetLedgers(): void {
-		this.ledgers = this.network !== undefined ? buildNodeLedgers(this.network) : undefined
+	/** Rebuild the shared tally store from the current network's setup balances (clears any booked balances). */
+	private resetStore(): void {
+		this.store = this.network !== undefined ? resolveEntity().instantiate({ network: this.network }).store : undefined
 	}
 
 	/**
@@ -562,12 +546,12 @@ export class World {
 
 	/**
 	 * Re-run the current attempt from a clean build with the current fault set active: reset the derived state and
-	 * ledgers, then replay whichever of discover / proceed the caller had reached. The World is deterministic, so
+	 * the tally store, then replay whichever of discover / proceed the caller had reached. The World is deterministic, so
 	 * this reproduces the same trace + outcome for the same fault set — the whole basis of inject/remove.
 	 */
 	private async rebuildAttempt(): Promise<void> {
 		this.resetAttempt()
-		this.resetLedgers()
+		this.resetStore()
 		if (this.discoverRequested) {
 			await this.discover()
 		}
