@@ -624,7 +624,9 @@ question the scenario asks. `src/world/capability.ts` is the one place this mapp
 reads the plain scenario data and returns the capability set it needs (`route-existence` + `capacity` always;
 `consensus-commit` when a `consensus` block is present; `network-conditions` when a run makes nodes sleep, answer
 late, or links drop; `bad-actors` when `consensus` injects refusers, non-relayers, silent-after-promise nodes, or
-stacked voters; `voter-nomination` when `consensus` nominates a non-self voter set (`voterNomination` ≠ `'self'`)
+stacked voters; `deadbeat` when `consensus.deadbeatFraction` `> 0` (a deadbeat is a cooperative party offline
+until past the deadline, not a hostile actor, so it maps to its own capability — which only the real entity
+declares — not `bad-actors`); `voter-nomination` when `consensus` nominates a non-self voter set (`voterNomination` ≠ `'self'`)
 or overrides the consensus threshold (a `consensusMethod` block); the opt-in `discovery-reach` / `discovery-cost`
 metrics when a workload names them). The World and both sweep runners refuse up front — before `buildSimNetwork`
 — naming the entity, every missing capability, and the knob that needed each. A World's injected faults map
@@ -632,9 +634,10 @@ through the same source of truth (`capabilitiesForFaults`: behaviour faults need
 `network-conditions`). Because the fast entity no longer declares `bad-actors` or `voter-nomination`, the gate
 now refuses those scenarios **end-to-end on the fast entity, not merely in unit tests**: every bad-actors sweep
 (refuser / non-relayer / silent-after-promise / stacked-voter) and bad-actors World fault (`refuse` / `vote-void`
-/ `non-relay`), and every voter-nomination scenario, is refused before any node is built. `deadbeat` and
-`trading` are refused the same way (neither has a scenario knob yet; both are reached through the real entity or
-a future fault kind).
+/ `non-relay`), and every voter-nomination scenario, is refused before any node is built. A
+`consensus.deadbeatFraction` scenario is refused the same way — the `deadbeat` capability now HAS a scenario knob,
+and only the real entity declares it. `trading` is refused the same way too (it still has no scenario knob yet;
+it is reached through the real entity or a future fault kind).
 
 > **Note to the `feat-tallysim-taleus-tier` (9.4) planner.** The `tallysim-fast-entity` ticket did **not** delete
 > the hand-driven protocol-defence tests (forgery rejection, equivocation detection, junk-commit pool caps, the
