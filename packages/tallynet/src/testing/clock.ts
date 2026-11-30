@@ -40,8 +40,30 @@
  * await chain (validate -> merge -> verify every signature -> advance state -> sign) and schedules
  * its onward pushes only at the very end. That chain arms no timer mid-flight, so it is pure
  * microtasks: one macrotask flush drains the whole `update`, including the onward pushes it queues at
- * its end, before the drain quiesces. No promise-tracking of the callback is needed; a timer callback
- * may still be async (and the heap is driven exactly the same whether it is or not).
+ * its end, before the drain quiesces. The drain therefore never *awaits* a callback's promise (doing
+ * so deadlocks discovery -- a `query` awaits a nested budget step whose timer only fires in the outer
+ * loop); a timer callback may still be async, and the heap is driven exactly the same whether it is or not.
+ *
+ * ── The callback contract: settle within microtasks (and the loud guard) ─────────────────────────
+ *
+ * The one-macrotask-flush guarantee holds **only for microtasks**. A timer callback that itself
+ * `await`s a *real macrotask* (another `MessageChannel`, `setImmediate`, a real timer, genuine I/O)
+ * before scheduling its next timer is **not** covered: the clock's own channel quiesces while that
+ * foreign macrotask sits unserviced, the fire loop exits, and the timer the callback was about to
+ * schedule is orphaned. So the contract is: **a virtual-clock timer callback must settle within
+ * microtasks** -- it may `await` freely, and it may await the clock's *own* future timers (a budgeted
+ * step whose timer fires in the outer loop), but it must never cross a real macrotask boundary. Every
+ * in-repo callback complies (consensus `update` is microtasks + synchronous crypto; discovery and
+ * recovery callbacks await only virtual timers and microtasks).
+ *
+ * A violation is now a **loud error, not a silent wrong answer**. {@link fire} registers the promise a
+ * fired async callback returns (a void/synchronous callback registers nothing); the drain never awaits
+ * it, only clears the registration on settle. At **true idle (heap empty)**,
+ * {@link assertNoPendingCallback} throws if any fired callback is still unsettled: with an empty heap no
+ * future virtual timer can resolve it, so it is awaiting a real macrotask. Caveat -- this catches only a
+ * callback that **returns** its promise; one that fires off a detached `void asyncThing().then(...)`
+ * returns `void`, so the guard cannot see it (accepted limitation: the real-entity store is built
+ * microtask-only precisely so it never depends on being caught here).
  *
  * Counting *clears* (not just new timers) matters too: when a subtree completes, a cascade of promise
  * resolutions **clears** budget timers early (`budgetedStep` clears its timer when its requests finish
@@ -96,6 +118,11 @@ interface VirtualTimer {
 	cancelled: boolean
 }
 
+/** True iff `value` is a thenable: an async callback's returned promise. A void (synchronous) callback returns `undefined`. */
+function isPromise(value: unknown): value is Promise<void> {
+	return typeof value === 'object' && value !== null && typeof (value as { then?: unknown }).then === 'function'
+}
+
 /**
  * A deterministic clock whose `now()` only moves when a timer fires. Back it with a binary min-heap
  * keyed by `(time asc, seq asc)` so queuing and draining thousands of timers stays O(log n) per op --
@@ -113,6 +140,14 @@ export class VirtualClock implements Clock {
 	private channel: { port1: MacrotaskPort; port2: MacrotaskPort } | undefined
 	/** Resolver for the macrotask hop currently in flight, fired by the channel's `onmessage`. */
 	private resolveMacrotask: (() => void) | undefined
+	/**
+	 * Promises returned by fired **async** callbacks that have not settled yet. The drain NEVER awaits
+	 * these (awaiting a callback promise in the drain deadlocks discovery); they exist only so
+	 * {@link assertNoPendingCallback} can detect, at true idle, a callback still pending because it
+	 * crossed a real macrotask boundary. Cleared on exit so a reused clock / later run starts clean. A
+	 * void-returning (synchronous) callback registers nothing, so the common path adds no entry here.
+	 */
+	private readonly inFlightCallbacks = new Set<Promise<void>>()
 
 	now(): number {
 		return this.virtualNow
@@ -210,16 +245,35 @@ export class VirtualClock implements Clock {
 
 	/**
 	 * Fire one timer: count it (so the drain keeps running through the fallout), then run it. A callback
-	 * may be async; the drain flushes its whole await chain (one macrotask flush drains any
-	 * microtask cascade), so the promise it returns needs no tracking. The network's push callback
-	 * already catches its own receiver-side errors, so the returned promise never rejects here.
+	 * may be async; the drain flushes its whole await chain (one macrotask flush drains any microtask
+	 * cascade), so the promise it returns needs no *awaiting*. It is still **registered** (see
+	 * {@link trackCallback}) so the idle guard can detect a callback left pending by a real-macrotask
+	 * await. The network's push callback already catches its own receiver-side errors, so the returned
+	 * promise never rejects here.
 	 */
 	private fire(timer: VirtualTimer): void {
 		this.mutations++
 		// NOTE: matches realClock (`void fn()`) — a rejecting async callback surfaces as an unhandled
 		// rejection, not swallowed. No callback rejects uncaught today (the network push catches its own
 		// errors into deliveryErrors); if a future async timer callback can reject, add a `.catch` here.
-		void timer.fn()
+		const result = timer.fn()
+		if (isPromise(result)) {
+			this.trackCallback(result)
+		}
+	}
+
+	/**
+	 * Register an async callback's promise so {@link assertNoPendingCallback} can spot it still unsettled
+	 * at true idle. The drain never awaits it — {@link trackCallback} only clears the registration when it
+	 * settles. `.finally` leaves a rejection propagating (the derived promise rejects if the callback did),
+	 * preserving {@link fire}'s `void fn()` surfacing of an uncaught rejection as an unhandled rejection
+	 * rather than swallowing it.
+	 */
+	private trackCallback(promise: Promise<void>): void {
+		this.inFlightCallbacks.add(promise)
+		void promise.finally(() => {
+			this.inFlightCallbacks.delete(promise)
+		})
 	}
 
 	/**
@@ -242,12 +296,43 @@ export class VirtualClock implements Clock {
 	 * nothing. If a late continuation still arms a timer here, the drain quiesced too early -- the exact
 	 * silent-drop this clock's macrotask drain is designed to prevent -- so fail loudly instead of
 	 * returning a wrong result. With the macrotask drain this never trips; it is belt-and-suspenders.
+	 * First it rules out the drain's one blind spot -- a callback left pending by a real-macrotask await
+	 * ({@link assertNoPendingCallback}) -- which a single extra hop cannot see either.
 	 */
 	private async assertDrained(): Promise<void> {
+		this.assertNoPendingCallback()
 		const mark = this.mutations
 		await this.macrotask()
 		if (this.mutations !== mark) {
 			throw new Error('VirtualClock went idle but a timer continuation then scheduled more work; the drain quiesced too early (please report)')
+		}
+	}
+
+	/**
+	 * The drain's one blind spot, made loud. The macrotask drain flushes every *microtask* cascade in one
+	 * hop, but a timer callback that `await`s a **real macrotask** (another `MessageChannel`,
+	 * `setImmediate`, a real timer, genuine I/O) before scheduling its next timer is not covered: the
+	 * clock's own channel quiesces while that foreign macrotask sits unserviced, and the timer the
+	 * callback was about to schedule is silently orphaned.
+	 *
+	 * Gated on **true idle (heap empty)**, which is the key to no false positives. A legitimate async
+	 * callback may still be pending mid-run because it awaits one of the clock's own future timers (a
+	 * budgeted step whose timer fires in the outer loop) -- but such a timer sits in the heap, so the
+	 * heap is non-empty and this stays silent; a later fire resolves the callback. Only when the heap is
+	 * empty can no future virtual timer resolve a still-pending callback: it is awaiting a non-virtual
+	 * (real-macrotask) source, the contract violation, so throw rather than drop its next timer silently.
+	 * (In `advance`, timers beyond the window leave the heap non-empty too, so a callback awaiting them is
+	 * deferred to the next call, not dropped -- correctly silent here.)
+	 */
+	private assertNoPendingCallback(): void {
+		if (this.earliest() === undefined && this.inFlightCallbacks.size > 0) {
+			throw new Error(
+				'VirtualClock went idle while a fired async timer callback was still pending: a virtual-clock timer ' +
+				'callback must settle within microtasks (it may await the clock\'s own future timers, but not a real ' +
+				'macrotask -- another MessageChannel, setImmediate, a real timer, or genuine I/O), which the ' +
+				'one-macrotask-at-a-time drain cannot service. The next timer it was about to schedule would be ' +
+				'silently dropped. See the callback contract atop clock.ts.',
+			)
 		}
 	}
 
@@ -281,6 +366,10 @@ export class VirtualClock implements Clock {
 			this.channel = undefined
 			this.resolveMacrotask = undefined
 		}
+		// Reset the in-flight tracking on every exit (including a throw) so a reused clock / later run
+		// starts clean and no still-pending callback promise is retained after the run returns. A stale
+		// promise that settles later finds its entry already gone, so its `delete` is a harmless no-op.
+		this.inFlightCallbacks.clear()
 	}
 
 	/** The earliest live timer (cancelled ones sitting at the top are dropped first), or undefined. */

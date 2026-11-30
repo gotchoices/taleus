@@ -118,9 +118,52 @@ describe('VirtualClock long-continuation-chain drain', () => {
 		expect(fired).toEqual(['first', 'second'])
 		expect(clock.pendingTimers).toBe(0)
 	})
-	// NOTE: a timer callback that schedules its next timer only after a *real macrotask* hop (not just
-	// microtasks) is silently dropped by the macrotask drain — the clock's own MessageChannel reaches
-	// quiescence while the callback's independent macrotask sits unserviced. No current callback does this
-	// (consensus `update` is pure microtasks + sync crypto; discovery callbacks are void), so it is dormant.
-	// Tracked in tickets/backlog/debt-tallynet-macrotask-callback-drop; its fix lands the regression test.
+})
+
+describe('VirtualClock real-macrotask-boundary guard', () => {
+	// A real macrotask hop (its own MessageChannel), NOT a microtask: the clock's drain does not service
+	// it, so a callback that awaits it before scheduling its next timer violates the microtask-only
+	// callback contract. The guard turns the old silent drop into a thrown error at idle.
+	const macrotaskHop = (): Promise<void> => new Promise<void>((resolve) => {
+		const channel = new MessageChannel()
+		channel.port1.onmessage = (): void => { channel.port1.close(); channel.port2.close(); resolve() }
+		channel.port2.postMessage(null)
+	})
+
+	it('throws when an async timer callback awaits a real macrotask hop before scheduling its next timer', async () => {
+		const clock = new VirtualClock()
+		const fired: string[] = []
+		clock.setTimer(async () => {
+			fired.push('first')
+			await macrotaskHop() // real macrotask boundary — the drain quiesces before it is serviced
+			clock.setTimer(() => fired.push('second'), 5)
+		}, 10)
+		await expect(clock.runUntilIdle()).rejects.toThrow(/still pending|real macrotask|settle within microtasks/)
+		expect(fired).toEqual(['first']) // the callback ran; its orphaned 'second' timer is caught, not silently dropped
+	})
+
+	it('also throws for setImmediate (another real-macrotask source), via advance that fully drains the heap', async () => {
+		const clock = new VirtualClock()
+		clock.setTimer(async () => {
+			await new Promise<void>((resolve) => { setImmediate(resolve) })
+			clock.setTimer(() => {}, 5)
+		}, 10)
+		await expect(clock.advance(1_000)).rejects.toThrow(/still pending|real macrotask|settle within microtasks/)
+	})
+
+	it('does not throw for an async callback that stays within microtasks, however long the chain', async () => {
+		// Companion to the throw cases: an async (promise-returning) callback that crosses no real macrotask
+		// settles within the drain, so it is gone by idle — guards that the new tracking did not regress the
+		// pure-microtask happy path (consensus `update`'s shape) regardless of continuation-chain length.
+		const clock = new VirtualClock()
+		const fired: string[] = []
+		clock.setTimer(async () => {
+			fired.push('first')
+			for (let i = 0; i < 500; i++) { await Promise.resolve() }
+			clock.setTimer(() => fired.push('second'), 5)
+		}, 10)
+		await clock.runUntilIdle()
+		expect(fired).toEqual(['first', 'second'])
+		expect(clock.pendingTimers).toBe(0)
+	})
 })

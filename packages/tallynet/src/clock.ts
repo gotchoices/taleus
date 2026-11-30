@@ -29,10 +29,13 @@ export interface Clock {
 	/** Milliseconds since the epoch (or any monotonic origin a virtual clock chooses). */
 	now(): number
 	/**
-	 * Schedule `fn` to run after `ms`. Returns a handle for {@link clearTimer}. `fn` may be async: a
-	 * virtual clock tracks the returned promise and treats the system as settled only once it resolves
-	 * (so a callback that schedules more timers only at the end of a long await chain is still awaited);
-	 * {@link realClock} ignores the return, exactly as `setTimeout` does.
+	 * Schedule `fn` to run after `ms`. Returns a handle for {@link clearTimer}. `fn` may be async, but
+	 * it must **settle within microtasks** — it may `await` freely, and a virtual clock may await its own
+	 * future timers (a budgeted step), but a callback must not cross a *real macrotask* boundary
+	 * (`setImmediate`, a real timer, genuine I/O) before scheduling its next timer. A virtual clock drives
+	 * time off its heap, not off this promise, and throws if a fired async callback is still pending when
+	 * it goes idle (it crossed a macrotask boundary); {@link realClock} ignores the return, exactly as
+	 * `setTimeout` does. See the drain/contract docs atop `testing/clock.ts`.
 	 */
 	setTimer(fn: () => void | Promise<void>, ms: number): TimerHandle
 	/** Cancel a timer scheduled by {@link setTimer}. A handle that already fired or was cleared is a no-op. */
