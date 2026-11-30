@@ -13,7 +13,7 @@ Three layers. Each depends only on the one above it.
 | Layer | Package | Knows about |
 |---|---|---|
 | **Protocol** | `packages/tallynet` (this package) | Members, links, nonces, plans, records, signatures, time budgets. Generic over link terms and payload. **No** tallies, denominations, Quereus, libp2p or Sereus. |
-| **Taleus lift policy** | `packages/taleus-core/src/lift/`, `src/transport/` | What an `L` term means (denomination, divisor, capacity, fee, quote), conversion math (`convertBoundary`), route selection, the per-edge referee digest the schema verifies, the `/taleus/…` wire protocol framing. Implements TallyNet's callbacks. |
+| **Taleus lift policy** | `packages/taleus-core/src/lift/`, `src/transport/` | What an `L` term means (denomination, divisor, capacity, fee, quote), conversion math (`convertBoundary`), route selection, the voter-majority record digest the schema recomputes to settle each edge, the `/taleus/…` wire protocol framing. Implements TallyNet's callbacks. |
 | **Live wiring** | `packages/taleus-sereus`, `packages/taleus-node` | Binding the transport to a running cadre node, Quereus-backed state, push-wake, the always-on service. |
 
 Rules that keep it that way:

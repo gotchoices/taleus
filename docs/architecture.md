@@ -255,7 +255,7 @@ Either party may wind a tally down by signing a **close request** (`CloseRequest
 While Closing:
 
 - **Direct chits are not gated.** A chit is its issuer's own promise and is accepted in either direction, as on an open tally.
-- **Lifts may only move the balance toward zero.** A lift is automated — no one decides it in the moment — so a closing tally must not be drawn into one that grows it. A new `PendingLift` pledge must move the *reserved* balance toward zero without overshooting it (`PendingLift.ClosingReducesReserved`). A referee-committed finalize is never re-gated: its pledge was checked when made.
+- **Lifts may only move the balance toward zero.** A lift is automated — no one decides it in the moment — so a closing tally must not be drawn into one that grows it. A new `PendingLift` pledge must move the *reserved* balance toward zero without overshooting it (`PendingLift.ClosingReducesReserved`). A lift-committed finalize is never re-gated: its pledge was checked when made.
 
 A closing tally reaches zero in one of two ways:
 

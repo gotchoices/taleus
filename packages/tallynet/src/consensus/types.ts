@@ -35,9 +35,9 @@ export const SignatureTypes = { promise: 'P', noPromise: 'NP', commit: 'C', noCo
  *
  * - `address` is the signer's key, base64url-encoded — it equals a topology member's `address.key`.
  * - `value` is the base64url signature bytes over the canonical preimage (see {@link recordDigest}).
- * - `attachment` is OPAQUE host data a signer may ride alongside its signature. At commit a Taleus
- *   voter attaches its per-edge settlement signatures here (see docs/design.md § The commit
- *   attachment seam). TallyNet never inspects, digests, or validates `attachment`; it travels by
+ * - `attachment` is OPAQUE host data a signer may ride alongside its signature on any face (see
+ *   docs/design.md § The commit attachment seam). TallyNet never inspects, digests, or validates
+ *   `attachment`; it travels by
  *   union with the signature and is deliberately **not** part of the signed preimage. A promise may
  *   also carry one — Taleus rides a debtor's issuer-signed per-edge pledge on its phase-1 promise so a
  *   cooperating tally partner can write it (docs/design.md § Record availability); the preimage binds no
