@@ -563,6 +563,18 @@ answer; the fast entity declares only what it honestly answers — `route-existe
 `trading` (needs a long-run balance model). Shaping it to this honest set is `tallysim-fast-entity`; the real
 `taleus-core` entity that carries the refused scenarios is `feat-tallysim-taleus-tier`.
 
+The real entity backs its shared record with `real-strand.ts`, a schema-emulating in-memory `EdgeStrand`
+modelled line-for-line on `taleus-core`'s build-excluded, non-exported `InMemoryTally`: it reproduces the tally
+schema's lift gates (PK collision, single-finalize, finalize/void exclusion, the settled balance) and verifies
+settlement through the exported `verifyVoterMajority` + `edgeInRecord`, so a committed lift moves real settled
+balance under the real finalize rules rather than a direct decrement. It is deliberately **not** a Quereus DB
+per tally — that is far too heavy for a large simulated network, and genuine async I/O would risk draining the
+virtual clock (every strand method settles within microtasks). It imports `taleus-core`, so it is node-only:
+held out of the platform-neutral build and the browser bundle (`tsconfig.build.json` excludes it, and both the
+`no-node-globals` and node-isolation guards classify it as node-only / observer-setup). _Tripwire:_ the
+authoritative lift gate is Quereus; this strand is agent-layer behavioural parity while no live Quereus
+lift-runner exists — if one ever lands in taleus-core, swap this strand for a thin adapter over it.
+
 Because it books only cooperative commits, the fast store is simplified to match: `ledger.ts`'s `bookInto`
 decrements directed capacity along every hop of a fully-cooperative route — the sole shape its declared set can
 produce (a partial commit, where a `commit` outcome leaves some member un-committed, arises only from a hostile

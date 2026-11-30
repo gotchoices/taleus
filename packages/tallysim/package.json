@@ -30,6 +30,7 @@
 	},
 	"dependencies": {
 		"@noble/curves": "^2.4.0",
+		"taleus-core": "workspace:^",
 		"tallynet": "workspace:^"
 	},
 	"devDependencies": {

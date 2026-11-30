@@ -4,5 +4,5 @@
 		"types": []
 	},
 	"include": ["src/**/*.ts"],
-	"exclude": ["node_modules", "dist", "src/**/*.test.ts", "src/**/test-*.ts", "src/cli/**"]
+	"exclude": ["node_modules", "dist", "src/**/*.test.ts", "src/**/test-*.ts", "src/cli/**", "src/sim/real-strand.ts"]
 }
