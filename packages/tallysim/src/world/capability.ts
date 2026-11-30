@@ -1,0 +1,173 @@
+/**
+ * The **capability gate**: the single source of truth for which {@link EntityCapability} a scenario (or a
+ * World's injected faults) needs, and the up-front refusal when the chosen {@link SimEntity} cannot answer
+ * one of them. Both sweep runners and the {@link import('./world.js').World} call it before any node is built,
+ * so a fast stand-in that only does routing never silently produces wrong answers for a scenario that needs
+ * real trading or bad actors (spec.md § *What is real*: an entity "declares which questions it can answer and
+ * refuses a scenario that needs more rather than growing features to fit").
+ *
+ * This is **observer/setup** and platform-neutral: it reads only the plain-data {@link SimScenario} + the
+ * entity's declared `capabilities` set, builds no nodes, and uses no Node globals. The scenario→capability
+ * mapping lives HERE and nowhere else — the cross-check and fast-entity tickets assert against it rather than
+ * re-deriving. See `docs/design.md` § The entity interface (Capability gate).
+ *
+ * NOTE: `trading` and `deadbeat` have **no** `SimScenario` knob today (no field expresses them), so the
+ * scenario-derived required set never names them; they are reached only through {@link capabilitiesForFaults}
+ * (the place a future `deadbeat` fault kind would map in) and the unit test's explicit reasons. The fast entity
+ * omits both, so a trading/deadbeat scenario on the fast entity is exactly what the gate refuses.
+ */
+
+import type { EntityCapability, SimEntity } from '../sim/entity.js'
+import type { SimScenario } from '../scenario.js'
+import type { FaultKind } from './command.js'
+
+/** One required capability and the scenario knob that needs it (carried through to the human-facing refusal). */
+export interface RequiredCapability {
+	/** The capability the scenario needs an entity to answer. */
+	capability: EntityCapability
+	/** The scenario knob (or fault) that required it — named verbatim in the refusal message. */
+	knob: string
+}
+
+/**
+ * The capabilities `scenario` needs, each tagged with the knob that requires it. The ONE place the
+ * scenario→capability mapping lives. Order is stable (route-existence/capacity first, then the opt-in metrics,
+ * then consensus, then conditions, then bad-actors) so the refusal message is deterministic.
+ *
+ * - **Always** (any payment/clearing workload): `route-existence` + `capacity` (knob `"workload"`).
+ * - **discovery-reach / discovery-cost**: only when opted in via `workload.metrics` ids. No committed spec
+ *   emits these today — they are the forward-compatible opt-in a future metrics ticket will produce — so the
+ *   required set stays minimal and the pinned discovery sweeps are not spuriously refused.
+ * - **consensus-commit**: when `scenario.consensus` is present (its presence is the "run consensus" switch;
+ *   a discovery-only scenario must NOT require it).
+ * - **network-conditions**: when a scenario degrades nodes/links — `conditions.sleepingFraction`,
+ *   `conditions.lateFraction`, or `conditions.dropFraction` `> 0`. Plain base `conditions.latency` alone does not.
+ * - **bad-actors**: when `consensus` injects hostile behaviour — `refuserFraction`, `nonRelayerFraction`,
+ *   `silentAfterPromiseFraction`, or `stackedVoters` `> 0`. (`stackedVoters` is the hostile discovery-time
+ *   padding attack; a judgment call to include it here — the cross-check ticket can confirm or drop it.)
+ */
+export function requiredCapabilityReasons(scenario: SimScenario): RequiredCapability[] {
+	const reasons: RequiredCapability[] = [
+		{ capability: 'route-existence', knob: 'workload' },
+		{ capability: 'capacity', knob: 'workload' },
+	]
+
+	const metrics = scenario.workload.metrics
+	if (metrics?.includes('discovery-reach')) {
+		reasons.push({ capability: 'discovery-reach', knob: 'workload.metrics (discovery-reach)' })
+	}
+	if (metrics?.includes('discovery-cost')) {
+		reasons.push({ capability: 'discovery-cost', knob: 'workload.metrics (discovery-cost)' })
+	}
+
+	if (scenario.consensus !== undefined) {
+		reasons.push({ capability: 'consensus-commit', knob: 'consensus' })
+	}
+
+	const conditions = scenario.conditions
+	if (conditions !== undefined) {
+		if ((conditions.sleepingFraction ?? 0) > 0) {
+			reasons.push({ capability: 'network-conditions', knob: 'conditions.sleepingFraction' })
+		}
+		if ((conditions.lateFraction ?? 0) > 0) {
+			reasons.push({ capability: 'network-conditions', knob: 'conditions.lateFraction' })
+		}
+		if ((conditions.dropFraction ?? 0) > 0) {
+			reasons.push({ capability: 'network-conditions', knob: 'conditions.dropFraction' })
+		}
+	}
+
+	const consensus = scenario.consensus
+	if (consensus !== undefined) {
+		if ((consensus.refuserFraction ?? 0) > 0) {
+			reasons.push({ capability: 'bad-actors', knob: 'consensus.refuserFraction' })
+		}
+		if ((consensus.nonRelayerFraction ?? 0) > 0) {
+			reasons.push({ capability: 'bad-actors', knob: 'consensus.nonRelayerFraction' })
+		}
+		if ((consensus.silentAfterPromiseFraction ?? 0) > 0) {
+			reasons.push({ capability: 'bad-actors', knob: 'consensus.silentAfterPromiseFraction' })
+		}
+		if ((consensus.stackedVoters ?? 0) > 0) {
+			reasons.push({ capability: 'bad-actors', knob: 'consensus.stackedVoters' })
+		}
+	}
+
+	return reasons
+}
+
+/** The required capability SET for `scenario` (derived from {@link requiredCapabilityReasons}). */
+export function requiredCapabilities(scenario: SimScenario): Set<EntityCapability> {
+	return new Set(requiredCapabilityReasons(scenario).map((r) => r.capability))
+}
+
+/**
+ * The capabilities a World's injected `faults` need: `refuse`/`vote-void`/`non-relay` ⇒ `bad-actors`;
+ * `offline`/`slow`/`cut-link`/`slow-link` ⇒ `network-conditions`. Keeps the World's fault path on the same
+ * source of truth as the scenario path, and is where a future `deadbeat` fault kind would map in.
+ */
+export function capabilitiesForFaults(faults: readonly { kind: FaultKind }[]): RequiredCapability[] {
+	return faults.map((fault) => ({ capability: capabilityForFaultKind(fault.kind), knob: `${fault.kind} fault` }))
+}
+
+/** Map one {@link FaultKind} to the capability it needs an entity to answer. */
+function capabilityForFaultKind(kind: FaultKind): EntityCapability {
+	switch (kind) {
+		case 'refuse':
+		case 'vote-void':
+		case 'non-relay': {
+			return 'bad-actors'
+		}
+		case 'offline':
+		case 'slow':
+		case 'cut-link':
+		case 'slow-link': {
+			return 'network-conditions'
+		}
+	}
+}
+
+/** The required `reasons` that `entity` cannot satisfy (its `capabilities` set lacks them). Empty ⇒ runnable. */
+export function missingCapabilities(entity: SimEntity, reasons: readonly RequiredCapability[]): RequiredCapability[] {
+	return reasons.filter((reason) => !entity.capabilities.has(reason.capability))
+}
+
+/**
+ * The human-facing refusal message, or `undefined` when `missing` is empty. Groups the missing reasons by
+ * capability and joins their knobs, so the message names ALL three of {entity, every missing capability, the
+ * knob(s) that needed it} — not just the first.
+ */
+export function capabilityRefusal(entityName: string, missing: readonly RequiredCapability[]): string | undefined {
+	if (missing.length === 0) {
+		return undefined
+	}
+	// Group by capability, preserving first-seen order, collecting the distinct knobs that required each.
+	const groups = new Map<EntityCapability, string[]>()
+	for (const reason of missing) {
+		const knobs = groups.get(reason.capability)
+		if (knobs === undefined) {
+			groups.set(reason.capability, [reason.knob])
+		} else if (!knobs.includes(reason.knob)) {
+			knobs.push(reason.knob)
+		}
+	}
+	const clauses = [...groups.entries()].map(([capability, knobs]) => `"${capability}" (required by ${knobs.join(', ')})`)
+	return `entity "${entityName}" cannot run this scenario — missing ${describeCount(groups.size)}: ${clauses.join('; ')}`
+}
+
+/** `1 capability` / `n capabilities`. */
+function describeCount(n: number): string {
+	return n === 1 ? '1 capability' : `${n} capabilities`
+}
+
+/**
+ * The throwing front door the sweep runners call: throw {@link capabilityRefusal} as an `Error` when `entity`
+ * cannot run `scenario` (optionally with `extra` reasons, e.g. a World's faults). A no-op when runnable.
+ */
+export function assertScenarioRunnable(entity: SimEntity, scenario: SimScenario, extra: readonly RequiredCapability[] = []): void {
+	const reasons = [...requiredCapabilityReasons(scenario), ...extra]
+	const refusal = capabilityRefusal(entity.name, missingCapabilities(entity, reasons))
+	if (refusal !== undefined) {
+		throw new Error(refusal)
+	}
+}

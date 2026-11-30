@@ -313,6 +313,7 @@ const WORLD_DIR = join(process.cwd(), 'src', 'world')
 
 /** The **observer/setup** world modules: basename → why it is manager code (every world module is observer/setup). */
 const WORLD_OBSERVER_SETUP: Record<string, string> = {
+	'capability.ts': 'the capability gate: derives the capabilities a scenario / fault needs from plain scenario data and the entity\'s declared set, and builds the refusal message — a pre-run manager check, no node-runtime decision, no graph read',
 	'command.ts': 'pure data types: the Command / CommandResult union and the Issuer tag — no logic, no graph read',
 	'fault.ts': 'manager/setup fault installer: reads the whole Network at setup to resolve each link fault\'s incident links, then returns clock-gated node-local predicates (its runtime predicates never re-read the graph) — observer/setup',
 	'plans.ts': "summarises a query's found plans (capacity / hops / voters) from the plan's own negotiated terms and folded members — a caller-choice helper, not a node-runtime decision",

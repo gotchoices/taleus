@@ -47,6 +47,8 @@ import { connectedComponents, meanDegree } from '../structure.js'
 import { cartesian, coordsOf, requireNonEmptyValues, setByPath, type VaryAssignment } from '../sweep-vary.js'
 import { materializeNetwork } from '../workload.js'
 import type { ConditionsSpec } from './conditions.js'
+import { assertScenarioRunnable } from '../world/capability.js'
+import { resolveEntity } from './entity.js'
 import { buildSimNetwork, drawPaymentQueries, issueQuery, type QueryOutcome, type QuerySpec } from './harness.js'
 import {
 	analyzeQuery,
@@ -109,6 +111,9 @@ async function runOne(
 	runSeed: number,
 	concurrent: boolean,
 ): Promise<SimRunRecord> {
+	// Capability gate: refuse (throw) before any network is materialised when the chosen entity cannot answer a
+	// question this scenario needs. Inert with the fast entity today; keeps the sweep on the one source of truth.
+	assertScenarioRunnable(resolveEntity(), scenario)
 	const network = materializeNetwork(scenario.network, runSeed)
 	// Oracle on the FULL, undegraded network: conditions degrade only the protocol run, never ground truth.
 	const oracle = new Oracle(buildGraphView(network))

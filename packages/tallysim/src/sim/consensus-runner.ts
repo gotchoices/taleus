@@ -60,6 +60,7 @@ import { compileConsensusConditions } from './conditions.js'
 import { runLiftForOutcome, type LiftResult, type RunLiftOptions } from './consensus-harness.js'
 import { analyzeLift, summarizeConsensusMetrics, type ConsensusLiftMetrics, type ConsensusRunMetrics } from './consensus-metrics.js'
 import { makeSimResources, refusesStackedVoterSet, type SimResourceSpec, type StackedVoterPolicy } from './consensus-resource.js'
+import { assertScenarioRunnable } from '../world/capability.js'
 import { resolveEntity, type TallyStore } from './entity.js'
 import { entityName, linkIdForTally } from './naming.js'
 import { buildCircularOutcome } from './route.js'
@@ -116,6 +117,9 @@ export async function runConsensusSweepToArray(spec: SimSweepSpec): Promise<Cons
 
 /** Run one resolved scenario at one run seed into a {@link ConsensusRunRecord}. */
 async function runOne(scenario: SimScenario, coords: Record<string, number>, runSeed: number): Promise<ConsensusRunRecord> {
+	// Capability gate: refuse (throw) before any network is built when the chosen entity cannot answer a question
+	// this scenario needs (e.g. a consensus/bad-actor run on a discovery-only entity). Inert with the fast entity.
+	assertScenarioRunnable(resolveEntity(), scenario)
 	// Clone for defensive isolation of a `materialized`-by-reference network: the per-run network is now
 	// immutable at runtime (the live balances live in the shared tally store, built from this network's setup
 	// balances), but cloning keeps one run's setup view from aliasing the shared materialised reference.

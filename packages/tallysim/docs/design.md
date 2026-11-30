@@ -559,8 +559,20 @@ out of `harness.ts`) and backs the store with a plain in-memory map. Each implem
 `EntityCapability` set it can answer (route-existence, capacity, consensus-commit, bad-actors, …); the fast
 entity cannot answer `deadbeat` (needs the real recovery loop) or `trading` (needs a long-run balance model).
 Reshaping the fast entity into the deliberately-simple stand-in is `tallysim-fast-entity`; the real
-`taleus-core` entity is `feat-tallysim-taleus-tier`; the capability-refusal gate (a scenario requiring a
-capability the chosen entity lacks is rejected up front) is `tallysim-entity-capability-gating`.
+`taleus-core` entity is `feat-tallysim-taleus-tier`.
+
+**Capability gate.** Before a run builds any node, the simulator checks that the chosen entity can answer every
+question the scenario asks. `src/world/capability.ts` is the one place this mapping lives: `requiredCapabilities`
+reads the plain scenario data and returns the capability set it needs (`route-existence` + `capacity` always;
+`consensus-commit` when a `consensus` block is present; `network-conditions` when a run makes nodes sleep, answer
+late, or links drop; `bad-actors` when `consensus` injects refusers, non-relayers, silent-after-promise nodes, or
+stacked voters; the opt-in `discovery-reach` / `discovery-cost` metrics when a workload names them). The World and
+both sweep runners refuse up front — before `buildSimNetwork` — naming the entity, every missing capability, and
+the knob that needed each. A World's injected faults map through the same source of truth (`capabilitiesForFaults`:
+behaviour faults need `bad-actors`, link faults need `network-conditions`). The fast entity declares every
+capability a `SimScenario` or World fault can express, so today the gate only ever refuses a `deadbeat` or
+`trading` scenario (neither has a scenario knob yet; both are reached through the real entity or a future fault
+kind) — the refusal branch is exercised by the unit tests, not yet end-to-end.
 
 > **Deferred:** `buildSimNetwork` still takes a `ConsensusConfig` and calls the fast-entity-owned
 > `consensusHooks` / `consensusPorts`, rather than taking `hooks` + `consensusPorts` from an `EntityPopulation`
