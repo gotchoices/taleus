@@ -575,11 +575,12 @@ is terminal.
       grows the reserved balance, or overshoots past zero, is refused (`ClosingReducesReserved`)
 - [x] The close gate is **directional** (`feat-schema-directional-reserve`): each pledge is gated on
       the one-sided worst case it moves (`ProjectedFloor` for an outgoing stock pledge, `ProjectedCeiling`
-      for an incoming foil pledge), never the netted `ReservedBalance`. An outgoing pledge that only
-      looked like a reduction-to-zero because an opposite pledge opened *before* the close padded the
-      netted figure is now refused; a foil pledge lifting value out of a negative (foil-owed) balance is
-      admitted (symmetry); a second same-direction pledge is measured against the floor the first already
-      lowered
+      for an incoming foil pledge), never the netted `ReservedBalance`. A pledge that only looked like a
+      reduction-to-zero because an opposite pledge opened *before* the close padded the netted figure is
+      now refused — tested both ways (a foil-in masking a stock-out, and the mirror stock-out masking a
+      foil-in), so the fix is not one-sided; a foil pledge lifting value out of a negative (foil-owed)
+      balance is admitted (symmetry); a second same-direction pledge is measured against the floor the
+      first already lowered
 - [x] `CloseState` reads `open` with no request, `closing` with one, `closed` once settled at zero
       with no open pledge; a settled zero with a pledge still open stays `closing` (the
       load-bearing clause — otherwise a later finalize would bump a "closed" tally off zero)

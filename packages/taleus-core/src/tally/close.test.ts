@@ -257,6 +257,24 @@ describe('lift pledges while closing (gated toward zero)', () => {
 		).resolves.toMatch(/ClosingReducesReserved/)
 	})
 
+	it('refuses an incoming pledge that an opposite pre-close pledge would mask (directional gate, mirror)', async () => {
+		// The mirror of the case above, on the CEILING branch -- so the fix is not accidentally one-
+		// sided. Settled is -30000 (Sam the foil is owed). BEFORE the close, Jan pledges 25000 OUT
+		// (stock-issued): admitted pre-close, padding the *netted* reserved balance to -55000. Then Sam
+		// files the close and pledges 55000 IN (foil-issued). A netted gate saw "-55000 reduced to
+		// exactly 0" and admitted it -- but Jan's pledge voids and Sam's finalizes, landing settled at
+		// -30000 + 55000 = +25000, a sign flip past zero. The directional gate measures the incoming
+		// pledge against the CEILING, which ignores Jan's outgoing pledge: ceiling -30000 -> +25000, a
+		// sign-flip overshoot, refused.
+		const { tally, cid, chit, close, jan, sam } = await trading()
+		await tally.propose([chit({ seq: 1, issuer: 'S', units: 30000 })])
+		await tally.propose([pledge(cid, { liftId: 'lift:out', issuer: 'S', units: 25000, signer: jan })])
+		await tally.propose([close('F')])
+		await expect(
+			tally.refuses([pledge(cid, { liftId: 'lift:in', issuer: 'F', units: 55000, signer: sam })]),
+		).resolves.toMatch(/ClosingReducesReserved/)
+	})
+
 	it('admits a foil pledge lifting value out of a negative (foil-owed) balance', async () => {
 		// Symmetry: the gate is not accidentally stock-only. Jan (stock) issues 30000, so settled is
 		// -30000 (Sam the foil is owed). While closing, a foil-issued pledge lifts 10000 of that value
