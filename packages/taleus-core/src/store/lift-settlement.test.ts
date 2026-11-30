@@ -304,6 +304,28 @@ describe('lift finalize -- voter-commit majority', () => {
 		expect(await f.tally.refuses([f.finalize()])).toBeTruthy()
 		await expect(liftRows(f)).resolves.toEqual([])
 	})
+
+	it('rejects a finalize whose settled Units differ from the pledge (no over-settlement)', async () => {
+		const f = await setup()
+		// A full voter-C majority, but the finalize row claims 9999 where the pledge reserved 5000. Clause
+		// (b) (`New.Units = pledge.Units`) is what the settled delta is taken from, so an inflated finalize
+		// must be refused or a party could settle more than was ever pledged on this edge. The disclosed leg
+		// still reads 'S|5000|...', so only (b) rejects -- the voter majority and route proofs all pass.
+		expect(await f.tally.refuses([f.finalize({ Units: 9999 })])).toBeTruthy()
+		await expect(liftRows(f)).resolves.toEqual([])
+		await expect(settled(f)).resolves.toBe(0)
+	})
+
+	it('rejects a finalize naming a lift with no pledge (the load-bearing exists guard)', async () => {
+		const f = await setup()
+		// No PendingLift exists for 'lift:ghost'. Without LiftFinalize's leading `exists` guard every
+		// `PendingLift.*` sub-select is NULL and the whole CHECK is NULL -> ACCEPT (a Quereus CHECK passes on
+		// NULL); the guard forces a definite FALSE. A well-formed finalize pointed at a non-existent lift must
+		// still be refused and settle nothing.
+		expect(await f.tally.refuses([f.finalize({ LiftId: 'lift:ghost' })])).toBeTruthy()
+		await expect(liftRows(f)).resolves.toEqual([])
+		await expect(settled(f)).resolves.toBe(0)
+	})
 })
 
 /* ── void: the void (`NC`) majority ─────────────────────────────────────────────────────────────────── */
@@ -335,6 +357,11 @@ describe('lift void -- voter-void majority', () => {
 
 /* ── the settlement math this gate recomputes (a guard, not the gate) ───────────────────────────────── */
 
+// NOTE: every schema-level case here runs the DEFAULT method -- 'neither' equivocation, 1/2 threshold.
+// The non-default 'first-vote' rule and non-1/2 thresholds (e.g. 2/3) flow through the SAME inline
+// comparison and the SAME `New.Equivocation`-bound digest, so they are covered abstractly (settlesUnder
+// below + digest-parity.test.ts's 2/3 sample) but not driven end to end through LiftFinalize/VoidMajority.
+// If a non-default method is ever made reachable by default, add a schema-level case at that method.
 describe('settlesUnder (the math the schema inlines)', () => {
 	it('matches the strict-majority + threshold rule the schema reconstructs', () => {
 		// 2 of 3 settles under 1/2; 1 of 3 does not. Pinned so the schema's inline `Cnt*2 > Tot and
