@@ -26,6 +26,7 @@ function sampleRecord(): TrxRecord<TTerms, TPayload> {
 			},
 		},
 		method: DEFAULT_CONSENSUS_METHOD,
+		linksRoot: '',
 		promises: [
 			{ type: 'P', address: 'alice', value: 'sigAliceP' },
 			{ type: 'P', address: 'bob', value: 'sigBobP' },

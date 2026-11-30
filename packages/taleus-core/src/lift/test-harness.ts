@@ -15,6 +15,7 @@
 
 import {
 	DEFAULT_CONSENSUS_METHOD,
+	linksRoot,
 	makeNonce,
 	MemberTypes,
 	nobleHasher,
@@ -143,6 +144,8 @@ export function buildRecordEdges(mintedSession: string, specs: RecordEdgeSpec[])
 		units: spec.units.toString(),
 		date: DATE,
 		expiry: EXPIRY,
+		// Deterministic salt (production uses a random one from the consensus adapter): fixtures stay reproducible.
+		salt: `salt-${spec.linkId}`,
 	}))
 }
 
@@ -314,31 +317,35 @@ export function buildVoterEvidence(o: {
 	for (const e of o.edges) {
 		const nonce = makeNonce(o.sessionCode, e.linkId)
 		links[nonce] = { source: '', target: '', intents: {} }
-		edges.push({ liftId: e.liftId, nonce, issuer: e.issuer, units: e.units.toString(), date: e.date, expiry: e.expiry })
+		// Deterministic salt (production mints a random one in the consensus adapter) — keeps fixtures reproducible.
+		edges.push({ liftId: e.liftId, nonce, issuer: e.issuer, units: e.units.toString(), date: e.date, expiry: e.expiry, salt: `salt-${e.linkId}` })
 	}
+	// Compute the real `linksRoot` over the salted settlement terms and stamp it onto the core BEFORE signing
+	// the votes, so the voters sign over the root the strand later recomputes. `units` is already the decimal
+	// string the leaf commits to (EdgeLeafTerms.units: string).
+	const root = linksRoot(edges.map((e) => ({ nonce: e.nonce, terms: { issuer: e.issuer, units: e.units, date: e.date, expiry: e.expiry }, salt: e.salt })))
 	const core: VoterEvidence = {
 		transactionCode: o.transactionCode,
 		sessionCode: o.sessionCode,
 		payload: { edges },
 		topology: { members, links },
 		method: o.method ?? DEFAULT_CONSENSUS_METHOD,
-		// Stamp the pledge-carrying promises BEFORE signing the votes: a commit (`C`) binds the promise SET
-		// (`canonicalPromiseSet` keeps each promise's `{type,address,value}`, dropping only the `attachment`),
-		// so a promise present at verify time but absent when the voters signed would change the `C` digest and
-		// break `verifyVoterMajority`. The `value` is a stable placeholder — a promise signature is never
-		// verified here (only the voter commits are), so its bytes need only match between sign and verify.
+		linksRoot: root,
+		// The pledge-carrying promises ride the record for the deadbeat-finalise path (`pledgeFromEvidence`),
+		// but post record-digest-cutover they are NOT in the signed preimage — every face binds the same core
+		// and no promise set. The `value` is a stable placeholder (a promise signature is never verified here).
 		promises: (o.promiseAttachments ?? []).map(
 			({ key, attachment }): Signature => ({ type: 'P', address: key, value: `promise:${key}`, attachment }),
 		),
 		commits: [] as Signature[],
 		...(o.liftContract !== undefined ? { liftContract: o.liftContract } : {}),
 	}
-	// commits are NOT part of the record digest preimage, so signing over `core` (commits still empty) is
-	// correct. A commit (`C`) binds the promise set; a void (`NC`) binds the immutable core alone.
+	// Every face binds the same immutable core (votersRoot + linksRoot + codes/method), differing only by
+	// `kind`; `commits` are not in the preimage, so signing over `core` with empty `commits` is correct.
 	core.commits = o.votes.map(({ voter: v, face }) => ({
 		type: face,
 		address: v.key,
-		value: toText(sign(v.secretKey, recordDigest(face, core, face === 'C' ? core.promises : undefined, nobleHasher))),
+		value: toText(sign(v.secretKey, recordDigest(face, core))),
 	}))
 	return core
 }

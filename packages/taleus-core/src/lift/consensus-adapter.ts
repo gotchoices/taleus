@@ -33,7 +33,8 @@
  *   unchanged `LiftCommit` pledge) — otherwise a real hold would double-pledge the same `liftId`.
  */
 
-import { ConsensusNode, type Plan, type TrxRecord } from 'tallynet'
+import { randomBytes } from '@optimystic/quereus-plugin-crypto'
+import { ConsensusNode, linksRoot, type Plan, type TrxRecord } from 'tallynet'
 
 import type { ConsensusEngine, LiftRecord, Logger, RecordEdge } from './commit.js'
 import type { StashedDiscovery } from './discovery-adapter.js'
@@ -116,8 +117,17 @@ export class TallynetConsensusAdapter implements ConsensusEngine {
 		}
 		const tallynetPlan = this.selectPlan(stash, plan)
 
-		const payload: TrxPayload = { edges: record.edges }
-		const minted = await this.proceed(tallynetPlan, stash.query.sessionCode, payload, stash)
+		// Mint a per-edge random salt (≥128 bits, base64url) for any edge that does not already carry one,
+		// then compute the record's `linksRoot` (the set commitment over the legs' settlement terms, each
+		// salted). The salted payload travels end-to-end, so the owning strand later holds its leaf's salt
+		// to disclose it against the voter-signed root (Approach A — TallyNet binds `linksRoot` opaquely).
+		const payload: TrxPayload = {
+			edges: record.edges.map((edge) => ({ ...edge, salt: edge.salt !== '' ? edge.salt : (randomBytes(128, 'base64url') as string) })),
+		}
+		const root = linksRoot(
+			payload.edges.map((e) => ({ nonce: e.nonce, terms: { issuer: e.issuer, units: e.units, date: e.date, expiry: e.expiry }, salt: e.salt })),
+		)
+		const minted = await this.proceed(tallynetPlan, stash.query.sessionCode, payload, root, stash)
 		const transactionCode = minted.transactionCode
 
 		await this.settle(transactionCode)
@@ -160,6 +170,7 @@ export class TallynetConsensusAdapter implements ConsensusEngine {
 		plan: Plan<WireTerms, TrxPayload>,
 		sessionCode: string,
 		payload: TrxPayload,
+		linksRootValue: string,
 		stash: StashedDiscovery<TrxPayload>,
 	): Promise<TrxRecord<WireTerms, TrxPayload>> {
 		if (sessionCode !== stash.sessionCode) {
@@ -167,7 +178,7 @@ export class TallynetConsensusAdapter implements ConsensusEngine {
 			this.log('tallynet consensus adapter: stash query/session code mismatch for session %s', stash.sessionCode)
 		}
 		try {
-			return await this.node.proceed({ plan, query: stash.query, payload })
+			return await this.node.proceed({ plan, query: stash.query, payload, linksRoot: linksRootValue })
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error)
 			throw new Error(`TallynetConsensusAdapter: proceed failed (payload not canonically encodable, or an invalid plan): ${message}`, { cause: error })

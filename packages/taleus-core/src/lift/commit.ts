@@ -18,7 +18,7 @@
  * method + threshold (`ConsensusMethod`, default `distinct-voter` 1/2). Each strand settles its edge
  * by verifying, with NO per-edge signature:
  *   - **(a)** a deciding majority of the record's voter set signed `C` (commit) / `NC` (void) over
- *     TallyNet's record digest (`recordDigest`, the canonical DAG-CBOR preimage); {@link verifyVoterMajority};
+ *     TallyNet's record digest (`recordDigest`, the canonical framed preimage); {@link verifyVoterMajority};
  *   - **(b)** the record's `topology.links[nonce]` contains this edge (the strand recomputes its own
  *     nonce from `sessionCode` + its `linkId`) with matching settlement terms; {@link edgeInRecord};
  *   - **(c)** host policy accepts the record's `liftContract` CID (`LiftContractPolicy.accepts`).
@@ -124,6 +124,13 @@ export interface RecordEdge {
 	units: string
 	date: string
 	expiry: string
+	/**
+	 * Per-leg salt (≥128 bits, base64url) that lets this edge's owning strand later disclose its own
+	 * `linksRoot` leaf. Minted by the originator (the consensus adapter in production, a deterministic
+	 * value in fixtures), carried on the record, and folded into `linksRoot` alongside the settlement
+	 * terms. Ignored by {@link edgeInRecord}, which matches on nonce + issuer/units/date/expiry.
+	 */
+	salt: string
 }
 
 /**
@@ -308,11 +315,12 @@ export function verifyVoterMajority(ev: VoterEvidence, decision: 'commit' | 'voi
 	return settlesUnder(ev.method, deciding.size, voters.length)
 }
 
-/** The distinct voter keys whose `type` signature verifies against the record digest (same hasher tallynet signs with). */
+/** The distinct voter keys whose `type` signature verifies against the record digest. */
 function verifiedVoterKeys(ev: VoterEvidence, type: 'C' | 'NC', voters: readonly DependentMember[]): Set<string> {
-	// A commit (`C`) binds the promise set; a void (`NC`) binds the immutable core alone (see tallynet's
-	// consensus/digest.ts). Use nobleHasher — the exact hasher tallynet signs with — or the bytes won't match.
-	const preimage = type === 'C' ? recordDigest('C', ev, ev.promises, nobleHasher) : recordDigest('NC', ev, undefined, nobleHasher)
+	// Post record-digest-cutover every face binds the SAME immutable core (votersRoot + linksRoot +
+	// codes/method/contract), differing only by `kind` — no promise set, no injected hasher (see tallynet's
+	// consensus/digest.ts). A `C` and an `NC` are distinct signed bytes only because `kind` differs.
+	const preimage = recordDigest(type, ev)
 	const voterKeys = new Set(voters.map((m) => m.address.key))
 	const counted = new Set<string>()
 	for (const sig of ev.commits) {
