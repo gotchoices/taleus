@@ -158,7 +158,7 @@ async function dbVotersRootFromColumn(db: Database, voterKeys: readonly string[]
 }
 
 /** The database `digest` over the exact preimage field list, each field bound with its natural affinity. */
-async function dbDigest(db: Database, fields: readonly (string | number)[]): Promise<string> {
+async function dbDigest(db: Database, fields: readonly (string | number | null)[]): Promise<string> {
 	const placeholders = fields.map(() => '?').join(', ')
 	const r = await row<{ d: string }>(db, `select digest(${placeholders}) as d`, fields as unknown[])
 	return r!.d
@@ -247,6 +247,25 @@ describe('digest parity: TallyNet off-database bytes equal the tally database', 
 			linksRoot: linksRootOf(sample.links),
 		})))
 		expect(driftedDigest).not.toBe(correctDigest)
+	})
+
+	it('an absent liftContract bound as SQL NULL yields a different digest than the empty-string sentinel (the schema must coalesce absent contracts to \'\')', async () => {
+		// recordDigest binds `liftContract ?? ''` (field 8), so an absent contract frames as TAG_TEXT('').
+		// liftContract is the ONE nullable preimage field; if 9.152's schema stores it nullable and passes
+		// the column straight into digest(...), an absent contract frames as TAG_NULL instead and every
+		// signature over such a record silently fails to verify. Pin that NULL != '' so 9.152 coalesces.
+		const sample = SAMPLES[0] // no liftContract → preimage field 8 is ''
+		const withEmpty = preimageFields(sample, 'C', votersRoot(sample.voterKeys), linksRootOf(sample.links))
+		const withNull = withEmpty.map((f, i) => (i === 8 ? null : f))
+		const [emptyDigest, nullDigest] = await Promise.all([dbDigest(db, withEmpty), dbDigest(db, withNull)])
+		expect(emptyDigest).toBe(toText(recordDigest('C', {
+			transactionCode: sample.transactionCode,
+			sessionCode: sample.sessionCode,
+			topology: { members: membersOf(sample), links: {} },
+			method: sample.method,
+			linksRoot: linksRootOf(sample.links),
+		})))
+		expect(nullDigest).not.toBe(emptyDigest)
 	})
 
 	it('each face signs distinct bytes (the kind is bound into the preimage)', () => {
