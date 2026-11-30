@@ -6,13 +6,14 @@
  * a per-screen `useColorScheme()` because `global/ui.md` makes it selectable.
  */
 import { useEffect, useState } from 'react'
-import { StatusBar, View } from 'react-native'
+import { Linking, StatusBar, View } from 'react-native'
 import { KeyboardProvider } from 'react-native-keyboard-controller'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 
 import { Loading } from './src/components'
 import { ErrorBoundary } from './src/components/ErrorBoundary'
 import { modelStarted, startModel } from './src/data/config'
+import { listenForNodeCodes } from './src/data/node-codes'
 import { useStoredPreferences } from './src/hooks/usePreferences'
 import { AppNavigator } from './src/navigation'
 import { HelpProvider } from './src/help'
@@ -52,6 +53,8 @@ function ModelGate({ children }: { children: React.ReactNode }): React.JSX.Eleme
 }
 
 function App(): React.JSX.Element {
+	// A node code opened from outside (the phone's camera, a tapped link) waits until Cadre takes it.
+	useEffect(() => listenForNodeCodes(Linking), [])
 	return (
 		<SafeAreaProvider>
 			{/* Keyboard tracking for `FormScroll`, on iOS and on every Android version. */}

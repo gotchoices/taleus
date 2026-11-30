@@ -740,7 +740,11 @@ Found during the 2026-11-29 regeneration and phone tests, roughly in order.
 - [ ] **Confirm before a binding act.** Paying and accepting an offer sign in one tap;
   `navigation.md` § Route options asks for an in-screen confirmation.
 - [ ] **Finish recovery**: the first-run "I have a recovery key" path (above), and `Scan` reading
-  node codes and recovery keys as well as invitations.
+  recovery keys as well. Node codes are done (2026-11-30): the add-a-node card has its own camera,
+  `Scan` sends a node code to Cadre, and on Android the phone's camera or a tapped `sereus-join:`
+  link opens Taleus (the scheme is registered, as Health does; cadre-client's node-code inbox holds
+  the code until Cadre shows it for approval). iOS scans in the app only: two apps registering one
+  scheme there pick an undefined winner.
 - [ ] **Delivery while backgrounded.** Strands hibernate as soon as the app leaves the foreground,
   so a partner's act waits until the phone is opened. Options: a grace period before hibernating; a
   local-notification library (also story 43's check-in reminder, deferred in `design/STATUS.md`); a

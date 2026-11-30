@@ -215,13 +215,13 @@ export function CreateInvitation({ navigation }: Props): React.JSX.Element {
 				) : null}
 			</Card>
 
-			<Field label={t('screens.create-invitation.good-for-label')}>
+			<Card title={t('screens.create-invitation.good-for-label')} icon="time-outline" help={{ concept: 'invitation-expiry' }}>
 				<Choices
 					options={goodFor.map(g => ({ key: String(g.days), label: t(g.labelKey) }))}
 					selected={String(days)}
 					onSelect={key => setDays(Number(key))}
 				/>
-			</Field>
+			</Card>
 
 			{failed ? <Text style={styles.error}>{failed}</Text> : null}
 			{/* Making one founds the tally's strand: seconds on a desktop, a minute or more on a

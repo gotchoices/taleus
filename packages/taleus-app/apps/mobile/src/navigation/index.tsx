@@ -1,5 +1,6 @@
 import Ionicons from '@react-native-vector-icons/ionicons'
-import { NavigationContainer, type Theme } from '@react-navigation/native'
+import { createNavigationContainerRef, NavigationContainer, type Theme } from '@react-navigation/native'
+import { useEffect } from 'react'
 import { createNativeStackNavigator } from '@react-navigation/native-stack'
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs'
 import { Image, StyleSheet, View } from 'react-native'
@@ -37,6 +38,7 @@ import { t } from '../i18n'
 import { useTokens, type as typography, type Tokens } from '../theme'
 import { isOnboarded, useSession } from '../session'
 import { Loading } from '../components'
+import { nodeCodes } from '../data/node-codes'
 import { linking } from './linking'
 import {
 	tabs,
@@ -258,10 +260,27 @@ function SettingsRoot(): React.JSX.Element {
 	)
 }
 
+/** The navigator, reachable from outside a screen: a node code opened from outside goes to Cadre. */
+const navigationRef = createNavigationContainerRef<TabParams & OnboardingParams>()
+
+/**
+ * A node code that arrived from outside the app (the phone's camera, a tapped link) opens Cadre,
+ * which shows what it says for approval. Only once the party exists: before that it waits.
+ */
+function useNodeCodeRouting(onboarded: boolean): void {
+	useEffect(() => {
+		if (!onboarded) return
+		return nodeCodes.pending.subscribe(code => {
+			if (code && navigationRef.isReady()) navigationRef.navigate('SettingsTab', { screen: 'Cadre', initial: false })
+		})
+	}, [onboarded])
+}
+
 export function AppNavigator(): React.JSX.Element {
 	const tokens = useTokens()
 	const session = useSession()
 	const onboarded = isOnboarded(session.party)
+	useNodeCodeRouting(onboarded && !session.initialising)
 
 	// Only before the first answer. A reload keeps the navigator mounted, so a
 	// link that changed the variant is not lost while the party is re-read.
@@ -281,7 +300,15 @@ export function AppNavigator(): React.JSX.Element {
 	}
 
 	return (
-		<NavigationContainer linking={linking} theme={navigationTheme(tokens)}>
+		<NavigationContainer
+			ref={navigationRef}
+			linking={linking}
+			theme={navigationTheme(tokens)}
+			// A code that arrived on a cold start waited for the navigator to be ready.
+			onReady={() => {
+				if (nodeCodes.pending.get()) navigationRef.navigate('SettingsTab', { screen: 'Cadre', initial: false })
+			}}
+		>
 			<Tabs.Navigator
 				screenOptions={({ route }) => ({
 					headerShown: false,

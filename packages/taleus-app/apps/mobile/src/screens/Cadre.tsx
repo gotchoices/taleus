@@ -1,8 +1,9 @@
 import Ionicons from '@react-native-vector-icons/ionicons'
-import { useCallback, useLayoutEffect, useState } from 'react'
+import { nodeCodeFromUrl } from '@serfab/cadre-client'
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 
-import { Action, Card, Chip, Explain, Failed, FormScroll, Input, Loading, Row, type IconName } from '../components'
+import { Action, Card, Chip, CodeCamera, Explain, Failed, FormScroll, Input, Loading, Row, type IconName } from '../components'
 import {
 	claimNode,
 	inspectNode,
@@ -17,6 +18,7 @@ import {
 	type RetirePlan,
 } from '../data/devices'
 import type { DataError } from '../data/types'
+import { nodeCodes } from '../data/node-codes'
 import { readSettings } from '../data/settings'
 import { useLoad } from '../hooks/useLoad'
 import { t } from '../i18n'
@@ -37,13 +39,25 @@ export function Cadre({ navigation }: Props): React.JSX.Element {
 	const { state, value, error, reload } = useLoad(useCallback(() => listDevices(), []))
 	// Whether private records reach the other cadrons yet: only once the engine keeps a portfolio.
 	const travels = useLoad(useCallback(() => readSettings(), [])).value?.travels ?? false
-	const [adding, setAdding] = useState(false)
+	// Adding a node: from the header's add (no code yet), or with a code that came from outside.
+	const [adding, setAdding] = useState<{ code?: string } | undefined>()
+
+	// A node code opened from outside the app (the phone's camera, a tapped link) is shown here for
+	// approval, never claimed on its own.
+	useEffect(
+		() =>
+			nodeCodes.pending.subscribe(waiting => {
+				const code = waiting ? nodeCodes.take() : null
+				if (code) setAdding({ code })
+			}),
+		[],
+	)
 
 	// A list that can be added to has its large add in the upper right (`global/ui.md`).
 	useLayoutEffect(() => {
 		navigation.setOptions({
 			headerRight: () => (
-				<Pressable onPress={() => setAdding(true)} accessibilityRole="button" accessibilityLabel={t('screens.cadre.add-node')} hitSlop={8}>
+				<Pressable onPress={() => setAdding({})} accessibilityRole="button" accessibilityLabel={t('screens.cadre.add-node')} hitSlop={8}>
 					<Ionicons name="add" size={32} color={tokens.accent} />
 				</Pressable>
 			),
@@ -93,6 +107,18 @@ export function Cadre({ navigation }: Props): React.JSX.Element {
 
 	return (
 		<FormScroll style={styles.screen} contentContainerStyle={styles.content}>
+			{/* Opened from the header's add or by a code from outside: first, where it is seen. */}
+			{adding ? (
+				<AddNode
+					key={adding.code ?? 'new'}
+					initialCode={adding.code}
+					onClose={() => setAdding(undefined)}
+					onAdded={() => {
+						setAdding(undefined)
+						reload()
+					}}
+				/>
+			) : null}
 			<Explain concept="cadre" label={t('screens.cadre.about')} />
 
 			<Card title={t('screens.cadre.cadrons')} icon="git-network-outline" help={{ concept: 'cadron' }}>
@@ -149,15 +175,6 @@ export function Cadre({ navigation }: Props): React.JSX.Element {
 				/>
 			</Card>
 
-			{adding ? (
-				<AddNode
-					onClose={() => setAdding(false)}
-					onAdded={() => {
-						setAdding(false)
-						reload()
-					}}
-				/>
-			) : null}
 
 			<Explain concept="node-elsewhere" label={t('screens.cadre.node-elsewhere')} />
 			<Explain concept="cadre-nothing-to-arrange" label={t('screens.cadre.nothing-to-arrange')} />
@@ -311,15 +328,43 @@ type Adding =
  * Story 14 step 5: a node is added by the code it shows, and joins only after the party approves
  * what that code says. A claim can take two minutes when no address answers.
  */
-function AddNode({ onAdded, onClose }: { onAdded(): void; onClose(): void }): React.JSX.Element {
+function AddNode({
+	initialCode,
+	onAdded,
+	onClose,
+}: {
+	initialCode?: string
+	onAdded(): void
+	onClose(): void
+}): React.JSX.Element {
 	const styles = useStyles(make)
-	const [adding, setAdding] = useState<Adding>({ step: 'code', code: '' })
+	const [adding, setAdding] = useState<Adding>({ step: 'code', code: initialCode ?? '' })
+	const [scanning, setScanning] = useState(false)
 
 	const inspect = async (code: string) => {
 		const preview = await inspectNode(code.trim())
 		setAdding(
 			preview.ok ? { step: 'preview', code: code.trim(), preview: preview.value } : { step: 'code', code, error: claimFailure(preview.error) },
 		)
+	}
+
+	// A code that arrived from outside goes straight to what it says.
+	useEffect(() => {
+		if (initialCode) void inspect(initialCode)
+		// Once, for the code this card was opened with; a new code opens a new card.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [])
+
+	// The camera reads the code itself, or a link that carries one.
+	const scanned = (value: string) => {
+		const code = nodeCodeFromUrl(value)
+		if (!code) {
+			setAdding({ step: 'code', code: '', error: t('screens.cadre.node-invalid') })
+			return
+		}
+		setScanning(false)
+		setAdding({ step: 'code', code })
+		void inspect(code)
 	}
 
 	const claim = async (code: string) => {
@@ -340,13 +385,19 @@ function AddNode({ onAdded, onClose }: { onAdded(): void; onClose(): void }): Re
 						label={t('screens.cadre.node-code')}
 						value={adding.code}
 						onChangeText={code => setAdding({ step: 'code', code })}
-						autoFocus
 						autoCapitalize="none"
 						autoCorrect={false}
 					/>
+					{scanning ? <CodeCamera active onCode={scanned} /> : null}
 					{adding.error ? <Text style={styles.warning}>{adding.error}</Text> : null}
 					<View style={styles.actions}>
 						<Action label={t('screens.cadre.cancel')} onPress={onClose} secondary />
+						<Action
+							label={t(scanning ? 'screens.cadre.node-scan-stop' : 'screens.cadre.node-scan')}
+							icon="qr-code-outline"
+							onPress={() => setScanning(!scanning)}
+							secondary
+						/>
 						<Action
 							label={t('screens.cadre.node-read')}
 							icon="search-outline"

@@ -38,6 +38,18 @@
             <data android:scheme="taleus" />
         </intent-filter>
 
+        <!-- Cadre node codes (sereus-join:1.…): a node waiting to be claimed shows one as a QR code
+             or link. Lets the phone's camera or a tapped link open it here; the app routes it to
+             Cadre and asks before claiming. When several Sereus apps register it, Android shows a
+             chooser. Android only: iOS picks an undefined app when two register one scheme, so iOS
+             scans in the app. -->
+        <intent-filter>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="sereus-join" />
+        </intent-filter>
+
         <!-- Universal links: https://sereus.org/taleus/invite/<token>. Inert
              until the apex .well-known/assetlinks.json carries this app, which
              is safe to ship — it falls back to the web page. -->
