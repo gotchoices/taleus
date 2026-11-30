@@ -19,7 +19,7 @@ A real tally network has two parts per participant: the **entity** (`taleus-core
 - `tallynet`, unchanged, for every entity.
 - The entity, behind one interface with two interchangeable implementations, chosen per run:
   - **real**: `taleus-core` with its tallies in an in-memory store, real lift policy and real schema checks. Each tally is one shared record both partners write to (an in-process stand-in for a Sereus two-member strand), so either partner can complete a lift on it and an absent partner finds it settled on return.
-  - **fast**: a deliberately dumbed-down entity (fixed capacity per tally, default policy, no store) for large networks. It declares which questions it can answer (route existence, capacity, discovery reach and cost) and refuses a scenario that needs more (trading, bad actors, deadbeats) rather than growing features to fit.
+  - **fast**: a deliberately dumbed-down entity (fixed capacity per tally, default policy, no store) for large networks. It declares which questions it can answer (route existence, capacity, discovery reach and cost, plus cooperative commit and network-conditions degradation on smaller networks) and refuses a scenario that needs more (trading, bad actors, deadbeats, non-default voting) rather than growing features to fit.
 
 **Simulated:**
 - building the population and its tallies (§ Population);

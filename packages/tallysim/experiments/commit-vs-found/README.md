@@ -9,38 +9,43 @@ This is the tallysim **consensus** tier's first checked-in result. Where `found-
 over it on compressed, deterministic time, moves money on commit, and records the outcome. The headline metric
 is **`pCommitGivenFound`** = P(commit | a route was found and a lift attempted) — the consensus complement of
 `found-vs-oracle`'s `pFoundGivenExists`. The three outcomes are **commit** (settled, balances moved), **void**
-(the lift was abandoned without committing — either a participant refused to promise, or a reachable voter cast
-`NC` at its deadline because the promise set never completed) and **pending** (the lift settled nowhere and
-still holds credit — the *dead-voter* case, where no voter could even reach a deadline vote). With the default
-self-voting originator these sweeps produce no permanent `pending`: a lost message to the payee voids the lift
-at the deadline rather than stranding it.
+(the lift was abandoned without committing — here, a reachable voter cast `NC` at its deadline because the
+promise set never completed) and **pending** (the lift settled nowhere and still holds credit — the *dead-voter*
+case, where no voter could even reach a deadline vote). With the default self-voting originator this sweep
+produces no permanent `pending`: a lost message to the payee voids the lift at the deadline rather than
+stranding it.
+
+**Scope: cooperative only.** This experiment runs on the **fast entity**, which declares no `bad-actors`
+capability — so it measures only *cooperative* degradation, where routes fail because the **network** drops
+messages, not because a participant misbehaves. The earlier **refuser sweep** (`consensus.refuserFraction` — the
+fraction of nodes that decline to promise, a `bad-actors` scenario) is now refused up front by the capability
+gate and moves to the real-entity ticket, `feat-tallysim-taleus-tier`, which will carry the hostile actors. What
+remains here is the one cooperative failure mode: dropped links.
 
 ## Specs (`specs/*.json`)
 
-Two committed consensus-sweep specs (`SimSweepSpec` files with a `consensus` block), each at one **fixed
-mid-degree topology** — `scale-free` (Barabási–Albert), `edgesPerNode = 3` (mean degree ≈ 6), **unlimited**
-capacity, 50 queries, `N = 100`, depth `D = 6`, seeds `[1, 2]` — so each sweep is one-dimensional and isolates
-a single failure mode:
+One committed consensus-sweep spec (a `SimSweepSpec` file with a `consensus` block) at one **fixed mid-degree
+topology** — `scale-free` (Barabási–Albert), `edgesPerNode = 3` (mean degree ≈ 6), **unlimited** capacity, 50
+queries, `N = 100`, depth `D = 6`, seeds `[1, 2]` — one-dimensional, isolating a single cooperative failure
+mode:
 
 | spec | varies | what fails | measures |
 |---|---|---|---|
-| `refuser-sweep` | `consensus.refuserFraction ∈ {0,.1,.2,.3,.4,.5}` | nodes that decline to promise (→ **void**, `refused-promise`) | `pCommitGivenFound`, `voidReasons.refused-promise` |
 | `drop-sweep` | `conditions.dropFraction ∈ {0,.1,.2,.3,.4,.5}` | dropped links (→ fewer routes **found**, and found routes **void at the deadline**) | `pCommitGivenFound`, `liftCount`, `voidReasons.voted-no-commit` |
 
 Unlimited capacity is deliberate: it keeps the swept failure mode clean of any capacity gating (every found
 route *could* settle on capacity grounds, so a non-commit is always a failure-injection effect, never a
-depleted tally). The `_note` field in each spec is a human comment; the runner ignores unknown keys.
+depleted tally). The `_note` field in the spec is a human comment; the runner ignores unknown keys.
 
-**Two dials, two seed streams.** `refuserFraction` is a **consensus-only** dial drawn from its own dedicated
-`consensusSeed` stream, independent of the network / workload / conditions streams — so raising it never shifts
-*which* routes discovery finds (confirmed below: `liftCount` stays flat at 50 across the whole refuser sweep).
-`dropFraction` lives in the shared `conditions` block and so degrades **both** phases through the one per-link
-condition map: a dropped link severs some discovery routes **and** drops the consensus record push across it.
-See [`../../docs/design.md`](../../docs/design.md) § *Failure injection in the consensus phase*.
+**A shared-conditions dial.** `dropFraction` lives in the shared `conditions` block and so degrades **both**
+phases through the one per-link condition map: a dropped link severs some discovery routes **and** drops the
+consensus record push across it. (The former refuser dial, by contrast, was a consensus-only `bad-actors` dial
+on its own `consensusSeed` stream; it moves to the real entity with the rest of the hostile scenarios.) See
+[`../../docs/design.md`](../../docs/design.md) § *Failure injection in the consensus phase*.
 
 ### The latency / code-TTL ceiling (read before adding latency)
 
-Both specs run with **instant** delivery (no `latency`), so settle time is 0 virtual ms and no code ever
+The spec runs with **instant** delivery (no `latency`), so settle time is 0 virtual ms and no code ever
 expires. If you add latency, keep it **well under the session/transaction code TTL of 600 000 ms** of virtual
 time (the `VirtualClock` starts at 0; the default minting TTL is `600_000` ms — see `tallynet`'s
 `InMemoryNetwork.buildLift`). A push delayed past a code's expiry makes verification reject the record, which
@@ -51,15 +56,14 @@ is safe; it is only pathological latencies that trip the ceiling.
 ## Regenerating
 
 ```
-./regenerate.sh          # rebuilds tallysim, runs both specs, writes out/ + commit-vs-found.jsonl
+./regenerate.sh          # rebuilds tallysim, runs the drop-sweep, writes out/ + commit-vs-found.jsonl
 ```
 
-It writes per-spec `out/<name>.jsonl` and `out/<name>.csv`, then concatenates the two JSON-lines files into
+It writes per-spec `out/<name>.jsonl` and `out/<name>.csv`, then copies the drop-sweep JSON-lines into
 **`commit-vs-found.jsonl`** — one self-describing artifact (every record carries its generator, capacity kind,
-swept coordinates and consensus metrics). The two sweeps are told apart in the combined file by which `params`
-key a record carries (`consensus.refuserFraction` vs `conditions.dropFraction`). The sweep is fully
-deterministic: `regenerate.sh` reproduces the committed output **byte-identically** (seeded network / workload
-/ conditions / refuser / identity streams). The whole grid runs in ≈ 2 minutes.
+swept coordinates and consensus metrics), each record keyed by its `conditions.dropFraction` coordinate. The
+sweep is fully deterministic: `regenerate.sh` reproduces the committed output **byte-identically** (seeded
+network / workload / conditions / identity streams). The grid runs in ≈ 1 minute.
 
 ## Keep the grid modest (cost ceiling)
 
@@ -68,23 +72,14 @@ found route *and* mints a fresh ed25519 transaction identity per node per query.
 per run and kept alive across queries (persistent nodes + ledger projection — see
 [`../../docs/design.md`](../../docs/design.md) § *The sequential consensus sweep runner*), so each lift still
 sees the previous commit's changed capacity without a per-query rebuild. So this grid is kept small on purpose:
-one entity count (`N = 100`), two seeds, 50 queries, six cells per sweep — ≈ 2 minutes total, comfortably
-agent-runnable (well under ~10 min). If you grow it, prefer more seeds or finer sweep steps at small `N` over
-large `N`.
+one entity count (`N = 100`), two seeds, 50 queries, six cells — ≈ 1 minute total, comfortably agent-runnable
+(well under ~10 min). If you grow it, prefer more seeds or finer sweep steps at small `N` over large `N`.
 
 ## Finding
 
-Recorded in [`../../docs/design.md`](../../docs/design.md) § Consensus simulation. In short, both failure modes
-drive `pCommitGivenFound` down, but by **different routes through the metrics** (values averaged over seeds
-`[1, 2]`):
-
-- **Refusers void found routes — and the fall is faster than the refuser fraction.** Discovery is untouched
-  (`liftCount` = 50 at every point, confirming the independent seed stream), but `pCommitGivenFound` drops
-  `1.00 → 0.66 → 0.50 → 0.27 → 0.17 → 0.05` as 0 → 50 % of nodes refuse. It falls faster than linear because a
-  refuser **anywhere** on a multi-hop route voids the whole lift, so a lift's survival compounds roughly as
-  `(1 − fraction)^(route length)` — even 10 % refusers cost a third of all commits. **Every** non-commit is a
-  clean `void` with reason `refused-promise` (no stalls, no expiries): a refusal is detected and the lift is
-  abandoned in good order.
+Recorded in [`../../docs/design.md`](../../docs/design.md) § Consensus simulation. In short, the cooperative
+dropped-link failure mode drives `pCommitGivenFound` down by **two routes through the metrics at once** (values
+averaged over seeds `[1, 2]`):
 
 - **Dropped links cost twice: fewer routes found, and found routes void at the deadline.** As `dropFraction`
   climbs, `liftCount` (routes found) falls `50 → 49.5 → 48.5 → 45 → 38.5 → 33.5` (discovery loses relays), and
@@ -102,11 +97,14 @@ drive `pCommitGivenFound` down, but by **different routes through the metrics** 
   ≈ 605 000 virtual ms) before releasing.
 
 The headline for Taleus: a found route is **not** a committed payment. A cooperative, reliable network commits
-every route it finds (`pCommitGivenFound` = 1 at zero failure injection, the correctness floor), but the two
-failure modes fail *differently*. Refusing nodes abandon a lift *cleanly and promptly* (`void`,
-`refused-promise`). A dropped edge to the payee leaves the promise set incomplete, but because the self-voting
-originator is always a reachable voter, the lift **voids itself at its deadline** (`voted-no-commit`) rather than
-hanging — credit is freed, just late. A lift stays *permanently* `pending` only when the needed **voter** is
-also cut off (the dead-voter case), which this self-voting sweep never hits. The self-*re-routing* that would let
-a dropped-target lift **commit** instead of deadline-voiding (choosing an alternate path to the evidence when the
-direct one is dark) is the still-deferred `tallynet-propagation-timeouts` work.
+every route it finds (`pCommitGivenFound` = 1 at zero failure injection, the correctness floor), but a dropped
+edge to the payee leaves the promise set incomplete; because the self-voting originator is always a reachable
+voter, the lift **voids itself at its deadline** (`voted-no-commit`) rather than hanging — credit is freed, just
+late. A lift stays *permanently* `pending` only when the needed **voter** is also cut off (the dead-voter case),
+which this self-voting sweep never hits. The self-*re-routing* that would let a dropped-target lift **commit**
+instead of deadline-voiding (choosing an alternate path to the evidence when the direct one is dark) is the
+still-deferred `tallynet-propagation-timeouts` work. The hostile counterpart — nodes that *refuse* to promise,
+voiding a found route cleanly with `refused-promise` — moves to the real-entity ticket,
+`feat-tallysim-taleus-tier`.
+</content>
+</invoke>

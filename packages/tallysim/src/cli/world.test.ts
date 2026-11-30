@@ -185,14 +185,48 @@ describe('runScript', () => {
 		expect(steps[1].result.error).toMatch(/unknown command: discovr/)
 	})
 
-	it('an injected refuse on the taken route flips the outcome to void, deterministically byte-identical across runs', async () => {
+	it('refuses an injected refuse fault up front through the CLI (ok:false naming fast + bad-actors), stopping the run', async () => {
+		// `refuse` needs `bad-actors`, which the fast entity no longer declares, so `injectFault` refuses at inject
+		// time. Through the CLI that surfaces as an ok:false step and runScript fails fast — proceed/query/save never
+		// run. The end-to-end `refused-promise` void this used to assert moves to the real entity (feat-tallysim-taleus-tier).
 		const faulted = script([{ cmd: 'injectFault', target: { entity: 1 }, kind: 'refuse', fromTime: 0 }])
+		const steps = await runScript(new World(VERSIONS), faulted, inMemoryIo().io)
+
+		const inject = steps.find((step) => step.result.cmd === 'injectFault')
+		expect(inject?.result.ok).toBe(false)
+		expect(inject?.result.error).toMatch(/fast/)
+		expect(inject?.result.error).toMatch(/bad-actors/)
+		expect(inject?.result.error).toMatch(/refuse fault/)
+		// Fails fast at the refusal: load, startPayment, discover, injectFault(fail) — nothing after it dispatched.
+		expect(steps.some((step) => step.result.cmd === 'proceed')).toBe(false)
+		expect(steps.some((step) => step.result.cmd === 'save')).toBe(false)
+	})
+
+	it('an injected cut-link on the taken final hop flips the outcome to void, deterministically byte-identical across runs', async () => {
+		// A line 0–1–2–3 (tallies 0,1,2); 0→3 routes only through 1 and 2. cut-link on tally 2 (the final hop to
+		// payee 3) keeps the route FOUND — discovery resolves it as a peer-match terminus — but the commit push then
+		// crosses the dark link and is lost, so the lift deadline-voids (voted-no-commit). A kept network-conditions
+		// fault the fast entity runs; the old `refuse` variant moves to the real entity (feat-tallysim-taleus-tier).
+		const line = (): SerializedNetwork => ({
+			entityCount: 4,
+			tallies: [tally(0, 1), tally(1, 2), tally(2, 3)],
+			meta: { generator: 'test', params: {}, seed: 0, formatVersion: 1 },
+		})
+		const faulted: ScriptCommand[] = [
+			{ cmd: 'load', network: line() },
+			{ cmd: 'startPayment', from: 0, to: 3, amount: 10, depth: 6 },
+			{ cmd: 'discover' },
+			{ cmd: 'injectFault', target: { tally: 2 }, kind: 'cut-link', fromTime: 0 },
+			{ cmd: 'proceed', planIndex: 0 },
+			{ cmd: 'query', what: 'payment' },
+			{ cmd: 'save', what: 'trace' },
+		]
 
 		const first = await runScript(new World(VERSIONS), faulted, inMemoryIo().io)
 		expect(first.every((step) => step.result.ok)).toBe(true)
 		const answer = paymentAnswer(first)
 		expect(answer.outcome).toBe('void')
-		expect(answer.reason).toBe('refused-promise')
+		expect(answer.reason).toBe('voted-no-commit')
 
 		// Re-run the whole script in a fresh World: the deterministic simulator reproduces identical saved bytes.
 		const second = await runScript(new World(VERSIONS), faulted, inMemoryIo().io)

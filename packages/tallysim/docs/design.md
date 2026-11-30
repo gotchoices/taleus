@@ -553,26 +553,52 @@ and returns an `EntityPopulation` — the discovery `hooks`, the optional `conse
 entity modules are **observer/setup** under the isolation guard; the runtime ports they return delegate to the
 node-local producers (`terms.ts`'s capacity hooks, `identity.ts`'s signer), so no node decision is inlined.
 
-Today the only implementation is the **fast** entity (`fast-entity.ts`), which reproduces the pre-interface
-wiring exactly — it owns the discovery/consensus port construction (`consensusHooks` / `consensusPorts`, lifted
-out of `harness.ts`) and backs the store with a plain in-memory map. Each implementation declares the
-`EntityCapability` set it can answer (route-existence, capacity, consensus-commit, bad-actors, …); the fast
-entity cannot answer `deadbeat` (needs the real recovery loop) or `trading` (needs a long-run balance model).
-Reshaping the fast entity into the deliberately-simple stand-in is `tallysim-fast-entity`; the real
-`taleus-core` entity is `feat-tallysim-taleus-tier`.
+Today the only implementation is the **fast** entity (`fast-entity.ts`): the deliberately-simple stand-in. It
+owns the discovery/consensus port construction (`consensusHooks` / `consensusPorts`, lifted out of `harness.ts`)
+and backs the store with a plain in-memory map. Each implementation declares the `EntityCapability` set it can
+answer; the fast entity declares only what it honestly answers — `route-existence`, `capacity`,
+`discovery-reach`, `discovery-cost`, `consensus-commit` (cooperative sign-and-settle) and `network-conditions`
+(sleeping / late / dropped-link degradation). It does **not** declare `bad-actors` (hostile resource ports),
+`voter-nomination` (nominated / non-default voter policy), `deadbeat` (needs the real recovery loop) or
+`trading` (needs a long-run balance model). Shaping it to this honest set is `tallysim-fast-entity`; the real
+`taleus-core` entity that carries the refused scenarios is `feat-tallysim-taleus-tier`.
+
+Because it books only cooperative commits, the fast store is simplified to match: `ledger.ts`'s `bookInto`
+decrements directed capacity along every hop of a fully-cooperative route — the sole shape its declared set can
+produce (a partial commit, where a `commit` outcome leaves some member un-committed, arises only from a hostile
+non-relayer-with-contact-points case, which the dropped `bad-actors` capability now refuses up front) — and
+**throws loudly** if ever handed a partial, rather than silently booking a subset. The `TallyStore.book`
+interface keeps its `committed` parameter so the real entity implements the partial-aware per-hop booking without
+interface churn.
 
 **Capability gate.** Before a run builds any node, the simulator checks that the chosen entity can answer every
 question the scenario asks. `src/world/capability.ts` is the one place this mapping lives: `requiredCapabilities`
 reads the plain scenario data and returns the capability set it needs (`route-existence` + `capacity` always;
 `consensus-commit` when a `consensus` block is present; `network-conditions` when a run makes nodes sleep, answer
 late, or links drop; `bad-actors` when `consensus` injects refusers, non-relayers, silent-after-promise nodes, or
-stacked voters; the opt-in `discovery-reach` / `discovery-cost` metrics when a workload names them). The World and
-both sweep runners refuse up front — before `buildSimNetwork` — naming the entity, every missing capability, and
-the knob that needed each. A World's injected faults map through the same source of truth (`capabilitiesForFaults`:
-behaviour faults need `bad-actors`, link faults need `network-conditions`). The fast entity declares every
-capability a `SimScenario` or World fault can express, so today the gate only ever refuses a `deadbeat` or
-`trading` scenario (neither has a scenario knob yet; both are reached through the real entity or a future fault
-kind) — the refusal branch is exercised by the unit tests, not yet end-to-end.
+stacked voters; `voter-nomination` when `consensus` nominates a non-self voter set (`voterNomination` ≠ `'self'`)
+or overrides the consensus threshold (a `consensusMethod` block); the opt-in `discovery-reach` / `discovery-cost`
+metrics when a workload names them). The World and both sweep runners refuse up front — before `buildSimNetwork`
+— naming the entity, every missing capability, and the knob that needed each. A World's injected faults map
+through the same source of truth (`capabilitiesForFaults`: behaviour faults need `bad-actors`, link faults need
+`network-conditions`). Because the fast entity no longer declares `bad-actors` or `voter-nomination`, the gate
+now refuses those scenarios **end-to-end on the fast entity, not merely in unit tests**: every bad-actors sweep
+(refuser / non-relayer / silent-after-promise / stacked-voter) and bad-actors World fault (`refuse` / `vote-void`
+/ `non-relay`), and every voter-nomination scenario, is refused before any node is built. `deadbeat` and
+`trading` are refused the same way (neither has a scenario knob yet; both are reached through the real entity or
+a future fault kind).
+
+> **Note to the `feat-tallysim-taleus-tier` (9.4) planner.** The `tallysim-fast-entity` ticket did **not** delete
+> the hand-driven protocol-defence tests (forgery rejection, equivocation detection, junk-commit pool caps, the
+> recovery loop, non-relayer stranding, multi-voter / nominated-referee folding) — those are white-box `tallynet`
+> tests driven through `buildSimNetwork`, which bypasses the capability gate, so they run identically no matter
+> which entity backs the store and they stay. What 9.4 re-enables **against the real entity** is: (a) the
+> `consensus-runner.test.ts` bad-actor **sweep** tests and the commit-vs-found **refuser sweep** (refuser /
+> non-relayer / stacked-voter metric aggregation — `recoveredTotal`, `cooperatingCompletion`, `voidReasons`);
+> (b) the `world/fault.test.ts` and `cli/world.test.ts` `refuse` / `non-relay` / `vote-void` **end-to-end fault**
+> tests (a `refused-promise` void, non-relay recovery via contact points, a voted-no-commit by a gated
+> self-voter); and (c) the `deadbeat` scenario and the partial-commit-via-shared-record balance assertion. 9.4
+> need only add the real entity plus these — it does not re-create the protocol-defence suite.
 
 > **Deferred:** `buildSimNetwork` still takes a `ConsensusConfig` and calls the fast-entity-owned
 > `consensusHooks` / `consensusPorts`, rather than taking `hooks` + `consensusPorts` from an `EntityPopulation`
@@ -1273,44 +1299,44 @@ pinned byte-identical discovery sweep untouched; extracting a common module is t
 
 `experiments/commit-vs-found/` is this tier's first checked-in result, the consensus counterpart to the
 discovery tier's § *Found vs. oracle*. It asks **of the routes the protocol finds, how many commit, and why do
-the rest fail**, over two one-dimensional sweeps at one fixed mid-degree topology (`scale-free`,
+the rest fail**, over one one-dimensional *cooperative* sweep at one fixed mid-degree topology (`scale-free`,
 `edgesPerNode = 3`, mean degree ≈ 6, **unlimited** capacity so a non-commit is always a failure-injection
 effect, never a depleted tally), 50 queries, seeds `[1, 2]`, consensus enabled. The headline is
 `pCommitGivenFound`. `regenerate.sh` reproduces the committed `out/*.{jsonl,csv}` and the combined
-`commit-vs-found.jsonl` byte-identically and runs in ≈ 2 minutes.
+`commit-vs-found.jsonl` byte-identically and runs in ≈ 1 minute.
 
-**What the data shows** (averaged over seeds).
+It runs on the **fast entity**, which declares no `bad-actors` — so the experiment measures only *cooperative*
+degradation (the network drops messages), not misbehaving participants. The earlier **refuser sweep**
+(`consensus.refuserFraction`, a `bad-actors` dial) is now refused by the capability gate and moves to the
+real-entity ticket `feat-tallysim-taleus-tier`, where it belongs with the rest of the hostile scenarios; its
+finding — refusers void found routes faster than linearly, `pCommitGivenFound` falling `1.00 → 0.05` across
+0–50 % refusers, every non-commit a clean `refused-promise` void — is recorded there when that ticket lands.
 
-1. **Refusers void found routes, faster than linearly.** Sweeping `consensus.refuserFraction ∈ {0..0.5}` (its
-   own seed stream, so discovery is untouched — `liftCount` holds at 50), `pCommitGivenFound` falls
-   `1.00 → 0.66 → 0.50 → 0.27 → 0.17 → 0.05`. A refuser *anywhere* on a route voids the whole lift, so survival
-   compounds ≈ `(1 − fraction)^(route length)` — 10 % refusers already cost a third of commits. Every non-commit
-   is a clean `void` (`refused-promise`); a refusal is detected and the lift abandoned in order.
-
-2. **Dropped links cost twice — fewer routes found, and found routes void at the deadline.** Sweeping
-   `conditions.dropFraction ∈ {0..0.5}` (the shared conditions map, degrading both phases), routes found fall
-   `50 → 33.5` (discovery loses relays), and among those still found a growing share fail to settle: `void`s
-   rise `0 → 15.5` while `pCommitGivenFound` falls `1.00 → 0.54`. The mechanism is the sleeping/dropped-target
-   asymmetry (§ *Failure injection in the consensus phase*): discovery peer-matches a dark terminus and still
-   finds the route, but the consensus push over the dropped link is lost, so the payee never promises and the
-   promise set never completes. The default voter is the **self-voting originator** (`voterNomination: 'self'`),
-   which is always reachable — so instead of stranding the lift as permanent `pending`, its reachable voter casts
-   `NC` on the incomplete set at its own deadline (§ *Failure injection*, *Incomplete-set deadline void*) and the
-   lift reads `void` (reason `voted-no-commit`), releasing every held promise. Every non-commit here is therefore
-   a **deadline void that recovers** (`recoveredTotal` tracks `voidCount`, `permanentlyPendingCount` stays 0), not
-   a stall: `voidReasons.voted-no-commit` carries them all, with no `refused-promise` and no `pending`. The cost
-   is time, not a permanent strand — each such lift holds its credit until the code's 600 000 ms TTL deadline
-   fires (`timeToSettleMs` maxes at ≈ 605 000 virtual ms) before voiding.
+**What the data shows** (averaged over seeds): **dropped links cost twice — fewer routes found, and found routes
+void at the deadline.** Sweeping `conditions.dropFraction ∈ {0..0.5}` (the shared conditions map, degrading both
+phases), routes found fall `50 → 33.5` (discovery loses relays), and among those still found a growing share
+fail to settle: `void`s rise `0 → 15.5` while `pCommitGivenFound` falls `1.00 → 0.54`. The mechanism is the
+sleeping/dropped-target asymmetry (§ *Failure injection in the consensus phase*): discovery peer-matches a dark
+terminus and still finds the route, but the consensus push over the dropped link is lost, so the payee never
+promises and the promise set never completes. The default voter is the **self-voting originator**
+(`voterNomination: 'self'`), which is always reachable — so instead of stranding the lift as permanent
+`pending`, its reachable voter casts `NC` on the incomplete set at its own deadline (§ *Failure injection*,
+*Incomplete-set deadline void*) and the lift reads `void` (reason `voted-no-commit`), releasing every held
+promise. Every non-commit here is therefore a **deadline void that recovers** (`recoveredTotal` tracks
+`voidCount`, `permanentlyPendingCount` stays 0), not a stall: `voidReasons.voted-no-commit` carries them all,
+with no `refused-promise` and no `pending`. The cost is time, not a permanent strand — each such lift holds its
+credit until the code's 600 000 ms TTL deadline fires (`timeToSettleMs` maxes at ≈ 605 000 virtual ms) before
+voiding.
 
 The headline for Taleus: **a found route is not a committed payment** — a cooperative, reliable network commits
-every route it finds (the correctness floor, `pCommitGivenFound = 1`), but the two failure modes fail
-*differently*. Refusing nodes abandon a lift *cleanly and promptly* (`void`, `refused-promise`). A dropped edge
-to the payee leaves the promise set incomplete, but because the self-voting originator is always a reachable
-voter, the lift **voids itself at its deadline** (`voted-no-commit`) rather than hanging — credit is freed, just
-late. A lift stays *permanently* `pending` only when the needed **voter** (not merely a participant) is also cut
-off — the dead-voter case, which this self-voting sweep never hits (`permanentlyPendingCount` = 0 throughout).
-What would still improve the dropped-edge outcome is self-*re-routing* around the dark link so the lift commits
-instead of deadline-voiding — the deferred `tallynet-propagation-timeouts` work.
+every route it finds (the correctness floor, `pCommitGivenFound = 1`), but a dropped edge to the payee leaves
+the promise set incomplete; because the self-voting originator is always a reachable voter, the lift **voids
+itself at its deadline** (`voted-no-commit`) rather than hanging — credit is freed, just late. A lift stays
+*permanently* `pending` only when the needed **voter** (not merely a participant) is also cut off — the
+dead-voter case, which this self-voting sweep never hits (`permanentlyPendingCount` = 0 throughout). What would
+still improve the dropped-edge outcome is self-*re-routing* around the dark link so the lift commits instead of
+deadline-voiding — the deferred `tallynet-propagation-timeouts` work. The hostile counterpart — refusing nodes
+that abandon a lift cleanly and promptly (`refused-promise`) — moves with the refuser sweep to the real entity.
 
 ## Trace & replay format
 
