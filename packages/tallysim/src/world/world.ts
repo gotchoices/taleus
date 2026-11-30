@@ -53,7 +53,7 @@ import { analyzeLift } from '../sim/consensus-metrics.js'
 import { analyzeQuery } from '../sim/protocol-metrics.js'
 import { makeTraceWriter } from '../sim/trace-writer.js'
 import { materializeNetwork } from '../workload.js'
-import { capabilitiesForFaults, capabilityRefusal, missingCapabilities, requiredCapabilityReasons } from './capability.js'
+import { capabilitiesForFaults, scenarioRefusal } from './capability.js'
 import type { Command, CommandLogEntry, CommandResult, FaultKind, FaultTarget, Issuer, WorldSnapshot } from './command.js'
 import { type Fault, type FaultWiring, installFaults, isTallyTargetedKind, mergeFaultWiring } from './fault.js'
 import { summarizePlans } from './plans.js'
@@ -263,9 +263,7 @@ export class World {
 		// question this scenario (or an injected fault) needs. Inert with the fast entity today (it declares
 		// every capability a World scenario / fault can require); the single-source-of-truth plumbing a narrower
 		// or real entity relies on. Names the entity + every missing capability + the knob that needed it.
-		const entity = resolveEntity()
-		const reasons = [...requiredCapabilityReasons(this.scenario()), ...capabilitiesForFaults(this.faults)]
-		const refusal = capabilityRefusal(entity.name, missingCapabilities(entity, reasons))
+		const refusal = scenarioRefusal(resolveEntity(), this.scenario(), capabilitiesForFaults(this.faults))
 		if (refusal !== undefined) {
 			return fail(refusal)
 		}

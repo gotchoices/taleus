@@ -161,12 +161,21 @@ function describeCount(n: number): string {
 }
 
 /**
- * The throwing front door the sweep runners call: throw {@link capabilityRefusal} as an `Error` when `entity`
+ * The refusal message when `entity` cannot run `scenario` (optionally with `extra` reasons, e.g. a World's
+ * faults), or `undefined` when runnable. The one composition of {reasons → gap → message}; both the throwing
+ * front door ({@link assertScenarioRunnable}, for the sweep runners) and the World's `fail(...)` path use it.
+ */
+export function scenarioRefusal(entity: SimEntity, scenario: SimScenario, extra: readonly RequiredCapability[] = []): string | undefined {
+	const reasons = [...requiredCapabilityReasons(scenario), ...extra]
+	return capabilityRefusal(entity.name, missingCapabilities(entity, reasons))
+}
+
+/**
+ * The throwing front door the sweep runners call: throw {@link scenarioRefusal} as an `Error` when `entity`
  * cannot run `scenario` (optionally with `extra` reasons, e.g. a World's faults). A no-op when runnable.
  */
 export function assertScenarioRunnable(entity: SimEntity, scenario: SimScenario, extra: readonly RequiredCapability[] = []): void {
-	const reasons = [...requiredCapabilityReasons(scenario), ...extra]
-	const refusal = capabilityRefusal(entity.name, missingCapabilities(entity, reasons))
+	const refusal = scenarioRefusal(entity, scenario, extra)
 	if (refusal !== undefined) {
 		throw new Error(refusal)
 	}

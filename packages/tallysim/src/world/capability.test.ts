@@ -23,6 +23,7 @@ import {
 	missingCapabilities,
 	requiredCapabilities,
 	requiredCapabilityReasons,
+	scenarioRefusal,
 } from './capability.js'
 
 /** A cheap valid network source (never materialised by the gate — it reads only workload/conditions/consensus). */
@@ -162,6 +163,16 @@ describe('missingCapabilities + capabilityRefusal — the gap logic and message 
 	it('assertScenarioRunnable honours extra reasons (e.g. a World fault)', () => {
 		const extra = capabilitiesForFaults([{ kind: 'refuse' }])
 		expect(() => assertScenarioRunnable(narrow, scenario(), extra)).toThrow(/bad-actors/)
+	})
+
+	it('scenarioRefusal (the non-throwing World path) folds scenario + fault reasons into one message', () => {
+		// The exact composition World uses: an in-scope scenario plus a bad-actor fault → one refusal for the stub.
+		const refusal = scenarioRefusal(narrow, scenario(), capabilitiesForFaults([{ kind: 'offline' }]))
+		expect(refusal).toContain('narrow')
+		expect(refusal).toContain('network-conditions')
+		expect(refusal).toContain('offline fault')
+		// Runnable (no extra reasons) → undefined, so World's `fail(...)` branch is skipped.
+		expect(scenarioRefusal(narrow, scenario())).toBeUndefined()
 	})
 })
 
