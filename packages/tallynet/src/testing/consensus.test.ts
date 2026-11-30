@@ -630,13 +630,16 @@ describe('consensus end to end — adversarial signatures cannot flip a route', 
 	})
 })
 
-describe('consensus end to end — a forged commit cannot shadow a genuine vote (pre-promise pool)', () => {
+describe('consensus end to end — a forged or early commit cannot shadow a genuine vote (verify-on-arrival)', () => {
 	// An observer X (NOT a member, so it only merges + classifies, never acts) receives a commit-phase
 	// signature BEFORE the promise phase completes — the window the forged-commit-shadows-vote defect lived
-	// in. The fix holds every unverifiable commit in a durable side pool until the promise set is complete,
-	// so a forged (or honestly out-of-order) commit can neither block nor silence the genuine one. R is the
-	// SOLE voter: a silenced vote would leave the route at `pending` (no majority), so `commit` proves it
-	// survived. (Keep the post-commit equivocation test above too — this block exercises the pre-promise path.)
+	// in. Post record-digest-cutover every face — `C` included — binds only the immutable core and NO promise
+	// set, so a commit VERIFIES THE INSTANT IT ARRIVES (exactly as an `NC` already did); the old durable side
+	// pool is retired/inert. A forged commit therefore fails verification on arrival and is dropped `forged`; a
+	// genuine early commit promotes on arrival but still cannot *settle* until the promise phase completes
+	// (`getRecordState` gates commit settlement behind `promisePhaseComplete`). Either way it can neither block
+	// nor silence the genuine vote. R is the SOLE voter: a silenced vote would leave the route at `pending` (no
+	// majority), so `commit` proves it survived. (Keep the post-commit equivocation test above too.)
 	const seed = 'pool'
 	const graph = makeGraph(['A', 'B', 'R', 'X'], [['ab', 'A', 'B']])
 	const members: LiftMemberSpec[] = [
@@ -658,13 +661,14 @@ describe('consensus end to end — a forged commit cannot shadow a genuine vote 
 		const genuineC = await signRecord(makeSigner(seed, 'R'), 'C', complete)
 		const garbage = corrupt(genuineC)
 
-		// Delivery 1: the garbage commit arrives with no promises → X pools it (cannot verify it yet).
+		// Delivery 1: the garbage commit arrives with no promises → it is verified on arrival (a C now binds no
+		// promise set), fails, and is dropped `forged`; nothing counts.
 		await net.consensusNode('X').update({ ...record, promises: [], commits: [garbage] })
 		await net.clock.runUntilIdle()
 		expect(await net.consensusNode('X').outcome(tx)).toBe('pending') // nothing counted yet
 
-		// Delivery 2: the promises complete and the genuine vote arrives → the garbage drains (forged), the
-		// genuine C verifies and counts → commit. (Under the old code this read `pending`, reject `changed`.)
+		// Delivery 2: the promises complete and the genuine vote arrives → the genuine C verifies and counts →
+		// commit. The garbage was already dropped `forged` on arrival. (Under the old code this read `pending`.)
 		await net.consensusNode('X').update({ ...complete, commits: [genuineC] })
 		await net.clock.runUntilIdle()
 
@@ -698,19 +702,20 @@ describe('consensus end to end — a forged commit cannot shadow a genuine vote 
 		expect(net.deliveryErrors).toEqual([])
 	})
 
-	it('an honest out-of-order early commit is pooled, then counts once the promises complete', async () => {
+	it('an honest out-of-order early commit promotes on arrival, then counts once the promises complete', async () => {
 		const { net, traces } = makeNet({ graph, seed })
 		const { record, transactionCode: tx } = net.buildLift({ members, route: ['A', 'B'], payload: PAYLOAD })
 		const complete = await completeOf(record)
 		const genuineC = await signRecord(makeSigner(seed, 'R'), 'C', complete)
 		const aliceP = complete.promises[0] // A's promise only — the set is still incomplete without B's
 
-		// Delivery 1: R's GENUINE commit, but only one promise present → pooled (cannot verify it yet).
+		// Delivery 1: R's GENUINE commit with only one promise present → it VERIFIES and promotes on arrival (a
+		// C binds no promise set), but the promise phase is incomplete so settlement is gated → still `pending`.
 		await net.consensusNode('X').update({ ...record, promises: [aliceP], commits: [genuineC] })
 		expect(await net.consensusNode('X').outcome(tx)).toBe('pending')
 
-		// Delivery 2: the completing promises only — NOT re-carrying the commit → the pooled commit drains,
-		// verifies, and counts.
+		// Delivery 2: the completing promises only — NOT re-carrying the commit → the already-promoted commit
+		// now settles once the promise phase is complete.
 		await net.consensusNode('X').update({ ...complete, commits: [] })
 		await net.clock.runUntilIdle()
 
@@ -719,17 +724,18 @@ describe('consensus end to end — a forged commit cannot shadow a genuine vote 
 		expect(net.deliveryErrors).toEqual([])
 	})
 
-	it('a genuine equivocation pre-promise: the NC promotes on arrival and voids; the pooled C collides on drain', async () => {
-		// Both genuine faces arrive pre-promise, the `C` first in the array — but the two faces are judged
-		// differently. A `C` binds the (still-incomplete) promise set, so it cannot verify yet and waits in the
-		// pool; an `NC` binds only the immutable core (see digest.ts), so it promotes on arrival. R is the SOLE
-		// voter, so its promoted `NC` is a void majority the instant it lands — X reads `void` after delivery 1,
-		// with the promise phase still incomplete. On delivery 2 the promises complete and the pooled `C` drains,
-		// collides with the already-authoritative `NC` (equivocation, both faces kept as proof), and is dropped;
-		// the void (the earliest *authoritative* face) stands. This reverses the old "earliest pooled face wins".
-		// This test PINS the legacy 'first-vote' rule on purpose, to keep one explicit end-to-end check of the
-		// opposite-face-rejected behaviour alive. Under the 'neither' default the pooled C would instead be kept
-		// and R excluded (that convergence is covered by the participant-level tests).
+	it('a genuine equivocation pre-promise under first-vote: the first-arriving face wins the slot', async () => {
+		// Both genuine faces arrive pre-promise, the `C` first in the array. Post record-digest-cutover BOTH
+		// faces bind only the immutable core (no promise set — see digest.ts), so BOTH verify on arrival — the
+		// `C` is no longer pooled. Under the legacy `'first-vote'` rule the first verified face (the `C`) takes
+		// the slot and the opposite `NC` is rejected `equivocation` on arrival (both kept as proof). R is the
+		// SOLE voter, but a commit cannot *settle* until the promise phase completes, so X reads `pending` after
+		// delivery 1 (not `void` — the old model pooled the `C` and let the `NC` void first). On delivery 2 the
+		// promises complete and the authoritative `C` settles → `commit`. This REVERSES the old "earliest pooled
+		// face wins (void)" outcome: whichever genuine face is delivered first now wins under `'first-vote'`.
+		// This test PINS the legacy `'first-vote'` rule on purpose, to keep one explicit end-to-end check of the
+		// opposite-face-rejected behaviour alive. Under the `'neither'` default both faces would be kept and R
+		// excluded from the tally (that convergence is covered by the participant-level tests).
 		const { net, traces } = makeNet({ graph, seed })
 		const { record, transactionCode: tx } = net.buildLift({
 			members,
@@ -742,32 +748,37 @@ describe('consensus end to end — a forged commit cannot shadow a genuine vote 
 		const refVoid = await signRecord(makeSigner(seed, 'R'), 'NC', complete)
 
 		await net.consensusNode('X').update({ ...record, promises: [], commits: [refCommit, refVoid] })
-		expect(await net.consensusNode('X').outcome(tx)).toBe('void') // the promoted NC settles the sole-voter route at once
+		expect(await net.consensusNode('X').outcome(tx)).toBe('pending') // the C promoted but cannot settle pre-promise
 		await net.consensusNode('X').update({ ...complete, commits: [] })
 		await net.clock.runUntilIdle()
 
-		expect(rejectReasons(traces)).toContain('equivocation') // the pooled C collides with the NC on drain
-		expect(await net.consensusNode('X').outcome(tx)).toBe('void') // the void (earliest authoritative face) stands
+		expect(rejectReasons(traces)).toContain('equivocation') // the opposite NC was rejected on arrival
+		expect(await net.consensusNode('X').outcome(tx)).toBe('commit') // the first-arriving face (the C) settles
 		const stored = await net.consensusStoreOf('X').getRecord(tx)
-		expect(stored!.commits.map((signature) => signature.type)).toEqual(['NC']) // only the void holds the slot
+		expect(stored!.commits.map((signature) => signature.type)).toEqual(['C']) // only the commit holds the slot
 		expect(await net.consensusStoreOf('X').getProof(tx, net.memberKey('R'))).toHaveLength(2) // both faces kept as proof
 		expect(net.deliveryErrors).toEqual([])
 	})
 
-	it('caps the pool per voter: pre-promise overflow drops as pool-full, the genuine vote still counts', async () => {
+	it('many forged pre-promise commits all drop forged on arrival; the genuine vote still counts', async () => {
+		// The retired side pool had a per-voter cap (`pool-full`); post-cutover a `C` verifies on arrival and
+		// nothing is ever pooled, so the cap is unreachable. Deliver MORE distinct garbage commits than the old
+		// cap would have held — every one now fails verification on arrival and drops `forged` (never pooled,
+		// never `pool-full`), and the genuine vote still settles once the promises complete.
 		const { net, traces } = makeNet({ graph, seed })
 		const { record, transactionCode: tx } = net.buildLift({ members, route: ['A', 'B'], payload: PAYLOAD })
 		const complete = await completeOf(record)
 		const genuineC = await signRecord(makeSigner(seed, 'R'), 'C', complete)
-		// One past the cap, all DISTINCT (distinct byte flips) for the one voter → the final one overflows.
+		// More than the retired pool cap would have held, all DISTINCT (distinct byte flips) for the one voter.
 		const garbage = Array.from({ length: MAX_PENDING_COMMITS_PER_VOTER + 1 }, (_, i) => corruptAt(genuineC, i))
 
 		await net.consensusNode('X').update({ ...record, promises: [], commits: garbage })
 		await net.consensusNode('X').update({ ...complete, commits: [genuineC] })
 		await net.clock.runUntilIdle()
 
-		expect(rejectReasons(traces)).toContain('pool-full') // the overflow was refused, never pooled
-		expect(await net.consensusNode('X').outcome(tx)).toBe('commit') // the cap did not lock out the real vote
+		expect(rejectReasons(traces)).toContain('forged') // every garbage commit failed verification on arrival
+		expect(rejectReasons(traces)).not.toContain('pool-full') // the pool is retired — nothing is ever pooled
+		expect(await net.consensusNode('X').outcome(tx)).toBe('commit') // the forged flood did not lock out the real vote
 		expect(net.deliveryErrors).toEqual([])
 	})
 })

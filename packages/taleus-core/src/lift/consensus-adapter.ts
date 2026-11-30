@@ -117,12 +117,14 @@ export class TallynetConsensusAdapter implements ConsensusEngine {
 		}
 		const tallynetPlan = this.selectPlan(stash, plan)
 
-		// Mint a per-edge random salt (≥128 bits, base64url) for any edge that does not already carry one,
-		// then compute the record's `linksRoot` (the set commitment over the legs' settlement terms, each
-		// salted). The salted payload travels end-to-end, so the owning strand later holds its leaf's salt
-		// to disclose it against the voter-signed root (Approach A — TallyNet binds `linksRoot` opaquely).
+		// Mint a per-edge random salt (≥128 bits, canonical base64url) for any edge that does not already carry
+		// one (absent or empty), then compute the record's `linksRoot` (the set commitment over the legs'
+		// settlement terms, each salted). `linksRoot` base64url-DECODES each leaf salt, so a missing/empty salt
+		// must be replaced — never passed through. The salted payload travels end-to-end, so the owning strand
+		// later holds its leaf's salt to disclose it against the voter-signed root (Approach A — TallyNet binds
+		// `linksRoot` opaquely).
 		const payload: TrxPayload = {
-			edges: record.edges.map((edge) => ({ ...edge, salt: edge.salt !== '' ? edge.salt : (randomBytes(128, 'base64url') as string) })),
+			edges: record.edges.map((edge) => ({ ...edge, salt: edge.salt ? edge.salt : (randomBytes(128, 'base64url') as string) })),
 		}
 		const root = linksRoot(
 			payload.edges.map((e) => ({ nonce: e.nonce, terms: { issuer: e.issuer, units: e.units, date: e.date, expiry: e.expiry }, salt: e.salt })),

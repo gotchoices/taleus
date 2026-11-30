@@ -145,7 +145,9 @@ export function buildRecordEdges(mintedSession: string, specs: RecordEdgeSpec[])
 		date: DATE,
 		expiry: EXPIRY,
 		// Deterministic salt (production uses a random one from the consensus adapter): fixtures stay reproducible.
-		salt: `salt-${spec.linkId}`,
+		// Derived via makeNonce so it is canonical base64url — linksRoot base64url-DECODES each leaf salt, so a
+		// plain `salt-${linkId}` string would throw. Namespaced with `salt:` so it differs from the nonce.
+		salt: makeNonce(mintedSession, `salt:${spec.linkId}`, nobleHasher),
 	}))
 }
 
@@ -318,7 +320,10 @@ export function buildVoterEvidence(o: {
 		const nonce = makeNonce(o.sessionCode, e.linkId)
 		links[nonce] = { source: '', target: '', intents: {} }
 		// Deterministic salt (production mints a random one in the consensus adapter) — keeps fixtures reproducible.
-		edges.push({ liftId: e.liftId, nonce, issuer: e.issuer, units: e.units.toString(), date: e.date, expiry: e.expiry, salt: `salt-${e.linkId}` })
+		// Derived via makeNonce so it is canonical base64url: linksRoot base64url-DECODES each leaf salt, so a plain
+		// `salt-${linkId}` string would throw. Namespaced with `salt:` so it differs from the nonce.
+		const salt = makeNonce(o.sessionCode, `salt:${e.linkId}`)
+		edges.push({ liftId: e.liftId, nonce, issuer: e.issuer, units: e.units.toString(), date: e.date, expiry: e.expiry, salt })
 	}
 	// Compute the real `linksRoot` over the salted settlement terms and stamp it onto the core BEFORE signing
 	// the votes, so the voters sign over the root the strand later recomputes. `units` is already the decimal

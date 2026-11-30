@@ -1,9 +1,21 @@
 import { recordDigest } from './digest.js'
+import { bytesToBase64url } from '../base64url.js'
 import { DEFAULT_CONSENSUS_METHOD } from '../discovery/types.js'
 import type { TrxRecord } from './types.js'
 
 type TTerms = string
 type TPayload = unknown
+
+/**
+ * Member keys must be REAL base64url: `votersRoot` sets each leaf's salt to the key, and the set-commit
+ * primitive base64url-DECODES a string salt — so a non-base64url placeholder like `BOB` throws. These
+ * are canonical 43-char base64url keys (the shape a 32-byte ed25519 public key takes in production).
+ */
+const key = (seed: number): string => bytesToBase64url(new Uint8Array(32).fill(seed))
+const ALICE = key(1)
+const BOB = key(2)
+const MALLORY = key(3)
+const CAROL = key(4)
 
 function toHex(bytes: Uint8Array): string {
 	let out = ''
@@ -14,8 +26,8 @@ function toHex(bytes: Uint8Array): string {
 }
 
 /**
- * A minimal record. Overrides let a test vary one field at a time. `bob` is the one voter (`['P','V']`),
- * so `votersRoot` is non-trivial; `alice` is a non-voter participant (`['P']`). `linksRoot` is an opaque
+ * A minimal record. Overrides let a test vary one field at a time. `BOB` is the one voter (`['P','V']`),
+ * so `votersRoot` is non-trivial; `ALICE` is a non-voter participant (`['P']`). `linksRoot` is an opaque
  * disclosed string (the Taleus layer computes it); `''` is the "no links committed at this layer" value.
  */
 function sampleRecord(overrides: Partial<TrxRecord<TTerms, TPayload>> = {}): TrxRecord<TTerms, TPayload> {
@@ -25,11 +37,11 @@ function sampleRecord(overrides: Partial<TrxRecord<TTerms, TPayload>> = {}): Trx
 		payload: { amount: '100', memo: 'lunch' },
 		topology: {
 			members: [
-				{ types: ['P'], address: { key: 'alice' } },
-				{ types: ['P', 'V'], address: { key: 'bob' } },
+				{ types: ['P'], address: { key: ALICE } },
+				{ types: ['P', 'V'], address: { key: BOB } },
 			],
 			links: {
-				nonce1: { source: 'alice', target: 'bob', intents: { lift: 'termsAB' } },
+				nonce1: { source: ALICE, target: BOB, intents: { lift: 'termsAB' } },
 			},
 		},
 		method: DEFAULT_CONSENSUS_METHOD,
@@ -74,8 +86,8 @@ describe('recordDigest — binds the voter set (votersRoot) and linksRoot, not a
 		const b = sampleRecord({
 			topology: {
 				members: [
-					{ types: ['P'], address: { key: 'alice' } },
-					{ types: ['P', 'V'], address: { key: 'mallory' } }, // bob (a voter) → mallory
+					{ types: ['P'], address: { key: ALICE } },
+					{ types: ['P', 'V'], address: { key: MALLORY } }, // BOB (a voter) → MALLORY
 				],
 				links: a.topology.links,
 			},
@@ -88,8 +100,8 @@ describe('recordDigest — binds the voter set (votersRoot) and linksRoot, not a
 		const b = sampleRecord({
 			topology: {
 				members: [
-					{ types: ['P'], address: { key: 'carol' } }, // alice (a non-voter) → carol
-					{ types: ['P', 'V'], address: { key: 'bob' } },
+					{ types: ['P'], address: { key: CAROL } }, // ALICE (a non-voter) → CAROL
+					{ types: ['P', 'V'], address: { key: BOB } },
 				],
 				links: a.topology.links,
 			},
@@ -131,7 +143,7 @@ describe('recordDigest — binds the voter set (votersRoot) and linksRoot, not a
 		const b = sampleRecord({
 			topology: {
 				members: a.topology.members,
-				links: { nonce1: { source: 'alice', target: 'bob', intents: { lift: 'termsXY' } } },
+				links: { nonce1: { source: ALICE, target: BOB, intents: { lift: 'termsXY' } } },
 			},
 		})
 		expect(toHex(recordDigest('P', a))).toBe(toHex(recordDigest('P', b)))

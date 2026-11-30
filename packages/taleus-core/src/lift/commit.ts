@@ -129,6 +129,11 @@ export interface RecordEdge {
 	 * `linksRoot` leaf. Minted by the originator (the consensus adapter in production, a deterministic
 	 * value in fixtures), carried on the record, and folded into `linksRoot` alongside the settlement
 	 * terms. Ignored by {@link edgeInRecord}, which matches on nonce + issuer/units/date/expiry.
+	 *
+	 * NOTE: must be CANONICAL base64url — `linksRoot` (commitments.ts `setCommit`) base64url-DECODES each
+	 * leaf salt, so a non-base64url string (e.g. `salt-${linkId}`) THROWS. The adapter mints a valid salt
+	 * for any absent/empty one; set this from `randomBytes(..,'base64url')` or `makeNonce(...)`, never a
+	 * plain label. (An empty `''` is the "not yet salted — the adapter will mint" sentinel.)
 	 */
 	salt: string
 }

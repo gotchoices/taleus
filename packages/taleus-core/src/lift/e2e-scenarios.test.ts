@@ -140,7 +140,7 @@ function ownedEdge(liftId: string, strand: InMemoryTally, units: bigint): OwnedE
 
 /** Build one record edge from the shared strand + minted session (its nonce is `makeNonce(session, linkId)`). */
 function recordEdgeFor(liftId: string, strand: InMemoryTally, units: bigint, sessionCode: string): RecordEdge {
-	return { liftId, nonce: makeNonce(sessionCode, strand.linkId), issuer: 'F', units: units.toString(), date: DATE, expiry: EXPIRY }
+	return { liftId, nonce: makeNonce(sessionCode, strand.linkId), issuer: 'F', units: units.toString(), date: DATE, expiry: EXPIRY, salt: makeNonce(sessionCode, `salt:${strand.linkId}`) }
 }
 
 /** Every named node's settled tallynet outcome, in order. */

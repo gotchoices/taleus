@@ -1,4 +1,4 @@
-import { makeNonce, nobleHasher, recordDigest, type ConsensusMethod } from 'tallynet'
+import { makeNonce, recordDigest, type ConsensusMethod } from 'tallynet'
 
 import { verify } from '../crypto/index.js'
 import { LiftJournalOriginatorState } from './agent.js'
@@ -71,7 +71,7 @@ function buildRoute(specs: EdgeSpec[], opts: { voters?: Voter[]; signer?: EdgeSi
 		strands.set(s.liftId, tally)
 		const nonce = makeNonce(SESSION, s.linkId)
 		owned.push({ liftId: s.liftId, linkId: s.linkId, strand: tally, issuer: s.issuer, units: s.units, date: DATE, expiry: EXPIRY })
-		recordEdges.push({ liftId: s.liftId, nonce, issuer: s.issuer, units: s.units.toString(), date: DATE, expiry: EXPIRY })
+		recordEdges.push({ liftId: s.liftId, nonce, issuer: s.issuer, units: s.units.toString(), date: DATE, expiry: EXPIRY, salt: makeNonce(SESSION, `salt:${s.linkId}`) })
 		edgeInputs.push({ liftId: s.liftId, linkId: s.linkId, issuer: s.issuer, units: s.units, date: DATE, expiry: EXPIRY })
 	}
 	const record: LiftRecord = { sessionCode: SESSION, transactionCode: TX, edges: recordEdges }
@@ -422,9 +422,9 @@ describe('voter-majority settlement', () => {
 		const ev = unanimous(edgeInputs, voters, 'C')
 		const sig = ev.commits[0]
 		// The commit verifies over TallyNet's record digest…
-		expect(verify(fromText(sig.address), recordDigest('C', ev, ev.promises, nobleHasher), fromText(sig.value))).toBe(true)
+		expect(verify(fromText(sig.address), recordDigest('C', ev), fromText(sig.value))).toBe(true)
 		// …and NOT over the distinct void preimage, so a commit can never be replayed as a void.
-		expect(verify(fromText(sig.address), recordDigest('NC', ev, undefined, nobleHasher), fromText(sig.value))).toBe(false)
+		expect(verify(fromText(sig.address), recordDigest('NC', ev), fromText(sig.value))).toBe(false)
 	})
 })
 

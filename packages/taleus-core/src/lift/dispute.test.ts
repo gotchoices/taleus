@@ -15,7 +15,7 @@
  * the record digest with — so `verifyVoterMajority` reproduces the exact signed bytes the node produced.
  */
 
-import { makeNonce, MemberTypes, nobleHasher, recordDigest, type Signature, type Signer, type Verifier } from 'tallynet'
+import { makeNonce, MemberTypes, recordDigest, type Signature, type Signer, type Verifier } from 'tallynet'
 import { InMemoryNetwork, SeededRandom, VirtualClock, type NetworkGraph } from 'tallynet/testing'
 
 import { generateKeyPair, sign, verify } from '../crypto/index.js'
@@ -90,16 +90,16 @@ function facesOf(ev: VoterEvidence, key: string): Signature[] {
 	return ev.commits.filter((c) => c.address === key)
 }
 
-/** Verify one retained face over the preimage its type binds (a `C` over the promise-bound digest, an `NC` over the core). */
+/** Verify one retained face over the preimage its type binds (both faces bind the same immutable core, differing only by kind). */
 function faceVerifies(ev: VoterEvidence, face: Signature): boolean {
-	const preimage = face.type === 'C' ? recordDigest('C', ev, ev.promises, nobleHasher) : recordDigest('NC', ev, undefined, nobleHasher)
+	const preimage = recordDigest(face.type, ev)
 	return verify(fromText(face.address), preimage, fromText(face.value))
 }
 
 /** Whether every `C` vote in the record verifies over the record digest (the dispute-file re-verify the ticket asks for). */
 function everyCommitVerifies(ev: VoterEvidence): boolean {
-	const cPreimage = recordDigest('C', ev, ev.promises, nobleHasher)
-	const ncPreimage = recordDigest('NC', ev, undefined, nobleHasher)
+	const cPreimage = recordDigest('C', ev)
+	const ncPreimage = recordDigest('NC', ev)
 	return ev.commits.every((c) => verify(fromText(c.address), c.type === 'C' ? cPreimage : ncPreimage, fromText(c.value)))
 }
 
@@ -115,8 +115,8 @@ function evidence(voters: Voter[], votes: { voter: Voter; face: 'C' | 'NC' }[]):
  */
 function forgeCommits(ev: VoterEvidence): VoterEvidence {
 	const wrong = generateKeyPair()
-	const cPre = recordDigest('C', ev, ev.promises, nobleHasher)
-	const ncPre = recordDigest('NC', ev, undefined, nobleHasher)
+	const cPre = recordDigest('C', ev)
+	const ncPre = recordDigest('NC', ev)
 	return {
 		...ev,
 		commits: ev.commits.map((c) => ({ ...c, value: toText(sign(wrong.secretKey, c.type === 'C' ? cPre : ncPre)) })),
@@ -226,7 +226,7 @@ describe('dispute file — wiring into the resolve path', () => {
 	function ownedEdge(): { owned: OwnedEdge; recordEdge: RecordEdge; tally: InMemoryTally } {
 		const tally = new InMemoryTally('cid-1', EDGE.linkId)
 		const owned: OwnedEdge = { liftId: EDGE.liftId, linkId: EDGE.linkId, strand: tally, issuer: EDGE.issuer, units: EDGE.units, date: DATE, expiry: EXPIRY }
-		const recordEdge: RecordEdge = { liftId: EDGE.liftId, nonce: makeNonce(SESSION, EDGE.linkId), issuer: EDGE.issuer, units: EDGE.units.toString(), date: DATE, expiry: EXPIRY }
+		const recordEdge: RecordEdge = { liftId: EDGE.liftId, nonce: makeNonce(SESSION, EDGE.linkId), issuer: EDGE.issuer, units: EDGE.units.toString(), date: DATE, expiry: EXPIRY, salt: makeNonce(SESSION, `salt:${EDGE.linkId}`) }
 		return { owned, recordEdge, tally }
 	}
 

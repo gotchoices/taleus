@@ -566,11 +566,14 @@ describe('TrxParticipant — signature merge rejection reasons', () => {
 		const record = makeRecord(members, { n1: link(alice, bob) })
 		const { participant, store, events } = harness({ self: makeParty() })
 		await participant.update(record) // first sight, stored
-		const tampered: TrxRecord<TTerms, TPayload> = { ...record, payload: { amount: '999' } }
+		// Post record-digest-cutover `payload` is NOT part of the signed core (the digest binds `linksRoot`,
+		// not the opaque payload), so a payload change alone is no longer a core-mismatch — tamper `linksRoot`,
+		// which the preimage binds, to drive the immutable-core guard.
+		const tampered: TrxRecord<TTerms, TPayload> = { ...record, linksRoot: 'tampered-root' }
 		await expect(participant.update(tampered)).rejects.toThrow()
 		expect(rejectReasons(events)).toContain('core-mismatch')
 		const stored = await store.getRecord(record.transactionCode)
-		expect(stored?.payload).toEqual({ amount: '100' }) // the stored copy is unharmed
+		expect(stored?.linksRoot).toEqual('') // the stored copy is unharmed
 	})
 })
 

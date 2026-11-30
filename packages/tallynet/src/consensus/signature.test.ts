@@ -8,6 +8,15 @@ import type { Signature, TrxRecord } from './types.js'
 type TTerms = string
 type TPayload = unknown
 
+/**
+ * Member keys must be valid canonical base64url: `votersRoot` sets each voter leaf's salt to the key, and
+ * the set-commit primitive base64url-DECODES a string salt — a placeholder like `'bob'` throws. These are
+ * canonical 43-char base64url keys (the shape a 32-byte ed25519 public key takes in production).
+ */
+const memberKey = (seed: number): string => bytesToBase64url(new Uint8Array(32).fill(seed))
+const ALICE = memberKey(1)
+const BOB = memberKey(2)
+
 /** A real ed25519 signer bound to a fresh key pair (dev-only; @noble/curves is a devDependency). */
 function makeSigner(): Signer {
 	const { secretKey, publicKey } = ed25519.keygen()
@@ -32,10 +41,10 @@ function sampleRecord(overrides: Partial<TrxRecord<TTerms, TPayload>> = {}): Trx
 		payload: { amount: '100' },
 		topology: {
 			members: [
-				{ types: ['P'], address: { key: 'alice' } },
-				{ types: ['P', 'V'], address: { key: 'bob' } },
+				{ types: ['P'], address: { key: ALICE } },
+				{ types: ['P', 'V'], address: { key: BOB } },
 			],
-			links: { nonce1: { source: 'alice', target: 'bob', intents: { lift: 'termsAB' } } },
+			links: { nonce1: { source: ALICE, target: BOB, intents: { lift: 'termsAB' } } },
 		},
 		method: DEFAULT_CONSENSUS_METHOD,
 		linksRoot: '',
@@ -62,7 +71,7 @@ describe('signRecord / verifySignature — happy path', () => {
 		expect(await verifySignature(verifier, sig, record)).toBe(true)
 	})
 
-	it('round-trips a commit signature over the record promise set', async () => {
+	it('round-trips a commit signature (binds the immutable core, not the promise set)', async () => {
 		const participant = makeSigner()
 		const voter = makeSigner()
 		const record = sampleRecord()
@@ -109,7 +118,11 @@ describe('verifySignature — adversarial cases', () => {
 		expect(await verifySignature(verifier, impersonated, record)).toBe(false)
 	})
 
-	it('a commit fails once the promise set it was cast over changes', async () => {
+	it('a commit still verifies after the promise set changes (the preimage binds the core, not the promises)', async () => {
+		// Post record-digest-cutover a commit binds only the immutable core — NOT the promise set — so adding or
+		// removing promises can neither forge nor invalidate a commit. This is a deliberate consensus
+		// simplification: a single early `C` still cannot settle anything (settlement needs a strict voter
+		// majority), so containment holds. See digest.ts and the record-digest-cutover ticket.
 		const participant = makeSigner()
 		const other = makeSigner()
 		const voter = makeSigner()
@@ -117,9 +130,9 @@ describe('verifySignature — adversarial cases', () => {
 		record.promises = [await signRecord(participant, 'P', record)]
 		const commit = await signRecord(voter, 'C', record)
 		expect(await verifySignature(verifier, commit, record)).toBe(true)
-		// A promise appears that the voter never saw: the commit preimage no longer matches.
+		// A promise the voter never saw appears: the commit preimage is unchanged, so the commit still verifies.
 		record.promises = [...record.promises, await signRecord(other, 'P', record)]
-		expect(await verifySignature(verifier, commit, record)).toBe(false)
+		expect(await verifySignature(verifier, commit, record)).toBe(true)
 	})
 
 	it('returns false (never throws) for a non-canonical base64url value or address', async () => {

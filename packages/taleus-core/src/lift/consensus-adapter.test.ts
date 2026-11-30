@@ -150,7 +150,7 @@ function buildTaleusRoute(specs: EdgeSpec[]): {
 		const tally = new InMemoryTally(spec.cid, spec.linkId)
 		strands.set(spec.liftId, tally)
 		owned.push({ liftId: spec.liftId, linkId: spec.linkId, strand: tally, issuer: spec.issuer, units: spec.units, date: DATE, expiry: EXPIRY })
-		recordEdges.push({ liftId: spec.liftId, nonce: spec.nonce, issuer: spec.issuer, units: spec.units.toString(), date: DATE, expiry: EXPIRY })
+		recordEdges.push({ liftId: spec.liftId, nonce: spec.nonce, issuer: spec.issuer, units: spec.units.toString(), date: DATE, expiry: EXPIRY, salt: '' }) // '' → the adapter mints a real base64url salt
 	}
 	return { strands, owned, recordEdges }
 }

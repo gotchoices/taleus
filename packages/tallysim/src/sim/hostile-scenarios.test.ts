@@ -171,9 +171,9 @@ describe('hostile actors — a forged signature never counts (real discovered ro
 	})
 })
 
-describe('hostile actors — a junk-commit flood is capped and the genuine vote still counts', () => {
-	it('overflow past the per-voter pool cap drops as `pool-full`; the real vote then commits', async () => {
-		const network = lineWithObserver(3) // route 0—1—2; node 3 is an isolated observer to pool into
+describe('hostile actors — a junk-commit flood all drops forged on arrival and the genuine vote still counts', () => {
+	it('every junk commit fails verification on arrival (never pooled); the real vote then commits', async () => {
+		const network = lineWithObserver(3) // route 0—1—2; node 3 is an isolated observer
 		const events: TraceEvent[] = []
 		const sim = buildSimNetwork(network, {}, 0, (e) => events.push(e), undefined, { identitySeed: IDENTITY_SEED })
 		const { record, transactionCode: tx } = sim.net.buildLift({
@@ -188,16 +188,18 @@ describe('hostile actors — a junk-commit flood is capped and the genuine vote 
 		})
 		const comp = await complete(record, ['0', '1', '2'])
 		const genuineC = await signAs(IDENTITY_SEED, '2', 'C', comp)
-		const junk = junkCommits(genuineC, MAX_PENDING_COMMITS_PER_VOTER + 1) // one past the cap, all distinct
+		const junk = junkCommits(genuineC, MAX_PENDING_COMMITS_PER_VOTER + 1) // more than the retired cap would have held, all distinct
 
-		// Delivery 1 (pre-promise): no promise set yet, so the junk cannot be verified — it pools, and the one
-		// past the cap drops as pool-full. The observer is a non-member, so it never casts a promise of its own.
+		// Delivery 1 (pre-promise): post record-digest-cutover a commit binds no promise set, so it VERIFIES on
+		// arrival — every junk commit fails verification at once and drops `forged`. Nothing is ever pooled, and
+		// the retired `pool-full` cap is unreachable. The observer is a non-member, so it never casts a promise.
 		await sim.net.consensusNode('3').update({ ...record, promises: [], commits: junk })
-		expect(await sim.net.consensusStoreOf('3').getPendingCommits(tx)).toHaveLength(MAX_PENDING_COMMITS_PER_VOTER)
-		expect(rejectReasons(events)).toContain('pool-full')
+		expect(await sim.net.consensusStoreOf('3').getPendingCommits(tx)).toEqual([]) // nothing pooled
+		expect(rejectReasons(events)).toContain('forged')
+		expect(rejectReasons(events)).not.toContain('pool-full')
 
-		// Delivery 2 (completing): the promise set fills, so the pooled junk drains (each forged) and the genuine
-		// vote verifies and counts — the cap never locked out the real vote.
+		// Delivery 2 (completing): the promise set fills and the genuine vote verifies and counts — the junk flood
+		// never locked out the real vote.
 		await sim.net.consensusNode('3').update({ ...comp, commits: [genuineC] })
 		await sim.net.clock.runUntilIdle()
 		expect(rejectReasons(events)).toContain('forged')
