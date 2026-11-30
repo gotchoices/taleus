@@ -41,12 +41,18 @@ export function buildTallyStore(network: Network): TallyStore {
 }
 
 /**
- * Book a committed lift's hops into the shared records, gated per hop on BOTH endpoints having reached commit.
- * For each booked hop (tally `t = tallyPath[i]`, payer `route[i]`, payee `route[i+1]`) applies the signed flow
- * (`fromIsStock = stock === payer`) to the ONE record and asserts it stays within `[-foilCreditLimit,
- * stockCreditLimit]`. Returns the tally indices actually booked. A circular route repeats its origin; the
- * caller's `committed` closure dedupes the member check (`new Set(route)`), and each tally appears once in
- * `tallyPath`, so a loop nets to zero without double-booking.
+ * Book a fully-cooperative committed lift's hops into the shared records. The fast entity only ever books a
+ * route where EVERY member committed — the sole shape its declared capability set can produce (a partial commit
+ * arises only from a non-relayer-with-contact-points case, which the dropped `bad-actors` capability now refuses
+ * up front). So this FIRST refuses a partial loudly — any member in `route` whose `committed(member)` is false
+ * throws "fast entity does not book partial commits … use the real entity" (`feat-tallysim-taleus-tier` adds the
+ * partial-aware per-hop booking) — THEN decrements directed capacity along every hop.
+ *
+ * For each hop (tally `t = tallyPath[i]`, payer `route[i]`, payee `route[i+1]`) it applies the signed flow
+ * (`fromIsStock = stock === payer`) to the ONE shared record and asserts it stays within `[-foilCreditLimit,
+ * stockCreditLimit]` (a light sanity check that catches a direction/sign bug). Returns every booked tally index.
+ * A circular route repeats its origin, but each tally appears once in `tallyPath`, so a loop nets to zero without
+ * double-booking.
  */
 function bookInto(
 	record: (tally: number) => BalanceState,
@@ -56,14 +62,17 @@ function bookInto(
 	amount: number,
 	committed: (entity: number) => boolean,
 ): number[] {
+	for (const member of new Set(route)) {
+		if (!committed(member)) {
+			throw new Error(
+				`TallyStore.book: fast entity does not book partial commits (member ${member} did not commit) — use the real entity`,
+			)
+		}
+	}
 	const booked: number[] = []
 	for (let i = 0; i < tallyPath.length; i++) {
 		const t = tallyPath[i]
 		const payer = route[i]
-		const payee = route[i + 1]
-		if (!committed(payer) || !committed(payee)) {
-			continue // the balance moves only when both parties hold the commit
-		}
 		const { stock, foil } = network.tallies[t]
 		if (stock !== payer && foil !== payer) {
 			throw new Error(`TallyStore.book: hop ${i} payer ${payer} is not an endpoint of tally ${t}`)

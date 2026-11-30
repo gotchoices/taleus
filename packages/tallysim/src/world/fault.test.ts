@@ -2,10 +2,13 @@
  * The fault-injection tests for the {@link World}: inject a timed fault, watch the payment's outcome change,
  * and prove the same fault set replays to the same bytes. A fault is not applied to a paused engine — it
  * carries an effective-from simulated time and injecting/removing one re-runs the current attempt from a
- * clean build (`world.ts`'s `rebuildAttempt`). Covers the named refuser E2E, the sleeping/dropped-target
- * deadline void, `removeFault` restoring the prior outcome, a never-firing late fault (a no-op), two
- * composed faults, an off-route no-op, determinism, and the `ok:false` target/id validation. See
- * `docs/design.md` § Control — faults and § Failure injection in the consensus phase.
+ * clean build (`world.ts`'s `rebuildAttempt`). The fast entity declares no `bad-actors` capability, so a
+ * `refuse`/`non-relay`/`vote-void` fault is refused up front (`ok:false` at inject time) and its detailed
+ * end-to-end behaviour moves to the real entity (feat-tallysim-taleus-tier, 9.4); the World-mechanics tests
+ * here therefore drive the kept network-conditions faults (`cut-link`/`slow-link`/`offline`/`slow`). Covers the
+ * bad-actor refusal, the dropped-target deadline void, `removeFault` restoring the prior outcome, a never-firing
+ * late fault (a no-op), determinism, and the `ok:false` target/id validation. See `docs/design.md` § Control —
+ * faults and § Failure injection in the consensus phase.
  */
 
 import { FORMAT_VERSION, networkToSerialized, type Network, type Tally } from '../model.js'
@@ -27,15 +30,6 @@ function net(entityCount: number, tallies: Tally[]): Network {
 /** A line `0–1–2–3`, one tally per consecutive pair (tallies 0,1,2), so `0→3` routes only through 1 and 2. */
 function line4(): Network {
 	return net(4, [tally(0, 1), tally(1, 2), tally(2, 3)])
-}
-
-/** A line of `n` entities `0–1–…–(n-1)`, one tally per consecutive pair (tallies `0 … n-2`). */
-function lineN(n: number): Network {
-	const tallies: Tally[] = []
-	for (let i = 0; i < n - 1; i++) {
-		tallies.push(tally(i, i + 1))
-	}
-	return net(n, tallies)
 }
 
 /** A diamond: A(0)→D(3) routes two disjoint ways, A→B→D (tallies 0,1) and A→C→D (tallies 2,3). */
@@ -77,24 +71,25 @@ async function settleLine(network = line4()): Promise<World> {
 }
 
 describe('World fault injection', () => {
-	// ── The named E2E: a refuser on the only route voids the lift ─────────────────────────────────────────────
-	it('injects a refuser on the taken route before proceed: the lift voids with refused-promise', async () => {
-		const world = await loaded(line4())
-		await world.dispatch({ cmd: 'startPayment', from: 0, to: 3, amount: 10, depth: 6 }, 'agent')
-		await world.dispatch({ cmd: 'discover' }, 'agent')
-		const injected = await world.dispatch({ cmd: 'injectFault', target: { entity: 1 }, kind: 'refuse', fromTime: 0 }, 'agent')
-		expect(injected.ok).toBe(true)
-		expect(injected.faultId).toBeDefined()
-
-		const settled = await world.dispatch({ cmd: 'proceed' }, 'agent')
-		expect(settled.settled?.outcome).toBe('void')
-
-		const answer = await payment(world)
-		expect(answer.outcome).toBe('void')
-		expect(answer.reason).toBe('refused-promise')
-		// A void books nothing: no tally moved.
-		expect((await movedTallies(world, 3)).size).toBe(0)
-	})
+	// ── The fast entity refuses bad-actor faults up front: refuse / non-relay / vote-void need `bad-actors` ────
+	it.each(['refuse', 'non-relay', 'vote-void'] as const)(
+		'refuses a %s fault on the fast entity (ok:false, naming fast, bad-actors and the fault)',
+		async (kind) => {
+			// The fast entity does not declare `bad-actors`, so `injectFault` refuses at inject time rather than
+			// letting a broken attempt surface on the next proceed. The end-to-end behaviour each of these faults
+			// used to assert (a refused-promise void, non-relay recovery via contact points, a voted-no-commit by a
+			// gated self-voter) moves to the real entity, feat-tallysim-taleus-tier.
+			const world = await loaded(line4())
+			await world.dispatch({ cmd: 'startPayment', from: 0, to: 3, amount: 10, depth: 6 }, 'agent')
+			await world.dispatch({ cmd: 'discover' }, 'agent')
+			const injected = await world.dispatch({ cmd: 'injectFault', target: { entity: 1 }, kind, fromTime: 0 }, 'agent')
+			expect(injected.ok).toBe(false)
+			expect(injected.error).toMatch(/fast/)
+			expect(injected.error).toMatch(/bad-actors/)
+			expect(injected.error).toMatch(new RegExp(`${kind} fault`))
+			expect(injected.faultId).toBeUndefined()
+		},
+	)
 
 	// ── The sleeping/dropped-target asymmetry: the final hop is found but cannot settle ───────────────────────
 	it('cuts the final hop to the payee: the route is still found but the lift deadline-voids (voted-no-commit)', async () => {
@@ -121,7 +116,9 @@ describe('World fault injection', () => {
 		const cleanSaved = await clean.dispatch({ cmd: 'save', what: 'both' }, 'cli')
 
 		const world = await settleLine()
-		const injected = await world.dispatch({ cmd: 'injectFault', target: { entity: 1 }, kind: 'refuse', fromTime: 0 }, 'agent')
+		// cut-link on the final hop (tally 2) voids the lift (voted-no-commit) — a network-conditions fault the fast
+		// entity runs; the removed-fault run then restores the clean commit. (The old refuse variant moves to 9.4.)
+		const injected = await world.dispatch({ cmd: 'injectFault', target: { tally: 2 }, kind: 'cut-link', fromTime: 0 }, 'agent')
 		expect((await payment(world)).outcome).toBe('void')
 
 		const removed = await world.dispatch({ cmd: 'removeFault', faultId: injected.faultId ?? '' }, 'agent')
@@ -157,29 +154,11 @@ describe('World fault injection', () => {
 		expect([...(await movedTallies(world, 3))].sort()).toEqual([...before].sort())
 	})
 
-	// ── A fault off the taken route changes nothing, byte-for-byte ────────────────────────────────────────────
-	it('a refuse on an entity off the taken route is byte-identical to no fault', async () => {
-		// Diamond plan 0 is the route A→B→D (entity 2 is on the OTHER route, A→C→D).
-		const clean = await loaded(diamond())
-		await clean.dispatch({ cmd: 'startPayment', from: 0, to: 3, amount: 10, depth: 4 }, 'agent')
-		await clean.dispatch({ cmd: 'discover' }, 'agent')
-		await clean.dispatch({ cmd: 'proceed', planIndex: 0 }, 'agent')
-		const cleanSaved = await clean.dispatch({ cmd: 'save', what: 'both' }, 'cli')
-
-		const world = await loaded(diamond())
-		await world.dispatch({ cmd: 'startPayment', from: 0, to: 3, amount: 10, depth: 4 }, 'agent')
-		await world.dispatch({ cmd: 'discover' }, 'agent')
-		await world.dispatch({ cmd: 'proceed', planIndex: 0 }, 'agent')
-		await world.dispatch({ cmd: 'injectFault', target: { entity: 2 }, kind: 'refuse', fromTime: 0 }, 'agent')
-
-		expect((await payment(world)).outcome).toBe('commit')
-		const saved = await world.dispatch({ cmd: 'save', what: 'both' }, 'cli')
-		expect(saved.saved?.trace).toBe(cleanSaved.saved?.trace)
-		expect(saved.saved?.metrics).toBe(cleanSaved.saved?.metrics)
-	})
+	// NOTE: the off-route byte-identity E2E (a `refuse` off the taken route is a no-op) needs a bad-actor fault the
+	// fast entity refuses, so it moves to the real entity (feat-tallysim-taleus-tier, 9.4).
 
 	// ── Determinism: an inject at a read-off event time replays to the same bytes ─────────────────────────────
-	it('is deterministic: injecting a refuse at a read-off event time yields byte-identical trace + metrics', async () => {
+	it('is deterministic: injecting a cut-link at a read-off event time yields byte-identical trace + metrics', async () => {
 		// Read a concrete event time off a deterministic run (the inject stores the resolved number, never a cursor).
 		const probe = await settleLine()
 		const ran = await probe.dispatch({ cmd: 'run' }, 'cli')
@@ -187,9 +166,11 @@ describe('World fault injection', () => {
 		expect(crossed.length).toBeGreaterThan(0)
 		const atTime = crossed[0].time
 
+		// cut-link (a network-conditions fault the fast entity runs) stands in for the old refuse here — the
+		// assertion is byte-stability of the injection timing, not the fault's outcome. (refuse moves to 9.4.)
 		const injectAt = async (fromTime: number): Promise<{ trace?: string; metrics?: string }> => {
 			const world = await settleLine()
-			await world.dispatch({ cmd: 'injectFault', target: { entity: 1 }, kind: 'refuse', fromTime }, 'agent')
+			await world.dispatch({ cmd: 'injectFault', target: { tally: 2 }, kind: 'cut-link', fromTime }, 'agent')
 			return (await world.dispatch({ cmd: 'save', what: 'both' }, 'cli')).saved ?? {}
 		}
 		const first = await injectAt(atTime)
@@ -202,11 +183,11 @@ describe('World fault injection', () => {
 		// Inject atCursor with the cursor at 0 vs. at end: both resolve to a concrete stored number, so the
 		// re-run's outcome does not depend on where the cursor happened to sit when the fault was injected.
 		const atStart = await settleLine()
-		await atStart.dispatch({ cmd: 'injectFault', target: { entity: 1 }, kind: 'refuse', fromTime: 'atCursor' }, 'agent')
+		await atStart.dispatch({ cmd: 'injectFault', target: { tally: 2 }, kind: 'cut-link', fromTime: 'atCursor' }, 'agent')
 
 		const atEnd = await settleLine()
 		await atEnd.dispatch({ cmd: 'run' }, 'cli')
-		await atEnd.dispatch({ cmd: 'injectFault', target: { entity: 1 }, kind: 'refuse', fromTime: 'atCursor' }, 'agent')
+		await atEnd.dispatch({ cmd: 'injectFault', target: { tally: 2 }, kind: 'cut-link', fromTime: 'atCursor' }, 'agent')
 
 		const a = await atStart.dispatch({ cmd: 'save', what: 'both' }, 'cli')
 		const b = await atEnd.dispatch({ cmd: 'save', what: 'both' }, 'cli')
@@ -214,31 +195,8 @@ describe('World fault injection', () => {
 		expect(a.saved?.metrics).toBe(b.saved?.metrics)
 	})
 
-	// ── Two faults compose, in a deterministic order ──────────────────────────────────────────────────────────
-	it('composes two faults (a slow-link plus a refuse) deterministically', async () => {
-		const injectBoth = async (): Promise<PaymentAnswer> => {
-			const world = await loaded(line4())
-			await world.dispatch({ cmd: 'startPayment', from: 0, to: 3, amount: 10, depth: 6 }, 'agent')
-			await world.dispatch({ cmd: 'discover' }, 'agent')
-			// Tally 2 is the final hop to payee 3, which discovery resolves as a peer-match terminus without
-			// exercising the link — so a slow-link there does NOT break route-finding (unlike a slow interior hop,
-			// whose latency exceeds the discovery round budget). The refuse on interior entity 1 then voids the lift.
-			const slow = await world.dispatch({ cmd: 'injectFault', target: { tally: 2 }, kind: 'slow-link', fromTime: 0 }, 'agent')
-			const refuse = await world.dispatch({ cmd: 'injectFault', target: { entity: 1 }, kind: 'refuse', fromTime: 0 }, 'agent')
-			expect(slow.faultId).toBeDefined()
-			expect(refuse.faultId).toBeDefined()
-			expect(slow.faultId).not.toBe(refuse.faultId)
-			await world.dispatch({ cmd: 'proceed' }, 'agent')
-			return payment(world)
-		}
-		// Both faults are active: the refuser on the taken route voids the lift (the slow-link does not expire it).
-		const once = await injectBoth()
-		const twice = await injectBoth()
-		expect(once.outcome).toBe('void')
-		expect(once.reason).toBe('refused-promise')
-		// Same two faults, same order ⇒ same outcome.
-		expect(twice).toEqual(once)
-	})
+	// NOTE: the two-fault compose E2E (slow-link + refuse ⇒ refused-promise void) needs a bad-actor fault the fast
+	// entity refuses, so it moves to the real entity (feat-tallysim-taleus-tier, 9.4).
 
 	// ── ok:false target/pairing validation ───────────────────────────────────────────────────────────────────
 	it('fails injectFault with an out-of-range entity target', async () => {
@@ -282,42 +240,9 @@ describe('World fault injection', () => {
 		expect(result.error).toMatch(/fromTime/i)
 	})
 
-	// ── non-relay: the only kind that drives `proceed`'s nonCooperating + contactPoints branch ────────────────
-	it('a non-relay interior entity still commits: the stranded members heal by pulling the settled record', async () => {
-		// Line 0–1–2–3–4, pay 0→4, entity 2 promises then drops its commit-phase relays. Because a non-relay fault
-		// is present, `proceed` passes `nonCooperating:[2]` (the honest completion denominator) + `contactPoints`,
-		// so 3 and 4 — cut off from the push by the silent interior node — pull the origin's settled record over its
-		// contact point and commit. The whole route books (principle 3: a pull routes around an interior non-relayer).
-		const world = await loaded(lineN(5))
-		await world.dispatch({ cmd: 'startPayment', from: 0, to: 4, amount: 5, depth: 6 }, 'agent')
-		await world.dispatch({ cmd: 'discover' }, 'agent')
-		const injected = await world.dispatch({ cmd: 'injectFault', target: { entity: 2 }, kind: 'non-relay', fromTime: 0 }, 'agent')
-		expect(injected.ok).toBe(true)
-
-		const settled = await world.dispatch({ cmd: 'proceed' }, 'agent')
-		expect(settled.settled?.outcome).toBe('commit')
-		expect((await payment(world)).outcome).toBe('commit')
-		// Every hop booked: the non-relayer degraded delivery but did not break the lift.
-		expect((await movedTallies(world, 4)).size).toBe(4)
-	})
-
-	// ── vote-void: a voter's NC at its deadline voids the lift (voted-no-commit), distinct from a dropped link ──
-	it('a vote-void on the self-voting origin voids the lift with voted-no-commit', async () => {
-		// Entity 0 is the origin, wired as the sole self-voter, so gating its `shouldCommit` to `NC` makes the one
-		// voter cast no-commit — the lift voids by vote (not by a lost push), so the reason is voted-no-commit.
-		const world = await loaded(line4())
-		await world.dispatch({ cmd: 'startPayment', from: 0, to: 3, amount: 5, depth: 6 }, 'agent')
-		await world.dispatch({ cmd: 'discover' }, 'agent')
-		const injected = await world.dispatch({ cmd: 'injectFault', target: { entity: 0 }, kind: 'vote-void', fromTime: 0 }, 'agent')
-		expect(injected.ok).toBe(true)
-
-		const settled = await world.dispatch({ cmd: 'proceed' }, 'agent')
-		expect(settled.settled?.outcome).toBe('void')
-		const answer = await payment(world)
-		expect(answer.outcome).toBe('void')
-		expect(answer.reason).toBe('voted-no-commit')
-		expect((await movedTallies(world, 3)).size).toBe(0)
-	})
+	// NOTE: the non-relay heal E2E (principle 3: stranded members pull the settled record via contact points) and
+	// the vote-void E2E (a gated self-voter casts NC ⇒ voted-no-commit) both need a bad-actor fault the fast entity
+	// refuses, so their end-to-end behaviour moves to the real entity (feat-tallysim-taleus-tier, 9.4).
 
 	// ── offline / slow on an INTERIOR hop break discovery (unlike a final-hop link fault) ─────────────────────
 	it('an offline interior entity severs discovery: no route is found', async () => {

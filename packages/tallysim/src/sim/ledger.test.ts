@@ -96,29 +96,25 @@ describe('TallyStore.book — conservation', () => {
 	})
 })
 
-describe('TallyStore.book — the both-committed gate', () => {
-	it('books nothing when the gate reports no node committed', () => {
+describe('TallyStore.book — the fast entity refuses a partial commit', () => {
+	// The fast entity books only fully-cooperative routes. A partial (some member did not commit) arises only
+	// from a hostile non-relayer case the dropped `bad-actors` capability now refuses up front, so `book` throws
+	// loudly rather than silently booking a subset — the partial-aware booking is the real entity's job (9.4).
+	it('throws when the gate reports no member committed', () => {
 		const network = line(3)
 		const store = buildTallyStore(network)
 		const { route, tallyPath } = lineLift(3)
-		const booked = store.book(network, route, tallyPath, 50, () => false)
-
-		expect(booked).toEqual([]) // every hop gated out
-		expect(store.record(0).balance).toBe(0) // nothing moved
+		expect(() => store.book(network, route, tallyPath, 50, () => false)).toThrow(/partial/)
+		expect(store.record(0).balance).toBe(0) // nothing moved — it threw before any decrement
 		expect(store.record(1).balance).toBe(0)
 	})
 
-	it('a stranded terminus books only the hops whose both endpoints committed', () => {
-		// Line 0-1-2-3 where node 3 never holds the commit: hop 2 (payer 2, payee 3) is gated, but hops 0 and 1
-		// book. Node 2 is left stranded — it gave value on its in-leg (tally 1) with no out-leg to recover it.
+	it('throws when a single terminus is stranded (not every member committed)', () => {
+		// Line 0-1-2-3 where node 3 never holds the commit: a partial route the fast entity will not book.
 		const network = line(4)
 		const store = buildTallyStore(network)
 		const { route, tallyPath } = lineLift(4)
-		const booked = store.book(network, route, tallyPath, 30, (entity) => entity !== 3)
-
-		expect(booked).toEqual([0, 1]) // the hop into the uncommitted terminus is skipped
-		expect(storePosition(store, network, 2)).toBe(30) // the relay is stranded: it holds a claim it could not pass on
-		expect(store.record(2).balance).toBe(0) // its out-leg tally never moved
+		expect(() => store.book(network, route, tallyPath, 30, (entity) => entity !== 3)).toThrow(/partial/)
 	})
 })
 

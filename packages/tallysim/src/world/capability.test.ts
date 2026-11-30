@@ -5,10 +5,11 @@
  * {@link assertScenarioRunnable}).
  *
  * Refusal is exercised against a **synthetic narrow stub** entity declaring only `{route-existence, capacity}`,
- * so it is covered independently of what the fast entity happens to declare. A separate pair of tests pins the
- * real fast entity's behaviour: it refuses a `trading`/`deadbeat` scenario (its genuine gap) and accepts every
- * in-scope scenario (consensus + conditions + bad-actors), matching the spec's "declares which questions it can
- * answer and refuses a scenario that needs more".
+ * so it is covered independently of what the fast entity happens to declare. A separate group of tests pins the
+ * real fast entity's behaviour: it accepts a cooperative consensus + conditions scenario (its declared scope) and
+ * refuses the scenarios it cannot answer — `trading`/`deadbeat` (no scenario knob today), `bad-actors` (hostile
+ * resource ports) and `voter-nomination` (nominated / non-default voter policy) — matching the spec's "declares
+ * which questions it can answer and refuses a scenario that needs more".
  */
 
 import type { EntityCapability, SimEntity } from '../sim/entity.js'
@@ -87,6 +88,16 @@ describe('requiredCapabilities — the scenario → capability mapping', () => {
 		},
 	)
 
+	it('consensus.voterNomination = well-known adds voter-nomination (but self does not)', () => {
+		expect(requiredCapabilities(scenario({ consensus: { voterNomination: 'well-known' } }))).toContain('voter-nomination')
+		expect(requiredCapabilities(scenario({ consensus: { voterNomination: 'self' } })).has('voter-nomination')).toBe(false)
+	})
+
+	it('a non-default consensusMethod adds voter-nomination', () => {
+		const s = scenario({ consensus: { consensusMethod: { weighting: 'distinct-voter', thresholdNum: 2, thresholdDen: 3 } } })
+		expect(requiredCapabilities(s)).toContain('voter-nomination')
+	})
+
 	it('a scenario exercising several knobs is the union of their capabilities', () => {
 		const s = scenario({
 			conditions: { sleepingFraction: 0.1 },
@@ -124,6 +135,12 @@ describe('missingCapabilities + capabilityRefusal — the gap logic and message 
 		const missing = missingCapabilities(narrow, requiredCapabilityReasons(scenario({ consensus: { refuserFraction: 0.3 } })))
 		expect(missing.map((m) => m.capability)).toContain('bad-actors')
 		expect(capabilityRefusal(narrow.name, missing)).toContain('consensus.refuserFraction')
+	})
+
+	it('a voter-nomination scenario is missing voter-nomination; the message names the knob', () => {
+		const missing = missingCapabilities(narrow, requiredCapabilityReasons(scenario({ consensus: { voterNomination: 'well-known' } })))
+		expect(missing.map((m) => m.capability)).toContain('voter-nomination')
+		expect(capabilityRefusal(narrow.name, missing)).toContain('consensus.voterNomination')
 	})
 
 	it('reports ALL missing capabilities (not just the first) when a scenario needs several', () => {
@@ -214,12 +231,38 @@ describe('the fast entity — its real declared gap', () => {
 		expect(message).toContain('deadbeat')
 	})
 
-	it('accepts an in-scope consensus + conditions + bad-actors scenario', () => {
+	it('accepts a cooperative in-scope consensus + conditions scenario', () => {
 		const s = scenario({
 			conditions: { sleepingFraction: 0.1, lateFraction: 0.1, dropFraction: 0.1 },
-			consensus: { refuserFraction: 0.1, nonRelayerFraction: 0.1, silentAfterPromiseFraction: 0.1, stackedVoters: 2 },
+			consensus: { voterNomination: 'self' }, // the default self-vote — not voter-nomination
 		})
 		expect(missingCapabilities(fastEntity, requiredCapabilityReasons(s))).toEqual([])
 		expect(() => assertScenarioRunnable(fastEntity, s)).not.toThrow()
+	})
+
+	it('refuses a bad-actors scenario — the message names fast, bad-actors AND the knob', () => {
+		const s = scenario({ consensus: { refuserFraction: 0.3 } })
+		const missing = missingCapabilities(fastEntity, requiredCapabilityReasons(s))
+		expect(missing.map((m) => m.capability)).toContain('bad-actors')
+		const message = capabilityRefusal(fastEntity.name, missing) ?? ''
+		expect(message).toContain('fast')
+		expect(message).toContain('bad-actors')
+		expect(message).toContain('consensus.refuserFraction')
+		expect(() => assertScenarioRunnable(fastEntity, s)).toThrow(/fast.*bad-actors/s)
+	})
+
+	it('refuses a voter-nomination scenario (well-known voters / non-default threshold)', () => {
+		const wellKnown = scenario({ consensus: { voterNomination: 'well-known' } })
+		const missingWK = missingCapabilities(fastEntity, requiredCapabilityReasons(wellKnown))
+		expect(missingWK.map((m) => m.capability)).toContain('voter-nomination')
+		const messageWK = capabilityRefusal(fastEntity.name, missingWK) ?? ''
+		expect(messageWK).toContain('fast')
+		expect(messageWK).toContain('voter-nomination')
+		expect(messageWK).toContain('consensus.voterNomination')
+
+		const method = scenario({ consensus: { consensusMethod: { weighting: 'distinct-voter', thresholdNum: 2, thresholdDen: 3 } } })
+		const missingM = missingCapabilities(fastEntity, requiredCapabilityReasons(method))
+		expect(missingM.map((m) => m.capability)).toContain('voter-nomination')
+		expect(capabilityRefusal(fastEntity.name, missingM) ?? '').toContain('consensus.consensusMethod')
 	})
 })

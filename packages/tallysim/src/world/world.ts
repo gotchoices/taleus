@@ -260,9 +260,10 @@ export class World {
 			return fail('no payment to discover (generate/load a network and startPayment first)')
 		}
 		// Capability gate: refuse up front, before any node is built, when the chosen entity cannot answer a
-		// question this scenario (or an injected fault) needs. Inert with the fast entity today (it declares
-		// every capability a World scenario / fault can require); the single-source-of-truth plumbing a narrower
-		// or real entity relies on. Names the entity + every missing capability + the knob that needed it.
+		// question this scenario (or an injected fault) needs. The fast entity refuses a bad-actors scenario or a
+		// `refuse`/`vote-void`/`non-relay` fault here (and `injectFault` pre-checks the same gate so a refused
+		// fault surfaces at inject time rather than only on the next discover). Names the entity + every missing
+		// capability + the knob that needed it.
 		const refusal = scenarioRefusal(resolveEntity(), this.scenario(), capabilitiesForFaults(this.faults))
 		if (refusal !== undefined) {
 			return fail(refusal)
@@ -615,6 +616,15 @@ export class World {
 		const fromTime = command.fromTime === 'atCursor' ? this.cursorTime() : command.fromTime
 		if (!(fromTime >= 0)) {
 			return fail(`fromTime must be >= 0 (got ${command.fromTime})`)
+		}
+		// Capability gate, surfaced here at inject time: a `refuse`/`vote-void`/`non-relay` fault needs `bad-actors`,
+		// which the fast entity no longer declares, so refuse cleanly as `ok:false` and leave the fault set
+		// unmutated. Without this the refusal is swallowed inside `rebuildAttempt → discover()` (discover's own
+		// `fail(refusal)` return is discarded), leaving the attempt broken and the first symptom a later `proceed`'s
+		// "discover first". The prospective fault is folded in so the check reflects the set AFTER this inject.
+		const refusal = scenarioRefusal(resolveEntity(), this.scenario(), capabilitiesForFaults([...this.faults, { kind: command.kind }]))
+		if (refusal !== undefined) {
+			return fail(refusal)
 		}
 		const id = `f${this.faultIdCounter++}`
 		this.faults.push({ id, target: command.target, kind: command.kind, fromTime })
