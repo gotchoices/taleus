@@ -1,0 +1,274 @@
+import { Database } from '@quereus/quereus'
+
+import {
+	canonicalEdgeLeaf,
+	equivocationRule,
+	makeNonce,
+	MemberTypes,
+	recordDigest,
+	RECORD_DIGEST_DOMAIN,
+	votersRoot,
+	linksRoot as linksRootOf,
+	type ConsensusMethod,
+	type DependentMember,
+	type EdgeLeafTerms,
+	type LinkLeaf,
+	type SignatureType,
+} from 'tallynet'
+
+import { generateKeyPair } from '../crypto/index.js'
+import { publicKeyText, toText } from './digest.js'
+import { registerCrypto, row } from '../store/strand.js'
+
+/**
+ * The load-bearing guarantee the whole settlement chain rests on: the bytes TallyNet computes
+ * OFF-database (`votersRoot` / `linksRoot` / `recordDigest`) are byte-for-byte what a real Quereus
+ * database rebuilds with its own crypto plugin (`set_commit(...)` / `digest(...)`). If they differ by
+ * one byte, the tally schema (`9.152-schema-voter-set-settlement`) and the lift's voters sign different
+ * values and every finalize silently fails. This is the gate `9.152` relies on.
+ *
+ * It lives in `taleus-core` because this package already runs a real Quereus DB (`registerCrypto` + the
+ * `@optimystic/quereus-plugin-crypto` scalars; see `src/store/functions.test.ts`). `tallynet` has no DB
+ * and must stay DB-free, so the parity test imports tallynet's pure commitments/digest helpers (via
+ * `from 'tallynet'`) and recomputes the same bytes through the database the schema will use.
+ *
+ * ── The `set_commit` SQL calling convention this test pins (a real finding for `9.152`) ──────────────
+ * The plugin registers `set_commit(leaves_json)` as a ONE-argument scalar that demands a JSON **TEXT**
+ * array of `{ name, value, salt }` leaves (it throws "expected a JSON TEXT array" on anything else).
+ * Quereus's own `json_array` / `json_object` / `json_group_array` return **native** JSON values, NOT
+ * text, so `set_commit(json_array(...))` FAILS — the native value must be serialized first with
+ * `cast(... as text)` (or `json_quote(...)`). `9.152`'s schema MUST cast its recomputed leaf set to TEXT
+ * before calling `set_commit`; the SQL shapes below are the exact ones it can copy.
+ */
+
+/* ── sample inputs (vary voter count, leg count, contract, and face) ──────────────────────────────── */
+
+interface Sample {
+	label: string
+	/** The `V`-member keys whose set `votersRoot` commits to. */
+	voterKeys: string[]
+	/** An extra `P`-only member (NOT a voter) to prove `recordDigest`'s voter filter excludes it. */
+	extraParticipantKey?: string
+	/** The route legs whose settlement terms `linksRoot` commits to; empty → a record with `linksRoot` = ''. */
+	links: LinkLeaf[]
+	method: ConsensusMethod
+	liftContract?: string
+	transactionCode: string
+	sessionCode: string
+}
+
+/** One link leaf built the way the Taleus layer builds it: nonce name, canonical terms value, per-link salt. */
+function linkLeaf(sessionCode: string, linkId: string, terms: EdgeLeafTerms, saltSeed: number): LinkLeaf {
+	return { nonce: makeNonce(sessionCode, linkId), terms, salt: toText(new Uint8Array(16).fill(saltSeed)) }
+}
+
+const DEFAULT_METHOD: ConsensusMethod = { weighting: 'distinct-voter', thresholdNum: 1, thresholdDen: 2 }
+const TWO_THIRDS: ConsensusMethod = { weighting: 'distinct-voter', thresholdNum: 2, thresholdDen: 3, equivocation: 'neither' }
+
+/** Build the sample set once, with genuine base64url ed25519 keys (the real voter-key shape). */
+function buildSamples(): Sample[] {
+	const key = () => publicKeyText(generateKeyPair().publicKey)
+	const [v1, v2, v3, p1] = [key(), key(), key(), key()]
+	const terms = (issuer: 'S' | 'F', units: string): EdgeLeafTerms => ({ issuer, units, date: '2026-07-13', expiry: '2026-07-20' })
+
+	return [
+		{
+			label: '1 voter, 1 leg, no contract',
+			voterKeys: [v1],
+			links: [linkLeaf('sc-aaaa', 'link-1', terms('F', '1500'), 1)],
+			method: DEFAULT_METHOD,
+			transactionCode: 'tx-aaaa',
+			sessionCode: 'sc-aaaa',
+		},
+		{
+			label: '3 voters, 2 legs, with contract',
+			voterKeys: [v1, v2, v3],
+			links: [
+				linkLeaf('sc-bbbb', 'link-1', terms('F', '1500'), 2),
+				linkLeaf('sc-bbbb', 'link-2', terms('S', '900'), 3),
+			],
+			method: TWO_THIRDS,
+			liftContract: 'bafkreigh2akiscaildcdqe4v0ns3cgqj6tjqf3hqgbpqjq2v7c4qk3q7xa',
+			transactionCode: 'tx-bbbb',
+			sessionCode: 'sc-bbbb',
+		},
+		{
+			label: '1 voter + 1 participant-only member, 1 leg (voter filter)',
+			voterKeys: [v2],
+			extraParticipantKey: p1,
+			links: [linkLeaf('sc-cccc', 'link-1', terms('S', '42'), 4)],
+			method: DEFAULT_METHOD,
+			transactionCode: 'tx-cccc',
+			sessionCode: 'sc-cccc',
+		},
+		{
+			label: '3 voters, no legs (linksRoot empty), explicit neither equivocation',
+			voterKeys: [v1, v2, v3],
+			links: [],
+			method: { weighting: 'distinct-voter', thresholdNum: 1, thresholdDen: 2, equivocation: 'neither' },
+			transactionCode: 'tx-dddd',
+			sessionCode: 'sc-dddd',
+		},
+	]
+}
+
+const SAMPLES = buildSamples()
+const FACES: SignatureType[] = ['P', 'NP', 'C', 'NC']
+
+/* ── the database side: recompute the same bytes the schema will, through a real Quereus DB ───────── */
+
+/** The members a sample's record carries: one `V` member per voter key, plus the optional `P`-only member. */
+function membersOf(sample: Sample): DependentMember[] {
+	const voters: DependentMember[] = sample.voterKeys.map((key) => ({ types: [MemberTypes.voter], address: { key } }))
+	return sample.extraParticipantKey
+		? [{ types: [MemberTypes.participant], address: { key: sample.extraParticipantKey } }, ...voters]
+		: voters
+}
+
+/** A salted-leaf set as `set_commit` reads it. */
+interface Leaf { name: string; value: string; salt: string }
+
+const voterLeaves = (voterKeys: readonly string[]): Leaf[] => voterKeys.map((key) => ({ name: key, value: key, salt: key }))
+const linkLeaves = (links: readonly LinkLeaf[]): Leaf[] => links.map((l) => ({ name: l.nonce, value: canonicalEdgeLeaf(l.terms), salt: l.salt }))
+
+/**
+ * The database root over `leaves`, built the way `9.152`'s schema will: a `json_object` per leaf inside a
+ * `json_array`, CAST to TEXT (the plugin rejects a native JSON value), then `set_commit`. `set_commit`
+ * sorts leaf digests internally, so the array order is irrelevant.
+ */
+async function dbSetCommit(db: Database, leaves: readonly Leaf[]): Promise<string> {
+	const objects = leaves.map(() => "json_object('name', ?, 'value', ?, 'salt', ?)").join(', ')
+	const params = leaves.flatMap((l) => [l.name, l.value, l.salt])
+	const r = await row<{ root: string }>(db, `select set_commit(cast(json_array(${objects}) as text)) as root`, params)
+	return r!.root
+}
+
+/**
+ * The database `votersRoot` recomputed the way the schema reconstructs it from a stored `VoterKeys`
+ * column (a JSON array of keys): `json_each` over the array, one `name=value=salt=key` leaf per key,
+ * aggregated with `json_group_array`, CAST to TEXT, then `set_commit`. Pinned so `9.152` has the exact
+ * column-recompute SQL it needs.
+ */
+async function dbVotersRootFromColumn(db: Database, voterKeys: readonly string[]): Promise<string> {
+	const sql =
+		'select set_commit(cast((select json_group_array(json_object(' +
+		"'name', k.value, 'value', k.value, 'salt', k.value)) from json_each(?) k) as text)) as root"
+	const r = await row<{ root: string }>(db, sql, [JSON.stringify(voterKeys)])
+	return r!.root
+}
+
+/** The database `digest` over the exact preimage field list, each field bound with its natural affinity. */
+async function dbDigest(db: Database, fields: readonly (string | number)[]): Promise<string> {
+	const placeholders = fields.map(() => '?').join(', ')
+	const r = await row<{ d: string }>(db, `select digest(${placeholders}) as d`, fields as unknown[])
+	return r!.d
+}
+
+/**
+ * The 11-field record preimage, in the one canonical order `recordDigest` uses. `thresholdNum` /
+ * `thresholdDen` stay JS `number`s so Quereus gives them INTEGER affinity; every other field is TEXT.
+ */
+function preimageFields(sample: Sample, kind: SignatureType, votersRootText: string, linksRootText: string): (string | number)[] {
+	return [
+		RECORD_DIGEST_DOMAIN,
+		kind,
+		sample.transactionCode,
+		sample.sessionCode,
+		sample.method.weighting,
+		sample.method.thresholdNum,
+		sample.method.thresholdDen,
+		equivocationRule(sample.method),
+		sample.liftContract ?? '',
+		votersRootText,
+		linksRootText,
+	]
+}
+
+/* ── the gate ─────────────────────────────────────────────────────────────────────────────────────── */
+
+describe('digest parity: TallyNet off-database bytes equal the tally database', () => {
+	let db: Database
+
+	beforeAll(async () => {
+		db = new Database()
+		await registerCrypto(db)
+	})
+
+	describe.each(SAMPLES)('$label', (sample) => {
+		const tsVotersRoot = votersRoot(sample.voterKeys)
+		const tsLinksRoot = sample.links.length > 0 ? linksRootOf(sample.links) : ''
+
+		it('votersRoot equals the database set_commit over the voter leaves', async () => {
+			await expect(dbSetCommit(db, voterLeaves(sample.voterKeys))).resolves.toBe(tsVotersRoot)
+		})
+
+		it('votersRoot equals the schema’s VoterKeys-column recompute form', async () => {
+			// The json_each / json_group_array / cast-to-text shape 9.152 reconstructs votersRoot with.
+			await expect(dbVotersRootFromColumn(db, sample.voterKeys)).resolves.toBe(tsVotersRoot)
+		})
+
+		if (sample.links.length > 0) {
+			it('linksRoot equals the database set_commit over the link leaves', async () => {
+				await expect(dbSetCommit(db, linkLeaves(sample.links))).resolves.toBe(tsLinksRoot)
+			})
+		}
+
+		it.each(FACES)('recordDigest(%s) equals the database digest over the 11 preimage fields', async (kind) => {
+			const record = {
+				transactionCode: sample.transactionCode,
+				sessionCode: sample.sessionCode,
+				topology: { members: membersOf(sample), links: {} },
+				method: sample.method,
+				...(sample.liftContract !== undefined ? { liftContract: sample.liftContract } : {}),
+				linksRoot: tsLinksRoot,
+			}
+			const tsDigest = toText(recordDigest(kind, record))
+			const dbD = await dbDigest(db, preimageFields(sample, kind, tsVotersRoot, tsLinksRoot))
+			expect(dbD).toBe(tsDigest)
+		})
+	})
+
+	/* ── guards: the parity would break silently if either of these regressed ─────────────────────── */
+
+	it('a threshold bound as TEXT instead of INTEGER yields a different digest (affinity drift is caught)', async () => {
+		// recordDigest binds thresholds as numbers (INTEGER affinity → TAG_INT). If the schema ever bound
+		// them as text they would frame as TAG_TEXT and every signature would silently fail to verify.
+		const sample = SAMPLES[1]
+		const kind: SignatureType = 'C'
+		const correct = preimageFields(sample, kind, votersRoot(sample.voterKeys), linksRootOf(sample.links))
+		const drifted = correct.map((f, i) => (i === 5 || i === 6 ? String(f) : f)) // thresholds → text
+		const [correctDigest, driftedDigest] = await Promise.all([dbDigest(db, correct), dbDigest(db, drifted)])
+		expect(correctDigest).toBe(toText(recordDigest(kind, {
+			transactionCode: sample.transactionCode,
+			sessionCode: sample.sessionCode,
+			topology: { members: membersOf(sample), links: {} },
+			method: sample.method,
+			liftContract: sample.liftContract,
+			linksRoot: linksRootOf(sample.links),
+		})))
+		expect(driftedDigest).not.toBe(correctDigest)
+	})
+
+	it('each face signs distinct bytes (the kind is bound into the preimage)', () => {
+		// Not parity per se, but the type-substitution defence the parity must preserve: a P relabelled NP,
+		// or a C relabelled NC, must not collide.
+		const sample = SAMPLES[0]
+		const record = {
+			transactionCode: sample.transactionCode,
+			sessionCode: sample.sessionCode,
+			topology: { members: membersOf(sample), links: {} },
+			method: sample.method,
+			linksRoot: linksRootOf(sample.links),
+		}
+		const digests = FACES.map((face) => toText(recordDigest(face, record)))
+		expect(new Set(digests).size).toBe(FACES.length)
+	})
+
+	it('set_commit rejects a native JSON value (why 9.152 must cast to text)', async () => {
+		// Pins the finding: json_array(...) is a native JSON value, and set_commit demands TEXT. This is the
+		// exact failure 9.152 would hit if its schema passed json_array/json_group_array without a cast.
+		await expect(
+			row(db, "select set_commit(json_array(json_object('name','a','value','a','salt','YQ'))) as root"),
+		).rejects.toThrow(/JSON TEXT array/)
+	})
+})
