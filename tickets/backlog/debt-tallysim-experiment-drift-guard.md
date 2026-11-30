@@ -1,18 +1,42 @@
-description: The checked-in results of the payment-simulation experiments can silently go out of date when the code changes, because nothing reruns them automatically. Add a cheap check that fails when they drift.
-prereq:
-files: packages/tallysim/experiments/README.md, packages/tallysim/experiments/*/regenerate.sh, packages/tallysim/jest.config.ts
-difficulty: easy
+description: Nothing automatically checks that the simulator's checked-in experiment results still match the specs they were generated from, so committed data can silently drift out of date.
+files: packages/tallysim/experiments/commit-vs-found/, packages/tallysim/experiments/found-vs-oracle/, packages/tallysim/experiments/route-existence/, packages/tallysim/experiments/*/regenerate.sh
+difficulty: medium
 ----
 
-## What's wrong
+# Guard: every committed experiment spec regenerates byte-identically
 
-Each experiment under `packages/tallysim/experiments/` ships output that must equal what its `regenerate.sh` produces. Twice now a behaviour change (`tallysim-originator-driven-proceed`, `tallynet-void-incomplete-promises`) left the commit-vs-found data stale until a later ticket regenerated it (`tallysim-regenerate-independent-experiments` restored byte-identical output). The jest suite stays green while pinned data rots, because no test regenerates and diffs; a full sweep takes ~2 min.
+The `tallysim` package checks in the *results* of several experiments alongside the specs that produce them.
+Each experiment folder under `packages/tallysim/experiments/` has a `regenerate.sh` that re-runs its committed
+spec(s) through the relevant CLI and (re)writes the committed `out/*.{jsonl,csv}` plus a combined artifact. The
+whole pipeline is deterministic (seeded network / workload / conditions / identity streams), so a regenerate is
+expected to reproduce the committed bytes exactly.
 
-## What to build
+Today that invariant is enforced only by a human running `regenerate.sh` and eyeballing `git diff`. Nothing in
+the test suite or CI asserts it. Two ways the committed data can silently go stale:
 
-Pick one during planning:
+- A code change alters simulator output but the committed `out/` files are not regenerated — the prose analysis
+  in the experiment READMEs and `docs/design.md` then describes numbers that no longer match the data on disk.
+- A spec is edited (or deleted) and its result files are not regenerated to match.
 
-- a pinned-hash test over a tiny fixed sub-sweep per experiment (a few queries, one seed) that jest can afford, updated deliberately when behaviour changes; or
-- a root script (`yarn workspace tallysim check-experiments`) that runs every `regenerate.sh` and fails on a non-empty `git diff`, run by reviewers whenever a ticket touches `tallynet` or `tallysim/src/sim`.
+The second case just happened in the `tallysim-fast-entity` work: the hostile **refuser sweep** spec and its
+`out/` files were deleted because the fast entity no longer declares the `bad-actors` capability, and the sweep's
+*finding* now lives only as prose in `experiments/commit-vs-found/README.md` and `docs/design.md`, flagged as
+"moved to `feat-tallysim-taleus-tier`". There is no machine-checkable link that makes 9.4 actually re-add it; if
+9.4 does not, the refuser analysis is quietly lost.
 
-Note the stale-`dist` hazard: `regenerate.sh` builds first because `tallysim` consumes `tallynet`'s gitignored `dist/` (see the `NOTE:` in `packages/tallysim/jest.config.ts`); any guard must build too.
+## What this ticket is
+
+A guard that keeps committed experiment data honest. Candidate shape (the planner picks one):
+
+- A test (or CI step) that runs each experiment's `regenerate.sh` into a temp dir and fails if the output differs
+  from the committed files. This is the strongest guard but adds a few minutes of wall-clock — it may belong in
+  CI rather than the per-commit `yarn test` (the regenerate runs are ~1–2 minutes each and drive the real
+  consensus engine), so decide where it runs.
+- Or a lighter check that every `specs/*.json` has a corresponding up-to-date `out/` entry and is listed in its
+  `regenerate.sh` `SPECS=(…)`, catching the "spec added/removed without regenerating" case without a full re-run.
+
+## Use case
+
+A maintainer changes simulator behaviour, or edits/adds/removes an experiment spec, and finds out immediately —
+from a failing check, not from a reader months later noticing the README's numbers do not match the `.jsonl` on
+disk. Scope is the `tallysim` experiment folders only; it does not touch the simulator engine itself.

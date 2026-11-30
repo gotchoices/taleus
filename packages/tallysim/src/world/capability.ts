@@ -47,6 +47,9 @@ export interface RequiredCapability {
  * - **bad-actors**: when `consensus` injects hostile behaviour — `refuserFraction`, `nonRelayerFraction`,
  *   `silentAfterPromiseFraction`, or `stackedVoters` `> 0`. (`stackedVoters` is the hostile discovery-time
  *   padding attack; a judgment call to include it here — the cross-check ticket can confirm or drop it.)
+ * - **voter-nomination**: when `consensus` nominates a non-self voter set (`voterNomination` present and ≠
+ *   `'self'`) or overrides the default voting rule (a `consensusMethod` block present). The default self-vote
+ *   (`'self'` / omitted, no `consensusMethod`) does NOT require it — that is the cooperative originator path.
  */
 export function requiredCapabilityReasons(scenario: SimScenario): RequiredCapability[] {
 	const reasons: RequiredCapability[] = [
@@ -96,6 +99,10 @@ export function requiredCapabilityReasons(scenario: SimScenario): RequiredCapabi
 		if (consensus.voterNomination !== undefined && consensus.voterNomination !== 'self') {
 			reasons.push({ capability: 'voter-nomination', knob: 'consensus.voterNomination' })
 		}
+		// NOTE: any `consensusMethod` block trips voter-nomination, even one spelling out tallynet's exact
+		// default (distinct-voter at a plain majority) — the fast entity would run that, so this over-refuses
+		// the redundant-default corner. Intentional: specifying a method at all signals intent to configure
+		// voting. If a real caller ever needs the explicit-default path, compare against the default here.
 		if (consensus.consensusMethod !== undefined) {
 			reasons.push({ capability: 'voter-nomination', knob: 'consensus.consensusMethod' })
 		}
