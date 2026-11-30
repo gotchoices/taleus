@@ -12,7 +12,10 @@ import {
 	sessionFoundState,
 	type RouteInput,
 } from './routes.js'
-import type { ConsensusState } from '../core/timeline.js'
+import { buildOverlay } from './paint.js'
+import type { IsolatedRoute } from './paint.js'
+import { lightPalette } from '../app/theme.js'
+import type { ActiveSet, ConsensusState } from '../core/timeline.js'
 
 const SESSION = 'session-alpha'
 
@@ -213,6 +216,68 @@ describe('liftVoterSummary — the voter-model side-panel data', () => {
 			equivocators: [],
 			contradictions: [],
 		})
+	})
+})
+
+describe('isolate overlay lights EVERY route segment — payer through recipient (the last-segment guard)', () => {
+	// The bug this guards against: clicking a found path lit every hop but the LAST (the recipient's edge), as if an
+	// off-by-one dropped the final tally somewhere between decode and paint. Prior investigation cleared every layer
+	// (decode, routeEdgeTallies, isolateOverlay) in isolation, and `paint.test.ts` covers a HAND-BUILT isolate route.
+	// What was uncovered is the decode→overlay BRIDGE: a real de-anonymised found plan (or a settled lift's header
+	// route) carried all the way into the overlay's edge map. These tests assert the overlay keys a `T{tally}` edge
+	// for every hop, the last being the recipient's — so a future truncation anywhere along that bridge is caught.
+
+	/** Build the isolate overlay for a route the way `controls.ts` does — isolate mode ignores the other inputs. */
+	function isolateOverlayFor(route: IsolatedRoute) {
+		const emptyActive: ActiveSet = { nodes: [], edges: [], pruned: [], foundPlans: [] }
+		return buildOverlay({
+			active: emptyActive,
+			sleeping: new Set(),
+			late: new Set(),
+			palette: lightPalette,
+			colourBy: 'hops',
+			isolate: route,
+		})
+	}
+
+	it('a de-anonymised 3-hop found plan (0→3) lights T0,T1,T2 — the recipient edge T2 included', () => {
+		const deanon = createDeanonymiser(pathNetwork())
+		const input: RouteInput = { from: 0, to: 3, linkNonces: noncesFor([0, 1, 2]) }
+
+		// Decode exactly as the live/replay controls do: node path + the tally index of each hop.
+		const reconstructed = reconstructRoute(deanon, SESSION, input)
+		const tallies = routeEdgeTallies(deanon, SESSION, input)
+		expect(reconstructed).toEqual({ kind: 'path', nodes: [0, 1, 2, 3], hops: 3, terms: undefined })
+		expect(tallies).toEqual([0, 1, 2])
+		const route: IsolatedRoute = { nodes: (reconstructed as { nodes: number[] }).nodes, tallies: tallies! }
+
+		const overlay = isolateOverlayFor(route)
+		// One edge key per hop — no more, no fewer — so neither a dropped last segment nor a duplicated one slips by.
+		expect([...overlay.edges.keys()].sort()).toEqual(['T0', 'T1', 'T2'])
+		// Every consecutive pair of the route, payer (0→1) through recipient (2→3), is lit `found`.
+		for (const tally of route.tallies) {
+			expect(overlay.edges.get(`T${tally}`)?.color).toBe(lightPalette.found)
+		}
+		// The recipient's own edge (the final hop, tally 2 = 2↔3) is present — the exact segment the bug reported dark.
+		const recipientTally = route.tallies[route.tallies.length - 1]
+		expect(recipientTally).toBe(2)
+		expect(overlay.edges.has(`T${recipientTally}`)).toBe(true)
+		// And every node of the route, up to and including the recipient (3), is keyed.
+		expect([...overlay.nodes.keys()].sort()).toEqual(['0', '1', '2', '3'])
+	})
+
+	it('a settled lift carried from its header isolates every hop through the recipient too', () => {
+		const lift: TraceLiftEntry = {
+			sessionCode: SESSION,
+			transactionCode: 'TX1',
+			route: [0, 1, 2, 3],
+			tallyPath: [0, 1, 2],
+			memberKeys: { m0: 0, m1: 1, m2: 2, m3: 3 },
+			amount: 100,
+		}
+		const overlay = isolateOverlayFor(liftIsolate(lift))
+		expect([...overlay.edges.keys()].sort()).toEqual(['T0', 'T1', 'T2'])
+		expect(overlay.edges.get('T2')?.color).toBe(lightPalette.found) // the recipient's edge, from the header route
 	})
 })
 
