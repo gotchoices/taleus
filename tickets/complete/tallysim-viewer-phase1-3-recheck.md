@@ -22,3 +22,12 @@ Only the items that failed before. About 5 minutes. Run `yarn workspace tallysim
    last tally into the recipient**.
 
 Anything still wrong: tell the agent in a sentence or two.
+
+## Result (developer, 2026-11-30)
+
+Steps 1, 2, 4 (lens zoom and size), 5, 6 pass. Findings filed:
+- Step 3: Focus sticks on path-only after one change → `9.46-bug-tallysim-viewer-focus-stuck-on-path`.
+- Lens: raise max magnification; picking inside the lens jumps past entities → `9.47-tallysim-viewer-lens-fine-control`.
+- Step 7 (live search): hop colours alike, no match with the legend, last tally not lit → `9.45-bug-tallysim-viewer-search-hop-colours`.
+
+Remaining recheck items are in `tallysim-viewer-search-recheck`.
