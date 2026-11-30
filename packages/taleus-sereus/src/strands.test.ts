@@ -57,6 +57,23 @@ async function waitUntil(description: string, check: () => Promise<boolean>, tim
  * Everything a party's machine keeps across a restart: its identity key, its blocks per storage
  * scope, and its node-local records. A node rebuilt over the same device is the same machine.
  */
+/** An offline-queue journal held in memory: what a phone keeps on disk. */
+class MemoryJournal {
+	private readonly entries = new Map<string, string>()
+	async get(key: string): Promise<string | undefined> {
+		return this.entries.get(key)
+	}
+	async set(key: string, value: string): Promise<void> {
+		this.entries.set(key, value)
+	}
+	async delete(key: string): Promise<void> {
+		this.entries.delete(key)
+	}
+	async list(prefix: string): Promise<string[]> {
+		return [...this.entries.keys()].filter(key => key.startsWith(prefix))
+	}
+}
+
 class Device {
 	readonly keyStore = new InMemoryKeyStore()
 	private readonly storage = new Map<string, NodeStorage>()
@@ -77,6 +94,18 @@ class Device {
 		for (const scope of [...this.storage.keys()]) if (scope.includes(id)) this.storage.delete(scope)
 	}
 
+	private readonly journals = new Map<string, MemoryJournal>()
+
+	/** The scope's offline-queue journal, the same store for every build, as cadre-core asks. */
+	journalFor(scope: string): MemoryJournal {
+		let journal = this.journals.get(scope)
+		if (!journal) {
+			journal = new MemoryJournal()
+			this.journals.set(scope, journal)
+		}
+		return journal
+	}
+
 	/** The scope's storage, the same across restarts so a restarted node reads what it wrote. */
 	storageFor(scope: string): NodeStorage {
 		let storage = this.storage.get(scope)
@@ -87,9 +116,13 @@ class Device {
 		return storage
 	}
 
-	/** Start a node on this device, enrolled as its own party's owner (as a phone is). */
-	async start(bootstrapNodes: string[] = []): Promise<CadreNode> {
+	/**
+	 * Start a node on this device, enrolled as its own party's owner (as a phone is). `offline`
+	 * runs its strands in offline mode, as the phone app does: a commit returns once saved here.
+	 */
+	async start(bootstrapNodes: string[] = [], offline = false): Promise<CadreNode> {
 		const node = new CadreNode({
+			...(offline ? { strandOffline: { journal: (scope: string) => this.journalFor(scope), initialMode: 'offline' as const } } : {}),
 			controlNetwork: { partyId: this.partyId, bootstrapNodes },
 			nodeClass: 'device',
 			strandFilter: { mode: 'all' },
@@ -186,6 +219,14 @@ async function openTally(me: EngineModel, them: EngineModel): Promise<string> {
 		return mine.ok && theirs.ok && mine.value[0]?.state === 'Open' && theirs.value[0]?.state === 'Open'
 	})
 	return must(await me.model.tallies.listTallies())[0].id
+}
+
+/** The tally's ledger total as the node's own database holds it, under every Taleus layer. */
+async function ledgerTotal(node: CadreNode, tallyId: string): Promise<number | undefined> {
+	const database = node.getStrands().get(tallyId)?.database
+	if (!database) return undefined
+	for await (const row of database.getDatabase().eval('select sum(Units) as total from App.Ledger')) return Number(row.total)
+	return undefined
 }
 
 async function balanceOf(engine: EngineModel): Promise<number | undefined> {
@@ -325,5 +366,32 @@ describe('a tally formed through the engine, on real strands', () => {
 		expect(listed.map(tally => tally.id)).toEqual([tallyId])
 		expect(listed[0].state).toBe('Open')
 		expect(Date.now() - started).toBeLessThan(CONVERGE_MS)
+	}, LIFECYCLE_MS * 3)
+
+	it('hears a partner entry made while its strand hibernated, once the strand wakes', async () => {
+		// Two phones, both in offline mode. The inviter's app goes to the background (its strands
+		// hibernate), the partner pays meanwhile, then the inviter's app reads the tally again --
+		// which wakes the strand. The partner's entry must reach the inviter's balance without the
+		// backstop poll (`pollMs: 0` here, ten minutes on the phone).
+		const tag = Date.now()
+		const inviter = await new Device(`taleus-away-${tag}`).start([], true)
+		const invitee = await new Device(`taleus-payer-${tag}`).start(controlAddrs(inviter), true)
+		nodes.push(inviter, invitee)
+		const me = (await engineOn(inviter, { holdsContract: true })).engine
+		const them = (await engineOn(invitee, { acceptOffers: true })).engine
+		engines.push(me, them)
+		const tallyId = await openTally(me, them)
+		must(await them.model.entries.recordEntry(tallyId, { actId: 'act:before', amount: usd(1000), memo: 'Before' }))
+		await waitUntil('the first entry reaches the inviter', async () => (await balanceOf(me)) === 1000)
+
+		expect(await inviter.hibernateAll()).toContain(tallyId)
+		must(await them.model.entries.recordEntry(tallyId, { actId: 'act:away', amount: usd(100), memo: 'While away' }))
+
+		// Back in the foreground: reading the tally wakes its strand.
+		must(await me.model.tally.readTally(tallyId))
+		// The entry reaches the inviter's database...
+		await waitUntil('the entry made while away is in the inviter database', async () => (await ledgerTotal(inviter, tallyId)) === 1100)
+		// ...and the inviter's engine must hear it there, without the backstop poll.
+		await waitUntil('the inviter engine sees the entry made while away', async () => (await balanceOf(me)) === 1100)
 	}, LIFECYCLE_MS * 3)
 })

@@ -575,11 +575,16 @@ class CadreTallyStore implements TallyStore {
 			listener(this.tables)
 		}
 		watchCurrent()
+		// A first sync finishing opens the strand's database; a wake from hibernation opens a new
+		// one and closes the old. Either way the watch moves to it, and what arrived meanwhile is
+		// read now.
 		this.node.on('strand:writable', onWritable)
+		this.node.on('strand:waking', onWritable)
 		const timer = this.pollMs > 0 ? setInterval(() => listener(this.tables), this.pollMs) : undefined
 		return () => {
 			unwatch?.()
 			this.node.off('strand:writable', onWritable)
+			this.node.off('strand:waking', onWritable)
 			if (timer) clearInterval(timer)
 		}
 	}
