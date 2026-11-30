@@ -605,6 +605,48 @@ a future fault kind).
 > directly. That literal signature swap touches ~80 call sites and risks the byte-identity pins, so it is a
 > follow-up churn ticket (tripwire `NOTE` at `buildSimNetwork`), not part of this change.
 
+### Scale
+
+The fast entity exists "for large networks" (spec.md § *What is real*); ticket 9.31 puts a number on that
+claim by timing real wall-clock cost through the actual discovery path — `materializeNetwork` →
+`buildSimNetwork` → `drawPaymentQueries` → `runQuery`, the same code an experiment or the viewer drives, not
+a bespoke timing shim. The harness (`experiments/entity-scale/scale-timing.mjs`, reproduced by its
+`regenerate.sh`) builds one `scale-free` (Barabási–Albert) network, `edgesPerNode = 3` (mean degree ≈ 6),
+**unlimited** capacity (isolates discovery cost from capacity gating — a finite/randomised distribution would
+conflate capacity-pruning cost into the timing), depth bound `D = 6`, payment amount 10, fixed seeds (network
+1000, workload 2000), and times a batch of discovery-only payment queries at each size. Measured on an 8-core,
+15 GB-RAM machine, Node v22.23 (default V8 old-space limit ≈ 4.3 GB):
+
+| entityCount | tallies | queries | mean/query | p50 | p90 | max | peak RSS |
+|---|---|---|---|---|---|---|---|
+| 10,000 | 29,991 | 20 | ≈ 2.3 s | ≈ 1.1 s | ≈ 4.5 s | ≈ 10.7 s | ≈ 1.2 GB |
+| 50,000 | 149,991 | 12 | ≈ 30 s | ≈ 4.2 s | ≈ 38 s | ≈ 268 s (4.5 min) | ≈ 6.3 GB |
+
+**10,000 entities completes comfortably** on Node's default heap — every query answers in well under the
+default 10-minute agent-run budget, typically in a few seconds.
+
+**50,000 entities hits a real ceiling.** The default heap OOMs partway through the batch; completing it needs
+a raised limit (`NODE_OPTIONS=--max-old-space-size=12288`, which `regenerate.sh` sets). Even then the per-query
+cost is **heavily tailed**: most queries answer in well under a second to a few seconds, but a minority (2 of
+the 12 drawn here) cost 40 s and 4.5 minutes respectively, driving peak RSS from ≈ 2 GB to ≈ 6.3 GB. This is
+not a cross-query leak (RSS plateaus between the expensive draws — the cheap queries add negligible memory);
+it is dominated by the few `(from, to)` pairs whose search fans out across most of the graph. **Why:** mean
+degree 6 at depth 6 puts `degree^D = 6^6 ≈ 46,656` almost exactly at `entityCount = 50,000` — the same
+`degree^D ≈ N` threshold that § *First experiment — route existence vs. connectivity* identifies as where a
+random target becomes reachable within the depth bound with real probability. Sitting right at that threshold means
+many queries' searches must reach deep into the hub structure before terminating; because the real
+decentralised protocol has no global "visited" dedup (a relay forwards to every viable neighbour — §
+*Rounds ↔ hops*), the candidate/session state for a search that reaches most of a 50,000-entity graph is far
+larger than the oracle's linear BFS needs for the same reach, so a worst-case pair costs minutes and gigabytes
+where a typical pair costs milliseconds. The ceiling is therefore a property of discovery's distributed search
+at this particular `(degree, depth, entityCount)` point sitting at the connectivity threshold, not of entity
+count alone — the smaller, off-threshold `found-vs-oracle` grids (§ Discovery simulation) never hit it.
+
+**Reproduce:** `packages/tallysim/experiments/entity-scale/regenerate.sh` (rebuilds tallysim, runs the harness
+at both sizes, writes `out/run.log`); see that directory's README for the sweep-grid-cost convention this
+follows. `scale-timing.mjs`'s sizes/queries/degree/depth/seeds are all CLI flags (its header comment documents
+them) for measuring other points.
+
 ## Discovery simulation
 
 The oracle tier answers *does a route exist* with a god's-eye view of the whole graph. The **discovery
