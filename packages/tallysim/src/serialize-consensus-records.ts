@@ -43,6 +43,10 @@ const CONSENSUS_METRIC_COLUMNS: readonly string[] = [
 	...distributionColumns('creditHeldMsPerLift'),
 	'permanentlyPendingCount',
 	'permanentlyPendingFraction',
+	'recordedTotal',
+	'pendingTotal',
+	'pendingProtocolFailureTotal',
+	'pendingBothAbsentTotal',
 ]
 
 /** One {@link ConsensusRunRecord} as a single JSON line (no trailing newline). */

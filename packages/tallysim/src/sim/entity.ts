@@ -68,15 +68,25 @@ export interface BuildPayloadContext {
 export type BuildPayload = (ctx: BuildPayloadContext) => unknown
 
 /**
- * What a committed lift's served record hands {@link TallyStore.book}: the lift's codes plus the originator's
- * served voter record (the taleus-core `VoterEvidence`, kept `unknown` here so this neutral module does not
- * import taleus-core). The fast store ignores it; the real store finalizes each hop from it.
+ * What a committed lift's served record hands {@link TallyStore.book}: the lift's codes plus the served voter
+ * records (each structurally the taleus-core `VoterEvidence`, kept `unknown` here so this neutral module does
+ * not import taleus-core). The fast store ignores it; the real store finalizes each hop from it.
  */
 export interface BookSettlement {
 	sessionCode: string
 	transactionCode: string
-	/** The served `TrxRecord` (structurally the taleus-core `VoterEvidence`), opaque at this layer. */
+	/**
+	 * The originator's (`route[0]`'s) served record, kept for interface stability. The real store no longer reads
+	 * it — it reads {@link servedByEntity} per hop — but a consumer wanting the originator's single view still has it.
+	 */
 	servedRecord: unknown
+	/**
+	 * The served record of EACH committed route entity, keyed by entity id. The real store picks a tally's record
+	 * from EITHER of its endpoints (an OR-gate: one cooperating endpoint suffices to finalize the shared strand from
+	 * the carried pledge, principle 3), so a tally whose silent partner's pledge rode its phase-1 promise still books
+	 * from the live partner's served copy. Empty ⇒ nothing committed (the caller supplies no settlement).
+	 */
+	servedByEntity: Map<number, unknown>
 }
 
 /**
@@ -99,9 +109,9 @@ export interface TallyStore {
 	 * entity (feat-tallysim-taleus-tier) implements the partial-aware per-hop booking the parameter is kept for, so
 	 * the signature is stable across both and 9.4 adds no interface churn.
 	 *
-	 * `settlement` (the originator's served voter record + codes) is supplied by {@link bookCommittedLift} on a
-	 * commit. The **fast** store ignores it (a direct decrement needs no record); the **real** store finalizes each
-	 * hop onto its shared strand from it, so it is required there. `book` may be sync (fast) or async (real) — the
+	 * `settlement` (the committed partners' served voter records + codes) is supplied by {@link bookCommittedLift}
+	 * on a commit. The **fast** store ignores it (a direct decrement needs no record); the **real** store finalizes
+	 * each hop onto its shared strand from it, so it is required there. `book` may be sync (fast) or async (real) — the
 	 * caller always `await`s the result, so a `number[]` and a `Promise<number[]>` are interchangeable.
 	 */
 	book(

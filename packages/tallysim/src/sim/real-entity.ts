@@ -8,9 +8,10 @@
  *     the lift's settled voter record — so a payment is recorded exactly as the live system would record it; and
  *   - its consensus `resourceFor` carries each node's issued-edge pledges on its phase-1 promise (composed over
  *     the cooperative / fault-injected base), the seam a cooperating partner finalizes a silent partner's edge
- *     through (docs/design.md § Record availability, principle 3). The cooperative path booked here pre-pledges
- *     locally, so it does not yet depend on the carried pledge; the deadbeat / partial-commit path that does is
- *     the next ticket (`feat-tallysim-taleus-tier` 9.43).
+ *     through (docs/design.md § Record availability, principle 3). `book()` finalizes each tally straight from the
+ *     served record's carried pledge — the deadbeat fold in `taleus-core`'s `applyResolution` materialises a
+ *     silent issuer's pledge and finalises in one call — so the OR-gate per tally (one cooperating endpoint
+ *     suffices) books the cooperative route and the deadbeat / partial-commit route through the same path.
  *
  * ── Node-only; kept out of the neutral + browser build ──────────────────────────────────────────────────────
  * This module imports `taleus-core` (the schema stack), which must never enter the browser bundle. It is
@@ -174,11 +175,12 @@ function buildEdges(ctx: BuildPayloadContext): { edges: RecordEdge[] } {
 
 /**
  * The node's issued-edge pledges for a record, for the phase-1 promise carrier (principle 3). A node issued the
- * edge for tally `t` iff it is the endpoint named by the edge's `issuer` (`'S'` ⇒ stock, `'F'` ⇒ foil). The
- * cooperative `book()` pre-pledges locally and does NOT consume these, but wiring the carrier now is what the 9.43
- * deadbeat / partial-commit path (a cooperating partner finalizing a silent partner's edge) builds on. The
- * carried pledge rides the promise unhashed (tallynet drops each attachment before signing), so it never perturbs
- * the cooperative outcome or the record bytes.
+ * edge for tally `t` iff it is the endpoint named by the edge's `issuer` (`'S'` ⇒ stock, `'F'` ⇒ foil). `book()`
+ * consumes these: it finalizes each tally from the served record, and `applyResolution`'s deadbeat fold
+ * materialises a silent issuer's carried pledge from this attachment when the shared strand is un-pledged — the
+ * seam that lets a cooperating partner finalize a silent partner's edge. The carried pledge rides the promise
+ * unhashed (tallynet drops each attachment before signing), so it never perturbs the commit/void outcome or the
+ * record bytes.
  *
  * NOTE: scans every tally the node is incident to per promise; fine for the small sim networks this tier runs. If
  * a node ever holds very many tallies, index the record edges by nonce once per lift instead of re-scanning here.
@@ -259,10 +261,10 @@ function composeResourceFor(
 /**
  * The real entity's {@link TallyStore}: one shared {@link RealStrand} per tally (seeded from the network's setup
  * balances), a per-run contradiction map, and the real finalize path. `record()` reads the strand's settled
- * balance back (so discovery projection is unchanged), `book()` finalizes each committed hop from the served voter
- * record, and `project()` is byte-identical to `ledger.ts`'s private `projectRecord`.
+ * balance back (so discovery projection is unchanged), `book()` finalizes each hop a committed endpoint served a
+ * record for (the OR-gate), and `project()` is byte-identical to `ledger.ts`'s private `projectRecord`.
  */
-function buildRealStore(network: Network, strands: RealStrand[], signerFor: (entity: number) => EdgeSigner): TallyStore {
+function buildRealStore(network: Network, strands: RealStrand[]): TallyStore {
 	// ONE contradiction-detection map per store (per run), keyed by the per-(lift, tally) liftId — unique per lift,
 	// so a later lift over the same tally gets a fresh key (no false contradiction, no false idempotency).
 	const seenDecisions = new Map<string, 'commit' | 'void'>()
@@ -281,25 +283,25 @@ function buildRealStore(network: Network, strands: RealStrand[], signerFor: (ent
 		route: number[],
 		tallyPath: number[],
 		amount: number,
-		committed: (entity: number) => boolean,
+		_committed: (entity: number) => boolean,
 		settlement?: BookSettlement,
 	): Promise<number[]> => {
 		if (!settlement) {
 			throw new Error('RealStore.book: a committed real lift must carry its served settlement record')
 		}
-		const evidence = settlement.servedRecord as VoterEvidence
 		const booked: number[] = []
 		for (let i = 0; i < tallyPath.length; i++) {
 			const tally = tallyPath[i]
 			const payer = route[i]
-			const payee = route[i + 1]
-			// Per-hop both-committed gate: book a hop only when both its parties reached commit. In this cooperative
-			// tier every member commits, so no hop is skipped; the gate is what lets 9.43 book a partial route without
-			// moving a tally whose two parties disagree.
-			if (!committed(payer) || !committed(payee)) {
+			const t = network.tallies[tally]
+			// OR-gate per tally: finalize from EITHER endpoint's served record (one cooperating endpoint suffices —
+			// the silent partner's pledge rode its phase-1 promise and is carried in the live partner's merged record).
+			// Neither endpoint served a record ⇒ both-silent ⇒ leave the tally PENDING (never booked), the partial-route
+			// case `bookCommittedLift` measures as `pendingBothAbsent`.
+			const evidence = (settlement.servedByEntity.get(t.stock) ?? settlement.servedByEntity.get(t.foil)) as VoterEvidence | undefined
+			if (!evidence) {
 				continue
 			}
-			const t = network.tallies[tally]
 			if (t.stock !== payer && t.foil !== payer) {
 				throw new Error(`RealStore.book: hop ${i} payer ${payer} is not an endpoint of tally ${tally}`)
 			}
@@ -312,10 +314,11 @@ function buildRealStore(network: Network, strands: RealStrand[], signerFor: (ent
 				date: EDGE_DATE,
 				expiry: EDGE_EXPIRY,
 			}
-			// Pledge locally (the cooperative path pre-pledges, so applyResolution's deadbeat fold is a no-op), then
-			// finalize onto the SHARED strand from the voter-signed record. finalize moves settledBalance by the signed
-			// delta exactly as the fast store's applyLiftToBalance moves its balance.
-			await strands[tally].pledge(buildPledgeRow(owned, signerFor(payer)))
+			// Finalize onto the SHARED strand straight from the voter-signed record: `applyResolution`'s deadbeat fold
+			// materialises the issuer's carried pledge (which rode its phase-1 promise) when the strand is un-pledged,
+			// then finalises — moving settledBalance by the signed delta exactly as the fast store's applyLiftToBalance
+			// moves its balance. No local pre-pledge: the carried pledge is the one source, so a silent issuer's edge
+			// finalises identically to a cooperating one.
 			const resolved = await applyResolution(
 				{
 					sessionCode: settlement.sessionCode,
@@ -329,24 +332,26 @@ function buildRealStore(network: Network, strands: RealStrand[], signerFor: (ent
 				POLICY,
 				silentLog,
 			)
+			// Book only a finalised hop. `skipped-idempotent` is a re-book of an already-settled tally (the returning
+			// deadbeat re-applying its record) — counted as booked so the re-book is a no-move idempotent success. Any
+			// OTHER outcome (an endpoint committed yet the tally did not finalise) is NOT a crash here: it leaves the
+			// tally un-booked, and `bookCommittedLift` reports it as `pendingProtocolFailure` — a measured bug surface.
 			const applied = resolved.edges[0]?.applied
-			if (applied !== 'finalized') {
-				throw new Error(
-					`RealStore.book: tally ${tally} did not finalize (applied=${String(applied)}; ${resolved.edges[0]?.error ?? 'no detail'})`,
-				)
+			if (applied === 'finalized' || applied === 'skipped-idempotent') {
+				// Defence-in-depth, mirroring the fast store (`ledger.ts`): the RealStrand itself carries no credit-limit
+				// guard (kept pure for taleus-core parity), so correctness of the bound relies on discovery admitting only
+				// feasible lifts. While both entities run in parity this is pinned by the fast store's own check; once the
+				// real entity runs ALONE (the deferred sweep selection), this is the only thing that catches a sign/
+				// direction regression moving a settled balance past a bound. Harmless on an already-settled balance
+				// (`skipped-idempotent`): one settled read, no write.
+				const after = record(tally)
+				if (after.balance < -after.foilCreditLimit || after.balance > after.stockCreditLimit) {
+					throw new Error(
+						`RealStore.book: tally ${tally} balance ${after.balance} out of bounds [${-after.foilCreditLimit}, ${after.stockCreditLimit}] after hop ${i}`,
+					)
+				}
+				booked.push(tally)
 			}
-			// Defence-in-depth, mirroring the fast store (`ledger.ts`): the RealStrand itself carries no credit-limit
-			// guard (kept pure for taleus-core parity), so correctness of the bound relies on discovery admitting only
-			// feasible lifts. While both entities run in parity this is pinned by the fast store's own check; once the
-			// real entity runs ALONE (the deferred sweep selection), this is the only thing that catches a sign/
-			// direction regression moving a settled balance past a bound. Cheap (one settled read already taken).
-			const after = record(tally)
-			if (after.balance < -after.foilCreditLimit || after.balance > after.stockCreditLimit) {
-				throw new Error(
-					`RealStore.book: tally ${tally} balance ${after.balance} out of bounds [${-after.foilCreditLimit}, ${after.stockCreditLimit}] after hop ${i}`,
-				)
-			}
-			booked.push(tally)
 		}
 		return booked
 	}
@@ -417,7 +422,7 @@ export const realEntity: SimEntity = {
 			consensusPorts: consensus
 				? realConsensusPorts(consensus, composeResourceFor(network, strands, signerFor, consensus.resourceFor))
 				: undefined,
-			store: buildRealStore(network, strands, signerFor),
+			store: buildRealStore(network, strands),
 			buildPayload: buildEdges,
 		}
 	},

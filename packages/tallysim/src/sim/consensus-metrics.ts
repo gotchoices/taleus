@@ -70,6 +70,26 @@ export function zeroVoidReasons(): Record<VoidReason, number> {
  */
 export const ALL_VOID_REASONS: readonly VoidReason[] = Object.keys(zeroVoidReasons()) as VoidReason[]
 
+/**
+ * The per-lift record of which tallies a committed lift actually BOOKED versus left pending, and why — produced by
+ * {@link bookCommittedLift} (`consensus-runner.ts`) as it serves each committed partner and books the OR-gate. The
+ * question it answers: of this lift's `tallyPath`, how many finalised, and for the ones that did not, was it the
+ * only acceptable pend (neither endpoint online) or a bug (an endpoint committed yet the tally never finalised)?
+ */
+export interface BookingReport {
+	/** Tallies finalised (booked) — `recordedCount + pendingCount === tallyPath.length`. */
+	recordedCount: number
+	/** Tallies left pending — `tallyPath.length − recordedCount`. */
+	pendingCount: number
+	/**
+	 * Pending YET an endpoint committed — a protocol BUG surface (a committed endpoint should finalise the shared
+	 * strand from the carried pledge). A healthy run asserts this is 0; a run with it > 0 is the red flag.
+	 */
+	pendingProtocolFailure: number
+	/** Pending AND neither endpoint committed (both-silent) — the only acceptable pend. */
+	pendingBothAbsent: number
+}
+
 /** One lift's consensus metrics: the settled outcome paired with the cost and (for a non-commit) the cause. */
 export interface ConsensusLiftMetrics {
 	/** The settled outcome of the lift, carried through from the {@link LiftResult}. */
@@ -113,6 +133,18 @@ export interface ConsensusLiftMetrics {
 	 * future path ever releases resources on abandon.
 	 */
 	permanentlyPending: boolean
+	/**
+	 * Tallies this lift finalised (booked), from the {@link BookingReport} the runner's booker hands {@link
+	 * analyzeLift}. 0 for a void / pending lift (no booking ran) and for a committed lift analysed without a report
+	 * (e.g. the World, which threads none yet).
+	 */
+	recordedCount: number
+	/** Tallies this lift left pending (`tallyPath.length − recordedCount`); 0 with no booking report. */
+	pendingCount: number
+	/** Of the pending tallies, how many pended despite an endpoint committing — a bug surface; 0 with no report. */
+	pendingProtocolFailure: number
+	/** Of the pending tallies, how many pended with neither endpoint online (the acceptable pend); 0 with no report. */
+	pendingBothAbsent: number
 }
 
 /** A whole run's consensus metrics: the commit-vs-found rate plus cost distributions and void-reason totals. */
@@ -174,6 +206,17 @@ export interface ConsensusRunMetrics {
 	permanentlyPendingCount: number
 	/** `permanentlyPendingCount / liftCount`, or 0 when `liftCount === 0` (never NaN) — the never-resolved rate. */
 	permanentlyPendingFraction: number
+	/** Σ `recordedCount` over all lifts — tallies actually booked across the run. */
+	recordedTotal: number
+	/** Σ `pendingCount` over all lifts — tallies left pending across the run. */
+	pendingTotal: number
+	/**
+	 * Σ `pendingProtocolFailure` over all lifts — pending tallies where an endpoint DID commit. The run-level red
+	 * flag: a healthy run is 0, and part 2's alternating-deadbeat + contact-points test asserts it stays 0.
+	 */
+	pendingProtocolFailureTotal: number
+	/** Σ `pendingBothAbsent` over all lifts — pending tallies with neither endpoint online (acceptable pends). */
+	pendingBothAbsentTotal: number
 }
 
 /** The {@link TraceEvent} variants that carry a `transactionCode` — i.e. the consensus events. */
@@ -231,9 +274,11 @@ function deriveVoidReason(outcome: LiftResult['outcome'], signals: VoidSignals):
  * `recovered` is 1 iff the lift settled and its recovery loop ran (a `record-pulled` / `recovery-tick`);
  * `creditHeldMs` spans the first credit-holding (`P`) promise to the last `resources-released`;
  * `permanentlyPending` flags a pending lift whose resources were never released; `voidReason` follows the
- * module header's outcome-driven precedence. Pure and O(events) — one pass, no allocation per event.
+ * module header's outcome-driven precedence. `booking` (the {@link BookingReport} from the runner's booker, only
+ * for a committed lift that ran booking) populates the four Records fields; absent ⇒ all four are 0 (a void /
+ * pending lift, or a caller — e.g. the World — that threads none). Pure and O(events) — one pass, no allocation per event.
  */
-export function analyzeLift(events: readonly TraceEvent[], result: LiftResult): ConsensusLiftMetrics {
+export function analyzeLift(events: readonly TraceEvent[], result: LiftResult, booking?: BookingReport): ConsensusLiftMetrics {
 	let messages = 0
 	let pullMessages = 0
 	let sawRecoveryActivity = false // a record-pulled or recovery-tick fired ⇒ the recovery loop ran
@@ -321,6 +366,11 @@ export function analyzeLift(events: readonly TraceEvent[], result: LiftResult): 
 		pullMessages,
 		recovered: settled && sawRecoveryActivity ? 1 : 0,
 		permanentlyPending: result.outcome === 'pending' && !sawRelease,
+		// The Records fields come from the booker's report (committed lifts only); absent ⇒ all 0.
+		recordedCount: booking?.recordedCount ?? 0,
+		pendingCount: booking?.pendingCount ?? 0,
+		pendingProtocolFailure: booking?.pendingProtocolFailure ?? 0,
+		pendingBothAbsent: booking?.pendingBothAbsent ?? 0,
 	}
 	const voidReason = deriveVoidReason(result.outcome, signals)
 	if (voidReason !== undefined) {
@@ -355,7 +405,9 @@ export function analyzeLift(events: readonly TraceEvent[], result: LiftResult): 
  * NaN); `pullMessagesPerLift` distributes the pull cost over all lifts; `recoveredTotal` sums the per-lift
  * `recovered` 0/1 flag — the settled lifts whose recovery loop ran. `creditHeldMsPerLift` distributes the defined per-lift credit-held spans only (like
  * `timeToSettleMs`); `permanentlyPendingCount` sums the never-released pending lifts and
- * `permanentlyPendingFraction` divides it by `liftCount`, guarded to 0 (never NaN) when there are no lifts.
+ * `permanentlyPendingFraction` divides it by `liftCount`, guarded to 0 (never NaN) when there are no lifts. The
+ * four Records aggregates (`recordedTotal`, `pendingTotal`, `pendingProtocolFailureTotal`,
+ * `pendingBothAbsentTotal`) sum the per-lift booking fields — `pendingProtocolFailureTotal > 0` being the run's red flag.
  */
 export function summarizeConsensusMetrics(
 	lifts: readonly ConsensusLiftMetrics[],
@@ -370,6 +422,10 @@ export function summarizeConsensusMetrics(
 	let cooperatingCommittedTotal = 0
 	let recoveredTotal = 0
 	let permanentlyPendingCount = 0
+	let recordedTotal = 0
+	let pendingTotal = 0
+	let pendingProtocolFailureTotal = 0
+	let pendingBothAbsentTotal = 0
 	const settleTimes: number[] = []
 	const messages: number[] = []
 	const pullMessages: number[] = []
@@ -408,6 +464,10 @@ export function summarizeConsensusMetrics(
 		cooperatingMemberTotal += lift.cooperatingMembers
 		cooperatingCommittedTotal += lift.cooperatingCommitted
 		recoveredTotal += lift.recovered
+		recordedTotal += lift.recordedCount
+		pendingTotal += lift.pendingCount
+		pendingProtocolFailureTotal += lift.pendingProtocolFailure
+		pendingBothAbsentTotal += lift.pendingBothAbsent
 	}
 
 	const liftCount = lifts.length
@@ -436,5 +496,9 @@ export function summarizeConsensusMetrics(
 		creditHeldMsPerLift: summarizeDistribution(creditHeldTimes),
 		permanentlyPendingCount,
 		permanentlyPendingFraction: liftCount > 0 ? permanentlyPendingCount / liftCount : 0,
+		recordedTotal,
+		pendingTotal,
+		pendingProtocolFailureTotal,
+		pendingBothAbsentTotal,
 	}
 }

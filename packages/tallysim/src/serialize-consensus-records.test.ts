@@ -36,6 +36,10 @@ const metrics: ConsensusRunMetrics = {
 	creditHeldMsPerLift: dist(6, 500),
 	permanentlyPendingCount: 1,
 	permanentlyPendingFraction: 1 / 8,
+	recordedTotal: 12,
+	pendingTotal: 3,
+	pendingProtocolFailureTotal: 0,
+	pendingBothAbsentTotal: 3,
 }
 
 const record: ConsensusRunRecord = {
@@ -153,6 +157,22 @@ describe('CSV summary', () => {
 		expect(rows[0]['creditHeldMsPerLift.mean']).toBe('500')
 		expect(rows[0]['permanentlyPendingCount']).toBe('1')
 		expect(rows[0]['permanentlyPendingFraction']).toBe(String(1 / 8))
+	})
+
+	it('appends the four Records totals after permanentlyPendingFraction', () => {
+		const { header, rows } = parseCsv(consensusRecordsToCsv([record]))
+		for (const column of ['recordedTotal', 'pendingTotal', 'pendingProtocolFailureTotal', 'pendingBothAbsentTotal']) {
+			expect(header).toContain(column)
+		}
+		// The four Records totals come last, after permanentlyPendingFraction, in appended order.
+		expect(header.indexOf('permanentlyPendingFraction')).toBeLessThan(header.indexOf('recordedTotal'))
+		expect(header.indexOf('recordedTotal')).toBeLessThan(header.indexOf('pendingTotal'))
+		expect(header.indexOf('pendingTotal')).toBeLessThan(header.indexOf('pendingProtocolFailureTotal'))
+		expect(header.indexOf('pendingProtocolFailureTotal')).toBeLessThan(header.indexOf('pendingBothAbsentTotal'))
+		expect(rows[0]['recordedTotal']).toBe('12')
+		expect(rows[0]['pendingTotal']).toBe('3')
+		expect(rows[0]['pendingProtocolFailureTotal']).toBe('0')
+		expect(rows[0]['pendingBothAbsentTotal']).toBe('3')
 	})
 
 	it('expands the nested voidReasons tally into voidReasons.<reason> columns', () => {

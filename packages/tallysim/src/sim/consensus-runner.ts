@@ -60,7 +60,7 @@ import { materializeNetwork } from '../workload.js'
 import type { CompiledConsensusConditions, ConditionsSpec } from './conditions.js'
 import { compileConsensusConditions } from './conditions.js'
 import { runLiftForOutcome, type LiftResult, type RunLiftOptions } from './consensus-harness.js'
-import { analyzeLift, summarizeConsensusMetrics, type ConsensusLiftMetrics, type ConsensusRunMetrics } from './consensus-metrics.js'
+import { analyzeLift, summarizeConsensusMetrics, type BookingReport, type ConsensusLiftMetrics, type ConsensusRunMetrics } from './consensus-metrics.js'
 import { makeSimResources, refusesStackedVoterSet, type SimResourceSpec, type StackedVoterPolicy } from './consensus-resource.js'
 import { assertScenarioRunnable } from '../world/capability.js'
 import { resolveEntity, type TallyStore } from './entity.js'
@@ -240,41 +240,93 @@ async function runConsensusQueries(
 		const liftOpts = trustedVotersFor ? { ...liftOptions, wellKnown: trustedVotersFor(query.from) } : liftOptions
 		const result = await runLiftForOutcome(sim, network, outcome, query, liftOpts)
 		if (result) {
+			// Book a committed lift and capture its Records report; a void/pending lift books nothing (booking stays
+			// undefined ⇒ `analyzeLift` leaves the four Records fields 0). The booker's per-partner serve is what
+			// lets the real store finalize a tally from either endpoint (the OR-gate).
+			let booking: BookingReport | undefined
 			if (result.outcome === 'commit') {
-				await bookCommittedLift(sim, network, store, result)
+				booking = await bookCommittedLift(sim, network, store, result)
 			}
-			liftMetrics.push(analyzeLift(events, result))
+			liftMetrics.push(analyzeLift(events, result, booking))
 		}
 	}
 	return { liftMetrics, planRefusalCount: wiring.planRefusalCount() }
 }
 
 /**
- * Book one committed lift into the shared tally store and project the changed capacity back into discovery.
- * Re-reads each distinct route node's OWN outcome (not the originator's single verdict), so the per-hop
- * both-committed gate in {@link TallyStore.book} uses each party's real view — the thing that keeps a partial
- * commit (a non-relayer stranding part of a line) from moving a tally whose two parties disagree. Then pushes
- * each booked tally's new directed capacities (derived from the shared record) into the live link terms so the
- * next query's discovery sees the balance change. Exported so the World (`world/world.ts`) books identically —
- * one booker, so the sweep and the interactive World cannot drift.
+ * Book one committed lift into the shared tally store, measure which tallies recorded vs. pended, and project the
+ * changed capacity back into discovery. Re-reads each distinct route node's OWN outcome, serves the settled record
+ * from EACH committed partner into `servedByEntity`, and lets the real store's OR-gate finalize each tally from
+ * EITHER endpoint's served copy (one cooperating endpoint suffices — a silent partner's pledge rode its phase-1
+ * promise and is carried in the live partner's merged record). Returns a {@link BookingReport}: per tally in
+ * `tallyPath`, booked ⇒ recorded; else an endpoint committed ⇒ a protocol failure (a bug surface a healthy run
+ * leaves at 0); else neither online ⇒ the only acceptable both-absent pend. Then pushes each booked tally's new
+ * directed capacities (derived from the shared record) into the live link terms so the next query's discovery sees
+ * the balance change. Exported so the World (`world/world.ts`) books identically — one booker, so the sweep and the
+ * interactive World cannot drift; the World ignores the returned report (it surfaces no Records metric yet).
  */
-export async function bookCommittedLift(sim: SimNetwork, network: Network, store: TallyStore, result: LiftResult): Promise<void> {
+export async function bookCommittedLift(sim: SimNetwork, network: Network, store: TallyStore, result: LiftResult): Promise<BookingReport> {
 	const outcomes = new Map<number, string>()
 	for (const entity of new Set(result.route)) {
 		outcomes.set(entity, await sim.net.consensusNode(entityName(entity)).outcome(result.transactionCode))
 	}
 	const committed = (entity: number): boolean => outcomes.get(entity) === 'commit'
-	// Serve the settled record from the originator (route[0]), which holds the full record — both edges plus the
-	// voter majority — in this cooperative tier (every member commits, so the originator's served copy carries
-	// everything a real store needs to finalize each hop). Per-hop serving from each committed partner is a later
-	// (deadbeat / partial-commit) refinement. The fast store ignores `settlement`; the real store finalizes from it.
-	const served = await sim.net.consensusNode(entityName(result.route[0])).serveRecord(result.transactionCode)
-	const settlement = served ? { sessionCode: result.sessionCode, transactionCode: result.transactionCode, servedRecord: served } : undefined
+	// Serve the settled record from EACH committed partner, keyed by entity id. Any committed endpoint's copy carries
+	// the full merged record (every promise's pledge + the voter majority), because a phase-1 promise propagates even
+	// through a node that then goes silent for the commit — so a silent partner's edge finalizes from its live copy.
+	const servedByEntity = new Map<number, unknown>()
+	for (const entity of new Set(result.route)) {
+		if (!committed(entity)) {
+			continue
+		}
+		const served = await sim.net.consensusNode(entityName(entity)).serveRecord(result.transactionCode)
+		if (served !== undefined) {
+			servedByEntity.set(entity, served)
+		}
+	}
+	// `servedRecord` (the originator's copy) is kept for interface stability; the real store reads `servedByEntity`.
+	// `settlement` is defined iff something committed and served — on a `commit`, route[0] committed, so it always is.
+	const settlement =
+		servedByEntity.size > 0
+			? {
+					sessionCode: result.sessionCode,
+					transactionCode: result.transactionCode,
+					servedRecord: servedByEntity.get(result.route[0]),
+					servedByEntity,
+				}
+			: undefined
 	// `book` is sync for the fast store and async for the real one; awaiting a plain `number[]` is harmless.
 	const booked = await store.book(network, result.route, result.tallyPath, result.amount, committed, settlement)
 	for (const tally of booked) {
 		sim.net.updateLinkTerms(linkIdForTally(tally), entityName(network.tallies[tally].stock), store.project(network, tally))
 	}
+	return bookingReport(network, result.tallyPath, booked, committed)
+}
+
+/**
+ * The {@link BookingReport} for a committed lift: per tally in `tallyPath`, a booked tally recorded; a pending tally
+ * where an endpoint nonetheless committed is a `pendingProtocolFailure` (a committed endpoint should have finalized
+ * the shared strand from the carried pledge — the bug surface a healthy run keeps at 0); a pending tally with
+ * neither endpoint committed is the only acceptable pend (`pendingBothAbsent`).
+ */
+function bookingReport(network: Network, tallyPath: readonly number[], booked: readonly number[], committed: (entity: number) => boolean): BookingReport {
+	const bookedSet = new Set(booked)
+	let recordedCount = 0
+	let pendingProtocolFailure = 0
+	let pendingBothAbsent = 0
+	for (const tally of tallyPath) {
+		if (bookedSet.has(tally)) {
+			recordedCount++
+			continue
+		}
+		const { stock, foil } = network.tallies[tally]
+		if (committed(stock) || committed(foil)) {
+			pendingProtocolFailure++
+		} else {
+			pendingBothAbsent++
+		}
+	}
+	return { recordedCount, pendingCount: tallyPath.length - recordedCount, pendingProtocolFailure, pendingBothAbsent }
 }
 
 /**

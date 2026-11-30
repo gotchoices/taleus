@@ -198,6 +198,10 @@ export function queryMetrics(
 		answer.query = analyzeQuery(trace, outcome, routeExists, timing)
 	}
 	if (lift !== undefined) {
+		// NOTE: called with no booking report, so the Records fields (recordedCount / pendingCount /
+		// pendingProtocolFailure / pendingBothAbsent) read 0 under the World even for a committed lift. Fine for now —
+		// the World surfaces no Records metric and part 2 scopes out World changes; thread a BookingReport here (the one
+		// `bookCommittedLift` returns) when the World needs Records numbers.
 		answer.lift = analyzeLift(trace, lift)
 	}
 	return answer

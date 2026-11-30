@@ -249,6 +249,10 @@ describe('summarizeConsensusMetrics — mixed lifts', () => {
 			pullMessages: 0,
 			recovered: 0,
 			permanentlyPending: false,
+			recordedCount: 0,
+			pendingCount: 0,
+			pendingProtocolFailure: 0,
+			pendingBothAbsent: 0,
 			...over,
 		}
 	}
@@ -343,6 +347,58 @@ describe('summarizeConsensusMetrics — mixed lifts', () => {
 		expect(metrics.permanentlyPendingCount).toBe(0)
 		expect(metrics.permanentlyPendingFraction).toBe(0)
 		expect(Number.isNaN(metrics.permanentlyPendingFraction)).toBe(false)
+	})
+})
+
+describe('Records booking fields — analyzeLift report arg and the run totals', () => {
+	it('analyzeLift copies a booking report into the four Records fields', () => {
+		const booking = { recordedCount: 2, pendingCount: 1, pendingProtocolFailure: 1, pendingBothAbsent: 0 }
+		const m = analyzeLift([], lift('TXREC', 'commit'), booking)
+		expect(m.recordedCount).toBe(2)
+		expect(m.pendingCount).toBe(1)
+		expect(m.pendingProtocolFailure).toBe(1)
+		expect(m.pendingBothAbsent).toBe(0)
+	})
+
+	it('analyzeLift leaves the four Records fields 0 when no booking report is passed (e.g. the World)', () => {
+		const m = analyzeLift([], lift('TXREC', 'commit'))
+		expect(m.recordedCount).toBe(0)
+		expect(m.pendingCount).toBe(0)
+		expect(m.pendingProtocolFailure).toBe(0)
+		expect(m.pendingBothAbsent).toBe(0)
+	})
+
+	it('summarizeConsensusMetrics sums the four Records totals across lifts', () => {
+		const base: ConsensusLiftMetrics = {
+			outcome: 'commit',
+			messages: 0,
+			cooperatingMembers: 0,
+			cooperatingCommitted: 0,
+			pullMessages: 0,
+			recovered: 0,
+			permanentlyPending: false,
+			recordedCount: 0,
+			pendingCount: 0,
+			pendingProtocolFailure: 0,
+			pendingBothAbsent: 0,
+		}
+		const lifts: ConsensusLiftMetrics[] = [
+			{ ...base, recordedCount: 2, pendingCount: 1, pendingBothAbsent: 1 },
+			{ ...base, recordedCount: 3, pendingCount: 1, pendingProtocolFailure: 1 },
+		]
+		const metrics = summarizeConsensusMetrics(lifts, STRUCTURAL, 2)
+		expect(metrics.recordedTotal).toBe(5)
+		expect(metrics.pendingTotal).toBe(2)
+		expect(metrics.pendingProtocolFailureTotal).toBe(1) // the run red flag: an endpoint committed yet a tally pended
+		expect(metrics.pendingBothAbsentTotal).toBe(1)
+	})
+
+	it('an empty run zeroes the four Records totals (never NaN)', () => {
+		const metrics = summarizeConsensusMetrics([], STRUCTURAL, 0)
+		expect(metrics.recordedTotal).toBe(0)
+		expect(metrics.pendingTotal).toBe(0)
+		expect(metrics.pendingProtocolFailureTotal).toBe(0)
+		expect(metrics.pendingBothAbsentTotal).toBe(0)
 	})
 })
 
