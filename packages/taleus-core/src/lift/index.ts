@@ -79,12 +79,9 @@ export {
 	digest,
 	hexToBytes,
 	liftTermsDigest,
-	liftVoidDigest,
 	publicKeyText,
 	signLiftTerms,
-	signLiftVoid,
 	verifyLiftTerms,
-	verifyLiftVoid,
 	type DigestField,
 	type LiftEdgeTerms,
 } from './digest.js'
@@ -100,6 +97,7 @@ export {
 } from './dispute.js'
 export {
 	applyResolution,
+	buildEvidenceRow,
 	buildPledgeRow,
 	edgeInRecord,
 	encodeWirePledge,

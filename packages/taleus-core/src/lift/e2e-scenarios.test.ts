@@ -329,8 +329,8 @@ describe('lift e2e scenario 1 — a circular clearing lift settles by voter majo
 		// A issues L_AB and L_CA (its two ring strands); B issues L_BC; C issues nothing. Each rides its
 		// issuer's phase-1 promise, so a cooperating partner can finalise an un-pre-pledged shared strand.
 		const pledgesByNode: Record<string, WirePledge[]> = {
-			A: [encodeWirePledge(buildPledgeRow(ownedAB, ANCHOR, signerA)), encodeWirePledge(buildPledgeRow(ownedCA, ANCHOR, signerA))],
-			B: [encodeWirePledge(buildPledgeRow(ownedBC, ANCHOR, signerB))],
+			A: [encodeWirePledge(buildPledgeRow(ownedAB, signerA)), encodeWirePledge(buildPledgeRow(ownedCA, signerA))],
+			B: [encodeWirePledge(buildPledgeRow(ownedBC, signerB))],
 			C: [],
 		}
 		const net = new InMemoryNetwork<WireTerms, TrxPayload>({
@@ -423,7 +423,7 @@ describe('lift e2e scenario 2 — a refusing voter voids the whole route and eve
 		expect(strandOB.reservedBalance()).toBe(0n) // reservation released, back to its pre-pledge value (0)
 
 		// ── Participant B: its edge releases too (every promiser releases). ──────────────────────────────
-		await pledgeEdge(ownedBC, ANCHOR, identity().signer)
+		await pledgeEdge(ownedBC, identity().signer)
 		expect(strandBC.reservedBalance()).toBe(-1500n) // issuer `S` reserves −1500 while pledged
 		const servedB = await t.net.consensusNode(t.keyB).serveRecord(tx)
 		expect(servedB).toBeDefined()

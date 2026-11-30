@@ -193,7 +193,7 @@ describe('lift e2e — a real multi-party credit payment O → B → C', () => {
 		expect(servedB).toBeDefined()
 		const liftRecordB: LiftRecord = { sessionCode: mintedSession, transactionCode: tx, edges: servedB!.payload.edges, decision: 'commit', evidence: servedB! }
 
-		await pledgeEdge(ownedBC, ANCHOR, identity().signer)
+		await pledgeEdge(ownedBC, identity().signer)
 		const pB = new LiftParticipant(noop, POLICY)
 		pB.register(ownedBC)
 		const rB = await pB.ingest(liftRecordB)

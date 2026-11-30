@@ -38,15 +38,19 @@
 
 import { verify } from '../crypto/index.js'
 import {
+	canonicalEdgeLeaf,
 	equivocationRule,
 	makeNonce,
 	MemberTypes,
 	nobleHasher,
 	recordDigest,
 	settlesUnder,
+	votersRoot,
 	type DependentMember,
+	type LinkLeaf,
 	type TrxRecord,
 } from 'tallynet'
+import { setDisclose, type SaltedLeaf } from '@optimystic/quereus-plugin-crypto'
 
 import { fromText, liftTermsDigest, toText, type LiftEdgeTerms } from './digest.js'
 import type { JournalEdge, OriginatorState } from './agent.js'
@@ -59,20 +63,13 @@ import type { LiftPlan } from './terms.js'
 /** An issuer-signed pledge row, as `PendingLift` (schema/draft1.qsql) stores it. */
 export interface PledgeRow {
 	liftId: string
-	/**
-	 * The frozen schema column `PendingLift.RefereeKey` (its field NAME is unchanged so the digest
-	 * stays byte-identical). Its VALUE is no longer a voting referee: with the single referee retired,
-	 * it carries the originator's own settlement-anchor key — a stable per-lift value the pledging party
-	 * holds at pledge time. The only signature that ever binds it is the issuer's own pledge.
-	 */
-	refereeKey: string
 	issuer: 'S' | 'F'
 	units: bigint
 	date: string
 	expiry: string
 	/** The issuing party's authorized `PartyKey` text. */
 	signerKey: string
-	/** Issuer signature (text) over `Digest(Cid, LiftId, RefereeKey, Issuer, Units, Date, Expiry)`. */
+	/** Issuer signature (text) over `digest(Cid, LiftId, Issuer, Units, Date, Expiry)` (the pledge digest). */
 	signature: string
 }
 
@@ -176,11 +173,10 @@ export interface OwnedEdge {
 }
 
 /** Build the schema `LiftEdgeTerms` for an owned edge from its strand cid + pledge fields. */
-function ownedTerms(edge: OwnedEdge, refereeKey: string): LiftEdgeTerms {
+function ownedTerms(edge: OwnedEdge): LiftEdgeTerms {
 	return {
 		cid: edge.strand.cid,
 		liftId: edge.liftId,
-		refereeKey,
 		issuer: edge.issuer,
 		units: edge.units,
 		date: edge.date,
@@ -192,20 +188,20 @@ function ownedTerms(edge: OwnedEdge, refereeKey: string): LiftEdgeTerms {
 
 /**
  * Build the issuer-signed `PendingLift` pledge row for one owned edge (the row {@link pledgeEdge} writes).
- * The issuer signs the lift-terms digest with its own authorized key. `refereeKey` is the settlement-anchor
- * key the frozen schema column binds (see {@link PledgeRow.refereeKey}) — the originator's own agent key,
- * not a voting referee. Shared by the local pledge path and the deadbeat-finalise carrier below.
+ * The issuer signs the lift-terms (pledge) digest with its own authorized key. The frozen, inert
+ * `PendingLift.RefereeKey` column is NOT carried here (it is in no digest); a production strand writes
+ * null or an anchor into it when it maps this row onto the Quereus insert. Shared by the local pledge
+ * path and the deadbeat-finalise carrier below.
  */
-export function buildPledgeRow(edge: OwnedEdge, refereeKey: string, signer: EdgeSigner): PledgeRow {
+export function buildPledgeRow(edge: OwnedEdge, signer: EdgeSigner): PledgeRow {
 	return {
 		liftId: edge.liftId,
-		refereeKey,
 		issuer: edge.issuer,
 		units: edge.units,
 		date: edge.date,
 		expiry: edge.expiry,
 		signerKey: signer.signerKey,
-		signature: toText(signer.sign(liftTermsDigest(ownedTerms(edge, refereeKey)))),
+		signature: toText(signer.sign(liftTermsDigest(ownedTerms(edge)))),
 	}
 }
 
@@ -213,8 +209,8 @@ export function buildPledgeRow(edge: OwnedEdge, refereeKey: string, signer: Edge
  * Write the issuer-signed `PendingLift` pledge for one owned edge. A pledge insert that fails throws,
  * which the caller treats as a failed promise, never a stranded pledge.
  */
-export async function pledgeEdge(edge: OwnedEdge, refereeKey: string, signer: EdgeSigner): Promise<void> {
-	await edge.strand.pledge(buildPledgeRow(edge, refereeKey, signer))
+export async function pledgeEdge(edge: OwnedEdge, signer: EdgeSigner): Promise<void> {
+	await edge.strand.pledge(buildPledgeRow(edge, signer))
 }
 
 /* ── Deadbeat-finalise pledge carrier (principle 3: "promised means resolvable") ──────────── */
@@ -260,7 +256,6 @@ function isWirePledge(x: unknown): x is WirePledge {
 	const p = x as Record<string, unknown>
 	return (
 		typeof p.liftId === 'string' &&
-		typeof p.refereeKey === 'string' &&
 		(p.issuer === 'S' || p.issuer === 'F') &&
 		typeof p.units === 'string' &&
 		typeof p.date === 'string' &&
@@ -367,6 +362,56 @@ export function edgeInRecord(
 		edge.date === pledged.date &&
 		edge.expiry === pledged.expiry
 	)
+}
+
+/**
+ * Build the `Ledger` finalize / `LiftVoid` settlement-evidence columns a strand writes from a resolved
+ * record — the shared builder the voter-set parity test and a future production {@link EdgeStrand} use, so
+ * the agent emits exactly the row shape `Ledger.LiftFinalize` / `LiftVoid.VoidMajority` recompute (checks
+ * (c)+(d)+(e) in schema/draft1.qsql). Mirrors `src/store/lift-settlement.test.ts`'s hand-built evidence.
+ *
+ * NOTE: this builds ONLY the record-evidence columns (the voter set, the two roots, this edge's disclosed
+ * leg leaf, the other legs' hidden digests, and the voter signatures). It does NOT build the inert
+ * `PendingLift.RefereeKey` column — that is in no digest; the strand writes null (or an anchor) there when
+ * it maps a pledge row.
+ *
+ * @param ev   the resolved voter record (checks (a) voter-majority + (b) edge-in-record already passed).
+ * @param edge this owning strand's real link id (→ the per-session nonce that selects its disclosed leg).
+ */
+export function buildEvidenceRow(ev: VoterEvidence, edge: { linkId: string }): Record<string, unknown> {
+	const voterKeys = ev.topology.members
+		.filter((m) => m.types.includes(MemberTypes.voter))
+		.map((m) => m.address.key)
+	const nonce = makeNonce(ev.sessionCode, edge.linkId, nobleHasher)
+	const links: LinkLeaf[] = ev.payload.edges.map((e) => ({
+		nonce: e.nonce,
+		terms: { issuer: e.issuer, units: e.units, date: e.date, expiry: e.expiry },
+		salt: e.salt,
+	}))
+	const salted: SaltedLeaf[] = links.map((l) => ({ name: l.nonce, value: canonicalEdgeLeaf(l.terms), salt: l.salt }))
+	const self = links.find((l) => l.nonce === nonce)
+	if (self === undefined) {
+		// edgeInRecord gates this edge into the record first; a missing leg here is a caller bug, not bad data.
+		throw new Error(`buildEvidenceRow: edge ${edge.linkId} (nonce ${nonce}) is not a leg of record ${ev.transactionCode}`)
+	}
+	const faces = ev.commits
+		.filter((s) => s.type === 'C' || s.type === 'NC')
+		.map((s) => ({ a: s.address, s: s.value, f: s.type }))
+	return {
+		TransactionCode: ev.transactionCode,
+		SessionCode: ev.sessionCode,
+		Weighting: ev.method.weighting,
+		ThresholdNum: ev.method.thresholdNum,
+		ThresholdDen: ev.method.thresholdDen,
+		Equivocation: equivocationRule(ev.method),
+		LiftContract: ev.liftContract ?? '',
+		VotersRoot: votersRoot(voterKeys),
+		VoterLeaves: JSON.stringify(voterKeys.map((k) => [k, k, k])),
+		LinksRoot: ev.linksRoot,
+		LinkLeaf: JSON.stringify([[self.nonce, canonicalEdgeLeaf(self.terms), self.salt]]),
+		HiddenLinks: JSON.stringify([...setDisclose(salted, [nonce]).hidden]),
+		Signatures: JSON.stringify(faces),
+	}
 }
 
 /* ── Settlement (the reusable core of ingest + the driver) ───────────────────── */
@@ -645,14 +690,14 @@ export class LiftCommit {
 	/**
 	 * Pledge → consensus → settle for one plan. `owned` are the edges this party holds (each with its
 	 * strand + per-edge LiftId + linkId). `record` is the TallyNet transaction record for the whole route.
-	 * The pledge binds the plan's settlement-anchor key (`plan.referee.key`), not a voting referee.
-	 * Journals `pending`, then `committed` or `aborted`/`timedout`.
+	 * The journal still records the plan's settlement-anchor key (`plan.referee.key`), an inert anchor;
+	 * the pledge digest no longer binds it. Journals `pending`, then `committed` or `aborted`/`timedout`.
 	 */
 	async commit(plan: LiftPlan, record: LiftRecord, owned: OwnedEdge[]): Promise<CommitOutcome> {
 		// Pledge every owned edge BEFORE consensus — a route that cannot be fully pledged is abandoned,
 		// never left with a stranded reservation (the pre-promise-void invariant on the local side).
 		for (const edge of owned) {
-			await pledgeEdge(edge, plan.referee.key, this.signer)
+			await pledgeEdge(edge, this.signer)
 		}
 		await this.state.record(plan.liftId, 'pending', journalEdgesOf(plan), plan.referee.key)
 

@@ -171,7 +171,7 @@ function buildLiftPlan(liftId: string, specs: EdgeSpec[]): LiftPlan {
 async function pledgeAll(owned: OwnedEdge[]): Promise<void> {
 	const signer = identity().signer
 	for (const edge of owned) {
-		await pledgeEdge(edge, ANCHOR, signer)
+		await pledgeEdge(edge, signer)
 	}
 }
 

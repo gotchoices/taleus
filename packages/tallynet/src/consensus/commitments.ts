@@ -19,6 +19,13 @@
 
 import { setCommit, type SaltedLeaf } from '@optimystic/quereus-plugin-crypto'
 
+// Re-export the plugin's salted-leaf disclosure primitives so the Taleus lift agent can build and verify
+// `linksRoot`/`votersRoot` disclosures (e.g. `buildEvidenceRow`) through tallynet, without reaching into
+// the crypto plugin directly. Pure `.` entry only — platform neutrality holds. `SaltedLeaf` is re-exported
+// from the local import (it is already bound here) to avoid a duplicate module re-export.
+export { setDisclose, setVerify, type SetDisclosure } from '@optimystic/quereus-plugin-crypto'
+export type { SaltedLeaf }
+
 /** One route-edge's settlement terms, as the `linksRoot` leaf commits to them. */
 export interface EdgeLeafTerms {
 	/** Pledging side on this edge. */

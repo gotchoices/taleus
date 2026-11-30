@@ -113,7 +113,7 @@ function tamper(signature: string): string {
 
 async function pledgeAll(owned: OwnedEdge[], signer: EdgeSigner): Promise<void> {
 	for (const e of owned) {
-		await pledgeEdge(e, ANCHOR, signer)
+		await pledgeEdge(e, signer)
 	}
 }
 
@@ -201,8 +201,8 @@ describe('concurrent pledges', () => {
 		const e1: OwnedEdge = { liftId: 'La', linkId: 'lk-x', strand: tally, issuer: 'F', units: 300n, date: DATE, expiry: EXPIRY }
 		const e2: OwnedEdge = { liftId: 'Lb', linkId: 'lk-x', strand: tally, issuer: 'F', units: 300n, date: DATE, expiry: EXPIRY }
 
-		await pledgeEdge(e1, ANCHOR, signer)
-		await pledgeEdge(e2, ANCHOR, signer)
+		await pledgeEdge(e1, signer)
+		await pledgeEdge(e2, signer)
 		expect(tally.reservedBalance()).toBe(600n)
 		expect(tally.settledBalance()).toBe(0n)
 	})
@@ -482,7 +482,7 @@ describe('crash/restart rebuild', () => {
 describe('deadbeat finalise — pledge carried on a promise', () => {
 	/** The issuer-signed pledge for an owned edge, encoded as it rides a phase-1 promise `attachment`. */
 	function carriedPledge(edge: OwnedEdge, signer: EdgeSigner): PledgeAttachment {
-		return { kind: 'taleus-pledge', pledges: [encodeWirePledge(buildPledgeRow(edge, ANCHOR, signer))] }
+		return { kind: 'taleus-pledge', pledges: [encodeWirePledge(buildPledgeRow(edge, signer))] }
 	}
 
 	/** A settled commit record carrying the issuer's pledge on one promise face (stamped before the votes sign). */
@@ -548,7 +548,7 @@ describe('deadbeat finalise — pledge carried on a promise', () => {
 		expect(again.edges[0].applied).toBe('skipped-idempotent')
 		expect(strands.get('L1')!.finalizedLedger).toHaveLength(1)
 		// A direct re-pledge of the same row PK-collides; a direct second finalize is single-finalize.
-		await expect(strands.get('L1')!.pledge(buildPledgeRow(owned[0], ANCHOR, signer))).rejects.toThrow(/PK collision/)
+		await expect(strands.get('L1')!.pledge(buildPledgeRow(owned[0], signer))).rejects.toThrow(/PK collision/)
 		await expect(strands.get('L1')!.finalize('L1', ev)).rejects.toThrow(/single-finalize/)
 	})
 

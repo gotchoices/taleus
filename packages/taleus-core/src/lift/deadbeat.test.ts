@@ -42,8 +42,6 @@ const DATE = '2026-07-13'
 const EXPIRY = '2026-07-20'
 const PART = MemberTypes.participant
 const VOTER = MemberTypes.voter
-/** The settlement-anchor key a pledge binds (no longer a voting referee). The strand never checks it. */
-const ANCHOR = 'anchor-key'
 const noop = (): void => {}
 const POLICY = defaultLiftContractPolicy()
 
@@ -125,8 +123,8 @@ describe('deadbeat finalise — real consensus, a member silent after promising'
 		const signerA = identity().signer
 		const signerB = identity().signer
 		const pledgesByNode: Record<string, WirePledge[]> = {
-			A: [encodeWirePledge(buildPledgeRow(ownedAB, ANCHOR, signerA))], // A issues L_AB → rides A's promise
-			B: [encodeWirePledge(buildPledgeRow(ownedBC, ANCHOR, signerB))], // B issues L_BC → rides B's promise
+			A: [encodeWirePledge(buildPledgeRow(ownedAB, signerA))], // A issues L_AB → rides A's promise
+			B: [encodeWirePledge(buildPledgeRow(ownedBC, signerB))], // B issues L_BC → rides B's promise
 			C: [], // C issues nothing (pure payee)
 		}
 		const net = new InMemoryNetwork<WireTerms, TrxPayload>({
@@ -209,8 +207,8 @@ describe('deadbeat finalise — real consensus, a member silent after promising'
 		const signerA = identity().signer
 		const signerB = identity().signer
 		const pledgesByNode: Record<string, WirePledge[]> = {
-			A: [encodeWirePledge(buildPledgeRow(ownedAB, ANCHOR, signerA)), encodeWirePledge(buildPledgeRow(ownedCA, ANCHOR, signerA))],
-			B: [encodeWirePledge(buildPledgeRow(ownedBC, ANCHOR, signerB))],
+			A: [encodeWirePledge(buildPledgeRow(ownedAB, signerA)), encodeWirePledge(buildPledgeRow(ownedCA, signerA))],
+			B: [encodeWirePledge(buildPledgeRow(ownedBC, signerB))],
 			C: [],
 		}
 		const net = new InMemoryNetwork<WireTerms, TrxPayload>({
