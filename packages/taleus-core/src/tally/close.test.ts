@@ -201,7 +201,7 @@ function pledge(
 			SignerKey: over.signer.keys[0].publicKey,
 			Signature: signText(
 				over.signer.keys[0],
-				digest(cid, over.liftId, referee.publicKey, over.issuer, over.units, TODAY, expiry),
+				digest(cid, over.liftId, over.issuer, over.units, TODAY, expiry),
 			),
 		},
 	}

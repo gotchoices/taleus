@@ -141,7 +141,7 @@ describe('settled versus reserved', () => {
 					SignerKey: jan.keys[0].publicKey,
 					Signature: signText(
 						jan.keys[0],
-						digest(cid, 'lift:1', referee.publicKey, 'S', 5000, TODAY, expiry),
+						digest(cid, 'lift:1', 'S', 5000, TODAY, expiry),
 					),
 				},
 			},
