@@ -17,7 +17,7 @@ import { kvStoreSlot, secureStoreSlot } from '@serfab/cadre-rn/node-local'
 import { buildNoiseCrypto } from '@serfab/cadre-rn/noise-crypto'
 import { createPhoneNode, type PhoneNodeOptions } from '@serfab/cadre-rn/phone-node'
 import type { TaleusModel } from 'taleus-model'
-import { cadreStoreProvider, taleusSApp } from 'taleus-sereus'
+import { cadreStoreProvider, taleusSApp, wakeTallies } from 'taleus-sereus'
 import { slotDocumentCache } from 'taleus-model/contracts'
 import { createEngineModel } from 'taleus-model/engine'
 
@@ -97,7 +97,14 @@ export async function startCadreEngine(relayAddrs: readonly string[]): Promise<T
 	}
 	// A saved start keeps the modes it was first saved with, so both are passed every time.
 	const node = await phone.start({ ...options, strandOfflineMode: STRAND_OFFLINE_MODE, noiseCryptoMode: NOISE_CRYPTO_MODE })
-	createBackgroundRunner({ ...phoneNodeLifecycle(phone), appState: AppState }).start()
+	const runner = createBackgroundRunner({ ...phoneNodeLifecycle(phone), appState: AppState })
+	runner.start()
+	// The runner hibernates every strand in the background and wakes none on the return; a partner's
+	// acts cannot reach a hibernated strand, so the tallies wake once the app is back.
+	runner.onStateChange(state => {
+		const live = phone.node
+		if (state === 'foreground' && live) void wakeTallies(live)
+	})
 
 	const session = new LevelDBKVStore(openOptimysticRNDb({ ...leveldb, name: SESSION_DB }), 'taleus:session:')
 	const cadre = phoneCadreClient(phone, {

@@ -25,6 +25,7 @@ import { createEngineModel, type EngineModel, type PartyIdentity } from 'taleus-
 import { offline, testContract } from 'taleus-model/testing'
 import { enrollOwner } from './node/host.js'
 import { taleusSApp } from './sapp.js'
+import { wakeTallies } from './wake.js'
 import { cadreStoreProvider } from './store.js'
 
 const LIFECYCLE_MS = 120_000
@@ -393,5 +394,24 @@ describe('a tally formed through the engine, on real strands', () => {
 		await waitUntil('the entry made while away is in the inviter database', async () => (await ledgerTotal(inviter, tallyId)) === 1100)
 		// ...and the inviter's engine must hear it there, without the backstop poll.
 		await waitUntil('the inviter engine sees the entry made while away', async () => (await balanceOf(me)) === 1100)
+	}, LIFECYCLE_MS * 3)
+
+	it('receives a partner entry while open, once its tallies are woken on the return to the foreground', async () => {
+		// The app went to the background and came back, but nothing reads this tally: only the
+		// wake on return makes its strand reachable, and the partner's entry arrives on its own.
+		const tag = Date.now()
+		const inviter = await new Device(`taleus-back-${tag}`).start([], true)
+		const invitee = await new Device(`taleus-sender-${tag}`).start(controlAddrs(inviter), true)
+		nodes.push(inviter, invitee)
+		const me = (await engineOn(inviter, { holdsContract: true })).engine
+		const them = (await engineOn(invitee, { acceptOffers: true })).engine
+		engines.push(me, them)
+		const tallyId = await openTally(me, them)
+
+		expect(await inviter.hibernateAll()).toContain(tallyId)
+		expect(await wakeTallies(inviter)).toEqual([tallyId])
+		must(await them.model.entries.recordEntry(tallyId, { actId: 'act:open', amount: usd(250), memo: 'While open' }))
+		await waitUntil('the entry reaches the inviter database unread', async () => (await ledgerTotal(inviter, tallyId)) === 250)
+		await waitUntil('the inviter engine sees it', async () => (await balanceOf(me)) === 250)
 	}, LIFECYCLE_MS * 3)
 })
