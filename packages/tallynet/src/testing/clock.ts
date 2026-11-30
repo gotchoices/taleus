@@ -369,6 +369,10 @@ export class VirtualClock implements Clock {
 		// Reset the in-flight tracking on every exit (including a throw) so a reused clock / later run
 		// starts clean and no still-pending callback promise is retained after the run returns. A stale
 		// promise that settles later finds its entry already gone, so its `delete` is a harmless no-op.
+		// NOTE: this is per-call, so a callback that spans multiple `advance()` calls (it awaits a timer
+		// beyond this call's window and resumes in a later call) is guarded only within the call that
+		// fired it; a contract violation after it resumes in a later call is not tracked. Niche and
+		// doubly-conditional — the real-entity store is microtask-only, so it never relies on this.
 		this.inFlightCallbacks.clear()
 	}
 
