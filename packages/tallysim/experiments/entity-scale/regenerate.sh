@@ -8,9 +8,12 @@
 # drawPaymentQueries -> runQuery), writing the full progress + summary table to out/run.log.
 #
 # The 50,000-entity size needs a raised V8 heap: the default limit OOMs partway through its batch (see
-# README.md and docs/design.md). The run is fully deterministic (fixed network/workload seeds): rerunning
-# reproduces out/run.log byte-identically. Takes several minutes (the 50k batch's worst-case queries run
-# into the minutes range — see README.md "Finding") but stays comfortably under the 10-minute
+# README.md and docs/design.md). The query OUTCOMES are deterministic (fixed network/workload seeds):
+# rerunning reproduces the same found/not-found results and the same shape of result — but out/run.log is
+# NOT byte-stable, because the harness records real wall-clock cost (millisecond timings and RSS) that
+# varies run to run. Unlike the sibling sweep experiments' .jsonl/.csv, out/run.log is a representative
+# sample, not a byte-pinned artifact (see README.md). Takes several minutes (the 50k batch's worst-case
+# queries run into the minutes range — see README.md "Finding") but stays comfortably under the 10-minute
 # agent-runnable ceiling. Progress is streamed (one line per query) so the run never goes silent.
 #
 # Usage: experiments/entity-scale/regenerate.sh
