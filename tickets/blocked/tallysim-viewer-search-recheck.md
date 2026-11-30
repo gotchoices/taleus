@@ -1,5 +1,5 @@
 description: Short hands-on recheck of the viewer's search colouring, Focus switching and lens picking once their fixes land.
-prereq: bug-tallysim-viewer-search-hop-colours, bug-tallysim-viewer-focus-stuck-on-path, tallysim-viewer-lens-fine-control
+prereq: bug-tallysim-viewer-follow-other-issuers, bug-tallysim-viewer-search-hop-colours, bug-tallysim-viewer-focus-stuck-on-path, tallysim-viewer-lens-fine-control
 files: packages/tallysim-viewer/docs/ux.md
 ----
 
@@ -13,5 +13,9 @@ About 5 minutes. The agent starts the service; run `yarn workspace tallysim-view
    → The view changes every time.
 4. Hold **Shift** over a dense cluster, magnify far in, then move the mouse slowly. → The view inside the lens moves
    smoothly enough to settle the cursor on one entity and click it; the inspector names that entity.
+
+5. With the viewer open, tell the agent "go": it generates a network and runs one payment over MCP. → Your graph
+   redraws to the agent's network, the payer/recipient rings and the search appear as it drives, and the Activity
+   strip (visible without scrolling) shows each step as an **agent:** line.
 
 Anything still wrong: tell the agent in a sentence or two.

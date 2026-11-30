@@ -63,4 +63,4 @@ files the fix.
 Steps 1–8 run. Findings filed: step 4 route highlight misses the last segment → `8.57-bug-tallysim-viewer-isolate-last-segment`;
 step 6 Harm by distance misreads the lift model → folded into `8.50-tallysim-viewer-harm-by-hop-void-false-fail`.
 The agent could command and query the shared world over MCP but not follow it live → backlog
-`feat-tallysim-server-event-subscription`. Step 9 (agent: line) pending.
+`feat-tallysim-server-event-subscription`. Step 9: agent lines appear in Activity ("agent: query state"), but the agent's `generate` did not redraw the viewer → `9.48-bug-tallysim-viewer-follow-other-issuers`; rechecked in `tallysim-viewer-search-recheck`.
