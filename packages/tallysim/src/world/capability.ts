@@ -11,12 +11,14 @@
  * mapping lives HERE and nowhere else — the cross-check and fast-entity tickets assert against it rather than
  * re-deriving. See `docs/design.md` § The entity interface (Capability gate).
  *
- * NOTE: `trading` and `deadbeat` have **no** `SimScenario` knob today (no field expresses them), so the
- * scenario-derived required set never names them; they are reached only through {@link capabilitiesForFaults}
- * (the place a future `deadbeat` fault kind would map in) and the unit test's explicit reasons. `bad-actors`
- * and `voter-nomination` DO have scenario knobs (below), and the fast entity declares none of these four — so a
- * bad-actors, voter-nomination, trading or deadbeat scenario/fault on the fast entity is exactly what the gate
- * refuses, deferring it to the real `taleus-core` entity (feat-tallysim-taleus-tier).
+ * NOTE: `deadbeat` now HAS a `SimScenario` knob — `consensus.deadbeatFraction` — so the scenario-derived
+ * required set names it whenever that fraction is `> 0` (mapped below, to the `deadbeat` capability, NOT
+ * `bad-actors`). `trading` still has **no** scenario field, so the scenario path never names it; it (and a
+ * future `deadbeat` fault KIND, which {@link capabilitiesForFaults} is the place to map) is reached only through
+ * the fault path and the unit test's explicit reasons. `bad-actors` and `voter-nomination` DO have scenario
+ * knobs (below), and the fast entity declares none of these four — so a bad-actors, voter-nomination, trading or
+ * deadbeat scenario/fault on the fast entity is exactly what the gate refuses, deferring it to the real
+ * `taleus-core` entity (feat-tallysim-taleus-tier), which declares `deadbeat`.
  */
 
 import type { EntityCapability, SimEntity } from '../sim/entity.js'
@@ -34,7 +36,8 @@ export interface RequiredCapability {
 /**
  * The capabilities `scenario` needs, each tagged with the knob that requires it. The ONE place the
  * scenario→capability mapping lives. Order is stable (route-existence/capacity first, then the opt-in metrics,
- * then consensus, then conditions, then bad-actors, then voter-nomination) so the refusal message is deterministic.
+ * then consensus, then conditions, then bad-actors, then deadbeat, then voter-nomination) so the refusal message
+ * is deterministic.
  *
  * - **Always** (any payment/clearing workload): `route-existence` + `capacity` (knob `"workload"`).
  * - **discovery-reach / discovery-cost**: only when opted in via `workload.metrics` ids. No committed spec
@@ -47,6 +50,9 @@ export interface RequiredCapability {
  * - **bad-actors**: when `consensus` injects hostile behaviour — `refuserFraction`, `nonRelayerFraction`,
  *   `silentAfterPromiseFraction`, or `stackedVoters` `> 0`. (`stackedVoters` is the hostile discovery-time
  *   padding attack; a judgment call to include it here — the cross-check ticket can confirm or drop it.)
+ * - **deadbeat**: when `consensus.deadbeatFraction` `> 0`. A deadbeat (promise-then-offline-until-past-deadline,
+ *   then returns) is NOT a bad actor — it needs the real recovery/carried-pledge path a hostile resource port
+ *   does not, so it maps to its own `deadbeat` capability, which only the real entity declares.
  * - **voter-nomination**: when `consensus` nominates a non-self voter set (`voterNomination` present and ≠
  *   `'self'`) or overrides the default voting rule (a `consensusMethod` block present). The default self-vote
  *   (`'self'` / omitted, no `consensusMethod`) does NOT require it — that is the cooperative originator path.
@@ -96,6 +102,11 @@ export function requiredCapabilityReasons(scenario: SimScenario): RequiredCapabi
 		if ((consensus.stackedVoters ?? 0) > 0) {
 			reasons.push({ capability: 'bad-actors', knob: 'consensus.stackedVoters' })
 		}
+		// A deadbeat maps to its OWN capability, not `bad-actors`: it is a cooperative party offline until past the
+		// deadline, needing the real recovery/carried-pledge path rather than a hostile resource port.
+		if ((consensus.deadbeatFraction ?? 0) > 0) {
+			reasons.push({ capability: 'deadbeat', knob: 'consensus.deadbeatFraction' })
+		}
 		if (consensus.voterNomination !== undefined && consensus.voterNomination !== 'self') {
 			reasons.push({ capability: 'voter-nomination', knob: 'consensus.voterNomination' })
 		}
@@ -139,6 +150,9 @@ function capabilityForFaultKind(kind: FaultKind): EntityCapability {
 		case 'slow-link': {
 			return 'network-conditions'
 		}
+		// NOTE: no `deadbeat` fault KIND exists in `FaultKind` yet (the `consensus.deadbeatFraction` scenario knob
+		// is the only surface this ticket adds). When a `deadbeat` fault kind lands, it maps HERE → `'deadbeat'`
+		// (not `'bad-actors'`), mirroring the scenario-knob mapping in `requiredCapabilityReasons` above.
 	}
 }
 

@@ -187,9 +187,16 @@ export interface ConsensusConditionsSpec {
 	 * record and serve no pulls — a node offline after minting). Count-based.
 	 */
 	silentAfterPromiseFraction?: number
+	/**
+	 * Fraction of entities made **deadbeats** (promise, then offline for the commit phase until past the deadline,
+	 * then return). Count-based. Mechanically a silent-after-promise node for the commit phase, but kept distinct
+	 * from {@link silentAfterPromiseFraction} because a deadbeat stays in the cooperating-completion denominator
+	 * (it is not a non-relayer). See `scenario.ts` {@link ConsensusSpec.deadbeatFraction}.
+	 */
+	deadbeatFraction?: number
 }
 
-/** The compiled consensus conditions: which entities refuse to promise, relay nothing, or go silent. */
+/** The compiled consensus conditions: which entities refuse to promise, relay nothing, go silent, or deadbeat. */
 export interface CompiledConsensusConditions {
 	/** The entities made refusers (exactly `round(refuserFraction · entityCount)` of them). */
 	refusers: Set<number>
@@ -197,6 +204,13 @@ export interface CompiledConsensusConditions {
 	nonRelayers: Set<number>
 	/** The entities made silent-after-promise (exactly `round(silentAfterPromiseFraction · entityCount)`). */
 	silent: Set<number>
+	/**
+	 * The entities made deadbeats (exactly `round(deadbeatFraction · entityCount)`). Drawn AFTER {@link silent},
+	 * so adding `deadbeatFraction` to a spec does not shift the refuser / non-relayer / silent draws — those
+	 * replay byte-identically. The runner folds this set into the `silentAfterPromiseFor` port (a deadbeat is
+	 * silent for the commit phase) but NOT into `nonCooperating` (it stays in the completion denominator).
+	 */
+	deadbeats: Set<number>
 }
 
 /**
@@ -206,11 +220,13 @@ export interface CompiledConsensusConditions {
  * {@link compileConditions} uses (same `round` rule, same determinism). An omitted / 0 fraction consumes no
  * rng and yields an empty set.
  *
- * Draw order (so a seed replays exactly): **refusers first**, then non-relayers, then silent — each over all
- * entities from the one stream. Refusers are drawn first and unchanged, so a spec that sets only
- * `refuserFraction` replays byte-identically to before the other two fractions existed. The runner turns
- * `refusers` into `{ shouldPromise: false }` resource specs and `nonRelayers` / `silent` into the harness's
- * `refuseRelayFor` / `silentAfterPromiseFor` ports (see `sim/consensus-runner.ts`).
+ * Draw order (so a seed replays exactly): **refusers first**, then non-relayers, then silent, then deadbeats —
+ * each over all entities from the one stream. Refusers are drawn first and unchanged, so a spec that sets only
+ * `refuserFraction` replays byte-identically to before the other fractions existed; deadbeats are drawn LAST, so
+ * adding `deadbeatFraction` leaves the refuser / non-relayer / silent sets byte-identical. The runner turns
+ * `refusers` into `{ shouldPromise: false }` resource specs, `nonRelayers` into `refuseRelayFor`, and both
+ * `silent` and `deadbeats` into `silentAfterPromiseFor` — but only `silent` (not `deadbeats`) into the per-lift
+ * `nonCooperating` exclusion, so a deadbeat stays in the completion denominator (see `sim/consensus-runner.ts`).
  */
 export function compileConsensusConditions(
 	network: Network,
@@ -222,5 +238,6 @@ export function compileConsensusConditions(
 	const refusers = pickFraction(entities, spec.refuserFraction, rng)
 	const nonRelayers = pickFraction(entities, spec.nonRelayerFraction, rng)
 	const silent = pickFraction(entities, spec.silentAfterPromiseFraction, rng)
-	return { refusers, nonRelayers, silent }
+	const deadbeats = pickFraction(entities, spec.deadbeatFraction, rng)
+	return { refusers, nonRelayers, silent, deadbeats }
 }

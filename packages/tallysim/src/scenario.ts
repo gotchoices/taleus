@@ -119,6 +119,18 @@ export interface ConsensusSpec {
 	 */
 	silentAfterPromiseFraction?: number
 	/**
+	 * Fraction of entities made **deadbeats** — count-based, `round(fraction · entityCount)` selected, drawn on
+	 * the dedicated consensus seed after the silent set. A deadbeat is "offline until past the deadline, then
+	 * returns": it promises in phase 1 (which still propagates, so the voter set stays complete), then neither
+	 * sends nor receives any commit-phase record and serves no pulls — mechanically a silent-after-promise node
+	 * for the commit phase. Its cooperating partner finalises each shared tally from the deadbeat's carried
+	 * phase-1 pledge, and when both ends of a tally are deadbeats that one tally stays unrecorded (the harm
+	 * contained between them). It differs from a plain silent node in **one** way: a deadbeat is expected to come
+	 * back, so it stays IN the cooperating-completion denominator (it is NOT a non-relayer and NOT excluded from
+	 * the completion count), whereas a plain silent node is excluded. Omitted / 0 ⇒ none.
+	 */
+	deadbeatFraction?: number
+	/**
 	 * Publish a `physical` contact point on the originator and every voter of each lift (a dial address every
 	 * record-holder can reach), so a member the commit push could not reach can still pull the settled record.
 	 * Threads to {@link RunLiftOptions.contactPoints}. Omitted ⇒ `false` (only link-neighbours are reachable).

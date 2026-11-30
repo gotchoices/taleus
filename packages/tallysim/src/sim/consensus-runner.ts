@@ -175,6 +175,9 @@ async function runConsensusQueries(
 	const compiled = compileConsensusConditions(network, scenario.consensus ?? {}, (scenario.consensusSeed ?? 0) + runSeed)
 	const wiring = consensusWiring(scenario, network, compiled, runSeed)
 	const consensus = wiring.config
+	// `nonCooperating` excludes the members that can NEVER recover from the completion denominator — non-relayers
+	// and plain silent nodes. Deadbeats are deliberately NOT here (though they ARE in `silentAfterPromiseFor`):
+	// a deadbeat returns, so it stays IN the denominator. See `consensusConfigFromCompiled`.
 	const nonCooperating = [...compiled.nonRelayers, ...compiled.silent]
 	const consensusMethod = scenario.consensus?.consensusMethod
 	const ttlMs = scenario.consensus?.ttlMs
@@ -502,11 +505,15 @@ function countingRefusalScorer(wellKnown: Set<number>, refusals: { count: number
 
 /**
  * Build the {@link ConsensusConfig} from an already-compiled failure selection: refusers become
- * `{ shouldPromise: false }` resource specs, and the non-relayer / silent sets become the harness's
- * `refuseRelayFor` / `silentAfterPromiseFor` ports. The two failure ports are added **only when their set is
- * non-empty**, so a run with no non-relayers/silent nodes passes exactly `{ identitySeed, resourceFor }` as
- * before — the existing refuser/stalled/all-cooperative runs stay byte-identical. Shared by the sweep runner
- * (which also derives `nonCooperating` from the same `compiled`) and {@link consensusConfigFor}.
+ * `{ shouldPromise: false }` resource specs, and the non-relayer set becomes the harness's `refuseRelayFor`
+ * port. The silent AND deadbeat sets both become the `silentAfterPromiseFor` port (a deadbeat is mechanically
+ * silent for the commit phase), folded into one union. Each port is added **only when its set is non-empty**, so
+ * a run with no non-relayers and no silent/deadbeat nodes passes exactly `{ identitySeed, resourceFor }` as
+ * before — the existing refuser/stalled/all-cooperative runs stay byte-identical, and because `deadbeats` is
+ * empty when the knob is 0 a non-deadbeat run is byte-identical too. The deadbeat set is deliberately NOT folded
+ * into the caller's per-lift `nonCooperating` exclusion (which stays `[...nonRelayers, ...silent]`): a deadbeat
+ * is expected to return, so it must stay IN the cooperating-completion denominator — the edge-case distinction
+ * the parent plan calls out. Shared by the sweep runner and {@link consensusConfigFor}.
  */
 function consensusConfigFromCompiled(scenario: SimScenario, compiled: CompiledConsensusConditions, runSeed: number): ConsensusConfig {
 	const identitySeed = (scenario.consensus?.identitySeed ?? DEFAULT_CONSENSUS_IDENTITY_SEED) + runSeed
@@ -515,8 +522,11 @@ function consensusConfigFromCompiled(scenario: SimScenario, compiled: CompiledCo
 	if (compiled.nonRelayers.size > 0) {
 		config.refuseRelayFor = (id) => compiled.nonRelayers.has(id)
 	}
-	if (compiled.silent.size > 0) {
-		config.silentAfterPromiseFor = (id) => compiled.silent.has(id)
+	// A deadbeat is offline for the commit phase just like a silent node, so both sets feed the ONE
+	// `silentAfterPromiseFor` port; they differ only in the completion-denominator wiring above (and in `nonCooperating`).
+	const silentSet = new Set<number>([...compiled.silent, ...compiled.deadbeats])
+	if (silentSet.size > 0) {
+		config.silentAfterPromiseFor = (id) => silentSet.has(id)
 	}
 	// Per-scenario recovery give-up window; added only when set, so a run without it keeps the sim default.
 	if (scenario.consensus?.recoveryGiveupMs !== undefined) {
