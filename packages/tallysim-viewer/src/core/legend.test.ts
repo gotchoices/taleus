@@ -23,11 +23,54 @@ function keys(input: LegendInput): string[] {
 	return deriveLegend(input).map((row) => row.key)
 }
 
+/** The entity-fill row variants of a derived legend, in order (what the hop-ramp presence tests assert on). */
+function fillVariants(input: LegendInput): (string | undefined)[] {
+	return deriveLegend(input).filter((r) => r.channel === 'entity-fill').map((r) => r.variant)
+}
+
 describe('deriveLegend — the hop ramp during search', () => {
-	it('shows the full hop ramp (1..6+ and not-reached) when colouring by hops in a search step', () => {
-		const rows = deriveLegend({ step: 2, colourBy: 'hops', channels: channels() })
-		const fill = rows.filter((r) => r.channel === 'entity-fill').map((r) => r.variant)
-		expect(fill).toEqual(['hop-1', 'hop-2', 'hop-3', 'hop-4', 'hop-5', 'hop-6plus', 'unreached'])
+	it('shows the full hop ramp (1..6+ and not-reached) when NO presence info is given (the defensive fallback)', () => {
+		expect(fillVariants({ step: 2, colourBy: 'hops', channels: channels() })).toEqual([
+			'hop-1',
+			'hop-2',
+			'hop-3',
+			'hop-4',
+			'hop-5',
+			'hop-6plus',
+			'unreached',
+		])
+	})
+
+	it('lists ONLY the hop steps actually painted when presence is given (Defect 3 — no ghost colours)', () => {
+		// Only steps 0 and 1 (hop-1 / hop-2) are on screen, and something reachable is still neutral.
+		const fill = fillVariants({
+			step: 2,
+			colourBy: 'hops',
+			channels: channels(),
+			hopPresence: { steps: new Set([0, 1]), hasUnreached: true },
+		})
+		expect(fill).toEqual(['hop-1', 'hop-2', 'unreached'])
+	})
+
+	it('omits "not reached" when every reachable entity is lit, and keeps the fixed step order', () => {
+		// Steps present out of order in the set, no unreached entity: the rows keep the fixed order, no "not reached".
+		const fill = fillVariants({
+			step: 2,
+			colourBy: 'hops',
+			channels: channels(),
+			hopPresence: { steps: new Set([5, 0, 2]), hasUnreached: false },
+		})
+		expect(fill).toEqual(['hop-1', 'hop-3', 'hop-6plus'])
+	})
+
+	it('shows "not reached" alone when nothing is painted yet but reachable entities remain', () => {
+		const fill = fillVariants({
+			step: 2,
+			colourBy: 'hops',
+			channels: channels(),
+			hopPresence: { steps: new Set<number>(), hasUnreached: true },
+		})
+		expect(fill).toEqual(['unreached'])
 	})
 
 	it('always shows the structural + payer/recipient rows alongside the fill', () => {

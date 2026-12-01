@@ -45,7 +45,7 @@ under jest with no DOM. Doing the logic first (TDD) keeps the rendering tickets 
 | `deanonymise.ts` | Map an anonymised trace nonce back to the exact tally edge (the load-bearing decoder — see below). |
 | `timeline.ts` | A pure playback state machine: transport reducers + the derived "active set" (lit nodes/edges, pruned candidates, found plans) at any `currentTime`. |
 | `steps.ts` | The pure **five-step payment model** (`deriveSteps`): from a session's header entries + its active set at a `currentTime`, says which of the five steps (Payment, Search, Paths, Settle, Outcome) is current, each step's collapsed summary, the settle sub-phase checklist, and the outcome line. The replay tier binds a thin DOM over it (§ Replay tier). |
-| `hops.ts` | Pure **hops-from-payer** maps (`deriveHops`): each entity's breadth-first distance from the payer over the undirected tally graph (payer = 0; graph-unreachable entities absent), plus a tally→asker-hop map for searched-tally colouring. Computed from the **network**, not the event `depth` field — in a real trace `depth` is a node's own local search depth, not its hop from the payer (every first `query-received` is `depth: 1`), so hops 0/1/2 are indistinguishable by it; BFS also keeps the shorter hop for a twice-reached entity with no min/max bookkeeping. The paint tier maps the raw hop onto the 1..6+ ramp and intersects with the active set to colour only what is lit now. |
+| `hops.ts` | Pure **hops-from-payer** maps (`deriveHops`): each entity's breadth-first distance from the payer over the undirected tally graph (payer = 0; graph-unreachable entities absent); a **tally→reach-hop** map (every tally → the hop of its *farther* endpoint, the paint colour) so a ring's tallies and that ring's nodes share a step; the recipient's **final-hop tallies** (incident to the recipient, other end at hop R−1) so the paint tier can light the peer-matched recipient from the graph; and the older tally→asker-hop map the inspector's "asked at hop" still reads. Computed from the **network**, not the event `depth` field — in a real trace `depth` is a node's own local search depth, not its hop from the payer (every first `query-received` is `depth: 1`), so hops 0/1/2 are indistinguishable by it; BFS also keeps the shorter hop for a twice-reached entity with no min/max bookkeeping. The paint tier maps the raw hop onto the ramp (hop N → step N−1; the payer at hop 0 is ring-only) and intersects with the active set to colour only what is lit now; `presentHopSteps` tells the legend which ramp steps are on screen. |
 | `focus.ts` | Pure **Focus rule** (`computeFocus`): the toolbar's Focus setting (Off / Payment / Path / Neighbourhood 1–3) in, the entity ids and tally indices to hide or dim out. Payment dims the complement of the payment-touched set; Path hides everything off the selected path but keeps the path's direct tallies (any tally with an endpoint on the path); Neighbourhood BFS-keeps the selected entity out to k hops and hides the rest (a tally shown iff both endpoints kept). `inert` flags a mode with no data to act on (no payment / nothing isolated / nothing selected) so the wiring falls back to Off. No graph object — adjacency is injected as a `neighbours(id)` function. The browser wiring that turns these sets into hide/dim styling is a separate replay-tier ticket; see ux.md § Large networks item 1. |
 | `inspector.ts` | Pure **pinned-panel content** (`deriveInspector`): from a selection (entity id or exact tally index) + the active set/hops/lift at a `currentTime`, returns the details-panel data — what it is, role in the payment, per-tally Balances rows, and a timed "what happened to it" list (each event run through `narration.ts`). Fields the trace does not carry (profile, live balance, pending holds) are absent optionals, never shown empty; a rejected tally with no wordable reason omits the reason rather than leak a code. Reuses narration/timeline/hops/resolver; the DOM ticket renders it. |
 | `legend.ts` | Pure **live legend-row set** (`deriveLegend`): from the current step, the "Colour by" setting, and a struct of channel flags derived at the head, returns the ordered legend rows on screen right now as plain data (`channel` + `variant`, no colours resolved — the panel resolves those from the palette). Hop-ramp rows while colouring by hops; promised/committed/voided rows each once their event lands in the settle steps; a rejected row that appears on the first rejection and persists; profile/balance omitted until the data carries them; structural + role + vote-badge rows as they become live. A function of *derived* state, so no core→replay import. |
@@ -531,8 +531,8 @@ Edge lighting is **precise, never inferred**. Each session gets its own `Timelin
 nonce-bearing event resolves to the exact tally edge it touched (see *The de-anonymiser insight*). A
 `late-answer-folded` event re-touches an already-lit edge in place rather than adding a duplicate (the reducer
 keeps the edge's max round for the event log / narration). Edge *colour* is no longer taken from that round:
-`paint.ts` colours a searched tally by its asker's hop (static, from the hop model), so a re-touch does not
-change its fill.
+`paint.ts` colours a tally by the hop of the entity it **reaches** (its farther endpoint — static, from the hop
+model), so a re-touch does not change its fill.
 
 ### Overlay + palette (how the paint reaches the screen)
 
@@ -588,9 +588,10 @@ that Focus and Filter both live in the replay controller for now, and phase-6 Lo
 `core/focus.ts` / `core/filter.ts` from its own controller — only this wiring is replay-tier.
 
 **What the fill encodes.** The lit-entity fill is the **hop ramp** — `hopScale`, a lit entity coloured by its
-breadth-first distance from the payer (payer = hop 0 → the first step; a searched tally takes its asker's hop;
-hop ≥ 6 clamps to the last step; a graph-unreachable entity is left unkeyed and rests neutral). This replaces the
-old round-lit ramp: **colour means distance-from-payer, not search rounds**. The `colourBy` input gates only this
+breadth-first distance from the payer (hop N → step N−1; the **payer** at hop 0 is **ring-only**, no fill; a lit
+tally takes the hop of the entity it **reaches** — its farther endpoint — so a ring's tallies and that ring's
+nodes read as one colour; hop ≥ 6 clamps to the last step; a graph-unreachable entity is left unkeyed and rests
+neutral). This replaces the old round-lit ramp: **colour means distance-from-payer, not search rounds**. The `colourBy` input gates only this
 fill — `'hops'` fills, every other mode (`'payment-state'`, `'profile'`, `'balance'`) rests the fill neutral and
 lets the consensus layer be the only colour; the legend's Colour-by dropdown owns the live selection. Each node also
 carries, as plain names the render tier draws and colours, one **role ring** (precedence
@@ -653,6 +654,20 @@ distinct from **isolate** (step 3's "Isolate this path"): isolate keys *only* th
 `foundRoute` keeps the whole graph shown and is suppressed when isolate is on, so the two never double-light.
 The same route is folded into Focus=Payment's "touched" sets and into `touchedNodeKeys` (`activeTouchedIds` /
 `activeTouchedEdges`), so Focus does not dim the newly-lit recipient and *Fit to payment* frames it.
+
+**The hop encoding also reaches the recipient — with no bound lift.** The green `foundRoute` layer above needs a
+bound lift (the header's `TraceLiftEntry`), which only a *settled* run carries; a plain **discovery-only** Search
+(the developer's live recheck: pick payer + recipient, Search) has none, so `foundRouteToShow` returns nothing and
+the green layer never runs. So the **hop fill itself** lights the recipient and its final-hop tallies the moment a
+plan is found, straight from the graph: the recipient is `query.to`, and its "final-hop tallies" are those incident
+to it whose other endpoint is one ring closer (hop R−1, from `deriveHops`'s `recipientFinalTallies`). It is gated on
+`active.foundPlans` so a scrub back un-lights it, exactly like every other active-set element. Lighting **all**
+final-hop tallies (not "the one true route tally") is deliberate and not a "precise, not inferred" violation: this
+is the hop/**distance** encoding (how many rings out a tally is), not a route claim — every such tally genuinely is
+a final-hop tally by graph distance, while the actual chosen route is shown by the separate green layer when a lift
+is bound. When a lift *is* bound, the green found-route composes **over** this hop fill (it runs after the spread in
+`buildPaintOverlay`), so a settled run is unchanged; a discovery-only run now shows the recipient in its hop colour
+instead of nothing.
 
 ### Consensus phase
 

@@ -85,7 +85,7 @@ import { computeFocus, type FocusMode, type FocusTally } from '../core/focus.js'
 import { applyFilter, type FilterCriteria, type FilterEntity, type FilterResult, type FilterTally } from '../core/filter.js'
 import { deriveSteps, findRefuser, type PaymentStepModel, type SettleChecklist, type StepId, type StepLine } from '../core/steps.js'
 import { checkNoRoute } from '../core/oracle-check.js'
-import { deriveHops, type HopModel } from '../core/hops.js'
+import { deriveHops, presentHopSteps, type HopModel } from '../core/hops.js'
 import { deriveLegend, type ColourBy, type LegendChannels, type LegendRow } from '../core/legend.js'
 import { deriveInspector, type InspectorSelection } from '../core/inspector.js'
 import { renderInspectorContent, type InspectorCallbacks, type InspectorFaultController } from './inspector-view.js'
@@ -775,12 +775,16 @@ export function mountReplayControls(params: {
 	 * header always carries one) yields `undefined`, so the overlay degrades to neutral resting without throwing.
 	 */
 	function buildHopsFor(code: string): HopModel | undefined {
-		const payer = index.queryFor(code)?.from
+		const query = index.queryFor(code)
+		const payer = query?.from
 		if (payer === undefined) {
 			return undefined
 		}
 		return deriveHops({
 			payer,
+			// The recipient (`query.to`) drives `recipientFinalTallies` — the final-hop tallies the paint tier lights
+			// the moment a plan is found (the recipient is reached by a peer-match, so no discovery event touches it).
+			recipient: query?.to,
 			network: index.network,
 			events: index.eventsForSession(code),
 			resolveTally: (nonce) => deanon.tallyOfNonce(code, nonce),
@@ -945,7 +949,10 @@ export function mountReplayControls(params: {
 			// interior route hops as reached — otherwise the dim fold would overwrite the green fill `foundRoute` just
 			// set (they are in neither the active set nor consensus yet at `plan-found`). See ux.md item 10.
 			touchedNodes: activeTouchedIds(active, query, foundRoute),
-			touchedEdges: activeTouchedEdges(active, foundRoute),
+			// Fold the recipient's final-hop tallies into the touched edges once a plan is found, so Focus=Payment does
+			// not dim them in a DISCOVERY-ONLY run (no bound lift ⇒ no `foundRoute`): the hop fill lit them from the
+			// graph (Defect 1), and the recipient NODE is already touched via `query.to` in `activeTouchedIds`.
+			touchedEdges: activeTouchedEdges(active, foundRoute, active.foundPlans.length > 0 ? selectedHops?.recipientFinalTallies : undefined),
 			pathNodes: isolate !== undefined ? new Set(isolate.nodes) : undefined,
 			pathEdges: isolate !== undefined ? new Set(isolate.tallies) : undefined,
 			selected: pinned?.kind === 'entity' ? pinned.entity : undefined,
@@ -1049,8 +1056,7 @@ export function mountReplayControls(params: {
 	 * other flag flips true the moment its first event has landed by the current time (and then stays, because the
 	 * active set is recomputed from every event ≤ t).
 	 */
-	function deriveLegendChannels(): LegendChannels {
-		const active = timelineFor(selected).deriveActiveSet(playback.currentTime)
+	function deriveLegendChannels(active: ActiveSet): LegendChannels {
 		const consensus = active.consensus
 		return {
 			hasProfile: false,
@@ -1084,7 +1090,14 @@ export function mountReplayControls(params: {
 	 */
 	function renderLegend(step: StepId): void {
 		const colourBy = effectiveColourBy(step)
-		const rows = deriveLegend({ step, colourBy, channels: deriveLegendChannels() })
+		const active = timelineFor(selected).deriveActiveSet(playback.currentTime)
+		// Which hop-ramp steps are actually on screen now, so the `hops` fill lists only those (plus "not reached"
+		// when something reachable is still neutral). Only read when colourBy === 'hops'; cheap to always compute.
+		const hopPresence =
+			selectedHops !== undefined
+				? presentHopSteps(active, selectedHops, index.queryFor(selected)?.to, palette.hopScale.length)
+				: undefined
+		const rows = deriveLegend({ step, colourBy, channels: deriveLegendChannels(active), hopPresence })
 		const signature = JSON.stringify({ rows, colourBy, legendCollapsed })
 		if (signature === lastLegendSignature) {
 			return
@@ -1892,7 +1905,7 @@ function activeTouchedIds(active: ActiveSet, query: TraceQueryEntry | undefined,
  * given — the chosen found route's tallies) — Focus=Payment. The found-route fold adds the final tally (1843 on
  * the large sample), which no discovery event lights, so Focus does not dim it and *Fit to payment* frames it.
  */
-function activeTouchedEdges(active: ActiveSet, foundRoute?: IsolatedRoute): Set<number> {
+function activeTouchedEdges(active: ActiveSet, foundRoute?: IsolatedRoute, extraTallies?: readonly number[]): Set<number> {
 	const tallies = new Set<number>()
 	for (const edge of active.edges) {
 		tallies.add(edge.tally)
@@ -1901,6 +1914,11 @@ function activeTouchedEdges(active: ActiveSet, foundRoute?: IsolatedRoute): Set<
 		tallies.add(edge.tally)
 	}
 	for (const tally of foundRoute?.tallies ?? []) {
+		tallies.add(tally)
+	}
+	// Extra payment-touched tallies the active set / consensus / foundRoute do not already carry — the recipient's
+	// final-hop tallies the hop fill lights from the graph in a discovery-only run (ux.md § Large networks item 10).
+	for (const tally of extraTallies ?? []) {
 		tallies.add(tally)
 	}
 	return tallies

@@ -18,9 +18,21 @@ function emptyActive(): ActiveSet {
 	return { nodes: [], edges: [], pruned: [], foundPlans: [] }
 }
 
-/** A {@link HopModel} fixture from plain entries. */
-function hops(nodeHops: [number, number][], tallyHops: [number, number][] = []): HopModel {
-	return { nodeHops: new Map(nodeHops), tallyHops: new Map(tallyHops) }
+/**
+ * A {@link HopModel} fixture from plain entries. The second arg feeds `tallyReachHop` (the per-tally reach hop the
+ * paint tier now colours edges by); `tallyHops` (the inspector's asker-hop map) is left empty — paint never reads it.
+ */
+function hops(
+	nodeHops: [number, number][],
+	tallyReachHop: [number, number][] = [],
+	recipientFinalTallies: number[] = [],
+): HopModel {
+	return {
+		nodeHops: new Map(nodeHops),
+		tallyHops: new Map(),
+		tallyReachHop: new Map(tallyReachHop),
+		recipientFinalTallies,
+	}
 }
 
 /** A full {@link ConsensusState} with empty defaults; tests override only the fields they exercise. */
@@ -41,22 +53,23 @@ function consensusState(over: Partial<ConsensusState>): ConsensusState {
 }
 
 describe('hopRampIndex', () => {
-	test('maps hops to the 6-step ramp: hop 0 and 1 share step 0, hop ≥ 6 clamps to the last step', () => {
+	test('maps hop N to ramp step N−1 (no 0/1 collapse): hop 1 → step 0 … hop ≥ 6 clamps to the last step', () => {
 		const len = 6
-		expect([0, 1, 2, 3, 4, 5, 6, 7, 99].map((h) => hopRampIndex(h, len))).toEqual([0, 0, 1, 2, 3, 4, 5, 5, 5])
+		expect([1, 2, 3, 4, 5, 6, 7, 99].map((h) => hopRampIndex(h, len))).toEqual([0, 1, 2, 3, 4, 5, 5, 5])
 	})
 
-	test('a negative hop (defensive) clamps to step 0', () => {
+	test('hop 0 (the payer, which the node pass skips) and a negative hop clamp defensively to step 0', () => {
+		expect(hopRampIndex(0, 6)).toBe(0)
 		expect(hopRampIndex(-3, 6)).toBe(0)
 	})
 })
 
 describe('buildOverlay — hop fill (colourBy: hops)', () => {
-	test('lit nodes take the hop-ramp colour by their distance from the payer', () => {
+	test('lit nodes take the hop-ramp colour by their distance from the payer (hop N → step N−1)', () => {
 		const active = emptyActive()
 		active.nodes = [
-			{ node: 0, round: 0, depth: 0 }, // payer, hop 0
-			{ node: 4, round: 0, depth: 0 }, // hop 2
+			{ node: 1, round: 0, depth: 0 }, // hop 1 → step 0
+			{ node: 4, round: 0, depth: 0 }, // hop 2 → step 1
 			{ node: 9, round: 0, depth: 0 }, // hop 6 → clamps to the last step
 		]
 		const overlay = buildOverlay({
@@ -66,24 +79,25 @@ describe('buildOverlay — hop fill (colourBy: hops)', () => {
 			palette: lightPalette,
 			colourBy: 'hops',
 			hops: hops([
-				[0, 0],
+				[1, 1],
 				[4, 2],
 				[9, 6],
 			]),
 		})
-		expect(overlay.nodes.get('0')?.color).toBe(lightPalette.hopScale[0])
+		expect(overlay.nodes.get('1')?.color).toBe(lightPalette.hopScale[0]) // hop 1 → step 0
 		expect(overlay.nodes.get('4')?.color).toBe(lightPalette.hopScale[1]) // hop 2 → step 1
 		expect(overlay.nodes.get('9')?.color).toBe(lightPalette.hopScale[5]) // hop 6 → clamp to step 5
 		// A hop-filled node rises to the searched rank so it draws above the resting/dimmed crowd.
-		expect(overlay.nodes.get('0')?.zIndex).toBe(drawRank('searched'))
+		expect(overlay.nodes.get('1')?.zIndex).toBe(drawRank('searched'))
 		expect(overlay.dim).toBeUndefined()
 	})
 
-	test('hop 0 (payer) and hop 1 read as the same first ramp step', () => {
+	test('three rings out take three DIFFERENT ramp steps (no two rings collapse together)', () => {
 		const active = emptyActive()
 		active.nodes = [
-			{ node: 0, round: 0, depth: 0 },
-			{ node: 1, round: 0, depth: 0 },
+			{ node: 1, round: 0, depth: 0 }, // hop 1 → step 0
+			{ node: 2, round: 0, depth: 0 }, // hop 2 → step 1
+			{ node: 3, round: 0, depth: 0 }, // hop 3 → step 2
 		]
 		const overlay = buildOverlay({
 			active,
@@ -91,19 +105,38 @@ describe('buildOverlay — hop fill (colourBy: hops)', () => {
 			late: new Set(),
 			palette: lightPalette,
 			colourBy: 'hops',
-			hops: hops([
-				[0, 0],
-				[1, 1],
-			]),
+			hops: hops([[1, 1], [2, 2], [3, 3]]),
 		})
-		expect(overlay.nodes.get('0')?.color).toBe(lightPalette.hopScale[0])
+		const colours = ['1', '2', '3'].map((k) => overlay.nodes.get(k)?.color)
+		expect(colours).toEqual([lightPalette.hopScale[0], lightPalette.hopScale[1], lightPalette.hopScale[2]])
+		expect(new Set(colours).size).toBe(3) // three rings, three distinct colours — the Defect-2 point
+	})
+
+	test('the payer (hop 0) takes NO hop fill — it is ring-only, left unkeyed to rest neutral under its ring', () => {
+		const active = emptyActive()
+		active.nodes = [
+			{ node: 0, round: 0, depth: 0 }, // payer, hop 0 → no fill
+			{ node: 1, round: 0, depth: 0 }, // hop 1 → step 0 fill
+		]
+		const overlay = buildOverlay({
+			active,
+			sleeping: new Set(),
+			late: new Set(),
+			palette: lightPalette,
+			colourBy: 'hops',
+			hops: hops([[0, 0], [1, 1]]),
+			payer: 0,
+		})
+		// The payer is keyed for its ring but carries no hop-fill colour; a hop-1 node takes the first step.
+		expect(overlay.nodes.get('0')?.color).toBeUndefined()
+		expect(overlay.nodes.get('0')?.ring).toBe('payer')
 		expect(overlay.nodes.get('1')?.color).toBe(lightPalette.hopScale[0])
 	})
 
 	test('a lit entity absent from nodeHops (graph-unreachable) is NOT keyed — it rests neutral', () => {
 		const active = emptyActive()
 		active.nodes = [
-			{ node: 0, round: 0, depth: 0 }, // payer, keyed
+			{ node: 1, round: 0, depth: 0 }, // hop 1 → keyed
 			{ node: 7, round: 0, depth: 0 }, // lit but not in the hop map → unreached
 		]
 		const overlay = buildOverlay({
@@ -112,18 +145,18 @@ describe('buildOverlay — hop fill (colourBy: hops)', () => {
 			late: new Set(),
 			palette: lightPalette,
 			colourBy: 'hops',
-			hops: hops([[0, 0]]),
+			hops: hops([[1, 1]]),
 		})
-		// The payer (hop 0) is keyed; the unreached entity is absent — this is how the renderer tells them apart.
-		expect(overlay.nodes.get('0')?.color).toBe(lightPalette.hopScale[0])
+		// A reachable node is keyed; the unreached entity is absent (rests neutral), distinct from the keyed ring.
+		expect(overlay.nodes.get('1')?.color).toBe(lightPalette.hopScale[0])
 		expect(overlay.nodes.has('7')).toBe(false)
 	})
 
-	test('a searched tally takes its asker hop colour and rises; a lit-but-unsearched edge rises with no colour', () => {
+	test('a lit tally takes the hop colour of the entity it REACHES (its farther endpoint); an unreachable-reach edge rises uncoloured', () => {
 		const active = emptyActive()
 		active.edges = [
-			{ tally: 5, round: 1, depth: 1, lastEventKind: 'query-sent' }, // searched (in tallyHops)
-			{ tally: 8, round: 1, depth: 1, lastEventKind: 'query-received' }, // lit but not searched
+			{ tally: 5, round: 1, depth: 1, lastEventKind: 'query-received' }, // reaches hop 3 → step 2
+			{ tally: 8, round: 1, depth: 1, lastEventKind: 'query-received' }, // no reach hop → no colour
 		]
 		const overlay = buildOverlay({
 			active,
@@ -131,11 +164,11 @@ describe('buildOverlay — hop fill (colourBy: hops)', () => {
 			late: new Set(),
 			palette: lightPalette,
 			colourBy: 'hops',
-			hops: hops([], [[5, 3]]), // tally 5 asked at hop 3 → step 2
+			hops: hops([], [[5, 3]]), // tally 5 reaches hop 3 → step 2
 		})
 		expect(overlay.edges.get('T5')?.color).toBe(lightPalette.hopScale[2])
 		expect(overlay.edges.get('T5')?.zIndex).toBe(drawRank('searched'))
-		// The unsearched lit edge rises above un-lit ones but carries no hop colour (rests neutral).
+		// The edge with no reach hop rises above un-lit ones but carries no hop colour (rests neutral).
 		expect(overlay.edges.get('T8')?.color).toBeUndefined()
 		expect(overlay.edges.get('T8')?.zIndex).toBe(drawRank('searched'))
 	})
@@ -155,6 +188,42 @@ describe('buildOverlay — hop fill (colourBy: hops)', () => {
 		expect(overlay.edges.get('T2')?.color).toBe(lightPalette.pruned)
 		expect(overlay.edges.get('T2')?.note).toBe('pruned: cycle')
 		expect(overlay.edges.get('T2')?.zIndex).toBe(drawRank('pruned'))
+	})
+})
+
+describe('buildOverlay — recipient + final tally lit at plan-found (Defect 1, no bound lift)', () => {
+	// The recipient (9, hop 3) is reached by a peer-match, so no discovery event touches it or crosses the final
+	// tally (T8, reaches hop 3): both are absent from the active set. The hop encoding must light them from the graph
+	// once a plan is found — even with NO bound lift / foundRoute (the discovery-only run the developer rechecks).
+	const base = {
+		sleeping: new Set<number>(),
+		late: new Set<number>(),
+		palette: lightPalette,
+		colourBy: 'hops' as const,
+		payer: 0,
+		recipient: 9,
+		// nodeHops incl. the recipient at hop 3; T8 reaches hop 3; T8 is the recipient's final-hop tally.
+		hops: hops([[0, 0], [1, 1], [2, 2], [9, 3]], [[8, 3]], [8]),
+	}
+	function reachedRelays(foundPlans: { time: number; node: number }[]): ActiveSet {
+		const active = emptyActive()
+		active.nodes = [{ node: 1, round: 1, depth: 1 }, { node: 2, round: 2, depth: 2 }]
+		active.foundPlans = foundPlans
+		return active
+	}
+
+	test('before any plan is found, the recipient and final tally stay neutral (unkeyed)', () => {
+		const overlay = buildOverlay({ ...base, active: reachedRelays([]) })
+		expect(overlay.nodes.get('9')?.color).toBeUndefined() // only the recipient RING, no hop fill yet
+		expect(overlay.edges.has('T8')).toBe(false)
+	})
+
+	test('once a plan is found, the recipient and its final tally light at the recipient hop (step 2) from the graph', () => {
+		const overlay = buildOverlay({ ...base, active: reachedRelays([{ time: 100, node: 2 }]) })
+		expect(overlay.nodes.get('9')?.color).toBe(lightPalette.hopScale[2]) // hop 3 → step 2
+		expect(overlay.nodes.get('9')?.ring).toBe('recipient') // the ring survives the fill
+		expect(overlay.edges.get('T8')?.color).toBe(lightPalette.hopScale[2]) // reaches hop 3 → step 2
+		expect(overlay.edges.get('T8')?.touched).toBe(true)
 	})
 })
 
@@ -339,20 +408,20 @@ describe('buildOverlay — vote badges', () => {
 })
 
 describe('buildOverlay — hop fill and marks compose', () => {
-	test('a lit payer carries both its hop-0 fill and its payer ring (fill + mark coexist)', () => {
+	test('a lit hop-filled node carries both its hop fill and its role ring (fill + mark coexist)', () => {
 		const active = emptyActive()
-		active.nodes = [{ node: 0, round: 0, depth: 0 }]
+		active.nodes = [{ node: 1, round: 0, depth: 0 }] // hop 1, and the recipient → ring + fill
 		const overlay = buildOverlay({
 			active,
 			sleeping: new Set(),
 			late: new Set(),
 			palette: lightPalette,
 			colourBy: 'hops',
-			hops: hops([[0, 0]]),
-			payer: 0,
+			hops: hops([[1, 1]]),
+			recipient: 1,
 		})
-		expect(overlay.nodes.get('0')?.color).toBe(lightPalette.hopScale[0])
-		expect(overlay.nodes.get('0')?.ring).toBe('payer')
+		expect(overlay.nodes.get('1')?.color).toBe(lightPalette.hopScale[0]) // hop 1 → step 0 fill
+		expect(overlay.nodes.get('1')?.ring).toBe('recipient') // ring survives alongside the fill
 	})
 })
 

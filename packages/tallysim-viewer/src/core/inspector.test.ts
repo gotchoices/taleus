@@ -63,11 +63,19 @@ const hopsA: HopModel = {
 		[3, 3],
 		[4, 4],
 	]), // entity 5 is isolated → absent
+	// The inspector's "asked at hop" reads `tallyHops` (the asker-hop map), unchanged by this ticket.
 	tallyHops: new Map([
 		[0, 0],
 		[1, 1],
 		[2, 2],
 	]),
+	// The paint tier's reach-hop map + the recipient's final tallies — not read by the inspector, present for the type.
+	tallyReachHop: new Map([
+		[0, 1],
+		[1, 2],
+		[2, 3],
+	]),
+	recipientFinalTallies: [2],
 }
 
 /** Build a {@link TraceIndex} from in-memory parts via the real parser (no casts). */

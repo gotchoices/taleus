@@ -155,7 +155,7 @@ One meaning per channel. The legend panel shows the rows in use; Help shows them
 | Balance | diverging: owes, even, is owed | never; user choice |
 | Hops from bad actor | 0, 1, 2+ (three steps), harmed entities ringed | a bad actor is selected in Long run |
 
-Tally colours during a payment: **searched** (same hop ramp as the entity that asked), **rejected** (muted rose, hint gives the reason in words), **selected path** (bright accent), **promised** (teal), **committed** (green), **voided** (crimson flash). Red and green never carry meaning alone: the narration, step outcome and inspector state it in words.
+Tally colours during a payment: **searched** (the hop-ramp colour of the entity the tally reaches — the ring it arrives at), **rejected** (muted rose, hint gives the reason in words), **selected path** (bright accent), **promised** (teal), **committed** (green), **voided** (crimson flash). Red and green never carry meaning alone: the narration, step outcome and inspector state it in words.
 
 Animation: a moving dot along a tally is one message in flight (search, promise, vote or record), coloured as its phase. Nothing else moves.
 
@@ -203,7 +203,7 @@ In a **recorded** run the payment is already chosen, so it is not a numbered ste
 
 ### Step 2: Search
 
-- The search spreads outward from the payer. Each entity takes its hop colour when first reached; each tally asked takes the asker's hop colour; a rejected tally fades to rose.
+- The search spreads outward from the payer. Each entity takes its hop colour when first reached (the payer itself is marked only by its ring, no fill); each tally takes the hop colour of the entity it **reaches** (the ring it arrives at), so a ring's entities and the tallies arriving there read as one colour; a rejected tally fades to rose. The legend lists only the hop steps currently on screen, growing as the spread reaches further rings.
 - Summary line updates live: "reached 22 of 30 entities, 3 paths so far".
 - A search that ends with nothing says so and why: "No path found. The whole-network check says a path exists (5 hops) but the search depth was 4." or "…says no path can carry 50." The comparison with the whole-network check is always shown.
 - The primary button becomes **Show paths** when the search ends (it auto-advances during plain playback).

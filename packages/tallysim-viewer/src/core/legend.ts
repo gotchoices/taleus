@@ -14,8 +14,11 @@
  * `active.pruned`/`active.consensus` and hands the booleans in.
  *
  * ── What drives which rows ──────────────────────────────────────────────────────────────────────────
- *   - The **entity-fill** section follows the `colourBy` setting: the 6-step hop ramp (1..6+ plus "not
- *     reached") for `hops`; the promised/committed/voided rows — each appearing only once its event has landed
+ *   - The **entity-fill** section follows the `colourBy` setting: for `hops`, only the hop-ramp steps actually
+ *     painted right now (from {@link LegendInput.hopPresence}) plus "not reached" when some reachable entity is
+ *     still neutral — so the legend never advertises a hop colour the spread has not put on screen (with no
+ *     presence given, the full 1..6+ ramp is kept as a defensive fallback); the promised/committed/voided rows —
+ *     each appearing only once its event has landed
  *     — for `payment-state` (and only on the settle steps); the profile/balance rows only when that channel
  *     actually carries data (phase-1 traces carry neither, so those are normally omitted, never shown broken).
  *   - The **rejected** tally-colour row appears the moment a tally has been rejected (a pruned candidate) and
@@ -94,6 +97,11 @@ export interface LegendInput {
 	colourBy: ColourBy
 	/** The derived channel flags at the current head. */
 	channels: LegendChannels
+	/**
+	 * Which hop-ramp steps the paint tier is lighting right now (from `core/hops.ts`'s `presentHopSteps`), so the
+	 * `hops` fill lists only the steps on screen. Omitted (old/defensive callers) ⇒ the full 1..6+ ramp is kept.
+	 */
+	hopPresence?: { steps: ReadonlySet<number>; hasUnreached: boolean }
 }
 
 /** The settle steps (4 Settle, 5 Outcome) — where the payment-state fill rows belong. */
@@ -101,18 +109,33 @@ function isSettleStep(step: StepId): boolean {
 	return step === 4 || step === 5
 }
 
-/** The fixed 6-step hop ramp plus the neutral "not reached" row (ux.md § Colour by: Hops from payer). */
-function hopFillRows(): LegendRow[] {
-	const steps: { variant: string; label: string }[] = [
-		{ variant: 'hop-1', label: '1 hop from payer' },
-		{ variant: 'hop-2', label: '2 hops from payer' },
-		{ variant: 'hop-3', label: '3 hops from payer' },
-		{ variant: 'hop-4', label: '4 hops from payer' },
-		{ variant: 'hop-5', label: '5 hops from payer' },
-		{ variant: 'hop-6plus', label: '6+ hops from payer' },
-		{ variant: 'unreached', label: 'not reached' },
-	]
-	return steps.map((s) => ({ key: s.variant, label: s.label, channel: 'entity-fill', variant: s.variant }))
+/** The six hop-ramp steps in fixed order; the array index is the ramp step `presentHopSteps` keys by (`hop-1` → step 0). */
+const HOP_FILL_STEPS: readonly { variant: string; label: string }[] = [
+	{ variant: 'hop-1', label: '1 hop from payer' },
+	{ variant: 'hop-2', label: '2 hops from payer' },
+	{ variant: 'hop-3', label: '3 hops from payer' },
+	{ variant: 'hop-4', label: '4 hops from payer' },
+	{ variant: 'hop-5', label: '5 hops from payer' },
+	{ variant: 'hop-6plus', label: '6+ hops from payer' },
+]
+
+/**
+ * The hop-ramp rows live right now: only the steps the paint tier is painting (`hopPresence.steps`), in the fixed
+ * order, plus the neutral "not reached" row when some reachable entity is still neutral (`hopPresence.hasUnreached`).
+ * With no presence given, the full 1..6+ ramp plus "not reached" is kept — the defensive fallback for old callers
+ * (ux.md § Colour by: Hops from payer).
+ */
+function hopFillRows(hopPresence: LegendInput['hopPresence']): LegendRow[] {
+	const rows: LegendRow[] = []
+	HOP_FILL_STEPS.forEach((s, step) => {
+		if (hopPresence === undefined || hopPresence.steps.has(step)) {
+			rows.push({ key: s.variant, label: s.label, channel: 'entity-fill', variant: s.variant })
+		}
+	})
+	if (hopPresence === undefined || hopPresence.hasUnreached) {
+		rows.push({ key: 'unreached', label: 'not reached', channel: 'entity-fill', variant: 'unreached' })
+	}
+	return rows
 }
 
 /** The payment-state fill rows, each present only once its event has landed (never fabricated ahead of it). */
@@ -160,7 +183,7 @@ function balanceFillRows(channels: LegendChannels): LegendRow[] {
 function fillRows(input: LegendInput): LegendRow[] {
 	switch (input.colourBy) {
 		case 'hops': {
-			return hopFillRows()
+			return hopFillRows(input.hopPresence)
 		}
 		case 'payment-state': {
 			return isSettleStep(input.step) ? paymentStateFillRows(input.channels) : []

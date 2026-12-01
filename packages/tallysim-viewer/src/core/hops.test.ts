@@ -1,7 +1,7 @@
 import { FORMAT_VERSION, type Network, type Tally } from 'tallysim'
 import type { TraceEvent } from 'tallynet'
-import { deriveHops, hopsFromPayer } from './hops.js'
-import type { ResolveTally } from './timeline.js'
+import { deriveHops, hopRampIndex, hopsFromPayer, presentHopSteps } from './hops.js'
+import type { ActiveSet, ResolveTally } from './timeline.js'
 
 /** A minimal network wrapper so each test states only the tallies it cares about (matches model.test.ts). */
 function networkOf(entityCount: number, tallies: Tally[]): Network {
@@ -108,5 +108,100 @@ describe('deriveHops — node + searched-tally maps', () => {
 		]
 		const { tallyHops } = deriveHops({ payer: 0, network, events, resolveTally })
 		expect(tallyHops.size).toBe(0) // query-received is not an "ask"; an empty nonce is not an edge
+	})
+})
+
+describe('hopRampIndex — hop N → ramp step N−1', () => {
+	it('maps hop 1 → step 0, hop 2 → step 1, …, and clamps hop ≥ rampLen (and a defensive hop 0 / negative) to the ends', () => {
+		expect([1, 2, 3, 6, 7].map((h) => hopRampIndex(h, 6))).toEqual([0, 1, 2, 5, 5])
+		expect(hopRampIndex(0, 6)).toBe(0) // the payer (hop 0) is ring-only; this path only arises defensively
+		expect(hopRampIndex(-2, 6)).toBe(0)
+	})
+})
+
+describe('deriveHops — tallyReachHop (the paint tier\'s per-tally reach hop)', () => {
+	// Chain 0—1—2: tally 0 = (0,1), tally 1 = (1,2). Reach hop = the farther endpoint's hop.
+	const network = networkOf(3, [tally(0, 1), tally(1, 2)])
+	const noEvents: TraceEvent[] = []
+	const resolveTally: ResolveTally = () => undefined
+
+	it('colours a tally by the hop of the entity it REACHES (max endpoint), not the asker — payer\'s tally → 1, next ring → 2', () => {
+		const { tallyReachHop } = deriveHops({ payer: 0, network, events: noEvents, resolveTally })
+		expect(tallyReachHop.get(0)).toBe(1) // (0,1): max(hop 0, hop 1) = 1 — no longer step 0 like the payer
+		expect(tallyReachHop.get(1)).toBe(2) // (1,2): max(hop 1, hop 2) = 2 — a different ring, a different step
+	})
+
+	it('omits a tally with no reachable endpoint (its own disconnected component)', () => {
+		const disjoint = networkOf(4, [tally(0, 1), tally(2, 3)]) // 2—3 is a separate component from payer 0
+		const { tallyReachHop } = deriveHops({ payer: 0, network: disjoint, events: noEvents, resolveTally })
+		expect(tallyReachHop.get(0)).toBe(1) // 0—1 is reachable
+		expect(tallyReachHop.has(1)).toBe(false) // 2—3 has no reachable endpoint → absent
+	})
+})
+
+describe('deriveHops — recipientFinalTallies (the tallies that reach the recipient from one ring closer)', () => {
+	const resolveTally: ResolveTally = () => undefined
+	const noEvents: TraceEvent[] = []
+
+	it('holds the final hop(s) into the recipient — incident tallies whose other end is at hop R−1', () => {
+		// 0—1—2, recipient 2 (hop 2): tally 1 = (1,2) has its other end (1) at hop 1 = R−1 → it is the final tally.
+		const network = networkOf(3, [tally(0, 1), tally(1, 2)])
+		const { recipientFinalTallies } = deriveHops({ payer: 0, recipient: 2, network, events: noEvents, resolveTally })
+		expect(recipientFinalTallies).toEqual([1])
+	})
+
+	it('holds every final-hop tally when the recipient has more than one neighbour one ring closer', () => {
+		// 0—1—3, 0—2—3: recipient 3 (hop 2) is reached from both 1 and 2 (each hop 1) → both final tallies.
+		const network = networkOf(4, [tally(0, 1), tally(0, 2), tally(1, 3), tally(2, 3)])
+		const { recipientFinalTallies } = deriveHops({ payer: 0, recipient: 3, network, events: noEvents, resolveTally })
+		expect([...recipientFinalTallies].sort((a, b) => a - b)).toEqual([2, 3]) // tally 2 = (1,3), tally 3 = (2,3)
+	})
+
+	it('is empty with no recipient, or a graph-unreachable recipient', () => {
+		const network = networkOf(4, [tally(0, 1), tally(1, 2)]) // entity 3 is isolated
+		expect(deriveHops({ payer: 0, network, events: noEvents, resolveTally }).recipientFinalTallies).toEqual([])
+		expect(deriveHops({ payer: 0, recipient: 3, network, events: noEvents, resolveTally }).recipientFinalTallies).toEqual([])
+	})
+})
+
+describe('presentHopSteps — the ramp steps actually painted, and whether a reachable entity is still neutral', () => {
+	const resolveTally: ResolveTally = () => undefined
+	const noEvents: TraceEvent[] = []
+	const network = networkOf(3, [tally(0, 1), tally(1, 2)]) // 0—1—2
+	const model = deriveHops({ payer: 0, recipient: 2, network, events: noEvents, resolveTally })
+
+	/** An active set with the given lit nodes/edges and found plans; pruned defaults empty. */
+	function active(over: Partial<ActiveSet> = {}): ActiveSet {
+		return { nodes: [], edges: [], pruned: [], foundPlans: [], ...over }
+	}
+
+	it('returns exactly the painted steps, and flags a reachable-but-unlit entity as not reached', () => {
+		const a = active({
+			nodes: [{ node: 1, round: 1, depth: 1 }], // hop 1 → step 0
+			edges: [{ tally: 0, round: 1, depth: 1, lastEventKind: 'query-received' }], // reaches hop 1 → step 0
+		})
+		const { steps, hasUnreached } = presentHopSteps(a, model, 2, 6)
+		expect([...steps].sort()).toEqual([0]) // only ring-1 is on screen
+		expect(hasUnreached).toBe(true) // entity 2 (hop 2) is reachable but not lit
+	})
+
+	it('adds the recipient step and its final-hop tally once a plan is found, and no longer counts the recipient as unreached', () => {
+		const a = active({
+			nodes: [{ node: 1, round: 1, depth: 1 }],
+			edges: [{ tally: 0, round: 1, depth: 1, lastEventKind: 'query-received' }],
+			foundPlans: [{ time: 50, node: 1 }],
+		})
+		const { steps, hasUnreached } = presentHopSteps(a, model, 2, 6)
+		expect([...steps].sort()).toEqual([0, 1]) // ring 1 (step 0) + the recipient/final tally at hop 2 (step 1)
+		expect(hasUnreached).toBe(false) // the only other reachable entity (2) is the now-lit recipient
+	})
+
+	it('does not count a pruned tally as a painted hop step (it reads as rejected, a separate row)', () => {
+		const a = active({
+			edges: [{ tally: 1, round: 2, depth: 2, lastEventKind: 'candidate-pruned' }], // would reach hop 2 → step 1
+			pruned: [{ tally: 1, reason: 'cycle' }],
+		})
+		const { steps } = presentHopSteps(a, model, 2, 6)
+		expect(steps.has(1)).toBe(false) // pruned ⇒ no hop step contributed
 	})
 })

@@ -8,10 +8,15 @@
  * ── What the overlay encodes ───────────────────────────────────────────────────────────────────────
  *   - **Hop fill** — when {@link PaintInput.colourBy} is `'hops'`, a lit entity takes a colour from
  *     {@link Palette.hopScale} by its **hop distance from the payer** ({@link PaintInput.hops}): colour means
- *     *how far out the payment reached*, not search rounds. A lit node takes its own hop; a lit (searched) tally
- *     takes its asker's hop. Only *lit* entities are keyed (the active set gates the static hop model), and a
- *     graph-unreachable entity (absent from `nodeHops`) is left **unkeyed** — it rests neutral, which is how the
- *     renderer tells "unreached" apart from the payer (hop 0, which **is** keyed, to the first step). Any other
+ *     *how far out the payment reached*, not search rounds. A lit node takes its own hop; a lit (non-pruned)
+ *     tally takes the hop of the entity it **reaches** (its farther endpoint, `tallyReachHop`), so a ring's
+ *     tallies and that ring's nodes read as one colour — hop N → step N−1. The **payer** (hop 0) takes **no**
+ *     fill — it is marked by its ring only — so it rests neutral underneath its ring, and a graph-unreachable
+ *     entity (absent from `nodeHops`) is likewise left **unkeyed** and rests neutral. Once a plan is found
+ *     ({@link ActiveSet.foundPlans} non-empty) the **recipient** and its **final-hop tallies**
+ *     ({@link HopModel.recipientFinalTallies}) are lit from the graph at their hop step, even though no discovery
+ *     event ever reaches them (the recipient is found by a peer-match) — so a discovery-only run with no bound
+ *     lift still reaches the recipient; a bound-lift run then greens over it (see **Found route**). Any other
  *     `colourBy` (`'payment-state'`, `'profile'`, `'balance'`) emits **no** hop fill; entities rest neutral and
  *     only the consensus layer below colours them. The `colourBy` selection itself is Phase C's legend dropdown.
  *   - **Role rings and vote badges** — each lit-or-roled node can carry one **ring** ({@link OverlayNodeStyle.ring})
@@ -59,7 +64,7 @@ import type {
 	ConsensusNodeState,
 	ConsensusState,
 } from '../core/timeline.js'
-import type { HopModel } from '../core/hops.js'
+import { hopRampIndex, type HopModel } from '../core/hops.js'
 import type { ColourBy } from '../core/legend.js'
 import type { ImportantNodeSets } from '../core/lod.js'
 import type { Palette } from '../app/theme.js'
@@ -193,15 +198,9 @@ const CONSENSUS_EDGE_SIZE = 6
 /** The size a settled (committed or flashing-void) route's nodes take, so the settled route stands out. */
 const CONSENSUS_NODE_SIZE = 7
 
-/**
- * Map a BFS hop (payer = 0) to a hop-ramp index, agreeing with the Phase-A legend rows (`core/legend.ts`:
- * `hop-1` → step 0 … `hop-6plus` → step 5). Hop 0 (payer) and hop 1 both read as the first step — the payer is
- * told apart by its **ring**, never a distinct fill; hop ≥ 6 clamps to the last step.
- */
-export function hopRampIndex(hop: number, rampLen: number): number {
-	const step = hop <= 1 ? 0 : hop - 1
-	return Math.min(Math.max(step, 0), Math.max(rampLen - 1, 0))
-}
+// `hopRampIndex` (hop N → ramp step N−1) lives in `core/hops.ts` so the pure legend-presence logic can share it
+// without a `core → replay` import; it is re-exported here for this module's own tests and callers.
+export { hopRampIndex }
 
 /** The hop-ramp colour for a ramp index (defensive: an empty ramp is black, an out-of-range index clamps). */
 function hopColor(scale: readonly string[], index: number): string {
@@ -406,7 +405,7 @@ function spreadOverlay(input: PaintInput): ReplayOverlay {
 	// Hop fill, gated on the colour-by setting. `'hops'` is the only mode that fills by distance-from-payer; the
 	// others (payment-state / profile / balance) leave the fill neutral so the consensus layer is the only colour.
 	if (input.colourBy === 'hops' && input.hops !== undefined) {
-		applyHopFill(nodes, edges, active, input.hops, prunedTallies, palette)
+		applyHopFill(nodes, edges, active, input.hops, prunedTallies, palette, input.recipient)
 	} else {
 		// No hop fill: lit (non-pruned) edges still rise above the un-lit ones so the frontier reads, keeping their
 		// resting (neutral) colour. (The hop-fill path does this and also colours the searched ones.)
@@ -440,10 +439,14 @@ function spreadOverlay(input: PaintInput): ReplayOverlay {
 }
 
 /**
- * Colour lit entities by hop distance from the payer. A lit node absent from `nodeHops` (graph-unreachable, or a
- * malformed trace) is left **unkeyed** so it rests neutral — that is how the renderer tells "unreached" from the
- * payer (hop 0, keyed to the first step). A lit (non-pruned) edge rises above the un-lit ones; a *searched* tally
- * (one in `tallyHops`) also takes its asker's hop colour.
+ * Colour lit entities by hop distance from the payer. A lit node takes its own hop, **except the payer** (hop 0),
+ * which is marked by its ring only and is skipped so it rests neutral underneath; a node absent from `nodeHops`
+ * (graph-unreachable, or a malformed trace) is likewise left **unkeyed** and rests neutral. A lit (non-pruned)
+ * edge takes the hop of the entity it **reaches** (`tallyReachHop` — the farther endpoint), so a ring's tallies
+ * and that ring's nodes read as one colour; an edge with no reach hop (defensive) rises uncoloured.
+ *
+ * Finally, once a plan is found, the recipient and its final-hop tallies are lit from the graph (see the
+ * recipient note below) — the Defect-1 lighting for the peer-matched recipient that no discovery event reaches.
  */
 function applyHopFill(
 	nodes: Map<string, OverlayNodeStyle>,
@@ -452,12 +455,13 @@ function applyHopFill(
 	hops: HopModel,
 	prunedTallies: ReadonlySet<number>,
 	palette: Palette,
+	recipient: number | undefined,
 ): void {
 	const rampLen = palette.hopScale.length
 	for (const node of active.nodes) {
 		const hop = hops.nodeHops.get(node.node)
-		if (hop === undefined) {
-			continue // graph-unreachable / not in the hop map → rests neutral (distinct from the keyed payer)
+		if (hop === undefined || hop === 0) {
+			continue // the payer (hop 0) is ring-only, and a graph-unreachable node rests neutral — both left unkeyed
 		}
 		nodes.set(entityName(node.node), { color: hopColor(palette.hopScale, hopRampIndex(hop, rampLen)), zIndex: drawRank('searched') })
 	}
@@ -465,14 +469,30 @@ function applyHopFill(
 		if (prunedTallies.has(edge.tally)) {
 			continue // pruning wins; set below
 		}
-		const askerHop = hops.tallyHops.get(edge.tally)
-		// NOTE: `tallyHops` is static (every tally ever asked over), while `active.edges` is time-gated — so a tally
-		// lit now via query-received whose query-sent fires later still colours by that asker's hop. Minor temporal
-		// slip, acceptable; the lit-set gate keeps un-reached tallies neutral, which is the correctness point.
-		const style: OverlayEdgeStyle = askerHop === undefined
+		const reachHop = hops.tallyReachHop.get(edge.tally)
+		const style: OverlayEdgeStyle = reachHop === undefined
 			? { zIndex: drawRank('searched'), touched: true }
-			: { color: hopColor(palette.hopScale, hopRampIndex(askerHop, rampLen)), zIndex: drawRank('searched'), touched: true }
+			: { color: hopColor(palette.hopScale, hopRampIndex(reachHop, rampLen)), zIndex: drawRank('searched'), touched: true }
 		edges.set(edgeKeyForTally(edge.tally), style)
+	}
+
+	// Defect 1: the recipient is found by a peer-match, so no `query-*` ever crosses the final tally and no event
+	// ever reaches the recipient — both stay out of the active set and never light above. Once a plan is found,
+	// light the recipient and its final-hop tallies from the GRAPH (hop distance), so a discovery-only run with no
+	// bound lift still reaches the recipient. Gated on `foundPlans` so scrubbing back before `plan-found` un-lights
+	// it, exactly like every other active-set element. A bound-lift run greens over this in `applyFoundRoute`
+	// (which runs next in `buildPaintOverlay`); see `docs/design.md` § Found routes.
+	if (active.foundPlans.length > 0 && recipient !== undefined) {
+		const recipientHop = hops.nodeHops.get(recipient)
+		if (recipientHop !== undefined && recipientHop >= 1) {
+			const key = entityName(recipient)
+			nodes.set(key, { ...nodes.get(key), color: hopColor(palette.hopScale, hopRampIndex(recipientHop, rampLen)), zIndex: drawRank('searched') })
+			for (const tally of hops.recipientFinalTallies) {
+				const reachHop = hops.tallyReachHop.get(tally) ?? recipientHop
+				const edgeKey = edgeKeyForTally(tally)
+				edges.set(edgeKey, { ...edges.get(edgeKey), color: hopColor(palette.hopScale, hopRampIndex(reachHop, rampLen)), zIndex: drawRank('searched'), touched: true })
+			}
+		}
 	}
 }
 

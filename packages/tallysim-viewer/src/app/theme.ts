@@ -19,8 +19,9 @@
  *
  * ── What encodes what (replay tier) ────────────────────────────────────────────────────────────────
  *   - **hopScale** is a sequential ramp (6 steps) for *how far from the payer* a lit entity sits: a lit
- *     node is coloured by its breadth-first hop distance (payer = hop 0, mapped to the first step; a searched
- *     tally takes its asker's hop). It is a **warm, multi-hue** ramp (deep-purple→magenta→red→orange→amber→
+ *     node is coloured by its breadth-first hop distance (hop N → step N−1; the payer at hop 0 is ring-only and
+ *     takes no fill), and a lit tally takes the hop of the entity it **reaches** (its farther endpoint), so a
+ *     ring's tallies and that ring's nodes read as one colour. It is a **warm, multi-hue** ramp (deep-purple→magenta→red→orange→amber→
  *     lime-gold) with monotone-increasing lightness — the hue rotation is deliberate: it separates each step
  *     from its immediate NEIGHBOUR (not only from the surface), which a single-hue ordinal ramp could not do
  *     (finding 2: adjacent hops looked too alike). It still separates from the neutral node/tally fills it is
@@ -114,7 +115,8 @@ export interface Palette {
 	found: string
 	/**
 	 * The hop ramp: a sequential, warm, multi-hue scale (6 steps) a lit entity is coloured by its hop distance
-	 * from the payer (hop 0/1 → step 0 … hop ≥ 6 → the last step). Monotone-increasing lightness AND a rotating
+	 * from the payer (hop N → step N−1, so hop 1 → step 0 … hop ≥ 6 → the last step; the payer at hop 0 is
+	 * ring-only, no fill). Monotone-increasing lightness AND a rotating
 	 * hue, so it separates from the neutral node/tally fills and the status triad AND so each step is clearly
 	 * distinct from its immediate neighbour. Validated by the adjacent-neighbour ΔE gate in `theme.test.ts`
 	 * (every adjacent pair clears a normal-vision and a colour-blind minimum), not the old ordinal-only check.
