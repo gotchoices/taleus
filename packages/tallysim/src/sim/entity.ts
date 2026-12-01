@@ -181,6 +181,11 @@ export function registerEntity(entity: SimEntity): void {
 }
 
 /** Resolve an entity by name; an unknown or omitted name resolves to the default (`'fast'`). */
+// NOTE: fallback is silent — now that `SimScenario.entity` / `new World(…, name)` make the name user-facing, a
+// typo or an unregistered `'real'` (host never called `registerRealEntity()`) resolves to `'fast'` with no error.
+// It fails safe today (fast and the real entity agree on cooperative scenarios; a consensus/bad-actor scenario is
+// refused, naming `'fast'`). If the fast↔real cooperative parity ever breaks, or the confusing "named real, gate
+// says fast" refusal bites a user, throw here on an explicit-but-unknown name while still defaulting on `undefined`.
 export function resolveEntity(name: string = DEFAULT_ENTITY_NAME): SimEntity {
 	return REGISTRY[name] ?? fastEntity
 }
