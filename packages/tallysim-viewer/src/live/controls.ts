@@ -341,6 +341,30 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	let listPlansSent = false
 	/** The found-plan index the user selected in step 3, or `undefined`. */
 	let selectedPlanIndex: number | undefined
+	// ── Follow-the-world state (the panel mirrors a world an agent/cli drives, not only the viewer's own run) ──
+	/**
+	 * Are we mirroring a world someone ELSE (agent/cli) drives? Latched `true` in {@link drainActivity} when a
+	 * non-viewer activity entry lands, cleared ({@link resetFollow}) the moment the viewer drives its own action.
+	 * This latch — NOT the phase — is what distinguishes a foreign-driven `paths`/`done` from the viewer's own
+	 * at-rest result: after the viewer finishes its own payment and presses New payment the adapter keeps
+	 * `payment.active` with an `outcome`, so "payment active while at rest" is not a reliable foreign signal.
+	 */
+	let followingForeign = false
+	/**
+	 * The identity of the network last drawn (set inside {@link redrawFromState}). A derived `state.network` of a
+	 * different identity, with `!state.awaitingNetwork`, while the viewer is NOT `generating`, means a foreign
+	 * generate/load landed — {@link followForeignNetwork} redraws and follows it.
+	 */
+	let lastDrawnNetwork: Network | undefined
+	/**
+	 * The (index, stage) the replay panel is currently mounted for — set at the end of {@link finishSearch}
+	 * (`'paths'`) and {@link finishSettle} (`'done'`), so a follow re-mount happens only on a real (index, stage)
+	 * change (for viewer- and foreign-driven mounts alike).
+	 */
+	let mountedIndex: ServiceSessionState['index']
+	let mountedStage: 'paths' | 'done' | undefined
+	/** The highest activity `seq` already rendered; a foreign line past it flashes once (see {@link renderActivity}). */
+	let lastActivitySeqRendered = -1
 	/**
 	 * A Run-it-live setup waiting for the attach snapshot before its world rebuild is dispatched. Set by
 	 * {@link runItLive} when the socket is still connecting (the fresh-session case), fired — and cleared — at the
@@ -474,6 +498,10 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		// Action row pinned at the top, above every setting, so Generate/Search/Proceed/Cancel never scroll out of
 		// view behind a long settings list; `updateUi`/`renderStepArea` toggle which of these show and are enabled.
 		buttons,
+		// The Activity strip sits directly under the action row (top of the left pane) so a following viewer sees an
+		// agent/cli's commands arrive — and flash — without scrolling past the settings. Its own `max-height`/scroll
+		// (styles.ts) keeps it from crowding the form; it stays hidden until the first command lands.
+		activitySection,
 		sectionLabel('Generator'),
 		generatorField.row,
 		entityCountField.row,
@@ -491,7 +519,6 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		errorEl,
 		stepArea,
 		faultsSection,
-		activitySection,
 	)
 	host.append(wrap)
 
@@ -683,6 +710,10 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 			return
 		}
 		drainActivity(state)
+		// Follow a world someone ELSE drives (agent/cli): redraw on a foreign generate/load, mount the replay on a
+		// foreign search/settle. Runs BEFORE the four own-sequence reactions; it bails out of the viewer's own
+		// generate (reaction A's job) and out of the viewer's own in-flight search/settle, so the two never collide.
+		followForeign(state)
 		// Reaction A — draw the generated network once its `query { what: 'network' }` has answered.
 		// NOTE (tripwire): on a *re*-generate (a network already drawn), `state.network` still holds the PRIOR network
 		// in the window between this viewer's `generate` send and its applied frame (which sets `awaitingNetwork`). A
@@ -714,7 +745,11 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		updateSaveables(state)
 	}
 
-	/** Scan the new activity entries for the driven viewer `run` applieds, marking the search/settle run done. */
+	/**
+	 * Scan the new activity entries for the driven viewer `run` applieds (marking the search/settle run done), and
+	 * latch {@link followingForeign} the moment a NON-viewer command lands — the signal that an agent/cli is driving
+	 * this world and the panel should follow it.
+	 */
 	function drainActivity(state: ServiceSessionState): void {
 		for (let i = seenActivity; i < state.activity.length; i++) {
 			const entry = state.activity[i]
@@ -724,9 +759,105 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 				} else if (phase === 'settling') {
 					runDoneSettle = true
 				}
+			} else if (entry.issuer !== 'viewer') {
+				followingForeign = true
 			}
 		}
 		seenActivity = state.activity.length
+	}
+
+	/**
+	 * Follow a world driven by someone else. Called in {@link onChange} right after {@link drainActivity}, before the
+	 * four own-sequence reactions.
+	 *   1. The viewer's own in-flight generate is reaction A's job — bail.
+	 *   2. A derived network of a new identity (that has finished its `query network`) means a foreign generate/load
+	 *      landed — redraw and reset to `ready`.
+	 *   3. Not following a foreign driver — nothing to mirror.
+	 *   4. The viewer's own search/settle is in flight — don't interfere.
+	 *   5. Otherwise mirror the foreign payment's progress onto the replay panel.
+	 */
+	function followForeign(state: ServiceSessionState): void {
+		if (phase === 'generating') {
+			return
+		}
+		if (state.network !== undefined && state.network !== lastDrawnNetwork && !state.awaitingNetwork) {
+			followForeignNetwork(state)
+			return
+		}
+		if (!followingForeign) {
+			return
+		}
+		if (phase === 'searching' || phase === 'settling') {
+			return
+		}
+		followForeignPayment(state)
+	}
+
+	/**
+	 * A foreign generate/load installed a new network: redraw it and reset the panel to `ready`, discarding any of
+	 * the viewer's own in-flight/finished payment (its index/plans no longer describe this world). Mirrors the reset
+	 * {@link onGenerate} does for the viewer's own generate, but driven off the derived state rather than a button.
+	 */
+	function followForeignNetwork(state: ServiceSessionState): void {
+		const wasMidSequence = phase === 'searching' || phase === 'paths' || phase === 'settling' || phase === 'done'
+		redrawFromState(state) // redraws, re-wires click-to-pick, and updates `lastDrawnNetwork`.
+		selectedPlanIndex = undefined
+		liveHost.isolateRoute(undefined)
+		clearStepArea()
+		listPlansSent = false
+		runDoneSearch = false
+		runDoneSettle = false
+		resetFollow() // the viewer's own attempt is gone; stop treating any prior mount as live.
+		phase = 'ready'
+		setStatus(
+			wasMidSequence
+				? 'An agent generated a new network — your payment was reset. Pick a payer and a recipient, then Search.'
+				: 'An agent generated a new network. Pick a payer and a recipient, then Search.',
+		)
+	}
+
+	/**
+	 * Mirror a foreign-driven payment onto the replay panel: mount `done` once it has settled, else `paths` once it
+	 * has found routes with a listed plan set, else clear a prior mount when a fresh foreign `startPayment` wiped the
+	 * result. Each mount fires only on a real (index, stage) change (the `mountedStage`/`mountedIndex` guards), so a
+	 * burst of following frames re-mounts at most once per stage.
+	 *
+	 * NOTE: concurrent SIMULTANEOUS driving is out of scope (the viewer mid-OWN-search while an agent also drives the
+	 * same world): {@link followForeign} bails during the viewer's own `searching`/`settling`, and a foreign fault
+	 * re-run while the viewer is only *watching* a `paths`/`done` stage may not refresh the mounted replay within the
+	 * same (index, stage) signature. Taking over (a viewer button press) resets the follow state and resumes cleanly.
+	 */
+	function followForeignPayment(state: ServiceSessionState): void {
+		const p = state.payment
+		if (!p.active) {
+			return
+		}
+		if (p.outcome !== undefined && state.index !== undefined) {
+			if (!(mountedStage === 'done' && mountedIndex === state.index)) {
+				finishSettle(state)
+			}
+		} else if (p.found && state.plans.length > 0 && state.index !== undefined) {
+			if (!(mountedStage === 'paths' && mountedIndex === state.index)) {
+				finishSearch(state)
+			}
+		} else if (!p.found && state.index === undefined && (phase === 'paths' || phase === 'done')) {
+			// A fresh foreign `startPayment` cleared the prior result (the adapter reset the run-derived index). Drop
+			// the stale mount and return to `ready` to watch the new attempt — NOT `searching`/`settling`, which would
+			// make `followForeign` step 4 bail and stop following.
+			liveHost.isolateRoute(undefined)
+			clearStepArea()
+			mountedIndex = undefined
+			mountedStage = undefined
+			phase = 'ready'
+			setStatus('An agent is running a payment…')
+		}
+	}
+
+	/** Clear the follow-the-world latch + mounted-stage tracking — the viewer is taking over (or the panel is resetting). */
+	function resetFollow(): void {
+		followingForeign = false
+		mountedIndex = undefined
+		mountedStage = undefined
 	}
 
 	/** Mount the discovery replay + transition to step 3 (paths), or the disabled panel for a zero-event run. */
@@ -736,6 +867,8 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 			// A degenerate zero-event run (< 2 entities / an edge-less net): the adapter never minted an index.
 			liveHost.mountDisabledReplay()
 			phase = 'paths'
+			mountedIndex = state.index
+			mountedStage = 'paths'
 			return
 		}
 		if (state.payment.found && state.plans.length === 0) {
@@ -745,6 +878,8 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		liveHost.mountReplay({ index, deanon, conditions, routeSource: state.routeSource, autoplay: false, faultController })
 		selectedPlanIndex = undefined
 		phase = 'paths'
+		mountedIndex = state.index
+		mountedStage = 'paths'
 		setStatus(state.payment.found ? `Found ${state.plans.length} path${state.plans.length === 1 ? '' : 's'}.` : 'No path found.')
 	}
 
@@ -757,6 +892,8 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 			liveHost.mountDisabledReplay()
 		}
 		phase = 'done'
+		mountedIndex = state.index
+		mountedStage = 'done'
 	}
 
 	/** Redraw the graph from the derived network and re-wire click-to-pick (generate reaction + snapshot reset). */
@@ -764,6 +901,10 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		if (state.network === undefined) {
 			return
 		}
+		// Track the drawn network's identity so `followForeign` can tell a foreign generate/load (a new identity) from
+		// the network already on screen. Set before the render so a `renderNetwork` failure still records the attempt
+		// (no endless re-trigger of `followForeignNetwork` on a view that refused to draw).
+		lastDrawnNetwork = state.network
 		view = liveHost.renderNetwork(state.network)
 		if (view !== undefined) {
 			// This registers the live payer/recipient `pick` node-click handler on the view at generate time. The replay
@@ -794,6 +935,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		runDoneSettle = false
 		listPlansSent = false
 		selectedPlanIndex = undefined
+		resetFollow() // a fresh attach/reconnect derives its own coarse phase below — start the follow state clean.
 		liveHost.isolateRoute(undefined)
 		clearStepArea()
 		renderActivity(state)
@@ -836,6 +978,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		if (session === undefined) {
 			return
 		}
+		resetFollow() // the viewer is driving its own generate now — stop following any foreign world.
 		phase = 'generating'
 		selectedPlanIndex = undefined
 		liveHost.isolateRoute(undefined)
@@ -864,6 +1007,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		}
 		const amount = readNum(amountField.input, 1)
 		const depth = readNum(depthField.input, 6)
+		resetFollow() // the viewer is driving its own search now — stop following any foreign world.
 		listPlansSent = false
 		runDoneSearch = false
 		selectedPlanIndex = undefined
@@ -883,6 +1027,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		if (session === undefined || selectedPlanIndex === undefined) {
 			return
 		}
+		resetFollow() // the viewer is driving its own settlement now — stop following any foreign world.
 		runDoneSettle = false
 		phase = 'settling'
 		setStatus('Settling…')
@@ -893,6 +1038,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	}
 
 	function onNewPayment(): void {
+		resetFollow() // the viewer is setting up its own payment now — stop following any foreign world.
 		liveHost.isolateRoute(undefined)
 		clearStepArea()
 		selectedPlanIndex = undefined
@@ -1026,16 +1172,29 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		}
 	}
 
-	/** Render the issuer-tagged command log (who drove each action — you / agent / cli) from `activity`, in `seq` order. */
+	/**
+	 * Render the issuer-tagged command log (who drove each action — you / agent / cli) from `activity`, in `seq`
+	 * order. A newly-arrived FOREIGN line (an agent/cli command past the highest seq already rendered) flashes once:
+	 * the `<li>` is recreated every render, so a CSS-animation class applied on creation plays exactly once. The
+	 * viewer's own lines never flash — you drove them, so there is nothing to notice.
+	 */
 	function renderActivity(state: ServiceSessionState): void {
 		activityList.textContent = ''
 		const ordered = [...state.activity].sort((a, b) => a.seq - b.seq)
+		let maxSeq = lastActivitySeqRendered
 		for (const entry of ordered) {
 			const item = document.createElement('li')
 			item.className = 'tsv-live-activity-line'
+			if (entry.seq > lastActivitySeqRendered && entry.issuer !== 'viewer') {
+				item.classList.add('tsv-live-activity-line-flash')
+			}
 			item.textContent = activityLine(entry)
 			activityList.append(item)
+			if (entry.seq > maxSeq) {
+				maxSeq = entry.seq
+			}
 		}
+		lastActivitySeqRendered = maxSeq
 		activitySection.style.display = ordered.length === 0 ? 'none' : ''
 	}
 
@@ -1383,6 +1542,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		liveHost.setSaveableNetwork(undefined)
 		clearStepArea()
 		selectedPlanIndex = undefined
+		resetFollow() // the drawn view is gone — stop following; a re-reveal derives fresh state.
 		pendingRebuild = undefined // a file/sample load over the build view cancels any deferred rebuild.
 		phase = 'idle'
 	}
@@ -1393,6 +1553,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		buildActive = true
 		phase = 'idle'
 		selectedPlanIndex = undefined
+		resetFollow() // a fresh reveal: a snapshot (or the first frame) derives the follow state anew.
 		clearStepArea()
 		if (session !== undefined) {
 			const s = session.state()

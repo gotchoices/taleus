@@ -24,6 +24,7 @@ export const SHELL_CSS = `
 	--tsv-text: #191919;
 	--tsv-text-secondary: #666666;
 	--tsv-border: rgba(11, 11, 11, 0.1);
+	--tsv-highlight: #f47230;
 }
 
 * {
@@ -706,6 +707,24 @@ html, body, #app {
 	color: var(--tsv-text-secondary);
 	font-variant-numeric: tabular-nums;
 	padding: 0.05rem 0.1rem;
+	border-radius: 0.2rem;
+}
+
+/* A newly-arrived FOREIGN (agent/cli) command line flashes once so a following viewer notices it. The li is
+   recreated every render, so the animation class plays exactly once on creation (controls.ts renderActivity).
+   Theme-safe: the warm accent --tsv-highlight (set per palette in shell.ts) is mixed to a translucent wash so it
+   reads on either surface and fades to nothing. */
+@keyframes tsv-activity-flash {
+	from {
+		background: color-mix(in srgb, var(--tsv-highlight) 35%, transparent);
+	}
+	to {
+		background: transparent;
+	}
+}
+
+.tsv-live-activity-line-flash {
+	animation: tsv-activity-flash 1.2s ease-out;
 }
 
 /* ── Live-run active-faults list (ux.md § Faults: one row per injected fault + a remove button, in the build panel) ── */

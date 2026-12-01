@@ -261,6 +261,8 @@ function applyChrome(palette: Palette): void {
 	root.setProperty('--tsv-text', palette.textPrimary)
 	root.setProperty('--tsv-text-secondary', palette.textSecondary)
 	root.setProperty('--tsv-border', palette.border)
+	// The warm hover/selection accent, reused for the Activity strip's foreign-line flash (controls.ts).
+	root.setProperty('--tsv-highlight', palette.highlight)
 }
 
 /** Build a labelled panel section with a title and a content host, appended to `panel`. */
