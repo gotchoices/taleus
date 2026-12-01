@@ -144,6 +144,8 @@ The simulator is a **service**: a host process holds the world and accepts one c
 - the **CLI**, for scripted runs and experiments;
 - the **viewer**, in a browser, connected live: it shows the world and sends the user's clicks as the same commands.
 
+A generate or load also names the **participant model** the setup runs on: the real `taleus-core` entity (the default, which answers bad-actor faults — refuse, vote-void, non-relay) or a fast stand-in for large networks (which declines those faults). The choice is per setup, so one service process can run some networks real and others fast, and it is recorded with the run so a replay or re-run rebuilds the same kind.
+
 With no viewer attached the service runs **headless**; opening the viewer shows the run as it happens, whoever is driving. Agent and user may both send commands to the same world; the event log names who issued each one. If shared driving proves confusing, an explicit mode (local or remote) says who is in control.
 
 The simulation core stays platform-neutral; the service is a thin host around it (a Node package providing MCP and the viewer connection). The service reads setups, profiles and states from disk, so files may reference each other. The viewer can still open a saved output with no service, for replay only (samples, a public demo); anything live needs the service.

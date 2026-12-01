@@ -17,6 +17,7 @@ import type { NetworkSource, SimScenario, SimSweepSpec } from '../scenario.js'
 import { World } from '../world/world.js'
 import { type EntityCapability, type SimEntity, registerEntity } from './entity.js'
 import { runConsensusSweepToArray } from './consensus-runner.js'
+import { parseTrace } from './trace-format.js'
 
 const NARROW = 'select-narrow'
 
@@ -99,5 +100,53 @@ describe('entity selection — the World resolves its constructor entity argumen
 		await world.dispatch({ cmd: 'startPayment', from: 0, to: 2, amount: 10, depth: 4 }, 'agent')
 		const result = await world.dispatch({ cmd: 'discover' }, 'agent')
 		expect(result.ok).toBe(true)
+	})
+})
+
+describe('entity selection — the per-command entity field overrides the constructor default', () => {
+	const VERSIONS = { tallysimVersion: '0.0.0-test', tallynetVersion: '0.0.0-test' }
+
+	/** A line 0–1–2 so a 0→2 payment has a route; the World runs consensus on discover. */
+	function line3(): Network {
+		return { entityCount: 3, tallies: [
+			{ stock: 0, foil: 1, balance: 0, stockCreditLimit: 100, foilCreditLimit: 100 },
+			{ stock: 1, foil: 2, balance: 0, stockCreditLimit: 100, foilCreditLimit: 100 },
+		], meta: { generator: 'test', params: {}, seed: 0, formatVersion: FORMAT_VERSION } }
+	}
+
+	it('a load carrying entity routes to the COMMAND entity, overriding the (fast) constructor default', async () => {
+		// A default (fast) World, but the load names the narrow entity: discover must refuse, proving `setupEntity`
+		// reads the command's `entity`, not the constructor default. (The constructor default alone — fast — would
+		// discover cleanly, as the test above shows, so the refusal is the clean discriminator.)
+		const world = new World(VERSIONS)
+		await world.dispatch({ cmd: 'load', network: networkToSerialized(line3()), entity: NARROW as 'real' | 'fast' }, 'cli')
+		await world.dispatch({ cmd: 'startPayment', from: 0, to: 2, amount: 10, depth: 4 }, 'agent')
+		const result = await world.dispatch({ cmd: 'discover' }, 'agent')
+		expect(result.ok).toBe(false)
+		expect(result.error).toMatch(/select-narrow.*consensus-commit/s)
+	})
+
+	it('the saved-trace header stamps the COMMAND entity, overriding a narrow constructor', async () => {
+		// Build the World on the narrow (refusing) entity, but override to fast on the load: discover now succeeds and
+		// the saved header stamps `fast` — the command's choice, not the constructor's narrow — so a replay / Run-it-live
+		// rebuilds the same participant kind.
+		const world = new World(VERSIONS, NARROW)
+		await world.dispatch({ cmd: 'load', network: networkToSerialized(line3()), entity: 'fast' }, 'cli')
+		await world.dispatch({ cmd: 'startPayment', from: 0, to: 2, amount: 10, depth: 4 }, 'agent')
+		expect((await world.dispatch({ cmd: 'discover' }, 'agent')).ok).toBe(true)
+		const saved = await world.dispatch({ cmd: 'save', what: 'trace' }, 'cli')
+		const parsed = parseTrace((saved.saved?.trace ?? '').split('\n'))
+		expect(parsed.header.scenario.entity).toBe('fast')
+	})
+
+	it('an omitted command entity uses the constructor default and the header stamps it', async () => {
+		// No `entity` on the load ⇒ `setupEntity` falls back to the constructor default (fast), and the header stamps it.
+		const world = new World(VERSIONS)
+		await world.dispatch({ cmd: 'load', network: networkToSerialized(line3()) }, 'cli')
+		await world.dispatch({ cmd: 'startPayment', from: 0, to: 2, amount: 10, depth: 4 }, 'agent')
+		expect((await world.dispatch({ cmd: 'discover' }, 'agent')).ok).toBe(true)
+		const saved = await world.dispatch({ cmd: 'save', what: 'trace' }, 'cli')
+		const parsed = parseTrace((saved.saved?.trace ?? '').split('\n'))
+		expect(parsed.header.scenario.entity).toBe('fast')
 	})
 })

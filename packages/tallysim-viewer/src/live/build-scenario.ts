@@ -74,6 +74,13 @@ export interface LiveRunParams {
 	from?: number
 	/** The picked payee entity id (click-to-pick); absent until chosen. `from === to` is a valid self-payment. */
 	to?: number
+	/**
+	 * The participant implementation the run uses — `'real'` (the taleus-core participant, which can answer
+	 * bad-actor faults) or `'fast'` (the stand-in for large networks, which refuses them). Omitted ⇒ the service's
+	 * default (`'real'`). It is pure World setup state, not a network input, so {@link buildNetworkSource} drops it;
+	 * it rides the `generate`/`load` command instead and is stamped into the header scenario by {@link buildScenario}.
+	 */
+	entity?: 'real' | 'fast'
 }
 
 /** The run seed the live path always uses (the developer's seed lives in the network source). */
@@ -118,11 +125,21 @@ export function buildNetworkSource(params: LiveRunParams): NetworkSource {
  * never sent as-is because JSON cannot carry an `Infinity` credit limit, and the server's `load` deserialises
  * the `null` sentinel straight back to `Infinity`, so an unlimited-credit network round-trips exactly).
  */
-export function rebuildCommand(source: NetworkSource, serializedNetwork: SerializedNetwork): Command {
+export function rebuildCommand(source: NetworkSource, serializedNetwork: SerializedNetwork, entity?: 'real' | 'fast'): Command {
 	if ('generator' in source) {
-		return { cmd: 'generate', generator: source.generator, params: source.params, capacity: source.capacity, seed: source.seed }
+		return { cmd: 'generate', generator: source.generator, params: source.params, capacity: source.capacity, seed: source.seed, entity }
 	}
-	return { cmd: 'load', network: serializedNetwork }
+	return { cmd: 'load', network: serializedNetwork, entity }
+}
+
+/**
+ * Narrow a header scenario's free-form `entity` string to the `'real' | 'fast'` the command/selector accept. A
+ * recorded header carries `SimScenario.entity` as a plain `string` (the World stamps `this.setupEntity`), so a
+ * Run-it-live rebuild coerces it here before it reaches {@link rebuildCommand} or the Entity-model selector; an
+ * unknown value (an older trace, a future kind) falls back to `undefined`, i.e. the service default.
+ */
+export function entityKindOf(value: string | undefined): 'real' | 'fast' | undefined {
+	return value === 'real' || value === 'fast' ? value : undefined
 }
 
 /** Build the nominal single-query payment {@link WorkloadSpec} (see the module header on why it is nominal). */
@@ -145,6 +162,10 @@ export function buildScenario(params: LiveRunParams): SimScenario {
 	const scenario: SimScenario = {
 		network: buildNetworkSource(params),
 		workload: buildWorkload(params),
+	}
+	if (params.entity !== undefined) {
+		// Stamp the participant kind so the header round-trips Real/Fast (a later Run-it-live rebuilds the same kind).
+		scenario.entity = params.entity
 	}
 	if (params.conditions !== undefined) {
 		scenario.conditions = params.conditions

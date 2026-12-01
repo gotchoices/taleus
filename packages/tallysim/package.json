@@ -13,6 +13,10 @@
 		".": {
 			"types": "./dist/index.d.ts",
 			"default": "./dist/index.js"
+		},
+		"./node": {
+			"types": "./dist/sim/register-real.d.ts",
+			"default": "./dist/sim/register-real.js"
 		}
 	},
 	"engines": {

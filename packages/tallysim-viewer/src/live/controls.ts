@@ -47,7 +47,7 @@ import {
 	type SnapshotFault,
 	type TraceQueryEntry,
 } from 'tallysim'
-import { buildNetworkSource, rebuildCommand, type GeneratorId, type LiveRunParams } from './build-scenario.js'
+import { buildNetworkSource, entityKindOf, rebuildCommand, type GeneratorId, type LiveRunParams } from './build-scenario.js'
 import { createServiceClient, DEFAULT_SERVICE_PORT, type ConnectionState, type ServiceClient } from './service-client.js'
 import { activityLine, createServiceSession, reconstructNetworkText, reconstructTraceText, type ServiceSession, type ServiceSessionState } from './service-session.js'
 import type { TraceIndex } from '../core/trace-index.js'
@@ -386,6 +386,18 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	const capParamsHost = document.createElement('div')
 	const capParamInputs = new Map<string, HTMLInputElement>()
 
+	// The participant-model choice (ux.md § More): Real (default) runs the taleus-core participant that can answer
+	// bad-actor faults (Refuse / Vote-void / Non-relay); Fast is the stand-in for large networks that refuses them.
+	// Labelled "entity model" (not bare "entity") so it reads as a setting, not a participant (ux.md § Words). A change
+	// invalidates the drawn network — the kind is World setup state fixed at generate/load, so switching needs a
+	// re-Generate. NOTE: Fast is the large-run opt-in; there is no numeric real-entity size guard, so a very large Real
+	// run is slow, never refused — pick Fast for big networks that do not need bad-actor faults.
+	const entityField = selectField('entity model', [
+		{ value: 'real', label: 'real (default)' },
+		{ value: 'fast', label: 'fast (large networks)' },
+	])
+	const entitySelect = entityField.select
+
 	const amountField = numberField('amount', 1, { min: 0, step: 1 })
 	const depthField = numberField('depth', 6, { min: 1, step: 1 })
 	const fromField = numberField('payer', undefined, { min: 0, step: 1 })
@@ -431,8 +443,12 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	const faultsLabel = sectionLabel('Faults')
 	const faultsList = document.createElement('div')
 	faultsList.className = 'tsv-live-faults-list'
-	faultsSection.append(faultsLabel, faultsList)
-	faultsSection.style.display = 'none' // revealed once the first fault is injected.
+	// A refused-fault message (a bad-actor fault injected while Fast is selected): the capability gate's reason, shown
+	// here in the Faults section rather than swallowed. Hidden (empty) until a fault change is refused.
+	const faultsError = document.createElement('div')
+	faultsError.className = 'tsv-live-error'
+	faultsSection.append(faultsLabel, faultsList, faultsError)
+	faultsSection.style.display = 'none' // revealed once the first fault is injected OR a fault change is refused.
 
 	const activitySection = document.createElement('div')
 	activitySection.className = 'tsv-live-activity'
@@ -449,7 +465,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	const moreSummary = document.createElement('summary')
 	moreSummary.className = 'tsv-section-title'
 	moreSummary.textContent = 'More'
-	moreDetails.append(moreSummary, seedField.row, depthField.row, genParamsHost, capParamsHost)
+	moreDetails.append(moreSummary, entityField.row, seedField.row, depthField.row, genParamsHost, capParamsHost)
 	moreDetails.addEventListener('toggle', () => {
 		moreSettingsOpen = moreDetails.open
 	})
@@ -567,6 +583,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 			seed: readNum(seedField.input, 0),
 			amount: readNum(amountField.input, 1),
 			depth: readNum(depthField.input, 6),
+			entity: entitySelect.value as 'real' | 'fast',
 		}
 		if (from !== undefined) {
 			params.from = from
@@ -826,10 +843,13 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		clearStepArea()
 		setStatus('Generating network…')
 		// `buildNetworkSource` always returns the generator-recipe shape here (never the `{ materialized }` form), but
-		// its return type is the `NetworkSource` union — narrow it before building the `generate` command.
-		const source = buildNetworkSource(readParams())
+		// its return type is the `NetworkSource` union — narrow it before building the `generate` command. The entity
+		// (participant model) is World setup state, not a network input, so `buildNetworkSource` drops it — read it off
+		// the params and thread it onto the `generate` command directly.
+		const params = readParams()
+		const source = buildNetworkSource(params)
 		if ('generator' in source) {
-			session.dispatch({ cmd: 'generate', generator: source.generator, params: source.params, capacity: source.capacity, seed: source.seed })
+			session.dispatch({ cmd: 'generate', generator: source.generator, params: source.params, capacity: source.capacity, seed: source.seed, entity: params.entity })
 		}
 		refreshUi()
 	}
@@ -980,14 +1000,19 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		return row
 	}
 
-	/** Render the active-faults list (one row per injected fault) from the derived fault set; hidden when empty. */
+	/**
+	 * Render the active-faults list (one row per injected fault) plus any refused-fault message from the derived
+	 * state. Hidden only when there are no faults AND no refusal to show — so a refused bad-actor fault (e.g. Refuse
+	 * under Fast) reveals the section to report the gate's reason instead of failing silently.
+	 */
 	function renderFaults(state: ServiceSessionState): void {
 		faultsList.textContent = ''
 		for (const fault of state.faults) {
 			faultsList.append(faultRow(fault))
 		}
 		faultsLabel.textContent = `Faults (${state.faults.length})`
-		faultsSection.style.display = state.faults.length === 0 ? 'none' : ''
+		faultsError.textContent = state.faultError ?? ''
+		faultsSection.style.display = state.faults.length === 0 && state.faultError === undefined ? 'none' : ''
 	}
 
 	// ── Step area (step 3 paths / step 5 outcome) ──
@@ -1398,6 +1423,9 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		toInput.value = String(q.to)
 		amountField.input.value = String(q.amount)
 		depthField.input.value = String(q.depth)
+		// Reflect the recorded participant kind onto the Entity-model selector so the user sees (and can change) what a
+		// Run-it-live rebuild will use; an older trace without one defaults to Real.
+		entitySelect.value = entityKindOf(setup.scenario.entity) ?? 'real'
 		reflectPicks()
 	}
 
@@ -1416,7 +1444,9 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		clearError()
 		clearStepArea()
 		setStatus('Rebuilding the recorded world…')
-		session.dispatch(rebuildCommand(setup.scenario.network, setup.serializedNetwork))
+		// Rebuild on the recorded participant kind (the header stamps it) so a Fast-recorded run re-runs fast; an older
+		// trace without one falls back to the service default.
+		session.dispatch(rebuildCommand(setup.scenario.network, setup.serializedNetwork, entityKindOf(setup.scenario.entity)))
 		refreshUi()
 	}
 
@@ -1453,6 +1483,8 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		rebuildCapParams()
 		invalidateGenerated()
 	})
+	// The participant kind is fixed at generate/load, so switching it invalidates the drawn network — re-Generate.
+	entitySelect.addEventListener('change', invalidateGenerated)
 	amountField.input.addEventListener('input', syncPicked)
 	depthField.input.addEventListener('input', syncPicked)
 	fromInput.addEventListener('input', syncPicked)

@@ -17,7 +17,7 @@ Core tasks, in order of frequency:
 5. **Open and save** setups, networks, states and outputs, so any run can be repeated with one change.
 6. **Read a large network** (2,000+ entities) without losing the payment in the crowd.
 
-Words used on screen: **entity**, **tally**, **payer**, **recipient**, **path**, **hop**, **voter**, **promise**, **vote**, **commit**, **void**. Never node, edge, query, session, nonce, round, consensus, payee, plan. A voter that is not on the path is an "off-path voter".
+Words used on screen: **entity**, **tally**, **payer**, **recipient**, **path**, **hop**, **voter**, **promise**, **vote**, **commit**, **void**. Never node, edge, query, session, nonce, round, consensus, payee, plan. A voter that is not on the path is an "off-path voter". The build setting that picks the participant implementation is labelled **entity model** (Real / Fast) — "entity" qualified so it reads as a setting, not a participant, matching the inspector's "entity implementation (real or fast)".
 
 ## Structure
 
@@ -195,7 +195,8 @@ The task panel is a five-step list. Completed steps collapse to one summary line
 In a **live** run this is a numbered action — you are choosing who the payment is between:
 
 - Fields: payer, recipient, amount. Click an entity on the graph to fill the field that has focus (payer first, then recipient); typing an id also works. The chosen two take their rings at once.
-- Under "More" (collapsed by default; open/closed remembered for the session): search depth, payment kind (pay someone, or clear around a loop back to the payer), deadline — and, while the live-run build panel still shares this one step with "Build a network" (ahead of the Phase 2 merge), the generator's seed and its generator/capacity-specific parameters too.
+- Under "More" (collapsed by default; open/closed remembered for the session): search depth, payment kind (pay someone, or clear around a loop back to the payer), deadline — and, while the live-run build panel still shares this one step with "Build a network" (ahead of the Phase 2 merge), the generator's seed, its generator/capacity-specific parameters, and the **entity model** too.
+- **Entity model** (under More, default **Real**): which participant implementation the network runs on — **Real** is the `taleus-core` participant that answers bad-actor faults (Refuse, Vote-void, Non-relay); **Fast** is a stand-in for large networks that declines those faults. It is a network-build setting (fixed when the network is generated), so changing it asks for a re-Generate. There is no automatic size cut-off — a very large Real network is slow, never refused — so Fast is the opt-in for big networks that do not need bad-actor faults.
 - Primary button: **Search**. Disabled until payer, recipient and amount are valid; the hint names what is missing.
 
 In a **recorded** run the payment is already chosen, so it is not a numbered step — it is the panel **heading** above the numbered list: who pays whom and how much (e.g. "4 pays 27, 50: committed"), reopenable to pick a different recorded payment in the file. Below the heading the numbered steps run Search (1), Paths (2), Settle (3), Outcome (4) — the same steps as the live run, numbered one lower because the payment is no longer among them.
@@ -250,6 +251,7 @@ By the time settlement begins, the chosen path is already lit green all the way 
 - Select an entity; the inspector's **Make this entity** group offers: go offline, refuse to promise, promise then stop relaying, promise then vanish until after the deadline, answer slowly, vote void, sign both commit and void, send forged records. Select a tally: **Cut this link**, **Slow this link**.
 - A fault applies **from the current step onward**. Everything after that point is discarded and replayed with the fault in place; the timeline gets a red marker there.
 - Active faults are listed under the steps with a remove button. Removing one replays from its marker.
+- A **refused** fault reports why in the Faults row rather than failing silently: a bad-actor fault (refuse, vote void, non-relay) injected while the **Fast** entity model is selected is declined, and the row shows the reason (the Fast participant does not answer bad-actor faults — switch the entity model to Real, which asks for a re-Generate). It clears on the next accepted fault change or a new payment.
 - The faulty entity keeps a red ring for the rest of the payment.
 - Faults are available while paused or stepping, at any step. In a recorded run the group is disabled (see § Structure).
 

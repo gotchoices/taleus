@@ -378,6 +378,44 @@ describe('createServiceSession — faults, errors, disconnect', () => {
 		expect(faults[0]).toMatchObject({ target: { entity: 1 }, kind: 'offline' })
 	})
 
+	it('routes a refused bad-actor fault to the dedicated faultError and clears it on a later accepted change', async () => {
+		// The harness World defaults to the fast participant, which declares no `bad-actors` capability, so a `refuse`
+		// fault is refused at inject time. The refusal must surface on the dedicated `faultError` (the Faults row shows
+		// it steadily) — kept separate from `stepError`, which the panel's follow-up re-drive dispatches would clear.
+		const h = makeHarness()
+		h.session.setConnection('connected')
+		h.session.receiveSnapshot(h.world.snapshot())
+		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
+		await h.drive(DIAMOND_PAYMENT)
+		await h.drive({ cmd: 'discover' })
+
+		await h.drive({ cmd: 'injectFault', target: { entity: 1 }, kind: 'refuse', fromTime: 0 })
+		const refused = h.session.state()
+		expect(refused.faultError).toMatch(/fast/)
+		expect(refused.faultError).toMatch(/bad-actors/)
+		expect(refused.faults).toEqual([]) // the refused fault was never added to the set
+
+		// An accepted fault change (a network-conditions fault the fast entity runs) clears the refusal message.
+		await h.drive({ cmd: 'injectFault', target: { entity: 1 }, kind: 'offline', fromTime: 0 })
+		expect(h.session.state().faultError).toBeUndefined()
+		expect(h.session.state().faults).toHaveLength(1)
+	})
+
+	it('clears a refused faultError on a fresh startPayment', async () => {
+		const h = makeHarness()
+		h.session.setConnection('connected')
+		h.session.receiveSnapshot(h.world.snapshot())
+		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
+		await h.drive(DIAMOND_PAYMENT)
+		await h.drive({ cmd: 'discover' })
+		await h.drive({ cmd: 'injectFault', target: { entity: 1 }, kind: 'refuse', fromTime: 0 })
+		expect(h.session.state().faultError).toBeDefined()
+
+		// Starting a new attempt wipes the stale refusal — nothing is faulted yet.
+		await h.drive(DIAMOND_PAYMENT)
+		expect(h.session.state().faultError).toBeUndefined()
+	})
+
 	it('tolerates a mid-run disconnect (surfaces the state, does not throw)', async () => {
 		const h = makeHarness()
 		h.session.setConnection('connected')

@@ -83,8 +83,8 @@ export const serializedNetworkSchema = z.object({
  * MCP input shapes.
  */
 export const commandSchema = z.discriminatedUnion('cmd', [
-	z.object({ cmd: z.literal('generate'), generator: z.string(), params: z.record(z.number()), capacity: capacityDistributionSchema, seed: z.number() }),
-	z.object({ cmd: z.literal('load'), network: serializedNetworkSchema }),
+	z.object({ cmd: z.literal('generate'), generator: z.string(), params: z.record(z.number()), capacity: capacityDistributionSchema, seed: z.number(), entity: z.enum(['real', 'fast']).optional() }),
+	z.object({ cmd: z.literal('load'), network: serializedNetworkSchema, entity: z.enum(['real', 'fast']).optional() }),
 	z.object({ cmd: z.literal('startPayment'), from: z.number(), to: z.number(), amount: z.number(), depth: z.number(), shape: z.enum(['linear', 'circular']).optional() }),
 	z.object({ cmd: z.literal('discover') }),
 	z.object({ cmd: z.literal('listPlans') }),

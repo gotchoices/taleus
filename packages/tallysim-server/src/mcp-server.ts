@@ -44,28 +44,32 @@ export function buildMcpServer(host: WorldHost, version: string = serverVersion(
 		{
 			description:
 				'Generate a network from a seeded generator and install it as the current world (discards any prior attempt). ' +
-				'params are the generator\'s numeric structural knobs (e.g. entityCount, meanDegree); capacity is the credit-limit/balance distribution.',
+				'params are the generator\'s numeric structural knobs (e.g. entityCount, meanDegree); capacity is the credit-limit/balance distribution. ' +
+				'entity picks the participant: "real" (default) runs the taleus-core participant that can answer bad-actor faults; "fast" is a stand-in for large networks that refuses them.',
 			inputSchema: {
 				generator: z.string(),
 				params: z.record(z.number()),
 				capacity: capacityDistributionSchema,
 				seed: z.number(),
+				entity: z.enum(['real', 'fast']).optional(),
 			},
 		},
-		async ({ generator, params, capacity, seed }) => jsonResult(await host.dispatch({ cmd: 'generate', generator, params, capacity, seed }, 'agent')),
+		async ({ generator, params, capacity, seed, entity }) => jsonResult(await host.dispatch({ cmd: 'generate', generator, params, capacity, seed, entity }, 'agent')),
 	)
 
 	server.registerTool(
 		'load',
 		{
 			description:
-				'Install a pre-built network as the current world, from an inline serialised network OR a path to a serialised-network JSON file (confined to the server root). Pass exactly one of network / path.',
+				'Install a pre-built network as the current world, from an inline serialised network OR a path to a serialised-network JSON file (confined to the server root). Pass exactly one of network / path. ' +
+				'entity picks the participant: "real" (default) runs the taleus-core participant that can answer bad-actor faults; "fast" is a stand-in for large networks that refuses them.',
 			inputSchema: {
 				network: serializedNetworkSchema.optional(),
 				path: z.string().optional(),
+				entity: z.enum(['real', 'fast']).optional(),
 			},
 		},
-		async ({ network, path }) => jsonResult(await host.load({ network, path }, 'agent')),
+		async ({ network, path, entity }) => jsonResult(await host.load({ network, path, entity }, 'agent')),
 	)
 
 	// ── start one payment attempt ───────────────────────────────────────────────────────────────────────────

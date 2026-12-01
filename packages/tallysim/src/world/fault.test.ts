@@ -303,6 +303,25 @@ describe('World fault injection — real entity e2e (the bad-actor behaviour the
 	// 'real')` via the `'real'` arg threaded through `loaded` / `settleLine`.
 	beforeAll(registerRealEntity)
 
+	it('a load carrying entity:real routes to the real entity on a fast-default World (refuse ⇒ void)', async () => {
+		// The per-command `entity` field — not just the constructor arg — selects the participant. Build a DEFAULT
+		// (fast) World, but name `entity: 'real'` on the load: the real entity runs, so a refuse on the taken route
+		// injects ok:true and voids. (On a fast World the same fault is refused up front — the fast-entity block above.)
+		const world = new World(VERSIONS) // fast default — overridden by the load's entity
+		await world.dispatch({ cmd: 'load', network: networkToSerialized(line4()), entity: 'real' }, 'cli')
+		await world.dispatch({ cmd: 'startPayment', from: 0, to: 3, amount: 10, depth: 6 }, 'agent')
+		await world.dispatch({ cmd: 'discover' }, 'agent')
+		await world.dispatch({ cmd: 'proceed' }, 'agent')
+		expect((await payment(world)).outcome).toBe('commit')
+
+		const injected = await world.dispatch({ cmd: 'injectFault', target: { entity: 1 }, kind: 'refuse', fromTime: 0 }, 'agent')
+		expect(injected.ok).toBe(true)
+
+		const answer = await payment(world)
+		expect(answer.outcome).toBe('void')
+		expect(answer.reason).toBe('refused-promise')
+	})
+
 	it('a refuse on a taken-route node voids the lift with refused-promise (and books nothing)', async () => {
 		// line4, 0→3 over 0-1-2-3; a clean real run commits all three hops, then a refuse on the on-route entity 1
 		// signs NP ⇒ the whole lift voids. The inject is `ok:true` (real declares bad-actors, unlike fast above).

@@ -23,9 +23,17 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type Command, type CommandLogEntry, type CommandResult, type Issuer, type SerializedNetwork, World, type WorldSnapshot, type WorldVersions } from 'tallysim'
+// Node-only subpath: registers the taleus-core-backed real entity so a World built on `'real'` resolves it instead
+// of silently falling back to fast (`resolveEntity`). Called as a module-load side effect below so it runs for BOTH
+// the spawned bin (bin.ts imports this module) and the in-memory test (which imports `WorldHost` from source).
+import { registerRealEntity } from 'tallysim/node'
 import { DispatchQueue } from './dispatch-queue.js'
 import { resolveWithinRoot } from './paths.js'
 import { setupCommandFromJson } from './setup-file.js'
+
+// Register the real entity at module load (idempotent — re-registers the same instance) so the host's default
+// `new World(options.versions, 'real')` resolves the real participant, which can answer bad-actor faults.
+registerRealEntity()
 
 /**
  * Largest `save` artifact returned **inline** in a tool result (bytes). A trace can grow to many megabytes, so
@@ -65,10 +73,12 @@ export interface SaveToolResult {
 	saved?: { trace?: SavedArtifact; metrics?: SavedArtifact }
 }
 
-/** A `load` tool input: either an inline serialised network or a disk `path` (not both). */
+/** A `load` tool input: either an inline serialised network or a disk `path` (not both), plus the participant kind. */
 export interface LoadInput {
 	network?: SerializedNetwork
 	path?: string
+	/** The participant implementation this setup runs on — `'real'`/`'fast'`; omitted ⇒ the World's default. */
+	entity?: 'real' | 'fast'
 }
 
 /** A command rejected by the host **before** it entered the command log (bad path, unreadable file): `seq -1`. */
@@ -84,7 +94,9 @@ export class WorldHost {
 	private readonly listeners = new Set<(result: CommandResult) => void>()
 
 	constructor(private readonly options: WorldHostOptions) {
-		this.world = new World(options.versions)
+		// Default to the real (taleus-core) participant — correctness first; a `generate`/`load` carrying
+		// `entity: 'fast'` opts a large network out to the stand-in (which cannot answer bad-actor faults).
+		this.world = new World(options.versions, 'real')
 		// The out dir is host-controlled (resolved within the root by the caller); create it up front so a first
 		// `save` never fails for a missing directory.
 		mkdirSync(options.outDir, { recursive: true })
@@ -171,7 +183,7 @@ export class WorldHost {
 		} catch (error) {
 			return rejected('load', issuer, (error as Error).message)
 		}
-		return this.dispatch({ cmd: 'load', network }, issuer)
+		return this.dispatch({ cmd: 'load', network, entity: input.entity }, issuer)
 	}
 
 	/** Resolve a {@link LoadInput} to the serialised network to load (throws on a bad/ambiguous input). */

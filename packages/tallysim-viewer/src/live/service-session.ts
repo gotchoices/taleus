@@ -157,6 +157,16 @@ export interface ServiceSessionState {
 	activity: ServiceActivity[]
 	/** The last schema-valid-but-doomed command's error (proceed-before-discover, a bad route), or `undefined`. */
 	stepError?: string
+	/**
+	 * The last **refused** viewer fault change's reason — a bad-actor fault (`refuse`/`vote-void`/`non-relay`)
+	 * injected while the Fast participant is active, which the capability gate refuses. Kept **separate** from
+	 * {@link stepError} on purpose: `redriveAfterFaultChange`'s synchronous follow-up dispatches clear `stepError`,
+	 * so a refusal routed through it would flicker. This field is set only by a `!ok` viewer `injectFault`/
+	 * `removeFault`, and cleared on a *successful* viewer fault change, a new `startPayment`, and a fresh snapshot —
+	 * so the Faults row can show it steadily until the user fixes the choice. `undefined` when the last fault
+	 * change was accepted (or none has been attempted).
+	 */
+	faultError?: string
 }
 
 /** {@link createServiceSession} injection points: the command sink and an optional derived-state change hook. */
@@ -236,6 +246,7 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 	let faults: SnapshotFault[] = []
 	let activity: ServiceActivity[] = []
 	let stepError: string | undefined
+	let faultError: string | undefined
 
 	// ── Provenance captured at dispatch (never recoverable from applied frames) ──
 	/** The `generate` recipe → the header scenario's `NetworkSource`. `undefined` after a `load` (use materialized). */
@@ -274,6 +285,7 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 			faults,
 			activity,
 			stepError,
+			faultError,
 		}
 	}
 
@@ -365,6 +377,7 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 		generateSource = undefined
 		queryParams = undefined
 		awaitingNetwork = false
+		faultError = undefined // a fresh snapshot abandons any in-flight (possibly refused) viewer fault change.
 		if (snapshot.network !== undefined) {
 			serializedNetwork = snapshot.network
 			network = networkFromSerialized(snapshot.network)
@@ -389,11 +402,15 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 			stepError = result.error
 			// A doomed viewer inject/remove still consumed its dispatch slot: unwind the paired provenance so the FIFO
 			// stays aligned with the applied stream — a later success must not inherit this failed command's target/id.
+			// A refused fault change also routes its reason to the dedicated `faultError` (the Faults row surfaces it
+			// steadily — `stepError` would flicker when `redriveAfterFaultChange`'s follow-up dispatches clear it).
 			if (result.issuer === 'viewer') {
 				if (result.cmd === 'injectFault') {
 					pendingInjects.shift()
+					faultError = result.error
 				} else if (result.cmd === 'removeFault') {
 					pendingRemovals.shift()
+					faultError = result.error
 				}
 			}
 			notify()
@@ -413,8 +430,10 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 				break
 			}
 			case 'startPayment': {
-				// A new attempt: reset the index/routes/sessionCode and the payment state (one run at a time).
+				// A new attempt: reset the index/routes/sessionCode and the payment state (one run at a time). A fresh
+				// attempt also clears a stale fault-refusal message — nothing is faulted yet.
 				resetAttempt()
+				faultError = undefined
 				payment = { what: 'payment', active: true, found: false }
 				break
 			}
@@ -456,6 +475,7 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 					if (prov !== undefined) {
 						faults = [...faults, { id: result.faultId, target: prov.target, kind: prov.kind, fromTime: prov.fromTime }]
 					}
+					faultError = undefined // an accepted inject clears any prior refusal message.
 					resetAttempt()
 				}
 				break
@@ -468,6 +488,7 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 					if (id !== undefined) {
 						faults = faults.filter((fault) => fault.id !== id)
 					}
+					faultError = undefined // an accepted remove clears any prior refusal message.
 					resetAttempt()
 				}
 				break

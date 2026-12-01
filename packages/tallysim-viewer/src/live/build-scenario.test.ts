@@ -109,6 +109,11 @@ describe('buildScenario', () => {
 		expect(scenario.conditionsSeed).toBe(9)
 		expect(scenario.budget).toEqual({ initialBudgetMs: 1000, perHopBudgetMs: 200 })
 	})
+
+	it('stamps the participant kind when present (so the header round-trips Real/Fast), omits it when absent', () => {
+		expect(buildScenario(baseParams({ entity: 'fast' })).entity).toBe('fast')
+		expect('entity' in buildScenario(baseParams())).toBe(false)
+	})
 })
 
 describe('buildQuery', () => {
@@ -176,6 +181,21 @@ describe('rebuildCommand', () => {
 		expect(command.cmd).toBe('load')
 		// The null sentinel (Infinity on disk) must survive verbatim — the server's `load` turns it back into Infinity.
 		expect(command.cmd === 'load' && command.network.tallies[0].stockCreditLimit).toBe(null)
+	})
+
+	it('threads the participant kind through BOTH the generate and the load branch', () => {
+		const genSource: NetworkSource = { generator: 'scale-free', params: { entityCount: 50, edgesPerNode: 3 }, capacity: UNLIMITED, seed: 7 }
+		const generate = rebuildCommand(genSource, serialized, 'fast')
+		expect(generate.cmd === 'generate' && generate.entity).toBe('fast')
+
+		const loadSource: NetworkSource = { materialized: { entityCount: 2, tallies: [], meta: { generator: 'test', params: {}, seed: 0, formatVersion: 1 } } }
+		const load = rebuildCommand(loadSource, serialized, 'real')
+		expect(load.cmd === 'load' && load.entity).toBe('real')
+	})
+
+	it('leaves entity undefined on both branches when none is given (the service default)', () => {
+		const genSource: NetworkSource = { generator: 'scale-free', params: { entityCount: 50, edgesPerNode: 3 }, capacity: UNLIMITED, seed: 7 }
+		expect((rebuildCommand(genSource, serialized) as { entity?: string }).entity).toBeUndefined()
 	})
 })
 

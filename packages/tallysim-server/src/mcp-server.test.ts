@@ -149,6 +149,23 @@ describe('MCP tool surface (in-memory)', () => {
 		expect(answer.reason).toBe('refused-promise')
 	})
 
+	it('the fast entity refuses a bad-actor fault with the capability-gate message (names the entity + bad-actors)', async () => {
+		// Pin the Real/Fast contract: a `load` carrying entity:'fast' runs the stand-in participant, which declares no
+		// `bad-actors` capability, so a `refuse` fault is refused at inject time (ok:false) rather than silently
+		// injected. The host's default is 'real' (which WOULD accept it — the test above), so this exercises the
+		// per-command entity override and documents why the refusal is the right behaviour under Fast.
+		const client = await connect(makeHost())
+		expect((await call(client, 'load', { network: diamond(), entity: 'fast' }) as CommandResult).ok).toBe(true)
+		await call(client, 'start_payment', { from: 0, to: 3, amount: 10, depth: 4 })
+		await call(client, 'discover')
+
+		const refused = (await call(client, 'inject_fault', { target: { entity: 2 }, kind: 'refuse', fromTime: 0 })) as CommandResult
+		expect(refused.ok).toBe(false)
+		expect(refused.faultId).toBeUndefined()
+		expect(refused.error).toMatch(/fast/)
+		expect(refused.error).toMatch(/bad-actors/)
+	})
+
 	it('returns clean results (never a crash) for out-of-order and degenerate commands', async () => {
 		const client = await connect(makeHost())
 
