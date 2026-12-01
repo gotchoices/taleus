@@ -319,6 +319,13 @@ describe('real entity — hostile actors cannot move the real store beyond a dir
 		await run.sim.net.consensusNode('0').update({ ...settled!, commits: [...settled!.commits, ...junk] })
 		await run.sim.net.clock.runUntilIdle()
 
+		// Every junk commit fails verification on arrival and drops — none enters the served record, so the booker
+		// only ever reads the genuine voter commit. (The re-book below is idempotent on an already-settled store, so
+		// THIS is what proves the flood was rejected rather than merely re-applied to no effect.)
+		const afterFlood = await run.sim.net.consensusNode('0').serveRecord(tx)
+		const junkValues = new Set(junk.map((commit) => commit.value))
+		expect(afterFlood!.commits.some((commit) => junkValues.has(commit.value))).toBe(false)
+
 		await bookCommittedLift(run.sim, run.net, run.store, run.result!)
 		const after = run.net.tallies.map((_, t) => run.store.record(t).balance)
 		expect(after).toEqual([-5, -5]) // the flood never moved the store
