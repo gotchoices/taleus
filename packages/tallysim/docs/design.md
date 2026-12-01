@@ -620,13 +620,20 @@ and `voter-nomination` (not `trading`).
 `SimScenario.entity` (optional, so it round-trips through a trace header unchanged; absent ⇒ `'fast'`), and both
 sweep runners resolve per run with `resolveEntity(scenario.entity)` — the consensus runner also copies `entity`
 onto each swept cell's clone (`cloneSimScenario`), so a sweep does not silently drop back to the fast entity. The
-World takes the name as a second constructor argument (`new World(versions, 'real')`), resolved lazily at each use
-(`resolveEntity(this.entityName)`) rather than in the constructor, so a test that calls `registerRealEntity()` after
-constructing the World still resolves `'real'`. The capability gate always runs on the **resolved** entity, so
-selecting `'real'` still refuses a scenario needing a capability even the real entity lacks (e.g. `trading`), and
-`'fast'` still refuses bad-actors. The neutral build never imports the node-only real entity: a host/CLI/test calls
-`registerRealEntity()` to make `'real'` resolvable (the consensus CLI does so at startup). _Deferred:_ a CLI
-`--entity` flag / host option, and the sweep-level fast↔real cross-check suite, are later niceties.
+World takes the name as a second constructor argument (`new World(versions, 'real')`) — the **default** when a
+setup command names none. A `generate`/`load` carries an optional `entity` field that overrides it **per setup**
+(stored as `this.setupEntity`, `command.entity ?? this.entityName`), so one long-lived World (the service holds one
+per process) can run some networks real and others fast without reconstruction. Both the constructor default and
+the per-setup override resolve lazily at each use (`resolveEntity(this.setupEntity)`) rather than in the
+constructor, so a test that calls `registerRealEntity()` after constructing the World still resolves `'real'`.
+`scenario()` stamps the active `setupEntity` into the saved trace header, so a replay / Run-it-live rebuilds the
+same kind. The capability gate always runs on the **resolved** entity, so selecting `'real'` still refuses a
+scenario needing a capability even the real entity lacks (e.g. `trading`), and `'fast'` still refuses bad-actors.
+The neutral build never imports the node-only real entity: a host/CLI/test calls `registerRealEntity()` to make
+`'real'` resolvable (the consensus CLI, the simulator CLI, and the `tallysim-server` host each do so at startup,
+the host via the `tallysim/node` subpath; the node hosts then default the World to `'real'`, and the MCP
+`generate`/`load` tools accept a per-setup `entity`). _Deferred:_ a CLI `--entity` flag and the sweep-level
+fast↔real cross-check suite are later niceties.
 
 Because it books only cooperative commits, the fast store is simplified to match: `ledger.ts`'s `bookInto`
 decrements directed capacity along every hop of a fully-cooperative route — the sole shape its declared set can
