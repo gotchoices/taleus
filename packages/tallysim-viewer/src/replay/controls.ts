@@ -1628,6 +1628,9 @@ export function mountReplayControls(params: {
 
 	/** Toggle isolate-on-select for the chosen lift route (step 3): dim everything but that route on the graph. */
 	function toggleLiftIsolate(): void {
+		// NOTE: while Focus=Path the derived `isPathIsolated` is already true, so flipping `manualIsolate` here has
+		// no visible effect until Focus later leaves Path (only a camera re-fit). ux.md calls either behaviour
+		// acceptable; if this proves confusing, disable this button in `renderPathsBody` while `focusMode.kind === 'path'`.
 		manualIsolate = !manualIsolate
 		lastStepSignature = '' // force the active-state class to repaint
 		renderFrame() // repaint the overlay with / without the isolate

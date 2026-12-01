@@ -565,7 +565,8 @@ indices to hide or dim); `controls.ts` folds its result into the built overlay e
 `marks.ts` drops the floating mark), dimmed ids key to `palette.dimmed`. The fold runs every frame because the
 payment-touched set grows as the spread advances. It builds the `FocusInput` from state the controller already
 holds: the active-set touched ids/tallies, the step-3 `currentIsolate()` for Focus=Path (**one** isolate state —
-`setFocus({kind:'path'})` turns the same `liftIsolated` on, never a parallel isolate), the pinned entity for
+`isPathIsolated(focusMode, manualIsolate)` ORs Focus wanting Path with the step-3 "Isolate this path" button's
+own `manualIsolate` flag, never a parallel isolate), the pinned entity for
 Focus=Neighbourhood, and the network-fixed node count / tally endpoints / undirected adjacency (memoised once per
 mount). Focus lives in the replay controller for now; **phase-6 Long run will call the same pure `core/focus.ts`
 (and later `core/filter.ts`) from its own controller** — only the wiring is replay-tier.
