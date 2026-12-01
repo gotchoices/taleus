@@ -75,7 +75,7 @@ measured numbers (one representative run; Node v22, 8-core / 15 GB machine, defa
 
 This **refines** the "real is heavy" intuition rather than confirming it:
 
-1. **Discovery dominates at scale, exactly as it does for the fast entity** — ≈ 85 % of the 10,000 batch is the
+1. **Discovery dominates at scale, exactly as it does for the fast entity** — ≈ 86 % of the 10,000 batch is the
    `runQuery` fan-out, which is the *same* distributed search the sibling `entity-scale` experiment times on the
    fast entity. So the real entity's end-to-end *cooperative* payment is only marginally slower than a fast full
    payment and sustains the same sizes. The one-time setup (`buildSimNetwork` wiring the consensus network,
