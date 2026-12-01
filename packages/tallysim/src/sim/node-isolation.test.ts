@@ -75,6 +75,7 @@ const OBSERVER_SETUP: Record<string, string> = {
 	'conditions.ts': 'fault injection: compiles a conditions spec over the whole graph into the per-link condition map',
 	'well-known.ts': 'world setup: degree math over the whole graph (wellKnownEntities); also holds the node-local runtime nomination helper makeNomineesFor, which reads a pre-resolved hub accessor, not the graph',
 	'entity.ts': 'the entity interface types + the name→entity registry; EntitySetup references the whole-graph Network, so observer/setup',
+	'entity-cross-check.ts': 'the fast↔real cross-check (manager): reads the whole graph, drives BOTH entities over one sequence, aggregates per-payment records and diffs them — observer/setup by construction (takes SimEntity instances, never imports real-entity.ts)',
 	'fast-entity.ts': 'the fast entity factory: reads the whole-graph Network at setup (buildTallyStore) and owns the discovery/consensus port construction (consensusHooks/consensusPorts), delegating to the node-runtime producers',
 	'ledger.ts': "the fast entity's tally store (manager booker/projection): books a whole committed route into one shared record per tally and reads tally topology off the Network",
 	'real-strand.ts': "the real entity's schema-emulating shared tally record (an in-memory EdgeStrand): a manager-side store component, not a per-node protocol decision — and it imports taleus-core, which the node-runtime import allow-list does not permit",
