@@ -18,7 +18,7 @@
  * the fault path and the unit test's explicit reasons. `bad-actors` and `voter-nomination` DO have scenario
  * knobs (below), and the fast entity declares none of these four — so a bad-actors, voter-nomination, trading or
  * deadbeat scenario/fault on the fast entity is exactly what the gate refuses, deferring it to the real
- * `taleus-core` entity (feat-tallysim-taleus-tier), which declares `deadbeat`.
+ * `taleus-core` entity (`real-entity.ts`), which declares `deadbeat`.
  */
 
 import type { EntityCapability, SimEntity } from '../sim/entity.js'

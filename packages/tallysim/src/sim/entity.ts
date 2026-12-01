@@ -1,9 +1,9 @@
 /**
  * The **entity interface**: one simulated participant — a party plus the tallies it holds — behind a single
- * interface with interchangeable implementations chosen per run (docs/spec.md § What is real). Today the only
- * implementation is the **fast** stand-in ({@link fastEntity} in `fast-entity.ts`); the real
- * `taleus-core`-backed entity is `feat-tallysim-taleus-tier`, and the capability-refusal gate is
- * `tallysim-entity-capability-gating`.
+ * interface with interchangeable implementations chosen per run (docs/spec.md § What is real). Two
+ * implementations exist: the **fast** stand-in ({@link fastEntity} in `fast-entity.ts`) and the real
+ * `taleus-core`-backed entity (`real-entity.ts`, added to the registry by `register-real.ts`); the
+ * capability-refusal gate that routes a scenario to the one that can answer it is `world/capability.ts`.
  *
  * This module holds only the TYPES + a tiny name→entity registry. `EntitySetup` references the whole-graph
  * `Network` ("as if handed out at birth"), so the node-isolation guard classifies it **observer/setup**. The
@@ -21,7 +21,7 @@ import { fastEntity } from './fast-entity.js'
 
 /**
  * A question the simulator can ask an entity population to answer. A scenario requires a set of these; an
- * implementation declares the set it can answer (the refusal gate is `tallysim-entity-capability-gating`).
+ * implementation declares the set it can answer (the refusal gate is `world/capability.ts`).
  */
 export type EntityCapability =
 	| 'route-existence' // discovery finds a route when one exists
@@ -31,7 +31,7 @@ export type EntityCapability =
 	| 'consensus-commit' // drive a found route through sign-and-settle; commit / void / pending
 	| 'network-conditions' // sleeping / late / dropped-link degradation
 	| 'bad-actors' // hostile resource ports (refuser, non-relayer, silent, no-voter, forger, …)
-	| 'deadbeat' // promise-then-offline-until-after-deadline (real entity only; feat-tallysim-taleus-tier)
+	| 'deadbeat' // promise-then-offline-until-after-deadline (real entity only; `real-entity.ts`)
 	| 'trading' // balance dynamics over a long run (backlog: feat-tallysim-trading-model)
 	| 'voter-nomination' // nominated / well-known voter sets or a non-default consensus threshold, beyond the originator's self-vote
 
@@ -92,7 +92,7 @@ export interface BookSettlement {
 /**
  * The shared record for one tally — ONE record both partners read and write, not two mirrored ledgers
  * (spec § What is real: a tally is one shared record, an in-process stand-in for a Sereus two-member strand).
- * The real entity (feat-tallysim-taleus-tier) backs this with the taleus-core in-memory store; the fast entity
+ * The real entity (`real-entity.ts`) backs this with the taleus-core in-memory store; the fast entity
  * backs it with a plain in-memory map (`buildTallyStore` in `ledger.ts`).
  */
 export interface TallyStore {
@@ -106,8 +106,8 @@ export interface TallyStore {
 	 * indices booked. `committed` reports whether each member reached commit: the **fast** implementation reads it
 	 * only to detect a partial commit (a `commit` outcome with some member not yet committed) and throw loudly —
 	 * it books fully-cooperative routes only, the sole shape its declared capability set can produce. The **real**
-	 * entity (feat-tallysim-taleus-tier) implements the partial-aware per-hop booking the parameter is kept for, so
-	 * the signature is stable across both and 9.4 adds no interface churn.
+	 * entity (`real-entity.ts`) implements the partial-aware per-hop booking the parameter is kept for, so
+	 * the signature is stable across both.
 	 *
 	 * `settlement` (the committed partners' served voter records + codes) is supplied by {@link bookCommittedLift}
 	 * on a commit. The **fast** store ignores it (a direct decrement needs no record); the **real** store finalizes

@@ -11,7 +11,7 @@
  * fully-cooperative commits (`ledger.ts`'s `bookInto` throws loudly on a partial). The hostile / voter port
  * wiring below stays — the hand-driven protocol-defence tests god-mint those records through `buildSimNetwork`,
  * bypassing the capability gate — but the gate now refuses any scenario or fault that needs those capabilities on
- * the fast entity, deferring it to the real `taleus-core` entity (`feat-tallysim-taleus-tier`).
+ * the fast entity, deferring it to the real `taleus-core` entity (`real-entity.ts`).
  */
 
 import type { DiscoveryHooks } from 'tallynet'
@@ -69,7 +69,7 @@ function consensusPorts(consensus: ConsensusConfig | undefined): ConsensusPorts 
  * metrics, cooperative consensus-commit, and network-conditions degradation. It does NOT declare `bad-actors`
  * (hostile resource ports), `voter-nomination` (nominated / non-default voter policy), `deadbeat` (needs the
  * real recovery loop) or `trading` (the long-run balance model) — the capability gate refuses any scenario or
- * fault that needs one, deferring it to the real entity (`feat-tallysim-taleus-tier`).
+ * fault that needs one, deferring it to the real entity (`real-entity.ts`).
  */
 export const fastEntity: SimEntity = {
 	name: 'fast',
