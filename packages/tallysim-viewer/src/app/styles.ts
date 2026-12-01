@@ -242,14 +242,14 @@ html, body, #app {
 	text-align: center;
 }
 
-.tsv-start-headline {
+#tsv-start-headline {
 	font-size: 1.1rem;
 	color: var(--tsv-text);
 	margin: 0;
 	max-width: 42rem;
 }
 
-.tsv-start-cards {
+#tsv-start-cards {
 	display: flex;
 	flex-wrap: wrap;
 	justify-content: center;
@@ -283,7 +283,7 @@ html, body, #app {
 	opacity: 0.85;
 }
 
-.tsv-start-more {
+#tsv-start-more {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
@@ -294,7 +294,7 @@ html, body, #app {
 	color: var(--tsv-text-secondary);
 }
 
-.tsv-start-more-label {
+#tsv-start-more-label {
 	font-weight: 600;
 }
 
@@ -317,7 +317,7 @@ html, body, #app {
 	color: var(--tsv-text-secondary);
 }
 
-.tsv-start-drophint {
+#tsv-start-drophint {
 	font-size: 0.85rem;
 	color: var(--tsv-text-secondary);
 	margin: 0;
