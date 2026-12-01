@@ -31,6 +31,7 @@ const CONTROL_ROWS: readonly (readonly [action: string, mouse: string, key: stri
 	['find an entity', '', '/'],
 	['magnifying lens', 'hold Shift or click Lens', ''],
 	['— wheel magnifies, Alt + wheel resizes', '', ''],
+	['— hold Ctrl to aim finely and click one entity', '', ''],
 	['clear selection or focus', 'click background', 'Esc'],
 	['play or pause', '', 'Space'],
 	['step forward, back', '', '. / ,'],

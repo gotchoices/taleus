@@ -1103,6 +1103,13 @@ html, body, #app {
 	opacity: 0.6;
 }
 
+/* Fine aiming (shell.ts; hold Ctrl while the lens is on): hide the OS cursor so the developer aims with the ring, not
+   the invisible, diverged OS cursor. "!important" because sigma writes the container's inline cursor on every hover
+   update — a normal rule would lose to that inline style, an important author rule wins over it. */
+#tsv-graph.tsv-lens-fine {
+	cursor: none !important;
+}
+
 .tsv-webgl-missing {
 	position: absolute;
 	inset: 0;

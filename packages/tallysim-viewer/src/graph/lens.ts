@@ -38,7 +38,7 @@
  * Hermite here either.** The Gregory–Delbourgo rational cubic avoids this: it has no forced polynomial oscillation,
  * and its shape parameter `s = 1 + (d0 + d1)/Δ` is exactly the Delbourgo–Gregory monotonicity condition (for
  * positive end-derivatives and positive secant). Verified numerically monotone with positive margin, pinned to the
- * boundary, and C1 at both joins across the whole `M ∈ [1.5, 8]` range (and well past it).
+ * boundary, and C1 at both joins across the whole `M ∈ [1.5, 200]` range the loupe allows (verified in `lens.test.ts`).
  *
  * ── `magnification` ────────────────────────────────────────────────────────────────────────────────────────────
  * The field is the (now literal, uniform) zoom factor of the core: `magnification = 4` ⇒ the core disc is a real
@@ -98,7 +98,7 @@ function transition(r: number, a: number, magnification: number): number {
 /**
  * The normalised radial profile `g(r) = d'/R` for `r = d/R ≥ 0`: a uniform `magnification`× core on `[0, a]`, the
  * Gregory–Delbourgo monotone {@link transition} on `[a, 1]`, and identity for `r ≥ 1`. Strictly increasing on
- * `[0, 1]` (verified monotone with margin for `magnification ∈ [1.5, 8]`), so it is invertible by bisection.
+ * `[0, 1]` (verified monotone with margin for `magnification ∈ [1.5, 200]`), so it is invertible by bisection.
  */
 function profile(r: number, a: number, magnification: number): number {
 	if (r <= a) return magnification * r
@@ -180,4 +180,61 @@ export function lensTransform(x: number, y: number, p: LensParams): { x: number;
 /** The exact inverse of {@link lensTransform}, for hit-testing a cursor/display point back to an undistorted position. */
 export function lensInverse(x: number, y: number, p: LensParams): { x: number; y: number } {
 	return remap(x, y, p, inverseRadius)
+}
+
+/** A node as {@link entityUnderCursor} needs it: its id and its UNDISTORTED viewport position (before the lens). */
+export interface LensPickNode {
+	/** The node's key/id (what the caller wants back). */
+	id: string
+	/** Undistorted viewport x (the layout position mapped to viewport px, NOT the lensed display position). */
+	x: number
+	/** Undistorted viewport y. */
+	y: number
+}
+
+/**
+ * The entity under a display/cursor point seen THROUGH the lens: inverse-map the point to its undistorted position
+ * ({@link lensInverse}) and return the id of the nearest node to it by plain Euclidean viewport distance, or
+ * `undefined` when the nearest is farther than `maxDist`. Pure, DOM-free.
+ *
+ * When `cursor` is the lens centre this reduces to "the nearest node to the centre" — exactly the entity drawn
+ * under the ring, because the centre is the transform's fixed point and the radial map preserves the ordering of
+ * distances, so the node nearest the centre on screen is the node nearest it undistorted. The distances are measured
+ * in the SAME undistorted viewport space the `nodes` are given in, so `maxDist` is an undistorted-space gate (the
+ * renderer translates an on-screen tolerance into it — see `render.ts` `pickAt`).
+ */
+export function entityUnderCursor(
+	cursor: { x: number; y: number },
+	params: LensParams,
+	nodes: readonly LensPickNode[],
+	maxDist: number,
+): string | undefined {
+	const u = lensInverse(cursor.x, cursor.y, params)
+	let bestId: string | undefined
+	let bestDist = Infinity
+	for (const node of nodes) {
+		const d = Math.hypot(node.x - u.x, node.y - u.y)
+		if (d < bestDist) {
+			bestDist = d
+			bestId = node.id
+		}
+	}
+	return bestDist <= maxDist ? bestId : undefined
+}
+
+/**
+ * Fine-aiming mode: advance the lens centre by the pointer delta scaled by `1/magnification`, so the magnified
+ * content drifts under the aiming point at roughly normal pointer speed and the user can settle on one entity at a
+ * high zoom (a one-pixel mouse move would otherwise re-sample the content by a full layout pixel — drawn as
+ * `magnification` screen pixels — and overshoot). Pure.
+ */
+export function fineLensCentre(
+	prevCentre: { x: number; y: number },
+	pointerDelta: { x: number; y: number },
+	magnification: number,
+): { x: number; y: number } {
+	return {
+		x: prevCentre.x + pointerDelta.x / magnification,
+		y: prevCentre.y + pointerDelta.y / magnification,
+	}
 }

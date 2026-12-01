@@ -59,7 +59,7 @@ import {
 	ROTATE_STEP,
 	type GraphView,
 } from '../graph/render.js'
-import type { LensParams } from '../graph/lens.js'
+import { fineLensCentre, type LensParams } from '../graph/lens.js'
 import { runLayout, type LayoutController } from '../graph/layout.js'
 import { mountDisabledReplayControls, mountReplayControls, type ReplayControls } from '../replay/controls.js'
 import type { FocusMode } from '../core/focus.js'
@@ -239,7 +239,7 @@ function defaultFocusMode(entityCount: number): FocusMode {
  * "inside = zoomed, outside = untouched" line.
  */
 const LENS_RADIUS_DEFAULT = 120 // px; the radius a fresh gesture starts at (inside [LENS_RADIUS_MIN, LENS_RADIUS_MAX])
-const LENS_MAGNIFICATION_DEFAULT = 4 // the core zoom factor a fresh gesture starts at (inside the renderer's [1.5, 8] clamp)
+const LENS_MAGNIFICATION_DEFAULT = 4 // the core zoom factor a fresh gesture starts at (inside the renderer's [1.5, 200] clamp)
 const LENS_WHEEL_FACTOR = 1.15 // one wheel notch scales the RADIUS by this (Alt + wheel; up = larger lens)
 const LENS_MAG_WHEEL_FACTOR = 1.1 // one wheel notch scales the MAGNIFICATION by this (plain wheel; up = stronger zoom)
 
@@ -476,6 +476,15 @@ export function mountShell(root: HTMLElement): void {
 	let lensCentre: { x: number; y: number } | undefined
 	let lensRadius = LENS_RADIUS_DEFAULT
 	let lensMagnification = LENS_MAGNIFICATION_DEFAULT
+	// ── Fine-aiming mode (held `Ctrl`; ticket 9.47) ──
+	// While the lens shows AND `Ctrl` is held, the lens centre (the ring, the aiming point) creeps at `1/magnification`
+	// of the pointer instead of tracking it 1:1, so the magnified content drifts under the aim at ~normal pointer speed
+	// and the developer can settle the ring on ONE entity at a high magnification. `lensFine` tracks the Ctrl hold;
+	// `lensPrevPointer` is the raw pointer at the last move, to compute each move's delta. Both reset on blur/teardown/
+	// mode switch. Because the centre then diverges from the OS cursor, fine-mode clicks are resolved at the centre via
+	// `view.pickAt` (sigma's native click fires at the OS cursor), and the OS cursor is hidden over the graph.
+	let lensFine = false
+	let lensPrevPointer: { x: number; y: number } | undefined
 
 	// ── Top bar ──
 	const app = el('div', 'tsv-app')
@@ -857,7 +866,7 @@ export function mountShell(root: HTMLElement): void {
 	// pressed/filled look + the live `title` are kept by `updateLensButton`. House rule: a title that says what it does.
 	const lensButton = toolbarButton(
 		'Lens',
-		'Magnify a dense area: click for a lens that stays on, or hold Shift for a momentary one. Wheel magnifies; Alt + wheel resizes.',
+		'Magnify a dense area: click for a lens that stays on, or hold Shift for a momentary one. Hold Ctrl to aim finely. Wheel magnifies; Alt + wheel resizes.',
 		'Toggle magnifying lens',
 		() => toggleStickyLens(),
 	)
@@ -1012,6 +1021,8 @@ export function mountShell(root: HTMLElement): void {
 		state.view?.setLens(undefined)
 		lensRing.style.display = 'none'
 		lensPointerInGraph = false
+		lensPrevPointer = undefined
+		graph.classList.remove('tsv-lens-fine') // the graph element survives teardown; drop a stale cursor-none state
 		state.replay?.destroy()
 		state.replay = undefined
 		state.layout?.stop()
@@ -1280,6 +1291,20 @@ export function mountShell(root: HTMLElement): void {
 		return (lensShiftHeld || lensSticky) && lensEligible() && lensPointerInGraph && lensCentre !== undefined
 	}
 
+	/** Fine aiming is engaged when `Ctrl` is held AND the lens is actually showing (so Ctrl alone does nothing). */
+	function fineActive(): boolean {
+		return lensFine && lensShowing()
+	}
+
+	/** Keep a lens centre inside the graph container (viewport px, origin top-left), so the aiming point can't creep off-canvas in fine mode. */
+	function clampToGraphBounds(p: { x: number; y: number }): { x: number; y: number } {
+		const rect = graph.getBoundingClientRect()
+		return {
+			x: Math.min(rect.width, Math.max(0, p.x)),
+			y: Math.min(rect.height, Math.max(0, p.y)),
+		}
+	}
+
 	/** Clamp a lens radius to the renderer's sane range, so the ring never disagrees with the applied distortion. */
 	function clampLensRadius(radius: number): number {
 		return Math.min(LENS_RADIUS_MAX, Math.max(LENS_RADIUS_MIN, radius))
@@ -1308,6 +1333,7 @@ export function mountShell(root: HTMLElement): void {
 		if (!lensShowing() || lensCentre === undefined) {
 			state.view?.setLens(undefined)
 			lensRing.style.display = 'none'
+			graph.classList.remove('tsv-lens-fine') // restore the OS cursor if fine mode had hidden it
 			return
 		}
 		const { x, y } = lensCentre
@@ -1319,6 +1345,9 @@ export function mountShell(root: HTMLElement): void {
 		lensRing.style.top = `${y}px`
 		lensRing.style.width = `${radius * 2}px`
 		lensRing.style.height = `${radius * 2}px`
+		// Hide the OS cursor while fine aiming so the developer aims with the ring, not the (diverged) invisible cursor.
+		// A `!important` CSS class, because sigma writes `graph.style.cursor` directly on every hover update.
+		graph.classList.toggle('tsv-lens-fine', lensFine)
 	}
 
 	/** Reflect the sticky toggle on the Lens button (filled while on) and keep its `title` honest (house rule). */
@@ -1326,8 +1355,8 @@ export function mountShell(root: HTMLElement): void {
 		lensButton.classList.toggle('tsv-lens-active', lensSticky)
 		lensButton.setAttribute('aria-pressed', lensSticky ? 'true' : 'false')
 		lensButton.title = lensSticky
-			? 'Magnifying lens on — it follows the cursor. Click to turn it off. Wheel magnifies; Alt + wheel resizes.'
-			: 'Magnify a dense area: click for a lens that stays on, or hold Shift for a momentary one. Wheel magnifies; Alt + wheel resizes.'
+			? 'Magnifying lens on — it follows the cursor. Hold Ctrl to aim finely at one entity. Click to turn it off. Wheel magnifies; Alt + wheel resizes.'
+			: 'Magnify a dense area: click for a lens that stays on, or hold Shift for a momentary one. Hold Ctrl to aim finely. Wheel magnifies; Alt + wheel resizes.'
 	}
 
 	/** Toggle the sticky lens (the toolbar Lens button): flip the flag, refresh the button and the lens. */
@@ -1345,10 +1374,13 @@ export function mountShell(root: HTMLElement): void {
 	function clearLens(): void {
 		lensSticky = false
 		lensShiftHeld = false
+		lensFine = false
 		lensPointerInGraph = false
+		lensPrevPointer = undefined
 		updateLensButton()
 		state.view?.setLens(undefined)
 		lensRing.style.display = 'none'
+		graph.classList.remove('tsv-lens-fine')
 	}
 
 	/**
@@ -1658,7 +1690,17 @@ export function mountShell(root: HTMLElement): void {
 	// on the camera's `updated` event — but mind that `setLens` is O(N) and `updated` fires every animation frame.
 	graph.addEventListener('mousemove', (event) => {
 		lensPointerInGraph = true
-		lensCentre = lensPointerPos(event)
+		const raw = lensPointerPos(event)
+		// Fine aiming (Ctrl held + lens showing): advance the centre by the pointer DELTA scaled by 1/magnification, so
+		// the magnified content drifts under the ring at ~normal pointer speed; clamp it inside the graph. Otherwise the
+		// centre tracks the pointer 1:1 (today's behaviour). `lensPrevPointer` carries the previous raw pointer either way.
+		if (lensFine && lensShowing() && lensCentre !== undefined && lensPrevPointer !== undefined) {
+			const delta = { x: raw.x - lensPrevPointer.x, y: raw.y - lensPrevPointer.y }
+			lensCentre = clampToGraphBounds(fineLensCentre(lensCentre, delta, lensMagnification))
+		} else {
+			lensCentre = raw
+		}
+		lensPrevPointer = raw
 		// Only touch the lens while a gesture wants it; an idle mousemove must not churn `setLens` on every pixel.
 		if (lensShiftHeld || lensSticky) {
 			refreshLens()
@@ -1696,18 +1738,74 @@ export function mountShell(root: HTMLElement): void {
 		},
 		{ capture: true, passive: false },
 	)
-	// Shift released anywhere ends the momentary lens — unguarded by the text-field check so a release while a field
-	// has focus can never strand a lens on. A window blur (focus lost with Shift still down, so no keyup arrives)
-	// clears it for the same reason.
+	// Fine-mode picking (ticket 9.47): while fine aiming, the OS cursor is hidden and diverged from the ring (the aiming
+	// point), so sigma's native click — which it derives from `pointerup` at the OS cursor — would pin the WRONG entity.
+	// CAPTURE-phase pointer listeners on the graph container run before sigma's captor (on the `.sigma-mouse` descendant),
+	// so `stopPropagation` keeps sigma out of its down/up/click/drag state entirely in fine mode; we then resolve the
+	// pick at the lens centre and route it through the same inspector pin a native node click uses (`replay.pinEntity`).
+	// Outside fine mode we touch nothing, so normal (native sigma) picking and camera drag are left exactly as they were.
+	graph.addEventListener(
+		'pointerdown',
+		(event) => {
+			if (fineActive()) {
+				event.stopPropagation()
+			}
+		},
+		{ capture: true },
+	)
+	graph.addEventListener(
+		'pointerup',
+		(event) => {
+			if (!fineActive() || event.button !== 0 || lensCentre === undefined) {
+				return
+			}
+			event.stopPropagation()
+			const key = state.view?.pickAt(lensCentre)
+			if (key === undefined) {
+				return
+			}
+			const id = entityId(key)
+			if (!Number.isNaN(id)) {
+				state.replay?.pinEntity(id)
+			}
+		},
+		{ capture: true },
+	)
+	// Ctrl+click is a right-click on macOS; while fine aiming, swallow the context menu so aiming + the pick are uninterrupted.
+	graph.addEventListener(
+		'contextmenu',
+		(event) => {
+			if (fineActive()) {
+				event.preventDefault()
+				event.stopPropagation()
+			}
+		},
+		{ capture: true },
+	)
+	// Shift / Ctrl released anywhere ends the momentary lens / fine aiming — unguarded by the text-field check so a
+	// release while a field has focus can never strand either on. A window blur (focus lost with a modifier still down,
+	// so no keyup arrives) clears both for the same reason.
 	window.addEventListener('keyup', (event) => {
 		if (event.key === 'Shift' && lensShiftHeld) {
 			lensShiftHeld = false
 			refreshLens()
 		}
+		if (event.key === 'Control' && lensFine) {
+			lensFine = false
+			refreshLens()
+		}
 	})
 	window.addEventListener('blur', () => {
+		let changed = false
 		if (lensShiftHeld) {
 			lensShiftHeld = false
+			changed = true
+		}
+		if (lensFine) {
+			lensFine = false
+			changed = true
+		}
+		if (changed) {
 			refreshLens()
 		}
 	})
@@ -1735,6 +1833,19 @@ export function mountShell(root: HTMLElement): void {
 				// Guard on the current flag so an auto-repeat keydown does not re-apply the lens every tick.
 				if (!lensShiftHeld) {
 					lensShiftHeld = true
+					refreshLens()
+				}
+				break
+			}
+			case 'Control': {
+				// Hold Ctrl for fine aiming (ticket 9.47): while the lens shows, the centre creeps at 1/magnification of the
+				// pointer so the ring can settle on one entity at a high zoom. No preventDefault — Ctrl stays a plain modifier
+				// for every other shortcut. Guard on the flag so an auto-repeat keydown does not re-seed the delta every tick.
+				// Seed `lensPrevPointer` from the current centre (= the last cursor pos in coarse mode) so the first fine move
+				// has a correct delta and the centre starts where the cursor was; `refreshLens` hides the OS cursor.
+				if (!lensFine) {
+					lensFine = true
+					lensPrevPointer = lensCentre
 					refreshLens()
 				}
 				break

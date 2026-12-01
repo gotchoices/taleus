@@ -1,4 +1,12 @@
-import { CORE_FRACTION, lensInverse, lensTransform, type LensParams } from './lens.js'
+import {
+	CORE_FRACTION,
+	entityUnderCursor,
+	fineLensCentre,
+	lensInverse,
+	lensTransform,
+	type LensParams,
+	type LensPickNode,
+} from './lens.js'
 
 /** A representative active lens: an off-origin centre catches bugs that only vanish when `cx = cy = 0`. */
 const LENS: LensParams = { cx: 200, cy: 150, radius: 100, magnification: 3 }
@@ -51,7 +59,7 @@ describe('lensTransform — regions', () => {
 	// The "nothing moves inward" guarantee must hold across the whole magnification range, not just the default —
 	// the ring's shape (and its worst-case compression) changes with M, so a weaker M could in principle dip g(r)
 	// below r near the boundary. It must not.
-	it.each([1.5, 4, 6, 8])('still pushes every interior point outward at magnification %p', (magnification) => {
+	it.each([1.5, 4, 6, 8, 50, 200])('still pushes every interior point outward at magnification %p', (magnification) => {
 		const p: LensParams = { ...LENS, magnification }
 		for (let d = 1; d < LENS.radius; d += 1) {
 			expect(mappedRadius(d, p)).toBeGreaterThanOrEqual(d - 1e-9)
@@ -77,7 +85,7 @@ describe('lensTransform — monotonic radial mapping (no fold-over)', () => {
 	})
 
 	// A strong magnification is where a polynomial transition folds over; the rational transition must still be monotone.
-	it.each([1.5, 4, 6, 8])('stays strictly monotone at magnification %p', (magnification) => {
+	it.each([1.5, 4, 6, 8, 50, 200])('stays strictly monotone at magnification %p', (magnification) => {
 		const p: LensParams = { ...LENS, magnification }
 		let prevOut = -Infinity
 		for (let d = 0; d <= LENS.radius * 1.3; d += 0.25) {
@@ -149,7 +157,7 @@ describe('lensInverse — round-trips the forward transform', () => {
 	})
 
 	// Round-trips must hold across the full magnification range, since the transition shape changes with M.
-	it.each([1.5, 4, 6, 8])('round-trips across the ring at magnification %p', (magnification) => {
+	it.each([1.5, 4, 6, 8, 50, 200])('round-trips across the ring at magnification %p', (magnification) => {
 		const p: LensParams = { ...LENS, magnification }
 		for (let d = 0; d <= LENS.radius * 1.2; d += 3) {
 			const fwd = lensTransform(p.cx + d, p.cy, p)
@@ -217,5 +225,73 @@ describe('degenerate parameters fall back to identity', () => {
 
 	it.each(degenerate)('%s → inverse is identity', (_label, p) => {
 		expect(lensInverse(pt.x, pt.y, p)).toEqual(pt)
+	})
+})
+
+describe('lensTransform — strictly monotone at the raised magnification ceiling (no fold-over at 200×)', () => {
+	// The cap was raised from 8 to 200 (render.ts LENS_MAGNIFICATION_MAX). At 200× the uniform core input radius is
+	// a = CORE_FRACTION/M = 0.003 of the radius and the transition ring crushes hard near the boundary — exactly the
+	// regime where a non-monotone profile would fold over. Sample finely across the whole disc (and especially the
+	// steep core→ring join and the crushed outer ring) and assert the output radius is strictly increasing. This is
+	// the numeric proof the ticket requires for the new ceiling, not an assertion.
+	it('output distance is strictly increasing in input distance at M = 200', () => {
+		const p: LensParams = { ...LENS, magnification: 200 }
+		let prevOut = -Infinity
+		for (let d = 0; d <= LENS.radius; d += 0.1) {
+			const out = mappedRadius(d, p)
+			expect(out).toBeGreaterThan(prevOut)
+			prevOut = out
+		}
+	})
+})
+
+describe('fineLensCentre — the lens centre advances by the pointer delta / magnification', () => {
+	it('moves the centre by exactly Δ/magnification (off-origin centre)', () => {
+		const next = fineLensCentre({ x: 200, y: 150 }, { x: 40, y: -20 }, 4)
+		expect(next.x).toBeCloseTo(200 + 40 / 4, 10)
+		expect(next.y).toBeCloseTo(150 - 20 / 4, 10)
+	})
+
+	it('crawls far slower at a high magnification (200× ⇒ 1/200 of the pointer)', () => {
+		const next = fineLensCentre({ x: 10, y: -5 }, { x: 100, y: 60 }, 200)
+		expect(next.x).toBeCloseTo(10 + 100 / 200, 10)
+		expect(next.y).toBeCloseTo(-5 + 60 / 200, 10)
+	})
+
+	it('a magnification of 1 is a 1:1 move (the coarse-tracking limit)', () => {
+		const next = fineLensCentre({ x: 0, y: 0 }, { x: 30, y: -12 }, 1)
+		expect(next).toEqual({ x: 30, y: -12 })
+	})
+})
+
+describe('entityUnderCursor — resolves the entity under the aiming point through the lens', () => {
+	// Three nodes at UNDISTORTED viewport positions around the lens centre (200,150): A just east of centre, B far
+	// east (where a fine move lands the centre), C south.
+	const nodes: readonly LensPickNode[] = [
+		{ id: 'A', x: LENS.cx + 10, y: LENS.cy }, // 10px from centre
+		{ id: 'B', x: LENS.cx + 60, y: LENS.cy }, // 60px from centre
+		{ id: 'C', x: LENS.cx, y: LENS.cy + 60 }, // 60px from centre
+	]
+
+	it('at the lens centre returns the node nearest the centre (the fixed point maps to itself)', () => {
+		// lensInverse(centre) === centre, so the nearest undistorted node (A, 10px) is the one drawn under the ring.
+		expect(entityUnderCursor({ x: LENS.cx, y: LENS.cy }, LENS, nodes, 100)).toBe('A')
+	})
+
+	it('after a fine-mode move the aiming point lands on the next entity (A → B)', () => {
+		// A +180px pointer move at M=3 advances the centre by 60px — straight onto B's undistorted position.
+		const centre = fineLensCentre({ x: LENS.cx, y: LENS.cy }, { x: 180, y: 0 }, LENS.magnification)
+		expect(centre.x).toBeCloseTo(LENS.cx + 60, 10)
+		const params: LensParams = { ...LENS, cx: centre.x, cy: centre.y }
+		expect(entityUnderCursor(centre, params, nodes, 100)).toBe('B')
+	})
+
+	it('returns undefined when the nearest node is past maxDist (aiming at empty space)', () => {
+		// The nearest node (A) is 10px from the centre; a 5px gate rejects it.
+		expect(entityUnderCursor({ x: LENS.cx, y: LENS.cy }, LENS, nodes, 5)).toBeUndefined()
+	})
+
+	it('returns undefined for an empty node set', () => {
+		expect(entityUnderCursor({ x: LENS.cx, y: LENS.cy }, LENS, [], 1000)).toBeUndefined()
 	})
 })

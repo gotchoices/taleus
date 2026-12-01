@@ -41,7 +41,7 @@ import type { ReplayOverlay } from '../replay/paint.js'
 import { detailBand, isImportantNode, type DetailBand, type DetailThresholds } from '../core/lod.js'
 import { drawRank } from '../core/draw-order.js'
 import { createMarkLayer } from './marks.js'
-import { lensTransform, type LensParams } from './lens.js'
+import { entityUnderCursor, lensInverse, lensTransform, type LensParams, type LensPickNode } from './lens.js'
 
 /** The interactive view a mounted graph exposes to the shell. */
 export interface GraphView {
@@ -108,6 +108,15 @@ export interface GraphView {
 	 * position and unfreezing the auto-rescale that is held while the lens is active.
 	 */
 	setLens(params: LensParams | undefined): void
+	/**
+	 * Resolve the entity drawn under `viewport` (viewport px relative to the container) THROUGH the active lens, for
+	 * the shell's **fine-aiming** click path: in fine mode the lens centre (the ring, the aiming point) diverges from
+	 * the OS cursor, so sigma's native click — which fires at the OS cursor — would pin the wrong entity. The shell
+	 * calls this with the lens centre instead. Returns the node key (same key {@link search}/{@link onNodeClick} use)
+	 * or `undefined` when there is no active lens, no node near the aim, or the nearest node is past the pick
+	 * tolerance. Pure wiring over {@link entityUnderCursor}; no camera/selection side effects.
+	 */
+	pickAt(viewport: { x: number; y: number }): string | undefined
 	/** Tear down sigma and remove the tooltip/message DOM. Idempotent-safe to call once on unmount. */
 	destroy(): void
 }
@@ -202,7 +211,25 @@ const FIT_ANIMATE_DURATION = 400
 export const LENS_RADIUS_MIN = 24 // px; below this the lens is unusably small
 export const LENS_RADIUS_MAX = 600 // px; generous sane cap
 export const LENS_MAGNIFICATION_MIN = 1.5 // > 1 so an active lens is always visibly magnifying
-export const LENS_MAGNIFICATION_MAX = 8 // sane cap; the rational profile stays monotone with margin across this
+// High ceiling so the loupe can isolate ONE entity in a dense cluster (the old cap of 8 topped out before a tight
+// hub separated). The Gregory–Delbourgo profile is provably monotone for any positive end-derivatives, so it stays
+// invertible with margin at 200× — verified numerically in `lens.test.ts` (round-trip + monotonicity at M=200),
+// not merely asserted.
+// NOTE: at an extreme magnification the uniform-zoom core shrinks to a tiny INPUT radius (`a = CORE_FRACTION / M`,
+// so a = 0.003 of the radius at 200×) and the transition ring crushes to a near-hard edge near the boundary. That
+// is inherent to a bounded loupe that pins its edge (see `graph/lens.ts`), acceptable (the user aims with
+// discretion), and NOT a bug to chase — only the cap value lives here.
+export const LENS_MAGNIFICATION_MAX = 200 // high cap for picking one entity in a crowd; profile stays monotone (see NOTE)
+
+/**
+ * Fine-mode pick tolerance ({@link GraphView.pickAt}): how forgiving the aim is, as a multiple of the largest
+ * near-lens node's ON-SCREEN radius, so a click near — not dead-on — a magnified node still lands on it; floored by
+ * {@link LENS_PICK_MIN_PX} so a cluster of tiny nodes stays pickable. This is an on-screen px tolerance; `pickAt`
+ * converts it into the undistorted-space gate `entityUnderCursor` measures against (via `lensInverse` around the
+ * centre), so it means "the aim is within a node's drawn body", not far-off empty space.
+ */
+const LENS_PICK_TOLERANCE = 1.5
+const LENS_PICK_MIN_PX = 6
 
 /** Clamp a lens's `radius`/`magnification` into their sane ranges; `cx`/`cy` pass through. */
 function clampLens(p: LensParams): LensParams {
@@ -529,6 +556,9 @@ function stubView(message: HTMLElement): GraphView {
 		onEdgeClick(): void {},
 		setPicked(): void {},
 		setLens(): void {},
+		pickAt(): string | undefined {
+			return undefined
+		},
 		destroy(): void {
 			message.remove()
 		},
@@ -717,6 +747,40 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 		sigma.refresh({ partialGraph: { nodes: [...toRefresh] } })
 	}
 
+	/**
+	 * Resolve the entity under `viewport` through the active lens (the shell's fine-aiming click path). Gathers the
+	 * near-lens nodes' UNDISTORTED viewport positions (`graphToViewport` over the layout coords — the same scan
+	 * `nodesWithinLens` does, restricted to the near-lens set for cost) and delegates to the pure {@link entityUnderCursor}.
+	 * The tolerance: the largest near node's on-screen radius (`sigma.scaleSize` of its display size) × {@link LENS_PICK_TOLERANCE},
+	 * floored by {@link LENS_PICK_MIN_PX}, translated into the undistorted space `entityUnderCursor` measures in by
+	 * inverse-mapping a point that far along +x from the centre. No active lens (or no near node) ⇒ `undefined`.
+	 */
+	function pickAt(viewport: { x: number; y: number }): string | undefined {
+		if (lens === undefined) {
+			return undefined
+		}
+		const nodes: LensPickNode[] = []
+		let maxRenderRadiusPx = 0
+		for (const key of lensNodes) {
+			const attrs = graph.getNodeAttributes(key)
+			const v = sigma.graphToViewport({ x: attrs.x, y: attrs.y })
+			nodes.push({ id: key, x: v.x, y: v.y })
+			const data = sigma.getNodeDisplayData(key)
+			if (data !== undefined) {
+				maxRenderRadiusPx = Math.max(maxRenderRadiusPx, sigma.scaleSize(data.size))
+			}
+		}
+		if (nodes.length === 0) {
+			return undefined
+		}
+		const screenTolerancePx = Math.max(maxRenderRadiusPx * LENS_PICK_TOLERANCE, LENS_PICK_MIN_PX)
+		// Translate the on-screen tolerance into the undistorted-space gate: a point `screenTolerancePx` along +x from
+		// the magnified centre sits `|edge − centre|` undistorted px from it (inverse of the radial map).
+		const edge = lensInverse(lens.cx + screenTolerancePx, lens.cy, lens)
+		const maxDist = Math.hypot(edge.x - lens.cx, edge.y - lens.cy)
+		return entityUnderCursor(viewport, lens, nodes, maxDist)
+	}
+
 	let selected: string | undefined
 
 	function focusNode(key: string): void {
@@ -820,6 +884,7 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 			sigma.refresh()
 		},
 		setLens,
+		pickAt,
 		destroy(): void {
 			// Remove the mark layer before killing sigma — the flag it sets guards any stray `afterRender` in
 			// between, and `sigma.kill()` then drops the `afterRender` listener for good. The camera keys now live
