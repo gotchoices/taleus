@@ -710,6 +710,59 @@ at both sizes, writes `out/run.log`); see that directory's README for the sweep-
 follows. `scale-timing.mjs`'s sizes/queries/degree/depth/seeds are all CLI flags (its header comment documents
 them) for measuring other points.
 
+#### Real entity — the full-payment cost (why "small networks")
+
+The table above times the fast entity's **discovery only**. The real (`taleus-core`-backed) entity is "for small
+networks" (spec.md § *What is real*); ticket 9.441 puts a number on *that* claim the same way, but times a WHOLE
+committed payment — discover → drive the sign-and-settle lift → **finalize** the record onto the shared strands
+(`runQuery` → `runLiftForOutcome` → `bookCommittedLift`, the path `real-entity.test.ts` drives) — because the
+real entity's extra cost over the fast one is the per-committed-tally finalize (`RealStrand` + `applyResolution`)
+in booking, not discovery. Same `scale-free`, `edgesPerNode = 3`, unlimited capacity, `D = 6`, fixed seeds;
+sizes `{100, 1,000, 10,000}` (each payment found and committed). Measured on the same machine as above:
+
+| entityCount | tallies | payments | mean/payment | p50 | p90 | max | peak RSS |
+|---|---|---|---|---|---|---|---|
+| 100 | 291 | 20 | ≈ 0.11 s | ≈ 0.11 s | ≈ 0.14 s | ≈ 0.21 s | ≈ 0.16 GB |
+| 1,000 | 2,991 | 20 | ≈ 0.26 s | ≈ 0.14 s | ≈ 0.51 s | ≈ 1.1 s | ≈ 0.23 GB |
+| 10,000 | 29,991 | 20 | ≈ 2.8 s | ≈ 1.6 s | ≈ 5.0 s | ≈ 11.5 s | ≈ 1.5 GB |
+
+**The honest decomposition refines the "real is heavy" intuition.** The harness sums each phase per size (the
+discover / lift / finalize totals in `out/run.log`), and the split shows the real engine's cost is **narrow and
+specific**, not pervasive:
+
+- **Discovery dominates at scale, exactly as it does for the fast entity** (≈ 86 % of the 10,000 batch is the
+  `runQuery` fan-out — the *same* distributed search the fast-entity table above times), so the real entity's
+  end-to-end *cooperative* payment is only marginally slower than a fast full payment and sustains the same
+  sizes. The one-time setup (`buildSimNetwork` wiring the consensus network, ≈ 5 s at 10,000) is paid by
+  **both** entities; building one `RealStrand` per tally adds negligibly on top. What the fast entity actually
+  saves at scale is that the **discovery-only** sweeps — the simulator's bulk work — wire *no* consensus ports at
+  all, making their `buildSimNetwork` ≈ 30× cheaper (≈ 0.16 s vs ≈ 5 s at 10,000).
+- **The real engine's distinctive cost is the finalize** (`bookCommittedLift` → `applyResolution` onto the shared
+  strand): ≈ 13–21 ms per committed payment, growing slowly with network size as hub nodes carry more tallies for
+  `issuedWirePledges` to scan — versus essentially zero (a balance decrement, ≈ 1 ms per *whole batch*) for the
+  fast store. *Per committed tally* that is the ~100× "far heavier than a decrement" the real strand is built to
+  be — but a cooperative payment commits only a short route, so in absolute terms it adds milliseconds, not
+  seconds, to a payment otherwise dominated by discovery. It is where tallies-per-payment or payments-per-run grow
+  (long routes, or a full real-entity sweep) that this term, and the per-tally strand memory, decide the ceiling.
+
+So **when to pick each**: the fast entity for large **discovery** work (no consensus machinery, cheapest to build
+at scale); the real entity for real **accounting behaviour** — the finalize gates, carried pledges, deadbeat
+recovery and voter nomination that are its exclusive capabilities — on **small** networks, where the per-tally
+finalize and per-tally shared strand are affordable and the shared discovery ceiling isn't hit.
+
+**Ceiling.** 10,000 entities is the comfortable agent-runnable real-entity ceiling (≈ 1–2 min batch, peak RSS
+≈ 1.5 GB on the default heap). A 50,000-entity point is **not agent-runnable**: it inherits the *same* discovery
+ceiling the fast entity hits at 50,000 (default-heap OOM + minutes-long worst-case queries at the `degree^D ≈ N`
+threshold, above) **plus** the real store's per-tally strand memory, so it needs a raised heap and human/CI time
+(`NODE_OPTIONS=--max-old-space-size=12288 node real-scale-timing.mjs --sizes 50000 --queries 12`). The ceiling is
+a property of the distributed discovery search at the threshold, not of the accounting engine, which adds only
+milliseconds per payment.
+
+**Reproduce:** `packages/tallysim/experiments/real-entity-scale/regenerate.sh` (rebuilds tallysim, runs the
+full-payment harness at all three sizes, writes `out/run.log`); its README carries the decomposition table and
+the same representative-sample (not byte-pinned) convention the fast entity's log follows.
+`real-scale-timing.mjs`'s sizes/queries/degree/depth/seeds are all CLI flags for other points.
+
 ## Discovery simulation
 
 The oracle tier answers *does a route exist* with a god's-eye view of the whole graph. The **discovery
