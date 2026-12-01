@@ -50,6 +50,19 @@ export interface TallyAnswer {
 	capFoilToStock: number
 }
 
+/**
+ * The payer/recipient/amount/depth/shape of one payment attempt — the fields a `startPayment` set, which
+ * `query payment` echoes back whenever an attempt is active. {@link import('./world.js')}'s private
+ * `PaymentAttempt` matches this shape (it is what the World holds and passes in).
+ */
+export interface PaymentAttemptView {
+	from: number
+	to: number
+	amount: number
+	depth: number
+	shape: 'linear' | 'circular'
+}
+
 /** `query payment`: the current attempt's status (inactive before any `startPayment`). */
 export interface PaymentAnswer {
 	what: 'payment'
@@ -57,6 +70,18 @@ export interface PaymentAnswer {
 	active: boolean
 	/** Whether discovery found a route (`outcome.found`). */
 	found: boolean
+	/**
+	 * The attempt's payer/recipient/amount/depth/shape — present whenever `active` is true, absent when inactive.
+	 * The one channel over which a late / foreign-driven client recovers the attempt inputs it never dispatched
+	 * (the `startPayment` `CommandResult` echoes no params): the viewer's live adapter folds these into its
+	 * `queryParams` after a foreign `startPayment` to rebuild the found-route inputs and the trace header's query.
+	 * `to === from` for a circular self-payment (the World sets it so at `startPayment`).
+	 */
+	from?: number
+	to?: number
+	amount?: number
+	depth?: number
+	shape?: 'linear' | 'circular'
 	/** The settled plan index, once `proceed` ran. */
 	chosenPlanIndex?: number
 	/** The settled lift outcome, once `proceed` ran. */
@@ -141,17 +166,28 @@ export function queryTally(store: TallyStore | undefined, network: Network | und
 
 /** `query payment`: the current attempt's found/chosen/outcome status (end-of-run; no attempt ⇒ inactive). */
 export function queryPayment(
-	hasPayment: boolean,
+	attempt: PaymentAttemptView | undefined,
 	outcome: QueryOutcome | undefined,
 	lift: LiftResult | undefined,
 	chosenPlanIndex: number | undefined,
 	trace: readonly TraceEvent[],
 	settleError?: string,
 ): PaymentAnswer {
-	if (!hasPayment) {
+	if (attempt === undefined) {
 		return { what: 'payment', active: false, found: false }
 	}
-	const answer: PaymentAnswer = { what: 'payment', active: true, found: outcome?.found ?? false }
+	// Echo the attempt inputs (from/to/amount/depth/shape) whenever active — the one channel a foreign-driven or
+	// late-attaching client has to recover the `startPayment` params it never dispatched.
+	const answer: PaymentAnswer = {
+		what: 'payment',
+		active: true,
+		found: outcome?.found ?? false,
+		from: attempt.from,
+		to: attempt.to,
+		amount: attempt.amount,
+		depth: attempt.depth,
+		shape: attempt.shape,
+	}
 	if (chosenPlanIndex !== undefined) {
 		answer.chosenPlanIndex = chosenPlanIndex
 	}

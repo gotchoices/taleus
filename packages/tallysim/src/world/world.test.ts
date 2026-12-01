@@ -228,6 +228,45 @@ describe('World command set', () => {
 		expect((payment.answer as PaymentAnswer).outcome).toBe('commit')
 	})
 
+	// ── query payment echoes the attempt inputs (the foreign-driven / late-attach recovery channel) ──────────
+
+	it('carries the attempt from/to/amount/depth/shape on query payment once startPayment has run', async () => {
+		const world = await loaded(diamond())
+		// Before any startPayment the answer is inactive and carries none of the attempt inputs.
+		const before = (await world.dispatch({ cmd: 'query', what: 'payment' }, 'agent')).answer as PaymentAnswer
+		expect(before.active).toBe(false)
+		expect(before.from).toBeUndefined()
+		expect(before.to).toBeUndefined()
+		expect(before.amount).toBeUndefined()
+		expect(before.depth).toBeUndefined()
+		expect(before.shape).toBeUndefined()
+
+		await world.dispatch({ cmd: 'startPayment', from: 0, to: 3, amount: 10, depth: 4 }, 'agent')
+		const after = (await world.dispatch({ cmd: 'query', what: 'payment' }, 'agent')).answer as PaymentAnswer
+		expect(after.active).toBe(true)
+		expect(after.from).toBe(0)
+		expect(after.to).toBe(3)
+		expect(after.amount).toBe(10)
+		expect(after.depth).toBe(4)
+		expect(after.shape).toBe('linear')
+	})
+
+	it('reports a circular attempt with to === from and shape circular on query payment', async () => {
+		const world = await loaded(triangle())
+		await world.dispatch({ cmd: 'startPayment', from: 0, to: 0, amount: 10, depth: 6, shape: 'circular' }, 'agent')
+		const answer = (await world.dispatch({ cmd: 'query', what: 'payment' }, 'agent')).answer as PaymentAnswer
+		expect(answer.shape).toBe('circular')
+		expect(answer.from).toBe(0)
+		expect(answer.to).toBe(0)
+	})
+
+	it('snapshot payment carries the same attempt inputs query payment does', async () => {
+		const world = await loaded(diamond())
+		await world.dispatch({ cmd: 'startPayment', from: 1, to: 3, amount: 7, depth: 5 }, 'agent')
+		const queried = (await world.dispatch({ cmd: 'query', what: 'payment' }, 'agent')).answer as PaymentAnswer
+		expect(world.snapshot().payment).toEqual(queried)
+	})
+
 	// ── ok:false edge cases — never a throw across the command boundary ──────────────────────────────────────
 
 	it('fails proceed before discover', async () => {

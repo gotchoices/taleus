@@ -17,11 +17,24 @@
  * protocol and the index/deanon stay `undefined` — 8.43 then shows the disabled replay panel. This is the one
  * genuine gap versus the retired in-browser worker (which learned the code from its `done` message).
  *
- * ── Provenance is captured at dispatch, never recovered from `applied` ───────────────────────────────────────
+ * ── Following the world, whoever drives it ───────────────────────────────────────────────────────────────────
+ * Agent, CLI and viewer may drive the SAME world (tallysim spec § Control / ux.md § live runs), so this adapter
+ * follows EVERY applied frame, not only the viewer's own: a generate/load from any issuer re-queries the network
+ * and resets the attempt to the fresh-world shape; a proceed from any issuer re-queries the authoritative payment
+ * answer; and any issuer's successful inject/remove resets the run-derived index (the server re-runs the attempt,
+ * a fresh trace) so a following `run` rebuilds a clean index rather than `addAll`-ing fresh events onto stale ones.
+ *
+ * ── Provenance: viewer-dispatched, or recovered by query for foreign commands ────────────────────────────────
  * A `generate` `applied` carries only `setup` counts; `startPayment` carries `{}`; `injectFault` carries only a
- * `faultId`. None of the recipe/target survives the round-trip. So {@link ServiceSession.dispatch} records what it
- * needs (the generate recipe → the header scenario; the startPayment params → the query entry + route from/to; a
- * pending injectFault target/kind/fromTime to pair with the returned id) **before** handing the command to `send`.
+ * `faultId` — none of the recipe/target/params survives the round-trip. For the VIEWER's own commands,
+ * {@link ServiceSession.dispatch} records what it needs **before** `send` (the generate recipe → the header
+ * scenario; the startPayment params → the query entry + route from/to; a pending injectFault target/kind/fromTime
+ * to pair with the returned id). For a FOREIGN `startPayment` the viewer has no dispatch record, so it issues
+ * `query payment` and folds the answer's `from/to/amount/depth` (newly carried — see `state-query.ts`'s
+ * `PaymentAnswer`) into `queryParams`, exactly the way it recovers the network via `query network`. Two kinds of
+ * provenance stay un-recoverable and so carry their own fallbacks: a foreign `generate`'s generator recipe is on
+ * no frame/query, so the header scenario falls back to the materialised network ({@link headerNetworkSource}); and
+ * the injectFault FIFO holds only viewer entries, so a foreign fault row appears only on the next snapshot.
  *
  * ── Conditions / latency gap (flagged, not fixed here) ───────────────────────────────────────────────────────
  * The service `generate` command carries no conditions/latency/budget, so a live network's events cluster near
@@ -311,10 +324,13 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 		if (generateSource !== undefined) {
 			return generateSource
 		}
-		// NOTE: a `load`ed/attached world has no generator recipe, so the header embeds the materialised network;
-		// unlimited (Infinity) credit limits serialise lossily to null in this header copy — harmless, as the index's
-		// own network (decoded from the authoritative snapshot/query bytes) is what replay reads. `load`-provenance
-		// is deferred: if a consumer ever rebuilds a net from the header scenario, carry the generate recipe through.
+		// NOTE: a `load`ed/attached world — AND a FOREIGN (agent/cli) `generate`, whose recipe is on no frame/query —
+		// has no generator recipe here, so the header embeds the materialised network; unlimited (Infinity) credit
+		// limits serialise lossily to null in this header copy — harmless, as the index's own network (decoded from the
+		// authoritative snapshot/query bytes) is what replay reads. So a foreign-driven generate's `scenario.network`
+		// is the materialised net where a viewer-driven one would carry the recipe — the one derived-state field that
+		// legitimately differs between viewer- and foreign-driven runs. `load`/foreign-generate provenance is deferred:
+		// if a consumer ever rebuilds a net from the header scenario, carry the generate recipe through the frame.
 		return { materialized: network as Network }
 	}
 
@@ -419,22 +435,40 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 		switch (result.cmd) {
 			case 'generate':
 			case 'load': {
-				// The applied carries only `setup` counts (generate) / nothing (load) — ask for the network before drawing.
-				// NOTE: this network re-query (and the proceed payment re-query below) fire only for a VIEWER-issued
-				// command — the adapter assumes a viewer-driven session (8.43). A non-viewer (agent/cli) generate/load/
-				// proceed mid-session will NOT refresh this viewer's network/payment until the next snapshot/reconnect.
-				if (result.issuer === 'viewer') {
-					awaitingNetwork = true
-					options.send({ cmd: 'query', what: 'network' })
+				// A generate/load from ANY issuer installs a NEW world — follow it. The applied carries only `setup`
+				// counts (generate) / nothing (load), so ask for the network before drawing. A new world also discards
+				// the prior attempt (mirror the World's `setup`, which clears payment + faults + history): reset the
+				// run-derived state and the payment/plans/faults to the fresh-world shape so a live generate and a later
+				// reconnect snapshot converge on the same derived state. A FOREIGN generate carries no recipe, so drop
+				// any captured `generateSource` (the header then falls back to the materialised network).
+				resetAttempt()
+				payment = { what: 'payment', active: false, found: false }
+				queryParams = undefined
+				faults = []
+				faultError = undefined
+				if (result.issuer !== 'viewer') {
+					generateSource = undefined
 				}
+				// NOTE: this auto `query network` (and the `query payment` on a foreign startPayment / any proceed below)
+				// go out as VIEWER commands, so an agent-driven world gains extra `viewer: query state` lines in everyone's
+				// Activity strip / command log. Acceptable — the viewer is pulling state to follow the world.
+				awaitingNetwork = true
+				options.send({ cmd: 'query', what: 'network' })
 				break
 			}
 			case 'startPayment': {
-				// A new attempt: reset the index/routes/sessionCode and the payment state (one run at a time). A fresh
-				// attempt also clears a stale fault-refusal message — nothing is faulted yet.
+				// A new attempt from ANY issuer: reset the index/routes/sessionCode and the payment state (one run at a
+				// time). A fresh attempt also clears a stale fault-refusal message — nothing is faulted yet.
 				resetAttempt()
 				faultError = undefined
 				payment = { what: 'payment', active: true, found: false }
+				if (result.issuer !== 'viewer') {
+					// A foreign startPayment leaves the adapter without dispatch-captured `queryParams`. Pull them from
+					// `query payment` (which now echoes from/to/amount/depth) so route reconstruction + the header query
+					// work for a foreign-driven run too. See the auto-query NOTE in the generate/load case.
+					queryParams = undefined
+					options.send({ cmd: 'query', what: 'payment' })
+				}
 				break
 			}
 			case 'discover': {
@@ -447,10 +481,9 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 				break
 			}
 			case 'proceed': {
-				// The authoritative payment answer (incl. the void reason) is a `query { what: 'payment' }` — ask for it.
-				if (result.issuer === 'viewer') {
-					options.send({ cmd: 'query', what: 'payment' })
-				}
+				// The authoritative payment answer (incl. the void reason) is a `query { what: 'payment' }` — ask for it
+				// for ANY issuer, so a foreign-driven proceed refreshes this viewer's outcome/reason too.
+				options.send({ cmd: 'query', what: 'payment' })
 				break
 			}
 			case 'step':
@@ -463,34 +496,35 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 				break
 			}
 			case 'injectFault': {
-				// A successful inject makes the service re-run the attempt (a NEW trace, usually the same sessionCode).
-				// Reset the run-derived index/deanon/routes so the viewer's follow-up `run` rebuilds a CLEAN index under
-				// the recovered sessionCode rather than `addAll`-ing the fresh events on top of the stale ones. The
+				// A successful inject (from ANY issuer) makes the service re-run the attempt (a NEW trace, usually the
+				// same sessionCode), so reset the run-derived index/deanon/routes for any issuer — a following `run`
+				// then rebuilds a CLEAN index rather than `addAll`-ing the fresh events on top of the stale ones. The
 				// accumulated fault set + active payment survive (resetAttempt touches neither). The live panel owns the
 				// phase-branched re-drive that re-pulls the fresh trace (paths ⇒ discover+run; done ⇒ run+query).
-				// Pair the returned id with the earliest pending viewer inject; an agent/cli inject carries no provenance
-				// here, so it is reflected only on the next snapshot (reconnect/attach).
+				// Only a VIEWER inject carries local provenance (the FIFO), so only a viewer inject adds to the local
+				// `faults` set — a foreign (agent/cli) fault row appears only on the next snapshot (reconnect/attach).
 				if (result.issuer === 'viewer' && result.faultId !== undefined) {
 					const prov = pendingInjects.shift()
 					if (prov !== undefined) {
 						faults = [...faults, { id: result.faultId, target: prov.target, kind: prov.kind, fromTime: prov.fromTime }]
 					}
 					faultError = undefined // an accepted inject clears any prior refusal message.
-					resetAttempt()
 				}
+				resetAttempt()
 				break
 			}
 			case 'removeFault': {
-				// A successful remove also re-runs the attempt — reset the run-derived index so the follow-up `run`
-				// rebuilds it (same reasoning as injectFault above); the fault set (minus the removed id) + payment survive.
+				// A successful remove (from ANY issuer) also re-runs the attempt — reset the run-derived index for any
+				// issuer so the follow-up `run` rebuilds it (same reasoning as injectFault above). Only a viewer remove
+				// has local provenance to drop from the `faults` set; a foreign remove is reflected on the next snapshot.
 				if (result.issuer === 'viewer') {
 					const id = pendingRemovals.shift()
 					if (id !== undefined) {
 						faults = faults.filter((fault) => fault.id !== id)
 					}
 					faultError = undefined // an accepted remove clears any prior refusal message.
-					resetAttempt()
 				}
+				resetAttempt()
 				break
 			}
 			default: {
@@ -516,6 +550,19 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 		}
 		if (answer.what === 'payment') {
 			payment = answer
+			// A foreign `startPayment` left `queryParams` unset (the viewer never dispatched it, so it has no record of
+			// the payer/recipient). The payment answer now echoes from/to/amount/depth, so fold them in and rebuild the
+			// found-route inputs — route reconstruction + the header query entry then work for a foreign-driven run.
+			if (
+				queryParams === undefined &&
+				answer.from !== undefined &&
+				answer.to !== undefined &&
+				answer.amount !== undefined &&
+				answer.depth !== undefined
+			) {
+				queryParams = { from: answer.from, to: answer.to, amount: answer.amount, depth: answer.depth }
+				refreshRouteInputs()
+			}
 		}
 		if (answer.what === 'metrics') {
 			metrics = answer

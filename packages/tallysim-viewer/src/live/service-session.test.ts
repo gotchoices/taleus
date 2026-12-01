@@ -427,6 +427,117 @@ describe('createServiceSession — faults, errors, disconnect', () => {
 	})
 })
 
+describe('createServiceSession — follows a foreign (agent/cli) driver (9.48)', () => {
+	/** Deliver one foreign (agent) command, then drain the adapter's auto-queries (query network / query payment). */
+	async function driveForeign(h: Harness, command: Command): Promise<void> {
+		await h.deliver(command, 'agent')
+		await h.pump()
+	}
+
+	/** The comparable shape of a found plan (independent of the engine-minted session code / its derived nonces). */
+	function planShape(plan: { index: number; hops: number; capacity?: number; voters: readonly number[] }): unknown {
+		return { index: plan.index, hops: plan.hops, capacity: plan.capacity, voters: plan.voters }
+	}
+
+	it('yields the same derived state whether an agent or the viewer drives the identical load-diamond sequence', async () => {
+		// The viewer drives the whole diamond sequence itself.
+		const vh = makeHarness()
+		vh.session.setConnection('connected')
+		vh.session.receiveSnapshot(vh.world.snapshot())
+		await vh.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
+		await vh.drive(DIAMOND_PAYMENT)
+		await vh.drive({ cmd: 'discover' })
+		await vh.drive({ cmd: 'listPlans' })
+		await vh.drive({ cmd: 'proceed', planIndex: 0 })
+		await vh.drive({ cmd: 'run' })
+		const viewer = vh.session.state()
+
+		// An AGENT drives the identical sequence over a second world; the viewer only watches, pumping the auto-queries
+		// (query network / query payment) the adapter issues to follow along.
+		const fh = makeHarness()
+		fh.session.setConnection('connected')
+		fh.session.receiveSnapshot(fh.world.snapshot())
+		await driveForeign(fh, { cmd: 'load', network: networkToSerialized(diamond()) })
+		await driveForeign(fh, DIAMOND_PAYMENT)
+		await driveForeign(fh, { cmd: 'discover' })
+		await driveForeign(fh, { cmd: 'listPlans' })
+		await driveForeign(fh, { cmd: 'proceed', planIndex: 0 })
+		await driveForeign(fh, { cmd: 'run' })
+		const foreign = fh.session.state()
+
+		// Network, payment, plans and the streamed run all match — the viewer followed the agent's world.
+		expect(foreign.network?.entityCount).toBe(viewer.network?.entityCount)
+		expect(foreign.payment.active).toBe(viewer.payment.active)
+		expect(foreign.payment.found).toBe(viewer.payment.found)
+		expect(foreign.payment.chosenPlanIndex).toBe(viewer.payment.chosenPlanIndex)
+		expect(foreign.payment.outcome).toBe(viewer.payment.outcome)
+		expect(foreign.payment.outcome).toBe('commit')
+		expect(foreign.plans.map(planShape)).toEqual(viewer.plans.map(planShape))
+		expect(foreign.sessionCode).toBeDefined()
+		const fCode = foreign.sessionCode as string
+		const vCode = viewer.sessionCode as string
+		expect(foreign.index?.eventsForSession(fCode).length).toBe(viewer.index?.eventsForSession(vCode).length)
+
+		// The heart of the fix: a foreign `startPayment`'s payer/recipient were recovered via `query payment`, so the
+		// found routes reconstruct — two contiguous 0 → 3 node paths, exactly as the viewer-driven load test asserts.
+		const fRoutes = foreign.routeSource.routesForSession(fCode)
+		expect(fRoutes).toHaveLength(2)
+		for (const route of fRoutes ?? []) {
+			const nodes = foreign.deanon?.nodePathOfPlanPath(fCode, route.from, route.linkNonces)
+			expect(nodes).toBeDefined()
+			expect((nodes as number[])[0]).toBe(0)
+			expect((nodes as number[])[(nodes as number[]).length - 1]).toBe(3)
+		}
+		// Both LOADED the network (no generator recipe either way), so even the header scenario.network matches here. A
+		// foreign *generate* would legitimately differ — its recipe is on no frame/query, so the header embeds the
+		// materialised network (see headerNetworkSource / the foreign-generate header test below).
+		expect(foreign.index?.header.scenario.network).toEqual(viewer.index?.header.scenario.network)
+	})
+
+	it('resets cleanly when an agent generates a new network mid-search (no stale carry-over)', async () => {
+		const h = makeHarness()
+		h.session.setConnection('connected')
+		h.session.receiveSnapshot(h.world.snapshot())
+		// The viewer drives its own payment partway over the diamond, building the index.
+		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
+		await h.drive(DIAMOND_PAYMENT)
+		await h.drive({ cmd: 'discover' })
+		await h.drive({ cmd: 'run' })
+		expect(h.session.state().index).toBeDefined()
+		expect(h.session.state().payment.active).toBe(true)
+
+		// An agent generates a brand-new network on the same world. The viewer must follow it to a clean fresh-world
+		// state: the new network, an inactive payment, no plans, no index/session — exactly a fresh generate.
+		await driveForeign(h, { cmd: 'generate', generator: 'uniform', params: { entityCount: 8, meanDegree: 4 }, capacity: { kind: 'constant', limit: 100 }, seed: 1 })
+
+		const state = h.session.state()
+		expect(state.network?.entityCount).toBe(8)
+		expect(state.payment).toEqual({ what: 'payment', active: false, found: false })
+		expect(state.plans).toEqual([])
+		expect(state.index).toBeUndefined()
+		expect(state.sessionCode).toBeUndefined()
+		expect(state.awaitingNetwork).toBe(false)
+	})
+
+	it('embeds the materialised network in a foreign-generated run header (the recipe is unrecoverable)', async () => {
+		const h = makeHarness()
+		h.session.setConnection('connected')
+		h.session.receiveSnapshot(h.world.snapshot())
+		// An agent generates and drives a payment; the viewer never saw the generator recipe.
+		await driveForeign(h, { cmd: 'generate', generator: 'uniform', params: { entityCount: 8, meanDegree: 4 }, capacity: { kind: 'constant', limit: 100 }, seed: 1 })
+		await driveForeign(h, DIAMOND_PAYMENT)
+		await driveForeign(h, { cmd: 'discover' })
+		await driveForeign(h, { cmd: 'run' })
+
+		const source = h.session.state().index?.header.scenario.network
+		// A foreign generate's recipe is on no frame/query, so the header falls back to the materialised network — it
+		// has no `generator` field (a viewer-driven generate would carry one; see the generate-pipeline test above).
+		expect(source).toBeDefined()
+		expect(source && 'generator' in source).toBe(false)
+		expect(source && 'materialized' in source).toBe(true)
+	})
+})
+
 describe('activityLine — issuer-tagged command log line (8.435)', () => {
 	it('labels the viewer "you" and keeps agent / cli as-is', () => {
 		expect(activityLine({ seq: 1, issuer: 'viewer', cmd: 'generate' })).toBe('you: generate network')

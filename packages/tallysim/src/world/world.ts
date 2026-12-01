@@ -188,7 +188,7 @@ export class World {
 		return {
 			network: this.network !== undefined ? networkToSerialized(this.network) : undefined,
 			faults: this.faults.map((fault) => ({ id: fault.id, target: fault.target, kind: fault.kind, fromTime: fault.fromTime })),
-			payment: queryPayment(this.payment !== undefined, this.outcome, this.lift, this.chosenPlanIndex, this.trace, this.settleError),
+			payment: queryPayment(this.payment, this.outcome, this.lift, this.chosenPlanIndex, this.trace, this.settleError),
 			log: this.log(),
 		}
 	}
@@ -481,7 +481,7 @@ export class World {
 				return queryTally(this.store, this.network, id ?? -1)
 			}
 			case 'payment': {
-				return queryPayment(this.payment !== undefined, this.outcome, this.lift, this.chosenPlanIndex, this.trace, this.settleError)
+				return queryPayment(this.payment, this.outcome, this.lift, this.chosenPlanIndex, this.trace, this.settleError)
 			}
 			case 'metrics': {
 				return queryMetrics(this.trace, this.outcome, this.routeExists(), this.timing, this.lift)
