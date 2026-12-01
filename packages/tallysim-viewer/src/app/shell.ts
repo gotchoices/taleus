@@ -1694,6 +1694,10 @@ export function mountShell(root: HTMLElement): void {
 		// Fine aiming (Ctrl held + lens showing): advance the centre by the pointer DELTA scaled by 1/magnification, so
 		// the magnified content drifts under the ring at ~normal pointer speed; clamp it inside the graph. Otherwise the
 		// centre tracks the pointer 1:1 (today's behaviour). `lensPrevPointer` carries the previous raw pointer either way.
+		// NOTE: the OS cursor is hidden but still moves at full speed, so at a high magnification it can leave the graph
+		// (→ `mouseleave` dismisses the lens) after only a short crawl — one stroke moves the ring `pointerTravel / M`.
+		// Fine for settling onto an already-near entity; if deeper travel at extreme M is ever wanted, re-centre the
+		// hidden cursor on each stroke (pointer-lock) instead of relying on raw deltas.
 		if (lensFine && lensShowing() && lensCentre !== undefined && lensPrevPointer !== undefined) {
 			const delta = { x: raw.x - lensPrevPointer.x, y: raw.y - lensPrevPointer.y }
 			lensCentre = clampToGraphBounds(fineLensCentre(lensCentre, delta, lensMagnification))
