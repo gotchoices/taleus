@@ -616,6 +616,22 @@ an off-route `refuse` as a byte-identical no-op, a `non-relay` healed by contact
 compose, and a `vote-void` ⇒ `voted-no-commit`). _Capability set:_ the fast set **plus** `bad-actors`, `deadbeat`
 and `voter-nomination` (not `trading`).
 
+**Standing cross-check.** The fast entity is trusted on large networks only because it is proven to match the
+real engine on small ones. A **standing cross-check** runs the SAME cooperative setup and payment sequence on
+both entities over the SAME generated network — line, ring and scale-free, across several seeds — and diffs every
+metric in the fast entity's declared scope, per payment: route existence (route + tally path), the consensus
+outcome and booked tally counts, the discovery reach / cost metrics, the simulated discovery timing, and (the
+crux across a depleting sequence) every tally's balance after each payment. It lives in two halves that share one
+comparison core (`crossCheckScenario` / `diffCrossChecks` in `src/sim/entity-cross-check.ts`, so they compare
+identically and cannot drift apart): the jest test `src/sim/entity-cross-check.test.ts` (inside `yarn test`), and
+the committed, regenerable `experiments/entity-cross-check/` (a standing guard that fails loudly on any
+disagreement, else writes a byte-pinned `out/summary.json`; it reaches a few larger scale-free sizes the test
+does not, up to 1,000 entities). **Finding: full agreement** — fast ≡ real on every declared-scope metric of
+every cooperative payment, over line / ring / scale-free × seeds × small-to-medium sizes, with **no** narrowing
+of the fast entity's capability set required. (Were a future divergence found, the fix is to narrow the fast
+entity's declared capabilities and record here exactly what was narrowed and **why** — not to loosen the
+comparison or suppress the failure.)
+
 **Entity selection.** A run names its entity by string, defaulting to `'fast'`. A scenario carries the name on
 `SimScenario.entity` (optional, so it round-trips through a trace header unchanged; absent ⇒ `'fast'`), and both
 sweep runners resolve per run with `resolveEntity(scenario.entity)` — the consensus runner also copies `entity`
@@ -632,8 +648,9 @@ scenario needing a capability even the real entity lacks (e.g. `trading`), and `
 The neutral build never imports the node-only real entity: a host/CLI/test calls `registerRealEntity()` to make
 `'real'` resolvable (the consensus CLI, the simulator CLI, and the `tallysim-server` host each do so at startup,
 the host via the `tallysim/node` subpath; the node hosts then default the World to `'real'`, and the MCP
-`generate`/`load` tools accept a per-setup `entity`). _Deferred:_ a CLI `--entity` flag and the sweep-level
-fast↔real cross-check suite are later niceties.
+`generate`/`load` tools accept a per-setup `entity`). _Deferred:_ a CLI `--entity` flag is a later nicety. The
+fast↔real cross-check suite the spec asks for is **done** — see *Standing cross-check* above (the jest test
+`src/sim/entity-cross-check.test.ts` and the regenerable `experiments/entity-cross-check/`).
 
 Because it books only cooperative commits, the fast store is simplified to match: `ledger.ts`'s `bookInto`
 decrements directed capacity along every hop of a fully-cooperative route — the sole shape its declared set can
