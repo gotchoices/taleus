@@ -588,7 +588,7 @@ sees the same changed capacity. Its consensus `resourceFor` carries each node's 
 phase-1 promise (composed over the cooperative / fault-injected base) — the seam a cooperating partner finalizes
 a silent partner's edge through; `book` now depends on it for every hop (no local pre-pledge), so the cooperative
 and the deadbeat / partial-commit routes book through the same carried-pledge path (the deadbeat *behaviour* knob
-and its end-to-end tests are the next ticket). Two mechanics are worth pinning: **(1)** the
+— `consensus.deadbeatFraction` — and its end-to-end tests now live in `real-entity.test.ts`). Two mechanics are worth pinning: **(1)** the
 originator supplies the mint payload — the real entity returns `{ edges: RecordEdge[] }` from `buildPayload`
 (threaded onto the lift options), which rides **unhashed** into `mintRecord`, so the served record carries the
 Taleus edges the strands finalize from (each edge's nonce is `makeNonce(sessionCode, linkIdForTally(t))`, which

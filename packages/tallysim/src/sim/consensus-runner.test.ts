@@ -9,8 +9,9 @@
  * projected forward into discovery, and a deadline void driven purely by network-conditions (a sleeping, cut-off
  * target). The bad-actor and voter-nomination sweeps (refuser / non-relayer / stacked voters / well-known
  * nomination) are now refused by the gate on the fast entity — a dedicated describe block asserts that refusal —
- * and the detailed metric aggregation those sweeps used to exercise (`recoveredTotal`, `cooperatingCompletion`,
- * the hostile `voidReasons` breakdowns) moves to the real entity (feat-tallysim-taleus-tier, 9.4).
+ * and the detailed metric aggregation those sweeps exercise (`recoveredTotal`, `cooperatingCompletion`, the
+ * hostile `voidReasons` breakdowns) now runs on the real entity in the sibling `real-entity bad-actor + voter
+ * sweeps` block below.
  *
  * ── The pinned seeds (how they were chosen) ─────────────────────────────────────────────────────────────
  * - deadline void: `line(6)`, `sleepingFraction 1/6` ⇒ exactly one sleeping node; `conditionsSeed 0` +
@@ -158,7 +159,7 @@ describe('runConsensusSweep — the fast entity refuses bad-actor and voter-nomi
 	// `runOne` gates every scenario through `resolveEntity()` (the fast entity) before building a network, so a
 	// sweep that needs a capability the fast entity does not declare throws the capability refusal — naming the
 	// entity, the missing capability and the knob — rather than silently producing a wrong answer. These sweeps
-	// (and their detailed metric aggregation) move to the real entity, feat-tallysim-taleus-tier.
+	// (and their detailed metric aggregation) run on the real entity in the sibling block below.
 	const sweep = (consensus: SimScenario['consensus']): SimSweepSpec => {
 		const base: SimScenario = {
 			network: { materialized: line(6) },
@@ -232,6 +233,9 @@ describe('runConsensusSweep — real-entity bad-actor + voter sweeps', () => {
 		expect(Number.isFinite(m.cooperatingCompletion)).toBe(true)
 		expect(m.cooperatingCompletion).toBeGreaterThanOrEqual(0)
 		expect(m.cooperatingCompletion).toBeLessThanOrEqual(1)
+		// The pull recovery actually ran — what this case's name promises. A floor (`> 0`), not the pinned 7, so it
+		// stays robust to the seeded shuffle while still biting if non-relay recovery ever stops happening.
+		expect(m.recoveredTotal).toBeGreaterThan(0)
 		// Every VoidReason key present and numeric (the aggregation stays well-formed under the non-relayer injection).
 		for (const key of ['refused-promise', 'voted-no-commit', 'stalled', 'expired'] as const) {
 			expect(typeof m.voidReasons[key]).toBe('number')

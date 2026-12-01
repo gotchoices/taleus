@@ -4,8 +4,8 @@
  * carries an effective-from simulated time and injecting/removing one re-runs the current attempt from a
  * clean build (`world.ts`'s `rebuildAttempt`). The fast entity declares no `bad-actors` capability, so a
  * `refuse`/`non-relay`/`vote-void` fault is refused up front (`ok:false` at inject time) and its detailed
- * end-to-end behaviour moves to the real entity (feat-tallysim-taleus-tier, 9.4); the World-mechanics tests
- * here therefore drive the kept network-conditions faults (`cut-link`/`slow-link`/`offline`/`slow`). Covers the
+ * end-to-end behaviour runs on the real entity (the `real entity e2e` describe block below); the World-mechanics
+ * tests here therefore drive the kept network-conditions faults (`cut-link`/`slow-link`/`offline`/`slow`). Covers the
  * bad-actor refusal, the dropped-target deadline void, `removeFault` restoring the prior outcome, a never-firing
  * late fault (a no-op), determinism, and the `ok:false` target/id validation. See `docs/design.md` § Control —
  * faults and § Failure injection in the consensus phase.
@@ -84,7 +84,7 @@ describe('World fault injection', () => {
 			// The fast entity does not declare `bad-actors`, so `injectFault` refuses at inject time rather than
 			// letting a broken attempt surface on the next proceed. The end-to-end behaviour each of these faults
 			// used to assert (a refused-promise void, non-relay recovery via contact points, a voted-no-commit by a
-			// gated self-voter) moves to the real entity, feat-tallysim-taleus-tier.
+			// gated self-voter) run on the real entity — see the `real entity e2e` describe block below.
 			const world = await loaded(line4())
 			await world.dispatch({ cmd: 'startPayment', from: 0, to: 3, amount: 10, depth: 6 }, 'agent')
 			await world.dispatch({ cmd: 'discover' }, 'agent')
