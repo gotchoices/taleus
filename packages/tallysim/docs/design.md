@@ -607,8 +607,14 @@ is node-only: excluded from the neutral build + browser bundle, classified obser
 guard, and registered through `registerRealEntity()` (`register-real.ts`, wired into the consensus CLI) rather
 than a static barrel import, so the neutral barrel never pulls `taleus-core` into the viewer. `real-entity.test.ts`
 drives both entities directly to prove cooperative parity (line / ring / mesh, per-tally balances, circular
-conservation, capacity bounds). _Capability set:_ the fast set **plus** `bad-actors`, `deadbeat` and
-`voter-nomination` (not `trading`).
+conservation, capacity bounds). The detailed-metric and fault end-to-end suites now run on the real entity: the
+fast entity's refusal asserts are kept as the gate pin (selecting `'fast'` throws, naming the entity, the missing
+capability and the knob), while the real entity carries the bad-actor / voter sweeps in `consensus-runner.test.ts`
+(the `recoveredTotal`, `cooperatingCompletion`, hostile `voidReasons` and Records totals those sweeps exercise)
+and the fault end-to-end runs in `world/fault.test.ts` + `cli/world.test.ts` (a `refuse` ⇒ `refused-promise` void,
+an off-route `refuse` as a byte-identical no-op, a `non-relay` healed by contact points, a `slow-link` + `refuse`
+compose, and a `vote-void` ⇒ `voted-no-commit`). _Capability set:_ the fast set **plus** `bad-actors`, `deadbeat`
+and `voter-nomination` (not `trading`).
 
 **Entity selection.** A run names its entity by string, defaulting to `'fast'`. A scenario carries the name on
 `SimScenario.entity` (optional, so it round-trips through a trace header unchanged; absent ⇒ `'fast'`), and both

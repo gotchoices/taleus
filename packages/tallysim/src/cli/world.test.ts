@@ -8,7 +8,8 @@
 
 import { type Command, type SerializedNetwork, World } from '../index.js'
 import { parseTrace } from '../index.js'
-import type { PaymentAnswer } from '../world/state-query.js'
+import { registerRealEntity } from '../sim/register-real.js'
+import type { PaymentAnswer, TallyAnswer } from '../world/state-query.js'
 import { parseArgs, parseScript, runScript, type ScriptCommand, type ScriptIo, type ScriptStep } from './world.js'
 
 const VERSIONS = { tallysimVersion: '0.0.0-test', tallynetVersion: '0.0.0-test' }
@@ -264,5 +265,32 @@ describe('runScript', () => {
 		expect(agentTrace).toBe(savedTrace(cli))
 		expect(agentOutcome).toBe(paymentAnswer(cli).outcome)
 		expect(agentOutcome).toBe('commit')
+	})
+
+	describe('real entity — the CLI client drives a bad-actor fault the fast entity refuses', () => {
+		// The same command surface as 'refuses an injected refuse fault up front' above, but on
+		// `new World(VERSIONS, 'real')`: the real entity DECLARES bad-actors, so `injectFault` is ok:true and the run
+		// continues through proceed/query/save — proving the CLI client drives the real entity end-to-end (only the
+		// logged issuer tag differs from an agent-driven run). `registerRealEntity()` is idempotent, so a nested
+		// `beforeAll` is safe even alongside the other suites that register it.
+		beforeAll(registerRealEntity)
+
+		it('an injected refuse on the taken route voids with refused-promise; no tally moves (principle 5 containment)', async () => {
+			// diamond plan 0 is A→B→D (interior entity 1); a refuse on entity 1 signs NP ⇒ the lift voids. Per-tally
+			// reads appended after `save` assert containment: a void books nothing, so every balance stays 0.
+			const faulted = script([{ cmd: 'injectFault', target: { entity: 1 }, kind: 'refuse', fromTime: 0 }])
+			const withTallyReads: ScriptCommand[] = [...faulted, ...[0, 1, 2, 3].map((id): ScriptCommand => ({ cmd: 'query', what: 'tally', id }))]
+			const steps = await runScript(new World(VERSIONS, 'real'), withTallyReads, inMemoryIo().io)
+
+			expect(steps.every((step) => step.result.ok)).toBe(true)
+			const answer = paymentAnswer(steps) // the first `query` step is `query payment` (before the appended tally reads)
+			expect(answer.outcome).toBe('void')
+			expect(answer.reason).toBe('refused-promise')
+			// Principle 5 containment: no party loses value on a void — every tally balance stays 0 (nothing booked).
+			const tallyBalances = steps
+				.filter((step) => step.result.cmd === 'query' && step.result.answer?.what === 'tally')
+				.map((step) => (step.result.answer as TallyAnswer).balance)
+			expect(tallyBalances).toEqual([0, 0, 0, 0])
+		})
 	})
 })
