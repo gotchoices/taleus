@@ -938,6 +938,10 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		resetFollow() // a fresh attach/reconnect derives its own coarse phase below — start the follow state clean.
 		liveHost.isolateRoute(undefined)
 		clearStepArea()
+		// A snapshot's activity is history, not newly-arrived lines — seed the flash cursor to its newest seq so a
+		// first attach to an already-active world does not flash the whole foreign backlog at once (reconnect is
+		// already covered: the cursor persists across the disconnect). Monotonic — never lowers the cursor.
+		lastActivitySeqRendered = state.activity.reduce((max, entry) => Math.max(max, entry.seq), lastActivitySeqRendered)
 		renderActivity(state)
 		renderFaults(state)
 		updateSaveables(state)
