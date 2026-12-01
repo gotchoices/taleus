@@ -561,8 +561,8 @@ answer; the fast entity declares only what it honestly answers — `route-existe
 `discovery-reach`, `discovery-cost`, `consensus-commit` (cooperative sign-and-settle) and `network-conditions`
 (sleeping / late / dropped-link degradation). It does **not** declare `bad-actors` (hostile resource ports),
 `voter-nomination` (nominated / non-default voter policy), `deadbeat` (needs the real recovery loop) or
-`trading` (needs a long-run balance model). Shaping it to this honest set is `tallysim-fast-entity`; the real
-`taleus-core` entity that carries the refused scenarios is `feat-tallysim-taleus-tier`.
+`trading` (needs a long-run balance model). Shaping it to this honest set was `tallysim-fast-entity`; the real
+`taleus-core` entity that carries the refused scenarios is `real-entity.ts`, described next.
 
 The real entity backs its shared record with `real-strand.ts`, a schema-emulating in-memory `EdgeStrand`
 modelled line-for-line on `taleus-core`'s build-excluded, non-exported `InMemoryTally`: it reproduces the tally
@@ -656,17 +656,26 @@ now refuses those scenarios **end-to-end on the fast entity, not merely in unit 
 and only the real entity declares it. `trading` is refused the same way too (it still has no scenario knob yet;
 it is reached through the real entity or a future fault kind).
 
-> **Note to the `feat-tallysim-taleus-tier` (9.4) planner.** The `tallysim-fast-entity` ticket did **not** delete
-> the hand-driven protocol-defence tests (forgery rejection, equivocation detection, junk-commit pool caps, the
-> recovery loop, non-relayer stranding, multi-voter / nominated-referee folding) — those are white-box `tallynet`
-> tests driven through `buildSimNetwork`, which bypasses the capability gate, so they run identically no matter
-> which entity backs the store and they stay. What 9.4 re-enables **against the real entity** is: (a) the
-> `consensus-runner.test.ts` bad-actor **sweep** tests and the commit-vs-found **refuser sweep** (refuser /
-> non-relayer / stacked-voter metric aggregation — `recoveredTotal`, `cooperatingCompletion`, `voidReasons`);
-> (b) the `world/fault.test.ts` and `cli/world.test.ts` `refuse` / `non-relay` / `vote-void` **end-to-end fault**
-> tests (a `refused-promise` void, non-relay recovery via contact points, a voted-no-commit by a gated
-> self-voter); and (c) the `deadbeat` scenario and the partial-commit-via-shared-record balance assertion. 9.4
-> need only add the real entity plus these — it does not re-create the protocol-defence suite.
+**What runs where.** The hand-driven protocol-defence tests (forgery rejection, equivocation detection,
+junk-commit pool caps, the recovery loop, non-relayer stranding, multi-voter / nominated-referee folding) are
+white-box `tallynet` tests driven through `buildSimNetwork`, which bypasses the capability gate — they run
+identically no matter which entity backs the store, so they live once at the engine level
+(`hostile-scenarios.test.ts`, `voter-harness.test.ts`, `consensus-timeout.test.ts`) and are never duplicated per
+entity. The scenarios the capability gate refuses on the fast entity instead run on the **real** entity, in the
+files that now hold them: the `consensus-runner.test.ts` bad-actor **sweep** tests (refuser / non-relayer /
+stacked-voter metric aggregation — `recoveredTotal`, `cooperatingCompletion`, `voidReasons`; see § *Commit vs.
+found* for the refuser sweep's floor-property pin); the `world/fault.test.ts` and `cli/world.test.ts` `refuse` /
+`non-relay` / `vote-void` **end-to-end fault** tests (a `refused-promise` void, non-relay recovery via contact
+points, a voted-no-commit by a gated self-voter); the `deadbeat` scenario and the
+partial-commit-via-shared-record balance assertion (`real-entity.test.ts`'s deadbeat / partial-commit suite);
+and the timeout + hostile-actor scenarios re-run through the real accounting engine and read off its own live
+store balances to pin **principle 5** directly — a byzantine actor hurts only itself and perhaps its direct
+partners, never a remote party (`real-entity-scenarios.test.ts`).
+
+The real entity's emitted trace is pinned structurally identical to the fast entity's — same `TraceSink` event
+stream, same `buildSimNetwork` path — and a trace recorded from it parses with tallysim's own `parseTrace`, the
+same headless parser `tallysim-viewer` imports and replays with, so a recorded real-entity run replays in the
+viewer with **no viewer change** (`real-entity-trace-parity.test.ts`; see § *Trace & replay format*).
 
 ### Scale
 
@@ -1497,10 +1506,12 @@ effect, never a depleted tally), 50 queries, seeds `[1, 2]`, consensus enabled. 
 
 It runs on the **fast entity**, which declares no `bad-actors` — so the experiment measures only *cooperative*
 degradation (the network drops messages), not misbehaving participants. The earlier **refuser sweep**
-(`consensus.refuserFraction`, a `bad-actors` dial) is now refused by the capability gate and moves to the
-real-entity ticket `feat-tallysim-taleus-tier`, where it belongs with the rest of the hostile scenarios; its
-finding — refusers void found routes faster than linearly, `pCommitGivenFound` falling `1.00 → 0.05` across
-0–50 % refusers, every non-commit a clean `refused-promise` void — is recorded there when that ticket lands.
+(`consensus.refuserFraction`, a `bad-actors` dial) is refused by the capability gate on the fast entity, so it
+runs on the real (`taleus-core`-backed) entity instead — `consensus-runner.test.ts`'s `runConsensusSweep —
+real-entity bad-actor + voter sweeps` suite drives it there, asserting a refuser on a taken route voids with
+`refused-promise` and that `cooperatingCompletion` stays a well-formed fraction in `[0, 1]`. That pins the
+mechanism as a unit-test floor property; no checked-in experiment yet reproduces the full 0–50 % refuser-fraction
+`pCommitGivenFound` curve on the real entity the way the fast entity's drop-fraction sweep below does.
 
 **What the data shows** (averaged over seeds): **dropped links cost twice — fewer routes found, and found routes
 void at the deadline.** Sweeping `conditions.dropFraction ∈ {0..0.5}` (the shared conditions map, degrading both
@@ -1526,7 +1537,8 @@ itself at its deadline** (`voted-no-commit`) rather than hanging — credit is f
 dead-voter case, which this self-voting sweep never hits (`permanentlyPendingCount` = 0 throughout). What would
 still improve the dropped-edge outcome is self-*re-routing* around the dark link so the lift commits instead of
 deadline-voiding — the deferred `tallynet-propagation-timeouts` work. The hostile counterpart — refusing nodes
-that abandon a lift cleanly and promptly (`refused-promise`) — moves with the refuser sweep to the real entity.
+that abandon a lift cleanly and promptly (`refused-promise`) — runs on the real entity instead, per the refuser
+sweep above.
 
 ## Trace & replay format
 
