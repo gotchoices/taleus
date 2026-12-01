@@ -95,23 +95,32 @@ export interface CrossCheckOptions {
 	identitySeed?: number
 }
 
-/** The fields {@link diffCrossChecks} compares, in a stable order (first mismatch within a payment names the field). */
-const COMPARED_FIELDS: readonly (keyof PaymentCrossCheck)[] = [
-	'found',
-	'route',
-	'tallyPath',
-	'outcome',
-	'recordedCount',
-	'pendingCount',
-	'plansFound',
-	'nodesTouched',
-	'messages',
-	'roundsUsed',
-	'pruneReasons',
-	'timeToFirstPlanMs',
-	'timeToCompletionMs',
-	'balancesAfter',
-]
+/**
+ * Every {@link PaymentCrossCheck} field named exactly once, in the stable order the differ reports them (first
+ * mismatch within a payment names the field). This object literal is the single source of truth for the compared
+ * set — the same compile-checked pattern as {@link import('./protocol-metrics.js').zeroPruneReasons}: adding a
+ * field to `PaymentCrossCheck` without adding it here is a compile error (missing property), so a new field can
+ * never silently escape the cross-check — and a stray key not on the interface is a compile error too.
+ */
+const COMPARED_FIELD_SET: Record<keyof PaymentCrossCheck, true> = {
+	found: true,
+	route: true,
+	tallyPath: true,
+	outcome: true,
+	recordedCount: true,
+	pendingCount: true,
+	plansFound: true,
+	nodesTouched: true,
+	messages: true,
+	roundsUsed: true,
+	pruneReasons: true,
+	timeToFirstPlanMs: true,
+	timeToCompletionMs: true,
+	balancesAfter: true,
+}
+
+/** The compared fields as a list, in insertion order (so the first differing field within a payment is stable). */
+const COMPARED_FIELDS = Object.keys(COMPARED_FIELD_SET) as (keyof PaymentCrossCheck)[]
 
 /**
  * Drive ONE entity over `queries` against a fresh clone of `net`, through the consensus runner's core loop,
@@ -204,6 +213,10 @@ async function resolveOutcome(sim: Parameters<typeof runQuery>[0], network: Netw
 		return runQuery(sim, q)
 	}
 	const base = await runQuery(sim, q) // mints a real session code (its own plans may be empty)
+	// NOTE: buildCircularOutcome builds the cycle from topology, not capacity, so a clearing lift over an
+	// already-depleted ring can overshoot a credit bound → the store's bounds check throws. Every scenario here
+	// keeps circular amounts small and places the circular FIRST (on fresh balances). If a future scenario adds a
+	// large circular after depletion, expect that throw — switch to a capacity-aware cycle finder before doing so.
 	return buildCircularOutcome(network, base.sessionCode, q.from) ?? { sessionCode: base.sessionCode, plans: [], found: false }
 }
 
