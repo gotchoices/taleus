@@ -47,8 +47,13 @@ export type FaultTarget = { entity: number } | { tally: number }
  */
 export type Command =
 	// setup — a generator recipe, or an already-serialised network (path resolution is the host's job, 8.23).
-	| { cmd: 'generate'; generator: string; params: Record<string, number>; capacity: CapacityDistribution; seed: number }
-	| { cmd: 'load'; network: SerializedNetwork }
+	// `entity` names the participant implementation this setup runs on — `'real'` (the taleus-core-backed entity,
+	// which can answer bad-actor faults) or `'fast'` (the stand-in for large networks, which refuses them). Omitted
+	// ⇒ the World's constructor default. It is pure setup state (not a network-generation input), so it rides the
+	// setup command rather than `NetworkSource`, and is stamped into the saved trace header so a replay / Run-it-live
+	// rebuilds the same kind. See `docs/spec.md` § Control and `sim/entity.ts` (`resolveEntity`).
+	| { cmd: 'generate'; generator: string; params: Record<string, number>; capacity: CapacityDistribution; seed: number; entity?: 'real' | 'fast' }
+	| { cmd: 'load'; network: SerializedNetwork; entity?: 'real' | 'fast' }
 	// start one payment attempt (one at a time — a fresh startPayment/generate discards the prior attempt).
 	| { cmd: 'startPayment'; from: number; to: number; amount: number; depth: number; shape?: 'linear' | 'circular' }
 	| { cmd: 'discover' } // run route discovery on the current payment, recording the discovery trace.

@@ -145,9 +145,20 @@ export class World {
 	private buildPayload?: BuildPayload
 
 	/**
+	 * The entity each setup runs on, resolved at `setup()` time as `command.entity ?? this.entityName`. The
+	 * constructor arg is the fallback/default; a `generate`/`load` carrying an explicit `entity` overrides it for
+	 * that setup (and every attempt against it until the next setup). This — not `this.entityName` — is what every
+	 * `resolveEntity(...)` site reads, so the service (one World per process) and the viewer can pick Real/Fast per
+	 * run without reconstructing the World. Stamped into the saved-trace header by {@link scenario} so a replay /
+	 * Run-it-live rebuilds the same kind.
+	 */
+	private setupEntity: string
+
+	/**
 	 * @param versions   the package versions stamped into a saved trace header.
-	 * @param entityName which entity implementation each attempt runs on (`'fast'` default, `'real'` once a
-	 *   host/CLI/test has called `registerRealEntity()`). Resolved lazily per use (`resolveEntity(this.entityName)`),
+	 * @param entityName the DEFAULT entity implementation when a setup command names none (`'fast'` default,
+	 *   `'real'` once a host/CLI/test has called `registerRealEntity()`). A `generate`/`load`'s `entity` field
+	 *   overrides it per setup (see {@link setupEntity}). Resolved lazily per use (`resolveEntity(this.setupEntity)`),
 	 *   NOT in the constructor, so a test that registers the real entity after constructing the World still works —
 	 *   matching how the sweep runner resolves per run. The World stays platform-neutral: it never imports the
 	 *   node-only real entity; the host/CLI/test registers it.
@@ -155,7 +166,10 @@ export class World {
 	constructor(
 		private readonly versions: WorldVersions,
 		private readonly entityName: string = DEFAULT_ENTITY_NAME,
-	) {}
+	) {
+		// The active setup entity defaults to the constructor arg until a `generate`/`load` overrides it.
+		this.setupEntity = entityName
+	}
 
 	/** The command log so far (read-only copy): every dispatched command with its issuer and `seq`. */
 	log(): CommandLogEntry[] {
@@ -200,10 +214,10 @@ export class World {
 		switch (command.cmd) {
 			case 'generate': {
 				const source: NetworkSource = { generator: command.generator, params: command.params, capacity: command.capacity, seed: command.seed }
-				return this.setup(materializeNetwork(source, RUN_SEED), source)
+				return this.setup(materializeNetwork(source, RUN_SEED), source, command.entity)
 			}
 			case 'load': {
-				return this.setup(networkFromSerialized(command.network), undefined)
+				return this.setup(networkFromSerialized(command.network), undefined, command.entity)
 			}
 			case 'startPayment': {
 				return this.startPayment(command)
@@ -247,8 +261,13 @@ export class World {
 		}
 	}
 
-	/** Install a network (from `generate` or `load`) and clear all attempt state. */
-	private setup(network: Network, source: NetworkSource | undefined): Partial<CommandResult> {
+	/**
+	 * Install a network (from `generate` or `load`), set the active setup entity, and clear all attempt state.
+	 * `entity` is the command's explicit choice (`'real'`/`'fast'`) or `undefined` to fall back to the constructor
+	 * default; it is resolved into {@link setupEntity} BEFORE `resetStore` so the pre-discover store reads use it.
+	 */
+	private setup(network: Network, source: NetworkSource | undefined, entity: string | undefined): Partial<CommandResult> {
+		this.setupEntity = entity ?? this.entityName
 		this.network = network
 		this.networkSource = source
 		this.oracle = Oracle.fromNetwork(network)
@@ -281,7 +300,7 @@ export class World {
 		// `refuse`/`vote-void`/`non-relay` fault here (and `injectFault` pre-checks the same gate so a refused
 		// fault surfaces at inject time rather than only on the next discover). Names the entity + every missing
 		// capability + the knob that needed it.
-		const refusal = scenarioRefusal(resolveEntity(this.entityName), this.scenario(), capabilitiesForFaults(this.faults))
+		const refusal = scenarioRefusal(resolveEntity(this.setupEntity), this.scenario(), capabilitiesForFaults(this.faults))
 		if (refusal !== undefined) {
 			return fail(refusal)
 		}
@@ -317,7 +336,7 @@ export class World {
 		// the real-entity correctness. For the fast entity the store is consensus-independent, so reassigning
 		// `this.store` here (over resetStore's seed) is byte-identical in content. The args to `buildSimNetwork`
 		// match the old `buildSim` call exactly (`recoveryGiveupMs` is undefined for the World's stub scenario).
-		const entity = resolveEntity(this.entityName)
+		const entity = resolveEntity(this.setupEntity)
 		const population = entity.instantiate({ network: this.network, consensus })
 		this.store = population.store
 		this.buildPayload = population.buildPayload
@@ -557,7 +576,9 @@ export class World {
 		// header scenario is provenance only. If a consumer ever rebuilds a net from the header scenario, carry the
 		// generator recipe through `load` (or snapshot the limits) instead of materialising here.
 		const source: NetworkSource = this.networkSource ?? { materialized: this.network as Network }
-		return { network: source, workload: STUB_WORKLOAD, consensus: { identitySeed: DEFAULT_CONSENSUS_IDENTITY_SEED } }
+		// Stamp the active setup entity so a saved trace header round-trips the participant kind (replay / Run-it-live
+		// rebuild the same Real/Fast choice). `SimScenario.entity` round-trips through the header unchanged.
+		return { network: source, workload: STUB_WORKLOAD, consensus: { identitySeed: DEFAULT_CONSENSUS_IDENTITY_SEED }, entity: this.setupEntity }
 	}
 
 	/**
@@ -567,11 +588,11 @@ export class World {
 	 * It is a throwaway, NOT the finalise target — `discover` REASSIGNS `this.store` to its single-instantiate
 	 * population store (which shares strands with the consensus ports) before any `proceed` books, so a commit is
 	 * always booked into the port-sharing store, never this one. For the fast entity the two stores are identical
-	 * in content (the fast store is consensus-independent), so no byte drift; resolving with `this.entityName`
+	 * in content (the fast store is consensus-independent), so no byte drift; resolving with `this.setupEntity`
 	 * keeps a real-entity World's pre-discover reads on the real store too.
 	 */
 	private resetStore(): void {
-		this.store = this.network !== undefined ? resolveEntity(this.entityName).instantiate({ network: this.network }).store : undefined
+		this.store = this.network !== undefined ? resolveEntity(this.setupEntity).instantiate({ network: this.network }).store : undefined
 	}
 
 	/**
@@ -673,7 +694,7 @@ export class World {
 		// unmutated. Without this the refusal is swallowed inside `rebuildAttempt → discover()` (discover's own
 		// `fail(refusal)` return is discarded), leaving the attempt broken and the first symptom a later `proceed`'s
 		// "discover first". The prospective fault is folded in so the check reflects the set AFTER this inject.
-		const refusal = scenarioRefusal(resolveEntity(this.entityName), this.scenario(), capabilitiesForFaults([...this.faults, { kind: command.kind }]))
+		const refusal = scenarioRefusal(resolveEntity(this.setupEntity), this.scenario(), capabilitiesForFaults([...this.faults, { kind: command.kind }]))
 		if (refusal !== undefined) {
 			return fail(refusal)
 		}
