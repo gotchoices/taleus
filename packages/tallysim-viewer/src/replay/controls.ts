@@ -81,7 +81,7 @@ import {
 	type PlaybackState,
 	type Timeline,
 } from '../core/timeline.js'
-import { computeFocus, type FocusMode, type FocusTally } from '../core/focus.js'
+import { computeFocus, isPathIsolated, type FocusMode, type FocusTally } from '../core/focus.js'
 import { applyFilter, type FilterCriteria, type FilterEntity, type FilterResult, type FilterTally } from '../core/filter.js'
 import { deriveSteps, findRefuser, type PaymentStepModel, type SettleChecklist, type StepId, type StepLine } from '../core/steps.js'
 import { checkNoRoute } from '../core/oracle-check.js'
@@ -140,8 +140,10 @@ export interface ReplayControls {
 	/**
 	 * Set the large-network **Focus** mode (ux.md § Large networks): dim or hide the part of the payment the user
 	 * is not studying. The pure rule lives in `core/focus.ts`; this folds its result into the overlay each frame.
-	 * `{kind:'path'}` turns the step-3 lift isolate **on** (Focus reads the isolated route back as its path). No-op
-	 * on the disabled panel. A mode with no data to act on (Payment with no payment, …) falls back to Off (`inert`).
+	 * Whether the step-3 lift route is isolated is `isPathIsolated(focusMode, manualIsolate)` — Focus=Path forces
+	 * it on; leaving Path drops that force but a manual "Isolate this path" selection survives (`core/focus.ts`).
+	 * No-op on the disabled panel. A mode with no data to act on (Payment with no payment, …) falls back to Off
+	 * (`inert`).
 	 */
 	setFocus(mode: FocusMode): void
 	/**
@@ -659,7 +661,9 @@ export function mountReplayControls(params: {
 	let playback: PlaybackState = initialPlaybackState(bounds.min)
 	let selected = sessions[0].sessionCode
 	let isolatedRoute: number | undefined
-	let liftIsolated = false
+	// Set only by the step-3 "Isolate this path" button; Focus's own want is `focusMode.kind === 'path'`, with no
+	// separate flag needed. Whether the route is isolated right now is the OR of the two — see `isPathIsolated`.
+	let manualIsolate = false
 	// The one pinned inspector selection (the heart of the selection bus): a graph node/edge click, an event-log
 	// line and a Balances row all set it, and the inspector body is its one consumer. `undefined` ⇒ nothing pinned.
 	let pinned: InspectorSelection | undefined
@@ -801,7 +805,7 @@ export function mountReplayControls(params: {
 	function currentIsolate(): IsolatedRoute | undefined {
 		// A settled lift's route isolates straight from the header — exact nodes + tallies, no de-anonymisation.
 		// This is the one isolate the step panel drives (step 3's chosen-route row).
-		if (liftIsolated) {
+		if (isPathIsolated(focusMode, manualIsolate)) {
 			const lift = index.liftFor(selected)
 			return lift !== undefined ? liftIsolate(lift) : undefined
 		}
@@ -924,10 +928,11 @@ export function mountReplayControls(params: {
 	 * post-process keeps `paint.ts`'s signature untouched and is the same shape the consensus layer composes with.
 	 *
 	 * **One isolate state (the step-3 reconcile).** Focus=Path reads its path nodes/edges from `currentIsolate()`,
-	 * the *same* `liftIsolated` the step-3 "Isolate this path" button drives — `setFocus({kind:'path'})` turns that
-	 * isolate on, so there is never a second isolate. When `liftIsolated` is on, `buildOverlay` has already keyed
-	 * the route green + set `overlay.dim`; this fold then additionally *hides* the off-path nodes, leaving the green
-	 * route plus the path entities' direct (kept) tallies shown and everything else gone — a coherent compose.
+	 * which isolates whenever `isPathIsolated(focusMode, manualIsolate)` is true — the OR of Focus wanting Path and
+	 * the step-3 "Isolate this path" button's own `manualIsolate` flag (`core/focus.ts`) — so there is never a
+	 * second isolate. When that is on, `buildOverlay` has already keyed the route green + set `overlay.dim`; this
+	 * fold then additionally *hides* the off-path nodes, leaving the green route plus the path entities' direct
+	 * (kept) tallies shown and everything else gone — a coherent compose.
 	 *
 	 * NOTE: the per-frame fold is O(nodes + tallies), run alongside the ×4 active-set derivations (see the NOTE in
 	 * `renderFrame`). Fine for planned trace sizes; if the 2,000-entity sample ever stutters, memoise the
@@ -1287,7 +1292,7 @@ export function mountReplayControls(params: {
 		// isolate toggle, the selected session) for a cheap change check — the same pattern the found panel used.
 		// NOTE: re-stringifies the whole step model every frame; trivial for the five fixed steps, but if the model
 		// ever grows (per-hop rows, many found plans), hash the fields that drive the DOM instead of JSON.stringify.
-		const signature = JSON.stringify({ selected, expandedStep, headingOpen, liftIsolated, model })
+		const signature = JSON.stringify({ selected, expandedStep, headingOpen, isolated: isPathIsolated(focusMode, manualIsolate), model })
 		if (signature === lastStepSignature) {
 			return
 		}
@@ -1467,11 +1472,12 @@ export function mountReplayControls(params: {
 		const item = document.createElement('li')
 		const routeButton = document.createElement('button')
 		routeButton.className = 'tsv-replay-route tsv-replay-lift'
-		if (liftIsolated) {
+		const isolated = isPathIsolated(focusMode, manualIsolate)
+		if (isolated) {
 			routeButton.classList.add('tsv-replay-route-active')
 		}
 		routeButton.textContent = `Path A — ${plural(route.hops, 'hop')}`
-		routeButton.title = liftIsolated ? 'Show the whole network again.' : 'Isolate this path on the graph.'
+		routeButton.title = isolated ? 'Show the whole network again.' : 'Isolate this path on the graph.'
 		routeButton.addEventListener('click', toggleLiftIsolate)
 		item.append(routeButton)
 		list.append(item)
@@ -1622,12 +1628,12 @@ export function mountReplayControls(params: {
 
 	/** Toggle isolate-on-select for the chosen lift route (step 3): dim everything but that route on the graph. */
 	function toggleLiftIsolate(): void {
-		liftIsolated = !liftIsolated
+		manualIsolate = !manualIsolate
 		lastStepSignature = '' // force the active-state class to repaint
 		renderFrame() // repaint the overlay with / without the isolate
 		// Selecting a path auto-fits to it (ux.md § Large networks: "runs … when a path is selected"); de-selecting
 		// leaves the camera where it is (the user can Fit if they want the whole network back).
-		if (liftIsolated) {
+		if (isPathIsolated(focusMode, manualIsolate)) {
 			view.fitToNodes(touchedNodeKeys())
 		}
 	}
@@ -1666,7 +1672,7 @@ export function mountReplayControls(params: {
 		}
 		selected = code
 		isolatedRoute = undefined
-		liftIsolated = false
+		manualIsolate = false
 		expandedStep = undefined
 		headingOpen = false // picking a payment closes the picker; the new payment's walkthrough shows below
 		lastStepSignature = ''
@@ -1834,13 +1840,10 @@ export function mountReplayControls(params: {
 		},
 		setFocus(mode: FocusMode): void {
 			focusMode = mode
-			// One isolate state: Focus=Path turns the step-3 lift isolate ON (so `currentIsolate()` feeds the path
-			// sets); `lastStepSignature` is reset so the step-3 "Isolate" button repaints its active class. Turning
-			// Focus OFF leaves `liftIsolated` untouched — Focus just stops hiding; the step-3 selection stays as set.
-			if (mode.kind === 'path') {
-				liftIsolated = true
-				lastStepSignature = ''
-			}
+			// `isPathIsolated` ORs this mode with `manualIsolate`, so leaving Path can flip the derived isolate just
+			// as much as entering it can — reset the step signature on every call, not just `mode.kind === 'path'`,
+			// so the step-3 "Isolate" button's active class always repaints when the derived value changes.
+			lastStepSignature = ''
 			renderFrame()
 		},
 		setFilter(criteria: FilterCriteria): FilterResult {

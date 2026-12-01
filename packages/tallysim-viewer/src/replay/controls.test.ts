@@ -9,7 +9,16 @@
  * the overlay it paints, rather than reimplementing a DOM stub.
  */
 
-import { FORMAT_VERSION, TRACE_FORMAT_VERSION, compileConditions, entityName, makeNetworkSnapshot, type Network, type TraceQueryEntry } from 'tallysim'
+import {
+	FORMAT_VERSION,
+	TRACE_FORMAT_VERSION,
+	compileConditions,
+	entityName,
+	makeNetworkSnapshot,
+	type Network,
+	type TraceLiftEntry,
+	type TraceQueryEntry,
+} from 'tallysim'
 import type { TraceEvent } from 'tallynet'
 import { lightPalette } from '../app/theme.js'
 import { createDeanonymiser } from '../core/deanonymise.js'
@@ -35,7 +44,10 @@ const queries: TraceQueryEntry[] = [{ sessionCode: 'S1', from: 0, to: 5, amount:
 
 const events: TraceEvent[] = [{ time: 10, nodeId: '0', sessionCode: 'S1', type: 'query-received', nonce: '', depth: 1, round: 0 }]
 
-function traceLines(): string[] {
+/** `lifts`, when given, stamps a settled {@link TraceLiftEntry} into the header (as `trace-index.test.ts` does) — the
+ *  fixture that `index.liftFor('S1')` otherwise returns `undefined` for, which the Focus-stuck-on-Path regression
+ *  (9.46) needs a settled lift to surface (`currentIsolate()` reads the lift via `liftIsolate`, not discovery data). */
+function traceLines(lifts?: TraceLiftEntry[]): string[] {
 	return [
 		JSON.stringify({
 			kind: 'header',
@@ -45,6 +57,7 @@ function traceLines(): string[] {
 			scenario: {},
 			runSeed: 1,
 			queries,
+			...(lifts !== undefined ? { lifts } : {}),
 		}),
 		JSON.stringify(makeNetworkSnapshot(network)),
 		...events.map((event) => JSON.stringify({ kind: 'event', event })),
@@ -82,9 +95,9 @@ function fakeGraphView(): { view: GraphView; latestOverlay: () => ReplayOverlay 
 }
 
 /** Mount a fresh controller over the fixture path network, returning it, its host, and a reader for its overlay. */
-function mount(): { controls: ReplayControls; host: HTMLElement; latestOverlay: () => ReplayOverlay | undefined } {
+function mount(lifts?: TraceLiftEntry[]): { controls: ReplayControls; host: HTMLElement; latestOverlay: () => ReplayOverlay | undefined } {
 	const { view, latestOverlay } = fakeGraphView()
-	const index = indexTrace(traceLines())
+	const index = indexTrace(traceLines(lifts))
 	const host = document.createElement('div')
 	const controls = mountReplayControls({
 		host,
@@ -165,5 +178,48 @@ describe('step body reads the right step (regression for the recorded step-1 →
 	it('leads with the payment heading above the numbered steps', () => {
 		const { host } = mount()
 		expect(host.querySelector('.tsv-step-heading .tsv-step-title')?.textContent).toBe('0 pays 5, 1')
+	})
+})
+
+describe('Focus ▸ Path does not stick (regression for 9.46)', () => {
+	// A settled lift whose route (0→1→2) is a strict subset of the fixture's 0–5 chain, so Path-isolating it
+	// leaves entities 3, 4, 5 hidden — observably different from "everything shown" and from "everything hidden".
+	const pathLift: TraceLiftEntry = {
+		sessionCode: 'S1',
+		transactionCode: 'TX1',
+		route: [0, 1, 2],
+		tallyPath: [0, 1],
+		memberKeys: { m0: 0, m1: 1, m2: 2 },
+		amount: 1,
+	}
+
+	it('Focus ▸ Path isolates the settled route, Focus ▸ Off then shows the whole network again', () => {
+		const { controls, latestOverlay } = mount([pathLift])
+
+		controls.setFocus({ kind: 'path' })
+		const isolatedHidden = hiddenCount(latestOverlay())
+		expect(isolatedHidden).toBeGreaterThan(0) // entities 3, 4, 5 are off the settled route
+		expect(isolatedHidden).toBeLessThan(network.entityCount)
+
+		// The bug: Off left the step-3 isolate flag stuck true, so `currentIsolate()` kept returning the route and
+		// the overlay stayed isolate-only regardless of Focus. Fixed, Off must show the whole network again.
+		controls.setFocus({ kind: 'off' })
+		expect(hiddenCount(latestOverlay())).toBe(0)
+	})
+
+	it('a later Focus ▸ Neighbourhood hides by hop distance, not by the stale path', () => {
+		const { controls, latestOverlay } = mount([pathLift])
+
+		controls.setFocus({ kind: 'path' })
+		controls.setFocus({ kind: 'off' })
+		controls.pinEntity(0)
+		controls.setFocus({ kind: 'neighbourhood', hops: 1 })
+
+		const overlay = latestOverlay()
+		// Neighbourhood(1) from entity 0 keeps {0, 1}; entity 2 is on the settled path but 2 hops from 0, so it
+		// must be hidden by hop distance now, not kept over by the old path isolate.
+		expect(overlay?.nodes.get(entityName(2))?.hidden).toBe(true)
+		expect(overlay?.nodes.get(entityName(1))?.hidden).not.toBe(true)
+		expect(overlay?.nodes.get(entityName(5))?.hidden).toBe(true)
 	})
 })

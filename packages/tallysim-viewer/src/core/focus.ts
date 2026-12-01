@@ -123,6 +123,17 @@ function neighbourhoodKeep(selected: number, hops: number, neighbours: (id: numb
 	return keep
 }
 
+/**
+ * Whether the step-3 lift route is isolated right now: Focus=Path forces it on; leaving Path drops that
+ * force, but a `manualIsolate` the step-3 "Isolate this path" button set independently survives the change
+ * (ux.md: picking a different Focus "just stops hiding" — it does not discard an isolate the user picked
+ * directly). The one place that combines the two triggers, so `replay/controls.ts` never stores "isolated"
+ * as its own mutable flag again — see the 9.46 regression this guards against.
+ */
+export function isPathIsolated(mode: FocusMode, manualIsolate: boolean): boolean {
+	return manualIsolate || mode.kind === 'path'
+}
+
 /** Decide which entities/tallies a Focus mode hides or dims. Pure — see the module header for the semantics. */
 export function computeFocus(input: FocusInput): FocusResult {
 	switch (input.mode.kind) {

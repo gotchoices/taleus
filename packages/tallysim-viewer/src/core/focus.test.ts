@@ -5,8 +5,8 @@
  * shows-only (hides the rest), Neighbourhood hides, and the inert fallback for each mode with no data.
  */
 
-import { computeFocus } from './focus.js'
-import type { FocusInput, FocusTally } from './focus.js'
+import { computeFocus, isPathIsolated } from './focus.js'
+import type { FocusInput, FocusMode, FocusTally } from './focus.js'
 
 /** A {@link FocusInput} with every field defaulted to empty/off; tests override only what they exercise. */
 function input(over: Partial<FocusInput> & Pick<FocusInput, 'mode'>): FocusInput {
@@ -234,5 +234,23 @@ describe('computeFocus — neighbourhood', () => {
 		// keep = {0, 1}.
 		expect(result.hiddenNodes).toEqual(new Set([2, 3]))
 		expect(result.hiddenEdges).toEqual(new Set([3, 4])) // the hidden self-loop and the hop-2 edge
+	})
+})
+
+describe('isPathIsolated (regression for 9.46 — Focus stuck on Path)', () => {
+	test('a dropdown sequence Payment → Path → Off → Neighbourhood(2) → Payment, with manualIsolate held false, isolates only on Path', () => {
+		const sequence: FocusMode[] = [
+			{ kind: 'payment' },
+			{ kind: 'path' },
+			{ kind: 'off' },
+			{ kind: 'neighbourhood', hops: 2 },
+			{ kind: 'payment' },
+		]
+		const results = sequence.map((mode) => isPathIsolated(mode, false))
+		expect(results).toEqual([false, true, false, false, false])
+	})
+
+	test('a manualIsolate set by the step-3 button survives a Focus change away from Path', () => {
+		expect(isPathIsolated({ kind: 'off' }, true)).toBe(true)
 	})
 })
