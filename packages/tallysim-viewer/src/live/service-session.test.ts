@@ -536,6 +536,43 @@ describe('createServiceSession — follows a foreign (agent/cli) driver (9.48)',
 		expect(source && 'generator' in source).toBe(false)
 		expect(source && 'materialized' in source).toBe(true)
 	})
+
+	it('auto-lists plans for a FOREIGN discover that found a route (so state.plans populates without the viewer)', async () => {
+		const h = makeHarness()
+		h.session.setConnection('connected')
+		h.session.receiveSnapshot(h.world.snapshot())
+
+		await driveForeign(h, { cmd: 'load', network: networkToSerialized(diamond()) })
+		await driveForeign(h, DIAMOND_PAYMENT)
+		await driveForeign(h, { cmd: 'discover' })
+
+		// A foreign discover has no viewer-side reaction to ask for the plan list (the panel's `listPlans` reaction is
+		// gated on the viewer's OWN `searching` phase). The adapter must auto-issue `listPlans` so `state.plans`
+		// populates — the search-mount's precondition — for a foreign-driven search too.
+		const afterDiscover = h.session.state()
+		expect(afterDiscover.payment.found).toBe(true)
+		expect(afterDiscover.plans.length).toBeGreaterThan(0)
+
+		// The following run then builds a real index carrying events (the search-mount's other precondition).
+		await driveForeign(h, { cmd: 'run' })
+		const afterRun = h.session.state()
+		expect(afterRun.index).toBeDefined()
+		expect((afterRun.index?.allEvents().length ?? 0)).toBeGreaterThan(0)
+	})
+
+	it('does NOT auto-list plans for a VIEWER discover (reaction B owns that — no double-send)', async () => {
+		const h = makeHarness()
+		h.session.setConnection('connected')
+		h.session.receiveSnapshot(h.world.snapshot())
+		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
+		await h.drive(DIAMOND_PAYMENT)
+		await h.drive({ cmd: 'discover' })
+
+		// The viewer's own discover found a route, but the adapter must NOT auto-issue listPlans for it — the panel's
+		// reaction B does. Auto-issuing here too would double-send. With no explicit listPlans driven, plans stay empty.
+		expect(h.session.state().payment.found).toBe(true)
+		expect(h.session.state().plans).toEqual([])
+	})
 })
 
 describe('activityLine — issuer-tagged command log line (8.435)', () => {

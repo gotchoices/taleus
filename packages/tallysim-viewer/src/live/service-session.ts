@@ -472,7 +472,17 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 				break
 			}
 			case 'discover': {
-				payment = { ...payment, active: true, found: result.discovered?.found ?? payment.found }
+				const found = result.discovered?.found ?? payment.found
+				payment = { ...payment, active: true, found }
+				// A FOREIGN discover that found a route has no viewer-side reaction to ask for the plan list (the panel's
+				// `listPlans` reaction is gated on the viewer's OWN `searching` phase, which a foreign-driven payment never
+				// enters). Auto-issue `listPlans` here — mirroring the auto `query network` / `query payment` catch-ups —
+				// so `state.plans` populates for a foreign-driven search too (the viewer's step-3 paths mount needs it).
+				// Gate on foreign only: the viewer's own discover already triggers `listPlans` through the panel, so
+				// issuing it here for a viewer command would double-send.
+				if (found && result.issuer !== 'viewer') {
+					options.send({ cmd: 'listPlans' })
+				}
 				break
 			}
 			case 'listPlans': {

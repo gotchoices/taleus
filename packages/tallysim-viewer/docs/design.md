@@ -901,6 +901,33 @@ network and derives a coarse phase from it; a payment already running under anot
 here (the World's playback cursor is global and the snapshot carries no recorded trace), so the panel asks the
 user to start a New payment instead.
 
+### Follow the world, whoever drives it (agent / CLI)
+
+The build view can either **drive its own payment** or **follow a world someone else drives** — an agent over MCP,
+or the CLI, sharing the same World. "Follow" means the panel mirrors the other driver's generate/search/settle onto
+the same graph and replay panel, as if the viewer had driven it. The adapter (`service-session.ts`) follows **every**
+applied frame, not only the viewer's own, and recovers the provenance a foreign command's `applied` frame does not
+carry by issuing **catch-up queries** as the viewer: `query network` after any generate/load, `query payment` after a
+foreign `startPayment` (recovering the payer/recipient/amount/depth the `PaymentAnswer` now echoes), and — for a
+foreign `discover` that found a route — `listPlans` (the panel's own `listPlans` reaction is gated on the viewer's
+`searching` phase, which a foreign-driven payment never enters, so the adapter issues it instead; the viewer's own
+discover is left to the panel, so it is never double-sent).
+
+The panel (`controls.ts`) mirrors the derived state onto the shell:
+
+- **A foreign generate/load** redraws the network and **syncs the build form** to it — the generator, entity count,
+  seed and generator-specific params are read from `network.meta` so the form shows the network actually on screen
+  (e.g. 60 entities after an agent generated 60, not the 200 default). Capacity is a per-tally draw, not recorded in
+  `meta`, so the capacity controls are left as the user set them. The sync writes the inputs directly (no `input`/
+  `change` event) so it never fires the re-Generate invalidation.
+- **A foreign payment** shows the payer/recipient rings as soon as the agent's `startPayment` lands (from the
+  recovered `from`/`to`), then mounts the search replay + paths list once `listPlans` + the discovery `run` have
+  populated `plans` and the index, and re-mounts (autoplaying) once the settlement `proceed` + `run` produce an
+  outcome. These are the **same** `finishSearch` / `finishSettle` mounts a viewer-driven run uses — a foreign run
+  animates identically. A viewer button press (Generate / Search / Proceed / New payment) latches off the follow
+  state and takes over cleanly. Concurrent *simultaneous* driving (the viewer mid-own-search while an agent also
+  drives the same world) stays out of scope.
+
 ### Run it live (a recorded output → a live run)
 
 A loaded recorded output can be turned back into a live run: the **Run it live** button (shell top bar, beside the

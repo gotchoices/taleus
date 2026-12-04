@@ -158,6 +158,11 @@ const GENERATOR_PARAMS: Record<GeneratorId, readonly ParamSpec[]> = {
 	],
 }
 
+/** Whether a raw generator id string is one of the four the form offers (so it maps to a `<select>` option). */
+function isGeneratorId(id: string): id is GeneratorId {
+	return Object.prototype.hasOwnProperty.call(GENERATOR_PARAMS, id)
+}
+
 /** The capacity-distribution kind and its numeric params (keyed by the exact `CapacityDistribution` fields). */
 type CapacityKind = CapacityDistribution['kind']
 const CAPACITY_PARAMS: Record<CapacityKind, readonly ParamSpec[]> = {
@@ -560,6 +565,37 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		}
 	}
 
+	/**
+	 * Sync the build form's inputs from an installed network's provenance (`network.meta`): the generator, entity
+	 * count, seed, and the generator-specific params. Called after a FOREIGN generate/load redraw and after a
+	 * snapshot redraw, so the form shows the network actually on screen rather than the stale defaults (e.g. the
+	 * 200-entity default after an agent generated 60). Values are set directly — a programmatic `.value` assignment
+	 * fires no `input`/`change` event, so this never triggers `invalidateGenerated` (which would bounce the phase to
+	 * `idle`); the generator's own param inputs are rebuilt by a direct `rebuildGenParams()` call for the same reason
+	 * (the `change` wiring would also fire `invalidateGenerated`). Capacity is NOT in `meta` (it is a per-tally
+	 * capacity draw, not provenance), so the capacity controls are left untouched — the user's last choice stands.
+	 */
+	function syncFormFromNetwork(network: Network): void {
+		const meta = network.meta
+		// `meta.generator` is the canonical tallysim id, which equals the form's GeneratorId for the four offered
+		// generators. A foreign/other id (a test fixture's 'test', a future generator) has no matching <option>, so
+		// leave the selector + its param inputs as-is rather than blanking the <select>.
+		if (isGeneratorId(meta.generator)) {
+			genSelect.value = meta.generator
+			rebuildGenParams()
+			for (const [key, input] of genParamInputs) {
+				const value = meta.params[key]
+				if (value !== undefined) {
+					input.value = String(value)
+				}
+			}
+		}
+		if (meta.params.entityCount !== undefined) {
+			entityCountField.input.value = String(meta.params.entityCount)
+		}
+		seedField.input.value = String(meta.seed)
+	}
+
 	// ── Reading the form ──
 
 	/** The capacity distribution for the current kind + its param inputs. */
@@ -628,6 +664,20 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		const { from, to } = readPicked()
 		view?.setPicked(from !== undefined ? entityName(from) : undefined, to !== undefined ? entityName(to) : undefined)
 		readout.textContent = `payer ${from ?? '—'} → recipient ${to ?? '—'}`
+	}
+
+	/**
+	 * Reflect a FOREIGN payment's recovered payer/recipient onto the graph marks + readout — the adapter recovers
+	 * `from`/`to` via its `query payment` after a foreign `startPayment`, so a following viewer sees who is paying
+	 * whom before any search events arrive. Reads the derived payment (not the form inputs, which a foreign driver
+	 * never set); leaves the form inputs alone (taking over is a New payment → fresh picks).
+	 */
+	function reflectForeignPicks(p: PaymentAnswer): void {
+		if (p.from === undefined || p.to === undefined) {
+			return
+		}
+		view?.setPicked(entityName(p.from), entityName(p.to))
+		readout.textContent = `payer ${p.from} → recipient ${p.to}`
 	}
 
 	/** A payment-field edit (pick or amount/depth): reflect, reset any in-flight/finished attempt, refresh the UI. */
@@ -803,6 +853,11 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	function followForeignNetwork(state: ServiceSessionState): void {
 		const wasMidSequence = phase === 'searching' || phase === 'paths' || phase === 'settling' || phase === 'done'
 		redrawFromState(state) // redraws, re-wires click-to-pick, and updates `lastDrawnNetwork`.
+		if (state.network !== undefined) {
+			// Sync the form to the agent's network (generator / entity count / seed / params) so the build inputs match
+			// what is on screen — not the stale defaults (e.g. 200 after an agent generated 60). Capacity is not in meta.
+			syncFormFromNetwork(state.network)
+		}
 		selectedPlanIndex = undefined
 		liveHost.isolateRoute(undefined)
 		clearStepArea()
@@ -834,6 +889,10 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		if (!p.active) {
 			return
 		}
+		// Show the payer/recipient rings as soon as the foreign payment starts, before any search events arrive. Safe
+		// to re-apply on every following frame (it only sets the two picked marks + the readout; the found-route
+		// isolate is a separate seam the mount branches below drive).
+		reflectForeignPicks(p)
 		if (p.outcome !== undefined && state.index !== undefined) {
 			if (!(mountedStage === 'done' && mountedIndex === state.index)) {
 				finishSettle(state)
@@ -955,6 +1014,11 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 			return
 		}
 		redrawFromState(state)
+		if (state.network !== undefined) {
+			// The snapshot's network is the reconnected/attached world's — sync the form to it (generator / entity
+			// count / seed / params) so the build inputs match what is drawn. Capacity is not in meta (see the helper).
+			syncFormFromNetwork(state.network)
+		}
 		if (!state.payment.active) {
 			phase = 'ready'
 			setStatus('Network ready. Pick a payer and a recipient, then Search.')
