@@ -893,6 +893,10 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		// to re-apply on every following frame (it only sets the two picked marks + the readout; the found-route
 		// isolate is a separate seam the mount branches below drive).
 		reflectForeignPicks(p)
+		// NOTE: a FOREIGN no-route payment (discover found nothing) never mounts here — both mount branches require
+		// `p.found`. The viewer's own no-route search mounts the spread + "No path found" (reaction C → finishSearch);
+		// a followed one shows only the rings. Fine while follow is scoped to found routes (not a regression — foreign
+		// painted nothing before 9.64); if following no-route runs matters, add a `!p.found && index` spread-mount branch.
 		if (p.outcome !== undefined && state.index !== undefined) {
 			if (!(mountedStage === 'done' && mountedIndex === state.index)) {
 				finishSettle(state)
