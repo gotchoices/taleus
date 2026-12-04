@@ -64,6 +64,7 @@ import { runLayout, type LayoutController } from '../graph/layout.js'
 import { mountDisabledReplayControls, mountReplayControls, type ReplayControls } from '../replay/controls.js'
 import { EMPTY_TSV_BODY, TSV_VERSION, type TsvMode, type TsvReadout } from '../replay/tsv-readout.js'
 import type { FocusMode } from '../core/focus.js'
+import { parseViewParams, type LensParam, type SelectTarget, type ViewParams } from '../core/view-params.js'
 import { availableCriteria, type FilterCriteria, type FilterResult } from '../core/filter.js'
 import { mountLiveControls, type LiveControls, type LiveRunHost, type RecordedSetup } from '../live/controls.js'
 import type { ConnectionState } from '../live/service-client.js'
@@ -154,6 +155,20 @@ const SAMPLES: Record<'commit' | 'void' | 'noPath' | 'large', SampleSpec> = {
 	void: { file: 'void.trace.ndjson', label: 'A payment that is voided', blurb: 'A refuser on the path voids the payment.' },
 	noPath: { file: 'no-path.trace.ndjson', label: 'No path exists', blurb: 'The search is depth-limited; no route is found.' },
 	large: { file: 'large.trace.ndjson', label: '2,000 entities', blurb: 'The same payment lost in a crowd; fit to it.' },
+}
+
+/**
+ * The bundled sample a `?sample=<key>` URL parameter names (the test hook — see design.md § Test hooks). Keyed by
+ * the documented URL values **and** the {@link SAMPLES} object keys, so both `?sample=no-path` (the dashed value in
+ * the docs) and `?sample=noPath` (the camelCase key) reach {@link SAMPLES.noPath}; an unknown key loads nothing and
+ * the shell banners a notice. The parser (`core/view-params.ts`) does not know this set, so validity is checked here.
+ */
+const SAMPLE_BY_URL_KEY: Record<string, SampleSpec> = {
+	commit: SAMPLES.commit,
+	void: SAMPLES.void,
+	noPath: SAMPLES.noPath,
+	'no-path': SAMPLES.noPath,
+	large: SAMPLES.large,
 }
 
 /**
@@ -470,6 +485,11 @@ export function mountShell(root: HTMLElement): void {
 	// The loaded recorded run's setup (scenario + re-serialised network + queries), or `undefined` when the current
 	// view is not a rebuildable recorded run. The top-bar Run-it-live button rebuilds the world live from it.
 	let recordedSetup: RecordedSetup | undefined
+
+	// The URL view params (parsed once at mount — see the `// ── Init ──` block), held until the FIRST successful
+	// replay mount consumes them (`applyPendingViewParams`, one-shot). Holding them this way means a URL with
+	// `?focus=…&select=…` but no `?sample=` still takes effect when the developer opens a file manually later.
+	let pendingViewParams: ViewParams | undefined
 
 	let inspectorCollapsed = readInspectorCollapsed()
 
@@ -1166,6 +1186,89 @@ export function mountShell(root: HTMLElement): void {
 			recordedSetup = undefined
 		}
 		setRecorded(context.index.sessions().length >= 1)
+		// Apply any one-shot URL view params now that the replay is mounted (the loaded-trace path, not a live run).
+		applyPendingViewParams(false)
+	}
+
+	/**
+	 * Apply the one-shot URL view params to the freshly-mounted replay, exactly once (the first successful trace
+	 * mount — a sample or a file the developer opened — consumes them; later loads do nothing). Applies the state
+	 * shortcuts in a fixed order — **`at` → `focus` → `select` → `lens`** — so a URL that sets several reaches a
+	 * well-defined result. `liveMount` distinguishes a live run (every found route is drawable) from a loaded trace
+	 * (only Path A, the settled route, is — see {@link applySelectParam}). A successful trace load calls
+	 * `setBanner('')`, so the accumulated notices (the parse-time ones plus any raised while applying) are **re-shown**
+	 * at the end, so they survive the load. Declared as a hoisted `function` so it can call the lens helpers below.
+	 */
+	function applyPendingViewParams(liveMount: boolean): void {
+		const params = pendingViewParams
+		if (params === undefined) {
+			return
+		}
+		pendingViewParams = undefined // one-shot: only the first successful mount consumes it
+		const notices = [...params.notices]
+		if (params.at !== undefined) {
+			state.replay?.seekTo(params.at)
+		}
+		if (params.focus !== undefined) {
+			// Overrides the mount's `initialFocus` (this runs after `mountReplayControls`); reflect it in the toolbar.
+			focusSelect.value = selectValueForMode(params.focus)
+			state.replay?.setFocus(params.focus)
+		}
+		if (params.select !== undefined) {
+			applySelectParam(params.select, liveMount, notices)
+		}
+		if (params.lens !== undefined) {
+			applyLensParam(params.lens, notices)
+		}
+		if (notices.length > 0) {
+			setBanner(notices.join(' '))
+		}
+	}
+
+	/**
+	 * Apply a `select=` URL param to the mounted replay. A path **letter** isolates that found route; on a loaded
+	 * trace only Path A (index 0, the settled lift's route) is reconstructable, so `B`/`C`/… is a no-op plus a
+	 * banner notice (the trace-format found-route gap — `isolateRoute` carries the index-0 lift fallback). `entity:`
+	 * pins the entity (= a node click); `tally:` pins the tally.
+	 */
+	function applySelectParam(select: SelectTarget, liveMount: boolean, notices: string[]): void {
+		switch (select.kind) {
+			case 'route': {
+				if (!liveMount && select.index > 0) {
+					notices.push('Only Path A (the settled route) can be isolated on a recorded trace; the requested path was skipped.')
+					return
+				}
+				state.replay?.isolateRoute(select.index)
+				break
+			}
+			case 'entity': {
+				state.replay?.pinEntity(select.entity)
+				break
+			}
+			case 'tally': {
+				state.replay?.pinTally(select.tally)
+				break
+			}
+		}
+	}
+
+	/**
+	 * Apply a `lens=x,y,mag` URL param: show the sticky magnifying lens centred at the given container px with that
+	 * magnification (radius = the default), reusing the same {@link refreshLens} the live gestures drive. Guarded on
+	 * {@link lensEligible} (a graph mode with a live WebGL view); when the lens cannot show, a banner notice and skip.
+	 */
+	function applyLensParam(lens: LensParam, notices: string[]): void {
+		if (!lensEligible()) {
+			notices.push('The magnifying lens needs a graph on screen with WebGL; the lens parameter was skipped.')
+			return
+		}
+		lensSticky = true
+		lensPointerInGraph = true
+		lensCentre = { x: lens.x, y: lens.y }
+		lensMagnification = clampLensMagnification(lens.mag)
+		lensRadius = LENS_RADIUS_DEFAULT
+		updateLensButton()
+		refreshLens()
 	}
 
 	/**
@@ -1554,6 +1657,8 @@ export function mountShell(root: HTMLElement): void {
 			// This path does NOT go through `renderNetwork` (the network was drawn at generate time), so realign the
 			// Filter chrome to the fresh replay's empty criteria here — exactly as `initialFocus` realigns Focus above.
 			resetFilterUi()
+			// Apply any one-shot URL view params now that the live replay is mounted (a live run: every route drawable).
+			applyPendingViewParams(true)
 		},
 		mountDisabledReplay(): void {
 			setReplay(() => mountDisabledReplayControls(replayHost, bottomBar, legendHost, inspectorBody))
@@ -1986,6 +2091,29 @@ export function mountShell(root: HTMLElement): void {
 	setPrimary(watchCard)
 	// Build the one-time gesture strip once (hidden with the rest of the chrome until a trace loads).
 	buildCameraStrip()
+
+	// ── URL view params (the test hook — design.md § Test hooks) ──
+	// Read `window.location.search` ONCE here and stash it for the first successful replay mount to consume
+	// (`applyPendingViewParams`). `?service=` is NOT read here — `live/service-client.ts` owns it. A `?sample=`
+	// drives the initial load; without it the stashed params simply wait for the first trace the developer opens.
+	const viewParams = parseViewParams(window.location.search)
+	pendingViewParams = viewParams
+	const mountNotices = [...viewParams.notices]
+	let sampleToLoad: SampleSpec | undefined
+	if (viewParams.sample !== undefined) {
+		const spec = SAMPLE_BY_URL_KEY[viewParams.sample]
+		if (spec === undefined) {
+			mountNotices.push(`Unknown sample "${viewParams.sample}" — expected commit, void, no-path, or large; it was skipped.`)
+		} else {
+			sampleToLoad = spec
+		}
+	}
+	if (mountNotices.length > 0) {
+		setBanner(mountNotices.join(' '))
+	}
+	if (sampleToLoad !== undefined) {
+		loadSampleFile(sampleToLoad) // its fetch resolves into loadTraceText, whose tail applies the stashed params.
+	}
 	// Install the read-only `window.__tsv` test hook ONCE, as a getter — always present, always current, with no
 	// per-frame write. Each read wraps the live replay controller's `snapshot()` body (or the empty body before a
 	// trace loads) with the version + current mode. See `replay/tsv-readout.ts` and `docs/design.md` § Test hooks.

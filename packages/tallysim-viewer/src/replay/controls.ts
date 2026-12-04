@@ -82,6 +82,7 @@ import {
 	type Timeline,
 } from '../core/timeline.js'
 import { computeFocus, isPathIsolated, type FocusMode, type FocusTally } from '../core/focus.js'
+import type { PhaseName, SeekTarget } from '../core/view-params.js'
 import { applyFilter, type FilterCriteria, type FilterEntity, type FilterResult, type FilterTally } from '../core/filter.js'
 import { deriveSteps, findRefuser, type PaymentStepModel, type SettleChecklist, type StepId, type StepLine } from '../core/steps.js'
 import { checkNoRoute } from '../core/oracle-check.js'
@@ -125,6 +126,18 @@ export interface ReplayControls {
 	 * node click: joins the selection bus just like a graph node/edge click, an event-log line, or a Balances row.
 	 */
 	pinEntity(entity: number): void
+	/**
+	 * Pin a tally from outside the canvas (the `select=tally:<idx>` URL hook) — same effect as an edge click: joins
+	 * the selection bus just like a graph node/edge click or a Balances row. No-op on the disabled panel.
+	 */
+	pinTally(index: number): void
+	/**
+	 * Seek the replay head to a URL-driven {@link SeekTarget} (the `at=` hook): `start`/`end` to the bounds, an
+	 * event index into the selected session's event times (clamped, never thrown), or a named phase boundary
+	 * (a no-op when that stage is absent in this trace). Pauses first, like every other seek. No-op on the
+	 * disabled panel / with no events.
+	 */
+	seekTo(target: SeekTarget): void
 	/** Toggle play/pause — the hook the shell's page-wide `Space` key routes to. No-op on the disabled panel. */
 	togglePlay(): void
 	/** Step one message forward — the shell's page-wide `.` key. No-op on the disabled panel. */
@@ -157,18 +170,24 @@ export interface ReplayControls {
 	 */
 	setFilter(criteria: FilterCriteria): FilterResult
 	/**
-	 * Isolate one discovery found-plan route on the graph by its index into the latest `listPlans` answer, or clear
-	 * the isolate with `undefined`. This is the **discovery** branch `currentIsolate()` already reads (via
-	 * `routeSource.routesForSession`) — dormant on a loaded trace because nothing calls it there, but live for a
-	 * route source such as the live-service adapter's `routeSource`. Selecting a route (`index !== undefined`) fits
-	 * the camera to it, mirroring `toggleLiftIsolate`'s select behaviour; clearing it (`undefined`) leaves the camera
-	 * where it is. No-op on the disabled panel.
+	 * Isolate one found-plan route on the graph by its index, or clear the isolate with `undefined`. Two sources
+	 * feed `currentIsolate()`:
+	 *   - **live run** (a `routeSource` is present): the **discovery** branch — `routeIndex` indexes the latest
+	 *     `listPlans` answer via `routeSource.routesForSession`.
+	 *   - **loaded trace** (no `routeSource`): the only route a recorded trace can draw precisely is the settled
+	 *     lift's chosen route, so `routeIndex === 0` with a lift bound for the selected session falls back to the
+	 *     lift isolate (it sets the `manualIsolate` flag `currentIsolate()` reads via `isPathIsolated`). A
+	 *     `routeIndex > 0` on a loaded trace finds no reconstructable route and is a no-op (the shell adds a
+	 *     banner notice — see design.md § Found routes, and `trace found-route paths gap`).
+	 * `undefined` clears **both** drivers (the discovery index and the lift fallback's flag). Selecting a route
+	 * (`routeIndex !== undefined`) fits the camera to it, mirroring `toggleLiftIsolate`; clearing it leaves the
+	 * camera where it is. No-op on the disabled panel.
 	 *
 	 * No separate non-committal hover preview (`previewRoute`) is offered — click-to-select via this one method is
 	 * enough for the live consumer; add `previewRoute(index | undefined)` (same effect, no fit) here and on the
 	 * disabled panel if a later ticket wants hover highlighting.
 	 */
-	isolateRoute(index: number | undefined): void
+	isolateRoute(routeIndex: number | undefined): void
 	/**
 	 * The read-only `window.__tsv` **body** at the current frame (the overlay the renderer last drew, read back —
 	 * never a re-paint; see `replay/tsv-readout.ts`), or `undefined` on the disabled panel / before the first frame
@@ -470,6 +489,8 @@ export function mountDisabledReplayControls(
 		setPalette(): void {},
 		clearPinned(): void {},
 		pinEntity(): void {},
+		pinTally(): void {},
+		seekTo(): void {},
 		togglePlay(): void {},
 		stepForward(): void {},
 		stepBack(): void {},
@@ -1852,6 +1873,40 @@ export function mountReplayControls(params: {
 		pinEntity(entity: number): void {
 			setPinned({ kind: 'entity', entity })
 		},
+		pinTally(index: number): void {
+			setPinned({ kind: 'tally', tally: index })
+		},
+		seekTo(target: SeekTarget): void {
+			switch (target.kind) {
+				case 'start': {
+					pauseAndSeek(bounds.min)
+					break
+				}
+				case 'end': {
+					pauseAndSeek(bounds.max)
+					break
+				}
+				case 'event': {
+					const count = selectedEventTimes.length
+					if (count === 0) {
+						break // no events to seek to (a sessionless/degenerate trace) — leave the head where it is.
+					}
+					const clamped = Math.min(Math.max(target.index, 0), count - 1)
+					pauseAndSeek(selectedEventTimes[clamped])
+					break
+				}
+				case 'phase': {
+					if (selectedBoundaries === undefined) {
+						break
+					}
+					const time = phaseBoundaryTime(selectedBoundaries, target.name)
+					if (time !== undefined) {
+						pauseAndSeek(time) // a stage absent in this trace (promise/vote/settle) → no boundary time → no-op.
+					}
+					break
+				}
+			}
+		},
 		togglePlay,
 		stepForward: stepForwardOne,
 		stepBack: stepBackOne,
@@ -1878,16 +1933,37 @@ export function mountReplayControls(params: {
 			// count ENTITIES passing the filter, ignoring Focus — so the chip reads "entities shown / entities total".
 			return applyFilter({ entities: filterEntities, tallies: filterTallies, criteria })
 		},
-		isolateRoute(index: number | undefined): void {
-			// Only the overlay reflects the isolated route (`currentIsolate()` feeds the paint); the step panel does
-			// not, so — unlike `toggleLiftIsolate` — there is no step active-state class to force-repaint here.
-			isolatedRoute = index
-			renderFrame()
-			// Selecting a route auto-fits to it (mirrors `toggleLiftIsolate`'s select behaviour); clearing it leaves
-			// the camera where it is.
-			if (index !== undefined) {
-				view.fitToNodes(touchedNodeKeys())
+		isolateRoute(routeIndex: number | undefined): void {
+			// Clearing drops BOTH isolate drivers: the discovery per-plan index AND the loaded-trace lift fallback's
+			// `manualIsolate` flag. `manualIsolate` feeds the step-3 "Isolate" active class, so force a step repaint.
+			if (routeIndex === undefined) {
+				isolatedRoute = undefined
+				if (manualIsolate) {
+					manualIsolate = false
+					lastStepSignature = ''
+				}
+				renderFrame()
+				return
 			}
+			// On a LOADED trace there is no discovery `routeSource`, and the only route drawable precisely is the
+			// settled lift's chosen route (index 0 — `currentIsolate()`'s lift branch / `liftIsolate`, design.md §
+			// Found routes). Fall back to the lift isolate by setting `manualIsolate` (which `currentIsolate()` reads
+			// via `isPathIsolated`) and force the step-3 "Isolate" active class to repaint — the only overlay-driving
+			// path that also moves the step panel, so unlike the discovery branch it needs the signature reset. A
+			// LIVE run (routeSource present) skips this and drives the discovery `isolatedRoute` branch as before;
+			// `routeIndex > 0` on a loaded trace lands in the discovery branch too but `currentIsolate()` finds no
+			// route source and returns undefined ⇒ a no-op (the shell adds the banner notice for B/C).
+			if (routeSource === undefined && routeIndex === 0 && index.liftFor(selected) !== undefined) {
+				manualIsolate = true
+				lastStepSignature = ''
+			} else {
+				// The discovery branch: only the overlay reflects it (no step active-state class to force here).
+				isolatedRoute = routeIndex
+			}
+			renderFrame()
+			// Selecting a route auto-fits to it (mirrors `toggleLiftIsolate`'s select behaviour); clearing it (handled
+			// above) leaves the camera where it is.
+			view.fitToNodes(touchedNodeKeys())
 		},
 		snapshot(): TsvReadoutBody | undefined {
 			// No frame drawn yet ⇒ nothing to read back (the shell then reports mode `'none'`).
@@ -2018,6 +2094,29 @@ function entityOfEvent(event: TraceEvent, resolver: LiftResolver | undefined): n
 	}
 	const id = entityId(event.nodeId)
 	return Number.isNaN(id) ? undefined : id
+}
+
+/**
+ * The boundary time for a named phase (the `at=<phase>` URL hook), or `undefined` when that stage is absent in this
+ * trace. The names map 1:1 onto {@link PhaseBoundaries}: search → searchStart, promise → promiseStart, vote →
+ * voteStart, settle → settleTime (`core/phases.ts`). An absent stage (a no-path run past search, a stalled lift past
+ * promise) yields `undefined`, so `seekTo` no-ops rather than fabricating a time.
+ */
+function phaseBoundaryTime(boundaries: PhaseBoundaries, name: PhaseName): number | undefined {
+	switch (name) {
+		case 'search': {
+			return boundaries.searchStart
+		}
+		case 'promise': {
+			return boundaries.promiseStart
+		}
+		case 'vote': {
+			return boundaries.voteStart
+		}
+		case 'settle': {
+			return boundaries.settleTime
+		}
+	}
 }
 
 /** Fill the segmented-background host behind the scrub with one positioned, labelled div per present phase. */

@@ -1147,6 +1147,44 @@ The pure body builder is `replay/tsv-readout.ts` (jest-tested, no DOM); the repl
 (`replay/controls.ts`) stashes the exact overlay + legend rows it drew each frame and builds the body on demand in
 `snapshot()`; the shell (`app/shell.ts`) wraps it with `version`/`mode` behind the getter.
 
+### URL parameters — drive a state without clicking the canvas
+
+The same canvas-is-not-DOM problem means an agent cannot *reach* a state by clicking a node. So the viewer reads a
+set of optional URL query parameters **once at mount** and applies them **after** a trace is loaded, to jump to a
+state the UI can already reach by click. They change nothing a human user sees; they are shortcuts, not new
+behaviour. Each parameter is independent and optional:
+
+| param | values | effect |
+|---|---|---|
+| `sample` | `commit` \| `void` \| `no-path` \| `large` | load that bundled sample |
+| `at` | `start` \| `end` \| `<eventIndex>` \| `<phase name>` | seek the replay head: bounds start/end, the selected session's event time at that index (clamped), or the named phase boundary |
+| `select` | `<path letter>` \| `entity:<id>` \| `tally:<id>` | path letter `A`→route index 0, `B`→1 (isolate that found route); `entity:` pins the entity (= a node click); `tally:` pins the tally |
+| `focus` | `off` \| `payment` \| `path` \| `n1` \| `n2` \| `n3` | set the Focus mode (`n1`/`n2`/`n3` → Neighbourhood 1/2/3 hops) and reflect it in the toolbar |
+| `lens` | `<x>,<y>,<mag>` | show the magnifying lens at container px `(x, y)` with that magnification (radius = the default) |
+
+`service=ws://…` is **not** one of them here: `live/service-client.ts` reads `?service=` itself (`resolveServiceUrl`),
+so the parser leaves it out entirely and never reports it. Phase names map to `core/phases.ts`'s boundaries:
+`search`→`searchStart`, `promise`→`promiseStart`, `vote`→`voteStart`, `settle`→`settleTime`.
+
+The parser is pure and core-tier (`core/view-params.ts`, jest-tested): a query string in, a typed `ViewParams` out,
+never a throw. An unknown or unparsable value (`at=bogus`, `focus=n9`, `select=weird`, `lens=1,2`) is **skipped** and
+recorded as one human sentence in `notices`; the shell shows the notices in its load banner. `sample` validity is
+checked in the shell (the parser does not know the bundled set).
+
+**Applied after load, or held for the first trace opened manually.** The shell parses the URL at mount and holds the
+result as a one-shot. A `?sample=` drives the initial load; the params are then applied at the tail of the load
+(order: `at` → `focus` → `select` → `lens`). With **no** `?sample=`, the held params wait and apply to the first
+trace the developer opens by hand — so `?focus=payment&select=entity:6` (no sample) still takes effect on a manual
+open. Because a successful load clears the banner, the parse-time notices (plus any raised while applying — a
+lens that cannot show, a recorded-trace path letter past A) are re-shown once the params are applied, so they survive.
+
+**The loaded-trace path-letter limitation.** On a recorded trace the only found route whose shape the format carries
+is the settled lift's chosen route (see § Found routes and `trace found-route paths gap`). So `select=A` (route index
+0) isolates it — via `isolateRoute`'s loaded-trace fallback, which drives the lift isolate (the `manualIsolate` flag)
+rather than the dormant discovery route source — while `select=B`/`C`/… finds no reconstructable route and is a no-op
+plus a banner notice. On a **live** run every found route is drawable, so no letter is special. The shell's
+`liveMount` flag draws the distinction.
+
 ## Testing
 
 - Jest over the headless modules — `src/core/**` (`trace-index`, `deanonymise`, `timeline`, `steps`, `hops`, `legend`, `sweep-data`),
