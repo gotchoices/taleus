@@ -20,6 +20,7 @@
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import type { CommandResult } from 'tallysim'
 import { z } from 'zod'
 import { capacityDistributionSchema, faultKindSchema, faultTargetSchema, serializedNetworkSchema } from './schemas.js'
 import { serverVersion } from './versions.js'
@@ -28,6 +29,31 @@ import type { WorldHost } from './world-host.js'
 /** Wrap a JSON-serialisable payload as a one-block text tool result (explicit return type so `type:'text'` stays literal). */
 function jsonResult(payload: unknown): CallToolResult {
 	return { content: [{ type: 'text', text: JSON.stringify(payload) }] }
+}
+
+/**
+ * `discover`, then (unless `play` is explicitly `false`, or discovery failed) a follow-up `run` through the
+ * **same** host so both dispatch in `seq` order and a watching viewer sees the discover frame then the events it
+ * just recorded. The returned result is `discovered`'s own payload with `run`'s cursor merged in, so the agent
+ * still sees `discovered` alongside where playback landed.
+ */
+async function discoverAndPlay(host: WorldHost, play: boolean | undefined): Promise<CommandResult> {
+	const discovered = await host.dispatch({ cmd: 'discover' }, 'agent')
+	if (play === false || !discovered.ok) {
+		return discovered
+	}
+	const ran = await host.dispatch({ cmd: 'run' }, 'agent')
+	return { ...discovered, cursor: ran.cursor }
+}
+
+/** Same convenience as {@link discoverAndPlay}, for `proceed` — plays the newly-appended settlement events. */
+async function proceedAndPlay(host: WorldHost, planIndex: number | undefined, play: boolean | undefined): Promise<CommandResult> {
+	const settled = await host.dispatch({ cmd: 'proceed', planIndex }, 'agent')
+	if (play === false || !settled.ok) {
+		return settled
+	}
+	const ran = await host.dispatch({ cmd: 'run' }, 'agent')
+	return { ...settled, cursor: ran.cursor }
 }
 
 /**
@@ -91,8 +117,13 @@ export function buildMcpServer(host: WorldHost, version: string = serverVersion(
 
 	server.registerTool(
 		'discover',
-		{ description: 'Run route discovery on the current payment attempt, recording its trace. Returns whether a route was found and how many plans.' },
-		async () => jsonResult(await host.dispatch({ cmd: 'discover' }, 'agent')),
+		{
+			description:
+				'Run route discovery on the current payment attempt, recording its trace. Returns whether a route was found and how many plans. ' +
+				'By default also plays the recorded trace to the end (so a watching viewer sees the search animate) — pass play:false to hold the cursor and step/run manually.',
+			inputSchema: { play: z.boolean().optional() },
+		},
+		async ({ play }) => jsonResult(await discoverAndPlay(host, play)),
 	)
 
 	server.registerTool(
@@ -105,10 +136,11 @@ export function buildMcpServer(host: WorldHost, version: string = serverVersion(
 		'proceed',
 		{
 			description:
-				'Settle a discovered plan, booking the commit into the ledgers. Omit planIndex to settle the policy default (the shortest plan); pass a planIndex (from list_plans) to settle a specific route.',
-			inputSchema: { planIndex: z.number().optional() },
+				'Settle a discovered plan, booking the commit into the ledgers. Omit planIndex to settle the policy default (the shortest plan); pass a planIndex (from list_plans) to settle a specific route. ' +
+				'By default also plays the newly-recorded settlement events to the end (so a watching viewer sees them animate) — pass play:false to hold the cursor and step/run manually.',
+			inputSchema: { planIndex: z.number().optional(), play: z.boolean().optional() },
 		},
-		async ({ planIndex }) => jsonResult(await host.dispatch({ cmd: 'proceed', planIndex }, 'agent')),
+		async ({ planIndex, play }) => jsonResult(await proceedAndPlay(host, planIndex, play)),
 	)
 
 	// ── read / replay ───────────────────────────────────────────────────────────────────────────────────────

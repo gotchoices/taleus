@@ -56,9 +56,9 @@ snake_case tool names map to the camelCase `World` command discriminants. All to
 | `generate` | generate a network from a seeded generator (`generator`, `params`, `capacity`, `seed`) and install it |
 | `load` | install a pre-built network — inline `network`, or a `path` to a serialised-network file (within the root) |
 | `start_payment` | start one attempt (`from`, `to`, `amount`, `depth`, optional `shape: linear\|circular`) |
-| `discover` | run route discovery on the current attempt; returns `{ found, planCount }` |
+| `discover` | run route discovery on the current attempt; returns `{ found, planCount }`. Also plays the recorded trace to the end (`play: false` to hold the cursor) |
 | `list_plans` | the found plans (path / terms / capacity / hops / voters), in discovery order |
-| `proceed` | settle a plan (omit `planIndex` ⇒ the shortest-plan default; or pass one from `list_plans`) |
+| `proceed` | settle a plan (omit `planIndex` ⇒ the shortest-plan default; or pass one from `list_plans`). Also plays the newly-recorded settle events to the end (`play: false` to hold the cursor) |
 | `step` | advance the recorded-trace playback cursor by `event` or `phase` |
 | `run` | advance the cursor to the end of the recorded trace |
 | `query` | read end-of-run state: `entity`/`tally` (needs `id`), `payment`, `metrics`, `network` (the installed serialised network, absent before any generate/load) |

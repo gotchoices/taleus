@@ -261,4 +261,91 @@ describe('MCP tool surface (in-memory)', () => {
 		expect(escaped.seq).toBe(-1)
 		expect(escaped.error).toMatch(/escapes the configured root/i)
 	})
+
+	describe('discover/proceed auto-play', () => {
+		/** Collect every `run`-cmd applied frame the host emits for the life of `client`'s host. */
+		function collectRunFrames(host: WorldHost): CommandResult[] {
+			const frames: CommandResult[] = []
+			host.onChange((result) => {
+				if (result.cmd === 'run') {
+					frames.push(result)
+				}
+			})
+			return frames
+		}
+
+		it('discover with default play advances the cursor to the end and broadcasts a run frame with the crossed events', async () => {
+			const host = makeHost()
+			const runFrames = collectRunFrames(host)
+			const client = await connect(host)
+			await call(client, 'load', { network: diamond() })
+			await call(client, 'start_payment', { from: 0, to: 3, amount: 10, depth: 4 })
+
+			const discovered = (await call(client, 'discover')) as CommandResult
+			expect(discovered.discovered?.found).toBe(true)
+			expect(discovered.cursor?.position).toBe(discovered.cursor?.total)
+			expect(discovered.cursor?.total).toBeGreaterThan(0)
+
+			expect(runFrames).toHaveLength(1)
+			expect(runFrames[0].cursor?.crossed.length).toBeGreaterThan(0)
+		})
+
+		it('discover with play:false leaves the cursor at 0 and emits no run frame', async () => {
+			const host = makeHost()
+			const runFrames = collectRunFrames(host)
+			const client = await connect(host)
+			await call(client, 'load', { network: diamond() })
+			await call(client, 'start_payment', { from: 0, to: 3, amount: 10, depth: 4 })
+
+			const discovered = (await call(client, 'discover', { play: false })) as CommandResult
+			expect(discovered.discovered?.found).toBe(true)
+			expect(discovered.cursor).toBeUndefined()
+			expect(runFrames).toHaveLength(0)
+		})
+
+		it('a failing discover does not issue the follow-up run', async () => {
+			const host = makeHost()
+			const runFrames = collectRunFrames(host)
+			const client = await connect(host)
+			// No generate/load/startPayment yet: discover fails ("no payment to discover").
+			const discovered = (await call(client, 'discover')) as CommandResult
+			expect(discovered.ok).toBe(false)
+			expect(runFrames).toHaveLength(0)
+		})
+
+		it('proceed with default play plays the newly-appended settle events past discovery\'s end', async () => {
+			const host = makeHost()
+			const runFrames = collectRunFrames(host)
+			const client = await connect(host)
+			await call(client, 'load', { network: diamond() })
+			await call(client, 'start_payment', { from: 0, to: 3, amount: 10, depth: 4 })
+			const discovered = (await call(client, 'discover')) as CommandResult
+			const discoveryEnd = discovered.cursor?.total ?? 0
+			expect(runFrames).toHaveLength(1)
+
+			const settled = (await call(client, 'proceed')) as CommandResult
+			expect(settled.settled?.outcome).toBe('commit')
+			expect(settled.cursor?.position).toBe(settled.cursor?.total)
+			expect(settled.cursor?.total).toBeGreaterThan(discoveryEnd)
+
+			// Second run frame carries only the newly-appended settle events (not discovery's, already played).
+			expect(runFrames).toHaveLength(2)
+			expect(runFrames[1].cursor?.crossed.length).toBeGreaterThan(0)
+		})
+
+		it('proceed with play:false leaves the cursor at discovery\'s end and emits no further run frame', async () => {
+			const host = makeHost()
+			const runFrames = collectRunFrames(host)
+			const client = await connect(host)
+			await call(client, 'load', { network: diamond() })
+			await call(client, 'start_payment', { from: 0, to: 3, amount: 10, depth: 4 })
+			await call(client, 'discover')
+			expect(runFrames).toHaveLength(1)
+
+			const settled = (await call(client, 'proceed', { play: false })) as CommandResult
+			expect(settled.settled?.outcome).toBe('commit')
+			expect(settled.cursor).toBeUndefined()
+			expect(runFrames).toHaveLength(1)
+		})
+	})
 })

@@ -1786,7 +1786,13 @@ The command set is driven by **three clients**, all sharing the one `World` voca
 commands):
 
 - **the agent, over MCP** — the `tallysim-server` package exposes one MCP tool per command over stdio, tagging
-  the issuer `'agent'`. This is how an AI agent drives the simulator one tool call at a time.
+  the issuer `'agent'`. This is how an AI agent drives the simulator one tool call at a time. The `discover` and
+  `proceed` tools add an MCP-only ergonomic default on top of the unchanged core semantics: `play` (default
+  `true`) dispatches a follow-up `run` through the same host right after the command succeeds, so a watching
+  viewer sees the just-recorded (or just-appended) events animate without the agent having to remember a
+  separate `run` call; `play: false` holds the cursor, for an agent that wants to `step` through slowly. The CLI
+  and the websocket viewer keep issuing `discover`/`proceed`/`run` as separate explicit commands — the core
+  `World` command set itself is unchanged.
 - **the CLI** (`src/cli/world.ts`) — drives one `World` through a command **script** (a JSON array of commands,
   or NDJSON), tagging every command `'cli'`. It is the host for its own disk (it reads a `load { path }`'s file
   and writes each `save`'s bytes, with the host's `trace-seq<n>.ndjson` / `metrics-seq<n>.json` naming) and

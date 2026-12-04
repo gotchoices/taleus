@@ -264,12 +264,14 @@ describe('websocket transport over one shared WorldHost', () => {
 		await viewer.waitFor(hasSnapshot)
 
 		// The agent drives setup + discovery over MCP (issuer 'agent'); the viewer sees each in its broadcast.
+		// `discover`'s default auto-play (9.65) dispatches a follow-up `run` through the same host, so the viewer
+		// sees a fourth applied frame for it, also tagged 'agent'.
 		expect(((await callTool(agent, 'load', { network: diamond() })) as CommandResult).ok).toBe(true)
 		await callTool(agent, 'start_payment', { from: 0, to: 3, amount: 10, depth: 4 })
 		expect(((await callTool(agent, 'discover')) as CommandResult).discovered?.found).toBe(true)
-		await viewer.waitFor((f) => applied(f).length >= 3)
-		expect(applied(viewer.frames).map((frame) => frame.result.issuer)).toEqual(['agent', 'agent', 'agent'])
-		expect(applied(viewer.frames).map((frame) => frame.result.cmd)).toEqual(['load', 'startPayment', 'discover'])
+		await viewer.waitFor((f) => applied(f).length >= 4)
+		expect(applied(viewer.frames).map((frame) => frame.result.issuer)).toEqual(['agent', 'agent', 'agent', 'agent'])
+		expect(applied(viewer.frames).map((frame) => frame.result.cmd)).toEqual(['load', 'startPayment', 'discover', 'run'])
 
 		// The viewer drives `proceed` (issuer 'viewer'); an MCP query reflects the committed attempt on the same world.
 		viewer.send({ type: 'command', command: { cmd: 'proceed' } })
