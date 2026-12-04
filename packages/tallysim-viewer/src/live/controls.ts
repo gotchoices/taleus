@@ -48,7 +48,7 @@ import {
 	type TraceQueryEntry,
 } from 'tallysim'
 import { buildNetworkSource, entityKindOf, rebuildCommand, type GeneratorId, type LiveRunParams } from './build-scenario.js'
-import { createServiceClient, DEFAULT_SERVICE_PORT, type ConnectionState, type ServiceClient } from './service-client.js'
+import { createServiceClient, DEFAULT_SERVICE_PORT, SERVICE_SOCKET_ERROR, type ConnectionState, type ServiceClient } from './service-client.js'
 import { activityLine, createServiceSession, reconstructNetworkText, reconstructTraceText, type ServiceSession, type ServiceSessionState } from './service-session.js'
 import type { TraceIndex } from '../core/trace-index.js'
 import type { Deanonymiser } from '../core/deanonymise.js'
@@ -683,7 +683,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 			onApplied: (result) => session?.receiveApplied(result),
 			// The transport's generic drop/error ("service socket error") is uninformative on its own — show the same
 			// actionable hint the connection light's tooltip carries instead of the raw wire message.
-			onError: (error) => session?.receiveError(error === 'service socket error' ? SERVICE_DOWN_HINT : error),
+			onError: (error) => session?.receiveError(error === SERVICE_SOCKET_ERROR ? SERVICE_DOWN_HINT : error),
 			onState: (state) => {
 				session?.setConnection(state)
 				liveHost.setConnection(state, connectionHint(state))

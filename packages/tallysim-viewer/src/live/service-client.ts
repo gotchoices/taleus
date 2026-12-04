@@ -62,6 +62,13 @@ export const DEFAULT_SERVICE_PORT = 8787
 /** The `localStorage` key an operator may set to override the resolved service URL (dev convenience). */
 export const SERVICE_URL_KEY = 'tallysim-viewer:service-url'
 
+/**
+ * The generic `onError` string fired on a transport-level socket error (see {@link createServiceClient}'s
+ * `ws.onerror`). Consumers key off it by equality to swap in an actionable hint, so it is a shared constant
+ * rather than a bare literal duplicated across the module boundary.
+ */
+export const SERVICE_SOCKET_ERROR = 'service socket error'
+
 /** The retry interval (ms) between reconnect attempts after an unexpected drop. Retried indefinitely. */
 const RECONNECT_INTERVAL_MS = 3000
 
@@ -219,7 +226,7 @@ export function createServiceClient(callbacks: ServiceClientCallbacks, url: stri
 		}
 		ws.onerror = (): void => {
 			// `onerror` is always followed by `onclose`; surface it but let `onclose` own the state transition.
-			callbacks.onError?.('service socket error')
+			callbacks.onError?.(SERVICE_SOCKET_ERROR)
 		}
 		ws.onclose = (): void => {
 			socket = undefined
