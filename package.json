@@ -16,13 +16,17 @@
 		"build": "yarn workspaces foreach --all --topological run build",
 		"test": "yarn workspaces foreach --all run test",
 		"lint": "yarn workspaces foreach --all run lint",
-		"contracts:serve": "contracts/draft.sh serve . --editor --watch"
+		"contracts:serve": "contracts/draft.sh serve . --editor --watch",
+		"sim:server": "yarn workspaces foreach --recursive --topological --from tallysim-server run build && yarn workspace tallysim-server run sim",
+		"sim:viewer": "yarn workspaces foreach --recursive --topological --from tallysim-viewer --exclude tallysim-viewer run build && yarn workspace tallysim-viewer run dev",
+		"sim": "concurrently --names server,viewer --prefix-colors blue,green \"yarn sim:server\" \"yarn sim:viewer\""
 	},
 	"devDependencies": {
 		"@eslint/js": "10.0.1",
 		"@stroc/cli": "^0.3.0",
 		"@types/jest": "30.0.0",
 		"@types/node": "26.1.1",
+		"concurrently": "^10.1.0",
 		"cross-env": "7.0.3",
 		"eslint": "10.7.0",
 		"globals": "17.7.0",

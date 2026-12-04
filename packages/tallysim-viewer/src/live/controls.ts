@@ -321,7 +321,7 @@ function readOptionalNum(input: HTMLInputElement): number | undefined {
  * {@link LiveControls} the shell uses to connect, invalidate (on a file/sample load), and tear down.
  */
 export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): LiveControls {
-	const SERVICE_DOWN_HINT = `The simulation service is not connected. Start it with: tallysim-server --ws-port ${DEFAULT_SERVICE_PORT}`
+	const SERVICE_DOWN_HINT = `Simulation service not running at ws://localhost:${DEFAULT_SERVICE_PORT}. Start it with \`yarn sim:server\` (or \`yarn sim\` for both).`
 
 	// ── Service + run state ──
 	let client: ServiceClient | undefined
@@ -681,7 +681,9 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 				snapshotIncoming = false
 			},
 			onApplied: (result) => session?.receiveApplied(result),
-			onError: (error) => session?.receiveError(error),
+			// The transport's generic drop/error ("service socket error") is uninformative on its own — show the same
+			// actionable hint the connection light's tooltip carries instead of the raw wire message.
+			onError: (error) => session?.receiveError(error === 'service socket error' ? SERVICE_DOWN_HINT : error),
 			onState: (state) => {
 				session?.setConnection(state)
 				liveHost.setConnection(state, connectionHint(state))

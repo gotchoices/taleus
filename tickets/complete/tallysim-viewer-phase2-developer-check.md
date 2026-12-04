@@ -12,12 +12,12 @@ running alongside the viewer, so the agent starts that first; the rest is a few 
 10 minutes.
 
 **Before you start — the agent starts the service.** The live tier talks to a running `tallysim-server`. The
-agent runs `tallysim-server --ws-port 8787` in a terminal and leaves it running (8787 is the viewer's default
+agent runs `yarn sim:server` in a terminal and leaves it running (8787 is the viewer's default
 port — a different port needs the viewer opened with `?service=ws://host:port` on the URL, or a
 `tallysim-viewer:service-url` value set in the browser's localStorage). Keep that terminal open for the whole
 check.
 
-Run the viewer: in a second terminal, `yarn workspace tallysim-viewer dev`, then open the address it prints.
+Run the viewer: in a second terminal, `yarn sim:viewer` (or `yarn sim` for both at once), then open the address it prints.
 
 1. On the start card, press **Build a network and pay**. → The top-bar connection light goes live (green) and a
    build form appears on the left (generator, capacity, payment fields). If the light is not live, the service is

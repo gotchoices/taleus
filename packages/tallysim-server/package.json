@@ -23,6 +23,7 @@
 	"scripts": {
 		"build": "tsc -p tsconfig.build.json",
 		"start": "node dist/bin.js",
+		"sim": "node dist/bin.js --ws-port 8787 --no-stdio",
 		"test": "cross-env NODE_OPTIONS=--experimental-vm-modules jest",
 		"lint": "eslint ./src"
 	},

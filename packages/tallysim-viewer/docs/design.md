@@ -798,15 +798,16 @@ each plan's link-nonce path directly.
 |---|---|---|
 | `build-scenario.ts` | Pure form-values → `SimScenario` + `QuerySpec` translation (the nominal single-query workload, the fixed run seed). | jest |
 | `controls.ts` | The panel (the form + the generate → pick → search → paths → proceed → settle flow, driven **through the simulation service** via the `service-client`/`service-session` adapter). Also renders the **Activity** strip — the adapter's issuer-tagged `activity` as "you / agent / cli" command lines in `seq` order (`activityLine` from `service-session.ts`) — and wires Save ▸ Output / Save ▸ Network off the derived state. Browser-only. | build + manual |
-| `service-client.ts` | Thin browser `WebSocket` wrapper over the `tallysim-server` frame protocol: connect/send/close, a `disconnected→connecting→connected` state machine, one reconnect, and the `?service=`/`localStorage`/default URL resolution (`DEFAULT_SERVICE_PORT`). | build + manual |
+| `service-client.ts` | Thin browser `WebSocket` wrapper over the `tallysim-server` frame protocol: connect/send/close, a `disconnected→connecting→connected` state machine, an indefinite reconnect retry on an unexpected drop, and the `?service=`/`localStorage`/default URL resolution (`DEFAULT_SERVICE_PORT`). | jest (reconnect loop) + build + manual |
 | `service-session.ts` | The pure live-service adapter: hold the network, mint the trace header/index lazily from the first streamed event's session code, stream events into the index, build the found-route source, and expose issuer-tagged derived UI state. | jest |
 
 ### The live simulation service (`service-client.ts` / `service-session.ts`)
 
-A second live source attaches the viewer to a running **simulation service** (`tallysim-server --ws-port <n>`)
-instead of an in-page worker: one websocket, a one-shot `WorldSnapshot` to render the current state, then an
-ordered stream of applied commands (every client's — an agent, the CLI, or this viewer, in strict `seq` order).
-`service-client.ts` owns the wire (frame parse, connection state, reconnect); `service-session.ts` is the pure,
+A second live source attaches the viewer to a running **simulation service** (`yarn sim:server`, or
+`tallysim-server --ws-port <n>` directly) instead of an in-page worker: one websocket, a one-shot `WorldSnapshot`
+to render the current state, then an ordered stream of applied commands (every client's — an agent, the CLI, or
+this viewer, in strict `seq` order). `service-client.ts` owns the wire (frame parse, connection state, an
+indefinite reconnect retry while the service is down); `service-session.ts` is the pure,
 jest-tested adapter that maps those frames onto the same `trace-index → timeline → deanon → routeSource` pipeline
 a loaded trace feeds. The panel (`controls.ts`) drives the build→pay flow off this derived state — see § The
 build→pay flow through the service.
@@ -848,8 +849,11 @@ not its ids ("search 4 → 27") — carrying from/to and the fault target/kind t
 
 **Service URL.** No port is baked in (`--ws-port` is operator-chosen), so the target resolves in order: a
 `?service=ws://host:port` query param, else a `localStorage` override (`tallysim-viewer:service-url`), else
-`ws://localhost:8787` (`DEFAULT_SERVICE_PORT`). A live run therefore needs `tallysim-server --ws-port 8787`
-running; with no service the viewer stays replay-only (open a saved output).
+`ws://localhost:8787` (`DEFAULT_SERVICE_PORT`). A live run therefore needs the service running on that port —
+`yarn sim:server` (or `yarn sim` to also start the viewer's `yarn sim:viewer` dev server) from the repo root; with
+no service the viewer stays replay-only (open a saved output) and the build panel/connection light name the exact
+command to start it, retrying the connection every few seconds and going live on its own once the service
+appears — no page reload needed.
 
 **The session-code gap.** The service protocol carries the trace's session code on no metadata frame — only on a
 streamed `TraceEvent` — so the header + index are minted lazily on the first event-bearing `applied`. A degenerate

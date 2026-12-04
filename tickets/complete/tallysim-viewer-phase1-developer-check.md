@@ -9,7 +9,7 @@ parts have only ever been machine-built, never watched by a person. Agents are h
 look. The agent has already generated and bundled the sample payments, so this is a few clicks and a look —
 about 5 minutes.
 
-Run it: in a terminal, `yarn workspace tallysim-viewer dev`, then open the address it prints.
+Run it: in a terminal, `yarn sim:viewer`, then open the address it prints.
 
 1. The page shows three cards. Press **Watch a sample payment**. → A 30-entity network appears and, over about
    20 seconds, the payment **visibly unfolds**: the route colour spreads out hop by hop (teal, then green) and

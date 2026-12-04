@@ -2,7 +2,7 @@
 
 What the viewer looks like and how a person drives it. It serves the [TallySim functional spec](../../tallysim/docs/spec.md); how the viewer is built is in [design.md](design.md). Outstanding work lives in tickets; § Change list says how the current code maps onto this design.
 
-> **Live runs need the simulation service** ([functional spec § Control](../../tallysim/docs/spec.md#control)): the viewer connects to it for anything live and sends the user's actions as service commands; with no service it opens saved outputs for replay only. Because the service reads files from disk, a population file may name separate profile files. Agent and user may drive the same world; each event-log line names who issued it ("agent: entity 12 offline"), and the top bar shows the connection. Phases that run anything live (2 onward) depend on the service.
+> **Live runs need the simulation service** ([functional spec § Control](../../tallysim/docs/spec.md#control)): the viewer connects to it for anything live and sends the user's actions as service commands; with no service it opens saved outputs for replay only. Start the service with `yarn sim:server` (or `yarn sim` to start it and the viewer together); until it's reachable, the build panel and the connection light's tooltip say so and name that command. The viewer retries the connection every few seconds and goes live on its own, with no reload, once the service appears. Because the service reads files from disk, a population file may name separate profile files. Agent and user may drive the same world; each event-log line names who issued it ("agent: entity 12 offline"), and the top bar shows the connection. Phases that run anything live (2 onward) depend on the service.
 
 ## Who and why
 
@@ -503,7 +503,7 @@ Backlog `feat-tallysim-viewer-3d`, as a toggle; 2D stays default.
 
 ## Phase 1 acceptance checklist (developer)
 
-Agents prepare the samples first. Run `yarn workspace tallysim-viewer dev`, open the printed address.
+Agents prepare the samples first. Run `yarn sim:viewer`, open the printed address.
 
 1. Page shows three cards. Press **Watch a sample payment**. See: a 30-entity network with the committed route *spreading* over ~20 s (teal→green) and "Committed…".
 2. Look bottom-left. See: a legend whose rows change from hop colours to promised/committed as the payment plays.

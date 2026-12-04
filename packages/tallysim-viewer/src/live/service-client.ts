@@ -16,9 +16,10 @@
  * reset of the session's derived state — see {@link ServiceSession}.
  *
  * ── Connection state machine ─────────────────────────────────────────────────────────────────────────────────
- * `disconnected → connecting → connected → disconnected`. The UI top-bar indicator (8.43) reads {@link state}. A
- * single automatic reconnect-with-backoff is attempted on an unexpected drop — enough for a dev tool; a manual
- * {@link close} is final (no reconnect).
+ * `disconnected → connecting → connected → disconnected`. The UI top-bar indicator (8.43) reads {@link state}. An
+ * unexpected drop retries the connection automatically every {@link RECONNECT_INTERVAL_MS}, indefinitely, so the
+ * viewer goes live on its own once `tallysim-server` appears — no page reload. A manual {@link close} is final
+ * (no reconnect).
  *
  * ── Service URL ──────────────────────────────────────────────────────────────────────────────────────────────
  * The server port is operator-chosen (`--ws-port <n>`, nothing is baked in), so the viewer resolves its target in
@@ -61,8 +62,8 @@ export const DEFAULT_SERVICE_PORT = 8787
 /** The `localStorage` key an operator may set to override the resolved service URL (dev convenience). */
 export const SERVICE_URL_KEY = 'tallysim-viewer:service-url'
 
-/** The one automatic reconnect's backoff (ms) after an unexpected drop. One attempt is enough for a dev tool. */
-const RECONNECT_BACKOFF_MS = 1000
+/** The retry interval (ms) between reconnect attempts after an unexpected drop. Retried indefinitely. */
+const RECONNECT_INTERVAL_MS = 3000
 
 /** The typed callbacks a {@link ServiceClient} fires; all optional, none ever receives a thrown parse error. */
 export interface ServiceClientCallbacks {
@@ -144,8 +145,6 @@ function parseServerFrame(value: unknown): ServerFrame | undefined {
 export function createServiceClient(callbacks: ServiceClientCallbacks, url: string = resolveServiceUrl()): ServiceClient {
 	let socket: WebSocket | undefined
 	let connectionState: ConnectionState = 'disconnected'
-	/** `true` once the single automatic reconnect has been used (reset on a clean open). */
-	let reconnectUsed = false
 	/** `true` after a manual {@link close}: suppress the automatic reconnect for good. */
 	let closedByUser = false
 	let reconnectTimer: ReturnType<typeof setTimeout> | undefined
@@ -212,7 +211,6 @@ export function createServiceClient(callbacks: ServiceClientCallbacks, url: stri
 		}
 		socket = ws
 		ws.onopen = (): void => {
-			reconnectUsed = false
 			setState('connected')
 			callbacks.onOpen?.()
 		}
@@ -227,14 +225,14 @@ export function createServiceClient(callbacks: ServiceClientCallbacks, url: stri
 			socket = undefined
 			setState('disconnected')
 			callbacks.onClose?.()
-			// One automatic reconnect after an UNEXPECTED drop (not a manual close). A reconnect yields a fresh
-			// snapshot, which the session treats as a full reset of derived state.
-			if (!closedByUser && !reconnectUsed) {
-				reconnectUsed = true
+			// Retry indefinitely after an UNEXPECTED drop (not a manual close) — the service may still be down or
+			// not yet started. A reconnect yields a fresh snapshot, which the session treats as a full reset of
+			// derived state.
+			if (!closedByUser) {
 				reconnectTimer = setTimeout(() => {
 					reconnectTimer = undefined
 					connect()
-				}, RECONNECT_BACKOFF_MS)
+				}, RECONNECT_INTERVAL_MS)
 			}
 		}
 	}

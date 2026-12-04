@@ -12,6 +12,10 @@
  * and connect it to stdio. The stdio transport ends the process on stdin EOF (a client's clean close) — and when
  * a ws listener is holding the event loop open, the server's `onclose` closes it too so the process still exits.
  * A SIGTERM/SIGINT handler closes **both** transports for the same clean exit. Omitting `--ws-port` is MCP-only.
+ *
+ * `--no-stdio` (requires `--ws-port`, enforced in `cli-args.ts`) skips the MCP/stdio transport entirely — a bare
+ * terminal run (`yarn sim:server`) has no MCP client on the other end of stdin, so the stdio transport must never
+ * be attached to it; the websocket listener alone then keeps the process alive, and SIGTERM/SIGINT closes it.
  */
 
 import { resolve } from 'node:path'
@@ -42,6 +46,16 @@ async function main(): Promise<void> {
 	// Open the websocket transport first (if requested) so a taken port fails fast at boot with a clear message,
 	// before the MCP stdio transport attaches. Omitting --ws-port keeps the byte-for-byte MCP-only behaviour.
 	const wsHandle = args.wsPort !== undefined ? await buildWsServer(host, { port: args.wsPort }) : undefined
+
+	if (args.noStdio && wsHandle !== undefined) {
+		// ws-only: no MCP server, no stdio transport. The ws listener alone keeps the process alive.
+		const shutdown = (): void => {
+			void wsHandle.close()
+		}
+		process.once('SIGTERM', shutdown)
+		process.once('SIGINT', shutdown)
+		return
+	}
 
 	const server = buildMcpServer(host)
 	const transport = new StdioServerTransport()

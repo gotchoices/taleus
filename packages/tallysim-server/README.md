@@ -13,8 +13,15 @@ serialising dispatch queue.
 
 ## Run it
 
+From the repo root, `yarn sim:server` builds whatever this package needs and starts it ws-only (no MCP/stdio
+client expected in a bare terminal) on the viewer's documented default port — equivalent to
+`tallysim-server --ws-port 8787 --no-stdio`. `yarn sim` also starts the `tallysim-viewer` dev server alongside it,
+labelling each process's output, and Ctrl-C stops both.
+
+To drive it directly (e.g. as an MCP client's command, or with different flags):
+
 ```
-tallysim-server [--root <dir>] [--out <dir>] [--setup <path>] [--ws-port <n>] [--help]
+tallysim-server [--root <dir>] [--out <dir>] [--setup <path>] [--ws-port <n>] [--no-stdio] [--help]
 # or, from this package:
 yarn workspace tallysim-server build && node packages/tallysim-server/dist/bin.js --root ./sandbox
 ```
@@ -32,10 +39,13 @@ yarn workspace tallysim-server build && node packages/tallysim-server/dist/bin.j
   (see "The websocket transport" below). Omitting it is MCP-only (headless). A taken port fails fast at boot;
   `0` binds an ephemeral port (used by the tests). The two transports share one world and one dispatch queue, so
   an agent command and a viewer command can never interleave.
+- `--no-stdio` — never attach the MCP/stdio transport; ws-only. Requires `--ws-port` (otherwise nothing would
+  keep the process listening). For a bare terminal run (`yarn sim:server`) where stdin is not an MCP client, so
+  it must not be read as one.
 
 The process speaks the MCP protocol on stdout; it exits cleanly on stdin EOF (a client's clean close) or on
 SIGTERM/SIGINT (which closes both transports). Point an MCP client (e.g. Claude) at the command and the twelve
-tools below appear.
+tools below appear. With `--no-stdio`, stdin is never touched and SIGTERM/SIGINT closes the websocket listener.
 
 ## The tool surface — one tool per command
 

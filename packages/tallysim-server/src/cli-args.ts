@@ -10,6 +10,9 @@
  * - `--ws-port <n>` — also open a websocket transport on this TCP port (alongside MCP/stdio) so a browser viewer
  *   — or any number of clients — can attach to the one running world live (see `ws-server.ts`). Omitted ⇒
  *   MCP-only (headless). `0` binds an ephemeral port (used by tests).
+ * - `--no-stdio` — never attach the MCP/stdio transport; ws-only. For a bare terminal run (`yarn sim:server`)
+ *   where stdin is not an MCP client, so it must not be read as one. Requires `--ws-port` — otherwise nothing
+ *   would keep the process listening.
  * - `--help` / `-h` — print usage and exit without starting the server.
  */
 
@@ -23,12 +26,14 @@ export interface ServerArgs {
 	setupPath?: string
 	/** The optional websocket port (`--ws-port`); when set, `bin.ts` also opens the websocket transport. */
 	wsPort?: number
+	/** `true` when `--no-stdio` was passed: `bin.ts` never attaches the MCP/stdio transport (ws-only). */
+	noStdio: boolean
 	/** `true` when `--help`/`-h` was passed: print usage and do not start the server. */
 	help: boolean
 }
 
 /** The usage line printed by `--help` and on a parse error. */
-export const USAGE = 'usage: tallysim-server [--root <dir>] [--out <dir>] [--setup <path>] [--ws-port <n>] [--help]'
+export const USAGE = 'usage: tallysim-server [--root <dir>] [--out <dir>] [--setup <path>] [--ws-port <n>] [--no-stdio] [--help]'
 
 /** Take the value following a flag, throwing a clear error when it is missing. */
 function takeValue(flag: string, value: string | undefined): string {
@@ -53,6 +58,7 @@ export function parseServerArgs(argv: string[]): ServerArgs {
 	let outDir: string | undefined
 	let setupPath: string | undefined
 	let wsPort: number | undefined
+	let noStdio = false
 	let help = false
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i]
@@ -73,6 +79,10 @@ export function parseServerArgs(argv: string[]): ServerArgs {
 				wsPort = takePort(arg, argv[++i])
 				break
 			}
+			case '--no-stdio': {
+				noStdio = true
+				break
+			}
 			case '--help':
 			case '-h': {
 				help = true
@@ -83,6 +93,9 @@ export function parseServerArgs(argv: string[]): ServerArgs {
 			}
 		}
 	}
+	if (noStdio && wsPort === undefined) {
+		throw new Error('--no-stdio needs --ws-port (otherwise nothing would keep the server listening)')
+	}
 	const resolvedRoot = root ?? process.cwd()
-	return { root: resolvedRoot, outDir: outDir ?? resolvedRoot, setupPath, wsPort, help }
+	return { root: resolvedRoot, outDir: outDir ?? resolvedRoot, setupPath, wsPort, noStdio, help }
 }

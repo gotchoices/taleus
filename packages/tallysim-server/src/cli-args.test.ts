@@ -18,7 +18,7 @@ describe('parseServerArgs', () => {
 
 	it('reads --root, --out, and --setup values', () => {
 		const args = parseServerArgs(['--root', '/r', '--out', '/r/out', '--setup', '/r/world.json'])
-		expect(args).toEqual({ root: '/r', outDir: '/r/out', setupPath: '/r/world.json', help: false })
+		expect(args).toEqual({ root: '/r', outDir: '/r/out', setupPath: '/r/world.json', noStdio: false, help: false })
 	})
 
 	it('leaves wsPort undefined when --ws-port is not given (MCP-only, headless)', () => {
@@ -36,6 +36,18 @@ describe('parseServerArgs', () => {
 
 	it('throws when --ws-port is missing its value', () => {
 		expect(() => parseServerArgs(['--ws-port'])).toThrow(/--ws-port needs a value/)
+	})
+
+	it('leaves noStdio false when --no-stdio is not given', () => {
+		expect(parseServerArgs([]).noStdio).toBe(false)
+	})
+
+	it('sets noStdio when --no-stdio is passed alongside --ws-port', () => {
+		expect(parseServerArgs(['--ws-port', '8787', '--no-stdio']).noStdio).toBe(true)
+	})
+
+	it('throws when --no-stdio is passed without --ws-port (nothing would keep the server listening)', () => {
+		expect(() => parseServerArgs(['--no-stdio'])).toThrow(/--no-stdio needs --ws-port/)
 	})
 
 	it('defaults out to the given root when only --root is passed', () => {
