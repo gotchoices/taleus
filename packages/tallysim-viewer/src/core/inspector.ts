@@ -30,7 +30,7 @@
  */
 
 import { entityId, type Network, type Tally } from 'tallysim'
-import type { TraceEvent } from 'tallynet'
+import type { PruneReason, TraceEvent } from 'tallynet'
 import type { LiftResolver, TraceIndex } from './trace-index.js'
 import type { ActiveSet } from './timeline.js'
 import type { HopModel } from './hops.js'
@@ -157,10 +157,16 @@ export interface TallyPaymentState {
 	askedAtHop?: number
 	/** The tally sits on the settled lift's route. */
 	onPath?: boolean
-	/** The tally was dropped during the search (a pruned candidate). */
+	/** The tally is a **discarded track** — every crossing was pruned and no query ever reached its far side. */
 	rejected?: boolean
 	/** Why it was rejected, in plain words — omitted when there is no recorded/wordable reason (never a raw code). */
 	rejectedReason?: string
+	/**
+	 * A soft note for a **search-hop** tally (a query *did* reach its far side) that nonetheless dropped a
+	 * candidate — almost always a loop-back the search correctly ignored. Surfaced so the detail is not lost, but
+	 * NEVER as `rejected`: the tally is a real hop. Absent when the tally dropped nothing, or when no reason words.
+	 */
+	droppedCandidateNote?: string
 	/** The tally's settlement phase, once a promise/settle has reached it by `currentTime`. */
 	settlement?: 'promised' | 'committed' | 'released'
 	/** The amount moved across this tally — the payment amount, present only once the tally has committed. */
@@ -335,10 +341,18 @@ function tallyPaymentState(tallyIndex: number, input: InspectorInput): TallyPaym
 	}
 	const prunedEntry = input.active.pruned.find((p) => p.tally === tallyIndex)
 	if (prunedEntry !== undefined) {
+		// `active.pruned` is the discarded set only (every crossing pruned, none received) → a true rejection.
 		state.rejected = true
 		const text = pruneReasonText(prunedEntry.reason)
 		if (text !== undefined) {
 			state.rejectedReason = text // omitted when the reason has no wording — never a raw code (ux.md edge case)
+		}
+	} else {
+		// A received search hop may still have dropped a (loop-back) candidate on its nonce. Surface that as a soft
+		// note from the edge's full reason set — never as `rejected`, since a query did reach the tally's far side.
+		const note = droppedCandidateNote(input.active.edges.find((e) => e.tally === tallyIndex)?.pruneReasons)
+		if (note !== undefined) {
+			state.droppedCandidateNote = note
 		}
 	}
 	const edge = input.active.consensus?.edges.find((e) => e.tally === tallyIndex)
@@ -352,4 +366,21 @@ function tallyPaymentState(tallyIndex: number, input: InspectorInput): TallyPaym
 		}
 	}
 	return state
+}
+
+/**
+ * The soft "a candidate was dropped here" note for a search-hop tally that carried one or more prunes (a
+ * loop-back the search ignored). Words each distinct reason via the shared {@link pruneReasonText}; returns
+ * `undefined` when there is nothing to word (no prunes, or none with wording) so the caller omits the field
+ * rather than surface an empty row or a raw code.
+ */
+function droppedCandidateNote(reasons: readonly PruneReason[] | undefined): string | undefined {
+	if (reasons === undefined || reasons.length === 0) {
+		return undefined
+	}
+	const worded = [...new Set(reasons)].map(pruneReasonText).filter((text): text is string => text !== undefined)
+	if (worded.length === 0) {
+		return undefined
+	}
+	return `a candidate here was dropped during the search (${worded.join('; ')})`
 }

@@ -284,6 +284,10 @@ function tallyPaymentSection(content: InspectorTallyContent): HTMLElement | unde
 	if (state.rejected === true) {
 		box.append(textDiv('tsv-inspector-row', state.rejectedReason !== undefined ? `rejected — ${state.rejectedReason}` : 'rejected'))
 	}
+	// A search-hop tally that dropped a (loop-back) candidate: a soft note, never the rejected row.
+	if (state.droppedCandidateNote !== undefined) {
+		box.append(textDiv('tsv-inspector-row', state.droppedCandidateNote))
+	}
 	if (state.settlement !== undefined) {
 		box.append(textDiv('tsv-inspector-row', settlementWord(state.settlement)))
 	}

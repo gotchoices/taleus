@@ -20,6 +20,23 @@
  * re-touches an already-lit edge at a later round: keyed by tally index it updates in place (no duplicate) and
  * its later round wins (not dropped).
  *
+ * ── Search hop vs. discarded track (the rejected colour) ─────────────────────────────────────────────
+ * A trace nonce is **per-tally**, not per-direction: `makeNonce(sessionCode, linkId)` is the same at both ends,
+ * so the nonce alone does not say which way a crossing went. In a connected network the search reaches almost
+ * every node from one side and then immediately sees the link *back* as a loop and drops it with a
+ * `candidate-pruned:cycle` — a prune that carries the **same nonce** as the real downward hop. So "any prune
+ * touched this tally" cannot mean "rejected", or ~90 % of searched tallies read as rejected. Each edge instead
+ * records two per-tally facts: {@link ActiveEdge.received} (a query/answer reached the far node over it) and
+ * {@link ActiveEdge.pruneReasons} (every prune seen on it). The classification is:
+ *   - `received` → a **search hop** (the paint tier gives it the hop colour); a dropped loop-back on the same
+ *     nonce does not change this — received wins.
+ *   - `!received` && a prune → a **discarded track** (the rejected colour): a tally a query never crossed to the
+ *     far side (e.g. a cut link that errored before delivery, or a candidate dropped at the depth ceiling).
+ *   - only `query-sent`, no receipt, no prune → a query **in flight** (hop-coloured, nothing special).
+ * {@link ActiveSet.pruned} is the discarded set only. Because it recomputes per cursor, a tally can read as a
+ * hop at one moment and as rejected at a cursor where only its prune has landed and its receipt has not — the
+ * correct scrub-back-in-time behaviour.
+ *
  * Edges are decoded with the {@link Deanonymiser}: the caller binds a `resolveTally(nonce)` for the session
  * being viewed, keeping this module decoupled from the whole-network decoder. A nonce that does not resolve
  * (e.g. the originator's own first `query-received`, whose inbound nonce is empty) is skipped, not an edge.
@@ -52,11 +69,31 @@ export interface ActiveEdge {
 	round: number
 	depth: number
 	lastEventKind: TraceEvent['type']
+	/**
+	 * A query or answer actually **reached the far node** over this tally by now — true iff at least one
+	 * `query-received`, `plan-returned` or `late-answer-folded` touched it (see the module header's hop-vs-discarded
+	 * rule). This is the signal that the tally is a real **search hop**, and it subsumes the loop-back case: a far
+	 * node both receives the downward query and prunes its own candidate back up on the SAME nonce, so a hop tally
+	 * can still carry a prune reason — `received` wins.
+	 */
+	received: boolean
+	/**
+	 * Every `candidate-pruned` reason seen on this tally, in time order, from EITHER direction (the nonce is
+	 * per-tally, so a prune does not say which way it went). A `received` tally may still carry one — a dropped
+	 * loop-back candidate — which the inspector surfaces as a soft note, not a rejection. Empty when nothing on
+	 * this tally was pruned.
+	 */
+	pruneReasons: PruneReason[]
 }
 
-/** A candidate edge that was pruned by `currentTime`, with the reason of the last prune on it. */
+/**
+ * A **discarded track**: a tally whose every crossing was pruned and that no query ever reached the far side of
+ * (`pruneReasons` non-empty && !`received`) — the only kind of tally that reads as the legend's *rejected* colour.
+ * Derived from the {@link ActiveEdge} set; the full reason list stays on the edge.
+ */
 export interface PrunedCandidate {
 	tally: number
+	/** A representative reason (the last prune seen) for the paint note; the full set is on the {@link ActiveEdge}. */
 	reason: PruneReason
 }
 
@@ -280,7 +317,6 @@ export function createTimeline(params: {
 		// than this full recompute.
 		const nodes = new Map<number, ActiveNode>()
 		const edges = new Map<number, ActiveEdge>()
-		const pruned = new Map<number, PruneReason>()
 		const foundPlans: FoundPlanMark[] = []
 
 		for (const event of events) {
@@ -301,10 +337,7 @@ export function createTimeline(params: {
 			if (nonce !== undefined && nonce !== '') {
 				const tally = resolveTally(nonce)
 				if (tally !== undefined) {
-					touchEdge(edges, tally, round, depth, event.type)
-					if (event.type === 'candidate-pruned') {
-						pruned.set(tally, event.reason)
-					}
+					touchEdge(edges, tally, round, depth, event)
 				}
 			}
 
@@ -316,7 +349,7 @@ export function createTimeline(params: {
 		const result: ActiveSet = {
 			nodes: [...nodes.values()].sort((a, b) => a.node - b.node),
 			edges: [...edges.values()].sort((a, b) => a.tally - b.tally),
-			pruned: [...pruned.entries()].map(([tally, reason]) => ({ tally, reason })).sort((a, b) => a.tally - b.tally),
+			pruned: discardedTracks(edges),
 			foundPlans: foundPlans.sort((a, b) => a.time - b.time || a.node - b.node),
 		}
 		if (binding !== undefined) {
@@ -518,17 +551,36 @@ function touchNode(nodes: Map<number, ActiveNode>, node: number, round: number |
 	}
 }
 
-/** Merge one event's round/depth/kind into an edge's running record (max round/depth, last kind by time order). */
+/** Does this event type mean a query/answer **reached the far node** over the tally (so the tally is a search hop)? */
+function isReceipt(kind: TraceEvent['type']): boolean {
+	return kind === 'query-received' || kind === 'plan-returned' || kind === 'late-answer-folded'
+}
+
+/**
+ * Merge one event's round/depth/kind into an edge's running record (max round/depth, last kind by time order),
+ * and fold in the two per-tally hop-vs-discarded facts: `received` sticks true once any receipt crosses the
+ * tally, and a `candidate-pruned` appends its reason (in time order). See the module header's classification.
+ */
 function touchEdge(
 	edges: Map<number, ActiveEdge>,
 	tally: number,
 	round: number | undefined,
 	depth: number | undefined,
-	kind: TraceEvent['type'],
+	event: TraceEvent,
 ): void {
+	const kind = event.type
+	const received = isReceipt(kind)
+	const pruneReason = kind === 'candidate-pruned' ? event.reason : undefined
 	const existing = edges.get(tally)
 	if (existing === undefined) {
-		edges.set(tally, { tally, round: round ?? 0, depth: depth ?? 0, lastEventKind: kind })
+		edges.set(tally, {
+			tally,
+			round: round ?? 0,
+			depth: depth ?? 0,
+			lastEventKind: kind,
+			received,
+			pruneReasons: pruneReason !== undefined ? [pruneReason] : [],
+		})
 		return
 	}
 	if (round !== undefined && round > existing.round) {
@@ -539,6 +591,24 @@ function touchEdge(
 	}
 	// events are iterated in time order, so the last assignment is the latest-by-time event kind.
 	existing.lastEventKind = kind
+	if (received) {
+		existing.received = true
+	}
+	if (pruneReason !== undefined) {
+		existing.pruneReasons.push(pruneReason)
+	}
+}
+
+/**
+ * The **discarded tracks** among the touched edges: every tally whose crossings were all pruned and never
+ * received (`pruneReasons` non-empty && !`received`) — the only tallies that read as rejected. The
+ * representative `reason` is the last prune seen (events are folded in time order). Sorted by tally index.
+ */
+function discardedTracks(edges: Map<number, ActiveEdge>): PrunedCandidate[] {
+	return [...edges.values()]
+		.filter((edge) => edge.pruneReasons.length > 0 && !edge.received)
+		.map((edge) => ({ tally: edge.tally, reason: edge.pruneReasons[edge.pruneReasons.length - 1] }))
+		.sort((a, b) => a.tally - b.tally)
 }
 
 // ── Transport-control reducers (pure; each returns a new PlaybackState) ─────────────────────────────

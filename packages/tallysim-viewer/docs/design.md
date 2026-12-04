@@ -43,11 +43,11 @@ under jest with no DOM. Doing the logic first (TDD) keeps the rendering tickets 
 |---|---|
 | `trace-index.ts` | Wrap `parseTrace`; index one trace into per-session, time-ordered event lists + global time bounds. Incremental-friendly (a builder accepts events in chunks for the live-run case). |
 | `deanonymise.ts` | Map an anonymised trace nonce back to the exact tally edge (the load-bearing decoder — see below). |
-| `timeline.ts` | A pure playback state machine: transport reducers + the derived "active set" (lit nodes/edges, pruned candidates, found plans) at any `currentTime`. |
+| `timeline.ts` | A pure playback state machine: transport reducers + the derived "active set" (lit nodes/edges, discarded tracks, found plans) at any `currentTime`. Each lit edge records whether a query **received** over it (reached the far node) and every prune reason seen on it; `active.pruned` is the **discarded** set only (pruned && never received) — see § Search hops vs. discarded tracks. |
 | `steps.ts` | The pure **five-step payment model** (`deriveSteps`): from a session's header entries + its active set at a `currentTime`, says which of the five steps (Payment, Search, Paths, Settle, Outcome) is current, each step's collapsed summary, the settle sub-phase checklist, and the outcome line. The replay tier binds a thin DOM over it (§ Replay tier). |
 | `hops.ts` | Pure **hops-from-payer** maps (`deriveHops`): each entity's breadth-first distance from the payer over the undirected tally graph (payer = 0; graph-unreachable entities absent); a **tally→reach-hop** map (every tally → the hop of its *farther* endpoint, the paint colour) so a ring's tallies and that ring's nodes share a step; the recipient's **final-hop tallies** (incident to the recipient, other end at hop R−1) so the paint tier can light the peer-matched recipient from the graph; and the older tally→asker-hop map the inspector's "asked at hop" still reads. Computed from the **network**, not the event `depth` field — in a real trace `depth` is a node's own local search depth, not its hop from the payer (every first `query-received` is `depth: 1`), so hops 0/1/2 are indistinguishable by it; BFS also keeps the shorter hop for a twice-reached entity with no min/max bookkeeping. The paint tier maps the raw hop onto the ramp (hop N → step N−1; the payer at hop 0 is ring-only) and intersects with the active set to colour only what is lit now; `presentHopSteps` tells the legend which ramp steps are on screen. |
 | `focus.ts` | Pure **Focus rule** (`computeFocus`): the toolbar's Focus setting (Off / Payment / Path / Neighbourhood 1–3) in, the entity ids and tally indices to hide or dim out. Payment dims the complement of the payment-touched set; Path hides everything off the selected path but keeps the path's direct tallies (any tally with an endpoint on the path); Neighbourhood BFS-keeps the selected entity out to k hops and hides the rest (a tally shown iff both endpoints kept). `inert` flags a mode with no data to act on (no payment / nothing isolated / nothing selected) so the wiring falls back to Off. No graph object — adjacency is injected as a `neighbours(id)` function. The browser wiring that turns these sets into hide/dim styling is a separate replay-tier ticket; see ux.md § Large networks item 1. |
-| `inspector.ts` | Pure **pinned-panel content** (`deriveInspector`): from a selection (entity id or exact tally index) + the active set/hops/lift at a `currentTime`, returns the details-panel data — what it is, role in the payment, per-tally Balances rows, and a timed "what happened to it" list (each event run through `narration.ts`). Fields the trace does not carry (profile, live balance, pending holds) are absent optionals, never shown empty; a rejected tally with no wordable reason omits the reason rather than leak a code. Reuses narration/timeline/hops/resolver; the DOM ticket renders it. |
+| `inspector.ts` | Pure **pinned-panel content** (`deriveInspector`): from a selection (entity id or exact tally index) + the active set/hops/lift at a `currentTime`, returns the details-panel data — what it is, role in the payment, per-tally Balances rows, and a timed "what happened to it" list (each event run through `narration.ts`). Fields the trace does not carry (profile, live balance, pending holds) are absent optionals, never shown empty; a rejected tally with no wordable reason omits the reason rather than leak a code. A tally reads `rejected` only when it is a **discarded track**; a search hop that merely dropped a loop-back candidate gets a soft `droppedCandidateNote` instead (§ Search hops vs. discarded tracks). Reuses narration/timeline/hops/resolver; the DOM ticket renders it. |
 | `legend.ts` | Pure **live legend-row set** (`deriveLegend`): from the current step, the "Colour by" setting, and a struct of channel flags derived at the head, returns the ordered legend rows on screen right now as plain data (`channel` + `variant`, no colours resolved — the panel resolves those from the palette). Hop-ramp rows while colouring by hops; promised/committed/voided rows each once their event lands in the settle steps; a rejected row that appears on the first rejection and persists; profile/balance omitted until the data carries them; structural + role + vote-badge rows as they become live. A function of *derived* state, so no core→replay import. |
 | `sweep-data.ts` | Read sweep JSON-lines + CSV to a common `SweepTable` (rows + role-classified columns), then to tidy chart series (`{seriesKey, points:{x,y}[]}`) — with non-finite **and** distribution-`count:0` values read as a gap (never `0`), repeated seeds collapsed to a mean per cell, and series aligned onto a shared x-axis. See § Sweeps view. |
 | `file-kind.ts` | Pure `classifyFileKind(fileName, head) → FileKind` (`trace` / `sweep-jsonl` / `sweep-csv` / `setup` / `network` / `state` / `unknown`): from a **head** sample of a dropped file, decides what it is — content-first (the first record's `kind` marker or its shape), extension only as a tiebreak. The page-level drop path routes by it; see § App shell. |
@@ -490,7 +490,7 @@ the browser.
 |---|---|---|
 | `clock.ts` | The pure rAF-clock math: `advanceClock`, `clampToBounds`, `progressFraction`, `timeAtFraction`. | jest |
 | `routes.ts` | Pure found-route reconstruction + the explicit `SessionFoundState` classifier. | jest |
-| `paint.ts` | Pure `ActiveSet` + hop model + conditions + consensus + isolate → a plain `ReplayOverlay` (hop-ramp fill gated by `colourBy`, per-node role ring + vote badges, pruned fade, consensus/payment-state layer). `OverlayNodeStyle`/`OverlayEdgeStyle` also carry a `hidden?` flag (the Focus **hide** channel), which `buildOverlay` never sets — the Focus fold in `controls.ts` writes it. No sigma. | jest |
+| `paint.ts` | Pure `ActiveSet` + hop model + conditions + consensus + isolate → a plain `ReplayOverlay` (hop-ramp fill gated by `colourBy`, per-node role ring + vote badges, **discarded-track** fade, consensus/payment-state layer). Only `active.pruned` (discarded tracks) fade to rose; a received search hop keeps its hop colour (§ Search hops vs. discarded tracks). `OverlayNodeStyle`/`OverlayEdgeStyle` also carry a `hidden?` flag (the Focus **hide** channel), which `buildOverlay` never sets — the Focus fold in `controls.ts` writes it. No sigma. | jest |
 | `controls.ts` | The single replay controller: the rAF clock + the four regions it drives — the task-panel **five-step walkthrough** (a thin DOM over `core/steps.ts`), the **bottom bar** (narration line, `[|<] [<] [Play] [>] [>|]` + speed transport, phase-segmented timeline, collapsible event log), the bottom-left **legend panel** (the live-row set from `core/legend.ts`, colour resolved from the palette), and the right-hand **inspector** (the one pinned selection re-derived through `core/inspector.ts` each frame, rendered by `inspector-view.ts`). Owns the **selection bus** (below). Binds `core/narration.ts` + `core/phases.ts`. Browser-only. | build + manual (one jsdom jest exception: `controls.test.ts` guards the Find → `pinEntity` → Focus regression) |
 | `inspector-view.ts` | Pure DOM builder for the pinned-details panel: renders `core/inspector.ts`'s `InspectorContent` into the inspector body (clickable Balances rows + what-happened lines), omitting every absent optional, all colour from `--tsv-*` vars. No clock, no selection state. | build + manual |
 
@@ -533,6 +533,47 @@ nonce-bearing event resolves to the exact tally edge it touched (see *The de-ano
 keeps the edge's max round for the event log / narration). Edge *colour* is no longer taken from that round:
 `paint.ts` colours a tally by the hop of the entity it **reaches** (its farther endpoint — static, from the hop
 model), so a re-touch does not change its fill.
+
+### Search hops vs. discarded tracks (the rejected colour)
+
+A tally only reads as the legend's **rejected** colour (muted rose) when it is a **discarded track**; a tally a
+query actually crossed is a **search hop** and keeps its hop colour. The distinction is forced by the nonce
+being **per-tally, not per-direction**: `makeNonce(sessionCode, linkId)` is identical at both ends of a tally,
+so a nonce alone does not encode which way a crossing went — direction lives only in the event's `nodeId`. In a
+connected network the search reaches almost every node from one side and then immediately sees the link *back*
+as a loop, dropping it with a `candidate-pruned:cycle` that carries the **same nonce** as the real downward hop.
+So "any prune touched this tally" is the wrong test — on the bundled samples it paints ~90 % of searched tallies
+rejected.
+
+`timeline.ts` instead records, per tally, over all events with `time ≤ cursor`:
+
+- **`received`** — true iff at least one `query-received`, `plan-returned` or `late-answer-folded` resolved to
+  the tally. Each means a query/answer actually *arrived at* the far node over it (a `query-received` is emitted
+  at the top of every enter/reenter in `tallynet`), so it is the clean "a query reached this node over this
+  tally" signal.
+- **`pruneReasons`** — every `candidate-pruned` reason on the tally, any direction.
+
+Classification: `received` → **search hop** (hop colour; this subsumes the loop-back case — the far node both
+received the downward query and pruned its upward candidate on the same nonce, and received wins).
+`!received && pruneReasons` → **discarded track** (rejected colour: a cut link that errored before delivery, a
+candidate dropped at the depth ceiling before it was ever sent). Only `query-sent`, no receipt, no prune → a
+query **in flight** (hop-coloured, nothing special). `active.pruned` is the discarded set only, so every
+downstream reader (`paint.ts`'s pruned fade, `hops.ts`'s `presentHopSteps`, `controls.ts`'s legend `rejected`
+flag, `inspector.ts`'s `rejected`) now means *discarded*, never *ever-pruned*. Because the set is recomputed per
+cursor, a tally can read as a hop at one moment and rejected at a cursor where only its prune has landed — the
+correct scrub-back-in-time behaviour. **Consequence:** all four bundled samples paint **zero** rejected tallies
+(every searched tally was crossed); the rejected colour is genuinely rare and needs a crossing that never
+reached the far side, which the clean samples never produce — this is the correct post-fix outcome, pinned by a
+per-sample colour-class histogram so a future trace that *does* discard a branch shows up loudly.
+
+**Rule alternative considered (not implemented).** A stricter "tree-edge" rule — a tally is a hop only if it was
+the edge over which its far node was *first* reached (earliest `query-received`) — is more literally "first
+reached the entity on its far side". It agrees with the receipt rule on every bundled sample (both give 0
+rejected) and differs only on a *cross edge*: a tally joining two already-reached nodes that still carried a
+redundant query, which the receipt rule calls a hop and the tree-edge rule calls rejected. No sample exercises
+this. The **receipt rule** is implemented (simpler, needs no per-node earliest-reach bookkeeping, scrubs
+cleanly); revisit the tree-edge rule only if a reviewed fault scenario shows a redundant cross edge wrongly
+hop-coloured.
 
 ### Overlay + palette (how the paint reaches the screen)
 

@@ -26,8 +26,11 @@
  *     voter. Badges accumulate: `C`/`V` from a participant's commit/no-commit vote, `!` for an equivocator, `↓`
  *     for a pull-recovered member. These replace the old recolour-by-sleeping/late fills (now `offline`/`slow`
  *     rings) — colour is never the sole channel, each ring/badge is backed by a legend row + narration wording.
- *   - **Pruned edges** fade to {@link Palette.pruned} (distinct from a never-reached edge) and carry the prune
- *     reason as a hover note. Pruning wins over the hop fill: a dropped candidate reads as discarded, not live.
+ *   - **Discarded tracks** fade to {@link Palette.pruned} (distinct from a never-reached edge) and carry the
+ *     reason as a hover note. {@link ActiveSet.pruned} now carries *only* discarded tracks — a tally a query
+ *     never crossed to the far side (`core/timeline.ts`'s hop-vs-discarded rule) — so a received **search hop**
+ *     keeps its hop colour even when a loop-back candidate was dropped on its nonce. Only a genuinely discarded
+ *     track fades to rose, which is why the clean samples paint none.
  *   - **Isolate** — when a found route is selected, the overlay keys *only* that route's nodes/edges (in
  *     {@link Palette.found}) and sets {@link ReplayOverlay.dim}, so the renderer recedes everything else and the
  *     one route stands alone. In isolate mode the hop fill, the rings/badges, and the consensus layer are all
@@ -416,10 +419,12 @@ function spreadOverlay(input: PaintInput): ReplayOverlay {
 		}
 	}
 
-	// Pruned edges fade and carry the reason as a hover note — regardless of colourBy (the search-rejected
-	// channel is its own legend row, not the fill). Pruning overrides any hop colour on the same tally.
+	// Discarded tracks fade and carry the reason as a hover note — regardless of colourBy (the rejected channel
+	// is its own legend row, not the fill). `active.pruned` is the discarded set only (a tally no query crossed to
+	// the far side), so this overrides the hop colour on exactly those tallies; a received search hop that merely
+	// dropped a loop-back candidate is NOT here and keeps its hop colour.
 	for (const candidate of active.pruned) {
-		edges.set(edgeKeyForTally(candidate.tally), { color: palette.pruned, zIndex: drawRank('pruned'), note: `pruned: ${candidate.reason}`, touched: true })
+		edges.set(edgeKeyForTally(candidate.tally), { color: palette.pruned, zIndex: drawRank('pruned'), note: `rejected: ${candidate.reason}`, touched: true })
 	}
 
 	// Role rings + vote badges (plain names; the render tier draws the marks and resolves their colour). Emitted
@@ -467,7 +472,7 @@ function applyHopFill(
 	}
 	for (const edge of active.edges) {
 		if (prunedTallies.has(edge.tally)) {
-			continue // pruning wins; set below
+			continue // a discarded track reads rose, set in the pruned loop below; a received hop never lands here
 		}
 		const reachHop = hops.tallyReachHop.get(edge.tally)
 		const style: OverlayEdgeStyle = reachHop === undefined

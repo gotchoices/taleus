@@ -155,7 +155,7 @@ One meaning per channel. The legend panel shows the rows in use; Help shows them
 | Balance | diverging: owes, even, is owed | never; user choice |
 | Hops from bad actor | 0, 1, 2+ (three steps), harmed entities ringed | a bad actor is selected in Long run |
 
-Tally colours during a payment: **searched** (the hop-ramp colour of the entity the tally reaches — the ring it arrives at), **rejected** (muted rose, hint gives the reason in words), **selected path** (bright accent), **promised** (teal), **committed** (green), **voided** (crimson flash). Red and green never carry meaning alone: the narration, step outcome and inspector state it in words.
+Tally colours during a payment: **searched** (a tally a query crossed — the hop-ramp colour of the entity the tally reaches, the ring it arrives at), **rejected** (muted rose — a branch nothing ever reached; the hint gives the reason in words), **selected path** (bright accent), **promised** (teal), **committed** (green), **voided** (crimson flash). A tally the search crossed stays its hop colour even if a loop back along it was dropped — only a branch no query ever reached reads rejected. Red and green never carry meaning alone: the narration, step outcome and inspector state it in words.
 
 Animation: a moving dot along a tally is one message in flight (search, promise, vote or record), coloured as its phase. Nothing else moves.
 
@@ -203,7 +203,7 @@ In a **recorded** run the payment is already chosen, so it is not a numbered ste
 
 ### Step 2: Search
 
-- The search spreads outward from the payer. Each entity takes its hop colour when first reached (the payer itself is marked only by its ring, no fill); each tally takes the hop colour of the entity it **reaches** (the ring it arrives at), so a ring's entities and the tallies arriving there read as one colour; a rejected tally fades to rose. The legend lists only the hop steps currently on screen, growing as the spread reaches further rings.
+- The search spreads outward from the payer. Each entity takes its hop colour when first reached (the payer itself is marked only by its ring, no fill); each tally takes the hop colour of the entity it **reaches** (the ring it arrives at), so a ring's entities and the tallies arriving there read as one colour; a tally a query actually crossed keeps its hop colour, and only a branch nothing ever reached fades to rose. The legend lists only the hop steps currently on screen, growing as the spread reaches further rings.
 - Summary line updates live: "reached 22 of 30 entities, 3 paths so far".
 - A search that ends with nothing says so and why: "No path found. The whole-network check says a path exists (5 hops) but the search depth was 4." or "…says no path can carry 50." The comparison with the whole-network check is always shown.
 - The primary button becomes **Show paths** when the search ends (it auto-advances during plain playback).
@@ -270,7 +270,7 @@ Click an entity or tally to pin it; hover shows a two-line tooltip only. Section
 
 **Tally**
 - What it is: the two partners, who holds stock and foil, credit limits each way, balance, capacity each way now.
-- In this payment: asked at hop N, rejected (why) or on path, promised, settled or released, amount moved.
+- In this payment: asked at hop N, rejected (why — only a branch no query ever reached) or on path, promised, settled or released, amount moved. A tally the search crossed that merely dropped a loop back shows that as a soft note, not as rejected.
 - History (Long run): share of time full, number of payments carried.
 - Cut or slow this link.
 
