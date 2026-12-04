@@ -224,12 +224,13 @@ function loadSample(file: string): TraceIndex {
 
 describe('paint-samples — bundled sample end-of-search pictures', () => {
 	it('commit (29→6, 3 hops, 30 entities): the whole spread is hop-coloured, nothing rejected', () => {
-		const picture = endOfSearchPicture(loadSample('commit.trace.ndjson'))
+		const index = loadSample('commit.trace.ndjson')
+		const picture = endOfSearchPicture(index)
 		assertSharedInvariants(picture)
 		expect(tallyHistogram(picture)).toEqual({ 'hop-1': 1, 'hop-2': 1, 'hop-3': 2, 'hop-4': 0, 'hop-5': 0, 'hop-6plus': 0, rejected: 0, untouched: 52 })
 		// The route is shortest at the end (recipient 6 at BFS hop 3, its route reaches it in 3 hops), so the
 		// final-into-recipient tally lights via `recipientFinalTallies` — every route tally is hop-coloured.
-		const tallyPath = loadSample('commit.trace.ndjson').liftFor(picture.query.sessionCode)?.tallyPath ?? []
+		const tallyPath = index.liftFor(picture.query.sessionCode)?.tallyPath ?? []
 		expect(tallyPath.length).toBeGreaterThan(0)
 		for (const tally of tallyPath) {
 			expect(lightPalette.hopScale).toContain(picture.overlay.edges.get(edgeKeyForTally(tally))?.color)
