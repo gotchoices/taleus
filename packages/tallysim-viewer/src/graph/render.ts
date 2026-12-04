@@ -109,6 +109,13 @@ export interface GraphView {
 	 */
 	setLens(params: LensParams | undefined): void
 	/**
+	 * Re-freeze the active lens's normalisation snapshot against the graph's current node positions, and do a
+	 * full refresh. No-op if no lens is currently active. Call this once the force-directed layout settles (see
+	 * `layout.ts`'s `onSettled`) so a lens engaged while the layout was still relaxing self-corrects instead of
+	 * staying pinned to the stale extent it was frozen against at activation time.
+	 */
+	resyncLensFraming(): void
+	/**
 	 * Resolve the entity drawn under `viewport` (viewport px relative to the container) THROUGH the active lens, for
 	 * the shell's **fine-aiming** click path: in fine mode the lens centre (the ring, the aiming point) diverges from
 	 * the OS cursor, so sigma's native click — which fires at the OS cursor — would pin the wrong entity. The shell
@@ -293,6 +300,34 @@ function nodeDegreeRange(graph: TallyGraph): CapacityRange | undefined {
 		max = Math.max(max, degree)
 	})
 	return min === Infinity ? undefined : { min, max }
+}
+
+/**
+ * The graph's raw, un-lensed node extent — ground truth for `setLens`'s freeze snapshot (see its doc comment).
+ * Reads each node's actual `x`/`y` graph attribute directly, the same way {@link nodesWithinLens}/`pickAt` do in
+ * this file, so it is correct regardless of whether the layout has settled yet or the lens reducer
+ * ({@link applyLens}) has already displaced some nodes' DISPLAY coordinates — neither touches these attributes.
+ */
+function rawNodeExtent(graph: TallyGraph): { x: [number, number]; y: [number, number] } {
+	let xMin = Infinity
+	let xMax = -Infinity
+	let yMin = Infinity
+	let yMax = -Infinity
+	graph.forEachNode((_key, attrs) => {
+		if (attrs.x < xMin) {
+			xMin = attrs.x
+		}
+		if (attrs.x > xMax) {
+			xMax = attrs.x
+		}
+		if (attrs.y < yMin) {
+			yMin = attrs.y
+		}
+		if (attrs.y > yMax) {
+			yMax = attrs.y
+		}
+	})
+	return { x: [xMin, xMax], y: [yMin, yMax] }
 }
 
 /** Log-normalise `total` to `[0,1]` within the finite range (log, so a heavy tail does not flatten the low end). */
@@ -556,6 +591,7 @@ function stubView(message: HTMLElement): GraphView {
 		onEdgeClick(): void {},
 		setPicked(): void {},
 		setLens(): void {},
+		resyncLensFraming(): void {},
 		pickAt(): string | undefined {
 			return undefined
 		},
@@ -706,6 +742,15 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 	 * refit), which both removes that feedback and keeps `graphToViewport`/`viewportToGraph` on a stable
 	 * normalisation — so the round-trip in `applyLens` is exact and there is no activate-time jump.
 	 *
+	 * The freeze snapshot is {@link rawNodeExtent}, NOT `sigma.getBBox()`: sigma's own bbox reflects whatever it
+	 * most recently cached, which can be positions still mid-relaxation (the layout worker is still running — see
+	 * `layout.ts`) or, if a lens happened to be active on a previous render, positions the lens itself already
+	 * displaced. `rawNodeExtent` reads the graph's own `x`/`y` node attributes, which neither of those touches, so
+	 * the very first freeze is correct no matter when it happens (the first-activation bug this fixes). A lens
+	 * engaged WHILE the layout is still settling can still go stale afterwards, since nothing re-freezes once
+	 * relaxation keeps moving nodes past this snapshot — {@link GraphView.resyncLensFraming} is the shell's hook
+	 * to correct that the moment the layout settles.
+	 *
 	 * NOTE: per `setLens` (i.e. per mousemove under piece 3) this scans ALL nodes once (`graphToViewport` + a
 	 * distance test) to find the near-lens set, then re-runs the node reducer only over that set (∪ the
 	 * previously-displaced set) via `partialGraph`. So the *reducer* work is bounded by the near-lens set, but
@@ -719,9 +764,10 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 		if (params === undefined) {
 			lens = undefined
 			lensNodes = new Set<string>()
-			// NOTE: while frozen, a still-running layout worker cannot re-fit the view. Fine for a momentary gesture;
-			// if a sticky lens is ever held across a long relayout and the framing looks stale, recompute the bbox or
-			// unfreeze here. Restore auto-rescale now that the lens is gone.
+			// While frozen, a still-running layout worker cannot re-fit the view on its own; `resyncLensFraming`
+			// (called from the shell's layout-settle callback) re-freezes from the current extent once it stops
+			// moving, so a lens held across a relaxation self-corrects instead of staying stale. Restore
+			// auto-rescale now that the lens is gone.
 			sigma.setCustomBBox(null)
 			if (previouslyDisplaced.size > 0) {
 				sigma.refresh({ partialGraph: { nodes: [...previouslyDisplaced] } })
@@ -730,7 +776,7 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 		}
 		const clamped = clampLens(params)
 		if (lens === undefined) {
-			sigma.setCustomBBox(sigma.getBBox()) // freeze normalisation on activation (drift fix; see above)
+			sigma.setCustomBBox(rawNodeExtent(graph)) // freeze normalisation on activation, from ground truth (see above)
 		}
 		lens = clamped
 		const near = nodesWithinLens(clamped)
@@ -745,6 +791,22 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 		// next render, which rebuilds the WebGL pick index from the lensed coords — so a click/hover lands on the
 		// enlarged node under the cursor with no hand-inversion. We modify x/y, so the pick index must rebuild.
 		sigma.refresh({ partialGraph: { nodes: [...toRefresh] } })
+	}
+
+	/**
+	 * Re-freeze the lens's normalisation snapshot against the graph's CURRENT raw extent ({@link rawNodeExtent})
+	 * and do a full (non-partial) refresh. No-op when no lens is active. Wired from the layout's settle callback
+	 * in `shell.ts`, alongside the existing `showArranging(false)`, so a lens engaged WHILE the force-directed
+	 * layout was still relaxing self-corrects the moment positions stop moving, instead of staying pinned to the
+	 * (now stale) snapshot `setLens` froze at activation time. A full refresh — not `partialGraph` — because the
+	 * normalisation just changed for every node, lensed or not.
+	 */
+	function resyncLensFraming(): void {
+		if (lens === undefined) {
+			return
+		}
+		sigma.setCustomBBox(rawNodeExtent(graph))
+		sigma.refresh()
 	}
 
 	/**
@@ -884,6 +946,7 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 			sigma.refresh()
 		},
 		setLens,
+		resyncLensFraming,
 		pickAt,
 		destroy(): void {
 			// Remove the mark layer before killing sigma — the flag it sets guards any stray `afterRender` in

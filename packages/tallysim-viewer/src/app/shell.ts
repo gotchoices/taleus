@@ -64,6 +64,17 @@ import { runLayout, type LayoutController } from '../graph/layout.js'
 import { mountDisabledReplayControls, mountReplayControls, type ReplayControls } from '../replay/controls.js'
 import { EMPTY_TSV_BODY, TSV_VERSION, type TsvMode, type TsvReadout } from '../replay/tsv-readout.js'
 import type { FocusMode } from '../core/focus.js'
+import {
+	initialLensGestureState,
+	isShowing as lensGestureIsShowing,
+	pointerEntered,
+	pointerLeft,
+	resetLensGesture,
+	shiftDown,
+	shiftUp,
+	toggleSticky,
+	type LensGestureState,
+} from '../core/lens-state.js'
 import { parseViewParams, type LensParam, type SelectTarget, type ViewParams } from '../core/view-params.js'
 import { availableCriteria, type FilterCriteria, type FilterResult } from '../core/filter.js'
 import { mountLiveControls, type LiveControls, type LiveRunHost, type RecordedSetup } from '../live/controls.js'
@@ -495,15 +506,15 @@ export function mountShell(root: HTMLElement): void {
 
 	// ── Magnifying-lens gesture state (phase-3; ux.md § Large networks item 6) ──
 	// The lens shows while `Shift` is held (momentary) OR the toolbar Lens toggle is on (sticky), the pointer is over
-	// the graph, a graph mode is active and WebGL is available. `lensCentre` is the cursor position in viewport px
-	// relative to the graph container (what `GraphView.setLens` expects). `lensRadius` (Alt + wheel) and
-	// `lensMagnification` (plain wheel) are both session-persistent: plain closure `let`s that survive a load and a
-	// mode switch (neither `teardown` nor `clearLens` resets them), so the developer's last loupe strength/size is
-	// remembered for the session. All of these vanish with the closure on unmount; the only persistent DOM is the
-	// ring (a shell sibling, cleared on teardown).
-	let lensSticky = false
-	let lensShiftHeld = false
-	let lensPointerInGraph = false
+	// the graph, a graph mode is active and WebGL is available — the on/off/sticky/eligibility decision is the pure
+	// `core/lens-state.ts` state machine (`lensGesture`); `lensEligible()`/`lensShowing()` below combine it with the
+	// shell-only "is WebGL even showing" check. `lensCentre` is the cursor position in viewport px relative to the
+	// graph container (what `GraphView.setLens` expects). `lensRadius` (Alt + wheel) and `lensMagnification` (plain
+	// wheel) are both session-persistent: plain closure `let`s that survive a load and a mode switch (neither
+	// `teardown` nor `clearLens` resets them), so the developer's last loupe strength/size is remembered for the
+	// session. All of these vanish with the closure on unmount; the only persistent DOM is the ring (a shell
+	// sibling, cleared on teardown).
+	let lensGesture: LensGestureState = initialLensGestureState
 	let lensCentre: { x: number; y: number } | undefined
 	let lensRadius = LENS_RADIUS_DEFAULT
 	let lensMagnification = LENS_MAGNIFICATION_DEFAULT
@@ -1051,7 +1062,7 @@ export function mountShell(root: HTMLElement): void {
 		// the toggle, and the lens reappears on the next mousemove over the fresh graph.
 		state.view?.setLens(undefined)
 		lensRing.style.display = 'none'
-		lensPointerInGraph = false
+		lensGesture = pointerLeft(lensGesture)
 		lensPrevPointer = undefined
 		graph.classList.remove('tsv-lens-fine') // the graph element survives teardown; drop a stale cursor-none state
 		state.replay?.destroy()
@@ -1084,6 +1095,10 @@ export function mountShell(root: HTMLElement): void {
 			state.layout = layout
 			showArranging(true)
 			layout.onSettled(() => showArranging(false))
+			// A magnifying lens engaged while the layout was still relaxing froze its normalisation against a
+			// transient extent (ticket 9.67); re-freeze from the now-stable positions so it self-corrects instead
+			// of needing a manual toggle-off/on.
+			layout.onSettled(() => state.view?.resyncLensFraming())
 		}
 		state.replay = mountDisabledReplayControls(replayHost, bottomBar, legendHost, inspectorBody)
 		renderSummary(summaryHost, summary)
@@ -1262,8 +1277,7 @@ export function mountShell(root: HTMLElement): void {
 			notices.push('The magnifying lens needs a graph on screen with WebGL; the lens parameter was skipped.')
 			return
 		}
-		lensSticky = true
-		lensPointerInGraph = true
+		lensGesture = { ...pointerEntered(lensGesture), sticky: true }
 		lensCentre = { x: lens.x, y: lens.y }
 		lensMagnification = clampLensMagnification(lens.mag)
 		lensRadius = LENS_RADIUS_DEFAULT
@@ -1402,7 +1416,7 @@ export function mountShell(root: HTMLElement): void {
 
 	/** The lens is displayed right now when it is wanted (Shift or sticky), {@link lensEligible}, and the cursor is over the graph. */
 	function lensShowing(): boolean {
-		return (lensShiftHeld || lensSticky) && lensEligible() && lensPointerInGraph && lensCentre !== undefined
+		return lensGestureIsShowing(lensGesture, lensEligible()) && lensCentre !== undefined
 	}
 
 	/** Fine aiming is engaged when `Ctrl` is held AND the lens is actually showing (so Ctrl alone does nothing). */
@@ -1466,16 +1480,16 @@ export function mountShell(root: HTMLElement): void {
 
 	/** Reflect the sticky toggle on the Lens button (filled while on) and keep its `title` honest (house rule). */
 	function updateLensButton(): void {
-		lensButton.classList.toggle('tsv-lens-active', lensSticky)
-		lensButton.setAttribute('aria-pressed', lensSticky ? 'true' : 'false')
-		lensButton.title = lensSticky
+		lensButton.classList.toggle('tsv-lens-active', lensGesture.sticky)
+		lensButton.setAttribute('aria-pressed', lensGesture.sticky ? 'true' : 'false')
+		lensButton.title = lensGesture.sticky
 			? 'Magnifying lens on — it follows the cursor. Hold Ctrl to aim finely at one entity. Click to turn it off. Wheel magnifies; Alt + wheel resizes.'
 			: 'Magnify a dense area: click for a lens that stays on, or hold Shift for a momentary one. Hold Ctrl to aim finely. Wheel magnifies; Alt + wheel resizes.'
 	}
 
 	/** Toggle the sticky lens (the toolbar Lens button): flip the flag, refresh the button and the lens. */
 	function toggleStickyLens(): void {
-		lensSticky = !lensSticky
+		lensGesture = toggleSticky(lensGesture)
 		updateLensButton()
 		refreshLens()
 	}
@@ -1486,10 +1500,8 @@ export function mountShell(root: HTMLElement): void {
 	 * lens or a captured wheel (the wheel handler only intercepts while {@link lensShowing}, which is now false).
 	 */
 	function clearLens(): void {
-		lensSticky = false
-		lensShiftHeld = false
+		lensGesture = resetLensGesture()
 		lensFine = false
-		lensPointerInGraph = false
 		lensPrevPointer = undefined
 		updateLensButton()
 		state.view?.setLens(undefined)
@@ -1805,7 +1817,7 @@ export function mountShell(root: HTMLElement): void {
 	// cursor until the next mousemove re-aligns them. Harmless and self-correcting; if it ever reads badly, re-apply
 	// on the camera's `updated` event — but mind that `setLens` is O(N) and `updated` fires every animation frame.
 	graph.addEventListener('mousemove', (event) => {
-		lensPointerInGraph = true
+		lensGesture = pointerEntered(lensGesture)
 		const raw = lensPointerPos(event)
 		// Fine aiming (Ctrl held + lens showing): advance the centre by the pointer DELTA scaled by 1/magnification, so
 		// the magnified content drifts under the ring at ~normal pointer speed; clamp it inside the graph. Otherwise the
@@ -1822,14 +1834,14 @@ export function mountShell(root: HTMLElement): void {
 		}
 		lensPrevPointer = raw
 		// Only touch the lens while a gesture wants it; an idle mousemove must not churn `setLens` on every pixel.
-		if (lensShiftHeld || lensSticky) {
+		if (lensGesture.shiftHeld || lensGesture.sticky) {
 			refreshLens()
 		}
 	})
 	graph.addEventListener('mouseleave', () => {
 		// The cursor left the graph: the lens and ring go away (they only make sense over the graph), but Shift/sticky
 		// state is kept so re-entering restores the lens. `refreshLens` clears both because `lensShowing` is now false.
-		lensPointerInGraph = false
+		lensGesture = pointerLeft(lensGesture)
 		refreshLens()
 	})
 	// Wheel magnify / resize: while the lens is showing, the wheel changes the lens, not the camera zoom. **Plain
@@ -1906,8 +1918,8 @@ export function mountShell(root: HTMLElement): void {
 	// release while a field has focus can never strand either on. A window blur (focus lost with a modifier still down,
 	// so no keyup arrives) clears both for the same reason.
 	window.addEventListener('keyup', (event) => {
-		if (event.key === 'Shift' && lensShiftHeld) {
-			lensShiftHeld = false
+		if (event.key === 'Shift' && lensGesture.shiftHeld) {
+			lensGesture = shiftUp(lensGesture)
 			refreshLens()
 		}
 		if (event.key === 'Control' && lensFine) {
@@ -1917,8 +1929,8 @@ export function mountShell(root: HTMLElement): void {
 	})
 	window.addEventListener('blur', () => {
 		let changed = false
-		if (lensShiftHeld) {
-			lensShiftHeld = false
+		if (lensGesture.shiftHeld) {
+			lensGesture = shiftUp(lensGesture)
 			changed = true
 		}
 		if (lensFine) {
@@ -1951,8 +1963,8 @@ export function mountShell(root: HTMLElement): void {
 				// plain modifier for every other shortcut (e.g. Shift+F still fits). `refreshLens` gates on eligibility +
 				// pointer-over-graph, so Shift does nothing when a graph view is not showing or the cursor is elsewhere.
 				// Guard on the current flag so an auto-repeat keydown does not re-apply the lens every tick.
-				if (!lensShiftHeld) {
-					lensShiftHeld = true
+				if (!lensGesture.shiftHeld) {
+					lensGesture = shiftDown(lensGesture)
 					refreshLens()
 				}
 				break

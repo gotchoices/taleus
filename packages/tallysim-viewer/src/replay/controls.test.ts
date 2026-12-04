@@ -89,6 +89,7 @@ function fakeGraphView(): { view: GraphView; latestOverlay: () => ReplayOverlay 
 		onEdgeClick(): void {},
 		setPicked(): void {},
 		setLens(): void {},
+		resyncLensFraming(): void {},
 		pickAt(): string | undefined {
 			return undefined
 		},
