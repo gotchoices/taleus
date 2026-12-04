@@ -1112,8 +1112,8 @@ interface TsvReadout {
     | null
   focus: 'off' | 'payment' | 'path' | 'nb-1' | 'nb-2' | 'nb-3'
   legendRows: { channel: string; variant?: string; label: string }[]   // the live legend rows on screen now
-  tallies: { index: number; colourClass: ColourClass; hop?: number; reason?: string }[]   // every tally in the network
-  entities: { id: number; colourClass: ColourClass; ring?: string; badges?: string[] }[]  // every entity
+  tallies: { index: number; colourClass: ColourClass; hop?: number; reason?: string; hidden?: boolean }[]   // every tally
+  entities: { id: number; colourClass: ColourClass; ring?: string; badges?: string[]; hidden?: boolean }[]  // every entity
 }
 ```
 
@@ -1138,7 +1138,10 @@ recolours hidden-but-dimmed items to `palette.dimmed`, so `dimmed` is recovered 
 recedes in **isolate mode** carries no colour of its own, so its class is read off the overlay's dim colour
 (`→ dimmed`), with an absent key and no dim reading `untouched`. `hop` on a tally is derived from its class
 (`hop-1`→1 … `hop-6plus`→6), omitted otherwise. `reason` is the overlay edge's note with any leading `rejected: `
-stripped (a `faulted` note passes through). `ring`/`badges` come straight off the node style.
+stripped (a `faulted` note passes through). `ring`/`badges` come straight off the node style. `hidden` is set when
+the Focus/Filter **hide** fold dropped the item from the canvas (Focus=Path / Neighbourhood, or an active Filter) —
+`colourClass` is then the colour the item *would* carry, not one drawn; honour it to tell "off-screen" from the
+`dimmed` recede (which is still drawn, just faded).
 
 The pure body builder is `replay/tsv-readout.ts` (jest-tested, no DOM); the replay controller
 (`replay/controls.ts`) stashes the exact overlay + legend rows it drew each frame and builds the body on demand in

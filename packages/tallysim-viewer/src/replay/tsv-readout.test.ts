@@ -11,6 +11,8 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { entityName } from 'tallysim'
+import { edgeKeyForTally } from '../graph/model.js'
 import { indexTrace, type TraceIndex } from '../core/trace-index.js'
 import { createDeanonymiser } from '../core/deanonymise.js'
 import { createTimeline } from '../core/timeline.js'
@@ -139,6 +141,41 @@ describe('tsv-readout — end-of-search read-out over the commit sample', () => 
 		const index = loadSample('commit.trace.ndjson')
 		const body = endOfSearchBody(index)
 		expect(body.cursor.total).toBe(index.eventsForSession(index.sessions()[0].sessionCode).length)
+	})
+})
+
+describe('tsv-readout — the Focus/Filter hide fold', () => {
+	it('flags a hidden node/tally with `hidden: true` while still reporting the colour it would carry', () => {
+		// A hand-built overlay as the hide fold leaves it: entity 1 + tally 0 keep a hop colour but are marked hidden
+		// (off-canvas in Focus=Path / Neighbourhood or an active Filter); entity 0 + tally 1 stay drawn.
+		const hop1 = lightPalette.hopScale[0]
+		const overlay = {
+			nodes: new Map([
+				[entityName(0), { color: hop1 }],
+				[entityName(1), { color: hop1, hidden: true }],
+			]),
+			edges: new Map([
+				[edgeKeyForTally(0), { color: hop1, touched: true }],
+				[edgeKeyForTally(1), { color: hop1, touched: true, hidden: true }],
+			]),
+		}
+		const body = buildTsvReadoutBody({
+			overlay,
+			palette: lightPalette,
+			entityCount: 2,
+			tallyCount: 2,
+			cursor: { index: 0, total: 0, time: 0 },
+			payer: 0,
+			recipient: 1,
+			selected: null,
+			focus: { kind: 'path' },
+			legendRows: [],
+		})
+		// The drawn pair carries no `hidden`; the hidden pair is flagged but keeps its (would-be) hop-1 colour.
+		expect(body.entities[0].hidden).toBeUndefined()
+		expect(body.entities[1]).toMatchObject({ id: 1, colourClass: 'hop-1', hidden: true })
+		expect(body.tallies[0].hidden).toBeUndefined()
+		expect(body.tallies[1]).toMatchObject({ index: 1, colourClass: 'hop-1', hidden: true })
 	})
 })
 

@@ -22,7 +22,9 @@
  * `hop` on a tally is derivable from its class (`hop-1`→1 … `hop-5`→5, `hop-6plus`→6), omitted otherwise. `reason`
  * is the overlay edge's `note` with any leading `rejected: ` stripped (that note carries the prune reason — see
  * `paint.ts`'s pruned loop; a `faulted` edge note passes through as-is). `ring`/`badges` come straight off the
- * node style.
+ * node style. `hidden` is set when the Focus/Filter hide fold dropped the item from the canvas (Focus=Path /
+ * Neighbourhood, or an active Filter): `colourClass` is then the colour the item *would* carry, not one drawn —
+ * a reader honours `hidden` to tell "off-screen" from the `dimmed` recede (which *is* drawn, just faded).
  */
 
 import { entityName } from 'tallysim'
@@ -62,6 +64,9 @@ export interface TsvTally {
 	hop?: number
 	/** The edge's hover note (a pruned tally's reason, `rejected: ` stripped; a `faulted` note as-is); omitted when none. */
 	reason?: string
+	/** `true` when the Focus/Filter hide fold dropped this tally from the canvas — `colourClass` is then the colour it
+	 *  *would* carry, not one drawn on screen. Omitted (not `false`) when the tally is drawn. */
+	hidden?: boolean
 }
 
 /** One entity's current read-out: its id, its semantic colour class, and its role ring / vote badges. */
@@ -72,6 +77,9 @@ export interface TsvEntity {
 	ring?: string
 	/** The node's vote/status badges (`C`/`V`/`!`/`↓`); omitted when none. */
 	badges?: string[]
+	/** `true` when the Focus/Filter hide fold dropped this entity from the canvas — `colourClass` is then the colour it
+	 *  *would* carry, not one drawn on screen. Omitted (not `false`) when the entity is drawn. */
+	hidden?: boolean
 }
 
 /** The read-out **body**: everything except the `version`/`mode` the shell adds (what {@link buildTsvReadoutBody} returns). */
@@ -209,6 +217,9 @@ function tallyReadout(index: number, overlay: ReplayOverlay, palette: Palette): 
 	if (reason !== undefined) {
 		entry.reason = reason
 	}
+	if (style?.hidden === true) {
+		entry.hidden = true
+	}
 	return entry
 }
 
@@ -221,6 +232,9 @@ function entityReadout(id: number, overlay: ReplayOverlay, palette: Palette): Ts
 	}
 	if (style?.badges !== undefined && style.badges.length > 0) {
 		entry.badges = [...style.badges]
+	}
+	if (style?.hidden === true) {
+		entry.hidden = true
 	}
 	return entry
 }
