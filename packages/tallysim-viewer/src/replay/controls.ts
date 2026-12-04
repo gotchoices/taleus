@@ -95,6 +95,7 @@ import { narrate, headEvent, type NarrationContext } from '../core/narration.js'
 import { derivePhaseBoundaries, nextPhaseBoundary, prevPhaseBoundary, type PhaseBoundaries } from '../core/phases.js'
 import { nextEventTimeAfter, phaseSegmentsOf, prevEventTimeBefore } from './transport-nav.js'
 import { buildOverlay, type IsolatedRoute, type ReplayOverlay } from './paint.js'
+import { buildTsvReadoutBody, type TsvReadoutBody } from './tsv-readout.js'
 import {
 	liftIsolate,
 	liftOutcome,
@@ -168,6 +169,12 @@ export interface ReplayControls {
 	 * disabled panel if a later ticket wants hover highlighting.
 	 */
 	isolateRoute(index: number | undefined): void
+	/**
+	 * The read-only `window.__tsv` **body** at the current frame (the overlay the renderer last drew, read back —
+	 * never a re-paint; see `replay/tsv-readout.ts`), or `undefined` on the disabled panel / before the first frame
+	 * is drawn. `shell.ts` wraps it with `version`/`mode` behind the `window.__tsv` getter.
+	 */
+	snapshot(): TsvReadoutBody | undefined
 	/** Stop the rAF loop, clear the graph overlay, and remove the panel + bottom-bar DOM. Idempotent. */
 	destroy(): void
 }
@@ -474,6 +481,9 @@ export function mountDisabledReplayControls(
 			return { hiddenNodes: new Set(), hiddenEdges: new Set(), shownNodeCount: 0, totalNodeCount: 0, active: false }
 		},
 		isolateRoute(): void {},
+		snapshot(): undefined {
+			return undefined // nothing drawn on the disabled panel — `window.__tsv` reports mode `'none'`.
+		},
 		destroy(): void {
 			hint.remove()
 			bottomWrap.remove()
@@ -683,6 +693,11 @@ export function mountReplayControls(params: {
 	let colourByOverride: ColourBy | undefined
 	let legendCollapsed = readLegendCollapsed()
 	let lastLegendSignature = ''
+	// The exact overlay + legend rows the last `renderFrame` drew, stashed so `snapshot()` (the `window.__tsv`
+	// read-out) reads back the SAME paint the renderer applied, not a re-derivation. `undefined` / `[]` until the
+	// first frame is drawn (then `snapshot()` returns `undefined`, i.e. mode `'none'`).
+	let lastSnapshotOverlay: ReplayOverlay | undefined
+	let lastSnapshotLegendRows: readonly LegendRow[] = []
 
 	// Per-selection caches, rebuilt by onSelectionChanged on every session change. The initial values satisfy
 	// strict `let` typing before the first onSelectionChanged() call (which runs before any render).
@@ -1018,12 +1033,18 @@ export function mountReplayControls(params: {
 		const query = index.queryFor(selected)
 		const model = query === undefined ? undefined : buildStepModel(query)
 		const step: StepId = model?.current ?? 1
-		view.setReplayOverlay(computeOverlay(step))
+		// Capture the overlay into the `window.__tsv` stash so `snapshot()` reads back the SAME object the renderer
+		// drew this frame, not a re-derivation (see `replay/tsv-readout.ts`).
+		const overlay = computeOverlay(step)
+		lastSnapshotOverlay = overlay
+		view.setReplayOverlay(overlay)
 		transport.scrub.value = String(Math.round(progressFraction(playback.currentTime, bounds) * SCRUB_TICKS))
 		transport.time.textContent = `t = ${Math.round(playback.currentTime)} / ${Math.round(bounds.max)}`
 		if (model !== undefined) {
 			refreshSteps(model)
-			renderLegend(step)
+			// Stash the legend rows `renderLegend` computed (it returns them on both the rebuilt and unchanged paths)
+			// so `snapshot()` reports the rows on screen now without re-deriving them.
+			lastSnapshotLegendRows = renderLegend(step)
 		}
 		renderBottomFrame()
 		renderInspector() // re-derive the pinned panel at the new head (pin-survives-scrub); cheap no-op when nothing pinned
@@ -1093,7 +1114,7 @@ export function mountReplayControls(params: {
 	 * play advances. Reads the live `palette` closure var, so a theme switch (which resets the signature) repaints.
 	 * The rows stay built while collapsed (CSS hides them), so expanding needs no rebuild.
 	 */
-	function renderLegend(step: StepId): void {
+	function renderLegend(step: StepId): readonly LegendRow[] {
 		const colourBy = effectiveColourBy(step)
 		const active = timelineFor(selected).deriveActiveSet(playback.currentTime)
 		// Which hop-ramp steps are actually on screen now, so the `hops` fill lists only those (plus "not reached"
@@ -1105,7 +1126,7 @@ export function mountReplayControls(params: {
 		const rows = deriveLegend({ step, colourBy, channels: deriveLegendChannels(active), hopPresence })
 		const signature = JSON.stringify({ rows, colourBy, legendCollapsed })
 		if (signature === lastLegendSignature) {
-			return
+			return rows // unchanged: no DOM work, but still report the rows on screen for the `window.__tsv` stash.
 		}
 		lastLegendSignature = signature
 		legendSelect.value = colourBy
@@ -1119,6 +1140,7 @@ export function mountReplayControls(params: {
 			item.append(legendSwatch(row, palette), label)
 			legendRows.append(item)
 		}
+		return rows
 	}
 
 	/** Per-frame bottom-bar update: the narration line and the event-log current-event highlight. */
@@ -1866,6 +1888,31 @@ export function mountReplayControls(params: {
 			if (index !== undefined) {
 				view.fitToNodes(touchedNodeKeys())
 			}
+		},
+		snapshot(): TsvReadoutBody | undefined {
+			// No frame drawn yet ⇒ nothing to read back (the shell then reports mode `'none'`).
+			if (lastSnapshotOverlay === undefined) {
+				return undefined
+			}
+			// Live closure reads: `pinned`/`focusMode`/`playback.currentTime`/the query all read fine at access time —
+			// none of them changes the overlay COLOURS the renderer drew, so reading them live (while the overlay is the
+			// stashed one) is consistent. The cursor counts this session's events at or before the head.
+			const events = index.eventsForSession(selected)
+			const time = playback.currentTime
+			const cursorIndex = events.filter((event) => event.time <= time).length
+			const query = index.queryFor(selected)
+			return buildTsvReadoutBody({
+				overlay: lastSnapshotOverlay,
+				palette,
+				entityCount: index.network.entityCount,
+				tallyCount: index.network.tallies.length,
+				cursor: { index: cursorIndex, total: events.length, time },
+				payer: query?.from ?? null,
+				recipient: query?.to ?? null,
+				selected: pinned ?? null,
+				focus: focusMode,
+				legendRows: lastSnapshotLegendRows,
+			})
 		},
 		destroy(): void {
 			stopLoop()

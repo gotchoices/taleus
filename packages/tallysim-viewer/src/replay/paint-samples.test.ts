@@ -45,6 +45,7 @@ import {
 import { makeNonce } from 'tallynet'
 import type { TraceEvent } from 'tallynet'
 import { buildOverlay, type ReplayOverlay } from './paint.js'
+import { colourClass as sharedColourClass } from './colour-class.js'
 import { createTimeline, type ActiveSet } from '../core/timeline.js'
 import { deriveHops, hopsFromPayer, presentHopSteps, type HopModel } from '../core/hops.js'
 import { createDeanonymiser } from '../core/deanonymise.js'
@@ -68,16 +69,11 @@ function variantOfStep(step: number): string {
 	return step >= 5 ? 'hop-6plus' : `hop-${step + 1}`
 }
 
-/** Classify one painted colour into its {@link ColourClass} (the viewer's legend-class rule). */
+/** Classify one painted colour into its {@link ColourClass} — the shared reverse map, narrowed to this test's 8 classes. */
 function colourClass(color: string | undefined): ColourClass {
-	if (color === undefined) {
-		return 'untouched'
-	}
-	if (color === lightPalette.pruned) {
-		return 'rejected'
-	}
-	const step = lightPalette.hopScale.indexOf(color)
-	return step === -1 ? 'untouched' : (variantOfStep(step) as ColourClass)
+	// The discovery-only end-of-search pictures only ever yield hop-*/rejected/untouched (never selected-path/
+	// promised/committed/voided/dimmed), so narrowing the shared map's wider union to this file's 8 classes is sound.
+	return sharedColourClass(color, lightPalette) as ColourClass
 }
 
 /** The end-of-search overlay a discovery-only viewer produces for a loaded trace (see the module header). */

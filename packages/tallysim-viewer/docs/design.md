@@ -1086,6 +1086,64 @@ Settled here so the rendering tickets do not re-litigate it.
   `TraceEvent` / `Plan` / `PruneReason` types. `tallysim` does not re-export `makeNonce`, so the viewer
   depends on `tallynet` explicitly rather than relying on hoisting.
 
+## Test hooks
+
+The viewer draws its network and payment entirely on a WebGL canvas. Canvas items are **not** DOM — they cannot
+be located by text or CSS selector — so an agent doing a visual check (open the page, click, screenshot, `eval`)
+and an automated test both need another way to read out what colour each tally/entity is in right now. The viewer
+exposes one such hook.
+
+### `window.__tsv` — the read-only state read-out
+
+A single global, **always present from mount**, installed once as a *getter* (not a per-frame write) so a read is
+always current. It reports the viewer's current colour state as plain, serialisable data; it is read-only
+instrumentation and never changes rendering or replay. The shape (bump `version` if it ever changes):
+
+```ts
+interface TsvReadout {
+  version: number                      // 1
+  mode: 'replay' | 'live' | 'none'     // 'none' before a trace is loaded, 'replay' for a loaded trace, 'live' for a build run
+  cursor: { index: number; total: number; time: number }  // events ≤ head, total events, head time (selected session)
+  payer: number | null                 // query.from of the selected session
+  recipient: number | null             // query.to
+  selected:                            // the one pinned inspector selection
+    | { kind: 'entity'; entity: number }
+    | { kind: 'tally'; tally: number }
+    | null
+  focus: 'off' | 'payment' | 'path' | 'nb-1' | 'nb-2' | 'nb-3'
+  legendRows: { channel: string; variant?: string; label: string }[]   // the live legend rows on screen now
+  tallies: { index: number; colourClass: ColourClass; hop?: number; reason?: string }[]   // every tally in the network
+  entities: { id: number; colourClass: ColourClass; ring?: string; badges?: string[] }[]  // every entity
+}
+```
+
+`colourClass` is the semantic class the paint tier chose, **read back from the same `ReplayOverlay` the renderer
+drew this frame** — never a second, parallel paint. The shared `colourClass(color, palette)`
+(`replay/colour-class.ts`) reverse-maps an overlay colour against the live palette, the one source of truth both
+this read-out and the composed-picture test (`replay/paint-samples.test.ts`) read:
+
+| overlay colour        | `colourClass`                                      |
+|-----------------------|----------------------------------------------------|
+| `palette.hopScale[i]` | `hop-(i+1)`, clamped to `hop-6plus` at `i ≥ 5`     |
+| `palette.pruned`      | `rejected`                                         |
+| `palette.found`       | `selected-path`                                    |
+| `palette.promised`    | `promised`                                         |
+| `palette.committed`   | `committed`                                        |
+| `palette.voidFlash`   | `voided`                                           |
+| `palette.dimmed`      | `dimmed`                                           |
+| anything else / none  | `untouched`                                        |
+
+Two consequences follow from reading the overlay rather than re-deriving: the Focus/Filter dim fold already
+recolours hidden-but-dimmed items to `palette.dimmed`, so `dimmed` is recovered for free; and an item the renderer
+recedes in **isolate mode** carries no colour of its own, so its class is read off the overlay's dim colour
+(`→ dimmed`), with an absent key and no dim reading `untouched`. `hop` on a tally is derived from its class
+(`hop-1`→1 … `hop-6plus`→6), omitted otherwise. `reason` is the overlay edge's note with any leading `rejected: `
+stripped (a `faulted` note passes through). `ring`/`badges` come straight off the node style.
+
+The pure body builder is `replay/tsv-readout.ts` (jest-tested, no DOM); the replay controller
+(`replay/controls.ts`) stashes the exact overlay + legend rows it drew each frame and builds the body on demand in
+`snapshot()`; the shell (`app/shell.ts`) wraps it with `version`/`mode` behind the getter.
+
 ## Testing
 
 - Jest over the headless modules — `src/core/**` (`trace-index`, `deanonymise`, `timeline`, `steps`, `hops`, `legend`, `sweep-data`),

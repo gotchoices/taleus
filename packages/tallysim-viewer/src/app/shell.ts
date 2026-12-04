@@ -62,6 +62,7 @@ import {
 import { fineLensCentre, type LensParams } from '../graph/lens.js'
 import { runLayout, type LayoutController } from '../graph/layout.js'
 import { mountDisabledReplayControls, mountReplayControls, type ReplayControls } from '../replay/controls.js'
+import { EMPTY_TSV_BODY, TSV_VERSION, type TsvMode, type TsvReadout } from '../replay/tsv-readout.js'
 import type { FocusMode } from '../core/focus.js'
 import { availableCriteria, type FilterCriteria, type FilterResult } from '../core/filter.js'
 import { mountLiveControls, type LiveControls, type LiveRunHost, type RecordedSetup } from '../live/controls.js'
@@ -71,6 +72,14 @@ import { buildHelpContent } from './help-content.js'
 import { SHELL_CSS } from './styles.js'
 import { initialTheme, paletteFor, storeTheme, type Palette, type ThemeName } from './theme.js'
 import { downloadNdjson } from '../download.js'
+
+// The one global test hook: a read-only `window.__tsv` reporting the viewer's current colour state (installed once
+// at mount, in the `// ── Init ──` block below). The repo declares no globals today, so a local ambient block is fine.
+declare global {
+	interface Window {
+		__tsv?: TsvReadout
+	}
+}
 
 /** A one-line network summary shown in the task panel after a load. */
 interface NetworkSummary {
@@ -1953,6 +1962,21 @@ export function mountShell(root: HTMLElement): void {
 		}
 	})
 
+	/** Map the current shell view to the `window.__tsv` mode: empty → none, build → live, trace → replay. */
+	function tsvMode(): TsvMode {
+		switch (shellView) {
+			case 'build': {
+				return 'live'
+			}
+			case 'trace': {
+				return 'replay'
+			}
+			default: {
+				return 'none'
+			}
+		}
+	}
+
 	// ── Init ──
 	applyTheme(state.theme)
 	applyMode(state.mode)
@@ -1962,4 +1986,14 @@ export function mountShell(root: HTMLElement): void {
 	setPrimary(watchCard)
 	// Build the one-time gesture strip once (hidden with the rest of the chrome until a trace loads).
 	buildCameraStrip()
+	// Install the read-only `window.__tsv` test hook ONCE, as a getter — always present, always current, with no
+	// per-frame write. Each read wraps the live replay controller's `snapshot()` body (or the empty body before a
+	// trace loads) with the version + current mode. See `replay/tsv-readout.ts` and `docs/design.md` § Test hooks.
+	Object.defineProperty(window, '__tsv', {
+		configurable: true,
+		get(): TsvReadout {
+			const body = state.replay?.snapshot() ?? EMPTY_TSV_BODY
+			return { version: TSV_VERSION, mode: tsvMode(), ...body }
+		},
+	})
 }
