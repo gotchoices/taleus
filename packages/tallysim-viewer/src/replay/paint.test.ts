@@ -10,12 +10,24 @@ import { buildOverlay, hopRampIndex, VOID_FLASH_MS } from './paint.js'
 import type { OverlayEdgeStyle, OverlayNodeStyle, ReplayOverlay } from './paint.js'
 import { drawRank } from '../core/draw-order.js'
 import { lightPalette } from '../app/theme.js'
-import type { ActiveSet, ConsensusState } from '../core/timeline.js'
+import type { ActiveEdge, ActiveSet, ConsensusState } from '../core/timeline.js'
+import type { PruneReason } from 'tallynet'
 import type { HopModel } from '../core/hops.js'
 
 /** An empty active set; tests fill only the fields they exercise. */
 function emptyActive(): ActiveSet {
 	return { nodes: [], edges: [], pruned: [], foundPlans: [] }
+}
+
+/**
+ * An {@link ActiveEdge} with `received`/`pruneReasons` folded from the event kind (the `timeline.ts` hop-vs-
+ * discarded rule). Paint reads neither `round`/`depth` nor these two directly (it keys off `active.pruned`), so
+ * they default sensibly; override any field (e.g. a received hop that also dropped a loop-back candidate).
+ */
+function edge(tally: number, lastEventKind: ActiveEdge['lastEventKind'], over: Partial<ActiveEdge> = {}): ActiveEdge {
+	const received = lastEventKind === 'query-received' || lastEventKind === 'plan-returned' || lastEventKind === 'late-answer-folded'
+	const pruneReasons: PruneReason[] = lastEventKind === 'candidate-pruned' ? ['cycle'] : []
+	return { tally, round: 0, depth: 0, lastEventKind, received, pruneReasons, ...over }
 }
 
 /**
@@ -155,8 +167,8 @@ describe('buildOverlay — hop fill (colourBy: hops)', () => {
 	test('a lit tally takes the hop colour of the entity it REACHES (its farther endpoint); an unreachable-reach edge rises uncoloured', () => {
 		const active = emptyActive()
 		active.edges = [
-			{ tally: 5, round: 1, depth: 1, lastEventKind: 'query-received' }, // reaches hop 3 → step 2
-			{ tally: 8, round: 1, depth: 1, lastEventKind: 'query-received' }, // no reach hop → no colour
+			edge(5, 'query-received'), // reaches hop 3 → step 2
+			edge(8, 'query-received'), // no reach hop → no colour
 		]
 		const overlay = buildOverlay({
 			active,
@@ -175,7 +187,7 @@ describe('buildOverlay — hop fill (colourBy: hops)', () => {
 
 	test('pruned edges fade and carry the reason, overriding the hop colour on the same tally', () => {
 		const active = emptyActive()
-		active.edges = [{ tally: 2, round: 1, depth: 1, lastEventKind: 'candidate-pruned' }]
+		active.edges = [edge(2, 'candidate-pruned')]
 		active.pruned = [{ tally: 2, reason: 'cycle' }]
 		const overlay = buildOverlay({
 			active,
@@ -186,7 +198,7 @@ describe('buildOverlay — hop fill (colourBy: hops)', () => {
 			hops: hops([], [[2, 1]]),
 		})
 		expect(overlay.edges.get('T2')?.color).toBe(lightPalette.pruned)
-		expect(overlay.edges.get('T2')?.note).toBe('pruned: cycle')
+		expect(overlay.edges.get('T2')?.note).toBe('rejected: cycle')
 		expect(overlay.edges.get('T2')?.zIndex).toBe(drawRank('pruned'))
 	})
 })
@@ -231,7 +243,7 @@ describe('buildOverlay — colourBy gates only the hop fill', () => {
 	test('colourBy: payment-state emits NO hop fill, but the consensus layer still colours (and commit still reads)', () => {
 		const active = emptyActive()
 		active.nodes = [{ node: 0, round: 0, depth: 0 }]
-		active.edges = [{ tally: 0, round: 0, depth: 0, lastEventKind: 'query-sent' }]
+		active.edges = [edge(0, 'query-sent')]
 		const consensus = consensusState({
 			edges: [{ tally: 0, phase: 'committed' }],
 			nodes: [{ node: 0, phase: 'settled' }],
@@ -429,7 +441,7 @@ describe('buildOverlay — isolate', () => {
 	test('keys only the route nodes/edges in found, sets dim, and suppresses hop fill / rings / badges', () => {
 		const active = emptyActive()
 		active.nodes = [{ node: 9, round: 0, depth: 0 }]
-		active.edges = [{ tally: 9, round: 0, depth: 0, lastEventKind: 'query-sent' }]
+		active.edges = [edge(9, 'query-sent')]
 		const overlay = buildOverlay({
 			active,
 			sleeping: new Set([9]),
@@ -475,8 +487,8 @@ describe('buildOverlay — found route (foundRoute: light the chosen route in pl
 			{ node: 2, round: 2, depth: 2 }, // hop 2
 		]
 		active.edges = [
-			{ tally: 5, round: 1, depth: 1, lastEventKind: 'query-received' },
-			{ tally: 6, round: 2, depth: 2, lastEventKind: 'query-received' },
+			edge(5, 'query-received'),
+			edge(6, 'query-received'),
 		]
 		return active
 	}
@@ -662,7 +674,7 @@ describe('buildOverlay — consensus / payment-state layer', () => {
 	test('the consensus layer composes over the hop fill, winning the hops it touches — and keeps the ring', () => {
 		const active = emptyActive()
 		active.nodes = [{ node: 0, round: 1, depth: 1 }]
-		active.edges = [{ tally: 0, round: 1, depth: 1, lastEventKind: 'query-sent' }]
+		active.edges = [edge(0, 'query-sent')]
 		const consensus = consensusState({
 			edges: [{ tally: 0, phase: 'committed' }],
 			nodes: [{ node: 0, phase: 'settled' }],
@@ -725,8 +737,8 @@ describe('buildOverlay — level-of-detail carriers (ux.md § Large networks ite
 	test('a searched (lit) tally is marked touched — both with and without a hop colour', () => {
 		const active = emptyActive()
 		active.edges = [
-			{ tally: 5, round: 1, depth: 1, lastEventKind: 'query-sent' }, // searched (in tallyHops) → hop colour
-			{ tally: 8, round: 1, depth: 1, lastEventKind: 'query-received' }, // lit but unsearched → no colour
+			edge(5, 'query-sent'), // searched (in tallyHops) → hop colour
+			edge(8, 'query-received'), // lit but unsearched → no colour
 		]
 		const overlay = buildOverlay({ ...base, active, hops: hops([], [[5, 3]]) })
 		expect(overlay.edges.get('T5')?.touched).toBe(true)
@@ -735,14 +747,14 @@ describe('buildOverlay — level-of-detail carriers (ux.md § Large networks ite
 
 	test('a lit tally is marked touched even when colourBy is not hops (the no-hop-fill branch)', () => {
 		const active = emptyActive()
-		active.edges = [{ tally: 8, round: 1, depth: 1, lastEventKind: 'query-received' }]
+		active.edges = [edge(8, 'query-received')]
 		const overlay = buildOverlay({ ...base, active, colourBy: 'payment-state', hops: hops([]) })
 		expect(overlay.edges.get('T8')?.touched).toBe(true)
 	})
 
 	test('a pruned tally is marked touched', () => {
 		const active = emptyActive()
-		active.edges = [{ tally: 2, round: 1, depth: 1, lastEventKind: 'candidate-pruned' }]
+		active.edges = [edge(2, 'candidate-pruned')]
 		active.pruned = [{ tally: 2, reason: 'cycle' }]
 		const overlay = buildOverlay({ ...base, active, hops: hops([], [[2, 1]]) })
 		expect(overlay.edges.get('T2')?.touched).toBe(true)

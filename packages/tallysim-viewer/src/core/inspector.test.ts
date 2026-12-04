@@ -330,6 +330,25 @@ describe('deriveInspector — tally', () => {
 		expect(content.inPayment.onPath).toBeUndefined() // the branch tally is off the route
 	})
 
+	it('reports a received hop that dropped a loop-back as a soft note, never as rejected', () => {
+		// tally 3 received a query (received:true) but also dropped a loop-back candidate on its nonce. active.pruned
+		// is empty (it is NOT a discarded track), so the inspector surfaces a soft note and leaves `rejected` unset.
+		const content = asTally({
+			selection: { kind: 'tally', tally: 3 },
+			index: indexA,
+			sessionCode: 'S1',
+			active: activeWith({
+				edges: [{ tally: 3, round: 0, depth: 0, lastEventKind: 'candidate-pruned', received: true, pruneReasons: ['cycle'] }],
+			}),
+			hops: hopsA,
+			resolver: resolverA,
+			currentTime: 20,
+		})
+		expect(content.inPayment.rejected).toBeUndefined() // a received hop is never rejected
+		expect('rejectedReason' in content.inPayment).toBe(false)
+		expect(content.inPayment.droppedCandidateNote).toBe('a candidate here was dropped during the search (a loop back on itself)')
+	})
+
 	it('omits the reason for a rejected tally whose reason it cannot word — never surfaces a raw code', () => {
 		const content = asTally({
 			selection: { kind: 'tally', tally: 3 },

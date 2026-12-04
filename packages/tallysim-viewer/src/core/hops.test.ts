@@ -1,7 +1,17 @@
 import { FORMAT_VERSION, type Network, type Tally } from 'tallysim'
-import type { TraceEvent } from 'tallynet'
+import type { PruneReason, TraceEvent } from 'tallynet'
 import { deriveHops, hopRampIndex, hopsFromPayer, presentHopSteps } from './hops.js'
-import type { ActiveSet, ResolveTally } from './timeline.js'
+import type { ActiveEdge, ActiveSet, ResolveTally } from './timeline.js'
+
+/**
+ * An {@link ActiveEdge} with `received`/`pruneReasons` folded from the event kind (the `timeline.ts` hop-vs-
+ * discarded rule); `round`/`depth` are noise to `presentHopSteps`, so they default to 0. Override any field.
+ */
+function edge(tally: number, lastEventKind: ActiveEdge['lastEventKind'], over: Partial<ActiveEdge> = {}): ActiveEdge {
+	const received = lastEventKind === 'query-received' || lastEventKind === 'plan-returned' || lastEventKind === 'late-answer-folded'
+	const pruneReasons: PruneReason[] = lastEventKind === 'candidate-pruned' ? ['cycle'] : []
+	return { tally, round: 0, depth: 0, lastEventKind, received, pruneReasons, ...over }
+}
 
 /** A minimal network wrapper so each test states only the tallies it cares about (matches model.test.ts). */
 function networkOf(entityCount: number, tallies: Tally[]): Network {
@@ -178,7 +188,7 @@ describe('presentHopSteps — the ramp steps actually painted, and whether a rea
 	it('returns exactly the painted steps, and flags a reachable-but-unlit entity as not reached', () => {
 		const a = active({
 			nodes: [{ node: 1, round: 1, depth: 1 }], // hop 1 → step 0
-			edges: [{ tally: 0, round: 1, depth: 1, lastEventKind: 'query-received' }], // reaches hop 1 → step 0
+			edges: [edge(0, 'query-received')], // reaches hop 1 → step 0
 		})
 		const { steps, hasUnreached } = presentHopSteps(a, model, 2, 6)
 		expect([...steps].sort()).toEqual([0]) // only ring-1 is on screen
@@ -188,7 +198,7 @@ describe('presentHopSteps — the ramp steps actually painted, and whether a rea
 	it('adds the recipient step and its final-hop tally once a plan is found, and no longer counts the recipient as unreached', () => {
 		const a = active({
 			nodes: [{ node: 1, round: 1, depth: 1 }],
-			edges: [{ tally: 0, round: 1, depth: 1, lastEventKind: 'query-received' }],
+			edges: [edge(0, 'query-received')],
 			foundPlans: [{ time: 50, node: 1 }],
 		})
 		const { steps, hasUnreached } = presentHopSteps(a, model, 2, 6)
@@ -198,10 +208,19 @@ describe('presentHopSteps — the ramp steps actually painted, and whether a rea
 
 	it('does not count a pruned tally as a painted hop step (it reads as rejected, a separate row)', () => {
 		const a = active({
-			edges: [{ tally: 1, round: 2, depth: 2, lastEventKind: 'candidate-pruned' }], // would reach hop 2 → step 1
+			edges: [edge(1, 'candidate-pruned')], // would reach hop 2 → step 1
 			pruned: [{ tally: 1, reason: 'cycle' }],
 		})
 		const { steps } = presentHopSteps(a, model, 2, 6)
 		expect(steps.has(1)).toBe(false) // pruned ⇒ no hop step contributed
+	})
+
+	it('DOES count a received hop that also dropped a loop-back candidate (it is not in active.pruned)', () => {
+		const a = active({
+			// tally 1 reaches hop 2 → step 1; a received hop carrying a dropped loop-back, but NOT a discarded track.
+			edges: [edge(1, 'query-received', { pruneReasons: ['cycle'] })],
+		})
+		const { steps } = presentHopSteps(a, model, 2, 6)
+		expect(steps.has(1)).toBe(true) // received ⇒ its reach-hop step is still painted (the prune does not remove it)
 	})
 })

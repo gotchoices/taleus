@@ -45,7 +45,7 @@ describe('createTimeline — active set derivation', () => {
 				{ node: 0, round: 1, depth: 1 },
 				{ node: 1, round: 1, depth: 1 },
 			],
-			edges: [{ tally: 0, round: 1, depth: 1, lastEventKind: 'query-received' }],
+			edges: [{ tally: 0, round: 1, depth: 1, lastEventKind: 'query-received', received: true, pruneReasons: [] }],
 			pruned: [],
 			foundPlans: [],
 		})
@@ -55,8 +55,9 @@ describe('createTimeline — active set derivation', () => {
 		const set = timeline.deriveActiveSet(3)
 		expect(set.pruned).toEqual([{ tally: 2, reason: 'cycle' }])
 		expect(set.edges).toEqual([
-			{ tally: 0, round: 1, depth: 1, lastEventKind: 'query-received' },
-			{ tally: 2, round: 0, depth: 0, lastEventKind: 'candidate-pruned' },
+			{ tally: 0, round: 1, depth: 1, lastEventKind: 'query-received', received: true, pruneReasons: [] },
+			// tally 2 is pruned (cycle) and never received a query — a genuine discarded track here.
+			{ tally: 2, round: 0, depth: 0, lastEventKind: 'candidate-pruned', received: false, pruneReasons: ['cycle'] },
 		])
 	})
 
@@ -67,14 +68,14 @@ describe('createTimeline — active set derivation', () => {
 			{ node: 1, round: 2, depth: 2 },
 			{ node: 2, round: 2, depth: 2 },
 		])
-		expect(set.edges).toContainEqual({ tally: 1, round: 2, depth: 2, lastEventKind: 'query-received' })
+		expect(set.edges).toContainEqual({ tally: 1, round: 2, depth: 2, lastEventKind: 'query-received', received: true, pruneReasons: [] })
 		expect(set.foundPlans).toEqual([{ time: 6, node: 2 }])
 	})
 
 	it('folds a late answer into a later round on the same edge without duplicating it', () => {
 		const set = timeline.deriveActiveSet(7)
 		const tally1Edges = set.edges.filter((e) => e.tally === 1)
-		expect(tally1Edges).toEqual([{ tally: 1, round: 3, depth: 2, lastEventKind: 'late-answer-folded' }])
+		expect(tally1Edges).toEqual([{ tally: 1, round: 3, depth: 2, lastEventKind: 'late-answer-folded', received: true, pruneReasons: [] }])
 		expect(set.edges).toHaveLength(3)
 	})
 
@@ -96,6 +97,44 @@ describe('createTimeline — active set derivation', () => {
 		timeline.deriveActiveSet(7) // advance...
 		const backward = timeline.deriveActiveSet(2) // ...then scrub back
 		expect(backward).toEqual(forward)
+	})
+})
+
+describe('createTimeline — search hop vs. discarded track (the rejected-colour rule)', () => {
+	// A single session where tally 0 BOTH receives a downward query AND drops a loop-back candidate on the SAME
+	// nonce (the per-tally-nonce case the fix is about), while tally 2 is only ever pruned, with no receipt.
+	const events: TraceEvent[] = [
+		{ time: 1, nodeId: '1', sessionCode: 'S1', type: 'query-received', nonce: 'n0', depth: 1, round: 1 },
+		{ time: 2, nodeId: '1', sessionCode: 'S1', type: 'candidate-pruned', nonce: 'n0', reason: 'cycle' }, // loop back on the hop
+		{ time: 3, nodeId: '1', sessionCode: 'S1', type: 'candidate-pruned', nonce: 'n2', reason: 'failed' }, // a never-reached dead end
+	]
+	const t = createTimeline({ sessionCode: 'S1', events, resolveTally })
+
+	it('a received hop that also dropped a loop-back is received:true with the reason, and is NOT a discarded track', () => {
+		const set = t.deriveActiveSet(2)
+		expect(set.edges.find((e) => e.tally === 0)).toEqual({
+			tally: 0,
+			round: 1,
+			depth: 1,
+			lastEventKind: 'candidate-pruned',
+			received: true, // received wins — a dropped loop-back on the same nonce does not demote the hop
+			pruneReasons: ['cycle'],
+		})
+		expect(set.pruned).toEqual([]) // received ⇒ never in the discarded set
+	})
+
+	it('a prune on a nonce with NO receipt is a discarded track (in pruned, rejected colour)', () => {
+		const set = t.deriveActiveSet(3)
+		expect(set.edges.find((e) => e.tally === 2)).toEqual({
+			tally: 2,
+			round: 0,
+			depth: 0,
+			lastEventKind: 'candidate-pruned',
+			received: false,
+			pruneReasons: ['failed'],
+		})
+		// Only the never-received prune is a discarded track; the received hop (tally 0) is excluded.
+		expect(set.pruned).toEqual([{ tally: 2, reason: 'failed' }])
 	})
 })
 
