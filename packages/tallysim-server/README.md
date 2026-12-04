@@ -95,16 +95,19 @@ result can never flood the transport. Metrics and a tiny trace (the usual agent-
 
 With `--ws-port <n>`, the same host also serves a websocket. A client attaches, immediately receives a **snapshot**
 to render the current state, and then a **live, ordered stream** of every applied command — whoever drove it
-(agent over MCP, or another viewer). The client drives the world by sending `command` frames, tagged
-`issuer: 'viewer'`. Multiple clients may attach and drive at once; v1 relies on the issuer tags to show who did
-what (there is no explicit "who is in control" mode yet).
+(agent over MCP, or another viewer). The client drives the world by sending `command` frames. Each connection is
+tagged with a **distinct** per-connection issuer label: the first browser keeps the bare `'viewer'`, later ones
+get `viewer 2`, `viewer 3`, … (a monotonic per-process counter, never reused). That label rides the connection's
+own snapshot as `you`, so a browser renders its own actions as "you" and every other viewer's verbatim. Multiple
+clients may attach and drive at once; v1 relies on the issuer tags to show who did what (there is no explicit
+"who is in control" mode yet).
 
 Every frame is a JSON object with a `type` discriminant:
 
 | direction | frame | meaning |
 |-----------|-------|---------|
-| client → server | `{ type: 'command', command: <Command> }` | a raw camelCase `World` command (e.g. `{ cmd: 'startPayment', from, to, amount, depth }`), validated and dispatched as `issuer: 'viewer'`. The ws `load` is **inline `network` only** — a browser can never ask the server to read its disk. |
-| server → client | `{ type: 'snapshot', snapshot }` | sent once on attach, to that client only: the serialised network, active faults, the current `query payment` answer, and the command log. |
+| client → server | `{ type: 'command', command: <Command> }` | a raw camelCase `World` command (e.g. `{ cmd: 'startPayment', from, to, amount, depth }`), validated and dispatched under this connection's own viewer label. The ws `load` is **inline `network` only** — a browser can never ask the server to read its disk. |
+| server → client | `{ type: 'snapshot', snapshot, you }` | sent once on attach, to that client only: the serialised network, active faults, the current `query payment` answer, the command log, and `you` — this connection's own assigned issuer label (a command whose issuer equals `you` is the client's own). |
 | server → client | `{ type: 'applied', result }` | broadcast to **all** clients, one per dispatched command, in strict `seq` order. A client's own command returns here too (no separate reply). A `save` result's bytes are reduced to presence booleans — the bytes are never broadcast. |
 | server → client | `{ type: 'error', error }` | to the offending client only: a malformed/invalid frame. The world and other clients are untouched. |
 

@@ -6,8 +6,8 @@
  * back to a JSON result. See `docs/design.md` § Control / the command set.
  *
  * ── Two conventions the whole surface follows ──────────────────────────────────────────────────────────────
- * - **Every tool tags the issuer `'agent'`.** The host never infers it; MCP is the agent transport (8.24's
- *   websocket will tag `'viewer'` onto the same host).
+ * - **Every tool tags the issuer `'agent'`.** The host never infers it; MCP is the agent transport (the
+ *   websocket tags each browser connection its own per-connection viewer label onto the same host).
  * - **A command failure is a normal result, not a protocol error.** The handler returns the host's
  *   `{ ok:false, error }` payload as the tool result's JSON text; it never sets `isError`. The agent reads
  *   `ok`/`error` from the parsed payload and recovers. Only *schema-invalid* input is rejected (by the SDK, at

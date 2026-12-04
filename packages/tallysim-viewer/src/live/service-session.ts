@@ -411,6 +411,12 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 		// A snapshot (attach OR reconnect) is a full reset: render from it, never assume an empty world.
 		// Record this connection's own label first — every "is this command mine?" check below keys off it, and a
 		// reconnect assigns a (possibly new) label the server minted, so refresh it on every snapshot.
+		// NOTE: the server's label counter is monotonic and never reused, and a client has no identity across
+		// reconnects, so a reconnect (even for the only browser) mints a FRESH label. The reconnect snapshot's log
+		// still carries this client's PRE-reconnect commands under the OLD label, so those historical Activity lines
+		// then render verbatim ("viewer") rather than "you" — cosmetic only (provenance keys off the current label,
+		// and the FIFOs are cleared just below). A real fix needs session-resumption identity (the unbuilt
+		// "who is in control" work); don't paper over it by reusing labels, which would collide with a still-open client.
 		myIssuer = you
 		resetAttempt()
 		// A reconnect genuinely abandons any in-flight viewer inject/remove, so clear the provenance FIFOs HERE (not in

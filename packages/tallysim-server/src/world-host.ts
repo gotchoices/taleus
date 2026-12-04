@@ -12,7 +12,8 @@
  *   ({@link resolveWithinRoot}), so a tool call can never read or write arbitrary disk.
  * - **Serialised dispatch.** Every command runs through {@link DispatchQueue} in enqueue order.
  * - **Issuer tagging.** The caller passes the {@link Issuer} per transport (the MCP server tags `'agent'`;
- *   the startup setup tags `'cli'`; the websocket tags `'viewer'`). The core logs it; the host never infers it.
+ *   the startup setup tags `'cli'`; the websocket tags each connection its own per-connection viewer label —
+ *   the first `'viewer'`, later ones `` `viewer 2` ``, …). The core logs it; the host never infers it.
  * - **A "world changed" signal.** The host is the single fan-in/fan-out point: every applied command emits to
  *   the registered listeners **inside** the dispatch lane (before the next command runs), so a websocket viewer
  *   sees every command — whoever drove it — in strict `seq` order. {@link attach} hands a newly-connecting
