@@ -834,10 +834,15 @@ adapter folds into the derived state), the panel is a small phase machine — `i
 Because the replay controller reads the index once at mount, the panel mounts **after** the discovery run and
 **re-mounts after** the settlement run (the single clock animates; no second clock is ever opened).
 
-**The Activity strip (who drove each command).** The adapter tags every applied command with its issuer
-(`viewer` | `agent` | `cli`) in `ServiceSessionState.activity`. The panel renders these as a labelled **Activity**
-strip in its own left-panel DOM — `activityLine` maps each entry to a plain line ("you: generate network",
-"agent: inject fault"), the viewer reading as "you", in `seq` order. This is deliberately a **sibling command
+**The Activity strip (who drove each command).** The adapter tags every applied command with its issuer in
+`ServiceSessionState.activity`. The issuer is one of `agent` | `cli` | the browser's **own** per-connection label
+(`viewer`, or `viewer 2`, … — assigned by the server, carried to the client as the snapshot's `you` and stored on
+`ServiceSessionState.you`). The panel renders these as a labelled **Activity** strip in its own left-panel DOM —
+`activityLine(entry, you)` maps each entry to a plain line ("you: generate network", "agent: inject fault"),
+rendering a command whose issuer equals **this** client's own `you` as "you" and every other (an agent, the cli,
+or another browser) verbatim, in `seq` order. Keying off `you` — not the literal `viewer` — is what lets two
+people on one world tell their own actions apart; it also drives the panel's own-vs-foreign logic (another
+browser's commands flash and are followed exactly as an agent's are). This is deliberately a **sibling command
 strip** (ux.md Option B), *not* interleaved into the bottom-bar protocol event log: the two index different axes
 (command `seq` vs protocol-event `time`) and answer different questions (who sent what vs what the protocol did).
 The strip lives in the panel — which survives the whole run — rather than in the bottom bar, because the replay

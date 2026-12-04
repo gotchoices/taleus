@@ -3,17 +3,27 @@
  * queue the MCP server (`mcp-server.ts`) is the first of. A browser viewer (or any number of clients) attaches
  * over a websocket, receives a one-shot {@link WorldSnapshot} to render the current state, and then a live
  * ordered stream of every applied command — whoever drove it, agent or viewer. A client's own commands come
- * **in** over the same socket and are tagged `issuer: 'viewer'`. See `docs/design.md` § Control / the host.
+ * **in** over the same socket and are tagged with that connection's own {@link Issuer} label. See
+ * `docs/design.md` § Control / the host.
+ *
+ * ── Per-connection issuer labels ───────────────────────────────────────────────────────────────────────────
+ * Each accepted connection gets a **distinct** viewer label from a monotonic counter: the first connection keeps
+ * the bare `'viewer'`, every later one gets `` `viewer 2` ``, `` `viewer 3` ``, … (never reused within a process,
+ * so a reconnect never collides with a still-open client). Its own commands dispatch under that label, and its
+ * snapshot frame carries it as `you`, so the browser can render its own actions as "you" and every other viewer's
+ * verbatim — two browsers on one world can tell their actions apart. See {@link viewerLabel}.
  *
  * ── The frame protocol ─────────────────────────────────────────────────────────────────────────────────────
  * Every frame is a JSON object with a `type` discriminant.
  *
  * - **Client → server:** `{ type: 'command', command: <Command> }` — a raw camelCase {@link Command}, validated
- *   against {@link commandSchema}, dispatched as `issuer: 'viewer'`. A malformed frame gets an `error` reply to
- *   that client **only**; the world and the other clients are untouched. (A schema-valid but doomed command —
- *   proceed-before-discover — IS dispatched and comes back as an `applied` frame with `ok: false`.)
+ *   against {@link commandSchema}, dispatched under that connection's own viewer label (see above). A malformed
+ *   frame gets an `error` reply to that client **only**; the world and the other clients are untouched. (A
+ *   schema-valid but doomed command — proceed-before-discover — IS dispatched and comes back as an `applied`
+ *   frame with `ok: false`.)
  * - **Server → client:**
- *   - `{ type: 'snapshot', snapshot }` — sent once, immediately on attach, to that client only.
+ *   - `{ type: 'snapshot', snapshot, you }` — sent once, immediately on attach, to that client only; `you` is the
+ *     connection's own assigned issuer label (the client renders a command whose issuer equals `you` as "you").
  *   - `{ type: 'applied', result }` — broadcast to **all** clients, one per dispatched command, in strict `seq`
  *     order (the host emits inside the dispatch lane). A client's own command returns here too — there is no
  *     separate direct reply — which is exactly why all clients observe commands in the same order.
@@ -31,7 +41,7 @@
  *   frames until the snapshot has been sent, then flushes them in order.
  */
 
-import { type Command, type CommandResult, type WorldSnapshot } from 'tallysim'
+import { type Command, type CommandResult, type Issuer, type WorldSnapshot } from 'tallysim'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { z } from 'zod'
 import { commandSchema } from './schemas.js'
@@ -52,11 +62,11 @@ export type AppliedResult = Omit<CommandResult, 'saved'> & { saved?: { trace: bo
 
 /** A server → client frame (JSON on the wire), discriminated by `type`. */
 export type ServerFrame =
-	| { type: 'snapshot'; snapshot: WorldSnapshot }
+	| { type: 'snapshot'; snapshot: WorldSnapshot; you: Issuer }
 	| { type: 'applied'; result: AppliedResult }
 	| { type: 'error'; error: string }
 
-/** A client → server frame: a raw {@link Command} to dispatch as `issuer: 'viewer'`. */
+/** A client → server frame: a raw {@link Command}, dispatched under the connection's own viewer label. */
 export type ClientFrame = { type: 'command'; command: Command }
 
 /** A running websocket transport: the **actual** bound port and a `close` that terminates clients + stops listening. */
@@ -75,6 +85,16 @@ export interface WsServerOptions {
 
 /** The client → server frame schema: a `command` frame carrying a validated {@link Command}. */
 const clientFrameSchema = z.object({ type: z.literal('command'), command: commandSchema })
+
+/**
+ * The {@link Issuer} label for the `n`-th accepted connection (1-based, from the server's monotonic counter). The
+ * first connection keeps the bare `'viewer'` — so a single browser (and the existing single-client tests) are
+ * unchanged — and every later one gets `` `viewer 2` ``, `` `viewer 3` ``, … The counter never repeats a number
+ * within a process, so a reconnecting client gets a fresh label rather than colliding with a still-open client.
+ */
+function viewerLabel(n: number): Issuer {
+	return n === 1 ? 'viewer' : `viewer ${n}`
+}
 
 /**
  * Reduce a {@link CommandResult} to its broadcast form: strip the `save` bytes down to presence booleans (so a
@@ -115,7 +135,11 @@ class ClientSender {
 	/** Applied results that arrived before the snapshot was sent, flushed in order by {@link start}. */
 	private readonly pending: CommandResult[] = []
 
-	constructor(private readonly socket: WebSocket) {}
+	/** `socket` is this client's outbound half; `issuer` is its assigned per-connection viewer label (sent as `you`). */
+	constructor(
+		private readonly socket: WebSocket,
+		private readonly issuer: Issuer,
+	) {}
 
 	/** Install the host-listener unsubscribe. If the client already dropped during attach, detach immediately. */
 	bindDetach(detach: () => void): void {
@@ -140,12 +164,12 @@ class ClientSender {
 		this.send({ type: 'applied', result: toAppliedResult(result) })
 	}
 
-	/** Send the one-shot snapshot, then flush any applied frames that arrived while attaching, in order. */
+	/** Send the one-shot snapshot (carrying this connection's own `you` label), then flush buffered applieds in order. */
 	start(snapshot: WorldSnapshot): void {
 		if (this.dropped) {
 			return
 		}
-		this.send({ type: 'snapshot', snapshot })
+		this.send({ type: 'snapshot', snapshot, you: this.issuer })
 		this.ready = true
 		for (const result of this.pending.splice(0)) {
 			if (this.dropped) {
@@ -195,8 +219,11 @@ class ClientSender {
 	}
 }
 
-/** Validate and dispatch one inbound frame; a malformed frame is an `error` reply, never a throw or a world touch. */
-function handleMessage(host: WorldHost, sender: ClientSender, data: Buffer | ArrayBuffer | Buffer[]): void {
+/**
+ * Validate and dispatch one inbound frame under `issuer` (this connection's own viewer label); a malformed frame
+ * is an `error` reply, never a throw or a world touch.
+ */
+function handleMessage(host: WorldHost, sender: ClientSender, issuer: Issuer, data: Buffer | ArrayBuffer | Buffer[]): void {
 	let text: string
 	try {
 		text = toText(data)
@@ -218,8 +245,9 @@ function handleMessage(host: WorldHost, sender: ClientSender, data: Buffer | Arr
 	}
 	// Fire-and-forget: the result is broadcast to every client (including this one) as an `applied` frame by the
 	// host's in-lane emit, so there is no direct reply to await here. `host.dispatch` never rejects (the core
-	// turns a reachable failure into an `ok:false` result).
-	void host.dispatch(parsed.data.command, 'viewer')
+	// turns a reachable failure into an `ok:false` result). It dispatches under this connection's own label, so
+	// every other browser sees this client's commands tagged distinctly (not all as a shared `'viewer'`).
+	void host.dispatch(parsed.data.command, issuer)
 }
 
 /**
@@ -233,8 +261,8 @@ function handleMessage(host: WorldHost, sender: ClientSender, data: Buffer | Arr
  * until some later command's send noticed the closed socket. Dropping early sets the sender's dropped flag, and
  * {@link ClientSender.bindDetach} then unsubscribes the moment attach hands back its `detach`.
  */
-async function onConnection(host: WorldHost, socket: WebSocket): Promise<void> {
-	const sender = new ClientSender(socket)
+async function onConnection(host: WorldHost, socket: WebSocket, issuer: Issuer): Promise<void> {
+	const sender = new ClientSender(socket, issuer)
 	socket.on('close', () => {
 		sender.drop()
 	})
@@ -246,7 +274,7 @@ async function onConnection(host: WorldHost, socket: WebSocket): Promise<void> {
 	})
 	sender.bindDetach(detach)
 	socket.on('message', (data) => {
-		handleMessage(host, sender, data)
+		handleMessage(host, sender, issuer, data)
 	})
 	sender.start(snapshot)
 }
@@ -277,6 +305,8 @@ function closeServer(wss: WebSocketServer): Promise<void> {
 export function buildWsServer(host: WorldHost, options: WsServerOptions): Promise<WsServerHandle> {
 	return new Promise<WsServerHandle>((resolve, reject) => {
 		let settled = false
+		// A monotonic per-process connection counter: the n-th accepted socket's viewer label (see `viewerLabel`).
+		let acceptedConnections = 0
 		const wss = new WebSocketServer({ port: options.port, host: options.host })
 		wss.on('error', (error) => {
 			if (!settled) {
@@ -293,7 +323,8 @@ export function buildWsServer(host: WorldHost, options: WsServerOptions): Promis
 			resolve({ port, close: () => closeServer(wss) })
 		})
 		wss.on('connection', (socket) => {
-			onConnection(host, socket).catch((error: unknown) => {
+			const issuer = viewerLabel(++acceptedConnections)
+			onConnection(host, socket, issuer).catch((error: unknown) => {
 				process.stderr.write(`tallysim-server ws: connection setup failed: ${(error as Error).message}\n`)
 				socket.terminate()
 			})

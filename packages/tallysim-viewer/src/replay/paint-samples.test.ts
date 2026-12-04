@@ -313,7 +313,7 @@ describe('paint-samples — one live in-process run (scale-free, fixed seed)', (
 		const RECIPIENT = 6 // for this seed, entity 6 sits 3 BFS hops from the payer (observed, then pinned)
 		const h = makeHarness()
 		h.session.setConnection('connected')
-		h.session.receiveSnapshot(h.world.snapshot())
+		h.session.receiveSnapshot(h.world.snapshot(), 'viewer')
 		await h.drive({ cmd: 'generate', generator: 'scale-free', params: { entityCount: 60, edgesPerNode: 2 }, capacity: { kind: 'constant', limit: 100 }, seed: SEED })
 
 		// The chosen recipient really is a few hops from the payer in the generated graph (guards the pin).

@@ -346,13 +346,14 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	let listPlansSent = false
 	/** The found-plan index the user selected in step 3, or `undefined`. */
 	let selectedPlanIndex: number | undefined
-	// ── Follow-the-world state (the panel mirrors a world an agent/cli drives, not only the viewer's own run) ──
+	// ── Follow-the-world state (the panel mirrors a world someone else drives, not only this client's own run) ──
 	/**
-	 * Are we mirroring a world someone ELSE (agent/cli) drives? Latched `true` in {@link drainActivity} when a
-	 * non-viewer activity entry lands, cleared ({@link resetFollow}) the moment the viewer drives its own action.
-	 * This latch — NOT the phase — is what distinguishes a foreign-driven `paths`/`done` from the viewer's own
-	 * at-rest result: after the viewer finishes its own payment and presses New payment the adapter keeps
-	 * `payment.active` with an `outcome`, so "payment active while at rest" is not a reliable foreign signal.
+	 * Are we mirroring a world someone ELSE (an agent/cli, or another browser) drives? Latched `true` in
+	 * {@link drainActivity} when a FOREIGN activity entry lands (any issuer that is not this connection's own
+	 * `state.you`), cleared ({@link resetFollow}) the moment this client drives its own action. This latch — NOT the
+	 * phase — is what distinguishes a foreign-driven `paths`/`done` from this client's own at-rest result: after it
+	 * finishes its own payment and presses New payment the adapter keeps `payment.active` with an `outcome`, so
+	 * "payment active while at rest" is not a reliable foreign signal.
 	 */
 	let followingForeign = false
 	/**
@@ -725,9 +726,9 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 			return
 		}
 		const c = createServiceClient({
-			onSnapshot: (snapshot) => {
+			onSnapshot: (snapshot, you) => {
 				snapshotIncoming = true
-				session?.receiveSnapshot(snapshot)
+				session?.receiveSnapshot(snapshot, you)
 				snapshotIncoming = false
 			},
 			onApplied: (result) => session?.receiveApplied(result),
@@ -798,20 +799,25 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	}
 
 	/**
-	 * Scan the new activity entries for the driven viewer `run` applieds (marking the search/settle run done), and
-	 * latch {@link followingForeign} the moment a NON-viewer command lands — the signal that an agent/cli is driving
-	 * this world and the panel should follow it.
+	 * Scan the new activity entries for THIS client's own driven `run` applieds (marking the search/settle run
+	 * done), and latch {@link followingForeign} the moment a FOREIGN command lands — the signal that someone else
+	 * (an agent/cli, or another browser) is driving this world and the panel should follow it.
+	 *
+	 * Own-vs-foreign is `entry.issuer === state.you` (this connection's own label), NOT the literal `'viewer'`:
+	 * a second browser's own label is `'viewer 2'`, so keying off `'viewer'` would miss its own `run` (hanging its
+	 * search) and misfile its own commands as foreign. `state.you` is set by the attach snapshot, which always
+	 * precedes any applied frame.
 	 */
 	function drainActivity(state: ServiceSessionState): void {
 		for (let i = seenActivity; i < state.activity.length; i++) {
 			const entry = state.activity[i]
-			if (entry.issuer === 'viewer' && entry.cmd === 'run') {
+			if (entry.issuer === state.you && entry.cmd === 'run') {
 				if (phase === 'searching') {
 					runDoneSearch = true
 				} else if (phase === 'settling') {
 					runDoneSettle = true
 				}
-			} else if (entry.issuer !== 'viewer') {
+			} else if (entry.issuer !== state.you) {
 				followingForeign = true
 			}
 		}
@@ -1247,10 +1253,12 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	}
 
 	/**
-	 * Render the issuer-tagged command log (who drove each action — you / agent / cli) from `activity`, in `seq`
-	 * order. A newly-arrived FOREIGN line (an agent/cli command past the highest seq already rendered) flashes once:
-	 * the `<li>` is recreated every render, so a CSS-animation class applied on creation plays exactly once. The
-	 * viewer's own lines never flash — you drove them, so there is nothing to notice.
+	 * Render the issuer-tagged command log (who drove each action — you / agent / cli / another viewer) from
+	 * `activity`, in `seq` order. A newly-arrived FOREIGN line (any command NOT this client's own, past the highest
+	 * seq already rendered) flashes once: the `<li>` is recreated every render, so a CSS-animation class applied on
+	 * creation plays exactly once. This client's own lines never flash — you drove them, so there is nothing to
+	 * notice. Own-vs-foreign keys off `state.you` (this connection's own label), so another browser's commands
+	 * (`viewer 2`, …) both flash and read verbatim rather than being mistaken for your own.
 	 */
 	function renderActivity(state: ServiceSessionState): void {
 		activityList.textContent = ''
@@ -1259,10 +1267,10 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		for (const entry of ordered) {
 			const item = document.createElement('li')
 			item.className = 'tsv-live-activity-line'
-			if (entry.seq > lastActivitySeqRendered && entry.issuer !== 'viewer') {
+			if (entry.seq > lastActivitySeqRendered && entry.issuer !== state.you) {
 				item.classList.add('tsv-live-activity-line-flash')
 			}
-			item.textContent = activityLine(entry)
+			item.textContent = activityLine(entry, state.you)
 			activityList.append(item)
 			if (entry.seq > maxSeq) {
 				maxSeq = entry.seq

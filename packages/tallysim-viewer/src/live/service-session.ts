@@ -82,16 +82,22 @@ export const VIEWER_VERSIONS = { tallysimVersion: '0.1.0', tallynetVersion: '0.1
 /** The run seed the live path always uses (the developer's seed lives in the network source). */
 export const DEFAULT_RUN_SEED = 0
 
-/** One issuer-tagged activity entry: the command-log line the event-log issuer lines render (`viewer` → "you"). */
+/** One issuer-tagged activity entry: the command-log line the event-log issuer lines render (own label → "you"). */
 export interface ServiceActivity {
 	seq: number
 	issuer: Issuer
 	cmd: Command['cmd']
 }
 
-/** The issuer label a command line shows: the viewer reads as "you"; an agent / cli keeps its own name. */
-export function issuerLabel(issuer: Issuer): string {
-	return issuer === 'viewer' ? 'you' : issuer
+/**
+ * The issuer label a command line shows, **relative to this client's own label** (`myIssuer`, the `you` the attach
+ * snapshot carried): a command whose issuer equals `myIssuer` reads as "you"; everyone else — an agent, the cli,
+ * or **another** browser viewer (`viewer 2`, …) — keeps its own label verbatim. `myIssuer` is `undefined` only
+ * before the first snapshot (never in practice — the server sends the snapshot before any applied frame), in which
+ * case nothing matches and every label renders verbatim.
+ */
+export function issuerLabel(issuer: Issuer, myIssuer: Issuer | undefined): string {
+	return issuer === myIssuer ? 'you' : issuer
 }
 
 /**
@@ -133,15 +139,26 @@ export function commandLabel(cmd: Command['cmd']): string {
 	}
 }
 
-/** One issuer-tagged command-log line: `"<issuer>: <command>"`, e.g. `"you: generate network"` (seq-ordered). */
-export function activityLine(entry: ServiceActivity): string {
-	return `${issuerLabel(entry.issuer)}: ${commandLabel(entry.cmd)}`
+/**
+ * One issuer-tagged command-log line: `"<issuer>: <command>"`, e.g. `"you: generate network"` (seq-ordered).
+ * `myIssuer` is this client's own label (the snapshot's `you`), so its own commands read as "you" and every other
+ * viewer's keep their label.
+ */
+export function activityLine(entry: ServiceActivity, myIssuer: Issuer | undefined): string {
+	return `${issuerLabel(entry.issuer, myIssuer)}: ${commandLabel(entry.cmd)}`
 }
 
 /** The derived, UI-ready state 8.43 renders without re-touching frames. Rebuilt on every frame event. */
 export interface ServiceSessionState {
 	/** The transport's connection state (the top-bar indicator). */
 	connection: ConnectionState
+	/**
+	 * This client's own issuer label — the `you` the attach snapshot carried (`'viewer'` for the first browser,
+	 * `'viewer 2'`, … for later ones). A command whose issuer equals this is the viewer's own; everything else is
+	 * foreign (an agent/cli, or another browser). `undefined` only before the first snapshot. Drives `activityLine`
+	 * (own → "you") and the panel's own-vs-foreign logic (`drainActivity`, the foreign-line flash).
+	 */
+	you?: Issuer
 	/** The installed network (decoded), or `undefined` before any `generate`/`load`/network-bearing snapshot. */
 	network?: Network
 	/** The installed network's serialised bytes (the Save ▸ Network source, 8.45), or `undefined`. */
@@ -192,8 +209,12 @@ export interface ServiceSessionOptions {
 
 /** The adapter surface: frame intake, the dispatch driver, and the derived-state reader. */
 export interface ServiceSession {
-	/** Intake the one-shot attach snapshot (or a reconnect's fresh snapshot ⇒ a full reset of derived state). */
-	receiveSnapshot(snapshot: WorldSnapshot): void
+	/**
+	 * Intake the one-shot attach snapshot (or a reconnect's fresh snapshot ⇒ a full reset of derived state). `you`
+	 * is this connection's own issuer label, carried on the snapshot frame — stored as {@link ServiceSessionState.you}
+	 * so the session can tell its own commands from every other client's. A reconnect assigns a (possibly new) label.
+	 */
+	receiveSnapshot(snapshot: WorldSnapshot, you: Issuer): void
 	/** Intake one `applied` command result (in `seq` order; any issuer's). */
 	receiveApplied(result: AppliedResult): void
 	/** Intake a server/transport error (surfaced as the step error; never thrown). */
@@ -243,6 +264,8 @@ export function reconstructNetworkText(serializedNetwork: SerializedNetwork): st
 export function createServiceSession(options: ServiceSessionOptions): ServiceSession {
 	// ── Connection + network ──
 	let connection: ConnectionState = 'disconnected'
+	/** This client's own issuer label (the snapshot's `you`): its own commands match it; everyone else is foreign. */
+	let myIssuer: Issuer | undefined
 	let network: Network | undefined
 	let serializedNetwork: SerializedNetwork | undefined
 	let awaitingNetwork = false
@@ -284,6 +307,7 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 	function snapshotState(): ServiceSessionState {
 		return {
 			connection,
+			you: myIssuer,
 			network,
 			serializedNetwork,
 			awaitingNetwork,
@@ -383,8 +407,11 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 
 	// ── Frame intake ──
 
-	function receiveSnapshot(snapshot: WorldSnapshot): void {
+	function receiveSnapshot(snapshot: WorldSnapshot, you: Issuer): void {
 		// A snapshot (attach OR reconnect) is a full reset: render from it, never assume an empty world.
+		// Record this connection's own label first — every "is this command mine?" check below keys off it, and a
+		// reconnect assigns a (possibly new) label the server minted, so refresh it on every snapshot.
+		myIssuer = you
 		resetAttempt()
 		// A reconnect genuinely abandons any in-flight viewer inject/remove, so clear the provenance FIFOs HERE (not in
 		// resetAttempt, which a post-fault re-run also calls — a re-run must keep a still-queued command's provenance).
@@ -420,7 +447,9 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 			// stays aligned with the applied stream — a later success must not inherit this failed command's target/id.
 			// A refused fault change also routes its reason to the dedicated `faultError` (the Faults row surfaces it
 			// steadily — `stepError` would flicker when `redriveAfterFaultChange`'s follow-up dispatches clear it).
-			if (result.issuer === 'viewer') {
+			// `=== myIssuer`, not the literal `'viewer'`: only THIS client's own inject/remove has a pending-provenance
+			// slot to unwind — another browser's doomed fault change is foreign and must not shift our FIFO.
+			if (result.issuer === myIssuer) {
 				if (result.cmd === 'injectFault') {
 					pendingInjects.shift()
 					faultError = result.error
@@ -446,7 +475,7 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 				queryParams = undefined
 				faults = []
 				faultError = undefined
-				if (result.issuer !== 'viewer') {
+				if (result.issuer !== myIssuer) {
 					generateSource = undefined
 				}
 				// NOTE: this auto `query network` (and the `query payment` on a foreign startPayment / any proceed below)
@@ -462,7 +491,7 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 				resetAttempt()
 				faultError = undefined
 				payment = { what: 'payment', active: true, found: false }
-				if (result.issuer !== 'viewer') {
+				if (result.issuer !== myIssuer) {
 					// A foreign startPayment leaves the adapter without dispatch-captured `queryParams`. Pull them from
 					// `query payment` (which now echoes from/to/amount/depth) so route reconstruction + the header query
 					// work for a foreign-driven run too. See the auto-query NOTE in the generate/load case.
@@ -479,8 +508,9 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 				// enters). Auto-issue `listPlans` here — mirroring the auto `query network` / `query payment` catch-ups —
 				// so `state.plans` populates for a foreign-driven search too (the viewer's step-3 paths mount needs it).
 				// Gate on foreign only: the viewer's own discover already triggers `listPlans` through the panel, so
-				// issuing it here for a viewer command would double-send.
-				if (found && result.issuer !== 'viewer') {
+				// issuing it here for its own command would double-send. Foreign = any issuer that is not `myIssuer`
+				// (an agent/cli, or another browser driving the shared world).
+				if (found && result.issuer !== myIssuer) {
 					options.send({ cmd: 'listPlans' })
 				}
 				break
@@ -511,9 +541,10 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 				// then rebuilds a CLEAN index rather than `addAll`-ing the fresh events on top of the stale ones. The
 				// accumulated fault set + active payment survive (resetAttempt touches neither). The live panel owns the
 				// phase-branched re-drive that re-pulls the fresh trace (paths ⇒ discover+run; done ⇒ run+query).
-				// Only a VIEWER inject carries local provenance (the FIFO), so only a viewer inject adds to the local
-				// `faults` set — a foreign (agent/cli) fault row appears only on the next snapshot (reconnect/attach).
-				if (result.issuer === 'viewer' && result.faultId !== undefined) {
+				// Only THIS client's OWN inject carries local provenance (the FIFO), so only an `=== myIssuer` inject
+				// adds to the local `faults` set — a foreign (agent/cli, or another browser) fault row appears only on
+				// the next snapshot (reconnect/attach).
+				if (result.issuer === myIssuer && result.faultId !== undefined) {
 					const prov = pendingInjects.shift()
 					if (prov !== undefined) {
 						faults = [...faults, { id: result.faultId, target: prov.target, kind: prov.kind, fromTime: prov.fromTime }]
@@ -525,9 +556,10 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 			}
 			case 'removeFault': {
 				// A successful remove (from ANY issuer) also re-runs the attempt — reset the run-derived index for any
-				// issuer so the follow-up `run` rebuilds it (same reasoning as injectFault above). Only a viewer remove
-				// has local provenance to drop from the `faults` set; a foreign remove is reflected on the next snapshot.
-				if (result.issuer === 'viewer') {
+				// issuer so the follow-up `run` rebuilds it (same reasoning as injectFault above). Only this client's
+				// OWN remove has local provenance to drop from the `faults` set; a foreign remove (agent/cli, or
+				// another browser) is reflected on the next snapshot.
+				if (result.issuer === myIssuer) {
 					const id = pendingRemovals.shift()
 					if (id !== undefined) {
 						faults = faults.filter((fault) => fault.id !== id)

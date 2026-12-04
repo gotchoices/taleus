@@ -20,8 +20,17 @@ import type { SerializedNetwork } from '../model.js'
 import type { PlanSummary } from './plans.js'
 import type { PaymentAnswer, QueryAnswer } from './state-query.js'
 
-/** Who issued a command. Core trusts the caller's tag; the host sets it per transport (it is never inferred). */
-export type Issuer = 'agent' | 'cli' | 'viewer'
+/**
+ * Who issued a command. Core trusts the caller's tag; the host sets it per transport (it is never inferred).
+ *
+ * The three transports are `'agent'` (MCP), `'cli'` (the startup setup / scripted runs) and `'viewer'` (a
+ * websocket browser client). A browser client's tag is **per connection**: the first viewer keeps the bare
+ * `'viewer'`, later ones get `` `viewer 2` ``, `` `viewer 3` ``, … (the `` `viewer ${number}` `` arm) — so two
+ * browsers on one world can tell their own actions apart from each other's (`ws-server.ts` assigns the labels;
+ * the viewer renders its own as "you" and every other verbatim). The core only ever **logs** the issuer — it
+ * never branches on a specific value — so the per-viewer labels ride the same field with no core logic change.
+ */
+export type Issuer = 'agent' | 'cli' | 'viewer' | `viewer ${number}`
 
 /**
  * How an injected fault misbehaves (see `docs/design.md` § Control — faults). Entity-targeted kinds take a

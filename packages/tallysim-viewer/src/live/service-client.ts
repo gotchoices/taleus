@@ -8,8 +8,10 @@
  *
  * ── The frame protocol (mirrors `tallysim-server/src/ws-server.ts`) ──────────────────────────────────────────
  * - **client → server:** `{ type: 'command', command: <Command> }` — a raw camelCase {@link Command}, dispatched
- *   by the server as `issuer: 'viewer'`.
- * - **server → client:** `{ type: 'snapshot', snapshot }` once on attach; `{ type: 'applied', result }` per
+ *   by the server under this connection's own viewer label (the first browser keeps `'viewer'`, later ones get
+ *   `viewer 2`, …).
+ * - **server → client:** `{ type: 'snapshot', snapshot, you }` once on attach (`you` is this connection's own
+ *   assigned issuer label, so the session can render its own actions as "you"); `{ type: 'applied', result }` per
  *   dispatched command (every client's, in strict `seq` order — a client's own command comes back here too, there
  *   is no separate reply); `{ type: 'error', error }` for a malformed frame, to the offending client only.
  * A reconnect gets a **fresh** snapshot (the server does not replay missed frames), so a new snapshot is a full
@@ -31,7 +33,7 @@
  * jest. The frame-to-pipeline mapping that *is* jest-tested lives in `service-session.ts`.
  */
 
-import type { Command, CommandResult, WorldSnapshot } from 'tallysim'
+import type { Command, CommandResult, Issuer, WorldSnapshot } from 'tallysim'
 
 /**
  * An `applied` frame's result — a {@link CommandResult} with the `save` **bytes** reduced to presence booleans
@@ -42,11 +44,11 @@ export type AppliedResult = Omit<CommandResult, 'saved'> & { saved?: { trace: bo
 
 /** A server → client frame (JSON on the wire), discriminated by `type`. Mirrors `tallysim-server/src/ws-server.ts`. */
 export type ServerFrame =
-	| { type: 'snapshot'; snapshot: WorldSnapshot }
+	| { type: 'snapshot'; snapshot: WorldSnapshot; you: Issuer }
 	| { type: 'applied'; result: AppliedResult }
 	| { type: 'error'; error: string }
 
-/** A client → server frame: a raw {@link Command} the server dispatches as `issuer: 'viewer'`. */
+/** A client → server frame: a raw {@link Command} the server dispatches under this connection's own viewer label. */
 export type ClientFrame = { type: 'command'; command: Command }
 
 /** The connection state the UI top-bar indicator reads. */
@@ -74,7 +76,8 @@ const RECONNECT_INTERVAL_MS = 3000
 
 /** The typed callbacks a {@link ServiceClient} fires; all optional, none ever receives a thrown parse error. */
 export interface ServiceClientCallbacks {
-	onSnapshot?(snapshot: WorldSnapshot): void
+	/** A one-shot attach snapshot; `you` is this connection's own issuer label (the session renders it as "you"). */
+	onSnapshot?(snapshot: WorldSnapshot, you: Issuer): void
 	onApplied?(result: AppliedResult): void
 	/** A server `error` frame, or a locally-detected malformed inbound frame (surfaced, never thrown). */
 	onError?(error: string): void
@@ -128,10 +131,13 @@ function parseServerFrame(value: unknown): ServerFrame | undefined {
 	if (typeof value !== 'object' || value === null) {
 		return undefined
 	}
-	const frame = value as { type?: unknown; snapshot?: unknown; result?: unknown; error?: unknown }
+	const frame = value as { type?: unknown; snapshot?: unknown; you?: unknown; result?: unknown; error?: unknown }
 	switch (frame.type) {
 		case 'snapshot': {
-			return typeof frame.snapshot === 'object' && frame.snapshot !== null ? (frame as ServerFrame) : undefined
+			// Both the snapshot payload AND the connection's own `you` label must be present — the session keys its
+			// "is this command mine?" logic off `you`, so a snapshot without it is malformed, not a usable frame.
+			const ok = typeof frame.snapshot === 'object' && frame.snapshot !== null && typeof frame.you === 'string'
+			return ok ? (frame as ServerFrame) : undefined
 		}
 		case 'applied': {
 			return typeof frame.result === 'object' && frame.result !== null ? (frame as ServerFrame) : undefined
@@ -186,7 +192,7 @@ export function createServiceClient(callbacks: ServiceClientCallbacks, url: stri
 		}
 		switch (frame.type) {
 			case 'snapshot': {
-				callbacks.onSnapshot?.(frame.snapshot)
+				callbacks.onSnapshot?.(frame.snapshot, frame.you)
 				break
 			}
 			case 'applied': {

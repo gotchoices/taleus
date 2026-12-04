@@ -54,7 +54,7 @@ interface Harness {
 	drive(command: Command): Promise<void>
 }
 
-function makeHarness(): Harness {
+function makeHarness(myIssuer: Issuer = 'viewer'): Harness {
 	const world = new World(VERSIONS)
 	const outbound: Command[] = []
 	const session = createServiceSession({ send: (command) => outbound.push(command) })
@@ -62,9 +62,11 @@ function makeHarness(): Harness {
 		const result = await world.dispatch(command, issuer)
 		session.receiveApplied(toApplied(result))
 	}
+	// The session's own commands (its dispatch + the auto-queries it issues to follow the world) come back tagged
+	// with THIS client's own label — `'viewer'` for a first browser, or e.g. `'viewer 2'` for a later one.
 	async function pump(): Promise<void> {
 		while (outbound.length > 0) {
-			await deliver(outbound.shift() as Command, 'viewer')
+			await deliver(outbound.shift() as Command, myIssuer)
 		}
 	}
 	async function drive(command: Command): Promise<void> {
@@ -81,7 +83,7 @@ describe('createServiceSession — generate pipeline', () => {
 	it('attach(empty) → generate → query(network) → startPayment → discover → listPlans → proceed → run builds the index', async () => {
 		const h = makeHarness()
 		h.session.setConnection('connected')
-		h.session.receiveSnapshot(h.world.snapshot()) // attach to an empty world
+		h.session.receiveSnapshot(h.world.snapshot(), 'viewer') // attach to an empty world
 
 		await h.drive({ cmd: 'generate', generator: 'uniform', params: { entityCount: 8, meanDegree: 4 }, capacity: { kind: 'constant', limit: 100 }, seed: 1 })
 		// The generate applied carries only setup counts; the adapter auto-queries the network before drawing.
@@ -116,7 +118,7 @@ describe('createServiceSession — generate pipeline', () => {
 	it('round-trips an unlimited-capacity network (Infinity ↔ null)', async () => {
 		const h = makeHarness()
 		h.session.setConnection('connected')
-		h.session.receiveSnapshot(h.world.snapshot())
+		h.session.receiveSnapshot(h.world.snapshot(), 'viewer')
 		await h.drive({ cmd: 'generate', generator: 'uniform', params: { entityCount: 6, meanDegree: 3 }, capacity: { kind: 'unlimited' }, seed: 2 })
 
 		const state = h.session.state()
@@ -129,7 +131,7 @@ describe('createServiceSession — found routes + settlement (load diamond)', ()
 	it('reconstructs found-plan routes that deanonymise to contiguous node paths and settles to commit', async () => {
 		const h = makeHarness()
 		h.session.setConnection('connected')
-		h.session.receiveSnapshot(h.world.snapshot())
+		h.session.receiveSnapshot(h.world.snapshot(), 'viewer')
 
 		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
 		await h.drive(DIAMOND_PAYMENT)
@@ -164,7 +166,7 @@ describe('createServiceSession — found routes + settlement (load diamond)', ()
 	it('folds a query(metrics) answer into derived state (query + settled lift)', async () => {
 		const h = makeHarness()
 		h.session.setConnection('connected')
-		h.session.receiveSnapshot(h.world.snapshot())
+		h.session.receiveSnapshot(h.world.snapshot(), 'viewer')
 
 		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
 		await h.drive(DIAMOND_PAYMENT)
@@ -191,7 +193,7 @@ describe('createServiceSession — reconstructed saveables (8.45 Save ▸ Output
 	it('round-trips a reconstructed trace back to the same events, network and header', async () => {
 		const h = makeHarness()
 		h.session.setConnection('connected')
-		h.session.receiveSnapshot(h.world.snapshot())
+		h.session.receiveSnapshot(h.world.snapshot(), 'viewer')
 
 		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
 		await h.drive(DIAMOND_PAYMENT)
@@ -221,7 +223,7 @@ describe('createServiceSession — reconstructed saveables (8.45 Save ▸ Output
 	it('reconstructs a lone `network` NDJSON line (Save ▸ Network)', async () => {
 		const h = makeHarness()
 		h.session.setConnection('connected')
-		h.session.receiveSnapshot(h.world.snapshot())
+		h.session.receiveSnapshot(h.world.snapshot(), 'viewer')
 		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
 
 		const serializedNetwork = h.session.state().serializedNetwork as SerializedNetwork
@@ -245,7 +247,7 @@ describe('createServiceSession — snapshot paths', () => {
 
 		const session = createServiceSession({ send: () => undefined })
 		session.setConnection('connected')
-		session.receiveSnapshot(world.snapshot())
+		session.receiveSnapshot(world.snapshot(), 'viewer')
 
 		const state = session.state()
 		expect(state.network?.entityCount).toBe(4)
@@ -261,7 +263,7 @@ describe('createServiceSession — snapshot paths', () => {
 	it('treats a fresh snapshot as a full reset (reconnect yields a fresh snapshot, not a replay)', async () => {
 		const h = makeHarness()
 		h.session.setConnection('connected')
-		h.session.receiveSnapshot(h.world.snapshot())
+		h.session.receiveSnapshot(h.world.snapshot(), 'viewer')
 		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
 		await h.drive(DIAMOND_PAYMENT)
 		await h.drive({ cmd: 'discover' })
@@ -270,8 +272,8 @@ describe('createServiceSession — snapshot paths', () => {
 		await h.drive({ cmd: 'run' })
 		expect(h.session.state().index).toBeDefined() // built up derived state…
 
-		// A reconnect delivers a brand-new snapshot from a fresh (empty) world.
-		h.session.receiveSnapshot(new World(VERSIONS).snapshot())
+		// A reconnect delivers a brand-new snapshot from a fresh (empty) world (and a fresh assigned label).
+		h.session.receiveSnapshot(new World(VERSIONS).snapshot(), 'viewer')
 		const reset = h.session.state()
 		expect(reset.network).toBeUndefined()
 		expect(reset.index).toBeUndefined()
@@ -286,7 +288,7 @@ describe('createServiceSession — faults, errors, disconnect', () => {
 	it('tracks viewer injectFault / removeFault off the applied stream', async () => {
 		const h = makeHarness()
 		h.session.setConnection('connected')
-		h.session.receiveSnapshot(h.world.snapshot())
+		h.session.receiveSnapshot(h.world.snapshot(), 'viewer')
 		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
 		await h.drive(DIAMOND_PAYMENT)
 		await h.drive({ cmd: 'discover' })
@@ -300,10 +302,35 @@ describe('createServiceSession — faults, errors, disconnect', () => {
 		expect(h.session.state().faults).toEqual([])
 	})
 
+	it('a NON-first viewer ("viewer 2") tracks its OWN injectFault and treats the first browser\'s as foreign', async () => {
+		// This browser is the SECOND viewer: the server assigned it `'viewer 2'`, so its own commands (and the auto-
+		// queries the session issues) come back tagged `'viewer 2'`. The provenance FIFO + the local fault set key off
+		// `myIssuer` (the snapshot's `you`), NOT the literal `'viewer'`, so the fault must still land — this is the core
+		// guard for the per-client fix (under the old `=== 'viewer'` code this would silently fail for a second browser).
+		const h = makeHarness('viewer 2')
+		h.session.setConnection('connected')
+		h.session.receiveSnapshot(h.world.snapshot(), 'viewer 2')
+		expect(h.session.state().you).toBe('viewer 2')
+
+		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
+		await h.drive(DIAMOND_PAYMENT)
+		await h.drive({ cmd: 'discover' })
+
+		// Its own inject (applied tagged `'viewer 2'` === myIssuer) lands in its local fault set.
+		await h.drive({ cmd: 'injectFault', target: { entity: 1 }, kind: 'offline', fromTime: 0 })
+		expect(h.session.state().faults).toHaveLength(1)
+		expect(h.session.state().faults[0]).toMatchObject({ target: { entity: 1 }, kind: 'offline' })
+
+		// A fault injected by the FIRST browser (`'viewer'`) is FOREIGN to this one: it has no local provenance here,
+		// so it is NOT added to this client's fault set (a foreign fault surfaces only on the next snapshot).
+		await h.deliver({ cmd: 'injectFault', target: { entity: 2 }, kind: 'offline', fromTime: 0 }, 'viewer')
+		expect(h.session.state().faults).toHaveLength(1)
+	})
+
 	it('resets the run-derived index on a viewer inject/remove so a follow-up run rebuilds a clean one (faults + payment survive)', async () => {
 		const h = makeHarness()
 		h.session.setConnection('connected')
-		h.session.receiveSnapshot(h.world.snapshot())
+		h.session.receiveSnapshot(h.world.snapshot(), 'viewer')
 		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
 		await h.drive(DIAMOND_PAYMENT)
 		await h.drive({ cmd: 'discover' })
@@ -336,7 +363,7 @@ describe('createServiceSession — faults, errors, disconnect', () => {
 	it('surfaces a doomed command (proceed before discover) as a step error, never a hang', async () => {
 		const h = makeHarness()
 		h.session.setConnection('connected')
-		h.session.receiveSnapshot(h.world.snapshot())
+		h.session.receiveSnapshot(h.world.snapshot(), 'viewer')
 		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
 		await h.drive(DIAMOND_PAYMENT)
 		await h.drive({ cmd: 'proceed' }) // no discover has run
@@ -346,7 +373,7 @@ describe('createServiceSession — faults, errors, disconnect', () => {
 	it('clears a stale step error once the viewer issues a new command', async () => {
 		const h = makeHarness()
 		h.session.setConnection('connected')
-		h.session.receiveSnapshot(h.world.snapshot())
+		h.session.receiveSnapshot(h.world.snapshot(), 'viewer')
 		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
 		await h.drive(DIAMOND_PAYMENT)
 		await h.drive({ cmd: 'proceed' }) // doomed: no discover yet
@@ -361,7 +388,7 @@ describe('createServiceSession — faults, errors, disconnect', () => {
 	it('a failed viewer inject does not desync later faults (the provenance FIFO stays aligned)', async () => {
 		const h = makeHarness()
 		h.session.setConnection('connected')
-		h.session.receiveSnapshot(h.world.snapshot())
+		h.session.receiveSnapshot(h.world.snapshot(), 'viewer')
 		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
 		await h.drive(DIAMOND_PAYMENT)
 		await h.drive({ cmd: 'discover' })
@@ -384,7 +411,7 @@ describe('createServiceSession — faults, errors, disconnect', () => {
 		// it steadily) — kept separate from `stepError`, which the panel's follow-up re-drive dispatches would clear.
 		const h = makeHarness()
 		h.session.setConnection('connected')
-		h.session.receiveSnapshot(h.world.snapshot())
+		h.session.receiveSnapshot(h.world.snapshot(), 'viewer')
 		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
 		await h.drive(DIAMOND_PAYMENT)
 		await h.drive({ cmd: 'discover' })
@@ -404,7 +431,7 @@ describe('createServiceSession — faults, errors, disconnect', () => {
 	it('clears a refused faultError on a fresh startPayment', async () => {
 		const h = makeHarness()
 		h.session.setConnection('connected')
-		h.session.receiveSnapshot(h.world.snapshot())
+		h.session.receiveSnapshot(h.world.snapshot(), 'viewer')
 		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
 		await h.drive(DIAMOND_PAYMENT)
 		await h.drive({ cmd: 'discover' })
@@ -419,7 +446,7 @@ describe('createServiceSession — faults, errors, disconnect', () => {
 	it('tolerates a mid-run disconnect (surfaces the state, does not throw)', async () => {
 		const h = makeHarness()
 		h.session.setConnection('connected')
-		h.session.receiveSnapshot(h.world.snapshot())
+		h.session.receiveSnapshot(h.world.snapshot(), 'viewer')
 		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
 		expect(() => h.session.setConnection('disconnected')).not.toThrow()
 		expect(h.session.state().connection).toBe('disconnected')
@@ -443,7 +470,7 @@ describe('createServiceSession — follows a foreign (agent/cli) driver (9.48)',
 		// The viewer drives the whole diamond sequence itself.
 		const vh = makeHarness()
 		vh.session.setConnection('connected')
-		vh.session.receiveSnapshot(vh.world.snapshot())
+		vh.session.receiveSnapshot(vh.world.snapshot(), 'viewer')
 		await vh.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
 		await vh.drive(DIAMOND_PAYMENT)
 		await vh.drive({ cmd: 'discover' })
@@ -456,7 +483,7 @@ describe('createServiceSession — follows a foreign (agent/cli) driver (9.48)',
 		// (query network / query payment) the adapter issues to follow along.
 		const fh = makeHarness()
 		fh.session.setConnection('connected')
-		fh.session.receiveSnapshot(fh.world.snapshot())
+		fh.session.receiveSnapshot(fh.world.snapshot(), 'viewer')
 		await driveForeign(fh, { cmd: 'load', network: networkToSerialized(diamond()) })
 		await driveForeign(fh, DIAMOND_PAYMENT)
 		await driveForeign(fh, { cmd: 'discover' })
@@ -497,7 +524,7 @@ describe('createServiceSession — follows a foreign (agent/cli) driver (9.48)',
 	it('resets cleanly when an agent generates a new network mid-search (no stale carry-over)', async () => {
 		const h = makeHarness()
 		h.session.setConnection('connected')
-		h.session.receiveSnapshot(h.world.snapshot())
+		h.session.receiveSnapshot(h.world.snapshot(), 'viewer')
 		// The viewer drives its own payment partway over the diamond, building the index.
 		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
 		await h.drive(DIAMOND_PAYMENT)
@@ -522,7 +549,7 @@ describe('createServiceSession — follows a foreign (agent/cli) driver (9.48)',
 	it('embeds the materialised network in a foreign-generated run header (the recipe is unrecoverable)', async () => {
 		const h = makeHarness()
 		h.session.setConnection('connected')
-		h.session.receiveSnapshot(h.world.snapshot())
+		h.session.receiveSnapshot(h.world.snapshot(), 'viewer')
 		// An agent generates and drives a payment; the viewer never saw the generator recipe.
 		await driveForeign(h, { cmd: 'generate', generator: 'uniform', params: { entityCount: 8, meanDegree: 4 }, capacity: { kind: 'constant', limit: 100 }, seed: 1 })
 		await driveForeign(h, DIAMOND_PAYMENT)
@@ -540,7 +567,7 @@ describe('createServiceSession — follows a foreign (agent/cli) driver (9.48)',
 	it('auto-lists plans for a FOREIGN discover that found a route (so state.plans populates without the viewer)', async () => {
 		const h = makeHarness()
 		h.session.setConnection('connected')
-		h.session.receiveSnapshot(h.world.snapshot())
+		h.session.receiveSnapshot(h.world.snapshot(), 'viewer')
 
 		await driveForeign(h, { cmd: 'load', network: networkToSerialized(diamond()) })
 		await driveForeign(h, DIAMOND_PAYMENT)
@@ -563,7 +590,7 @@ describe('createServiceSession — follows a foreign (agent/cli) driver (9.48)',
 	it('does NOT auto-list plans for a VIEWER discover (reaction B owns that — no double-send)', async () => {
 		const h = makeHarness()
 		h.session.setConnection('connected')
-		h.session.receiveSnapshot(h.world.snapshot())
+		h.session.receiveSnapshot(h.world.snapshot(), 'viewer')
 		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()) })
 		await h.drive(DIAMOND_PAYMENT)
 		await h.drive({ cmd: 'discover' })
@@ -576,14 +603,26 @@ describe('createServiceSession — follows a foreign (agent/cli) driver (9.48)',
 })
 
 describe('activityLine — issuer-tagged command log line (8.435)', () => {
-	it('labels the viewer "you" and keeps agent / cli as-is', () => {
-		expect(activityLine({ seq: 1, issuer: 'viewer', cmd: 'generate' })).toBe('you: generate network')
-		expect(activityLine({ seq: 2, issuer: 'agent', cmd: 'injectFault' })).toBe('agent: inject fault')
-		expect(activityLine({ seq: 3, issuer: 'cli', cmd: 'proceed' })).toBe('cli: settle')
+	it('labels THIS client\'s own commands "you" and keeps agent / cli as-is', () => {
+		// The first browser's own label is `'viewer'`, so its own commands read "you".
+		expect(activityLine({ seq: 1, issuer: 'viewer', cmd: 'generate' }, 'viewer')).toBe('you: generate network')
+		expect(activityLine({ seq: 2, issuer: 'agent', cmd: 'injectFault' }, 'viewer')).toBe('agent: inject fault')
+		expect(activityLine({ seq: 3, issuer: 'cli', cmd: 'proceed' }, 'viewer')).toBe('cli: settle')
+	})
+
+	it('renders the own label "you" and ANOTHER viewer\'s label verbatim (relative to myIssuer)', () => {
+		// This is the whole point of per-client labels: two browsers each render their OWN label as "you" and the
+		// other's verbatim, so neither mistakes the other's actions for its own.
+		// This client is the FIRST browser (`'viewer'`):
+		expect(activityLine({ seq: 1, issuer: 'viewer', cmd: 'discover' }, 'viewer')).toBe('you: search for paths')
+		expect(activityLine({ seq: 2, issuer: 'viewer 2', cmd: 'discover' }, 'viewer')).toBe('viewer 2: search for paths')
+		// This client is the SECOND browser (`'viewer 2'`): the mapping flips — its own label is "you", the first's verbatim.
+		expect(activityLine({ seq: 3, issuer: 'viewer 2', cmd: 'discover' }, 'viewer 2')).toBe('you: search for paths')
+		expect(activityLine({ seq: 4, issuer: 'viewer', cmd: 'discover' }, 'viewer 2')).toBe('viewer: search for paths')
 	})
 
 	it('phrases every command kind in plain screen words (no node / edge / query / session jargon)', () => {
-		const say = (cmd: Parameters<typeof activityLine>[0]['cmd']): string => activityLine({ seq: 0, issuer: 'viewer', cmd })
+		const say = (cmd: Parameters<typeof activityLine>[0]['cmd']): string => activityLine({ seq: 0, issuer: 'viewer', cmd }, 'viewer')
 		expect(say('startPayment')).toBe('you: start payment')
 		expect(say('discover')).toBe('you: search for paths')
 		expect(say('listPlans')).toBe('you: list paths')

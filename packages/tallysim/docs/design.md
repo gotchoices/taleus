@@ -1727,7 +1727,9 @@ small ones inline), and nothing else.
   A client learns "a save happened at seq N by issuer X"; the bytes stay on the save path.
 
 **Shared driving.** v1 lets every connected client drive the one world and relies on the issuer tags to show who
-did what; an explicit local/remote "who is in control" mode is **not** built here. Wiring the actual
+did what — including a **per-connection** label for each websocket browser (the first `'viewer'`, later ones
+`` `viewer 2` ``, …), so two browsers on one world distinguish their own actions from each other's; an explicit
+local/remote "who is in control" mode is **not** built here. Wiring the actual
 `tallysim-viewer` UI onto the websocket is a separate, larger piece (parked as `feat-tallysim-viewer-live-service`).
 
 **Must not foreclose.** The surface is shaped so later spec work drops in additively: `run` today means "play the
@@ -1797,8 +1799,12 @@ commands):
   or NDJSON), tagging every command `'cli'`. It is the host for its own disk (it reads a `load { path }`'s file
   and writes each `save`'s bytes, with the host's `trace-seq<n>.ndjson` / `metrics-seq<n>.json` naming) and
   fails fast on the first `ok: false`. It is for scripted, reproducible, diffable single-world runs.
-- **the viewer / websocket** — the browser viewer's live worker over the `tallysim-server` websocket transport,
-  tagging `'viewer'` (wiring the actual viewer UI onto it is parked as `feat-tallysim-viewer-live-service`).
+- **the viewer / websocket** — a browser viewer over the `tallysim-server` websocket transport. Each connection
+  gets a **distinct** label from a monotonic per-process counter: the first browser keeps the bare `'viewer'`,
+  later ones get `` `viewer 2` ``, `` `viewer 3` ``, … (the `` `viewer ${number}` `` arm of `Issuer`). The
+  connection's own label rides its snapshot frame as `you`, so each browser renders its own actions as "you" and
+  every other viewer's verbatim — two people on one simulation can tell their actions apart. A single browser is
+  unchanged (it is always `'viewer'`).
 
 Because all three feed the **same** command set and the **same** deterministic engine, a scripted CLI run and
 the same commands over MCP produce **identical** saved trace bytes — the only difference is the logged issuer

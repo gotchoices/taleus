@@ -3,9 +3,11 @@
  * `port: 0`), with the browser-side client being Node's built-in global `WebSocket` — no `ws` client dependency,
  * no child process. The host is imported from source (same authoritative-logic stance as `mcp-server.test.ts`).
  *
- * Covers the ticket's named crossings: two ws clients on one world see each other's commands tagged
- * `issuer: 'viewer'` in `seq` order and converge on the same attempt; a client attaching mid-run gets a snapshot
- * that answers identically to one that watched from the start; an **agent (MCP) + viewer (ws)** pair drive the
+ * Covers the ticket's named crossings: two ws clients on one world get **distinct** per-connection issuer labels
+ * (the first `'viewer'`, the second `'viewer 2'`), each carried on that client's snapshot as `you`, and see each
+ * other's commands land in the shared log under those distinct labels in `seq` order while converging on the same
+ * attempt; a client attaching mid-run gets a snapshot that answers identically to one that watched from the start
+ * (and a single-client attach still gets the bare `'viewer'`); an **agent (MCP) + viewer (ws)** pair drive the
  * **one** host and issuers are preserved end to end; a dropped client is removed cleanly and a reconnecting one
  * gets a fresh snapshot (not a replay); a malformed frame is an error reply that leaves the world untouched; and
  * a taken explicit port fails fast.
@@ -188,7 +190,7 @@ async function callTool(client: Client, name: string, args?: Record<string, unkn
 }
 
 describe('websocket transport over one shared WorldHost', () => {
-	it('lets two clients on one world see each other\'s commands tagged viewer, in seq order, and converge', async () => {
+	it('gives two clients distinct per-connection labels (you) and tags each one\'s commands with its own, in seq order', async () => {
 		const host = makeHost()
 		const { port } = await startWs(host)
 		const a = await openClient(port)
@@ -196,6 +198,11 @@ describe('websocket transport over one shared WorldHost', () => {
 		// Both attach to an empty world: each gets one snapshot, no applied frames yet.
 		await a.waitFor(hasSnapshot)
 		await b.waitFor(hasSnapshot)
+
+		// Each connection's snapshot carries its OWN assigned label as `you`: the first `'viewer'`, the second
+		// `'viewer 2'`. This is what lets each browser render its own actions as "you" and the other's verbatim.
+		expect(snapshotOf(a.frames).you).toBe('viewer')
+		expect(snapshotOf(b.frames).you).toBe('viewer 2')
 
 		// Drive the attempt across the two clients; await each broadcast on BOTH so the seq order is deterministic.
 		const step = async (sender: TestClient, frame: ClientFrame, count: number): Promise<void> => {
@@ -212,15 +219,16 @@ describe('websocket transport over one shared WorldHost', () => {
 
 		const aApplied = applied(a.frames).map((frame) => ({ seq: frame.result.seq, issuer: frame.result.issuer, cmd: frame.result.cmd }))
 		const bApplied = applied(b.frames).map((frame) => ({ seq: frame.result.seq, issuer: frame.result.issuer, cmd: frame.result.cmd }))
-		// Both clients saw the same ordered stream, all tagged 'viewer'.
+		// Both clients saw the SAME ordered stream — and each command is tagged with the label of the client that
+		// drove it: a's commands as `'viewer'`, b's (the discover + its own query) as `'viewer 2'`.
 		expect(aApplied).toEqual(bApplied)
 		expect(aApplied).toEqual([
 			{ seq: 0, issuer: 'viewer', cmd: 'load' },
 			{ seq: 1, issuer: 'viewer', cmd: 'startPayment' },
-			{ seq: 2, issuer: 'viewer', cmd: 'discover' },
+			{ seq: 2, issuer: 'viewer 2', cmd: 'discover' },
 			{ seq: 3, issuer: 'viewer', cmd: 'proceed' },
 			{ seq: 4, issuer: 'viewer', cmd: 'query' },
-			{ seq: 5, issuer: 'viewer', cmd: 'query' },
+			{ seq: 5, issuer: 'viewer 2', cmd: 'query' },
 		])
 		// One shared world ⇒ the two final payment queries answer identically, both a committed attempt.
 		const answers = applied(a.frames).filter((frame) => frame.result.cmd === 'query').map((frame) => frame.result.answer as PaymentAnswer)
@@ -233,6 +241,8 @@ describe('websocket transport over one shared WorldHost', () => {
 		const { port } = await startWs(host)
 		const a = await openClient(port)
 		await a.waitFor(hasSnapshot)
+		// No regression for a single browser: the first (here only) connection keeps the bare `'viewer'` label.
+		expect(snapshotOf(a.frames).you).toBe('viewer')
 
 		const step = async (frame: ClientFrame, count: number): Promise<void> => {
 			a.send(frame)
