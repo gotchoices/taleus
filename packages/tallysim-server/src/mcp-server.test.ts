@@ -313,6 +313,19 @@ describe('MCP tool surface (in-memory)', () => {
 			expect(runFrames).toHaveLength(0)
 		})
 
+		it('a failing proceed does not issue the follow-up run', async () => {
+			const host = makeHost()
+			const runFrames = collectRunFrames(host)
+			const client = await connect(host)
+			await call(client, 'load', { network: diamond() })
+			await call(client, 'start_payment', { from: 0, to: 3, amount: 10, depth: 4 })
+			// No discover yet: proceed fails ("discover first (nothing to settle)") — the `!settled.ok` guard
+			// in proceedAndPlay must skip the auto-run just as it does for a failing discover.
+			const settled = (await call(client, 'proceed')) as CommandResult
+			expect(settled.ok).toBe(false)
+			expect(runFrames).toHaveLength(0)
+		})
+
 		it('proceed with default play plays the newly-appended settle events past discovery\'s end', async () => {
 			const host = makeHost()
 			const runFrames = collectRunFrames(host)
