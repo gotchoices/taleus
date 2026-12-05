@@ -410,6 +410,13 @@ describe('TrxParticipant — first-sight validation (new-record RuleSet)', () =>
 		await expect(reject(record)).rejects.toThrow()
 	})
 
+	it('traces a signature-rejected (invalid-record) event alongside the throw on a failed new-record rule', async () => {
+		const record = makeRecord([member(alice, [MemberTypes.participant]), member(bob, [MemberTypes.participant])], { n1: link(alice, bob) })
+		const { participant, events } = harness({ self: relay })
+		await expect(participant.update(record)).rejects.toThrow()
+		expect(rejectReasons(events)).toContain('invalid-record')
+	})
+
 	it('rejects an empty participant set', async () => {
 		const r1 = makeParty()
 		const r2 = makeParty()

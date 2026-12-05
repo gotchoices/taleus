@@ -57,7 +57,7 @@ TallyNet was developed and measured on its own first, with a simulator stand-in 
 ### Deferred until a step needs them
 Protocol: `feat-tallynet-multi-path-lift`, `feat-tallynet-adaptive-budget`, `feat-tallynet-bidirectional-search`, `feat-tallynet-routing-hints`, `feat-tallynet-trust-query`, `feat-tallynet-lift-identity-options`, `feat-tallynet-identity-verification`, `feat-tallynet-discovery-caching`, `debt-tallynet-query-economics`.
 Simulator: `feat-tallysim-viewer-3d` (only if phase 3 falls short), `feat-trace-plan-found-path`, `feat-tallysim-false-capacity-advertising`, `feat-tallysim-hostile-query-flooding`, `debt-tallysim-native-double-sign-resource`.
-Cleanups: `debt-tallynet-invalid-record-logging`, `debt-tallynet-macrotask-callback-drop`, `debt-tallynet-discovery-scale-intent-tests`, `debt-tallysim-sweep-clone-extraction`, `debt-tallysim-viewer-headless-webgl-smoke`, `debt-tallysim-experiment-drift-guard`.
+Cleanups: `debt-tallynet-macrotask-callback-drop`, `debt-tallynet-discovery-scale-intent-tests`, `debt-tallysim-sweep-clone-extraction`, `debt-tallysim-viewer-headless-webgl-smoke`, `debt-tallysim-experiment-drift-guard`.
 
 ## Regression check against ChipNet
 

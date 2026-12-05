@@ -26,6 +26,8 @@
  *     invalid case is a duplicate *member entry*, not a repeated address on links (`:105`).
  *   - **A failed push logs once** (`:133-134`).
  *   - **Terms are checked at transaction time** — handed to the host via `shouldPromise` (`:210-212`).
+ *   - **An invalid new record is traced and logged before the throw propagates** — `logInvalid` on any
+ *     validation throw (`:65`); see `validateAndMerge`'s catch around `newRecordRules.runAndCheck`.
  *
  * Mirrors the discovery participant's shape (`../discovery/participant.ts`): a class built from
  * injected ports, a {@link RuleSet} for explainable new-record validation, all time through the
@@ -460,7 +462,13 @@ export class TrxParticipant<TTerms, TPayload> {
 		const prior = await this.store.getRecord(incoming.transactionCode)
 		let merged: TrxRecord<TTerms, TPayload>
 		if (!prior) {
-			await this.newRecordRules.runAndCheck(incoming) // throws, explainably, on an invalid new record
+			try {
+				await this.newRecordRules.runAndCheck(incoming) // throws, explainably, on an invalid new record
+			} catch (error) {
+				this.traceSink({ ...this.traceBase(incoming), type: 'signature-rejected', transactionCode: incoming.transactionCode, reason: 'invalid-record' })
+				this.log('tallynet consensus: rejected invalid new record on transaction %s: %o', incoming.transactionCode, error)
+				throw error
+			}
 			merged = { ...incoming, promises: [], commits: [] }
 		} else {
 			if (!this.coreEqual(prior, incoming)) {
