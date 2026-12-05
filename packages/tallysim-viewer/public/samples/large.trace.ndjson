@@ -179,7 +179,6 @@
 {"kind":"event","event":{"time":8600,"nodeId":"1254","sessionCode":"AAAAAAAJRKjww290cb4YGuPXvVzOdOeiJPnZnSqoUB4","type":"candidate-pruned","nonce":"ygq8cIHogNJQL0Z58DTxSq5P2-pYn-83RjlXmddakow","reason":"cycle"}}
 {"kind":"event","event":{"time":8600,"nodeId":"420","sessionCode":"AAAAAAAJRKjww290cb4YGuPXvVzOdOeiJPnZnSqoUB4","type":"plan-returned","nonce":"faZGKuHVOUTXoq2UvFyaD8uun17K06fMXOPOqUge0fo"}}
 {"kind":"event","event":{"time":8600,"nodeId":"477","sessionCode":"AAAAAAAJRKjww290cb4YGuPXvVzOdOeiJPnZnSqoUB4","type":"plan-found"}}
-{"kind":"event","event":{"time":8600,"nodeId":"477","sessionCode":"AAAAAAAJRKjww290cb4YGuPXvVzOdOeiJPnZnSqoUB4","type":"plan-found"}}
 {"kind":"event","event":{"time":8600,"nodeId":"NDfM7gbwePB_3Ijw64F37ASeevTlbZMzyyZUKu5hyxI","sessionCode":"AAAAAAAJRKjww290cb4YGuPXvVzOdOeiJPnZnSqoUB4","type":"record-received","transactionCode":"AAAAAAAJSVgn33BNYunDT8w2h0bdIFLXfBr42X6JhI8","promiseCount":0,"commitCount":0}}
 {"kind":"event","event":{"time":8600,"nodeId":"NDfM7gbwePB_3Ijw64F37ASeevTlbZMzyyZUKu5hyxI","sessionCode":"AAAAAAAJRKjww290cb4YGuPXvVzOdOeiJPnZnSqoUB4","type":"promise-signed","transactionCode":"AAAAAAAJSVgn33BNYunDT8w2h0bdIFLXfBr42X6JhI8","signatureType":"P"}}
 {"kind":"event","event":{"time":8600,"nodeId":"NDfM7gbwePB_3Ijw64F37ASeevTlbZMzyyZUKu5hyxI","sessionCode":"AAAAAAAJRKjww290cb4YGuPXvVzOdOeiJPnZnSqoUB4","type":"record-pushed","transactionCode":"AAAAAAAJSVgn33BNYunDT8w2h0bdIFLXfBr42X6JhI8","to":"s_kuCgajWzvtoJpf7nMMn1S69QwXXcIkGjy4rOeoTBA","promiseCount":1,"commitCount":0,"ok":true}}

@@ -187,6 +187,29 @@ describe('World command set', () => {
 		expect(metrics.lift).toBeDefined()
 	})
 
+	it('a live-driven attempt carries real, spread event times (base latency), so settlement animates — not all time:0', async () => {
+		// The live/MCP path builds the sim with a default base latency (DEFAULT_BASE_LATENCY_MS), so discovery AND
+		// settlement events carry real virtual-time instead of collapsing onto 0. That spread is exactly what the
+		// viewer's time-based replay needs to advance past the search picture and fill the Settle/Outcome cards —
+		// Phase 1 of the "live settle not shown" bug. (A loaded sample trace always had latency; a live one did not.)
+		const world = await settleDiamond(0)
+
+		const payment = await world.dispatch({ cmd: 'query', what: 'payment' }, 'agent')
+		expect((payment.answer as PaymentAnswer).outcome).toBe('commit') // settlement ran, not just discovery
+
+		const saved = await world.dispatch({ cmd: 'save', what: 'trace' }, 'cli')
+		const events = [...parseTrace((saved.saved?.trace ?? '').split('\n')).events()]
+		const times = new Set(events.map((event) => event.time))
+		expect(times.size).toBeGreaterThan(1) // events span more than one distinct time — the replay can separate phases
+		expect(Math.max(...events.map((event) => event.time))).toBeGreaterThan(0) // not every event at virtual-time 0
+
+		// The settlement (consensus) events specifically — not just discovery — carry non-zero times, so the Settle
+		// and Outcome steps have real stops to replay. A consensus event is the one that carries a `transactionCode`.
+		const settleTimes = events.filter((event) => 'transactionCode' in event).map((event) => event.time)
+		expect(settleTimes.length).toBeGreaterThan(0)
+		expect(Math.max(...settleTimes)).toBeGreaterThan(0)
+	})
+
 	it('is deterministic: the same command sequence twice yields byte-identical trace + metrics', async () => {
 		const once = await settleDiamond(0)
 		const first = await once.dispatch({ cmd: 'save', what: 'both' }, 'cli')

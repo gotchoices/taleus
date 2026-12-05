@@ -13,10 +13,13 @@
  *
  * ── Two notes for the reader ─────────────────────────────────────────────────────────────────────
  *
- * - **Trace overlap on the originator node.** The originator loop emits `round-started`/`plan-found`,
- *   and the originator's *own local participant* emits the same events for its own sub-query rounds.
- *   So the originator node shows both. This is intentional (two levels: the search round vs the
- *   participant's local round) and harmless. These tests assert **presence**, never counts, on those.
+ * - **Trace overlap on the originator node.** The originator loop emits `round-started` for each search
+ *   round, and the originator's *own local participant* emits its own `round-started` for its sub-query
+ *   rounds, so `round-started` appears at both levels on the originator node (intentional, harmless).
+ *   `plan-found` does **not** overlap: it is emitted only by the originator loop, exactly once per returned
+ *   (ranked + deduped) plan, so its net count equals `result.plans.length`. The originator's own local
+ *   participant deliberately traces no `plan-found` (it has no inbound link; see `participant.ts`). These
+ *   tests still assert **presence** on both event types; the `plan-found` count is pinned separately below.
  * - **The maxDepth invariant.** A returned plan always satisfies `path.length <= maxDepth`, and the
  *   bound is *tight*: an **L-hop** route is found at exactly `maxDepth = L` (one round per level) and
  *   missed at `maxDepth = L - 1`. This holds even when the target is reached via a peer-match terminus
@@ -378,6 +381,50 @@ describe('discovery end to end — direct peer and multiple routes', () => {
 		for (const plan of result.plans) {
 			await assertValidPlan(net, graph.links, result.sessionCode, plan, 'A', 'T', 7)
 		}
+		expect(net.clock.pendingTimers).toBe(0)
+	})
+
+	it('emits exactly one `plan-found` per returned plan — net count equals result.plans.length (no double-count)', async () => {
+		// The same A→B→T / A→C→T diamond returns two distinct routes. A trace consumer counting `plan-found`
+		// (the viewer's "paths found") must see exactly 2 — not 4. Before the fix the originator loop traced one
+		// per satisfying plan AND the originator's own local participant traced one per folded plan, so a single
+		// returned plan produced two `plan-found`. Now only the loop emits, once per returned plan.
+		const graph: NetworkGraph<Terms> = {
+			nodes: ['A', 'B', 'C', 'T'],
+			links: [
+				{ id: 'AB', node1: 'A', node2: 'B', intents: liftTerms(500) },
+				{ id: 'AC', node1: 'A', node2: 'C', intents: liftTerms(500) },
+				{ id: 'BT', node1: 'B', node2: 'T', intents: liftTerms(500) },
+				{ id: 'CT', node1: 'C', node2: 'T', intents: liftTerms(500) },
+			],
+		}
+		const { net, traces } = makeNet(graph)
+		const result = await runDiscovery(net, 'A', { address: { key: 'T' } }, liftTerms(100))
+
+		expect(result.plans).toHaveLength(2)
+		const planFound = traces.filter((event) => event.type === 'plan-found')
+		expect(planFound).toHaveLength(result.plans.length) // one per returned plan, net — never doubled
+		// Every `plan-found` is emitted by the originator (A), the only node without an inbound link.
+		expect(new Set(planFound.map((event) => event.nodeId))).toEqual(new Set(['A']))
+		expect(net.clock.pendingTimers).toBe(0)
+	})
+
+	it('a single-route search emits exactly one `plan-found` (the pre-fix bug doubled it)', async () => {
+		// One 3-hop route A→B→C→T. One returned plan ⇒ exactly one `plan-found`. This is the shape of the bundled
+		// viewer samples, each of which before the fix recorded two `plan-found` for its one committed route.
+		const graph: NetworkGraph<Terms> = {
+			nodes: ['A', 'B', 'C', 'T'],
+			links: [
+				{ id: 'AB', node1: 'A', node2: 'B', intents: liftTerms(500) },
+				{ id: 'BC', node1: 'B', node2: 'C', intents: liftTerms(500) },
+				{ id: 'CT', node1: 'C', node2: 'T', intents: liftTerms(500) },
+			],
+		}
+		const { net, traces } = makeNet(graph)
+		const result = await runDiscovery(net, 'A', { address: { key: 'T' } }, liftTerms(100))
+
+		expect(result.plans).toHaveLength(1)
+		expect(traces.filter((event) => event.type === 'plan-found')).toHaveLength(1)
 		expect(net.clock.pendingTimers).toBe(0)
 	})
 })

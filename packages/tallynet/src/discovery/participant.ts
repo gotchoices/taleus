@@ -315,11 +315,13 @@ export class Participant<TTerms, TPayload> {
 				continue
 			}
 			result.push(returned)
-			this.traceSink(
-				inboundNonce
-					? { ...this.base(session), type: 'plan-returned', nonce: inboundNonce }
-					: { ...this.base(session), type: 'plan-found' },
-			)
+			// A node reached over an inbound link traces `plan-returned` (it is sending the plan back upstream).
+			// The ORIGINATOR's own local participant has no inbound link (`inboundNonce === undefined`) — it does
+			// NOT trace here, because the originator loop emits exactly one `plan-found` per returned plan
+			// (see `originator.ts`). Tracing a `plan-found` here too would double-count "paths found".
+			if (inboundNonce) {
+				this.traceSink({ ...this.base(session), type: 'plan-returned', nonce: inboundNonce })
+			}
 		}
 		return result
 	}
@@ -472,11 +474,12 @@ export class Participant<TTerms, TPayload> {
 				}
 				seen.add(key)
 				plans.push(returned)
-				this.traceSink(
-					inboundNonce
-						? { ...this.base(session), type: 'plan-returned', nonce: inboundNonce }
-						: { ...this.base(session), type: 'plan-found' },
-				)
+				// As in `buildMatchPlans`: a node with an inbound link traces `plan-returned`; the originator's own
+				// local participant (`inboundNonce === undefined`) traces nothing, so the only `plan-found` events
+				// are the originator loop's one-per-returned-plan (see `originator.ts`). No double-count.
+				if (inboundNonce) {
+					this.traceSink({ ...this.base(session), type: 'plan-returned', nonce: inboundNonce })
+				}
 			}
 		}
 		if (plans.length) {

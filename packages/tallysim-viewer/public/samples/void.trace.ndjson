@@ -29,7 +29,6 @@
 {"kind":"event","event":{"time":13400,"nodeId":"4","sessionCode":"AAAAAAAJWcD68ttAdblbpwyayKF7lrbZGDlBd2YuQWs","type":"plan-returned","nonce":"pClovELqI7bgLhDmItg2cqX4tprOtepk-a3ejmSX2Yo"}}
 {"kind":"event","event":{"time":13400,"nodeId":"10","sessionCode":"AAAAAAAJWcD68ttAdblbpwyayKF7lrbZGDlBd2YuQWs","type":"plan-returned","nonce":"Ub3sjgbsBHSImfD6X4iOpJz_-lcIggGpA3BXAq4gE9U"}}
 {"kind":"event","event":{"time":13400,"nodeId":"19","sessionCode":"AAAAAAAJWcD68ttAdblbpwyayKF7lrbZGDlBd2YuQWs","type":"plan-found"}}
-{"kind":"event","event":{"time":13400,"nodeId":"19","sessionCode":"AAAAAAAJWcD68ttAdblbpwyayKF7lrbZGDlBd2YuQWs","type":"plan-found"}}
 {"kind":"event","event":{"time":13400,"nodeId":"alQ9fG57BMarenBTxhPgDBn9eBEmAo4mwFq05qqXMtU","sessionCode":"AAAAAAAJWcD68ttAdblbpwyayKF7lrbZGDlBd2YuQWs","type":"record-received","transactionCode":"AAAAAAAJXBj-RpKuBwT2vwNSe8hZaw1jVk4XsUqKyOQ","promiseCount":0,"commitCount":0}}
 {"kind":"event","event":{"time":13400,"nodeId":"alQ9fG57BMarenBTxhPgDBn9eBEmAo4mwFq05qqXMtU","sessionCode":"AAAAAAAJWcD68ttAdblbpwyayKF7lrbZGDlBd2YuQWs","type":"promise-signed","transactionCode":"AAAAAAAJXBj-RpKuBwT2vwNSe8hZaw1jVk4XsUqKyOQ","signatureType":"P"}}
 {"kind":"event","event":{"time":13400,"nodeId":"alQ9fG57BMarenBTxhPgDBn9eBEmAo4mwFq05qqXMtU","sessionCode":"AAAAAAAJWcD68ttAdblbpwyayKF7lrbZGDlBd2YuQWs","type":"record-pushed","transactionCode":"AAAAAAAJXBj-RpKuBwT2vwNSe8hZaw1jVk4XsUqKyOQ","to":"HQAcH02U-2g9hzFvN0HIn0h7R5PL65tNAHyu3dpzxS0","promiseCount":1,"commitCount":0,"ok":true}}

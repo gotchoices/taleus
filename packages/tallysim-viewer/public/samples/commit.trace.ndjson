@@ -19,7 +19,6 @@
 {"kind":"event","event":{"time":600,"nodeId":"10","sessionCode":"AAAAAAAJJ8DrlYej0MdP1XWy4lmNrEaYJ48T31BvdV4","type":"plan-returned","nonce":"NN0pRCao6HgzM3JYA2QVsBw2JSGKaxN7HI-2tEAmTKs"}}
 {"kind":"event","event":{"time":600,"nodeId":"19","sessionCode":"AAAAAAAJJ8DrlYej0MdP1XWy4lmNrEaYJ48T31BvdV4","type":"plan-returned","nonce":"WYPueC6rd0V4BPWuOqMNmJIbku2PWlNfm5D8TJ_1s3E"}}
 {"kind":"event","event":{"time":600,"nodeId":"29","sessionCode":"AAAAAAAJJ8DrlYej0MdP1XWy4lmNrEaYJ48T31BvdV4","type":"plan-found"}}
-{"kind":"event","event":{"time":600,"nodeId":"29","sessionCode":"AAAAAAAJJ8DrlYej0MdP1XWy4lmNrEaYJ48T31BvdV4","type":"plan-found"}}
 {"kind":"event","event":{"time":600,"nodeId":"S6zHOWeOssvvhHprbLp2tV4dJluSSdFSwyIv28hyfq4","sessionCode":"AAAAAAAJJ8DrlYej0MdP1XWy4lmNrEaYJ48T31BvdV4","type":"record-received","transactionCode":"AAAAAAAJKhj4Ceeiz0ORtljWJFdS-ccHRcWkhGFgdic","promiseCount":0,"commitCount":0}}
 {"kind":"event","event":{"time":600,"nodeId":"S6zHOWeOssvvhHprbLp2tV4dJluSSdFSwyIv28hyfq4","sessionCode":"AAAAAAAJJ8DrlYej0MdP1XWy4lmNrEaYJ48T31BvdV4","type":"promise-signed","transactionCode":"AAAAAAAJKhj4Ceeiz0ORtljWJFdS-ccHRcWkhGFgdic","signatureType":"P"}}
 {"kind":"event","event":{"time":600,"nodeId":"S6zHOWeOssvvhHprbLp2tV4dJluSSdFSwyIv28hyfq4","sessionCode":"AAAAAAAJJ8DrlYej0MdP1XWy4lmNrEaYJ48T31BvdV4","type":"record-pushed","transactionCode":"AAAAAAAJKhj4Ceeiz0ORtljWJFdS-ccHRcWkhGFgdic","to":"alQ9fG57BMarenBTxhPgDBn9eBEmAo4mwFq05qqXMtU","promiseCount":1,"commitCount":0,"ok":true}}

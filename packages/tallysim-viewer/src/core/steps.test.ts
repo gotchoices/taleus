@@ -52,8 +52,9 @@ describe('deriveSteps — sample end states', () => {
 		expect(model.steps.map((s) => s.phase)).toEqual(['done', 'done', 'done', 'current'])
 		expect(model.heading).toBe('29 pays 6, 10: committed')
 		expect(model.paths.route).toMatchObject({ kind: 'path', nodes: [29, 19, 10, 6], tallies: [55, 35, 17], hops: 3 })
-		// Two plans were found; only the settled one has a shape, so one other is a marker-only count.
-		expect(model.paths.otherPathsFound).toBe(1)
+		// One plan was found (the single committed route), so there are no other markers-only paths. (Before the
+		// plan-found over-count fix this sample recorded two `plan-found` for its one route, reading as 1 other.)
+		expect(model.paths.otherPathsFound).toBe(0)
 		expect(model.settle).toEqual({
 			recordGoesOut: 'reached 4 of 4',
 			promises: '3 of 3 promised',

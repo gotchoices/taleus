@@ -9,6 +9,15 @@
  * Every reported time is an event time actually present in the run. A stage the run never reached (a no-path
  * run past search, a void-before-vote run past promise, a stalled lift past promise) is simply absent from
  * {@link PhaseBoundaries} — never guessed, never defaulted to the last known time.
+ *
+ * NOTE: this whole module (and the active-set reducer in `core/timeline.ts` and the playback head in
+ * `core/clock.ts`) is purely **time-based** — it has no event-index tiebreak. A trace in which every event
+ * shares one `time` (e.g. a zero-latency run) collapses all four phase boundaries onto that one time, so the
+ * replay cannot separate search from promise/vote/settle and the painter never advances past the search
+ * picture. Live/MCP runs no longer produce such a trace (the World gives every sim a default base latency —
+ * `DEFAULT_BASE_LATENCY_MS` in `tallysim/src/world/world.ts`), and all bundled samples carry latency, so this
+ * is latent, not reachable today. If a genuinely zero-latency *loaded* trace ever needs to animate, add an
+ * event-index tiebreak across clock.ts / timeline.ts / phases.ts rather than relying on `time` alone.
  */
 
 import type { TraceEvent } from 'tallynet'

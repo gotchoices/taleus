@@ -62,6 +62,20 @@ import { queryEntity, queryMetrics, queryNetwork, queryPayment, type QueryAnswer
 /** The single run seed: the World drives one attempt, so the net is generated exactly from the command's `seed`. */
 const RUN_SEED = 0
 
+/**
+ * The default base per-link request latency (ms) the World gives every live/MCP simulation, so a live-generated
+ * trace carries real, spread-out event times instead of collapsing every event onto virtual-time 0. The viewer's
+ * replay pipeline is time-based (phase boundaries, the active-set reducer and the playback head all key off event
+ * `time`), so a zero-latency trace leaves the painter stuck on the search picture and the Settle/Outcome cards
+ * blank. 200 ms matches the bundled sample scenarios (`public/samples/*.json` carry the same constant), and stays
+ * well under the 600 000 ms session/transaction-code TTL even for a deep route (see the latency / code-TTL ceiling
+ * in `experiments/commit-vs-found/README.md`). Base `conditions.latency` alone does NOT require the
+ * `network-conditions` capability (only `sleepingFraction`/`lateFraction`/`dropFraction` do — see
+ * `world/capability.ts`), so the `fast` entity still runs. A `constant` latency draws no conditions-stream random
+ * (see `compileConditions`), so adding it is byte-stable: the two World byte-identity runs still match each other.
+ */
+const DEFAULT_BASE_LATENCY_MS = 200
+
 /** A stub workload for the header scenario / consensus config: `consensusConfigFor` reads only the consensus block. */
 const STUB_WORKLOAD: WorkloadSpec = { kind: 'payment', queries: 0, amount: { dist: 'constant', params: { value: 1 } }, depth: 0, seed: 0 }
 
@@ -342,7 +356,7 @@ export class World {
 		this.buildPayload = population.buildPayload
 		this.sim = buildSimNetwork(
 			this.network,
-			{},
+			{ latency: { kind: 'constant', value: DEFAULT_BASE_LATENCY_MS } },
 			RUN_SEED,
 			population.hooks,
 			population.consensusPorts,
