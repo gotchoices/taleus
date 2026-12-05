@@ -58,6 +58,7 @@ function makeRecord(overrides: Partial<TrxRecord<unknown, unknown>> = {}): TrxRe
 			},
 		},
 		method: DEFAULT_CONSENSUS_METHOD,
+		linksRoot: '', // no Taleus settlement payload at this layer (the signed-core sentinel)
 		promises: [],
 		commits: [],
 		...overrides,

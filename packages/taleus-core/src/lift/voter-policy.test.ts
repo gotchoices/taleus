@@ -56,6 +56,7 @@ function record(members: DependentMember[], liftContract?: string): TrxRecord<Wi
 		topology: { members, links: {} },
 		method: DEFAULT_CONSENSUS_METHOD,
 		...(liftContract !== undefined ? { liftContract } : {}),
+		linksRoot: '', // no Taleus settlement payload at this layer (the signed-core sentinel)
 		promises: [],
 		commits: [],
 	}
