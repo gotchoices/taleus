@@ -10,12 +10,8 @@ items live in [`tickets/`](../tickets/).
 Open tickets grouped by purpose, in the order we intend to take them. Re-sort as groups land; slugs are
 ticket names (numbered when queued).
 
-1. **A. Lift correctness — now (batch 1, queued as 10.x).** `bug-terminus-nomination-dropped-in-peermatch`,
-   `debt-retire-inert-commit-pool`,
-   `debt-deadbeat-finalise-integration-coverage`, `debt-tallynet-discovery-scale-intent-tests`,
-   `debt-tallynet-adapter-cross-denom-coverage`, `debt-tallynet-bind-slug-reconcile`,
-   `debt-reconcile-lift-threat-model-with-voter-settlement`; with `feat-trace-plan-found-path`,
-   `debt-tallysim-viewer-settle-reach-void`.
+1. **A. Lift correctness — done (batch 1, 10.x, 2026-12-05).** Leftover: `tallynet-evidence-rerouting`
+   (does stalled recovery already cover a dark edge? measure, then decide).
 2. **B. Proof — separate effort, alongside.** `tallynet-lift-formal-model` (TLA+ / TLC): prove a lift breaks
    only by a silent voter majority; then model minority secession. Shapes C's clearing and D's attack set.
 3. **C. Economy simulation.** `feat-tallysim-clearing-discovery` → `feat-tallysim-trading-model` (brainstorm
