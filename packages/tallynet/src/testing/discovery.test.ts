@@ -103,6 +103,13 @@ function planPathKey(plan: Plan<Terms, Payload>): string {
  * Assert a returned plan is a valid route: no nonce repeats, it respects `maxDepth`, and -- once its
  * anonymised path nonces are resolved back to real link ids via every node's store -- its links form a
  * connected chain from `originKey` to `targetKey`, with `members` running origin-first, target-last.
+ *
+ * `nonceToLinkId` is an optional **pre-merged** nonce→linkId map for the session. `net.nonceToLinkMap`
+ * merges every node's store (O(total nodes)), so validating many plans by re-merging per plan is
+ * O(plans × nodes) -- the one thing that makes the dense scale cases slow (a dense concluding round
+ * can return many plans). A caller validating several plans of one session fetches the map ONCE and
+ * passes it here, making validation O(nodes) once + O(plans × hops). Callers that validate a handful of
+ * plans pass nothing and re-merge per call (unchanged).
  */
 async function assertValidPlan(
 	net: InMemoryNetwork<Terms, Payload>,
@@ -112,16 +119,17 @@ async function assertValidPlan(
 	originKey: string,
 	targetKey: string,
 	maxDepth: number,
+	nonceToLinkId?: Record<string, string>,
 ): Promise<void> {
 	const nonces = plan.path.map((link) => link.nonce)
 	expect(new Set(nonces).size).toBe(nonces.length) // no repeated nonce (no cycle survived)
 	expect(plan.path.length).toBeLessThanOrEqual(maxDepth)
 
-	const nonceToLinkId = await net.nonceToLinkMap(session)
+	const resolved = nonceToLinkId ?? (await net.nonceToLinkMap(session))
 	const linkById = new Map(links.map((link) => [link.id, link]))
 	let current = originKey
 	for (const link of plan.path) {
-		const linkId = nonceToLinkId[link.nonce]
+		const linkId = resolved[link.nonce]
 		expect(linkId).toBeDefined()
 		const networkLink = linkById.get(linkId)
 		expect(networkLink).toBeDefined()
@@ -178,6 +186,17 @@ function minBalanceHooks(): DiscoveryHooks<Terms, Payload> {
 /** The one extra `'L'` term every synthetic link carries. */
 function liftTerms(balance: number): Record<string, Terms> {
 	return { L: { balance } }
+}
+
+/** A link (or query) carrying BOTH the lift `'L'` and comms `'C'` codes. The default hooks ignore the
+ *  terms' *values* (satisfaction is per-code presence), so any finite balances are interchangeable here. */
+function liftCommsTerms(l: number, c: number): Record<string, Terms> {
+	return { L: { balance: l }, C: { balance: c } }
+}
+
+/** A link (or query) carrying only the comms `'C'` code. */
+function commsTerms(balance: number): Record<string, Terms> {
+	return { C: { balance } }
 }
 
 /* ── the ChipNet 6-node happy path, ported with real assertions ───────────────────────────────── */
@@ -495,13 +514,20 @@ describe('discovery end to end — concurrent searches', () => {
 	})
 })
 
-/* ── 1,000-node scale smoke test ──────────────────────────────────────────────────────────────── */
+/* ── scale: order-of-magnitude node count and ChipNet-like density ────────────────────────────── */
 
-describe('discovery end to end — 1,000-node scale', () => {
-	it('completes on the virtual clock and returns only valid routes', async () => {
-		// 1,000 nodes, 2,000 random links, plus a guaranteed 4-hop route so a plan is always found. The
-		// scale invariant under test: a search touches only a node's own links and its per-session
-		// contexts — never O(total nodes) — so this finishes in a few seconds on compressed time.
+// The scale invariant under test is cheapness, not completeness: a search touches only a node's own links
+// and its per-session contexts — never O(total nodes) — and the originator concludes at the FIRST round
+// that yields a satisfying plan (see `originator.ts`), so cost is bounded by the depth of the *shortest*
+// satisfying route, not by `maxDepth`. Every case therefore embeds a SHORT guaranteed route to cap the
+// concluding depth, and all deliveries are instant (no `conditions`) so the per-round time budget never
+// gates — wall-clock is pure fan-out work, bounded by that short conclusion. These cases prove only that a
+// plan is found and that every returned plan is a valid chain to the target: true reachability-completeness
+// (discovery finds a route iff one exists, checked against a whole-graph routing oracle) is tallysim's job,
+// not tallynet's — tallynet depends on nothing and ships no oracle.
+describe('discovery end to end — scale', () => {
+	it('1,000 nodes / 2,000 links (degree 4): completes on the virtual clock and returns only valid routes', async () => {
+		// 1,000 nodes, 2,000 random links, plus a guaranteed 4-hop route so a plan is always found.
 		const graph = randomGraph<Terms>(1000, 2000, new SeededRandom(99), (r) => ({ balance: r.nextFloat() * 1000 - 500 }))
 		graph.links.push(
 			{ id: 'G0', node1: 'N0', node2: 'N250', intents: liftTerms(500) },
@@ -518,6 +544,53 @@ describe('discovery end to end — 1,000-node scale', () => {
 		}
 		expect(net.clock.pendingTimers).toBe(0)
 	}, 120_000)
+
+	it('10,000 nodes / 20,000 links (degree 4): the order-of-magnitude node-count bump', async () => {
+		// 10× the 1k case at the same degree-4 sparsity, plus a guaranteed 4-hop route N0→N2500→N5000→N7500→N9999
+		// so the search concludes by round 4. At degree 4 a depth-4 frontier is ~4^4 ≈ 256 path-contexts, so the
+		// fan-out is tiny despite the node count. (fnv1a32 has no collision over N0..N19999, so the per-node seed
+		// guard never throws here — see the ticket's edge-case note.)
+		const graph = randomGraph<Terms>(10_000, 20_000, new SeededRandom(99), (r) => ({ balance: r.nextFloat() * 1000 - 500 }))
+		graph.links.push(
+			{ id: 'G0', node1: 'N0', node2: 'N2500', intents: liftTerms(500) },
+			{ id: 'G1', node1: 'N2500', node2: 'N5000', intents: liftTerms(500) },
+			{ id: 'G2', node1: 'N5000', node2: 'N7500', intents: liftTerms(500) },
+			{ id: 'G3', node1: 'N7500', node2: 'N9999', intents: liftTerms(500) },
+		)
+		const { net } = makeNet(graph, { seed: 5 })
+		const result = await runDiscovery(net, 'N0', { address: { key: 'N9999' } }, liftTerms(1))
+
+		expect(result.plans.length).toBeGreaterThan(0)
+		// Fetch the merged nonce→linkId map ONCE, not per plan: validating each plan by re-merging 10k stores
+		// would be O(plans × nodes), the one thing that could make this case genuinely slow.
+		const map = await net.nonceToLinkMap(result.sessionCode)
+		for (const plan of result.plans) {
+			await assertValidPlan(net, graph.links, result.sessionCode, plan, 'N0', 'N9999', 7, map)
+		}
+		expect(net.clock.pendingTimers).toBe(0)
+	}, 120_000) // measured ~1s wall-clock; the ample ceiling guards the runner's idle timer, not expected cost
+
+	it('2,000 nodes / 14,000 links (degree 14): high per-node fan-out at ChipNet-like density', async () => {
+		// Smaller node count, ChipNet's ~14 average degree, plus a guaranteed 3-hop route N0→N700→N1400→N1999.
+		// At degree 14 a depth-3 frontier is ~14^3 ≈ 2.7k path-contexts; a dense random graph usually finds an
+		// even shorter route to the target and concludes sooner still. A dense concluding round can return many
+		// plans, so the single-fetch merged map matters most here (per-plan re-merge would be O(plans × 2000)).
+		const graph = randomGraph<Terms>(2000, 14_000, new SeededRandom(123), (r) => ({ balance: r.nextFloat() * 1000 - 500 }))
+		graph.links.push(
+			{ id: 'G0', node1: 'N0', node2: 'N700', intents: liftTerms(500) },
+			{ id: 'G1', node1: 'N700', node2: 'N1400', intents: liftTerms(500) },
+			{ id: 'G2', node1: 'N1400', node2: 'N1999', intents: liftTerms(500) },
+		)
+		const { net } = makeNet(graph, { seed: 11 })
+		const result = await runDiscovery(net, 'N0', { address: { key: 'N1999' } }, liftTerms(1))
+
+		expect(result.plans.length).toBeGreaterThan(0) // do NOT pin a count: random links create many equally-valid short routes
+		const map = await net.nonceToLinkMap(result.sessionCode)
+		for (const plan of result.plans) {
+			await assertValidPlan(net, graph.links, result.sessionCode, plan, 'N0', 'N1999', 7, map)
+		}
+		expect(net.clock.pendingTimers).toBe(0)
+	}, 120_000) // measured sub-second wall-clock; the ample ceiling guards the runner's idle timer, not expected cost
 })
 
 /* ── voter-model policy: scorePlan, acceptsQuery, negotiatePlan voter-set refusal ───────────────── */
@@ -635,5 +708,101 @@ describe('discovery end to end — voter-model policy hooks', () => {
 
 		expect(result.plans).toHaveLength(1) // B's arm was dropped at B, not at the originator; only C's survives
 		expect(result.plans[0].members.some((member) => member.address.key === 'cv0')).toBe(true) // the survivor is the C route
+	})
+})
+
+/* ── mixed / comms intents (L + C) under the DEFAULT hooks ─────────────────────────────────────── */
+
+/**
+ * Discovery carries extensible string intent codes, not ChipNet's fixed `'L' | 'C'`, but every other
+ * scenario here uses only the single lift code `'L'`. These cases exercise a second code, `'C'` (comms),
+ * alongside it — the gap ChipNet listed as intended and never built. They use the DEFAULT hooks (so
+ * `makeNet(graph)` with none), whose whole-plan satisfaction is exact and hand-checkable:
+ *
+ *   - per-link negotiation (`participant.ts` `negotiateLinkIntents`) keeps a candidate link's code iff the
+ *     query carries it, so a link's negotiated intents = (link's codes) ∩ (query's codes), terms passed through;
+ *   - whole-plan satisfaction (default `planSatisfies`, `hooks.ts`) is true iff, for EVERY code in the query,
+ *     EVERY link of the plan carries that code (values ignored);
+ *   - the originator returns only satisfying plans (`originator.ts`), so a route that fails whole-plan
+ *     satisfaction never appears in `result.plans`.
+ *
+ * NOTE: these assert only what the DEFAULT hooks do. TallyNet deliberately does NOT port ChipNet's whole-path
+ * intent *trimming* (rewriting every link to the code intersection) — that is owned by
+ * `feat-tallynet-multi-denomination` — so no assertion here would hold only if trimming happened. The B-arm
+ * links below carry both codes NATIVELY, which is why asserting both on a returned link is trimming-agnostic.
+ */
+describe('discovery end to end — mixed/comms intents', () => {
+	/** A plan's member route as `A→B→T`, for set comparison independent of the order plans come back in. */
+	function memberRoute(plan: Plan<Terms, Payload>): string {
+		return plan.members.map((member) => member.address.key).join('→')
+	}
+
+	// Case 2a — whole-plan satisfaction, positive and negative on one diamond. The B arm carries both codes on
+	// both links; the C arm carries both on AC but only L on CT (the C arm is missing C on its last link).
+	const partialCoverage: NetworkGraph<Terms> = {
+		nodes: ['A', 'B', 'C', 'T'],
+		links: [
+			{ id: 'AB', node1: 'A', node2: 'B', intents: liftCommsTerms(500, 500) },
+			{ id: 'BT', node1: 'B', node2: 'T', intents: liftCommsTerms(500, 500) },
+			{ id: 'AC', node1: 'A', node2: 'C', intents: liftCommsTerms(500, 500) },
+			{ id: 'CT', node1: 'C', node2: 'T', intents: liftTerms(500) }, // only L — the C arm cannot carry C end to end
+		],
+	}
+
+	it('a {L,C} query concludes only on the arm whose every link carries BOTH codes', async () => {
+		const { net } = makeNet(partialCoverage)
+		const result = await runDiscovery(net, 'A', { address: { key: 'T' } }, liftCommsTerms(1, 1))
+
+		// Only the B arm satisfies {L,C}: the C arm's CT link lacks C, so that whole plan does not satisfy.
+		expect(result.plans).toHaveLength(1)
+		expect(memberRoute(result.plans[0])).toBe('A→B→T')
+		// Every link of the returned plan carries both queried codes (natively — not an artifact of trimming).
+		for (const link of result.plans[0].path) {
+			expect(link.intents.L).toBeDefined()
+			expect(link.intents.C).toBeDefined()
+		}
+		expect(net.clock.pendingTimers).toBe(0)
+	})
+
+	it('an {L} query over the same graph concludes on BOTH arms (L is present on every link of both)', async () => {
+		const { net } = makeNet(partialCoverage)
+		const result = await runDiscovery(net, 'A', { address: { key: 'T' } }, liftTerms(1))
+
+		expect(result.plans).toHaveLength(2) // both 2-hop arms satisfy {L}; assert the SET, not an order
+		expect(new Set(result.plans.map(memberRoute))).toEqual(new Set(['A→B→T', 'A→C→T']))
+		expect(net.clock.pendingTimers).toBe(0)
+	})
+
+	// Case 2b — the cross-plan quirk TallyNet deliberately fixed. Two DISJOINT-code routes to T: the B route
+	// carries only L on both links, the C route only C. ChipNet's per-link `intentsSatisfied` could report
+	// "satisfied" when L and C were covered by DIFFERENT plans; TallyNet's whole-plan `planSatisfies` does not —
+	// no single route carries both codes.
+	const disjointCodes: NetworkGraph<Terms> = {
+		nodes: ['A', 'B', 'C', 'T'],
+		links: [
+			{ id: 'AB', node1: 'A', node2: 'B', intents: liftTerms(500) }, // L-only arm
+			{ id: 'BT', node1: 'B', node2: 'T', intents: liftTerms(500) },
+			{ id: 'AC', node1: 'A', node2: 'C', intents: commsTerms(500) }, // C-only arm
+			{ id: 'CT', node1: 'C', node2: 'T', intents: commsTerms(500) },
+		],
+	}
+
+	it('a {L,C} query over two disjoint-code routes finds nothing (no single route carries both codes)', async () => {
+		const { net } = makeNet(disjointCodes)
+		const result = await runDiscovery(net, 'A', { address: { key: 'T' } }, liftCommsTerms(1, 1))
+
+		expect(result.plans).toEqual([]) // the conjunction holds on no single path — the cross-plan quirk is fixed
+		expect(net.clock.pendingTimers).toBe(0)
+	})
+
+	it('each code is individually discoverable — the {L,C} emptiness is correct, not a broken search', async () => {
+		// Query L alone → the B route; query C alone → the C route. Only their whole-plan conjunction yields nothing.
+		const onlyL = await runDiscovery(makeNet(disjointCodes).net, 'A', { address: { key: 'T' } }, liftTerms(1))
+		expect(onlyL.plans).toHaveLength(1)
+		expect(memberRoute(onlyL.plans[0])).toBe('A→B→T')
+
+		const onlyC = await runDiscovery(makeNet(disjointCodes).net, 'A', { address: { key: 'T' } }, commsTerms(1))
+		expect(onlyC.plans).toHaveLength(1)
+		expect(memberRoute(onlyC.plans[0])).toBe('A→C→T')
 	})
 })
