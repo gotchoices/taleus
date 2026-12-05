@@ -4,16 +4,15 @@
  * {@link Deanonymiser} the scaffold-core ticket built) and classifies the result so the UI can draw it:
  * an open path, a closed loop (a self-payment / circular lift), an empty result, or a decode failure.
  *
- * ── Where the link-nonce paths come from (and the trace-format gap) ─────────────────────────────────
+ * ── Where the link-nonce paths come from ────────────────────────────────────────────────────────────
  * A plan's `path` is a list of {@link Link} nonces, available on the originator's `QueryOutcome.plans[i].path`
  * — i.e. when the viewer **drives** the search (the live-run source, a later ticket) or when a test hands one
- * in. A recorded **trace file does NOT carry found-plan paths**: the `plan-found` event is path-less and
- * `plan-returned` carries only a single per-node inbound nonce, so the winning route's ordered path cannot be
- * recovered from the event stream without *inferring* it — which the design forbids (edge lighting is precise,
- * not guessed). So for a loaded trace this module reconstructs a route only when its path nonces are supplied;
- * the replay surfaces the `plan-found` **markers** (finder node + time + count, from the `timeline` reducer)
- * regardless. The clean fix — have the originator's `plan-found` event carry its own plan's path nonces (it
- * owns the result, so this discloses nothing new) — is deferred (see `docs/design.md` § Replay tier).
+ * in. A recorded **trace file now carries found-plan paths too** (format v3): the originator's `plan-found`
+ * event carries its own plan's ordered link nonces (`path`) + per-hop `terms`, since the originator owns the
+ * result and this discloses nothing new. This module reconstructs a route whenever its path nonces are
+ * supplied; it does not yet read them off a loaded trace's `plan-found` events — that viewer-side wiring is a
+ * follow-up (see `docs/design.md` § Replay tier). Until it lands, a loaded trace still surfaces only the
+ * `plan-found` **markers** (finder node + time + count, from the `timeline` reducer), not the exact paths.
  *
  * This module is pure (no DOM, no sigma): the paint/controls tiers turn a {@link ReconstructedRoute} into
  * styling, and this stays unit-tested with hand-built plan paths.
@@ -90,7 +89,7 @@ export function routeEdgeTallies(deanon: Deanonymiser, sessionCode: string, inpu
 	return tallies
 }
 
-// ── Lift routes (consensus v2): the header carries the chosen lift's exact route, so unlike the discovery
+// ── Lift routes (consensus runs): the header carries the chosen lift's exact route, so unlike the discovery
 // found-plan case above, no de-anonymisation or inference is needed — the route is read straight from the
 // `TraceLiftEntry`. This closes the trace-format gap for the *settled lift's* route (see the design doc).
 

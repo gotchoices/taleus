@@ -25,7 +25,7 @@ import { parseTrace, type Network, type TraceHeader, type TraceLiftEntry, type T
 import type { TraceEvent } from 'tallynet'
 
 /**
- * The two resolvers one settled lift needs to place its consensus events on the graph, built from the v2
+ * The two resolvers one settled lift needs to place its consensus events on the graph, built from the
  * header's {@link TraceLiftEntry} (see {@link createLiftResolver}). A consensus event's `nodeId`/`to`/`from`
  * are member **keys** (not entity ids) and carry no link nonce, so neither the node nor the edge is
  * placeable without the header's `memberKeys` map and `route`/`tallyPath` pair.
@@ -83,8 +83,8 @@ export interface TraceIndex {
 	/** The min/max event `time` (playback bounds), or `undefined` when the trace has no events. */
 	timeBounds(): { min: number; max: number } | undefined
 	/**
-	 * Every settled lift the header recorded (consensus runs only), in header order. Empty for a v1 file and for
-	 * a discovery-only v2 run (no `lifts`) — those have no consensus phase to animate.
+	 * Every settled lift the header recorded (consensus runs only), in header order. Empty for a discovery-only
+	 * run (no `lifts`) — it has no consensus phase to animate.
 	 */
 	lifts(): readonly TraceLiftEntry[]
 	/** The lift a session settled into (joined by `sessionCode`), or `undefined` if the session drove no lift. */
@@ -120,7 +120,7 @@ export function createTraceIndex(header: TraceHeader, network: Network): TraceIn
 		queryByCode.set(query.sessionCode, query)
 		eventsByCode.set(query.sessionCode, [])
 	}
-	// Index the recorded lifts (absent on v1 / discovery-only v2) by both join keys: `sessionCode` ties a lift
+	// Index the recorded lifts (absent on a discovery-only run) by both join keys: `sessionCode` ties a lift
 	// to its discovery session, `transactionCode` ties it to its own consensus events.
 	const headerLifts: TraceLiftEntry[] = [...(header.lifts ?? [])]
 	const liftBySession = new Map<string, TraceLiftEntry>()

@@ -49,12 +49,13 @@
  * is no incremental cursor to rewind.
  *
  * ── The trace-format found-route gap (honoured here) ───────────────────────────────────────────────
- * A recorded trace does **not** carry found-plan paths (the `plan-found` event is path-less), so the step model
- * surfaces other found plans as a **count** only (step 2's "K paths so far" / step 3's "N other paths … (shape
- * not recorded)"). The one route drawn precisely is the **settled lift's** chosen route (`route` + `tallyPath`
- * read straight from the header, no inference). See `routes.ts` and `docs/design.md` § Replay tier.
+ * The format now carries found-plan paths on the `plan-found` event (v3), but this loaded-trace step model
+ * does **not** yet read them — that viewer-side wiring is a follow-up — so it still surfaces other found plans
+ * as a **count** only (step 2's "K paths so far" / step 3's "N other paths … (shape not recorded)"). The one
+ * route drawn precisely is the **settled lift's** chosen route (`route` + `tallyPath` read straight from the
+ * header, no inference). See `routes.ts` and `docs/design.md` § Replay tier.
  *
- * ── Consensus phase (v2 trace) ─────────────────────────────────────────────────────────────────────
+ * ── Consensus phase (consensus run) ────────────────────────────────────────────────────────────────
  * When the loaded trace is a consensus run, each session that settled carries a lift in the header
  * (`index.liftFor`). Its {@link Timeline} is bound to that lift, so the active set gains a settlement state and
  * the overlay animates the sign-and-settle phase (promises light the route, the vote previews, commit turns it
@@ -663,7 +664,7 @@ export function mountReplayControls(params: {
 	const timelines = new Map<string, Timeline>()
 	for (const session of sessions) {
 		// A consensus trace carries one lift per settled session; bind it so the timeline animates settlement.
-		// A discovery-only / v1 trace has no lift here, so the binding is omitted and the timeline is unchanged.
+		// A discovery-only trace has no lift here, so the binding is omitted and the timeline is unchanged.
 		const lift = index.liftFor(session.sessionCode)
 		const consensus: ConsensusBinding | undefined = lift !== undefined ? { lift, resolver: createLiftResolver(lift) } : undefined
 		timelines.set(
