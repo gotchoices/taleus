@@ -8,15 +8,16 @@
  *
  * The metrics interface is sized for the whole trading-run ticket chain: the payment driver (ticket 1)
  * fills the payment and capacity fields; the clearing / call-due tier (ticket 2) hands in its classified
- * {@link ClearingAttempt}s and called-due values, summarised here; only the observability fields remain
- * **zeroed placeholders**, so a period record's shape is stable across the chain from day one.
+ * {@link ClearingAttempt}s and called-due values; the observability tier (ticket 3) adds the oracle
+ * ground-truth counts, the by-profile split, the clog count and the bad-actor hop-distance buckets — all
+ * summarised here from per-attempt attributions and period-end snapshots the driver supplies.
  *
- * Every derived fraction is guarded against 0/0 (→ 0, never NaN), as the sibling summarisers do — though
- * today's fields are all plain counts and sums, so the guard discipline shows up only in the stranded /
- * in-use definitions never dividing at all.
+ * Every field is a plain count or sum — never a ratio — so period records aggregate by addition and no
+ * guard against 0/0 is needed here (derived rates, e.g. success-given-route, are computed downstream, in
+ * the CSV serialiser, with the 0/0 → 0 guard).
  */
 
-import { capFoilToStock, capStockToFoil, type BalanceState } from '../capacity.js'
+import { capFoilToStock, capStockToFoil, totalSwing, type BalanceState } from '../capacity.js'
 import type { GenerationReport } from '../population/generate.js'
 import { finiteCap } from './terms.js'
 
@@ -29,10 +30,29 @@ import { finiteCap } from './terms.js'
  * - `outcome` — `committed` (the lift committed and booked), `settled-outside` (no route / no capacity /
  *   no partner — the payment is presumed transacted by other means: cash, a bank rail; NOT a failure),
  *   `failed` (the lift ran and voided), `pending` (the lift ran and stalled undecided).
+ * - `profile` / `routeExisted` / `badActorDistance` — optional per-attempt attributions the driver supplies
+ *   for the observability tier; an attempt without them simply joins no by-profile bucket, no oracle-gated
+ *   count, and the unattributed bad-actor bucket.
  */
 export interface TradingPaymentAttempt {
 	kind: 'repeat' | 'one-off'
 	outcome: 'committed' | 'settled-outside' | 'failed' | 'pending'
+	/** The originator's profile name; omitted ⇒ the attempt joins no by-profile bucket. */
+	profile?: string
+	/**
+	 * One-off attempts only: whether the **period-start** oracle snapshot said a route existed for this
+	 * payment. Deliberately absent on repeat (direct-tally) attempts — they route trivially over an existing
+	 * one-hop tally, so they are reported in their own counters and never folded into the oracle-gated rate.
+	 */
+	routeExisted?: boolean
+	/**
+	 * Hop distance from the attempt's originator to the **nearest** bad actor over the (undirected) tally
+	 * graph: 0 = the originator is itself a bad actor, 1 = a direct partner, 2+ = remote. Ties go to the
+	 * lowest distance by construction (nearest actor). `Infinity` (or omitted) = no bad actor reaches the
+	 * originator — such a failure counts {@link TradingPeriodMetrics.failedUnattributed}, never forced into
+	 * a distance bucket.
+	 */
+	badActorDistance?: number
 }
 
 /**
@@ -85,10 +105,74 @@ export interface TradingPeriodMetrics {
 	debtsCalledDue: number
 	/** Total value called due this period (Σ the called debts, each settled to zero on the shared record). */
 	valueCalledDue: number
-	/** Attempts for which the oracle says a route existed. Zeroed placeholder — the observability tier. */
+	/**
+	 * One-off attempts for which the **period-start** oracle snapshot said a route existed (a count, so
+	 * periods aggregate by addition). Repeat (direct-tally) attempts are never in this count — they route
+	 * trivially over an existing one-hop tally and are reported by `paymentsRepeat` instead.
+	 */
 	paymentsRouteExisted: number
-	/** `committed / routeExisted`, guarded to 0. Zeroed placeholder — the observability tier fills it. */
+	/**
+	 * Of {@link paymentsRouteExisted}, how many the protocol actually committed (a count). The reported
+	 * success-given-route **rate** is `paymentsSuccessGivenRoute / paymentsRouteExisted` (0/0 → 0), derived
+	 * downstream (CSV serialiser / plots), never stored here.
+	 */
 	paymentsSuccessGivenRoute: number
+	/**
+	 * The by-profile split of the payment counts plus each profile's held balance, keyed by profile name
+	 * (keys emitted in sorted order, so a serialised record is deterministic). A profile with no entities
+	 * and no attempts this run is simply absent — never a NaN bucket.
+	 */
+	byProfile: Record<string, TradingProfileMetrics>
+	/**
+	 * Tallies pinned at a credit limit at EVERY period end so far — the network's clogs (spare capacity
+	 * stuck on the wrong side for the whole run). Derived from the driver's running per-tally
+	 * "period-ends spent at capacity" counter: clogged ⇔ `counter === periods so far`. A tally that clears
+	 * even once is never counted clogged again.
+	 */
+	talliesClogged: number
+	/** Failed payments whose originator IS a bad actor (hop distance 0). */
+	failedAtDistance0: number
+	/** Failed payments whose originator is a bad actor's direct partner (hop distance 1). */
+	failedAtDistance1: number
+	/** Failed payments whose originator is ≥ 2 hops from every bad actor — the containment read (spec § Measuring). */
+	failedAtDistance2Plus: number
+	/** Failed payments with no bad actor reachable from the originator (distance ∞) — counted separately, never forced into a bucket. */
+	failedUnattributed: number
+}
+
+/** One profile's slice of a period: its entities' payment outcomes (by originator) and held balance. */
+export interface TradingProfileMetrics {
+	/** Payments the profile's entities originated this period. */
+	paymentsAttempted: number
+	/** Of those, committed. */
+	paymentsCommitted: number
+	/** Of those, settled outside the network (not failures). */
+	paymentsSettledOutside: number
+	/** Of those, failed (the lift voided). */
+	paymentsFailed: number
+	/** Of those, stalled undecided. */
+	paymentsPending: number
+	/**
+	 * Σ signed positions of the profile's entities at period end: value partners currently owe them minus
+	 * value they owe partners, summed over every incident tally. Negative = the profile is a net debtor.
+	 */
+	balanceHeld: number
+}
+
+/** One entity's period-end holding the driver hands the summariser: its profile and its signed net position. */
+export interface EntityHolding {
+	profile: string
+	balance: number
+}
+
+/** The period-end snapshots the driver supplies beyond the attempt lists (all optional; omitted ⇒ zeroed). */
+export interface TradingPeriodExtras {
+	/** One entry per entity: profile + signed net position (feeds {@link TradingProfileMetrics.balanceHeld}). */
+	holdings?: readonly EntityHolding[]
+	/** The driver's running per-tally count of period-ends spent pinned at a credit limit. */
+	atCapacityPeriods?: readonly number[]
+	/** Periods completed so far INCLUDING this one; a tally is clogged ⇔ its counter equals this. */
+	periodsSoFar?: number
 }
 
 /**
@@ -128,18 +212,30 @@ export function strandedCapacity(state: BalanceState): number {
 }
 
 /**
+ * Whether a tally is **pinned at a credit limit**: one directed capacity is fully consumed (0) while the
+ * tally has any swing at all (a tally with both limits 0 has no room to pin). The period-end predicate the
+ * driver's per-tally at-capacity counter uses; `talliesClogged` counts tallies for which it held at EVERY
+ * period end so far. (The related {@link strandedCapacity} measures the *amount* stuck; this is the boolean.)
+ */
+export function isPinnedAtCapacity(state: BalanceState): boolean {
+	return totalSwing(state) > 0 && (capFoilToStock(state) === 0 || capStockToFoil(state) === 0)
+}
+
+/**
  * Summarise one period: count the payment attempts by outcome and by kind, count the clearing attempts by
  * outcome and sum their recovered capacity, count/sum the called-due values, and derive the capacity view from
  * the store's current records (`capacityInUse` = Σ |balance|; `capacityStranded` = Σ {@link strandedCapacity}).
- * `clearing` / `calledDue` default to empty, so a caller summarising payments alone gets the same zeros as
- * before. Pure and O(attempts + balances + clearing + calledDue); empty inputs yield the all-zero metrics
- * (never NaN). The observability fields stay zeroed here by construction.
+ * The observability fields come from the per-attempt attributions (`profile` / `routeExisted` /
+ * `badActorDistance`) and the `extras` snapshots; `clearing` / `calledDue` / `extras` all default to empty,
+ * so a caller summarising payments alone gets zeros and an empty `byProfile`. Pure and O(attempts + balances
+ * + clearing + calledDue + holdings + counters); empty inputs yield the all-zero metrics (never NaN).
  */
 export function summarizeTradingPeriod(
 	attempts: readonly TradingPaymentAttempt[],
 	balances: readonly BalanceState[],
 	clearing: readonly ClearingAttempt[] = [],
 	calledDue: readonly number[] = [],
+	extras: TradingPeriodExtras = {},
 ): TradingPeriodMetrics {
 	let committed = 0
 	let settledOutside = 0
@@ -147,30 +243,95 @@ export function summarizeTradingPeriod(
 	let pending = 0
 	let repeat = 0
 	let oneOff = 0
+	let routeExisted = 0
+	let successGivenRoute = 0
+	let failedAtDistance0 = 0
+	let failedAtDistance1 = 0
+	let failedAtDistance2Plus = 0
+	let failedUnattributed = 0
+	const profiles = new Map<string, TradingProfileMetrics>()
+	const profileBucket = (name: string): TradingProfileMetrics => {
+		let bucket = profiles.get(name)
+		if (!bucket) {
+			bucket = { paymentsAttempted: 0, paymentsCommitted: 0, paymentsSettledOutside: 0, paymentsFailed: 0, paymentsPending: 0, balanceHeld: 0 }
+			profiles.set(name, bucket)
+		}
+		return bucket
+	}
 	for (const attempt of attempts) {
+		const bucket = attempt.profile !== undefined ? profileBucket(attempt.profile) : undefined
+		if (bucket) {
+			bucket.paymentsAttempted++
+		}
 		switch (attempt.outcome) {
 			case 'committed': {
 				committed++
+				if (bucket) {
+					bucket.paymentsCommitted++
+				}
+				if (attempt.routeExisted === true) {
+					successGivenRoute++
+				}
 				break
 			}
 			case 'settled-outside': {
 				settledOutside++
+				if (bucket) {
+					bucket.paymentsSettledOutside++
+				}
 				break
 			}
 			case 'failed': {
 				failed++
+				if (bucket) {
+					bucket.paymentsFailed++
+				}
+				const distance = attempt.badActorDistance ?? Infinity
+				if (distance === 0) {
+					failedAtDistance0++
+				} else if (distance === 1) {
+					failedAtDistance1++
+				} else if (Number.isFinite(distance)) {
+					failedAtDistance2Plus++
+				} else {
+					failedUnattributed++
+				}
 				break
 			}
 			case 'pending': {
 				pending++
+				if (bucket) {
+					bucket.paymentsPending++
+				}
 				break
 			}
+		}
+		if (attempt.routeExisted === true) {
+			routeExisted++
 		}
 		if (attempt.kind === 'repeat') {
 			repeat++
 		} else {
 			oneOff++
 		}
+	}
+	for (const holding of extras.holdings ?? []) {
+		profileBucket(holding.profile).balanceHeld += holding.balance
+	}
+	let talliesClogged = 0
+	const periodsSoFar = extras.periodsSoFar ?? 0
+	if (periodsSoFar > 0) {
+		for (const count of extras.atCapacityPeriods ?? []) {
+			if (count === periodsSoFar) {
+				talliesClogged++
+			}
+		}
+	}
+	// Emit byProfile with sorted keys so a serialised record is byte-deterministic whatever order the
+	// attempts / holdings arrived in.
+	const byProfile: Record<string, TradingProfileMetrics> = {}
+	for (const name of [...profiles.keys()].sort()) {
+		byProfile[name] = profiles.get(name) as TradingProfileMetrics
 	}
 	let capacityInUse = 0
 	let capacityStranded = 0
@@ -213,7 +374,13 @@ export function summarizeTradingPeriod(
 		capacityRecoveredByClearing: recovered,
 		debtsCalledDue: calledDue.length,
 		valueCalledDue,
-		paymentsRouteExisted: 0,
-		paymentsSuccessGivenRoute: 0,
+		paymentsRouteExisted: routeExisted,
+		paymentsSuccessGivenRoute: successGivenRoute,
+		byProfile,
+		talliesClogged,
+		failedAtDistance0,
+		failedAtDistance1,
+		failedAtDistance2Plus,
+		failedUnattributed,
 	}
 }

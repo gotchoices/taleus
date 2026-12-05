@@ -82,6 +82,28 @@
  * Clearing lifts and call-due settles obey it too: a clearing lift is awaited like a payment, and the
  * call-due sweep's direct settles run between periods, never while a lift is unbooked.
  *
+ * ── Measurement (the observability tier) ─────────────────────────────────────────────────────────────────
+ * - **Oracle ground truth** — at each period START the driver snapshots every tally's live balance off the
+ *   shared store and builds a {@link GraphView} + {@link Oracle} from it (once per period, not per payment).
+ *   Each one-off attempt records whether `routeExistence(from, to, amount, workload.depth)` said a route
+ *   existed at the period's start; the summariser counts those (`paymentsRouteExisted`) and how many of them
+ *   committed (`paymentsSuccessGivenRoute`). Direct (repeat) attempts are never oracle-gated — a one-hop
+ *   route over an existing tally is trivially routable, so they stay in their own counters. The snapshot is
+ *   the period-start view, so a payment late in the period is measured against balances the snapshot didn't
+ *   see — the honest, cheap choice (documented in `docs/design.md` § Trading run).
+ * - **By profile** — every attempt carries its originator's profile; at period end the driver also hands the
+ *   summariser each entity's signed net position keyed by profile (`balanceHeld`).
+ * - **Clogs** — a running per-tally counter of period-ends spent pinned at a credit limit
+ *   ({@link isPinnedAtCapacity}); `talliesClogged` counts tallies pinned at EVERY period end so far.
+ * - **Bad actors over time** — the measured bad-actor set is the run's injected consensus fault sets
+ *   (refusers ∪ non-relayers ∪ silent ∪ deadbeats, read off the context's compiled selection) UNION the
+ *   entities whose drawn `hostility` property ≠ `none`. NOTE: the `hostility` property is measured but not
+ *   yet injected — wiring hostile-profile behaviour into the fault ports is the hostile-trading tier's
+ *   (`world/capability.ts` reserves the `trading` capability for it); today only a `scenario.consensus`
+ *   block actually injects faults. Hop distances from the nearest bad actor are computed ONCE per run
+ *   (multi-source BFS over the undirected tally graph — topology never changes, only balances do); each
+ *   failed payment lands in the bucket of its originator's distance (0 / 1 / 2+ / unattributed-∞).
+ *
  * ── Seeds ────────────────────────────────────────────────────────────────────────────────────────────────
  * Every driver draw — payment size, the repeat coin, the payee pick, the one-off target, the clearing
  * candidate pick — comes from ONE dedicated stream, `new SeededRandom(trading.seed + runSeed +
@@ -95,11 +117,14 @@ import { SeededRandom } from 'tallynet/testing'
 import { generate as generateSessionCode, type TraceSink } from 'tallynet'
 import type { BalanceState } from '../capacity.js'
 import { capFoilToStock, capStockToFoil } from '../capacity.js'
+import { buildGraphView } from '../graph-view.js'
 import type { Network } from '../model.js'
+import { Oracle } from '../oracle.js'
 import type { EntityProperties } from '../population/model.js'
 import { TRADING_SEED_OFFSET, type SimScenario, type TradingCallDueSpec, type TradingSpec } from '../scenario.js'
 import { materializeProfiledNetwork } from '../workload.js'
 import { assertScenarioRunnable } from '../world/capability.js'
+import type { CompiledConsensusConditions } from './conditions.js'
 import { bookCommittedLift, buildPersistentLiftContext, type PersistentLiftContext } from './consensus-runner.js'
 import { runLiftForOutcome, type LiftResult } from './consensus-harness.js'
 import { resolveEntity, type TallyStore } from './entity.js'
@@ -107,9 +132,11 @@ import { runQuery, type QuerySpec } from './harness.js'
 import { entityName, linkIdForTally } from './naming.js'
 import { buildClearingOutcome, buildDirectOutcome, incidentTallies, type ClearingLoopView, type IncidentEdge } from './route.js'
 import {
+	isPinnedAtCapacity,
 	strandedCapacity,
 	summarizeTradingPeriod,
 	type ClearingAttempt,
+	type EntityHolding,
 	type TradingPaymentAttempt,
 	type TradingPeriodRecord,
 } from './trading-metrics.js'
@@ -131,8 +158,9 @@ export function runTradingRun(scenario: SimScenario, runSeed: number, trace?: Tr
 	if (!trading) {
 		throw new Error('trading run: the scenario has no `trading` block — add `trading: { periods, seed }` to run the trading driver')
 	}
-	if (!Number.isInteger(trading.periods) || trading.periods <= 0) {
-		throw new Error(`trading run: trading.periods must be a positive integer, got ${String(trading.periods)}`)
+	// 0 is allowed (an empty, well-formed run — the CLI then writes a header-only artifact); negatives are not.
+	if (!Number.isInteger(trading.periods) || trading.periods < 0) {
+		throw new Error(`trading run: trading.periods must be a non-negative integer, got ${String(trading.periods)}`)
 	}
 	if (!('population' in scenario.network)) {
 		throw new Error(
@@ -170,6 +198,11 @@ async function* generatePeriods(scenario: SimScenario, trading: TradingSpec, run
 
 	const ctx = buildPersistentLiftContext(scenario, network, runSeed, trace)
 	const incident = incidentTallies(network)
+	// Bad-actor hop distances, ONCE per run: the tally topology never changes (only balances move), so the
+	// multi-source BFS from the measured bad-actor set is a run-constant. See the module header (Measurement).
+	const badActorDistance = hopDistancesFrom(network, incident, collectBadActors(ctx.faults, properties))
+	// Running per-tally count of period-ends spent pinned at a credit limit (feeds `talliesClogged`).
+	const atCapacityPeriods = new Array<number>(network.tallies.length).fill(0)
 	const rng = new SeededRandom(trading.seed + runSeed + TRADING_SEED_OFFSET)
 	// Per-entity spendable-budget accumulators (income after saving, minus everything spent). Credit-timing
 	// entities may go negative — spend ahead of income is their point; the tally gates bound actual exposure.
@@ -187,6 +220,9 @@ async function* generatePeriods(scenario: SimScenario, trading: TradingSpec, run
 	}
 
 	for (let period = 0; period < trading.periods; period++) {
+		// NOTE: builds the oracle once per period against live balances (O(network) + one bounded BFS per
+		// one-off attempt); if periods × N gets large, sample periods or cache/patch the graph view.
+		const oracle = liveOracle(network, ctx.store)
 		const attempts: TradingPaymentAttempt[] = []
 		const clearing: ClearingAttempt[] = []
 		for (let payer = 0; payer < network.entityCount; payer++) {
@@ -203,7 +239,7 @@ async function* generatePeriods(scenario: SimScenario, trading: TradingSpec, run
 					}
 					budget -= size
 					accumulator[payer] -= size
-					attempts.push(await payOnce(ctx, network, props, incident[payer], payer, size, scenario.workload.depth, rng, mintSessionCode))
+					attempts.push(await payOnce(ctx, network, props, incident[payer], payer, size, scenario.workload.depth, rng, mintSessionCode, oracle, badActorDistance[payer]))
 				}
 			}
 			// The clearing trigger runs for EVERY entity (a pure accumulator — e.g. a no-spend creditor — is
@@ -215,8 +251,96 @@ async function* generatePeriods(scenario: SimScenario, trading: TradingSpec, run
 		}
 		// Period end, after every lift booked: the call-due sweep (direct settles — never racing the booker).
 		const calledDue = await sweepCallDue(ctx, network, callDue, callDueCounters)
-		yield { period, metrics: summarizeTradingPeriod(attempts, allBalances(ctx.store, network), clearing, calledDue), report }
+		const balances = allBalances(ctx.store, network)
+		for (let tally = 0; tally < balances.length; tally++) {
+			if (isPinnedAtCapacity(balances[tally])) {
+				atCapacityPeriods[tally]++
+			}
+		}
+		yield {
+			period,
+			metrics: summarizeTradingPeriod(attempts, balances, clearing, calledDue, {
+				holdings: entityHoldings(ctx.store, network, properties, incident),
+				atCapacityPeriods,
+				periodsSoFar: period + 1,
+			}),
+			report,
+		}
 	}
+}
+
+/**
+ * The run's measured **bad-actor set**: the injected consensus fault selection (refusers ∪ non-relayers ∪
+ * silent ∪ deadbeats — exactly what the network wiring was built from) union the entities whose drawn
+ * `hostility` property is not `none`. The property is measured-but-not-yet-injected (see the module header);
+ * including it keeps the measurement stable when the hostile-trading tier wires it into the fault ports.
+ */
+function collectBadActors(faults: CompiledConsensusConditions, properties: readonly EntityProperties[]): Set<number> {
+	const actors = new Set<number>([...faults.refusers, ...faults.nonRelayers, ...faults.silent, ...faults.deadbeats])
+	properties.forEach((props, entity) => {
+		if (props.hostility !== 'none') {
+			actors.add(entity)
+		}
+	})
+	return actors
+}
+
+/**
+ * Hop distance of every entity from the NEAREST member of `sources`, over the undirected tally graph
+ * (multi-source BFS — a tie between two actors resolves to the lower distance by construction). `Infinity`
+ * where no source reaches an entity (including the no-bad-actor run), which the summariser counts as
+ * unattributed rather than forcing into a bucket.
+ */
+function hopDistancesFrom(network: Network, incident: readonly IncidentEdge[][], sources: ReadonlySet<number>): number[] {
+	const distance = new Array<number>(network.entityCount).fill(Infinity)
+	const queue: number[] = []
+	for (const source of sources) {
+		if (source >= 0 && source < network.entityCount && distance[source] !== 0) {
+			distance[source] = 0
+			queue.push(source)
+		}
+	}
+	for (let head = 0; head < queue.length; head++) {
+		const current = queue[head]
+		for (const { other } of incident[current]) {
+			if (distance[other] === Infinity) {
+				distance[other] = distance[current] + 1
+				queue.push(other)
+			}
+		}
+	}
+	return distance
+}
+
+/**
+ * Build the period-start **oracle snapshot**: every tally's LIVE balance + limits off the shared store,
+ * compiled into a fresh {@link GraphView} + {@link Oracle}. The model network's tallies stay at their setup
+ * values (the store holds the live balances — see `consensus-runner.ts`), so this is the one place the
+ * oracle sees what the run has actually booked.
+ */
+function liveOracle(network: Network, store: TallyStore): Oracle {
+	const tallies = network.tallies.map((tally, index) => {
+		const record = store.record(index)
+		return {
+			stock: tally.stock,
+			foil: tally.foil,
+			balance: record.balance,
+			stockCreditLimit: record.stockCreditLimit,
+			foilCreditLimit: record.foilCreditLimit,
+		}
+	})
+	return new Oracle(buildGraphView({ entityCount: network.entityCount, tallies, meta: network.meta }))
+}
+
+/** Each entity's period-end holding: its profile and its signed net position summed over incident tallies. */
+function entityHoldings(store: TallyStore, network: Network, properties: readonly EntityProperties[], incident: readonly IncidentEdge[][]): EntityHolding[] {
+	return properties.map((props, entity) => {
+		let balance = 0
+		for (const { tally } of incident[entity]) {
+			balance += positionOf(store.record(tally), network, tally, entity)
+		}
+		return { profile: props.profile, balance }
+	})
 }
 
 /** Default relay margin on clearing lifts: 0.1% of the amount moved per relayer. */
@@ -407,8 +531,11 @@ function drawPaymentSize(props: EntityProperties, rng: SeededRandom): number {
 
 /**
  * Dispatch one payment of `size` from `payer`: flip the repeat coin, take the repeat (direct) path when an
- * eligible partner exists, else the one-off (discovery) path. Returns the classified attempt. Draw order per
- * payment: the coin, then the payee pick (repeat) or the target draws (one-off).
+ * eligible partner exists, else the one-off (discovery) path. Returns the classified attempt, stamped with
+ * the originator's profile and bad-actor hop distance (the attributions the summariser buckets by); the
+ * one-off path additionally records the period-start oracle's route-existence verdict. Draw order per
+ * payment: the coin, then the payee pick (repeat) or the target draws (one-off) — the oracle consumes no
+ * draw, so the stream is unchanged from the pre-observability driver.
  */
 async function payOnce(
 	ctx: PersistentLiftContext,
@@ -420,6 +547,8 @@ async function payOnce(
 	depth: number,
 	rng: SeededRandom,
 	mintSessionCode: () => string,
+	oracle: Oracle,
+	badActorDistance: number,
 ): Promise<TradingPaymentAttempt> {
 	if (rng.nextFloat() < props.repeatShare) {
 		// Repeat: partners in tally-array order whose directed capacity from the payer covers the amount — the
@@ -428,11 +557,13 @@ async function payOnce(
 		const eligible = partners.filter(({ tally }) => directedCapacity(ctx.store.record(tally), network, tally, payer) >= size)
 		if (eligible.length > 0) {
 			const { other } = eligible[rng.nextInt(eligible.length)]
-			return driveDirect(ctx, network, payer, other, size, depth, mintSessionCode())
+			const attempt = await driveDirect(ctx, network, payer, other, size, depth, mintSessionCode())
+			return { ...attempt, profile: props.profile, badActorDistance }
 		}
 		// No eligible partner: fall through to the one-off path, counted as one-off (the path actually taken).
 	}
-	return driveOneOff(ctx, network, payer, size, depth, rng)
+	const attempt = await driveOneOff(ctx, network, payer, size, depth, rng, oracle)
+	return { ...attempt, profile: props.profile, badActorDistance }
 }
 
 /** The payer's directed capacity across one tally: payer = stock consumes `capStockToFoil`, payer = foil `capFoilToStock`. */
@@ -468,7 +599,9 @@ async function driveDirect(
 
 /**
  * Drive a **one-off** payment: draw a distinct target (re-drawn until ≠ payer, mirroring `drawPaymentPair`),
- * run real discovery at `depth`, then drive the found plan — the consensus runner's linear path.
+ * ask the period-start oracle whether a route exists (ground truth — no draw consumed), run real discovery at
+ * `depth`, then drive the found plan — the consensus runner's linear path. The attempt carries the oracle's
+ * verdict so the summariser can report success-given-route.
  */
 async function driveOneOff(
 	ctx: PersistentLiftContext,
@@ -477,17 +610,20 @@ async function driveOneOff(
 	size: number,
 	depth: number,
 	rng: SeededRandom,
+	oracle: Oracle,
 ): Promise<TradingPaymentAttempt> {
 	let target = rng.nextInt(network.entityCount)
 	while (target === payer) {
 		target = rng.nextInt(network.entityCount)
 	}
+	const routeExisted = oracle.routeExistence(payer, target, size, depth).exists
 	ctx.events.length = 0 // reset in place, BEFORE discovery (its events belong to this attempt)
 	ctx.setOrigin(payer) // before discovery: makeFindAddress re-reads selfVotes per query
 	const query: QuerySpec = { from: payer, to: target, amount: size, depth }
 	const found = await runQuery(ctx.sim, query)
 	const result = await runLiftForOutcome(ctx.sim, network, found, query, ctx.liftOptionsFor(payer))
-	return classify(ctx, network, 'one-off', result)
+	const attempt = await classify(ctx, network, 'one-off', result)
+	return { ...attempt, routeExisted }
 }
 
 /**

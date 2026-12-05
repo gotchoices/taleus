@@ -207,6 +207,12 @@ export interface PersistentLiftContext {
 	/** Set the current originator BEFORE its discovery runs, so the originator self-votes (`[P,V]`). */
 	setOrigin(origin: number): void
 	/**
+	 * The run's compiled consensus fault sets (refusers / non-relayers / silent / deadbeats) — the SAME
+	 * selection the network injection was built from, exposed so a consumer measuring against the injected
+	 * bad actors (the trading driver's hop-distance attribution) cannot drift from what was injected.
+	 */
+	faults: CompiledConsensusConditions
+	/**
 	 * The per-lift {@link RunLiftOptions} for a lift originated by `from`: the hoisted invariant options, plus
 	 * the originator's OWN trusted voter set when a voter-trust model is on.
 	 */
@@ -296,6 +302,7 @@ export function buildPersistentLiftContext(scenario: SimScenario, network: Netwo
 		setOrigin: (origin) => {
 			currentOrigin = origin
 		},
+		faults: compiled,
 		liftOptionsFor: (from) => (trustedVotersFor ? { ...liftOptions, wellKnown: trustedVotersFor(from) } : liftOptions),
 		planRefusalCount: wiring.planRefusalCount,
 	}

@@ -26,6 +26,7 @@
 		"build": "tsc -p tsconfig.build.json && tsc -p tsconfig.cli.json",
 		"sweep": "node dist/cli/sweep.js",
 		"simulate": "node dist/cli/simulate.js",
+		"trade": "node dist/cli/trade.js",
 		"consensus": "node dist/cli/consensus.js",
 		"trace": "node dist/cli/trace.js",
 		"world": "node dist/cli/world.js",
