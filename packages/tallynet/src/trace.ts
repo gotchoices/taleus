@@ -9,6 +9,14 @@
  * node would not otherwise have. The discovery and consensus engines must honour this invariant --
  * if an event would need a neighbour's secret to populate, it does not belong here.
  *
+ * **One sanctioned exception: `plan-found` carries the originator's own plan.** The `plan-found`
+ * event — emitted *only* by the originator loop (`originator.ts`), the node that drove the search —
+ * carries that plan's ordered link **nonces** (`path`) and its per-hop negotiated terms (`terms`).
+ * This discloses nothing new: the originator already holds the whole plan discovery handed back, and
+ * a nonce is the anonymised `makeNonce(sessionCode, linkId)` hash (only each edge's owner can map it
+ * to a tally). Every *other* event still carries only what its emitter already knows and never a
+ * peer's link id — the invariant above is unchanged for them.
+ *
  * **Tracing must never change engine behaviour.** A sink that throws is caught, logged once, and
  * swallowed (see {@link safeTraceSink}); the engine always calls the *wrapped* sink.
  *
@@ -55,7 +63,7 @@ export type TraceEvent =
 	| (TraceBase & { type: 'query-received';       nonce: string; depth: number; round: number })
 	| (TraceBase & { type: 'candidate-pruned';     nonce: string; reason: PruneReason })
 	| (TraceBase & { type: 'plan-returned';        nonce: string })
-	| (TraceBase & { type: 'plan-found' })
+	| (TraceBase & { type: 'plan-found'; path: string[]; terms: unknown[] })
 	| (TraceBase & { type: 'round-started';        round: number; budgetMs: number })
 	| (TraceBase & { type: 'round-budget-expired'; round: number })
 	| (TraceBase & { type: 'late-answer-folded';   nonce: string; round: number })

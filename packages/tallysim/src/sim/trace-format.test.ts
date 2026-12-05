@@ -104,34 +104,49 @@ describe('trace-format round-trip', () => {
 		const parsed = parseTrace(linesFor(network, [consensusEvent]))
 		expect([...parsed.events()]).toEqual([consensusEvent])
 	})
+
+	it('round-trips a `plan-found` event carrying its originator path + terms (v3 field)', () => {
+		const network = networkWith([{ stock: 0, foil: 1, balance: 0, stockCreditLimit: 5, foilCreditLimit: 5 }], 2)
+		// The originator attaches its own plan's ordered link nonces + per-hop terms; both survive serialize →
+		// parseTrace unchanged (deep-equal) because the reader round-trips event lines verbatim as JSON.
+		const planFound: TraceEvent = {
+			type: 'plan-found',
+			time: 7,
+			nodeId: '0',
+			sessionCode: 'S1',
+			path: ['nonce-a', 'nonce-b'],
+			terms: [{ L: { balance: 100 } }, {}],
+		}
+		const parsed = parseTrace(linesFor(network, [planFound]))
+		expect([...parsed.events()]).toEqual([planFound])
+	})
 })
 
-describe('trace-format header lifts (v2)', () => {
+describe('trace-format header lifts (v3)', () => {
 	const network = networkWith([{ stock: 0, foil: 1, balance: 0, stockCreditLimit: 5, foilCreditLimit: 5 }], 2)
 
-	it('a v2 header with lifts round-trips (deep-equal)', () => {
+	it('a header with lifts round-trips (deep-equal)', () => {
 		const parsed = parseTrace(linesFor(network, [], [lift]))
-		expect(parsed.header.traceFormatVersion).toBe(2)
+		expect(parsed.header.traceFormatVersion).toBe(TRACE_FORMAT_VERSION)
 		expect(parsed.header.lifts).toEqual([lift])
 	})
 
-	it('a v2 discovery-only header has no lifts (the field is omitted, not empty)', () => {
+	it('a discovery-only header has no lifts (the field is omitted, not empty)', () => {
 		const lines = linesFor(network, [])
-		// The header JSON must not carry a `lifts` key when none was supplied (byte-identical to a v1 header
-		// but for the version field).
+		// The header JSON must not carry a `lifts` key when none was supplied, so a reader distinguishes
+		// "no consensus driven" from "consensus found no lift".
 		expect(JSON.parse(lines[0])).not.toHaveProperty('lifts')
 		expect(parseTrace(lines).header.lifts).toBeUndefined()
 	})
 
-	it('a v1 file (older build, no lifts) still parses, with lifts absent', () => {
+	it('rejects an older v1/v2 file (no backwards compat — the clean break the v3 bump makes)', () => {
+		// A v2 trace has path-less `plan-found` events a current reader would rely on carrying a path, so the
+		// version check rejects it outright rather than silently reading a path that isn't there.
 		const lines = linesFor(network, [event('S1', 1)])
 		const header = JSON.parse(lines[0]) as { traceFormatVersion: number }
-		header.traceFormatVersion = 1 // pretend an older, v1 writer produced this file
+		header.traceFormatVersion = 2 // pretend an older, v2 writer produced this file
 		lines[0] = JSON.stringify(header)
-		const parsed = parseTrace(lines)
-		expect(parsed.header.traceFormatVersion).toBe(1)
-		expect(parsed.header.lifts).toBeUndefined()
-		expect([...parsed.events()]).toEqual([event('S1', 1)])
+		expect(() => parseTrace(lines)).toThrow(/unsupported traceFormatVersion 2 \(this build reads 3\)/)
 	})
 })
 
@@ -141,9 +156,9 @@ describe('trace-format version + shape checks', () => {
 	it('rejects an unsupported traceFormatVersion, naming found vs the supported set', () => {
 		const lines = linesFor(network, [])
 		const bumped = JSON.parse(lines[0]) as { traceFormatVersion: number }
-		bumped.traceFormatVersion = 3 // past the supported {1, 2}
+		bumped.traceFormatVersion = 4 // past the supported {3}
 		lines[0] = JSON.stringify(bumped)
-		expect(() => parseTrace(lines)).toThrow(/unsupported traceFormatVersion 3 \(this build reads 1, 2\)/)
+		expect(() => parseTrace(lines)).toThrow(/unsupported traceFormatVersion 4 \(this build reads 3\)/)
 	})
 
 	it('rejects a garbage traceFormatVersion', () => {

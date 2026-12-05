@@ -50,7 +50,7 @@ describe('narrate — discovery events (ids from nodeId)', () => {
 		expect(narrate({ time: 4, nodeId: '8', sessionCode: 'S1', type: 'plan-returned', nonce: 'n' }, ctx)).toBe(
 			'Entity 8 passes a found path back toward the payer.',
 		)
-		expect(narrate({ time: 5, nodeId: '2', sessionCode: 'S1', type: 'plan-found' }, ctx)).toBe('The payer has a path to entity 6.')
+		expect(narrate({ time: 5, nodeId: '2', sessionCode: 'S1', type: 'plan-found', path: [], terms: [] }, ctx)).toBe('The payer has a path to entity 6.')
 	})
 
 	it('round events read in plain words', () => {
@@ -155,7 +155,7 @@ describe('narrate — consensus events (ids from resolveMember)', () => {
 describe('headEvent', () => {
 	const events: TraceEvent[] = [
 		{ time: 1, nodeId: '0', sessionCode: 'S1', type: 'query-sent', nonce: 'n', depth: 1, round: 1 },
-		{ time: 5, nodeId: '2', sessionCode: 'S1', type: 'plan-found' },
+		{ time: 5, nodeId: '2', sessionCode: 'S1', type: 'plan-found', path: [], terms: [] },
 		{ time: 5, nodeId: '1', sessionCode: 'S1', type: 'plan-returned', nonce: 'n' },
 		{ time: 10, nodeId: 'm0', sessionCode: 'S1', type: 'settled', transactionCode: 'TX', decision: 'commit' },
 	]

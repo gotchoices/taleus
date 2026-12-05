@@ -511,6 +511,11 @@ describe('discovery end to end — direct peer and multiple routes', () => {
 		expect(planFound).toHaveLength(result.plans.length) // one per returned plan, net — never doubled
 		// Every `plan-found` is emitted by the originator (A), the only node without an inbound link.
 		expect(new Set(planFound.map((event) => event.nodeId))).toEqual(new Set(['A']))
+		// Each `plan-found` carries its own plan's ordered link-nonce path, index-aligned to result.plans
+		// (both in ranked / best-first order) — so a replay draws the exact winning route, not a marker.
+		expect(planFound.map((event) => event.path)).toEqual(result.plans.map((plan) => plan.path.map((link) => link.nonce)))
+		// The diamond's two routes (A→B→T and A→C→T) are two *distinct* paths, not one path emitted twice.
+		expect(new Set(planFound.map((event) => event.path.join('|'))).size).toBe(2)
 		expect(net.clock.pendingTimers).toBe(0)
 	})
 
@@ -529,7 +534,11 @@ describe('discovery end to end — direct peer and multiple routes', () => {
 		const result = await runDiscovery(net, 'A', { address: { key: 'T' } }, liftTerms(100))
 
 		expect(result.plans).toHaveLength(1)
-		expect(traces.filter((event) => event.type === 'plan-found')).toHaveLength(1)
+		const planFound = traces.filter((event) => event.type === 'plan-found')
+		expect(planFound).toHaveLength(1)
+		// The one `plan-found` carries the 3-hop route's ordered link nonces, exactly the returned plan's path.
+		expect(planFound[0].path).toEqual(result.plans[0].path.map((link) => link.nonce))
+		expect(planFound[0].path).toHaveLength(result.plans[0].path.length)
 		expect(net.clock.pendingTimers).toBe(0)
 	})
 })

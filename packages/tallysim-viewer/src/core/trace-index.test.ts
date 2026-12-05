@@ -23,7 +23,9 @@ const events: TraceEvent[] = [
 	{ time: 20, nodeId: '0', sessionCode: 'S1', type: 'query-sent', nonce: 'x', depth: 1, round: 1 },
 	{ time: 15, nodeId: '2', sessionCode: 'S2', type: 'query-received', nonce: '', depth: 1, round: 0 },
 	{ time: 30, nodeId: '1', sessionCode: 'S1', type: 'plan-returned', nonce: 'x' },
-	{ time: 25, nodeId: '0', sessionCode: 'S2', type: 'plan-found' },
+	// A real path/terms (not the empty-marker shape) so the index round-trip is proven to carry the
+	// originator's found-plan path through serialize → parseTrace unchanged.
+	{ time: 25, nodeId: '0', sessionCode: 'S2', type: 'plan-found', path: ['nonce-2a', 'nonce-2b'], terms: [{ L: { balance: 1 } }, {}] },
 ]
 
 function headerLine(formatVersion: number, q: TraceQueryEntry[], lifts?: TraceLiftEntry[]): string {
@@ -60,6 +62,11 @@ describe('indexTrace', () => {
 		expect(idx.eventsForSession('S2').map((e) => e.time)).toEqual([15, 25])
 		expect(idx.allEvents()).toHaveLength(5)
 		expect(idx.timeBounds()).toEqual({ min: 10, max: 30 })
+
+		// The `plan-found` event's originator-supplied path + terms survive the serialize → parseTrace round-trip
+		// through the index unchanged (deep-equal), so a consumer can draw the exact found route from it.
+		const planFound = idx.eventsForSession('S2').find((e) => e.type === 'plan-found')
+		expect(planFound).toEqual({ time: 25, nodeId: '0', sessionCode: 'S2', type: 'plan-found', path: ['nonce-2a', 'nonce-2b'], terms: [{ L: { balance: 1 } }, {}] })
 	})
 
 	it('returns [] for a known session with no events and undefined bounds for an empty trace', () => {
@@ -102,7 +109,7 @@ describe('createTraceIndex (incremental builder)', () => {
 			},
 			network,
 		)
-		builder.add({ time: 5, nodeId: '0', sessionCode: 'UNKNOWN', type: 'plan-found' })
+		builder.add({ time: 5, nodeId: '0', sessionCode: 'UNKNOWN', type: 'plan-found', path: [], terms: [] })
 		expect(builder.eventsForSession('UNKNOWN')).toHaveLength(1)
 		expect(builder.sessions()).toEqual(queries)
 	})

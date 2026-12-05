@@ -670,26 +670,30 @@ colour, not as any failure semantics.
 `routes.ts` can reconstruct a route's exact node path from its **link-nonce path** via the de-anonymiser —
 `reconstructRoute` + `routeEdgeTallies` feed the overlay `isolate`/`dim`. That path data reaches the viewer only
 from a `ReplayRouteSource` (the live-run source); the step panel itself drives one isolate — step 3's chosen
-(settled-lift) route — so the per-plan reconstruct machinery stays wired but dormant on a loaded trace. The
-catch: **a recorded trace does not carry found-plan paths.** The `tallynet` `plan-found` event is path-less, and `plan-returned` carries only a single
-per-node inbound nonce, so the winning route's ordered path cannot be recovered from the event stream without
-*inferring* it — which would violate the "precise, not inferred" rule. So for a **loaded trace** the panel
+(settled-lift) route — so the per-plan reconstruct machinery stays wired but dormant on a loaded trace.
+
+**The trace format now carries found-plan paths (v3).** The `tallynet` `plan-found` event — emitted only by
+the originator, the node that drove the search — carries that plan's ordered link **nonces** (`path`) and
+per-hop negotiated `terms`. The originator owns the whole plan discovery handed it, so this adds no
+disclosure (a nonce is still the anonymised `makeNonce(sessionCode, linkId)` hash); every *other* event stays
+path-less. This closed the long-standing gap where a recorded trace could not reconstruct a *found* route's
+ordered path without *inferring* it (which the "precise, not inferred" rule forbids). The envelope bumped
+`TRACE_FORMAT_VERSION` 2 → 3 with no backwards compat — a v2 file's path-less `plan-found` events are rejected
+on read rather than read as if they carried a path.
+
+Wiring the **loaded-trace** panel to read that `plan-found.path` (so the full found-routes list, with
+exact-path isolation, lights up from a recorded trace the same way it does from a live `ReplayRouteSource`) is
+the viewer-side follow-up, out of this producer change's scope. Until it lands the loaded-trace panel still
 shows the `plan-found` **markers** (finder node + time + count) and the honest `SessionFoundState` (loading /
-searching / no-route / found), plus an explicit note that the exact path is not in the format. The full
-list — with exact-path isolation — lights up only when a `ReplayRouteSource` supplies the link-nonce paths:
-the live-run source (a later ticket, from `QueryOutcome.plans[i].path`) or a test.
+searching / no-route / found); the full list lights up only when a `ReplayRouteSource` supplies the link-nonce
+paths — the live-run source (from `QueryOutcome.plans[i].path`) or a test.
 
-**Deferred clean fix:** have the originator's `plan-found` event carry its own plan's path nonces. The
-originator owns the search result, so this discloses nothing a relay could not already infer from its own
-return — unlike relay events, it adds no disclosure. It is a cross-package change (a `tallynet` `TraceEvent`
-additive field, the originator emission, and a `TRACE_FORMAT_VERSION` bump in tallysim), deliberately out of
-the viewer's scope; it is filed as a backlog ticket.
-
-**The gap is closed for a *settled lift's* route.** A v2 consensus trace records, per settled session, a
+**The gap was already closed for a *settled lift's* route.** A consensus trace records, per settled session, a
 `lifts[]` header entry carrying the lift's exact `route` + `tallyPath` (see *Consensus phase* below). So the
-chosen route that settled *is* in the format and is drawn precisely — no inference. What stays markers-only is
-discovery's *other* found plans (a session can find several routes but settle only one); recovering those still
-needs the deferred `plan-found`-carries-path fix above.
+chosen route that settled *is* in the format and is drawn precisely — no inference. Discovery's *other* found
+plans (a session can find several routes but settle only one) now ride the `plan-found` event's `path` too, so
+the format carries every found route; what stays markers-only on a loaded trace until the viewer-side follow-up
+lands is only the *drawing* of those other plans, not the data.
 
 **That chosen route is lit *in place* at `plan-found`, not only when isolated** (`paint.ts`'s `foundRoute`
 input; `controls.ts`'s `foundRouteToShow`). On a large, well-connected network the discovery spread never

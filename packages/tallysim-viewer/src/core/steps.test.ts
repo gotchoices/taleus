@@ -114,7 +114,7 @@ const commitEvents: TraceEvent[] = [
 	{ time: 2, nodeId: '1', sessionCode: 'S1', type: 'query-received', nonce: 'n0', depth: 1, round: 1 },
 	{ time: 3, nodeId: '1', sessionCode: 'S1', type: 'query-sent', nonce: 'n1', depth: 2, round: 2 },
 	{ time: 4, nodeId: '2', sessionCode: 'S1', type: 'query-received', nonce: 'n1', depth: 2, round: 2 },
-	{ time: 5, nodeId: '2', sessionCode: 'S1', type: 'plan-found' },
+	{ time: 5, nodeId: '2', sessionCode: 'S1', type: 'plan-found', path: [], terms: [] },
 	{ time: 10, nodeId: 'm0', sessionCode: 'S1', type: 'record-pushed', transactionCode: 'TX1', to: 'm1', promiseCount: 1, commitCount: 0, ok: true },
 	{ time: 12, nodeId: 'm1', sessionCode: 'S1', type: 'record-pushed', transactionCode: 'TX1', to: 'm2', promiseCount: 2, commitCount: 0, ok: true },
 	{ time: 14, nodeId: 'm2', sessionCode: 'S1', type: 'promise-signed', transactionCode: 'TX1', signatureType: 'P' },
@@ -214,7 +214,7 @@ describe('deriveSteps — a stalled lift at the end of the run', () => {
 	// Promises go out but no `settled` event ever arrives (a tie / unreachable voters).
 	const stalledEvents: TraceEvent[] = [
 		{ time: 1, nodeId: '0', sessionCode: 'S1', type: 'query-sent', nonce: 'n0', depth: 1, round: 1 },
-		{ time: 5, nodeId: '2', sessionCode: 'S1', type: 'plan-found' },
+		{ time: 5, nodeId: '2', sessionCode: 'S1', type: 'plan-found', path: [], terms: [] },
 		{ time: 10, nodeId: 'm0', sessionCode: 'S1', type: 'record-pushed', transactionCode: 'TX1', to: 'm1', promiseCount: 1, commitCount: 0, ok: true },
 		{ time: 12, nodeId: 'm1', sessionCode: 'S1', type: 'record-pushed', transactionCode: 'TX1', to: 'm2', promiseCount: 2, commitCount: 0, ok: true },
 	]
@@ -239,7 +239,7 @@ describe('deriveSteps — a discovery-only run (no lift)', () => {
 	const discoveryEvents: TraceEvent[] = [
 		{ time: 1, nodeId: '0', sessionCode: 'S1', type: 'query-sent', nonce: 'n0', depth: 1, round: 1 },
 		{ time: 2, nodeId: '1', sessionCode: 'S1', type: 'query-received', nonce: 'n0', depth: 1, round: 1 },
-		{ time: 5, nodeId: '2', sessionCode: 'S1', type: 'plan-found' },
+		{ time: 5, nodeId: '2', sessionCode: 'S1', type: 'plan-found', path: [], terms: [] },
 	]
 	const timeline = createTimeline({ sessionCode: 'S1', events: discoveryEvents, resolveTally })
 

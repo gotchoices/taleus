@@ -186,8 +186,17 @@ export class UniOriginator<TTerms, TPayload> {
 				// replay. The originator's own local participant deliberately emits NO `plan-found` for these same
 				// plans (it has no inbound link; see `participant.ts`), so this count is not double-reported.
 				const ranked = this.rankPlans(satisfying, query)
-				for (let i = 0; i < ranked.length; i++) {
-					this.traceSink({ ...this.base(sessionCode), type: 'plan-found' })
+				for (const plan of ranked) {
+					// The originator owns this plan, so attaching its own ordered link nonces + per-hop terms discloses
+					// nothing a relay did not already contribute (see `trace.ts`'s sanctioned-exception note). A viewer
+					// draws the winning route's exact path from these instead of only a marker. A 0-hop plan yields
+					// empty arrays; a circular plan's hops may carry empty intents `{}` — both round-trip fine.
+					this.traceSink({
+						...this.base(sessionCode),
+						type: 'plan-found',
+						path: plan.path.map((link) => link.nonce),
+						terms: plan.path.map((link) => link.intents),
+					})
 				}
 				return { sessionCode, plans: ranked }
 			}

@@ -33,7 +33,7 @@ describe('analyzeQuery — a found 2-hop query (hand trace)', () => {
 		{ type: 'query-sent', time: 10, nodeId: 'E1', sessionCode: session, nonce: 'n2', depth: 2, round: 0 },
 		{ type: 'candidate-pruned', time: 15, nodeId: 'E1', sessionCode: session, nonce: 'n3', reason: 'cycle' },
 		{ type: 'round-started', time: 20, nodeId: 'E0', sessionCode: session, round: 1, budgetMs: 100 },
-		{ type: 'plan-found', time: 30, nodeId: 'E0', sessionCode: session },
+		{ type: 'plan-found', time: 30, nodeId: 'E0', sessionCode: session, path: [], terms: [] },
 		// A different session's event, to prove analyzeQuery filters by sessionCode.
 		{ type: 'query-sent', time: 5, nodeId: 'E9', sessionCode: 'OTHER', nonce: 'x', depth: 3, round: 7 },
 	]
@@ -76,7 +76,7 @@ describe('analyzeQuery — a folded late answer is not double-counted', () => {
 			// A late answer folded into a much later round: its `round: 9` must NOT raise roundsUsed, and the
 			// event must NOT raise the message count (only query-sent counts as a message).
 			{ type: 'late-answer-folded', time: 3000, nodeId: 'E1', sessionCode: session, nonce: 'n1', round: 9 },
-			{ type: 'plan-found', time: 3000, nodeId: 'E0', sessionCode: session },
+			{ type: 'plan-found', time: 3000, nodeId: 'E0', sessionCode: session, path: [], terms: [] },
 		]
 		const result = analyzeQuery(events, outcome(session, 1), true, { startMs: 0, endMs: 3000 })
 		expect(result.messages).toBe(1) // only the one query-sent, not the folded answer

@@ -24,8 +24,14 @@
  * consensus event's `nodeId`/`to`/`from` are member **keys** (ed25519 pubkeys), not entity ids, and a
  * found route is not recoverable from the discovery event stream — so each lift's route + member map must
  * ride in the header for a reader to place consensus events on the graph. A new header field is an
- * envelope change, hence the bump. {@link parseTrace} reads **both** v1 and v2: `lifts` is absent on a v1
- * file and on a discovery-only v2 run, present on a consensus v2 run.
+ * envelope change, hence the bump.
+ *
+ * What bumped v2 → v3: the `plan-found` **event** gained an originator-supplied `path` (its plan's ordered
+ * link nonces) + `terms` (the per-hop negotiated intents). Adding an event *field* is not itself a line-envelope
+ * change — this module round-trips whatever event shape it is handed — but a pre-change (v1/v2) trace has
+ * *path-less* `plan-found` events, and a current reader relies on the path being there. So v3 is a **clean
+ * break** (no backwards compat, the project rule): the version check reads v3 only and rejects older files with
+ * its clear "unsupported traceFormatVersion" message, rather than silently reading a path that isn't there.
  *
  * ── One encoding for the network ──────────────────────────────────────────────────────────────────
  * The snapshot reuses `model.ts`'s {@link networkToSerialized} / {@link networkFromSerialized} (the same
@@ -37,10 +43,10 @@ import { type Network, type SerializedNetwork, networkFromSerialized, networkToS
 import type { SimScenario } from '../scenario.js'
 
 /** The on-disk trace format version. Bump only when a line envelope below changes (not for new events). */
-export const TRACE_FORMAT_VERSION = 2
+export const TRACE_FORMAT_VERSION = 3
 
-/** The trace-format versions this build can read. v1 = discovery-only; v2 adds the optional header `lifts`. */
-const SUPPORTED_TRACE_FORMAT_VERSIONS: readonly number[] = [1, 2]
+/** The trace-format versions this build can read. No backwards compat: a current build reads only v3. */
+const SUPPORTED_TRACE_FORMAT_VERSIONS: readonly number[] = [3]
 
 /** One issued query, as recorded in the header so a reader can join events (by `sessionCode`) to it. */
 export interface TraceQueryEntry {
@@ -55,7 +61,7 @@ export interface TraceQueryEntry {
  * One settled consensus lift, recorded in the header (consensus runs only) so a reader can place the lift's
  * consensus events on the graph and show which route it took. It joins to its discovery query by
  * {@link sessionCode} (the same code the {@link TraceQueryEntry} carries) and to its consensus events by
- * {@link transactionCode}. Absent on a v1 file and on a discovery-only v2 run (no consensus was driven).
+ * {@link transactionCode}. Absent on a discovery-only run (no consensus was driven).
  */
 export interface TraceLiftEntry {
 	/** Joins to the {@link TraceQueryEntry} (discovery) this lift came from — the reused discovery session code. */
@@ -88,8 +94,8 @@ export interface TraceHeader {
 	/** One entry per query recorded in this file (see the selected-query note below). */
 	queries: TraceQueryEntry[]
 	/**
-	 * One entry per **lift** recorded in this file (consensus runs only). Absent on a v1 file and on a
-	 * discovery-only v2 run. Carries each lift's route + member map so a reader can place the consensus
+	 * One entry per **lift** recorded in this file (consensus runs only). Absent on a discovery-only run.
+	 * Carries each lift's route + member map so a reader can place the consensus
 	 * events — whose `nodeId`/`to`/`from` are member keys, not entity ids — and show the chosen route. Holds
 	 * only the lifts for the **recorded** queries (same `--query` narrowing as {@link queries}); a recorded
 	 * query that found no route contributes none. See {@link TraceLiftEntry}.
@@ -129,8 +135,8 @@ export function buildTraceHeader(parts: TraceHeaderParts): TraceHeader {
 		scenario: parts.scenario,
 		runSeed: parts.runSeed,
 		queries: parts.queries,
-		// Only stamp `lifts` when present: a discovery-only header must stay byte-identical to a v1 header
-		// (modulo the version field), and `lifts` is absent there (and on a v1 file).
+		// Only stamp `lifts` when present: a discovery-only run omits the key entirely rather than writing an
+		// empty array, so a reader can tell "no consensus driven" from "consensus found no lift".
 		...(parts.lifts !== undefined ? { lifts: parts.lifts } : {}),
 	}
 }

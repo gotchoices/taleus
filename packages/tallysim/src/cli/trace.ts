@@ -11,7 +11,7 @@
  * discovery, and records one {@link TraceLiftEntry} per found/recorded query in the header (its route +
  * member-key map, so a reader can place the consensus events, whose addresses are member keys not entity
  * ids). A scenario without the block is **discovery-only** and this path stays byte-identical to before —
- * the pinned discovery-trace tests depend on that — bar the header's `traceFormatVersion`, now 2.
+ * the pinned discovery-trace tests depend on that — bar the header's `traceFormatVersion`, now 3.
  *
  * Deliberately, the consensus trace does **not** model capacity depletion: it builds ONE consensus sim per
  * pass (so session + transaction codes mint on one incrementing RNG and stay unique across the pass — the

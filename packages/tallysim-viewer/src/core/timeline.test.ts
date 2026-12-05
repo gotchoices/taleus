@@ -24,7 +24,7 @@ const events: TraceEvent[] = [
 	{ time: 3, nodeId: '1', sessionCode: 'S1', type: 'candidate-pruned', nonce: 'n2', reason: 'cycle' },
 	{ time: 4, nodeId: '1', sessionCode: 'S1', type: 'query-sent', nonce: 'n1', depth: 2, round: 2 },
 	{ time: 5, nodeId: '2', sessionCode: 'S1', type: 'query-received', nonce: 'n1', depth: 2, round: 2 },
-	{ time: 6, nodeId: '2', sessionCode: 'S1', type: 'plan-found' },
+	{ time: 6, nodeId: '2', sessionCode: 'S1', type: 'plan-found', path: [], terms: [] },
 	{ time: 7, nodeId: '1', sessionCode: 'S1', type: 'late-answer-folded', nonce: 'n1', round: 3 },
 ]
 
