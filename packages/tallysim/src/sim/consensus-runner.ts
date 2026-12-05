@@ -163,47 +163,104 @@ async function runConsensusQueries(
 	routeShape: RouteShape,
 	runSeed: number,
 ): Promise<{ liftMetrics: ConsensusLiftMetrics[]; planRefusalCount: number }> {
+	const ctx = buildPersistentLiftContext(scenario, network, runSeed)
+	const liftMetrics: ConsensusLiftMetrics[] = []
+	for (const query of queries) {
+		ctx.events.length = 0 // reset in place — do NOT reassign (the sink holds this reference)
+		ctx.setOrigin(query.from) // before discovery: makeFindAddress re-reads selfVotes per query
+		const outcome = await resolveOutcome(ctx.sim, network, query, routeShape)
+		if (!outcome) {
+			continue // a circular origin on no cycle contributes no lift
+		}
+		const result = await runLiftForOutcome(ctx.sim, network, outcome, query, ctx.liftOptionsFor(query.from))
+		if (result) {
+			// Book a committed lift and capture its Records report; a void/pending lift books nothing (booking stays
+			// undefined ⇒ `analyzeLift` leaves the four Records fields 0). The booker's per-partner serve is what
+			// lets the real store finalize a tally from either endpoint (the OR-gate).
+			let booking: BookingReport | undefined
+			if (result.outcome === 'commit') {
+				booking = await bookCommittedLift(ctx.sim, network, ctx.store, result)
+			}
+			liftMetrics.push(analyzeLift(ctx.events, result, booking))
+		}
+	}
+	return { liftMetrics, planRefusalCount: ctx.planRefusalCount() }
+}
+
+/**
+ * The persistent-node execution context both long-run drivers share: the one wired {@link SimNetwork} + the one
+ * shared {@link TallyStore}, kept alive across an ordered sequence of lifts, plus the per-lift plumbing — the
+ * events array (reset in place per lift), the self-voting-originator switch, and the hoisted lift options.
+ * Built once per run by {@link buildPersistentLiftContext}; consumed by this sweep runner's query loop and by
+ * the trading driver (`trading-run.ts`), so the two cannot drift on how a payment executes and books.
+ */
+export interface PersistentLiftContext {
+	/** The one wired network, built once; nodes persist (code streams advance) across every lift. */
+	sim: SimNetwork
+	/** The one shared tally store holding the live balances (the model network stays at its setup values). */
+	store: TallyStore
+	/**
+	 * The run's single trace-events array. The sink pushes into THIS reference, so a caller resets it in place
+	 * (`events.length = 0`) before each lift — never reassigns it.
+	 */
+	events: TraceEvent[]
+	/** Set the current originator BEFORE its discovery runs, so the originator self-votes (`[P,V]`). */
+	setOrigin(origin: number): void
+	/**
+	 * The per-lift {@link RunLiftOptions} for a lift originated by `from`: the hoisted invariant options, plus
+	 * the originator's OWN trusted voter set when a voter-trust model is on.
+	 */
+	liftOptionsFor(from: number): RunLiftOptions
+	/** Total discovery-time plan refusals so far (the stacked-voter counting scorers' per-node cells, summed). */
+	planRefusalCount(): number
+}
+
+/**
+ * Build the {@link PersistentLiftContext} for one run — the setup previously inlined in the sweep runner's
+ * query loop, extracted so the trading driver reuses it verbatim (the pinned consensus sweeps are the floor:
+ * the construction order and every value are unchanged).
+ *
+ * Compiles the failure sets ONCE per run on the dedicated consensus seed, then builds BOTH the shared network
+ * config (refuser/non-relayer/silent ports + the voter-model wiring) and the per-lift `nonCooperating`
+ * exclusion from the SAME compiled selection — so the network injection and the pull-pass exclusion cannot
+ * diverge. `nonCooperating` excludes the members that can NEVER recover from the completion denominator —
+ * non-relayers and plain silent nodes; deadbeats are deliberately NOT there (though they ARE in
+ * `silentAfterPromiseFor`): a deadbeat returns, so it stays IN the denominator
+ * (see {@link consensusConfigFromCompiled}).
+ *
+ * The node set is built ONCE and kept alive for every lift (see the module header). `currentOrigin` is the
+ * mutable "who is the originator right now"; the persistent config's `selfVotesFor` consults it, and because
+ * `selfVotes` is re-read inside makeFindAddress's per-query closure, {@link PersistentLiftContext.setOrigin}
+ * before each discovery varies the self-voting originator with no rebuild — OR'd with any `selfVotesFor` the
+ * wiring already supplied (today none does; a future knob might, and self-voting the originator must never
+ * clobber it). The population is instantiated once (its hooks/ports wire the sim; its `store` holds the live
+ * balances from the network's setup balances), and the per-lift options are hoisted once — `consensusMethod`,
+ * `ttlMs` and `buildPayload` spread only when set, so a run without them passes exactly the pre-existing
+ * options and the pinned sweeps stay byte-identical.
+ *
+ * `extraSink` (optional) tees every trace event to a second sink after the context's own events array — the
+ * trading driver's trace tap. Omitted ⇒ the sink is byte-identical to the pre-extraction closure.
+ */
+export function buildPersistentLiftContext(scenario: SimScenario, network: Network, runSeed: number, extraSink?: TraceSink): PersistentLiftContext {
 	const conditions = scenario.conditions ?? {}
 	const conditionsSeed = (scenario.conditionsSeed ?? 0) + runSeed
-	// Compile the failure sets ONCE per run on the dedicated consensus seed, then build BOTH the shared
-	// network config (refuser/non-relayer/silent ports + the voter-model wiring) and the per-lift
-	// `nonCooperating` exclusion from the SAME compiled selection — so the network injection and the pull-pass
-	// exclusion cannot diverge. The config is reused across the per-query rebuilds (its gates are stateless/
-	// deterministic), keeping the failure sets stable; `wiring.planRefusalCount()` sums the per-node cells the
-	// counting scorers accumulate into across every rebuild.
 	const compiled = compileConsensusConditions(network, scenario.consensus ?? {}, (scenario.consensusSeed ?? 0) + runSeed)
 	const wiring = consensusWiring(scenario, network, compiled, runSeed)
 	const consensus = wiring.config
-	// `nonCooperating` excludes the members that can NEVER recover from the completion denominator — non-relayers
-	// and plain silent nodes. Deadbeats are deliberately NOT here (though they ARE in `silentAfterPromiseFor`):
-	// a deadbeat returns, so it stays IN the denominator. See `consensusConfigFromCompiled`.
 	const nonCooperating = [...compiled.nonRelayers, ...compiled.silent]
 	const consensusMethod = scenario.consensus?.consensusMethod
 	const ttlMs = scenario.consensus?.ttlMs
-	// The originator's lift-time plan pick reads ITS OWN trusted set (`trustedVotersFor(query.from)`), handed per
-	// query below — not a shared global set. Inert under the default `shortest` policy, but it keeps the node-local
-	// shape (`selectPlan` is listed as a voter-trust consumer). `undefined` ⇒ no voter-trust model, no `wellKnown`.
+	// The originator's lift-time plan pick reads ITS OWN trusted set (`trustedVotersFor(from)`), handed per lift
+	// by `liftOptionsFor` — not a shared global set. Inert under the default `shortest` policy, but it keeps the
+	// node-local shape (`selectPlan` is listed as a voter-trust consumer). `undefined` ⇒ no voter-trust model.
 	const trustedVotersFor = consensus.trustedVotersFor
 
-	// Build the node set ONCE per run and keep it alive for every query (see the module header). `currentOrigin`
-	// is the mutable "who is the originator right now"; `persistent.selfVotesFor` consults it, and because
-	// `selfVotes` is re-read inside makeFindAddress's per-query closure, setting it before each discovery varies
-	// the self-voting originator query to query with no rebuild. The originator self-votes — the voter-set-of-one
-	// default, folded by discovery (makeFindAddress emits the originator as `[P,V]`) rather than marked after the
-	// fact — OR'd with any `selfVotesFor` the wiring already supplied (today none does; a future knob might, and
-	// self-voting the originator must never clobber it).
 	let currentOrigin = -1
 	const persistent: ConsensusConfig = {
 		...consensus,
 		selfVotesFor: (id) => id === currentOrigin || (consensus.selfVotesFor?.(id) ?? false),
 	}
-	// Build the population ONCE: its hooks/ports wire the sim, and its `store` holds the live balances from here
-	// on (built from the network's setup balances). The single instantiate and the sole consumer of `.store`.
-	// Built before `liftOptions` so the real entity's `buildPayload` can be threaded onto them.
 	const population = resolveEntity(scenario.entity).instantiate({ network, consensus: persistent })
-	// Hoisted once: the per-lift options never change across queries (only the query does). `consensusMethod`,
-	// `ttlMs` and `buildPayload` are spread only when set, so a run without them (the fast entity) passes exactly
-	// the pre-existing options — the pinned discovery/commit sweeps stay byte-identical.
 	const liftOptions: RunLiftOptions = {
 		contactPoints: scenario.consensus?.contactPoints ?? false,
 		nonCooperating,
@@ -211,12 +268,17 @@ async function runConsensusQueries(
 		...(ttlMs !== undefined ? { ttlMs } : {}),
 		...(population.buildPayload ? { buildPayload: population.buildPayload } : {}),
 	}
-	// One events array for the whole run, reset in place per query (the sink closes over this reference, so
+	// One events array for the whole run, reset in place per lift (the sink closes over this reference, so
 	// `events.length = 0` keeps it live where `events = []` would orphan the sink).
 	const events: TraceEvent[] = []
-	const sink: TraceSink = (event) => {
-		events.push(event)
-	}
+	const sink: TraceSink = extraSink
+		? (event) => {
+				events.push(event)
+				extraSink(event)
+			}
+		: (event) => {
+				events.push(event)
+			}
 	const sim = buildSimNetwork(
 		network,
 		conditions,
@@ -227,32 +289,16 @@ async function runConsensusQueries(
 		scenario.budget,
 		persistent.recoveryGiveupMs,
 	)
-	const { store } = population
-
-	const liftMetrics: ConsensusLiftMetrics[] = []
-	for (const query of queries) {
-		events.length = 0 // reset in place — do NOT reassign (the sink holds this reference)
-		currentOrigin = query.from // before discovery: makeFindAddress re-reads selfVotes per query
-		const outcome = await resolveOutcome(sim, network, query, routeShape)
-		if (!outcome) {
-			continue // a circular origin on no cycle contributes no lift
-		}
-		// contactPoints + nonCooperating turn on record-availability recovery. Hand the originator its OWN trusted
-		// set for the lift-time pick (node-local), when a voter-trust model is on.
-		const liftOpts = trustedVotersFor ? { ...liftOptions, wellKnown: trustedVotersFor(query.from) } : liftOptions
-		const result = await runLiftForOutcome(sim, network, outcome, query, liftOpts)
-		if (result) {
-			// Book a committed lift and capture its Records report; a void/pending lift books nothing (booking stays
-			// undefined ⇒ `analyzeLift` leaves the four Records fields 0). The booker's per-partner serve is what
-			// lets the real store finalize a tally from either endpoint (the OR-gate).
-			let booking: BookingReport | undefined
-			if (result.outcome === 'commit') {
-				booking = await bookCommittedLift(sim, network, store, result)
-			}
-			liftMetrics.push(analyzeLift(events, result, booking))
-		}
+	return {
+		sim,
+		store: population.store,
+		events,
+		setOrigin: (origin) => {
+			currentOrigin = origin
+		},
+		liftOptionsFor: (from) => (trustedVotersFor ? { ...liftOptions, wellKnown: trustedVotersFor(from) } : liftOptions),
+		planRefusalCount: wiring.planRefusalCount,
 	}
-	return { liftMetrics, planRefusalCount: wiring.planRefusalCount() }
 }
 
 /**
@@ -607,6 +653,10 @@ function cloneSimScenario(scenario: SimScenario): SimScenario {
 	// drop back to the fast default for every cell. Copy it onto the clone like the other optional scalar fields.
 	if (scenario.entity !== undefined) {
 		clone.entity = scenario.entity
+	}
+	// Same load-bearing copy for the trading block (its nested `callDue` cloned so a varied leaf stays isolated).
+	if (scenario.trading !== undefined) {
+		clone.trading = { ...scenario.trading, ...(scenario.trading.callDue ? { callDue: { ...scenario.trading.callDue } } : {}) }
 	}
 	return clone
 }

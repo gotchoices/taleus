@@ -6,10 +6,12 @@
  *
  * ── The "step the economy" seam ──────────────────────────────────────────────────────────────────────
  * A real tally network is not static: entities trade, so credit capacity gets used up in one direction and
- * restored (especially by circular lifts) over time. This tier does **not** model that — every tally starts
- * square (balance 0) and nothing moves it. The hook is left here as {@link EconomyStep}; the backlog item
- * `feat-tallysim-trading-model` supplies a real implementation that mutates balances between query batches.
- * The default is {@link noOpEconomyStep}. See `docs/design.md` § Runner / experiments.
+ * restored (especially by circular lifts) over time. The oracle tier does **not** model that — every tally
+ * starts square (balance 0) and nothing moves it; the hook is left here as {@link EconomyStep} with the
+ * {@link noOpEconomyStep} default. The real long-run home for trading is NOT this seam: it is the
+ * period-stepped trading driver (`sim/trading-run.ts`, configured by {@link TradingSpec} below), which runs
+ * real entities on the consensus execution substrate. A cheap statistical warm-start implementation of this
+ * seam for oracle sweeps remains possible but is explicitly out of scope. See `docs/design.md` § Trading run.
  */
 
 import type { ConsensusMethod } from 'tallynet'
@@ -259,6 +261,43 @@ export interface ConsensusSpec {
 }
 
 /**
+ * Offset separating the **trading** stream's seed from every other stream (`trading.seed + runSeed +
+ * TRADING_SEED_OFFSET`). A fresh large constant, distinct from `ECONOMY_SEED_OFFSET` (`1_000_003`,
+ * `runner.ts`) and `PROPERTY_SEED_OFFSET` (`2_000_003`, `population/generate.ts`), so no two derived
+ * streams in the package coincide.
+ */
+export const TRADING_SEED_OFFSET = 3_000_017
+
+/** The call-due policy a trading run applies (read by the clearing/call-due tier, not the payment driver). */
+export interface TradingCallDueSpec {
+	/** Call a debt due once a tally's balance exceeds this fraction of its credit limit. */
+	balanceFraction: number
+	/** How many periods a called debt gets before it is counted as called-due value. */
+	periods: number
+}
+
+/**
+ * The trading-run block of a {@link SimScenario}: how many periods (days) the period-stepped trading driver
+ * (`sim/trading-run.ts`) runs and the seed of its own independent PRNG stream. Requires a `population`
+ * {@link NetworkSource} (per-entity economic properties come from the profiles). `relayMargin` and `callDue`
+ * are read by the clearing/call-due tier (`feat-tallysim-trading-clearing`), not the payment driver.
+ */
+export interface TradingSpec {
+	/** Number of periods (days) to run. */
+	periods: number
+	/**
+	 * The trading/period PRNG seed — independent of the network / workload / conditions / consensus /
+	 * identity streams (offset by {@link TRADING_SEED_OFFSET}). Every driver draw (payment sizes, payee
+	 * selection, spend-order ties) comes from this one stream.
+	 */
+	seed: number
+	/** Relay margin on clearing lifts (fraction of the amount); omitted ⇒ 0.001 (0.1%). Clearing tier only. */
+	relayMargin?: number
+	/** Call-due policy; omitted ⇒ `{ balanceFraction: 0.8, periods: 30 }`. Clearing tier only. */
+	callDue?: TradingCallDueSpec
+}
+
+/**
  * A node's view of who it trusts as voters — **world-setup output**. The manager derives this once from the
  * generated graph ("as if handed out at birth"; see `docs/design.md` § Node / manager boundary) and hands each
  * node its own copy; the node then reads that copy at runtime and never reaches back into the whole graph at
@@ -339,6 +378,12 @@ export interface SimScenario {
 	 * round-trips through a trace header unchanged (an absent field is exactly the fast default).
 	 */
 	entity?: string
+	/**
+	 * The trading-run block (see {@link TradingSpec}). Read only by the trading driver
+	 * (`sim/trading-run.ts` — `runTradingRun` requires it); the oracle / discovery / consensus sweeps ignore
+	 * it. Optional and absent elsewhere, so it round-trips through a trace header unchanged.
+	 */
+	trading?: TradingSpec
 }
 
 /**
@@ -374,10 +419,11 @@ export interface SweepSpec {
 }
 
 /**
- * The "step the economy" seam: advances the economy (mutates balances) before a batch of queries. This tier
- * ships only the {@link noOpEconomyStep} default — `feat-tallysim-trading-model` supplies a real
- * implementation (producers/consumers trading, circular lifts restoring capacity). The runner gives it the
- * run's {@link SeededRandom} so a real model's draws stay on the one reproducible stream.
+ * The "step the economy" seam: advances the economy (mutates balances) before a batch of oracle queries. Only
+ * the {@link noOpEconomyStep} default ships. The real long-run trading model lives in the trading driver
+ * (`sim/trading-run.ts`), NOT here — this seam is a one-shot plain-data balance mutation with no real entities
+ * or protocol, so its only remaining use would be a cheap statistical warm-start for oracle sweeps (not built).
+ * The runner gives it the run's {@link SeededRandom} so an implementation's draws stay on one reproducible stream.
  */
 export interface EconomyStep {
 	step(network: Network, rng: SeededRandom): void
@@ -386,6 +432,6 @@ export interface EconomyStep {
 /** The default {@link EconomyStep}: does nothing (balances stay as the generator set them). */
 export const noOpEconomyStep: EconomyStep = {
 	step(): void {
-		// Intentionally empty: this tier does not model trading. See feat-tallysim-trading-model.
+		// Intentionally empty: the oracle tier does not model trading. See sim/trading-run.ts for the real model.
 	},
 }
