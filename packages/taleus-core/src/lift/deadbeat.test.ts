@@ -26,10 +26,11 @@ import {
 	makeNonce,
 	MemberTypes,
 	type Signer,
+	type TraceEvent,
 	type TrxParticipantResource,
 	type Verifier,
 } from 'tallynet'
-import { InMemoryNetwork, SeededRandom, VirtualClock, type LiftMemberSpec, type NetworkGraph } from 'tallynet/testing'
+import { InMemoryNetwork, SeededRandom, VirtualClock, type LinkCondition, type LiftMemberSpec, type NetworkGraph } from 'tallynet/testing'
 
 import { generateKeyPair, sign, verify } from '../crypto/index.js'
 import { applyResolution, buildPledgeRow, encodeWirePledge, type OwnedEdge, type RecordEdge, type WirePledge } from './commit.js'
@@ -507,6 +508,256 @@ describe('deadbeat finalise — real consensus, a member silent after promising'
 		expect(strandAB.settledBalance()).toBe(300n)
 
 		expect(net.clock.pendingTimers).toBe(0)
+		expect(net.deliveryErrors).toEqual([])
+	})
+
+	it('a dead (unreachable) voter leaves the whole payment pending and settles nothing, whereas a silent participant commits and settles — the two outcomes genuinely differ', async () => {
+		// Two configurations run back to back, asserting their outcomes differ in KIND (not merely value). An
+		// UNREACHABLE voter majority is the OPPOSITE of a silent participant: the payment stays pending and
+		// nothing settles (Config A), versus the participant going silent after promising, which commits and
+		// settles (Config B — the whole point of deadbeat-finalise). A regression that blurred the two (a
+		// cut-off voter silently "finalising" as if it had committed) would collapse this difference — this
+		// test pins the KIND of difference so that regression is caught, not merely a `!==`.
+
+		// ── Config A — dead voter: a chain O—A—V with the A—V link DROPPED and no contact points. V is the sole
+		// voter but unreachable (every delivery over `av` drops), so V never receives the record, never
+		// promises, and never votes — no majority can EVER form. O and A are PURE participants (never
+		// self-void); with no voter NC ever cast they abandon PENDING at the small, finite recoveryGiveupMs.
+		// The correct dead-voter outcome is pending EVERYWHERE, not void: void needs a REACHABLE voter casting
+		// NC on an incomplete/expired set (consensus.test.ts "a voter whose downstream participant never
+		// promises votes NC at its deadline"), a different scenario — do not conflate the two.
+		const graphA: NetworkGraph<WireTerms> = {
+			nodes: ['O', 'A', 'V'],
+			links: [
+				{ id: 'oa', node1: 'O', node2: 'A', intents: { L: WIRE } },
+				{ id: 'av', node1: 'A', node2: 'V', intents: { L: WIRE } },
+			],
+		}
+		const strandOA = new InMemoryTally('cid-oa', 'oa')
+		const strandAV = new InMemoryTally('cid-av', 'av')
+		const ownedOA = ownedEdge('L_OA', strandOA, 300n)
+		const ownedAV = ownedEdge('L_AV', strandAV, 500n)
+		const signerOA = identity().signer
+		const signerAV = identity().signer
+		const pledgesA: Record<string, WirePledge[]> = {
+			O: [encodeWirePledge(buildPledgeRow(ownedOA, signerOA))],
+			A: [encodeWirePledge(buildPledgeRow(ownedAV, signerAV))],
+			V: [],
+		}
+		// Every delivery over `av` drops, so the promise never reaches the voter V (nor would any commit).
+		const conditionsA: Record<string, LinkCondition> = { av: { drop: true } }
+		const netA = new InMemoryNetwork<WireTerms, TrxPayload>({
+			graph: graphA,
+			clock: new VirtualClock(),
+			baseSeed: 1,
+			invertTerms: (t) => t,
+			signerFor: signerFactory(),
+			verifier: VERIFIER,
+			resourceFor: resourceCarrying(pledgesA),
+			conditions: conditionsA,
+			recoveryGiveupMs: 60_000, // small + finite so the two pending recovery loops abandon and the clock drains
+		})
+
+		const sessionCodeA = generate(600_000, { now: netA.clock.now(), random: new SeededRandom(23) })
+		const recordEdgesA: RecordEdge[] = [recordEdgeFor('L_OA', strandOA, 300n, sessionCodeA), recordEdgeFor('L_AV', strandAV, 500n, sessionCodeA)]
+		const membersA: LiftMemberSpec[] = [
+			{ name: 'O', roles: [PART] },
+			{ name: 'A', roles: [PART] },
+			{ name: 'V', roles: [PART, VOTER] },
+		]
+		const { record: recordA } = netA.buildLift({ members: membersA, route: ['O', 'A', 'V'], payload: { edges: recordEdgesA }, sessionCode: sessionCodeA })
+		const txA = recordA.transactionCode
+
+		await netA.consensusNode('O').start(recordA)
+		await netA.clock.runUntilIdle()
+
+		// The voter is unreachable → no majority ever forms → O and A abandon pending; V holds no record.
+		const deadVoterOutcomes = await outcomes(netA, ['O', 'A', 'V'], txA)
+		expect(deadVoterOutcomes).toEqual(['pending', 'pending', 'pending'])
+
+		// Nothing settles: no commit majority ever existed to apply, so neither strand finalises (stays 0n).
+		expect(strandOA.settledBalance()).toBe(0n)
+		expect(strandAV.settledBalance()).toBe(0n)
+		// V never held the record (its only link dropped), so it has nothing to serve — the cooperating-
+		// partner `serveRecord` is `undefined`, the second signal that no tally settled.
+		expect(await netA.consensusNode('V').serveRecord(txA)).toBeUndefined()
+
+		expect(netA.clock.pendingTimers).toBe(0) // the O and A recovery loops abandoned at the give-up ceiling
+		expect(netA.deliveryErrors).toEqual([])
+
+		// ── Config B — silent participant: the already-proven linear A—B—C shape (A, C physical [P,V] voters, B
+		// silent after promising). A and C exchange their commits directly around silent B, reach 2/2, and
+		// commit; B, receiving no commit, stays pending. Both reachable tallies finalise via the cooperating
+		// partners A and C — exactly the headline deadbeat-finalise behaviour the dead-voter run is NOT.
+		const graphB: NetworkGraph<WireTerms> = {
+			nodes: ['A', 'B', 'C'],
+			links: [
+				{ id: 'ab', node1: 'A', node2: 'B', intents: { L: WIRE } },
+				{ id: 'bc', node1: 'B', node2: 'C', intents: { L: WIRE } },
+			],
+		}
+		const strandAB = new InMemoryTally('cid-ab', 'ab')
+		const strandBC = new InMemoryTally('cid-bc', 'bc')
+		const ownedAB = ownedEdge('L_AB', strandAB, 300n)
+		const ownedBC = ownedEdge('L_BC', strandBC, 500n)
+		const signerAB = identity().signer
+		const signerBC = identity().signer
+		const pledgesB: Record<string, WirePledge[]> = {
+			A: [encodeWirePledge(buildPledgeRow(ownedAB, signerAB))],
+			B: [encodeWirePledge(buildPledgeRow(ownedBC, signerBC))],
+			C: [],
+		}
+		const netB = new InMemoryNetwork<WireTerms, TrxPayload>({
+			graph: graphB,
+			clock: new VirtualClock(),
+			baseSeed: 1,
+			invertTerms: (t) => t,
+			signerFor: signerFactory(),
+			verifier: VERIFIER,
+			resourceFor: resourceCarrying(pledgesB),
+			silentAfterPromise: (n) => n === 'B',
+		})
+
+		const sessionCodeB = generate(600_000, { now: netB.clock.now(), random: new SeededRandom(29) })
+		const recordEdgesB: RecordEdge[] = [recordEdgeFor('L_AB', strandAB, 300n, sessionCodeB), recordEdgeFor('L_BC', strandBC, 500n, sessionCodeB)]
+		const membersB: LiftMemberSpec[] = [
+			{ name: 'A', roles: [PART, VOTER], physical: true },
+			{ name: 'B', roles: [PART] },
+			{ name: 'C', roles: [PART, VOTER], physical: true },
+		]
+		const { record: recordB } = netB.buildLift({ members: membersB, route: ['A', 'B', 'C'], payload: { edges: recordEdgesB }, sessionCode: sessionCodeB })
+		const txB = recordB.transactionCode
+
+		await netB.consensusNode('A').start(recordB)
+		await netB.clock.runUntilIdle()
+
+		// Commits at the voters (A + C = 2/2) around silent B; B, with no commit, stays pending.
+		const silentOutcomes = await outcomes(netB, ['A', 'B', 'C'], txB)
+		expect(silentOutcomes).toEqual(['commit', 'pending', 'commit'])
+
+		const servedA = await netB.consensusNode('A').serveRecord(txB)
+		const servedC = await netB.consensusNode('C').serveRecord(txB)
+		expect(servedA).toBeDefined()
+		expect(servedC).toBeDefined()
+		const rAB = await applyResolution({ sessionCode: sessionCodeB, transactionCode: txB, edges: servedA!.payload.edges, decision: 'commit', evidence: servedA! }, [ownedAB], new Map(), POLICY, noop)
+		const rBC = await applyResolution({ sessionCode: sessionCodeB, transactionCode: txB, edges: servedC!.payload.edges, decision: 'commit', evidence: servedC! }, [ownedBC], new Map(), POLICY, noop)
+		expect(rAB.edges[0].applied).toBe('finalized')
+		expect(rBC.edges[0].applied).toBe('finalized')
+		expect(strandAB.settledBalance()).toBe(300n)
+		expect(strandBC.settledBalance()).toBe(500n)
+
+		expect(netB.clock.pendingTimers).toBe(0)
+		expect(netB.deliveryErrors).toEqual([])
+
+		// ── The distinction (the headline): the two runs differ in KIND, not merely value. Pin BOTH halves of
+		// the contrast — pending-everywhere-and-nothing-settles vs commits-and-settles — so a regression that
+		// let a cut-off voter "finalise" is caught, which a bare `.not.toEqual` alone would miss.
+		expect(deadVoterOutcomes).not.toContain('commit') // the dead-voter run committed nowhere
+		expect(silentOutcomes).toContain('commit') //         the silent-participant run did commit
+		expect(deadVoterOutcomes).not.toEqual(silentOutcomes)
+		// Dead-voter: every strand settled nothing. Silent-participant: both strands moved their balance.
+		expect([strandOA.settledBalance(), strandAV.settledBalance()]).toEqual([0n, 0n])
+		expect(strandAB.settledBalance()).toBeGreaterThan(0n)
+		expect(strandBC.settledBalance()).toBeGreaterThan(0n)
+	})
+
+	it('a cut-off cooperating partner reaches the evidence via the periodic recovery PULL (not a lucky push) and then finalises its own tally', async () => {
+		// Linear O—V—R—F with O and V as contact points and R refusing to relay the commit phase — the proven
+		// "pull routes around a refuser" shape (consensus.test.ts:1438). R RECEIVES V's commit (refuseRelay
+		// blocks only what R would SEND), so O, V and R all commit; but R forwards nothing onward, so F is cut
+		// off from the PUSH. F's periodic recovery timer then fires inside runUntilIdle and PULLS O's/V's
+		// settled record over their contact points (no interior refuser in the way), settling F automatically —
+		// with NO hand-fed serveRecord. F then finalises its OWN (R,F) tally (capability b) from its now-settled
+		// record. The tallynet recovery loop itself is proven at consensus.test.ts:1438–1484; this is the
+		// Taleus-layer end-to-end tie-in (the loop settles F → F settles its shared strand).
+		const graph: NetworkGraph<WireTerms> = {
+			nodes: ['O', 'V', 'R', 'F'],
+			links: [
+				{ id: 'ov', node1: 'O', node2: 'V', intents: { L: WIRE } },
+				{ id: 'vr', node1: 'V', node2: 'R', intents: { L: WIRE } },
+				{ id: 'rf', node1: 'R', node2: 'F', intents: { L: WIRE } },
+			],
+		}
+		const strandOV = new InMemoryTally('cid-ov', 'ov')
+		const strandVR = new InMemoryTally('cid-vr', 'vr')
+		const strandRF = new InMemoryTally('cid-rf', 'rf')
+		const ownedOV = ownedEdge('L_OV', strandOV, 300n)
+		const ownedVR = ownedEdge('L_VR', strandVR, 500n)
+		const ownedRF = ownedEdge('L_RF', strandRF, 700n)
+		const signerO = identity().signer
+		const signerV = identity().signer
+		const signerF = identity().signer
+		const pledgesByNode: Record<string, WirePledge[]> = {
+			O: [encodeWirePledge(buildPledgeRow(ownedOV, signerO))], // O issues L_OV
+			V: [encodeWirePledge(buildPledgeRow(ownedVR, signerV))], // V issues L_VR
+			R: [], // R issues nothing here — F owns the (R,F) pledge
+			F: [encodeWirePledge(buildPledgeRow(ownedRF, signerF))], // F issues L_RF → F finalises its OWN tally (capability b)
+		}
+		// The recovery loop emits a per-peer `record-pulled` event we read to PROVE F settled via the loop, not
+		// a direct push. Collect every event; filter narrowly (by type + F's nodeId) before asserting.
+		const traces: TraceEvent[] = []
+		const net = new InMemoryNetwork<WireTerms, TrxPayload>({
+			graph,
+			clock: new VirtualClock(),
+			baseSeed: 1,
+			invertTerms: (t) => t,
+			signerFor: signerFactory(),
+			verifier: VERIFIER,
+			resourceFor: resourceCarrying(pledgesByNode),
+			refuseRelay: (n) => n === 'R',
+			trace: (event) => {
+				traces.push(event)
+			},
+		})
+
+		const sessionCode = generate(600_000, { now: net.clock.now(), random: new SeededRandom(31) })
+		const recordEdges: RecordEdge[] = [
+			recordEdgeFor('L_OV', strandOV, 300n, sessionCode),
+			recordEdgeFor('L_VR', strandVR, 500n, sessionCode),
+			recordEdgeFor('L_RF', strandRF, 700n, sessionCode),
+		]
+		const members: LiftMemberSpec[] = [
+			{ name: 'O', roles: [PART], physical: true },
+			{ name: 'V', roles: [PART, VOTER], physical: true },
+			{ name: 'R', roles: [PART] },
+			{ name: 'F', roles: [PART] },
+		]
+		const { record } = net.buildLift({ members, route: ['O', 'V', 'R', 'F'], payload: { edges: recordEdges }, sessionCode })
+		const tx = record.transactionCode
+
+		await net.consensusNode('O').start(record)
+		await net.clock.runUntilIdle()
+
+		// F reaches commit PURELY via its recovery loop (no hand-fed record): O and V commit (direct, both
+		// physical), R commits (it received V's push), F commits (pulled O/V around the refuser R).
+		expect(await outcomes(net, ['O', 'V', 'R', 'F'], tx)).toEqual(['commit', 'commit', 'commit', 'commit'])
+
+		// Prove the LOOP ran (not a direct push): F recorded a per-peer `record-pulled` — ok:true from O and V
+		// (both committed and willing to serve over their contact points), ok:false from R (the refuser serves
+		// no pull). Exactly consensus.test.ts:1471–1480. The Map de-dupes repeated ticks to one entry per peer.
+		const pulledByF = traces
+			.filter((event): event is Extract<TraceEvent, { type: 'record-pulled' }> => event.type === 'record-pulled' && event.nodeId === net.memberKey('F'))
+			.map((event): [string, boolean] => [event.from, event.ok])
+		expect(new Map(pulledByF)).toEqual(
+			new Map([
+				[net.memberKey('O'), true],
+				[net.memberKey('V'), true],
+				[net.memberKey('R'), false],
+			]),
+		)
+
+		// F now finalises its (R,F) tally from its OWN now-settled record (capability b). The loop ALREADY
+		// settled F, so this serveRecord is NOT how F learns the outcome — it reads F's own committed record (it
+		// carries F's L_RF pledge, which rode F's promise through the promise phase; R relays promises,
+		// withholding only commits). Fed into applyResolution → the strand materialises F's carried pledge and
+		// finalises. The `finalized` outcome (not a `skipped-*`) proves the balance actually moved.
+		const servedF = await net.consensusNode('F').serveRecord(tx)
+		expect(servedF).toBeDefined()
+		const rRF = await applyResolution({ sessionCode, transactionCode: tx, edges: servedF!.payload.edges, decision: 'commit', evidence: servedF! }, [ownedRF], new Map(), POLICY, noop)
+		expect(rRF.edges[0].applied).toBe('finalized')
+		expect(strandRF.settledBalance()).toBe(700n)
+
+		expect(net.clock.pendingTimers).toBe(0) // F settled → its loop cleared; no node left polling
 		expect(net.deliveryErrors).toEqual([])
 	})
 })
