@@ -19,8 +19,10 @@
  *   - `LiftQuery { sessionCode, amount, payeeDenom, payeeDivisor, maxDepth, kind }` maps to a tallynet
  *     {@link Target} (the payee address) plus `intents` -- one `'L'` intent code whose `TTerms` is a
  *     Taleus `LiftTerms`-shaped record (denomination, divisor, capacity, amount) -- plus `maxDepth`.
- *     A `circular` `kind` is the self-is-target case (originator = payee), which {@link discover}
- *     already handles (the local participant's entrance self-matches at round 0).
+ *     A `circular` `kind` is the self-is-target case (originator = payee). The originator's own
+ *     entrance does NOT conclude it: the round-0 zero-hop self-match is suppressed (`participant.ts`
+ *     `buildMatchPlans`, Part A), so the search fans out and the loop closes via a peer-match at the
+ *     last intermediate node — the neighbour that reaches the originator back over a DIFFERENT tally.
  *   - `NegotiateCallbacks.negotiateIntent(intent, edge)` maps onto tallynet
  *     `DiscoveryHooks.negotiateIntent`; `negotiatePlan` splits onto `planSatisfies` (does this whole
  *     plan satisfy the query?) plus `annotateReturn` (amend this node's in-edge on the return trip).

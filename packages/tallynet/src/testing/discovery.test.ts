@@ -273,20 +273,106 @@ describe('discovery end to end — seeded random graph (300 nodes)', () => {
 	}, 30_000)
 })
 
-/* ── self-is-target (circular) ────────────────────────────────────────────────────────────────── */
+/* ── circular / clearing loop (self is the target: a loop O → … → O) ──────────────────────────── */
 
-describe('discovery end to end — self is the target (circular lift)', () => {
-	it('matches at round 0 with an empty path and [self] members, never throwing', async () => {
-		const graph: NetworkGraph<Terms> = {
-			nodes: ['A', 'B'],
-			links: [{ id: 'AB', node1: 'A', node2: 'B', intents: liftTerms(500) }],
+describe('discovery end to end — circular / clearing loop', () => {
+	/**
+	 * Assert a returned plan is a valid clearing LOOP for `originKey`: no nonce repeats; it respects
+	 * `maxDepth`; its path nonces resolve (via every node's store) to real link ids forming a connected
+	 * chain that starts AND ends at `originKey`; and `originKey` appears in `members` exactly once (it is
+	 * both originator and payee). `assertValidPlan` assumes origin ≠ target, so a loop needs its own check.
+	 */
+	async function assertValidLoop(
+		net: InMemoryNetwork<Terms, Payload>,
+		links: NetworkLink<Terms>[],
+		session: string,
+		plan: Plan<Terms, Payload>,
+		originKey: string,
+		maxDepth: number,
+	): Promise<void> {
+		const nonces = plan.path.map((link) => link.nonce)
+		expect(new Set(nonces).size).toBe(nonces.length) // no repeated nonce survived
+		expect(plan.path.length).toBeLessThanOrEqual(maxDepth)
+		expect(plan.path.length).toBeGreaterThanOrEqual(2) // a loop is at least two hops (a one-tally bounce is not one)
+
+		const resolved = await net.nonceToLinkMap(session)
+		const linkById = new Map(links.map((link) => [link.id, link]))
+		let current = originKey
+		for (const link of plan.path) {
+			const linkId = resolved[link.nonce]
+			expect(linkId).toBeDefined()
+			const networkLink = linkById.get(linkId)
+			expect(networkLink).toBeDefined()
+			expect([networkLink!.node1, networkLink!.node2]).toContain(current)
+			current = networkLink!.node1 === current ? networkLink!.node2 : networkLink!.node1
 		}
-		const { net } = makeNet(graph) // default hooks: an empty-path plan satisfies vacuously
-		const result = await runDiscovery(net, 'A', { address: { key: 'A' } }, liftTerms(100))
+		expect(current).toBe(originKey) // the chain returns to the origin
 
-		expect(result.plans).toHaveLength(1)
-		expect(result.plans[0].path).toHaveLength(0)
-		expect(result.plans[0].members.map((member) => member.address.key)).toEqual(['A'])
+		expect(plan.members.filter((member) => member.address.key === originKey)).toHaveLength(1) // origin once, as both ends
+	}
+
+	it('a triangle N0–N1–N2 yields two distinct 3-hop loops; the originator owns both its first and closing hop', async () => {
+		const graph: NetworkGraph<Terms> = {
+			nodes: ['N0', 'N1', 'N2'],
+			links: [
+				{ id: 'E01', node1: 'N0', node2: 'N1', intents: liftTerms(500) },
+				{ id: 'E12', node1: 'N1', node2: 'N2', intents: liftTerms(500) },
+				{ id: 'E20', node1: 'N2', node2: 'N0', intents: liftTerms(500) },
+			],
+		}
+		const { net } = makeNet(graph) // default hooks — every link of a loop carries L
+		const result = await runDiscovery(net, 'N0', { address: { key: 'N0' } }, liftTerms(1))
+
+		// Both directions around the ring are distinct routes: N0→N1→N2→N0 and N0→N2→N1→N0.
+		expect(result.plans).toHaveLength(2)
+		expect(new Set(result.plans.map(planPathKey)).size).toBe(2)
+		for (const plan of result.plans) {
+			expect(plan.path).toHaveLength(3)
+			await assertValidLoop(net, graph.links, result.sessionCode, plan, 'N0', 7)
+		}
+
+		// N0 maps BOTH its first-hop and its closing-hop nonce back to a real link id: it enumerated both of
+		// its tallies as round-0 candidates, so it owns the first AND the last edge of the loop.
+		const ownMap = await net.storeOf('N0').getNonceToLinkMap(result.sessionCode)
+		for (const plan of result.plans) {
+			expect(ownMap[plan.path[0].nonce]).toBeDefined()
+			expect(ownMap[plan.path[plan.path.length - 1].nonce]).toBeDefined()
+		}
+		expect(net.clock.pendingTimers).toBe(0)
+	})
+
+	it('a same-tally bounce is cycle-pruned: a two-node ring N0–N1 (one tally) yields no loop, never throwing', async () => {
+		const graph: NetworkGraph<Terms> = {
+			nodes: ['N0', 'N1'],
+			links: [{ id: 'E01', node1: 'N0', node2: 'N1', intents: liftTerms(500) }],
+		}
+		const { net } = makeNet(graph)
+		const result = await runDiscovery(net, 'N0', { address: { key: 'N0' } }, liftTerms(1))
+
+		expect(result.plans).toEqual([]) // the [N0→N1, N0→N1] bounce over one tally is not a loop (Part B)
+		expect(net.clock.pendingTimers).toBe(0)
+	})
+
+	it('two DISTINCT tallies between N0 and N1 form a real 2-hop clearing loop', async () => {
+		const graph: NetworkGraph<Terms> = {
+			nodes: ['N0', 'N1'],
+			links: [
+				{ id: 'A', node1: 'N0', node2: 'N1', intents: liftTerms(500) },
+				{ id: 'B', node1: 'N0', node2: 'N1', intents: liftTerms(500) },
+			],
+		}
+		const { net } = makeNet(graph)
+		const result = await runDiscovery(net, 'N0', { address: { key: 'N0' } }, liftTerms(1))
+
+		expect(result.plans.length).toBeGreaterThanOrEqual(1) // out over one tally, back over the other
+		const ownMap = await net.storeOf('N0').getNonceToLinkMap(result.sessionCode)
+		for (const plan of result.plans) {
+			expect(plan.path).toHaveLength(2)
+			await assertValidLoop(net, graph.links, result.sessionCode, plan, 'N0', 7)
+			for (const link of plan.path) {
+				expect(ownMap[link.nonce]).toBeDefined() // both hops are N0's own tallies — it owns every edge
+			}
+		}
 		expect(net.clock.pendingTimers).toBe(0)
 	})
 })

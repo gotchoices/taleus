@@ -139,7 +139,7 @@ afterEach(() => {
 })
 
 describe('enter — matches', () => {
-	it('self is the target: returns ALL matching plans (self plan + one per peer link), no reentrance when no candidates', async () => {
+	it('self is the target at the originator entrance: ONE plan per matching peer link, the zero-hop self plan SUPPRESSED (Part A)', async () => {
 		const session = makeSession()
 		const h = makeHarness({
 			findAddress: findAddress({
@@ -152,9 +152,28 @@ describe('enter — matches', () => {
 		})
 		const resp = await h.participant.query(entranceReq(makeQuery(session), originatorPlan()))
 
-		expect(resp.plans).toHaveLength(3)
-		expect(resp.plans!.filter((plan) => plan.path.length === 0)).toHaveLength(1) // the self plan
+		// Part A: the originator's own entrance (empty path) no longer emits the degenerate zero-hop self
+		// plan — only the real peer plans remain, so a circular lift/self-pay fans out instead of concluding
+		// vacuously at round 0.
+		expect(resp.plans).toHaveLength(2)
+		expect(resp.plans!.filter((plan) => plan.path.length === 0)).toHaveLength(0) // the self plan is gone
 		expect(resp.plans!.filter((plan) => plan.path.length === 1)).toHaveLength(2) // one per matching peer link
+		expect(resp.reentrance).toBeUndefined()
+	})
+
+	it('self-matches WITH a non-empty self plan when reached over an inbound link (a real route ≥1 hop ends here)', async () => {
+		const session = makeSession()
+		const inLink = 'inbound'
+		const h = makeHarness({ findAddress: findAddress({ selfIsMatch: true }) })
+		// Reached mid-path over `inLink`: the plan tail nonce matches (NonEmptyPlan/PlanMatch pass), so the
+		// self-match DOES conclude here — a non-empty self plan ending at this node. (This is how a circular
+		// loop's last intermediate concludes a route; Part A only suppresses the empty-path originator case.)
+		const resp = await h.participant.query(entranceReq(makeQuery(session), inboundPlan(session, inLink)), inLink)
+
+		expect(resp.plans).toHaveLength(1)
+		expect(resp.plans![0].path).toHaveLength(1)
+		expect(resp.plans![0].path[0].nonce).toBe(nonceOf(session, inLink))
+		expect(resp.plans![0].members.map((member) => member.address.key)).toEqual(['self'])
 		expect(resp.reentrance).toBeUndefined()
 	})
 
@@ -271,6 +290,40 @@ describe('enter — cycle pruning (ChipNet reported cycles but never removed the
 		await h.participant.query(reentranceReq(session, [nonceOf(session, inLink)]), inLink)
 		expect(h.peerCalls.map((call) => call.linkId)).not.toContain(inLink) // cycle link never queried
 		expect(h.peerCalls.map((call) => call.linkId)).toContain(normalLink)
+	})
+})
+
+describe('enter — peer-match cycle pruning (Part B: a same-tally bounce is never a loop)', () => {
+	it('prunes a peer-match reached over a link already on the path (candidate-pruned/cycle), emitting no plan', async () => {
+		const session = makeSession()
+		const inLink = 'inbound'
+		const h = makeHarness({
+			findAddress: findAddress({
+				// The target is reachable back over the SAME tally we arrived on — a net-zero bounce, not a loop.
+				peerMatch: [{ match: matchFor('target'), link: { id: inLink, intents: { lift: 't' } } }],
+			}),
+		})
+		const resp = await h.participant.query(entranceReq(makeQuery(session), inboundPlan(session, inLink)), inLink)
+
+		expect(prunes(h.traces, 'cycle').map((event) => (event as { nonce: string }).nonce)).toContain(nonceOf(session, inLink))
+		expect(resp.plans).toBeUndefined() // the same-tally bounce produced no plan
+	})
+
+	it('ALLOWS a peer-match reached over a DISTINCT tally on the same path (a real 2-tally loop survives)', async () => {
+		const session = makeSession()
+		const inLink = 'inbound'
+		const otherLink = 'other-tally' // a SECOND, distinct tally to the same target
+		const h = makeHarness({
+			findAddress: findAddress({
+				peerMatch: [{ match: matchFor('target'), link: { id: otherLink, intents: { lift: 't' } } }],
+			}),
+		})
+		const resp = await h.participant.query(entranceReq(makeQuery(session), inboundPlan(session, inLink)), inLink)
+
+		expect(prunes(h.traces, 'cycle')).toHaveLength(0) // distinct nonce ⇒ not a cycle, the loop closes
+		expect(resp.plans).toHaveLength(1)
+		expect(resp.plans![0].path.map((link) => link.nonce)).toEqual([nonceOf(session, inLink), nonceOf(session, otherLink)])
+		expect(resp.plans![0].members.map((member) => member.address.key)).toEqual(['self', 'target'])
 	})
 })
 
@@ -465,7 +518,11 @@ describe('reenter — ticket validation', () => {
 describe('durability — nothing stray or non-serialisable escapes', () => {
 	it('returned plans carry no sessionCode field and canonical-encode cleanly', async () => {
 		const session = makeSession()
-		const h = makeHarness({ findAddress: findAddress({ selfIsMatch: true }) })
+		// A peer-match concluding plan (Part A suppresses the empty-path self-match, so the old
+		// `selfIsMatch`-at-the-entrance shortcut no longer yields a plan to serialize).
+		const h = makeHarness({
+			findAddress: findAddress({ peerMatch: [{ match: matchFor('target'), link: { id: 'P1', intents: { lift: 't' } } }] }),
+		})
 		const resp = await h.participant.query(entranceReq(makeQuery(session), originatorPlan()))
 
 		expect(resp.plans).toHaveLength(1)
@@ -477,7 +534,9 @@ describe('durability — nothing stray or non-serialisable escapes', () => {
 
 	it('a host-supplied payload rides on a concluding plan and stays encodable', async () => {
 		const session = makeSession()
-		const h = makeHarness({ findAddress: findAddress({ selfIsMatch: true, payload: 'terminus-message' }) })
+		const h = makeHarness({
+			findAddress: findAddress({ peerMatch: [{ match: matchFor('target'), link: { id: 'P1', intents: { lift: 't' } } }], payload: 'terminus-message' }),
+		})
 		const resp = await h.participant.query(entranceReq(makeQuery(session), originatorPlan()))
 		expect(resp.plans![0].payload).toBe('terminus-message')
 		expect(() => canonicalEncode(resp.plans![0] as unknown as DigestValue)).not.toThrow()

@@ -49,8 +49,11 @@ export interface DiscoveryHooks<TTerms, TPayload> {
 	 * The **default** returns true iff, for every code in `query.intents`, every link of the plan
 	 * carries that code. **It deliberately ignores the terms' *values*** (a trivially-true per-term
 	 * predicate) -- a host that needs value checks (enough capacity, right denomination) overrides it.
-	 * An empty-path plan satisfies vacuously (matching ChipNet), which covers the originator-is-target
-	 * case.
+	 * An empty-path plan still satisfies vacuously (matching ChipNet) -- but that no longer "covers" the
+	 * originator-is-target case: the participant now SUPPRESSES the empty-path self-match at the
+	 * originator's own entrance (see `participant.ts` `buildMatchPlans`, Part A), so a circular lift or a
+	 * self-pay fans out to find a real loop rather than concluding at round 0 on a zero-hop plan. The
+	 * vacuous-satisfy behaviour here is harmless (no empty-path plan is produced to exercise it) and kept.
 	 */
 	planSatisfies(query: UniQuery<TTerms>, plan: Plan<TTerms, TPayload>): boolean
 

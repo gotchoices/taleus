@@ -286,13 +286,32 @@ export class Participant<TTerms, TPayload> {
 	): Plan<TTerms, TPayload>[] {
 		const session = query.sessionCode
 		const raw: Plan<TTerms, TPayload>[] = []
-		if (findResult.selfIsMatch) {
+		if (findResult.selfIsMatch && inboundNonce !== undefined) {
+			// Part A — a self-match concludes a route only when this node was REACHED over an inbound link
+			// (`inboundNonce !== undefined`, i.e. a non-empty path). The ORIGINATOR's own entrance has an
+			// empty path; an empty-path self-match is always degenerate — a zero-hop plan that carries no
+			// edges and moves no value. Were it emitted, the default `planSatisfies` treats it as satisfying
+			// "vacuously", so the originator loop would conclude at round 0 and a circular (clearing) lift —
+			// or a self-pay (`payment` whose payee is our own key) — would never fan out. Suppressing it lets
+			// the search fan out; a real circular loop then closes via a downstream peer-match at the last
+			// intermediate node (the neighbour that reaches the originator back over a DIFFERENT tally).
 			// Omit `payload` when the host supplied none: a bare `payload: undefined` key is not
 			// DAG-CBOR encodable (see createContext's note), and most nodes carry no payload.
 			raw.push({ path: [...plan.path], members: [], ...(findResult.payload !== undefined ? { payload: findResult.payload } : {}) })
 		}
 		for (const peer of findResult.peerMatch ?? []) {
 			const nonce = makeNonce(session, peer.link.id, this.hasher)
+			if (plan.path.some((pathLink) => pathLink.nonce === nonce)) {
+				// Part B — a peer reached over a link already on the path is a cycle; drop it, mirroring the
+				// candidate prune in `createContext`. In a circular lift the first intermediate reaches the
+				// target (the originator) back over the SAME tally it arrived on, so without this check a
+				// net-zero same-tally bounce `[O→M, O→M]` would masquerade as a 2-hop loop — and
+				// `defaultScorePlan` (shorter path wins) would even prefer it over the real longer loop. A
+				// genuine 2-hop loop over two DISTINCT tallies survives: distinct link ids → distinct nonces
+				// → not on the path.
+				this.traceSink({ ...this.base(session), type: 'candidate-pruned', nonce, reason: 'cycle' })
+				continue
+			}
 			const intents = this.negotiateLinkIntents(peer.link.intents, inboundLink, query)
 			if (Object.keys(intents).length === 0) {
 				continue // can't reach the peer with any eligible intent

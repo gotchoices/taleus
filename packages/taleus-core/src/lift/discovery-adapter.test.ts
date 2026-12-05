@@ -127,6 +127,49 @@ function buildAdapter(
 	return { adapter, clock }
 }
 
+/**
+ * Build the adapter (O) over a wired LOOP graph O → M → N → O on one `VirtualClock` — the clearing-lift
+ * topology. O's hand-written `findAddress` advertises BOTH of O's own tallies (`om` and `on`) as
+ * candidates and self-matches when the target is O, so a `circular` lift fans out and closes a real loop
+ * that returns to O over the closing `on` edge. All hops single-denomination CHIP (no quote resolver).
+ */
+function buildLoopedAdapter(): { adapter: TallynetDiscoveryAdapter; clock: VirtualClock } {
+	const clock = new VirtualClock()
+	const net = new InMemoryNetwork<WireTerms, unknown>({
+		graph: {
+			nodes: ['O', 'M', 'N'],
+			links: [
+				{ id: 'om', node1: 'O', node2: 'M', intents: { L: wireLift(10_000n) } },
+				{ id: 'mn', node1: 'M', node2: 'N', intents: { L: wireLift(10_000n) } },
+				{ id: 'on', node1: 'O', node2: 'N', intents: { L: wireLift(10_000n) } },
+			],
+		},
+		clock,
+		baseSeed: 1,
+	})
+	const findAddress: FindAddressFunc<WireTerms, unknown> = (query) =>
+		Promise.resolve<FindResult<WireTerms, unknown>>({
+			self: { member: { types: ['P'], address: { key: 'O' } } },
+			selfIsMatch: query.target.address.key === 'O',
+			candidates: [
+				{ id: 'om', intents: { L: wireLift(10_000n) } },
+				{ id: 'on', intents: { L: wireLift(10_000n) } },
+			],
+		})
+	const queryPeer: QueryPeerFunc<WireTerms, unknown> = (request, linkId) => net.deliver('O', request, linkId)
+	const adapter = new TallynetDiscoveryAdapter({
+		nodeId: 'O',
+		store: new MemoryParticipantStore<WireTerms, unknown>(),
+		clock,
+		random: new SeededRandom(2),
+		hasher: nobleHasher,
+		findAddress,
+		queryPeer,
+		selfKey: 'O',
+	})
+	return { adapter, clock }
+}
+
 describe('TallynetDiscoveryAdapter.discover', () => {
 	it('returns a costed CandidateRoute over a real DiscoveryNode; the originator owns only its first edge', async () => {
 		const { adapter, clock } = buildAdapter()
@@ -198,13 +241,20 @@ describe('TallynetDiscoveryAdapter.discover', () => {
 		await expect(resultP).resolves.toEqual([])
 	})
 
-	it('returns no candidates (not a throw) when the originator is itself the target — the round-0 self-match empty plan', async () => {
-		// A circular lift targets `selfKey`, so O self-matches at round 0 with a zero-hop (empty-path) plan.
-		// That plan cannot be costed (accumulateRoute rejects an empty route); the adapter must drop it, not
-		// throw. (Real clearing-lift routing is debt-tallynet-adapter-circular-lift; here we only pin the
-		// contract that discovery never throws for "not found".)
+	it('a circular lift on an ACYCLIC graph finds no loop and returns no candidates (never a throw)', async () => {
+		// A circular lift targets `selfKey` (O). The round-0 self-match is suppressed, so O fans out O→M→P;
+		// but this graph has no tally back to O, so no loop closes → []. (Same "discovery never throws for
+		// not-found" contract the old degenerate-self-match case pinned, now exercising a real fan-out that
+		// finds nothing. The found-loop case is the O→M→N→O test below.)
 		const { adapter, clock } = buildAdapter()
 		const resultP = adapter.discover(baseQuery({ liftId: 'L-circular', kind: 'circular' }), makeNegotiateCallbacks())
+		await clock.runUntilIdle()
+		await expect(resultP).resolves.toEqual([])
+	})
+
+	it('a self-pay (payment whose payeeKey is our own key) fans out and finds nothing — [] without a throw', async () => {
+		const { adapter, clock } = buildAdapter()
+		const resultP = adapter.discover(baseQuery({ liftId: 'L-selfpay', payeeKey: 'O' }), makeNegotiateCallbacks())
 		await clock.runUntilIdle()
 		await expect(resultP).resolves.toEqual([])
 	})
@@ -223,6 +273,30 @@ describe('TallynetDiscoveryAdapter.discover', () => {
 		const { adapter } = buildAdapter()
 		const { payeeKey: _omit, ...noKey } = baseQuery()
 		await expect(adapter.discover(noKey as LiftQuery, makeNegotiateCallbacks())).rejects.toThrow(/requires payeeKey/)
+	})
+})
+
+describe('TallynetDiscoveryAdapter.discover — circular / clearing loop', () => {
+	it('routes a circular lift to a real 3-edge loop O→M→N→O; O owns both its first and closing edge', async () => {
+		const { adapter, clock } = buildLoopedAdapter()
+		const resultP = adapter.discover(baseQuery({ liftId: 'L-loop', kind: 'circular' }), makeNegotiateCallbacks())
+		await clock.runUntilIdle()
+		const candidates = await resultP
+
+		expect(candidates.length).toBeGreaterThanOrEqual(1)
+		// Both directions around the ring surface; pick the O→M→N→O one (its first edge is O's `om` tally).
+		const loop = candidates.find((c) => c.edges[0].linkId === 'om')
+		expect(loop).toBeDefined()
+		expect(loop!.edges).toHaveLength(3)
+		expect(loop!.result.pruned).toBe(false)
+		if (loop!.result.pruned) {
+			return
+		}
+		expect(loop!.result.sourceUnits).toBe(1500n) // single-denomination 1:1 accumulation around the loop
+		expect(loop!.edges[0].linkId).toBe('om') // O owns the first edge of the loop
+		expect(loop!.edges[2].linkId).toBe('on') // …and the CLOSING edge back to itself
+		expect(loop!.edges[1].linkId).toBeUndefined() // the interior M→N edge is anonymized (nonce only)
+		expect(loop!.edges.map((e) => e.math.denom)).toEqual([CHIP, CHIP, CHIP])
 	})
 })
 

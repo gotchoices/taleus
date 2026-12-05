@@ -213,13 +213,13 @@ export class TallynetDiscoveryAdapter<TPayload = unknown> implements DiscoveryEn
 		const owned = await this.store.getNonceToLinkMap(result.sessionCode)
 		const uniQuery = this.reconstructUniQuery(target, intents, result.sessionCode, query.maxDepth)
 
-		// Drop any empty-path plan before costing it. TallyNet returns a degenerate zero-hop plan when the
-		// originator is itself the target — a round-0 self-match: a `circular` lift (target = `selfKey`), or
-		// a `payment` whose `payeeKey` is our own key. `negotiatePlan` → `accumulateRoute` throws on an empty
-		// route, so passing one through would break the port's "never throw for not-found" contract. An empty
-		// path is never a viable route, so dropping it is correct. NOTE: this makes a `circular` lift return
-		// `[]` (found: false) rather than a real loop — full clearing-lift discovery (suppressing the
-		// round-0 self-match so a genuine loop is found) is tracked in `debt-tallynet-adapter-circular-lift`.
+		// Drop any empty-path plan before costing it. `negotiatePlan` → `accumulateRoute` throws on an empty
+		// route, so passing one through would break the port's "never throw for not-found" contract. TallyNet
+		// no longer emits an empty-path plan — a `circular` lift (target = `selfKey`) now fans out and closes a
+		// real loop via a peer-match at the last intermediate node, and a self-pay (`payment` whose `payeeKey`
+		// is our own key) fans out and finds nothing. So this filter is DEFENCE IN DEPTH: it guarantees the
+		// adapter can never throw on a degenerate self-match, whatever a future `findAddress` returns. A
+		// circular lift now routes to a costed loop; an acyclic graph (no tally back to us) still yields `[]`.
 		const paired = result.plans
 			.filter((plan) => plan.path.length > 0)
 			.map((plan) => {
