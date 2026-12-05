@@ -53,7 +53,7 @@ snake_case tool names map to the camelCase `World` command discriminants. All to
 
 | tool | what it does |
 |------|--------------|
-| `generate` | generate a network from a seeded generator (`generator`, `params`, `capacity`, `seed`) and install it. The tool description lists each generator's required `params` keys (e.g. `scale-free` needs `entityCount`, `edgesPerNode`), read straight from the generators so it can't drift |
+| `generate` | generate a network from a seeded generator (`generator`, `params`, `capacity`, `seed`) and install it. Optional: `entity` (`real` default / `fast`), and network `conditions` (latency / `dropFraction` / `sleepingFraction` / `lateFraction`) with `conditionsSeed` + discovery `budget` — omit all three for an instant, reliable network. The tool description lists each generator's required `params` keys (e.g. `scale-free` needs `entityCount`, `edgesPerNode`), read straight from the generators so it can't drift |
 | `load` | install a pre-built network — inline `network`, or a `path` to a serialised-network file (within the root) |
 | `start_payment` | start one attempt (`from`, `to`, `amount`, `depth`, optional `shape: linear\|circular`). Fails (`ok:false`) with no network installed, or with `from`/`to` outside the installed network's entity ids |
 | `discover` | run route discovery on the current attempt; returns `{ found, planCount }`. Also plays the recorded trace to the end (`play: false` to hold the cursor) |
