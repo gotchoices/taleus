@@ -906,42 +906,63 @@ export class InMemoryNetwork<TTerms, TPayload> {
 
 	/**
 	 * Resolve this node's role for a query from its adjacency, in O(degree). Mirrors ChipNet's
-	 * `uni-scenario`. When {@link InMemoryNetworkConfig.nomineesFor} names referees for this node, `self`
-	 * carries them as `dependsOn` (voter-only, name-keyed, physical by default) so {@link prependMatch}
-	 * folds each as a `V` member onto every plan this node rides — exactly a participant nominating a
-	 * referee. The nominations are fixed at construction time (read once, outside the returned closure).
+	 * `uni-scenario`. When {@link InMemoryNetworkConfig.nomineesFor} names referees for a node, that
+	 * node's matched member carries them as `dependsOn` (voter-only, name-keyed, physical by default) so
+	 * {@link prependMatch} folds each as a `V` member onto every plan that member rides — exactly a
+	 * participant nominating a referee. The nominations are fixed at construction time (read once,
+	 * outside the returned closure — one call per distinct node name, not per query).
 	 */
 	private makeFindAddress(name: string, adjacency: AdjacencyEntry<TTerms>[]): FindAddressFunc<TTerms, TPayload> {
-		const nominees = this.nomineesFor?.(name) ?? []
-		const dependsOn: IdentifiedMember[] | undefined = nominees.length
-			? nominees.map((nominee) => ({
-					types: [MemberTypes.voter],
-					address: { key: nominee.name },
-					...((nominee.physical ?? true) ? { physical: `dial:${nominee.name}` } : {}),
-				}))
-			: undefined
+		/** Voter-only `dependsOn` list for `nodeName`'s declared nominations, or `undefined` if it nominates nobody. */
+		const dependsOnFor = (nodeName: string): IdentifiedMember[] | undefined => {
+			const nominees = this.nomineesFor?.(nodeName) ?? []
+			return nominees.length
+				? nominees.map((nominee) => ({
+						types: [MemberTypes.voter],
+						address: { key: nominee.name },
+						...((nominee.physical ?? true) ? { physical: `dial:${nominee.name}` } : {}),
+					}))
+				: undefined
+		}
+		const selfDependsOn = dependsOnFor(name)
 		// A self-voting node's own member is `[P, V]`, folded organically by prependMatch on every plan it
 		// rides (no separate nominee, no duplicate key); otherwise it is the plain `[P]`.
 		const selfTypes = (nodeName: string): MemberType[] =>
 			this.selfVotes?.(nodeName) ? [MemberTypes.participant, MemberTypes.voter] : [MemberTypes.participant]
 		return (query, _inLinkId) =>
 			Promise.resolve<FindResult<TTerms, TPayload>>({
-				self: { member: { types: selfTypes(name), address: { key: name } }, ...(dependsOn ? { dependsOn } : {}) },
+				self: { member: { types: selfTypes(name), address: { key: name } }, ...(selfDependsOn ? { dependsOn: selfDependsOn } : {}) },
 				selfIsMatch: query.target.address.key === name,
 				// The TERMINUS is folded by its matching NEIGHBOUR's peerMatch, not by its own self-prepend: a node
 				// adjacent to the target peer-matches it from this node's adjacency, and `foldPlans` dedupes by path
-				// (first plan wins), so the target's own `[P,V]` self-prepend plan is always dropped in favour of this
-				// one. A matched member must therefore carry its OWN declared roles here — a tally neighbour knows its
-				// partner's self-vote policy and conveys it — or a self-voting terminus silently loses its vote. (The
-				// foundation ticket's selfVotes knob set this only on `self`; its review wrongly assumed the terminus
-				// folded via self-prepend, so the terminus case went unproven. See consensus.test.ts "a self-voting
-				// TERMINUS …".)
+				// (first plan wins), so the target's own self-prepend plan is always dropped in favour of this one. A
+				// matched member must therefore carry its OWN declared membership here — both its roles (selfTypes)
+				// and its nominations (dependsOnFor) — or a self-voting or nominating terminus silently loses its
+				// vote(s)/nominees. (The foundation ticket's selfVotes knob set this only on `self`; its review
+				// wrongly assumed the terminus folded via self-prepend, so the terminus case went unproven. See
+				// consensus.test.ts "a self-voting TERMINUS …" and "a discovered referee reaches the vote count".)
+				//
+				// NOTE: both the terminus's self-vote and its third-party nominations reach the plan only because
+				// the matching neighbour conveys the terminus's declared membership here — the terminus's own
+				// self-match plan is dropped by foldPlans' path de-dup (first plan per path wins). That models a
+				// tally neighbour knowing its partner's STANDING policy (self-vote + nominees), same as it already
+				// knows the partner's terms. If a scenario ever needs a terminus's per-lift, privately-chosen
+				// nominations (not a standing policy a neighbour could know), this assumption breaks; the fix then
+				// is protocol-level — have `foldPlans` merge same-path plans' members (union via prependMatch's
+				// rules) instead of keeping only the first, so the terminus's own self-match plan also contributes.
+				// Out of scope here.
 				peerMatch: adjacency
 					.filter((edge) => edge.neighbour === query.target.address.key)
-					.map((edge) => ({
-						match: { member: { types: selfTypes(edge.neighbour), address: { key: edge.neighbour } } },
-						link: { id: edge.id, intents: edge.terms },
-					})),
+					.map((edge) => {
+						const neighbourDependsOn = dependsOnFor(edge.neighbour)
+						return {
+							match: {
+								member: { types: selfTypes(edge.neighbour), address: { key: edge.neighbour } },
+								...(neighbourDependsOn ? { dependsOn: neighbourDependsOn } : {}),
+							},
+							link: { id: edge.id, intents: edge.terms },
+						}
+					}),
 				candidates: adjacency.map((edge) => ({ id: edge.id, intents: edge.terms })),
 			})
 	}

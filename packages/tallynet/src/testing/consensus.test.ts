@@ -1158,6 +1158,106 @@ describe('consensus end to end — a discovered referee reaches the vote count (
 		expect(net.deliveryErrors).toEqual([])
 	})
 
+	it('a referee nominated by the TERMINUS is a V member riding no link, and its lone C commits the whole route', async () => {
+		// The headline regression: before this fix, makeFindAddress's peerMatch branch conveyed a matched
+		// neighbour's roles (selfTypes) but never its dependsOn, so a terminus's OWN nomination was silently
+		// dropped — exactly the self-vote gap the TERMINUS test above fixed, but for `nomineesFor` instead of
+		// `selfVotes`. Z is the payee/terminus here, not an interior node, so this is the ONE path through which
+		// a terminus's nomination can ever reach a plan: B's peerMatch for Z must carry Z's own dependsOn.
+		const { net } = makeNet({ graph: lineToZ(), nomineesFor: (name) => (name === 'Z' ? [{ name: 'R' }] : []) })
+		const { plan, query } = await searchToZ(net)
+		const { record, transactionCode: tx } = net.mintFromPlan('O', query, plan, PAYLOAD)
+
+		const refKey = net.memberKey('R')
+		const refMember = record.topology.members.find((member) => member.address.key === refKey)
+		expect(refMember).toBeDefined() // before the fix: no such member — the nomination vanished, and the only
+		// voter (self-votes aside) is the empty set, which mintFromPlan rejects as "no voter"
+		expect(refMember!.types).toEqual([VOTER]) // referee only — not on the route, not self-voting
+		expect(record.topology.members.filter((member) => member.types.includes(VOTER))).toHaveLength(1) // R is the sole voter
+		expect(ridesALink(record, refKey)).toBe(false) // a referee rides no tally edge
+
+		await net.consensusNode('O').start(record)
+		await net.clock.runUntilIdle()
+		expect(await outcomes(net, ['O', 'A', 'B', 'Z', 'R'], tx)).toEqual(['commit', 'commit', 'commit', 'commit', 'commit'])
+		expect(net.clock.pendingTimers).toBe(0)
+		expect(net.deliveryErrors).toEqual([])
+	})
+
+	it("the TERMINUS's referee votes NC: as the sole voter, its no-commit voids the whole route", async () => {
+		// Proves R is a real, outcome-controlling voter (not a cosmetic member that happens to be present).
+		const { net } = makeNet({
+			graph: lineToZ(),
+			nomineesFor: (name) => (name === 'Z' ? [{ name: 'R' }] : []),
+			resourceSpecs: { R: { shouldCommit: false } },
+		})
+		const { plan, query } = await searchToZ(net)
+		const { record, transactionCode: tx } = net.mintFromPlan('O', query, plan, PAYLOAD)
+		await net.consensusNode('O').start(record)
+		await net.clock.runUntilIdle()
+
+		expect(await outcomes(net, ['O', 'A', 'B', 'Z', 'R'], tx)).toEqual(['void', 'void', 'void', 'void', 'void'])
+		expect(net.clock.pendingTimers).toBe(0)
+		expect(net.deliveryErrors).toEqual([])
+	})
+
+	it('a TERMINUS that both self-votes AND nominates a referee assembles a two-voter set through the peer-match path', async () => {
+		// Both knobs through the ONE code path that conveys a terminus's declared membership (B's peerMatch for
+		// Z): Z's self-vote (selfTypes) and Z's nomination of R (dependsOn) must both ride along, landing as two
+		// distinct voters — not folded into one, not dropped.
+		const { net } = makeNet({
+			graph: lineToZ(),
+			selfVotes: (name) => name === 'Z',
+			nomineesFor: (name) => (name === 'Z' ? [{ name: 'R' }] : []),
+		})
+		const { plan, query } = await searchToZ(net)
+		const { record, transactionCode: tx } = net.mintFromPlan('O', query, plan, PAYLOAD)
+
+		const zKey = net.memberKey('Z')
+		const recordZ = record.topology.members.filter((member) => member.address.key === zKey)
+		expect(recordZ).toHaveLength(1) // self-vote folded, not duplicated by the nomination
+		expect(recordZ[0].types).toEqual([PART, VOTER])
+
+		const refKey = net.memberKey('R')
+		const refMember = record.topology.members.find((member) => member.address.key === refKey)
+		expect(refMember).toBeDefined()
+		expect(refMember!.types).toEqual([VOTER])
+
+		const voters = record.topology.members.filter((member) => member.types.includes(VOTER))
+		expect(voters).toHaveLength(2) // Z (self-vote) and R (nominee): two distinct voters, strict 2/2 majority
+
+		await net.consensusNode('O').start(record)
+		await net.clock.runUntilIdle()
+		expect(await outcomes(net, ['O', 'A', 'B', 'Z', 'R'], tx)).toEqual(['commit', 'commit', 'commit', 'commit', 'commit'])
+		expect(net.clock.pendingTimers).toBe(0)
+		expect(net.deliveryErrors).toEqual([])
+	})
+
+	it('a TERMINUS nominating an on-path node folds to ONE [P,V] member through the peer-match path', async () => {
+		// The symmetric twin of "an on-path nominee" below, but nominated by the TERMINUS: Z names B, which is
+		// already on the route. B must still surface exactly once, as [P,V] — not duplicated, not demoted.
+		const { net } = makeNet({ graph: lineToZ(), nomineesFor: (name) => (name === 'Z' ? [{ name: 'B' }] : []) })
+		const { plan, query } = await searchToZ(net)
+
+		const planB = plan.members.filter((member) => member.address.key === 'B')
+		expect(planB).toHaveLength(1) // one member — not a separate referee, not a dropped vote
+		expect(planB[0].types).toContain(PART)
+		expect(planB[0].types).toContain(VOTER)
+
+		const { record, transactionCode: tx } = net.mintFromPlan('O', query, plan, PAYLOAD)
+		const bKey = net.memberKey('B')
+		const recordB = record.topology.members.filter((member) => member.address.key === bKey)
+		expect(recordB).toHaveLength(1)
+		expect(recordB[0].types).toEqual([PART, VOTER])
+		expect(record.topology.members.filter((member) => member.types.includes(VOTER))).toHaveLength(1) // B is the sole voter
+		expect(ridesALink(record, bKey)).toBe(true) // B is on the route, unlike an off-path referee
+
+		await net.consensusNode('O').start(record)
+		await net.clock.runUntilIdle()
+		expect(await outcomes(net, ['O', 'A', 'B', 'Z'], tx)).toEqual(['commit', 'commit', 'commit', 'commit'])
+		expect(net.clock.pendingTimers).toBe(0)
+		expect(net.deliveryErrors).toEqual([])
+	})
+
 	it('an on-path nominee folds to ONE [P,V] member — the vote is not dropped, the member is not duplicated', async () => {
 		// The second gap the ticket fixes: A nominates B as a voter, and B ALSO sits on the money route
 		// O—A—B—Z. By the time A's nomination folds, B is already present as a [P] route member, so it takes
