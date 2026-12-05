@@ -5,6 +5,47 @@ items (Sereus / Optimystic / Quereus) that Taleus depends on but cannot fix itse
 **not timeless** — prune entries as they land. Timeless design lives in [`docs/`](.); discrete work
 items live in [`tickets/`](../tickets/).
 
+## Work plan: ticket groups and order (2026-12-04)
+
+Open tickets grouped by purpose, in the order we intend to take them. Re-sort as groups land; slugs are
+ticket names (numbered when queued).
+
+1. **A. Lift correctness — now (batch 1, queued as 10.x).** `bug-terminus-nomination-dropped-in-peermatch`,
+   `debt-tallynet-invalid-record-logging`, `debt-retire-inert-commit-pool`,
+   `debt-deadbeat-finalise-integration-coverage`, `debt-tallynet-discovery-scale-intent-tests`,
+   `debt-tallynet-adapter-cross-denom-coverage`, `debt-tallynet-bind-slug-reconcile`,
+   `debt-reconcile-lift-threat-model-with-voter-settlement`; with `debt-tallynet-adapter-circular-lift`
+   (prereq of clearing), `feat-trace-plan-found-path`, `debt-tallysim-viewer-settle-reach-void`.
+2. **B. Proof — separate effort, alongside.** `tallynet-lift-formal-model` (TLA+ / TLC): prove a lift breaks
+   only by a silent voter majority; then model minority secession. Shapes C's clearing and D's attack set.
+3. **C. Economy simulation.** `feat-tallysim-clearing-discovery` → `feat-tallysim-trading-model` (brainstorm
+   settled; defaults agreed); then `feat-tallysim-service-generate-conditions`,
+   `feat-tallysim-real-entity-refuser-sweep-experiment`; housekeeping `debt-tallysim-experiment-drift-guard`,
+   `debt-tallysim-sweep-clone-extraction`.
+4. **D. Hostile actors and voting — re-plan after B.** `tallysim-multivoter-and-vote-no` →
+   `tallysim-hostile-experiment-and-findings` → `tallysim-viewer-hostile-markers`; `feat-tallynet-hostile-peers`,
+   `feat-tallysim-false-capacity-advertising`, `feat-tallysim-hostile-query-flooding`,
+   `debt-tallysim-native-double-sign-resource`.
+5. **E. Simulator/viewer tooling — filler for any run.** `feat-tallysim-server-mcp-play-on-fault-rerun`,
+   `feat-tallysim-server-event-subscription`, `feat-tallysim-multi-world`, viewer debt
+   (`debt-tallysim-viewer-legend-swatch-colour-test`, `-step-panel-leftovers`, `-lift-helpers-to-core`,
+   `-focus-fold-test`, `-headless-webgl-smoke`), `feat-tallysim-viewer-3d`.
+6. **F. Discovery evolution — design talk first, guided by C's results.** `feat-tallynet-adaptive-budget`,
+   `-bidirectional-search`, `-routing-hints`, `-discovery-caching`, `debt-tallynet-query-economics`,
+   `feat-tallynet-trust-query`, `feat-tallynet-multi-path-lift`, `feat-lift-lading-directional-advertise`;
+   identity `feat-tallynet-identity-verification`, `-lift-identity-options`; currencies
+   `feat-tallynet-multi-denomination`, `feat-tallysim-multi-denomination`.
+7. **G. Lift remedies — after B.** `feat-lift-timeout-release` (accepted limit; bilateral unreserve; repair
+   lift / secession).
+8. **H. Taleus app, engine, Sereus — off the tallynet branch's focus.** `feat-engine-tally-api` chain
+   (run modes, attention, devices, disclosure, position), formation/invoice/offer/portfolio lifecycles,
+   `feat-schema-rich-credit-terms`, `debt-tally-close-no-reopen`, cadre (`feat-engine-cadre-cli`,
+   `-cadre-mode`, `feat-sereus-cadre-plugin-exploration`, `feat-tallysim-external-node`),
+   `debt-contracts-readme-publish-state`. `feat-taleus-node-service` straddles H and the lift work
+   (always-online voters make silent majorities rare).
+
+Waiting on the developer: `tallysim-viewer-search-recheck` (blocked; click check, ~5 min).
+
 ## Cross-repo: stack hardening Taleus depends on
 
 Taleus's entire safety model rests on the Sereus/Optimystic/Quereus substrate enforcing signature-
