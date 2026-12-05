@@ -23,6 +23,11 @@
  * vacating the bottom-left corner for the legend. Both moves use exactly the same margin, so the content's near
  * edge (the one closest to the legend) ends up exactly the legend's size away from the true container edge,
  * while the far edge gets whatever slack is left over. See `legend-fit.test.ts` for the geometry worked out.
+ *
+ * NOTE: this assumes an axis-aligned camera (no rotation). `fit()` preserves the current rotation and the viewer
+ * can rotate (Rotate L/R, `[`/`]`), so a rotated Fit with a legend mounted shifts content toward the wrong screen
+ * corner — harmless (worst case the legend overlaps as it did pre-fix), but if rotated-Fit padding ever needs to
+ * be correct, rotate the (marginX, marginY) offset by the camera angle before applying it.
  */
 
 /** A pixel-space box: a container's rendered size, or a legend panel's `getBoundingClientRect()` footprint. */
