@@ -548,8 +548,8 @@ describe('discovery end to end — scale', () => {
 	it('10,000 nodes / 20,000 links (degree 4): the order-of-magnitude node-count bump', async () => {
 		// 10× the 1k case at the same degree-4 sparsity, plus a guaranteed 4-hop route N0→N2500→N5000→N7500→N9999
 		// so the search concludes by round 4. At degree 4 a depth-4 frontier is ~4^4 ≈ 256 path-contexts, so the
-		// fan-out is tiny despite the node count. (fnv1a32 has no collision over N0..N19999, so the per-node seed
-		// guard never throws here — see the ticket's edge-case note.)
+		// fan-out is tiny despite the node count. (fnv1a32 has no collision over the node ids N0..N9999, so the
+		// per-node seed guard never throws here — see the ticket's edge-case note.)
 		const graph = randomGraph<Terms>(10_000, 20_000, new SeededRandom(99), (r) => ({ balance: r.nextFloat() * 1000 - 500 }))
 		graph.links.push(
 			{ id: 'G0', node1: 'N0', node2: 'N2500', intents: liftTerms(500) },
