@@ -16,7 +16,9 @@ function state(balance: number, stockCreditLimit: number, foilCreditLimit: numbe
 describe('summarizeTradingPeriod', () => {
 	it('yields the all-zero metrics on empty inputs — every field 0, none NaN', () => {
 		const metrics = summarizeTradingPeriod([], [])
-		for (const [key, value] of Object.entries(metrics)) {
+		// `Object.entries` on a fixed-shape (non-index) object types its values `any`; cast to the known
+		// all-number record so the per-field assertion stays type-safe (every metric is a number).
+		for (const [key, value] of Object.entries(metrics as Record<string, number>)) {
 			expect({ key, value }).toEqual({ key, value: 0 })
 		}
 	})

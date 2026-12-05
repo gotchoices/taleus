@@ -118,7 +118,7 @@ trading-variable fee structure** — `target` / `bound` / `reward` / `clutch`, t
 [`docs/architecture.md`](../../../docs/architecture.md) and [`docs/trading-variables.md`](../../../docs/trading-variables.md).
 Those bound a lift's *cost* and which routes an agent *prefers*, not whether a route physically *exists*.
 Fees — and the balance dynamics that consume capacity over time — belong to the protocol tier and the
-trading-model work (`feat-tallysim-trading-model` in the backlog), not the oracle.
+trading driver (§ *Trading run*, `sim/trading-run.ts`), not the oracle.
 
 ### Capacity / balance distributions
 
@@ -572,13 +572,20 @@ trace of a swept cell; use `cli/trace.js` on a materialised cell scenario for th
 ### The "step the economy" seam
 
 A real tally network is not static: entities trade, so credit capacity is consumed in one direction and
-restored (especially by circular lifts) over time. This tier does **not** model that — every tally starts
-square (balance 0) and nothing moves it. The hook is the `EconomyStep { step(network, rng) }` interface; each
-run calls it once, before the graph view is built, on the run's own (economy) `SeededRandom`. The shipped
-default is `noOpEconomyStep` (does nothing). A real implementation — producers/consumers trading, circular
-lifts restoring capacity — is the backlog item **`feat-tallysim-trading-model`**. (A trading model that
-*mutates* a `materialized` network must clone it per run; the no-op default never mutates, so the runner
-returns a materialised input by reference today — see the `NOTE` in `runner.ts`.)
+restored (especially by circular lifts) over time. This **oracle tier** does not model that — every tally
+starts square (balance 0) and nothing moves it. The hook is the `EconomyStep { step(network, rng) }` interface;
+each run calls it once, before the graph view is built, on the run's own (economy) `SeededRandom`. Only the
+shipped default, `noOpEconomyStep`, exists.
+
+**The real long-run trading model is not here — it is the trading driver** (`sim/trading-run.ts`, § *Trading
+run*), which runs a profiled population's economic life over the real discovery + consensus substrate. That
+driver supersedes the former backlog item `feat-tallysim-trading-model`. This seam is only a one-shot
+plain-data balance *mutation* with no real entities and no protocol, so its sole remaining use would be a cheap
+**statistical warm-start** for oracle sweeps — pre-ageing a graph's balances before a route-existence batch
+without paying for real lifts. That use is not built; `scenario.ts`'s `EconomyStep` doc says the same. (Were a
+warm-start ever written, a model that mutates a `materialized` network would have to clone it per run; the
+no-op default never mutates, so the runner returns a materialised input by reference today — see the `NOTE` in
+`runner.ts`.)
 
 ### First experiment — route existence vs. connectivity
 
@@ -1763,6 +1770,104 @@ still improve the dropped-edge outcome is self-*re-routing* around the dark link
 deadline-voiding — the deferred `tallynet-evidence-rerouting` work. The hostile counterpart — refusing nodes
 that abandon a lift cleanly and promptly (`refused-promise`) — runs on the real entity instead, per the refuser
 sweep above.
+
+## Trading run
+
+The consensus sweep above drives a *batch* of independent payment queries against one graph. The **trading
+run** (`sim/trading-run.ts`) is the complementary long-run driver: it runs a whole simulated **population's**
+economic life — earn, budget, pay — over the **same** discovery + consensus execution substrate, one period
+(a "day") at a time, yielding one `TradingPeriodRecord` per period. It is the real home of "stepping the
+economy" (§ *The "step the economy" seam* — that oracle-tier hook stays a no-op; the real model lives here).
+
+**It runs on a population, not a bare graph.** `runTradingRun(scenario, runSeed, trace?)` requires a
+`population` network source: `materializeProfiledNetwork` returns the graph **plus** the index-aligned
+`EntityProperties` table whose economic fields the driver reads — `incomePerPeriod` / `incomePeriod` (already
+folded by the profile generator; never re-derived), `spendPerPeriod`, `savingShare`, `timing`, `repeatShare`,
+`paymentSizeMean` / `paymentSizeSpread`. (The `clearing.*`, `voterRole`, `hostility` and `availabilityShare`
+fields are later tiers'; the driver deliberately leaves them unread.) Validation is **eager** — a missing
+`trading` block, non-positive `periods`, or a non-population source throws at the call, before the generator's
+first step. The capability gate is asked for `consensus-commit` (not a `trading` capability): the cooperative
+economy must execute real lifts on whichever entity the scenario picked, and *neither* entity declares a
+`trading` capability, so the scenario's own `trading` field is deliberately gate-neutral (see
+`world/capability.ts`).
+
+**The period loop and the budget model.** Per period, for each entity (ids ascending):
+
+- **Earn** — on `period % incomePeriod === 0` (period 0 earns) with positive income, add
+  `incomePerPeriod · (1 − savingShare)` to the entity's spendable-budget **accumulator**. Income is a *budget*,
+  not a balance move — there is no "bank" tally to credit; the saving share is simply withheld from the budget.
+- **Budget** — the period's spend budget is `min(spendPerPeriod, accumulator)` under `debit` timing (earn
+  before you spend) and plain `spendPerPeriod` under `credit` timing (spend ahead of income — the accumulator
+  may go negative; keeping actual exposure inside limits is the tally gates' job, not the budget's).
+- **Pay** — draw a payment size uniformly in `mean ± spread` (**always exactly one draw**, even at spread 0,
+  so the random stream's shape never depends on the profile's values; rounded, clamped ≥ 1), and stop the
+  period once a drawn size exceeds the remaining budget. Every *dispatched* attempt consumes its size from both
+  the period budget and the accumulator — even one that settles outside the network was still transacted (by
+  cash, a bank rail), so it still spends.
+
+**Direct (repeat) vs. discovered (one-off).** One coin per payment, `u < repeatShare` ⇒ repeat:
+
+- **Repeat** — pay an *existing* partner with no route search. The driver enumerates the payer's incident
+  tallies (`incidentTallies`, tally-array order), keeps those whose directed capacity from the payer — read off
+  the **live** tally store — covers the amount, picks one with a single draw, and drives a **direct** lift over
+  that one tally via `buildDirectOutcome` + `runLiftForOutcome`, skipping discovery entirely (a node needs no
+  search to pay a known neighbour). The capacity pre-check is load-bearing: the fast store *throws* on an
+  over-limit booking and the fast resource port promises regardless, so an over-capacity partner is simply
+  **ineligible** — which is exactly how "over-limit counts as settled-outside, never a failure" falls out for
+  free (an ineligible-everywhere repeat falls through to the one-off path and, finding no route with capacity,
+  settles outside).
+- **One-off** — draw a distinct target (re-drawn until ≠ self) and run **real** discovery at
+  `workload.depth`, then drive the found plan exactly as the consensus runner's linear path does.
+
+A repeat *intent* that finds no eligible partner falls through to the one-off path and is **counted** one-off
+(the driver classifies by the path actually taken, not the coin).
+
+**Synthesized session codes are safe — but must be structurally valid.** A direct lift never ran discovery, so
+no discovery minted a session code for it; the driver mints its own. This is safe because settlement's
+`proceed` contract never reads the discovery nonce map for a code — but the code must still be a **structurally
+valid self-expiring token**, because tallynet's consensus validates every record's session code on merge
+(`sessionCodes.isValid`). A plain label string is refused. `mintDirectSessionCode` therefore calls tallynet's
+own `generate(ttlMs, { now, random })` with a **counter-based** random stub (24 bytes encoding `(runSeed,
+seq)`) and the sim clock's `now`, yielding a code that is deterministic, unique per lift, and byte-reproducible
+run to run, with an expiry inside the peer's acceptance ceiling (ttl defaults to `buildLift`'s 600 s
+transaction default, or `consensus.ttlMs`).
+
+**Classification and the settle-outside rule.** Each attempt's lift result classifies as **committed** (the
+lift committed — then booked via `bookCommittedLift`, so the next payment sees the changed capacity),
+**settled-outside** (no plan / no route / no capacity — presumed transacted by other means; **not** a failure,
+and **not** retried), **failed** (the lift ran and voided — e.g. a refuser on the route), or **pending** (ran
+and stalled undecided). Settle-outside is terminal per attempt: there is no retry at a smaller amount and no
+alternate-partner second try. (A richer policy — retry ladders, partial payments — would hang off a per-profile
+knob in `classify`; it is flagged there as a `NOTE:` tripwire, not built.)
+
+**Strictly sequential, never concurrent.** Each lift is awaited and its booking applied before the next size is
+drawn — within a period and across periods. This is the consensus runner's sequential-lift invariant: a tally's
+balance between two lifts is defined only under a fixed lift order, so a concurrent mode would make balances
+order-dependent and the run non-deterministic. The trading driver shares the consensus runner's
+`PersistentLiftContext` verbatim (one wired `SimNetwork`, one shared `TallyStore`, nodes kept alive with
+advancing code streams), so a trading payment executes and books **identically** to a sweep lift.
+
+**One PRNG stream, one defined draw order.** Every driver draw — payment size, the repeat coin, the payee pick,
+the one-off target — comes from a single dedicated stream, `trading.seed + runSeed + TRADING_SEED_OFFSET`
+(`TRADING_SEED_OFFSET = 3_000_017`, distinct from every other stream offset in the package), in a fixed order:
+periods ascending, entities ascending, and per payment **size → coin → payee**. No `Math.random`. The other
+streams keep their usual `+ runSeed` offsets, so a single run seed folds coherently across *every* stream at
+once (a run at `(base, r)` equals a run with every base seed shifted by `r` at run seed 0 — the property the
+determinism tests pin).
+
+**The report rides on every record.** The profiled generator's `GenerationReport` is attached — by reference,
+one shared object per run — to *every* `TradingPeriodRecord`, so a consumer of any single period can read
+`report.flowClosure` (whether the population's intended money-flows balance) without a separate run header. A
+population whose flows do not close still runs: it drains, and payments increasingly settle outside — the
+report is how an experiment notes that. A degenerate population (fewer than two entities) yields fully-zeroed
+records for every period, with the report still carried.
+
+The metrics per period (`TradingPeriodMetrics`, summarised by the pure `sim/trading-metrics.ts`) are the
+payment counts (attempted / committed / settled-outside / failed / pending, and repeat / one-off), plus the
+capacity view: `capacityInUse` = Σ |balance| over every tally, and `capacityStranded` = Σ the one documented
+`strandedCapacity` (spare room pinned on the wrong side of a tally whose spend direction is fully consumed —
+only a circular/clearing lift can recover it). The clearing / call-due / observability fields are **zeroed
+placeholders** today, so a period record's shape is stable from day one across the trading-run ticket chain.
 
 ## Trace & replay format
 

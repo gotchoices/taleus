@@ -432,7 +432,7 @@ interface ConsensusWiring {
 	 * the sum equals the old single shared total. Stays stable across the per-query rebuilds (the cells live in
 	 * `consensusWiring`'s closure, not in the rebuilt network).
 	 */
-	planRefusalCount(): number
+	planRefusalCount: () => number
 }
 
 /**

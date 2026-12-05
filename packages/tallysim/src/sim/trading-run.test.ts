@@ -132,7 +132,7 @@ describe('runTradingRun — earn / budget / save', () => {
 })
 
 describe('runTradingRun — repeat vs one-off', () => {
-	it('repeatShare = 1 ⇒ every payment is a direct lift: zero `query-sent` trace events, all counted repeat', async () => {
+	it('repeatShare = 1 ⇒ every payment is a direct lift: no discovery events at all, all counted repeat', async () => {
 		const events: TraceEvent[] = []
 		const source = pairSource({ a: workerProps(), b: CREDIT })
 		const records = await collect(tradingScenario(source, { periods: 2, seed: 1 }), 0, (event) => events.push(event))
@@ -141,11 +141,15 @@ describe('runTradingRun — repeat vs one-off', () => {
 			expect(record.metrics.paymentsRepeat).toBe(1)
 			expect(record.metrics.paymentsOneOff).toBe(0)
 		}
-		expect(events.filter((event) => event.type === 'query-sent')).toHaveLength(0)
+		// The direct path builds its outcome from topology (`buildDirectOutcome`) and never calls `runQuery`, so
+		// NO discovery event fires — not `plan-found` (the originator's own discovery-loop event), not
+		// `query-received`, not `query-sent`. Consensus events still flow (the lift executes), proving the tee works.
+		expect(events.filter((event) => event.type === 'plan-found')).toHaveLength(0)
+		expect(events.filter((event) => event.type === 'query-received')).toHaveLength(0)
 		expect(events.length).toBeGreaterThan(0) // the tee itself works (consensus events flowed)
 	})
 
-	it('repeatShare = 0 ⇒ every payment runs real discovery: `query-sent` events present, all counted one-off', async () => {
+	it('repeatShare = 0 ⇒ every payment runs real discovery: `plan-found` events present, all counted one-off', async () => {
 		const events: TraceEvent[] = []
 		const source = pairSource({ a: workerProps({ repeatShare: fixed(0) }), b: CREDIT })
 		const records = await collect(tradingScenario(source, { periods: 2, seed: 1 }), 0, (event) => events.push(event))
@@ -154,7 +158,13 @@ describe('runTradingRun — repeat vs one-off', () => {
 			expect(record.metrics.paymentsOneOff).toBe(1)
 			expect(record.metrics.paymentsRepeat).toBe(0)
 		}
-		expect(events.filter((event) => event.type === 'query-sent').length).toBeGreaterThan(0)
+		// The one-off path runs real discovery (`runQuery`), which the direct/repeat path never does. In THIS
+		// 2-entity network the payee is the payer's SOLE neighbour, so the originator peer-matches it in round 0
+		// and never fans a `query-sent` out over a hop — but it still emits `plan-found` (the originator's own
+		// discovery-loop event). That is the honest discriminator here: `plan-found` present ⇒ discovery ran;
+		// `query-sent` stays 0 because there is no intermediate hop to query (it only fires on multi-hop fan-out).
+		expect(events.filter((event) => event.type === 'plan-found').length).toBeGreaterThan(0)
+		expect(events.filter((event) => event.type === 'query-sent')).toHaveLength(0)
 	})
 })
 
