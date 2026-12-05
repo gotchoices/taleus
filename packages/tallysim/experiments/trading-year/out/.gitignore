@@ -1,0 +1,3 @@
+# The out-of-band showcase run tees its progress to out/showcase.run.log (regenerate-showcase.sh).
+# Ignore it so a multi-hour run log never lands in this byte-pinned artifacts directory.
+*.run.log
