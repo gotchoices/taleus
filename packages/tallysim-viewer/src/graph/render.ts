@@ -938,6 +938,10 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 			const frame = padFrameForLegend({ cx: 0.5, cy: 0.5, hx: 0.5, hy: 0.5 }, 1, sigma.getDimensions(), legendBox ?? { width: 0, height: 0 })
 			void camera.animate(frame, { duration: CAMERA_ANIMATE_DURATION })
 		},
+		// NOTE: unlike fit()/fitToNodes(), this does not take a legendBox and so does not pad for the legend
+		// panel (legend-fit.ts) — left as plain camera.reset() since "fit AND clear rotation" was out of this
+		// ticket's scope. If the legend ever overlaps the mount-time framing this resets to, thread a legendBox
+		// through the same way fit() does.
 		reset(): void {
 			void camera.reset({ duration: CAMERA_ANIMATE_DURATION })
 		},
