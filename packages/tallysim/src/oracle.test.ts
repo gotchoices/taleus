@@ -223,6 +223,19 @@ describe('Oracle.clearingLoop — distinct-tally clearing loops', () => {
 		expect(o.clearingLoop(0, 1, 3)).toEqual({ exists: true, shortestLength: 3 }) // skips it, finds the loop
 	})
 
+	it('finds a length-4 loop as the shortest when the only shorter option is a same-tally bounce', () => {
+		// O(0)↔M(1) is a single bidirectional tally (a length-2 bounce, rejected). The only genuine
+		// distinct-tally loop is the 4-cycle O→A(2)→B(3)→C(4)→O; no shorter distinct loop exists, so the DFS
+		// must skip the short bounce and still reach depth 4. (Pins the ≥4 depth the brute sweep only hits
+		// incidentally.)
+		const o = Oracle.fromNetwork(
+			net(5, [edge(0, 1, 10, 10), edge(0, 2, 10), edge(2, 3, 10), edge(3, 4, 10), edge(4, 0, 10)]),
+		)
+		expect(o.selfPayment(0, 1, 4)).toEqual({ exists: true, shortestLength: 2 }) // bounce short-circuits
+		expect(o.clearingLoop(0, 1, 3)).toEqual({ exists: false }) // 4-cycle out of reach at depth 3
+		expect(o.clearingLoop(0, 1, 4)).toEqual({ exists: true, shortestLength: 4 })
+	})
+
 	it('returns no loop for a dead-end or isolated node without throwing', () => {
 		const o = Oracle.fromNetwork(net(3, [edge(0, 1, 10)])) // 0→1 only; no way back, node 2 isolated
 		expect(o.clearingLoop(0, 1, 5)).toEqual({ exists: false })
