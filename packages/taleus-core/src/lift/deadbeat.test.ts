@@ -257,4 +257,236 @@ describe('deadbeat finalise — real consensus, a member silent after promising'
 		expect(net.clock.pendingTimers).toBe(0)
 		expect(net.deliveryErrors).toEqual([])
 	})
+
+	it('linear A—B—C—D, both interior nodes B and C silent: the outer tallies finalise but the tally shared between the two silent nodes stays pending (containment)', async () => {
+		// The two-silent extension of the linear acceptance test above (maps to consensus.test.ts record-availability).
+		// A and D are the voters AND the contact points, so their commits exchange directly around silent B,C and
+		// reach 2 of 2; B, C receive no commit → pending. A issues L_AB (capability b: A finalises its OWN carried
+		// pledge via the ensure-pledged fold). C issues L_CD — its pledge rode C's promise to D before C fell silent,
+		// so D writes silent C's carried pledge (capability a). B issues L_BC, but BOTH partners of that one tally are
+		// silent, so no cooperating evidence-holder ever writes it: the graph-level version of the unit assertion
+		// "a partner holding no carried pledge cannot settle". The harm is pinned to exactly that one tally.
+		const graph: NetworkGraph<WireTerms> = {
+			nodes: ['A', 'B', 'C', 'D'],
+			links: [
+				{ id: 'ab', node1: 'A', node2: 'B', intents: { L: WIRE } },
+				{ id: 'bc', node1: 'B', node2: 'C', intents: { L: WIRE } },
+				{ id: 'cd', node1: 'C', node2: 'D', intents: { L: WIRE } },
+			],
+		}
+		const strandAB = new InMemoryTally('cid-ab', 'ab')
+		const strandBC = new InMemoryTally('cid-bc', 'bc')
+		const strandCD = new InMemoryTally('cid-cd', 'cd')
+		const ownedAB = ownedEdge('L_AB', strandAB, 300n)
+		const ownedBC = ownedEdge('L_BC', strandBC, 500n)
+		const ownedCD = ownedEdge('L_CD', strandCD, 700n)
+		const signerA = identity().signer
+		const signerB = identity().signer
+		const signerC = identity().signer
+		const pledgesByNode: Record<string, WirePledge[]> = {
+			A: [encodeWirePledge(buildPledgeRow(ownedAB, signerA))], // A issues L_AB → rides A's promise; A finalises its OWN (capability b)
+			B: [encodeWirePledge(buildPledgeRow(ownedBC, signerB))], // B issues L_BC → present in the record, but both (B,C) partners are silent
+			C: [encodeWirePledge(buildPledgeRow(ownedCD, signerC))], // C issues L_CD → rode C's promise to D before C fell silent; D finalises it (capability a)
+			D: [],
+		}
+		const net = new InMemoryNetwork<WireTerms, TrxPayload>({
+			graph,
+			clock: new VirtualClock(),
+			baseSeed: 1,
+			invertTerms: (t) => t,
+			signerFor: signerFactory(),
+			verifier: VERIFIER,
+			resourceFor: resourceCarrying(pledgesByNode),
+			silentAfterPromise: (n) => n === 'B' || n === 'C',
+		})
+
+		const sessionCode = generate(600_000, { now: net.clock.now(), random: new SeededRandom(13) })
+		const recordEdges: RecordEdge[] = [
+			recordEdgeFor('L_AB', strandAB, 300n, sessionCode),
+			recordEdgeFor('L_BC', strandBC, 500n, sessionCode),
+			recordEdgeFor('L_CD', strandCD, 700n, sessionCode),
+		]
+		const members: LiftMemberSpec[] = [
+			{ name: 'A', roles: [PART, VOTER], physical: true },
+			{ name: 'B', roles: [PART] },
+			{ name: 'C', roles: [PART] },
+			{ name: 'D', roles: [PART, VOTER], physical: true },
+		]
+		const { record } = net.buildLift({ members, route: ['A', 'B', 'C', 'D'], payload: { edges: recordEdges }, sessionCode })
+		const tx = record.transactionCode
+
+		await net.consensusNode('A').start(record)
+		await net.clock.runUntilIdle()
+
+		// A + D (physical voters) exchange commits directly around silent B,C → 2/2; B,C receive no commit → pending.
+		expect(await outcomes(net, ['A', 'B', 'C', 'D'], tx)).toEqual(['commit', 'pending', 'pending', 'commit'])
+
+		const servedA = await net.consensusNode('A').serveRecord(tx)
+		const servedD = await net.consensusNode('D').serveRecord(tx)
+		expect(servedA).toBeDefined()
+		expect(servedD).toBeDefined()
+
+		// A finalises its own (A,B) tally (capability b); D finalises (C,D) from silent C's carried pledge (capability a).
+		const rAB = await applyResolution({ sessionCode, transactionCode: tx, edges: servedA!.payload.edges, decision: 'commit', evidence: servedA! }, [ownedAB], new Map(), POLICY, noop)
+		const rCD = await applyResolution({ sessionCode, transactionCode: tx, edges: servedD!.payload.edges, decision: 'commit', evidence: servedD! }, [ownedCD], new Map(), POLICY, noop)
+		expect(rAB.edges[0].applied).toBe('finalized')
+		expect(rCD.edges[0].applied).toBe('finalized')
+		expect(strandAB.settledBalance()).toBe(300n)
+		expect(strandCD.settledBalance()).toBe(700n)
+
+		// Containment: the one tally BETWEEN the two silent nodes has no cooperating holder → never applied, stays 0.
+		expect(strandBC.settledBalance()).toBe(0n)
+		// ...yet its evidence is present: the L_BC edge still rides the served record. So (B,C) pends purely for want of
+		// a cooperating writer — a MISSING HOLDER, not missing evidence (the distinction containment turns on).
+		expect(servedA!.payload.edges.map((e) => e.liftId)).toContain('L_BC')
+
+		expect(net.clock.pendingTimers).toBe(0)
+		expect(net.deliveryErrors).toEqual([])
+	})
+
+	it('linear O—V—R—F with no contact points, R refuses to relay: F is cut off and its tally cannot finalise, while the reachable tallies do', async () => {
+		// The NEGATIVE contrast to the acceptance test's physical voters (mirror of consensus.test.ts:1486 "the same
+		// chain without contact points … stays pending even after a pull"). V is the sole voter; it votes commit and
+		// pushes to O and R directly over the links. R RECEIVES that commit (refuseRelay blocks only what R would
+		// SEND), so R settles commit — but R forwards nothing onward, and with no contact point anywhere, F (whose
+		// only peer is the refuser R, which serves no pull) has no path to a voter and stays pending. The tally BEYOND
+		// the refuser (R,F) therefore cannot settle; the reachable tallies (O,V) and (V,R) finalise via cooperating V.
+		const graph: NetworkGraph<WireTerms> = {
+			nodes: ['O', 'V', 'R', 'F'],
+			links: [
+				{ id: 'ov', node1: 'O', node2: 'V', intents: { L: WIRE } },
+				{ id: 'vr', node1: 'V', node2: 'R', intents: { L: WIRE } },
+				{ id: 'rf', node1: 'R', node2: 'F', intents: { L: WIRE } },
+			],
+		}
+		const strandOV = new InMemoryTally('cid-ov', 'ov')
+		const strandVR = new InMemoryTally('cid-vr', 'vr')
+		const strandRF = new InMemoryTally('cid-rf', 'rf')
+		const ownedOV = ownedEdge('L_OV', strandOV, 300n)
+		const ownedVR = ownedEdge('L_VR', strandVR, 500n)
+		const ownedRF = ownedEdge('L_RF', strandRF, 700n)
+		const signerO = identity().signer
+		const signerV = identity().signer
+		const signerR = identity().signer
+		const pledgesByNode: Record<string, WirePledge[]> = {
+			O: [encodeWirePledge(buildPledgeRow(ownedOV, signerO))], // O issues L_OV → V finalises it from O's carried pledge (capability a)
+			V: [encodeWirePledge(buildPledgeRow(ownedVR, signerV))], // V issues L_VR → V finalises its OWN (capability b)
+			R: [encodeWirePledge(buildPledgeRow(ownedRF, signerR))], // R issues L_RF → but (R,F) is beyond the refuser; no cooperating holder reaches it
+			F: [],
+		}
+		const net = new InMemoryNetwork<WireTerms, TrxPayload>({
+			graph,
+			clock: new VirtualClock(),
+			baseSeed: 1,
+			invertTerms: (t) => t,
+			signerFor: signerFactory(),
+			verifier: VERIFIER,
+			resourceFor: resourceCarrying(pledgesByNode),
+			refuseRelay: (n) => n === 'R',
+			recoveryGiveupMs: 60_000, // F's recovery loop abandons quickly so the virtual clock drains (no non-terminating heap)
+		})
+
+		const sessionCode = generate(600_000, { now: net.clock.now(), random: new SeededRandom(17) })
+		const recordEdges: RecordEdge[] = [
+			recordEdgeFor('L_OV', strandOV, 300n, sessionCode),
+			recordEdgeFor('L_VR', strandVR, 500n, sessionCode),
+			recordEdgeFor('L_RF', strandRF, 700n, sessionCode),
+		]
+		const members: LiftMemberSpec[] = [
+			{ name: 'O', roles: [PART] },
+			{ name: 'V', roles: [PART, VOTER] },
+			{ name: 'R', roles: [PART] },
+			{ name: 'F', roles: [PART] },
+		]
+		const { record } = net.buildLift({ members, route: ['O', 'V', 'R', 'F'], payload: { edges: recordEdges }, sessionCode })
+		const tx = record.transactionCode
+
+		await net.consensusNode('O').start(record)
+		await net.clock.runUntilIdle()
+
+		// V (sole voter) commits; O and R receive its commit directly over the links; F, behind the refuser with no
+		// contact point, never gets it and cannot pull around R → pending.
+		expect(await outcomes(net, ['O', 'V', 'R', 'F'], tx)).toEqual(['commit', 'commit', 'commit', 'pending'])
+
+		// F cannot finalise (R,F): even after a pull its only reachable peer is the refuser R (which serves nothing),
+		// so it reaches no verified majority and stays pending (mirrors consensus.test.ts:1509).
+		expect(await net.consensusNode('F').fetchOutcome(tx)).toBe('pending')
+
+		const servedV = await net.consensusNode('V').serveRecord(tx)
+		expect(servedV).toBeDefined()
+
+		// The reachable tallies finalise via cooperating V: (O,V) from O's carried pledge (capability a), (V,R) from
+		// V's own carried pledge (capability b).
+		const rOV = await applyResolution({ sessionCode, transactionCode: tx, edges: servedV!.payload.edges, decision: 'commit', evidence: servedV! }, [ownedOV], new Map(), POLICY, noop)
+		const rVR = await applyResolution({ sessionCode, transactionCode: tx, edges: servedV!.payload.edges, decision: 'commit', evidence: servedV! }, [ownedVR], new Map(), POLICY, noop)
+		expect(rOV.edges[0].applied).toBe('finalized')
+		expect(rVR.edges[0].applied).toBe('finalized')
+		expect(strandOV.settledBalance()).toBe(300n)
+		expect(strandVR.settledBalance()).toBe(500n)
+
+		// The tally beyond the refuser never settles — no cooperating holder reached it.
+		expect(strandRF.settledBalance()).toBe(0n)
+
+		expect(net.clock.pendingTimers).toBe(0)
+		expect(net.deliveryErrors).toEqual([])
+	})
+
+	it('voter-only referee reached only by its contact point: it delivers its majority vote and the cooperating partners finalise', async () => {
+		// One tally A—B plus a voter-only referee Ref that rides NO tally link and is reached purely by its physical
+		// dial (the proven referee shape, network.ts reachablePeers: every physical member is reachable regardless of
+		// links). Built through a plain buildLift spec (no discovery) so it stays in this file's idiom. Ref is the sole
+		// voter → a majority of one. A seeds the lift; the promise phase reaches Ref over its dial; Ref votes commit and
+		// pushes it to physical A; A commits and relays the commit to B over the ab link; a cooperating partner then
+		// finalises (A,B) from the served record, whose evidence carries Ref's lone commit. A is physical so Ref's vote
+		// can return to it. (Design decision: Ref rides no link — if the promise phase failed to reach it through
+		// buildLift, the documented fallback was one extraLink to A; it was NOT needed, see the review handoff.)
+		const graph: NetworkGraph<WireTerms> = {
+			nodes: ['A', 'B', 'Ref'],
+			links: [{ id: 'ab', node1: 'A', node2: 'B', intents: { L: WIRE } }],
+		}
+		const strandAB = new InMemoryTally('cid-ab', 'ab')
+		const ownedAB = ownedEdge('L_AB', strandAB, 300n)
+		const signerA = identity().signer
+		const pledgesByNode: Record<string, WirePledge[]> = {
+			A: [encodeWirePledge(buildPledgeRow(ownedAB, signerA))], // A issues L_AB → A finalises its OWN carried pledge (capability b)
+			B: [],
+			Ref: [], // voter-only referee: issues no edge, rides no link
+		}
+		const net = new InMemoryNetwork<WireTerms, TrxPayload>({
+			graph,
+			clock: new VirtualClock(),
+			baseSeed: 1,
+			invertTerms: (t) => t,
+			signerFor: signerFactory(),
+			verifier: VERIFIER,
+			resourceFor: resourceCarrying(pledgesByNode),
+		})
+
+		const sessionCode = generate(600_000, { now: net.clock.now(), random: new SeededRandom(19) })
+		const recordEdges: RecordEdge[] = [recordEdgeFor('L_AB', strandAB, 300n, sessionCode)]
+		const members: LiftMemberSpec[] = [
+			{ name: 'A', roles: [PART], physical: true },
+			{ name: 'B', roles: [PART] },
+			{ name: 'Ref', roles: [VOTER], physical: true }, // reached ONLY by its dial: not on the route, in no extraLinks
+		]
+		const { record } = net.buildLift({ members, route: ['A', 'B'], payload: { edges: recordEdges }, sessionCode })
+		const tx = record.transactionCode
+
+		await net.consensusNode('A').start(record)
+		await net.clock.runUntilIdle()
+
+		// The referee's lone commit (a majority of one) carries the whole route: A, B, Ref all commit.
+		expect(await outcomes(net, ['A', 'B', 'Ref'], tx)).toEqual(['commit', 'commit', 'commit'])
+
+		const servedA = await net.consensusNode('A').serveRecord(tx)
+		expect(servedA).toBeDefined()
+
+		// A finalises (A,B) from the served record, whose evidence carries Ref's lone commit (verifyVoterMajority ok).
+		const rAB = await applyResolution({ sessionCode, transactionCode: tx, edges: servedA!.payload.edges, decision: 'commit', evidence: servedA! }, [ownedAB], new Map(), POLICY, noop)
+		expect(rAB.edges[0].applied).toBe('finalized')
+		expect(strandAB.settledBalance()).toBe(300n)
+
+		expect(net.clock.pendingTimers).toBe(0)
+		expect(net.deliveryErrors).toEqual([])
+	})
 })
