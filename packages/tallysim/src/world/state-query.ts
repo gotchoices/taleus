@@ -19,6 +19,7 @@ import { analyzeLift, type ConsensusLiftMetrics } from '../sim/consensus-metrics
 import type { QueryOutcome } from '../sim/harness.js'
 import type { TallyStore } from '../sim/entity.js'
 import { analyzeQuery, type ProtocolQueryResult } from '../sim/protocol-metrics.js'
+import type { TraceLiftEntry } from '../sim/trace-format.js'
 
 /** One tally an entity is party to, as the shared tally record shows it. */
 export interface EntityTallyView {
@@ -88,6 +89,12 @@ export interface PaymentAnswer {
 	outcome?: 'commit' | 'void' | 'pending'
 	/** The void/pending reason, once `proceed` ran and the lift did not commit. */
 	reason?: string
+	/**
+	 * The settled lift's trace-header entry (transaction code, route, tally path, member keys), once `proceed` ran —
+	 * the same entry `save trace` writes into the header's `lifts`. A live client needs it to place the lift's
+	 * consensus events (the viewer binds its settlement animation to it), since events carry member keys only.
+	 */
+	lift?: TraceLiftEntry
 	/**
 	 * Set when a re-run after a fault injection could no longer settle the caller's chosen plan index (e.g. the
 	 * fault shrank the plan set below that index), so the attempt is unsettled with a clear reason rather than
@@ -172,6 +179,7 @@ export function queryPayment(
 	chosenPlanIndex: number | undefined,
 	trace: readonly TraceEvent[],
 	settleError?: string,
+	liftEntry?: TraceLiftEntry,
 ): PaymentAnswer {
 	if (attempt === undefined) {
 		return { what: 'payment', active: false, found: false }
@@ -197,6 +205,9 @@ export function queryPayment(
 		if (reason !== undefined) {
 			answer.reason = reason
 		}
+	}
+	if (liftEntry !== undefined) {
+		answer.lift = liftEntry
 	}
 	if (settleError !== undefined) {
 		answer.settleError = settleError

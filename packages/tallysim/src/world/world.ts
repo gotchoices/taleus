@@ -57,7 +57,7 @@ import { capabilitiesForFaults, scenarioRefusal } from './capability.js'
 import type { Command, CommandLogEntry, CommandResult, FaultKind, FaultTarget, Issuer, WorldSnapshot } from './command.js'
 import { type Fault, type FaultWiring, installFaults, isTallyTargetedKind, mergeFaultWiring } from './fault.js'
 import { summarizePlans } from './plans.js'
-import { queryEntity, queryMetrics, queryNetwork, queryPayment, type QueryAnswer, queryTally } from './state-query.js'
+import { queryEntity, queryMetrics, queryNetwork, queryPayment, type PaymentAnswer, type QueryAnswer, queryTally } from './state-query.js'
 
 /** The single run seed: the World drives one attempt, so the net is generated exactly from the command's `seed`. */
 const RUN_SEED = 0
@@ -202,7 +202,7 @@ export class World {
 		return {
 			network: this.network !== undefined ? networkToSerialized(this.network) : undefined,
 			faults: this.faults.map((fault) => ({ id: fault.id, target: fault.target, kind: fault.kind, fromTime: fault.fromTime })),
-			payment: queryPayment(this.payment, this.outcome, this.lift, this.chosenPlanIndex, this.trace, this.settleError),
+			payment: this.paymentAnswer(),
 			log: this.log(),
 		}
 	}
@@ -511,7 +511,7 @@ export class World {
 				return queryTally(this.store, this.network, id ?? -1)
 			}
 			case 'payment': {
-				return queryPayment(this.payment, this.outcome, this.lift, this.chosenPlanIndex, this.trace, this.settleError)
+				return this.paymentAnswer()
 			}
 			case 'metrics': {
 				return queryMetrics(this.trace, this.outcome, this.routeExists(), this.timing, this.lift)
@@ -576,6 +576,12 @@ export class World {
 			writer.sink(event)
 		}
 		return lines.join('\n')
+	}
+
+	/** The `query payment` answer (also the snapshot's `payment`), carrying the settled lift's header entry. */
+	private paymentAnswer(): PaymentAnswer {
+		const liftEntry = this.lift !== undefined ? this.liftEntry(this.lift) : undefined
+		return queryPayment(this.payment, this.outcome, this.lift, this.chosenPlanIndex, this.trace, this.settleError, liftEntry)
 	}
 
 	/** The header lift entry for a settled lift (mirrors `cli/trace.ts`'s `recordLift`). */

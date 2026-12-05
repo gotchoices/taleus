@@ -362,11 +362,11 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 	function buildHeader(code: string): TraceHeader {
 		const q = queryParams ?? { from: 0, to: 0, amount: 0, depth: 0 }
 		const queryEntry: TraceQueryEntry = { sessionCode: code, from: q.from, to: q.to, amount: q.amount, depth: q.depth }
-		// NOTE: the service `generate` carries no conditions/latency, so a live network emits events clustered near
-		// t = 0 and the discovery spread can animate near-instantly (unlike the latency-carrying bundled samples).
-		// Deferred: feat-tallysim-service-generate-conditions. Do not re-add fraction-based conditions client-side.
+		// The World gives every live run a constant base link latency (`world.ts`), so events spread over time like
+		// the bundled samples. Do not re-add fraction-based conditions client-side.
 		const scenario: SimScenario = { network: headerNetworkSource(), workload: nominalWorkload(q.amount, q.depth) }
-		return buildTraceHeader({ ...VIEWER_VERSIONS, scenario, runSeed: DEFAULT_RUN_SEED, queries: [queryEntry] })
+		const lifts = payment.lift !== undefined && payment.lift.sessionCode === code ? [payment.lift] : undefined
+		return buildTraceHeader({ ...VIEWER_VERSIONS, scenario, runSeed: DEFAULT_RUN_SEED, queries: [queryEntry], lifts })
 	}
 
 	/** Rebuild the found-route inputs from the latest plans + the startPayment from/to (needs both, order-independent). */
@@ -582,6 +582,18 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 		notify()
 	}
 
+	/**
+	 * Hand the settled lift's header entry (on the payment answer once `proceed` ran) to the streaming index, so the
+	 * replay binds its consensus events — without it the settlement (promised/committed/released edges, votes, the
+	 * Settle and Outcome steps) cannot be placed, since consensus events carry member keys only. The settle remount
+	 * (`controls.ts` `finishSettle`) fires on the same notify, after this has run.
+	 */
+	function bindSettledLift(answer: PaymentAnswer): void {
+		if (answer.lift !== undefined && index !== undefined && answer.lift.sessionCode === sessionCode) {
+			index.addLift(answer.lift)
+		}
+	}
+
 	/** Fold a `query` answer into derived state — network clears "awaiting network"; payment and metrics just set. */
 	function applyAnswer(result: AppliedResult): void {
 		const answer = result.answer
@@ -598,6 +610,7 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 		}
 		if (answer.what === 'payment') {
 			payment = answer
+			bindSettledLift(answer)
 			// A foreign `startPayment` left `queryParams` unset (the viewer never dispatched it, so it has no record of
 			// the payer/recipient). The payment answer now echoes from/to/amount/depth, so fold them in and rebuild the
 			// found-route inputs — route reconstruction + the header query entry then work for a foreign-driven run.

@@ -99,6 +99,12 @@ export interface TraceIndexBuilder extends TraceIndex {
 	add(event: TraceEvent): void
 	/** Append many events in one call. */
 	addAll(events: Iterable<TraceEvent>): void
+	/**
+	 * Record a lift settled after the index was created (the live case: discovery streams in first, the lift entry
+	 * arrives with the settled payment). Joins it like a header lift and adds it to `header.lifts`, so a reconstructed
+	 * trace carries it too. A lift whose `transactionCode` is already recorded is ignored.
+	 */
+	addLift(lift: TraceLiftEntry): void
 }
 
 /**
@@ -116,13 +122,17 @@ export function createTraceIndex(header: TraceHeader, network: Network): TraceIn
 	}
 	// Index the recorded lifts (absent on v1 / discovery-only v2) by both join keys: `sessionCode` ties a lift
 	// to its discovery session, `transactionCode` ties it to its own consensus events.
-	const headerLifts = header.lifts ?? []
+	const headerLifts: TraceLiftEntry[] = [...(header.lifts ?? [])]
 	const liftBySession = new Map<string, TraceLiftEntry>()
 	const liftByTransaction = new Map<string, TraceLiftEntry>()
-	for (const lift of headerLifts) {
+	function joinLift(lift: TraceLiftEntry): void {
 		liftBySession.set(lift.sessionCode, lift)
 		liftByTransaction.set(lift.transactionCode, lift)
 	}
+	for (const lift of headerLifts) {
+		joinLift(lift)
+	}
+	let currentHeader = header
 	const allEvents: TraceEvent[] = []
 	let minTime: number | undefined
 	let maxTime: number | undefined
@@ -145,17 +155,29 @@ export function createTraceIndex(header: TraceHeader, network: Network): TraceIn
 		}
 	}
 
+	function addLift(lift: TraceLiftEntry): void {
+		if (liftByTransaction.has(lift.transactionCode)) {
+			return
+		}
+		headerLifts.push(lift)
+		joinLift(lift)
+		currentHeader = { ...currentHeader, lifts: [...headerLifts] }
+	}
+
 	return {
-		header,
+		get header(): TraceHeader {
+			return currentHeader
+		},
 		network,
 		add,
+		addLift,
 		addAll(events: Iterable<TraceEvent>): void {
 			for (const event of events) {
 				add(event)
 			}
 		},
 		sessions(): readonly TraceQueryEntry[] {
-			return header.queries
+			return currentHeader.queries
 		},
 		queryFor(sessionCode: string): TraceQueryEntry | undefined {
 			return queryByCode.get(sessionCode)

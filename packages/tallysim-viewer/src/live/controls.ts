@@ -991,7 +991,8 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 			// Found, but the `listPlans` applied has not landed yet — stay in `searching` and let the next frame mount.
 			return
 		}
-		liveHost.mountReplay({ index, deanon, conditions, routeSource: state.routeSource, autoplay: false, faultController })
+		// Autoplay so a watcher sees the search spread (live runs carry real event times), as the settle mount does.
+		liveHost.mountReplay({ index, deanon, conditions, routeSource: state.routeSource, autoplay: true, faultController })
 		selectedPlanIndex = undefined
 		phase = 'paths'
 		mountedIndex = state.index
