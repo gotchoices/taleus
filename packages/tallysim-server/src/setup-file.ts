@@ -102,6 +102,10 @@ function mixProfileNames(population: Population): string[] {
 function resolveProfiles(population: Population, resolve: PopulationResolve): { profiles: Map<string, Profile>; problems: string[] } {
 	const profiles = new Map<string, Profile>()
 	const problems: string[] = []
+	// NOTE: the map is keyed by the mix name (which also names the file: profiles/<mixName>.json), not by the
+	// profile JSON's own `name` field. A file whose internal `name` disagrees with its filename resolves fine
+	// (every lookup is by mix name); the mismatch only surfaces in validateProfile's messages, which cite the
+	// file's `name`. If a future check wants filename/`name` agreement, add it here.
 	for (const name of mixProfileNames(population)) {
 		const abs = resolveWithinRoot(resolve.root, `profiles/${name}.json`)
 		let parsed: unknown

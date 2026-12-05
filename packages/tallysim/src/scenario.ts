@@ -57,6 +57,13 @@ export type NetworkSource =
  * **population** recipe clones its `population` one level (so `network.population.*` leaves are isolated) and
  * keeps the resolved `profiles` **by reference** (large, immutable, never a vary target). The one place this
  * three-way clone lives, so the oracle / discovery / consensus sweep runners share it.
+ *
+ * NOTE: the "profiles never a vary target" invariant is documented, not enforced. A population source is only
+ * ever installed through a single World `generate` today (never a sweep base), so nothing can reach it. If a
+ * population source ever becomes a sweep base, `validateSweep` (runner.ts / sim-runner.ts / consensus-runner.ts)
+ * guards only the `materialized` case; a `network.profiles.*` vary path would then mutate this by-reference
+ * object across cells. Extend that guard to allow only `workload.*`, `network.seed`, `network.population.*` for a
+ * population base at that point.
  */
 export function cloneNetworkSource(source: NetworkSource): NetworkSource {
 	if ('materialized' in source) {
