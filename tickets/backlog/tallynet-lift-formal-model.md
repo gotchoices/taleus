@@ -1,0 +1,67 @@
+description: Build a separate formal model of the lift protocol's settlement phase and prove, by exhaustive model checking, that a lift can only stay unresolved when a voter majority neither commits nor voids — then model secession by a cooperative minority (void or complete) and the end nodes' later obligation if the original lift commits.
+prereq:
+files: packages/tallynet/formal/ (new: lift.tla, lift.cfg, README.md), packages/tallynet/docs/design.md, tickets/backlog/feat-lift-timeout-release.md
+difficulty: hard
+----
+
+## Why
+
+`feat-lift-timeout-release` rests on a claim we have argued but not proven: the only way a lift can break
+(stay unresolved for an innocent party, or settle inconsistently) is a voter majority that refuses or is unable
+to either commit or void. Tests and the simulator sample executions; a model checker explores every
+interleaving of a small configuration. If the claim holds, the secession remedies can be designed on top of
+it with confidence. The engine is its own effort, separate from tallysim; the simulator UI may later
+visualise counterexample traces.
+
+## Tool
+
+**TLA+ with the TLC model checker** (Apalache as an optional second checker). It is built for exactly this:
+distributed-protocol safety and liveness under arbitrary message interleaving, loss and crash. It is
+widely used for consensus protocols, and its counterexamples are readable step traces.
+
+- SPIN/Promela would also fit (message channels, LTL), but expresses the voter-set and signature abstractions
+  less directly.
+- Coq (or TLAPS) gives proofs for all N but costs far more. Use it later, if at all, for one general lemma
+  (strict-majority exclusivity: a commit majority and a no-commit majority cannot both exist). That lemma is
+  short on paper, and the model checker covers the rest for small N.
+
+Dev-only tooling (Java); not part of `yarn test`. A `formal/README.md` gives the one command to run TLC.
+
+## What to model
+
+Abstract the settlement phase of tallynet design.md § Protocol design (promise, vote, settle, deadline void,
+record push/pull), at the level of messages and signed facts — no real cryptography: a signature is an
+unforgeable record of who signed what.
+
+- A circular route of N participants (N = 3..5), a voter set V (|V| = 3 or 5), deadline as a discrete event.
+- Each node is honest, crashed (stops at any point), or byzantine within limits: it may refuse, go silent,
+  equivocate. It cannot forge another's signature.
+- The network may delay, reorder, drop, or partition messages.
+- Each tally edge has a chit state: pending, committed, voided.
+
+## Properties
+
+1. **Atomicity (safety):** no reachable state has one edge committed and another voided.
+2. **Void safety:** a void is reached only via a pre-completion no-promise or a no-commit majority.
+3. **Breakage only by silent majority (liveness, under fairness):** if a strict majority of voters stays honest
+   and is eventually connected, every honest participant's chit eventually resolves. Equivalently, every
+   counterexample in which an honest chit stays pending forever has a voter majority that never votes.
+4. **Containment:** a byzantine node's misbehaviour leaves pending/one-sided state only on its own edges or
+   its direct partners' (design.md principle 5).
+
+## Phase 2: secession
+
+Add the repair actions from `feat-lift-timeout-release`: a contiguous innocent arc whose members (including its
+end nodes) unanimously agree to secede, then either void their internal edges by mutual supersession or
+complete via an abstract linear completion path from winner to loser. Check:
+
+- atomicity still holds for every edge the deadbeats can still affect;
+- if the original lift later commits, exactly the arc's two end nodes hold a one-sided imbalance, equal and
+  opposite, owed between them (their obligation to complete the healing lift);
+- no remote party (not a deadbeat, not a deadbeat's direct partner) is left worse off.
+
+## Done when
+
+TLC runs green on the stated configurations, with the configuration sizes and state counts recorded in
+`formal/README.md`. Any counterexample becomes a tallynet bug ticket. design.md § Protocol design cites the
+proven properties. `feat-lift-timeout-release` is updated with what phase 2 showed.

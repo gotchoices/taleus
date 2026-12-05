@@ -38,7 +38,8 @@ Settled with the developer (the spec's § Population, § Activity and § Running
 - **One unit of account** in the simulator for now; several later (`feat-tallysim-multi-denomination`).
 - **Profiles.** Start from a reasonable guess (informed by `sim-agent.md`); revisit if run outcomes look off.
 
-Still to settle in planning: the default relay margin; when a creditor calls a debt due (a per-entity term,
-e.g. after N periods over a threshold); the period length (a day?) and run length.
+Defaults (agreed): relay margin 0.1% of the amount moved, per-entity adjustable; a creditor calls a debt due
+when the balance has sat above 80% of the credit limit for 30 periods (per-entity term); period = one day;
+first run = one year, 500 entities, real entities if the CPU budget allows.
 
 Plugs into the "step the economy" seam left in `tallysim-runner` (the tail of the tallysim network-model tier).

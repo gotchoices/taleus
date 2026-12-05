@@ -1,5 +1,5 @@
 description: When a majority of a lift's voters never votes, the participants' conditional chits stay pending and their credit stays held. Accept this as the protocol's known limit, minimise it by voter choice, and record two partner-level remedies — a bilateral "unreserve" and the "repair lift" by which the innocent part of the route secedes. Low priority; promote when stuck lifts become a real problem.
-prereq: feat-schema-lift-chits
+prereq: feat-schema-lift-chits, tallynet-lift-formal-model
 files: packages/taleus-core/schema/draft1.qsql, packages/tallynet/docs/design.md, contracts/
 ----
 
@@ -72,6 +72,14 @@ deadbeats, which is exactly the containment principle (principle 5: a byzantine 
 direct partners, never remote parties). Either side can cure its remainder the same way, with a linear lift
 from its new winner to its new loser. If the deadbeats void instead, everything is already clean.
 
+**Secession by unanimous minority.** The innocent arc — including its two end nodes — secedes only by
+unanimous agreement of its members. Having seceded it may either **void** its part (the internal edges release
+by mutual supersession) or **complete** it (when a suitable linear completion path from winner to loser
+exists). Either way, the arc's two end nodes are now **responsible to each other**: if the original lift is
+later found to have committed, one of them owes the other, and the chain of tally contracts along the repair
+route binds them to complete the healing linear lift (or compensate by other means). The tally contract text
+must say so.
+
 **Several arcs.** Scattered deadbeats leave several innocent arcs; each repairs independently with its own
 repair lift.
 
@@ -85,6 +93,12 @@ repair lift.
 - When it may start: after the deadline plus the skew margin, as for unreserve.
 - Whether a repair route can usually be found (capacity in the right direction); the simulator can measure
   this.
+
+## Prove it first
+
+Before building either remedy, model the lift's breakage modes formally (`tallynet-lift-formal-model`): prove
+that the **only** way a lift can stay unresolved is a voter majority that neither commits nor voids, then model
+secession by a cooperative minority on top of that.
 
 ## Not urgent
 
