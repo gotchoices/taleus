@@ -499,6 +499,12 @@ describe('createServiceSession — follows a foreign (agent/cli) driver (9.48)',
 		expect(foreign.payment.chosenPlanIndex).toBe(viewer.payment.chosenPlanIndex)
 		expect(foreign.payment.outcome).toBe(viewer.payment.outcome)
 		expect(foreign.payment.outcome).toBe('commit')
+		// The recovered amount/depth (not just from/to) match the dispatched DIAMOND_PAYMENT — the adapter-side half of
+		// 9.71's fix (the form-sync half lives in controls.ts's reflectForeignPicks, which is DOM-only and untested here).
+		expect(foreign.payment.amount).toBe(viewer.payment.amount)
+		expect(foreign.payment.depth).toBe(viewer.payment.depth)
+		expect(foreign.payment.amount).toBe(10)
+		expect(foreign.payment.depth).toBe(4)
 		expect(foreign.plans.map(planShape)).toEqual(viewer.plans.map(planShape))
 		expect(foreign.sessionCode).toBeDefined()
 		const fCode = foreign.sessionCode as string

@@ -667,18 +667,35 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		readout.textContent = `payer ${from ?? '—'} → recipient ${to ?? '—'}`
 	}
 
+	/** Write `value` into `input` unless the user is actively editing it right now (has DOM focus). */
+	function setIfNotEditing(input: HTMLInputElement, value: string): void {
+		if (document.activeElement !== input) {
+			input.value = value
+		}
+	}
+
 	/**
-	 * Reflect a FOREIGN payment's recovered payer/recipient onto the graph marks + readout — the adapter recovers
-	 * `from`/`to` via its `query payment` after a foreign `startPayment`, so a following viewer sees who is paying
-	 * whom before any search events arrive. Reads the derived payment (not the form inputs, which a foreign driver
-	 * never set); leaves the form inputs alone (taking over is a New payment → fresh picks).
+	 * Reflect a FOREIGN payment's recovered payer/recipient/amount/depth onto the form inputs (the same
+	 * source-of-truth fields a hand-driven Search reads back via `readParams`/`readPicked`) plus the graph marks +
+	 * readout — the adapter recovers these via its `query { what: 'payment' }` after a foreign `startPayment` (or
+	 * echoes them straight off a snapshot), so a following viewer sees who is paying whom — and with what amount and
+	 * depth — before any search events arrive. Skips any field the user is actively editing ({@link setIfNotEditing}),
+	 * the same way a foreign generate must not clobber a form field mid-edit. The direct `.value =` writes fire no
+	 * `input`/`change` event (see `syncFormFromNetwork`'s doc), so this never trips `syncPicked`'s `invalidateAttempt`.
 	 */
 	function reflectForeignPicks(p: PaymentAnswer): void {
 		if (p.from === undefined || p.to === undefined) {
 			return
 		}
-		view?.setPicked(entityName(p.from), entityName(p.to))
-		readout.textContent = `payer ${p.from} → recipient ${p.to}`
+		setIfNotEditing(fromInput, String(p.from))
+		setIfNotEditing(toInput, String(p.to))
+		if (p.amount !== undefined) {
+			setIfNotEditing(amountField.input, String(p.amount))
+		}
+		if (p.depth !== undefined) {
+			setIfNotEditing(depthField.input, String(p.depth))
+		}
+		reflectPicks()
 	}
 
 	/** A payment-field edit (pick or amount/depth): reflect, reset any in-flight/finished attempt, refresh the UI. */
@@ -1034,10 +1051,12 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 			setStatus('Network ready. Pick a payer and a recipient, then Search.')
 		} else if (state.payment.outcome !== undefined) {
 			// A finished payment is in the snapshot — show its outcome (no trace/plans to animate).
+			reflectForeignPicks(state.payment)
 			phase = 'done'
 			setStatus('A payment already settled on this session.')
 		} else {
 			// A payment is running, driven by someone else — see the tripwire NOTE above.
+			reflectForeignPicks(state.payment)
 			phase = 'ready'
 			setStatus('A payment is already running (an agent is driving it); its events can’t be replayed here — start a New payment to drive one yourself.')
 		}
