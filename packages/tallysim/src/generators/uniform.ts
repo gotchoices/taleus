@@ -11,8 +11,10 @@
 import type { SeededRandom } from 'tallynet/testing'
 import { type Network } from '../model.js'
 import {
+	ENTITY_COUNT_PARAM,
 	type GeneratorParamsBase,
 	type Pair,
+	type ParamDoc,
 	materialize,
 	requireEntityCount,
 	rngFor,
@@ -24,6 +26,9 @@ export interface UniformParams extends GeneratorParamsBase {
 	/** Mean tallies per entity (`k`). `m = round(entityCount · k / 2)` edges are placed. Must be `>= 0`. */
 	meanDegree: number
 }
+
+/** `params` keys `uniform` needs, documenting {@link UniformParams} for a caller choosing knobs. */
+export const UNIFORM_PARAMS: ParamDoc[] = [ENTITY_COUNT_PARAM, { name: 'meanDegree', hint: 'number >= 0' }]
 
 /**
  * Generate a uniform (Erdős–Rényi style) network. `rng` defaults to a fresh {@link SeededRandom} seeded

@@ -292,11 +292,27 @@ export class World {
 		return { setup: { entityCount: network.entityCount, tallyCount: network.tallies.length } }
 	}
 
-	/** Start one payment attempt, discarding the prior attempt's trace, cursor, settlement and booked balances. */
+	/**
+	 * Start one payment attempt, discarding the prior attempt's trace, cursor, settlement and booked balances.
+	 * Fails cleanly (`ok:false`) with no network installed, or with `from`/the resolved `to` outside the
+	 * installed network's entity ids — otherwise the attempt would silently start with no route ever
+	 * discoverable, surfacing only later as `discover`'s unrelated "no payment to discover".
+	 */
 	private startPayment(command: Extract<Command, { cmd: 'startPayment' }>): Partial<CommandResult> {
+		if (this.network === undefined) {
+			return fail('no network to pay over (generate/load a network first)')
+		}
+		const { entityCount } = this.network
 		const shape: 'linear' | 'circular' = command.shape === 'circular' ? 'circular' : 'linear'
 		// A circular attempt routes as a cycle back to the origin, so the query target is the origin itself.
 		const to = shape === 'circular' ? command.from : command.to
+		const outOfRange = (id: number): boolean => !Number.isInteger(id) || id < 0 || id >= entityCount
+		if (outOfRange(command.from)) {
+			return fail(`from (${command.from}) is out of range: entity ids are 0..${entityCount - 1}`)
+		}
+		if (outOfRange(to)) {
+			return fail(`to (${to}) is out of range: entity ids are 0..${entityCount - 1}`)
+		}
 		this.payment = { from: command.from, to, amount: command.amount, depth: command.depth, shape }
 		this.resetHistory()
 		this.resetAttempt()

@@ -292,6 +292,25 @@ describe('World command set', () => {
 
 	// ── ok:false edge cases — never a throw across the command boundary ──────────────────────────────────────
 
+	it('fails startPayment with no network installed', async () => {
+		const world = new World(VERSIONS)
+		const result = await world.dispatch({ cmd: 'startPayment', from: 0, to: 1, amount: 10, depth: 4 }, 'agent')
+		expect(result.ok).toBe(false)
+		expect(result.error).toMatch(/no network/i)
+	})
+
+	it('fails startPayment with from or to outside the installed network\'s entity ids', async () => {
+		const world = await loaded(diamond()) // entityCount: 4, ids 0..3
+
+		const badFrom = await world.dispatch({ cmd: 'startPayment', from: 9, to: 3, amount: 10, depth: 4 }, 'agent')
+		expect(badFrom.ok).toBe(false)
+		expect(badFrom.error).toMatch(/out of range/i)
+
+		const badTo = await world.dispatch({ cmd: 'startPayment', from: 0, to: 9, amount: 10, depth: 4 }, 'agent')
+		expect(badTo.ok).toBe(false)
+		expect(badTo.error).toMatch(/out of range/i)
+	})
+
 	it('fails proceed before discover', async () => {
 		const world = await loaded(diamond())
 		await world.dispatch({ cmd: 'startPayment', from: 0, to: 3, amount: 10, depth: 4 }, 'agent')

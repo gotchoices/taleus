@@ -11,8 +11,10 @@
 import type { SeededRandom } from 'tallynet/testing'
 import { type Network } from '../model.js'
 import {
+	ENTITY_COUNT_PARAM,
 	type GeneratorParamsBase,
 	type Pair,
+	type ParamDoc,
 	materialize,
 	requireEntityCount,
 	rngFor,
@@ -28,6 +30,14 @@ export interface ClusteredParams extends GeneratorParamsBase {
 	/** Exact number of inter-community bridge tallies to add. Must be a non-negative integer. */
 	bridgeCount: number
 }
+
+/** `params` keys `clustered` needs, documenting {@link ClusteredParams} for a caller choosing knobs. */
+export const CLUSTERED_PARAMS: ParamDoc[] = [
+	ENTITY_COUNT_PARAM,
+	{ name: 'communityCount', hint: 'positive integer' },
+	{ name: 'meanIntraDegree', hint: 'number >= 0' },
+	{ name: 'bridgeCount', hint: 'non-negative integer' },
+]
 
 /** Split `0 .. n-1` into `c` contiguous blocks, as even as possible (earlier blocks take the remainder). */
 function partition(n: number, c: number): number[][] {

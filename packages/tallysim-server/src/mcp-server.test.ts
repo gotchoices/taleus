@@ -254,6 +254,42 @@ describe('MCP tool surface (in-memory)', () => {
 		expect(saved.saved?.metrics?.content).toBeDefined()
 	})
 
+	it('generate\'s tool description lists each generator\'s param names, so an agent need not discover them by trial and error', async () => {
+		const client = await connect(makeHost())
+		const { tools } = await client.listTools()
+		const generate = tools.find((tool) => tool.name === 'generate')
+		expect(generate?.description).toBeDefined()
+		const description = generate?.description ?? ''
+		// One representative required param per generator (entityCount is common to all, so not distinguishing).
+		expect(description).toMatch(/meanDegree/) // uniform
+		expect(description).toMatch(/edgesPerNode/) // scale-free
+		expect(description).toMatch(/communityCount/) // clustered
+		expect(description).toMatch(/meanIntraDegree/) // clustered
+		expect(description).toMatch(/bridgeCount/) // clustered
+		expect(description).toMatch(/neighbors/) // small-world
+		expect(description).toMatch(/rewireProbability/) // small-world
+	})
+
+	it('start_payment fails cleanly with no network installed', async () => {
+		const client = await connect(makeHost())
+		const result = (await call(client, 'start_payment', { from: 0, to: 1, amount: 10, depth: 4 })) as CommandResult
+		expect(result.ok).toBe(false)
+		expect(result.error).toMatch(/no network/i)
+	})
+
+	it('start_payment fails cleanly with from/to out of the installed network\'s entity range', async () => {
+		const client = await connect(makeHost())
+		await call(client, 'load', { network: diamond() }) // entityCount: 4, ids 0..3
+
+		const badFrom = (await call(client, 'start_payment', { from: 9, to: 3, amount: 10, depth: 4 })) as CommandResult
+		expect(badFrom.ok).toBe(false)
+		expect(badFrom.error).toMatch(/out of range/i)
+
+		const badTo = (await call(client, 'start_payment', { from: 0, to: 9, amount: 10, depth: 4 })) as CommandResult
+		expect(badTo.ok).toBe(false)
+		expect(badTo.error).toMatch(/out of range/i)
+	})
+
 	it('confines a load path to the server root: a ../ escape is a clean ok:false, not disk access', async () => {
 		const client = await connect(makeHost())
 		const escaped = (await call(client, 'load', { path: '../outside.json' })) as CommandResult

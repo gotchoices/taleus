@@ -20,7 +20,7 @@
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
-import type { CommandResult } from 'tallysim'
+import { GENERATOR_PARAMS, type CommandResult } from 'tallysim'
 import { z } from 'zod'
 import { capacityDistributionSchema, faultKindSchema, faultTargetSchema, serializedNetworkSchema } from './schemas.js'
 import { serverVersion } from './versions.js'
@@ -29,6 +29,17 @@ import type { WorldHost } from './world-host.js'
 /** Wrap a JSON-serialisable payload as a one-block text tool result (explicit return type so `type:'text'` stays literal). */
 function jsonResult(payload: unknown): CallToolResult {
 	return { content: [{ type: 'text', text: JSON.stringify(payload) }] }
+}
+
+/**
+ * Render each generator's required `params` keys (with their constraint) from {@link GENERATOR_PARAMS} — the
+ * generators' own source of truth — so the `generate` tool description can't drift from what the generators
+ * actually validate.
+ */
+function generatorParamsDescription(): string {
+	return Object.entries(GENERATOR_PARAMS)
+		.map(([id, params]) => `${id} needs ${params.map((p) => `${p.name} (${p.hint})`).join(', ')}`)
+		.join('; ')
 }
 
 /**
@@ -70,7 +81,8 @@ export function buildMcpServer(host: WorldHost, version: string = serverVersion(
 		{
 			description:
 				'Generate a network from a seeded generator and install it as the current world (discards any prior attempt). ' +
-				'params are the generator\'s numeric structural knobs (e.g. entityCount, meanDegree); capacity is the credit-limit/balance distribution. ' +
+				`params are the generator's numeric structural knobs, all required, no defaults: ${generatorParamsDescription()}. ` +
+				'capacity (the credit-limit/balance distribution) and seed are also required, with no default. ' +
 				'entity picks the participant: "real" (default) runs the taleus-core participant that can answer bad-actor faults; "fast" is a stand-in for large networks that refuses them.',
 			inputSchema: {
 				generator: z.string(),

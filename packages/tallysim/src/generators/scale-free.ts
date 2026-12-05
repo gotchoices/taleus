@@ -16,8 +16,10 @@
 import type { SeededRandom } from 'tallynet/testing'
 import { type Network } from '../model.js'
 import {
+	ENTITY_COUNT_PARAM,
 	type GeneratorParamsBase,
 	type Pair,
+	type ParamDoc,
 	materialize,
 	requireEntityCount,
 	rngFor,
@@ -29,6 +31,9 @@ export interface ScaleFreeParams extends GeneratorParamsBase {
 	/** Edges each new entity brings (`m`). Must be a positive integer. */
 	edgesPerNode: number
 }
+
+/** `params` keys `scale-free` needs, documenting {@link ScaleFreeParams} for a caller choosing knobs. */
+export const SCALE_FREE_PARAMS: ParamDoc[] = [ENTITY_COUNT_PARAM, { name: 'edgesPerNode', hint: 'positive integer' }]
 
 /** Pick `count` distinct ids from `bag` (which may contain repeats), each draw uniform over the bag. */
 function randomSubset(bag: number[], count: number, rng: SeededRandom): number[] {

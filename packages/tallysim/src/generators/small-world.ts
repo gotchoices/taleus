@@ -13,8 +13,10 @@
 import type { SeededRandom } from 'tallynet/testing'
 import { type Network } from '../model.js'
 import {
+	ENTITY_COUNT_PARAM,
 	type GeneratorParamsBase,
 	type Pair,
+	type ParamDoc,
 	materialize,
 	requireEntityCount,
 	rngFor,
@@ -28,6 +30,13 @@ export interface SmallWorldParams extends GeneratorParamsBase {
 	/** Rewiring probability (`β`), in `[0, 1]`. */
 	rewireProbability: number
 }
+
+/** `params` keys `small-world` needs, documenting {@link SmallWorldParams} for a caller choosing knobs. */
+export const SMALL_WORLD_PARAMS: ParamDoc[] = [
+	ENTITY_COUNT_PARAM,
+	{ name: 'neighbors', hint: 'even integer, 0 <= k < entityCount' },
+	{ name: 'rewireProbability', hint: 'number in [0, 1]' },
+]
 
 /** Canonical undirected-edge key (lower id first) for duplicate detection. */
 function edgeKey(a: number, b: number): string {

@@ -34,6 +34,20 @@ export function requireEntityCount(entityCount: number): void {
 }
 
 /**
+ * One generator `params` key, documented for a caller choosing knobs without reading the generator's source
+ * (e.g. the `generate` MCP tool's description). Every generator param is required — there are no defaults —
+ * so this carries only the name and the constraint, not a required/optional flag.
+ */
+export interface ParamDoc {
+	name: string
+	/** The constraint on this param's value, e.g. `'positive integer'`. */
+	hint: string
+}
+
+/** Doc for the `entityCount` param every generator shares via {@link GeneratorParamsBase}. */
+export const ENTITY_COUNT_PARAM: ParamDoc = { name: 'entityCount', hint: 'positive integer' }
+
+/**
  * Orientation rule (stock vs foil for one edge): draw a coin from `rng` — heads (`< 0.5`) makes `a` the
  * stock and `b` the foil, tails swaps them. Documented in `docs/design.md` § Generators. One `rng` draw.
  */
