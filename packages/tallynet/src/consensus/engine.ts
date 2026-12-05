@@ -13,7 +13,7 @@
  */
 
 import type { Clock } from '../clock.js'
-import type { Hasher, RandomSource, Signer, Verifier } from '../crypto.js'
+import type { RandomSource, Signer, Verifier } from '../crypto.js'
 import type { TraceSink } from '../trace.js'
 import type { SessionCodeValidators } from '../discovery/participant.js'
 import type { Address } from '../discovery/types.js'
@@ -48,8 +48,6 @@ export interface ConsensusNodeDeps<TTerms, TPayload> {
 	clock: Clock
 	/** CSPRNG the originator's `proceed` mints the self-expiring transaction code from. */
 	random: RandomSource
-	/** sha256, for the canonical digest. Defaults to `@noble/hashes`. */
-	hasher?: Hasher
 	/** Optional trace sink; wrapped so a throw can never break the engine. Default: no-op. */
 	trace?: TraceSink
 	/** Optional logger for refusals, rejections and push failures. Default: no-op. */
@@ -66,8 +64,6 @@ export interface ConsensusNodeDeps<TTerms, TPayload> {
 	recoveryMaxMs?: number
 	/** How long past the deadline the recovery loop polls before abandoning (ms). Per-node; default applies when omitted. */
 	recoveryGiveupMs?: number
-	/** Cap on unverified commits held per voter in the side pool before the overflow drops. Per-node; default applies when omitted. */
-	maxPendingCommitsPerVoter?: number
 	/**
 	 * Ceiling a lift's TTL clamps to (originator `proceed`) and the max transaction-code lifetime this node
 	 * accepts on an inbound record — one option read in both places. Per-node; default applies when omitted.
@@ -98,7 +94,6 @@ export class ConsensusNode<TTerms, TPayload> {
 			nonceToLinkId: deps.nonceToLinkId,
 			clock: deps.clock,
 			random: deps.random,
-			hasher: deps.hasher,
 			trace: deps.trace,
 			log: deps.log,
 			sessionCodes: deps.sessionCodes,
@@ -107,7 +102,6 @@ export class ConsensusNode<TTerms, TPayload> {
 			recoveryBaseMs: deps.recoveryBaseMs,
 			recoveryMaxMs: deps.recoveryMaxMs,
 			recoveryGiveupMs: deps.recoveryGiveupMs,
-			maxPendingCommitsPerVoter: deps.maxPendingCommitsPerVoter,
 			maxTtlMs: deps.maxTtlMs,
 		})
 	}

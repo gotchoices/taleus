@@ -162,12 +162,6 @@ export interface InMemoryNetworkConfig<TTerms, TPayload> {
 	/** How long past the deadline the recovery loop polls before abandoning (ms), shared by every node. Default when omitted. */
 	recoveryGiveupMs?: number
 	/**
-	 * Per-node cap on unverified commits held **per voter** in the side pool (the junk-commit-flood defence).
-	 * `(nodeId) => cap`, or omit for every node's default. A node for which the factory returns `undefined`
-	 * also takes the default. Mirrors {@link resourceFor}'s per-node shape.
-	 */
-	maxPendingCommitsPerVoterFor?: (nodeId: string) => number | undefined
-	/**
 	 * Per-node cap on equivocation-proof faces retained **per signer** (built into that node's `MemoryTrxStore`).
 	 * `(nodeId) => cap`, or omit for every node's default; `undefined` from the factory means the default too.
 	 */
@@ -418,7 +412,6 @@ export class InMemoryNetwork<TTerms, TPayload> {
 			nonceToLinkId,
 			clock: this.clock,
 			random: this.randomByName.get(name)!,
-			hasher: this.hasher,
 			trace: config.trace,
 			log: config.consensusLog ? config.consensusLog(name) : undefined,
 			sessionCodes: config.sessionCodes,
@@ -427,7 +420,6 @@ export class InMemoryNetwork<TTerms, TPayload> {
 			recoveryBaseMs: config.recoveryBaseMs,
 			recoveryMaxMs: config.recoveryMaxMs,
 			recoveryGiveupMs: config.recoveryGiveupMs,
-			maxPendingCommitsPerVoter: config.maxPendingCommitsPerVoterFor?.(name),
 			maxTtlMs: config.maxTtlMsFor?.(name),
 		})
 	}

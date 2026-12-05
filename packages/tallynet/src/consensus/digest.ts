@@ -53,10 +53,9 @@
  * ── What the preimage NO LONGER binds (the forced consequences of db-recomputability) ──────────────
  *   - **The promise set is gone.** A tally database cannot hold the promise set, so a db-recomputable
  *     digest cannot include it. Every face — `C` included — now binds the same stable core and no promise
- *     set. Consequence: a `C` verifies the instant it arrives (as an `NC` already did). Settlement still
- *     needs a *majority* of the voter set, so no single early `C` settles anything (containment holds —
- *     docs/design.md principle 5). This is a deliberate consensus simplification, carried through the
- *     participant's `mergeCommit` (the side pool is now inert).
+ *     set. Consequence: a `C` verifies and is counted the instant it arrives (as an `NC` already did).
+ *     Settlement still needs a *majority* of the voter set, so no single early `C` settles anything
+ *     (containment holds — docs/design.md principle 5). This is a deliberate consensus simplification.
  *   - **`payload` is not bound here.** Its settlement terms ride `linksRoot` (which the Taleus layer
  *     computes over them), so the opaque payload itself is never hashed. The payload-encodability guard
  *     that used to be a side effect of hashing `payload` moved to the participant's `CoreEncodable` rule.

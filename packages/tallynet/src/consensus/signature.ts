@@ -15,7 +15,7 @@
  */
 
 import { bytesToBase64url, base64urlToBytes } from '../base64url.js'
-import type { Hasher, Signer, Verifier } from '../crypto.js'
+import type { Signer, Verifier } from '../crypto.js'
 import { recordDigest } from './digest.js'
 import type { Signature, SignatureType, TrxRecord } from './types.js'
 
@@ -23,14 +23,13 @@ import type { Signature, SignatureType, TrxRecord } from './types.js'
  * Produce a signature of `kind` over `record`, from `signer`'s key. Every face (`P`/`NP`/`C`/`NC`) binds
  * the same immutable core (see {@link recordDigest}) and no signature set, so a commit no longer depends
  * on the promise set — it verifies the instant it arrives. The opaque `attachment` is the caller's to add
- * afterward — it is never signed, so it is never set here. `hasher` is kept in the signature for callers
- * (the participant threads `this.hasher` at many sites), but is unused: the framing hash is the plugin's.
+ * afterward — it is never signed, so it is never set here. Takes no hasher: the framing hash is the
+ * plugin's own, non-injectable, so nothing a caller passes could influence the signed bytes.
  */
 export async function signRecord<TTerms, TPayload>(
 	signer: Signer,
 	kind: SignatureType,
 	record: TrxRecord<TTerms, TPayload>,
-	_hasher?: Hasher,
 ): Promise<Signature> {
 	const preimage = recordDigest(kind, record)
 	const value = bytesToBase64url(await signer.sign(preimage))
@@ -43,13 +42,12 @@ export async function signRecord<TTerms, TPayload>(
  * `C` included — verifies the same whether or not the promise set is complete. Decodes the base64url key
  * and value, and awaits the verifier. Returns `false` — never throws — for a non-canonical base64url
  * key/value or a verifier rejection; `Verifier` already guarantees it never throws on malformed bytes.
- * `hasher` is kept for call-site symmetry but is unused (the framing hash is the plugin's).
+ * Takes no hasher: the framing hash is the plugin's own, non-injectable (see {@link recordDigest}).
  */
 export async function verifySignature<TTerms, TPayload>(
 	verifier: Verifier,
 	signature: Signature,
 	record: TrxRecord<TTerms, TPayload>,
-	_hasher?: Hasher,
 ): Promise<boolean> {
 	const preimage = recordDigest(signature.type, record)
 	let publicKey: Uint8Array

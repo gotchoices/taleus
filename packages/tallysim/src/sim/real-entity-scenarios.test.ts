@@ -35,7 +35,6 @@
  */
 
 import type { TraceEvent } from 'tallynet'
-import { MAX_PENDING_COMMITS_PER_VOTER } from 'tallynet'
 import { FORMAT_VERSION, cloneNetwork, type Network, type Tally } from '../model.js'
 import { bookCommittedLift } from './consensus-runner.js'
 import { runLiftForOutcome, type LiftResult, type RunLiftOptions } from './consensus-harness.js'
@@ -315,7 +314,7 @@ describe('real entity — hostile actors cannot move the real store beyond a dir
 		const settled = await run.sim.net.consensusNode('0').serveRecord(tx)
 		const genuineC = settled!.commits.find((commit) => commit.address === voterKey)
 		expect(genuineC).toBeDefined()
-		const junk = junkCommits(genuineC!, MAX_PENDING_COMMITS_PER_VOTER + 1)
+		const junk = junkCommits(genuineC!, 5)
 		await run.sim.net.consensusNode('0').update({ ...settled!, commits: [...settled!.commits, ...junk] })
 		await run.sim.net.clock.runUntilIdle()
 

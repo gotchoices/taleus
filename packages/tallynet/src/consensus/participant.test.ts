@@ -107,7 +107,7 @@ function corrupt(signature: Signature): Signature {
 	return { ...signature, value: bytesToBase64url(bytes) }
 }
 
-/** Flip the low bit of value byte `index` — distinct `index`es yield distinct garbage values (for the pool cap). */
+/** Flip the low bit of value byte `index` — distinct `index`es yield distinct garbage values (several at once). */
 function corruptAt(signature: Signature, index: number): Signature {
 	const bytes = base64urlToBytes(signature.value)
 	bytes[index % bytes.length] ^= 0x01
@@ -282,7 +282,6 @@ interface HarnessOpts {
 	recoveryBaseMs?: number
 	recoveryMaxMs?: number
 	recoveryGiveupMs?: number
-	maxPendingCommitsPerVoter?: number
 	maxTtlMs?: number
 }
 
@@ -320,7 +319,6 @@ function harness(opts: HarnessOpts): Harness {
 		recoveryBaseMs: opts.recoveryBaseMs,
 		recoveryMaxMs: opts.recoveryMaxMs,
 		recoveryGiveupMs: opts.recoveryGiveupMs,
-		maxPendingCommitsPerVoter: opts.maxPendingCommitsPerVoter,
 		maxTtlMs: opts.maxTtlMs,
 	})
 	return { participant, store, clock, events, logs, pushes }
@@ -771,15 +769,14 @@ describe('TrxParticipant — commit phase and settlement', () => {
 		const r2Commit = await sign(r2, 'C', base) // post-cutover a C binds the immutable core, never the promise set
 
 		const resource = makeResource()
-		const { participant, store, events } = harness({ self: r1, resource: resource.resource })
+		const { participant, events } = harness({ self: r1, resource: resource.resource })
 
 		// Delivery 1: r2's commit arrives before bob has promised. Post record-digest-cutover a C binds no
-		// promise set, so it VERIFIES and is promoted into `commits` the instant it arrives (the side pool is
-		// inert — nothing is ever pooled). It still cannot settle: the promise phase is incomplete, so r1 does
-		// not vote and `getRecordState` gates the commit-phase branch behind a complete promise set.
+		// promise set, so it VERIFIES and is promoted into `commits` the instant it arrives. It still cannot
+		// settle: the promise phase is incomplete, so r1 does not vote and `getRecordState` gates the
+		// commit-phase branch behind a complete promise set.
 		const afterFirst = await participant.update({ ...base, promises: [aliceP], commits: [r2Commit] })
-		expect(afterFirst.commits).toHaveLength(1) // verified + promoted on arrival, not pooled
-		expect(await store.getPendingCommits(base.transactionCode)).toEqual([]) // pool inert — never filled
+		expect(afterFirst.commits).toHaveLength(1) // verified + promoted on arrival
 		expect(rejectReasons(events)).toEqual([])
 		expect(eventsOfType(events, 'settled')).toEqual([]) // promise phase incomplete → no settlement yet
 		expect(resource.releaseSuccesses).toEqual([]) // r1 does not vote until the promise phase completes
@@ -1031,10 +1028,10 @@ describe('TrxParticipant — equivocation (a voter signs both faces)', () => {
 	})
 })
 
-describe('TrxParticipant — commit-phase side pool (forged-commit-shadows-vote)', () => {
-	// A 2-participant, 1-voter lift. A relay observes the merge so the pool→drain transition is visible
-	// without the observer itself promising or voting. With a SOLE voter, a silenced vote would leave the
-	// route at `pending` (no majority) — so a `commit` outcome proves the genuine vote survived.
+describe('TrxParticipant — forged commit never shadows the genuine vote (verify-first)', () => {
+	// A 2-participant, 1-voter lift. A relay observes the merge without itself promising or voting. With a
+	// SOLE voter, a silenced vote would leave the route at `pending` (no majority) — so a `commit` outcome
+	// proves the genuine vote survived the earlier garbage.
 	function lift(alice: Party, bob: Party, ref: Party): TrxRecord<TTerms, TPayload> {
 		const members = [member(alice, [MemberTypes.participant]), member(bob, [MemberTypes.participant]), member(ref, [MemberTypes.voter])]
 		return makeRecord(members, { n1: link(alice, bob) })
@@ -1050,13 +1047,12 @@ describe('TrxParticipant — commit-phase side pool (forged-commit-shadows-vote)
 		const genuineC = await sign(ref, 'C', base) // post-cutover a C binds the immutable core, not the promise set
 		const garbage = corrupt(genuineC) // same signer + face, non-verifying value
 
-		const { participant, store, events } = harness({ self: makeParty() }) // a relay observes the merge
+		const { participant, events } = harness({ self: makeParty() }) // a relay observes the merge
 
 		// Post record-digest-cutover a C binds no promise set, so it is VERIFIED the instant it arrives — a
-		// garbage C fails verification and is dropped `forged` on arrival (never pooled, never in `commits`).
+		// garbage C fails verification and is dropped `forged` on arrival (never in `commits`).
 		const afterGarbage = await participant.update({ ...base, promises: [], commits: [garbage] })
 		expect(afterGarbage.commits).toEqual([])
-		expect(await store.getPendingCommits(base.transactionCode)).toEqual([]) // pool inert — never filled
 		expect(rejectReasons(events)).toContain('forged') // dropped on arrival, not held for a later verdict
 
 		// Promises complete and the genuine vote arrives: it counts; the earlier garbage never collided with it.
@@ -1065,13 +1061,12 @@ describe('TrxParticipant — commit-phase side pool (forged-commit-shadows-vote)
 		expect(await participant.outcome(base.transactionCode)).toBe('commit') // sole voter → strict majority
 		expect(rejectReasons(events)).not.toContain('changed') // never collided with the genuine vote
 		expect(rejectReasons(events)).not.toContain('equivocation')
-		expect(await store.getPendingCommits(base.transactionCode)).toEqual([]) // pool stays empty
 	})
 
 	it('a garbage opposite-face (NC) commit is rejected forged on arrival and never collides with the genuine C', async () => {
-		// A void (`NC`) binds only the immutable core (digest.ts), so it is verified the instant it arrives —
-		// never pooled. A forged NC therefore fails verification on arrival and is dropped `forged`; it never
-		// reaches the pool nor occupies the voter's slot, so the genuine C later stands.
+		// A void (`NC`) binds only the immutable core (digest.ts), so it is verified the instant it arrives. A
+		// forged NC therefore fails verification on arrival and is dropped `forged`; it never occupies the
+		// voter's slot, so the genuine C later stands.
 		const alice = makeParty()
 		const bob = makeParty()
 		const ref = makeParty()
@@ -1082,10 +1077,9 @@ describe('TrxParticipant — commit-phase side pool (forged-commit-shadows-vote)
 		const genuineC = await sign(ref, 'C', complete)
 		const garbageNC = corrupt(await sign(ref, 'NC', complete))
 
-		const { participant, store, events } = harness({ self: makeParty() })
+		const { participant, events } = harness({ self: makeParty() })
 		await participant.update({ ...base, promises: [], commits: [garbageNC] })
-		expect(await store.getPendingCommits(base.transactionCode)).toEqual([]) // an NC verifies on arrival → never pooled
-		expect(rejectReasons(events)).toContain('forged') // the forged NC, dropped on arrival (not on drain)
+		expect(rejectReasons(events)).toContain('forged') // the forged NC, dropped on arrival
 
 		const settled = await participant.update({ ...base, promises: [aliceP, bobP], commits: [genuineC] })
 		expect(settled.commits).toEqual([genuineC])
@@ -1093,7 +1087,7 @@ describe('TrxParticipant — commit-phase side pool (forged-commit-shadows-vote)
 		expect(rejectReasons(events)).not.toContain('equivocation')
 	})
 
-	it('many garbage commits are each dropped forged on arrival (the pool never fills), and a later genuine vote still counts', async () => {
+	it('many garbage commits are each dropped forged on arrival, and a later genuine vote still counts', async () => {
 		const alice = makeParty()
 		const bob = makeParty()
 		const ref = makeParty()
@@ -1102,49 +1096,23 @@ describe('TrxParticipant — commit-phase side pool (forged-commit-shadows-vote)
 		const bobP = await sign(bob, 'P', base)
 		const genuineC = await sign(ref, 'C', base)
 		// Several DISTINCT garbage commits for the one voter — post-cutover each is verified on arrival, so all
-		// fail and drop `forged`; nothing is pooled (the `pool-full` reject reason is now unreachable).
+		// fail and drop `forged`; none occupies the voter's slot.
 		const garbage = Array.from({ length: 5 }, (_, i) => corruptAt(genuineC, i))
 
-		const { participant, store, events } = harness({ self: makeParty() })
+		const { participant, events } = harness({ self: makeParty() })
 		await participant.update({ ...base, promises: [], commits: garbage })
-		expect(await store.getPendingCommits(base.transactionCode)).toEqual([]) // pool inert — never filled
 		expect(rejectReasons(events)).toContain('forged') // every garbage C dropped on arrival
-		expect(rejectReasons(events)).not.toContain('pool-full') // the cap is unreachable; nothing ever pools
 
 		const settled = await participant.update({ ...base, promises: [aliceP, bobP], commits: [genuineC] })
 		expect(settled.commits).toEqual([genuineC]) // the garbage never locked out the real vote
 		expect(await participant.outcome(base.transactionCode)).toBe('commit')
 	})
 
-	it('the maxPendingCommitsPerVoter option is now inert: a C verifies on arrival, so the pool never fills regardless of the cap', async () => {
-		// Pre-cutover this option capped the side pool; post-cutover a C binds no promise set and verifies on
-		// arrival, so nothing is ever pooled. The option is still accepted (store-shape stability) but has no
-		// effect — proven here by lowering it to 2 and showing the pool stays empty under many garbage C's.
-		const alice = makeParty()
-		const bob = makeParty()
-		const ref = makeParty()
-		const base = lift(alice, bob, ref)
-		const aliceP = await sign(alice, 'P', base)
-		const bobP = await sign(bob, 'P', base)
-		const genuineC = await sign(ref, 'C', base)
-		const garbage = Array.from({ length: 5 }, (_, i) => corruptAt(genuineC, i))
-
-		const { participant, store, events } = harness({ self: makeParty(), maxPendingCommitsPerVoter: 2 })
-		await participant.update({ ...base, promises: [], commits: garbage })
-		expect(await store.getPendingCommits(base.transactionCode)).toEqual([]) // never pools, even at a low cap
-		expect(rejectReasons(events)).not.toContain('pool-full')
-		expect(rejectReasons(events)).toContain('forged')
-
-		const settled = await participant.update({ ...base, promises: [aliceP, bobP], commits: [genuineC] })
-		expect(settled.commits).toEqual([genuineC])
-		expect(await participant.outcome(base.transactionCode)).toBe('commit')
-	})
-
-	it('a genuine equivocation: both faces promote on arrival, nothing pools, and the voter is excluded from the tally', async () => {
+	it('a genuine equivocation: both faces promote on arrival, and the voter is excluded from the tally', async () => {
 		// An equivocating voter sends both faces. Post record-digest-cutover BOTH a C and an NC bind only the
-		// immutable core, so each is verified and promoted the instant it arrives (never pooled). Under the
-		// 'neither' default both faces are kept as proof (no `equivocation` reject); the voter now holds both
-		// faces, so it is excluded from the tally and the sole-voter route reads `pending` (no counted vote).
+		// immutable core, so each is verified and promoted the instant it arrives. Under the 'neither' default
+		// both faces are kept as proof (no `equivocation` reject); the voter now holds both faces, so it is
+		// excluded from the tally and the sole-voter route reads `pending` (no counted vote).
 		const alice = makeParty()
 		const bob = makeParty()
 		const ref = makeParty()
@@ -1154,10 +1122,9 @@ describe('TrxParticipant — commit-phase side pool (forged-commit-shadows-vote)
 		const refCommit = await sign(ref, 'C', base)
 		const refVoid = await sign(ref, 'NC', base)
 
-		const { participant, store, events } = harness({ self: makeParty() })
-		// Both faces delivered together with a complete promise set: each promotes on arrival; nothing pools.
+		const { participant, events } = harness({ self: makeParty() })
+		// Both faces delivered together with a complete promise set: each promotes on arrival.
 		await participant.update({ ...base, promises: [aliceP, bobP], commits: [refCommit, refVoid] })
-		expect(await store.getPendingCommits(base.transactionCode)).toEqual([]) // pool inert — never filled
 		expect(rejectReasons(events)).not.toContain('equivocation')
 		expect(await participant.equivocationProof(base.transactionCode, ref.key)).toHaveLength(2) // both faces kept as proof
 		expect(await participant.outcome(base.transactionCode)).toBe('pending') // the equivocator is excluded → no counted vote

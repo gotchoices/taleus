@@ -37,7 +37,7 @@ import { makeNonce } from '../nonce.js'
 import { expiresAt, generate } from '../session-code.js'
 import type { TraceEvent } from '../trace.js'
 import { signRecord } from '../consensus/signature.js'
-import { DEFAULT_TTL, MAX_PENDING_COMMITS_PER_VOTER } from '../consensus/participant.js'
+import { DEFAULT_TTL } from '../consensus/participant.js'
 import type { ResourceContext, TrxParticipantResource } from '../consensus/resource.js'
 import type { Signature, TrxRecord } from '../consensus/types.js'
 import { DEFAULT_CONSENSUS_METHOD, MemberTypes, type DependentMember, type Link, type MemberType, type Plan, type Target, type UniQuery } from '../discovery/types.js'
@@ -182,8 +182,6 @@ interface NetOpts {
 	silentAfterPromise?: (nodeId: string) => boolean
 	/** How long past expiry the recovery loop polls before abandoning (ms). Small values keep a stall test fast. */
 	recoveryGiveupMs?: number
-	/** Per-node cap on unverified commits pooled per voter (the junk-commit-flood defence); omit for the default. */
-	maxPendingCommitsPerVoterFor?: (nodeId: string) => number | undefined
 	/** Per-node cap on equivocation-proof faces retained per signer (built into that node's store); omit for the default. */
 	maxProofFacesPerSignerFor?: (nodeId: string) => number | undefined
 	/** Per-node lift-TTL ceiling: the value that node's `proceed` clamps to AND its inbound-code ceiling; omit for the default. */
@@ -211,7 +209,6 @@ function makeNet(opts: NetOpts): {
 		refuseRelay: opts.refuseRelay,
 		silentAfterPromise: opts.silentAfterPromise,
 		recoveryGiveupMs: opts.recoveryGiveupMs,
-		maxPendingCommitsPerVoterFor: opts.maxPendingCommitsPerVoterFor,
 		maxProofFacesPerSignerFor: opts.maxProofFacesPerSignerFor,
 		maxTtlMsFor: opts.maxTtlMsFor,
 		trace: (event) => traces.push(event),
@@ -681,10 +678,10 @@ describe('consensus end to end — a forged or early commit cannot shadow a genu
 		expect(net.deliveryErrors).toEqual([])
 	})
 
-	it('a garbage opposite-face NC injected before the promises is rejected forged on arrival (never pooled)', async () => {
-		// A void (`NC`) binds only the immutable core (see digest.ts), so it is verified the instant it arrives —
-		// never pooled. A forged (corrupted) NC therefore fails verification on arrival and is dropped `forged`;
-		// it never reaches the side pool, so it can neither collide with nor shadow the genuine C that follows.
+	it('a garbage opposite-face NC injected before the promises is rejected forged on arrival', async () => {
+		// A void (`NC`) binds only the immutable core (see digest.ts), so it is verified the instant it arrives.
+		// A forged (corrupted) NC therefore fails verification on arrival and is dropped `forged`; it never
+		// occupies the voter's slot, so it can neither collide with nor shadow the genuine C that follows.
 		const { net, traces } = makeNet({ graph, seed })
 		const { record, transactionCode: tx } = net.buildLift({ members, route: ['A', 'B'], payload: PAYLOAD })
 		const complete = await completeOf(record)
@@ -692,7 +689,6 @@ describe('consensus end to end — a forged or early commit cannot shadow a genu
 		const garbageNC = corrupt(await signRecord(makeSigner(seed, 'R'), 'NC', complete))
 
 		await net.consensusNode('X').update({ ...record, promises: [], commits: [garbageNC] })
-		expect(await net.consensusStoreOf('X').getPendingCommits(tx)).toEqual([]) // the forged NC verified on arrival → never pooled
 		await net.consensusNode('X').update({ ...complete, commits: [genuineC] })
 		await net.clock.runUntilIdle()
 
@@ -761,23 +757,21 @@ describe('consensus end to end — a forged or early commit cannot shadow a genu
 	})
 
 	it('many forged pre-promise commits all drop forged on arrival; the genuine vote still counts', async () => {
-		// The retired side pool had a per-voter cap (`pool-full`); post-cutover a `C` verifies on arrival and
-		// nothing is ever pooled, so the cap is unreachable. Deliver MORE distinct garbage commits than the old
-		// cap would have held — every one now fails verification on arrival and drops `forged` (never pooled,
-		// never `pool-full`), and the genuine vote still settles once the promises complete.
+		// Post-cutover a `C` verifies on arrival, so a forged commit never occupies the voter's slot. Deliver a
+		// flood of distinct garbage commits for the one voter — every one fails verification on arrival and
+		// drops `forged`, and the genuine vote still settles once the promises complete.
 		const { net, traces } = makeNet({ graph, seed })
 		const { record, transactionCode: tx } = net.buildLift({ members, route: ['A', 'B'], payload: PAYLOAD })
 		const complete = await completeOf(record)
 		const genuineC = await signRecord(makeSigner(seed, 'R'), 'C', complete)
-		// More than the retired pool cap would have held, all DISTINCT (distinct byte flips) for the one voter.
-		const garbage = Array.from({ length: MAX_PENDING_COMMITS_PER_VOTER + 1 }, (_, i) => corruptAt(genuineC, i))
+		// A flood of DISTINCT garbage commits (distinct byte flips) for the one voter.
+		const garbage = Array.from({ length: 5 }, (_, i) => corruptAt(genuineC, i))
 
 		await net.consensusNode('X').update({ ...record, promises: [], commits: garbage })
 		await net.consensusNode('X').update({ ...complete, commits: [genuineC] })
 		await net.clock.runUntilIdle()
 
 		expect(rejectReasons(traces)).toContain('forged') // every garbage commit failed verification on arrival
-		expect(rejectReasons(traces)).not.toContain('pool-full') // the pool is retired — nothing is ever pooled
 		expect(await net.consensusNode('X').outcome(tx)).toBe('commit') // the forged flood did not lock out the real vote
 		expect(net.deliveryErrors).toEqual([])
 	})

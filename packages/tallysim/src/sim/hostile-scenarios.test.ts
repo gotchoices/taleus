@@ -24,7 +24,7 @@
  * records (the sim mints both genuine faces) rather than produced by a node that natively double-signs.
  */
 
-import { DEFAULT_CONSENSUS_METHOD, MemberTypes, type ConsensusMethod, type MemberType, type TraceEvent, type TrxRecord, MAX_PENDING_COMMITS_PER_VOTER } from 'tallynet'
+import { DEFAULT_CONSENSUS_METHOD, MemberTypes, type ConsensusMethod, type MemberType, type TraceEvent, type TrxRecord } from 'tallynet'
 import { FORMAT_VERSION, type Network, type Tally, cloneNetwork } from '../model.js'
 import { runLiftForOutcome } from './consensus-harness.js'
 import { makeSimResources } from './consensus-resource.js'
@@ -189,15 +189,13 @@ describe('hostile actors — a junk-commit flood all drops forged on arrival and
 		})
 		const comp = await complete(record, ['0', '1', '2'])
 		const genuineC = await signAs(IDENTITY_SEED, '2', 'C', comp)
-		const junk = junkCommits(genuineC, MAX_PENDING_COMMITS_PER_VOTER + 1) // more than the retired cap would have held, all distinct
+		const junk = junkCommits(genuineC, 5) // a flood of distinct garbage commits for the one voter
 
 		// Delivery 1 (pre-promise): post record-digest-cutover a commit binds no promise set, so it VERIFIES on
-		// arrival — every junk commit fails verification at once and drops `forged`. Nothing is ever pooled, and
-		// the retired `pool-full` cap is unreachable. The observer is a non-member, so it never casts a promise.
+		// arrival — every junk commit fails verification at once and drops `forged`, so none occupies the voter's
+		// slot. The observer is a non-member, so it never casts a promise.
 		await sim.net.consensusNode('3').update({ ...record, promises: [], commits: junk })
-		expect(await sim.net.consensusStoreOf('3').getPendingCommits(tx)).toEqual([]) // nothing pooled
 		expect(rejectReasons(events)).toContain('forged')
-		expect(rejectReasons(events)).not.toContain('pool-full')
 
 		// Delivery 2 (completing): the promise set fills and the genuine vote verifies and counts — the junk flood
 		// never locked out the real vote.

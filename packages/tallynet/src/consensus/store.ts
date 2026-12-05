@@ -50,25 +50,11 @@ export interface TrxStore<TTerms, TPayload> {
 	 * equivocator's `NC` arrives; keeping that second face would otherwise re-classify its computed outcome.
 	 */
 	getReleaseDecision(transactionCode: string): Promise<'commit' | 'void' | undefined>
-	/**
-	 * The pending-commit **side pool** for `transactionCode`: commit-phase signatures that arrived before
-	 * the promise phase was complete and so could not yet be verified. They are held out-of-band here —
-	 * never merged into the record's counted `commits` set, never pushed, never digested — until the
-	 * promise set completes and each is verified and promoted (or dropped). Returns `[]` if none.
-	 *
-	 * This is the fix for the forged-commit-shadows-vote defect: an unverified commit must not occupy a
-	 * voter's slot in the authoritative set, where it could block that voter's genuine vote. See
-	 * `participant.ts` (`mergeCommit`, and the drain in `validateAndMerge` for a peer's completing promise /
-	 * in `drainPendingFromStore` for our own) and docs/design.md § Protocol design (Consensus).
-	 */
-	getPendingCommits(transactionCode: string): Promise<Signature[]>
-	/** Persist the pending-commit side pool for `transactionCode` (replacing any prior pool). */
-	savePendingCommits(transactionCode: string, commits: Signature[]): Promise<void>
 
 	/**
 	 * The **equivocation proof store** for `transactionCode`: the distinct signed faces retained from a
-	 * signer caught contradicting itself (both `C` and `NC`, or both `P` and `NP`). This is side state,
-	 * exactly like the pending-commit pool: it is **never** merged into the authoritative `promises` /
+	 * signer caught contradicting itself (both `C` and `NC`, or both `P` and `NP`). This is side state: it
+	 * is **never** merged into the authoritative `promises` /
 	 * `commits` sets, never pushed, never digested. Settlement is wholly unchanged by it. A signer appears
 	 * here only once a second, contradicting face from it has *verified*; at that point BOTH the first
 	 * (authoritative) face and the contradicting one are retained as evidence. Returns the faces for one
@@ -122,10 +108,6 @@ export class MemoryTrxStore<TTerms, TPayload> implements TrxStore<TTerms, TPaylo
 	private readonly peerRecords = new Map<string, TrxRecord<TTerms, TPayload>>()
 	/** transactionCode → the finalized release decision (`'commit'`/`'void'`); presence IS the release-once flag. */
 	private readonly released = new Map<string, 'commit' | 'void'>()
-	// NOTE: like every map here, this is never pruned — a committed/voted lift drains its pool to empty, but
-	// an NP-voided lift (promise phase never completes) leaves its pre-promise pool undrained. Bounded and
-	// tiny in memory; when durable-store cleanup of terminal transactions lands, prune this alongside records.
-	private readonly pendingCommits = new Map<string, Signature[]>()
 	// Equivocation proof: transactionCode -> signerKey -> retained faces. Side state, capped per signer; never
 	// merged, pushed, or digested. Pruned alongside records when terminal-transaction cleanup lands.
 	private readonly proofs = new Map<string, Map<string, Signature[]>>()
@@ -175,17 +157,6 @@ export class MemoryTrxStore<TTerms, TPayload> implements TrxStore<TTerms, TPaylo
 
 	getReleaseDecision(transactionCode: string): Promise<'commit' | 'void' | undefined> {
 		return Promise.resolve(this.released.get(transactionCode))
-	}
-
-	getPendingCommits(transactionCode: string): Promise<Signature[]> {
-		// Return a fresh copy so the participant can splice/push its working pool without aliasing the
-		// stored array; the participant persists the final pool back via savePendingCommits.
-		return Promise.resolve([...(this.pendingCommits.get(transactionCode) ?? [])])
-	}
-
-	savePendingCommits(transactionCode: string, commits: Signature[]): Promise<void> {
-		this.pendingCommits.set(transactionCode, [...commits])
-		return Promise.resolve()
 	}
 
 	getProof(transactionCode: string, signerKey: string): Promise<Signature[]> {

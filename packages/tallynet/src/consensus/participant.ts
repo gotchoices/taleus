@@ -36,7 +36,7 @@
 
 import { bytesToBase64url } from '../base64url.js'
 import type { Clock, TimerHandle } from '../clock.js'
-import type { Hasher, RandomSource, Signer, Verifier } from '../crypto.js'
+import type { RandomSource, Signer, Verifier } from '../crypto.js'
 import { Rule, RuleSet, type RuleResponse } from '../rule.js'
 import { DEFAULT_MAX_TTL_MS, expiresAt, generate, isExpired, isValid } from '../session-code.js'
 import { noopTraceSink, safeTraceSink, type TraceBase, type TraceSink } from '../trace.js'
@@ -97,8 +97,6 @@ export interface TrxParticipantConfig<TTerms, TPayload> {
 	clock: Clock
 	/** CSPRNG the originator's `proceed` mints the self-expiring transaction code from. */
 	random: RandomSource
-	/** sha256, for the canonical digest. Defaults to `@noble/hashes`. */
-	hasher?: Hasher
 	/** Optional trace sink; wrapped so a throw can never break the engine. Default: no-op. */
 	trace?: TraceSink
 	/** Optional logger for refusals, rejections and push failures. Default: no-op. */
@@ -121,13 +119,6 @@ export interface TrxParticipantConfig<TTerms, TPayload> {
 	recoveryMaxMs?: number
 	/** How long past the deadline the recovery loop polls before abandoning (ms). Default {@link RECOVERY_GIVEUP_MS}. Per-node. */
 	recoveryGiveupMs?: number
-	/**
-	 * (INERT post record-digest-cutover.) Formerly the per-voter cap on unverified promise-phase-incomplete
-	 * commits held in the side pool before the overflow dropped as `pool-full`. A `C` now binds no promise set
-	 * and verifies on arrival, so nothing is ever pooled and this value is no longer read. Kept on the config
-	 * surface for shape stability; default {@link MAX_PENDING_COMMITS_PER_VOTER}.
-	 */
-	maxPendingCommitsPerVoter?: number
 	/**
 	 * Ceiling (ms past `now`) on a lift's TTL. Read in **two** places that must stay in step: `proceed`
 	 * clamps the transaction code it mints to this, and the new-record `TransactionCode` rule rejects an
@@ -181,7 +172,6 @@ export class TrxParticipant<TTerms, TPayload> {
 	private readonly nonceToLinkId: Record<string, string>
 	private readonly clock: Clock
 	private readonly random: RandomSource
-	private readonly hasher?: Hasher
 	private readonly traceSink: TraceSink
 	private readonly log: Logger
 	private readonly sessionCodes: SessionCodeValidators
@@ -210,7 +200,6 @@ export class TrxParticipant<TTerms, TPayload> {
 		this.nonceToLinkId = config.nonceToLinkId
 		this.clock = config.clock
 		this.random = config.random
-		this.hasher = config.hasher
 		this.traceSink = safeTraceSink(config.trace ?? noopTraceSink)
 		this.log = config.log ?? (() => {})
 		this.sessionCodes = config.sessionCodes ?? defaultSessionCodeValidators
@@ -221,8 +210,7 @@ export class TrxParticipant<TTerms, TPayload> {
 		this.recoveryGiveupMs = config.recoveryGiveupMs ?? RECOVERY_GIVEUP_MS
 		// NOTE: option ranges are unguarded (as the constants always were a host-trust concern, not protocol
 		// safety): maxTtlMs: 0 rejects every code. If a host ever misconfigures these from untrusted input,
-		// validate the ranges here. (`maxPendingCommitsPerVoter` is now inert — the side pool never fills —
-		// so it is no longer read here; see the retired `poolCommit` note below.)
+		// validate the ranges here.
 		this.maxTtlMs = config.maxTtlMs ?? DEFAULT_MAX_TTL_MS
 		this.newRecordRules = this.buildNewRecordRules()
 
@@ -484,21 +472,11 @@ export class TrxParticipant<TTerms, TPayload> {
 			await this.mergeSignature(merged, signature, 'promises')
 		}
 
-		// Commit-phase side pool: durable, keyed by transactionCode, never part of the wire record. Post
-		// record-digest-cutover it is INERT — a `C` now verifies on arrival, so nothing is ever pooled (see
-		// {@link mergeCommit}). The drain + load/save are kept as no-ops over an always-empty pool for
-		// store-shape stability; they cost one empty read per merge.
-		const pending = await this.store.getPendingCommits(merged.transactionCode)
-		const hadPending = pending.length > 0
-		await this.drainPendingCommits(merged, pending)
 		for (const signature of incoming.commits) {
-			await this.mergeSignature(merged, signature, 'commits', pending)
+			await this.mergeSignature(merged, signature, 'commits')
 		}
 
 		await this.store.saveRecord(merged)
-		if (pending.length > 0 || hadPending) {
-			await this.store.savePendingCommits(merged.transactionCode, pending)
-		}
 		if (fromAddress) {
 			// Prime the push skip-test with what the sender just gave us (ChipNet did the same, but with
 			// the raw incoming record — we save the merged copy instead, which is never stale): an unchanged
@@ -531,24 +509,24 @@ export class TrxParticipant<TTerms, TPayload> {
 	 * in the authoritative set (so every member converges — any `NP` voids the lift the same everywhere). Its
 	 * proof is retained under both rules; a *forged* opposite face is never kept and is always rejected.
 	 *
-	 * **Commit phase.** Commits route through {@link mergeCommit}, which verifies FIRST and only then runs the
+	 * **Commit phase.** Commits route through {@link promoteCommit}, which verifies FIRST and only then runs the
 	 * dedupe/equivocation check — dedupe-before-verify is exactly the forged-commit-shadows-vote hole (a garbage
-	 * commit would occupy a voter's slot and block the genuine vote). Post record-digest-cutover a commit binds
-	 * no promise set, so every face verifies the instant it arrives; the old side pool that held
-	 * not-yet-verifiable `C` faces is now inert (see {@link mergeCommit}). See docs/design.md § Protocol design
-	 * (Consensus).
+	 * commit would occupy a voter's slot and block the genuine vote). Every commit face binds the same immutable
+	 * core and no promise set (`digest.ts`), so it verifies the instant it arrives. See docs/design.md
+	 * § Protocol design (Consensus).
 	 */
 	private async mergeSignature(
 		merged: TrxRecord<TTerms, TPayload>,
 		signature: Signature,
 		bucket: 'promises' | 'commits',
-		pending?: Signature[],
 	): Promise<void> {
 		if (!this.checkMemberAndRole(merged, signature)) {
 			return
 		}
 		if (bucket === 'commits') {
-			return this.mergeCommit(merged, signature, pending ?? [])
+			// Verify-first routing (the forged-commit-shadows-vote fix): a commit is verified before it can
+			// occupy a voter's slot, so a garbage `C` can never shadow that voter's genuine vote.
+			return this.promoteCommit(merged, signature)
 		}
 
 		// Split the lookup by face: under the `'neither'` rule a signer may hold BOTH `P` and `NP` in the
@@ -573,7 +551,7 @@ export class TrxParticipant<TTerms, TPayload> {
 			return this.rejectSignature(merged, 'equivocation') // 'first-vote', OR a forged opposite face → first face stands
 		}
 		// A promise's preimage never depends on the promise set, so it verifies the same at any time.
-		if (!(await verifySignature(this.verifier, signature, merged, this.hasher))) {
+		if (!(await verifySignature(this.verifier, signature, merged))) {
 			return this.rejectSignature(merged, 'forged')
 		}
 		merged.promises = [...merged.promises, signature]
@@ -600,39 +578,23 @@ export class TrxParticipant<TTerms, TPayload> {
 	}
 
 	/**
-	 * Merge one incoming commit (membership + role already checked). The authoritative `commits` set holds
-	 * **only verified** signatures, so the `changed`/`equivocation` dedupe can never be triggered by — nor a
-	 * genuine vote shadowed by — an unverified one (the forged-commit-shadows-vote fix): verify now and, on
-	 * success, promote into the authoritative set with the dedupe/equivocation check ({@link promoteCommit});
-	 * a failure is `forged`.
-	 *
-	 * NOTE: post record-digest-cutover every face — `C` included — binds the same immutable core and NO
-	 * promise set (`digest.ts`), so a `C` verifies the instant it arrives, exactly as an `NC` already did.
-	 * Both faces therefore route straight to {@link promoteCommit}; the durable side pool (the retired
-	 * `poolCommit` / the now-no-op {@link drainPendingCommits}) is now INERT — never filled — and the
-	 * store-side pool methods are kept only for shape stability (the `pool-full` reject reason is
-	 * unreachable). A `C` that promotes before the
-	 * promise phase completes still cannot *settle*: `getRecordState` gates the `consensus` outcome behind
-	 * `promisePhaseComplete`, so no early `C` majority settles anything (containment holds).
-	 */
-	private async mergeCommit(merged: TrxRecord<TTerms, TPayload>, signature: Signature, _pending: Signature[]): Promise<void> {
-		return this.promoteCommit(merged, signature)
-	}
-
-	/**
-	 * Promote a commit into the authoritative `commits` set once it verifies against the complete promise
-	 * set. Verification runs **first**; only a verified commit reaches the dedupe/equivocation check, so an
-	 * unverified one can never occupy a voter's slot. A verification failure is `forged`; an identical
-	 * re-delivery is deduped silently; a different value for the same face is `changed` (the first face
-	 * stands). An opposite face (C&NC — equivocation) depends on the record's `equivocation` rule
+	 * Promote a commit into the authoritative `commits` set (membership + role already checked). Verification
+	 * runs **first**; only a verified commit reaches the dedupe/equivocation check, so an unverified one can
+	 * never occupy a voter's slot — the forged-commit-shadows-vote fix. A verification failure is `forged`; an
+	 * identical re-delivery is deduped silently; a different value for the same face is `changed` (the first
+	 * face stands). An opposite face (C&NC — equivocation) depends on the record's `equivocation` rule
 	 * ({@link equivocationRule}): under `'first-vote'` (legacy) the first verified face stands and the opposite
 	 * is rejected `equivocation`; under `'neither'` (default) BOTH faces are kept (the equivocator is then
-	 * excluded from both tallies at settlement, so every member converges). Proof is retained either way. Used
-	 * for both an incoming complete-phase commit and a pooled commit on drain.
+	 * excluded from both tallies at settlement, so every member converges). Proof is retained either way.
+	 *
+	 * Every commit face binds the same immutable core and NO promise set (`digest.ts`), so a `C` verifies and
+	 * promotes the instant it arrives, exactly as an `NC` already did. A `C` that promotes before the promise
+	 * phase completes still cannot *settle*: `getRecordState` gates the `consensus` outcome behind
+	 * `promisePhaseComplete`, so no early `C` majority settles anything (containment holds).
 	 */
 	private async promoteCommit(merged: TrxRecord<TTerms, TPayload>, signature: Signature): Promise<void> {
 		// Verify FIRST, so a forged opposite face is dropped as `forged` before any equivocation handling.
-		if (!(await verifySignature(this.verifier, signature, merged, this.hasher))) {
+		if (!(await verifySignature(this.verifier, signature, merged))) {
 			return this.rejectSignature(merged, 'forged')
 		}
 		// Split the lookup by face: under the `'neither'` rule a signer may hold BOTH `C` and `NC` in the
@@ -658,50 +620,6 @@ export class TrxParticipant<TTerms, TPayload> {
 		merged.commits = [...merged.commits, signature]
 	}
 
-	// NOTE: the former `poolCommit` (held an unverifiable promise-phase-incomplete `C` in the side pool, capped
-	// per signer at `maxPendingCommitsPerVoter`, overflow → `pool-full`) is RETIRED by the record-digest-cutover:
-	// a `C` now binds no promise set and verifies on arrival, so nothing is ever pooled (see `mergeCommit`). The
-	// `pool-full` reject reason is therefore unreachable, and the `maxPendingCommitsPerVoter` config option is now
-	// inert (kept on the config/engine surface for shape stability; the participant no longer reads it). The
-	// `MAX_PENDING_COMMITS_PER_VOTER` constant stays exported — tests still import it.
-
-	/**
-	 * Drain the pending-commit pool once the promise phase is complete: run each pooled commit through
-	 * {@link promoteCommit} (verify → promote or drop), in insertion order so the earliest genuine face of
-	 * a true equivocation is the one that stands. The pool is emptied in place — every entry is either
-	 * promoted into `merged.commits` or dropped (`forged`). A no-op while the promise phase is incomplete
-	 * or the pool is empty.
-	 */
-	private async drainPendingCommits(merged: TrxRecord<TTerms, TPayload>, pending: Signature[]): Promise<void> {
-		if (!this.promisePhaseComplete(merged) || pending.length === 0) {
-			return
-		}
-		const toDrain = pending.splice(0, pending.length) // empty the pool; each entry is promoted or dropped
-		for (const signature of toDrain) {
-			await this.promoteCommit(merged, signature)
-		}
-	}
-
-	/**
-	 * Drain the durable side pool against the store once the promise phase is complete: load it, promote or
-	 * drop each pooled commit ({@link drainPendingCommits}), and persist the emptied pool and the updated
-	 * record. A no-op while the promise phase is incomplete or the pool is empty. Called after we cast our
-	 * own promise — the only point our action can complete the phase; a peer's completing promise is drained
-	 * inline in {@link validateAndMerge}.
-	 */
-	private async drainPendingFromStore(record: TrxRecord<TTerms, TPayload>): Promise<void> {
-		if (!this.promisePhaseComplete(record)) {
-			return
-		}
-		const pending = await this.store.getPendingCommits(record.transactionCode)
-		if (pending.length === 0) {
-			return
-		}
-		await this.drainPendingCommits(record, pending)
-		await this.store.saveRecord(record)
-		await this.store.savePendingCommits(record.transactionCode, pending)
-	}
-
 	/** Trace + log a dropped signature. The record is otherwise unharmed; the merge continues. */
 	private rejectSignature(merged: TrxRecord<TTerms, TPayload>, reason: SignatureRejectReason): void {
 		this.traceSink({ ...this.traceBase(merged), type: 'signature-rejected', transactionCode: merged.transactionCode, reason })
@@ -719,7 +637,7 @@ export class TrxParticipant<TTerms, TPayload> {
 	 * See docs/design.md § Equivocation proof kept.
 	 */
 	private async retainEquivocationProof(merged: TrxRecord<TTerms, TPayload>, existing: Signature, incoming: Signature): Promise<boolean> {
-		if (!(await verifySignature(this.verifier, incoming, merged, this.hasher))) {
+		if (!(await verifySignature(this.verifier, incoming, merged))) {
 			return false // a forged opposite face is not evidence of equivocation
 		}
 		await this.store.saveProof(merged.transactionCode, existing)
@@ -823,10 +741,10 @@ export class TrxParticipant<TTerms, TPayload> {
 	 * The distinct voter keys whose `type` commit signature verifies. A commit (`C`) verifies against the
 	 * record's (now complete) promise set; a void (`NC`) binds only the immutable core (see digest.ts) and
 	 * so verifies independent of the promise set — which is why the void set is meaningful even before the
-	 * promise phase completes. The merge now admits only already-verified commits into `commits` (an
-	 * unverified out-of-order `C` waits in the side pool, never here; an `NC` promotes on arrival), so this
-	 * re-verification is **defensive** — it cannot admit a forged vote; a signature that somehow fails to
-	 * verify is simply not counted. Under the `'neither'` equivocation rule the authoritative set may hold
+	 * promise phase completes. The merge now admits only already-verified commits into `commits` (every face
+	 * verifies and promotes on arrival), so this re-verification is **defensive** — it cannot admit a forged
+	 * vote; a signature that somehow fails to verify is simply not counted. Under the `'neither'` equivocation
+	 * rule the authoritative set may hold
 	 * BOTH faces for one voter (a `C` and an `NC`); that voter then appears in both this set for `'C'` and the
 	 * one for `'NC'`, and {@link getRecordState} excludes the intersection (the equivocators) from both tallies.
 	 */
@@ -845,7 +763,7 @@ export class TrxParticipant<TTerms, TPayload> {
 			if (signature.type !== type || counted.has(signature.address) || !voterKeys.has(signature.address)) {
 				continue
 			}
-			if (await verifySignature(this.verifier, signature, record, this.hasher)) {
+			if (await verifySignature(this.verifier, signature, record)) {
 				counted.add(signature.address)
 			}
 		}
@@ -864,12 +782,6 @@ export class TrxParticipant<TTerms, TPayload> {
 		switch (state) {
 			case 'ourPromiseNeeded': {
 				await this.castPromise(record)
-				// Our own promise may have just completed the promise phase. Commits pooled earlier (held
-				// because they could not be verified while the phase was still open) can now be verified —
-				// drain them before the loop re-classifies, so a commit that arrived before we promised is
-				// counted in THIS update rather than only on some later delivery. (The incoming-promise case —
-				// a peer's promise completing the phase — is drained inline in validateAndMerge.)
-				await this.drainPendingFromStore(record)
 				return true
 			}
 			case 'ourCommitNeeded': {
@@ -1002,11 +914,11 @@ export class TrxParticipant<TTerms, TPayload> {
 		bucket: 'promises' | 'commits',
 		attachment?: unknown,
 	): Promise<void> {
-		const signature = await signRecord(this.signer, kind, record, this.hasher)
+		const signature = await signRecord(this.signer, kind, record)
 		if (attachment !== undefined) {
 			signature.attachment = attachment
 		}
-		if (!(await verifySignature(this.verifier, signature, record, this.hasher))) {
+		if (!(await verifySignature(this.verifier, signature, record))) {
 			throw new Error(`TrxParticipant: self-verification failed for our own ${kind} signature on transaction ${record.transactionCode}`)
 		}
 		record[bucket] = [...record[bucket], signature]
@@ -1455,13 +1367,6 @@ const SignatureTypesLocal = { promise: 'P', noPromise: 'NP' } as const satisfies
  * well inside the session-code max-TTL ceiling. Override per call via {@link ProceedArgs.ttlMs}.
  */
 export const DEFAULT_TTL = 600_000
-
-/**
- * Cap on unverified (promise-phase-incomplete) commits held **per voter** in the side pool before the
- * overflow is dropped as `pool-full`. Small by design: a genuine voter contributes at most two faces
- * (`C` and `NC`), so 4 leaves slack for out-of-order re-delivery while denying a peer unbounded growth.
- */
-export const MAX_PENDING_COMMITS_PER_VOTER = 4
 
 /**
  * Default grace (ms) past the transaction-code expiry before a node fires its void timer (decision 6:
