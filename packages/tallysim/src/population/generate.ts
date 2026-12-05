@@ -21,11 +21,16 @@
  * - the **wiring stream** (`new SeededRandom(seed + PROPERTY_SEED_OFFSET)`) draws partner counts, the
  *   `both`-direction orientation coins, and partner selection.
  *
- * Growing the property schema therefore never shifts the wiring: however many extra draws a new
- * `EntityProperties` field consumes, they land on the property stream, and the wiring stream — a different
- * seed — stays byte-identical, so the generated topology (which pairs are tallied, in which order, with
- * which orientation) is unchanged. A new field must still be **appended** to the fixed per-entity draw
- * order (see `drawEntityProperties`) so existing fields keep their relative draw positions. The plain
+ * The two streams keep property *values* and wiring *draws* off each other's randomness — the wiring RNG's
+ * raw float sequence does not depend on the property schema — but they are NOT fully independent of each
+ * other for the resulting topology: partner selection reads each stock entity's drawn `reach` (a
+ * property-stream value) to bias the pick (see `reachIndex`), so `reach` steers which pairs are tallied.
+ * And because every entity shares one property stream, appending a field shifts *later* entities' draws,
+ * including their `reach` — so growing the property schema CAN move the topology, except where `reach` is a
+ * fixed range (`min === max`) for every entity. New fields must still be **appended** to the fixed
+ * per-entity draw order (see `drawEntityProperties`) so existing fields keep their relative positions
+ * within an entity. Restoring strict topology-invariance under schema growth (per-entity property
+ * sub-streams) is tracked in `tickets/backlog/debt-tallysim-generator-property-stream-isolation`. The plain
  * generators never enter this code, so their capacity-distribution stream cannot be perturbed either.
  */
 
@@ -487,6 +492,8 @@ function wireEdges(
 					(f) => f !== stockId && !linked.has(pairKey(stockId, f)) && totalRemaining(edge.foilWants.get(f)) > 0,
 				)
 				if (eligible.length === 0) break // the rest of this entity's want is unmet
+				// NOTE: selection reads reach (property stream), so topology is NOT invariant to property-schema
+				// growth unless reach is a fixed range — see module doc and debt-tallysim-generator-property-stream-isolation.
 				const foilId = eligible[reachIndex(eligible.length, properties[stockId].reach, rng)]
 				tallies.push({
 					stock: stockId,

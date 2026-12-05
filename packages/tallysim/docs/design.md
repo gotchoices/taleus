@@ -240,10 +240,15 @@ contract breach — a profile name, in the mix or in a `withProfile`, missing fr
 **Two seeded streams.** All randomness comes from two `SeededRandom` sub-streams: the **property stream**
 (`seed`) draws entity property values; the **wiring stream** (`seed + PROPERTY_SEED_OFFSET`, a fresh
 constant distinct from the runner's `ECONOMY_SEED_OFFSET`) draws partner counts, `both`-orientation coins
-and partner selection. Growing the property schema can therefore never shift the wiring: extra draws land
-on the property stream, and the topology is byte-identical (a standing test guards this). New
-`EntityProperties` fields append at the tail of the fixed per-entity draw order. The plain generators
-never enter this code, so their capacity streams are untouched.
+and partner selection. The wiring RNG's raw float sequence does not depend on the property schema, but the
+resulting topology is **not** invariant to schema growth: partner selection reads each stock entity's drawn
+`reach` (a property-stream value) to bias the pick, and because every entity shares one property stream,
+appending a field shifts later entities' draws — including their `reach`. So adding a property field can
+move the topology unless `reach` is a fixed range for every entity. New `EntityProperties` fields still
+append at the tail of the fixed per-entity draw order (so existing fields keep their relative positions
+within an entity); restoring strict topology-invariance via per-entity property sub-streams is tracked in
+`tickets/backlog/debt-tallysim-generator-property-stream-isolation`. The plain generators never enter this
+code, so their capacity streams are untouched.
 
 **Placement.** The mix is apportioned into integer per-profile counts by largest-remainder (Hamilton)
 apportionment — counts sum exactly to `size`, ties to mix order, shares normalised by their sum. Entities

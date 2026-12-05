@@ -151,10 +151,15 @@ describe('determinism', () => {
 		expect(deserialize(serialize(network))).toEqual(network)
 	})
 
-	it('stream-separation guard: an extra property draw leaves the wiring byte-identical', () => {
+	it('stream-separation guard: with fixed reach, an extra property draw leaves the topology unchanged', () => {
 		// `hostility` is the LAST field in the fixed property draw order; giving it a weighted set adds one
-		// property-stream draw per `a` entity at the tail. The wiring stream is seeded separately, so the
-		// topology — which pairs are tallied, in which order, with which orientation — must not move.
+		// property-stream draw per `a` entity at the tail. The wiring stream is seeded separately.
+		//
+		// IMPORTANT: topology stability here holds ONLY because `reach` is a FIXED range (0.5) for every
+		// entity. Partner selection reads the stock entity's drawn `reach` (a property-stream value), and the
+		// single shared property stream means an extra draw shifts later entities' `reach` draws — so with a
+		// VARYING reach range this extra draw WOULD move the topology. Restoring strict invariance under
+		// schema growth is tracked in debt-tallysim-generator-property-stream-isolation.
 		// (Credit limits are DERIVED from the drawn properties, and later entities' property draws shift
 		// when an earlier entity consumes an extra draw, so the full serialized network is not compared.)
 		const plain = generateProfiledNetwork(pop, build(), 777)
