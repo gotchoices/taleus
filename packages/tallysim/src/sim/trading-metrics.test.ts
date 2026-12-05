@@ -6,7 +6,7 @@
  */
 
 import type { BalanceState } from '../capacity.js'
-import { strandedCapacity, summarizeTradingPeriod, type TradingPaymentAttempt } from './trading-metrics.js'
+import { strandedCapacity, summarizeTradingPeriod, type ClearingAttempt, type TradingPaymentAttempt } from './trading-metrics.js'
 
 /** A quick BalanceState literal. */
 function state(balance: number, stockCreditLimit: number, foilCreditLimit: number): BalanceState {
@@ -47,7 +47,14 @@ describe('summarizeTradingPeriod', () => {
 		expect(summarizeTradingPeriod([], balances).capacityInUse).toBe(12)
 	})
 
-	it('keeps the later tiers’ placeholder fields zero regardless of inputs', () => {
+	it('keeps the observability placeholder fields zero regardless of inputs', () => {
+		const clearing: ClearingAttempt[] = [{ outcome: 'committed', recovered: 7 }]
+		const metrics = summarizeTradingPeriod([{ kind: 'repeat', outcome: 'committed' }], [state(3, 5, 5)], clearing, [4])
+		expect(metrics.paymentsRouteExisted).toBe(0)
+		expect(metrics.paymentsSuccessGivenRoute).toBe(0)
+	})
+
+	it('omitted clearing / calledDue default to empty — a payments-only caller gets the same zeros as before', () => {
 		const metrics = summarizeTradingPeriod([{ kind: 'repeat', outcome: 'committed' }], [state(3, 5, 5)])
 		expect(metrics.clearingLiftsStarted).toBe(0)
 		expect(metrics.clearingLiftsCommitted).toBe(0)
@@ -56,8 +63,25 @@ describe('summarizeTradingPeriod', () => {
 		expect(metrics.capacityRecoveredByClearing).toBe(0)
 		expect(metrics.debtsCalledDue).toBe(0)
 		expect(metrics.valueCalledDue).toBe(0)
-		expect(metrics.paymentsRouteExisted).toBe(0)
-		expect(metrics.paymentsSuccessGivenRoute).toBe(0)
+	})
+
+	it('counts clearing attempts by outcome, sums recovered, and counts/sums the called-due values', () => {
+		const clearing: ClearingAttempt[] = [
+			{ outcome: 'committed', recovered: 15 },
+			{ outcome: 'committed', recovered: 5 },
+			{ outcome: 'no-loop', recovered: 0 },
+			{ outcome: 'refused', recovered: 0 },
+			{ outcome: 'pending', recovered: 0 },
+		]
+		const metrics = summarizeTradingPeriod([], [], clearing, [10, 3])
+		expect(metrics.clearingLiftsStarted).toBe(5)
+		expect(metrics.clearingLiftsCommitted).toBe(2)
+		expect(metrics.clearingLiftsNoLoop).toBe(1)
+		expect(metrics.clearingLiftsRefused).toBe(1)
+		// `pending` counts in started only — visible as the started − committed − noLoop − refused gap (= 1).
+		expect(metrics.capacityRecoveredByClearing).toBe(20)
+		expect(metrics.debtsCalledDue).toBe(2)
+		expect(metrics.valueCalledDue).toBe(13)
 	})
 })
 
@@ -76,5 +100,14 @@ describe('strandedCapacity', () => {
 
 	it('guards an unlimited wrong side with finiteCap (MAX_SAFE_INTEGER, never Infinity)', () => {
 		expect(strandedCapacity(state(10, 10, Number.POSITIVE_INFINITY))).toBe(Number.MAX_SAFE_INTEGER)
+	})
+
+	it('is symmetric: a tally pinned in the REVERSE direction (capStockToFoil = 0) strands the spend-side spare', () => {
+		// balance at −foilCreditLimit ⇒ stock→foil capacity 0; spare = capFoilToStock = stockLimit − balance = 15.
+		expect(strandedCapacity(state(-5, 10, 5))).toBe(15)
+	})
+
+	it('a tally with both limits 0 contributes 0 (no spare room to strand)', () => {
+		expect(strandedCapacity(state(0, 0, 0))).toBe(0)
 	})
 })

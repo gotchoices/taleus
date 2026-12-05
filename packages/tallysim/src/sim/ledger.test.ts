@@ -135,7 +135,7 @@ describe('TallyStore.project', () => {
 		expect(store.project(network, 0)).toEqual({ L: { capFwd: 1000, capBack: 1000, amount: 0 } })
 
 		const { route, tallyPath } = lineLift(2)
-		store.book(network, route, tallyPath, 300, ALL_COMMITTED) // stock pays foil: b → −300
+		void store.book(network, route, tallyPath, 300, ALL_COMMITTED) // stock pays foil: b → −300
 		// cap(S→F) = −300 + 1000 = 700; cap(F→S) = 1000 − (−300) = 1300
 		expect(store.project(network, 0)).toEqual({ L: { capFwd: 700, capBack: 1300, amount: 0 } })
 	})
@@ -146,5 +146,28 @@ describe('TallyStore.project', () => {
 		expect(store.project(network, 0)).toEqual({
 			L: { capFwd: Number.MAX_SAFE_INTEGER, capBack: Number.MAX_SAFE_INTEGER, amount: 0 },
 		})
+	})
+})
+
+describe('TallyStore.settle — direct (outside-lift) balance moves', () => {
+	it('moves the balance by the signed hop arithmetic: from = stock ⇒ balance falls, from = foil ⇒ rises', () => {
+		const network = line(2, 10)
+		const store = buildTallyStore(network)
+		void store.settle(network, 0, 0, 3) // stock pays foil
+		expect(store.record(0).balance).toBe(-3)
+		void store.settle(network, 0, 1, 5) // foil pays stock
+		expect(store.record(0).balance).toBe(2)
+	})
+
+	it('throws when the payer is not an endpoint of the tally', () => {
+		const network = line(3, 10)
+		const store = buildTallyStore(network)
+		expect(() => store.settle(network, 0, 2, 1)).toThrow(/not an endpoint/)
+	})
+
+	it('throws when the settle would move the balance out of bounds (same guard as book)', () => {
+		const network = line(2, 10)
+		const store = buildTallyStore(network)
+		expect(() => store.settle(network, 0, 0, 11)).toThrow(/out of bounds/)
 	})
 })

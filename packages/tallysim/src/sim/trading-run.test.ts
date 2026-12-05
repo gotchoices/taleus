@@ -264,3 +264,226 @@ describe('runTradingRun — degenerates and eager throws', () => {
 		expect(() => runTradingRun(scenario, 0)).toThrow(/bad-actors/)
 	})
 })
+
+// ── Clearing + call-due (the self-clearing tier) ─────────────────────────────────────────────────────────
+
+/**
+ * A 3-entity directed triangle for the clearing tier: profiles `a`, `b`, `c` placed at ids 0, 1, 2 (equal
+ * thirds, round-robin). Each profile TAKES one tally from its predecessor and GIVES one to its successor —
+ * the wirer needs demand on BOTH sides of a canonical edge — so exactly three tallies wire, deterministic
+ * orientation and order:
+ *
+ *   T0 { stock: b(1), foil: a(0) }   — a pays b in the canonical foil→stock direction
+ *   T1 { stock: a(0), foil: c(2) }
+ *   T2 { stock: c(2), foil: b(1) }
+ *
+ * Only `a` earns and spends: income 20, ONE payment of 20 per period, always repeat. `c.creditGiven = 19`
+ * caps T1's foil limit at 19, so T1 is never an eligible payee for a 20-unit payment — every payment lands
+ * deterministically on `b` (over T0), and 19 is still ≥ the 18-unit clearing hop. `b` accumulates on T0 and
+ * is the only entity whose trigger can fire (`a`/`c` carry target 1000): target 2 ⇒ excess 18, loop
+ * b→a (T0), a→c (T1), c→b (T2), closing room from `b.bound = 100`. `b.creditGiven` caps T0's stock limit
+ * (default 20 ⇒ the first payment pins T0 exactly) and T2's foil limit (the closing hop's capacity).
+ * Every rng draw lands on a singleton or a fixed-value range, so the walk-through is draw-value-independent.
+ */
+function triangleSource(opts: { bCreditGiven?: number; bTarget?: number; aJoins?: boolean; cJoins?: boolean } = {}): PopSource {
+	const base: ProfileProperties = { creditGiven: fixed(100), creditTaken: fixed(100) }
+	const a: Profile = {
+		name: 'a',
+		properties: {
+			...base,
+			incomePerPeriod: fixed(20),
+			spendPerPeriod: fixed(20),
+			paymentSizeMean: fixed(20),
+			repeatShare: fixed(1),
+			clearing: { target: fixed(1000), joinsOthers: opts.aJoins ?? true },
+		},
+		partners: [
+			{ withProfile: 'b', count: fixed(1), direction: 'take' },
+			{ withProfile: 'c', count: fixed(1), direction: 'give' },
+		],
+	}
+	const b: Profile = {
+		name: 'b',
+		properties: {
+			...base,
+			creditGiven: fixed(opts.bCreditGiven ?? 20),
+			clearing: { target: fixed(opts.bTarget ?? 2), bound: fixed(100) },
+		},
+		partners: [
+			{ withProfile: 'c', count: fixed(1), direction: 'take' },
+			{ withProfile: 'a', count: fixed(1), direction: 'give' },
+		],
+	}
+	const c: Profile = {
+		name: 'c',
+		properties: {
+			...base,
+			creditGiven: fixed(19),
+			clearing: { target: fixed(1000), joinsOthers: opts.cJoins ?? true },
+		},
+		partners: [
+			{ withProfile: 'a', count: fixed(1), direction: 'take' },
+			{ withProfile: 'b', count: fixed(1), direction: 'give' },
+		],
+	}
+	return {
+		population: { size: 3, mix: [{ profile: 'a', share: 1 / 3 }, { profile: 'b', share: 1 / 3 }, { profile: 'c', share: 1 / 3 }] },
+		profiles: { a, b, c },
+		seed: 3,
+	}
+}
+
+describe('runTradingRun — clearing', () => {
+	it('the trigger fires, the loop commits, and the pinned tally\'s stranded capacity is recovered', async () => {
+		// Period 0, worked by hand: a pays b 20 ⇒ T0 pins at its stock limit 20 (stranded = 20 + foilLimit 100
+		// = 120). b: position 20 > target 2 ⇒ amount 18; loop b→a→c→b has capacity 120/19/20 ≥ 18 and closing
+		// room 100 ⇒ commit. Balances: T0 +2, T1 −18, T2 −18 (the default relay margin rounds to fee 0 on 18).
+		const records = await collect(tradingScenario(triangleSource(), { periods: 1, seed: 1 }))
+		const m = records[0].metrics
+		expect(m.paymentsAttempted).toBe(1)
+		expect(m.paymentsCommitted).toBe(1)
+		expect(m.paymentsRepeat).toBe(1)
+		expect(m.clearingLiftsStarted).toBe(1)
+		expect(m.clearingLiftsCommitted).toBe(1)
+		expect(m.clearingLiftsNoLoop).toBe(0)
+		expect(m.clearingLiftsRefused).toBe(0)
+		expect(m.capacityRecoveredByClearing).toBe(120)
+		expect(m.capacityInUse).toBe(2 + 18 + 18)
+		expect(m.capacityStranded).toBe(0) // the period-end snapshot is after the clear
+		expect(m.debtsCalledDue).toBe(0)
+	})
+
+	it('the trigger does not fire below target: a high target leaves the pinned balance in place, no draw spent', async () => {
+		const records = await collect(tradingScenario(triangleSource({ bTarget: 1000 }), { periods: 1, seed: 1 }))
+		const m = records[0].metrics
+		expect(m.clearingLiftsStarted).toBe(0)
+		expect(m.capacityStranded).toBe(120) // T0 pinned at 20, wrong-side spare 20 + 100
+		expect(m.capacityInUse).toBe(20)
+	})
+
+	it('no viable loop is COUNTED no-loop, never failed — whether the first hop\'s partner or an interior entity refuses to relay', async () => {
+		for (const opts of [{ aJoins: false }, { cJoins: false }]) {
+			const records = await collect(tradingScenario(triangleSource(opts), { periods: 1, seed: 1 }))
+			const m = records[0].metrics
+			expect(m.clearingLiftsStarted).toBe(1)
+			expect(m.clearingLiftsNoLoop).toBe(1)
+			expect(m.clearingLiftsCommitted).toBe(0)
+			expect(m.capacityRecoveredByClearing).toBe(0)
+			expect(m.capacityStranded).toBe(120)
+			expect(m.capacityInUse).toBe(20)
+			expect(m.paymentsFailed).toBe(0)
+		}
+	})
+
+	it('a committed clear restores payment capacity: the next period commits where the no-loop variant settles outside', async () => {
+		// Stock limit 25 (no pin): the cleared run's period-1 payment fits (25 − 2 residual ≥ 20); the
+		// uncleared run's does not (25 − 20 < 20), and discovery finds no alternative ⇒ settled outside.
+		const spec = { periods: 2, seed: 1 }
+		const cleared = await collect(tradingScenario(triangleSource({ bCreditGiven: 25 }), spec))
+		const blocked = await collect(tradingScenario(triangleSource({ bCreditGiven: 25, cJoins: false }), spec))
+		expect(cleared.map((r) => r.metrics.clearingLiftsCommitted)).toEqual([1, 0])
+		expect(cleared.map((r) => r.metrics.paymentsCommitted)).toEqual([1, 1])
+		expect(blocked.map((r) => r.metrics.clearingLiftsNoLoop)).toEqual([1, 1])
+		expect(blocked.map((r) => r.metrics.paymentsCommitted)).toEqual([1, 0])
+		expect(blocked.map((r) => r.metrics.paymentsSettledOutside)).toEqual([0, 1])
+		expect(blocked.map((r) => r.metrics.paymentsFailed)).toEqual([0, 0])
+	})
+})
+
+describe('runTradingRun — relay margin', () => {
+	it('each relayer nets the flat fee via reverse settles; money is conserved and in-use capacity shrinks by the fees', async () => {
+		// fee = round(0.25 · 18) = 5. Booked uniformly at 18, then hop 1 (T1) refunds 1·5 and hop 2 (T2)
+		// refunds 2·5: balances T0 +2, T1 −13, T2 −8 ⇒ capacityInUse 23 (vs 38 at margin 0); relayers a and c
+		// each net +5, the origin b pays 10. The recovered measure is taken after the margin settles.
+		const margin = await collect(tradingScenario(triangleSource(), { periods: 1, seed: 1, relayMargin: 0.25 }))
+		const none = await collect(tradingScenario(triangleSource(), { periods: 1, seed: 1, relayMargin: 0 }))
+		expect(margin[0].metrics.clearingLiftsCommitted).toBe(1)
+		expect(margin[0].metrics.capacityRecoveredByClearing).toBe(120)
+		expect(margin[0].metrics.capacityInUse).toBe(2 + 13 + 8)
+		expect(none[0].metrics.capacityInUse).toBe(2 + 18 + 18)
+	})
+
+	it('the default margin on a small amount rounds to fee 0 — byte-identical to an explicit margin of 0', async () => {
+		// round(0.001 · 18) = 0: the default-margin run settles nothing extra.
+		const defaulted = await collect(tradingScenario(triangleSource(), { periods: 1, seed: 1 }))
+		const zero = await collect(tradingScenario(triangleSource(), { periods: 1, seed: 1, relayMargin: 0 }))
+		expect(bytes(defaulted)).toBe(bytes(zero))
+	})
+
+	it('the margin never touches ordinary payments: a payments-only run is byte-identical under any margin', async () => {
+		const source = (): PopSource => pairSource({ a: workerProps(), b: CREDIT })
+		const margin = await collect(tradingScenario(source(), { periods: 2, seed: 1, relayMargin: 0.25 }))
+		const none = await collect(tradingScenario(source(), { periods: 2, seed: 1, relayMargin: 0 }))
+		expect(bytes(margin)).toBe(bytes(none))
+	})
+})
+
+describe('runTradingRun — call due', () => {
+	/** Tight symmetric credit (limits 10 both ways on the one pair tally). */
+	const tight: ProfileProperties = { creditGiven: fixed(10), creditTaken: fixed(10) }
+
+	it('a debt above the threshold for the configured consecutive periods is called due AFTER that period\'s lifts booked', async () => {
+		// Limits 10, threshold 0.4·10 = 4, periods 2. a (stock) pays 5/period ⇒ the FOIL side is the creditor.
+		// P0: balance −5, debt 5 > 4, counter 1. P1: the payment books FIRST (−10), THEN the sweep sees debt 10
+		// ⇒ counter 2 ⇒ called at period 1 for the WHOLE debt: value 10, not 5 — the ordering assertion.
+		const source = pairSource({ a: workerProps({ ...tight }), b: tight })
+		const records = await collect(tradingScenario(source, { periods: 3, seed: 1, callDue: { balanceFraction: 0.4, periods: 2 } }))
+		expect(records.map((r) => r.metrics.debtsCalledDue)).toEqual([0, 1, 0])
+		expect(records.map((r) => r.metrics.valueCalledDue)).toEqual([0, 10, 0])
+		expect(records.map((r) => r.metrics.capacityInUse)).toEqual([5, 0, 5])
+		// Period 2 commits again — the called debt restored the capacity (and the counter restarted at 1).
+		expect(records.map((r) => r.metrics.paymentsCommitted)).toEqual([1, 1, 1])
+		expect(records.map((r) => r.metrics.paymentsFailed)).toEqual([0, 0, 0])
+	})
+
+	it('off by one: with periods 3 the same debt is NOT called within 2 periods', async () => {
+		const source = pairSource({ a: workerProps({ ...tight }), b: tight })
+		const records = await collect(tradingScenario(source, { periods: 2, seed: 1, callDue: { balanceFraction: 0.4, periods: 3 } }))
+		expect(records.map((r) => r.metrics.debtsCalledDue)).toEqual([0, 0])
+	})
+
+	it('the counter resets on a period-end dip below the threshold — an oscillating debt is never called', async () => {
+		// a pays 2×5 per period; b pays 6 back on earn periods only (income 6 every 2 periods, spend capped by
+		// the accumulator). Period-end debts run 4, 9, 3, 8, 2 against threshold 4 — above only on alternating
+		// periods, so the counter hits 1 and resets, never 2. The control (b never pays back) calls at period 1.
+		const payer = workerProps({ ...tight, spendPerPeriod: fixed(10) })
+		const repayer: ProfileProperties = {
+			...tight,
+			incomePerPeriod: fixed(6),
+			incomePeriod: fixed(2),
+			spendPerPeriod: fixed(12),
+			paymentSizeMean: fixed(6),
+			repeatShare: fixed(1),
+		}
+		const callDue = { balanceFraction: 0.4, periods: 2 }
+		const oscillating = await collect(tradingScenario(pairSource({ a: payer, b: repayer }), { periods: 5, seed: 1, callDue }))
+		expect(oscillating.map((r) => r.metrics.debtsCalledDue)).toEqual([0, 0, 0, 0, 0])
+		expect(oscillating.map((r) => r.metrics.valueCalledDue)).toEqual([0, 0, 0, 0, 0])
+		const control = await collect(tradingScenario(pairSource({ a: payer, b: tight }), { periods: 2, seed: 1, callDue }))
+		expect(control.map((r) => r.metrics.debtsCalledDue)).toEqual([0, 1])
+		expect(control.map((r) => r.metrics.valueCalledDue)).toEqual([0, 10])
+	})
+})
+
+describe('runTradingRun — clearing/call-due determinism and eager throws', () => {
+	it('clearing, margin and call-due draws are all on the trading stream: two identical runs are byte-identical', async () => {
+		const spec: TradingSpec = { periods: 3, seed: 5, relayMargin: 0.25, callDue: { balanceFraction: 0.4, periods: 2 } }
+		const first = await collect(tradingScenario(triangleSource(), spec))
+		const second = await collect(tradingScenario(triangleSource(), spec))
+		expect(bytes(first)).toBe(bytes(second))
+	})
+
+	it('throws eagerly on a relay margin outside [0, 1)', () => {
+		expect(() => runTradingRun(tradingScenario(pairSource(), { periods: 1, seed: 1, relayMargin: 1 }), 0)).toThrow(/relayMargin/)
+		expect(() => runTradingRun(tradingScenario(pairSource(), { periods: 1, seed: 1, relayMargin: -0.1 }), 0)).toThrow(/relayMargin/)
+	})
+
+	it('throws eagerly on a bad call-due spec: non-finite balanceFraction, non-positive periods', () => {
+		expect(() =>
+			runTradingRun(tradingScenario(pairSource(), { periods: 1, seed: 1, callDue: { balanceFraction: Number.NaN, periods: 2 } }), 0),
+		).toThrow(/balanceFraction/)
+		expect(() =>
+			runTradingRun(tradingScenario(pairSource(), { periods: 1, seed: 1, callDue: { balanceFraction: 0.5, periods: 0 } }), 0),
+		).toThrow(/periods/)
+	})
+})

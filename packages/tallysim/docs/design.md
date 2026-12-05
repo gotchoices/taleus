@@ -1783,8 +1783,10 @@ economy" (§ *The "step the economy" seam* — that oracle-tier hook stays a no-
 `population` network source: `materializeProfiledNetwork` returns the graph **plus** the index-aligned
 `EntityProperties` table whose economic fields the driver reads — `incomePerPeriod` / `incomePeriod` (already
 folded by the profile generator; never re-derived), `spendPerPeriod`, `savingShare`, `timing`, `repeatShare`,
-`paymentSizeMean` / `paymentSizeSpread`. (The `clearing.*`, `voterRole`, `hostility` and `availabilityShare`
-fields are later tiers'; the driver deliberately leaves them unread.) Validation is **eager** — a missing
+`paymentSizeMean` / `paymentSizeSpread`, and each entity's `clearing` lift policy — `target`, `bound` and
+`joinsOthers` drive the clearing tier below (`reward` / `clutch` ppm pricing is **not yet modelled**; the flat
+relay margin stands in — see *The relay margin*). (The `voterRole`, `hostility` and `availabilityShare` fields
+are later tiers'; the driver deliberately leaves them unread.) Validation is **eager** — a missing
 `trading` block, non-positive `periods`, or a non-population source throws at the call, before the generator's
 first step. The capability gate is asked for `consensus-commit` (not a `trading` capability): the cooperative
 economy must execute real lifts on whichever entity the scenario picked, and *neither* entity declares a
@@ -1862,12 +1864,74 @@ population whose flows do not close still runs: it drains, and payments increasi
 report is how an experiment notes that. A degenerate population (fewer than two entities) yields fully-zeroed
 records for every period, with the report still carried.
 
+**The clearing trigger (node-local, no global policy).** After each entity's payments, the driver runs that
+entity's **own** clearing rule — a purely node-local decision, mirroring MyCHIPs' per-tally trading variables:
+any incident tally whose signed **position** (the value the partner currently owes this entity on that tally:
+`+balance` for the stock end, `−balance` for the foil end) exceeds the entity's own `clearing.target` by ≥ 1
+is a candidate; one trading-stream draw picks among the candidates, and the amount is `floor(position −
+target)` — the whole excess, shed back down to target (floored so amounts stay integers for the real store's
+bigint strands). At most **one** clearing attempt per entity per period; an entity with no candidate consumes
+**no** draw. Note the default policy (`target 0`) means any entity holding a positive balance attempts
+clearing every period — semantically faithful to MyCHIPs defaults ("lifts may pay the accumulated balance
+down to zero"), and on a sparse net those attempts mostly count `no-loop`.
+
+**The clearing loop (a god-view stand-in, policy-aware).** The loop itself comes from
+`buildClearingOutcome` (`sim/route.ts`): the shortest simple cycle through the origin whose **first hop is
+the over-target tally in the shed direction**, whose every hop has live directed capacity ≥ the amount (read
+off the shared store, not the model's setup balances), whose every **interior** entity relays
+(`clearing.joinsOthers` — including the first hop's partner), and whose **closing hop** leaves the origin
+within its own `clearing.bound` (`bound − position ≥ amount` on that tally). Like the consensus sweep's
+circular stand-in it is built from the graph the simulator holds, not protocol-found — the honest split:
+this tier measures the **economy-level** effect of clearing (what balance rotation recovers), while
+**protocol-level** loop discovery is the discovery tier's, and wiring the protocol-found loop into this call
+site is `feat-tallysim-clearing-trace` (the swap is internal to the outcome builder; the driver does not
+change). The found loop then runs as a real circular lift — discovery skipped, consensus and booking
+identical to any sweep lift. **No viable loop is a counted outcome** (`no-loop`), not a failure; a lift that
+ran and voided is `refused` (a voter majority refused — the rare real clearing failure); a stalled lift
+counts in `clearingLiftsStarted` only (the `started − committed − noLoop − refused` gap is the pending
+count, deliberately not a field of its own).
+
+**The relay margin.** On a committed clearing lift every relayer keeps a flat fee: `fee =
+round(trading.relayMargin × amount)` (default `0.001`, i.e. 0.1%). The lift books uniformly at `amount`;
+hop `i` should net `amount − i·fee`, so the margin is applied as per-hop **reverse direct settles** of
+`i·fee` on hop `i` (i ≥ 1) — each relayer nets exactly `fee`, the origin receives `amount − (hops−1)·fee`
+back, and money is conserved. The reverse settles are always within bounds: the forward booking just freed
+`amount ≥ i·fee` of reverse room on every hop (a guard still throws on a misconfigured margin where
+`(hops−1)·fee > amount`). A fee that rounds to 0 settles nothing — byte-identical to no margin — and the
+margin never touches ordinary payments. Because hop amounts only ever *decrease* along the loop, a margin
+can never push a relayer past a credit limit — "relayer margin exceeds a limit ⇒ refused" is structurally
+impossible under this model. Per-entity `reward` / `clutch` ppm pricing (see the root
+`docs/trading-variables.md` § *How a lift reads both sets* for the composition law) is **not** modelled yet;
+this flat margin is the stand-in.
+
+**Call due → settle outside.** An unclearable debt is not dead: under the tally's terms the creditor calls
+it due and is paid by other means — a **counted** outcome, never a failure. The driver keeps one
+consecutive-periods-above-threshold counter per tally per **side**; the creditor side is the side whose
+*extended* credit is consumed — the stock for a positive balance (it extended `stockCreditLimit`), the foil
+for a negative one. At the **end** of each period, after every payment and clearing lift has booked (the
+sweep never races the booker — the sequential-lift invariant), each side's consumed debt is compared against
+`callDue.balanceFraction × limit` (**strictly** above; an unlimited side never trips): above ⇒ counter + 1,
+otherwise reset to 0. At `callDue.periods` consecutive periods (default `{ balanceFraction: 0.8, periods:
+30 }`) the creditor calls the **whole** debt due: the balance moves to exactly zero on the shared record via
+a **direct settle** — the sim's stand-in for a **direct chit**, a duly signed pledge outside any lift, which
+the schema accepts with none of the lift gates (`RealStrand.chit`; the fast store decrements the one shared
+record) — the changed capacity is projected into discovery exactly as a booked hop is, the value counts in
+`debtsCalledDue` / `valueCalledDue`, and the counter resets. The period's metrics snapshot is taken **after**
+the sweep, so a record reflects its own period's calls.
+
 The metrics per period (`TradingPeriodMetrics`, summarised by the pure `sim/trading-metrics.ts`) are the
-payment counts (attempted / committed / settled-outside / failed / pending, and repeat / one-off), plus the
+payment counts (attempted / committed / settled-outside / failed / pending, and repeat / one-off), the
+clearing counts (`clearingLiftsStarted` / `Committed` / `NoLoop` / `Refused`, and
+`capacityRecoveredByClearing` — a committed loop's Σ `strandedCapacity` over its distinct tallies, before
+minus after booking, floored at 0), the call-due counts (`debtsCalledDue` / `valueCalledDue`), plus the
 capacity view: `capacityInUse` = Σ |balance| over every tally, and `capacityStranded` = Σ the one documented
-`strandedCapacity` (spare room pinned on the wrong side of a tally whose spend direction is fully consumed —
-only a circular/clearing lift can recover it). The clearing / call-due / observability fields are **zeroed
-placeholders** today, so a period record's shape is stable from day one across the trading-run ticket chain.
+`strandedCapacity`. **Stranded is symmetric**: when *either* directed capacity of a tally is pinned at 0, the
+spare room on the other side (finite-capped) is stuck — no ordinary payment uses it, only a circular lift
+can rotate the balance back; an unpinned tally contributes 0, and a tally with both limits 0 contributes 0.
+(The payment tier counted only the generator's canonical foil → stock spend direction; the trading driver
+lets any entity pay any partner, pinning tallies in both orientations, so the clearing tier made the
+definition symmetric.) Only the observability fields (`paymentsRouteExisted` / `paymentsSuccessGivenRoute`)
+remain **zeroed placeholders**, so a period record's shape is stable across the trading-run ticket chain.
 
 ## Trace & replay format
 

@@ -434,3 +434,31 @@ describe('real entity — deadbeat / partial-commit behaviour (promise, then sil
 		expect(storeNetPosition(run.net, run.balances, 3)).toBe(0)
 	})
 })
+
+describe('RealStore.settle — direct chits onto the shared strand', () => {
+	/** A fresh real store over `line(2)` (one tally, symmetric limits), no discovery wiring needed. */
+	function realStore(limit = 10): { net: Network; store: TallyStore } {
+		const net = line(2, limit)
+		const population = realEntity.instantiate({ network: net, consensus: { identitySeed: 7 } })
+		return { net, store: population.store }
+	}
+
+	it('books the chit with the fast store\'s signed arithmetic: from = stock ⇒ balance falls, from = foil ⇒ rises', async () => {
+		const { net, store } = realStore()
+		await store.settle(net, 0, 0, 3) // stock pays foil
+		expect(store.record(0).balance).toBe(-3)
+		await store.settle(net, 0, 1, 5) // foil pays stock
+		expect(store.record(0).balance).toBe(2)
+	})
+
+	it('refuses a fractional amount in plain language (strand balances are bigint)', () => {
+		const { net, store } = realStore()
+		expect(() => store.settle(net, 0, 0, 2.5)).toThrow(/integer/)
+	})
+
+	it('throws when the payer is not an endpoint, and when the settle would leave the balance out of bounds', () => {
+		const { net, store } = realStore()
+		expect(() => store.settle(net, 0, 2, 1)).toThrow(/not an endpoint/)
+		expect(() => store.settle(net, 0, 0, 11)).toThrow(/out of bounds/)
+	})
+})
