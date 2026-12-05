@@ -1930,8 +1930,73 @@ spare room on the other side (finite-capped) is stuck — no ordinary payment us
 can rotate the balance back; an unpinned tally contributes 0, and a tally with both limits 0 contributes 0.
 (The payment tier counted only the generator's canonical foil → stock spend direction; the trading driver
 lets any entity pay any partner, pinning tallies in both orientations, so the clearing tier made the
-definition symmetric.) Only the observability fields (`paymentsRouteExisted` / `paymentsSuccessGivenRoute`)
-remain **zeroed placeholders**, so a period record's shape is stable across the trading-run ticket chain.
+definition symmetric.) The remaining fields — the oracle-gated route counts, the by-profile split, the clog
+count and the bad-actor hop buckets — are the **observability** tier, covered next.
+
+### Measuring
+
+The headline question a trading run answers is a time series: *what share of payments succeed against ground
+truth, how much capacity is stranded, how much the network clears itself, split by profile, and how well a
+bad actor is contained over time.* Five measurement families, all summarised by the pure
+`sim/trading-metrics.ts` from per-attempt attributions the driver supplies:
+
+**The oracle snapshot (route existence).** At each period **start** the driver snapshots every tally's live
+balance off the shared store and builds one `GraphView` + `Oracle` from it. Each **one-off** attempt records
+whether `routeExistence(from, to, amount, depth)` said a route existed at that snapshot; `paymentsRouteExisted`
+counts those, and `paymentsSuccessGivenRoute` counts how many of *them* then committed. Both are **counts, not
+rates** — a period record aggregates by addition — so the reported *rate*
+`paymentsSuccessGivenRoute / paymentsRouteExisted` (0/0 → 0) is derived **downstream**, in the CSV serialiser
+and in plots, never stored. **Only one-off (discovered) payments are oracle-gated**: a direct (repeat) payment
+routes trivially one hop over an existing tally, so it is reported by `paymentsRepeat` and is deliberately kept
+out of the route counts. Two honesty caveats: the snapshot is the **period-start** view, so a payment late in
+the period is scored against balances the snapshot did not see (the cheap, honest choice — rebuilding the
+oracle per payment would be the only alternative); and building the oracle once per period is O(network) plus
+one bounded BFS per one-off attempt — a `NOTE:` tripwire at the `liveOracle` call site flags that a run with
+very many periods × entities should sample periods or cache/patch the graph view.
+
+**By profile.** Every attempt carries its originator's profile name, and at period end the driver hands the
+summariser each entity's signed net **position** keyed by profile. `byProfile[name]` therefore holds that
+profile's payment outcome counts (attempted / committed / settled-outside / failed / pending) plus
+`balanceHeld` — the Σ signed positions of its entities (negative = a net debtor). Keys are emitted **sorted**
+so a serialised record is byte-deterministic; a profile with no entities and no attempts is simply **absent**,
+never a NaN bucket. The CSV emits zeros (not blanks) for a profile absent from a given period's map — absence
+means "nothing happened", not "unknown".
+
+**Clogs.** A tally is **pinned at capacity** when one directed capacity is fully consumed (0) while the tally
+has any swing (`isPinnedAtCapacity`); a tally is **clogged** when it was pinned at **every** period end so far.
+The driver keeps a running per-tally "period-ends spent pinned" counter; `talliesClogged` counts tallies whose
+counter equals the number of periods completed. A tally that clears even once is never clogged again — the clog
+count is the network's persistently-stuck capacity, distinct from the instantaneous `capacityStranded`.
+
+**Bad actors over time (containment).** The run's measured bad-actor set is the injected consensus fault
+selection (refusers ∪ non-relayers ∪ silent ∪ deadbeats — read off the same compiled selection the network
+wiring was built from, exposed on the shared `PersistentLiftContext` so the measurement cannot drift from the
+injection) **union** the entities whose drawn `hostility` property is not `none`. Hop distances from the
+nearest bad actor are computed **once per run** by a multi-source BFS over the undirected tally graph (topology
+never changes, only balances do; a tie between two actors resolves to the lower distance by construction). Each
+**failed** payment lands in the bucket of its originator's distance: `failedAtDistance0` (the originator is
+itself a bad actor), `failedAtDistance1` (a direct partner), `failedAtDistance2Plus` (remote — the containment
+read: no loss should reach here except voter-majority collusion, per § *Hostile-actor scenarios*), or
+`failedUnattributed` (no bad actor reaches the originator — distance ∞, counted separately, never forced into a
+bucket). Only failed payments are bucketed; a committed / settled-outside / pending attempt never moves a
+bucket. **`hostility` is measured but not yet injected**: `world/capability.ts` reserves the `trading`
+capability for the hostile-profile tier, which owns wiring hostile behaviour into the fault ports — today only
+a `scenario.consensus` block actually injects faults. Clearing refusals are deliberately **not** hop-bucketed
+here (nor is any clearing / call-due outcome split by profile): the trading tier buckets *payments* only, a
+deliberate minimum; the fuller fault × distance matrix is the hostile experiment's.
+
+**The artifact (`cli/trade.js`).** A trading run is a time **series** of one run (not a grid of independent
+cells like a sweep), so its artifact is not the `MetricsRecord` sweep shape. The JSON-lines file is one
+**header** line (`kind: 'trading-run'`, carrying the run seed, the period count and the profiled generator's
+`GenerationReport` — so a non-closing mix is visible without any other file), then one **period** line
+(`kind: 'period'`, the period index + the full `TradingPeriodMetrics` including the by-profile map) per period,
+each self-describing. The CSV is one row per period: the headline columns (with the two derived rates computed
+here under the 0/0 → 0 guard) plus six per-profile columns for each profile in the population mix (known up
+front, so the header streams first). Non-finite numbers serialise as JSON `null` / an empty CSV cell, matching
+the package convention. The CLI streams the header on the first record then one line per period, echoing one
+progress line per period to stderr; a 0-period run (allowed — an empty, well-formed run) writes the header line
+alone and a header-only CSV. Output is byte-identical run to run for a fixed scenario + seed — the determinism
+floor the year-long experiment relies on.
 
 ## Trace & replay format
 

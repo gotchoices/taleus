@@ -9,6 +9,8 @@
 import type { TraceEvent, TraceSink } from 'tallynet'
 import type { Population, Profile, ProfileProperties, Range } from '../population/model.js'
 import type { NetworkSource, SimScenario, TradingSpec } from '../scenario.js'
+import { materializeProfiledNetwork } from '../workload.js'
+import { compileConsensusConditions } from './conditions.js'
 import { registerRealEntity } from './register-real.js'
 import { runTradingRun } from './trading-run.js'
 import type { TradingPeriodRecord } from './trading-metrics.js'
@@ -485,5 +487,100 @@ describe('runTradingRun — clearing/call-due determinism and eager throws', () 
 		expect(() =>
 			runTradingRun(tradingScenario(pairSource(), { periods: 1, seed: 1, callDue: { balanceFraction: 0.5, periods: 0 } }), 0),
 		).toThrow(/periods/)
+	})
+})
+
+// ── Observability (the oracle snapshot, by-profile split, clogs, bad-actor hop buckets) ──────────────────
+
+describe('runTradingRun — oracle route-existence counts', () => {
+	it('the period-START snapshot gates one-off attempts: a draining tally reports a route until it is full, then none', async () => {
+		// The "capacity feeds forward" fixture, but repeatShare 0 so EVERY payment is a one-off (discovery) and so
+		// consults the oracle. Tight credit 10 both ways, 5/period one-way: periods 0–1 the snapshot sees capacity
+		// (route exists, and the lift commits ⇒ success-given-route), periods 2–3 the drained tally's period-start
+		// snapshot reports NO route (capacity 0) and the payment settles outside.
+		const tight: ProfileProperties = { creditGiven: fixed(10), creditTaken: fixed(10) }
+		const source = pairSource({ a: workerProps({ ...tight, savingShare: fixed(0.5), repeatShare: fixed(0) }), b: tight })
+		const records = await collect(tradingScenario(source, { periods: 4, seed: 1 }))
+		expect(records.map((r) => r.metrics.paymentsOneOff)).toEqual([1, 1, 1, 1]) // all one-off (repeatShare 0)
+		expect(records.map((r) => r.metrics.paymentsCommitted)).toEqual([1, 1, 0, 0])
+		expect(records.map((r) => r.metrics.paymentsSettledOutside)).toEqual([0, 0, 1, 1])
+		expect(records.map((r) => r.metrics.paymentsRouteExisted)).toEqual([1, 1, 0, 0])
+		expect(records.map((r) => r.metrics.paymentsSuccessGivenRoute)).toEqual([1, 1, 0, 0])
+		expect(records.map((r) => r.metrics.paymentsFailed)).toEqual([0, 0, 0, 0])
+	})
+})
+
+describe('runTradingRun — by-profile attribution', () => {
+	it('an isolated spender\'s settle-outside is booked to ITS profile only; the idle partner\'s bucket stays zero', async () => {
+		const source = pairSource({ a: workerProps(), b: CREDIT, link: false })
+		const records = await collect(tradingScenario(source, { periods: 1, seed: 1 }))
+		const byProfile = records[0].metrics.byProfile
+		expect(byProfile.a.paymentsAttempted).toBe(1)
+		expect(byProfile.a.paymentsSettledOutside).toBe(1)
+		expect(byProfile.a.paymentsFailed).toBe(0)
+		expect(byProfile.b.paymentsAttempted).toBe(0)
+		expect(byProfile.b.paymentsSettledOutside).toBe(0)
+	})
+
+	it('balanceHeld tracks each profile\'s signed position: the worker runs −5·k, its payee +5·k after k periods', async () => {
+		const source = pairSource({ a: workerProps(), b: CREDIT })
+		const records = await collect(tradingScenario(source, { periods: 3, seed: 1 }))
+		expect(records.map((r) => r.metrics.byProfile.a.balanceHeld)).toEqual([-5, -10, -15])
+		expect(records.map((r) => r.metrics.byProfile.b.balanceHeld)).toEqual([5, 10, 15])
+	})
+})
+
+describe('runTradingRun — bad-actor hop attribution', () => {
+	beforeAll(registerRealEntity)
+
+	it(
+		'a payment the originator-refuser voids attributes to hop distance 0 (and routeExisted gates its success)',
+		async () => {
+			// repeatShare 0 ⇒ the one-off path consults the oracle (routeExisted 1); refuserFraction 1 ⇒ BOTH
+			// entities refuse, so the originator is itself a bad actor (distance 0) and the lift voids (failed, not
+			// committed ⇒ successGivenRoute 0).
+			const source = pairSource({ a: workerProps({ repeatShare: fixed(0) }), b: CREDIT })
+			const scenario = tradingScenario(source, { periods: 1, seed: 1 }, { entity: 'real', consensus: { refuserFraction: 1 } })
+			const m = (await collect(scenario))[0].metrics
+			expect(m.paymentsRouteExisted).toBe(1)
+			expect(m.paymentsSuccessGivenRoute).toBe(0)
+			expect(m.paymentsFailed).toBe(1)
+			expect(m.paymentsCommitted).toBe(0)
+			expect(m.failedAtDistance0).toBe(1)
+			expect(m.failedAtDistance1 + m.failedAtDistance2Plus + m.failedUnattributed).toBe(0)
+		},
+		60_000,
+	)
+
+	it(
+		'a payment a direct partner (not the originator) voids attributes to hop distance 1',
+		async () => {
+			// refuserFraction 0.5 over 2 entities selects exactly one. Self-check: consensusSeed 1 makes it entity 1
+			// (profile b, the payee) — so the originator a (entity 0, NOT a bad actor) sits one hop from the refuser.
+			const source = pairSource({ a: workerProps(), b: CREDIT })
+			const { network } = materializeProfiledNetwork(source, 0)
+			expect([...compileConsensusConditions(network, { refuserFraction: 0.5 }, 1).refusers]).toEqual([1])
+			const scenario = tradingScenario(source, { periods: 1, seed: 1 }, { entity: 'real', consensus: { refuserFraction: 0.5 }, consensusSeed: 1 })
+			const m = (await collect(scenario))[0].metrics
+			expect(m.paymentsFailed).toBe(1)
+			expect(m.failedAtDistance1).toBe(1)
+			expect(m.failedAtDistance0).toBe(0)
+			expect(m.failedAtDistance2Plus).toBe(0)
+			expect(m.failedUnattributed).toBe(0)
+		},
+		60_000,
+	)
+})
+
+describe('runTradingRun — clog counting', () => {
+	it('a tally pinned at every period end is clogged; one that clears by period end is not', async () => {
+		// bTarget 1000 ⇒ b never clears, so T0 pins at its stock limit from period 0 and stays pinned every period.
+		const clogged = await collect(tradingScenario(triangleSource({ bTarget: 1000 }), { periods: 2, seed: 1 }))
+		expect(clogged.map((r) => r.metrics.clearingLiftsStarted)).toEqual([0, 0]) // no clearing fires at all
+		expect(clogged.map((r) => r.metrics.talliesClogged)).toEqual([1, 1])
+		// The default triangle clears the pin within period 0, so by the period-end snapshot nothing is pinned.
+		const cleared = await collect(tradingScenario(triangleSource(), { periods: 1, seed: 1 }))
+		expect(cleared[0].metrics.clearingLiftsCommitted).toBe(1)
+		expect(cleared[0].metrics.talliesClogged).toBe(0)
 	})
 })
