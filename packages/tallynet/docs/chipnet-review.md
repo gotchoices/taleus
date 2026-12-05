@@ -228,9 +228,9 @@ From `../chipnet/doc/{discovery,cluster}.md` and the two `todo.md` files. Each i
 | Designed feature | What it is (plain language) | Owner |
 |---|---|---|
 | Bidirectional / omnidirectional search | Payer and payee both search; frontiers meet — far faster | `feat-tallynet-bidirectional-search` |
-| Ring/star propagation + convergence node | Promise/commit travels both ways around the loop, meeting at one node | `tallynet-propagation-timeouts` (decides if needed vs circuit+fetch) |
-| Pre-promise void on timeout; void-on-timeout at commit; timeout backoff | A party that waits too long signs void; deadline resolves a stuck tie | `tallynet-propagation-timeouts` |
-| Stalled-transaction recovery (periodic re-reach / fetch record) | Keep re-reaching peers until the record settles | `tallynet-propagation-timeouts` (+ schema half `feat-lift-timeout-release`) |
+| Ring/star propagation + convergence node | Promise/commit travels both ways around the loop, meeting at one node | Not adopted: push-to-reachable plus contact points and pull reach every member (design.md § Record availability) |
+| Pre-promise void on timeout; void-on-timeout at commit; timeout backoff | A party that waits too long signs void; deadline resolves a stuck tie | `tallynet-deadline-timeout-votes`, `tallynet-void-incomplete-promises` (done) |
+| Stalled-transaction recovery (periodic re-reach / fetch record) | Keep re-reaching peers until the record settles | `tallynet-stalled-recovery` (done; + partner-level remedies `feat-lift-timeout-release`) |
 | Dead referees / network splits | Majority of voters offline, or an island with a minority, stalls until a link returns | the accepted limit and partner-level remedies (bilateral unreserve, repair lift) in `feat-lift-timeout-release` |
 | Referee "extra votes" (require added peer voters as a term) | A node can demand extra voters to take part | `tallynet-voter-model` |
 | Lying referees (equivocation) + remedies | A voter commits to some, voids to others; keep proof, repair | `tallynet-voter-model` + `feat-tallynet-hostile-peers`; measured by `tallysim-hostile-actors` |

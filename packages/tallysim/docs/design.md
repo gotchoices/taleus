@@ -1273,7 +1273,7 @@ default), that voter deadline-voids the incomplete set and the lift reads `void`
 its credit rather than hanging. It settles nowhere as permanent `pending` (reason `stalled`) only in the
 dead-voter case, where no voter is reachable to cast the deadline `NC`. The self-*re-routing* that would let
 such a lift **commit** instead of deadline-voiding — choosing an alternate path to the evidence when the direct
-one is dark — is **phase-2** work, tracked in `tallynet-propagation-timeouts`; until it lands, read a `void` on
+one is dark — is **phase-2** work, tracked in `tallynet-evidence-rerouting`; until it lands, read a `void` on
 a dropped-target route as "the push was lost and the voter gave up at its deadline," and a `pending` as "a
 needed message was lost and no *voter* could even reach a deadline vote."
 
@@ -1365,7 +1365,7 @@ round-trips through a trace header).
   `tallynet-stalled-recovery`: each node's deadline one-shot and periodic recovery ticks fire inside the
   simulator's single drive-to-idle, so a stranded node pulls the settled record **itself** — the simulator
   drives no pull pass. Self-*re-routing* around a dark edge (choosing an alternate path to the evidence) is
-  still deferred to `tallynet-propagation-timeouts`.
+  still deferred to `tallynet-evidence-rerouting`.
 
 - **Circular routes as the clearing-discovery stand-in (`routeShape: 'circular'`).** Real clearing discovery —
   a node *finding* a cycle back to itself over the decentralised protocol — is deferred
@@ -1560,7 +1560,7 @@ itself at its deadline** (`voted-no-commit`) rather than hanging — credit is f
 *permanently* `pending` only when the needed **voter** (not merely a participant) is also cut off — the
 dead-voter case, which this self-voting sweep never hits (`permanentlyPendingCount` = 0 throughout). What would
 still improve the dropped-edge outcome is self-*re-routing* around the dark link so the lift commits instead of
-deadline-voiding — the deferred `tallynet-propagation-timeouts` work. The hostile counterpart — refusing nodes
+deadline-voiding — the deferred `tallynet-evidence-rerouting` work. The hostile counterpart — refusing nodes
 that abandon a lift cleanly and promptly (`refused-promise`) — runs on the real entity instead, per the refuser
 sweep above.
 
