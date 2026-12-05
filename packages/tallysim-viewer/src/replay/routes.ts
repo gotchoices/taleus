@@ -6,13 +6,12 @@
  *
  * ── Where the link-nonce paths come from ────────────────────────────────────────────────────────────
  * A plan's `path` is a list of {@link Link} nonces, available on the originator's `QueryOutcome.plans[i].path`
- * — i.e. when the viewer **drives** the search (the live-run source, a later ticket) or when a test hands one
- * in. A recorded **trace file now carries found-plan paths too** (format v3): the originator's `plan-found`
- * event carries its own plan's ordered link nonces (`path`) + per-hop `terms`, since the originator owns the
- * result and this discloses nothing new. This module reconstructs a route whenever its path nonces are
- * supplied; it does not yet read them off a loaded trace's `plan-found` events — that viewer-side wiring is a
- * follow-up (see `docs/design.md` § Replay tier). Until it lands, a loaded trace still surfaces only the
- * `plan-found` **markers** (finder node + time + count, from the `timeline` reducer), not the exact paths.
+ * — i.e. when the viewer **drives** the search (the live-run source) or when a test hands one in. A recorded
+ * **trace file carries found-plan paths too** (format v3): the originator's `plan-found` event carries its own
+ * plan's ordered link nonces (`path`) + per-hop `terms`, since the originator owns the result and this discloses
+ * nothing new. This module reconstructs a route whenever its path nonces are supplied; the loaded-trace wiring
+ * that reads them off a trace's `plan-found` events is `replay/trace-route-source.ts` (a `ReplayRouteSource` over
+ * the `TraceIndex`), so a loaded trace now draws its exact found routes, not only the `plan-found` **markers**.
  *
  * This module is pure (no DOM, no sigma): the paint/controls tiers turn a {@link ReconstructedRoute} into
  * styling, and this stays unit-tested with hand-built plan paths.

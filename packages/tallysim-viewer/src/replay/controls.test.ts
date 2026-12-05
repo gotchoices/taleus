@@ -14,17 +14,19 @@ import {
 	TRACE_FORMAT_VERSION,
 	compileConditions,
 	entityName,
+	linkIdForTally,
 	makeNetworkSnapshot,
 	type Network,
 	type TraceLiftEntry,
 	type TraceQueryEntry,
 } from 'tallysim'
-import type { TraceEvent } from 'tallynet'
+import { makeNonce, type TraceEvent } from 'tallynet'
 import { lightPalette } from '../app/theme.js'
 import { createDeanonymiser } from '../core/deanonymise.js'
 import { indexTrace } from '../core/trace-index.js'
 import type { GraphView } from '../graph/render.js'
 import { mountReplayControls, type ReplayControls } from './controls.js'
+import { createTraceRouteSource } from './trace-route-source.js'
 import type { ReplayOverlay } from './paint.js'
 
 /** A path network 0—1—2—3—4—5: tally i joins i↔(i+1). Long enough that hop 1/2/3 from an end keep different sets. */
@@ -225,5 +227,84 @@ describe('Focus ▸ Path does not stick (regression for 9.46)', () => {
 		expect(overlay?.nodes.get(entityName(2))?.hidden).toBe(true)
 		expect(overlay?.nodes.get(entityName(1))?.hidden).not.toBe(true)
 		expect(overlay?.nodes.get(entityName(5))?.hidden).toBe(true)
+	})
+})
+
+describe('isolateRoute on a loaded trace drives the discovery reconstruction (route-source wiring)', () => {
+	// End-to-end guard for the wiring this ticket adds: a loaded trace's `plan-found` path, read through the real
+	// `createTraceRouteSource`, must reconstruct + isolate on `isolateRoute(N)` exactly as a live run does. The
+	// plan-found route runs the full fixture chain 0→1→2→3→4→5 (tallies T0..T4), so an isolated overlay is
+	// observably different from both "everything shown" and the lift-isolate fixtures above.
+	const S1 = 'S1'
+	/** The found plan's ordered link nonces, stamped the way the real protocol would (`makeNonce(session, linkId)`). */
+	const planNonces = [0, 1, 2, 3, 4].map((i) => makeNonce(S1, linkIdForTally(i)))
+
+	/** The fixture trace lines plus one `plan-found` carrying the full-chain route (the step panel's "paths" data). */
+	function traceLinesWithFoundPlan(): string[] {
+		const planFound: TraceEvent = { time: 20, nodeId: '0', sessionCode: S1, type: 'plan-found', path: planNonces, terms: planNonces.map(() => ({})) }
+		return [
+			JSON.stringify({
+				kind: 'header',
+				traceFormatVersion: TRACE_FORMAT_VERSION,
+				tallysimVersion: '0.0.0-test',
+				tallynetVersion: '0.0.0-test',
+				scenario: {},
+				runSeed: 1,
+				queries,
+			}),
+			JSON.stringify(makeNetworkSnapshot(network)),
+			JSON.stringify({ kind: 'event', event: planFound }),
+		]
+	}
+
+	/** Mount the controller over the found-plan trace, handing it the real `createTraceRouteSource` for that index. */
+	function mountWithRouteSource(): { controls: ReplayControls; latestOverlay: () => ReplayOverlay | undefined } {
+		const { view, latestOverlay } = fakeGraphView()
+		const index = indexTrace(traceLinesWithFoundPlan())
+		const controls = mountReplayControls({
+			host: document.createElement('div'),
+			bottomBar: document.createElement('div'),
+			legendHost: document.createElement('div'),
+			inspectorBody: document.createElement('div'),
+			view,
+			index,
+			deanon: createDeanonymiser(index.network),
+			conditions: compileConditions(index.network, {}, 0),
+			palette: lightPalette,
+			routeSource: createTraceRouteSource(index),
+		})
+		return { controls, latestOverlay }
+	}
+
+	it('isolateRoute(0) isolates the reconstructed found route — its nodes + tally edges, dimming the rest', () => {
+		const { controls, latestOverlay } = mountWithRouteSource()
+		controls.isolateRoute(0)
+		const overlay = latestOverlay()
+		// Isolate mode sets `dim` so the renderer recedes everything not on the route.
+		expect(overlay?.dim).toBeDefined()
+		// Every hop's tally edge is keyed in `found` — no more, no fewer (a dropped last segment would show here).
+		expect([...(overlay?.edges.keys() ?? [])].sort()).toEqual(['T0', 'T1', 'T2', 'T3', 'T4'])
+		for (const key of ['T0', 'T1', 'T2', 'T3', 'T4']) {
+			expect(overlay?.edges.get(key)?.color).toBe(lightPalette.found)
+		}
+		// Every node of the route, payer 0 through recipient 5, is keyed in `found`.
+		expect([...(overlay?.nodes.keys() ?? [])].sort()).toEqual(['0', '1', '2', '3', '4', '5'])
+		for (const id of [0, 1, 2, 3, 4, 5]) {
+			expect(overlay?.nodes.get(entityName(id))?.color).toBe(lightPalette.found)
+		}
+	})
+
+	it('isolateRoute(undefined) clears the isolate — the overlay is no longer dimmed', () => {
+		const { controls, latestOverlay } = mountWithRouteSource()
+		controls.isolateRoute(0)
+		expect(latestOverlay()?.dim).toBeDefined()
+		controls.isolateRoute(undefined)
+		expect(latestOverlay()?.dim).toBeUndefined()
+	})
+
+	it('an out-of-range route index finds no route and is a silent no-op (not isolated)', () => {
+		const { controls, latestOverlay } = mountWithRouteSource()
+		controls.isolateRoute(5) // only one found route (index 0) exists, so index 5 reconstructs nothing
+		expect(latestOverlay()?.dim).toBeUndefined()
 	})
 })

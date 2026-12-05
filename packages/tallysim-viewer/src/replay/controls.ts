@@ -171,16 +171,18 @@ export interface ReplayControls {
 	 */
 	setFilter(criteria: FilterCriteria): FilterResult
 	/**
-	 * Isolate one found-plan route on the graph by its index, or clear the isolate with `undefined`. Two sources
-	 * feed `currentIsolate()`:
-	 *   - **live run** (a `routeSource` is present): the **discovery** branch — `routeIndex` indexes the latest
-	 *     `listPlans` answer via `routeSource.routesForSession`.
-	 *   - **loaded trace** (no `routeSource`): the only route a recorded trace can draw precisely is the settled
-	 *     lift's chosen route, so `routeIndex === 0` with a lift bound for the selected session falls back to the
-	 *     lift isolate (it sets the `manualIsolate` flag `currentIsolate()` reads via `isPathIsolated`). A
-	 *     `routeIndex > 0` on a loaded trace finds no reconstructable route and is a no-op (the shell adds a
-	 *     banner notice — see design.md § Found routes, and `trace found-route paths gap`).
-	 * `undefined` clears **both** drivers (the discovery index and the lift fallback's flag). Selecting a route
+	 * Isolate one found-plan route on the graph by its index, or clear the isolate with `undefined`. `routeIndex`
+	 * indexes `routeSource.routesForSession(selected)` — the discovery found plans, best-first — which
+	 * `currentIsolate()` reconstructs + de-anonymises. Both a live run (the originator's `QueryOutcome.plans`) and
+	 * a loaded trace (its `plan-found` paths, via `createTraceRouteSource`) now supply a route source, so a found
+	 * route at **any** index draws precisely for either; an out-of-range index finds no route and is a no-op.
+	 *
+	 * **Distinct from the settled lift's route** (step-3's "Path A" row). On a consensus trace `isolateRoute(0)`
+	 * isolates *discovery plan 0* — the originator's ranked winner (fewer-voters-first) — which need **not** equal
+	 * the *settled* route: the world's default `proceed` settles the **shortest** plan (`selectPlan(…, 'shortest')`)
+	 * and the chosen plan index is not recorded in the trace header. The settled route is a separate isolate owned
+	 * by step-3 via `manualIsolate` / Focus ▸ Path; do not conflate the two.
+	 * `undefined` clears **both** drivers (the discovery index and the step-3 lift-isolate flag). Selecting a route
 	 * (`routeIndex !== undefined`) fits the camera to it, mirroring `toggleLiftIsolate`; clearing it leaves the
 	 * camera where it is. No-op on the disabled panel.
 	 *
@@ -200,9 +202,10 @@ export interface ReplayControls {
 }
 
 /**
- * Supplies the link-nonce paths of a session's found plans — the data a recorded trace lacks. The live-run
- * source (a later ticket) implements this from `QueryOutcome.plans[i].path`; a test can hand one in. When
- * absent, the panel shows markers only (see the module header).
+ * Supplies the link-nonce paths of a session's found plans, best-first. The live-run source implements this from
+ * the originator's `QueryOutcome.plans[i].path` (`live/service-session.ts`); the loaded-trace source implements
+ * it from the recorded `plan-found` events (`replay/trace-route-source.ts`'s `createTraceRouteSource`); a test
+ * can hand one in. When absent, the panel shows markers only (see the module header).
  */
 export interface ReplayRouteSource {
 	routesForSession(sessionCode: string): readonly RouteInput[] | undefined
@@ -590,7 +593,8 @@ function transportRow(): TransportRow {
  * task-panel `host`; the narration line, transport and event log render into the full-width `bottomBar`. Builds
  * one {@link Timeline} per session (decoding nonces via `deanon`), derives the sleeping/late marks from the
  * compiled `conditions`, and runs the single transport that drives both regions. Pass a {@link ReplayRouteSource}
- * to light up the discovery per-plan isolate (unused by the step panel today); omit it for the loaded-trace case.
+ * to light up the discovery per-plan isolate — a live run and a loaded trace both supply one; omit it only when
+ * there are no found-route paths to draw.
  */
 export function mountReplayControls(params: {
 	host: HTMLElement
@@ -853,8 +857,9 @@ export function mountReplayControls(params: {
 			return lift !== undefined ? liftIsolate(lift) : undefined
 		}
 		// A discovery found-plan isolate (needs a route source + de-anonymisation): set via the public `isolateRoute`
-		// method, which a live-run consumer drives; no step-panel control calls it, so this stays dormant on a
-		// loaded trace (there is no route source for a loaded trace's discovery phase).
+		// method — the live run drives it on click, the loaded-trace `select=route:N` URL hook drives it too. Both a
+		// live run and a loaded trace now carry a route source (the loaded trace's from its `plan-found` paths, via
+		// `createTraceRouteSource`), so this branch reconstructs a found route at any index for either.
 		if (isolatedRoute === undefined) {
 			return undefined
 		}
@@ -1941,7 +1946,7 @@ export function mountReplayControls(params: {
 			return applyFilter({ entities: filterEntities, tallies: filterTallies, criteria })
 		},
 		isolateRoute(routeIndex: number | undefined): void {
-			// Clearing drops BOTH isolate drivers: the discovery per-plan index AND the loaded-trace lift fallback's
+			// Clearing drops BOTH isolate drivers: the discovery per-plan index AND the step-3 lift-isolate's
 			// `manualIsolate` flag. `manualIsolate` feeds the step-3 "Isolate" active class, so force a step repaint.
 			if (routeIndex === undefined) {
 				isolatedRoute = undefined
@@ -1952,21 +1957,11 @@ export function mountReplayControls(params: {
 				renderFrame()
 				return
 			}
-			// On a LOADED trace there is no discovery `routeSource`, and the only route drawable precisely is the
-			// settled lift's chosen route (index 0 — `currentIsolate()`'s lift branch / `liftIsolate`, design.md §
-			// Found routes). Fall back to the lift isolate by setting `manualIsolate` (which `currentIsolate()` reads
-			// via `isPathIsolated`) and force the step-3 "Isolate" active class to repaint — the only overlay-driving
-			// path that also moves the step panel, so unlike the discovery branch it needs the signature reset. A
-			// LIVE run (routeSource present) skips this and drives the discovery `isolatedRoute` branch as before;
-			// `routeIndex > 0` on a loaded trace lands in the discovery branch too but `currentIsolate()` finds no
-			// route source and returns undefined ⇒ a no-op (the shell adds the banner notice for B/C).
-			if (routeSource === undefined && routeIndex === 0 && index.liftFor(selected) !== undefined) {
-				manualIsolate = true
-				lastStepSignature = ''
-			} else {
-				// The discovery branch: only the overlay reflects it (no step active-state class to force here).
-				isolatedRoute = routeIndex
-			}
+			// The discovery branch: a route source is always present now (a live run, or a loaded trace via
+			// `createTraceRouteSource`), so `currentIsolate()` reconstructs this index's found route precisely for
+			// either; an out-of-range index finds no route there and the isolate is a no-op. Only the overlay
+			// reflects this (no step active-state class to force, unlike step-3's "Path A" lift isolate).
+			isolatedRoute = routeIndex
 			renderFrame()
 			// Selecting a route auto-fits to it (mirrors `toggleLiftIsolate`'s select behaviour); clearing it (handled
 			// above) leaves the camera where it is.

@@ -63,6 +63,7 @@ import { fineLensCentre, type LensParams } from '../graph/lens.js'
 import type { PixelBox } from '../graph/legend-fit.js'
 import { runLayout, type LayoutController } from '../graph/layout.js'
 import { mountDisabledReplayControls, mountReplayControls, type ReplayControls } from '../replay/controls.js'
+import { createTraceRouteSource } from '../replay/trace-route-source.js'
 import { EMPTY_TSV_BODY, TSV_VERSION, type TsvMode, type TsvReadout } from '../replay/tsv-readout.js'
 import type { FocusMode } from '../core/focus.js'
 import {
@@ -1151,6 +1152,9 @@ export function mountShell(root: HTMLElement): void {
 					deanon: trace.deanon,
 					conditions: trace.conditions,
 					palette: paletteFor(state.theme),
+					// The loaded trace's found routes, read off its `plan-found` events — so isolating a found route
+					// on a loaded trace runs the same discovery reconstruction a live run does (see `currentIsolate`).
+					routeSource: createTraceRouteSource(trace.index),
 					// Read live at click time: `saveOutput` is assigned after this call (below), and a live run sets it
 					// later via `setSaveableOutput`, so a thunk keeps the step-5 "Save output" button honest either way.
 					saveOutput: () => saveOutput?.(),
@@ -1217,19 +1221,18 @@ export function mountShell(root: HTMLElement): void {
 		}
 		setRecorded(context.index.sessions().length >= 1)
 		// Apply any one-shot URL view params now that the replay is mounted (the loaded-trace path, not a live run).
-		applyPendingViewParams(false)
+		applyPendingViewParams()
 	}
 
 	/**
 	 * Apply the one-shot URL view params to the freshly-mounted replay, exactly once (the first successful trace
 	 * mount — a sample or a file the developer opened — consumes them; later loads do nothing). Applies the state
 	 * shortcuts in a fixed order — **`at` → `focus` → `select` → `lens`** — so a URL that sets several reaches a
-	 * well-defined result. `liveMount` distinguishes a live run (every found route is drawable) from a loaded trace
-	 * (only Path A, the settled route, is — see {@link applySelectParam}). A successful trace load calls
-	 * `setBanner('')`, so the accumulated notices (the parse-time ones plus any raised while applying) are **re-shown**
-	 * at the end, so they survive the load. Declared as a hoisted `function` so it can call the lens helpers below.
+	 * well-defined result. A successful trace load calls `setBanner('')`, so the accumulated notices (the parse-time
+	 * ones plus any raised while applying) are **re-shown** at the end, so they survive the load. Declared as a
+	 * hoisted `function` so it can call the lens helpers below.
 	 */
-	function applyPendingViewParams(liveMount: boolean): void {
+	function applyPendingViewParams(): void {
 		const params = pendingViewParams
 		if (params === undefined) {
 			return
@@ -1245,7 +1248,7 @@ export function mountShell(root: HTMLElement): void {
 			state.replay?.setFocus(params.focus)
 		}
 		if (params.select !== undefined) {
-			applySelectParam(params.select, liveMount, notices)
+			applySelectParam(params.select)
 		}
 		if (params.lens !== undefined) {
 			applyLensParam(params.lens, notices)
@@ -1256,18 +1259,15 @@ export function mountShell(root: HTMLElement): void {
 	}
 
 	/**
-	 * Apply a `select=` URL param to the mounted replay. A path **letter** isolates that found route; on a loaded
-	 * trace only Path A (index 0, the settled lift's route) is reconstructable, so `B`/`C`/… is a no-op plus a
-	 * banner notice (the trace-format found-route gap — `isolateRoute` carries the index-0 lift fallback). `entity:`
-	 * pins the entity (= a node click); `tally:` pins the tally.
+	 * Apply a `select=` URL param to the mounted replay. A path **letter** isolates that found route by index —
+	 * precise on a loaded trace too, now that its `plan-found` paths feed `isolateRoute` through the route source
+	 * the mount supplies (so `select=B`/`C`/… draws the Nth found route, not only Path A). An out-of-range index
+	 * finds no route and is a no-op (`currentIsolate()`). `entity:` pins the entity (= a node click); `tally:`
+	 * pins the tally.
 	 */
-	function applySelectParam(select: SelectTarget, liveMount: boolean, notices: string[]): void {
+	function applySelectParam(select: SelectTarget): void {
 		switch (select.kind) {
 			case 'route': {
-				if (!liveMount && select.index > 0) {
-					notices.push('Only Path A (the settled route) can be isolated on a recorded trace; the requested path was skipped.')
-					return
-				}
 				state.replay?.isolateRoute(select.index)
 				break
 			}
@@ -1696,7 +1696,7 @@ export function mountShell(root: HTMLElement): void {
 			// Filter chrome to the fresh replay's empty criteria here — exactly as `initialFocus` realigns Focus above.
 			resetFilterUi()
 			// Apply any one-shot URL view params now that the live replay is mounted (a live run: every route drawable).
-			applyPendingViewParams(true)
+			applyPendingViewParams()
 		},
 		mountDisabledReplay(): void {
 			setReplay(() => mountDisabledReplayControls(replayHost, bottomBar, legendHost, inspectorBody))

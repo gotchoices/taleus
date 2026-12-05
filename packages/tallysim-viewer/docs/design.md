@@ -498,6 +498,7 @@ the browser.
 |---|---|---|
 | `clock.ts` | The pure rAF-clock math: `advanceClock`, `clampToBounds`, `progressFraction`, `timeAtFraction`. | jest |
 | `routes.ts` | Pure found-route reconstruction + the explicit `SessionFoundState` classifier. | jest |
+| `trace-route-source.ts` | Build a `ReplayRouteSource` from a loaded trace's `plan-found` events (the loaded-trace twin of the live run's `QueryOutcome.plans` source), so the discovery found-route isolate reconstructs from a recorded trace too. | jest |
 | `paint.ts` | Pure `ActiveSet` + hop model + conditions + consensus + isolate → a plain `ReplayOverlay` (hop-ramp fill gated by `colourBy`, per-node role ring + vote badges, **discarded-track** fade, consensus/payment-state layer). Only `active.pruned` (discarded tracks) fade to rose; a received search hop keeps its hop colour (§ Search hops vs. discarded tracks). `OverlayNodeStyle`/`OverlayEdgeStyle` also carry a `hidden?` flag (the Focus **hide** channel), which `buildOverlay` never sets — the Focus fold in `controls.ts` writes it. No sigma. | jest |
 | `controls.ts` | The single replay controller: the rAF clock + the four regions it drives — the task-panel **five-step walkthrough** (a thin DOM over `core/steps.ts`), the **bottom bar** (narration line, `[|<] [<] [Play] [>] [>|]` + speed transport, phase-segmented timeline, collapsible event log), the bottom-left **legend panel** (the live-row set from `core/legend.ts`, colour resolved from the palette), and the right-hand **inspector** (the one pinned selection re-derived through `core/inspector.ts` each frame, rendered by `inspector-view.ts`). Owns the **selection bus** (below). Binds `core/narration.ts` + `core/phases.ts`. Browser-only. | build + manual (one jsdom jest exception: `controls.test.ts` guards the Find → `pinEntity` → Focus regression) |
 | `inspector-view.ts` | Pure DOM builder for the pinned-details panel: renders `core/inspector.ts`'s `InspectorContent` into the inspector body (clickable Balances rows + what-happened lines), omitting every absent optional, all colour from `--tsv-*` vars. No clock, no selection state. | build + manual |
@@ -668,9 +669,11 @@ colour, not as any failure semantics.
 ### Found routes — and the trace-format gap
 
 `routes.ts` can reconstruct a route's exact node path from its **link-nonce path** via the de-anonymiser —
-`reconstructRoute` + `routeEdgeTallies` feed the overlay `isolate`/`dim`. That path data reaches the viewer only
-from a `ReplayRouteSource` (the live-run source); the step panel itself drives one isolate — step 3's chosen
-(settled-lift) route — so the per-plan reconstruct machinery stays wired but dormant on a loaded trace.
+`reconstructRoute` + `routeEdgeTallies` feed the overlay `isolate`/`dim`. That path data reaches the viewer from
+a `ReplayRouteSource`: the live-run source (`service-session.ts`, from `QueryOutcome.plans[i].path`) **and** the
+loaded-trace source (`trace-route-source.ts`'s `createTraceRouteSource`, from the recorded `plan-found` events),
+so the per-plan reconstruct machinery runs the same on a loaded trace as on a live run. (The step panel drives a
+*separate* isolate — step 3's chosen settled-lift route — see below.)
 
 **The trace format now carries found-plan paths (v3).** The `tallynet` `plan-found` event — emitted only by
 the originator, the node that drove the search — carries that plan's ordered link **nonces** (`path`) and
@@ -681,19 +684,25 @@ ordered path without *inferring* it (which the "precise, not inferred" rule forb
 `TRACE_FORMAT_VERSION` 2 → 3 with no backwards compat — a v2 file's path-less `plan-found` events are rejected
 on read rather than read as if they carried a path.
 
-Wiring the **loaded-trace** panel to read that `plan-found.path` (so the full found-routes list, with
-exact-path isolation, lights up from a recorded trace the same way it does from a live `ReplayRouteSource`) is
-the viewer-side follow-up, out of this producer change's scope. Until it lands the loaded-trace panel still
-shows the `plan-found` **markers** (finder node + time + count) and the honest `SessionFoundState` (loading /
-searching / no-route / found); the full list lights up only when a `ReplayRouteSource` supplies the link-nonce
-paths — the live-run source (from `QueryOutcome.plans[i].path`) or a test.
+The **loaded-trace** panel reads those `plan-found.path`s through `trace-route-source.ts`'s
+`createTraceRouteSource`, which the shell hands to the mount — so isolating a found route on a loaded trace runs
+the same discovery reconstruction a live run does (`controls.ts`'s `currentIsolate()` discovery branch). The
+`plan-found` **markers** (finder node + time + count) and the honest `SessionFoundState` (loading / searching /
+no-route / found) still drive the step panel's summary; the isolate now draws the exact route behind them.
 
 **The gap was already closed for a *settled lift's* route.** A consensus trace records, per settled session, a
 `lifts[]` header entry carrying the lift's exact `route` + `tallyPath` (see *Consensus phase* below). So the
 chosen route that settled *is* in the format and is drawn precisely — no inference. Discovery's *other* found
-plans (a session can find several routes but settle only one) now ride the `plan-found` event's `path` too, so
-the format carries every found route; what stays markers-only on a loaded trace until the viewer-side follow-up
-lands is only the *drawing* of those other plans, not the data.
+plans (a session can find several routes but settle only one) ride the `plan-found` event's `path` too, so the
+format carries every found route and the loaded-trace route source draws each.
+
+**The discovery isolate and the settled-lift isolate are distinct.** `isolateRoute(N)` isolates *discovery plan
+N* — the originator's ranked winner at index 0 (fewer-voters-first), plan 1 next, … — from the route source. On
+a consensus trace this is **not** the same as the settled route: the world's default `proceed` settles the
+**shortest** plan (`selectPlan(…, 'shortest')`) and the chosen plan index is not recorded in the trace header. So
+`isolateRoute(0)` may light a different route than step 3's "Path A" (the settled lift, from the `lifts[]` entry
+via `manualIsolate` / Focus ▸ Path). Both are correct — `select=route:N` means "isolate the Nth found route",
+the "Path A" row means "isolate the route that settled" — and a future UI must not conflate them.
 
 **That chosen route is lit *in place* at `plan-found`, not only when isolated** (`paint.ts`'s `foundRoute`
 input; `controls.ts`'s `foundRouteToShow`). On a large, well-connected network the discovery spread never
@@ -1222,12 +1231,11 @@ trace the developer opens by hand — so `?focus=payment&select=entity:6` (no sa
 open. Because a successful load clears the banner, the parse-time notices (plus any raised while applying — a
 lens that cannot show, a recorded-trace path letter past A) are re-shown once the params are applied, so they survive.
 
-**The loaded-trace path-letter limitation.** On a recorded trace the only found route whose shape the format carries
-is the settled lift's chosen route (see § Found routes and `trace found-route paths gap`). So `select=A` (route index
-0) isolates it — via `isolateRoute`'s loaded-trace fallback, which drives the lift isolate (the `manualIsolate` flag)
-rather than the dormant discovery route source — while `select=B`/`C`/… finds no reconstructable route and is a no-op
-plus a banner notice. On a **live** run every found route is drawable, so no letter is special. The shell's
-`liveMount` flag draws the distinction.
+**Path letters isolate found routes on a loaded trace too.** A recorded trace now carries every found route's path
+(the `plan-found` events, read by `trace-route-source.ts`), so `select=A`/`B`/`C`/… each isolates the Nth found
+route — index 0, 1, 2 — the same on a loaded trace as on a live run, with no letter special-cased. An out-of-range
+letter (past the found-route count) finds no route and is a silent no-op in `currentIsolate()`. Note this isolates
+*discovery plan N*, which on a consensus trace need not be the *settled* route — see § Found routes.
 
 ## Testing
 
