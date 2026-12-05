@@ -53,7 +53,7 @@ both sides. That principle sets who may do what:
 - **Good-faith timing.** If trading variables authorize a lift and, due to timing, a lift chit is signed
   just before the party records **newer** variables, the chit **is still valid and still that party's
   responsibility** — it was valid when signed, and the new directive binds only *later* lifts. This is
-  already the schema's rationale: a referee-committed finalize is deliberately **exempt from re-gating**
+  already the schema's rationale: a voter-committed finalize is deliberately **exempt from re-gating**
   (once committed it must settle, or per-strand re-checks would break cross-strand atomicity). "Valid 2μs
   ago → still valid if acting in good faith."
 - **Uncompensated pledges are reversible in good faith.** If a pledge is made and the expected
@@ -81,14 +81,15 @@ Every gate, state, and transition is checked against one rule:
 ## Wedged-state taxonomy
 
 Sorting every known failure mode by that invariant. Two broad classes: **direct-action** issues (open,
-close, pledge — the current focus) and **lift** issues (third parties, referees — the tallyNet domain,
+close, pledge — the current focus) and **lift** issues (third parties, voter sets — the tallyNet domain,
 deferred).
 
 ### A. Real wedges — value trapped, no bad actor, no way out (need a decision/fix)
 
-- **A1 — stuck pending lift (referee vanishes).** A `PendingLift` reserves credit but only the referee can
-  resolve it; `Expiry` is advisory. A permanently-silent referee freezes that capacity forever and blocks
-  reaching `Closed`. There is currently **no mutual-rescind path** for the two edge parties. → *lift domain*;
+- **A1 — stuck pending lift (voter set unreachable).** A `PendingLift` reserves credit but only the lift's
+  voter majority can resolve it (commit or void); `Expiry` is advisory. If no majority can ever form — the
+  voter set is permanently silent or unreachable — that capacity freezes forever and blocks reaching
+  `Closed`. There is currently **no mutual-rescind path** for the two edge parties. → *lift domain*;
   [`feat-lift-timeout-release`](../tickets/backlog/feat-lift-timeout-release.md) (bilateral release is the
   contract-aligned candidate).
 - **A2 — terminal close, no reopen.** `Closed` becomes terminal the instant the balance hits zero; a
@@ -97,11 +98,16 @@ deferred).
 
 ### B. Byzantine wedges — require a bad actor; disputable under contract
 
-- **B1 — malicious single referee half-commits** (v1): signs commit to some edges, void to others → a
-  non-atomic lift → an intermediary can lose value, possibly a **third party** with no contract with the
-  referee. The one place the two-party contract backstop does not reach. → *lift domain*;
-  [`tallynet-dispute-file`](../tickets/complete/9.25-tallynet-dispute-file.md) and (speculative)
-  [`feat-lift-healing`](../tickets/backlog/feat-lift-healing.md).
+- **B1 — malicious voter majority half-commits**: a majority of a lift's voter set signs commit for some
+  edges and void for others → a non-atomic lift → an intermediary can lose value, possibly a **third
+  party** with no contract with any voter. A single equivocating voter can no longer cause this alone — it
+  is outvoted by the honest majority on both the agent and schema sides (the old "lying referee"
+  single-point-of-trust failure; see [`architecture.md`](architecture.md) § *Settlement model and the
+  commit seam*), and cross-delivery equivocation (a voter signing both faces) is detected and refused via
+  the dispute file. The residual risk is a **colluding voter majority** itself — still the one place the
+  two-party contract backstop does not reach, since an intermediary has no contract with the voters. →
+  *lift domain*; [`tallynet-dispute-file`](../tickets/complete/9.25-tallynet-dispute-file.md) and
+  (speculative) [`feat-lift-healing`](../tickets/backlog/feat-lift-healing.md).
 - **B2 — malicious counterparty unilateral rekey** (total-loss recovery): inherent to a two-party
   human-trust root, documented, out of scope by design. Disputable.
 - **B3 — backdated chit**: misstates when a debt arose (statements, and interest once rich terms land).
