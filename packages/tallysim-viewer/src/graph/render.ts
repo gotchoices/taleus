@@ -42,7 +42,7 @@ import { detailBand, isImportantNode, type DetailBand, type DetailThresholds } f
 import { drawRank } from '../core/draw-order.js'
 import { createMarkLayer } from './marks.js'
 import { entityUnderCursor, lensInverse, lensTransform, type LensParams, type LensPickNode } from './lens.js'
-import { padFrameForLegend, type PixelBox } from './legend-fit.js'
+import { frameClearOfLegend, type CameraFrame, type FitContent, type PixelBox, type Point } from './legend-fit.js'
 
 /** The interactive view a mounted graph exposes to the shell. */
 export interface GraphView {
@@ -868,31 +868,46 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 		let maxX = -Infinity
 		let minY = Infinity
 		let maxY = -Infinity
-		let found = 0
-		for (const key of keys) {
-			const data = sigma.getNodeDisplayData(key)
-			if (data === undefined) {
-				continue
-			}
-			found += 1
+		const points = displayPoints(keys)
+		for (const data of points) {
 			minX = Math.min(minX, data.x)
 			maxX = Math.max(maxX, data.x)
 			minY = Math.min(minY, data.y)
 			maxY = Math.max(maxY, data.y)
 		}
-		if (found === 0) {
+		if (points.length === 0) {
 			return // caller handles the empty case (the shell falls back to a whole-network fit).
 		}
 		const cx = (minX + maxX) / 2
 		const cy = (minY + maxY) / 2
 		const span = Math.max(maxX - minX, maxY - minY, FIT_MIN_SPAN) * FIT_PADDING
-		const frame = padFrameForLegend(
-			{ cx, cy, hx: span / 2, hy: span / 2 },
-			span,
-			sigma.getDimensions(),
-			legendBox ?? { width: 0, height: 0 },
-		)
+		const frame = legendClearFrame(points, { x: cx, y: cy, ratio: span }, { cx, cy, hx: span / 2, hy: span / 2 }, legendBox)
 		void sigma.getCamera().animate(frame, { duration: FIT_ANIMATE_DURATION })
+	}
+
+	/** Framed-graph display positions of the given nodes (unknown/undrawn keys skipped). */
+	function displayPoints(keys: Iterable<string>): Point[] {
+		const points: Point[] = []
+		for (const key of keys) {
+			const data = sigma.getNodeDisplayData(key)
+			if (data !== undefined) {
+				points.push({ x: data.x, y: data.y })
+			}
+		}
+		return points
+	}
+
+	/** Nudge a fit frame so `points` stay out from under the legend, checked through sigma's own projection (legend-fit.ts). */
+	function legendClearFrame(points: readonly Point[], base: CameraFrame, content: FitContent, legendBox: PixelBox | undefined): CameraFrame {
+		const angle = camera.getState().angle
+		return frameClearOfLegend({
+			points,
+			base,
+			content,
+			container: sigma.getDimensions(),
+			legend: legendBox ?? { width: 0, height: 0 },
+			project: (point, frame) => sigma.framedGraphToViewport(point, { cameraState: { ...frame, angle } }),
+		})
 	}
 
 	function clearSelection(): void {
@@ -935,7 +950,7 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 			void camera.zoomOut({ duration: CAMERA_ANIMATE_DURATION })
 		},
 		fit(legendBox?: PixelBox): void {
-			const frame = padFrameForLegend({ cx: 0.5, cy: 0.5, hx: 0.5, hy: 0.5 }, 1, sigma.getDimensions(), legendBox ?? { width: 0, height: 0 })
+			const frame = legendClearFrame(displayPoints(graph.nodes()), { x: 0.5, y: 0.5, ratio: 1 }, { cx: 0.5, cy: 0.5, hx: 0.5, hy: 0.5 }, legendBox)
 			void camera.animate(frame, { duration: CAMERA_ANIMATE_DURATION })
 		},
 		// NOTE: unlike fit()/fitToNodes(), this does not take a legendBox and so does not pad for the legend

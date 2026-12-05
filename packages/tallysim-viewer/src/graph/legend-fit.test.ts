@@ -1,4 +1,4 @@
-import { padFrameForLegend, type FitContent } from './legend-fit.js'
+import { frameClearOfLegend, padFrameForLegend, type CameraFrame, type FitContent, type FrameProjector, type PixelBox, type Point } from './legend-fit.js'
 
 const WHOLE_GRAPH: FitContent = { cx: 0.5, cy: 0.5, hx: 0.5, hy: 0.5 }
 
@@ -61,5 +61,72 @@ describe('padFrameForLegend', () => {
 		expect(Number.isFinite(frame.x)).toBe(true)
 		expect(Number.isFinite(frame.y)).toBe(true)
 		expect(Number.isFinite(frame.ratio)).toBe(true)
+	})
+})
+
+/** A sigma-like affine projector: y-up framed space, `ratio` = framed span across the smaller pane side, rotated by `angle`. */
+function projectorFor(container: PixelBox, angle = 0): FrameProjector {
+	const minDim = Math.min(container.width, container.height)
+	return (p: Point, f: CameraFrame): Point => {
+		const dx = ((p.x - f.x) * minDim) / f.ratio
+		const dy = ((p.y - f.y) * minDim) / f.ratio
+		const rx = dx * Math.cos(angle) - dy * Math.sin(angle)
+		const ry = dx * Math.sin(angle) + dy * Math.cos(angle)
+		return { x: container.width / 2 + rx, y: container.height / 2 - ry }
+	}
+}
+
+/** Points filling a disc (rings), like a force layout of a whole network. */
+function disc(cx: number, cy: number, r: number): Point[] {
+	const points: Point[] = []
+	for (let ring = 1; ring <= 6; ring++) {
+		const rr = (r * ring) / 6
+		for (let k = 0; k < ring * 12; k++) {
+			const a = (2 * Math.PI * k) / (ring * 12)
+			points.push({ x: cx + rr * Math.cos(a), y: cy + rr * Math.sin(a) })
+		}
+	}
+	return points
+}
+
+function underLegend(points: readonly Point[], frame: CameraFrame, project: FrameProjector, container: PixelBox, legend: PixelBox): Point[] {
+	return points.map((p) => project(p, frame)).filter((s) => s.x < legend.width && s.y > container.height - legend.height)
+}
+
+describe('frameClearOfLegend', () => {
+	const container: PixelBox = { width: 600, height: 550 }
+	const legend: PixelBox = { width: 230, height: 240 }
+	const content: FitContent = { cx: 0.5, cy: 0.5, hx: 0.5, hy: 0.5 }
+	const base: CameraFrame = { x: 0.5, y: 0.5, ratio: 1 }
+
+	it('keeps the plain fit when the layout leaves the legend corner empty', () => {
+		const points: Point[] = [{ x: 0.5, y: 0.5 }, { x: 1, y: 1 }, { x: 0.9, y: 0.2 }, { x: 0.3, y: 0.95 }]
+		const frame = frameClearOfLegend({ points, base, content, container, legend, project: projectorFor(container) })
+		expect(frame).toEqual(base)
+	})
+
+	it('clears a whole-network disc with far less shrink than the both-strips padding', () => {
+		const points = disc(0.5, 0.5, 0.5)
+		const project = projectorFor(container)
+		const frame = frameClearOfLegend({ points, base, content, container, legend, project })
+		expect(underLegend(points, frame, project, container, legend)).toEqual([])
+		const strips = padFrameForLegend(content, 1, container, legend)
+		expect(frame.ratio).toBeLessThan(strips.ratio)
+		// A full disc that clears a 238×248 px corner box (legend + clearance) can span at most ~71% of the 550 px side
+		// (tangent to the box corner, tucked top-right); the both-strips padding gives ~56%. The search gets close.
+		expect(1 / frame.ratio).toBeGreaterThanOrEqual(0.68)
+	})
+
+	it('solves shifts through the projection, so a rotated camera still clears the legend', () => {
+		const points = disc(0.5, 0.5, 0.5)
+		const project = projectorFor(container, Math.PI / 5)
+		const frame = frameClearOfLegend({ points, base, content, container, legend, project })
+		expect(underLegend(points, frame, project, container, legend)).toEqual([])
+	})
+
+	it('passes the base frame through when there is no legend or no content', () => {
+		const project = projectorFor(container)
+		expect(frameClearOfLegend({ points: disc(0.5, 0.5, 0.5), base, content, container, legend: { width: 0, height: 0 }, project })).toEqual(base)
+		expect(frameClearOfLegend({ points: [], base, content, container, legend, project })).toEqual(base)
 	})
 })

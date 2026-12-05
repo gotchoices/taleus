@@ -201,6 +201,9 @@ the shell's search, Focus/Filter/Lens are shell-level phase-3 stubs, and a shell
   *is* "whole graph, fitted" — **Fit** is `camera.animate({x: 0.5, y: 0.5, ratio: 1})` (keeps the current rotation),
   **Reset** is `camera.reset()` (that state plus `angle: 0`, the camera's state right after mount). A rotated
   non-square graph can have its corners clipped by Fit's axis-aligned re-frame — an accepted dev-tool trade-off.
+  When the bottom-left legend panel is showing, Fit and Fit to payment nudge that frame (`graph/legend-fit.ts`):
+  the smallest slide right/up or gentle zoom-out that keeps every framed node out from under the legend, checked
+  against the nodes' projected positions — a layout that leaves the corner empty is not moved at all.
 - **Fit to payment.** `fitToNodes(keys)` animates to the axis-aligned bounding box of the given nodes' display
   positions (centre + a padded span as the `ratio`, floored by a minimum span so a one-node frame does not
   over-zoom). The ratio↔normalised-span mapping is approximate — a "frame the touched part" for a dev tool, not a
