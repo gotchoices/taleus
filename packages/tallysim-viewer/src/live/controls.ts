@@ -71,6 +71,12 @@ import { downloadNdjson } from '../download.js'
 export interface LiveRunHost {
 	/** Render the generated network's summary + graph and return the mounted view (or `undefined` on failure). */
 	renderNetwork(network: Network): GraphView | undefined
+	/**
+	 * Drop a previously-drawn network: the service's world emptied out from under this client (a restart), so the
+	 * graph/summary/replay on screen no longer describe anything real. Leaves the build view active (unlike a file
+	 * load, this must never fall back to the empty-state landing page).
+	 */
+	clearNetwork(): void
 	/** Mount the live replay panel for a finished run over the current view. */
 	mountReplay(p: {
 		index: TraceIndex
@@ -318,6 +324,28 @@ function readOptionalNum(input: HTMLInputElement): number | undefined {
 	}
 	const value = Number(trimmed)
 	return Number.isNaN(value) ? undefined : value
+}
+
+/** The status + stale-graph decision {@link mountLiveControls} applies on a snapshot carrying no network. */
+export interface EmptyWorldReaction {
+	/** The status line to show. */
+	message: string
+	/** Whether a previously-drawn network is now stale and must be dropped (the service's world went away). */
+	dropStaleNetwork: boolean
+}
+
+/**
+ * Decide the empty-world status line + whether to drop a stale drawn network, given only whether THIS client had
+ * a network on screen before. Pure (no DOM, no session) — jest-tested without mounting the panel.
+ *
+ * `hadNetwork` false is the ordinary first-attach case (nothing generated yet, so nothing to explain). `true` means
+ * a network was drawn and is now gone from under it — almost certainly the service restarting into a fresh, empty
+ * World, so the message says that plainly instead of reading like the generic first-attach prompt.
+ */
+export function emptyWorldReaction(hadNetwork: boolean): EmptyWorldReaction {
+	return hadNetwork
+		? { message: 'The simulation service restarted; its world is empty. Generate a network to continue.', dropStaleNetwork: true }
+		: { message: 'Pick a size, then Generate.', dropStaleNetwork: false }
 }
 
 /**
@@ -1036,7 +1064,16 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		if (state.network === undefined) {
 			phase = 'idle'
 			view = undefined
-			setStatus('Pick a size, then Generate.')
+			// `lastDrawnNetwork` persists across snapshots (reset only here) — a defined value means this client had
+			// a network on screen before this one, so an empty snapshot now is the service's world going away from
+			// under it (almost certainly a `tallysim-server` restart), not the ordinary first-attach case. Say so
+			// plainly rather than silently falling back to the generic prompt as if nothing had ever been generated.
+			const reaction = emptyWorldReaction(lastDrawnNetwork !== undefined)
+			if (reaction.dropStaleNetwork) {
+				lastDrawnNetwork = undefined
+				liveHost.clearNetwork()
+			}
+			setStatus(reaction.message)
 			updateUi(state)
 			return
 		}

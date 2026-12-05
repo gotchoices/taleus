@@ -42,6 +42,7 @@ import { detailBand, isImportantNode, type DetailBand, type DetailThresholds } f
 import { drawRank } from '../core/draw-order.js'
 import { createMarkLayer } from './marks.js'
 import { entityUnderCursor, lensInverse, lensTransform, type LensParams, type LensPickNode } from './lens.js'
+import { padFrameForLegend, type PixelBox } from './legend-fit.js'
 
 /** The interactive view a mounted graph exposes to the shell. */
 export interface GraphView {
@@ -65,8 +66,12 @@ export interface GraphView {
 	zoomIn(): void
 	/** Zoom the camera out by one step (animated). */
 	zoomOut(): void
-	/** Fit the whole network: re-centre and reset the zoom to the default framing (keeps the current rotation). */
-	fit(): void
+	/**
+	 * Fit the whole network: re-centre and reset the zoom to the default framing (keeps the current rotation).
+	 * `legendBox`, when given a non-zero size, pads the frame so the legend panel (bottom-left over the graph)
+	 * never lands on top of the fitted content — see `legend-fit.ts`.
+	 */
+	fit(legendBox?: PixelBox): void
 	/** Reset the camera fully — fit **and** clear any rotation (the camera's state right after mount). */
 	reset(): void
 	/** Rotate the camera by `delta` radians (the shell passes ±{@link ROTATE_STEP} for the Rotate L/R buttons + `[`/`]` keys). */
@@ -76,9 +81,10 @@ export interface GraphView {
 	/**
 	 * Frame just the nodes named by `keys` (the "fit to payment" op): animate to the bounding box of their display
 	 * positions. A **no-op when none of the keys resolve** to a drawn node, so the caller handles the empty case
-	 * (the shell falls back to {@link fit} — whole network).
+	 * (the shell falls back to {@link fit} — whole network). `legendBox` pads the frame the same way {@link fit}'s
+	 * does.
 	 */
-	fitToNodes(keys: readonly string[]): void
+	fitToNodes(keys: readonly string[], legendBox?: PixelBox): void
 	/**
 	 * Register a click-to-pick handler: sigma fires it with the clicked node's key (`entityName(id)`, the same
 	 * key {@link search} uses) on every `clickNode`. The live-run panel uses it to set the payer/payee.
@@ -857,7 +863,7 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 
 	// NOTE: sigma's camera `ratio` is not a 1:1 map to the normalised node-display span, so this frames the touched
 	// nodes approximately — the right behaviour for a dev-tool "fit to the payment", not a pixel-perfect bounding box.
-	function fitToNodes(keys: readonly string[]): void {
+	function fitToNodes(keys: readonly string[], legendBox?: PixelBox): void {
 		let minX = Infinity
 		let maxX = -Infinity
 		let minY = Infinity
@@ -879,8 +885,14 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 		}
 		const cx = (minX + maxX) / 2
 		const cy = (minY + maxY) / 2
-		const span = Math.max(maxX - minX, maxY - minY, FIT_MIN_SPAN)
-		void sigma.getCamera().animate({ x: cx, y: cy, ratio: span * FIT_PADDING }, { duration: FIT_ANIMATE_DURATION })
+		const span = Math.max(maxX - minX, maxY - minY, FIT_MIN_SPAN) * FIT_PADDING
+		const frame = padFrameForLegend(
+			{ cx, cy, hx: span / 2, hy: span / 2 },
+			span,
+			sigma.getDimensions(),
+			legendBox ?? { width: 0, height: 0 },
+		)
+		void sigma.getCamera().animate(frame, { duration: FIT_ANIMATE_DURATION })
 	}
 
 	function clearSelection(): void {
@@ -922,8 +934,9 @@ export function createGraphView(container: HTMLElement, graph: TallyGraph, initi
 		zoomOut(): void {
 			void camera.zoomOut({ duration: CAMERA_ANIMATE_DURATION })
 		},
-		fit(): void {
-			void camera.animate({ x: 0.5, y: 0.5, ratio: 1 }, { duration: CAMERA_ANIMATE_DURATION })
+		fit(legendBox?: PixelBox): void {
+			const frame = padFrameForLegend({ cx: 0.5, cy: 0.5, hx: 0.5, hy: 0.5 }, 1, sigma.getDimensions(), legendBox ?? { width: 0, height: 0 })
+			void camera.animate(frame, { duration: CAMERA_ANIMATE_DURATION })
 		},
 		reset(): void {
 			void camera.reset({ duration: CAMERA_ANIMATE_DURATION })

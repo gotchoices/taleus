@@ -60,6 +60,7 @@ import {
 	type GraphView,
 } from '../graph/render.js'
 import { fineLensCentre, type LensParams } from '../graph/lens.js'
+import type { PixelBox } from '../graph/legend-fit.js'
 import { runLayout, type LayoutController } from '../graph/layout.js'
 import { mountDisabledReplayControls, mountReplayControls, type ReplayControls } from '../replay/controls.js'
 import { EMPTY_TSV_BODY, TSV_VERSION, type TsvMode, type TsvReadout } from '../replay/tsv-readout.js'
@@ -647,6 +648,20 @@ export function mountShell(root: HTMLElement): void {
 	// `teardown()`'s `graph.textContent = ''` can never wipe it; the replay controller mounts its panel into it.
 	const legendHost = el('div', 'tsv-legend-host')
 
+	/**
+	 * The legend panel's current pixel footprint (zero-sized when none is mounted, e.g. no payment loaded), for
+	 * `GraphView.fit`'s legend-aware padding (`legend-fit.ts`) — a whole-network Fit never knows about the legend
+	 * on its own, since `legendHost` is a shell/replay-panel concern, not the renderer's.
+	 */
+	function legendBox(): PixelBox {
+		const panel = legendHost.querySelector('.tsv-legend-panel')
+		if (panel === null) {
+			return { width: 0, height: 0 }
+		}
+		const rect = panel.getBoundingClientRect()
+		return { width: rect.width, height: rect.height }
+	}
+
 	// ── Start card (empty state) ──
 	// The first screen before any world is loaded. It is a SIBLING of the graph (a child of graphLayout in the
 	// `graph` grid cell), NOT a child of `graph`, so `teardown()`'s `graph.textContent = ''` can never remove it.
@@ -918,7 +933,7 @@ export function mountShell(root: HTMLElement): void {
 	toolbar.append(
 		toolbarButton('+', 'Zoom in.', 'Zoom in', () => state.view?.zoomIn()),
 		toolbarButton('−', 'Zoom out.', 'Zoom out', () => state.view?.zoomOut()),
-		toolbarButton('Fit', 'Fit the whole network.', 'Fit to graph', () => state.view?.fit()),
+		toolbarButton('Fit', 'Fit the whole network.', 'Fit to graph', () => state.view?.fit(legendBox())),
 		toolbarButton('Fit to payment', 'Frame the entities the payment has reached.', 'Fit to payment', () => fitToPayment()),
 		toolbarButton('Rotate L', 'Rotate left.', 'Rotate left', () => state.view?.rotate(-ROTATE_STEP)),
 		toolbarButton('Rotate R', 'Rotate right.', 'Rotate right', () => state.view?.rotate(ROTATE_STEP)),
@@ -1399,7 +1414,7 @@ export function mountShell(root: HTMLElement): void {
 	function fitToPayment(): void {
 		const framed = state.replay?.fitToPayment() ?? false
 		if (!framed) {
-			state.view?.fit()
+			state.view?.fit(legendBox())
 		}
 	}
 
@@ -1640,6 +1655,17 @@ export function mountShell(root: HTMLElement): void {
 				tallyCount: network.tallies.length,
 				queryCount: 0,
 			})
+		},
+		clearNetwork(): void {
+			teardown()
+			state.replay = mountDisabledReplayControls(replayHost, bottomBar, legendHost, inspectorBody)
+			summaryHost.textContent = ''
+			setWorldName('')
+			setRecorded(false)
+			searchInput.value = ''
+			searchMiss.textContent = ''
+			focusSelect.value = 'off'
+			resetFilterUi()
 		},
 		mountReplay(p): void {
 			const view = state.view
@@ -2018,7 +2044,7 @@ export function mountShell(root: HTMLElement): void {
 			case 'f':
 			case 'F': {
 				event.preventDefault()
-				state.view?.fit()
+				state.view?.fit(legendBox())
 				break
 			}
 			case 'p':

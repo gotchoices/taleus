@@ -793,6 +793,12 @@ export function mountReplayControls(params: {
 	legendPanel.append(legendHeader, legendRows)
 	legendHost.append(legendPanel)
 
+	/** The legend panel's current pixel footprint (smaller once collapsed), for `view.fitToNodes`'s legend padding. */
+	function legendBox(): { width: number; height: number } {
+		const rect = legendPanel.getBoundingClientRect()
+		return { width: rect.width, height: rect.height }
+	}
+
 	function timelineFor(code: string): Timeline {
 		// Every session code in `sessions` was put in the map above, so this is always defined.
 		return timelines.get(code) as Timeline
@@ -1089,7 +1095,7 @@ export function mountReplayControls(params: {
 			return
 		}
 		autoFitSearchEndDone = true
-		view.fitToNodes(touchedNodeKeys())
+		view.fitToNodes(touchedNodeKeys(), legendBox())
 	}
 
 	/** The effective "Colour by": an explicit legend override, else the step default (hops on 1–3, payment-state on 4–5). */
@@ -1680,7 +1686,7 @@ export function mountReplayControls(params: {
 		// Selecting a path auto-fits to it (ux.md § Large networks: "runs … when a path is selected"); de-selecting
 		// leaves the camera where it is (the user can Fit if they want the whole network back).
 		if (isPathIsolated(focusMode, manualIsolate)) {
-			view.fitToNodes(touchedNodeKeys())
+			view.fitToNodes(touchedNodeKeys(), legendBox())
 		}
 	}
 
@@ -1915,7 +1921,7 @@ export function mountReplayControls(params: {
 			if (keys.length === 0) {
 				return false
 			}
-			view.fitToNodes(keys)
+			view.fitToNodes(keys, legendBox())
 			return true
 		},
 		setFocus(mode: FocusMode): void {
@@ -1963,7 +1969,7 @@ export function mountReplayControls(params: {
 			renderFrame()
 			// Selecting a route auto-fits to it (mirrors `toggleLiftIsolate`'s select behaviour); clearing it (handled
 			// above) leaves the camera where it is.
-			view.fitToNodes(touchedNodeKeys())
+			view.fitToNodes(touchedNodeKeys(), legendBox())
 		},
 		snapshot(): TsvReadoutBody | undefined {
 			// No frame drawn yet ⇒ nothing to read back (the shell then reports mode `'none'`).
