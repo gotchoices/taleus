@@ -106,8 +106,9 @@ deferred).
   commit seam*), and cross-delivery equivocation (a voter signing both faces) is detected and refused via
   the dispute file. The residual risk is a **colluding voter majority** itself — still the one place the
   two-party contract backstop does not reach, since an intermediary has no contract with the voters. →
-  *lift domain*; [`tallynet-dispute-file`](../tickets/complete/9.25-tallynet-dispute-file.md) and
-  (speculative) [`feat-lift-healing`](../tickets/backlog/feat-lift-healing.md).
+  *lift domain*; [`tallynet-dispute-file`](../tickets/complete/9.25-tallynet-dispute-file.md),
+  [`feat-tallynet-hostile-peers`](../tickets/backlog/feat-tallynet-hostile-peers.md), and (speculative)
+  `feat-lift-healing`.
 - **B2 — malicious counterparty unilateral rekey** (total-loss recovery): inherent to a two-party
   human-trust root, documented, out of scope by design. Disputable.
 - **B3 — backdated chit**: misstates when a debt arose (statements, and interest once rich terms land).
