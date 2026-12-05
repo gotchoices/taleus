@@ -666,6 +666,11 @@ sets. Sleeping and late are **markers only**: a sleeping *target* does not mean 
 can resolve the peer-match); only a sleeping non-target relay actually blocks. The renderer encodes this as
 colour, not as any failure semantics.
 
+The **live path** recovers the same sets the same way: a viewer-driven run has `service-session.ts` compile the
+conditions/seed it captured off its own `generate`/`load` command (`ensureIndex`), so the replay renders the
+sleeping/late nodes the live run actually used — exactly as a loaded trace does. A foreign-driven run has no
+captured conditions, so it compiles the empty set (no markers); see *Conditions ride the build command* below.
+
 ### Found routes — the trace-format gap, now closed
 
 `routes.ts` can reconstruct a route's exact node path from its **link-nonce path** via the de-anonymiser —
@@ -891,9 +896,23 @@ appears — no page reload needed.
 **The session-code gap.** The service protocol carries the trace's session code on no metadata frame — only on a
 streamed `TraceEvent` — so the header + index are minted lazily on the first event-bearing `applied`. A degenerate
 zero-event run (`from === to`, `< 2` entities, an edge-less net) has no event to read it from, so its index stays
-unbuilt and the disabled replay panel shows. The service `generate` also carries no conditions/latency, so a live
-network's events cluster near `t = 0` (a near-instant spread); the deferred fix is
-`feat-tallysim-service-generate-conditions`.
+unbuilt and the disabled replay panel shows.
+
+**Conditions ride the build command.** Network conditions (latency / drop / sleeping / late) and the discovery
+budget now ride the `generate`/`load` command as the shared `BuildConditions` fragment — so a live run is no longer
+pinned to the one default base latency. For a **viewer-driven** run the adapter captures the
+conditions/conditionsSeed/budget it dispatched (they are on no `applied` frame), so `ensureIndex` compiles **that**
+set — the replay renders the sleeping/late nodes the run actually used — and `buildHeader` records it, so a
+**Save ▸ Output** re-embeds the conditions exactly as a recorded `tallysim trace` of the same seeds would. A
+**foreign** (agent/cli) run carries conditions on the wire but leaves no dispatch record on this viewer, so the
+adapter falls back to the empty/ideal set: the latency-driven spread still animates (it lives in the streamed event
+times), but the sleeping/late rendering may be absent — the same un-recoverable-provenance class as a foreign
+generate's recipe (see *headerNetworkSource* above). The form models only a **constant** base latency, so a
+Run-it-live rebuild of a recorded *uniform/lognormal*-latency trace re-applies the real recorded spec via the
+`load` command (its header's `ConditionsSpec` is threaded straight back through), but the form inputs are not
+pre-filled from the loaded scenario — pressing Generate afterwards would fall back to the form's constant default
+(deliberately: there is no half-baked distribution → single-input mapping, and capacity is already not synced from
+a loaded network either).
 
 ### The trace-envelope reuse (a live run is a byte-compatible trace)
 

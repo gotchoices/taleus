@@ -9,14 +9,19 @@ import {
 	type SerializedNetwork,
 } from 'tallysim'
 import {
+	DEFAULT_CONDITIONS_LATENCY_MS,
+	DEFAULT_LATE_LATENCY_MS,
 	DEFAULT_RUN_SEED,
+	buildConditions,
 	buildLiveRun,
 	buildNetworkSource,
 	buildQuery,
 	buildScenario,
 	buildWorkload,
+	conditionsFragment,
 	generatorIdOf,
 	rebuildCommand,
+	type ConditionsInputs,
 	type LiveRunParams,
 } from './build-scenario.js'
 
@@ -151,6 +156,101 @@ describe('generatorIdOf', () => {
 	})
 })
 
+describe('buildConditions', () => {
+	/** The raw conditions form at its no-op defaults (latency 200, every fraction 0, blank budget); override per test. */
+	function baseConditionsInputs(overrides: Partial<ConditionsInputs> = {}): ConditionsInputs {
+		return {
+			latencyMs: DEFAULT_CONDITIONS_LATENCY_MS,
+			dropFraction: 0,
+			sleepingFraction: 0,
+			lateFraction: 0,
+			lateLatencyMs: DEFAULT_LATE_LATENCY_MS,
+			conditionsSeed: 0,
+			...overrides,
+		}
+	}
+
+	it('emits no conditions, no seed and no budget when every knob is at its no-op default (default-omission)', () => {
+		const result = buildConditions(baseConditionsInputs())
+		expect(result).toEqual({})
+		// Guard the keys are truly absent (not present-and-undefined), so a plain run stays byte-identical.
+		expect('conditions' in result).toBe(false)
+		expect('conditionsSeed' in result).toBe(false)
+		expect('budget' in result).toBe(false)
+	})
+
+	it('a non-default latency alone emits a constant-latency block and no fractions', () => {
+		const result = buildConditions(baseConditionsInputs({ latencyMs: 50 }))
+		expect(result.conditions).toEqual({ latency: { kind: 'constant', value: 50 } })
+	})
+
+	it('always carries the (default 200) constant latency the moment any knob turns on (always-latency)', () => {
+		// The latency is LEFT at its 200 default, but a sleeping fraction turns the block on — so it must still carry
+		// the constant latency, or the awake links would collapse onto t = 0.
+		const result = buildConditions(baseConditionsInputs({ sleepingFraction: 0.1 }))
+		expect(result.conditions?.latency).toEqual({ kind: 'constant', value: DEFAULT_CONDITIONS_LATENCY_MS })
+		expect(result.conditions?.sleepingFraction).toBe(0.1)
+	})
+
+	it('adds lateLatencyMs with a lateFraction, and dropFraction only when > 0, alongside the constant latency', () => {
+		const result = buildConditions(baseConditionsInputs({ lateFraction: 0.2, dropFraction: 0.3 }))
+		expect(result.conditions).toEqual({
+			latency: { kind: 'constant', value: DEFAULT_CONDITIONS_LATENCY_MS },
+			dropFraction: 0.3,
+			lateFraction: 0.2,
+			lateLatencyMs: DEFAULT_LATE_LATENCY_MS,
+		})
+	})
+
+	it('honours an overridden lateLatencyMs', () => {
+		expect(buildConditions(baseConditionsInputs({ lateFraction: 0.2, lateLatencyMs: 1234 })).conditions?.lateLatencyMs).toBe(1234)
+	})
+
+	it('emits conditionsSeed only when non-zero AND a conditions block is on', () => {
+		// A seed alone is not a condition, so no block turns on ⇒ the seed is NOT emitted.
+		const seedAlone = buildConditions(baseConditionsInputs({ conditionsSeed: 5 }))
+		expect('conditions' in seedAlone).toBe(false)
+		expect('conditionsSeed' in seedAlone).toBe(false)
+		// A non-zero seed with a condition on ⇒ carried.
+		expect(buildConditions(baseConditionsInputs({ sleepingFraction: 0.1, conditionsSeed: 5 })).conditionsSeed).toBe(5)
+		// A zero seed with a condition on ⇒ omitted (the engine defaults an omitted seed to 0).
+		expect('conditionsSeed' in buildConditions(baseConditionsInputs({ sleepingFraction: 0.1, conditionsSeed: 0 }))).toBe(false)
+	})
+
+	it('emits budget independently of conditions (either budget input alone, both blank ⇒ none)', () => {
+		const initialOnly = buildConditions(baseConditionsInputs({ initialBudgetMs: 1000 }))
+		expect('conditions' in initialOnly).toBe(false)
+		expect(initialOnly.budget).toEqual({ initialBudgetMs: 1000 })
+
+		expect(buildConditions(baseConditionsInputs({ perHopBudgetMs: 200 })).budget).toEqual({ perHopBudgetMs: 200 })
+
+		expect('budget' in buildConditions(baseConditionsInputs())).toBe(false)
+	})
+})
+
+describe('conditionsFragment', () => {
+	it('picks only the present keys (conditions without a seed/budget)', () => {
+		const spec: ConditionsSpec = { latency: { kind: 'constant', value: 50 } }
+		const fragment = conditionsFragment({ conditions: spec })
+		expect(fragment).toEqual({ conditions: spec })
+		expect('conditionsSeed' in fragment).toBe(false)
+		expect('budget' in fragment).toBe(false)
+	})
+
+	it('returns an empty fragment for an empty source', () => {
+		expect(conditionsFragment({})).toEqual({})
+	})
+
+	it('carries all three keys when all are present', () => {
+		const spec: ConditionsSpec = { latency: { kind: 'constant', value: 50 }, sleepingFraction: 0.1 }
+		expect(conditionsFragment({ conditions: spec, conditionsSeed: 9, budget: { initialBudgetMs: 1000 } })).toEqual({
+			conditions: spec,
+			conditionsSeed: 9,
+			budget: { initialBudgetMs: 1000 },
+		})
+	})
+})
+
 describe('rebuildCommand', () => {
 	const serialized: SerializedNetwork = {
 		entityCount: 2,
@@ -196,6 +296,35 @@ describe('rebuildCommand', () => {
 	it('leaves entity undefined on both branches when none is given (the service default)', () => {
 		const genSource: NetworkSource = { generator: 'scale-free', params: { entityCount: 50, edgesPerNode: 3 }, capacity: UNLIMITED, seed: 7 }
 		expect((rebuildCommand(genSource, serialized) as { entity?: string }).entity).toBeUndefined()
+	})
+
+	it('threads the 4th build arg (conditions/conditionsSeed/budget) onto BOTH the generate and the load branch', () => {
+		const spec: ConditionsSpec = { latency: { kind: 'constant', value: 200 }, sleepingFraction: 0.1 }
+		const build = { conditions: spec, conditionsSeed: 9, budget: { initialBudgetMs: 1000 } }
+
+		const genSource: NetworkSource = { generator: 'scale-free', params: { entityCount: 50, edgesPerNode: 3 }, capacity: UNLIMITED, seed: 7 }
+		expect(rebuildCommand(genSource, serialized, 'fast', build)).toMatchObject({
+			cmd: 'generate',
+			conditions: spec,
+			conditionsSeed: 9,
+			budget: { initialBudgetMs: 1000 },
+		})
+
+		const loadSource: NetworkSource = { materialized: { entityCount: 2, tallies: [], meta: { generator: 'test', params: {}, seed: 0, formatVersion: 1 } } }
+		expect(rebuildCommand(loadSource, serialized, 'real', build)).toMatchObject({
+			cmd: 'load',
+			conditions: spec,
+			conditionsSeed: 9,
+			budget: { initialBudgetMs: 1000 },
+		})
+	})
+
+	it('omits the conditions fields entirely when no build arg is given (a plain run stays byte-identical)', () => {
+		const genSource: NetworkSource = { generator: 'scale-free', params: { entityCount: 50, edgesPerNode: 3 }, capacity: UNLIMITED, seed: 7 }
+		const generate = rebuildCommand(genSource, serialized)
+		expect('conditions' in generate).toBe(false)
+		expect('conditionsSeed' in generate).toBe(false)
+		expect('budget' in generate).toBe(false)
 	})
 })
 

@@ -10,9 +10,11 @@
 import {
 	FORMAT_VERSION,
 	World,
+	compileConditions,
 	networkToSerialized,
 	type Command,
 	type CommandResult,
+	type ConditionsSpec,
 	type Issuer,
 	type Network,
 	type SerializedNetwork,
@@ -605,6 +607,62 @@ describe('createServiceSession — follows a foreign (agent/cli) driver (9.48)',
 		// reaction B does. Auto-issuing here too would double-send. With no explicit listPlans driven, plans stay empty.
 		expect(h.session.state().payment.found).toBe(true)
 		expect(h.session.state().plans).toEqual([])
+	})
+})
+
+describe('createServiceSession — captured conditions (feat-tallysim-service-generate-conditions-viewer)', () => {
+	/** Deliver one foreign (agent) command, then drain the adapter's auto-queries (query network / query payment). */
+	async function driveForeign(h: Harness, command: Command): Promise<void> {
+		await h.deliver(command, 'agent')
+		await h.pump()
+	}
+
+	it('compiles AND records the CAPTURED conditions for a viewer-driven conditioned load', async () => {
+		const h = makeHarness()
+		h.session.setConnection('connected')
+		h.session.receiveSnapshot(h.world.snapshot(), 'viewer')
+
+		// lateFraction (not sleepingFraction) so routing still emits events on the 4-node diamond: a late node delays
+		// but does NOT drop its links, so the discovery run still streams a non-empty event set that builds the index.
+		const conditions: ConditionsSpec = { latency: { kind: 'constant', value: 200 }, lateFraction: 0.5, lateLatencyMs: 300 }
+		await h.drive({ cmd: 'load', network: networkToSerialized(diamond()), conditions, conditionsSeed: 7, budget: { initialBudgetMs: 1000 } })
+		await h.drive(DIAMOND_PAYMENT)
+		await h.drive({ cmd: 'discover' })
+		await h.drive({ cmd: 'run' })
+
+		const state = h.session.state()
+		expect(state.index).toBeDefined()
+
+		// ensureIndex compiled the CAPTURED set (a non-empty late set), not the old hard-coded empty one.
+		const expected = compileConditions(diamond(), conditions, 7)
+		expect(expected.late.size).toBeGreaterThan(0) // guard the fixture: lateFraction 0.5 over 4 nodes ⇒ 2 late
+		expect([...state.conditions!.late].sort((a, b) => a - b)).toEqual([...expected.late].sort((a, b) => a - b))
+		expect(state.conditions!.late.size).toBeGreaterThan(0)
+
+		// buildHeader recorded the captured provenance, so a Save ▸ Output of this run carries the same conditions.
+		expect(state.index!.header.scenario.conditions).toEqual(conditions)
+		expect(state.index!.header.scenario.conditionsSeed).toBe(7)
+		expect(state.index!.header.scenario.budget).toEqual({ initialBudgetMs: 1000 })
+	})
+
+	it('falls back to the empty/ideal conditions for a FOREIGN conditioned load (provenance on no frame)', async () => {
+		const h = makeHarness()
+		h.session.setConnection('connected')
+		h.session.receiveSnapshot(h.world.snapshot(), 'viewer')
+
+		// The agent drives the identical conditioned load; the agent's conditions ride the wire but leave NO dispatch
+		// record on this viewer, so the adapter compiles the empty/ideal set and records no header conditions.
+		const conditions: ConditionsSpec = { latency: { kind: 'constant', value: 200 }, lateFraction: 0.5, lateLatencyMs: 300 }
+		await driveForeign(h, { cmd: 'load', network: networkToSerialized(diamond()), conditions, conditionsSeed: 7, budget: { initialBudgetMs: 1000 } })
+		await driveForeign(h, DIAMOND_PAYMENT)
+		await driveForeign(h, { cmd: 'discover' })
+		await driveForeign(h, { cmd: 'run' })
+
+		const state = h.session.state()
+		expect(state.index).toBeDefined()
+		expect(state.conditions!.late.size).toBe(0)
+		expect(state.conditions!.sleeping.size).toBe(0)
+		expect('conditions' in state.index!.header.scenario).toBe(false)
 	})
 })
 
