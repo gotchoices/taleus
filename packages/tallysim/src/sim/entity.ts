@@ -32,7 +32,7 @@ export type EntityCapability =
 	| 'network-conditions' // sleeping / late / dropped-link degradation
 	| 'bad-actors' // hostile resource ports (refuser, non-relayer, silent, no-voter, forger, …)
 	| 'deadbeat' // promise-then-offline-until-after-deadline (real entity only; `real-entity.ts`)
-	| 'trading' // balance dynamics over a long run (backlog: feat-tallysim-trading-model)
+	| 'trading' // hostile/degraded long-run trading behaviours; the cooperative trading driver (sim/trading-run.ts) deliberately gates on 'consensus-commit' instead (see world/capability.ts)
 	| 'voter-nomination' // nominated / well-known voter sets or a non-default consensus threshold, beyond the originator's self-vote
 
 /**

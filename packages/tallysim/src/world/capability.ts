@@ -13,12 +13,15 @@
  *
  * NOTE: `deadbeat` now HAS a `SimScenario` knob — `consensus.deadbeatFraction` — so the scenario-derived
  * required set names it whenever that fraction is `> 0` (mapped below, to the `deadbeat` capability, NOT
- * `bad-actors`). `trading` still has **no** scenario field, so the scenario path never names it; it (and a
- * future `deadbeat` fault KIND, which {@link capabilitiesForFaults} is the place to map) is reached only through
- * the fault path and the unit test's explicit reasons. `bad-actors` and `voter-nomination` DO have scenario
- * knobs (below), and the fast entity declares none of these four — so a bad-actors, voter-nomination, trading or
- * deadbeat scenario/fault on the fast entity is exactly what the gate refuses, deferring it to the real
- * `taleus-core` entity (`real-entity.ts`), which declares `deadbeat`.
+ * `bad-actors`). `trading` now has a scenario field too — `scenario.trading` (the trading driver's block) —
+ * but it deliberately does NOT trip the gate: NEITHER entity declares the `trading` capability, and the
+ * cooperative trading economy must run on both fast and real, so the driver (`sim/trading-run.ts`) instead
+ * asks the gate for `consensus-commit` via the `extra` parameter (knob `'trading'`). The `trading` capability
+ * itself is reached only through the fault path (none maps to it yet) and the unit test's explicit reasons —
+ * a future hostile-profile trading tier is where it would start gating. `bad-actors` and `voter-nomination`
+ * DO have scenario knobs (below), and the fast entity declares none of these four — so a bad-actors,
+ * voter-nomination, trading(-capability) or deadbeat scenario/fault on the fast entity is exactly what the
+ * gate refuses, deferring it to the real `taleus-core` entity (`real-entity.ts`), which declares `deadbeat`.
  */
 
 import type { EntityCapability, SimEntity } from '../sim/entity.js'

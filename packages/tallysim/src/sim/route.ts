@@ -110,8 +110,41 @@ export function buildCircularOutcome(network: Network, sessionCode: string, orig
 	return { sessionCode, plans: [{ path, members }], found: true }
 }
 
+/**
+ * Build a **direct** (single-tally, no-discovery) {@link QueryOutcome} straight from the known graph: find
+ * the tally joining `from` and `to` and encode it as a one-plan outcome whose single `path` nonce is this
+ * `sessionCode`'s, ready for `reconstructRoute` + `runLiftForOutcome`. Returns `undefined` when no tally
+ * joins the pair. The sibling of {@link buildCircularOutcome}, and the same legitimate god-view: the manager
+ * supplying the route a node already knows — a payment to an existing tally partner needs no route search.
+ *
+ * The session code is the caller's to mint — it must be a **structurally valid** self-expiring session code
+ * (tallynet's consensus validates every record's session code; a plain label string is refused — the trading
+ * driver mints a deterministic counter-derived one, see `mintDirectSessionCode` in `trading-run.ts`).
+ * `InMemoryNetwork.proceed` explicitly supports a lift whose session never ran discovery ("Settlement does
+ * not depend on the nonce map" — see its jsdoc in `tallynet/src/testing/network.ts`), and the sim side
+ * recomputes nonces from the session code (`reconstructRoute`), so any valid code is consistent end-to-end.
+ * Members follow the circular stand-in's shape: `from` as `[P,V]` (the originator self-votes), `to` as `[P]`.
+ *
+ * Takes the FIRST tally joining the pair in tally-array order. The profiled generator never creates parallel
+ * tallies (one tally per unordered pair, globally — see `population/generate.ts` `wireEdges`), so on a
+ * profiled network that first tally is the only one; a hand-built network with parallel tallies gets the
+ * earliest, deterministically.
+ */
+export function buildDirectOutcome(network: Network, sessionCode: string, from: number, to: number): QueryOutcome | undefined {
+	const tally = network.tallies.findIndex((t) => (t.stock === from && t.foil === to) || (t.stock === to && t.foil === from))
+	if (tally === -1) {
+		return undefined
+	}
+	const path = [{ nonce: makeNonce(sessionCode, linkIdForTally(tally)), intents: {} }]
+	const members: DependentMember[] = [
+		{ types: [PART, VOTER], address: { key: entityName(from) } },
+		{ types: [PART], address: { key: entityName(to) } },
+	]
+	return { sessionCode, plans: [{ path, members }], found: true }
+}
+
 /** One incident edge as an entity sees it: the tally index crossed and the entity on the far end. */
-interface IncidentEdge {
+export interface IncidentEdge {
 	tally: number
 	other: number
 }
@@ -120,8 +153,11 @@ interface IncidentEdge {
  * Every entity's incident tallies, in **tally-array order** (so the cycle search is deterministic). A tally
  * `{ stock, foil }` is listed under both endpoints; a self-loop (`stock === foil`, which generators avoid)
  * is listed once and can never form a cycle (it would need a second distinct edge back).
+ *
+ * Exported for the trading driver's partner enumeration (`sim/trading-run.ts` walks a payer's partners in
+ * this same tally-array order), so the deterministic ordering lives in exactly one place.
  */
-function incidentTallies(network: Network): IncidentEdge[][] {
+export function incidentTallies(network: Network): IncidentEdge[][] {
 	const incident: IncidentEdge[][] = Array.from({ length: network.entityCount }, () => [])
 	network.tallies.forEach((tally, index) => {
 		incident[tally.stock].push({ tally: index, other: tally.foil })

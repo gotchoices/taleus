@@ -24,6 +24,8 @@
  * - `consensus-metrics.ts` — pure measurement: consensus trace + lift result → per-lift / per-run commit metrics.
  * - `sim-runner.ts` — the discovery sweep runner (mirrors `runner.ts`): one record per (cell × seed).
  * - `consensus-runner.ts` — the sequential consensus sweep runner: one commit-metrics record per (cell × seed).
+ * - `trading-run.ts` — the period-stepped trading driver: a population earns, budgets and pays over periods.
+ * - `trading-metrics.ts` — pure measurement: a period's payment attempts + balances → period metrics.
  */
 
 export * from './naming.js'
@@ -46,3 +48,5 @@ export * from './trace-writer.js'
 export * from './protocol-metrics.js'
 export * from './sim-runner.js'
 export * from './consensus-runner.js'
+export * from './trading-run.js'
+export * from './trading-metrics.js'
