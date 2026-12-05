@@ -14,7 +14,7 @@
  *
  * ── The search engine is a port ──────────────────────────────────────────────
  * NOTE: the search itself is an injected `DiscoveryEngine` port, bound to the real
- * `tallynet` package in `9.2-tallynet-bind-and-settle`: in production it wraps
+ * `tallynet` package by `src/lift/discovery-adapter.ts`: in production it wraps
  * TallyNet's **unidirectional** search over the `/tallynet/1.0.0` transport, driving
  * the negotiate callbacks (src/lift/discovery.ts); in tests it is a scripted double.
  * (Bidirectional search was a ChipNet design-doc feature that was never built —
@@ -121,7 +121,7 @@ export class LiftJournalOriginatorState implements OriginatorState {
 /**
  * The route search itself. Production impl wraps TallyNet's unidirectional search
  * over the `/tallynet/1.0.0` transport, calling the negotiate callbacks; it is a port
- * here until it is bound to the real `tallynet` package in `9.2-tallynet-bind-and-settle`.
+ * here, bound to the real `tallynet` package by `src/lift/discovery-adapter.ts`.
  *
  * Contract the agent relies on: `discover` returns whatever candidates the bounded
  * search assembled — a sleeping (non-responding) edge is skipped by TallyNet's time

@@ -7,4 +7,4 @@ TallyNet already has the hook shapes for crossing currencies (hop-context `negot
 
 Measure: how lift success depends on the share of entities willing to convert and on how currencies cluster, plus rounding dust and path length. Settles the open question in `design.md` (how a hop beyond a currency boundary checks capacity on the outward pass) with data.
 
-The real Taleus conversion is wired in `feat-tallynet-multi-denomination` after `feat-tallynet-bind-taleus-core`.
+The real Taleus conversion is wired in `feat-tallynet-multi-denomination` after `tallynet-lift-e2e-scenarios-concurrent`.

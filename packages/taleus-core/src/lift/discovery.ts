@@ -11,7 +11,7 @@
  * NOTE: the discovery types below (`Intent`, `NegotiateIntentFunc`, `NegotiatePlanFunc`,
  * `LiftQuery`) are a LOCAL PORT capturing only what these callbacks read/produce —
  * mirroring src/transport/tallynet-protocol.ts. They are bound to the real `tallynet`
- * package in `9.2-tallynet-bind-and-settle`, keeping the callback bodies. The negotiate
+ * package by `src/lift/discovery-adapter.ts`, keeping the callback bodies. The negotiate
  * logic itself needs ZERO TallyNet change — the conversion product accumulates entirely
  * in Taleus code; TallyNet never sees a rate.
  *

@@ -19,7 +19,7 @@
  * ── Scope & the TallyNet binding ──────────────────────────────────────────────
  * NOTE: exactly as src/transport/tallynet-protocol.ts does for the wire types, the
  * TallyNet discovery types this half fills are a LOCAL PORT (src/lift/discovery.ts),
- * bound to the real `tallynet` package in `9.2-tallynet-bind-and-settle`. This
+ * bound to the real `tallynet` package by `src/lift/discovery-adapter.ts`. This
  * module produces the *content* that rides inside an `L`/`C` intent's opaque
  * terms; the data sources below are injected ports so term population is testable
  * without a live Quereus strand or cadre.

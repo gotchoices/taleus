@@ -36,7 +36,7 @@ TallyNet was developed and measured on its own first, with a simulator stand-in 
 - [ ] Viewer UX phase 2: one payment live through the service, path choice, faults (`tallysim-viewer-ux-phase2`)
 
 ### 3. Binding to Taleus
-- [ ] Bind `taleus-core`: voter sets, the tally verification contract, lift contracts, either partner finalises, dispute file; rename ChipNet → TallyNet (`feat-tallynet-bind-taleus-core`)
+- [x] Bind `taleus-core`: voter sets, the tally verification contract, lift contracts, either partner finalises, dispute file; rename ChipNet → TallyNet — landed across `9.21`–`9.28` (see `tickets/complete/`)
 - [ ] When a tally may release a held pledge (`feat-lift-timeout-release`)
 - [ ] Real multi-currency lifts (`feat-tallynet-multi-denomination`)
 
