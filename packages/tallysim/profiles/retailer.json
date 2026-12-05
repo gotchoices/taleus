@@ -28,6 +28,7 @@
 		{ "withProfile": "worker", "count": { "min": 20, "max": 60 }, "direction": "give" },
 		{ "withProfile": "retiree", "count": { "min": 5, "max": 20 }, "direction": "give" },
 		{ "withProfile": "student", "count": { "min": 3, "max": 15 }, "direction": "give" },
-		{ "withProfile": "supplier", "count": { "min": 2, "max": 6 }, "direction": "take" }
+		{ "withProfile": "supplier", "count": { "min": 2, "max": 6 }, "direction": "take" },
+		{ "withProfile": "connector", "count": { "min": 0, "max": 2 }, "direction": "both" }
 	]
 }

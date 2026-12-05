@@ -29,6 +29,7 @@
 		{ "withProfile": "retailer", "count": { "min": 20, "max": 80 }, "direction": "both" },
 		{ "withProfile": "employer", "count": { "min": 10, "max": 40 }, "direction": "both" },
 		{ "withProfile": "supplier", "count": { "min": 5, "max": 20 }, "direction": "both" },
-		{ "withProfile": "professional", "count": { "min": 10, "max": 40 }, "direction": "both" }
+		{ "withProfile": "professional", "count": { "min": 10, "max": 40 }, "direction": "both" },
+		{ "withProfile": "retiree", "count": { "min": 5, "max": 20 }, "direction": "both" }
 	]
 }

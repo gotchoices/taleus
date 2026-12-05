@@ -25,8 +25,9 @@
 		"hostility": "none"
 	},
 	"partners": [
-		{ "withProfile": "worker", "count": { "min": 8, "max": 30 }, "direction": "give" },
+		{ "withProfile": "worker", "count": { "min": 8, "max": 30 }, "direction": "take" },
 		{ "withProfile": "retailer", "count": { "min": 3, "max": 10 }, "direction": "give" },
-		{ "withProfile": "supplier", "count": { "min": 2, "max": 6 }, "direction": "take" }
+		{ "withProfile": "supplier", "count": { "min": 2, "max": 6 }, "direction": "take" },
+		{ "withProfile": "connector", "count": { "min": 0, "max": 2 }, "direction": "both" }
 	]
 }

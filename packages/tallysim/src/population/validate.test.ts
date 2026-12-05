@@ -78,6 +78,20 @@ describe('validateProfile', () => {
 		expect(problems[0]).toMatch(/reach range min -0.1 must be at least 0/)
 	})
 
+	it('rejects a 0..1 share field whose max exceeds 1', () => {
+		const p = base()
+		p.properties.savingShare = { min: 0, max: 5 }
+		const problems = validateProfile(p)
+		expect(problems).toHaveLength(1)
+		expect(problems[0]).toMatch(/savingShare range max 5 must be at most 1/)
+	})
+
+	it('allows an unbounded max on a field that is not a 0..1 share', () => {
+		const p = base()
+		p.properties.creditGiven = { min: 0, max: 1_000_000 }
+		expect(validateProfile(p)).toEqual([])
+	})
+
 	it('allows a negative reward/clutch (a ppm subsidy is legal)', () => {
 		const p = base()
 		p.properties.clearing = {

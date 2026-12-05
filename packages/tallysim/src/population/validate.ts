@@ -41,7 +41,7 @@ export function validateProfile(profile: Profile): string[] {
 	const props = profile.properties
 
 	for (const field of NON_NEGATIVE_RANGE_FIELDS) {
-		checkRange(problems, where, field, props[field], true)
+		checkRange(problems, where, field, props[field], true, FRACTION_RANGE_FIELDS.includes(field))
 	}
 	checkClearing(problems, where, props.clearing)
 	checkEnum(problems, where, 'incomePattern', props.incomePattern, INCOME_PATTERNS)
@@ -124,6 +124,18 @@ const NON_NEGATIVE_RANGE_FIELDS: readonly (keyof ProfileProperties & RangeFieldN
 	'availabilityShare',
 ]
 
+/**
+ * The `0..1` share fields, whose `max` must also be `<= 1`. The generator draws uniformly within
+ * `[min, max]` without clamping, so an out-of-range max here would produce an out-of-range drawn value —
+ * the upper bound is enforced at validation instead (see the note on {@link checkRange}).
+ */
+const FRACTION_RANGE_FIELDS: readonly (keyof ProfileProperties & RangeFieldName)[] = [
+	'reach',
+	'savingShare',
+	'repeatShare',
+	'availabilityShare',
+]
+
 /** Keys of {@link ProfileProperties} whose value is a plain {@link Range} (not an enum or the clearing object). */
 type RangeFieldName =
 	| 'reach'
@@ -139,12 +151,9 @@ type RangeFieldName =
 	| 'availabilityShare'
 
 /**
- * Check one optional {@link Range}: present ⇒ `min <= max`, and (when required) `min >= 0`.
- *
- * NOTE: by design (per the ticket's check list) this enforces no *upper* bound — a `0..1` field such as
- * `reach` or `savingShare` set to `{ min: 0, max: 5 }` passes here. It is fine today because the committed
- * files respect the ranges and the generator (part 2) will draw within `[min, max]`; if part 2 does not
- * clamp drawn `0..1` fields to `1`, add the upper-bound check here rather than there.
+ * Check one optional {@link Range}: present ⇒ `min <= max`, (when required) `min >= 0`, and (for the
+ * `0..1` share fields, {@link FRACTION_RANGE_FIELDS}) `max <= 1`. The generator draws uniformly within
+ * `[min, max]` without clamping, so the share fields' upper bound is enforced here, not there.
  */
 function checkRange(
 	problems: string[],
@@ -152,6 +161,7 @@ function checkRange(
 	field: string,
 	range: Range | undefined,
 	requireNonNegative: boolean,
+	requireMaxOne = false,
 ): void {
 	if (!range) return
 	if (range.min > range.max) {
@@ -159,6 +169,9 @@ function checkRange(
 	}
 	if (requireNonNegative && range.min < 0) {
 		problems.push(`${where}: ${field} range min ${fmt(range.min)} must be at least 0`)
+	}
+	if (requireMaxOne && range.max > 1) {
+		problems.push(`${where}: ${field} range max ${fmt(range.max)} must be at most 1 (it is a 0..1 share)`)
 	}
 }
 

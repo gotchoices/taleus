@@ -149,8 +149,9 @@ of this area is [`spec.md` § Population](spec.md); the MyCHIPs-style `clearing`
 
 Like `model.ts` this tier is **platform-neutral and disk-free**: it defines and validates plain data. The
 host reads the files from disk (part 3, the `NetworkSource`/server split — compare `tallysim-server`'s
-`setup-file.ts` + `paths.ts`); the core never touches a filesystem. There is **no randomness here** — turning
-a profile's ranges into one entity's concrete values is the generator's job, not this tier's.
+`setup-file.ts` + `paths.ts`); the core never touches a filesystem. The data model and validators have **no
+randomness** — turning a profile's ranges into one entity's concrete values is the job of the profiled
+generator (`generate.ts`, below).
 
 ### The three shapes
 
@@ -196,8 +197,10 @@ its profiles' own problems too. The checks:
 - every `mix[].profile` has a definition; every `PartnerPreference.withProfile` (across every profile in the
   mix) is itself present in the mix — a profile wanting a counterpart the population omits is named.
 - every `Range` has `min <= max` and, where the property requires it, `min >= 0` (the `reward` / `clutch`
-  ppm fees may be negative — a subsidy — so they are exempt); `clearing.bound >= clearing.target` comparing
-  the range floors.
+  ppm fees may be negative — a subsidy — so they are exempt); the `0..1` share fields (`reach`,
+  `savingShare`, `repeatShare`, `availabilityShare`) also need `max <= 1`, because the generator draws
+  uniformly within `[min, max]` without clamping; `clearing.bound >= clearing.target` comparing the range
+  floors.
 - enum literals and weighted values are in the allowed set, with every weight `> 0`; an empty `weighted`
   list is rejected.
 
@@ -220,6 +223,64 @@ outside `src/` (pure data, not compiled or bundled). The nine profiles — `work
 always-online availability. `default.json` is the spec's example mix (worker-heavy, summing to 1). A
 standing test (`validate.test.ts`) loads every committed file and asserts it validates clean, so an edit
 that breaks one is caught. Ranges are a reasonable first guess — revisit them if run outcomes look off.
+Partner directions follow the generator's seller/buyer convention below: the side that provides value and
+is owed money declares `give` (a worker *gives* labour to an employer; a retailer *gives* goods to a
+worker), the paying side declares `take`, and both ends of a relationship should name each other, because
+wiring is two-sided — a preference nobody reciprocates wires nothing (it is reported, not invented).
+
+### The profiled generator
+
+`generateProfiledNetwork(population, profiles, seed)` (`generate.ts`) turns a population into a wired
+`Network` plus a per-entity `EntityProperties[]` (index-aligned with entity ids) and a `GenerationReport`.
+The network is ordinary plain data (`meta.generator = 'profiled'`, `meta.params = { size }`), so the
+oracle, discovery and consensus tiers run on it unchanged; `properties` rides alongside for the trading
+run. It assumes the input passed `validatePopulation` (the host validates first) but still throws on a
+contract breach — a profile name, in the mix or in a `withProfile`, missing from the profiles map.
+
+**Two seeded streams.** All randomness comes from two `SeededRandom` sub-streams: the **property stream**
+(`seed`) draws entity property values; the **wiring stream** (`seed + PROPERTY_SEED_OFFSET`, a fresh
+constant distinct from the runner's `ECONOMY_SEED_OFFSET`) draws partner counts, `both`-orientation coins
+and partner selection. Growing the property schema can therefore never shift the wiring: extra draws land
+on the property stream, and the topology is byte-identical (a standing test guards this). New
+`EntityProperties` fields append at the tail of the fixed per-entity draw order. The plain generators
+never enter this code, so their capacity streams are untouched.
+
+**Placement.** The mix is apportioned into integer per-profile counts by largest-remainder (Hamilton)
+apportionment — counts sum exactly to `size`, ties to mix order, shares normalised by their sum. Entities
+are then placed **interleaved** by a smooth weighted round-robin (each step every unexhausted profile
+accrues its count as credit; the largest credit takes the id and pays back `size`), so every contiguous
+id-window holds the mix roughly in proportion and "local" (nearby-id) partners span profiles.
+
+**Property draw.** Per entity, ascending id: start from `DEFAULT_PROPERTIES`, draw each field the profile
+gives (uniform over a `Range` — one draw whenever the field is present; weighted enums by cumulative
+weight — literals draw nothing) in the fixed documented order; `incomePeriod` rounds to an integer `>= 1`.
+
+**Canonical edges and orientation.** Every partner preference normalises to a canonical directed
+profile-edge `(stock → foil)`: **stock is the credit-giving / selling side, foil the buying / owing
+side** — `give` puts the declarer on the stock side, `take` on the foil side, and `both` contributes to
+both canonical edges, each drawn tally assigned a side by a wiring-stream coin. A giver's preference and
+its counterpart's matching taker preference describe the *same* edge (never double-created). Per edge,
+each stock entity draws its out-count and each foil entity its in-count from the matching preference's
+`count` range; an entity whose profile has no matching preference contributes **zero** on its side — which
+is why both ends must name each other (see Starting files).
+
+**Wiring.** Edges are wired in first-demand order; within an edge, stock entities ascending. Each wanted
+slot picks a foil among those with a free slot, not the entity itself and not already tallied with it —
+**one tally per unordered entity pair, globally**, so a mutual `both` never yields parallel tallies. The
+eligible pool is sorted nearest-id-first and the pick index is `floor(len · u^(1/reach))` using the stock
+entity's drawn `reach` (0 ⇒ nearest, 1 ⇒ uniform; one draw per selection). The matching is a greedy
+heuristic, not an optimal b-matching. Credit limits come from the two entities' drawn values with **no
+rng**: `stockCreditLimit = min(stock.creditGiven, foil.creditTaken)`,
+`foilCreditLimit = min(foil.creditGiven, stock.creditTaken)`; a tally starts square (`balance = 0`).
+
+**Report.** Wants that could not be wired aggregate into `unmetPreferences` per
+`(declaring profile, withProfile, direction)` with `requested` vs `wired` — the generator proceeds with
+partial wiring and never invents tallies. `flowClosure` builds the money-flow digraph over profiles — for
+every canonical edge with any demand (wired or not), money flows **foil → stock** (the buyer pays the
+seller) — and finds its strongly-connected components: the mix **closes** iff every participating profile
+(one with a flow edge, or whose entities earn or spend) sits on a directed cycle; the rest are
+`drainingProfiles` (in mix order) — a population that only pays some profile, or is only paid by it,
+drains and stops.
 
 ## Generators
 
