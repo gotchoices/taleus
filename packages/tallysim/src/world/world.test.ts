@@ -8,7 +8,9 @@
 import { FORMAT_VERSION, networkFromSerialized, networkToSerialized, type Network, type Tally } from '../model.js'
 import { PROFILED_ID } from '../population/generate.js'
 import type { Population, Profile } from '../population/model.js'
+import type { ConditionsSpec } from '../sim/conditions.js'
 import { parseTrace } from '../sim/trace-format.js'
+import type { BuildConditions } from './command.js'
 import type { EntityAnswer, NetworkAnswer, PaymentAnswer, TallyAnswer } from './state-query.js'
 import { World } from './world.js'
 
@@ -537,5 +539,111 @@ describe('World generate — population recipe (host-resolved, self-contained)',
 		const parsed = parseTrace((saved.saved?.trace ?? '').split('\n'))
 		// The header embeds the scenario verbatim; a population source is JSON-safe, so it survives the round-trip.
 		expect('population' in parsed.header.scenario.network).toBe(true)
+	})
+})
+
+describe('World network conditions (generate/load conditions, conditionsSeed, budget)', () => {
+	/** The recorded event stream of a saved trace, as a stable JSON string for byte-comparison. */
+	function eventsJson(trace: string): string {
+		return JSON.stringify([...parseTrace(trace.split('\n')).events()])
+	}
+
+	/** The minted session code the saved trace header recorded for the (one) query. */
+	function sessionCodeOf(trace: string): string {
+		return parseTrace(trace.split('\n')).header.queries[0].sessionCode
+	}
+
+	/** Drive load(diamond, build) → startPayment(0→3) → discover → proceed, returning the saved trace string. */
+	async function conditionedDiamondTrace(build: BuildConditions & { entity?: 'real' | 'fast' }): Promise<string> {
+		const world = new World(VERSIONS)
+		await world.dispatch({ cmd: 'load', network: networkToSerialized(diamond()), ...build }, 'cli')
+		await world.dispatch({ cmd: 'startPayment', from: 0, to: 3, amount: 10, depth: 4 }, 'agent')
+		await world.dispatch({ cmd: 'discover' }, 'agent')
+		await world.dispatch({ cmd: 'proceed' }, 'agent')
+		return (await world.dispatch({ cmd: 'save', what: 'trace' }, 'cli')).saved?.trace ?? ''
+	}
+
+	it('is additive, not a new default: a no-conditions run and an explicit {latency: constant 200} run record the identical event stream', async () => {
+		// The byte-identity contract: conditions undefined ⇒ the EXACT { latency: constant 200 } / seed 0 / no-options
+		// call the live/MCP path has always made. An explicit constant-200 block at conditionsSeed 0 (no budget) hits the
+		// same buildSimNetwork args, so the recorded events must be byte-identical. Only the header PROVENANCE differs —
+		// the explicit run stamps `conditions` into the header, the default run does not — so we compare events here.
+		const bare = await conditionedDiamondTrace({})
+		const explicit = await conditionedDiamondTrace({ conditions: { latency: { kind: 'constant', value: 200 } } })
+		expect(eventsJson(bare)).toBe(eventsJson(explicit))
+
+		// The provenance split the "add only when present" rule guarantees: the bare run's header carries no conditions,
+		// the explicit run's does.
+		expect('conditions' in parseTrace(bare.split('\n')).header.scenario).toBe(false)
+		expect('conditions' in parseTrace(explicit.split('\n')).header.scenario).toBe(true)
+	})
+
+	it('a uniform latency spreads event times and replays byte-identically for a fixed conditionsSeed', async () => {
+		const spec: ConditionsSpec = { latency: { kind: 'uniform', min: 100, max: 500 } }
+		const once = await conditionedDiamondTrace({ conditions: spec, conditionsSeed: 7 })
+		const twice = await conditionedDiamondTrace({ conditions: spec, conditionsSeed: 7 })
+		// Replay determinism: same spec + same dedicated seed ⇒ byte-identical events.
+		expect(eventsJson(once)).toBe(eventsJson(twice))
+
+		// The per-link uniform draw spreads event times (more than one distinct time) and differs from the flat
+		// constant-200 default — proving the supplied distribution actually drove the per-link latencies.
+		const events = [...parseTrace(once.split('\n')).events()]
+		expect(new Set(events.map((event) => event.time)).size).toBeGreaterThan(1)
+		const flat = await conditionedDiamondTrace({ conditions: { latency: { kind: 'constant', value: 200 } } })
+		expect(eventsJson(once)).not.toBe(eventsJson(flat))
+	})
+
+	it('reaches discovery (no capability refusal) for a sleepingFraction run on the fast entity', async () => {
+		// sleepingFraction > 0 requires the `network-conditions` capability, which BOTH fast and real declare — so a
+		// conditioned run is accepted, not refused. Guards the gate now that scenario() carries conditions (the gate
+		// reads this.scenario() inside discover()).
+		const world = new World(VERSIONS)
+		await world.dispatch({ cmd: 'load', network: networkToSerialized(diamond()), entity: 'fast', conditions: { sleepingFraction: 0.25 } }, 'cli')
+		await world.dispatch({ cmd: 'startPayment', from: 0, to: 3, amount: 10, depth: 4 }, 'agent')
+		const discovered = await world.dispatch({ cmd: 'discover' }, 'agent')
+		expect(discovered.ok).toBe(true)
+		expect(discovered.discovered).toBeDefined()
+	})
+
+	it('composes an injected link fault OVER the base conditions map and still produces a sane trace', async () => {
+		// A base-latency conditions block sets every awake link to 100ms; a slow-link fault overlays a late latency on
+		// one tally. The re-run must apply BOTH (the base map under the fault layer) and still discover a route + record
+		// events — the conditions-plus-fault composition the design calls for.
+		const world = new World(VERSIONS)
+		await world.dispatch({ cmd: 'load', network: networkToSerialized(diamond()), entity: 'fast', conditions: { latency: { kind: 'constant', value: 100 } } }, 'cli')
+		await world.dispatch({ cmd: 'startPayment', from: 0, to: 3, amount: 10, depth: 4 }, 'agent')
+		expect((await world.dispatch({ cmd: 'discover' }, 'agent')).discovered?.found).toBe(true)
+		// injectFault re-runs the attempt internally (rebuildAttempt → discover) with the fault composed over the base.
+		const injected = await world.dispatch({ cmd: 'injectFault', target: { tally: 0 }, kind: 'slow-link', fromTime: 0 }, 'agent')
+		expect(injected.ok).toBe(true)
+		expect(injected.faultId).toBeDefined()
+		// The diamond's other path still routes, and the re-run recorded a non-empty event stream under the composition.
+		expect(((await world.dispatch({ cmd: 'listPlans' }, 'agent')).plans ?? []).length).toBeGreaterThan(0)
+		expect(((await world.dispatch({ cmd: 'run' }, 'viewer')).cursor?.crossed ?? []).length).toBeGreaterThan(0)
+	})
+
+	it('keeps the conditions across a fault inject/remove re-run (back to the empty fault set ⇒ the same conditioned trace)', async () => {
+		// The conditions live on the World, not reset by resetAttempt — so an inject-then-remove cycle (back to an empty
+		// fault set) re-discovers with the SAME conditions and reproduces the SAME trace (header provenance included).
+		const spec: ConditionsSpec = { latency: { kind: 'uniform', min: 100, max: 500 } }
+		const world = new World(VERSIONS)
+		await world.dispatch({ cmd: 'load', network: networkToSerialized(diamond()), entity: 'fast', conditions: spec, conditionsSeed: 3 }, 'cli')
+		await world.dispatch({ cmd: 'startPayment', from: 0, to: 3, amount: 10, depth: 4 }, 'agent')
+		await world.dispatch({ cmd: 'discover' }, 'agent')
+		await world.dispatch({ cmd: 'proceed' }, 'agent')
+		const before = (await world.dispatch({ cmd: 'save', what: 'trace' }, 'cli')).saved?.trace ?? ''
+
+		const injected = await world.dispatch({ cmd: 'injectFault', target: { tally: 0 }, kind: 'slow-link', fromTime: 0 }, 'agent')
+		await world.dispatch({ cmd: 'removeFault', faultId: injected.faultId as string }, 'agent')
+		const after = (await world.dispatch({ cmd: 'save', what: 'trace' }, 'cli')).saved?.trace ?? ''
+		expect(after).toBe(before)
+	})
+
+	it('does not change the minted sessionCode when conditions are added (conditions draw from a dedicated stream)', async () => {
+		const bare = await conditionedDiamondTrace({})
+		const conditioned = await conditionedDiamondTrace({ conditions: { latency: { kind: 'uniform', min: 100, max: 500 } }, conditionsSeed: 9 })
+		// The conditions stream is independent of the harness's shared random that mints session codes, so the SAME
+		// network + query mints the SAME sessionCode with or without conditions (the viewer keys its lazy index on it).
+		expect(sessionCodeOf(conditioned)).toBe(sessionCodeOf(bare))
 	})
 })

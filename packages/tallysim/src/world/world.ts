@@ -54,8 +54,9 @@ import { analyzeQuery } from '../sim/protocol-metrics.js'
 import { makeTraceWriter } from '../sim/trace-writer.js'
 import type { GenerationReport } from '../population/generate.js'
 import { materializeNetwork, materializeProfiledNetwork } from '../workload.js'
+import type { ConditionsSpec } from '../sim/conditions.js'
 import { capabilitiesForFaults, scenarioRefusal } from './capability.js'
-import type { Command, CommandLogEntry, CommandResult, FaultKind, FaultTarget, Issuer, WorldSnapshot } from './command.js'
+import type { BuildConditions, Command, CommandLogEntry, CommandResult, FaultKind, FaultTarget, Issuer, WorldSnapshot } from './command.js'
 import { type Fault, type FaultWiring, installFaults, isTallyTargetedKind, mergeFaultWiring } from './fault.js'
 import { summarizePlans } from './plans.js'
 import { queryEntity, queryMetrics, queryNetwork, queryPayment, type PaymentAnswer, type QueryAnswer, queryTally } from './state-query.js'
@@ -169,6 +170,18 @@ export class World {
 	 */
 	private setupEntity: string
 
+	// ── The network conditions the active setup installed (carried from the `generate`/`load` command) ──────────
+	// Set by `setup()` and overwritten only by the next `setup()` — a fresh `generate`/`load` replaces the lot, so a
+	// bare `generate` with no conditions block resets to the default. `resetAttempt`/`resetHistory` deliberately do
+	// NOT touch them, so a fault inject/remove re-run (`rebuildAttempt → discover`) reproduces the same conditioned
+	// trace. All three are copied verbatim from the command's {@link BuildConditions} fragment.
+	/** The conditions the run honours; `undefined` ⇒ the default base latency only (the pre-conditions path). */
+	private conditions?: ConditionsSpec
+	/** The dedicated conditions-stream seed; `undefined` ⇒ 0. Independent of the network seed. */
+	private conditionsSeed?: number
+	/** The discovery time budget mapped onto the originator options; `undefined` ⇒ no override. */
+	private budget?: BuildConditions['budget']
+
 	/**
 	 * @param versions   the package versions stamped into a saved trace header.
 	 * @param entityName the DEFAULT entity implementation when a setup command names none (`'fast'` default,
@@ -234,13 +247,13 @@ export class World {
 					// acknowledgement; install only its plain `.network` (the oracle path never sees the property table).
 					const source: NetworkSource = { population: command.population, profiles: command.profiles, seed: command.seed }
 					const profiled = materializeProfiledNetwork(source, RUN_SEED)
-					return this.setup(profiled.network, source, command.entity, profiled.report)
+					return this.setup(profiled.network, source, command.entity, buildConditionsOf(command), profiled.report)
 				}
 				const source: NetworkSource = { generator: command.generator, params: command.params, capacity: command.capacity, seed: command.seed }
-				return this.setup(materializeNetwork(source, RUN_SEED), source, command.entity)
+				return this.setup(materializeNetwork(source, RUN_SEED), source, command.entity, buildConditionsOf(command))
 			}
 			case 'load': {
-				return this.setup(networkFromSerialized(command.network), undefined, command.entity)
+				return this.setup(networkFromSerialized(command.network), undefined, command.entity, buildConditionsOf(command))
 			}
 			case 'startPayment': {
 				return this.startPayment(command)
@@ -285,14 +298,19 @@ export class World {
 	}
 
 	/**
-	 * Install a network (from `generate` or `load`), set the active setup entity, and clear all attempt state.
-	 * `entity` is the command's explicit choice (`'real'`/`'fast'`) or `undefined` to fall back to the constructor
-	 * default; it is resolved into {@link setupEntity} BEFORE `resetStore` so the pre-discover store reads use it.
+	 * Install a network (from `generate` or `load`), set the active setup entity + network conditions, and clear all
+	 * attempt state. `entity` is the command's explicit choice (`'real'`/`'fast'`) or `undefined` to fall back to the
+	 * constructor default; it is resolved into {@link setupEntity} BEFORE `resetStore` so the pre-discover store reads
+	 * use it. `build` carries the command's {@link BuildConditions} fragment — the three values are stored verbatim,
+	 * overwriting whatever a prior setup left (so a bare `generate` with no conditions resets to the default).
 	 */
-	private setup(network: Network, source: NetworkSource | undefined, entity: string | undefined, report?: GenerationReport): Partial<CommandResult> {
+	private setup(network: Network, source: NetworkSource | undefined, entity: string | undefined, build: BuildConditions, report?: GenerationReport): Partial<CommandResult> {
 		this.setupEntity = entity ?? this.entityName
 		this.network = network
 		this.networkSource = source
+		this.conditions = build.conditions
+		this.conditionsSeed = build.conditionsSeed
+		this.budget = build.budget
 		this.oracle = Oracle.fromNetwork(network)
 		this.payment = undefined
 		this.resetHistory()
@@ -388,14 +406,26 @@ export class World {
 		const population = entity.instantiate({ network: this.network, consensus })
 		this.store = population.store
 		this.buildPayload = population.buildPayload
+		// Effective run conditions. With NO conditions block (`this.conditions === undefined`): pass the single
+		// default base latency, conditions seed `RUN_SEED`, and NO options — byte-identical to the pre-conditions
+		// path (a `constant` latency draws no conditions rng, so this stays deterministic). With a conditions block:
+		// pass it VERBATIM, offset its dedicated seed by `RUN_SEED`, and pass the budget (when set) as the originator
+		// options.
+		// NOTE: no-merge rule — the World does NOT inject the default base latency into a supplied conditions block
+		// that omits `latency`. A supplied block means awake links deliver instantly (events near t=0); keeping the
+		// default injection off a supplied block is what keeps the byte-identity contract crisp (`conditions ===
+		// undefined` ⇔ today's path). "Always include a latency" is a form concern, handled in the viewer ticket.
+		const conditions: ConditionsSpec = this.conditions ?? { latency: { kind: 'constant', value: DEFAULT_BASE_LATENCY_MS } }
+		const conditionsSeed = this.conditions === undefined ? RUN_SEED : (this.conditionsSeed ?? 0) + RUN_SEED
+		const options = this.conditions === undefined ? undefined : this.budget
 		this.sim = buildSimNetwork(
 			this.network,
-			{ latency: { kind: 'constant', value: DEFAULT_BASE_LATENCY_MS } },
-			RUN_SEED,
+			conditions,
+			conditionsSeed,
 			population.hooks,
 			population.consensusPorts,
 			sink,
-			undefined,
+			options,
 			consensus.recoveryGiveupMs,
 			faultsArg,
 		)
@@ -634,7 +664,20 @@ export class World {
 		const source: NetworkSource = this.networkSource ?? { materialized: this.network as Network }
 		// Stamp the active setup entity so a saved trace header round-trips the participant kind (replay / Run-it-live
 		// rebuild the same Real/Fast choice). `SimScenario.entity` round-trips through the header unchanged.
-		return { network: source, workload: STUB_WORKLOAD, consensus: { identitySeed: DEFAULT_CONSENSUS_IDENTITY_SEED }, entity: this.setupEntity }
+		const scenario: SimScenario = { network: source, workload: STUB_WORKLOAD, consensus: { identitySeed: DEFAULT_CONSENSUS_IDENTITY_SEED }, entity: this.setupEntity }
+		// Stamp the conditions the run used, so a Save ▸ Output of a conditioned live run carries the same conditions a
+		// recorded `tallysim trace` would. Added only when set, so a no-conditions run's header stays byte-identical
+		// (and so the capability gate, which reads this scenario, sees `conditions` only when the run actually has one).
+		if (this.conditions !== undefined) {
+			scenario.conditions = this.conditions
+		}
+		if (this.conditionsSeed !== undefined) {
+			scenario.conditionsSeed = this.conditionsSeed
+		}
+		if (this.budget !== undefined) {
+			scenario.budget = this.budget
+		}
+		return scenario
 	}
 
 	/**
@@ -775,4 +818,9 @@ export class World {
 /** A reachable command failure: `ok: false` with a plain-language reason. */
 function fail(error: string): Partial<CommandResult> {
 	return { ok: false, error }
+}
+
+/** The {@link BuildConditions} fragment a `generate`/`load` command carries (all three fields optional). */
+function buildConditionsOf(command: Extract<Command, { cmd: 'generate' | 'load' }>): BuildConditions {
+	return { conditions: command.conditions, conditionsSeed: command.conditionsSeed, budget: command.budget }
 }

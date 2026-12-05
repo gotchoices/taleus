@@ -28,6 +28,39 @@ export const capacityDistributionSchema = z.discriminatedUnion('kind', [
 	z.object({ kind: z.literal('lognormal'), mu: z.number(), sigma: z.number(), randomizeBalance: z.boolean().optional() }),
 ])
 
+/**
+ * A base per-link request-latency distribution — a discriminated union on `kind` matching
+ * {@link import('tallysim').LatencyDistribution}: `constant` (a fixed `value`), `uniform` (`[min, max]`), and
+ * `lognormal` (`mu`/`sigma`). The reusable piece `conditionsSchema` composes for its optional `latency`.
+ */
+export const latencyDistributionSchema = z.discriminatedUnion('kind', [
+	z.object({ kind: z.literal('constant'), value: z.number() }),
+	z.object({ kind: z.literal('uniform'), min: z.number(), max: z.number() }),
+	z.object({ kind: z.literal('lognormal'), mu: z.number(), sigma: z.number() }),
+])
+
+/**
+ * The declarative network conditions a build command (`generate` / `load`) may carry — latency distribution,
+ * dropped-message rate, sleeping (never-answering) nodes, answer-late nodes. Matches
+ * {@link import('tallysim').ConditionsSpec}; every field is optional (an empty block is a perfect network).
+ */
+export const conditionsSchema = z.object({
+	latency: latencyDistributionSchema.optional(),
+	dropFraction: z.number().optional(),
+	sleepingFraction: z.number().optional(),
+	lateFraction: z.number().optional(),
+	lateLatencyMs: z.number().optional(),
+})
+
+/**
+ * The discovery time budget a build command may carry — mapped onto the originator options. Matches
+ * `SimScenario.budget` / the core `Command`'s `budget` fragment; both fields optional.
+ */
+export const budgetSchema = z.object({
+	initialBudgetMs: z.number().optional(),
+	perHopBudgetMs: z.number().optional(),
+})
+
 /** A fault's target — an entity (by integer id) or a single tally (by index). Matches {@link import('tallysim').FaultTarget}. */
 export const faultTargetSchema = z.union([z.object({ entity: z.number() }), z.object({ tally: z.number() })])
 
@@ -83,8 +116,8 @@ export const serializedNetworkSchema = z.object({
  * MCP input shapes.
  */
 export const commandSchema = z.discriminatedUnion('cmd', [
-	z.object({ cmd: z.literal('generate'), generator: z.string(), params: z.record(z.number()), capacity: capacityDistributionSchema, seed: z.number(), entity: z.enum(['real', 'fast']).optional() }),
-	z.object({ cmd: z.literal('load'), network: serializedNetworkSchema, entity: z.enum(['real', 'fast']).optional() }),
+	z.object({ cmd: z.literal('generate'), generator: z.string(), params: z.record(z.number()), capacity: capacityDistributionSchema, seed: z.number(), entity: z.enum(['real', 'fast']).optional(), conditions: conditionsSchema.optional(), conditionsSeed: z.number().optional(), budget: budgetSchema.optional() }),
+	z.object({ cmd: z.literal('load'), network: serializedNetworkSchema, entity: z.enum(['real', 'fast']).optional(), conditions: conditionsSchema.optional(), conditionsSeed: z.number().optional(), budget: budgetSchema.optional() }),
 	z.object({ cmd: z.literal('startPayment'), from: z.number(), to: z.number(), amount: z.number(), depth: z.number(), shape: z.enum(['linear', 'circular']).optional() }),
 	z.object({ cmd: z.literal('discover') }),
 	z.object({ cmd: z.literal('listPlans') }),

@@ -127,6 +127,40 @@ describe('MCP tool surface (in-memory)', () => {
 		expect(result.setup?.tallyCount).toBeGreaterThan(0)
 	})
 
+	it('generate accepts a conditions block + conditionsSeed and installs a conditioned world that still reaches discovery', async () => {
+		const client = await connect(makeHost())
+		const result = (await call(client, 'generate', {
+			generator: 'uniform',
+			params: { entityCount: 12, meanDegree: 4 },
+			capacity: { kind: 'constant', limit: 100 },
+			seed: 1,
+			conditions: { latency: { kind: 'uniform', min: 100, max: 500 }, sleepingFraction: 0.1 },
+			conditionsSeed: 3,
+		})) as CommandResult
+		expect(result.ok).toBe(true)
+		expect(result.setup?.entityCount).toBe(12)
+		// The host default entity is 'real', which declares network-conditions, so a sleepingFraction run is NOT refused.
+		await call(client, 'start_payment', { from: 0, to: 11, amount: 10, depth: 8 })
+		const discovered = (await call(client, 'discover')) as CommandResult
+		expect(discovered.ok).toBe(true)
+		expect(discovered.discovered).toBeDefined()
+	})
+
+	it('rejects a malformed conditions block on generate at the protocol boundary (the SDK, before the handler)', async () => {
+		const client = await connect(makeHost())
+		// A bad latency kind fails the conditions sub-schema in the tool inputSchema, so the SDK surfaces an isError
+		// result and the handler never runs — no world is installed.
+		const res = await client.callTool({
+			name: 'generate',
+			arguments: { generator: 'uniform', params: { entityCount: 8, meanDegree: 4 }, capacity: { kind: 'constant', limit: 100 }, seed: 1, conditions: { latency: { kind: 'bogus' } } },
+		})
+		expect(res.isError).toBe(true)
+		const content = res.content as CallToolResult['content']
+		const block = content[0]
+		expect(block.type).toBe('text')
+		expect(block.type === 'text' ? block.text : '').toMatch(/validation/i)
+	})
+
 	it('settles a non-default plan past a refuser on that route: the lift voids with refused-promise', async () => {
 		const client = await connect(makeHost())
 		await call(client, 'load', { network: diamond() })

@@ -22,7 +22,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { GENERATOR_PARAMS, type CommandResult } from 'tallysim'
 import { z } from 'zod'
-import { capacityDistributionSchema, faultKindSchema, faultTargetSchema, serializedNetworkSchema } from './schemas.js'
+import { budgetSchema, capacityDistributionSchema, conditionsSchema, faultKindSchema, faultTargetSchema, serializedNetworkSchema } from './schemas.js'
 import { serverVersion } from './versions.js'
 import type { WorldHost } from './world-host.js'
 
@@ -85,16 +85,21 @@ export function buildMcpServer(host: WorldHost, version: string = serverVersion(
 				'Generate a network from a seeded generator and install it as the current world (discards any prior attempt). ' +
 				`params are the generator's numeric structural knobs, all required, no defaults: ${generatorParamsDescription()}. ` +
 				'capacity (the credit-limit/balance distribution) and seed are also required, with no default. ' +
-				'entity picks the participant: "real" (default) runs the taleus-core participant that can answer bad-actor faults; "fast" is a stand-in for large networks that refuses them.',
+				'entity picks the participant: "real" (default) runs the taleus-core participant that can answer bad-actor faults; "fast" is a stand-in for large networks that refuses them. ' +
+				'conditions (optional) imposes network conditions — latency distribution, dropFraction, sleepingFraction, lateFraction/lateLatencyMs — with conditionsSeed its dedicated replay seed; budget (optional) sets the discovery time budget (initialBudgetMs, perHopBudgetMs). Omit all three for an instant, reliable network.',
 			inputSchema: {
 				generator: z.string(),
 				params: z.record(z.number()),
 				capacity: capacityDistributionSchema,
 				seed: z.number(),
 				entity: z.enum(['real', 'fast']).optional(),
+				conditions: conditionsSchema.optional(),
+				conditionsSeed: z.number().optional(),
+				budget: budgetSchema.optional(),
 			},
 		},
-		async ({ generator, params, capacity, seed, entity }) => jsonResult(await host.dispatch({ cmd: 'generate', generator, params, capacity, seed, entity }, 'agent')),
+		async ({ generator, params, capacity, seed, entity, conditions, conditionsSeed, budget }) =>
+			jsonResult(await host.dispatch({ cmd: 'generate', generator, params, capacity, seed, entity, conditions, conditionsSeed, budget }, 'agent')),
 	)
 
 	server.registerTool(

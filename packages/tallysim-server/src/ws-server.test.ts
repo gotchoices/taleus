@@ -346,6 +346,35 @@ describe('websocket transport over one shared WorldHost', () => {
 		expect(applied(b.frames)[0].result.cmd).toBe('load')
 	})
 
+	it('validates and installs a load carrying a conditions block + conditionsSeed', async () => {
+		const host = makeHost()
+		const { port } = await startWs(host)
+		const a = await openClient(port)
+		await a.waitFor(hasSnapshot)
+		// A full Command with a conditions block rides the ws frame unchanged and installs through the same host.dispatch.
+		a.send({ type: 'command', command: { cmd: 'load', network: diamond(), conditions: { latency: { kind: 'uniform', min: 100, max: 400 } }, conditionsSeed: 2 } })
+		await a.waitFor((f) => applied(f).length >= 1)
+		const frame = applied(a.frames)[0]
+		expect(frame.result.ok).toBe(true)
+		expect(frame.result.cmd).toBe('load')
+		expect(frame.result.setup?.entityCount).toBe(4)
+	})
+
+	it('rejects a malformed conditions block with an error frame and leaves the world untouched', async () => {
+		const host = makeHost()
+		const { port } = await startWs(host)
+		const a = await openClient(port)
+		await a.waitFor(hasSnapshot)
+		// A bad latency kind fails the conditions sub-schema at the protocol boundary → an error frame to A only, not a throw.
+		a.send({ type: 'command', command: { cmd: 'load', network: diamond(), conditions: { latency: { kind: 'bogus' } } } } as unknown as ClientFrame)
+		await a.waitFor((f) => f.some((frame) => frame.type === 'error'))
+		expect(applied(a.frames)).toHaveLength(0)
+		// A valid command still works afterward — the bad frame did not wedge the socket.
+		a.send({ type: 'command', command: { cmd: 'load', network: diamond() } })
+		await a.waitFor((f) => applied(f).length >= 1)
+		expect(applied(a.frames)[0].result.cmd).toBe('load')
+	})
+
 	it('fails fast when the requested port is already in use', async () => {
 		const host = makeHost()
 		const first = await startWs(host) // an ephemeral port

@@ -19,8 +19,29 @@ import type { CapacityDistribution } from '../distributions.js'
 import type { SerializedNetwork } from '../model.js'
 import type { GenerationReport } from '../population/generate.js'
 import type { Population, Profile } from '../population/model.js'
+import type { ConditionsSpec } from '../sim/conditions.js'
 import type { PlanSummary } from './plans.js'
 import type { PaymentAnswer, QueryAnswer } from './state-query.js'
+
+/**
+ * The network-conditions a build command (`generate` / `load`) may carry, as a shared fragment the three build
+ * variants intersect so they stay DRY. Named and shaped **exactly** as the matching {@link import('../scenario.js').SimScenario}
+ * fields, so the {@link import('./world.js').World} copies them straight across and a saved trace header
+ * round-trips. Every field is optional; a build carrying **none** of them is byte-identical to the pre-conditions
+ * behaviour — the World injects its one default base latency and nothing else (see `World.discover`).
+ */
+export interface BuildConditions {
+	/**
+	 * Network conditions — latency distribution, dropped-message rate, sleeping (never-answering) nodes, answer-late
+	 * nodes. Omitted ⇒ the World's single default base latency (today's behaviour). A conditions block is used
+	 * **verbatim**: the World does NOT merge the default base latency into one that omits `latency`.
+	 */
+	conditions?: ConditionsSpec
+	/** The dedicated conditions-stream seed (independent of the network seed). Omitted ⇒ 0. */
+	conditionsSeed?: number
+	/** Discovery time budget, mapped onto the originator options. Omitted ⇒ no budget override. */
+	budget?: { initialBudgetMs?: number; perHopBudgetMs?: number }
+}
 
 /**
  * Who issued a command. Core trusts the caller's tag; the host sets it per transport (it is never inferred).
@@ -68,9 +89,11 @@ export type Command =
 	// ⇒ the World's constructor default. It is pure setup state (not a network-generation input), so it rides the
 	// setup command rather than `NetworkSource`, and is stamped into the saved trace header so a replay / Run-it-live
 	// rebuilds the same kind. See `docs/spec.md` § Control and `sim/entity.ts` (`resolveEntity`).
-	| { cmd: 'generate'; generator: string; params: Record<string, number>; capacity: CapacityDistribution; seed: number; entity?: 'real' | 'fast' }
-	| { cmd: 'generate'; population: Population; profiles: Record<string, Profile>; seed: number; entity?: 'real' | 'fast' }
-	| { cmd: 'load'; network: SerializedNetwork; entity?: 'real' | 'fast' }
+	// The three build variants each carry the optional {@link BuildConditions} fragment (symmetric with `entity`,
+	// which already rides all three), so a conditioned live run can be made to behave like a recorded sample run.
+	| ({ cmd: 'generate'; generator: string; params: Record<string, number>; capacity: CapacityDistribution; seed: number; entity?: 'real' | 'fast' } & BuildConditions)
+	| ({ cmd: 'generate'; population: Population; profiles: Record<string, Profile>; seed: number; entity?: 'real' | 'fast' } & BuildConditions)
+	| ({ cmd: 'load'; network: SerializedNetwork; entity?: 'real' | 'fast' } & BuildConditions)
 	// start one payment attempt (one at a time — a fresh startPayment/generate discards the prior attempt).
 	| { cmd: 'startPayment'; from: number; to: number; amount: number; depth: number; shape?: 'linear' | 'circular' }
 	| { cmd: 'discover' } // run route discovery on the current payment, recording the discovery trace.
