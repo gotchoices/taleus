@@ -1,4 +1,4 @@
-description: The browser live view can't yet reproduce the realistic message timing that recorded sample runs show, because when it asks the simulation service to build a network there's no way to set per-link latency; add those timing knobs to the service's network-build command.
+description: Live simulations all run with one fixed link latency (enough to animate), but the service's network-build command has no way to set realistic timing — latency spread, dropped messages, sleeping nodes, search budget — as recorded sample runs can; add those knobs.
 files: packages/tallysim-viewer/src/live/service-session.ts, packages/tallysim-viewer/src/live/build-scenario.ts, packages/tallysim-viewer/src/live/controls.ts, packages/tallysim/src/sim/scenario.ts, packages/tallysim-server/
 ----
 
