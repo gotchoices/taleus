@@ -93,9 +93,16 @@ function buildNonceToTally(network: Network, sessionCode: string): Map<string, n
  */
 export function buildCircularOutcome(network: Network, sessionCode: string, origin: number): QueryOutcome | undefined {
 	const cycle = findCycleThrough(network, origin)
-	if (!cycle) {
-		return undefined
-	}
+	return cycle ? ringOutcome(network, sessionCode, origin, cycle) : undefined
+}
+
+/**
+ * Encode an ordered tally cycle through `origin` as a one-plan {@link QueryOutcome}: the path nonces for this
+ * `sessionCode`, and real `members` in ring order — `origin` as `[P,V]` (participant + its own self-vote),
+ * every other ring entity as `[P]` — exactly the member shape {@link buildCircularOutcome} documents. The one
+ * shared tail of the two ring builders (circular stand-in and clearing), so they cannot drift.
+ */
+function ringOutcome(network: Network, sessionCode: string, origin: number, cycle: readonly number[]): QueryOutcome {
 	const path = cycle.map((tally) => ({ nonce: makeNonce(sessionCode, linkIdForTally(tally)), intents: {} }))
 	const members: DependentMember[] = [{ types: [PART, VOTER], address: { key: entityName(origin) } }]
 	let current = origin
@@ -108,6 +115,103 @@ export function buildCircularOutcome(network: Network, sessionCode: string, orig
 		current = next
 	}
 	return { sessionCode, plans: [{ path, members }], found: true }
+}
+
+/**
+ * The node-local policy/state a clearing-loop search consults — handed in by the trading driver so this
+ * module stays free of store/profile dependencies. `capacity` reads the LIVE shared store (not the model's
+ * setup balances); `joins` reads each entity's own `clearing.joinsOthers`; `closingRoom` is how much more the
+ * ORIGIN may accrue on a given tally (its `clearing.bound` minus its current signed position there).
+ */
+export interface ClearingLoopView {
+	/** Live directed capacity for value flowing `from` → the other endpoint across `tally`. */
+	capacity(tally: number, from: number): number
+	/** Whether `entity` relays others' clearing lifts (its own `clearing.joinsOthers`). */
+	joins(entity: number): boolean
+	/** How much more the origin may accrue on `tally` before hitting its own `clearing.bound`. */
+	closingRoom(tally: number): number
+}
+
+/**
+ * Build a **clearing** circular {@link QueryOutcome}: the shortest simple cycle through `origin` whose FIRST
+ * hop is `firstTally` in the shed direction (origin → its partner), whose every hop has live directed
+ * capacity ≥ `amount`, whose every interior entity relays (`view.joins`), and whose closing hop leaves the
+ * origin within its own `bound` (`view.closingRoom ≥ amount`). Returns `undefined` when no such loop exists
+ * (the origin's attempt is then **counted** `no-loop`, not failed). The clearing sibling of
+ * {@link buildCircularOutcome} and the same legitimate god-view stand-in: the loop is built from the graph
+ * the simulator holds, not protocol-found — `feat-tallysim-clearing-trace` swaps the protocol-found loop in
+ * internally, with no change to the driver's call site.
+ */
+export function buildClearingOutcome(
+	network: Network,
+	sessionCode: string,
+	origin: number,
+	firstTally: number,
+	amount: number,
+	view: ClearingLoopView,
+): QueryOutcome | undefined {
+	const cycle = findClearingCycle(network, origin, firstTally, amount, view)
+	return cycle ? ringOutcome(network, sessionCode, origin, cycle) : undefined
+}
+
+/**
+ * The cycle search behind {@link buildClearingOutcome}: {@link findCycleThrough}'s bounded DFS with the first
+ * hop pinned to `firstTally` and three extra prunes — per-hop live capacity ≥ `amount`, interior entities
+ * must relay (`view.joins`, including the first hop's partner), and the closing hop must satisfy
+ * `view.closingRoom ≥ amount`. Deterministic (incident tallies in tally-array order); shortest cycle wins,
+ * first found on a length tie. Same exponential-on-dense-graphs caveat as `findCycleThrough` — fine for the
+ * small simulated economies this serves until the protocol-found loop replaces it.
+ */
+function findClearingCycle(
+	network: Network,
+	origin: number,
+	firstTally: number,
+	amount: number,
+	view: ClearingLoopView,
+): number[] | undefined {
+	if (view.capacity(firstTally, origin) < amount) {
+		return undefined
+	}
+	const { stock, foil } = network.tallies[firstTally]
+	const start = stock === origin ? foil : foil === origin ? stock : undefined
+	if (start === undefined || start === origin || !view.joins(start)) {
+		return undefined // firstTally not incident to origin, a self-loop, or a partner that relays nobody's lifts
+	}
+	const incident = incidentTallies(network)
+	const visited = new Set<number>([origin, start])
+	const pathTallies: number[] = [firstTally]
+	let best: number[] | undefined
+
+	const visit = (current: number): void => {
+		for (const { tally, other } of incident[current] ?? []) {
+			if (pathTallies.includes(tally)) {
+				continue // each edge at most once (also rules out retracing the arrival edge)
+			}
+			if (view.capacity(tally, current) < amount) {
+				continue // a hop the live store cannot carry is never taken (the fast store would throw on booking)
+			}
+			if (other === origin) {
+				// Closing the loop: the origin accrues `amount` on this tally, so its own bound must leave room.
+				if (view.closingRoom(tally) >= amount && (best === undefined || pathTallies.length + 1 < best.length)) {
+					best = [...pathTallies, tally]
+				}
+				continue // never recurse through the origin
+			}
+			if (visited.has(other) || !view.joins(other)) {
+				continue // keep interior entities distinct, and only through entities that relay others' lifts
+			}
+			if (best !== undefined && pathTallies.length + 2 >= best.length) {
+				continue // this branch's shortest possible cycle can't beat the incumbent
+			}
+			visited.add(other)
+			pathTallies.push(tally)
+			visit(other)
+			pathTallies.pop()
+			visited.delete(other)
+		}
+	}
+	visit(start)
+	return best
 }
 
 /**

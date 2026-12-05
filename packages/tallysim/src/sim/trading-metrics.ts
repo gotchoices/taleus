@@ -6,9 +6,10 @@
  * reads the shared tally store's current records at the end of each period, and calls
  * {@link summarizeTradingPeriod}. See `docs/design.md` § Trading run.
  *
- * The metrics interface is sized for the whole trading-run ticket chain: the payment driver (this ticket)
- * fills the payment and capacity fields; the clearing / call-due / observability tiers fill the rest, which
- * are **zeroed placeholders** here so a period record's shape is stable across the chain from day one.
+ * The metrics interface is sized for the whole trading-run ticket chain: the payment driver (ticket 1)
+ * fills the payment and capacity fields; the clearing / call-due tier (ticket 2) hands in its classified
+ * {@link ClearingAttempt}s and called-due values, summarised here; only the observability fields remain
+ * **zeroed placeholders**, so a period record's shape is stable across the chain from day one.
  *
  * Every derived fraction is guarded against 0/0 (→ 0, never NaN), as the sibling summarisers do — though
  * today's fields are all plain counts and sums, so the guard discipline shows up only in the stranded /
@@ -34,6 +35,19 @@ export interface TradingPaymentAttempt {
 	outcome: 'committed' | 'settled-outside' | 'failed' | 'pending'
 }
 
+/**
+ * One classified clearing attempt the driver hands the summariser (see `trading-run.ts` § the clearing
+ * trigger). `no-loop` is a **counted** outcome, not a failure — the origin lay on no viable loop. `refused`
+ * is the rare real clearing failure: the lift ran and voided (a voter majority refused). `pending` (a stalled
+ * lift) counts toward `clearingLiftsStarted` only, visible as the `started − committed − noLoop − refused`
+ * gap. `recovered` is the stranded capacity (Σ {@link strandedCapacity} over the loop's tallies) a committed
+ * lift freed — before-minus-after across the booking, floored at 0; always 0 on a non-commit.
+ */
+export interface ClearingAttempt {
+	outcome: 'committed' | 'no-loop' | 'refused' | 'pending'
+	recovered: number
+}
+
 /** One period's metrics: the payment counts, the capacity view, and the later tiers' zeroed placeholders. */
 export interface TradingPeriodMetrics {
 	/** Payments attempted this period (every drawn payment that was dispatched, whatever its outcome). */
@@ -57,19 +71,19 @@ export interface TradingPeriodMetrics {
 	 * of a pinned tally — the quantity the clearing tier (ticket 2) measures its recovery against.
 	 */
 	capacityStranded: number
-	/** Clearing lifts started this period. Zeroed placeholder — the clearing tier fills it. */
+	/** Clearing lifts started this period (every attempt past the trigger, whatever its outcome). */
 	clearingLiftsStarted: number
-	/** Clearing lifts committed. Zeroed placeholder — the clearing tier fills it. */
+	/** Clearing lifts committed (balance rotated around a loop and booked). */
 	clearingLiftsCommitted: number
-	/** Clearing attempts that found no loop. Zeroed placeholder — the clearing tier fills it. */
+	/** Clearing attempts whose origin lay on no viable loop — counted, NOT failed. */
 	clearingLiftsNoLoop: number
-	/** Clearing lifts refused by a participant's policy. Zeroed placeholder — the clearing tier fills it. */
+	/** Clearing lifts that ran and voided (a voter majority refused) — the rare real clearing failure. */
 	clearingLiftsRefused: number
-	/** Capacity recovered by clearing (vs {@link TradingPeriodMetrics.capacityStranded}). Zeroed placeholder. */
+	/** Stranded capacity freed by committed clearing lifts (vs {@link TradingPeriodMetrics.capacityStranded}). */
 	capacityRecoveredByClearing: number
-	/** Debts called due this period. Zeroed placeholder — the call-due tier fills it. */
+	/** Debts called due this period (creditor called; settled outside the network — a counted outcome). */
 	debtsCalledDue: number
-	/** Value called due this period. Zeroed placeholder — the call-due tier fills it. */
+	/** Total value called due this period (Σ the called debts, each settled to zero on the shared record). */
 	valueCalledDue: number
 	/** Attempts for which the oracle says a route existed. Zeroed placeholder — the observability tier. */
 	paymentsRouteExisted: number
@@ -94,28 +108,39 @@ export interface TradingPeriodRecord {
 }
 
 /**
- * The stranded capacity of one tally: when its **spend-direction** capacity (`capFoilToStock` — the
- * buyer-pays-seller direction the profiled generator wires: money flows foil → stock) is fully consumed
- * (= 0), the spare room on the wrong side (`capStockToFoil`, finite-capped so an unlimited tally
- * contributes `MAX_SAFE_INTEGER`, not `Infinity`) is stuck — no ordinary payment uses it, only a circular
- * (clearing) lift can rotate the balance back. Otherwise 0. The ONE definition of "stranded"; the clearing
- * tier (ticket 2) measures `capacityRecoveredByClearing` against this same quantity.
+ * The stranded capacity of one tally, **symmetric** over both directions: when either directed capacity is
+ * fully consumed (= 0 — the balance pinned at that bound), the spare room on the other side (finite-capped so
+ * an unlimited tally contributes `MAX_SAFE_INTEGER`, not `Infinity`) is stuck — no ordinary payment uses it,
+ * only a circular (clearing) lift can rotate the balance back. An unpinned tally contributes 0; a tally with
+ * both directions at 0 (both limits 0) contributes 0 (there is no spare room to strand). The ONE definition
+ * of "stranded"; the clearing tier measures `capacityRecoveredByClearing` against this same quantity.
+ * (Ticket 1 counted only the generator's canonical foil → stock spend direction; the trading driver lets ANY
+ * entity pay ANY partner, pinning tallies in both orientations, so the clearing tier made it symmetric — the
+ * direction-awareness the original NOTE here anticipated.)
  */
-// NOTE: this counts stranding only in the generator's canonical spend direction (foil → stock). The trading
-// driver lets ANY entity pay ANY partner, so a tally pinned the other way (stock → foil to its limit) holds
-// equally stuck spare room that this does NOT count. Fine now (no consumer reads this field until the clearing
-// tier, feat-tallysim-trading-clearing); if that tier needs symmetric stranding, make this direction-aware.
 export function strandedCapacity(state: BalanceState): number {
-	return capFoilToStock(state) === 0 ? finiteCap(capStockToFoil(state)) : 0
+	const spend = capFoilToStock(state)
+	const reverse = capStockToFoil(state)
+	if (spend === 0) {
+		return finiteCap(reverse)
+	}
+	return reverse === 0 ? finiteCap(spend) : 0
 }
 
 /**
- * Summarise one period: count the attempts by outcome and by kind, and derive the capacity view from the
- * store's current records (`capacityInUse` = Σ |balance|; `capacityStranded` = Σ {@link strandedCapacity}).
- * Pure and O(attempts + balances); empty inputs yield the all-zero metrics (never NaN). The later tiers'
- * fields are zeroed here by construction.
+ * Summarise one period: count the payment attempts by outcome and by kind, count the clearing attempts by
+ * outcome and sum their recovered capacity, count/sum the called-due values, and derive the capacity view from
+ * the store's current records (`capacityInUse` = Σ |balance|; `capacityStranded` = Σ {@link strandedCapacity}).
+ * `clearing` / `calledDue` default to empty, so a caller summarising payments alone gets the same zeros as
+ * before. Pure and O(attempts + balances + clearing + calledDue); empty inputs yield the all-zero metrics
+ * (never NaN). The observability fields stay zeroed here by construction.
  */
-export function summarizeTradingPeriod(attempts: readonly TradingPaymentAttempt[], balances: readonly BalanceState[]): TradingPeriodMetrics {
+export function summarizeTradingPeriod(
+	attempts: readonly TradingPaymentAttempt[],
+	balances: readonly BalanceState[],
+	clearing: readonly ClearingAttempt[] = [],
+	calledDue: readonly number[] = [],
+): TradingPeriodMetrics {
 	let committed = 0
 	let settledOutside = 0
 	let failed = 0
@@ -153,6 +178,24 @@ export function summarizeTradingPeriod(attempts: readonly TradingPaymentAttempt[
 		capacityInUse += Math.abs(state.balance)
 		capacityStranded += strandedCapacity(state)
 	}
+	let clearingCommitted = 0
+	let clearingNoLoop = 0
+	let clearingRefused = 0
+	let recovered = 0
+	for (const attempt of clearing) {
+		if (attempt.outcome === 'committed') {
+			clearingCommitted++
+		} else if (attempt.outcome === 'no-loop') {
+			clearingNoLoop++
+		} else if (attempt.outcome === 'refused') {
+			clearingRefused++
+		}
+		recovered += attempt.recovered
+	}
+	let valueCalledDue = 0
+	for (const value of calledDue) {
+		valueCalledDue += value
+	}
 	return {
 		paymentsAttempted: attempts.length,
 		paymentsCommitted: committed,
@@ -163,13 +206,13 @@ export function summarizeTradingPeriod(attempts: readonly TradingPaymentAttempt[
 		paymentsOneOff: oneOff,
 		capacityInUse,
 		capacityStranded,
-		clearingLiftsStarted: 0,
-		clearingLiftsCommitted: 0,
-		clearingLiftsNoLoop: 0,
-		clearingLiftsRefused: 0,
-		capacityRecoveredByClearing: 0,
-		debtsCalledDue: 0,
-		valueCalledDue: 0,
+		clearingLiftsStarted: clearing.length,
+		clearingLiftsCommitted: clearingCommitted,
+		clearingLiftsNoLoop: clearingNoLoop,
+		clearingLiftsRefused: clearingRefused,
+		capacityRecoveredByClearing: recovered,
+		debtsCalledDue: calledDue.length,
+		valueCalledDue,
 		paymentsRouteExisted: 0,
 		paymentsSuccessGivenRoute: 0,
 	}

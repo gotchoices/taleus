@@ -123,6 +123,16 @@ export interface TallyStore {
 		settlement?: BookSettlement,
 	): number[] | Promise<number[]>
 	/**
+	 * Apply a **direct settle** — a balance move outside any lift, booked straight onto the one shared record:
+	 * value flows `from` (an endpoint of `tally`) to the other endpoint by `amount`. This is the trading tier's
+	 * stand-in for a **direct chit** (spec § Activity — settling outside the network; `docs/trading-variables.md`:
+	 * a party may pledge directly to its counterparty at any time): the call-due settle and the clearing relay
+	 * margin both book through it. Bounds-checked like {@link TallyStore.book}; the **real** store requires an
+	 * integer `amount` (strand balances are bigint). May be sync (fast) or async (real) — the caller awaits.
+	 * MUST only run between lifts (the sequential-lift invariant) — never while a lift is unbooked.
+	 */
+	settle(network: Network, tally: number, from: number, amount: number): void | Promise<void>
+	/**
 	 * Forward (`node1 = stock`) discovery terms for a tally, recomputed from the store with `finiteCap` — the
 	 * projection a committed lift pushes into `InMemoryNetwork.updateLinkTerms` so the next query sees the change.
 	 * `network` is accepted for interface stability (the real store maps tally→endpoints through it); the fast

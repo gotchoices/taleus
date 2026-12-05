@@ -356,13 +356,35 @@ function buildRealStore(network: Network, strands: RealStrand[]): TallyStore {
 		return booked
 	}
 
+	// A direct (outside-lift) settle books a DIRECT CHIT onto the shared strand — the schema accepts a duly
+	// signed direct pledge with none of the lift gates (see RealStrand.chit). The delta arithmetic matches
+	// `issuerFor` (`from` = stock ⇒ −units), so the strand's settled balance tracks the fast store's settle
+	// byte-for-byte. Strand balances are bigint, so a fractional amount is refused in plain language.
+	const settle = (_network: Network, tally: number, from: number, amount: number): void => {
+		const t = network.tallies[tally]
+		if (t.stock !== from && t.foil !== from) {
+			throw new Error(`RealStore.settle: entity ${from} is not an endpoint of tally ${tally}`)
+		}
+		if (!Number.isInteger(amount)) {
+			throw new Error(`RealStore.settle: amount must be an integer (strand balances are bigint), got ${amount}`)
+		}
+		const strand = strands[tally]
+		strand.chit(`chit:${tally}:${strand.finalizedLedger.length}`, t.stock === from ? -BigInt(amount) : BigInt(amount))
+		const after = record(tally)
+		if (after.balance < -after.foilCreditLimit || after.balance > after.stockCreditLimit) {
+			throw new Error(
+				`RealStore.settle: tally ${tally} balance ${after.balance} out of bounds [${-after.foilCreditLimit}, ${after.stockCreditLimit}]`,
+			)
+		}
+	}
+
 	const project = (_network: Network, tally: number): Record<string, LiftTerms> => {
 		const rec = record(tally)
 		// Byte-identical to ledger.ts's private `projectRecord`: the finiteCap-mapped directed terms discovery reads.
 		return { [LIFT_CODE]: { capFwd: finiteCap(capStockToFoil(rec)), capBack: finiteCap(capFoilToStock(rec)), amount: 0 } }
 	}
 
-	return { record, book, project }
+	return { record, book, settle, project }
 }
 
 /**

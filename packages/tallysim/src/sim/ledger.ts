@@ -36,7 +36,27 @@ export function buildTallyStore(network: Network): TallyStore {
 	return {
 		record,
 		book: (network, route, tallyPath, amount, committed) => bookInto(record, network, route, tallyPath, amount, committed),
+		settle: (network, tally, from, amount) => settleInto(record, network, tally, from, amount),
 		project: (_network, tally) => projectRecord(record(tally)),
+	}
+}
+
+/**
+ * Apply one direct (outside-lift) settle to the shared record: value flows `from` → the other endpoint by
+ * `amount` — the same signed move a lift hop applies ({@link applyLiftToBalance}), with the same bounds check.
+ * The fast stand-in for a direct chit; see {@link TallyStore.settle} for when the trading tier books one.
+ */
+function settleInto(record: (tally: number) => BalanceState, network: Network, tally: number, from: number, amount: number): void {
+	const { stock, foil } = network.tallies[tally]
+	if (stock !== from && foil !== from) {
+		throw new Error(`TallyStore.settle: entity ${from} is not an endpoint of tally ${tally}`)
+	}
+	const rec = record(tally)
+	applyLiftToBalance(rec, stock === from, amount)
+	if (rec.balance < -rec.foilCreditLimit || rec.balance > rec.stockCreditLimit) {
+		throw new Error(
+			`TallyStore.settle: tally ${tally} balance ${rec.balance} out of bounds [${-rec.foilCreditLimit}, ${rec.stockCreditLimit}]`,
+		)
 	}
 }
 

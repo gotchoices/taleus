@@ -145,6 +145,19 @@ export class RealStrand implements EdgeStrand {
 		return Promise.resolve()
 	}
 
+	/**
+	 * Apply a **direct chit** — a direct pledge outside any lift, which the schema accepts when duly signed by
+	 * its issuer with none of the lift gates (`docs/trading-variables.md` § Policy, not a gate; architecture.md
+	 * § Ledger Operation). The trading tier's call-due settles and clearing relay margins book through this (via
+	 * `TallyStore.settle`). The signature machinery is out of scope for the sim's observer-applied settle, so
+	 * this moves the settled balance by the stock-perspective `delta` and logs a ledger row (`ref` as its id) —
+	 * the in-memory mirror of a `Ledger Kind='chit'` insert. Synchronous: no gate consults async state.
+	 */
+	chit(ref: string, delta: bigint): void {
+		this.settled += delta
+		this.finalizedLedger.push({ liftId: ref, delta, balance: this.settled })
+	}
+
 	status(liftId: string): Promise<EdgeStatus> {
 		const p = this.pledges.get(liftId)
 		return Promise.resolve({ pledged: p !== undefined, finalized: p?.finalized ?? false, voided: p?.voided ?? false })

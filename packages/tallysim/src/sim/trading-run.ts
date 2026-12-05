@@ -10,9 +10,11 @@
  * The driver runs only on a **population** {@link NetworkSource}: `materializeProfiledNetwork` yields the
  * network plus the index-aligned {@link EntityProperties} table whose economic fields it consumes —
  * `incomePerPeriod` / `incomePeriod` (already folded into period/amount by the generator; never re-derived
- * here), `spendPerPeriod`, `savingShare`, `timing`, `repeatShare`, `paymentSizeMean` / `paymentSizeSpread`.
- * (`clearing.*`, `voterRole`, `hostility`, `availabilityShare` are later tickets'.) The generation report is
- * not re-validated — it rides on every period record by reference so the experiment can note `flowClosure`.
+ * here), `spendPerPeriod`, `savingShare`, `timing`, `repeatShare`, `paymentSizeMean` / `paymentSizeSpread`,
+ * and the `clearing.*` lift policy (`target` / `bound` / `joinsOthers` — see the clearing section below;
+ * `reward` / `clutch` pricing is not modelled yet, the flat relay margin stands in). (`voterRole`,
+ * `hostility`, `availabilityShare` are later tickets'.) The generation report is not re-validated — it rides
+ * on every period record by reference so the experiment can note `flowClosure`.
  *
  * ── The period loop ──────────────────────────────────────────────────────────────────────────────────────
  * Per period, per entity (ids ascending):
@@ -45,14 +47,46 @@
  *   the changed capacity); no plan / no route (or `runLiftForOutcome` returns `undefined`) ⇒
  *   settled-outside; `void` ⇒ failed; `pending` ⇒ pending.
  *
+ * ── Clearing (local, no global policy) ───────────────────────────────────────────────────────────────────
+ * After each entity's payments, the driver checks ITS OWN clearing trigger — a purely node-local rule: any
+ * incident tally whose signed **position** (value the partner currently owes this entity on that tally)
+ * exceeds the entity's own `clearing.target` by ≥ 1 is a candidate; one trading-stream draw picks which
+ * candidate to clear, and the amount is `floor(position − target)` (shed the whole excess, back down to
+ * target). At most ONE clearing attempt per entity per period. The lift itself is driven over the existing
+ * circular path ({@link buildClearingOutcome} → {@link runLiftForOutcome} → {@link bookCommittedLift}): the
+ * loop's first hop is the over-target tally in the shed direction, every hop needs live capacity ≥ amount,
+ * interior entities must relay (`clearing.joinsOthers`), and the closing hop honours the origin's own
+ * `clearing.bound`. No loop ⇒ **counted** `no-loop` (not failed); a voided lift ⇒ `refused` (a voter majority
+ * refused — the rare real clearing failure). On a commit, everyone on the loop nets the flat relay margin
+ * (`trading.relayMargin` × amount, rounded; default 0.1%): the lift books uniformly, then per-hop direct
+ * settles make hop `i` net `amount − i·fee`, so each relayer keeps exactly `fee` and money is conserved. The
+ * margin never touches ordinary payments. `capacityRecoveredByClearing` is measured as the committed loop's
+ * tallies' Σ `strandedCapacity` before minus after booking (floored at 0).
+ *
+ * ── Call due → settle outside ────────────────────────────────────────────────────────────────────────────
+ * An unclearable debt is not dead: under the tally's terms the creditor calls it due and is paid by other
+ * means — a counted outcome, never a failure. The driver keeps one consecutive-periods-above-threshold
+ * counter per tally per SIDE (the creditor side is the side whose extended credit is consumed: the stock for
+ * a positive balance — it extended `stockCreditLimit` — and the foil for a negative one). At the END of each
+ * period, after every payment and clearing lift has booked (so the sweep never races the booker — the
+ * sequential-lift invariant), each side's consumed debt is compared against `callDue.balanceFraction` × its
+ * limit (strictly above; an unlimited side never trips): above ⇒ counter + 1, otherwise reset to 0. At
+ * `callDue.periods` the creditor calls the WHOLE debt due: the balance moves to exactly zero on the shared
+ * record via a direct settle (a direct chit — no lift), the changed capacity is projected into discovery, the
+ * value counts in `debtsCalledDue` / `valueCalledDue`, and the counter resets. The period's metrics snapshot
+ * is taken AFTER the sweep, so a record reflects its own period's calls.
+ *
  * Payments are **strictly ordered** — each lift is awaited (and its booking applied) before the next draw,
  * within and across periods. This is the consensus runner's sequential-lift invariant: a tally's balance
  * between two lifts is defined only under a fixed lift order, so there is no concurrent mode here either.
+ * Clearing lifts and call-due settles obey it too: a clearing lift is awaited like a payment, and the
+ * call-due sweep's direct settles run between periods, never while a lift is unbooked.
  *
  * ── Seeds ────────────────────────────────────────────────────────────────────────────────────────────────
- * Every driver draw — payment size, the repeat coin, the payee pick, the one-off target — comes from ONE
- * dedicated stream, `new SeededRandom(trading.seed + runSeed + TRADING_SEED_OFFSET)`, in defined order
- * (periods ascending, entity ids ascending, per payment: size → coin → payee). No `Math.random`. The other
+ * Every driver draw — payment size, the repeat coin, the payee pick, the one-off target, the clearing
+ * candidate pick — comes from ONE dedicated stream, `new SeededRandom(trading.seed + runSeed +
+ * TRADING_SEED_OFFSET)`, in defined order (periods ascending, entity ids ascending, per payment: size →
+ * coin → payee; then one candidate pick iff the entity's clearing trigger fired). No `Math.random`. The other
  * streams keep their usual `+ runSeed` offsets via {@link buildPersistentLiftContext} /
  * `materializeProfiledNetwork`, so a run seed folds across every stream at once.
  */
@@ -63,15 +97,22 @@ import type { BalanceState } from '../capacity.js'
 import { capFoilToStock, capStockToFoil } from '../capacity.js'
 import type { Network } from '../model.js'
 import type { EntityProperties } from '../population/model.js'
-import { TRADING_SEED_OFFSET, type SimScenario, type TradingSpec } from '../scenario.js'
+import { TRADING_SEED_OFFSET, type SimScenario, type TradingCallDueSpec, type TradingSpec } from '../scenario.js'
 import { materializeProfiledNetwork } from '../workload.js'
 import { assertScenarioRunnable } from '../world/capability.js'
 import { bookCommittedLift, buildPersistentLiftContext, type PersistentLiftContext } from './consensus-runner.js'
 import { runLiftForOutcome, type LiftResult } from './consensus-harness.js'
 import { resolveEntity, type TallyStore } from './entity.js'
 import { runQuery, type QuerySpec } from './harness.js'
-import { buildDirectOutcome, incidentTallies, type IncidentEdge } from './route.js'
-import { summarizeTradingPeriod, type TradingPaymentAttempt, type TradingPeriodRecord } from './trading-metrics.js'
+import { entityName, linkIdForTally } from './naming.js'
+import { buildClearingOutcome, buildDirectOutcome, incidentTallies, type ClearingLoopView, type IncidentEdge } from './route.js'
+import {
+	strandedCapacity,
+	summarizeTradingPeriod,
+	type ClearingAttempt,
+	type TradingPaymentAttempt,
+	type TradingPeriodRecord,
+} from './trading-metrics.js'
 
 /**
  * Run one trading run: validate eagerly (throws reach the caller at call time, not first iteration), then
@@ -99,6 +140,18 @@ export function runTradingRun(scenario: SimScenario, runSeed: number, trace?: Tr
 				'economic profiles to trade on (use a `{ population, profiles, seed }` source)',
 		)
 	}
+	if (trading.relayMargin !== undefined && (!Number.isFinite(trading.relayMargin) || trading.relayMargin < 0 || trading.relayMargin >= 1)) {
+		throw new Error(`trading run: trading.relayMargin must be a fraction in [0, 1), got ${String(trading.relayMargin)}`)
+	}
+	if (trading.callDue) {
+		const { balanceFraction, periods } = trading.callDue
+		if (!Number.isFinite(balanceFraction) || balanceFraction < 0) {
+			throw new Error(`trading run: trading.callDue.balanceFraction must be a non-negative finite fraction, got ${String(balanceFraction)}`)
+		}
+		if (!Number.isInteger(periods) || periods <= 0) {
+			throw new Error(`trading run: trading.callDue.periods must be a positive integer, got ${String(periods)}`)
+		}
+	}
 	assertScenarioRunnable(resolveEntity(scenario.entity), scenario, [{ capability: 'consensus-commit', knob: 'trading' }])
 	return generatePeriods(scenario, trading, runSeed, trace)
 }
@@ -125,29 +178,202 @@ async function* generatePeriods(scenario: SimScenario, trading: TradingSpec, run
 	let directSeq = 0
 	const mintSessionCode = (): string => mintDirectSessionCode(ctx.sim.net.clock.now(), sessionTtlMs, runSeed, directSeq++)
 
+	const relayMargin = trading.relayMargin ?? DEFAULT_RELAY_MARGIN
+	const callDue = trading.callDue ?? DEFAULT_CALL_DUE
+	// One consecutive-periods-above-threshold counter per tally per SIDE (stock-as-creditor / foil-as-creditor).
+	const callDueCounters = {
+		stock: new Array<number>(network.tallies.length).fill(0),
+		foil: new Array<number>(network.tallies.length).fill(0),
+	}
+
 	for (let period = 0; period < trading.periods; period++) {
 		const attempts: TradingPaymentAttempt[] = []
+		const clearing: ClearingAttempt[] = []
 		for (let payer = 0; payer < network.entityCount; payer++) {
 			const props = properties[payer]
 			if (period % props.incomePeriod === 0 && props.incomePerPeriod > 0) {
 				accumulator[payer] += props.incomePerPeriod * (1 - props.savingShare)
 			}
 			let budget = props.timing === 'debit' ? Math.min(props.spendPerPeriod, accumulator[payer]) : props.spendPerPeriod
-			if (props.paymentSizeMean <= 0 || budget < 1) {
-				continue
-			}
-			while (budget >= 1) {
-				const size = drawPaymentSize(props, rng)
-				if (size > budget) {
-					break // the draw is consumed either way (fixed stream shape); an unaffordable size ends the period's spending
+			if (props.paymentSizeMean > 0 && budget >= 1) {
+				while (budget >= 1) {
+					const size = drawPaymentSize(props, rng)
+					if (size > budget) {
+						break // the draw is consumed either way (fixed stream shape); an unaffordable size ends the period's spending
+					}
+					budget -= size
+					accumulator[payer] -= size
+					attempts.push(await payOnce(ctx, network, props, incident[payer], payer, size, scenario.workload.depth, rng, mintSessionCode))
 				}
-				budget -= size
-				accumulator[payer] -= size
-				attempts.push(await payOnce(ctx, network, props, incident[payer], payer, size, scenario.workload.depth, rng, mintSessionCode))
+			}
+			// The clearing trigger runs for EVERY entity (a pure accumulator — e.g. a no-spend creditor — is
+			// exactly who needs to clear), after its own payments, at most once per period. See the module header.
+			const attempt = await clearOnce(ctx, network, properties, incident[payer], payer, relayMargin, scenario.workload.depth, rng, mintSessionCode)
+			if (attempt) {
+				clearing.push(attempt)
 			}
 		}
-		yield { period, metrics: summarizeTradingPeriod(attempts, allBalances(ctx.store, network)), report }
+		// Period end, after every lift booked: the call-due sweep (direct settles — never racing the booker).
+		const calledDue = await sweepCallDue(ctx, network, callDue, callDueCounters)
+		yield { period, metrics: summarizeTradingPeriod(attempts, allBalances(ctx.store, network), clearing, calledDue), report }
 	}
+}
+
+/** Default relay margin on clearing lifts: 0.1% of the amount moved per relayer. */
+const DEFAULT_RELAY_MARGIN = 0.001
+
+/** Default call-due policy: a debt above 80% of its limit for 30 consecutive periods is called due. */
+const DEFAULT_CALL_DUE: TradingCallDueSpec = { balanceFraction: 0.8, periods: 30 }
+
+/**
+ * One entity's signed **position** on a tally: the value the partner currently owes it (positive) or it owes
+ * the partner (negative) — `+balance` for the stock, `−balance` for the foil (the balance is what the foil
+ * owes the stock). The clearing trigger and the `bound` room both read this.
+ */
+function positionOf(state: BalanceState, network: Network, tally: number, entity: number): number {
+	return network.tallies[tally].stock === entity ? state.balance : -state.balance
+}
+
+/**
+ * Run one entity's clearing trigger and (when it fires) drive the clearing lift; `undefined` when the trigger
+ * does not fire (no candidate tally — then NO draw is consumed). Candidates are the entity's incident tallies
+ * (tally-array order) whose position exceeds its own `clearing.target` by ≥ 1 (floored — amounts stay
+ * integers for the real store); one trading-stream draw picks the candidate; the amount is the whole floored
+ * excess. The loop search is capacity- and policy-aware ({@link buildClearingOutcome}); a commit books via the
+ * ONE shared booker, then nets the relay margin, and measures recovered stranded capacity over the loop's
+ * tallies (before minus after, floored at 0).
+ */
+async function clearOnce(
+	ctx: PersistentLiftContext,
+	network: Network,
+	properties: readonly EntityProperties[],
+	partners: readonly IncidentEdge[],
+	entity: number,
+	relayMargin: number,
+	depth: number,
+	rng: SeededRandom,
+	mintSessionCode: () => string,
+): Promise<ClearingAttempt | undefined> {
+	const policy = properties[entity].clearing
+	const candidates: { tally: number; amount: number }[] = []
+	for (const { tally } of partners) {
+		const excess = Math.floor(positionOf(ctx.store.record(tally), network, tally, entity) - policy.target)
+		if (excess >= 1) {
+			candidates.push({ tally, amount: excess })
+		}
+	}
+	if (candidates.length === 0) {
+		return undefined
+	}
+	const { tally, amount } = candidates[rng.nextInt(candidates.length)]
+	const view: ClearingLoopView = {
+		capacity: (t, from) => directedCapacity(ctx.store.record(t), network, t, from),
+		joins: (e) => properties[e].clearing.joinsOthers,
+		closingRoom: (t) => policy.bound - positionOf(ctx.store.record(t), network, t, entity),
+	}
+	// NOTE: god-view stand-in — the loop is built from the known graph, not protocol-found. When
+	// `feat-tallysim-clearing-trace` lands the protocol-found loop, it swaps the circular branch internally
+	// (resolveOutcome / buildClearingOutcome); this call site does not change.
+	const outcome = buildClearingOutcome(network, mintSessionCode(), entity, tally, amount, view)
+	if (!outcome) {
+		return { outcome: 'no-loop', recovered: 0 } // counted, not failed (spec: no viable loop through the origin)
+	}
+	ctx.events.length = 0 // reset in place — the sink holds this reference
+	ctx.setOrigin(entity)
+	const query: QuerySpec = { from: entity, to: entity, amount, depth }
+	const result = await runLiftForOutcome(ctx.sim, network, outcome, query, ctx.liftOptionsFor(entity))
+	if (!result) {
+		return { outcome: 'no-loop', recovered: 0 } // defensive: the built outcome always carries one plan
+	}
+	if (result.outcome !== 'commit') {
+		return { outcome: result.outcome === 'void' ? 'refused' : 'pending', recovered: 0 }
+	}
+	const before = strandedOnTallies(ctx.store, result.tallyPath)
+	await bookCommittedLift(ctx.sim, network, ctx.store, result)
+	await applyRelayMargin(ctx, network, result, relayMargin)
+	const after = strandedOnTallies(ctx.store, result.tallyPath)
+	return { outcome: 'committed', recovered: Math.max(0, before - after) }
+}
+
+/** Σ {@link strandedCapacity} over a lift's (distinct) tallies — the recovered-capacity before/after probe. */
+function strandedOnTallies(store: TallyStore, tallyPath: readonly number[]): number {
+	let sum = 0
+	for (const tally of new Set(tallyPath)) {
+		sum += strandedCapacity(store.record(tally))
+	}
+	return sum
+}
+
+/**
+ * Net the flat relay margin on a committed clearing lift. The lift booked uniformly at `amount`; hop `i`
+ * should net `amount − i·fee` (`fee = round(relayMargin · amount)`), so each relayer keeps exactly `fee` and
+ * the origin receives `amount − (hops−1)·fee` back — money conserved. Implemented as per-hop direct settles
+ * REVERSING `i·fee` on hop `i` (safe within bounds: the forward booking just freed `amount ≥ i·fee` of reverse
+ * room on every hop, guarded below against a misconfigured margin). A fee that rounds to 0 nets nothing and
+ * settles nothing — byte-identical to no margin, which is also why ordinary payments (which never enter here)
+ * are untouched.
+ */
+async function applyRelayMargin(ctx: PersistentLiftContext, network: Network, result: LiftResult, relayMargin: number): Promise<void> {
+	const fee = Math.round(relayMargin * result.amount)
+	if (fee <= 0) {
+		return
+	}
+	const hops = result.tallyPath.length
+	if ((hops - 1) * fee > result.amount) {
+		throw new Error(
+			`trading run: relay margin ${relayMargin} over ${hops} hops exceeds the cleared amount ${result.amount} — lower trading.relayMargin`,
+		)
+	}
+	for (let i = 1; i < hops; i++) {
+		await settleDirect(ctx, network, result.tallyPath[i], result.route[i + 1], i * fee)
+	}
+}
+
+/**
+ * Book one direct (outside-lift) settle into the shared store AND project the changed capacity into the live
+ * discovery link terms — exactly as {@link bookCommittedLift} projects a booked hop, so the next query sees it.
+ */
+async function settleDirect(ctx: PersistentLiftContext, network: Network, tally: number, from: number, amount: number): Promise<void> {
+	await ctx.store.settle(network, tally, from, amount)
+	ctx.sim.net.updateLinkTerms(linkIdForTally(tally), entityName(network.tallies[tally].stock), ctx.store.project(network, tally))
+}
+
+/**
+ * The period-end call-due sweep (see the module header): per tally (ascending), per side — stock-as-creditor
+ * first, then foil, each reading the LIVE record (so one side's settle is visible to the other) — compare the
+ * consumed debt against `balanceFraction` × that side's limit (strictly above; an unlimited side never trips):
+ * above ⇒ counter + 1, else reset to 0; at `periods`, settle the WHOLE debt to zero (a direct settle from the
+ * creditor — the balance moves toward zero and cannot overshoot, the debt itself being the called portion),
+ * record its value, and reset the counter. Returns the called values in sweep order.
+ */
+async function sweepCallDue(
+	ctx: PersistentLiftContext,
+	network: Network,
+	spec: TradingCallDueSpec,
+	counters: { stock: number[]; foil: number[] },
+): Promise<number[]> {
+	const called: number[] = []
+	for (let tally = 0; tally < network.tallies.length; tally++) {
+		const { stock, foil } = network.tallies[tally]
+		const side = async (counter: number[], creditor: number, debtOf: (rec: BalanceState) => number, limitOf: (rec: BalanceState) => number): Promise<void> => {
+			const rec = ctx.store.record(tally)
+			const debt = debtOf(rec)
+			const limit = limitOf(rec)
+			if (!(Number.isFinite(limit) && debt > spec.balanceFraction * limit && debt > 0)) {
+				counter[tally] = 0
+				return
+			}
+			counter[tally]++
+			if (counter[tally] >= spec.periods) {
+				await settleDirect(ctx, network, tally, creditor, debt)
+				called.push(debt)
+				counter[tally] = 0
+			}
+		}
+		await side(counters.stock, stock, (rec) => rec.balance, (rec) => rec.stockCreditLimit)
+		await side(counters.foil, foil, (rec) => -rec.balance, (rec) => rec.foilCreditLimit)
+	}
+	return called
 }
 
 /** TTL for a direct lift's synthesized session code — matches `buildLift`'s transaction-code default. */
