@@ -101,6 +101,10 @@ export interface TradingPeriodRecord {
  * (clearing) lift can rotate the balance back. Otherwise 0. The ONE definition of "stranded"; the clearing
  * tier (ticket 2) measures `capacityRecoveredByClearing` against this same quantity.
  */
+// NOTE: this counts stranding only in the generator's canonical spend direction (foil → stock). The trading
+// driver lets ANY entity pay ANY partner, so a tally pinned the other way (stock → foil to its limit) holds
+// equally stuck spare room that this does NOT count. Fine now (no consumer reads this field until the clearing
+// tier, feat-tallysim-trading-clearing); if that tier needs symmetric stranding, make this direction-aware.
 export function strandedCapacity(state: BalanceState): number {
 	return capFoilToStock(state) === 0 ? finiteCap(capStockToFoil(state)) : 0
 }
