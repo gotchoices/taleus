@@ -1,87 +1,93 @@
-description: When a majority of a lift's voters stays silent past its deadline after every promise is in, the credit each participant set aside stays held; design a safe way to release it (low priority: size voter sets so this is rare).
+description: When a majority of a lift's voters never votes, the participants' conditional chits stay pending and their credit stays held. Accept this as the protocol's known limit, minimise it by voter choice, and record two partner-level remedies — a bilateral "unreserve" and the "repair lift" by which the innocent part of the route secedes. Low priority; promote when stuck lifts become a real problem.
 prereq: feat-schema-lift-chits
-files: packages/taleus-core/schema/draft1.qsql
+files: packages/taleus-core/schema/draft1.qsql, packages/tallynet/docs/design.md, contracts/
 ----
 
-> **Reframed (2026-11-29):** written for the old single-referee design. Under voters (tallynet design.md principles 3, 5; 6.5 deadline void) incomplete promises void at the deadline and a voter majority decides, so holds freeze only when a majority of voters is silent. Re-read the text below with that substitution.
+## The limit (accepted)
 
+A lift settles when a strict majority of its voters signs commit (or no-commit). Incomplete promise sets void
+at the deadline, and a silent minority of voters is outvoted (tallynet design.md principles 3 and 5; § 6.5
+deadline void). What remains is the case where a **majority of voters never votes** — dishonest, or cut off by
+events they can't control. Then no participant can resolve its chit: a commit majority might exist that it
+simply hasn't seen, so declaring the lift void could split the route (some edges committed, others voided).
 
-## The problem
+This cannot be fixed inside the protocol. Vesting the decision in a voter majority means trusting that
+majority. A long partition is handled the same way: chits stay provisional until contact is restored, by any
+channel (even a record carried on a USB stick). Each party sets its own policy; there is no global rule.
 
-A **lift** clears value around a cycle of tally relationships. It is overseen by a single agreed **referee**
-whose one signature — commit or void — resolves every participating tally the same way; that shared signature
-is the *only* thing that makes the lift atomic ("all edges settle or none do") without any cross-tally
-transaction.
+**Minimise it by voter choice.** Choose voter sets whose majority is unlikely to go silent: always-online
+voters (a party's own taleus-node, a well-known connector). The simulator's availability and voter-role
+properties measure how often a silent majority actually happens.
 
-`feat-schema-lift-chits` deliberately makes the referee the **sole** party that can resolve a pending lift.
-That is what keeps atomicity safe: no individual participant can void their own edge while the referee-committed
-others settle. The cost: if the referee becomes **permanently unreachable** (crashes, goes offline for good,
-or is malicious and simply stalls), every participant's pending lift pledge stays open forever. An open pledge
-**reserves credit capacity** — it counts against the participant's limits — so a dead referee silently freezes a
-slice of each participant's tally until the credit limit is renegotiated or the tally is closed.
+Facts any remedy must respect (from the TallyNet timeout work):
 
-This matches how ChipNet already treats referee reliability (choose a dependable referee; run backups), so it
-is not a correctness bug — it is a liveness limitation. But a stuck reservation with no escape hatch is poor UX
-and, with a malicious referee, a capacity-denial vector.
+- A protocol-produced void is always globally safe: either a no-promise before the promise set completed (no
+  commit can bind an incomplete set) or a voter-majority no-commit (mutually exclusive with a commit majority).
+  With such evidence a party just releases — none of the below is needed.
+- Transaction-code expiry does **not** invalidate a commit signature already cast. A commit majority signed
+  before expiry can surface and settle the lift long after the deadline. So nothing below may claim "this
+  lift voided".
 
-## What's wanted
+## Remedy 1: bilateral unreserve
 
-A **safe** way to release a pending lift's reserved capacity when the referee is gone, **without** breaking
-atomicity. The hard constraint: the escape must not let one edge void while a genuine (possibly late) referee
-commit settles the others. Candidate directions to weigh (design work, not yet decided):
+What freezes is the credit reservation on each tally, not the lift's outcome. A tally is a private agreement
+between its two partners, so after the deadline plus a margin larger than plausible clock skew, the two
+partners may co-sign **"stop holding credit for this chit"**:
 
-- **Bilateral release.** Both parties of the tally co-sign a release after expiry. Safe because it needs the
-  *counterparty's* agreement, but it only frees this one edge — the other edges on the route need their own
-  releases, so the lift can still end up half-settled if a referee commit was in flight.
-- **Bounded/expiry-anchored void with a global tie-break.** A rule that makes "referee commit" and
-  "post-expiry release" provably mutually exclusive across all edges — hard without a shared clock or a
-  cross-strand transaction, which is exactly what the design avoids.
-- **Referee redundancy / fallback referee.** Push the problem back to ChipNet: a quorum or backup referee so
-  "the referee is gone" effectively never happens.
+- The chit stays on record, unresolved. If a commit record later arrives, either partner records it as
+  usual — every edge still settles alike, so atomicity holds.
+- The only cost is credit risk: a late commit may land after that capacity was used elsewhere, pushing the
+  balance past the credit limit for a while. The two partners chose that risk. The tally contract states it
+  ("a lift record presented after an unreserve remains binding").
+- Never unilateral: it needs both partners' signatures.
 
-Resolve which approach (or combination) actually preserves atomicity before writing any schema — a naive
-unilateral or even bilateral void can silently break it.
+## Remedy 2: the repair lift (innocents secede)
 
-## Invariants the schema release must honour (from the TallyNet timeout work, landed 2026-11-27)
+Unreserve frees capacity but leaves the lift open. The repair lift actually resolves it for everyone who is
+still responsive.
 
-The TallyNet protocol work (`tallynet-deadline-timeout-votes` + `tallynet-stalled-recovery` +
-`tallynet-void-incomplete-promises`) resolves every case it *can* resolve atomically in-protocol — including a
-promise set that **never completes** (a participant dies before promising): a reachable voter now votes `NC` at
-its deadline on the incomplete set and a void majority settles it. That leaves **only the dead-voter case** (a
-voter majority that never hears the record — no reachable voter, so no `NC` evidence can ever be produced) for
-this schema-level escape. What that protocol work guarantees, and the hard constraint it hands you:
+**Shape.** Walk the stuck circuit. It splits into arcs of **deadbeats** (won't or can't act) and arcs of
+**innocents** (reachable and willing). Take one innocent arc `I1 … In`, bounded by deadbeat neighbours `Dp`
+(before `I1`) and `Dn` (after `In`).
 
-- **A protocol-produced void is always globally safe** — you never need to defend against it racing a commit.
-  A void arises only as (a) a participant's no-promise (`NP`) *before* the promise phase completes, in which
-  case no valid commit can exist (a commit's signature binds the *complete* promise set, which the `NP`-signer
-  never completed), or (b) a voter-majority no-commit (`NC`) *after* completion, which the strict-majority
-  floor makes mutually exclusive with a commit majority.
+- If the arc's internal edges committed on their own, every interior innocent would be square, but the two
+  ends would not: one end would be ahead by the lift amount (it received on its inner edge but its edge to a
+  deadbeat never settled) and the other would be short. Call them the **winner** and the **loser**.
+- Find a new **linear lift from the winner to the loser** for that amount, by any route (it need not touch the
+  original circuit).
+- The arc's internal edges plus that repair route form a **new closed circuit** made only of responsive
+  parties. Run it as an ordinary lift with its own voters, superseding the original chits on the arc's
+  internal edges: each internal edge's two partners (both innocents) co-sign "the old chit is superseded by
+  lift X". When it commits, the innocents are square and have seceded from the original lift.
 
-- **The danger is your out-of-band bilateral release, not the protocol.** The sharp fact: **transaction-code
-  expiry does NOT invalidate an already-cast commit signature.** TallyNet verifies a commit against its
-  cryptographic preimage, not against the clock; expiry only stops a node *casting new* votes. So a valid
-  commit majority signed *before* expiry can still settle the lift to **commit** after the deadline has
-  passed. Therefore a post-expiry bilateral release can **not** be assumed final.
+**Why this is safe.** A tally entry matters only to its two partners, and on every superseded edge both
+partners are innocents who signed the supersession, so they can agree to disregard a late commit of the old
+lift on that edge. The edges they cannot speak for — the two boundary edges `Dp–I1` and `In–Dn`, and the
+deadbeat arc's own edges — keep their pending chits.
 
-- **With verified void evidence, release freely — no compensation duty.** If the releasing party holds a
-  verified voter-void (`NC`-majority) record, the lift has *already* voided in-protocol and that void is globally
-  safe (invariant 1): simply release the reserved capacity — no bilateral co-sign, no compensation obligation.
-  This is now the common path (a reachable voter produces `NC` even on an incomplete set), so the bilateral
-  machinery below is reserved for the one case that yields no such evidence: the **dead voter**.
+**If the deadbeats later commit.** The old commit settles the deadbeat arc and the two boundary edges. The
+deadbeat arc is consistent among itself. On the boundary, the original winner and loser swap roles: each now
+holds a one-sided movement against its deadbeat partner. That harm lands only on direct partners of
+deadbeats, which is exactly the containment principle (principle 5: a byzantine actor hurts itself and its
+direct partners, never remote parties). Either side can cure its remainder the same way, with a linear lift
+from its new winner to its new loser. If the deadbeats void instead, everything is already clean.
 
-- **Rule (dead-voter case only): treat a bilateral post-expiry release as a local capacity reclaim with a
-  compensation obligation, not as a protocol void.** When no `NC` evidence is obtainable (the dead-voter case), a
-  later genuine commit is still authoritative; if one arrives after the parties released, they must reconcile
-  with a correcting/compensating lift (ChipNet § Lying referees remedy), never leave the route half-settled. Do
-  not let the release assert "this lift voided" in a way a late commit could contradict into a split.
+**Several arcs.** Scattered deadbeats leave several innocent arcs; each repairs independently with its own
+repair lift.
 
-- **Only bilateral, only well past the deadline (dead-voter case).** This release needs the *counterparty's*
-  co-signature (never unilateral) and must wait until the transaction code's embedded expiry plus a margin
-  exceeding the maximum plausible clock skew — so it can never fire while an honest node might still be
-  legitimately casting or propagating votes.
+**Open questions (design before building):**
+
+- Who organises the secession? The arc is contiguous and reachable, so a member (naturally the originator,
+  if it is innocent) can walk it. Each node knows only its neighbours, so "who is a deadbeat" is a
+  neighbour-observed fact; it must be evidence-backed (attributable, per principle 5), not hearsay.
+- The supersession record's exact form on the tally (a chit referencing both the old transaction code and
+  the repair lift's), and the schema check that both partners signed it.
+- When it may start: after the deadline plus the skew margin, as for unreserve.
+- Whether a repair route can usually be found (capacity in the right direction); the simulator can measure
+  this.
 
 ## Not urgent
 
-Nothing in the initial lift-chit schema is incorrect without this — a well-chosen, reachable referee never
-triggers it. Promote when stuck-capacity from dead referees becomes a real operational concern, or alongside
-the ChipNet referee-selection work.
+Nothing in the lift-chit schema is wrong without this. Promote when stuck lifts from silent voter majorities
+become a real operational concern. Remedy 1 is small (one schema rule plus contract text); Remedy 2 is a
+design project on its own.
