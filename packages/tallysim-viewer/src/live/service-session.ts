@@ -422,6 +422,9 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 		// Compile the CAPTURED conditions (a viewer generate/load carries them; see `captureConditions`) so `mountReplay`
 		// renders the sleeping/late nodes (`.sleeping`/`.late`) the run actually used. A foreign generate/load left them
 		// unknown ⇒ the empty/ideal set — the same un-recoverable-provenance fallback as `headerNetworkSource`.
+		// NOTE: the World offsets the conditions seed by its `RUN_SEED` (world.ts), and this compile uses the raw seed;
+		// the two agree only because both `RUN_SEED` and this trace's `DEFAULT_RUN_SEED` are 0. If either becomes
+		// non-zero, add the same offset here or the rendered sleeping/late selection will diverge from what the run ran.
 		conditions = compileConditions(network, capturedConditions ?? {}, capturedConditionsSeed ?? 0)
 		refreshRouteInputs()
 	}
