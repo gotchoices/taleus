@@ -1,5 +1,5 @@
 description: One policy for noticing and handling peers that misbehave during lifts (stalling, dropping or delaying messages, flooding, junk, false capacity), using evidence and local reputation; re-planned together with the simulator's hostile-actor tickets once real entities run.
-prereq: feat-tallysim-taleus-tier
+prereq:
 files: packages/tallynet/docs/design.md, packages/tallynet/src/discovery/, packages/tallynet/src/consensus/, packages/taleus-core/src/lift/, docs/architecture.md
 ----
 

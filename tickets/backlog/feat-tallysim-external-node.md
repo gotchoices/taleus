@@ -1,5 +1,5 @@
 description: Let a real device (the developer's phone running the Taleus app) join a simulated network as one of its entities, so a payment made in the app's UI travels through the simulated population and paints live in the viewer.
-prereq: feat-tallysim-taleus-tier, feat-engine-cadre-mode
+prereq: feat-engine-cadre-mode
 files: packages/tallysim/docs/spec.md, packages/tallysim-server/, packages/taleus-sereus/
 difficulty: hard
 ----

@@ -1,5 +1,5 @@
 description: The simulator's equivocation tests fake a cheating voter by hand-crafting both of its conflicting votes; add an option for a simulated node to genuinely produce two conflicting votes on its own, so the tests prove the real failure can happen, not just that it is caught.
-prereq: feat-tallysim-taleus-tier
+prereq:
 files: packages/tallysim/src/sim/hostile-records.ts, packages/tallysim/src/sim/hostile-scenarios.test.ts, packages/tallysim/src/sim/consensus-resource.ts, packages/tallynet/src/testing/consensus.test.ts
 difficulty: medium
 ----

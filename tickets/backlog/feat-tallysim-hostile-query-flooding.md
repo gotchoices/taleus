@@ -1,5 +1,5 @@
 description: Simulate a node that spams the route-finding phase with floods of extra search messages, and measure the message-cost burden it imposes on everyone else — the groundwork for later deciding how to price or rate-limit queries.
-prereq: feat-tallysim-taleus-tier
+prereq:
 files: packages/tallysim/src/sim/harness.ts, packages/tallysim/src/sim/protocol-metrics.ts, packages/tallynet/src/testing/network.ts
 ----
 
