@@ -681,7 +681,7 @@ and only the real entity declares it. `trading` is refused the same way too (it 
 it is reached through the real entity or a future fault kind).
 
 **What runs where.** The hand-driven protocol-defence tests (forgery rejection, equivocation detection,
-junk-commit pool caps, the recovery loop, non-relayer stranding, multi-voter / nominated-referee folding) are
+junk-commit flood rejection, the recovery loop, non-relayer stranding, multi-voter / nominated-referee folding) are
 white-box `tallynet` tests driven through `buildSimNetwork`, which bypasses the capability gate — they run
 identically no matter which entity backs the store, so they live once at the engine level
 (`hostile-scenarios.test.ts`, `voter-harness.test.ts`, `consensus-timeout.test.ts`) and are never duplicated per
@@ -1411,8 +1411,8 @@ pushes them at a real reconstructed route (or a line split through the live-cond
   and never counts; the genuine outcome is unmoved. (A forged *commit* is dropped whether or not the victim has
   a genuine commit, because verification runs before the dedupe check; a forged *promise* reads `forged` only
   when the victim has no prior promise — otherwise the dedupe fires first and reads `changed`.)
-- **Junk-commit flood.** A voter's commit pool caps unverifiable commits at `MAX_PENDING_COMMITS_PER_VOTER`
-  (4) per signer; the overflow drops `pool-full`, and the voter's genuine vote, delivered after the promise
+- **Junk-commit flood.** Every unverifiable commit for a voter fails verification the instant it arrives and
+  drops `forged`, so none occupies the voter's slot; the voter's genuine vote, delivered after the promise
   phase completes, still counts and the lift commits.
 - **Replay.** Re-pushing an already-settled record is deduped silently — the outcome, the releases (exactly
   one per member) and the moved balances are all unchanged.

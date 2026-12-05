@@ -99,7 +99,7 @@ function corrupt(signature: Signature): Signature {
 	return { ...signature, value: bytesToBase64url(bytes) }
 }
 
-/** Flip the low bit of value byte `index` — distinct `index`es yield distinct garbage values (for the pool cap). */
+/** Flip the low bit of value byte `index` — distinct `index`es yield distinct garbage values (several at once). */
 function corruptAt(signature: Signature, index: number): Signature {
 	const bytes = base64urlToBytes(signature.value)
 	bytes[index % bytes.length] ^= 0x01
@@ -631,8 +631,8 @@ describe('consensus end to end — a forged or early commit cannot shadow a genu
 	// An observer X (NOT a member, so it only merges + classifies, never acts) receives a commit-phase
 	// signature BEFORE the promise phase completes — the window the forged-commit-shadows-vote defect lived
 	// in. Post record-digest-cutover every face — `C` included — binds only the immutable core and NO promise
-	// set, so a commit VERIFIES THE INSTANT IT ARRIVES (exactly as an `NC` already did); the old durable side
-	// pool is retired/inert. A forged commit therefore fails verification on arrival and is dropped `forged`; a
+	// set, so a commit VERIFIES THE INSTANT IT ARRIVES (exactly as an `NC` already did); the durable side pool
+	// that once held not-yet-verifiable commits is gone. A forged commit therefore fails verification on arrival and is dropped `forged`; a
 	// genuine early commit promotes on arrival but still cannot *settle* until the promise phase completes
 	// (`getRecordState` gates commit settlement behind `promisePhaseComplete`). Either way it can neither block
 	// nor silence the genuine vote. R is the SOLE voter: a silenced vote would leave the route at `pending` (no

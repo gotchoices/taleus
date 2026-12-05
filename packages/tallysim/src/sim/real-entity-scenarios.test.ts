@@ -302,9 +302,9 @@ describe('real entity — hostile actors cannot move the real store beyond a dir
 	})
 
 	it('a junk-commit flood cannot move the real store — every junk commit drops on arrival', async () => {
-		// Same shape, but flood the voter's commit slot with more distinct junk commits than the retired per-voter
-		// pool cap would have held. Post record-digest-cutover a commit binds no promise set, so each junk commit
-		// verifies on arrival and drops `forged`; nothing is ever pooled, and the genuine commit still stands.
+		// Same shape, but flood the voter's commit slot with many distinct junk commits. Post record-digest-cutover
+		// a commit binds no promise set, so each junk commit verifies on arrival and drops `forged`; none ever
+		// occupies the voter's slot, and the genuine commit still stands.
 		const run = await runRealLift(line(3), { from: 0, to: 2, amount: 5, depth: 3 }, { selfVoter: (id) => id === 2 })
 		expect(run.result?.outcome).toBe('commit')
 		expect(run.balances).toEqual([-5, -5])

@@ -1,15 +1,15 @@
 /**
  * Hand-driven hostile-actor scenarios: stage the nastiest active-emission attacks on a lift — forging
- * another member's signature, flooding a voter's commit pool with junk, replaying a settled record, and a
+ * another member's signature, flooding a voter's commit slot with junk, replaying a settled record, and a
  * voter that signs `C` to one part of the network and `NC` to another — over **real reconstructed routes**
  * at simulator scale, and prove `tallynet`'s own defences either shrug the attack off or flag the one it
  * cannot mask (a dishonest *majority* of voters). No new protocol code: the simulator holds every node's
  * private key ({@link makeSimSigner}), so {@link signAs} / {@link forgeFace} / {@link junkCommits} mint the
- * malicious records, and the engine's existing re-verification, side-pool cap, dedupe and contradiction
+ * malicious records, and the engine's existing verify-on-arrival routing, dedupe and contradiction
  * detector do the rest.
  *
  * These are the tallysim-scale mirrors of the single-participant / whole-network proofs in
- * `tallynet/src/testing/consensus.test.ts` (§ adversarial signatures, § pre-promise pool) — the value here
+ * `tallynet/src/testing/consensus.test.ts` (§ adversarial signatures, § early-commit verify-on-arrival) — the value here
  * is that each attack lands on a route a real `discover` produced, or on a line split mid-drive through the
  * live-conditions seam ({@link SimNetwork.conditions}), exactly as the network-split scenario in
  * `voter-harness.test.ts` does. See `docs/design.md` § Consensus simulation (hostile-actor scenarios).
@@ -173,7 +173,7 @@ describe('hostile actors — a forged signature never counts (real discovered ro
 })
 
 describe('hostile actors — a junk-commit flood all drops forged on arrival and the genuine vote still counts', () => {
-	it('every junk commit fails verification on arrival (never pooled); the real vote then commits', async () => {
+	it('every junk commit fails verification on arrival; the real vote then commits', async () => {
 		const network = lineWithObserver(3) // route 0—1—2; node 3 is an isolated observer
 		const events: TraceEvent[] = []
 		const sim = buildSim(network, {}, 0, (e) => events.push(e), undefined, { identitySeed: IDENTITY_SEED })

@@ -1,7 +1,7 @@
 /**
  * Mint the malicious consensus records an active-emission attack needs, from the simulator's own known
  * identities. The sim holds every node's private key deterministically ({@link makeSimSigner}), so it can
- * forge a face in any member's name, flood a voter's commit pool with junk, or god-mint both faces an
+ * forge a face in any member's name, flood a voter's commit slot with junk, or god-mint both faces an
  * equivocating voter would sign — all without any new protocol code. These are the primitives the
  * hand-driven hostile-actor scenarios (`hostile-scenarios.test.ts`) push at a real reconstructed route to
  * prove `tallynet`'s own defences hold. See `docs/design.md` § Consensus simulation (hostile-actor scenarios).
@@ -61,7 +61,8 @@ export async function forgeFace(
  * swapped at a rotating position (`'A'` when it was anything else, `'B'` when it was already `'A'`): the swap
  * always changes the character and stays within the base64url alphabet, so each value is canonical, decodes,
  * and fails verification. Distinct positions give distinct values for `n ≤ value.length` (an ed25519
- * signature is 86 base64url chars, far above the pool cap), which is the flood a per-voter pool cap must survive.
+ * signature is 86 base64url chars, ample room), the flood a voter's commit slot must withstand without its
+ * genuine vote being shadowed.
  */
 export function junkCommits(genuine: Signature, n: number): Signature[] {
 	return Array.from({ length: n }, (_, i) => {
