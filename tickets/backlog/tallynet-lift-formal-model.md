@@ -27,6 +27,27 @@ widely used for consensus protocols, and its counterexamples are readable step t
 
 Dev-only tooling (Java); not part of `yarn test`. A `formal/README.md` gives the one command to run TLC.
 
+## Prior art (MyCHIPs `test/analysis/`)
+
+- **`dsr/phase-1/`** (TLA+ `Lifts.tla`, ~1k lines, single-referee MyCHIPs; `results.md`). It found real issues,
+  notably *overlift* when a non-originator cancels a timed-out lift on its own: the same lesson as "expiry does
+  not invalidate a cast commit". Reuse its explicit **assumption list** (originator honest, non-originators
+  honest, every node eventually available, partial synchrony) as the checklist our model must state and
+  weaken. Its issues 3–6 are regression targets: the voter design should show each as impossible, or show
+  which assumption it still needs.
+- **`byu/`** (SPIN base case + Coq). A 2-entity + referee lift verified in SPIN, extended to any N by a Coq
+  proof of trace-theory conformance (Dill) between the larger system and the base case. This is the
+  established route if we later want "for all N". `byu/tla/krs/RefereeLifts.tla` is a working TLA+ skeleton
+  of tallies, lifts and messages worth borrowing structure from.
+- **`byzantine/modeling/`** (most recent). `ChipNetBasic.tla` extends RefereeLifts to a voter set with majority,
+  but its STATUS still lists "fix syntax errors": it never ran. Start from RefereeLifts' structure rather
+  than this file. `bin/tlc` and `bin/sany` are command-line wrappers to reuse.
+- **`byzantine/scenarios/minority-recovery-{1,2,3}.md`** and `attacks/deadbeat.md`: the **insurance chit**
+  protocol. An honest minority neutralises stuck promised chits with bilateral insurance chits, then
+  resolution chits complete the lift if the majority later commits. This is close kin to the repair lift and
+  to Remedy 1 in `feat-lift-timeout-release`. Reconcile the three in phase 2 rather than modelling them
+  separately.
+
 ## What to model
 
 Abstract the settlement phase of tallynet design.md § Protocol design (promise, vote, settle, deadline void,
