@@ -335,9 +335,14 @@ oscillation and stays monotone with margin across the whole range. Do not restor
   exported for the gesture layer's wheel handlers).
 - **Normalisation frozen while active.** `computeNodeExtent` reads the post-reducer (lensed) coords, so under the
   default auto-rescale the lensed positions would feed back into the auto-extent and shift the whole graph.
-  `setLens` pins the current bbox (`setCustomBBox(getBBox())`) on activation and restores it (`setCustomBBox(null)`)
-  on clear — freezing the auto-fit for the brief duration of a gesture, which removes the feedback and keeps the
-  `graphToViewport`/`viewportToGraph` round-trip exact (no activate-time jump, no drift).
+  `setLens` pins the bbox (`setCustomBBox(rawNodeExtent(graph))`) on activation and restores it
+  (`setCustomBBox(null)`) on clear — freezing the auto-fit for the duration of a gesture, which removes the
+  feedback and keeps the `graphToViewport`/`viewportToGraph` round-trip exact (no activate-time jump, no drift).
+  The freeze reads the graph's raw `x`/`y` node attributes (`rawNodeExtent`), **not** `sigma.getBBox()`, because
+  the latter can return positions still mid-relaxation (the layout worker is running) or already lens-displaced —
+  either would freeze a wrong extent on first activation. A lens engaged *while* the layout is still settling is
+  still frozen against the transient extent, so `GraphView.resyncLensFraming()` (called from the shell's
+  `layout.onSettled` callback) re-freezes from the settled positions once the worker stops.
 - **Camera coupling.** The lens params are viewport px against the **current camera**, so a caller that moves the
   camera while the lens is active must re-call `setLens` with fresh params (the gesture layer's `mousemove`/`wheel`
   path does this naturally; a *pure* camera move needs an explicit re-call).

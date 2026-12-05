@@ -309,6 +309,9 @@ function nodeDegreeRange(graph: TallyGraph): CapacityRange | undefined {
  * ({@link applyLens}) has already displaced some nodes' DISPLAY coordinates — neither touches these attributes.
  */
 function rawNodeExtent(graph: TallyGraph): { x: [number, number]; y: [number, number] } {
+	// NOTE: an empty graph yields [Infinity, -Infinity] here, which setCustomBBox cannot normalise. Fine now —
+	// a lens only shows over a rendered graph mode and no empty network is loadable. If a 0-node graph ever
+	// reaches the renderer, guard this (return a unit box) before it flows into setCustomBBox.
 	let xMin = Infinity
 	let xMax = -Infinity
 	let yMin = Infinity
