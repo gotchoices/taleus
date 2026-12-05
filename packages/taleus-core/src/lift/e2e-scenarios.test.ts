@@ -5,10 +5,10 @@
  * consensus:
  *
  *   1. A **circular clearing lift** (a payment whose originator is also its payee — the loop closes on
- *      the payer). Driven over a hand-built `net.buildLift` RING because real circular *discovery* through
- *      the adapter returns `[]` today (the round-0 self-match empty plan is dropped —
- *      `debt-tallynet-adapter-circular-lift`, pinned by `discovery-adapter.ts`'s `discover` NOTE). So this
- *      case proves the consensus + settlement half of a circular lift; the discovery half is deferred.
+ *      the payer). Driven over a hand-built `net.buildLift` RING. Real circular *discovery* through the
+ *      adapter now routes a real loop (see `discovery-adapter.test.ts` "circular / clearing loop"); this
+ *      scenario still hand-builds the ring to isolate the consensus + settlement half, since binding a
+ *      discovered loop into `proceed` end to end is the `tallynet-bind-engines` hand-off.
  *   2. A **phase-2 refuser** → a genuine void. A sole payee-voter that signs no-commit (`NC`) is a strict
  *      `NC` majority, so the whole route voids: every promiser releases its reservation and no strand
  *      finalises. Driven end to end over real discovery (`agent.discover` → `LiftCommit.commit`).
@@ -305,8 +305,9 @@ function triangleRecord(mintedSession: string): { record: LiftRecord; strandOB: 
 describe('lift e2e scenario 1 — a circular clearing lift settles by voter majority', () => {
 	it('A—B—C—A, all cooperative, A the sole voter: the loop closes on A and every ring strand finalises', async () => {
 		// This drives consensus + settlement over a hand-built `net.buildLift` RING, not through
-		// `agent.discover`: real circular discovery through the adapter returns `[]` today (the round-0
-		// self-match empty plan is dropped — `debt-tallynet-adapter-circular-lift`). It is the
+		// `agent.discover`: real circular discovery through the adapter now routes a real loop (see
+		// `discovery-adapter.test.ts`), but binding a discovered loop into `proceed` end to end is the
+		// `tallynet-bind-engines` hand-off, so this scenario isolates the consensus + settlement half. It is the
 		// `deadbeat.test.ts` "circular ring A—B—C—A" test made fully cooperative (its `silentAfterPromise`
 		// dropped), so the commit reaches every node instead of leaving silent B pending.
 		const graph: NetworkGraph<WireTerms> = {

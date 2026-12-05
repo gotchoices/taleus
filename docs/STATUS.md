@@ -14,8 +14,8 @@ ticket names (numbered when queued).
    `debt-retire-inert-commit-pool`,
    `debt-deadbeat-finalise-integration-coverage`, `debt-tallynet-discovery-scale-intent-tests`,
    `debt-tallynet-adapter-cross-denom-coverage`, `debt-tallynet-bind-slug-reconcile`,
-   `debt-reconcile-lift-threat-model-with-voter-settlement`; with `debt-tallynet-adapter-circular-lift`
-   (prereq of clearing), `feat-trace-plan-found-path`, `debt-tallysim-viewer-settle-reach-void`.
+   `debt-reconcile-lift-threat-model-with-voter-settlement`; with `feat-trace-plan-found-path`,
+   `debt-tallysim-viewer-settle-reach-void`.
 2. **B. Proof — separate effort, alongside.** `tallynet-lift-formal-model` (TLA+ / TLC): prove a lift breaks
    only by a silent voter majority; then model minority secession. Shapes C's clearing and D's attack set.
 3. **C. Economy simulation.** `feat-tallysim-clearing-discovery` → `feat-tallysim-trading-model` (brainstorm

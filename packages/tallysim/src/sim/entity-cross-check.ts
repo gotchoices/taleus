@@ -213,6 +213,8 @@ async function resolveOutcome(sim: Parameters<typeof runQuery>[0], network: Netw
 		return runQuery(sim, q)
 	}
 	const base = await runQuery(sim, q) // mints a real session code (its own plans may be empty)
+	// NOTE: this circular self-query now fans out fully (tallynet's round-0 self-match is suppressed — see
+	// `consensus-runner.ts` resolveOutcome); its plans are still discarded. Cost only, and only on large graphs.
 	// NOTE: buildCircularOutcome builds the cycle from topology, not capacity, so a clearing lift over an
 	// already-depleted ring can overshoot a credit bound → the store's bounds check throws. Every scenario here
 	// keeps circular amounts small and places the circular FIRST (on fresh balances). If a future scenario adds a

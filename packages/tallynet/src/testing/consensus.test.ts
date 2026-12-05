@@ -1370,10 +1370,10 @@ describe('consensus end to end — a discovered referee reaches the vote count (
 	})
 
 	it('a circular originator (payee = self) mints a valid two-link ring and commits (hand-built plan)', async () => {
-		// A real `discover` toward literally-self degenerates to a round-0 self-match (path:[], members:[O];
-		// see discovery.test.ts "self is the target") — no ring path. So the circular case is built by hand
-		// and fed through mintFromPlan, which proves the two-link mint shape settles. A 2-node ring needs two
-		// PARALLEL edges: makeNonce depends only on the link id, so one edge would collide both ring links.
+		// A real `discover` toward literally-self now fans out and can return a ring (see discovery.test.ts
+		// "circular / clearing loop"); here the plan is still built by hand and fed through mintFromPlan to
+		// isolate the two-link mint/settle shape from discovery. A 2-node ring needs two PARALLEL edges:
+		// makeNonce depends only on the link id, so one edge would collide both ring links.
 		const graph: NetworkGraph<Terms> = {
 			nodes: ['O', 'X'],
 			links: [

@@ -350,6 +350,10 @@ async function resolveOutcome(
 	routeShape: RouteShape,
 ): Promise<QueryOutcome | undefined> {
 	if (routeShape === 'circular') {
+		// NOTE: since tallynet's circular self-match no longer concludes at round 0 (it now fans out to find a
+		// real loop — `tallynet/.../participant.ts` buildMatchPlans Part A), this self-query runs a full bounded
+		// fan-out whose plans we discard (we take only `sessionCode`, building the route from topology). Correct,
+		// but if a circular sweep runs many queries on large/dense graphs, that discarded fan-out is wasted work.
 		const base = await runQuery(sim, query)
 		return buildCircularOutcome(network, base.sessionCode, query.from)
 	}
