@@ -551,7 +551,9 @@ The **CLIs** (`src/cli/`) are the **only Node-specific files** in the package �
 outside the neutral core, are excluded from the `no-node-globals` guard and the neutral `tsconfig.build.json`,
 and are compiled with node types by `tsconfig.cli.json`. `cli/sweep.ts` drives the oracle sweep; `cli/simulate.ts`
 drives the discovery sweep (iterating the **`async`** `runSimSweep` with `for await`); `cli/consensus.ts` drives
-the consensus sweep (iterating `runConsensusSweep`). Each reads its spec JSON file, **streams** the JSON-lines
+the consensus sweep (iterating `runConsensusSweep`); `cli/trade.ts` drives the trading run — a time **series** of
+one run, not a sweep, so it reads a single `SimScenario` (not a sweep spec) and takes a `--seed` (see
+§ *Measuring*). Each CLI reads its spec (or scenario) JSON file, **streams** the JSON-lines
 records to stdout (or `--jsonl <path>`) as each is produced, and writes the CSV summary to `--csv <path>`:
 
 ```
@@ -559,6 +561,7 @@ yarn workspace tallysim sweep <spec.json> [--jsonl <out.jsonl>] [--csv <out.csv>
 yarn workspace tallysim simulate <spec.json> [--jsonl <out.jsonl>] [--csv <out.csv>] [--concurrent] \
     [--trace <trace.ndjson> [--query <i> ...] [--seed <n>]]
 yarn workspace tallysim consensus <spec.json> [--jsonl <out.jsonl>] [--csv <out.csv>]
+yarn workspace tallysim trade <scenario.json> [--jsonl <out.jsonl>] [--csv <out.csv>] [--seed <n>]
 ```
 
 `consensus` deliberately carries **no** `--concurrent` (the consensus sweep is sequential-only — see § *The

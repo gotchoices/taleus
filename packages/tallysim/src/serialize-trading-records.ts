@@ -115,6 +115,8 @@ function cell(value: number): string {
  * the population mix's distinct profile names). No trailing newline.
  */
 export function tradingCsvHeader(profiles: readonly string[]): string {
+	// NOTE: profile names are emitted raw into comma-joined column headers; fine while they are author-chosen
+	// identifiers, but a name containing a comma/newline would malform the CSV — quote/escape here if that ever changes.
 	const columns = [...TRADING_CSV_BASE_COLUMNS]
 	for (const profile of profiles) {
 		for (const sub of PROFILE_SUB_COLUMNS) {
