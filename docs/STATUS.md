@@ -11,7 +11,7 @@ Open tickets grouped by purpose, in the order we intend to take them. Re-sort as
 ticket names (numbered when queued).
 
 1. **A. Lift correctness — now (batch 1, queued as 10.x).** `bug-terminus-nomination-dropped-in-peermatch`,
-   `debt-tallynet-invalid-record-logging`, `debt-retire-inert-commit-pool`,
+   `debt-retire-inert-commit-pool`,
    `debt-deadbeat-finalise-integration-coverage`, `debt-tallynet-discovery-scale-intent-tests`,
    `debt-tallynet-adapter-cross-denom-coverage`, `debt-tallynet-bind-slug-reconcile`,
    `debt-reconcile-lift-threat-model-with-voter-settlement`; with `debt-tallynet-adapter-circular-lift`
