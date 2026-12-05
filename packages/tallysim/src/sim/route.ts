@@ -81,15 +81,15 @@ function buildNonceToTally(network: Network, sessionCode: string): Map<string, n
  * straight into the record and throws on an empty participant or voter set. A discovered linear plan gets these
  * members (including the originator's self-vote) from discovery's return trip; a manager-built ring has no
  * discovery return trip, so this stand-in supplies them directly (a legitimate god-view: the manager wiring the
- * clearing route until `feat-tallysim-clearing-discovery` lands a real cycle finder). Members are walked in the same order as the
+ * clearing route until the protocol-found loop is wired into this path by `feat-tallysim-clearing-trace`). Members are walked in the same order as the
  * cycle tallies so `mintRecord`'s modular link formula (`participant i → participant (i+1) mod n`) lines each
  * path link up with its endpoints.
  *
- * Real **clearing discovery** — a node *finding* a cycle back to itself over the decentralised protocol — is
- * deferred (`feat-tallysim-clearing-discovery`). Constructing the ring straight from the graph the simulator
- * already holds is the stand-in, so the circular *consensus* path (and "a ring routes around a non-relayer")
- * is exercisable now without waiting on that discovery work. The `from` passed to {@link reconstructRoute}
- * must equal `origin`.
+ * The discovery *sweep* runner already has a node *find* a cycle back to itself over the decentralised protocol
+ * (§ Discovery simulation); wiring that protocol-found loop into the circular *consensus* path here is the
+ * follow-on `feat-tallysim-clearing-trace`. Until then, constructing the ring straight from the graph the
+ * simulator already holds is the stand-in, so the circular *consensus* path (and "a ring routes around a
+ * non-relayer") is exercisable now. The `from` passed to {@link reconstructRoute} must equal `origin`.
  */
 export function buildCircularOutcome(network: Network, sessionCode: string, origin: number): QueryOutcome | undefined {
 	const cycle = findCycleThrough(network, origin)

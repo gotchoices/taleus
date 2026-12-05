@@ -111,10 +111,11 @@ export interface ProtocolRunMetrics {
 	plansFound: DistributionSummary
 	/**
 	 * **Clearing runs only:** distribution of the protocol's found loop length
-	 * ({@link ProtocolQueryResult.foundShortestPathLength}) over the found queries — the discovery-tier
-	 * counterpart to the oracle tier's `RunMetrics.clearingCycleLength` (oracle shortest). Left `undefined`
-	 * for a payment run (only {@link summarizeClearingProtocolMetrics} fills it), so the payment CSV/JSON is
-	 * unchanged.
+	 * ({@link ProtocolQueryResult.foundShortestPathLength}) over the found queries — the distinct-tally loop
+	 * length. It lines up with the oracle *runner*'s like-named `RunMetrics.clearingCycleLength` only at
+	 * length ≥ 3 (that one is `clearingCycles`-based and additionally counts the same-tally 2-bounce — see
+	 * {@link summarizeClearingProtocolMetrics}). Left `undefined` for a payment run (only
+	 * {@link summarizeClearingProtocolMetrics} fills it), so the payment CSV/JSON is unchanged.
 	 */
 	clearingCycleLength?: DistributionSummary
 	/** Prune reasons summed over every query in the run. */
@@ -196,9 +197,13 @@ export function analyzeQuery(
 		result.timeToFirstPlanMs = firstPlanTime - timing.startMs
 	}
 	// Shortest returned plan's hop length (robust to plan ordering). Omitted when nothing was found, so a
-	// clearing run's `clearingCycleLength` samples only the loops the protocol actually closed.
+	// clearing run's `clearingCycleLength` samples only the loops the protocol actually closed. Reduced (not
+	// `Math.min(...spread)`) so a query that returns a very large plan set never overflows the argument limit.
 	if (outcome.found) {
-		result.foundShortestPathLength = Math.min(...outcome.plans.map((plan) => plan.path.length))
+		result.foundShortestPathLength = outcome.plans.reduce(
+			(shortest, plan) => Math.min(shortest, plan.path.length),
+			Infinity,
+		)
 	}
 	return result
 }
@@ -282,9 +287,12 @@ export function summarizeProtocolMetrics(
  *
  * It adds exactly one field over the payment summary: {@link ProtocolRunMetrics.clearingCycleLength}, the
  * distribution of the protocol's found loop length ({@link ProtocolQueryResult.foundShortestPathLength}) over
- * the found queries — comparable against the oracle tier's shortest. Over zero found queries that distribution
- * reports `count: 0` (never NaN), the same discipline as every other guard. Delegates to
- * {@link summarizeProtocolMetrics} for the shared body so the two can never drift.
+ * the found queries — the distinct-tally loop length, matching the `clearingLoop` verdict. This agrees with
+ * the oracle *runner*'s like-named `RunMetrics.clearingCycleLength` only at length ≥ 3: that one is built from
+ * `Oracle.clearingCycles`, which counts the same-tally `node → v → node` 2-bounce as a length-2 cycle (see the
+ * NOTE in `oracle.ts`), so the two diverge at length 2 and are not a like-for-like baseline there. Over zero
+ * found queries the distribution reports `count: 0` (never NaN), the same discipline as every other guard.
+ * Delegates to {@link summarizeProtocolMetrics} for the shared body so the two can never drift.
  */
 export function summarizeClearingProtocolMetrics(
 	results: readonly ProtocolQueryResult[],

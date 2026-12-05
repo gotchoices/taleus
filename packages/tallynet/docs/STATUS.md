@@ -48,7 +48,7 @@ TallyNet was developed and measured on its own first, with a simulator stand-in 
 - [ ] Profiles, populations and trading; long run (brainstorm with the developer first) (`feat-tallysim-trading-model`)
 - [ ] Hostile actors on real entities: several voters, no-voters, consensus-method and equivocation-rule comparison, damage by hop distance, viewer markers (re-plan `tallysim-multivoter-and-vote-no`, `tallysim-hostile-experiment-and-findings`, `tallysim-viewer-hostile-markers`)
 - [ ] Viewer UX phases 4–7: populations and files, live stepping with faults at any step, long run, freeze and resume (tickets after the simulator pieces land; a short Fable pass first)
-- [ ] Multiple currencies in the simulator (`feat-tallysim-multi-denomination`); real clearing discovery (`feat-tallysim-clearing-discovery`)
+- [ ] Multiple currencies in the simulator (`feat-tallysim-multi-denomination`); clearing discovery over the real protocol now runs in the sweep tier — remaining: a checked-in result set (`feat-tallysim-clearing-experiment`) and the trace/viewer/consensus wiring (`feat-tallysim-clearing-trace`)
 
 ### 5. Policy (brainstorm with the developer)
 - [ ] Reputation, evidence, dispute file and expelling bad peers, fed by the hostile-actor results (`feat-tallynet-hostile-peers`)

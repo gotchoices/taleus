@@ -1000,8 +1000,10 @@ bounce the protocol correctly refuses; using those would claim loops the protoco
 both availability and loop length. The clearing summariser (`summarizeClearingProtocolMetrics`) reuses the
 payment summary unchanged — `pFoundGivenExists` is literally `P(found loop | loop exists)`, i.e. **availability**
 — and adds one field, `clearingCycleLength`: the distribution of the protocol's found loop length
-(`foundShortestPathLength`, the shortest returned `plan.path.length`), the discovery-tier counterpart to the
-oracle tier's shortest clearing cycle. The `found ⊆ oracle` guardrail (`falseFoundCount === 0`) still holds and
+(`foundShortestPathLength`, the shortest returned `plan.path.length`) — the distinct-tally loop length. It is a
+like-for-like baseline against the oracle *runner*'s same-named `clearingCycleLength` only at length ≥ 3: that
+one is `Oracle.clearingCycles`-based and additionally counts the same-tally `node → v → node` 2-bounce as a
+length-2 cycle, so the two diverge at length 2. The `found ⊆ oracle` guardrail (`falseFoundCount === 0`) still holds and
 is the empirical check that the oracle's `clearingLoop` acceptance exactly matches the protocol's per-nonce
 prune. Serialisation needs only the extra `clearingCycleLength.*` CSV columns (emitted only for clearing
 records, since the accumulator emits only columns present in the data); JSON-lines round-trips whatever fields

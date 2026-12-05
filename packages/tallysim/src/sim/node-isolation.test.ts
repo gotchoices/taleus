@@ -33,7 +33,8 @@ import { join } from 'node:path'
  * ── The two labelled god-view stand-ins ──────────────────────────────────────────────────────────────────
  * `route.ts` holds the two pieces the design labels as manager-supplied stand-ins (not node runtime):
  *   - `buildCircularOutcome` — builds the shortest cycle straight from the graph and hands it to the
- *     originator as a plan (the clearing-discovery stand-in; replaced by `feat-tallysim-clearing-discovery`).
+ *     originator as a plan (the consensus-tier clearing stand-in; the discovery sweep already finds loops over
+ *     the real protocol — wiring that into this path is `feat-tallysim-clearing-trace`).
  *   - `reconstructRoute` — inverts a plan's anonymised nonces back to a concrete tally route by recomputing
  *     them over the whole graph (an observer/booking helper; see ticket 6.63).
  * Both read the whole `Network`, so `route.ts` is classified **observer/setup**. The guard asserts this

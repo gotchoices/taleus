@@ -385,7 +385,9 @@ export class World {
 		const startMs = this.sim.net.clock.now()
 		const base = await runQuery(this.sim, query)
 		if (shape === 'circular') {
-			// Real clearing discovery is deferred; build the ring straight from the graph off the minted session code.
+			// This World/consensus path still uses the graph-built ring stand-in (the discovery sweep finds loops
+			// over the real protocol; wiring that in here is `feat-tallysim-clearing-trace`): build the ring
+			// straight from the graph off the minted session code.
 			this.outcome = buildCircularOutcome(this.network, base.sessionCode, from) ?? { sessionCode: base.sessionCode, plans: [], found: false }
 		} else {
 			this.outcome = base

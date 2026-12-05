@@ -403,9 +403,12 @@ describe('runSimSweep — clearing (circular loop discovery)', () => {
 	it('uses the distinct-tally clearing-loop oracle, not selfPayment (the same-tally bounce is no loop)', async () => {
 		// A two-node, single-tally network: selfPayment counts the net-zero `0 → 1 → 0` same-tally bounce as a
 		// length-2 cycle, but clearingLoop (and the protocol) reject it — no tally may be reused. The runner must
-		// use clearingLoop: with it, oracle and protocol agree there is no loop, so the guardrail holds and
-		// availability is 0. (Swapping in selfPayment would make the oracle claim a loop the protocol can't lift,
-		// tripping falseFoundCount — which is exactly why clearingLoop is the ground truth.)
+		// use clearingLoop: with it, oracle and protocol agree there is no loop, so routeExistsCount is 0 and
+		// availability is 0. selfPayment is a strict SUPERSET of clearingLoop, so swapping it in would NOT trip
+		// the `found ⊆ oracle` guardrail (falseFoundCount counts found-but-oracle-denies, and the protocol finds
+		// nothing here) — it would instead claim 10 phantom loops the protocol can never lift, inflating
+		// routeExistsCount and driving availability spuriously to 0. Hence the discriminating assertion below is
+		// on routeExistsCount (0 with clearingLoop; would be 10 with selfPayment), not on the guardrail.
 		const network = line(2)
 		const oracle = new Oracle(buildGraphView(network))
 		expect(oracle.selfPayment(0, 1, 3).exists).toBe(true) // the bounce — the WRONG notion for clearing
