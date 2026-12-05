@@ -264,8 +264,9 @@ describe('deadbeat finalise — real consensus, a member silent after promising'
 		// reach 2 of 2; B, C receive no commit → pending. A issues L_AB (capability b: A finalises its OWN carried
 		// pledge via the ensure-pledged fold). C issues L_CD — its pledge rode C's promise to D before C fell silent,
 		// so D writes silent C's carried pledge (capability a). B issues L_BC, but BOTH partners of that one tally are
-		// silent, so no cooperating evidence-holder ever writes it: the graph-level version of the unit assertion
-		// "a partner holding no carried pledge cannot settle". The harm is pinned to exactly that one tally.
+		// silent — so while they stay silent nobody cooperates to write it, and the harm is pinned to exactly that one
+		// tally. It stays recoverable: the instant either partner returns it finalises from the pledge carried in the
+		// record (proven below). Containment here is deferral of the both-silent tally, not loss.
 		const graph: NetworkGraph<WireTerms> = {
 			nodes: ['A', 'B', 'C', 'D'],
 			links: [
@@ -334,23 +335,34 @@ describe('deadbeat finalise — real consensus, a member silent after promising'
 		expect(strandAB.settledBalance()).toBe(300n)
 		expect(strandCD.settledBalance()).toBe(700n)
 
-		// Containment: the one tally BETWEEN the two silent nodes has no cooperating holder → never applied, stays 0.
+		// Containment: while BOTH its partners are silent, (B,C) has no cooperating holder → never applied, stays 0.
 		expect(strandBC.settledBalance()).toBe(0n)
-		// ...yet its evidence is present: the L_BC edge still rides the served record. So (B,C) pends purely for want of
-		// a cooperating writer — a MISSING HOLDER, not missing evidence (the distinction containment turns on).
+		// ...yet its evidence is present: the L_BC edge still rides the served record, and B's L_BC pledge rode B's
+		// phase-1 promise into that record's evidence. So (B,C) pends purely for want of a cooperating WRITER — a
+		// missing holder, not missing evidence (the distinction containment turns on).
 		expect(servedA!.payload.edges.map((e) => e.liftId)).toContain('L_BC')
+
+		// Containment is DEFERRAL, not loss: the moment either silent partner returns it finalises (B,C) from the
+		// pledge carried in that same served evidence (capability b — identical code path as capability a, differing
+		// only in who issued the pledge). B comes back and settles its own tally, so the harm to (B,C) was recoverable
+		// all along — never stranded. Without this the 0n above is vacuous (nothing ever touched strandBC).
+		const backB = await applyResolution({ sessionCode, transactionCode: tx, edges: servedA!.payload.edges, decision: 'commit', evidence: servedA! }, [ownedEdge('L_BC', strandBC, 500n)], new Map(), POLICY, noop)
+		expect(backB.edges[0].applied).toBe('finalized')
+		expect(strandBC.settledBalance()).toBe(500n)
 
 		expect(net.clock.pendingTimers).toBe(0)
 		expect(net.deliveryErrors).toEqual([])
 	})
 
-	it('linear O—V—R—F with no contact points, R refuses to relay: F is cut off and its tally cannot finalise, while the reachable tallies do', async () => {
+	it('linear O—V—R—F with no contact points, R refuses to relay: F is cut off from the outcome and stays pending, yet every tally — including R and F\'s — is still settleable by a reachable partner', async () => {
 		// The NEGATIVE contrast to the acceptance test's physical voters (mirror of consensus.test.ts:1486 "the same
 		// chain without contact points … stays pending even after a pull"). V is the sole voter; it votes commit and
 		// pushes to O and R directly over the links. R RECEIVES that commit (refuseRelay blocks only what R would
 		// SEND), so R settles commit — but R forwards nothing onward, and with no contact point anywhere, F (whose
-		// only peer is the refuser R, which serves no pull) has no path to a voter and stays pending. The tally BEYOND
-		// the refuser (R,F) therefore cannot settle; the reachable tallies (O,V) and (V,R) finalise via cooperating V.
+		// only peer is the refuser R, which serves no pull) has no path to a voter and its OUTCOME stays pending. That
+		// is the whole harm: F's liveness, not any tally's settleability. Every shared strand still finalises via a
+		// reachable, committed partner — (O,V) and (V,R) via cooperating V, and crucially (R,F) via R ITSELF, which is
+		// not silent and holds its own carried pledge. The refuser blocks F's knowledge of the lift, not the lift.
 		const graph: NetworkGraph<WireTerms> = {
 			nodes: ['O', 'V', 'R', 'F'],
 			links: [
@@ -371,7 +383,7 @@ describe('deadbeat finalise — real consensus, a member silent after promising'
 		const pledgesByNode: Record<string, WirePledge[]> = {
 			O: [encodeWirePledge(buildPledgeRow(ownedOV, signerO))], // O issues L_OV → V finalises it from O's carried pledge (capability a)
 			V: [encodeWirePledge(buildPledgeRow(ownedVR, signerV))], // V issues L_VR → V finalises its OWN (capability b)
-			R: [encodeWirePledge(buildPledgeRow(ownedRF, signerR))], // R issues L_RF → but (R,F) is beyond the refuser; no cooperating holder reaches it
+			R: [encodeWirePledge(buildPledgeRow(ownedRF, signerR))], // R issues L_RF → R finalises its OWN (R,F) (capability b); R is reachable, only its relay to F is refused
 			F: [],
 		}
 		const net = new InMemoryNetwork<WireTerms, TrxPayload>({
@@ -424,8 +436,16 @@ describe('deadbeat finalise — real consensus, a member silent after promising'
 		expect(strandOV.settledBalance()).toBe(300n)
 		expect(strandVR.settledBalance()).toBe(500n)
 
-		// The tally beyond the refuser never settles — no cooperating holder reached it.
-		expect(strandRF.settledBalance()).toBe(0n)
+		// The refuser cut off F's KNOWLEDGE of the outcome — not the settleability of the shared (R,F) tally. R is
+		// reachable, it committed, and it holds its OWN L_RF pledge: so R finalises (R,F) from its served record
+		// (capability b), exactly as any non-silent partner settles its own tally. The harm is contained to F's
+		// liveness (it pends until it learns the outcome), never to the credit relationship, which R settles.
+		expect(strandRF.settledBalance()).toBe(0n) // not yet — nobody has applied it
+		const servedR = await net.consensusNode('R').serveRecord(tx)
+		expect(servedR).toBeDefined()
+		const rRF = await applyResolution({ sessionCode, transactionCode: tx, edges: servedR!.payload.edges, decision: 'commit', evidence: servedR! }, [ownedRF], new Map(), POLICY, noop)
+		expect(rRF.edges[0].applied).toBe('finalized')
+		expect(strandRF.settledBalance()).toBe(700n)
 
 		expect(net.clock.pendingTimers).toBe(0)
 		expect(net.deliveryErrors).toEqual([])
