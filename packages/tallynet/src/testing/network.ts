@@ -909,8 +909,9 @@ export class InMemoryNetwork<TTerms, TPayload> {
 	 * `uni-scenario`. When {@link InMemoryNetworkConfig.nomineesFor} names referees for a node, that
 	 * node's matched member carries them as `dependsOn` (voter-only, name-keyed, physical by default) so
 	 * {@link prependMatch} folds each as a `V` member onto every plan that member rides — exactly a
-	 * participant nominating a referee. The nominations are fixed at construction time (read once,
-	 * outside the returned closure — one call per distinct node name, not per query).
+	 * participant nominating a referee. `nomineesFor` is a deterministic static per-node lookup: this
+	 * node's own list is read once outside the returned closure; a matched neighbour's is re-read per
+	 * query inside it (cheap, and only for edges to the query target).
 	 */
 	private makeFindAddress(name: string, adjacency: AdjacencyEntry<TTerms>[]): FindAddressFunc<TTerms, TPayload> {
 		/** Voter-only `dependsOn` list for `nodeName`'s declared nominations, or `undefined` if it nominates nobody. */
