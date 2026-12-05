@@ -14,7 +14,7 @@ ticket names (numbered when queued).
    (does stalled recovery already cover a dark edge? measure, then decide).
 2. **B. Proof — separate effort, alongside.** `tallynet-lift-formal-model` (TLA+ / TLC): prove a lift breaks
    only by a silent voter majority; then model minority secession. Shapes C's clearing and D's attack set.
-3. **C. Economy simulation.** `feat-tallysim-clearing-discovery` → `feat-tallysim-trading-model` (brainstorm
+3. **C. Economy simulation — batch 2 (11.1–11.5, with E filler 11.6–11.10), 2026-12-05.** `feat-tallysim-clearing-discovery` → `feat-tallysim-trading-model` (brainstorm
    settled; defaults agreed); then `feat-tallysim-service-generate-conditions`,
    `feat-tallysim-real-entity-refuser-sweep-experiment`; housekeeping `debt-tallysim-experiment-drift-guard`,
    `debt-tallysim-sweep-clone-extraction`.
