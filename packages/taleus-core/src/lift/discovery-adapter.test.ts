@@ -22,15 +22,38 @@ import { InMemoryNetwork, SeededRandom, VirtualClock } from 'tallynet/testing'
 import { LiftAgent, LiftJournalOriginatorState, makeNegotiateCallbacks, type LiftQuery } from './index.js'
 import { TallynetDiscoveryAdapter } from './discovery-adapter.js'
 import { decodeLiftTerms, encodeLiftTerms, type WireLiftTerms, type WireTerms } from './lift-wire-terms.js'
+import type { EdgeDenomination, EdgeLading, RateQuote, TermSource } from './terms.js'
 import { InMemoryLiftJournalStore } from './test-harness.js'
 
 const CHIP = 'CHIP'
 const DIVISOR = 1000
 const REFEREE = { key: 'referee-pub-key' }
 
-/** A CHIP `L`-intent wire term with the given free capacity (reward/clutch zero: fee stays 0). */
-function wireLift(free: bigint, rewarded = 0n): WireLiftTerms {
-	return encodeLiftTerms({ intent: 'L', denom: CHIP, divisor: DIVISOR, freeUnits: free, rewardedUnits: rewarded, reward: 0, clutch: 0 })
+/** An `L`-intent wire term with the given free capacity in `denom` (default CHIP; reward/clutch zero: fee stays 0). */
+function wireLift(free: bigint, rewarded = 0n, denom = CHIP): WireLiftTerms {
+	return encodeLiftTerms({ intent: 'L', denom, divisor: DIVISOR, freeUnits: free, rewardedUnits: rewarded, reward: 0, clutch: 0 })
+}
+
+/**
+ * A `TermSource` stub for the boundary-quote tests (WRINKLE 3): `quote` records its call args and
+ * returns `response`; `denomination`/`lading` are never called by discovery, so they throw rather
+ * than return junk.
+ */
+function stubTermSource(response: RateQuote | null): TermSource & { calls: Array<[string, string, string]> } {
+	const calls: Array<[string, string, string]> = []
+	return {
+		calls,
+		denomination(_linkId: string): EdgeDenomination {
+			throw new Error('unused in discovery')
+		},
+		lading(_linkId: string, _receiverSid: string): EdgeLading {
+			throw new Error('unused in discovery')
+		},
+		quote(fromDenom: string, toDenom: string, date: string): RateQuote | null {
+			calls.push([fromDenom, toDenom, date])
+			return response
+		},
+	}
 }
 
 /** A monotonic string clock so journal timestamps are deterministic. */
@@ -55,18 +78,24 @@ function baseQuery(overrides: Partial<LiftQuery> = {}): LiftQuery {
 
 /**
  * Build the adapter (O) over a wired O → M → P graph on one `VirtualClock`. `omFree`/`mpFree` set the
- * directed capacity of each hop. Returns the adapter + the clock to drive.
+ * directed capacity of each hop; `omDenom`/`mpDenom` (default CHIP, both hops) let a test wire a real
+ * cross-denomination boundary at M. `quotes` is the adapter's injected rate resolver (WRINKLE 3);
+ * omitted means no resolver. Returns the adapter + the clock to drive.
  */
-function buildAdapter(opts: { omFree?: bigint; mpFree?: bigint } = {}): { adapter: TallynetDiscoveryAdapter; clock: VirtualClock } {
+function buildAdapter(
+	opts: { omFree?: bigint; mpFree?: bigint; omDenom?: string; mpDenom?: string; quotes?: TermSource } = {},
+): { adapter: TallynetDiscoveryAdapter; clock: VirtualClock } {
 	const omFree = opts.omFree ?? 10_000n
 	const mpFree = opts.mpFree ?? 10_000n
+	const omDenom = opts.omDenom ?? CHIP
+	const mpDenom = opts.mpDenom ?? CHIP
 	const clock = new VirtualClock()
 	const net = new InMemoryNetwork<WireTerms, unknown>({
 		graph: {
 			nodes: ['O', 'M', 'P'],
 			links: [
-				{ id: 'om', node1: 'O', node2: 'M', intents: { L: wireLift(omFree) } },
-				{ id: 'mp', node1: 'M', node2: 'P', intents: { L: wireLift(mpFree) } },
+				{ id: 'om', node1: 'O', node2: 'M', intents: { L: wireLift(omFree, 0n, omDenom) } },
+				{ id: 'mp', node1: 'M', node2: 'P', intents: { L: wireLift(mpFree, 0n, mpDenom) } },
 			],
 		},
 		clock,
@@ -75,7 +104,7 @@ function buildAdapter(opts: { omFree?: bigint; mpFree?: bigint } = {}): { adapte
 
 	// O is the adapter's own node — its queryPeer routes into the network; its findAddress mirrors the
 	// one O→M candidate (same terms as the graph's `om` link, so M sees a consistent nonce/terms).
-	const omTerms = wireLift(omFree)
+	const omTerms = wireLift(omFree, 0n, omDenom)
 	const findAddress: FindAddressFunc<WireTerms, unknown> = (query) =>
 		Promise.resolve<FindResult<WireTerms, unknown>>({
 			self: { member: { types: ['P'], address: { key: 'O' } } },
@@ -93,6 +122,7 @@ function buildAdapter(opts: { omFree?: bigint; mpFree?: bigint } = {}): { adapte
 		findAddress,
 		queryPeer,
 		selfKey: 'O',
+		...(opts.quotes ? { quotes: opts.quotes } : {}),
 	})
 	return { adapter, clock }
 }
@@ -193,6 +223,58 @@ describe('TallynetDiscoveryAdapter.discover', () => {
 		const { adapter } = buildAdapter()
 		const { payeeKey: _omit, ...noKey } = baseQuery()
 		await expect(adapter.discover(noKey as LiftQuery, makeNegotiateCallbacks())).rejects.toThrow(/requires payeeKey/)
+	})
+})
+
+describe('TallynetDiscoveryAdapter.discover — cross-denomination boundary (WRINKLE 3)', () => {
+	it('resolves the boundary quote on the upstream edge and costs the converted route', async () => {
+		const quote: RateQuote = { fromDenom: 'USD', toDenom: CHIP, rateNum: 2n, rateDen: 1n }
+		const quotes = stubTermSource(quote)
+		const { adapter, clock } = buildAdapter({ omDenom: 'USD', mpDenom: CHIP, quotes })
+
+		const resultP = adapter.discover(baseQuery({ liftId: 'L-xdenom' }), makeNegotiateCallbacks())
+		await clock.runUntilIdle()
+		const candidates = await resultP
+
+		expect(candidates).toHaveLength(1)
+		const route = candidates[0]
+		expect(route.result.pruned).toBe(false)
+		if (route.result.pruned) {
+			return
+		}
+		expect(route.result.sourceUnits).toBe(3000n) // ceil(1500 * 2 * 1000 / (1 * 1000))
+
+		expect(route.edges.map((e) => e.math.denom)).toEqual(['USD', CHIP])
+		expect(route.edges[0].math.convertQuote).toBe(quote) // attached to the upstream (O→M) edge
+		expect(route.edges[1].math.convertQuote).toBeUndefined() // payee edge has no downstream
+		expect(route.edges[0].linkId).toBe('om') // cross-denom wiring doesn't disturb owned-edge wiring
+
+		// The headline guard: the resolver must be asked upstream-then-downstream, never inverted.
+		expect(quotes.calls).toEqual([['USD', CHIP, '2026-11-29']])
+	})
+
+	it('prunes with missing-quote when a real denomination change has no injected resolver', async () => {
+		const { adapter, clock } = buildAdapter({ omDenom: 'USD', mpDenom: CHIP })
+
+		const resultP = adapter.discover(baseQuery({ liftId: 'L-xdenom-noresolver' }), makeNegotiateCallbacks())
+		await clock.runUntilIdle()
+		const candidates = await resultP
+
+		expect(candidates).toHaveLength(1)
+		expect(candidates[0].result).toEqual({ pruned: true, reason: 'missing-quote', atEdge: 0 })
+	})
+
+	it('prunes with missing-quote when the resolver has no usable quote (missing/expired)', async () => {
+		const quotes = stubTermSource(null)
+		const { adapter, clock } = buildAdapter({ omDenom: 'USD', mpDenom: CHIP, quotes })
+
+		const resultP = adapter.discover(baseQuery({ liftId: 'L-xdenom-noquote' }), makeNegotiateCallbacks())
+		await clock.runUntilIdle()
+		const candidates = await resultP
+
+		expect(candidates).toHaveLength(1)
+		expect(candidates[0].result).toEqual({ pruned: true, reason: 'missing-quote', atEdge: 0 })
+		expect(quotes.calls).toEqual([['USD', CHIP, '2026-11-29']])
 	})
 })
 
