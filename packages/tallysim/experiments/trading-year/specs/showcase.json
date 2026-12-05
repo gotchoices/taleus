@@ -1,0 +1,556 @@
+{
+	"network": {
+		"population": {
+			"size": 500,
+			"mix": [
+				{
+					"profile": "household",
+					"share": 0.5
+				},
+				{
+					"profile": "shop",
+					"share": 0.2
+				},
+				{
+					"profile": "distributor",
+					"share": 0.12
+				},
+				{
+					"profile": "firm",
+					"share": 0.12
+				},
+				{
+					"profile": "hub",
+					"share": 0.06
+				}
+			]
+		},
+		"profiles": {
+			"household": {
+				"name": "household",
+				"properties": {
+					"reach": {
+						"min": 0.3,
+						"max": 0.9
+					},
+					"creditGiven": {
+						"min": 40,
+						"max": 40
+					},
+					"creditTaken": {
+						"min": 40,
+						"max": 40
+					},
+					"incomePerPeriod": {
+						"min": 18,
+						"max": 26
+					},
+					"incomePattern": "steady",
+					"incomePeriod": {
+						"min": 1,
+						"max": 1
+					},
+					"spendPerPeriod": {
+						"min": 12,
+						"max": 20
+					},
+					"savingShare": {
+						"min": 0.05,
+						"max": 0.15
+					},
+					"repeatShare": {
+						"min": 0.5,
+						"max": 0.75
+					},
+					"paymentSizeMean": {
+						"min": 6,
+						"max": 10
+					},
+					"paymentSizeSpread": {
+						"min": 2,
+						"max": 4
+					},
+					"timing": "debit",
+					"clearing": {
+						"target": {
+							"min": 12,
+							"max": 12
+						},
+						"bound": {
+							"min": 40,
+							"max": 40
+						},
+						"reward": {
+							"min": 0,
+							"max": 0
+						},
+						"clutch": {
+							"min": 0,
+							"max": 0
+						},
+						"joinsOthers": true
+					},
+					"availabilityShare": {
+						"min": 1,
+						"max": 1
+					},
+					"voterRole": "self",
+					"hostility": "none"
+				},
+				"partners": [
+					{
+						"withProfile": "shop",
+						"count": {
+							"min": 1,
+							"max": 3
+						},
+						"direction": "take"
+					},
+					{
+						"withProfile": "firm",
+						"count": {
+							"min": 1,
+							"max": 3
+						},
+						"direction": "give"
+					},
+					{
+						"withProfile": "hub",
+						"count": {
+							"min": 0,
+							"max": 1
+						},
+						"direction": "both"
+					}
+				]
+			},
+			"shop": {
+				"name": "shop",
+				"properties": {
+					"reach": {
+						"min": 0.3,
+						"max": 0.9
+					},
+					"creditGiven": {
+						"min": 50,
+						"max": 50
+					},
+					"creditTaken": {
+						"min": 50,
+						"max": 50
+					},
+					"incomePerPeriod": {
+						"min": 18,
+						"max": 26
+					},
+					"incomePattern": "steady",
+					"incomePeriod": {
+						"min": 1,
+						"max": 1
+					},
+					"spendPerPeriod": {
+						"min": 12,
+						"max": 20
+					},
+					"savingShare": {
+						"min": 0.05,
+						"max": 0.15
+					},
+					"repeatShare": {
+						"min": 0.5,
+						"max": 0.75
+					},
+					"paymentSizeMean": {
+						"min": 6,
+						"max": 10
+					},
+					"paymentSizeSpread": {
+						"min": 2,
+						"max": 4
+					},
+					"timing": "debit",
+					"clearing": {
+						"target": {
+							"min": 12,
+							"max": 12
+						},
+						"bound": {
+							"min": 50,
+							"max": 50
+						},
+						"reward": {
+							"min": 0,
+							"max": 0
+						},
+						"clutch": {
+							"min": 0,
+							"max": 0
+						},
+						"joinsOthers": true
+					},
+					"availabilityShare": {
+						"min": 1,
+						"max": 1
+					},
+					"voterRole": "self",
+					"hostility": "none"
+				},
+				"partners": [
+					{
+						"withProfile": "distributor",
+						"count": {
+							"min": 1,
+							"max": 3
+						},
+						"direction": "take"
+					},
+					{
+						"withProfile": "household",
+						"count": {
+							"min": 1,
+							"max": 3
+						},
+						"direction": "give"
+					},
+					{
+						"withProfile": "hub",
+						"count": {
+							"min": 0,
+							"max": 1
+						},
+						"direction": "both"
+					}
+				]
+			},
+			"distributor": {
+				"name": "distributor",
+				"properties": {
+					"reach": {
+						"min": 0.3,
+						"max": 0.9
+					},
+					"creditGiven": {
+						"min": 60,
+						"max": 60
+					},
+					"creditTaken": {
+						"min": 60,
+						"max": 60
+					},
+					"incomePerPeriod": {
+						"min": 18,
+						"max": 26
+					},
+					"incomePattern": "steady",
+					"incomePeriod": {
+						"min": 1,
+						"max": 1
+					},
+					"spendPerPeriod": {
+						"min": 12,
+						"max": 20
+					},
+					"savingShare": {
+						"min": 0.05,
+						"max": 0.15
+					},
+					"repeatShare": {
+						"min": 0.5,
+						"max": 0.75
+					},
+					"paymentSizeMean": {
+						"min": 6,
+						"max": 10
+					},
+					"paymentSizeSpread": {
+						"min": 2,
+						"max": 4
+					},
+					"timing": "debit",
+					"clearing": {
+						"target": {
+							"min": 12,
+							"max": 12
+						},
+						"bound": {
+							"min": 60,
+							"max": 60
+						},
+						"reward": {
+							"min": 0,
+							"max": 0
+						},
+						"clutch": {
+							"min": 0,
+							"max": 0
+						},
+						"joinsOthers": true
+					},
+					"availabilityShare": {
+						"min": 1,
+						"max": 1
+					},
+					"voterRole": "self",
+					"hostility": "none"
+				},
+				"partners": [
+					{
+						"withProfile": "firm",
+						"count": {
+							"min": 1,
+							"max": 3
+						},
+						"direction": "take"
+					},
+					{
+						"withProfile": "shop",
+						"count": {
+							"min": 1,
+							"max": 3
+						},
+						"direction": "give"
+					},
+					{
+						"withProfile": "hub",
+						"count": {
+							"min": 0,
+							"max": 1
+						},
+						"direction": "both"
+					}
+				]
+			},
+			"firm": {
+				"name": "firm",
+				"properties": {
+					"reach": {
+						"min": 0.3,
+						"max": 0.9
+					},
+					"creditGiven": {
+						"min": 80,
+						"max": 80
+					},
+					"creditTaken": {
+						"min": 80,
+						"max": 80
+					},
+					"incomePerPeriod": {
+						"min": 18,
+						"max": 26
+					},
+					"incomePattern": "steady",
+					"incomePeriod": {
+						"min": 1,
+						"max": 1
+					},
+					"spendPerPeriod": {
+						"min": 12,
+						"max": 20
+					},
+					"savingShare": {
+						"min": 0.05,
+						"max": 0.15
+					},
+					"repeatShare": {
+						"min": 0.5,
+						"max": 0.75
+					},
+					"paymentSizeMean": {
+						"min": 6,
+						"max": 10
+					},
+					"paymentSizeSpread": {
+						"min": 2,
+						"max": 4
+					},
+					"timing": "debit",
+					"clearing": {
+						"target": {
+							"min": 12,
+							"max": 12
+						},
+						"bound": {
+							"min": 80,
+							"max": 80
+						},
+						"reward": {
+							"min": 0,
+							"max": 0
+						},
+						"clutch": {
+							"min": 0,
+							"max": 0
+						},
+						"joinsOthers": true
+					},
+					"availabilityShare": {
+						"min": 1,
+						"max": 1
+					},
+					"voterRole": "self",
+					"hostility": "none"
+				},
+				"partners": [
+					{
+						"withProfile": "household",
+						"count": {
+							"min": 1,
+							"max": 3
+						},
+						"direction": "take"
+					},
+					{
+						"withProfile": "distributor",
+						"count": {
+							"min": 1,
+							"max": 3
+						},
+						"direction": "give"
+					},
+					{
+						"withProfile": "hub",
+						"count": {
+							"min": 0,
+							"max": 1
+						},
+						"direction": "both"
+					}
+				]
+			},
+			"hub": {
+				"name": "hub",
+				"properties": {
+					"reach": {
+						"min": 0.8,
+						"max": 1
+					},
+					"creditGiven": {
+						"min": 300,
+						"max": 300
+					},
+					"creditTaken": {
+						"min": 300,
+						"max": 300
+					},
+					"incomePerPeriod": {
+						"min": 0,
+						"max": 0
+					},
+					"incomePattern": "steady",
+					"incomePeriod": {
+						"min": 1,
+						"max": 1
+					},
+					"spendPerPeriod": {
+						"min": 0,
+						"max": 0
+					},
+					"savingShare": {
+						"min": 0,
+						"max": 0
+					},
+					"repeatShare": {
+						"min": 0,
+						"max": 0
+					},
+					"paymentSizeMean": {
+						"min": 0,
+						"max": 0
+					},
+					"paymentSizeSpread": {
+						"min": 0,
+						"max": 0
+					},
+					"timing": "debit",
+					"clearing": {
+						"target": {
+							"min": 0,
+							"max": 0
+						},
+						"bound": {
+							"min": 300,
+							"max": 300
+						},
+						"reward": {
+							"min": 0,
+							"max": 0
+						},
+						"clutch": {
+							"min": 0,
+							"max": 0
+						},
+						"joinsOthers": true
+					},
+					"availabilityShare": {
+						"min": 1,
+						"max": 1
+					},
+					"voterRole": "self",
+					"hostility": "none"
+				},
+				"partners": [
+					{
+						"withProfile": "household",
+						"count": {
+							"min": 2,
+							"max": 4
+						},
+						"direction": "both"
+					},
+					{
+						"withProfile": "shop",
+						"count": {
+							"min": 1,
+							"max": 3
+						},
+						"direction": "both"
+					},
+					{
+						"withProfile": "distributor",
+						"count": {
+							"min": 1,
+							"max": 2
+						},
+						"direction": "both"
+					},
+					{
+						"withProfile": "firm",
+						"count": {
+							"min": 1,
+							"max": 2
+						},
+						"direction": "both"
+					}
+				]
+			}
+		},
+		"seed": 7001
+	},
+	"workload": {
+		"kind": "payment",
+		"queries": 0,
+		"amount": {
+			"dist": "constant",
+			"params": {
+				"value": 1
+			}
+		},
+		"depth": 6,
+		"seed": 2001
+	},
+	"entity": "real",
+	"trading": {
+		"periods": 365,
+		"seed": 5001,
+		"relayMargin": 0.001,
+		"callDue": {
+			"balanceFraction": 0.8,
+			"periods": 30
+		}
+	},
+	"consensus": {
+		"refuserFraction": 0.05
+	},
+	"consensusSeed": 9001
+}

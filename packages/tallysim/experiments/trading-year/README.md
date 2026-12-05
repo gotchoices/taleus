@@ -1,0 +1,83 @@
+# Experiment: the trading year — does a credit network keep payments flowing?
+
+**Question.** Over a long stretch of simulated time, how well does a tally (private-credit) network keep
+payments flowing? Specifically: what share of payments succeed (and succeed *when a route actually exists*),
+how much credit capacity ends up **in use** vs **stranded**, how much the network **clears itself** vs has debt
+**called due and settled outside**, how balances settle **by profile**, where the network **clogs**, and how a
+few **bad actors** are contained over time.
+
+This is the trading-tier counterpart to the oracle tier's [`route-existence/`](../route-existence/) and the
+discovery tier's [`found-vs-oracle/`](../found-vs-oracle/). Where those sweep a *batch* of independent queries
+over many networks, this drives one **population's** economic life — earn, budget, pay — over the real
+discovery + consensus execution substrate, one period (a "day") at a time, on the `taleus-core`-backed **real
+entity** (`cli/trade.js` → `sim/trading-run.ts`). The output is a **time series**, one record per period.
+
+## The two configs (and the budget decision)
+
+A whole real-entity trading **year** at the developer's full defaults (500 entities, ~365 periods) runs on the
+order of **hours** of wall-clock — the real accounting engine's per-committed-payment cost (sign-and-settle
+lift + per-tally finalize, ~tens of ms each; see [`../real-entity-scale/`](../real-entity-scale/)) times the
+hundreds of thousands of payments a year of 500 entities dispatches. That is firmly past the 10-minute
+agent-run idle ceiling, so — exactly as the 50,000-entity scale point is run out-of-band — this experiment
+ships **two configs of the same economy**:
+
+| config | spec | scale | entity | run by | wall-clock | outputs |
+|---|---|---|---|---|---|---|
+| **pilot** | `specs/pilot.json` | 40 entities × 36 periods | real | `regenerate.sh` (normal flow) | **~2:02**, peak RSS ~215 MB | `out/pilot.{jsonl,csv}` — **committed, byte-pinned** |
+| **showcase** | `specs/showcase.json` | 500 entities × 365 periods | real | `regenerate-showcase.sh` (**out-of-band**, human/CI) | **hours** (raised heap) | `out/showcase.{jsonl,csv}` — pinned once produced |
+
+Both drive the **same closed economy** (below), so the pilot is the showcase in miniature: the CI guard pins
+the trend numbers at a small scale, and the showcase makes the year-long statement at full scale. The pilot's
+outputs are **deterministic** (seeded) and **byte-identical** run to run — `regenerate.sh` reproduces the
+committed `out/pilot.*` exactly. (A run's wall-clock varies, but the JSONL/CSV carry only outcome metrics, so
+their bytes do not.)
+
+## The economy (both configs)
+
+A minimal **closed supply-chain ring**, adapted from the starting profiles in
+[`../../profiles/`](../../profiles/) (same `EntityProperties` fields — income / spend / credit / clearing)
+distilled into four ring profiles plus a hub:
+
+- Money flows in a cycle: **household → shop → distributor → firm → household** (wages close the loop). Each
+  ring profile `take`s from the profile it pays and `give`s to the profile that pays it, so every edge has
+  demand on both sides and the generator wires it; the resulting money digraph is a single cycle, so the mix's
+  **flow closure is clean** (`report.flowClosure.closes === true`, no draining profiles — the generation report
+  rides on every period record, so this is checkable from the artifact alone). A closed economy is the point:
+  it does **not** trivially drain to all-settled-outside.
+- A small **hub** (`both`-partners everyone) shortens discovery routes and gives circular (clearing) lifts
+  somewhere to rotate.
+- **Credit limits are fixed integers** (household 40, shop 50, distributor 60, firm 80, hub 300). This is
+  deliberate: `isPinnedAtCapacity` / `strandedCapacity` key off a directed capacity hitting **exactly 0**
+  (`balance === a credit limit`), and payment balances are integers — so with the **float** credit limits the
+  realistic `profiles/` draw, a tally never pins exactly and `capacityStranded` / `talliesClogged` read ~0
+  regardless of the economy. Integer limits let the stranding / clearing-recovery / clog machinery actually
+  fire, so the pilot exercises the *entire* measurement surface. (See the tripwire note at
+  `src/sim/trading-metrics.ts` — a run over a float-limit population reads near-zero stranded/clogged.)
+- A small **bad-actor** injection: `consensus.refuserFraction: 0.05` (two refusers at 40 entities) — a refuser
+  on a taken route signs no-promise, voiding that lift — so the bad-actor-over-time trend is non-trivial.
+
+The pilot uses `callDue.periods: 8` (so debt actually gets called within 36 periods); the showcase uses the
+developer's default `callDue.periods: 30` over its ~365.
+
+## Regenerating
+
+```
+./regenerate.sh                                                  # the pilot — ~2 min, writes out/pilot.{jsonl,csv}
+NODE_OPTIONS=--max-old-space-size=12288 ./regenerate-showcase.sh  # the showcase — HOURS, out-of-band only
+```
+
+`regenerate.sh` rebuilds tallysim and runs `cli/trade.js` over the pilot spec, streaming one progress line per
+period to stderr (so a long run never goes silent), and reproduces the committed `out/pilot.*` **byte-identically**.
+`regenerate-showcase.sh` is the out-of-band (human/CI) year-long run; do **not** run it inside an agent ticket.
+
+## Finding
+
+Recorded in [`../../docs/design.md`](../../docs/design.md) § Trading run → *The trading-year experiment*. In
+short, from the committed pilot (36 periods, 2,073 payments): the closed ring sustains a **63 % commit rate**
+and **69 % success-given-route** while capacity-in-use climbs and ~26 % of payments **settle outside** as
+tallies fill; self-clearing **recovers 880 units** of stranded capacity across the run and **28 debts** (1,194
+units) are **called due** — both *counted* outcomes, not failures. Bad-actor loss is attributable (failed
+payments bucket by hop-distance from the two refusers), and the handful of distance-2+ failures are **not value
+losses** (the lift voids atomically) but one-shot route give-ups under the driver's no-retry policy. The
+showcase is expected to show the same shape sustained over a full year at 500 entities — with the
+clearing-loop DFS cost (`buildCircularOutcome`) the likely binding term at that scale.

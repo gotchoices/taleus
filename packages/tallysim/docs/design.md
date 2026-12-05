@@ -2001,6 +2001,48 @@ progress line per period to stderr; a 0-period run (allowed — an empty, well-f
 alone and a header-only CSV. Output is byte-identical run to run for a fixed scenario + seed — the determinism
 floor the year-long experiment relies on.
 
+### The trading-year experiment
+
+`experiments/trading-year/` is the tier's checked-in trading result, the long-run counterpart to the oracle
+tier's § *First experiment* and the discovery tier's § *Found vs. oracle*. It asks the headline trading
+question — **over a long stretch of simulated time, how well does a credit network keep payments flowing?** —
+and reports the full time series: payment success and success-*given-route*, capacity **in use** vs
+**stranded**, self-**clearing** vs debt **called due**, balances **by profile**, **clogs**, and **bad actors**
+over time.
+
+Because a whole real-entity trading **year** at the developer's defaults (500 entities × ~365 periods) runs for
+**hours** — the real engine's tens-of-ms-per-committed-payment cost (§ *Scale*) times the hundreds of thousands
+of payments a year dispatches — it is **not agent-runnable** and ships as **two configs of one closed economy**,
+mirroring how the tier splits agent-runnable sweeps from out-of-band scale runs:
+
+- **The pilot** (committed, byte-pinned, `regenerate.sh`) — a **40-entity × 36-period** real-entity run of a
+  minimal **closed supply-chain ring** (household → shop → distributor → firm → household, plus a hub), clean
+  flow closure, fixed **integer** credit limits (so the exact-pin stranding/clog metrics actually fire — see
+  the `strandedCapacity` NOTE on why float-limit populations read ~0), and two injected refusers. It
+  regenerates **byte-identically** in **~2 minutes** (peak RSS ~215 MB) and is the CI guard that pins the trend
+  numbers.
+- **The showcase** (out-of-band human/CI, `regenerate-showcase.sh`) — the **same economy** at the developer's
+  full defaults (500 entities, ~365 periods, relay margin 0.1 %, call-due 80 % / 30 periods), documented with a
+  raised heap and an hours-scale wall-clock. Its outputs are byte-pinnable once produced.
+
+**What the pilot shows** (36 periods, 2,073 payments): the closed ring sustains a **63 % commit rate** and a
+**69 % success-given-route** rate (one-off payments the period-start oracle said *had* a route) while capacity
+in use climbs from ~240 to ~1,140 and roughly **26 % of payments settle outside** as tallies fill — a counted
+outcome (transacted by other means), the honest frame, never a failure. Self-clearing is the desired path and
+the run measures how much to expect: **213 of 576** clearing attempts commit (288 find **no loop** on the
+sparse ring, 75 are **refused** by a voter majority seeded from the two bad actors), **recovering 880 units** of
+stranded capacity; and **28 debts** (1,194 units) are **called due and settled outside** over the run — again
+counted, not failed. Balances settle coherently by profile along the ring. Bad-actor loss stays **attributable**:
+failed payments bucket by hop-distance from the nearest refuser, and the distance-2+ failures are **not value
+losses** (an atomic void moves nothing) but one-shot route give-ups under the driver's no-retry `classify`
+policy — they would shrink under a retry ladder. **Stranded and clogged are the sensitive metrics**: the pilot's
+integer limits let stranding rise to ~320 at period end, but `talliesClogged` stays 0 (no tally is pinned at
+*every* period end — clearing and call-due keep rotating), and a run over a float-limit population would read
+~0 for both (the exactness tripwire). The showcase is expected to show the same shape sustained across a full
+year at 500 entities, with the clearing-loop DFS (`buildCircularOutcome`, exponential on dense graphs) the
+likely binding cost at that scale — a finding to record there, with a pointer to the protocol-found-loop work
+(`feat-tallysim-clearing-trace`), not a reason to change the driver.
+
 ## Trace & replay format
 
 A simulation run can be recorded to a **versioned, newline-delimited JSON (NDJSON)** trace file — one that

@@ -202,6 +202,12 @@ export interface TradingPeriodRecord {
  * entity pay ANY partner, pinning tallies in both orientations, so the clearing tier made it symmetric — the
  * direction-awareness the original NOTE here anticipated.)
  */
+// NOTE: "pinned" is exact — a directed capacity hitting precisely 0 (balance === a credit limit). Payment
+// balances are integers, but the realistic `profiles/` draw credit limits as FLOATS (drawRange, no rounding),
+// so a float-limit population's tallies never pin exactly and strandedCapacity / isPinnedAtCapacity / the
+// clog count all read ~0 regardless of how loaded the economy is. If a future question needs stranding
+// measured over a float-limit population, give this an integer-rounding or small-epsilon tolerance; the
+// experiments that exercise this path (experiments/trading-year/) use fixed INTEGER limits on purpose.
 export function strandedCapacity(state: BalanceState): number {
 	const spend = capFoilToStock(state)
 	const reverse = capStockToFoil(state)
