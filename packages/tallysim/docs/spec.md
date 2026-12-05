@@ -47,10 +47,11 @@ An entity is a set of property values: a number for how much of each property it
 | income | how much it earns per period |
 | income pattern | steady (salary, pension) or lumpy (sales, contracts); and the period |
 | spending | how much it spends per period, and on what profiles |
+| repeat share | share of its spending that goes to the same payees each time (its tally partners, like a regular store) rather than to a different payee each time (like one-off marketplace sellers, usually reached by a lift) |
 | payment size | typical size of one payment, and its spread |
 | saving | share of income it holds back |
 | timing | spends before earning (runs on credit) or earns before spending (runs on debit) |
-| clearing | whether it joins circular lifts, and the margin it asks to relay |
+| clearing | when it starts a circular lift of its own (it holds value on one tally it would rather have on another), whether it joins others' lifts, and the margin it asks to relay |
 | availability | share of the time it is online, and its pattern (always-on agent, daytime, rarely) |
 | voter role | whether it votes on its own lifts, whom it nominates, whether others nominate it |
 | protocol settings | limits, deadlines, voter sets it accepts |
@@ -90,7 +91,8 @@ A plain synthetic network (line, ring, grid, random, scale-free, with uniform pr
 
 - **Payments.** "A pays B amount X", as a linear lift; or a circular (clearing) lift through A. Started by the simulator on A's behalf; A's own software chooses the route.
 - **Trading.** In a long run each entity earns, spends, saves and joins clearing by its property values, period after period. Balances build up and drain, and the network is tested in the states it actually reaches, not only fresh.
-- **Clearing.** Entities that join clearing periodically look for circular lifts that free up stuck capacity. Measuring how much clearing restores is one of the trend questions.
+- **Clearing.** There is no global clearing policy. Any entity may start a circular lift when it holds value on one tally it would rather have on another; each entity's own clearing values decide when. Everyone on the loop earns a small relay margin, so entities join a lift that looks viable. Well-known entities may get theirs accepted more easily, since others readily accept the voters they propose. Measuring how much the network clears itself is one of the trend questions.
+- **Settling outside the network.** A debt does not linger just because no lift can clear it: under its tally's terms the creditor can call it due and be paid by other means (money, goods, services). The network is useful without clearing to zero; the simulator counts such settlements rather than treating them as failure.
 
 ## Bad actors
 
@@ -116,8 +118,9 @@ The protocol's goal (tallynet design, principle 5) is that a bad actor hurts its
 
 The world runs for a long simulated time: weeks to years of trading. It runs as fast as the machine allows, with a progress readout. The output is trends over time:
 
-- payment success rate, and success given a route existed;
+- payment success rate, and success given a route existed (a payment with no route is paid outside the network, and counted as such);
 - capacity in use, capacity stranded on the wrong side, and how much clearing recovers;
+- how much debt the network clears itself, and how much is called due and settled outside it;
 - balances by profile;
 - where the network clogs (tallies that are always full);
 - the effect of bad actors over time.

@@ -11,4 +11,34 @@ Needs a brainstorm with the developer before planning: which agent behaviours ma
 
 Candidate metrics: lift success rate over time, fraction of trade demand met, credit stuck with no usable capacity, share of debt cleared by circular lifts, how these vary with network growth.
 
+## Brainstorm outcome (2026-12-04)
+
+Settled with the developer (the spec's § Population, § Activity and § Running: long run now say this):
+
+- **Headline question.** Over a simulated year of a profile-based economy: what share of payments succeed,
+  how much capacity is stranded on the wrong side, and how much the network clears itself. Keep the frame
+  honest: an unclearable debt is not dead — under its tally's terms the creditor can call it due and be paid
+  by other means. So "settled outside the network" is a counted outcome, not a failure; self-clearing is the
+  desired path, and the run measures how much of it to expect.
+- **Who gets paid.** Repeat payees are usually tally partners (a regular store: direct tally payment, no
+  search); one-off payees are a different party each time (marketplace sellers: usually a linear lift). A
+  per-profile `repeat share` property sets the split.
+- **Clearing is local.** No global policy. Any entity may start a circular lift when it holds value on one
+  tally it would rather have on another; its own clearing properties (prior art: MyCHIPs' per-tally trading
+  variables target / bound / reward / clutch) decide when. Everyone on the loop earns a small relay margin
+  and joins if the lift looks viable; well-known entities get lifts accepted more easily because others
+  accept the voters they propose.
+- **Entity tier.** Run on whatever the CPU budget allows: real entities by default, fast entities for very
+  large runs (freeze → micro for real-entity close study).
+- **Static graph.** No tally opening/closing during a run for now; an evolving graph is a later feature.
+- **"Failed".** A lift fails only when a voter majority refuses in the final phase — rare, provable,
+  attributable. "No route found" is not a failed lift: the payment is settled outside the network (counted).
+  A long partition leaves chits provisional until contact returns. Each entity applies its own policy
+  (retry, smaller amount, pay by other means); no global rule.
+- **One unit of account** in the simulator for now; several later (`feat-tallysim-multi-denomination`).
+- **Profiles.** Start from a reasonable guess (informed by `sim-agent.md`); revisit if run outcomes look off.
+
+Still to settle in planning: the default relay margin; when a creditor calls a debt due (a per-entity term,
+e.g. after N periods over a threshold); the period length (a day?) and run length.
+
 Plugs into the "step the economy" seam left in `tallysim-runner` (the tail of the tallysim network-model tier).
