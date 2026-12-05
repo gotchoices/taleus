@@ -214,7 +214,8 @@ export interface ReplayControls {
  * Supplies the link-nonce paths of a session's found plans, best-first. The live-run source implements this from
  * the originator's `QueryOutcome.plans[i].path` (`live/service-session.ts`); the loaded-trace source implements
  * it from the recorded `plan-found` events (`replay/trace-route-source.ts`'s `createTraceRouteSource`); a test
- * can hand one in. When absent, the panel shows markers only (see the module header).
+ * can hand one in. When absent, step 3 falls back to the collapsed found-count line (no drawable routes, no
+ * isolate) — both the live run and a loaded trace always carry one in practice.
  */
 export interface ReplayRouteSource {
 	routesForSession(sessionCode: string): readonly RouteInput[] | undefined

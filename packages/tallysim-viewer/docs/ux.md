@@ -213,7 +213,7 @@ In a **recorded** run the payment is already chosen, so it is not a numbered ste
 - One row per found path: letter, hop count, capacity, voters (ids), and what the payer's own software would choose (marked "payer's choice", preselected).
 - Hover a row: the path previews on the graph. Select a row: the path takes the accent colour, everything else dims, the view fits to it, and voters take their dashed ring. Off-path voters are drawn where they sit, joined by a dotted line to the entity that nominated them; if the data does not place them, the row says "+2 off-path voters" instead.
 - Primary button: **Proceed with A**.
-- Recorded run: only the path that was taken has an exact shape in the file. Other found paths show as "2 other paths were found (shape not recorded)". This goes away when traces carry found-path shapes.
+- Recorded run: every found route is listed as a clickable row (letter + hop count), reconstructed from the trace's recorded found-path shapes; the chosen (settled) route is marked "· chosen". Selecting the chosen row isolates the settled route from the header; selecting any other row isolates that discovery route — one selection at a time. The collapsed summary reads a truthful count ("3 routes found"). (Capacity and voter ids per row are the live run's richer view; a recorded row shows letter + hops.)
 
 ### Step 4: Settle
 

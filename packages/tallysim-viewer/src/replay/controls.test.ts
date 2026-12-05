@@ -413,4 +413,25 @@ describe('step-3 found-routes list (loaded consensus trace)', () => {
 		expect([...(overlay?.nodes.keys() ?? [])].sort()).toEqual(['0', '2', '3'])
 		expect(routeRows(host)[1].classList.contains('tsv-replay-route-active')).toBe(true)
 	})
+
+	it('single-selection: selecting the chosen row clears a discovery row selection (and vice versa)', () => {
+		const { host } = mountDiamond()
+		routeRows(host)[0].click() // isolate the discovery row A
+		expect(routeRows(host)[0].classList.contains('tsv-replay-route-active')).toBe(true)
+		routeRows(host)[1].click() // now isolate the chosen (lift) row B — A must drop
+		expect(routeRows(host)[1].classList.contains('tsv-replay-route-active')).toBe(true)
+		expect(routeRows(host)[0].classList.contains('tsv-replay-route-active')).toBe(false)
+		routeRows(host)[0].click() // back to A — B (lift) must drop
+		expect(routeRows(host)[0].classList.contains('tsv-replay-route-active')).toBe(true)
+		expect(routeRows(host)[1].classList.contains('tsv-replay-route-active')).toBe(false)
+	})
+
+	it('clicking the active row again clears the isolate (toggle off)', () => {
+		const { host, latestOverlay } = mountDiamond()
+		routeRows(host)[0].click() // isolate discovery row A
+		expect(latestOverlay()?.dim).toBeDefined()
+		routeRows(host)[0].click() // second click clears
+		expect(latestOverlay()?.dim).toBeUndefined()
+		expect(routeRows(host)[0].classList.contains('tsv-replay-route-active')).toBe(false)
+	})
 })
