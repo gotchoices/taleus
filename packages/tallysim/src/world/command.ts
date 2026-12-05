@@ -17,6 +17,8 @@
 import type { TraceEvent } from 'tallynet'
 import type { CapacityDistribution } from '../distributions.js'
 import type { SerializedNetwork } from '../model.js'
+import type { GenerationReport } from '../population/generate.js'
+import type { Population, Profile } from '../population/model.js'
 import type { PlanSummary } from './plans.js'
 import type { PaymentAnswer, QueryAnswer } from './state-query.js'
 
@@ -55,13 +57,19 @@ export type FaultTarget = { entity: number } | { tally: number }
  * → `proceed` → `query` / `step` / `run` / `save`.
  */
 export type Command =
-	// setup — a generator recipe, or an already-serialised network (path resolution is the host's job, 8.23).
+	// setup — a generator recipe, a profile-aware population recipe, or an already-serialised network (path
+	// resolution is the host's job, 8.23; a population recipe's filename → Population and profile-name → Profile
+	// resolution is likewise the host's job, done before this command is built — see `tallysim-server`'s
+	// `setup-file.ts`). The population variant carries the resolved `profiles` inline (keyed by name), so the core
+	// needs no further disk access; it installs the plain `network` the profiled generator produces (the per-entity
+	// property table rides alongside via `materializeProfiledNetwork`, read by the trading run, not this command).
 	// `entity` names the participant implementation this setup runs on — `'real'` (the taleus-core-backed entity,
 	// which can answer bad-actor faults) or `'fast'` (the stand-in for large networks, which refuses them). Omitted
 	// ⇒ the World's constructor default. It is pure setup state (not a network-generation input), so it rides the
 	// setup command rather than `NetworkSource`, and is stamped into the saved trace header so a replay / Run-it-live
 	// rebuilds the same kind. See `docs/spec.md` § Control and `sim/entity.ts` (`resolveEntity`).
 	| { cmd: 'generate'; generator: string; params: Record<string, number>; capacity: CapacityDistribution; seed: number; entity?: 'real' | 'fast' }
+	| { cmd: 'generate'; population: Population; profiles: Record<string, Profile>; seed: number; entity?: 'real' | 'fast' }
 	| { cmd: 'load'; network: SerializedNetwork; entity?: 'real' | 'fast' }
 	// start one payment attempt (one at a time — a fresh startPayment/generate discards the prior attempt).
 	| { cmd: 'startPayment'; from: number; to: number; amount: number; depth: number; shape?: 'linear' | 'circular' }
@@ -92,8 +100,13 @@ export interface CommandResult {
 	cmd: Command['cmd']
 	/** Present iff `!ok`: a plain-language reason. */
 	error?: string
-	/** `generate` / `load`: the materialised network's size. */
-	setup?: { entityCount: number; tallyCount: number }
+	/**
+	 * `generate` / `load`: the materialised network's size. For a **population** `generate`, it also carries the
+	 * profiled generator's {@link GenerationReport} — the wiring shortfalls and flow-closure verdict — so a human
+	 * sees "mix does not close: …" with the setup acknowledgement rather than silently. The other two setup forms
+	 * (generator recipe, serialised `load`) carry no profiles, so `report` is absent for them.
+	 */
+	setup?: { entityCount: number; tallyCount: number; report?: GenerationReport }
 	/** `discover`: whether a route was found and how many plans. */
 	discovered?: { found: boolean; planCount: number }
 	/** `listPlans`: one summary per found plan, in discovery order. */

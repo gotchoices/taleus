@@ -21,6 +21,7 @@
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+import type { CommandResult } from 'tallysim'
 import { parseServerArgs, USAGE } from './cli-args.js'
 import { buildMcpServer } from './mcp-server.js'
 import { resolveWithinRoot } from './paths.js'
@@ -41,7 +42,8 @@ async function main(): Promise<void> {
 	const host = new WorldHost({ root, outDir, versions: packageVersions() })
 	if (args.setupPath !== undefined) {
 		// Fail-fast at boot: a bad setup file throws here (before any client attaches) with a clear message.
-		await host.setupFromFile(args.setupPath)
+		const result = await host.setupFromFile(args.setupPath)
+		reportSetupHealth(result)
 	}
 	// Open the websocket transport first (if requested) so a taken port fails fast at boot with a clear message,
 	// before the MCP stdio transport attaches. Omitting --ws-port keeps the byte-for-byte MCP-only behaviour.
@@ -77,6 +79,28 @@ async function main(): Promise<void> {
 		server.server.onclose = (): void => {
 			void wsHandle.close()
 		}
+	}
+}
+
+/**
+ * Write the profiled generator's health report (a population `--setup`) to **stderr** — stdout is the MCP
+ * channel, so a diagnostic must never go there. A population whose preferences could not all be wired, or whose
+ * money flows do not close into a circle, is still a valid, loadable world (the generator proceeds and reports),
+ * so this is a *notice*, not a failure: a human running the server sees "mix does not close: …" without it
+ * blocking boot. The other setup shapes carry no report and print nothing. Surfacing the report into a live
+ * event stream / metrics is the trading run's concern; this exposes it, it does not swallow it.
+ */
+function reportSetupHealth(result: CommandResult): void {
+	const report = result.setup?.report
+	if (report === undefined) {
+		return
+	}
+	if (report.unmetPreferences.length > 0) {
+		const lines = report.unmetPreferences.map((p) => `  ${p.profile} → ${p.withProfile} (${p.direction}): wired ${p.wired}/${p.requested}`)
+		process.stderr.write(`tallysim-server: population setup has unmet partner preferences:\n${lines.join('\n')}\n`)
+	}
+	if (!report.flowClosure.closes) {
+		process.stderr.write(`tallysim-server: population setup's money flows do not close: ${report.flowClosure.drainingProfiles.join(', ')} drain (no return path)\n`)
 	}
 }
 

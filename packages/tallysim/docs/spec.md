@@ -151,7 +151,7 @@ A generate or load also names the **participant model** the setup runs on: the r
 
 With no viewer attached the service runs **headless**; opening the viewer shows the run as it happens, whoever is driving. Agent and user may both send commands to the same world; the event log names who issued each one. If shared driving proves confusing, an explicit mode (local or remote) says who is in control.
 
-The simulation core stays platform-neutral; the service is a thin host around it (a Node package providing MCP and the viewer connection). The service reads setups, profiles and states from disk, so files may reference each other. The viewer can still open a saved output with no service, for replay only (samples, a public demo); anything live needs the service.
+The simulation core stays platform-neutral; the service is a thin host around it (a Node package providing MCP and the viewer connection). The service reads setups, profiles and states from disk, so files may reference each other: a setup may name a **population file** instead of a generator recipe, and the host resolves it — the population from `populations/`, each profile its mix names from `profiles/<name>.json`, every path confined to the configured root — validates it (§ Population), and refuses the setup with plain-language messages if it is invalid, before any world is built. A population whose flows do not close or whose preferences cannot all be wired still loads; the host reports it rather than failing. The viewer can still open a saved output with no service, for replay only (samples, a public demo); anything live needs the service.
 
 ## Saving and replay
 

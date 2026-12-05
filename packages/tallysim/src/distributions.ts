@@ -38,6 +38,33 @@ export type CapacityDistribution =
 	| { kind: 'uniform'; min: number; max: number; randomizeBalance?: boolean }
 	| { kind: 'lognormal'; mu: number; sigma: number; randomizeBalance?: boolean }
 
+/**
+ * Type-preserving clone of a capacity distribution, so a vary path may target a leaf (e.g.
+ * `network.capacity.limit`) without mutating the base scenario's distribution. One canonical copy of the
+ * per-kind field set (the sweep runners and {@link import('./scenario.js').cloneNetworkSource} all call this
+ * rather than re-spelling it).
+ */
+export function cloneCapacity(cap: CapacityDistribution): CapacityDistribution {
+	switch (cap.kind) {
+		case 'unlimited': {
+			return { kind: 'unlimited' }
+		}
+		case 'constant': {
+			return cap.balance !== undefined ? { kind: 'constant', limit: cap.limit, balance: cap.balance } : { kind: 'constant', limit: cap.limit }
+		}
+		case 'uniform': {
+			return cap.randomizeBalance !== undefined
+				? { kind: 'uniform', min: cap.min, max: cap.max, randomizeBalance: cap.randomizeBalance }
+				: { kind: 'uniform', min: cap.min, max: cap.max }
+		}
+		case 'lognormal': {
+			return cap.randomizeBalance !== undefined
+				? { kind: 'lognormal', mu: cap.mu, sigma: cap.sigma, randomizeBalance: cap.randomizeBalance }
+				: { kind: 'lognormal', mu: cap.mu, sigma: cap.sigma }
+		}
+	}
+}
+
 /** An integer in `[min, max]` (both inclusive), drawn uniformly. */
 export function uniformInt(min: number, max: number, rng: SeededRandom): number {
 	if (!Number.isInteger(min) || !Number.isInteger(max)) {

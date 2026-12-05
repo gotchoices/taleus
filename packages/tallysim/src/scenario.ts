@@ -14,23 +14,85 @@
 
 import type { ConsensusMethod } from 'tallynet'
 import type { SeededRandom } from 'tallynet/testing'
-import type { CapacityDistribution } from './distributions.js'
+import { type CapacityDistribution, cloneCapacity } from './distributions.js'
 import type { Network } from './model.js'
+import type { Population, Profile } from './population/model.js'
 import type { ConditionsSpec } from './sim/conditions.js'
 import { highestDegreeEntity, wellKnownEntities } from './sim/well-known.js'
 
 /**
- * Where a scenario's network comes from. **Either** a generator recipe (id + numeric structural params +
- * capacity distribution + seed — the runner materialises it) **or** an already-materialised {@link Network}.
- * Both are valid inputs (the parent plan's "store either; runner materialises" decision).
+ * Where a scenario's network comes from. One of three variants:
+ *
+ * - a **generator recipe** (id + numeric structural params + capacity distribution + seed — the runner
+ *   materialises it);
+ * - an already-**materialised** {@link Network};
+ * - a profile-aware **population recipe** — an inline {@link Population} plus the {@link Profile} definitions
+ *   its mix names, resolved into a `profiles` map, and a seed. The profiled generator
+ *   (`generateProfiledNetwork`) materialises it into a network plus a per-entity property table.
+ *
+ * All three are valid inputs (the parent plan's "store either; runner materialises" decision, extended to
+ * populations).
  *
  * The generator variant carries its {@link CapacityDistribution} explicitly: the generators need it and it
  * is not a plain number, so it cannot live inside the numeric `params` map (an extension of the ticket's
  * original sketch, which omitted it).
+ *
+ * **The population variant is self-contained** — it carries the resolved {@link Profile} definitions inline
+ * (keyed by profile name), not a filename. The core is platform-neutral and never touches disk: resolving a
+ * population **filename** to a `Population` and the mix's **profile names** to `Profile` definitions is the
+ * **host's** job (`tallysim-server`'s `setup-file.ts`, exactly as it already resolves a generator recipe),
+ * which validates and attaches them before building this variant. Carrying the profiles inline (rather than a
+ * filename) is what lets a saved scenario round-trip through a trace header with no second file — it is plain
+ * JSON (a {@link Population} + a `Record<string, Profile>` + a number, no `Infinity`).
  */
 export type NetworkSource =
 	| { generator: string; params: Record<string, number>; capacity: CapacityDistribution; seed: number }
 	| { materialized: Network }
+	| { population: Population; profiles: Record<string, Profile>; seed: number }
+
+/**
+ * A clone of a {@link NetworkSource} deep enough that a sweep's `vary` leaves can be set without touching the
+ * base scenario. A **materialised** `Network` is kept **by reference** (not deep-cloned — it is large and vary
+ * paths for it must target `workload.*`); a **generator** recipe clones its `params` and `capacity`; a
+ * **population** recipe clones its `population` one level (so `network.population.*` leaves are isolated) and
+ * keeps the resolved `profiles` **by reference** (large, immutable, never a vary target). The one place this
+ * three-way clone lives, so the oracle / discovery / consensus sweep runners share it.
+ */
+export function cloneNetworkSource(source: NetworkSource): NetworkSource {
+	if ('materialized' in source) {
+		return { materialized: source.materialized }
+	}
+	if ('population' in source) {
+		return {
+			population: { size: source.population.size, mix: source.population.mix.map((entry) => ({ ...entry })) },
+			profiles: source.profiles,
+			seed: source.seed,
+		}
+	}
+	return {
+		generator: source.generator,
+		params: { ...source.params },
+		capacity: cloneCapacity(source.capacity),
+		seed: source.seed,
+	}
+}
+
+/**
+ * The provenance labels a sweep record carries for a {@link NetworkSource}: the `generator` id and a `capacity`
+ * label. A **generator** recipe reports its own id and its capacity distribution's `kind`; a **materialised**
+ * net has no distribution → `capacity: 'materialized'`; a **population** has no single distribution (limits come
+ * per-entity from profiles) → both labels are the materialised network's `meta.generator` (`'profiled'`). The
+ * one place this mapping lives, so every sweep runner labels a source the same way.
+ */
+export function networkSourceLabels(source: NetworkSource, network: Network): { generator: string; capacity: string } {
+	if ('materialized' in source) {
+		return { generator: network.meta.generator, capacity: 'materialized' }
+	}
+	if ('population' in source) {
+		return { generator: network.meta.generator, capacity: network.meta.generator }
+	}
+	return { generator: source.generator, capacity: source.capacity.kind }
+}
 
 /** How amounts are drawn for a workload's queries. `constant` → always `value`; `uniform` → `[min, max]`. */
 export interface AmountSpec {

@@ -240,12 +240,19 @@ export class WorldHost {
 
 	/**
 	 * Install the startup `--setup <path>` world (host-initiated ⇒ issuer `'cli'`). Reads the file (confined to
-	 * the root), classifies it ({@link setupCommandFromJson}), and dispatches the one install command. Throws on
-	 * a bad path / unreadable file / unrecognised shape, so the server fails fast at boot with a clear message.
+	 * the root), classifies it ({@link setupCommandFromJson}), and dispatches the one install command. A population
+	 * recipe additionally reads its `populations/` + `profiles/` files through the injected {@link readJson} (all
+	 * confined to the root) and is validated before any world is built. Throws on a bad path / unreadable file /
+	 * unrecognised shape / invalid population, so the server fails fast at boot with a clear message.
 	 */
 	async setupFromFile(path: string): Promise<CommandResult> {
 		const abs = resolveWithinRoot(this.options.root, path)
-		const command = setupCommandFromJson(JSON.parse(readFileSync(abs, 'utf8')))
+		const command = setupCommandFromJson(this.readJson(abs), { root: this.options.root, readJson: (p) => this.readJson(p) })
 		return this.dispatch(command, 'cli')
+	}
+
+	/** Read and JSON-parse a file at an already-root-confined absolute path (the population resolver's disk access). */
+	private readJson(absPath: string): unknown {
+		return JSON.parse(readFileSync(absPath, 'utf8'))
 	}
 }

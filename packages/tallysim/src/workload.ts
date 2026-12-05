@@ -25,11 +25,15 @@ import {
 	type UniformParams,
 } from './generators/index.js'
 import type { Network } from './model.js'
+import { generateProfiledNetwork, type ProfiledNetwork } from './population/generate.js'
 import type { AmountSpec, NetworkSource } from './scenario.js'
 
 /**
  * Materialise a network from a resolved {@link NetworkSource}. The generator variant offsets its seed by the
- * run seed and draws from a fresh {@link SeededRandom}; the materialised variant is returned as-is.
+ * run seed and draws from a fresh {@link SeededRandom}; the materialised variant is returned as-is; the
+ * population variant runs the profiled generator and returns **only its `.network`** (the oracle / discovery /
+ * consensus tiers want a plain {@link Network} — they ignore the economy; the trading-run driver reads the
+ * property table through {@link materializeProfiledNetwork} instead).
  */
 export function materializeNetwork(source: NetworkSource, runSeed: number): Network {
 	if ('materialized' in source) {
@@ -37,6 +41,12 @@ export function materializeNetwork(source: NetworkSource, runSeed: number): Netw
 		// A future trading model that mutates balances must clone per run, or cells would contaminate each
 		// other. Cloning here now would needlessly copy a large network every run, so it is deferred.
 		return source.materialized
+	}
+	if ('population' in source) {
+		// Same `source.seed + runSeed` offset as the generator branch (applied inside materializeProfiledNetwork),
+		// so a sweep over seeds reproduces byte-for-byte. Drop the property table + report here — the oracle path
+		// never wants them.
+		return materializeProfiledNetwork(source, runSeed).network
 	}
 	const networkSeed = source.seed + runSeed
 	const rng = new SeededRandom(networkSeed)
@@ -58,6 +68,29 @@ export function materializeNetwork(source: NetworkSource, runSeed: number): Netw
 			throw new Error(`runner: unknown generator "${source.generator}"`)
 		}
 	}
+}
+
+/**
+ * Materialise the **full** {@link ProfiledNetwork} — network **plus** the per-entity property table and the
+ * generation report — for a `population` {@link NetworkSource}. This is the stable seam the trading-run driver
+ * reads to get the per-entity economic properties; {@link materializeNetwork} deliberately drops `properties`
+ * for the oracle path, so a caller that needs the table calls this instead.
+ *
+ * Applies the same `source.seed + runSeed` offset discipline as the generator variant, so a sweep over run
+ * seeds reproduces byte-for-byte. The resolved {@link Profile} definitions ride inside the source (the host
+ * attaches them — see {@link NetworkSource}), so this does no disk access and needs no second argument. Throws
+ * for the other two {@link NetworkSource} variants: they carry no profiles, so there is no property table to
+ * build.
+ */
+export function materializeProfiledNetwork(source: NetworkSource, runSeed: number): ProfiledNetwork {
+	if (!('population' in source)) {
+		throw new Error(
+			'materializeProfiledNetwork: this network source is not a population recipe, so it carries no profiles ' +
+				'(only a `{ population, profiles, seed }` source has a per-entity property table)',
+		)
+	}
+	const profiles = new Map(Object.entries(source.profiles))
+	return generateProfiledNetwork(source.population, profiles, source.seed + runSeed)
 }
 
 /**

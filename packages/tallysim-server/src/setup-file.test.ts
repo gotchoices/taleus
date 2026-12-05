@@ -6,8 +6,8 @@
  * end-to-end in `e2e-spawn.test.ts`.
  */
 
-import type { SerializedNetwork } from 'tallysim'
-import { setupCommandFromJson } from './setup-file.js'
+import type { Population, Profile, SerializedNetwork } from 'tallysim'
+import { type PopulationResolve, setupCommandFromJson } from './setup-file.js'
 
 /** A minimal well-formed serialised network (one square tally). */
 function serializedNetwork(): SerializedNetwork {
@@ -56,5 +56,81 @@ describe('setupCommandFromJson', () => {
 
 	it('rejects an unrecognised shape (no network, no recipe marker)', () => {
 		expect(() => setupCommandFromJson({ foo: 1 })).toThrow(/unrecognised setup file/)
+	})
+})
+
+describe('setupCommandFromJson — population recipe', () => {
+	const ROOT = '/root'
+
+	/** A minimal valid profile: fixed credit limits and one `both` partner preference. */
+	function profile(name: string, withProfile: string): Profile {
+		return {
+			name,
+			properties: { creditGiven: { min: 100, max: 100 }, creditTaken: { min: 100, max: 100 } },
+			partners: [{ withProfile, count: { min: 1, max: 1 }, direction: 'both' }],
+		}
+	}
+
+	/** A two-profile closed mix summing to 1. */
+	function population(): Population {
+		return { size: 6, mix: [{ profile: 'a', share: 0.5 }, { profile: 'b', share: 0.5 }] }
+	}
+
+	/** A fixture resolver reading from a map keyed by the absolute paths `resolveWithinRoot('/root', …)` produces. */
+	function resolver(files: Record<string, unknown>): PopulationResolve {
+		return {
+			root: ROOT,
+			readJson: (abs) => {
+				if (!(abs in files)) {
+					throw new Error(`ENOENT: ${abs}`)
+				}
+				return files[abs]
+			},
+		}
+	}
+
+	/** The on-disk layout the host reads profiles (and, optionally, the population) from. */
+	function profileFiles(): Record<string, unknown> {
+		return { '/root/profiles/a.json': profile('a', 'b'), '/root/profiles/b.json': profile('b', 'a') }
+	}
+
+	it('maps a bare inline population recipe to a self-contained population generate command', () => {
+		const command = setupCommandFromJson({ population: population(), seed: 3 }, resolver(profileFiles()))
+		expect(command.cmd).toBe('generate')
+		expect(command).toMatchObject({ cmd: 'generate', seed: 3 })
+		expect('population' in command && command.population.size).toBe(6)
+		// The resolved profiles are attached inline (as a Record), so the core needs no further disk access.
+		expect('profiles' in command && Object.keys(command.profiles as object).sort()).toEqual(['a', 'b'])
+	})
+
+	it('resolves a population given as a filename from the populations/ directory', () => {
+		const files = { ...profileFiles(), '/root/populations/main.json': population() }
+		const command = setupCommandFromJson({ population: 'main.json', seed: 1 }, resolver(files))
+		expect('population' in command && command.population.size).toBe(6)
+	})
+
+	it('maps a scenario whose network is a population recipe to a population generate command', () => {
+		const command = setupCommandFromJson({ network: { population: population(), seed: 2 }, workload: {} }, resolver(profileFiles()))
+		expect('population' in command && command.seed).toBe(2)
+	})
+
+	it('refuses a population referencing a missing profile file, naming the resolved path', () => {
+		// Only profile `a` exists on disk; the mix also names `b`.
+		const files = { '/root/profiles/a.json': profile('a', 'b') }
+		expect(() => setupCommandFromJson({ population: population(), seed: 0 }, resolver(files))).toThrow(/profile "b".*\/root\/profiles\/b\.json/s)
+	})
+
+	it('refuses an invalid population (shares do not sum to ~1) with the validator sentence', () => {
+		const bad: Population = { size: 6, mix: [{ profile: 'a', share: 0.3 }, { profile: 'b', share: 0.3 }] }
+		expect(() => setupCommandFromJson({ population: bad, seed: 0 }, resolver(profileFiles()))).toThrow(/shares sum to/)
+	})
+
+	it('refuses a profile name that escapes the root (path traversal)', () => {
+		const escaping: Population = { size: 4, mix: [{ profile: '../../etc/passwd', share: 1 }] }
+		expect(() => setupCommandFromJson({ population: escaping, seed: 0 }, resolver({}))).toThrow(/escapes the configured root/)
+	})
+
+	it('needs a numeric seed', () => {
+		expect(() => setupCommandFromJson({ population: population() }, resolver(profileFiles()))).toThrow(/numeric `seed`/)
 	})
 })

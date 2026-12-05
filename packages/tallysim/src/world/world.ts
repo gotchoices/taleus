@@ -52,7 +52,8 @@ import { buildTraceHeader, liftMemberKeys, makeNetworkSnapshot, type TraceLiftEn
 import { analyzeLift } from '../sim/consensus-metrics.js'
 import { analyzeQuery } from '../sim/protocol-metrics.js'
 import { makeTraceWriter } from '../sim/trace-writer.js'
-import { materializeNetwork } from '../workload.js'
+import type { GenerationReport } from '../population/generate.js'
+import { materializeNetwork, materializeProfiledNetwork } from '../workload.js'
 import { capabilitiesForFaults, scenarioRefusal } from './capability.js'
 import type { Command, CommandLogEntry, CommandResult, FaultKind, FaultTarget, Issuer, WorldSnapshot } from './command.js'
 import { type Fault, type FaultWiring, installFaults, isTallyTargetedKind, mergeFaultWiring } from './fault.js'
@@ -227,6 +228,14 @@ export class World {
 	private async run(command: Command): Promise<Partial<CommandResult>> {
 		switch (command.cmd) {
 			case 'generate': {
+				if ('population' in command) {
+					// A population recipe (host-resolved: `population` + the `profiles` its mix names, inline). Materialise
+					// the FULL profiled network so the generation report (shortfalls / flow closure) can ride the setup
+					// acknowledgement; install only its plain `.network` (the oracle path never sees the property table).
+					const source: NetworkSource = { population: command.population, profiles: command.profiles, seed: command.seed }
+					const profiled = materializeProfiledNetwork(source, RUN_SEED)
+					return this.setup(profiled.network, source, command.entity, profiled.report)
+				}
 				const source: NetworkSource = { generator: command.generator, params: command.params, capacity: command.capacity, seed: command.seed }
 				return this.setup(materializeNetwork(source, RUN_SEED), source, command.entity)
 			}
@@ -280,7 +289,7 @@ export class World {
 	 * `entity` is the command's explicit choice (`'real'`/`'fast'`) or `undefined` to fall back to the constructor
 	 * default; it is resolved into {@link setupEntity} BEFORE `resetStore` so the pre-discover store reads use it.
 	 */
-	private setup(network: Network, source: NetworkSource | undefined, entity: string | undefined): Partial<CommandResult> {
+	private setup(network: Network, source: NetworkSource | undefined, entity: string | undefined, report?: GenerationReport): Partial<CommandResult> {
 		this.setupEntity = entity ?? this.entityName
 		this.network = network
 		this.networkSource = source
@@ -289,7 +298,16 @@ export class World {
 		this.resetHistory()
 		this.resetAttempt()
 		this.resetStore()
-		return { setup: { entityCount: network.entityCount, tallyCount: network.tallies.length } }
+		const setup: { entityCount: number; tallyCount: number; report?: GenerationReport } = {
+			entityCount: network.entityCount,
+			tallyCount: network.tallies.length,
+		}
+		// Only a population `generate` has a report; the generator-recipe / `load` paths omit it, so their setup
+		// acknowledgement stays byte-identical to before this variant existed.
+		if (report !== undefined) {
+			setup.report = report
+		}
+		return { setup }
 	}
 
 	/**

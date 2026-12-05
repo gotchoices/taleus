@@ -6,6 +6,8 @@
  */
 
 import { FORMAT_VERSION, networkFromSerialized, networkToSerialized, type Network, type Tally } from '../model.js'
+import { PROFILED_ID } from '../population/generate.js'
+import type { Population, Profile } from '../population/model.js'
 import { parseTrace } from '../sim/trace-format.js'
 import type { EntityAnswer, NetworkAnswer, PaymentAnswer, TallyAnswer } from './state-query.js'
 import { World } from './world.js'
@@ -482,3 +484,58 @@ async function settleDiamondReady(): Promise<World> {
 	await world.dispatch({ cmd: 'discover' }, 'agent')
 	return world
 }
+
+describe('World generate — population recipe (host-resolved, self-contained)', () => {
+	const population: Population = { size: 6, mix: [{ profile: 'a', share: 0.5 }, { profile: 'b', share: 0.5 }] }
+	const profile = (name: string, withProfile: string): Profile => ({
+		name,
+		properties: { creditGiven: { min: 100, max: 100 }, creditTaken: { min: 100, max: 100 } },
+		partners: [{ withProfile, count: { min: 1, max: 1 }, direction: 'both' }],
+	})
+	const profiles: Record<string, Profile> = { a: profile('a', 'b'), b: profile('b', 'a') }
+	const generate = { cmd: 'generate' as const, population, profiles, seed: 3 }
+
+	/** The serialised network a World holds after a `generate`, as a stable JSON string for byte-comparison. */
+	async function serialisedNetworkOf(world: World): Promise<string> {
+		const answer = (await world.dispatch({ cmd: 'query', what: 'network' }, 'agent')).answer as NetworkAnswer
+		return JSON.stringify(answer.network)
+	}
+
+	it('installs a profiled network and surfaces the generation report with the setup acknowledgement', async () => {
+		const world = new World(VERSIONS)
+		const result = await world.dispatch(generate, 'cli')
+		expect(result.ok).toBe(true)
+		expect(result.setup?.entityCount).toBe(6)
+		// A population generate carries the report (generator-recipe / load setups leave it absent).
+		expect(result.setup?.report).toBeDefined()
+		expect(result.setup?.report?.flowClosure).toBeDefined()
+		expect(Array.isArray(result.setup?.report?.unmetPreferences)).toBe(true)
+	})
+
+	it('query network returns the plain serialised network (meta.generator "profiled", no economy table)', async () => {
+		const world = new World(VERSIONS)
+		await world.dispatch(generate, 'cli')
+		const answer = (await world.dispatch({ cmd: 'query', what: 'network' }, 'agent')).answer as NetworkAnswer
+		expect(answer.network?.meta.generator).toBe(PROFILED_ID)
+		expect(answer.network).not.toHaveProperty('properties') // the on-disk Network never carries profiles
+	})
+
+	it('is deterministic: the same population + seed twice yields a byte-identical serialised network', async () => {
+		const once = new World(VERSIONS)
+		await once.dispatch(generate, 'agent')
+		const twice = new World(VERSIONS)
+		await twice.dispatch(generate, 'agent')
+		expect(await serialisedNetworkOf(once)).toBe(await serialisedNetworkOf(twice))
+	})
+
+	it('round-trips the population source through a saved trace header unchanged (plain JSON, no Infinity)', async () => {
+		const world = new World(VERSIONS)
+		await world.dispatch(generate, 'cli')
+		await world.dispatch({ cmd: 'startPayment', from: 0, to: 1, amount: 5, depth: 4 }, 'agent')
+		await world.dispatch({ cmd: 'discover' }, 'agent')
+		const saved = await world.dispatch({ cmd: 'save', what: 'trace' }, 'cli')
+		const parsed = parseTrace((saved.saved?.trace ?? '').split('\n'))
+		// The header embeds the scenario verbatim; a population source is JSON-safe, so it survives the round-trip.
+		expect('population' in parsed.header.scenario.network).toBe(true)
+	})
+})

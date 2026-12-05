@@ -49,12 +49,11 @@
 
 import { SeededRandom } from 'tallynet/testing'
 import type { TraceEvent, TraceSink } from 'tallynet'
-import type { CapacityDistribution } from '../distributions.js'
 import { buildGraphView } from '../graph-view.js'
 import { type StructuralMetrics } from '../metrics.js'
 import type { Network } from '../model.js'
 import { Oracle } from '../oracle.js'
-import type { NetworkSource, SimScenario, SimSweepSpec, WorkloadSpec } from '../scenario.js'
+import { cloneNetworkSource, networkSourceLabels, type SimScenario, type SimSweepSpec, type WorkloadSpec } from '../scenario.js'
 import { connectedComponents, meanDegree } from '../structure.js'
 import { cartesian, coordsOf, requireNonEmptyValues, setByPath, type VaryAssignment } from '../sweep-vary.js'
 import { materializeNetwork } from '../workload.js'
@@ -156,8 +155,7 @@ async function runOne(
 			: await runProtocolQueries(network, scenario, queries, oracleVerdict(oracle, workload.kind), runSeed, concurrent)
 
 	return {
-		generator: 'materialized' in scenario.network ? network.meta.generator : scenario.network.generator,
-		capacity: 'materialized' in scenario.network ? 'materialized' : scenario.network.capacity.kind,
+		...networkSourceLabels(scenario.network, network),
 		params: coords,
 		seed: runSeed,
 		metrics:
@@ -299,15 +297,7 @@ function applyVary(base: SimScenario, assignment: readonly VaryAssignment[]): Si
  * conditions / budget are cloned one level deep (their leaves are the plausible vary targets).
  */
 function cloneSimScenario(scenario: SimScenario): SimScenario {
-	const network: NetworkSource =
-		'materialized' in scenario.network
-			? { materialized: scenario.network.materialized }
-			: {
-					generator: scenario.network.generator,
-					params: { ...scenario.network.params },
-					capacity: cloneCapacity(scenario.network.capacity),
-					seed: scenario.network.seed,
-				}
+	const network = cloneNetworkSource(scenario.network)
 	const workload: WorkloadSpec = {
 		...scenario.workload,
 		amount: { dist: scenario.workload.amount.dist, params: { ...scenario.workload.amount.params } },
@@ -333,28 +323,4 @@ function cloneConditions(conditions: ConditionsSpec): ConditionsSpec {
 		clone.latency = { ...conditions.latency }
 	}
 	return clone
-}
-
-/** Type-preserving clone of a capacity distribution (so a vary path may target e.g. `network.capacity.limit`). */
-function cloneCapacity(cap: CapacityDistribution): CapacityDistribution {
-	switch (cap.kind) {
-		case 'unlimited': {
-			return { kind: 'unlimited' }
-		}
-		case 'constant': {
-			return cap.balance !== undefined
-				? { kind: 'constant', limit: cap.limit, balance: cap.balance }
-				: { kind: 'constant', limit: cap.limit }
-		}
-		case 'uniform': {
-			return cap.randomizeBalance !== undefined
-				? { kind: 'uniform', min: cap.min, max: cap.max, randomizeBalance: cap.randomizeBalance }
-				: { kind: 'uniform', min: cap.min, max: cap.max }
-		}
-		case 'lognormal': {
-			return cap.randomizeBalance !== undefined
-				? { kind: 'lognormal', mu: cap.mu, sigma: cap.sigma, randomizeBalance: cap.randomizeBalance }
-				: { kind: 'lognormal', mu: cap.mu, sigma: cap.sigma }
-		}
-	}
 }

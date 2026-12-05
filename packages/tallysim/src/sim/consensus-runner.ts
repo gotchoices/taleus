@@ -41,14 +41,14 @@
 
 import { SeededRandom } from 'tallynet/testing'
 import { MemberTypes, type DependentMember, type DiscoveryHooks, type MemberType, type ScorePlan, type TraceEvent, type TraceSink } from 'tallynet'
-import type { CapacityDistribution } from '../distributions.js'
 import { type StructuralMetrics } from '../metrics.js'
 import { cloneNetwork, type Network } from '../model.js'
 import {
 	DEFAULT_CONSENSUS_IDENTITY_SEED,
+	cloneNetworkSource,
+	networkSourceLabels,
 	trustedVotersForNetwork,
 	type ConsensusSpec,
-	type NetworkSource,
 	type RouteShape,
 	type SimScenario,
 	type SimSweepSpec,
@@ -128,8 +128,7 @@ async function runOne(scenario: SimScenario, coords: Record<string, number>, run
 	const network = cloneNetwork(materializeNetwork(scenario.network, runSeed))
 	const structural = structuralMetrics(network)
 	const provenance = {
-		generator: 'materialized' in scenario.network ? network.meta.generator : scenario.network.generator,
-		capacity: 'materialized' in scenario.network ? 'materialized' : scenario.network.capacity.kind,
+		...networkSourceLabels(scenario.network, network),
 		params: coords,
 		seed: runSeed,
 	}
@@ -582,15 +581,7 @@ function applyVary(base: SimScenario, assignment: readonly VaryAssignment[]): Si
 
 /** A SimScenario clone deep enough to set varied leaves without touching the base — plus the consensus fields. */
 function cloneSimScenario(scenario: SimScenario): SimScenario {
-	const network: NetworkSource =
-		'materialized' in scenario.network
-			? { materialized: scenario.network.materialized }
-			: {
-					generator: scenario.network.generator,
-					params: { ...scenario.network.params },
-					capacity: cloneCapacity(scenario.network.capacity),
-					seed: scenario.network.seed,
-				}
+	const network = cloneNetworkSource(scenario.network)
 	const workload: WorkloadSpec = {
 		...scenario.workload,
 		amount: { dist: scenario.workload.amount.dist, params: { ...scenario.workload.amount.params } },
@@ -639,24 +630,3 @@ function cloneConditions(conditions: ConditionsSpec): ConditionsSpec {
 	return clone
 }
 
-/** Type-preserving clone of a capacity distribution. */
-function cloneCapacity(cap: CapacityDistribution): CapacityDistribution {
-	switch (cap.kind) {
-		case 'unlimited': {
-			return { kind: 'unlimited' }
-		}
-		case 'constant': {
-			return cap.balance !== undefined ? { kind: 'constant', limit: cap.limit, balance: cap.balance } : { kind: 'constant', limit: cap.limit }
-		}
-		case 'uniform': {
-			return cap.randomizeBalance !== undefined
-				? { kind: 'uniform', min: cap.min, max: cap.max, randomizeBalance: cap.randomizeBalance }
-				: { kind: 'uniform', min: cap.min, max: cap.max }
-		}
-		case 'lognormal': {
-			return cap.randomizeBalance !== undefined
-				? { kind: 'lognormal', mu: cap.mu, sigma: cap.sigma, randomizeBalance: cap.randomizeBalance }
-				: { kind: 'lognormal', mu: cap.mu, sigma: cap.sigma }
-		}
-	}
-}

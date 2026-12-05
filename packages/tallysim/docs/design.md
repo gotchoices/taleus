@@ -1853,8 +1853,15 @@ logic of its own (§ Node / manager boundary), so it sits on the observer/setup 
 JSON-serialisable `CommandResult` carrying `ok` / `seq` / `issuer` / `cmd` plus **one** typed payload for the
 dispatched command (and an `error` when `!ok`). Entities are addressed by integer id. The command set:
 
-- **`generate`** / **`load`** — install a network (a generator recipe materialised at run seed 0, or an
-  already-serialised network; host-side path resolution is 8.23's job) and clear all attempt state.
+- **`generate`** / **`load`** — install a network and clear all attempt state. `generate` carries **either** a
+  generator recipe **or** a profile-aware **population recipe** (an inline `Population` plus the resolved
+  `Profile` definitions its mix names — see § Population); `load` carries an already-serialised network. All are
+  materialised at run seed 0. A population `generate` returns its `GenerationReport` (wiring shortfalls +
+  flow-closure verdict) with the setup acknowledgement, and installs only the plain `Network` the profiled
+  generator produces — a `query network` reads that serialised network back, never the per-entity property
+  table (the economy rides alongside for the trading run via `materializeProfiledNetwork`, not through a
+  command). Host-side resolution — a `load` path, a population **filename**, and a population mix's **profile
+  names** — is the host's job (below, and § Population).
 - **`startPayment`** `{ from, to, amount, depth, shape? }` — begin **one** payment attempt. `shape: 'circular'`
   routes a cycle back to the origin (the query target becomes the origin). A fresh `startPayment` (or
   `generate`/`load`) discards the prior attempt — its trace, cursor, settlement, and booked balances.
@@ -1907,6 +1914,16 @@ makes 8.22's "inject a fault at step N = re-run from the start with the fault at
 package: **one `World`, one serialising dispatch queue, two transports.** It owns transport and disk (resolving
 `load`/`--setup` paths within a configured root, writing `save` output — large artifacts as a path reference,
 small ones inline), and nothing else.
+
+A **population** `--setup` is where the host resolves disk into the self-contained core variant (`setup-file.ts`):
+the setup's `population` is either an inline object or a **filename** (a file in the root's `populations/`
+directory), and every `mix[].profile` name resolves to `profiles/<name>.json` under the same root — all through
+`resolveWithinRoot`, so a population or profile path escaping the root is rejected. The host runs
+`validatePopulation` and **refuses the setup** with the plain-language sentences (naming a missing profile file's
+resolved path) before any world is built; it attaches the resolved `Profile` definitions **inline** so the core
+needs no further disk access. A population whose preferences cannot all be wired, or whose money does not close
+into a circle, is still loadable — that is a `GenerationReport`, not a load error — so the host surfaces it as a
+boot notice (to stderr) rather than failing.
 
 - **Two transports, one world.** The MCP server (over stdio) drives the world for an AI agent; the websocket
   server (over `--ws-port <n>`, in the **same** process) drives it for a browser viewer — or any number of
