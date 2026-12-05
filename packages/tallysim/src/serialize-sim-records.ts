@@ -26,7 +26,9 @@ import type { SimRunRecord } from './sim/sim-runner.js'
 /**
  * Canonical order for the sim's scalar metric columns; only those seen in the data are emitted. The scalar
  * found-vs-oracle fields first, then each cost distribution's seven sub-columns, then the six prune-reason
- * tallies in {@link zeroPruneReasons} order.
+ * tallies in {@link zeroPruneReasons} order, then the clearing-only `clearingCycleLength` distribution.
+ * `clearingCycleLength` is present only on clearing records, so a payment record's CSV is unchanged (the
+ * accumulator emits only columns seen in the data) and a clearing record's CSV gains the seven extra columns.
  */
 const SIM_METRIC_COLUMNS: readonly string[] = [
 	'queryCount',
@@ -49,6 +51,7 @@ const SIM_METRIC_COLUMNS: readonly string[] = [
 	'pruneReasons.max-depth',
 	'pruneReasons.expired',
 	'pruneReasons.no-reentrance',
+	...distributionColumns('clearingCycleLength'),
 ]
 
 /** One {@link SimRunRecord} as a single JSON line (no trailing newline). */

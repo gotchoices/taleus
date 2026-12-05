@@ -528,7 +528,9 @@ concerns, not node runtime.
 **The god-view stand-ins, clearly labelled.** Until their decentralised replacements land, a few pieces are
 manager-supplied setup handed *to* a node, never a node reaching out: the **circular-lift plan**
 (`buildCircularOutcome` builds the shortest cycle from the graph and hands it to the originator as a plan —
-replaced by `feat-tallysim-clearing-discovery`); the **contact-point stamping** on a chosen plan
+the discovery *sweep* runner already finds loops over the real protocol, § Discovery simulation; wiring that
+protocol-found loop into this consensus-lift path is `feat-tallysim-clearing-trace`); the **contact-point
+stamping** on a chosen plan
 (`runLiftForOutcome`, when asked, stamps the origin + voters a `physical` dial address, then the node mints from
 that plan via `proceed`); the **plan choice** the harness makes for the node (until a node-local scorer replaces
 it); and the **trace/viewer de-anonymisation** (`deanonymise.ts` inverts nonces over the whole graph to
@@ -930,9 +932,12 @@ node-name key at the boundary). Omitting `consensus` leaves the discovery-only w
 unchanged, so the pinned discovery sweeps pay no keygen. This is Phase-1 mechanism only — nothing drives an
 end-to-end payment lift yet (that is `tallysim-consensus-drive-settle`).
 
-Scope: **payment route discovery only** this tier (the v1 protocol is unidirectional payment search).
-Clearing-availability discovery is deferred (backlog `feat-tallysim-clearing-discovery`); multi-denomination
-negotiation is later work, so `annotateReturn` / `negotiatePlan` stay identity.
+Scope: the sweep runner drives **both** payment route discovery and **clearing-loop discovery** — a self-is-
+target search where a node finds a circular loop back to itself over the real decentralised protocol (see
+*The discovery sweep runner* and *Clearing-loop discovery* below). Multi-denomination negotiation is later
+work, so `annotateReturn` / `negotiatePlan` stay identity. (The consensus *metrics* sweep and the trace/viewer
+path still use a graph-built circular stand-in, `buildCircularOutcome`; wiring the protocol-found loop into
+those is the follow-on `feat-tallysim-clearing-trace`.)
 
 ### Protocol metrics
 
@@ -968,12 +973,39 @@ filesystem; `cli/simulate.ts` drives it for file output (see § Output serialisa
 viewer can drive the same code live.
 
 Per run it materialises the network, builds the oracle on the **full, undegraded** network (conditions
-degrade only the protocol run, never ground truth), draws a payment workload with `drawPaymentQueries` (pair
-then amount, the same draw order as the oracle runner, so the two consume their seeded streams identically),
-runs each query, and pairs every query's trace + outcome with the oracle's verdict via `analyzeQuery`. The
-three seed streams mirror the oracle runner: network (`network.seed + runSeed`), workload (`workload.seed +
-runSeed`), conditions (`(conditionsSeed ?? 0) + runSeed`). A sub-two-entity network emits `workload.queries`
-degenerate zeroed results, the same guard the oracle runner uses.
+degrade only the protocol run, never ground truth), draws a workload keyed on `workload.kind`, runs each
+query, and pairs every query's trace + outcome with the oracle's verdict via `analyzeQuery`. A `payment`
+workload draws distinct `(from, to)` pairs with `drawPaymentQueries` (pair then amount) and takes the oracle's
+route-existence verdict; a `clearing` workload draws a single origin per query with `drawCircularOrigins`
+(origin then amount — the same stream shape, so the three seed streams stay reproducible either way) and takes
+the oracle's **distinct-tally** clearing-loop verdict (`Oracle.clearingLoop`). Both draw orders match the
+oracle runner's, so the two consume their seeded streams identically. The three seed streams mirror the oracle
+runner: network (`network.seed + runSeed`), workload (`workload.seed + runSeed`), conditions (`(conditionsSeed
+?? 0) + runSeed`). A sub-two-entity network emits `workload.queries` degenerate zeroed results, the same guard
+the oracle runner uses.
+
+#### Clearing-loop discovery
+
+A `clearing` workload asks a harder question than payment: not "can A reach B", but "can a node find a usable
+loop of credit back to **itself** over the decentralised protocol". `drawCircularOrigins` draws one origin per
+query with `from === to === origin`; `issueQuery` sends `discover(origin, { address: entityName(origin) }, …)`,
+the engine suppresses the degenerate empty-path self-match and fans out, and a loop closes when a downstream
+peer resolves the origin from its own adjacency over a **different** tally than the one the search arrived on
+(`tallynet`'s per-nonce prune rejects the net-zero same-tally bounce). The capacity hooks need no change — a
+loop plan has `path.length ≥ 2`, which `planSatisfies` re-checks hop-by-hop exactly as it does a line route.
+
+The ground truth is `Oracle.clearingLoop(origin, amount, depth)` — the shortest cycle that uses **no tally
+twice** — **not** `routeExistence`/`selfPayment`, which count the `origin → v → origin` same-tally antiparallel
+bounce the protocol correctly refuses; using those would claim loops the protocol can never lift and corrupt
+both availability and loop length. The clearing summariser (`summarizeClearingProtocolMetrics`) reuses the
+payment summary unchanged — `pFoundGivenExists` is literally `P(found loop | loop exists)`, i.e. **availability**
+— and adds one field, `clearingCycleLength`: the distribution of the protocol's found loop length
+(`foundShortestPathLength`, the shortest returned `plan.path.length`), the discovery-tier counterpart to the
+oracle tier's shortest clearing cycle. The `found ⊆ oracle` guardrail (`falseFoundCount === 0`) still holds and
+is the empirical check that the oracle's `clearingLoop` acceptance exactly matches the protocol's per-nonce
+prune. Serialisation needs only the extra `clearingCycleLength.*` CSV columns (emitted only for clearing
+records, since the accumulator emits only columns present in the data); JSON-lines round-trips whatever fields
+exist.
 
 `SimRunnerDeps.concurrent` (default sequential) issues every query before a single `runUntilIdle()`, for
 speed. It is kept: both modes produce **byte-identical** records — outcome metrics (found, messages, nodes,
@@ -1383,13 +1415,13 @@ round-trips through a trace header).
   drives no pull pass. Self-*re-routing* around a dark edge (choosing an alternate path to the evidence) is
   still deferred to `tallynet-evidence-rerouting`.
 
-- **Circular routes as the clearing-discovery stand-in (`routeShape: 'circular'`).** Real clearing discovery —
-  a node *finding* a cycle back to itself over the decentralised protocol — is deferred
-  (`feat-tallysim-clearing-discovery`). Until it lands, a circular run draws a single origin per query
-  (`drawCircularOrigins`), mints a real session code with a self-query, and builds the shortest simple cycle
-  through the origin **straight from the graph** the simulator already holds (`buildCircularOutcome`). This
-  exercises the circular consensus path — notably "a ring routes around a non-relayer with no contact points at
-  all" — without waiting on the discovery work.
+- **Circular routes as the clearing-discovery stand-in (`routeShape: 'circular'`).** The discovery *sweep*
+  runner finds clearing loops over the real decentralised protocol (§ Discovery simulation); the *consensus*
+  sweep does not yet lift a protocol-found loop — wiring that in is `feat-tallysim-clearing-trace`. Until then
+  a circular consensus run draws a single origin per query (`drawCircularOrigins`), mints a real session code
+  with a self-query, and builds the shortest simple cycle through the origin **straight from the graph** the
+  simulator already holds (`buildCircularOutcome`). This exercises the circular consensus path — notably "a
+  ring routes around a non-relayer with no contact points at all" — without waiting on that wiring.
 
 - **Stacked-voter refusal, measured at the discovery layer (`stackedVoters`).** A padding node can staple
   obscure referees — voter-only members the payer does not recognise — onto a plan's voter set; a payer that
@@ -1646,7 +1678,8 @@ already seeds differently from the sweep.
 The trace CLI drives only the **linear** route shape — it always `drawPaymentQueries`; `routeShape: 'circular'`
 is a **sweep-only** feature this tier (the trace still threads the stacked/nomination/method wiring through
 `consensusConfigFor`, so a linear consensus trace replays its discovery identically). Driving circular route
-shape through the trace recorder is deferred alongside real clearing discovery (`feat-tallysim-clearing-discovery`).
+shape through the trace recorder is the follow-on `feat-tallysim-clearing-trace` (the discovery *sweep* runner
+already measures clearing loops over the real protocol — § Discovery simulation).
 
 A **late answer** (`late-answer-folded`) appears in the stream at its own clock time with its round, so a
 reader sees it folded into a later round — not dropped, not duplicated. An **empty run** (a query that finds
@@ -1674,8 +1707,9 @@ dispatched command (and an `error` when `!ok`). Entities are addressed by intege
   routes a cycle back to the origin (the query target becomes the origin). A fresh `startPayment` (or
   `generate`/`load`) discards the prior attempt — its trace, cursor, settlement, and booked balances.
 - **`discover`** — build the sim (consensus on, origin self-voting) and run route discovery to idle, recording
-  the ordered discovery trace; returns `found` + the plan count. Circular discovery is the graph-built stand-in
-  (`buildCircularOutcome`) until real clearing discovery lands (`feat-tallysim-clearing-discovery`). `discover`
+  the ordered discovery trace; returns `found` + the plan count. Circular discovery here is still the graph-built
+  stand-in (`buildCircularOutcome`); wiring the protocol-found loop the discovery sweep already measures into
+  this trace path is the follow-on `feat-tallysim-clearing-trace`. `discover`
   **instantiates the entity once** for the attempt — it inlines `instantiate` + `buildSimNetwork` (rather than
   calling `buildSim`) so the discovery hooks, consensus ports, the shared tally **store** and the entity's
   `buildPayload` all come from that one `instantiate`: the store a later `proceed` books into shares its strands

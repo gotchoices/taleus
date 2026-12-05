@@ -48,6 +48,15 @@ const otherRecord: SimRunRecord = {
 	metrics: { ...metrics, routeExistsCount: 10, foundCount: 10, foundAndExistsCount: 10, pFoundGivenExists: 1 },
 }
 
+/** A clearing record: same shape plus the clearing-only `clearingCycleLength` distribution. */
+const clearingRecord: SimRunRecord = {
+	generator: 'scale-free',
+	capacity: 'unlimited',
+	params: { 'network.params.meanDegree': 6, 'workload.depth': 4 },
+	seed: 3,
+	metrics: { ...metrics, clearingCycleLength: dist(6, 3) },
+}
+
 /** Parse a CSV string into a header + array of row objects. */
 function parseCsv(csv: string): { header: string[]; rows: Record<string, string>[] } {
 	const lines = csv.split('\n')
@@ -71,6 +80,10 @@ describe('JSON-lines', () => {
 		const lines = text.split('\n')
 		expect(lines).toHaveLength(2)
 		expect(parseSimJsonLine(lines[1])).toEqual(otherRecord)
+	})
+
+	it('round-trips a clearing record (with clearingCycleLength) exactly', () => {
+		expect(parseSimJsonLine(simRecordToJsonLine(clearingRecord))).toEqual(clearingRecord)
 	})
 
 	it('maps a non-finite number to JSON null', () => {
@@ -134,5 +147,19 @@ describe('CSV summary', () => {
 		accumulator.add(record)
 		accumulator.add(otherRecord)
 		expect(accumulator.toCsv()).toBe(simRecordsToCsv([record, otherRecord]))
+	})
+
+	it('emits clearingCycleLength.* columns for a clearing record, but a payment record omits them', () => {
+		// Only-seen-columns: a clearing record carries clearingCycleLength, so its CSV gains the seven columns…
+		const clearing = parseCsv(simRecordsToCsv([clearingRecord]))
+		for (const suffix of ['count', 'mean', 'min', 'max', 'p50', 'p90', 'p99']) {
+			expect(clearing.header).toContain(`clearingCycleLength.${suffix}`)
+		}
+		expect(clearing.rows[0]['clearingCycleLength.mean']).toBe('3')
+		// …while a payment record (no clearingCycleLength field) emits none of them.
+		const payment = parseCsv(simRecordsToCsv([record]))
+		for (const suffix of ['count', 'mean', 'min', 'max', 'p50', 'p90', 'p99']) {
+			expect(payment.header).not.toContain(`clearingCycleLength.${suffix}`)
+		}
 	})
 })

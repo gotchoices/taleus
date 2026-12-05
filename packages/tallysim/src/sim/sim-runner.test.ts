@@ -51,6 +51,11 @@ function payment(over: Partial<WorkloadSpec> = {}): WorkloadSpec {
 	return { kind: 'payment', queries: 20, amount: { dist: 'constant', params: { value: 1 } }, depth: 3, seed: 7, ...over }
 }
 
+/** A clearing (circular self-is-target) workload with sensible defaults, overridable per field. */
+function clearing(over: Partial<WorkloadSpec> = {}): WorkloadSpec {
+	return { kind: 'clearing', queries: 20, amount: { dist: 'constant', params: { value: 1 } }, depth: 3, seed: 7, ...over }
+}
+
 /** A single-cell sweep over a scenario (no vary, one seed). */
 function sweepOf(scenario: SimScenario, seeds = [1]): SimSweepSpec {
 	return { base: scenario, vary: [], seeds }
@@ -356,6 +361,117 @@ describe('runSimSweep — degenerate guards (no NaN, no throw)', () => {
 		expect(m.pFoundGivenExists).toBe(0)
 		expect(m.messages.max).toBe(0)
 		expect(m.roundsUsed.max).toBe(0)
+	})
+})
+
+describe('runSimSweep — clearing (circular loop discovery)', () => {
+	it('a complete network finds a loop at every node the oracle confirms, with sensible loop lengths', async () => {
+		// completeNetwork(5): every pair joined by one tally, so the shortest distinct-tally loop through any
+		// node is length 3 (0→1→2→0 over three distinct tallies). depth 3 is exactly enough.
+		const [record] = await runSimSweepToArray(
+			sweepOf({ network: { materialized: completeNetwork(5, 1000) }, workload: clearing({ queries: 20, depth: 3 }) }),
+		)
+		const m = record.metrics
+		expect(m.queryCount).toBe(20)
+		expect(m.routeExistsCount).toBe(20) // every node has a 3-loop the oracle confirms within depth 3
+		expect(m.falseFoundCount).toBe(0) // found ⊆ oracle guardrail
+		expect(m.foundCount).toBe(m.foundAndExistsCount) // no found loop lacks an oracle loop
+		expect(m.foundCount).toBeGreaterThan(0)
+		expect(m.pFoundGivenExists).toBeGreaterThan(0) // availability
+		expect(m.pFoundGivenExists).toBeLessThanOrEqual(1)
+		// clearingCycleLength: one found-loop-length sample per found query, each a real loop (≥ 2) within depth.
+		expect(m.clearingCycleLength?.count).toBe(m.foundCount)
+		expect(m.clearingCycleLength?.min).toBeGreaterThanOrEqual(2)
+		expect(m.clearingCycleLength?.max).toBeLessThanOrEqual(3)
+	})
+
+	it('availability tracks structure: a tree (line) has no loops, so availability is 0 (no false finds)', async () => {
+		// line(5) is acyclic: no node has a clearing loop, so the oracle says no loop everywhere and the protocol
+		// finds none — they agree, availability 0, no false finds, no clearingCycleLength samples.
+		const [record] = await runSimSweepToArray(
+			sweepOf({ network: { materialized: line(5) }, workload: clearing({ queries: 15, depth: 6 }) }),
+		)
+		const m = record.metrics
+		expect(m.routeExistsCount).toBe(0)
+		expect(m.foundCount).toBe(0)
+		expect(m.falseFoundCount).toBe(0)
+		expect(m.pFoundGivenExists).toBe(0)
+		expect(Number.isNaN(m.pFoundGivenExists)).toBe(false)
+		expect(m.clearingCycleLength?.count).toBe(0)
+	})
+
+	it('uses the distinct-tally clearing-loop oracle, not selfPayment (the same-tally bounce is no loop)', async () => {
+		// A two-node, single-tally network: selfPayment counts the net-zero `0 → 1 → 0` same-tally bounce as a
+		// length-2 cycle, but clearingLoop (and the protocol) reject it — no tally may be reused. The runner must
+		// use clearingLoop: with it, oracle and protocol agree there is no loop, so the guardrail holds and
+		// availability is 0. (Swapping in selfPayment would make the oracle claim a loop the protocol can't lift,
+		// tripping falseFoundCount — which is exactly why clearingLoop is the ground truth.)
+		const network = line(2)
+		const oracle = new Oracle(buildGraphView(network))
+		expect(oracle.selfPayment(0, 1, 3).exists).toBe(true) // the bounce — the WRONG notion for clearing
+		expect(oracle.clearingLoop(0, 1, 3).exists).toBe(false) // the right notion: no distinct-tally loop
+
+		const [record] = await runSimSweepToArray(
+			sweepOf({ network: { materialized: network }, workload: clearing({ queries: 10, depth: 3 }) }),
+		)
+		const m = record.metrics
+		expect(m.routeExistsCount).toBe(0) // clearingLoop says no loop at either node
+		expect(m.foundCount).toBe(0) // the protocol finds none (same-tally bounce pruned)
+		expect(m.falseFoundCount).toBe(0) // oracle and protocol agree ⇒ guardrail holds
+	})
+
+	it('a parallel-tally length-2 loop is found and counted (two distinct tallies between a pair)', async () => {
+		// Two distinct tallies between 0 and 1: out over one, back over the other — a genuine 2-hop loop both the
+		// protocol (distinct nonces) and the oracle (distinct tallies) accept. The net-zero same-tally bounce stays
+		// excluded by both.
+		const parallel: Network = makeNetwork(2, [
+			{ stock: 0, foil: 1, balance: 0, stockCreditLimit: 1000, foilCreditLimit: 1000 },
+			{ stock: 1, foil: 0, balance: 0, stockCreditLimit: 1000, foilCreditLimit: 1000 },
+		])
+		expect(new Oracle(buildGraphView(parallel)).clearingLoop(0, 1, 3).shortestLength).toBe(2)
+		const [record] = await runSimSweepToArray(
+			sweepOf({ network: { materialized: parallel }, workload: clearing({ queries: 10, depth: 3 }) }),
+		)
+		const m = record.metrics
+		expect(m.routeExistsCount).toBe(10) // both nodes have the 2-loop
+		expect(m.falseFoundCount).toBe(0)
+		expect(m.foundCount).toBeGreaterThan(0)
+		expect(m.clearingCycleLength?.min).toBe(2) // the found loops are 2 hops
+		expect(m.clearingCycleLength?.max).toBe(2)
+	})
+
+	it('concurrent == sequential byte-identical records under latency (shared machinery)', async () => {
+		// A clearing sweep reuses the exact issue/settle/analyze machinery, so the arm-order invariant that makes
+		// payment records byte-identical across modes carries over. Latency forces a real budget/delivery race.
+		const spec: SimSweepSpec = {
+			base: {
+				network: { materialized: completeNetwork(6, 1000) },
+				workload: clearing({ queries: 12, depth: 3, seed: 11 }),
+				conditions: { latency: { kind: 'uniform', min: 50, max: 400 } },
+				conditionsSeed: 0,
+			},
+			vary: [],
+			seeds: [1, 2],
+		}
+		const sequential = await runSimSweepToArray(spec)
+		const concurrent = await runSimSweepToArray(spec, { concurrent: true })
+		expect(JSON.stringify(concurrent)).toBe(JSON.stringify(sequential))
+		for (const record of sequential) {
+			expect(record.metrics.falseFoundCount).toBe(0) // guardrail on every record
+			expect(record.metrics.pFoundGivenExists).toBeGreaterThanOrEqual(0)
+			expect(record.metrics.pFoundGivenExists).toBeLessThanOrEqual(1)
+		}
+	})
+
+	it('entityCount < 2: degenerate zeroed results, no throw, clearingCycleLength count 0', async () => {
+		const [record] = await runSimSweepToArray(sweepOf({ network: { materialized: isolatedNetwork(1) }, workload: clearing({ queries: 8 }) }))
+		const m = record.metrics
+		expect(m.queryCount).toBe(8)
+		expect(m.routeExistsCount).toBe(0)
+		expect(m.foundCount).toBe(0)
+		expect(m.falseFoundCount).toBe(0)
+		expect(m.pFoundGivenExists).toBe(0)
+		expect(m.clearingCycleLength?.count).toBe(0)
 	})
 })
 

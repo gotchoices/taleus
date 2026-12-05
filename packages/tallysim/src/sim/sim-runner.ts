@@ -2,9 +2,21 @@
  * The discovery sweep runner: turns a {@link SimSweepSpec} into a stream of {@link SimRunRecord}s, mirroring
  * the oracle sweep runner (`runner.ts`). For each sweep cell (one combination of varied values) and each
  * seed it materialises the network, builds the all-seeing oracle on the **full** (undegraded) network, draws
- * a random payment workload, runs the real `tallynet` route-discovery protocol over a simulated network on
- * compressed time, pairs each query's trace + outcome with the oracle's verdict (`protocol-metrics.ts`), and
- * yields **one record per run**. See `docs/design.md` § Discovery simulation.
+ * a random workload (payment or clearing, per `workload.kind`), runs the real `tallynet` route-discovery
+ * protocol over a simulated network on compressed time, pairs each query's trace + outcome with the oracle's
+ * verdict (`protocol-metrics.ts`), and yields **one record per run**. See `docs/design.md`
+ * § Discovery simulation.
+ *
+ * ── payment vs clearing (branch on `workload.kind`) ─────────────────────────────────────────────────────
+ * A `'payment'` workload draws distinct `(from, to)` pairs ({@link drawPaymentQueries}), takes the oracle's
+ * route-existence verdict, and summarises with {@link summarizeProtocolMetrics} — byte-for-byte the pinned
+ * found-vs-oracle experiment. A `'clearing'` workload draws a single origin per query ({@link
+ * drawCircularOrigins}, `from === to === origin`, a self-is-target loop search), takes the oracle's
+ * **distinct-tally** clearing-loop verdict (`Oracle.clearingLoop`, NOT `routeExistence`/`selfPayment`, which
+ * count the net-zero same-tally bounce the protocol refuses), and summarises with
+ * {@link summarizeClearingProtocolMetrics} — availability = `pFoundGivenExists`, plus the found loop length.
+ * The per-query run loop ({@link runProtocolQueries}) is shared; only the oracle verdict and the summariser
+ * differ by kind.
  *
  * Unlike the oracle runner (synchronous BFS), this one is an **`async` generator**: settling a query means
  * awaiting `clock.runUntilIdle()`, so the whole sweep is async. It touches no filesystem — the CLI
@@ -49,10 +61,11 @@ import { materializeNetwork } from '../workload.js'
 import type { ConditionsSpec } from './conditions.js'
 import { assertScenarioRunnable } from '../world/capability.js'
 import { resolveEntity } from './entity.js'
-import { drawPaymentQueries, issueQuery, type QueryOutcome, type QuerySpec } from './harness.js'
+import { drawCircularOrigins, drawPaymentQueries, issueQuery, type QueryOutcome, type QuerySpec } from './harness.js'
 import { buildSim } from './sim-build.js'
 import {
 	analyzeQuery,
+	summarizeClearingProtocolMetrics,
 	summarizeProtocolMetrics,
 	zeroPruneReasons,
 	type ProtocolQueryResult,
@@ -126,22 +139,49 @@ async function runOne(
 	// draws correlate. Every checked-in spec uses distinct seeds; if that stops holding, offset the network
 	// seed the way the oracle runner notes for ECONOMY_SEED_OFFSET.
 	const workloadRng = new SeededRandom(workload.seed + runSeed)
-	const queries = drawPaymentQueries(workload, network.entityCount, workloadRng)
+	// Payment draws distinct (from, to) pairs; clearing draws a single origin per query (from === to). Both
+	// draw amount after the origin(s), so the two consume the workload seed stream the same shape — a clearing
+	// run is reproducible on the same three seed streams exactly as a payment run is.
+	const queries =
+		workload.kind === 'clearing'
+			? drawCircularOrigins(workload, network.entityCount, workloadRng)
+			: drawPaymentQueries(workload, network.entityCount, workloadRng)
 
 	const results =
 		network.entityCount < 2
 			? // Degenerate: no SimNetwork, no queries drawn; emit workload.queries degenerate results (the
-				// same guard the oracle runner uses for a sub-two-entity network).
+				// same guard the oracle runner uses for a sub-two-entity network — kind-agnostic, since both
+				// draws return [] here).
 				Array.from({ length: workload.queries }, () => degenerateResult())
-			: await runProtocolQueries(network, scenario, queries, oracle, runSeed, concurrent)
+			: await runProtocolQueries(network, scenario, queries, oracleVerdict(oracle, workload.kind), runSeed, concurrent)
 
 	return {
 		generator: 'materialized' in scenario.network ? network.meta.generator : scenario.network.generator,
 		capacity: 'materialized' in scenario.network ? 'materialized' : scenario.network.capacity.kind,
 		params: coords,
 		seed: runSeed,
-		metrics: summarizeProtocolMetrics(results, structural),
+		metrics:
+			workload.kind === 'clearing'
+				? summarizeClearingProtocolMetrics(results, structural)
+				: summarizeProtocolMetrics(results, structural),
 	}
+}
+
+/**
+ * The oracle ground-truth verdict for one query under a workload kind: for `'payment'`, does a route reach
+ * the distinct payee ({@link Oracle.routeExistence}); for `'clearing'`, does a **distinct-tally** loop close
+ * back to the origin ({@link Oracle.clearingLoop}). A clearing query has `from === to`, so we must NOT fall
+ * through `routeExistence`'s `from === to` delegation to `selfPayment` — that counts the net-zero same-tally
+ * bounce the protocol refuses and would corrupt availability and loop length (see `oracle.ts`). Keying the
+ * call on `kind` keeps the right notion for each.
+ */
+function oracleVerdict(oracle: Oracle, kind: WorkloadSpec['kind']): (query: QuerySpec) => boolean {
+	// NOTE: clearingLoop is a bounded DFS whose cost is ~O(degree^depth) on a dense, deep graph (the prereq's
+	// tripwire in oracle.ts), run once per clearing query here. The checked-in clearing sweeps keep depth modest;
+	// if a future dense-graph clearing sweep ever runs slow, cap its workload.depth rather than the query count.
+	return kind === 'clearing'
+		? (query) => oracle.clearingLoop(query.from, query.amount, query.depth).exists
+		: (query) => oracle.routeExistence(query.from, query.to, query.amount, query.depth).exists
 }
 
 /**
@@ -153,7 +193,7 @@ async function runProtocolQueries(
 	network: Network,
 	scenario: SimScenario,
 	queries: readonly QuerySpec[],
-	oracle: Oracle,
+	verdict: (query: QuerySpec) => boolean,
 	runSeed: number,
 	concurrent: boolean,
 ): Promise<ProtocolQueryResult[]> {
@@ -198,8 +238,7 @@ async function runProtocolQueries(
 	// ever needs large N, record only sampled queries and/or cap concurrency rather than running every pair.
 	return queries.map((query, index) => {
 		const { outcome, startMs, endMs } = windows[index]
-		const routeExists = oracle.routeExistence(query.from, query.to, query.amount, query.depth).exists
-		return analyzeQuery(events, outcome, routeExists, { startMs, endMs })
+		return analyzeQuery(events, outcome, verdict(query), { startMs, endMs })
 	})
 }
 

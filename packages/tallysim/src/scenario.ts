@@ -240,7 +240,8 @@ export function trustedVotersForNetwork(network: Network, fraction: number): Nod
 export interface SimScenario {
 	/** Where the network comes from — the same generator-recipe | materialised union the oracle uses. */
 	network: NetworkSource
-	/** The query batch. `kind` must be `'payment'` this tier (clearing discovery is deferred). */
+	/** The query batch. `kind` selects the discovery run: `'payment'` (route to a distinct payee) or
+	 * `'clearing'` (a circular loop back to the origin). */
 	workload: WorkloadSpec
 	/** Network conditions (latency, drops, sleeping/late nodes); omitted ⇒ an ideal network. */
 	conditions?: ConditionsSpec

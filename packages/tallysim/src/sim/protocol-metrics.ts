@@ -58,6 +58,13 @@ export interface ProtocolQueryResult {
 	found: boolean
 	/** How many plans the protocol returned. */
 	plansFound: number
+	/**
+	 * Shortest `plan.path.length` over the returned plans, when `found` (else omitted). For a clearing query
+	 * this is the found loop's hop length (the counterpart to the oracle's shortest distinct-tally loop); for
+	 * a payment query it is the found route's hop length. The payment summariser ignores it; the clearing
+	 * summariser distributes it as {@link ProtocolRunMetrics.clearingCycleLength}.
+	 */
+	foundShortestPathLength?: number
 	/** Ms from query start to the first `plan-found` event; omitted when none was found. */
 	timeToFirstPlanMs?: number
 	/** Ms from query start to the last event (or the settle time if the query emitted no events). */
@@ -102,6 +109,14 @@ export interface ProtocolRunMetrics {
 	roundsUsed: DistributionSummary
 	/** Plans-found distribution, over all queries. */
 	plansFound: DistributionSummary
+	/**
+	 * **Clearing runs only:** distribution of the protocol's found loop length
+	 * ({@link ProtocolQueryResult.foundShortestPathLength}) over the found queries — the discovery-tier
+	 * counterpart to the oracle tier's `RunMetrics.clearingCycleLength` (oracle shortest). Left `undefined`
+	 * for a payment run (only {@link summarizeClearingProtocolMetrics} fills it), so the payment CSV/JSON is
+	 * unchanged.
+	 */
+	clearingCycleLength?: DistributionSummary
 	/** Prune reasons summed over every query in the run. */
 	pruneReasons: Record<PruneReason, number>
 }
@@ -180,6 +195,11 @@ export function analyzeQuery(
 	if (firstPlanTime !== undefined) {
 		result.timeToFirstPlanMs = firstPlanTime - timing.startMs
 	}
+	// Shortest returned plan's hop length (robust to plan ordering). Omitted when nothing was found, so a
+	// clearing run's `clearingCycleLength` samples only the loops the protocol actually closed.
+	if (outcome.found) {
+		result.foundShortestPathLength = Math.min(...outcome.plans.map((plan) => plan.path.length))
+	}
 	return result
 }
 
@@ -247,5 +267,37 @@ export function summarizeProtocolMetrics(
 		roundsUsed: summarizeDistribution(roundsUsed),
 		plansFound: summarizeDistribution(plansFound),
 		pruneReasons,
+	}
+}
+
+/**
+ * Summarise a **clearing** run's per-query results into {@link ProtocolRunMetrics}. The shape is identical to
+ * {@link summarizeProtocolMetrics} — the per-query results carry the clearing-loop oracle verdict in
+ * `routeExists` and the protocol's loop-found in `found`, so every scalar and distribution means the clearing
+ * thing without renaming: `routeExistsCount` = nodes the oracle says have a distinct-tally clearing loop,
+ * `foundCount` = nodes the protocol closed a loop at, and `pFoundGivenExists` = `P(found loop | loop exists)`,
+ * **which is availability**. `falseFoundCount` (found a loop the oracle denies) is the same `found ⊆ oracle`
+ * guardrail — it MUST be 0; a non-zero value means the oracle's `clearingLoop` acceptance and the protocol's
+ * per-nonce prune disagree, not a metric.
+ *
+ * It adds exactly one field over the payment summary: {@link ProtocolRunMetrics.clearingCycleLength}, the
+ * distribution of the protocol's found loop length ({@link ProtocolQueryResult.foundShortestPathLength}) over
+ * the found queries — comparable against the oracle tier's shortest. Over zero found queries that distribution
+ * reports `count: 0` (never NaN), the same discipline as every other guard. Delegates to
+ * {@link summarizeProtocolMetrics} for the shared body so the two can never drift.
+ */
+export function summarizeClearingProtocolMetrics(
+	results: readonly ProtocolQueryResult[],
+	structural: StructuralMetrics,
+): ProtocolRunMetrics {
+	const foundLoopLengths: number[] = []
+	for (const result of results) {
+		if (result.found && result.foundShortestPathLength !== undefined) {
+			foundLoopLengths.push(result.foundShortestPathLength)
+		}
+	}
+	return {
+		...summarizeProtocolMetrics(results, structural),
+		clearingCycleLength: summarizeDistribution(foundLoopLengths),
 	}
 }
