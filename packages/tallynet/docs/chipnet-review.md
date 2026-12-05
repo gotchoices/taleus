@@ -231,7 +231,7 @@ From `../chipnet/doc/{discovery,cluster}.md` and the two `todo.md` files. Each i
 | Ring/star propagation + convergence node | Promise/commit travels both ways around the loop, meeting at one node | `tallynet-propagation-timeouts` (decides if needed vs circuit+fetch) |
 | Pre-promise void on timeout; void-on-timeout at commit; timeout backoff | A party that waits too long signs void; deadline resolves a stuck tie | `tallynet-propagation-timeouts` |
 | Stalled-transaction recovery (periodic re-reach / fetch record) | Keep re-reaching peers until the record settles | `tallynet-propagation-timeouts` (+ schema half `feat-lift-timeout-release`) |
-| Dead referees / network splits | Majority of voters offline, or an island with a minority, stalls until a link returns | `tallynet-propagation-timeouts`; inconsistent-resolution repair `feat-lift-healing` |
+| Dead referees / network splits | Majority of voters offline, or an island with a minority, stalls until a link returns | the accepted limit and partner-level remedies (bilateral unreserve, repair lift) in `feat-lift-timeout-release` |
 | Referee "extra votes" (require added peer voters as a term) | A node can demand extra voters to take part | `tallynet-voter-model` |
 | Lying referees (equivocation) + remedies | A voter commits to some, voids to others; keep proof, repair | `tallynet-voter-model` + `feat-tallynet-hostile-peers`; measured by `tallysim-hostile-actors` |
 | Query economics / policing / quotas; "don't escalate depth while all candidates in-flight" | Charge queries, cap fan-out, down-rank slow peers, rate-limit neighbours | `debt-tallynet-query-economics` + `feat-tallynet-hostile-peers` |

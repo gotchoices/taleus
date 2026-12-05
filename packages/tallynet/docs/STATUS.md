@@ -52,7 +52,7 @@ TallyNet was developed and measured on its own first, with a simulator stand-in 
 
 ### 5. Policy (brainstorm with the developer)
 - [ ] Reputation, evidence, dispute file and expelling bad peers, fed by the hostile-actor results (`feat-tallynet-hostile-peers`)
-- [ ] Healing inconsistent lifts (`feat-lift-healing`)
+- [ ] Releasing / repairing lifts stuck by a silent voter majority (`feat-lift-timeout-release`, after `tallynet-lift-formal-model`)
 
 ### Deferred until a step needs them
 Protocol: `feat-tallynet-multi-path-lift`, `feat-tallynet-adaptive-budget`, `feat-tallynet-bidirectional-search`, `feat-tallynet-routing-hints`, `feat-tallynet-trust-query`, `feat-tallynet-lift-identity-options`, `feat-tallynet-identity-verification`, `feat-tallynet-discovery-caching`, `debt-tallynet-query-economics`.

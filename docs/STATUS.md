@@ -853,6 +853,6 @@ Filed as tickets from the app design pass:
 - `tickets/backlog/feat-schema-tally-state.md` — **regression fix:** materialize forming/offer/open/void
   negotiation state (MyCHIPs' signing dance), left only implicit in the reboot.
 - `tickets/backlog/debt-tally-close-no-reopen.md` — terminal close / no reversal of a mistaken final payment.
-- `tickets/backlog/feat-lift-healing.md` — repair a half-broken lift (partition / refuser / silent referee). **Speculative** — needs a dedicated design pass before implementation.
+- `feat-lift-healing` (since folded into `tickets/backlog/feat-lift-timeout-release.md` as the repair lift) — repair a half-broken lift (partition / refuser / silent referee). **Speculative** — needs a dedicated design pass before implementation.
 - Existing, re-scoped by this analysis: `feat-lift-timeout-release.md` (stuck pending lift),
   `9.2-tallynet-bind-and-settle` — since split and landed as `9.21`–`9.28` (single-referee third-party value-loss).

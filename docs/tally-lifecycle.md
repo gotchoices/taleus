@@ -108,7 +108,7 @@ deferred).
   two-party contract backstop does not reach, since an intermediary has no contract with the voters. →
   *lift domain*; [`tallynet-dispute-file`](../tickets/complete/9.25-tallynet-dispute-file.md),
   [`feat-tallynet-hostile-peers`](../tickets/backlog/feat-tallynet-hostile-peers.md), and (speculative)
-  `feat-lift-healing`.
+  the repair lift in [`feat-lift-timeout-release`](../tickets/backlog/feat-lift-timeout-release.md).
 - **B2 — malicious counterparty unilateral rekey** (total-loss recovery): inherent to a two-party
   human-trust root, documented, out of scope by design. Disputable.
 - **B3 — backdated chit**: misstates when a debt arose (statements, and interest once rich terms land).

@@ -19,6 +19,6 @@ Tickets live in the repo's [`tickets/`](../../tickets/) folder and are run with 
 | plan | `4-tallynet-bind-taleus-core` | Replace `taleus-core`'s ChipNet stand-ins with TallyNet; rename sweep. Single-denomination lifts work end to end after this |
 | plan | `5-tallynet-multi-denomination` | Hop-context negotiation, return-path conversion |
 | plan | `6-feat-multi-referee-consensus` | Taleus schema verifies a referee set + majority, not one referee |
-| backlog | `feat-tallynet-lift-identity-options`, `debt-referee-sees-tally-id`, `feat-tallynet-routing-hints`, `feat-tallynet-trust-query`, `feat-tallynet-bidirectional-search`, `feat-tallynet-propagation-timeouts`, `debt-tallynet-query-economics` | Deferred protocol features |
+| backlog | `feat-tallynet-lift-identity-options`, `feat-tallynet-routing-hints`, `feat-tallynet-trust-query`, `feat-tallynet-bidirectional-search`, `debt-tallynet-query-economics` | Deferred protocol features |
 
 After that come the existing `feat-taleus-node-service` (the always-on agent) and `feat-portfolio-app-wiring` (quotes and lift journal at runtime).
