@@ -650,7 +650,14 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 		stepError = undefined
 		switch (command.cmd) {
 			case 'generate': {
-				generateSource = { generator: command.generator, params: command.params, capacity: command.capacity, seed: command.seed }
+				// Two generate variants (a generator recipe, a profiled population) — discriminate before reading
+				// recipe-only fields. Both map straight onto a `NetworkSource`, so the header round-trips either one
+				// and a Run-it-live rebuilds the same network; the shared `BuildConditions` fragment rides `conditions`,
+				// captured separately, not this network-source provenance.
+				generateSource =
+					'generator' in command
+						? { generator: command.generator, params: command.params, capacity: command.capacity, seed: command.seed }
+						: { population: command.population, profiles: command.profiles, seed: command.seed }
 				break
 			}
 			case 'load': {
