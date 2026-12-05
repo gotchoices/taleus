@@ -308,3 +308,109 @@ describe('isolateRoute on a loaded trace drives the discovery reconstruction (ro
 		expect(latestOverlay()?.dim).toBeUndefined()
 	})
 })
+
+describe('step-3 found-routes list (loaded consensus trace)', () => {
+	// A diamond network: two distinct routes from payer 0 to recipient 3 — via 1 (T0, T2) or via 2 (T1, T3). The
+	// settled lift takes the *via-2* route, so the chosen row is plan index 1, NOT plan 0 — the "chosen ≠ plan 0"
+	// case the ticket calls out (the world settles the shortest pick, not the route source's ranked winner, and
+	// the chosen row is found by node-sequence match, never by assuming index 0).
+	const diamond: Network = {
+		entityCount: 4,
+		tallies: [
+			{ stock: 0, foil: 1, balance: 0, stockCreditLimit: 100, foilCreditLimit: 100 }, // T0: 0—1
+			{ stock: 0, foil: 2, balance: 0, stockCreditLimit: 100, foilCreditLimit: 100 }, // T1: 0—2
+			{ stock: 1, foil: 3, balance: 0, stockCreditLimit: 100, foilCreditLimit: 100 }, // T2: 1—3
+			{ stock: 2, foil: 3, balance: 0, stockCreditLimit: 100, foilCreditLimit: 100 }, // T3: 2—3
+		],
+		meta: { generator: 'test', params: {}, seed: 1, formatVersion: FORMAT_VERSION },
+	}
+	const diamondQuery: TraceQueryEntry = { sessionCode: 'S1', from: 0, to: 3, amount: 1, depth: 3 }
+	const viaOne = [0, 2].map((t) => makeNonce('S1', linkIdForTally(t))) // T0, T2 → nodes [0, 1, 3]
+	const viaTwo = [1, 3].map((t) => makeNonce('S1', linkIdForTally(t))) // T1, T3 → nodes [0, 2, 3]
+	/** The settled lift takes the via-2 route ([0, 2, 3]); it must match the SECOND found plan, not the first. */
+	const settledLift: TraceLiftEntry = {
+		sessionCode: 'S1',
+		transactionCode: 'TX1',
+		route: [0, 2, 3],
+		tallyPath: [1, 3],
+		memberKeys: { m0: 0, m2: 2, m3: 3 },
+		amount: 1,
+	}
+
+	/** Two `plan-found` events (both at t=20, so the head at bounds.min already carries both) + the settled lift header. */
+	function diamondTrace(): string[] {
+		const planA: TraceEvent = { time: 20, nodeId: '0', sessionCode: 'S1', type: 'plan-found', path: viaOne, terms: viaOne.map(() => ({})) }
+		const planB: TraceEvent = { time: 20, nodeId: '0', sessionCode: 'S1', type: 'plan-found', path: viaTwo, terms: viaTwo.map(() => ({})) }
+		return [
+			JSON.stringify({
+				kind: 'header',
+				traceFormatVersion: TRACE_FORMAT_VERSION,
+				tallysimVersion: '0.0.0-test',
+				tallynetVersion: '0.0.0-test',
+				scenario: {},
+				runSeed: 1,
+				queries: [diamondQuery],
+				lifts: [settledLift],
+			}),
+			JSON.stringify(makeNetworkSnapshot(diamond)),
+			JSON.stringify({ kind: 'event', event: planA }),
+			JSON.stringify({ kind: 'event', event: planB }),
+		]
+	}
+
+	function mountDiamond(): { host: HTMLElement; latestOverlay: () => ReplayOverlay | undefined } {
+		const { view, latestOverlay } = fakeGraphView()
+		const index = indexTrace(diamondTrace())
+		const host = document.createElement('div')
+		mountReplayControls({
+			host,
+			bottomBar: document.createElement('div'),
+			legendHost: document.createElement('div'),
+			inspectorBody: document.createElement('div'),
+			view,
+			index,
+			deanon: createDeanonymiser(index.network),
+			conditions: compileConditions(index.network, {}, 0),
+			palette: lightPalette,
+			routeSource: createTraceRouteSource(index),
+		})
+		return { host, latestOverlay }
+	}
+
+	/** The found-route rows rendered in step 3 (the `.tsv-replay-route` buttons), re-queried after each repaint. */
+	function routeRows(host: HTMLElement): HTMLButtonElement[] {
+		return Array.from(host.querySelectorAll<HTMLButtonElement>('.tsv-replay-routes .tsv-replay-route'))
+	}
+
+	it('lists one row per found route and marks the chosen (settled) row — which is NOT plan 0', () => {
+		const { host } = mountDiamond()
+		const rows = routeRows(host)
+		expect(rows.length).toBe(2)
+		expect(rows[0].textContent).toBe('Path A — 2 hops')
+		// The settled route is the via-2 plan (index 1), so the chosen marker lands on row B, not row A.
+		expect(rows[1].textContent).toBe('Path B — 2 hops · chosen')
+		expect(rows.filter((row) => row.textContent?.includes('chosen'))).toHaveLength(1)
+	})
+
+	it('clicking a non-chosen row isolates that discovery route (its nodes + tally edges), marking it active', () => {
+		const { host, latestOverlay } = mountDiamond()
+		routeRows(host)[0].click() // row A — the via-1 route (NOT the settled one)
+		const overlay = latestOverlay()
+		expect(overlay?.dim).toBeDefined()
+		// Row A is the via-1 route: tallies T0, T2 and nodes 0, 1, 3 — distinct from the settled via-2 route below.
+		expect([...(overlay?.edges.keys() ?? [])].sort()).toEqual(['T0', 'T2'])
+		expect([...(overlay?.nodes.keys() ?? [])].sort()).toEqual(['0', '1', '3'])
+		expect(routeRows(host)[0].classList.contains('tsv-replay-route-active')).toBe(true)
+	})
+
+	it('clicking the chosen row isolates the settled lift route (from the header), marking it active', () => {
+		const { host, latestOverlay } = mountDiamond()
+		routeRows(host)[1].click() // row B — the chosen (settled) route, driving the lift isolate
+		const overlay = latestOverlay()
+		expect(overlay?.dim).toBeDefined()
+		// The settled lift route is via-2: tallies T1, T3 and nodes 0, 2, 3.
+		expect([...(overlay?.edges.keys() ?? [])].sort()).toEqual(['T1', 'T3'])
+		expect([...(overlay?.nodes.keys() ?? [])].sort()).toEqual(['0', '2', '3'])
+		expect(routeRows(host)[1].classList.contains('tsv-replay-route-active')).toBe(true)
+	})
+})

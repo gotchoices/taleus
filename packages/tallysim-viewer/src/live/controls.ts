@@ -56,7 +56,7 @@ import type { ReplayRouteSource } from '../replay/controls.js'
 import type { InspectorFaultController } from '../replay/inspector-view.js'
 import type { GraphView } from '../graph/render.js'
 import type { Palette } from '../app/theme.js'
-import { reconstructRoute } from '../replay/routes.js'
+import { reconstructRoute, routeLetter } from '../replay/routes.js'
 import { harmByHop, voidReasonSentence, type HarmByHop, type HarmByHopInput } from '../core/outcome-detail.js'
 import { checkNoRoute } from '../core/oracle-check.js'
 import { downloadNdjson } from '../download.js'
@@ -260,11 +260,6 @@ function costRow(label: string, value: string): HTMLDivElement {
 	v.textContent = value
 	row.append(l, v)
 	return row
-}
-
-/** The found-path letter for a discovery index (A, B, C…; `#N` past 26). */
-function letterFor(index: number): string {
-	return index >= 0 && index < 26 ? String.fromCharCode(65 + index) : `#${index}`
 }
 
 /**
@@ -1352,8 +1347,8 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		const row = document.createElement('button')
 		row.className = 'tsv-live-path'
 		const cap = plan.capacity === undefined ? '—' : String(plan.capacity)
-		row.textContent = `${letterFor(plan.index)} · ${plan.hops} hop${plan.hops === 1 ? '' : 's'} · cap ${cap} · ${plan.voters.length} voter${plan.voters.length === 1 ? '' : 's'}`
-		row.title = `Isolate path ${letterFor(plan.index)} on the graph.`
+		row.textContent = `${routeLetter(plan.index)} · ${plan.hops} hop${plan.hops === 1 ? '' : 's'} · cap ${cap} · ${plan.voters.length} voter${plan.voters.length === 1 ? '' : 's'}`
+		row.title = `Isolate path ${routeLetter(plan.index)} on the graph.`
 		return row
 	}
 
@@ -1420,7 +1415,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		if (p.settleError !== undefined) {
 			return 'Unsettled — the fault removed the chosen path. Start a New payment to pick another.'
 		}
-		const which = p.chosenPlanIndex !== undefined ? ` (path ${letterFor(p.chosenPlanIndex)})` : ''
+		const which = p.chosenPlanIndex !== undefined ? ` (path ${routeLetter(p.chosenPlanIndex)})` : ''
 		switch (p.outcome) {
 			case 'commit': {
 				return `Committed${which}.`
@@ -1619,13 +1614,13 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		const pathsFound = phase === 'paths' && state.payment.found && state.plans.length > 0
 		proceedButton.style.display = pathsFound ? '' : 'none'
 		if (pathsFound) {
-			proceedButton.textContent = selectedPlanIndex === undefined ? 'Proceed' : `Proceed with ${letterFor(selectedPlanIndex)}`
+			proceedButton.textContent = selectedPlanIndex === undefined ? 'Proceed' : `Proceed with ${routeLetter(selectedPlanIndex)}`
 			proceedButton.disabled = selectedPlanIndex === undefined || !connected
 			proceedButton.title = !connected
 				? SERVICE_DOWN_HINT
 				: selectedPlanIndex === undefined
 					? 'Select a path to settle.'
-					: `Settle path ${letterFor(selectedPlanIndex)}.`
+					: `Settle path ${routeLetter(selectedPlanIndex)}.`
 		}
 		// Cancel abandons the current attempt and returns to step 1 (same reset `onNewPayment` does) — there is
 		// nothing to cancel before a search starts, and once settled/no-path the step area's own button covers it.

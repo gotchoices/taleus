@@ -666,7 +666,7 @@ sets. Sleeping and late are **markers only**: a sleeping *target* does not mean 
 can resolve the peer-match); only a sleeping non-target relay actually blocks. The renderer encodes this as
 colour, not as any failure semantics.
 
-### Found routes — and the trace-format gap
+### Found routes — the trace-format gap, now closed
 
 `routes.ts` can reconstruct a route's exact node path from its **link-nonce path** via the de-anonymiser —
 `reconstructRoute` + `routeEdgeTallies` feed the overlay `isolate`/`dim`. That path data reaches the viewer from
@@ -686,9 +686,12 @@ on read rather than read as if they carried a path.
 
 The **loaded-trace** panel reads those `plan-found.path`s through `trace-route-source.ts`'s
 `createTraceRouteSource`, which the shell hands to the mount — so isolating a found route on a loaded trace runs
-the same discovery reconstruction a live run does (`controls.ts`'s `currentIsolate()` discovery branch). The
-`plan-found` **markers** (finder node + time + count) and the honest `SessionFoundState` (loading / searching /
-no-route / found) still drive the step panel's summary; the isolate now draws the exact route behind them.
+the same discovery reconstruction a live run does (`controls.ts`'s `currentIsolate()` discovery branch). **Step 3
+(Paths) now lists every found route** from that reconstruction — one clickable row per plan (letter + hop count),
+isolate-on-select — once the head has reached the first `plan-found` (gated on `PaymentStepModel.paths.foundCount`,
+the head-relative count). The markers-only fallback it had before ("N other paths were found (shape not
+recorded)") is gone; the honest `SessionFoundState` (loading / searching / no-route / found) still classifies the
+live panel, and the collapsed step-3 summary is a truthful count ("3 routes found").
 
 **The gap was already closed for a *settled lift's* route.** A consensus trace records, per settled session, a
 `lifts[]` header entry carrying the lift's exact `route` + `tallyPath` (see *Consensus phase* below). So the
@@ -768,14 +771,18 @@ released hop/node is *not keyed*, so it falls back to its resting/discovery styl
 within that window of the trace's last event, the flash can still show at `t = max` — acceptable.)
 
 **The chosen route and the closed-loop case** (`routes.ts` + `core/steps.ts` + `controls.ts`). When the selected
-session has a lift, **step 3 (Paths)** shows its chosen route from `liftRoute` (classified `path` or `loop` — a
-circular lift whose `route` returns to its origin); selecting the route row isolates it via `liftIsolate` (exact
-nodes + tallies from the header, no decode) and dims the rest. The outcome reads in words at **step 5**
-(`liftOutcome` → the lift's final decision at its own `sessionEnd`): a `stalled` lift (no settlement — a tie, or
-no decision reached) reads as **"Unsettled"**, never a spinner — the non-spinning `promised` hops already carry
-that state on the graph. Other found plans a session discovered but did not settle are a **markers-only count**
-(the trace-format gap below), never a drawn route. Multiple recorded payments in one trace are the **step-1
-picker**; picking one rebinds that session's timeline and lift.
+session has a lift, **step 3 (Paths)** lists every found route it reconstructs (above), and marks the **chosen**
+one — the row whose node sequence exactly equals the settled lift's `liftRoute` (classified `path` or `loop` — a
+circular lift whose `route` returns to its origin). Selecting the chosen row isolates the settled route via
+`liftIsolate` (exact nodes + tallies from the header, no decode) and dims the rest; selecting any other row
+isolates that discovery plan via `isolateRoute` — the two never both show active (single-selection). The match is
+exact, never "plan 0": the world settles the *shortest* plan, which need not be the route source's ranked winner,
+so the chosen row is found by node-sequence match. If nothing matches (a malformed consensus trace, or every found
+plan failed to decode), the panel falls back to the lift's own header route as a "Path A — chosen" row, so the
+chosen route is never lost. The outcome reads in words at **step 5** (`liftOutcome` → the lift's final decision at
+its own `sessionEnd`): a `stalled` lift (no settlement — a tie, or no decision reached) reads as **"Unsettled"**,
+never a spinner — the non-spinning `promised` hops already carry that state on the graph. Multiple recorded
+payments in one trace are the **step-1 picker**; picking one rebinds that session's timeline and lift.
 
 **The voter model** (`timeline.ts` → `routes.ts`/`paint.ts` → `controls.ts`). On top of the sign-and-settle
 animation, the reducer classifies each `voter-vote` and records three member sets, all from the consensus

@@ -15,8 +15,9 @@
  *   1. **Payment** — the selected payment: who pays whom, how much, and its outcome once known.
  *   2. **Search** — the route search spreading outward; how far it reached and how many paths it found. If
  *      the run ends here having found nothing, this is the terminal **"No path found."** state.
- *   3. **Paths** — the chosen route (exact, from the lift header) plus a count of other found plans whose
- *      shape the trace format does not record (markers only — see design.md § Found routes gap).
+ *   3. **Paths** — the chosen route (exact, from the lift header) plus how many routes the search found. The
+ *      per-route clickable rows (each with its exact shape, reconstructed from the `plan-found` paths) are built
+ *      in the DOM tier; this pure model carries the chosen route and the found count only (design.md § Found routes).
  *   4. **Settle** — the atomic sign-and-settle, as a four-line checklist (record out, promises, votes,
  *      outcome spreads).
  *   5. **Outcome** — the one-line result: Committed / Voided (with the plain reason) / Unsettled.
@@ -122,15 +123,17 @@ export interface NoPathInfo {
 }
 
 /**
- * The Paths step's data (ux.md § Step 3). Only the **settled** route has an exact shape in a recorded trace
- * (read straight from the lift header); every other found plan is a marker only (the trace format does not
- * carry found-plan paths — see design.md § Found routes gap), so they are surfaced as a count.
+ * The Paths step's **pure** data (ux.md § Step 3): the settled lift's chosen route (read straight from the lift
+ * header) plus how many routes the search has found by the current head. The found routes' exact shapes are now
+ * recorded (format v3 carries each `plan-found` path), but reconstructing them needs the de-anonymiser — a
+ * controller-held concern — so the clickable per-route rows are built in `replay/controls.ts` from the route
+ * source; this pure model carries only the count (design.md § Found routes).
  */
 export interface PaymentPathsModel {
 	/** The chosen route (the "A" row): exact nodes + tallies from the lift header. Absent on a no-lift run. */
 	route?: LiftRoute
-	/** How many *other* found plans exist whose exact shape the trace does not record (markers only). */
-	otherPathsFound: number
+	/** How many routes the search has found by the current head (`active.foundPlans.length`); 0 before the first. */
+	foundCount: number
 }
 
 /** The whole five-step model the task panel binds to at one `currentTime`. */
@@ -270,19 +273,13 @@ function searchSummary(input: DeriveStepsInput, noPath: NoPathInfo | undefined):
 	return `reached ${reached} of ${input.entityCount} entities, ${plural(found, 'path')} so far`
 }
 
-/** Step 3 summary: the chosen route (letter A) + any markers-only others, or the discovery-only markers count. */
-function pathsSummary(paths: PaymentPathsModel, foundCount: number): string {
-	if (paths.route !== undefined) {
-		const base = `chose path A (${plural(paths.route.hops, 'hop')})`
-		if (paths.otherPathsFound > 0) {
-			return `${base}, ${plural(paths.otherPathsFound, 'other path')} found (shape not recorded)`
-		}
-		return base
+/** Step 3 collapsed summary: a truthful count of the routes found by the current head ("3 routes found"), since
+ *  the expanded body now lists each found route's exact shape (no "shape not recorded" claim). */
+function pathsSummary(paths: PaymentPathsModel): string {
+	if (paths.foundCount === 0) {
+		return 'no paths yet'
 	}
-	if (foundCount > 0) {
-		return `${plural(foundCount, 'path')} found (shape not recorded)`
-	}
-	return 'no paths yet'
+	return `${plural(paths.foundCount, 'route')} found`
 }
 
 /** The Settle checklist from the consensus state and the lift's route/hop counts (ux.md § Step 4). */
@@ -363,7 +360,7 @@ export function deriveSteps(input: DeriveStepsInput): PaymentStepModel {
 
 	const paths: PaymentPathsModel = {
 		route: input.lift !== undefined ? liftRoute(input.lift) : undefined,
-		otherPathsFound: Math.max(0, input.active.foundPlans.length - (input.lift !== undefined ? 1 : 0)),
+		foundCount: input.active.foundPlans.length,
 	}
 
 	// Step 4 is reached once a promise is in flight; a lift is then always present (consensus implies a binding).
@@ -373,7 +370,7 @@ export function deriveSteps(input: DeriveStepsInput): PaymentStepModel {
 	const summaries: Record<StepId, string> = {
 		1: paymentSummary(input),
 		2: searchSummary(input, noPath),
-		3: pathsSummary(paths, input.active.foundPlans.length),
+		3: pathsSummary(paths),
 		4: settle !== undefined ? settle.promises : 'not started',
 		5: outcome !== undefined ? outcome.text : 'pending',
 	}

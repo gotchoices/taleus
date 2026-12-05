@@ -66,6 +66,15 @@ export function reconstructRoute(deanon: Deanonymiser, sessionCode: string, inpu
 	return { kind: 'path', nodes, hops, terms: input.terms }
 }
 
+/**
+ * The found-route letter for a zero-based plan index (`A`, `B`, `C`…; `#N` past 26) — the label both side
+ * panels (live `pathRow`, the replay step-3 found-routes list) put on a found route. Pure; shared so the two
+ * tiers never drift (DRY).
+ */
+export function routeLetter(index: number): string {
+	return index >= 0 && index < 26 ? String.fromCharCode(65 + index) : `#${index}`
+}
+
 /** Reconstruct every found plan for one session, preserving order (plan index === list index). */
 export function reconstructRoutes(
 	deanon: Deanonymiser,

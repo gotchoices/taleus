@@ -52,9 +52,9 @@ describe('deriveSteps — sample end states', () => {
 		expect(model.steps.map((s) => s.phase)).toEqual(['done', 'done', 'done', 'current'])
 		expect(model.heading).toBe('29 pays 6, 10: committed')
 		expect(model.paths.route).toMatchObject({ kind: 'path', nodes: [29, 19, 10, 6], tallies: [55, 35, 17], hops: 3 })
-		// One plan was found (the single committed route), so there are no other markers-only paths. (Before the
-		// plan-found over-count fix this sample recorded two `plan-found` for its one route, reading as 1 other.)
-		expect(model.paths.otherPathsFound).toBe(0)
+		// One plan was found (the single committed route). (Before the plan-found over-count fix this sample recorded
+		// two `plan-found` events for its one route, which would read here as 2.)
+		expect(model.paths.foundCount).toBe(1)
 		expect(model.settle).toEqual({
 			recordGoesOut: 'reached 4 of 4',
 			promises: '3 of 3 promised',
@@ -143,12 +143,13 @@ describe('deriveSteps — step transitions over a timed run', () => {
 		expect(model.current).toBe(3)
 		// Paths (id 3) is now index 1 of the four numbered rows.
 		expect(model.steps[1].phase).toBe('current')
-		// The chosen route is the only shaped plan so far, so there are no markers-only others yet.
+		// At t5 one plan has been found (the chosen route). The clickable per-route rows are built in the DOM tier,
+		// so the pure model carries only the chosen route and the head-relative found count.
 		expect(model.paths).toEqual({
 			route: { kind: 'path', nodes: [0, 1, 2], tallies: [0, 1], hops: 2, transactionCode: 'TX1' },
-			otherPathsFound: 0,
+			foundCount: 1,
 		})
-		expect(model.steps[1].summary).toBe('chose path A (2 hops)')
+		expect(model.steps[1].summary).toBe('1 route found')
 	})
 
 	it('step 4 Settle once a promise is in flight, counts climbing hop by hop', () => {
@@ -243,12 +244,12 @@ describe('deriveSteps — a discovery-only run (no lift)', () => {
 	]
 	const timeline = createTimeline({ sessionCode: 'S1', events: discoveryEvents, resolveTally })
 
-	it('stops at step 3 with markers-only paths when a plan is found but no lift is recorded', () => {
+	it('stops at step 3 and counts the found routes when a plan is found but no lift is recorded', () => {
 		const model = deriveSteps({ mode: 'recorded', query: QUERY, lift: undefined, active: timeline.deriveActiveSet(5), entityCount: 10, atEnd: true })
 		expect(model.current).toBe(3)
-		expect(model.paths).toEqual({ otherPathsFound: 1 }) // no shaped route; the one found plan is a marker only
+		expect(model.paths).toEqual({ foundCount: 1 }) // no settled route; one found plan (its row is built in the DOM tier)
 		// Paths (id 3) is index 1 of the four numbered rows.
-		expect(model.steps[1].summary).toBe('1 path found (shape not recorded)')
+		expect(model.steps[1].summary).toBe('1 route found')
 		expect(model.noPath).toBeUndefined() // a plan WAS found, so this is not the terminal no-path state
 	})
 })

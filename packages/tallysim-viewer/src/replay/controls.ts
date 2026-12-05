@@ -28,9 +28,10 @@
  *   - **Step 1 Search** reads the live reach ("reached N of M entities, K paths so far"); at the terminal no-path
  *     state it reads "No path found." + the searched depth + the whole-network oracle comparison (`core/oracle-check.ts`,
  *     run once per selection in `onSelectionChanged`, never per frame — see the `NOTE` there).
- *   - **Step 2 Paths** shows the settled lift's chosen route with isolate-on-select (the same `liftIsolate` +
- *     overlay `dim` the old found-routes list used) and the voter breakdown below it; other found plans are a
- *     markers-only count ("N other paths were found (shape not recorded)" — the trace-format gap, see below).
+ *   - **Step 2 Paths** lists every route the search found — one clickable row per route reconstructed from its
+ *     `plan-found` path (letter + hop count), isolate-on-select. The settled (chosen) route is matched to its row
+ *     by node sequence and marked "· chosen", driving the lift isolate (the same `liftIsolate` + overlay `dim`);
+ *     every other row drives the discovery per-plan isolate. The voter breakdown renders below the list.
  *   - **Step 3 Settle** is the four sub-phase checklist (record out / promises / votes / outcome spreads),
  *     mirrored by the bottom bar's phase-segmented timeline (search | promise | vote | settle).
  *   - **Step 4 Outcome** reads the plain result line (Committed / Voided: … / Unsettled: …) and the
@@ -48,12 +49,13 @@
  * event, phase boundaries) recomputes from scratch, scrubbing backward is as correct as playing forward — there
  * is no incremental cursor to rewind.
  *
- * ── The trace-format found-route gap (honoured here) ───────────────────────────────────────────────
- * The format now carries found-plan paths on the `plan-found` event (v3), but this loaded-trace step model
- * does **not** yet read them — that viewer-side wiring is a follow-up — so it still surfaces other found plans
- * as a **count** only (step 2's "K paths so far" / step 3's "N other paths … (shape not recorded)"). The one
- * route drawn precisely is the **settled lift's** chosen route (`route` + `tallyPath` read straight from the
- * header, no inference). See `routes.ts` and `docs/design.md` § Replay tier.
+ * ── The trace-format found-route gap (now closed) ──────────────────────────────────────────────────
+ * The format carries found-plan paths on the `plan-found` event (v3), and this loaded-trace panel now reads them:
+ * step 3 reconstructs and lists every found route from those paths (via `createTraceRouteSource` → `routeSource`
+ * → `reconstructedFoundRoutes()` → `routes.ts`'s `reconstructRoute`), each isolate-on-select — so a loaded trace
+ * draws its exact found routes, not a markers-only count. The settled lift's chosen route is still read straight
+ * from the header (`route` + `tallyPath`, no inference) and matched to its reconstructed row. See `routes.ts`,
+ * `trace-route-source.ts`, and `docs/design.md` § Replay tier.
  *
  * ── Consensus phase (consensus run) ────────────────────────────────────────────────────────────────
  * When the loaded trace is a consensus run, each session that settled carries a lift in the header
@@ -104,13 +106,20 @@ import {
 	liftVoterSummary,
 	reconstructRoute,
 	routeEdgeTallies,
+	routeLetter,
 	type LiftOutcome,
+	type LiftRoute,
 	type LiftVoterSummary,
+	type ReconstructedRoute,
 	type RouteInput,
 } from './routes.js'
 import type { TraceEvent } from 'tallynet'
 import type { GraphView } from '../graph/render.js'
 import type { Palette } from '../app/theme.js'
+
+/** A reconstructed found route the step-3 list can actually draw — the `path`/`loop` variants (both carry `nodes`
+ *  + `hops`); the `empty`/`decode-failed` kinds are filtered out before a row is built. */
+type DrawableRoute = Extract<ReconstructedRoute, { kind: 'path' | 'loop' }>
 
 /** The replay panel handle: re-theme it, or tear it down (stops the rAF loop and clears the overlay). */
 export interface ReplayControls {
@@ -700,6 +709,9 @@ export function mountReplayControls(params: {
 	// Set only by the step-3 "Isolate this path" button; Focus's own want is `focusMode.kind === 'path'`, with no
 	// separate flag needed. Whether the route is isolated right now is the OR of the two — see `isPathIsolated`.
 	let manualIsolate = false
+	// Sessions already warned (once each) that a found-route plan failed to decode — so the step-3 list drops the
+	// row without a silent swallow (AGENTS.md) and without spamming the console every frame the step stays open.
+	const decodeWarnedSessions = new Set<string>()
 	// The one pinned inspector selection (the heart of the selection bus): a graph node/edge click, an event-log
 	// line and a Balances row all set it, and the inspector body is its one consumer. `undefined` ⇒ nothing pinned.
 	let pinned: InspectorSelection | undefined
@@ -848,18 +860,56 @@ export function mountReplayControls(params: {
 		return times.length === 0 ? bounds.min : times[times.length - 1]
 	}
 
+	/** Reconstruct one route-source input for the selected session — the per-plan node/tally decode that both the
+	 *  step-3 found-routes list ({@link reconstructedFoundRoutes}) and the isolate ({@link currentIsolate}) share,
+	 *  so the two never drift. Pure projection over the de-anonymiser; no DOM. */
+	function reconstructInput(input: RouteInput): ReconstructedRoute {
+		return reconstructRoute(deanon, selected, input)
+	}
+
+	/**
+	 * The selected session's found routes, reconstructed from the route source — one `{ index, route }` per found
+	 * plan in ranked arrival order, keeping only the drawable `path`/`loop` kinds. A `decode-failed` plan is
+	 * dropped (and warned once per session — never a silent swallow, AGENTS.md); an `empty` (zero-hop) plan is
+	 * dropped silently. `index` is the route-source position, so it is both the index to hand {@link isolateRoute}
+	 * and the offset {@link routeLetter} turns into the row's letter (a dropped plan leaves a gap in the letters —
+	 * the honest signal that one could not be drawn).
+	 */
+	function reconstructedFoundRoutes(): Array<{ index: number; route: DrawableRoute }> {
+		const inputs = routeSource?.routesForSession(selected)
+		if (inputs === undefined) {
+			return []
+		}
+		const rows: Array<{ index: number; route: DrawableRoute }> = []
+		let decodeFailed = false
+		inputs.forEach((input, index) => {
+			const route = reconstructInput(input)
+			if (route.kind === 'path' || route.kind === 'loop') {
+				rows.push({ index, route })
+			} else if (route.kind === 'decode-failed') {
+				decodeFailed = true
+			}
+		})
+		if (decodeFailed && !decodeWarnedSessions.has(selected)) {
+			decodeWarnedSessions.add(selected)
+			console.warn(`[tsv] session ${selected}: a found-route plan failed to decode and was left out of the routes list.`)
+		}
+		return rows
+	}
+
 	/** The isolated route for the selected session, resolved to node ids + tally indices, or `undefined`. */
 	function currentIsolate(): IsolatedRoute | undefined {
 		// A settled lift's route isolates straight from the header — exact nodes + tallies, no de-anonymisation.
-		// This is the one isolate the step panel drives (step 3's chosen-route row).
+		// This is the isolate step-3's **chosen** found-route row drives (via `manualIsolate` / Focus ▸ Path).
 		if (isPathIsolated(focusMode, manualIsolate)) {
 			const lift = index.liftFor(selected)
 			return lift !== undefined ? liftIsolate(lift) : undefined
 		}
 		// A discovery found-plan isolate (needs a route source + de-anonymisation): set via the public `isolateRoute`
-		// method — the live run drives it on click, the loaded-trace `select=route:N` URL hook drives it too. Both a
-		// live run and a loaded trace now carry a route source (the loaded trace's from its `plan-found` paths, via
-		// `createTraceRouteSource`), so this branch reconstructs a found route at any index for either.
+		// method — the live run drives it on click, step-3's **non-chosen** found-route rows drive it on a loaded
+		// trace, and the `select=route:N` URL hook drives it too. Both a live run and a loaded trace now carry a
+		// route source (the loaded trace's from its `plan-found` paths, via `createTraceRouteSource`), so this branch
+		// reconstructs a found route at any index for either.
 		if (isolatedRoute === undefined) {
 			return undefined
 		}
@@ -868,7 +918,7 @@ export function mountReplayControls(params: {
 			return undefined
 		}
 		const input = inputs[isolatedRoute]
-		const route = reconstructRoute(deanon, selected, input)
+		const route = reconstructInput(input)
 		if (route.kind !== 'path' && route.kind !== 'loop') {
 			return undefined
 		}
@@ -1347,7 +1397,7 @@ export function mountReplayControls(params: {
 		// isolate toggle, the selected session) for a cheap change check — the same pattern the found panel used.
 		// NOTE: re-stringifies the whole step model every frame; trivial for the five fixed steps, but if the model
 		// ever grows (per-hop rows, many found plans), hash the fields that drive the DOM instead of JSON.stringify.
-		const signature = JSON.stringify({ selected, expandedStep, headingOpen, isolated: isPathIsolated(focusMode, manualIsolate), model })
+		const signature = JSON.stringify({ selected, expandedStep, headingOpen, isolated: isPathIsolated(focusMode, manualIsolate), isolatedRoute, model })
 		if (signature === lastStepSignature) {
 			return
 		}
@@ -1511,40 +1561,53 @@ export function mountReplayControls(params: {
 		return body
 	}
 
-	/** Step 3: the settled lift's chosen route (isolate-on-select) + the voter breakdown + other-plans count. */
+	/**
+	 * Step 3: the routes the search found — one clickable row per **reconstructed** found route (isolate-on-select),
+	 * the **chosen** (settled) route marked and driving the lift isolate, plus the voter breakdown. The found-routes
+	 * list appears only once the head has reached the first `plan-found` (gated on `PaymentPathsModel.foundCount`,
+	 * the same head-relative count the rest of the active-set UI uses, so scrubbing back before the first plan hides
+	 * it); then it lists ALL the session's found routes (the route source is not head-gated — the shapes are a
+	 * disclosed fact of the run, not a per-frame reveal). The settled-lift route still lights in place + animates
+	 * through settlement independently (`foundRouteToShow` / `paint.ts`); this list is an addition, not a replacement.
+	 */
 	function renderPathsBody(model: PaymentStepModel, isCurrent: boolean): HTMLElement {
 		const body = document.createElement('div')
 		body.className = 'tsv-step-body'
-		const route = model.paths.route
-		if (route === undefined) {
-			// No shaped route (discovery-only / markers only): the model's summary says how many, path unrecorded.
+
+		const liftRouteModel = model.paths.route // the settled lift's chosen route (header), or undefined on a no-lift run
+		const found = model.paths.foundCount > 0 ? reconstructedFoundRoutes() : []
+
+		// The chosen row: the reconstructed route whose node sequence equals the settled lift's — an exact match,
+		// never "plan 0" (the world settles the SHORTEST plan, which need not be the route source's ranked winner;
+		// see the `isolateRoute` doc). `undefined` on a discovery-only trace (no lift) or if nothing matched.
+		const chosenIndex =
+			liftRouteModel !== undefined ? found.find((r) => nodesEqual(r.route.nodes, liftRouteModel.nodes))?.index : undefined
+		// A lift with no matching reconstructed row (a malformed consensus trace, or every found plan decode-failed):
+		// fall back to drawing the lift's own route from the header as its "Path A" row, so the chosen route is never
+		// lost — plus whatever reconstructed rows there are.
+		const liftFallback = liftRouteModel !== undefined && chosenIndex === undefined
+
+		if (found.length === 0 && !liftFallback) {
+			// Not yet reached, or a discovery-only run whose plans all failed to decode: the truthful count line
+			// ("N routes found" / "no paths yet") — never a "no routes" claim (the plans WERE found; see the warning).
 			body.append(textDiv('tsv-step-note', stepSummary(model, 3)))
 			return body
 		}
 
 		const list = document.createElement('ul')
 		list.className = 'tsv-replay-routes'
-		const item = document.createElement('li')
-		const routeButton = document.createElement('button')
-		routeButton.className = 'tsv-replay-route tsv-replay-lift'
-		const isolated = isPathIsolated(focusMode, manualIsolate)
-		if (isolated) {
-			routeButton.classList.add('tsv-replay-route-active')
+		// NOTE: lists every found route; at planned sizes the live panel stays compact without capping. If a trace
+		// ever returns dozens, cap the rendered rows here and add a "+N more" line (a tripwire, not needed now).
+		if (liftFallback && liftRouteModel !== undefined) {
+			list.append(liftRouteRow(liftRouteModel))
 		}
-		routeButton.textContent = `Path A — ${plural(route.hops, 'hop')}`
-		routeButton.title = isolated ? 'Show the whole network again.' : 'Isolate this path on the graph.'
-		routeButton.addEventListener('click', toggleLiftIsolate)
-		item.append(routeButton)
-		list.append(item)
+		for (const { index, route } of found) {
+			list.append(routeRow(index, route, index === chosenIndex))
+		}
 		body.append(list)
 
-		if (model.paths.otherPathsFound > 0) {
-			const n = model.paths.otherPathsFound
-			body.append(textDiv('tsv-step-note', `${plural(n, 'other path')} ${n === 1 ? 'was' : 'were'} found (shape not recorded).`))
-		}
-
-		// The voter-model breakdown (participants + stacked off-path + pull/equivocation/contradiction), folded in
-		// from the old found-routes list. It is the lift's FINAL state (stable regardless of the current head).
+		// The voter-model breakdown (participants + stacked off-path + pull/equivocation/contradiction). The lift's
+		// FINAL state (stable regardless of the current head). Absent on a discovery-only (no-lift) run.
 		const voterSummary = selectedVoterSummary()
 		if (voterSummary !== undefined) {
 			const box = voterSummaryElement(voterSummary)
@@ -1553,10 +1616,65 @@ export function mountReplayControls(params: {
 			}
 		}
 
-		if (isCurrent) {
+		// "Proceed with A" advances to settlement — only meaningful on a consensus trace (a lift to settle).
+		if (isCurrent && liftRouteModel !== undefined) {
 			body.append(primaryButton('Proceed with A', 'Advance the recorded payment to settlement.', proceedWithA))
 		}
 		return body
+	}
+
+	/**
+	 * The fallback chosen-route row (a lift with no matching reconstructed plan): the settled lift's route straight
+	 * from the header, isolate-on-select via the lift isolate — today's "Path A" behaviour, kept so a malformed
+	 * consensus trace (or one whose found plans all failed to decode) never loses its chosen route.
+	 */
+	function liftRouteRow(route: LiftRoute): HTMLLIElement {
+		const item = document.createElement('li')
+		const button = document.createElement('button')
+		button.className = 'tsv-replay-route tsv-replay-lift'
+		const isolated = isPathIsolated(focusMode, manualIsolate)
+		if (isolated) {
+			button.classList.add('tsv-replay-route-active')
+		}
+		button.textContent = `Path A — ${plural(route.hops, 'hop')} · chosen`
+		button.title = isolated ? 'Show the whole network again.' : 'Isolate the chosen path on the graph.'
+		button.addEventListener('click', toggleLiftIsolate)
+		item.append(button)
+		return item
+	}
+
+	/**
+	 * One found-route row: "Path {letter} — {n} hops" (the chosen route adds "· chosen"). Clicking isolates that
+	 * route on the graph (single-selection — clearing any other); clicking the already-active row clears the
+	 * isolate. The **chosen** row drives the lift isolate (the same one Focus ▸ Path / the header own); every other
+	 * row drives the discovery per-plan isolate — so the two never double-light. The active class mirrors what
+	 * `currentIsolate()` would return: the lift isolate wins when on, else the discovery per-plan isolate marks its
+	 * own row. The per-hop terms are opaque (`unknown`), so the row shows the hop count only (ux.md keeps it light).
+	 */
+	function routeRow(index: number, route: DrawableRoute, isChosen: boolean): HTMLLIElement {
+		const item = document.createElement('li')
+		const button = document.createElement('button')
+		button.className = isChosen ? 'tsv-replay-route tsv-replay-lift' : 'tsv-replay-route'
+		const letter = routeLetter(index)
+		const liftIsolated = isPathIsolated(focusMode, manualIsolate)
+		const active = isChosen ? liftIsolated : !liftIsolated && isolatedRoute === index
+		if (active) {
+			button.classList.add('tsv-replay-route-active')
+		}
+		const hops = plural(route.hops, 'hop')
+		button.textContent = isChosen ? `Path ${letter} — ${hops} · chosen` : `Path ${letter} — ${hops}`
+		button.title = active ? 'Show the whole network again.' : `Isolate path ${letter} on the graph.`
+		button.addEventListener('click', () => {
+			if (isChosen) {
+				toggleLiftIsolate()
+			} else if (active) {
+				isolateDiscoveryRoute(undefined)
+			} else {
+				isolateDiscoveryRoute(index)
+			}
+		})
+		item.append(button)
+		return item
 	}
 
 	/** Step 4: the four settle sub-phase lines as a checklist (ux.md § Step 4). */
@@ -1687,6 +1805,10 @@ export function mountReplayControls(params: {
 		// no visible effect until Focus later leaves Path (only a camera re-fit). ux.md calls either behaviour
 		// acceptable; if this proves confusing, disable this button in `renderPathsBody` while `focusMode.kind === 'path'`.
 		manualIsolate = !manualIsolate
+		// Single-selection: the chosen-route (lift) isolate and a discovery per-plan isolate are mutually exclusive,
+		// so dropping any discovery selection here keeps `currentIsolate()` from leaving a "ghost" route behind when
+		// the lift isolate is toggled back off.
+		isolatedRoute = undefined
 		lastStepSignature = '' // force the active-state class to repaint
 		renderFrame() // repaint the overlay with / without the isolate
 		// Selecting a path auto-fits to it (ux.md § Large networks: "runs … when a path is selected"); de-selecting
@@ -1694,6 +1816,33 @@ export function mountReplayControls(params: {
 		if (isPathIsolated(focusMode, manualIsolate)) {
 			view.fitToNodes(touchedNodeKeys(), legendBox())
 		}
+	}
+
+	/**
+	 * Isolate one **discovery** found-plan route by its route-source index, or clear the isolate with `undefined` —
+	 * the shared body behind the public {@link ReplayControls.isolateRoute} method AND step-3's non-chosen
+	 * found-route rows. `currentIsolate()` reconstructs the index precisely (a route source is always present now);
+	 * an out-of-range index is a no-op. Single-selection: a discovery isolate drops any lift isolate (and vice
+	 * versa), so the chosen row and a discovery row never both show active. Selecting fits the camera to the route;
+	 * clearing leaves it where it is. The step-3 list marks its active row off `isolatedRoute` (in the step
+	 * signature) / `manualIsolate`, so a change here repaints the panel too.
+	 */
+	function isolateDiscoveryRoute(routeIndex: number | undefined): void {
+		if (routeIndex === undefined) {
+			isolatedRoute = undefined
+			if (manualIsolate) {
+				manualIsolate = false
+				lastStepSignature = ''
+			}
+			renderFrame()
+			return
+		}
+		isolatedRoute = routeIndex
+		if (manualIsolate) {
+			manualIsolate = false
+		}
+		renderFrame()
+		view.fitToNodes(touchedNodeKeys(), legendBox())
 	}
 
 	/** Reopen (or, with `forceOpen`, open) a `done` step; reopening collapses the rest (one open at a time). */
@@ -1946,26 +2095,7 @@ export function mountReplayControls(params: {
 			return applyFilter({ entities: filterEntities, tallies: filterTallies, criteria })
 		},
 		isolateRoute(routeIndex: number | undefined): void {
-			// Clearing drops BOTH isolate drivers: the discovery per-plan index AND the step-3 lift-isolate's
-			// `manualIsolate` flag. `manualIsolate` feeds the step-3 "Isolate" active class, so force a step repaint.
-			if (routeIndex === undefined) {
-				isolatedRoute = undefined
-				if (manualIsolate) {
-					manualIsolate = false
-					lastStepSignature = ''
-				}
-				renderFrame()
-				return
-			}
-			// The discovery branch: a route source is always present now (a live run, or a loaded trace via
-			// `createTraceRouteSource`), so `currentIsolate()` reconstructs this index's found route precisely for
-			// either; an out-of-range index finds no route there and the isolate is a no-op. Only the overlay
-			// reflects this (no step active-state class to force, unlike step-3's "Path A" lift isolate).
-			isolatedRoute = routeIndex
-			renderFrame()
-			// Selecting a route auto-fits to it (mirrors `toggleLiftIsolate`'s select behaviour); clearing it (handled
-			// above) leaves the camera where it is.
-			view.fitToNodes(touchedNodeKeys(), legendBox())
+			isolateDiscoveryRoute(routeIndex)
 		},
 		snapshot(): TsvReadoutBody | undefined {
 			// No frame drawn yet ⇒ nothing to read back (the shell then reports mode `'none'`).
@@ -2238,4 +2368,10 @@ function textDiv(className: string, text: string): HTMLDivElement {
 /** `"n thing"` / `"n things"` — simple count pluralisation for the step-panel labels. */
 function plural(n: number, singular: string): string {
 	return `${n} ${n === 1 ? singular : `${singular}s`}`
+}
+
+/** Exact node-sequence equality — the step-3 chosen-route match (a settled lift route deep-equals a reconstructed
+ *  found route's nodes). An exact vs-exact comparison, never inference. */
+function nodesEqual(a: readonly number[], b: readonly number[]): boolean {
+	return a.length === b.length && a.every((value, i) => value === b[i])
 }
