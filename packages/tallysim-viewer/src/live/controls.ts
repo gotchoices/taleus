@@ -47,7 +47,17 @@ import {
 	type SnapshotFault,
 	type TraceQueryEntry,
 } from 'tallysim'
-import { buildNetworkSource, entityKindOf, rebuildCommand, type GeneratorId, type LiveRunParams } from './build-scenario.js'
+import {
+	buildConditions,
+	buildNetworkSource,
+	conditionsFragment,
+	DEFAULT_CONDITIONS_LATENCY_MS,
+	DEFAULT_LATE_LATENCY_MS,
+	entityKindOf,
+	rebuildCommand,
+	type GeneratorId,
+	type LiveRunParams,
+} from './build-scenario.js'
 import { createServiceClient, DEFAULT_SERVICE_PORT, SERVICE_SOCKET_ERROR, type ConnectionState, type ServiceClient } from './service-client.js'
 import { activityLine, createServiceSession, reconstructNetworkText, reconstructTraceText, type ServiceSession, type ServiceSessionState } from './service-session.js'
 import type { TraceIndex } from '../core/trace-index.js'
@@ -451,6 +461,22 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	])
 	const entitySelect = entityField.select
 
+	// Network conditions (ux.md § More): the knobs the service's `generate`/`load` carries so a live run spreads over
+	// real time and renders sleeping/late nodes. Latency defaults to the World's hidden 200 ms base (so a form left
+	// here emits no conditions and stays byte-identical to a plain run); the fractions default to 0 (off). A change to
+	// any of these invalidates the drawn network — conditions are fixed at generate/load time (the World stores them
+	// in `setup()`), so re-running with a different condition needs a re-Generate.
+	const latencyField = numberField('latency (ms)', DEFAULT_CONDITIONS_LATENCY_MS, { min: 0, step: 10 })
+	const dropFractionField = numberField('drop fraction', 0, { min: 0, step: 0.05 })
+	const sleepingFractionField = numberField('sleeping fraction', 0, { min: 0, step: 0.05 })
+	const lateFractionField = numberField('late fraction', 0, { min: 0, step: 0.05 })
+	const lateLatencyField = numberField('late latency (ms)', DEFAULT_LATE_LATENCY_MS, { min: 0, step: 500 })
+	const conditionsSeedField = numberField('conditions seed', 0, { step: 1 })
+	// The discovery time budget (optional): blank ⇒ the engine default. A change invalidates the network for the same
+	// reason the conditions do — the budget rides the `generate`/`load` command's setup, not the payment.
+	const initialBudgetField = numberField('initial budget (ms)', undefined, { min: 0, step: 100 })
+	const perHopBudgetField = numberField('per-hop budget (ms)', undefined, { min: 0, step: 100 })
+
 	const amountField = numberField('amount', 1, { min: 0, step: 1 })
 	const depthField = numberField('depth', 6, { min: 1, step: 1 })
 	const fromField = numberField('payer', undefined, { min: 0, step: 1 })
@@ -518,7 +544,24 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	const moreSummary = document.createElement('summary')
 	moreSummary.className = 'tsv-section-title'
 	moreSummary.textContent = 'More'
-	moreDetails.append(moreSummary, entityField.row, seedField.row, depthField.row, genParamsHost, capParamsHost)
+	moreDetails.append(
+		moreSummary,
+		entityField.row,
+		seedField.row,
+		depthField.row,
+		genParamsHost,
+		capParamsHost,
+		sectionLabel('Conditions'),
+		latencyField.row,
+		dropFractionField.row,
+		sleepingFractionField.row,
+		lateFractionField.row,
+		lateLatencyField.row,
+		conditionsSeedField.row,
+		sectionLabel('Budget'),
+		initialBudgetField.row,
+		perHopBudgetField.row,
+	)
 	moreDetails.addEventListener('toggle', () => {
 		moreSettingsOpen = moreDetails.open
 	})
@@ -651,10 +694,29 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	}
 
 	/**
+	 * Read the conditions/budget half of the form, applying the default-omission + always-latency rules (the pure
+	 * {@link buildConditions}): a form left at its defaults yields no `conditions` (a plain run stays byte-identical),
+	 * and any non-default knob turns the block on with a constant latency always included. Blank budget inputs ⇒ the
+	 * engine default.
+	 */
+	function readConditions(): { conditions?: LiveRunParams['conditions']; conditionsSeed?: number; budget?: LiveRunParams['budget'] } {
+		return buildConditions({
+			latencyMs: readNum(latencyField.input, DEFAULT_CONDITIONS_LATENCY_MS),
+			dropFraction: readNum(dropFractionField.input, 0),
+			sleepingFraction: readNum(sleepingFractionField.input, 0),
+			lateFraction: readNum(lateFractionField.input, 0),
+			lateLatencyMs: readNum(lateLatencyField.input, DEFAULT_LATE_LATENCY_MS),
+			conditionsSeed: readNum(conditionsSeedField.input, 0),
+			initialBudgetMs: readOptionalNum(initialBudgetField.input),
+			perHopBudgetMs: readOptionalNum(perHopBudgetField.input),
+		})
+	}
+
+	/**
 	 * Read the network-shaping half of the form into {@link LiveRunParams}, so `buildNetworkSource` can build the
-	 * `generate` command's `{ generator, params, capacity, seed }`. Conditions/budget are gone — the service
-	 * `generate` carries none (see `service-session.ts`'s conditions gap NOTE); amount/depth are carried for the
-	 * nominal shape only (the real payment is the separate `startPayment`).
+	 * `generate` command's `{ generator, params, capacity, seed }`. Conditions/budget ride the `generate`/`load`
+	 * command (threaded via {@link conditionsFragment}); amount/depth are carried for the nominal shape only (the
+	 * real payment is the separate `startPayment`).
 	 */
 	function readParams(): LiveRunParams {
 		const generatorParams: Record<string, number> = {}
@@ -671,6 +733,16 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 			amount: readNum(amountField.input, 1),
 			depth: readNum(depthField.input, 6),
 			entity: entitySelect.value as 'real' | 'fast',
+		}
+		const { conditions, conditionsSeed, budget } = readConditions()
+		if (conditions !== undefined) {
+			params.conditions = conditions
+		}
+		if (conditionsSeed !== undefined) {
+			params.conditionsSeed = conditionsSeed
+		}
+		if (budget !== undefined) {
+			params.budget = budget
 		}
 		if (from !== undefined) {
 			params.from = from
@@ -1124,7 +1196,9 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		const params = readParams()
 		const source = buildNetworkSource(params)
 		if ('generator' in source) {
-			session.dispatch({ cmd: 'generate', generator: source.generator, params: source.params, capacity: source.capacity, seed: source.seed, entity: params.entity })
+			// Thread the form's conditions/conditionsSeed/budget onto the generate (only the fields present on params),
+			// so a live run spreads over real time and renders the sleeping/late nodes it actually used.
+			session.dispatch({ cmd: 'generate', generator: source.generator, params: source.params, capacity: source.capacity, seed: source.seed, entity: params.entity, ...conditionsFragment(params) })
 		}
 		refreshUi()
 	}
@@ -1740,8 +1814,10 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		clearStepArea()
 		setStatus('Rebuilding the recorded world…')
 		// Rebuild on the recorded participant kind (the header stamps it) so a Fast-recorded run re-runs fast; an older
-		// trace without one falls back to the service default.
-		session.dispatch(rebuildCommand(setup.scenario.network, setup.serializedNetwork, entityKindOf(setup.scenario.entity)))
+		// trace without one falls back to the service default. Pass the recorded scenario as the build source so the
+		// rebuild re-applies the trace's conditions/conditionsSeed/budget (a conditioned sample Run-it-live re-spreads
+		// and re-renders its sleeping/late nodes); a trace with none carries none, byte-identical to before.
+		session.dispatch(rebuildCommand(setup.scenario.network, setup.serializedNetwork, entityKindOf(setup.scenario.entity), setup.scenario))
 		refreshUi()
 	}
 
@@ -1780,6 +1856,20 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	})
 	// The participant kind is fixed at generate/load, so switching it invalidates the drawn network — re-Generate.
 	entitySelect.addEventListener('change', invalidateGenerated)
+	// Conditions + budget are setup-time state (the World stores them in `setup()`), so a change requires a re-Generate
+	// before Search — mirror the generator/capacity param inputs.
+	for (const input of [
+		latencyField.input,
+		dropFractionField.input,
+		sleepingFractionField.input,
+		lateFractionField.input,
+		lateLatencyField.input,
+		conditionsSeedField.input,
+		initialBudgetField.input,
+		perHopBudgetField.input,
+	]) {
+		input.addEventListener('input', invalidateGenerated)
+	}
 	amountField.input.addEventListener('input', syncPicked)
 	depthField.input.addEventListener('input', syncPicked)
 	fromInput.addEventListener('input', syncPicked)

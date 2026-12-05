@@ -36,11 +36,15 @@
  * no frame/query, so the header scenario falls back to the materialised network ({@link headerNetworkSource}); and
  * the injectFault FIFO holds only viewer entries, so a foreign fault row appears only on the next snapshot.
  *
- * ── Conditions / latency gap (flagged, not fixed here) ───────────────────────────────────────────────────────
- * The service `generate` command carries no conditions/latency/budget, so a live network's events cluster near
- * `t = 0` and the spread can animate near-instantly (unlike the latency-carrying bundled samples). This is
- * acceptable for the wiring; the deferred fix is `feat-tallysim-service-generate-conditions`. See the NOTE at
- * {@link buildHeader}. Do not re-add fraction-based conditions client-side.
+ * ── Conditions / latency (captured from the build command) ───────────────────────────────────────────────────
+ * Conditions now ride the `generate`/`load` command (the shared `BuildConditions` fragment). For THIS client's own
+ * build, {@link ServiceSession.dispatch} captures the `conditions`/`conditionsSeed`/`budget` before `send` (they are
+ * on no `applied` frame), so {@link buildHeader} records them and {@link ensureIndex} compiles THAT set — the replay
+ * then animates the real spread and renders the sleeping/late nodes the run used. A FOREIGN (agent/cli) build carries
+ * conditions on the wire but leaves no dispatch record here, so the adapter falls back to the empty/ideal set: the
+ * latency-driven spread still animates (it lives in the event times the server streams), but a foreign run's
+ * sleeping/late rendering may be absent — the same un-recoverable-provenance class as the generator recipe. Never
+ * fake conditions client-side.
  */
 
 import {
@@ -49,6 +53,7 @@ import {
 	networkFromSerialized,
 	serializeTraceLine,
 	type CompiledConditions,
+	type ConditionsSpec,
 	type Command,
 	type Issuer,
 	type MetricsAnswer,
@@ -287,6 +292,17 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 	// ── Provenance captured at dispatch (never recoverable from applied frames) ──
 	/** The `generate` recipe → the header scenario's `NetworkSource`. `undefined` after a `load` (use materialized). */
 	let generateSource: NetworkSource | undefined
+	/**
+	 * The conditions the active setup installed — captured from THIS client's own `generate`/`load` command (they are
+	 * on no `applied` frame, which strips a build to `setup` counts). They drive two things: `ensureIndex` compiles
+	 * THIS set so the replay renders the sleeping/late nodes the run actually used, and `buildHeader` records it so a
+	 * Save ▸ Output of a conditioned live run carries the same conditions a recorded `tallysim trace` would. A FOREIGN
+	 * (agent/cli) generate/load carries conditions on the wire but leaves no dispatch record here, so these stay
+	 * `undefined` ⇒ the empty/ideal set — the same un-recoverable-provenance fallback as {@link headerNetworkSource}.
+	 */
+	let capturedConditions: ConditionsSpec | undefined
+	let capturedConditionsSeed: number | undefined
+	let capturedBudget: SimScenario['budget']
 	/** The `startPayment` params → the header query entry + the route from/to. */
 	let queryParams: { from: number; to: number; amount: number; depth: number } | undefined
 	/** Pending viewer `injectFault` provenance, paired FIFO with the returned `faultId`s. */
@@ -362,9 +378,21 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 	function buildHeader(code: string): TraceHeader {
 		const q = queryParams ?? { from: 0, to: 0, amount: 0, depth: 0 }
 		const queryEntry: TraceQueryEntry = { sessionCode: code, from: q.from, to: q.to, amount: q.amount, depth: q.depth }
-		// The World gives every live run a constant base link latency (`world.ts`), so events spread over time like
-		// the bundled samples. Do not re-add fraction-based conditions client-side.
+		// Conditions now ride the `generate`/`load` command: a viewer-driven run stamps the CAPTURED conditions/seed/budget
+		// into the header (so a Save ▸ Output records them, exactly as a recorded `tallysim trace` would), while a foreign
+		// generate/load — whose conditions we never saw — carries none (the same un-recoverable-provenance class as the
+		// materialised-network fallback in `headerNetworkSource`). Each field is added only when present, so an
+		// unconditioned run's header stays byte-identical to before this field existed.
 		const scenario: SimScenario = { network: headerNetworkSource(), workload: nominalWorkload(q.amount, q.depth) }
+		if (capturedConditions !== undefined) {
+			scenario.conditions = capturedConditions
+		}
+		if (capturedConditionsSeed !== undefined) {
+			scenario.conditionsSeed = capturedConditionsSeed
+		}
+		if (capturedBudget !== undefined) {
+			scenario.budget = capturedBudget
+		}
 		const lifts = payment.lift !== undefined && payment.lift.sessionCode === code ? [payment.lift] : undefined
 		return buildTraceHeader({ ...VIEWER_VERSIONS, scenario, runSeed: DEFAULT_RUN_SEED, queries: [queryEntry], lifts })
 	}
@@ -391,8 +419,10 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 		sessionCode = code
 		index = createTraceIndex(buildHeader(code), network)
 		deanon = createDeanonymiser(network)
-		// Service generate carries no conditions ⇒ the empty/ideal set (`mountReplay` reads `.sleeping`/`.late`).
-		conditions = compileConditions(network, {}, 0)
+		// Compile the CAPTURED conditions (a viewer generate/load carries them; see `captureConditions`) so `mountReplay`
+		// renders the sleeping/late nodes (`.sleeping`/`.late`) the run actually used. A foreign generate/load left them
+		// unknown ⇒ the empty/ideal set — the same un-recoverable-provenance fallback as `headerNetworkSource`.
+		conditions = compileConditions(network, capturedConditions ?? {}, capturedConditionsSeed ?? 0)
 		refreshRouteInputs()
 	}
 
@@ -424,6 +454,7 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 		pendingInjects.length = 0
 		pendingRemovals.length = 0
 		generateSource = undefined
+		clearCapturedConditions()
 		queryParams = undefined
 		awaitingNetwork = false
 		faultError = undefined // a fresh snapshot abandons any in-flight (possibly refused) viewer fault change.
@@ -483,6 +514,9 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 				faultError = undefined
 				if (result.issuer !== myIssuer) {
 					generateSource = undefined
+					// A foreign generate/load carries conditions on the wire but leaves no dispatch record here, so drop
+					// any captured set ⇒ `ensureIndex` falls back to the empty/ideal conditions (see `captureConditions`).
+					clearCapturedConditions()
 				}
 				// NOTE: this auto `query network` (and the `query payment` on a foreign startPayment / any proceed below)
 				// go out as VIEWER commands, so an agent-driven world gains extra `viewer: query state` lines in everyone's
@@ -644,6 +678,20 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 
 	// ── Dispatch (provenance capture, then send) ──
 
+	/** Capture the {@link ConditionsSpec}/seed/budget a viewer `generate`/`load` carries (cleared for a foreign one). */
+	function captureConditions(command: Extract<Command, { cmd: 'generate' | 'load' }>): void {
+		capturedConditions = command.conditions
+		capturedConditionsSeed = command.conditionsSeed
+		capturedBudget = command.budget
+	}
+
+	/** Drop any captured conditions provenance (a reconnect, or a foreign generate/load whose conditions we never saw). */
+	function clearCapturedConditions(): void {
+		capturedConditions = undefined
+		capturedConditionsSeed = undefined
+		capturedBudget = undefined
+	}
+
 	function dispatch(command: Command): void {
 		// A new user action clears any stale step error from a prior doomed command (a doomed command re-sets it in
 		// receiveApplied). Auto-issued queries go through options.send directly, never here, so they never clear it.
@@ -653,15 +701,19 @@ export function createServiceSession(options: ServiceSessionOptions): ServiceSes
 				// Two generate variants (a generator recipe, a profiled population) — discriminate before reading
 				// recipe-only fields. Both map straight onto a `NetworkSource`, so the header round-trips either one
 				// and a Run-it-live rebuilds the same network; the shared `BuildConditions` fragment rides `conditions`,
-				// captured separately, not this network-source provenance.
+				// captured separately (just below), not this network-source provenance.
 				generateSource =
 					'generator' in command
 						? { generator: command.generator, params: command.params, capacity: command.capacity, seed: command.seed }
 						: { population: command.population, profiles: command.profiles, seed: command.seed }
+				captureConditions(command)
 				break
 			}
 			case 'load': {
 				generateSource = undefined
+				// A `load` (a Run-it-live rebuild of a recorded trace) can carry conditions too — capture them so the
+				// rebuild's replay renders the recorded sleeping/late nodes and a re-save records them.
+				captureConditions(command)
 				break
 			}
 			case 'startPayment': {

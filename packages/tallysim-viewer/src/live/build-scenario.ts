@@ -25,6 +25,7 @@ import {
 	SCALE_FREE_ID,
 	SMALL_WORLD_ID,
 	UNIFORM_ID,
+	type BuildConditions,
 	type CapacityDistribution,
 	type Command,
 	type ConditionsSpec,
@@ -119,17 +120,141 @@ export function buildNetworkSource(params: LiveRunParams): NetworkSource {
 }
 
 /**
+ * The World's hidden default base link latency (ms). A `generate`/`load` carrying **no** `conditions` block makes
+ * the World inject exactly this one constant latency and nothing else (see `tallysim` `world.ts`'s
+ * `DEFAULT_BASE_LATENCY_MS`), so a form left at this value for latency — and at the no-op defaults for every other
+ * knob — emits no `conditions` at all and stays byte-identical to today's plain run. 200 also matches the bundled
+ * sample scenarios, so a conditioned live run animates at the same cadence a recorded sample does.
+ */
+export const DEFAULT_CONDITIONS_LATENCY_MS = 200
+
+/** The default latency (ms) a "late" node's links carry — chosen to exceed a discovery round budget. */
+export const DEFAULT_LATE_LATENCY_MS = 5000
+
+/**
+ * The raw conditions/budget form values (already parsed to numbers), before the default-omission rules. The
+ * fractions are `0..1`; a `0` fraction is a no-op (the knob is off). `initialBudgetMs`/`perHopBudgetMs` are blank
+ * ({@link undefined}) when the user left the budget inputs empty (⇒ the engine default).
+ */
+export interface ConditionsInputs {
+	/** Base per-link latency (ms). {@link DEFAULT_CONDITIONS_LATENCY_MS} is the no-op default. */
+	latencyMs: number
+	/** Fraction of clean links that drop every delivery (0 ⇒ off). */
+	dropFraction: number
+	/** Fraction of entities that never answer (0 ⇒ off). */
+	sleepingFraction: number
+	/** Fraction of entities that answer only after {@link lateLatencyMs} (0 ⇒ off). */
+	lateFraction: number
+	/** The latency (ms) a late node's links carry (only used when {@link lateFraction} > 0). */
+	lateLatencyMs: number
+	/** The dedicated conditions-stream seed. 0 is the engine default (so a 0 seed is omitted). */
+	conditionsSeed: number
+	/** Discovery initial time budget (ms), or {@link undefined} for the engine default. */
+	initialBudgetMs?: number
+	/** Discovery per-hop time budget (ms), or {@link undefined} for the engine default. */
+	perHopBudgetMs?: number
+}
+
+/**
+ * The conditions/budget fields to fold onto {@link LiveRunParams}, each omitted when at its no-op default. Shaped
+ * so the three keys drop straight onto a `generate`/`load` command's {@link BuildConditions} fragment.
+ */
+export interface ConditionsResult {
+	conditions?: ConditionsSpec
+	conditionsSeed?: number
+	budget?: BudgetParams
+}
+
+/** Assemble the budget fragment from the (possibly blank) budget inputs; `undefined` when both are blank. */
+function buildBudget(inputs: ConditionsInputs): BudgetParams | undefined {
+	const budget: BudgetParams = {}
+	if (inputs.initialBudgetMs !== undefined) {
+		budget.initialBudgetMs = inputs.initialBudgetMs
+	}
+	if (inputs.perHopBudgetMs !== undefined) {
+		budget.perHopBudgetMs = inputs.perHopBudgetMs
+	}
+	return budget.initialBudgetMs === undefined && budget.perHopBudgetMs === undefined ? undefined : budget
+}
+
+/**
+ * Turn the raw conditions/budget form values into the optional {@link LiveRunParams} conditions fields, applying
+ * the two rules the viewer owns (the core World injects no default into a supplied block):
+ *
+ *   - **Default-omission.** A form left entirely at its no-op defaults (latency 200, every fraction 0) emits **no**
+ *     `conditions` object, so a plain run stays byte-identical to today's World default (the single 200 ms latency).
+ *   - **Always emit a latency.** The moment ANY knob is non-default (a changed latency, or any fraction), the block
+ *     turns on — and it then ALWAYS carries a constant latency (the 200 ms default when the user left it there), so
+ *     the awake links still animate over real time rather than collapsing onto `t = 0`.
+ *
+ * `budget` is independent of `conditions` — a budget set with no conditions emits budget alone. `conditionsSeed` is
+ * emitted only when non-zero (the engine defaults an omitted seed to 0), and only when a conditions block is on.
+ */
+export function buildConditions(inputs: ConditionsInputs): ConditionsResult {
+	const result: ConditionsResult = {}
+	const anyCondition =
+		inputs.latencyMs !== DEFAULT_CONDITIONS_LATENCY_MS ||
+		inputs.dropFraction > 0 ||
+		inputs.sleepingFraction > 0 ||
+		inputs.lateFraction > 0
+	if (anyCondition) {
+		const conditions: ConditionsSpec = { latency: { kind: 'constant', value: inputs.latencyMs } }
+		if (inputs.dropFraction > 0) {
+			conditions.dropFraction = inputs.dropFraction
+		}
+		if (inputs.sleepingFraction > 0) {
+			conditions.sleepingFraction = inputs.sleepingFraction
+		}
+		if (inputs.lateFraction > 0) {
+			conditions.lateFraction = inputs.lateFraction
+			conditions.lateLatencyMs = inputs.lateLatencyMs
+		}
+		result.conditions = conditions
+		if (inputs.conditionsSeed !== 0) {
+			result.conditionsSeed = inputs.conditionsSeed
+		}
+	}
+	const budget = buildBudget(inputs)
+	if (budget !== undefined) {
+		result.budget = budget
+	}
+	return result
+}
+
+/**
+ * The {@link BuildConditions} fragment to drop onto a `generate`/`load` command, carrying only the fields that are
+ * present on `source` (so a plain run's command stays byte-identical). `source` is a {@link LiveRunParams} (the
+ * live-form generate) or a recorded {@link SimScenario} (a Run-it-live rebuild) — both carry the same three keys.
+ */
+export function conditionsFragment(source: { conditions?: ConditionsSpec; conditionsSeed?: number; budget?: BudgetParams }): BuildConditions {
+	const fragment: BuildConditions = {}
+	if (source.conditions !== undefined) {
+		fragment.conditions = source.conditions
+	}
+	if (source.conditionsSeed !== undefined) {
+		fragment.conditionsSeed = source.conditionsSeed
+	}
+	if (source.budget !== undefined) {
+		fragment.budget = source.budget
+	}
+	return fragment
+}
+
+/**
  * The world-rebuild {@link Command} for a recorded setup (Run-it-live). A bare generator recipe re-generates —
  * keeping provenance, so a later Save ▸ Output re-embeds the recipe — while a materialized scenario loads the
  * already-serialised network line (the `Infinity ↔ null` sentinel bytes: the `{ materialized }` scenario is
  * never sent as-is because JSON cannot carry an `Infinity` credit limit, and the server's `load` deserialises
- * the `null` sentinel straight back to `Infinity`, so an unlimited-credit network round-trips exactly).
+ * the `null` sentinel straight back to `Infinity`, so an unlimited-credit network round-trips exactly). `build`
+ * threads the recorded conditions/conditionsSeed/budget (the loaded header's `SimScenario`) back through, so a
+ * rebuild of a conditioned trace re-applies the same conditions — only the fields present on `build` are carried.
  */
-export function rebuildCommand(source: NetworkSource, serializedNetwork: SerializedNetwork, entity?: 'real' | 'fast'): Command {
+export function rebuildCommand(source: NetworkSource, serializedNetwork: SerializedNetwork, entity?: 'real' | 'fast', build?: BuildConditions): Command {
+	const conditions = conditionsFragment(build ?? {})
 	if ('generator' in source) {
-		return { cmd: 'generate', generator: source.generator, params: source.params, capacity: source.capacity, seed: source.seed, entity }
+		return { cmd: 'generate', generator: source.generator, params: source.params, capacity: source.capacity, seed: source.seed, entity, ...conditions }
 	}
-	return { cmd: 'load', network: serializedNetwork, entity }
+	return { cmd: 'load', network: serializedNetwork, entity, ...conditions }
 }
 
 /**
