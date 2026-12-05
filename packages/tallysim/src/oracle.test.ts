@@ -181,6 +181,64 @@ describe('Oracle.clearingCycles — clearing availability', () => {
 	})
 })
 
+describe('Oracle.clearingLoop — distinct-tally clearing loops', () => {
+	it('rejects the same-tally antiparallel bounce (the divergence from selfPayment)', () => {
+		// One tally funding both directions: O → M → O can only reuse that single tally — net-zero, clears
+		// nothing. selfPayment still counts it as a length-2 cycle; clearingLoop is the fix for that mismatch.
+		const o = Oracle.fromNetwork(net(2, [edge(0, 1, 10, 10)]))
+		expect(o.clearingLoop(0, 1, 4)).toEqual({ exists: false })
+		expect(o.selfPayment(0, 1, 4)).toEqual({ exists: true, shortestLength: 2 })
+	})
+
+	it('accepts a length-2 loop over two distinct parallel tallies', () => {
+		// Two tallies between O and M, each funding both directions ⇒ out over one, back over the other.
+		const o = Oracle.fromNetwork(net(2, [edge(0, 1, 10, 10), edge(0, 1, 10, 10)]))
+		expect(o.clearingLoop(0, 1, 2)).toEqual({ exists: true, shortestLength: 2 })
+	})
+
+	it('agrees with selfPayment on a triangle of single tallies (length 3, no tally reused)', () => {
+		const o = Oracle.fromNetwork(net(3, [edge(0, 1, 10), edge(1, 2, 10), edge(2, 0, 10)]))
+		expect(o.clearingLoop(0, 1, 3)).toEqual({ exists: true, shortestLength: 3 })
+		expect(o.clearingLoop(0, 1, 3)).toEqual(o.selfPayment(0, 1, 3))
+	})
+
+	it('respects the depth bound (a length-3 loop needs maxDepth ≥ 3)', () => {
+		const o = Oracle.fromNetwork(net(3, [edge(0, 1, 10), edge(1, 2, 10), edge(2, 0, 10)]))
+		expect(o.clearingLoop(0, 1, 2)).toEqual({ exists: false })
+		expect(o.clearingLoop(0, 1, 3)).toEqual({ exists: true, shortestLength: 3 })
+	})
+
+	it('gates a parallel length-2 loop on capacity in the required direction', () => {
+		// Tally A funds both directions at 5; tally B only at 1. At amount 5 only A qualifies either way, so
+		// the only candidate reuses A (rejected). At amount 1 both qualify ⇒ a distinct-tally loop exists.
+		const o = Oracle.fromNetwork(net(2, [edge(0, 1, 5, 5), edge(0, 1, 1, 1)]))
+		expect(o.clearingLoop(0, 5, 2)).toEqual({ exists: false })
+		expect(o.clearingLoop(0, 1, 2)).toEqual({ exists: true, shortestLength: 2 })
+	})
+
+	it('skips a same-tally 2-bounce and reports the real longer loop instead', () => {
+		// O↔M is a single bidirectional tally (bounce only); O→M→P→O is a genuine length-3 loop.
+		const o = Oracle.fromNetwork(net(3, [edge(0, 1, 10, 10), edge(1, 2, 10), edge(2, 0, 10)]))
+		expect(o.selfPayment(0, 1, 3)).toEqual({ exists: true, shortestLength: 2 }) // short-circuits on the bounce
+		expect(o.clearingLoop(0, 1, 3)).toEqual({ exists: true, shortestLength: 3 }) // skips it, finds the loop
+	})
+
+	it('returns no loop for a dead-end or isolated node without throwing', () => {
+		const o = Oracle.fromNetwork(net(3, [edge(0, 1, 10)])) // 0→1 only; no way back, node 2 isolated
+		expect(o.clearingLoop(0, 1, 5)).toEqual({ exists: false })
+		expect(o.clearingLoop(2, 1, 5)).toEqual({ exists: false })
+	})
+
+	it('validates its inputs like the sibling queries', () => {
+		const o = Oracle.fromNetwork(net(2, [edge(0, 1, 10, 10)]))
+		expect(() => o.clearingLoop(0, 0, 3)).toThrow()
+		expect(() => o.clearingLoop(0, -1, 3)).toThrow()
+		expect(() => o.clearingLoop(0, 1, -1)).toThrow()
+		expect(() => o.clearingLoop(0, 1, 1.5)).toThrow()
+		expect(() => o.clearingLoop(5, 1, 3)).toThrow()
+	})
+})
+
 describe('Oracle — determinism', () => {
 	it('returns identical results for the same query run twice', () => {
 		const network = uniform({ entityCount: 200, meanDegree: 6, seed: 42, capacity: { kind: 'constant', limit: 10 } })

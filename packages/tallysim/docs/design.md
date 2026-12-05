@@ -201,9 +201,12 @@ row) form:
 - Each tally becomes **two directed capacity edges** — `stock→foil` with capacity `cap(S→F)` and
   `foil→stock` with capacity `cap(F→S)` (§ Capacity model). A graph view thus has exactly
   `2 · tallies.length` directed edges; parallel tallies become parallel directed edges.
-- Stored as three **typed arrays**: `offsets` (`Int32Array`, length `entityCount + 1` — node `u`'s
-  out-edges are the slice `[offsets[u], offsets[u+1])`), `targets` (`Int32Array`), and `capacities`
-  (`Float64Array`, so an unlimited credit limit's `Infinity` is representable directly).
+- Stored as **typed arrays**: `offsets` (`Int32Array`, length `entityCount + 1` — node `u`'s out-edges are
+  the slice `[offsets[u], offsets[u+1])`), `targets` (`Int32Array`), `capacities` (`Float64Array`, so an
+  unlimited credit limit's `Infinity` is representable directly), and `edgeTally` (`Int32Array`, parallel to
+  `targets`) — the index of the tally each directed edge came from, so a tally's two opposite edges share
+  one id. This lets a cycle search tell the two directions of *one* tally apart from two *different* tallies
+  between the same pair, which `clearingLoop` needs.
 - **Deterministic build**: edges are emitted in tally order, and within a source's slice the neighbours
   appear in incident-tally order. Same network ⇒ byte-identical arrays; no result depends on unordered-key
   iteration.
@@ -239,6 +242,19 @@ Each algorithm is a small, separately-tested method:
   whether the cap was hit), because cycle counts explode. Also returns the shortest qualifying cycle's
   length. Cycles are **directed** (the two ways round a loop are two distinct cycles) and counted by
   distinct edge-sequence, so parallel tallies yield distinct cycles.
+- **Clearing loop** (`clearingLoop(node, amount, maxDepth)`) — the shortest cycle through `node` (every edge
+  `capacity ≥ amount`, within `maxDepth`) that uses **no tally twice**. This is the ground truth the
+  discovery tier measures the protocol's loop search against, because it mirrors `tallynet`'s per-nonce
+  (per-tally) cycle prune. It therefore **differs from `selfPayment`/`clearingCycles` in exactly one case**:
+  it rejects the `node → v → node` same-tally antiparallel bounce — out over one tally and straight back
+  over the *same* tally, which is net-zero and clears nothing — while still counting a length-2 loop over
+  two distinct *parallel* tallies. The distinct-tally rule only bites at length 2 (a simple cycle of length
+  ≥ 3 through distinct interior nodes already uses distinct tallies), but it cannot be layered onto the
+  node-level BFS of `selfPayment` — excluding the short bounce can force a longer route to a node whose
+  shortest-path distance BFS has already fixed — so it uses the bounded-DFS shape of `clearingCycles`
+  instead: enumerate simple paths, drop any edge whose tally is already on the path, keep the shortest
+  closure. `selfPayment`/`clearingCycles` keep their deliberate digraph-cycle semantics (the bounce counts),
+  matched by the brute force; `clearingLoop` is the distinct-tally variant for found-vs-oracle comparisons.
 
 ### Depth-bounded vs. unbounded
 

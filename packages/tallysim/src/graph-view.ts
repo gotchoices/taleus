@@ -13,10 +13,13 @@
  *
  * ── CSR layout ───────────────────────────────────────────────────────────────────────────────────────
  * For each source entity `u`, its out-edges occupy the contiguous slice
- * `targets[offsets[u] .. offsets[u + 1]]` (and the matching slice of `capacities`). `offsets` has length
- * `entityCount + 1`; `offsets[entityCount]` equals the total directed-edge count. Targets and offsets are
- * `Int32Array` (entity ids and edge indices are small integers); capacities are a `Float64Array` so the
- * `Infinity` of an unlimited credit limit is representable directly.
+ * `targets[offsets[u] .. offsets[u + 1]]` (and the matching slices of `capacities` and `edgeTally`).
+ * `offsets` has length `entityCount + 1`; `offsets[entityCount]` equals the total directed-edge count.
+ * Targets and offsets are `Int32Array` (entity ids and edge indices are small integers); capacities are a
+ * `Float64Array` so the `Infinity` of an unlimited credit limit is representable directly. `edgeTally`
+ * (parallel to `targets`) records which tally each directed edge was derived from — a tally's two edges
+ * share one id — so a cycle search can tell the two directions of *one* tally apart from two *different*
+ * tallies between the same pair (see {@link Oracle.clearingLoop}).
  *
  * ── Determinism ──────────────────────────────────────────────────────────────────────────────────────
  * The build is deterministic: edges are emitted in tally order, and within each source's slice the
@@ -40,6 +43,12 @@ export interface GraphView {
 	readonly targets: Int32Array
 	/** Edge capacities (parallel to {@link targets}); `Infinity` for an unlimited credit limit. */
 	readonly capacities: Float64Array
+	/**
+	 * Tally index each directed edge was derived from (parallel to {@link targets}); a tally's two edges
+	 * (`stock → foil` and `foil → stock`) carry the same id. Lets a cycle search reject a length-2 loop that
+	 * leaves and returns over the *same* tally while accepting one that uses two distinct (parallel) tallies.
+	 */
+	readonly edgeTally: Int32Array
 }
 
 /**
@@ -53,6 +62,8 @@ export function buildGraphView(network: Network): GraphView {
 
 	const offsets = new Int32Array(n + 1)
 	const targets = new Int32Array(edgeCount)
+	// Tally index behind each directed edge (parallel to `targets`); a tally's two edges share it.
+	const edgeTally = new Int32Array(edgeCount)
 	// NOTE (tripwire): capacities are `number` (Float64Array), so a simulated capacity above 2^53 would
 	// lose integer precision. Fine for all planned scenarios (simulated units stay small). If a scenario
 	// ever needs capacities beyond 2^53, switch this store to BigInt64Array and the oracle arithmetic to
@@ -74,17 +85,21 @@ export function buildGraphView(network: Network): GraphView {
 	}
 	offsets[n] = acc
 
-	// Pass 2: place each tally's two directed edges at its source's write cursor (starts at offsets[u]).
+	// Pass 2: place each tally's two directed edges at its source's write cursor (starts at offsets[u]), and
+	// stamp both with the tally's array index so the two directions of one tally stay distinguishable.
 	const cursor = offsets.slice(0, n)
-	for (const tally of network.tallies) {
+	for (let i = 0; i < network.tallies.length; i++) {
+		const tally = network.tallies[i]
 		const stockEdge = cursor[tally.stock]++
 		targets[stockEdge] = tally.foil
 		capacities[stockEdge] = capStockToFoil(tally)
+		edgeTally[stockEdge] = i
 
 		const foilEdge = cursor[tally.foil]++
 		targets[foilEdge] = tally.stock
 		capacities[foilEdge] = capFoilToStock(tally)
+		edgeTally[foilEdge] = i
 	}
 
-	return { entityCount: n, offsets, targets, capacities }
+	return { entityCount: n, offsets, targets, capacities, edgeTally }
 }

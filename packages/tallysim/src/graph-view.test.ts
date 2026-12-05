@@ -50,6 +50,24 @@ describe('buildGraphView — CSR layout', () => {
 		expect(zeroOut).toEqual([4, 7])
 	})
 
+	it('stamps each directed edge with the index of the tally it came from (two edges share one id)', () => {
+		// Tally 0 between {0,1}, tally 1 between {1,2}. Each tally's two directed edges share its index.
+		const g = buildGraphView(net(3, [tally(0, 1, 5, 5), tally(1, 2, 5, 5)]))
+		expect(g.edgeTally.length).toBe(g.targets.length)
+		expect(g.edgeTally).toBeInstanceOf(Int32Array)
+		// Pair up (target, tally) so the layout is readable regardless of CSR slice boundaries.
+		const pairs = Array.from(g.targets, (to, i) => [to, g.edgeTally[i]])
+		// Node 0: 0→1 (tally 0). Node 1: 1→0 (tally 0), 1→2 (tally 1). Node 2: 2→1 (tally 1).
+		expect(pairs).toEqual([[1, 0], [0, 0], [2, 1], [1, 1]])
+	})
+
+	it('gives parallel tallies between one pair distinct edge-tally ids', () => {
+		// Two tallies between {0,1}: tally 0 and tally 1. Node 0's two out-edges to 1 carry ids 0 and 1.
+		const g = buildGraphView(net(2, [tally(0, 1, 4, 4), tally(0, 1, 7, 7)]))
+		const zeroOutTallies = Array.from(g.edgeTally.subarray(g.offsets[0], g.offsets[1]))
+		expect(zeroOutTallies).toEqual([0, 1])
+	})
+
 	it('represents an unlimited credit limit as Infinity capacity', () => {
 		const g = buildGraphView(net(2, [{ stock: 0, foil: 1, balance: 0, stockCreditLimit: Infinity, foilCreditLimit: Infinity }]))
 		expect(g.capacities[0]).toBe(Infinity)

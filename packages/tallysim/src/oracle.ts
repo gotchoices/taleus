@@ -21,6 +21,10 @@
  *   could flow" figure, complementary to the depth-aware route-existence query.
  * - {@link Oracle.clearingCycles} — how many directed cycles with spare capacity (`min edge ≥ amount`) pass
  *   through a node, up to `maxDepth`, with the count **capped** (cycle counts explode), plus the shortest.
+ * - {@link Oracle.clearingLoop} — the shortest cycle through a node that uses **no tally twice**, the ground
+ *   truth for the discovery protocol's loop search. Unlike {@link Oracle.selfPayment}/{@link Oracle.clearingCycles}
+ *   it rejects the `node → v → node` same-tally bounce (net-zero, clears nothing) while still counting a
+ *   length-2 loop over two distinct *parallel* tallies.
  *
  * ── Amounts ──────────────────────────────────────────────────────────────────────────────────────────
  * All amounts/capacities compare as the model's integers (stored in `Float64Array`; see the 2^53 tripwire
@@ -86,6 +90,13 @@ export class Oracle {
 	private readonly queue: Int32Array
 	/** DFS "currently on the search path" marker for cycle enumeration; set on descend, cleared on unwind. */
 	private readonly onPath: Uint8Array
+	/**
+	 * {@link clearingLoop} scratch: the tally id of each hop on the current DFS path, indexed by hop depth
+	 * (`pathTally[d]` = the tally used to step from depth `d` to `d + 1`). A linear scan of its live prefix
+	 * is the "no tally reused" check — the oracle's mirror of the protocol's per-nonce prune. Sized one past
+	 * the longest possible simple path (`entityCount` hops), so a deep `maxDepth` never overruns it.
+	 */
+	private readonly pathTally: Int32Array
 	private visitGen = 0
 
 	constructor(graph: GraphView) {
@@ -95,6 +106,7 @@ export class Oracle {
 		this.level = new Int32Array(n)
 		this.queue = new Int32Array(n)
 		this.onPath = new Uint8Array(n)
+		this.pathTally = new Int32Array(n + 1)
 	}
 
 	/** Compile a {@link Network} into a {@link GraphView} and wrap it in an oracle. */
@@ -166,8 +178,99 @@ export class Oracle {
 		this.requireNode(node)
 		requirePositiveAmount(amount)
 		requireDepth(maxDepth)
+		// NOTE: this counts the `node → v → node` same-tally antiparallel 2-bounce as a length-2 cycle — out
+		// over a tally and straight back over it. That is the deliberate "directed cycle in the capacity
+		// digraph" semantics the brute force shares, but such a bounce is net-zero and clears no debt. The
+		// discovery-protocol ground truth is clearingLoop(), which requires distinct tallies; use that, not
+		// this, for found-vs-oracle loop comparisons. (If the oracle tier's own clearing workload metric ever
+		// ships an experiment that cares about over-counting these bounces, revisit — fine today.)
 		const shortest = this.shortestCycleLength(node, amount, maxDepth)
 		return shortest === undefined ? { exists: false } : { exists: true, shortestLength: shortest }
+	}
+
+	/**
+	 * Shortest directed **clearing loop** through `node`: a cycle of length ≥ 2, within `maxDepth` hops, every
+	 * edge `capacity >= amount`, that uses **no tally twice**. This is the discovery-protocol ground truth —
+	 * it mirrors `tallynet`'s per-nonce (per-tally) cycle prune, where a peer reached over a link already on
+	 * the path is dropped — so it **differs from {@link selfPayment}/{@link clearingCycles} in exactly one
+	 * case**: it excludes the `node → v → node` same-tally antiparallel bounce (out over a tally and back over
+	 * the *same* tally — net-zero, clears nothing). A length-2 loop still counts when `node` and `v` are joined
+	 * by **two distinct tallies** (parallel tallies), one funding `node → v` and a different one funding
+	 * `v → node`, each with `capacity >= amount` in its direction.
+	 *
+	 * The distinct-tally rule only bites at length 2: a cycle of length ≥ 3 through distinct interior nodes
+	 * uses distinct tallies automatically (consecutive edges join different entity pairs, and a simple directed
+	 * cycle never takes both `a → b` and `b → a`). But the shortest distinct-tally loop is **not** reachable by
+	 * the node-level BFS that {@link shortestCycleLength} uses: excluding the short same-tally 2-bounce can
+	 * force a *longer* route to a node whose shortest-path distance BFS has already fixed (e.g. a length-3 loop
+	 * `node → a → m → node` where `m` is also a direct neighbour, so BFS parks `m` at level 1). So this uses
+	 * the bounded-DFS shape of {@link clearingCycles} — enumerate simple paths, prune any edge whose tally is
+	 * already on the path (the per-nonce mirror), keep the shortest closure.
+	 */
+	clearingLoop(node: number, amount: number, maxDepth: number): RouteResult {
+		this.requireNode(node)
+		requirePositiveAmount(amount)
+		requireDepth(maxDepth)
+		const shortest = this.shortestClearingLoopLength(node, amount, maxDepth)
+		return shortest === undefined ? { exists: false } : { exists: true, shortestLength: shortest }
+	}
+
+	/**
+	 * Bounded DFS for the shortest distinct-tally clearing loop through `node` (`undefined` if none within
+	 * `maxDepth`). Enumerates simple paths out of `node` (distinct interior nodes via {@link onPath}), tracks
+	 * the tally of each hop in {@link pathTally} and refuses any edge whose tally already appears on the path —
+	 * the exact mirror of `tallynet`'s per-nonce cycle prune, which at length 2 rejects the same-tally bounce
+	 * and at length ≥ 3 never fires (interior nodes distinct ⇒ tallies distinct). `best` holds the shortest
+	 * closure found so far and prunes any branch too deep to beat it.
+	 */
+	private shortestClearingLoopLength(node: number, amount: number, maxDepth: number): number | undefined {
+		if (maxDepth < 2) {
+			return undefined // the shortest possible loop is length 2
+		}
+		const { offsets, targets, capacities, edgeTally } = this.graph
+		const onPath = this.onPath
+		const pathTally = this.pathTally
+		let best = maxDepth + 1 // sentinel: "no qualifying loop within maxDepth"
+
+		// `len` = hops from `node` to `u`; the hops' tallies are pathTally[0 .. len - 1].
+		const visit = (u: number, len: number): void => {
+			const end = offsets[u + 1]
+			for (let e = offsets[u]; e < end; e++) {
+				if (capacities[e] < amount) {
+					continue
+				}
+				const tally = edgeTally[e]
+				let reused = false
+				for (let d = 0; d < len; d++) {
+					if (pathTally[d] === tally) {
+						reused = true
+						break
+					}
+				}
+				if (reused) {
+					continue // tally already on the path (per-nonce prune); rejects the same-tally 2-bounce
+				}
+				const v = targets[e]
+				if (v === node) {
+					const closeLen = len + 1
+					if (closeLen >= 2 && closeLen < best) {
+						best = closeLen // a shorter qualifying loop
+					}
+					continue
+				}
+				// Extend only if a loop through v (≥ len + 2 hops) could still beat best and fit maxDepth, and
+				// v is not already on the path (keep the walk simple: distinct interior nodes).
+				if (len + 2 < best && len + 2 <= maxDepth && onPath[v] === 0) {
+					onPath[v] = 1
+					pathTally[len] = tally
+					visit(v, len + 1)
+					onPath[v] = 0
+				}
+			}
+		}
+
+		visit(node, 0)
+		return best <= maxDepth ? best : undefined
 	}
 
 	/**
@@ -330,6 +433,9 @@ export class Oracle {
 		requireDepth(maxDepth)
 		requireMaxCount(maxCount)
 
+		// NOTE: like selfPayment, this counts the same-tally antiparallel 2-bounce (node → v → node over one
+		// tally) as a cycle — deliberate digraph-cycle semantics, matched by the brute force. The distinct-tally
+		// variant that the discovery comparison measures against is clearingLoop(); do not conflate the two.
 		// Exact shortest first (cheap BFS, independent of the count cap), then the capped DFS count.
 		const shortest = this.shortestCycleLength(node, amount, maxDepth)
 

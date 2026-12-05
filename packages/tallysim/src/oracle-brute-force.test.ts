@@ -93,6 +93,75 @@ function bruteCycles(network: Network, node: number, amount: number, maxDepth: n
 	return result
 }
 
+/** One directed edge that also remembers which tally it came from — for the distinct-tally loop brute force. */
+interface DirectedTallyEdge {
+	to: number
+	cap: number
+	tally: number
+}
+
+/** Directed adjacency carrying each edge's tally index (its position in `network.tallies`). */
+function adjacencyWithTally(network: Network): DirectedTallyEdge[][] {
+	const adj: DirectedTallyEdge[][] = Array.from({ length: network.entityCount }, () => [])
+	network.tallies.forEach((t, i) => {
+		adj[t.stock].push({ to: t.foil, cap: t.balance + t.foilCreditLimit, tally: i }) // cap(S→F)
+		adj[t.foil].push({ to: t.stock, cap: t.stockCreditLimit - t.balance, tally: i }) // cap(F→S)
+	})
+	return adj
+}
+
+/**
+ * Brute force: shortest simple directed cycle through `node`, each edge `cap ≥ amount`, length ≤ maxDepth,
+ * that uses **no tally twice** — the exact mirror of `tallynet`'s per-nonce prune (a link already on the path
+ * is dropped). The `usedTallies` guard only ever bites when a *length-2* closing edge would reuse the single
+ * tally the outbound hop used; on a simple cycle of length ≥ 3 every edge already has a distinct tally.
+ */
+function bruteClearingLoop(network: Network, node: number, amount: number, maxDepth: number): RouteResult {
+	const adj = adjacencyWithTally(network)
+	const onPath = new Set<number>()
+	const usedTallies = new Set<number>()
+	let best = Infinity
+	const walk = (u: number, len: number): void => {
+		for (const e of adj[u]) {
+			if (e.cap < amount) {
+				continue
+			}
+			if (usedTallies.has(e.tally)) {
+				continue // tally already on the path — the per-nonce prune; rejects the same-tally 2-bounce
+			}
+			if (e.to === node) {
+				const cycleLength = len + 1
+				if (cycleLength >= 2) {
+					best = Math.min(best, cycleLength)
+				}
+				continue
+			}
+			if (len + 1 <= maxDepth - 1 && !onPath.has(e.to)) {
+				onPath.add(e.to)
+				usedTallies.add(e.tally)
+				walk(e.to, len + 1)
+				usedTallies.delete(e.tally)
+				onPath.delete(e.to)
+			}
+		}
+	}
+	walk(node, 0)
+	return best === Infinity ? { exists: false } : { exists: true, shortestLength: best }
+}
+
+/** True if any two tallies join the same unordered pair (a parallel edge) — the length-2 distinct-tally case. */
+function hasParallelTally(network: Network): boolean {
+	const seen = new Set<string>()
+	for (const t of network.tallies) {
+		const key = t.stock < t.foil ? `${t.stock}-${t.foil}` : `${t.foil}-${t.stock}`
+		if (seen.has(key)) {
+			return true
+		}
+		seen.add(key)
+	}
+	return false
+}
+
 /** Brute force max-flow via min-cut: min over subsets S (s ∈ S, t ∉ S) of the capacity crossing out of S. */
 function bruteMaxFlow(network: Network, s: number, t: number): number {
 	const n = network.entityCount
@@ -172,6 +241,29 @@ describe('oracle vs. brute force — self-payment (shortest cycle)', () => {
 				expect(oracle.selfPayment(node, amount, maxDepth)).toEqual(expected)
 			}
 		}
+	})
+})
+
+describe('oracle vs. brute force — clearing loop (distinct-tally, shortest)', () => {
+	it('matches exhaustive distinct-tally cycle enumeration across the seed sweep', () => {
+		const pick = new SeededRandom(5005)
+		let sawParallel = false
+		for (let seed = 0; seed < 40; seed++) {
+			const network = smallGraph(seed, 9)
+			sawParallel ||= hasParallelTally(network)
+			const oracle = Oracle.fromNetwork(network)
+			for (let trial = 0; trial < 6; trial++) {
+				const node = pick.nextInt(network.entityCount)
+				const amount = 1 + pick.nextInt(4)
+				const maxDepth = 2 + pick.nextInt(4)
+				expect(oracle.clearingLoop(node, amount, maxDepth)).toEqual(
+					bruteClearingLoop(network, node, amount, maxDepth),
+				)
+			}
+		}
+		// The length-2 distinct-tally path only runs when a seed's graph has a parallel edge; prove the
+		// sweep actually exercises it (a generator change that dropped parallels would silently gut this test).
+		expect(sawParallel).toBe(true)
 	})
 })
 
