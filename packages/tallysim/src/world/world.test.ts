@@ -311,6 +311,16 @@ describe('World command set', () => {
 		expect(badTo.error).toMatch(/out of range/i)
 	})
 
+	it('ignores an out-of-range to on a circular startPayment, since to is forced to from', async () => {
+		const world = await loaded(diamond()) // entityCount: 4, ids 0..3
+		const result = await world.dispatch(
+			{ cmd: 'startPayment', from: 0, to: 9999, amount: 10, depth: 4, shape: 'circular' },
+			'agent',
+		)
+		expect(result.ok).toBe(true)
+		expect(world.snapshot().payment).toMatchObject({ from: 0, to: 0, shape: 'circular' })
+	})
+
 	it('fails proceed before discover', async () => {
 		const world = await loaded(diamond())
 		await world.dispatch({ cmd: 'startPayment', from: 0, to: 3, amount: 10, depth: 4 }, 'agent')

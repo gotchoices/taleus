@@ -36,6 +36,8 @@ function jsonResult(payload: unknown): CallToolResult {
  * generators' own source of truth — so the `generate` tool description can't drift from what the generators
  * actually validate.
  */
+// NOTE: at 4 generators this renders to ~440 chars, fine for a tool description sent on every listing. If a
+// future generator pushes this noticeably longer, consider trimming hints or a more compact format.
 function generatorParamsDescription(): string {
 	return Object.entries(GENERATOR_PARAMS)
 		.map(([id, params]) => `${id} needs ${params.map((p) => `${p.name} (${p.hint})`).join(', ')}`)
