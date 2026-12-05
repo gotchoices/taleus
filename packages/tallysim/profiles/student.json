@@ -1,0 +1,30 @@
+{
+	"name": "student",
+	"properties": {
+		"reach": { "min": 0.0, "max": 0.3 },
+		"creditGiven": { "min": 5, "max": 30 },
+		"creditTaken": { "min": 20, "max": 100 },
+		"incomePerPeriod": { "min": 20, "max": 60 },
+		"incomePattern": "lumpy",
+		"incomePeriod": { "min": 1, "max": 2 },
+		"spendPerPeriod": { "min": 30, "max": 80 },
+		"savingShare": { "min": 0.0, "max": 0.1 },
+		"repeatShare": { "min": 0.5, "max": 0.8 },
+		"paymentSizeMean": { "min": 3, "max": 15 },
+		"paymentSizeSpread": { "min": 1, "max": 6 },
+		"timing": "credit",
+		"clearing": {
+			"target": { "min": 0, "max": 0 },
+			"bound": { "min": 20, "max": 80 },
+			"reward": { "min": 0, "max": 0 },
+			"clutch": { "min": 0, "max": 0 },
+			"joinsOthers": false
+		},
+		"availabilityShare": { "min": 0.3, "max": 0.7 },
+		"voterRole": "self",
+		"hostility": "none"
+	},
+	"partners": [
+		{ "withProfile": "retailer", "count": { "min": 1, "max": 3 }, "direction": "take" }
+	]
+}

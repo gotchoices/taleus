@@ -137,6 +137,90 @@ integers), except `unlimited`. **Balance defaults to 0** everywhere (a tally sta
 The number of `rng` draws depends only on the distribution kind (and `randomizeBalance`), so the stream
 stays reproducible.
 
+## Population
+
+The `Network` model above is a bare graph: an entity is an integer id with no economic payload. The
+**population tier** (`src/population/`) adds the vocabulary for an *economy* — who earns, who spends, who
+trades with whom and which way value flows — as hand-editable JSON files plus a pure validator. It is the
+stable data-model contract the profile-aware generator and the trading run build on; nothing in the graph,
+capacity, generator, oracle or simulation tiers reads it, so the tier is purely additive. The user's view
+of this area is [`spec.md` § Population](spec.md); the MyCHIPs-style `clearing` fields are the
+[trading variables](../../../docs/trading-variables.md).
+
+Like `model.ts` this tier is **platform-neutral and disk-free**: it defines and validates plain data. The
+host reads the files from disk (part 3, the `NetworkSource`/server split — compare `tallysim-server`'s
+`setup-file.ts` + `paths.ts`); the core never touches a filesystem. There is **no randomness here** — turning
+a profile's ranges into one entity's concrete values is the generator's job, not this tier's.
+
+### The three shapes
+
+- **`EntityProperties`** — one entity's **drawn** values: concrete numbers (not ranges), a parallel array
+  index-aligned with the `Network` entity ids. Fields: `profile` (provenance), `reach`, `creditGiven` /
+  `creditTaken`, `incomePerPeriod` / `incomePattern` / `incomePeriod`, `spendPerPeriod`, `savingShare`,
+  `repeatShare`, `paymentSizeMean` / `paymentSizeSpread`, `timing` (`credit` = spends before it earns,
+  `debit` = earns first), `clearing` (its own `{ target, bound, reward, clutch, joinsOthers }` lift policy),
+  `availabilityShare`, `voterRole` and `hostility`. `connectedness` is deliberately **not** a field — a
+  profile expresses "how many tallies" through its partner counts, so an entity's degree is emergent, not
+  stored.
+- **`Profile`** — a named kind of entity: `{ name, properties, partners }`. Each entry of `properties` is a
+  `Range` (`{ min, max }`, drawn uniformly; a fixed value is `{ min: v, max: v }`) for a numeric field, or
+  an `Enum<T>` for an enum field — either one literal or `{ weighted: [{ value, weight }] }` drawn
+  deterministically (weights are relative; they need not sum to 1). A field omitted from `properties` takes
+  its neutral default. `partners` is a list of `PartnerPreference` — `{ withProfile, count, direction }`
+  where `direction` is `give` (value flows out to the partner), `take` (in from the partner) or `both`; the
+  generator reads it to orient the resulting tally's stock/foil. `partners` may be empty (an isolated or
+  auto-trading profile that contributes no tallies).
+- **`Population`** — `{ size, mix }` where `mix` is `[{ profile, share }]`. The generator places `size`
+  entities, drawing each one's profile by the shares, then wires tallies to satisfy the partner
+  preferences.
+
+**Neutral defaults and expandability.** `DEFAULT_PROPERTIES` is a complete `EntityProperties` minus
+`profile` with every economic value at a no-op (`reach 0.5`; all credit/income/spend/payment `0`;
+`incomePattern 'steady'`; `incomePeriod 1`; shares `0`; `timing 'debit'`; `clearing` all-zero,
+`joinsOthers false`; `availabilityShare 1`; `voterRole 'self'`; `hostility 'none'`). The generator fills a
+drawn value where the profile gives a range and this default everywhere else, so a profile that omits a
+field still produces a runnable entity. Adding a future property is therefore a one-line edit here plus one
+field on `EntityProperties`; older profile/population files keep validating and running unchanged — the
+expandability rule from the spec.
+
+### Validation (plain-language)
+
+`validateProfile(profile)` and `validatePopulation(population, profiles)` each return an array of
+human-readable sentences — empty when valid, one sentence per problem, each naming the file / profile and
+the offending value (never symbol-only text), so a hand-editor can fix it without reading code.
+`validatePopulation` runs `validateProfile` on every profile its mix names, so a population report surfaces
+its profiles' own problems too. The checks:
+
+- `size` is a positive integer; `mix` is non-empty; every `share > 0`; the shares sum to within
+  `MIX_SUM_TOLERANCE` (`0.001`) of `1` (a straying sum is reported with its actual value).
+- every `mix[].profile` has a definition; every `PartnerPreference.withProfile` (across every profile in the
+  mix) is itself present in the mix — a profile wanting a counterpart the population omits is named.
+- every `Range` has `min <= max` and, where the property requires it, `min >= 0` (the `reward` / `clutch`
+  ppm fees may be negative — a subsidy — so they are exempt); `clearing.bound >= clearing.target` comparing
+  the range floors.
+- enum literals and weighted values are in the allowed set, with every weight `> 0`; an empty `weighted`
+  list is rejected.
+
+These validators are **pure and deterministic**: no randomness, and no unordered-key iteration — every list
+is walked in a fixed order (profile property fields in declared order, a population's `mix` in file order,
+each profile's `partners` in array order), so the message array is byte-stable for a given input.
+
+**Scope boundary.** The validators check *file validity* only. They do **not** check whether partner
+preferences can be met numerically, or whether economic flows close into a circle (money must flow in a
+loop — workers paid by employers, spending at retailers, who pay suppliers, who are paid by employers — or
+the population drains and stops). Those need the generator's wiring pass and belong to the generator's
+`GenerationReport` (shortfall + flow-closure); this tier does not duplicate them.
+
+### Starting files
+
+A committed starting set lives at `profiles/*.json` (one file per profile) and `populations/default.json`,
+outside `src/` (pure data, not compiled or bundled). The nine profiles — `worker`, `employer`, `retailer`,
+`supplier`, `professional`, `executive`, `retiree`, `student`, `connector` — follow the spec sketches; the
+`connector` is how a mega-hub (community bank, exchange) appears, with very high partner counts and
+always-online availability. `default.json` is the spec's example mix (worker-heavy, summing to 1). A
+standing test (`validate.test.ts`) loads every committed file and asserts it validates clean, so an edit
+that breaks one is caught. Ranges are a reasonable first guess — revisit them if run outcomes look off.
+
 ## Generators
 
 Four seeded generators (`src/generators/`), each `(params, rng?) => Network`. `rng` defaults to a fresh

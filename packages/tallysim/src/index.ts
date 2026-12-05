@@ -10,8 +10,11 @@
  * (`metrics.ts`), and the output serialisers (`serialize-records.ts` for the oracle sweep,
  * `serialize-sim-records.ts` for the discovery sweep, sharing one generic core). It also ships the discovery
  * simulation tier (`sim/`), which runs the real `tallynet` route-discovery protocol over a simulated
- * network on compressed time and measures it against the oracle. The Node-only CLI (`cli/`) is deliberately
- * **not** exported here — it is the one platform-specific file and ships separately.
+ * network on compressed time and measures it against the oracle. It also ships the population tier
+ * (`population/`): the editable profile/population file formats, their neutral defaults, and the
+ * plain-language validators — the data-model foundation the profile-aware generator and trading run build
+ * on. The Node-only CLI (`cli/`) is deliberately **not** exported here — it is the one platform-specific
+ * file and ships separately.
  */
 
 export * from './model.js'
@@ -30,3 +33,4 @@ export * from './serialize-sim-records.js'
 export * from './serialize-consensus-records.js'
 export * from './sim/index.js'
 export * from './world/index.js'
+export * from './population/index.js'
