@@ -155,7 +155,9 @@ describe('deriveSteps — step transitions over a timed run', () => {
 	it('step 4 Settle once a promise is in flight, counts climbing hop by hop', () => {
 		expect(commitStepsAt(10).current).toBe(4)
 		expect(commitStepsAt(10).settle).toEqual({
-			recordGoesOut: 'reached 1 of 3',
+			// Edge-derived: hop 0 (tally 0, endpoints nodes 0 and 1) is promised at t10, so the record has reached
+			// node 1 too — not just node 0 that pushed it. (Was 'reached 1 of 3' under the old node-phase count.)
+			recordGoesOut: 'reached 2 of 3',
 			promises: '1 of 2 promised',
 			votes: 'commit 0, no-commit 0',
 			outcomeSpreads: 'awaiting outcome',
@@ -288,5 +290,53 @@ describe('deriveSteps — the void reason falls back when the refuser is unknown
 	it('says "a partner refused to promise" with no refuserEntity', () => {
 		const model = deriveSteps({ mode: 'recorded', query: QUERY, lift: LIFT, active: timeline.deriveActiveSet(40), entityCount: 10, atEnd: true, startTime: 1 })
 		expect(model.outcome?.text).toBe('Voided: a partner refused to promise')
+	})
+})
+
+// ── "reached N of M" is edge-derived: a void only ever reached as far as the released edges (debt-tallysim-viewer-settle-reach-void) ──
+
+/** A 4-node path lift 0→1→2→3: hop 0 tally 0 (0↔1), hop 1 tally 1 (1↔2), hop 2 tally 2 (2↔3). */
+const LIFT4: TraceLiftEntry = {
+	sessionCode: 'S1',
+	transactionCode: 'TX1',
+	route: [0, 1, 2, 3],
+	tallyPath: [0, 1, 2],
+	memberKeys: { m0: 0, m1: 1, m2: 2, m3: 3 },
+	amount: 100,
+}
+const resolver4 = createLiftResolver(LIFT4)
+
+describe('deriveSteps — recordGoesOut on a void only counts the nodes the record actually reached', () => {
+	it('a partial-reach void: refused after hop 0, so only 2 of 4 nodes were reached (not the full route)', () => {
+		const partialVoidEvents: TraceEvent[] = [
+			{ time: 1, nodeId: '0', sessionCode: 'S1', type: 'query-sent', nonce: 'n0', depth: 1, round: 1 },
+			{ time: 5, nodeId: '3', sessionCode: 'S1', type: 'plan-found', path: [], terms: [] },
+			{ time: 10, nodeId: 'm0', sessionCode: 'S1', type: 'record-pushed', transactionCode: 'TX1', to: 'm1', promiseCount: 1, commitCount: 0, ok: true },
+			{ time: 12, nodeId: 'm1', sessionCode: 'S1', type: 'promise-signed', transactionCode: 'TX1', signatureType: 'NP' },
+			{ time: 40, nodeId: 'm0', sessionCode: 'S1', type: 'settled', transactionCode: 'TX1', decision: 'void' },
+		]
+		const timeline = createTimeline({ sessionCode: 'S1', events: partialVoidEvents, resolveTally: () => undefined, consensus: { lift: LIFT4, resolver: resolver4 } })
+		const model = deriveSteps({ mode: 'recorded', query: QUERY, lift: LIFT4, active: timeline.deriveActiveSet(40), entityCount: 10, atEnd: true, startTime: 1 })
+		// Before the fix, every route node is settled-bumped on any decision, so this would have read 'reached 4 of 4'
+		// — the overcount this ticket removes. Only hop 0's edge was ever promised/released, so only its endpoints
+		// (nodes 0 and 1) were reached.
+		expect(model.settle).toMatchObject({ recordGoesOut: 'reached 2 of 4', promises: '1 of 3 promised' })
+	})
+
+	it('a full-reach void: every hop was pushed before the refusal, so all 4 of 4 nodes were reached', () => {
+		const fullReachVoidEvents: TraceEvent[] = [
+			{ time: 1, nodeId: '0', sessionCode: 'S1', type: 'query-sent', nonce: 'n0', depth: 1, round: 1 },
+			{ time: 5, nodeId: '3', sessionCode: 'S1', type: 'plan-found', path: [], terms: [] },
+			{ time: 10, nodeId: 'm0', sessionCode: 'S1', type: 'record-pushed', transactionCode: 'TX1', to: 'm1', promiseCount: 1, commitCount: 0, ok: true },
+			{ time: 12, nodeId: 'm1', sessionCode: 'S1', type: 'record-pushed', transactionCode: 'TX1', to: 'm2', promiseCount: 2, commitCount: 0, ok: true },
+			{ time: 14, nodeId: 'm2', sessionCode: 'S1', type: 'record-pushed', transactionCode: 'TX1', to: 'm3', promiseCount: 3, commitCount: 0, ok: true },
+			{ time: 16, nodeId: 'm3', sessionCode: 'S1', type: 'promise-signed', transactionCode: 'TX1', signatureType: 'NP' },
+			{ time: 40, nodeId: 'm0', sessionCode: 'S1', type: 'settled', transactionCode: 'TX1', decision: 'void' },
+		]
+		const timeline = createTimeline({ sessionCode: 'S1', events: fullReachVoidEvents, resolveTally: () => undefined, consensus: { lift: LIFT4, resolver: resolver4 } })
+		const model = deriveSteps({ mode: 'recorded', query: QUERY, lift: LIFT4, active: timeline.deriveActiveSet(40), entityCount: 10, atEnd: true, startTime: 1 })
+		// Guards against the fix under-counting: a void that reached the whole route before the refusal still
+		// reads as the full node count, same as the old node-phase count did (just for the right reason now).
+		expect(model.settle).toMatchObject({ recordGoesOut: 'reached 4 of 4', promises: '3 of 3 promised' })
 	})
 })

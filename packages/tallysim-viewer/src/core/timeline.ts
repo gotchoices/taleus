@@ -398,6 +398,8 @@ export function createTimeline(params: {
 			}
 			switch (event.type) {
 				case 'record-pushed': {
+					// NOTE: adds the edge regardless of ok:false — a failed push still counts toward reach/promises.
+					// If a trace ever records failed pushes, gate on event.ok here.
 					const node = resolveMember(event.nodeId)
 					const to = resolveMember(event.to)
 					if (node !== undefined && to !== undefined) {

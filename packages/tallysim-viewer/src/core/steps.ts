@@ -42,7 +42,7 @@ import type { TraceLiftEntry, TraceQueryEntry } from 'tallysim'
 // the replay tier; reusing them avoids re-deriving the chosen route. No cycle (routes.ts imports only core
 // types), but if the layering ever bites, promote these two functions into core/.
 import { liftOutcome, liftRoute, type LiftOutcome, type LiftRoute } from '../replay/routes.js'
-import type { ActiveSet, ConsensusState } from './timeline.js'
+import type { ActiveSet, ConsensusEdgeState, ConsensusState } from './timeline.js'
 import type { LiftResolver } from './trace-index.js'
 
 /** The step numbers, in order. 1 Payment, 2 Search, 3 Paths, 4 Settle, 5 Outcome. */
@@ -204,6 +204,19 @@ function distinctRouteNodeCount(route: readonly number[]): number {
 	return new Set(route).size
 }
 
+/** The distinct route nodes the record has reached: endpoints of every promised/committed/released edge. */
+function recordReachedNodeCount(edges: readonly ConsensusEdgeState[], lift: TraceLiftEntry): number {
+	const reached = new Set<number>()
+	for (const edge of edges) {
+		const hop = lift.tallyPath.indexOf(edge.tally)
+		if (hop >= 0) {
+			reached.add(lift.route[hop])
+			reached.add(lift.route[hop + 1])
+		}
+	}
+	return reached.size
+}
+
 /** Has the lift reached settlement animation — a promise in flight or a settled decision? */
 function hasPromised(consensus: ConsensusState | undefined): boolean {
 	return consensus !== undefined && (consensus.nodes.length > 0 || consensus.edges.length > 0)
@@ -285,17 +298,13 @@ function pathsSummary(paths: PaymentPathsModel): string {
 /** The Settle checklist from the consensus state and the lift's route/hop counts (ux.md § Step 4). */
 function deriveSettle(consensus: ConsensusState, lift: TraceLiftEntry): SettleChecklist {
 	const routeNodes = distinctRouteNodeCount(lift.route)
-	const reached = consensus.nodes.filter((n) => n.phase === 'promised' || n.phase === 'voted' || n.phase === 'settled').length
+	const reached = recordReachedNodeCount(consensus.edges, lift)
 	const hops = lift.tallyPath.length
 	const promised = consensus.edges.filter((e) => e.phase === 'promised' || e.phase === 'committed' || e.phase === 'released').length
 	// NOTE: the "needed X of Y" vote threshold is NOT in the trace (no event carries the quorum), so we report
 	// only the raw tallies and never fabricate a denominator. Phase 2 can surface the threshold if it is recorded.
 	const commit = consensus.voters.filter((v) => v.vote === 'C').length
 	const noCommit = consensus.voters.filter((v) => v.vote === 'NC').length
-	// NOTE: on a settled lift the timeline bumps EVERY route node to `settled` (commit or void), so after a
-	// *void* `reached` reads the full node count even if the record only reached part of the path before the
-	// refusal — correct on commit, an overcount on a partial-reach void. The acted-node count is unrecoverable
-	// post-settlement; `promises` (edge-based) stays accurate. Tracked in debt-tallysim-viewer-settle-reach-void.
 	return {
 		recordGoesOut: `reached ${reached} of ${routeNodes}`,
 		promises: `${promised} of ${hops} promised`,
