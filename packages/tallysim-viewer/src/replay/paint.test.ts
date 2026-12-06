@@ -6,13 +6,14 @@
  * pruned fade + reason note, the `colourBy` fill gate, isolate dim, and the consensus/payment-state layer.
  */
 
-import { buildOverlay, hopRampIndex, VOID_FLASH_MS } from './paint.js'
+import { applyFocusResult, buildOverlay, hopRampIndex, VOID_FLASH_MS } from './paint.js'
 import type { OverlayEdgeStyle, OverlayNodeStyle, ReplayOverlay } from './paint.js'
 import { drawRank } from '../core/draw-order.js'
 import { lightPalette } from '../app/theme.js'
 import type { ActiveEdge, ActiveSet, ConsensusState } from '../core/timeline.js'
 import type { PruneReason } from 'tallynet'
 import type { HopModel } from '../core/hops.js'
+import type { FocusResult } from '../core/focus.js'
 
 /** An empty active set; tests fill only the fields they exercise. */
 function emptyActive(): ActiveSet {
@@ -602,6 +603,78 @@ describe('overlay — the Focus hide / dim carrier (styling the controller fold 
 		}
 		expect(overlay.nodes.get('4')?.color).toBe(lightPalette.dimmed)
 		expect(overlay.edges.get('T2')?.color).toBe(lightPalette.dimmed)
+	})
+})
+
+/** A {@link FocusResult} with empty defaults; tests override only the sets they exercise. */
+function focusResult(over: Partial<FocusResult> = {}): FocusResult {
+	return { hiddenNodes: new Set(), hiddenEdges: new Set(), dimmedNodes: new Set(), dimmedEdges: new Set(), inert: false, ...over }
+}
+
+describe('applyFocusResult — the Focus/Filter hide-dim fold (the browser-wiring half of core/focus.ts)', () => {
+	const DIM = '#dimmed'
+
+	test('a hidden node strips ring/badges but keeps every other existing field, and sets hidden', () => {
+		const overlay: ReplayOverlay = {
+			nodes: new Map([['1', { color: '#abc', size: 5, zIndex: 3, ring: 'payer', badges: ['C'] }]]),
+			edges: new Map(),
+		}
+		applyFocusResult(overlay, focusResult({ hiddenNodes: new Set([1]) }), DIM)
+		expect(overlay.nodes.get('1')).toEqual({ color: '#abc', size: 5, zIndex: 3, ring: undefined, badges: undefined, hidden: true })
+	})
+
+	test('a hidden edge keeps every existing field (colour, size, touched, note) and only adds hidden', () => {
+		const overlay: ReplayOverlay = {
+			nodes: new Map(),
+			edges: new Map([['T2', { color: '#abc', size: 4, zIndex: 1, touched: true, note: 'x' }]]),
+		}
+		applyFocusResult(overlay, focusResult({ hiddenEdges: new Set([2]) }), DIM)
+		expect(overlay.edges.get('T2')).toEqual({ color: '#abc', size: 4, zIndex: 1, touched: true, note: 'x', hidden: true })
+	})
+
+	test('a dimmed node keeps its ring and badges (unlike hide) and every other field — only colour changes', () => {
+		const overlay: ReplayOverlay = {
+			nodes: new Map([['3', { size: 6, ring: 'payer', badges: ['C', '↓'] }]]),
+			edges: new Map(),
+		}
+		applyFocusResult(overlay, focusResult({ dimmedNodes: new Set([3]) }), DIM)
+		expect(overlay.nodes.get('3')).toEqual({ size: 6, ring: 'payer', badges: ['C', '↓'], color: DIM })
+	})
+
+	test('a dimmed edge keeps every field except colour', () => {
+		const overlay: ReplayOverlay = {
+			nodes: new Map(),
+			edges: new Map([['T4', { size: 3, zIndex: 2, touched: true, note: 'y', color: '#orig' }]]),
+		}
+		applyFocusResult(overlay, focusResult({ dimmedEdges: new Set([4]) }), DIM)
+		expect(overlay.edges.get('T4')).toEqual({ size: 3, zIndex: 2, touched: true, note: 'y', color: DIM })
+	})
+
+	test('a hide-only result leaves the dim loops as no-ops — nothing is added for ids outside the hidden sets', () => {
+		const overlay: ReplayOverlay = { nodes: new Map(), edges: new Map() }
+		applyFocusResult(overlay, focusResult({ hiddenNodes: new Set([1]), hiddenEdges: new Set([2]) }), DIM)
+		expect(overlay.nodes.size).toBe(1)
+		expect(overlay.edges.size).toBe(1)
+		expect(overlay.nodes.get('1')?.hidden).toBe(true)
+		expect(overlay.edges.get('T2')?.hidden).toBe(true)
+	})
+
+	test('a dim-only result leaves the hide loops as no-ops — nothing is added for ids outside the dimmed sets', () => {
+		const overlay: ReplayOverlay = { nodes: new Map(), edges: new Map() }
+		applyFocusResult(overlay, focusResult({ dimmedNodes: new Set([5]), dimmedEdges: new Set([6]) }), DIM)
+		expect(overlay.nodes.size).toBe(1)
+		expect(overlay.edges.size).toBe(1)
+		expect(overlay.nodes.get('5')?.color).toBe(DIM)
+		expect(overlay.edges.get('T6')?.color).toBe(DIM)
+	})
+
+	test('folding onto overlay keys absent from the maps does not throw (spreading undefined) and sets the style from scratch', () => {
+		const overlay: ReplayOverlay = { nodes: new Map(), edges: new Map() }
+		expect(() =>
+			applyFocusResult(overlay, focusResult({ hiddenNodes: new Set([7]), dimmedEdges: new Set([9]) }), DIM),
+		).not.toThrow()
+		expect(overlay.nodes.get('7')).toEqual({ ring: undefined, badges: undefined, hidden: true })
+		expect(overlay.edges.get('T9')).toEqual({ color: DIM })
 	})
 })
 

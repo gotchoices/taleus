@@ -99,7 +99,7 @@ import { advanceClock, clampToBounds, progressFraction, timeAtFraction, type Tim
 import { narrate, headEvent, type NarrationContext } from '../core/narration.js'
 import { derivePhaseBoundaries, nextPhaseBoundary, prevPhaseBoundary, type PhaseBoundaries } from '../core/phases.js'
 import { nextEventTimeAfter, phaseSegmentsOf, prevEventTimeBefore } from './transport-nav.js'
-import { buildOverlay, type IsolatedRoute, type ReplayOverlay } from './paint.js'
+import { applyFocusResult, buildOverlay, type IsolatedRoute, type ReplayOverlay } from './paint.js'
 import { swatchStyle } from './legend-swatch.js'
 import { buildTsvReadoutBody, type TsvReadoutBody } from './tsv-readout.js'
 import {
@@ -961,24 +961,7 @@ export function mountReplayControls(params: {
 		if (result.inert) {
 			return // the mode has no data to act on → behave as Off (never blank the canvas).
 		}
-		for (const id of result.hiddenNodes) {
-			const key = entityName(id)
-			// Strip the role ring/badges too: `marks.ts` drops a mark whose node style has neither, so a hidden but
-			// roled node (a payer, say) leaves no floating ring over empty space.
-			overlay.nodes.set(key, { ...overlay.nodes.get(key), ring: undefined, badges: undefined, hidden: true })
-		}
-		for (const tally of result.hiddenEdges) {
-			const key = edgeKeyForTally(tally)
-			overlay.edges.set(key, { ...overlay.edges.get(key), hidden: true })
-		}
-		for (const id of result.dimmedNodes) {
-			const key = entityName(id)
-			overlay.nodes.set(key, { ...overlay.nodes.get(key), color: palette.dimmed })
-		}
-		for (const tally of result.dimmedEdges) {
-			const key = edgeKeyForTally(tally)
-			overlay.edges.set(key, { ...overlay.edges.get(key), color: palette.dimmed })
-		}
+		applyFocusResult(overlay, result, palette.dimmed)
 	}
 
 	/**

@@ -60,6 +60,7 @@
 import { entityName } from 'tallysim'
 import { edgeKeyForTally } from '../graph/model.js'
 import { drawRank } from '../core/draw-order.js'
+import type { FocusResult } from '../core/focus.js'
 import type {
 	ActiveSet,
 	ConsensusDecision,
@@ -256,6 +257,37 @@ function applyFoundRoute(overlay: ReplayOverlay, route: IsolatedRoute, palette: 
 	for (const tally of route.tallies) {
 		const key = edgeKeyForTally(tally)
 		overlay.edges.set(key, { ...overlay.edges.get(key), color: palette.found, zIndex: drawRank('found'), touched: true })
+	}
+}
+
+/**
+ * Fold a Focus (or Filter-shaped) hide/dim decision into the overlay, mutating it in place — the browser-wiring
+ * half of Focus (ux.md § Large networks item 1; the pure decision is `core/focus.ts`'s `computeFocus`). Mirrors
+ * `applyFoundRoute`/`applyConsensus`'s shape: a core result in, the overlay mutated, no return.
+ *   - hidden nodes: `hidden: true`, and the role ring/badges are stripped (`marks.ts` drops a mark whose node
+ *     style has neither, so a hidden-but-roled node — a payer, say — leaves no floating ring over empty space).
+ *   - hidden edges: `hidden: true`.
+ *   - dimmed nodes/edges: recoloured to `dimColor`, ring/badges and every other existing field preserved.
+ * Every branch spreads the existing style first, so a node/edge this fold has not touched is unaffected, and a
+ * field set by an earlier layer (hop fill, found-route, consensus) survives unless this fold explicitly
+ * overwrites it (ring/badges on hide; color on dim).
+ */
+export function applyFocusResult(overlay: ReplayOverlay, result: FocusResult, dimColor: string): void {
+	for (const id of result.hiddenNodes) {
+		const key = entityName(id)
+		overlay.nodes.set(key, { ...overlay.nodes.get(key), ring: undefined, badges: undefined, hidden: true })
+	}
+	for (const tally of result.hiddenEdges) {
+		const key = edgeKeyForTally(tally)
+		overlay.edges.set(key, { ...overlay.edges.get(key), hidden: true })
+	}
+	for (const id of result.dimmedNodes) {
+		const key = entityName(id)
+		overlay.nodes.set(key, { ...overlay.nodes.get(key), color: dimColor })
+	}
+	for (const tally of result.dimmedEdges) {
+		const key = edgeKeyForTally(tally)
+		overlay.edges.set(key, { ...overlay.edges.get(key), color: dimColor })
 	}
 }
 
