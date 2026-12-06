@@ -620,6 +620,10 @@ not necessity. `regenerate.sh` rebuilds and reproduces the committed `out/*.{jso
 >   CI lands). The timing harnesses (`entity-scale`, `real-entity-scale`) are deliberately excluded — their
 >   `out/run.log` is wall-clock, not byte-stable — and `entity-cross-check` is separately self-guarding (its own
 >   `regenerate.sh` exits non-zero on disagreement).
+>
+> **Results log.** Regenerating overwrites an experiment's `out/`, so `experiments/RESULTS.md` keeps one dated
+> entry per notable run (commit, spec, scale, headline numbers, output location); out-of-band runs write dated
+> output files so successive runs accumulate.
 
 **What the data shows.** There are *two distinct thresholds*, and the headline metric tracks the second, not
 the first:

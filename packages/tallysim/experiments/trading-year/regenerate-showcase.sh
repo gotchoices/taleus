@@ -10,7 +10,8 @@
 #
 # Memory: the real accounting engine accumulates per-tally strand history across hundreds of thousands of
 # payments, so raise V8's heap to be safe (mirrors experiments/real-entity-scale's ceiling note). The run is
-# deterministic in its OUTCOMES (seeded), so out/showcase.* is byte-pinnable once produced — commit it then.
+# deterministic in its OUTCOMES (seeded). Output is dated (out/<YYYY-MM-DD>-showcase.*) so successive runs
+# accumulate rather than overwrite; commit the files you want kept and log the run in ../RESULTS.md.
 #
 # Usage: NODE_OPTIONS=--max-old-space-size=12288 experiments/trading-year/regenerate-showcase.sh
 
@@ -26,13 +27,15 @@ cd "$PKG_DIR"
 echo "[showcase] building tallysim (CLI needs dist/) ..."
 yarn build
 
+STAMP="$(date +%F)"
+OUT="$EXP_DIR/out/$STAMP-showcase"
 mkdir -p "$EXP_DIR/out"
 echo "[showcase] trading year: specs/showcase.json (500 entities x ~365 periods, HOURS — out-of-band) ..."
 echo "[showcase] NODE_OPTIONS=$NODE_OPTIONS"
 # Streamed (per-period progress on stderr tee'd to a log) so the idle timer never expires on a multi-hour run.
 node dist/cli/trade.js "$EXP_DIR/specs/showcase.json" \
-	--jsonl "$EXP_DIR/out/showcase.jsonl" \
-	--csv "$EXP_DIR/out/showcase.csv" \
-	--seed 0 2>&1 | tee "$EXP_DIR/out/showcase.run.log"
+	--jsonl "$OUT.jsonl" \
+	--csv "$OUT.csv" \
+	--seed 0 2>&1 | tee "$OUT.run.log"
 
-echo "[showcase] done — $(wc -l <"$EXP_DIR/out/showcase.jsonl") lines in out/showcase.jsonl (1 header + one per period)"
+echo "[showcase] done — $(wc -l <"$OUT.jsonl") lines in $OUT.jsonl (1 header + one per period)"

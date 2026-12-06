@@ -24,7 +24,7 @@ ships **two configs of the same economy**:
 | config | spec | scale | entity | run by | wall-clock | outputs |
 |---|---|---|---|---|---|---|
 | **pilot** | `specs/pilot.json` | 40 entities × 36 periods | real | `regenerate.sh` (normal flow) | **~2:02**, peak RSS ~215 MB | `out/pilot.{jsonl,csv}` — **committed, byte-pinned** |
-| **showcase** | `specs/showcase.json` | 500 entities × 365 periods | real | `regenerate-showcase.sh` (**out-of-band**, human/CI) | **hours** (raised heap) | `out/showcase.{jsonl,csv}` — pinned once produced |
+| **showcase** | `specs/showcase.json` | 500 entities × 365 periods | real | `regenerate-showcase.sh` (**out-of-band**, human/CI) | **hours** (raised heap) | `out/<date>-showcase.{jsonl,csv,run.log}` — dated, one set per run |
 
 Both drive the **same closed economy** (below), so the pilot is the showcase in miniature: the CI guard pins
 the trend numbers at a small scale, and the showcase makes the year-long statement at full scale. The pilot's
@@ -72,7 +72,7 @@ period to stderr (so a long run never goes silent), and reproduces the committed
 
 The in-band spec list lives in [`manifest.json`](manifest.json) — the single source `regenerate.sh` reads, so
 the two can never drift. `pilot` is in-band; `showcase` is declared under `outOfBand` there (no committed
-`out/` expected), so the guard does not demand `out/showcase.*`. `yarn test`
+`out/` expected), so the guard does not demand any `out/*-showcase.*`. `yarn test`
 (`src/experiments-manifest.test.ts`) enforces at commit time that `specs/` and `out/pilot.*` stay consistent;
 there is no combined artifact here (`combined: null`), so the concat check is skipped, and it does **not**
 re-run the engine.
