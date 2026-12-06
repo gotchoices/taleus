@@ -65,7 +65,7 @@ function paymentStateFillRows(): LegendRow[] {
 	]
 }
 
-/** The six role-ring rows: the three the live path draws (payer/recipient/voter) plus fault/offline/slow (`graph/marks.ts`'s `RING_SPECS`). */
+/** The six role-ring rows: the three the live path draws (payer/recipient/voter) plus fault/offline/slow (`graph/mark-style.ts`'s `RING_SPECS`). */
 function ringRows(): LegendRow[] {
 	return [
 		row('payer', 'entity-ring', 'payer'),
@@ -77,7 +77,7 @@ function ringRows(): LegendRow[] {
 	]
 }
 
-/** The four vote-badge rows (`graph/marks.ts`'s `BADGE_FIELDS`), same labels as the live panel's badge rows. */
+/** The four vote-badge rows (`graph/mark-style.ts`'s `BADGE_FIELDS`), same labels as the live panel's badge rows. */
 function badgeRows(): LegendRow[] {
 	return [
 		row('voted commit', 'entity-badge', 'C'),

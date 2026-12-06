@@ -86,8 +86,8 @@ and rendering belong to the graph tier.
 
 ## Graph tier (`src/graph/`)
 
-The bridge from a loaded `tallysim` `Network` to an interactive WebGL view. Three modules, split so the two
-DOM-free ones stay unit-tested and only the renderer needs a browser:
+The bridge from a loaded `tallysim` `Network` to an interactive WebGL view, split so the DOM-free modules stay
+unit-tested and only the renderer and the mark overlay need a browser:
 
 | Module | Responsibility |
 |---|---|
@@ -95,6 +95,7 @@ DOM-free ones stay unit-tested and only the renderer needs a browser:
 | `layout.ts` + `layout-worker.ts` | Seed deterministic positions, then relax with ForceAtlas2 in a Web Worker; expose a "settled" signal. |
 | `render.ts` | The `sigma` 4 renderer: reducers for styling, hover tooltips, node search, WebGL-missing fallback (browser-only, not jest-tested). |
 | `marks.ts` | The DOM role-ring / vote-badge overlay drawn over sigma's nodes — the marks a reducer cannot produce (browser-only, build-gated, not jest-tested). |
+| `mark-style.ts` | The pure (no `sigma`, no `document`) single source of truth for how each role **ring** and vote **badge** draws: `RING_SPECS` / `BADGE_FIELDS`. Both `marks.ts` (render tier) and `replay/legend-swatch.ts` (legend tier) read it, so a drawn mark and its legend swatch can never disagree. |
 
 ### Graph model
 
@@ -500,6 +501,7 @@ the browser.
 | `routes.ts` | Pure found-route reconstruction + the explicit `SessionFoundState` classifier. | jest |
 | `trace-route-source.ts` | Build a `ReplayRouteSource` from a loaded trace's `plan-found` events (the loaded-trace twin of the live run's `QueryOutcome.plans` source), so the discovery found-route isolate reconstructs from a recorded trace too. | jest |
 | `paint.ts` | Pure `ActiveSet` + hop model + conditions + consensus + isolate → a plain `ReplayOverlay` (hop-ramp fill gated by `colourBy`, per-node role ring + vote badges, **discarded-track** fade, consensus/payment-state layer). Only `active.pruned` (discarded tracks) fade to rose; a received search hop keeps its hop colour (§ Search hops vs. discarded tracks). `OverlayNodeStyle`/`OverlayEdgeStyle` also carry a `hidden?` flag (the Focus **hide** channel), which `buildOverlay` never sets — the Focus fold in `controls.ts` writes it. No sigma. | jest |
+| `legend-swatch.ts` | Pure colour-resolution half of the legend swatch (`swatchStyle`): a `LegendRow` → the colour(s)/spec (`SwatchStyle`), no element creation. Reads the **same** sources the painter reads — `core/hops.ts`'s `hopRampIndex` for the hop ramp, and `graph/mark-style.ts`'s `RING_SPECS` / `BADGE_FIELDS` for rings/badges — so the swatch can't drift from the drawn mark. `controls.ts`'s `legendSwatch` is the thin DOM applier over it. | jest |
 | `controls.ts` | The single replay controller: the rAF clock + the four regions it drives — the task-panel **five-step walkthrough** (a thin DOM over `core/steps.ts`), the **bottom bar** (narration line, `[|<] [<] [Play] [>] [>|]` + speed transport, phase-segmented timeline, collapsible event log), the bottom-left **legend panel** (the live-row set from `core/legend.ts`, colour resolved from the palette), and the right-hand **inspector** (the one pinned selection re-derived through `core/inspector.ts` each frame, rendered by `inspector-view.ts`). Owns the **selection bus** (below). Binds `core/narration.ts` + `core/phases.ts`. Browser-only. | build + manual (one jsdom jest exception: `controls.test.ts` guards the Find → `pinEntity` → Focus regression) |
 | `inspector-view.ts` | Pure DOM builder for the pinned-details panel: renders `core/inspector.ts`'s `InspectorContent` into the inspector body (clickable Balances rows + what-happened lines), omitting every absent optional, all colour from `--tsv-*` vars. No clock, no selection state. | build + manual |
 
