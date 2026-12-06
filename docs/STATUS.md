@@ -14,7 +14,7 @@ ticket names (numbered when queued).
    (does stalled recovery already cover a dark edge? measure, then decide).
 2. **B. Proof — separate effort, alongside.** `tallynet-lift-formal-model` (TLA+ / TLC): prove a lift breaks
    only by a silent voter majority; then model minority secession. Shapes C's clearing and D's attack set.
-3. **C. Economy simulation — batch 2 (11.1–11.5, with E filler 11.6–11.91), 2026-12-05.** `feat-tallysim-clearing-discovery` → `feat-tallysim-trading-model` (brainstorm
+3. **C. Economy simulation — batch 2 done (11.x, 2026-12-05); pilot result in tallysim design.md § Trading run.** Next: the out-of-band showcase run (500 × 365, hours), then the follow-ups batch 2 filed (`feat-tallysim-clearing-trace`, `-clearing-experiment`, `-population-income-closure`, `debt-tallysim-clearing-real-fast-parity`, `-trading-multihop-oneoff-test`, `-generator-property-stream-isolation`, `-population-setup-e2e-spawn`); `feat-tallysim-evolving-graph` waits (static graph agreed). `feat-tallysim-clearing-discovery` → `feat-tallysim-trading-model` (brainstorm
    settled; defaults agreed); then `feat-tallysim-service-generate-conditions`,
    `feat-tallysim-real-entity-refuser-sweep-experiment`; housekeeping `debt-tallysim-experiment-drift-guard`,
    `debt-tallysim-sweep-clone-extraction`.
@@ -40,7 +40,6 @@ ticket names (numbered when queued).
    `debt-contracts-readme-publish-state`. `feat-taleus-node-service` straddles H and the lift work
    (always-online voters make silent majorities rare).
 
-Waiting on the developer: `tallysim-viewer-search-recheck` (blocked; click check, ~5 min).
 
 ## Cross-repo: stack hardening Taleus depends on
 

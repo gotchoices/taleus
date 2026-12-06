@@ -1,4 +1,3 @@
-----
 description: Add a test that boots the real simulator server as a child process pointed at a population setup file on disk, since the only coverage today stops short of the actual spawned-process path.
 files: packages/tallysim-server/src/e2e-spawn.test.ts, packages/tallysim-server/src/setup-file.ts, packages/tallysim-server/src/world-host.ts, packages/tallysim-server/src/bin.ts
 difficulty: easy

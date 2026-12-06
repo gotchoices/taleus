@@ -21,3 +21,7 @@ About 5 minutes. Run `yarn sim` (starts the simulation service and the viewer; t
    strip shows each step as an **agent:** line.
 
 Anything still wrong: tell the agent in a sentence or two.
+
+## Resolution (2026-12-05)
+
+Developer ran the click check with `yarn sim`: search, proceed/settle and Fit behave as described (not exhaustive).
