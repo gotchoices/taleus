@@ -389,8 +389,8 @@ describe('MCP tool surface (in-memory)', () => {
 			const client = await connect(host)
 			await call(client, 'load', { network: diamond() })
 			await call(client, 'start_payment', { from: 0, to: 3, amount: 10, depth: 4 })
-			// No discover yet: proceed fails ("discover first (nothing to settle)") — the `!settled.ok` guard
-			// in proceedAndPlay must skip the auto-run just as it does for a failing discover.
+			// No discover yet: proceed fails ("discover first (nothing to settle)") — the `!result.ok` guard
+			// in dispatchAndPlay must skip the auto-run just as it does for a failing discover.
 			const settled = (await call(client, 'proceed')) as CommandResult
 			expect(settled.ok).toBe(false)
 			expect(runFrames).toHaveLength(0)
