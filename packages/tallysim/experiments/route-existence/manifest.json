@@ -1,0 +1,6 @@
+{
+	"cli": "sweep",
+	"specs": ["uniform-unlimited", "uniform-realistic", "scalefree-unlimited", "scalefree-realistic"],
+	"combined": "route-existence.jsonl",
+	"byteStable": true
+}

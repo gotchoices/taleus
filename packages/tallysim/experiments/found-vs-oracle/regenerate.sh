@@ -15,6 +15,10 @@
 # § Keep the grid modest). The per-spec commands write to files; progress is echoed between them so the
 # output stream never goes silent (wrap this script in `| tee` if you want a log).
 #
+# The spec list lives in manifest.json (the single source of truth, read below), so it cannot drift from this
+# script. `yarn test` (src/experiments-manifest.test.ts) enforces that specs/, out/ and found-vs-oracle.jsonl
+# stay consistent at commit time.
+#
 # Usage: experiments/found-vs-oracle/regenerate.sh
 
 set -euo pipefail
@@ -22,8 +26,15 @@ set -euo pipefail
 EXP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PKG_DIR="$(cd "$EXP_DIR/../.." && pwd)"
 
-# Spec order is fixed so the combined found-vs-oracle.jsonl is byte-stable run to run.
-SPECS=(depth-sweep sleeping-sweep latency-sweep)
+# The spec list (and its fixed order) lives in manifest.json — the single source of truth shared with the
+# experiments-manifest.test.ts guard, so the two can never diverge. Read it with a portable node one-liner
+# (node -p runs as CommonJS regardless of the package's "type":"module", so plain require('fs') is safe) into
+# a bash array via a `while read` loop — not readarray/mapfile, which the macOS default bash 3.2 lacks.
+# A malformed manifest makes this read fail loudly under `set -euo pipefail`; that is the correct behaviour.
+SPECS=()
+while IFS= read -r _s; do SPECS+=("$_s"); done < <(
+	node -p "JSON.parse(require('fs').readFileSync('$EXP_DIR/manifest.json','utf8')).specs.join('\n')"
+)
 
 cd "$PKG_DIR"
 echo "[regenerate] building tallysim (CLI needs dist/) ..."

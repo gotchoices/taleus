@@ -33,6 +33,10 @@ It writes per-spec `out/<name>.jsonl` and `out/<name>.csv`, then concatenates th
 swept coordinates and metrics). The sweep is fully deterministic: `regenerate.sh` reproduces the committed
 output byte-identically. The whole grid runs in a few seconds (route existence is a cheap BFS).
 
+The spec list lives in [`manifest.json`](manifest.json) — the single source `regenerate.sh` reads, so the two
+can never drift. `yarn test` (`src/experiments-manifest.test.ts`) enforces at commit time that `specs/`,
+`out/` and `route-existence.jsonl` stay consistent (spec↔out↔combined); it does **not** re-run the engine.
+
 ## Finding
 
 Recorded in [`../../docs/design.md`](../../docs/design.md) § Runner / experiments → *First experiment*. In

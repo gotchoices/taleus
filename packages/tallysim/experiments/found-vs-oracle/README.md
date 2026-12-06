@@ -49,6 +49,10 @@ swept coordinates and protocol metrics). The three sweeps are told apart in the 
 output **byte-identically** (seeded network / workload / conditions streams + the trace tier's byte-identical
 guarantee). The whole grid runs in well under a minute.
 
+The spec list lives in [`manifest.json`](manifest.json) — the single source `regenerate.sh` reads, so the two
+can never drift. `yarn test` (`src/experiments-manifest.test.ts`) enforces at commit time that `specs/`,
+`out/` and `found-vs-oracle.jsonl` stay consistent (spec↔out↔combined); it does **not** re-run the engine.
+
 ## Keep the grid modest (cost ceiling)
 
 Route discovery is **~O(network) per query** — seconds-scale, far costlier than the oracle's bounded BFS (a

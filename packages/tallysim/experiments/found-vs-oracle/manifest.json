@@ -1,0 +1,6 @@
+{
+	"cli": "simulate",
+	"specs": ["depth-sweep", "sleeping-sweep", "latency-sweep"],
+	"combined": "found-vs-oracle.jsonl",
+	"byteStable": true
+}

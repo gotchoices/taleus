@@ -65,6 +65,10 @@ swept coordinates and consensus metrics), each record keyed by its `conditions.d
 sweep is fully deterministic: `regenerate.sh` reproduces the committed output **byte-identically** (seeded
 network / workload / conditions / identity streams). The grid runs in ≈ 1 minute.
 
+The spec list lives in [`manifest.json`](manifest.json) — the single source `regenerate.sh` reads, so the two
+can never drift. `yarn test` (`src/experiments-manifest.test.ts`) enforces at commit time that `specs/`,
+`out/` and `commit-vs-found.jsonl` stay consistent (spec↔out↔combined); it does **not** re-run the engine.
+
 ## Keep the grid modest (cost ceiling)
 
 The consensus phase is **costlier than discovery alone**: it drives the real sign-and-settle lift for every

@@ -70,6 +70,13 @@ NODE_OPTIONS=--max-old-space-size=12288 ./regenerate-showcase.sh  # the showcase
 period to stderr (so a long run never goes silent), and reproduces the committed `out/pilot.*` **byte-identically**.
 `regenerate-showcase.sh` is the out-of-band (human/CI) year-long run; do **not** run it inside an agent ticket.
 
+The in-band spec list lives in [`manifest.json`](manifest.json) — the single source `regenerate.sh` reads, so
+the two can never drift. `pilot` is in-band; `showcase` is declared under `outOfBand` there (no committed
+`out/` expected), so the guard does not demand `out/showcase.*`. `yarn test`
+(`src/experiments-manifest.test.ts`) enforces at commit time that `specs/` and `out/pilot.*` stay consistent;
+there is no combined artifact here (`combined: null`), so the concat check is skipped, and it does **not**
+re-run the engine.
+
 ## Finding
 
 Recorded in [`../../docs/design.md`](../../docs/design.md) § Trading run → *The trading-year experiment*. In
