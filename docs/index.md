@@ -50,6 +50,9 @@ Design intentions still under analysis; not yet timeless. See [`drafts/`](drafts
 
 - **[drafts/credit-terms.md](drafts/credit-terms.md)** — roadmap from demand credit to rich instruments
   (interest, amortization, vesting). A gap carried over from MyCHIPs, not yet designed.
+- **[drafts/lift-model.md](drafts/lift-model.md)** — the informal model of tallies, lifts, harm and healing:
+  the assumptions and claims the lift formal model (TLA+) must answer to. Under review
+  (`tickets/backlog/doc-lift-model-review.md`).
 
 ## Working state
 

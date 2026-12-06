@@ -1,6 +1,6 @@
 description: Build a separate formal model of the lift protocol's settlement phase and prove, by exhaustive model checking, that a lift can only stay unresolved when a voter majority neither commits nor voids — then model secession by a cooperative minority (void or complete) and the end nodes' later obligation if the original lift commits.
 prereq:
-files: packages/tallynet/formal/ (new: lift.tla, lift.cfg, README.md), packages/tallynet/docs/design.md, tickets/backlog/feat-lift-timeout-release.md
+files: packages/tallynet/formal/ (new: lift.tla, lift.cfg, README.md), docs/drafts/lift-model.md, packages/tallynet/docs/design.md, tickets/backlog/feat-lift-timeout-release.md
 difficulty: hard
 ----
 
@@ -12,6 +12,10 @@ to either commit or void. Tests and the simulator sample executions; a model che
 interleaving of a small configuration. If the claim holds, the secession remedies can be designed on top of
 it with confidence. The engine is its own effort, separate from tallysim; the simulator UI may later
 visualise counterexample traces.
+
+**Informal spec.** `docs/drafts/lift-model.md` states the assumptions, rules and claims in prose (under review in
+`doc-lift-model-review`). Once numbered, each TLA+ property cites the claim it checks and the assumptions it
+needs; the formal README keeps that mapping.
 
 ## Tool
 

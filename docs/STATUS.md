@@ -12,9 +12,9 @@ ticket names (numbered when queued).
 
 1. **A. Lift correctness — done (batch 1, 10.x, 2026-12-05).** Leftover: `tallynet-evidence-rerouting`
    (does stalled recovery already cover a dark edge? measure, then decide).
-2. **B. Proof — separate effort, alongside.** `tallynet-lift-formal-model` (TLA+ / TLC): prove a lift breaks
+2. **B. Proof — separate effort, alongside.** First settle the informal spec (`doc-lift-model-review` over `docs/drafts/lift-model.md`, with the developer), then `tallynet-lift-formal-model` (TLA+ / TLC): prove a lift breaks
    only by a silent voter majority; then model minority secession. Shapes C's clearing and D's attack set.
-3. **C. Economy simulation — batch 2 done (11.x, 2026-12-05); pilot result in tallysim design.md § Trading run.** Next: the out-of-band showcase run (500 × 365, hours), then the follow-ups batch 2 filed (`feat-tallysim-clearing-trace`, `-clearing-experiment`, `-population-income-closure`, `debt-tallysim-clearing-real-fast-parity`, `-trading-multihop-oneoff-test`, `-generator-property-stream-isolation`, `-population-setup-e2e-spawn`); `feat-tallysim-evolving-graph` waits (static graph agreed). `feat-tallysim-clearing-discovery` → `feat-tallysim-trading-model` (brainstorm
+3. **C. Economy simulation — batch 2 done (11.x, 2026-12-05); pilot result in tallysim design.md § Trading run.** Next: the out-of-band showcase run (500 × 365, hours), then the follow-ups batch 2 filed (`feat-tallysim-clearing-trace`, `-clearing-experiment`, `-population-income-closure`, `debt-tallysim-clearing-real-fast-parity`, `-trading-multihop-oneoff-test`, `-generator-property-stream-isolation`, `-population-setup-e2e-spawn`); `feat-tallysim-evolving-graph` waits (static graph agreed). Scaling: batch 3 = `12.1` memory profile, `12.2` LAN sweep runner; `feat-tallysim-distributed-world` deferred until asked. `feat-tallysim-clearing-discovery` → `feat-tallysim-trading-model` (brainstorm
    settled; defaults agreed); then `feat-tallysim-service-generate-conditions`,
    `feat-tallysim-real-entity-refuser-sweep-experiment`; housekeeping `debt-tallysim-experiment-drift-guard`,
    `debt-tallysim-sweep-clone-extraction`.
