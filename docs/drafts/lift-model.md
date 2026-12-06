@@ -1,87 +1,146 @@
-#Tally Network Formal Model
+# Taleus Lift Model (informal)
 
-## Brainstorming
+How tallies and lifts are meant to work, the incentives behind them, and what harm a misbehaving party can
+cause. This is the informal statement the lift formal model (TLA+) checks.
 
-### General
-- The network is built on individual tallies, a contract between two entities (person, group, corporation).
-- Local jurisdiction that enforces private contracts is a bonus, but not (always) assumed
-- Parties who engage in regular, repeating transactions are natural tally partners
-- Parties are not wise to execute direct tallies with strangers or those who are otherwise not trusted
-- Tally partners should benefit mutually from their trading relationship
-- The natural incentive is to be honorable so that beneficial trade can continue
-- There are no global rules or enforcement
-- Parties are expected to enforce the contract with each other
-- The primary enforcement mechanism is to cease trading with the other party which removes (one of) their connection to the network
-- Where available, civil and/or criminal recourse may also be applicable
+## Terms
 
-### Tallies
-- The tally includes a ledger and an agreement between the parties
-- The ledger consists of chits, or pledges in some Unit of Account
-- Direct chits (from party A to party B, on a single tally) are cryptographically signed manually by the pledging party
-- The pledge is expected to be honored for some brief time (30 day terms, for example)
-- The pledge is expected to be satisfied (paid) within terms
-- This satisfaction can come by:
-  - Executing lifts (preferred)
-  - Giving other forms of money (dollars, crypto, etc)
-  - Giving goods, services (as agreeable to the creditor)
-- Defaults (failure to pay) are expected
-- Defaults are the error signal which drives the feedback which keeps the system honest.  Dishonorable parties become disconnected from the network over time.
-- Honest partners who experience loss due to defaults bear the cost of their individual decisions, rather than amortizing those losses across the whole of the network.
-- Tally partners can quantify the magnitude they are willing to risk on any given tally.  This should represent the amount they are willing to lose in order to test the quality of the particular relationship.
+- **Party** — an entity (person, group, corporation) that holds tallies.
+- **Tally** — a contract between two parties (**tally partners**): an agreement plus a ledger of chits.
+- **Chit** — a signed pledge of value, in some unit of account, recorded on one tally.
+- **Lift** — an atomic set of chits across a chain of tallies that moves value from one party to another
+  (**linear**) or between two of one party's tallies (**circular**).
+- **Originator** — the party that searches for a route and proposes the lift (usually the payer).
+- **Voter** — a party whose vote (commit or void) decides the lift; voters may include third parties.
+- **Trading variables** — a party's signed parameters that bound what its software may do on its behalf.
 
-### Lifts
-- A credit lift is an organized, atomic transaction whereby multiple chits are executed across a string of tallies such that value is transferred from a party A to a party B.
-- If A and B are the same party (just different tallies), this is considered circular, or a clearing lift.  It has the effect of moving value from one of the party's tallies to another.
-- Where A and B are distinct, this is considered a linear or payment lift whereby net value moves from one party to another, presumably in exchange for goods or services.
-- The term "lift" is meant to imply that credit is caused to flow backwards from the conventional direction it was originally pledged.
-- The payor typically becomes the initiator of a lift by first performing a breadth-first search of the network.
-- All that is in his power is to query his direct tally partners.
-- Propagation of a lift search is voluntary.  There is no way to enforce how a party may respond to a lift search request.  But it is in the party's interest to find a pathway for the lift as it gives an opportunity to (partially) clear credit balances on two of their own tallies.
-- The simplest propagation pattern is to simply propagate to all other tally partners where the tally balance has capacity for the intended lift.  If there are hundreds or thousands of these, some degree of optimization would be wise but can not be enforced.  Obviously, a cash memory of past paths would be helpful here in order to focus attention on partners with known, good pathways.
-- If/when the search reaches the intended recipient, this is transmitted back to the initiator, presumably the way it came.  Multiple paths are possible at a given depth.
-- Ideally parties will cease to propagate searches at a suggested depth count.  This too cannot be enforced.
-- When the initiator has one or more suitable pathways, it can now initiate a lift request along the intended path.
+## General
 
-### Lift Processing
-- Lifts are presumably carried out autonomously (without the party explicitly signing anything).
-- This means that the party's processes/programs must operate according to a set of pre-defined trading parameters (variables) established by the party and signed by that party's signing key.
-- Trading variables are recorded on the tally and so compliance with them can only be enforced by the other party to the tally.
-- A duly signed lift chit would be signed by the party's cadre node(s).  One would have to refer to the trading variables to confirm that the cadre carried out the lift in accordance with the party's intended parameters.
-- A lift request comes with a proposed lift contract reference, an expiration time, the initiator's promise signature, and optional other third-party voters (referees).
-- The lift contract should specify voting rules, party rights, etc.
-- The first phase of the lift is signed by each party along the chain if/as they agree to proceed.
-- If any party signs refusal, the lift is provably dead.
-- If any party fails to sign by expiration, any other voter may vote to void the lift.
-- Any party in possession of a block of unanimous promise signatures, may affix a vote to commit.
-- Any party in possession of a block of commit votes, sufficient to win (by the contract), may record the commit in its two databases, thus achieving its aim of good chits that accomplish the desired clearing function for that party.
-- Adjacent to that party are (generally) two other parties who receive committed chits to their tallies as a consequence of the recordation.  One is a receiver and one is a grantor.
-- The receiver has no hard incentive to do further processing, but if a team player, may propagate the signature block, making good its own pledge to its next party in the chain.
-- The grantor is where things are more interesting.  It already has granted value due to the first good chit.  The only way to be made whole is to propagate the signature block to its next party so as to make good the value it must receive to be made whole.  
-- Thus, economic incentives work in one direction around the circuit.  Any party, having its own loss made good, needs to take action to be made whole.  Each party wants the lift to complete and responsible to query neighbors, lift participants (who are reachable), or refereees until the ratifying (or voiding) signatures can be obtained.
+- The network is built from tallies, each a contract between two parties.
+- A local jurisdiction that enforces private contracts is a bonus, but is not always assumed.
+- Parties that trade regularly and repeatedly are natural tally partners.
+- A party is unwise to open a direct tally with a stranger, or with anyone else it does not trust.
+- Tally partners should benefit mutually from their trading relationship.
+- The natural incentive is to behave honorably, so that beneficial trade can continue.
+- There are no global rules and no global enforcement.
+- Parties are expected to enforce the contract with each other.
+- The primary enforcement is to stop trading with the other party, which removes one of its connections to
+  the network.
+- Where available, civil or criminal recourse may also apply.
 
-### Rules for Harm
-- Parties may act in good faith and competently
-- They might act incompetently, or they might act maliciously (together badly).
-- Ideally, harm (i.e. consequences) will come to the party who acts badly, if not in the short run, at least in the long run.
-- Unfortunately, but by design, short-term harm will come to the immediate partner of the bad acting party.
-- That harm should be limited to the immediate partner and it should be limited to the quantified risk the partner signed up for in the tally.
-- Harm should not propagate beyong a direct partner.
+## Tallies
 
-### Principles to Consider
-- A lift, promised by all its participants constitutes good, committed chits all along the chain once accompanied by the required signatures of the voting parties.
-- A lift can therefore complete, to the satisfaction of the honest parties, without all its voters participating in the final phase.
-- Parties who fail to record the vote block should be harming themselves and/or their partners only.
-- Ideally, a promised lift can only be broken if: A winning voting block (i.e. majority) colludes or otherwise fails to record _any_ answer (commit or void).
-- This could happen as a result of malicious collusion or by a network partition.
-- A broken lift should probably escalate to a real user UI level.
+- A tally comprises an agreement between the partners and a ledger.
+- The ledger consists of chits: pledges in some unit of account.
+- A direct chit (from party A to party B on a single tally) is signed cryptographically by the pledging party,
+  as its own deliberate act.
+- A pledge is expected to be satisfied (paid) within its terms (30 days, for example).
+- It can be satisfied by:
+  - lifts (preferred);
+  - other forms of money (dollars, crypto, etc.);
+  - goods or services acceptable to the creditor.
+- Defaults (failures to pay) are expected. They are the error signal that drives the feedback that keeps the
+  system honest: dishonorable parties become disconnected from the network over time.
+- Honest partners who suffer loss from a default bear the cost of their own decisions, rather than spreading
+  the loss across the whole network.
+- Tally partners can quantify how much they are willing to risk on a given tally: the amount they are willing
+  to lose to test the quality of that relationship.
 
-### Healing a Broken Lift
-- It is of interest to explore mechanisms for healing a broken lift
-- This should probably involve real signing keys, phone calls, letters, etc
-- The guiding principles are along the following lines:
-- If a lift has been fully promised but can not be determined committed nor void due to non-participation by enough voters to prevail, the remaining honest actors should have a way to opt out (seceed) from the lift under certain conditions.
-- Ideally, a long (human) time has passed since expiration.
-- The honest parties have coordinated and signed their secession.
-- They execute additional lifts which either cancel or complete the open/pending chits in question.
-- The non-compliant nodes are left with open/pending chits.  Their interest is to void (which will make all right).
-- Should they commit, they will be left among them a net winner and a net loser, which should be according to the Rules for Harm.  Should they choose to repair, that, they may.
+## Lifts
+
+- A credit lift is an organized, atomic transaction in which chits are executed across a chain of tallies so
+  that value moves from party A to party B.
+- If A and B are the same party (on different tallies), the lift is **circular**, or a **clearing** lift: it moves
+  value from one of the party's tallies to another.
+- If A and B are distinct, it is a **linear**, or **payment**, lift: net value moves from one party to another,
+  presumably in exchange for goods or services.
+- The term "lift" implies that credit flows backward from the direction in which it was originally pledged.
+
+### Route search
+
+- The payer is typically the originator, and starts with a breadth-first search of the network.
+- All the originator can do directly is query its own tally partners.
+- Propagating a search is voluntary; no one can enforce how a party responds to a search request. But a party
+  has an interest in finding a route, since the lift gives it a chance to (partly) clear balances on two of its
+  own tallies.
+- The simplest propagation is to forward the search to every other tally partner whose tally has capacity for
+  the intended lift. With hundreds or thousands of such partners, some optimization is wise, but it cannot be
+  enforced. A cache of past routes helps focus on partners with known good pathways.
+- Ideally, a party stops propagating a search at a suggested depth. This, too, cannot be enforced.
+- When the search reaches the intended recipient, that is reported back to the originator, presumably the way it
+  came. Several routes may be found at a given depth.
+- Once the originator has one or more suitable routes, it can propose a lift along the one it chooses.
+
+## Lift processing
+
+### Automation and trading variables
+
+- Lifts are normally carried out autonomously, without the party explicitly signing anything.
+- So the party's software must act according to predefined trading variables that the party has set and signed
+  with its signing key.
+- Trading variables are recorded on the tally, so only the other partner on that tally can enforce compliance
+  with them.
+- A lift chit is signed by the party's cadre node(s). Confirming that the cadre acted as the party intended means
+  checking the chit against the party's trading variables.
+
+### Promise and commit
+
+- A lift proposal carries a reference to a lift contract, an expiration time, the originator's promise
+  signature, and optionally additional third-party voters.
+- The lift contract should specify the voting rules, the parties' rights, and so on.
+- In the first phase, each party along the chain signs a promise if and when it agrees to proceed.
+- If any party signs a refusal, the lift is provably dead.
+- If any party fails to sign by expiration, any other party may vote to void the lift.
+- Any party holding a block of unanimous promise signatures may add a vote to commit.
+- Any party holding enough commit votes to win (under the contract's voting rules) may record the commit on both
+  of its tallies involved, achieving good chits that accomplish the clearing it wanted.
+
+### Spreading the result
+
+- Next to that party are (generally) two others whose tallies receive committed chits as a result: one a
+  **receiver**, one a **grantor**.
+- The receiver has no hard incentive to do anything more but, as a team player, may pass the signature block on,
+  making good its own pledge to the next party in the chain.
+- The grantor is more interesting. It has already granted value through the first good chit, and the only way to
+  be made whole is to pass the signature block to the next party in the chain, which makes good the value it is
+  owed.
+- So the economic incentives run in one direction around the circuit: each party that has granted value must act
+  to be made whole. Every party wants the lift to complete, and is responsible for querying its neighbors, the
+  reachable lift participants, or the voters until it obtains the ratifying (or voiding) signatures.
+
+## Rules for harm
+
+- Parties may act competently and in good faith. They may also act incompetently or maliciously; both count as
+  acting badly.
+- Ideally, the consequences fall on the party that acts badly — if not in the short run, then in the long run.
+- Unfortunately, and by design, short-term harm falls on that party's immediate partners.
+- That harm should be limited to the immediate partner, and to the risk the partner accepted on the tally.
+- Harm should not propagate beyond a direct partner.
+
+## Principles to consider
+
+- A lift promised by all its participants constitutes good, committed chits along the whole chain once it carries
+  the required signatures of its voters.
+- A lift can therefore complete, to the satisfaction of the honest parties, without all its voters taking part in
+  the final phase.
+- A party that fails to record the signature block should harm only itself and/or its partners.
+- Ideally, a fully promised lift can break only if a majority of its voters colludes, or otherwise fails, to
+  record _any_ answer (commit or void).
+- That could happen through malicious collusion or a network partition.
+- A broken lift should probably be escalated to the user, in the user interface.
+
+## Healing a broken lift
+
+- Mechanisms for healing a broken lift are worth exploring.
+- They would probably involve the parties' real signing keys, phone calls, letters, etc.
+- The guiding principles run along these lines:
+  - If a lift has been fully promised but cannot be determined committed or void, because too few voters took
+    part for either outcome to prevail, the remaining honest parties should have a way to opt out of (secede
+    from) the lift, under certain conditions:
+    - ideally, a long (human) time has passed since expiration;
+    - the honest parties have coordinated and signed their secession;
+    - they execute further lifts that either cancel or complete the open (pending) chits in question.
+  - The non-compliant parties are left with open (pending) chits. Their interest is to void, which makes
+    everything right.
+  - Should they commit instead, they are left with a net winner and a net loser among them, consistent with the
+    rules for harm. If they choose to repair that, they may.

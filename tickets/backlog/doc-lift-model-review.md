@@ -6,8 +6,8 @@ files: docs/drafts/lift-model.md, docs/index.md, packages/tallynet/docs/design.m
 ## How to work this
 
 Unnumbered on purpose: worked with the developer, not by tess. Line numbers refer to
-`docs/drafts/lift-model.md` as first committed (identical to the original notes); `git show <first commit>:docs/drafts/lift-model.md`
-recovers that text if edits shift the lines. For each item fill **Disposition** (`accept` / `amend: …` /
+the original notes, as first committed: `git show 4a48f53:docs/drafts/lift-model.md`. The editorial pass
+(spelling, grammar, terms, sections) has since moved lines; it changed no substance. For each item fill **Disposition** (`accept` / `amend: …` /
 `reject: …` / `defer`), then apply the accepted and amended items in small commits. When done, the document is
 numbered (E2), moved out of `drafts/` (E1), and becomes the informal spec `tallynet-lift-formal-model` answers to.
 
@@ -117,7 +117,7 @@ The small benefit an intermediary gets from a lift is the incentive behind propa
 - D5. Line 60: "refereees" → "voters".
 - D6. Line 38: "his" → "its" or "their".
 
-**Disposition:**
+**Disposition:** done in the editorial pass (title now "Taleus Lift Model (informal)"; "referees" → voters).
 
 ## E. Placement and structure
 
