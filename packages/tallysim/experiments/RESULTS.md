@@ -48,6 +48,9 @@ The detailed reading of each experiment stays in its README § Finding and tally
     tallies: negligible** (~2 %).
   - Mix for interpretability: 2,589 one-off (49.7 %) / 2,625 repeat payments — so even at ~half one-off,
     discovery-context retention beats RealStrand ≈ 56×.
+  - The plan's fourth candidate holder, `seenDecisions` (one entry per booked `(lift, tally)` in
+    `buildRealStore`), did **not** surface among the top retainers — it folds into the un-attributed remainder
+    (~86 MB: the wired graph itself, strings, V8 overhead), so it is small and not a release target.
 - **Refines the ticket's hypothesis:** MemoryParticipantStore is confirmed dominant; RealStrand is far smaller
   than feared. The release ticket (`debt-tallysim-trading-memory-release`) should target holder (1) first —
   drop expired-session `StoredContext`s (`saveContext`'s own doc says they "may be dropped once the session
