@@ -80,8 +80,10 @@ citations) is prepared separately for transmission to Nathan; this is the digest
   Checked: build and types clean with no code changes needed; core 339, model 68, sereus 14 (the
   real-strand tests), mobile 215; CLI scenarios 11 of 11 on a loopback relay (forming 71 s). Fixed on
   the way: `host.test.ts`'s "suite failed to run" (its temp folder removed while a stopped node was
-  still writing). Not yet run on the phones (they must both be on 2.1; the S7-S21 tally was founded
-  on 1.25). Left as they were: two copies each of `@libp2p/crypto` and `@libp2p/interface` in the
+  still writing). On the phones (S7 and S21, both on 2.1, their tally founded on 1.25): both
+  strands active through the relay after a cold start; $1 each way, each delivered within ~20 s; the
+  S21 backgrounded (strand hibernating) and back (active), then an S7 payment reached its unopened
+  list on its own. Left as they were: two copies each of `@libp2p/crypto` and `@libp2p/interface` in the
   phone's lockfile, and peer warnings that the app does not provide those two to
   `db-p2p-storage-rn` (chat pins them in `resolutions`).
 - [x] **Stack: Sereus 1.25.0 / Optimystic 1.30.0 / Quereus 5.7.1, and `@serfab/cadre-client`**
