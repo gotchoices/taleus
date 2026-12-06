@@ -13,8 +13,8 @@ interleaving of a small configuration. If the claim holds, the secession remedie
 it with confidence. The engine is its own effort, separate from tallysim; the simulator UI may later
 visualise counterexample traces.
 
-**Informal spec.** `docs/drafts/lift-model.md` states the assumptions, rules and claims in prose (under review in
-`doc-lift-model-review`). Once numbered, each TLA+ property cites the claim it checks and the assumptions it
+**Informal spec.** `docs/drafts/lift-model.md` states the assumptions, rules and claims in prose (under review with
+the developer). Once numbered, each TLA+ property cites the claim it checks and the assumptions it
 needs; the formal README keeps that mapping.
 
 ## Tool
