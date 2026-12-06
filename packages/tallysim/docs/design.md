@@ -830,8 +830,9 @@ comparison or suppress the failure.)
 
 **Entity selection.** A run names its entity by string, defaulting to `'fast'`. A scenario carries the name on
 `SimScenario.entity` (optional, so it round-trips through a trace header unchanged; absent ⇒ `'fast'`), and both
-sweep runners resolve per run with `resolveEntity(scenario.entity)` — the consensus runner also copies `entity`
-onto each swept cell's clone (`cloneSimScenario`), so a sweep does not silently drop back to the fast entity. The
+sweep runners resolve per run with `resolveEntity(scenario.entity)` — the shared per-cell clone
+(`cloneSimScenario` in `sim/sweep-clone.ts`) copies `entity` onto every swept cell, so a sweep does not silently
+drop back to the fast entity. The
 World takes the name as a second constructor argument (`new World(versions, 'real')`) — the **default** when a
 setup command names none. A `generate`/`load` carries an optional `entity` field that overrides it **per setup**
 (stored as `this.setupEntity`, `command.entity ?? this.entityName`), so one long-lived World (the service holds one
@@ -1742,9 +1743,14 @@ guard.
   (both cloned one level deep per cell), because the consensus CSV x-axis is typically `consensus.refuserFraction`
   or `conditions.dropFraction`.
 
-The sweep-plumbing helpers (`validateConsensusSweep`, `applyVary`, `cloneSimScenario`, `cloneConditions`,
-`cloneCapacity`) are presently **duplicated** from `sim-runner.ts` (private there) rather than shared, to keep the
-pinned byte-identical discovery sweep untouched; extracting a common module is tracked as follow-up tech debt.
+The sweep-plumbing helpers live singly in `sim/sweep-clone.ts`, imported by both the discovery (`sim-runner.ts`)
+and consensus (`consensus-runner.ts`) runners: `applyVary` and `validateSweepSpec` are exported, with
+`cloneSimScenario` / `cloneConditions` / `cloneConsensus` module-private. One validator serves both runners —
+`validateSweepSpec(spec, { label, allowedVaryPrefixes })` takes the error-message label and the vary-path
+prefixes a materialised-network base may target. The pinned byte-identical discovery sweep is unaffected: the
+unified clone copies every optional field, which is a no-op on the fields a discovery scenario never sets (and a
+latent-bug fix for `entity`). (`cloneCapacity` was never a runner copy — it lives in `src/distributions.ts`,
+reached through `cloneNetworkSource`.)
 
 ### Commit vs. found — the consensus experiment
 

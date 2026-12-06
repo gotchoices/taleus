@@ -17,8 +17,9 @@
  * to fast-entity discovery and no discovery spec sets `entity`). The consensus runner already cloned every
  * field, so for it this is its current behaviour verbatim.
  *
- * The per-field clone helpers stay module-private (nothing outside imports them); only {@link applyVary} and
- * {@link validateSweepSpec} are exported — the two entry points the runners call.
+ * The per-field clone helpers (`cloneConditions`, `cloneConsensus`) stay module-private. The runners import
+ * only {@link applyVary} and {@link validateSweepSpec} — their two entry points; {@link cloneSimScenario} is
+ * exported as well, solely so `sweep-clone.test.ts` can exercise the clone directly (no runner imports it).
  *
  * NOTE: the oracle sweep runner (`runner.ts`) keeps its OWN third copy of this plumbing over the simpler
  * `ScenarioSpec` type (no conditions/consensus/entity/trading). It is a different type and lives one directory
