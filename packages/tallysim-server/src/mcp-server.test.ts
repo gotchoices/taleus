@@ -430,5 +430,108 @@ describe('MCP tool surface (in-memory)', () => {
 			expect(settled.cursor).toBeUndefined()
 			expect(runFrames).toHaveLength(1)
 		})
+
+		it('inject_fault with default play advances the cursor to the end of the re-run\'s trace and broadcasts a run frame with non-empty crossed', async () => {
+			const host = makeHost()
+			const runFrames = collectRunFrames(host)
+			const client = await connect(host)
+			await call(client, 'load', { network: diamond() })
+			await call(client, 'start_payment', { from: 0, to: 3, amount: 10, depth: 4 })
+			await call(client, 'discover')
+			const settled = (await call(client, 'proceed')) as CommandResult
+			expect(settled.settled?.outcome).toBe('commit')
+			expect(runFrames).toHaveLength(2)
+
+			// entity 2 is plan 1's interior hop (A→C→D), not the committed route (plan 0, A→B→D) — the re-run still commits.
+			const injected = (await call(client, 'inject_fault', { target: { entity: 2 }, kind: 'refuse', fromTime: 0 })) as CommandResult
+			expect(injected.ok).toBe(true)
+			expect(injected.cursor?.position).toBe(injected.cursor?.total)
+			expect(injected.cursor?.total).toBeGreaterThan(0)
+
+			expect(runFrames).toHaveLength(3)
+			expect(runFrames[2].cursor?.crossed.length).toBeGreaterThan(0)
+		})
+
+		it('inject_fault with play:false leaves the cursor at 0 and emits no run frame', async () => {
+			const host = makeHost()
+			const runFrames = collectRunFrames(host)
+			const client = await connect(host)
+			await call(client, 'load', { network: diamond() })
+			await call(client, 'start_payment', { from: 0, to: 3, amount: 10, depth: 4 })
+			await call(client, 'discover')
+			await call(client, 'proceed')
+			expect(runFrames).toHaveLength(2)
+
+			const injected = (await call(client, 'inject_fault', { target: { entity: 2 }, kind: 'refuse', fromTime: 0, play: false })) as CommandResult
+			expect(injected.ok).toBe(true)
+			expect(injected.cursor).toBeUndefined()
+			expect(runFrames).toHaveLength(2)
+		})
+
+		it('a failing inject_fault (the fast entity refuses a bad-actor fault) does not issue the follow-up run', async () => {
+			const host = makeHost()
+			const runFrames = collectRunFrames(host)
+			const client = await connect(host)
+			await call(client, 'load', { network: diamond(), entity: 'fast' })
+			await call(client, 'start_payment', { from: 0, to: 3, amount: 10, depth: 4 })
+			await call(client, 'discover')
+			expect(runFrames).toHaveLength(1)
+
+			const refused = (await call(client, 'inject_fault', { target: { entity: 2 }, kind: 'refuse', fromTime: 0 })) as CommandResult
+			expect(refused.ok).toBe(false)
+			expect(runFrames).toHaveLength(1)
+		})
+
+		it('remove_fault with default play advances the cursor to the end of the re-run\'s trace and broadcasts a run frame with non-empty crossed', async () => {
+			const host = makeHost()
+			const runFrames = collectRunFrames(host)
+			const client = await connect(host)
+			await call(client, 'load', { network: diamond() })
+			await call(client, 'start_payment', { from: 0, to: 3, amount: 10, depth: 4 })
+			await call(client, 'discover')
+			await call(client, 'proceed')
+			const injected = (await call(client, 'inject_fault', { target: { entity: 2 }, kind: 'refuse', fromTime: 0 })) as CommandResult
+			expect(injected.ok).toBe(true)
+			expect(runFrames).toHaveLength(3)
+
+			const removed = (await call(client, 'remove_fault', { faultId: injected.faultId })) as CommandResult
+			expect(removed.ok).toBe(true)
+			expect(removed.cursor?.position).toBe(removed.cursor?.total)
+			expect(removed.cursor?.total).toBeGreaterThan(0)
+
+			expect(runFrames).toHaveLength(4)
+			expect(runFrames[3].cursor?.crossed.length).toBeGreaterThan(0)
+		})
+
+		it('remove_fault with play:false leaves the cursor at 0 and emits no run frame', async () => {
+			const host = makeHost()
+			const runFrames = collectRunFrames(host)
+			const client = await connect(host)
+			await call(client, 'load', { network: diamond() })
+			await call(client, 'start_payment', { from: 0, to: 3, amount: 10, depth: 4 })
+			await call(client, 'discover')
+			await call(client, 'proceed')
+			const injected = (await call(client, 'inject_fault', { target: { entity: 2 }, kind: 'refuse', fromTime: 0 })) as CommandResult
+			expect(runFrames).toHaveLength(3)
+
+			const removed = (await call(client, 'remove_fault', { faultId: injected.faultId, play: false })) as CommandResult
+			expect(removed.ok).toBe(true)
+			expect(removed.cursor).toBeUndefined()
+			expect(runFrames).toHaveLength(3)
+		})
+
+		it('a failing remove_fault (unknown faultId) does not issue the follow-up run', async () => {
+			const host = makeHost()
+			const runFrames = collectRunFrames(host)
+			const client = await connect(host)
+			await call(client, 'load', { network: diamond() })
+			await call(client, 'start_payment', { from: 0, to: 3, amount: 10, depth: 4 })
+			await call(client, 'discover')
+			expect(runFrames).toHaveLength(1)
+
+			const removed = (await call(client, 'remove_fault', { faultId: 'no-such-fault' })) as CommandResult
+			expect(removed.ok).toBe(false)
+			expect(runFrames).toHaveLength(1)
+		})
 	})
 })

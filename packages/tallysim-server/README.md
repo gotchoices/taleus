@@ -63,8 +63,8 @@ snake_case tool names map to the camelCase `World` command discriminants. All to
 | `run` | advance the cursor to the end of the recorded trace |
 | `query` | read end-of-run state: `entity`/`tally` (needs `id`), `payment`, `metrics`, `network` (the installed serialised network, absent before any generate/load) |
 | `save` | write the trace and/or metrics to the out dir; see the 64 KiB rule below |
-| `inject_fault` | inject a timed fault (`target`, `kind`, `fromTime`) and re-run the attempt; returns a `faultId` |
-| `remove_fault` | remove a fault by `faultId` and re-run the attempt without it |
+| `inject_fault` | inject a timed fault (`target`, `kind`, `fromTime`) and re-run the attempt; returns a `faultId`. Also plays the re-run's trace to the end (`play: false` to hold the cursor) |
+| `remove_fault` | remove a fault by `faultId` and re-run the attempt without it. Also plays the re-run's trace to the end (`play: false` to hold the cursor) |
 
 **A command failure is a normal result, not a protocol error.** A reachable failure (proceed-before-discover, a
 route that does not exist, a path escape) comes back as a JSON payload with `ok: false` and a plain-language

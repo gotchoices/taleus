@@ -20,7 +20,7 @@
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
-import { GENERATOR_PARAMS, type CommandResult } from 'tallysim'
+import { GENERATOR_PARAMS, type Command, type CommandResult } from 'tallysim'
 import { z } from 'zod'
 import { budgetSchema, capacityDistributionSchema, conditionsSchema, faultKindSchema, faultTargetSchema, serializedNetworkSchema } from './schemas.js'
 import { serverVersion } from './versions.js'
@@ -45,28 +45,20 @@ function generatorParamsDescription(): string {
 }
 
 /**
- * `discover`, then (unless `play` is explicitly `false`, or discovery failed) a follow-up `run` through the
- * **same** host so both dispatch in `seq` order and a watching viewer sees the discover frame then the events it
- * just recorded. The returned result is `discovered`'s own payload with `run`'s cursor merged in, so the agent
- * still sees `discovered` alongside where playback landed.
+ * Dispatch `command`, then (unless `play` is explicitly `false`, or the command failed) a follow-up `run`
+ * through the **same** host so both dispatch in `seq` order and a watching viewer sees the command's frame
+ * then the events it just recorded. The returned result is the command's own payload with `run`'s cursor
+ * merged in, so the agent still sees the command's own fields alongside where playback landed. Shared by
+ * `discover`, `proceed`, `inject_fault` and `remove_fault` — each rebuilds or appends to the recorded trace
+ * and leaves the cursor behind unless played.
  */
-async function discoverAndPlay(host: WorldHost, play: boolean | undefined): Promise<CommandResult> {
-	const discovered = await host.dispatch({ cmd: 'discover' }, 'agent')
-	if (play === false || !discovered.ok) {
-		return discovered
+async function dispatchAndPlay(host: WorldHost, command: Command, play: boolean | undefined): Promise<CommandResult> {
+	const result = await host.dispatch(command, 'agent')
+	if (play === false || !result.ok) {
+		return result
 	}
 	const ran = await host.dispatch({ cmd: 'run' }, 'agent')
-	return { ...discovered, cursor: ran.cursor }
-}
-
-/** Same convenience as {@link discoverAndPlay}, for `proceed` — plays the newly-appended settlement events. */
-async function proceedAndPlay(host: WorldHost, planIndex: number | undefined, play: boolean | undefined): Promise<CommandResult> {
-	const settled = await host.dispatch({ cmd: 'proceed', planIndex }, 'agent')
-	if (play === false || !settled.ok) {
-		return settled
-	}
-	const ran = await host.dispatch({ cmd: 'run' }, 'agent')
-	return { ...settled, cursor: ran.cursor }
+	return { ...result, cursor: ran.cursor }
 }
 
 /**
@@ -142,7 +134,7 @@ export function buildMcpServer(host: WorldHost, version: string = serverVersion(
 				'By default also plays the recorded trace to the end (so a watching viewer sees the search animate) — pass play:false to hold the cursor and step/run manually.',
 			inputSchema: { play: z.boolean().optional() },
 		},
-		async ({ play }) => jsonResult(await discoverAndPlay(host, play)),
+		async ({ play }) => jsonResult(await dispatchAndPlay(host, { cmd: 'discover' }, play)),
 	)
 
 	server.registerTool(
@@ -159,7 +151,7 @@ export function buildMcpServer(host: WorldHost, version: string = serverVersion(
 				'By default also plays the newly-recorded settlement events to the end (so a watching viewer sees them animate) — pass play:false to hold the cursor and step/run manually.',
 			inputSchema: { planIndex: z.number().optional(), play: z.boolean().optional() },
 		},
-		async ({ planIndex, play }) => jsonResult(await proceedAndPlay(host, planIndex, play)),
+		async ({ planIndex, play }) => jsonResult(await dispatchAndPlay(host, { cmd: 'proceed', planIndex }, play)),
 	)
 
 	// ── read / replay ───────────────────────────────────────────────────────────────────────────────────────
@@ -206,23 +198,27 @@ export function buildMcpServer(host: WorldHost, version: string = serverVersion(
 		'inject_fault',
 		{
 			description:
-				'Inject a timed fault and re-run the current attempt with it active. target is an entity ({entity}) for most kinds or a tally ({tally}) for the *-link kinds. fromTime is a simulated time, or "atCursor" to resolve to the playback cursor\'s event time now. Returns the new fault\'s id.',
+				'Inject a timed fault and re-run the current attempt with it active. target is an entity ({entity}) for most kinds or a tally ({tally}) for the *-link kinds. fromTime is a simulated time, or "atCursor" to resolve to the playback cursor\'s event time now. Returns the new fault\'s id. ' +
+				'By default also plays the re-run\'s trace to the end (so a watching viewer sees it animate) — pass play:false to hold the cursor and step/run manually.',
 			inputSchema: {
 				target: faultTargetSchema,
 				kind: faultKindSchema,
 				fromTime: z.union([z.number(), z.literal('atCursor')]),
+				play: z.boolean().optional(),
 			},
 		},
-		async ({ target, kind, fromTime }) => jsonResult(await host.dispatch({ cmd: 'injectFault', target, kind, fromTime }, 'agent')),
+		async ({ target, kind, fromTime, play }) => jsonResult(await dispatchAndPlay(host, { cmd: 'injectFault', target, kind, fromTime }, play)),
 	)
 
 	server.registerTool(
 		'remove_fault',
 		{
-			description: 'Remove a previously-injected fault by its id and re-run the current attempt without it.',
-			inputSchema: { faultId: z.string() },
+			description:
+				'Remove a previously-injected fault by its id and re-run the current attempt without it. ' +
+				'By default also plays the re-run\'s trace to the end (so a watching viewer sees it animate) — pass play:false to hold the cursor and step/run manually.',
+			inputSchema: { faultId: z.string(), play: z.boolean().optional() },
 		},
-		async ({ faultId }) => jsonResult(await host.dispatch({ cmd: 'removeFault', faultId }, 'agent')),
+		async ({ faultId, play }) => jsonResult(await dispatchAndPlay(host, { cmd: 'removeFault', faultId }, play)),
 	)
 
 	return server
