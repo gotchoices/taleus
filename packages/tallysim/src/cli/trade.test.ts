@@ -9,7 +9,7 @@
 import type { Profile, ProfileProperties, Range } from '../population/model.js'
 import type { SimScenario } from '../scenario.js'
 import { parseTradingJsonLine, type TradingPeriodLine, type TradingRunHeader } from '../index.js'
-import { parseArgs, profileColumnsOf, runToOutputs, type TradeSinks } from './trade.js'
+import { parseArgs, profileColumnsOf, runToOutputs, type RunOptions, type TradeSinks } from './trade.js'
 
 /** A fixed (single-value) range. */
 const fixed = (v: number): Range => ({ min: v, max: v })
@@ -43,24 +43,38 @@ function recordInto(lines: string[]): (chunk: string) => void {
 
 describe('parseArgs', () => {
 	it('parses the spec path and all flags', () => {
-		expect(parseArgs(['spec.json', '--jsonl', 'o.jsonl', '--csv', 'o.csv', '--seed', '3'])).toEqual({
+		expect(parseArgs(['spec.json', '--jsonl', 'o.jsonl', '--csv', 'o.csv', '--seed', '3', '--mem', '--heapsnapshot', 'h.heapsnapshot'])).toEqual({
 			specPath: 'spec.json',
 			jsonlPath: 'o.jsonl',
 			csvPath: 'o.csv',
 			runSeed: 3,
+			mem: true,
+			heapsnapshotPath: 'h.heapsnapshot',
 		})
 	})
 
-	it('defaults the output flags (JSON-lines to stdout, no CSV, seed 0)', () => {
-		expect(parseArgs(['spec.json'])).toEqual({ specPath: 'spec.json', jsonlPath: undefined, csvPath: undefined, runSeed: 0 })
+	it('defaults the output flags (JSON-lines to stdout, no CSV, seed 0, no memory profiling)', () => {
+		expect(parseArgs(['spec.json'])).toEqual({
+			specPath: 'spec.json',
+			jsonlPath: undefined,
+			csvPath: undefined,
+			runSeed: 0,
+			mem: false,
+			heapsnapshotPath: undefined,
+		})
 	})
 
-	it('throws on a missing spec, an unknown flag, a flag missing its value, a bad seed and a stray argument', () => {
+	it('treats --mem as a boolean switch (no value) and leaves the snapshot path unset', () => {
+		expect(parseArgs(['spec.json', '--mem'])).toMatchObject({ specPath: 'spec.json', mem: true, heapsnapshotPath: undefined })
+	})
+
+	it('throws on a missing spec, an unknown flag, a flag missing its value, a bad seed, a stray arg and a bare --heapsnapshot', () => {
 		expect(() => parseArgs(['--jsonl', 'o.jsonl'])).toThrow(/missing <scenario.json>/)
 		expect(() => parseArgs(['spec.json', '--bogus'])).toThrow(/unknown flag/)
 		expect(() => parseArgs(['spec.json', '--csv'])).toThrow(/needs a value/)
 		expect(() => parseArgs(['spec.json', '--seed', 'x'])).toThrow(/needs an integer/)
 		expect(() => parseArgs(['spec.json', 'extra.json'])).toThrow(/unexpected argument/)
+		expect(() => parseArgs(['spec.json', '--heapsnapshot'])).toThrow(/needs a value/)
 	})
 })
 
@@ -126,5 +140,68 @@ describe('runToOutputs', () => {
 		const jsonl: string[] = []
 		await runToOutputs(scenario(1), 0, { record: recordInto(jsonl) })
 		expect(jsonl).toHaveLength(2) // header + one period
+	})
+
+	describe('measurement hooks (--mem / --heapsnapshot) are output-neutral', () => {
+		/** Run and capture every sink + the progress stream, with optional measurement `options`. */
+		const run = async (options?: RunOptions): Promise<{ jsonl: string; csv: string; progress: string[] }> => {
+			const lines: string[] = []
+			const progress: string[] = []
+			let csv = ''
+			await runToOutputs(scenario(3), 4, { record: recordInto(lines), csv: (text) => (csv = text), progress: (line) => progress.push(line) }, options)
+			return { jsonl: lines.join('\n'), csv, progress }
+		}
+
+		it('produces byte-identical JSONL/CSV with a --mem sampler on vs off (sampling rides the progress sink only)', async () => {
+			let samples = 0
+			const withMem = await run({
+				memorySample: () => `rss=${(++samples).toFixed(1)}MB heapUsed=0.0MB`, // a stand-in sampler: deterministic, side-effect-free
+			})
+			const withoutMem = await run()
+			expect(withMem.jsonl).toBe(withoutMem.jsonl)
+			expect(withMem.csv).toBe(withoutMem.csv)
+			// The sample lands on the progress line (stderr), not the artifacts, and once per period.
+			expect(samples).toBe(3)
+			expect(withMem.progress).toHaveLength(3)
+			expect(withMem.progress[0]).toMatch(/rss=1\.0MB heapUsed=0\.0MB$/)
+			expect(withoutMem.progress[0]).not.toMatch(/rss=/)
+		})
+
+		it('calls the snapshot hook exactly once, during the last period, and leaves the artifacts unchanged', async () => {
+			let snapshots = 0
+			let snapshotAtProgressCount = -1
+			const progressSeen = { count: 0 }
+			const lines: string[] = []
+			let csv = ''
+			await runToOutputs(
+				scenario(3),
+				4,
+				{
+					record: recordInto(lines),
+					csv: (text) => (csv = text),
+					progress: () => {
+						progressSeen.count++
+					},
+				},
+				{
+					snapshot: () => {
+						snapshots++
+						snapshotAtProgressCount = progressSeen.count
+					},
+				},
+			)
+			const baseline = await run()
+			expect(snapshots).toBe(1)
+			// Fired during the final (3rd) period's iteration, after that period's progress line — so at the peak.
+			expect(snapshotAtProgressCount).toBe(3)
+			expect(lines.join('\n')).toBe(baseline.jsonl)
+			expect(csv).toBe(baseline.csv)
+		})
+
+		it('never calls the snapshot hook on a 0-period run (no retention to capture)', async () => {
+			let snapshots = 0
+			await runToOutputs(scenario(0), 0, { record: recordInto([]) }, { snapshot: () => snapshots++ })
+			expect(snapshots).toBe(0)
+		})
 	})
 })

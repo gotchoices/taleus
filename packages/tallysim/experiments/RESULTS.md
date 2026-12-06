@@ -11,6 +11,50 @@ regenerated. Each entry: date, commit, experiment and spec, scale, headline numb
 
 The detailed reading of each experiment stays in its README § Finding and tallysim `docs/design.md`.
 
+## 2026-12-06 — trading-run memory profile (ticket `debt-tallysim-trading-memory-profile`)
+
+- What: added opt-in `--mem` / `--heapsnapshot` switches to the `trade` CLI (stderr/side-channel only —
+  JSONL/CSV stay byte-identical), then measured how a trading run's heap grows with entity count and period
+  count, and named the biggest retainers. Representative sample (not byte-pinned): seed 0, pilot economy, real
+  entity, on a loaded dev machine. Reproduce: copy `specs/pilot.json`, set `network.population.size` /
+  `trading.periods`, run `node dist/cli/trade.js <spec> --seed 0 --mem [--heapsnapshot <path>]`.
+- **Memory curve.** End-of-run `heapUsed` minus period-1 `heapUsed` (the trading-accumulated heap, baseline
+  removed), four points:
+
+  | scale (ent × per) | peak RSS | end heapUsed | growth | growth ÷ (ent×per) |
+  |---|---|---|---|---|
+  | 25 × 36 | 190 MB | 96 MB | 39 MB | 0.043 MB |
+  | 50 × 18 | 201 MB | 101 MB | 42 MB | 0.047 MB |
+  | 50 × 36 | 246 MB | 137 MB | 87 MB | 0.048 MB |
+  | 50 × 72 | 361 MB | 231 MB | 181 MB | 0.050 MB |
+
+  Growth is linear in **entities × periods**: ≈ **0.048 MB heapUsed per entity-period** (≈ 48 KB), i.e. ≈ 17.5
+  MB heapUsed per entity over a 365-period year; RSS ≈ 1.5–1.6× heapUsed ⇒ ≈ **27 MB RSS per entity-year**
+  (matches the showcase script's "~24 MB/entity" note). Extrapolated (NOT run) 500 × 365 showcase: ≈ 8.8 GB
+  heapUsed / ≈ 13 GB RSS — consistent with the showcase's `--max-old-space-size=12288`. 32 GB machine, ~24 GB
+  practical heap, full year ⇒ ≈ 1,300–1,400 entities (matches the ticket's 1,000–2,000 estimate).
+- **Caveat — the ceiling that actually bites is WALL-CLOCK, not memory.** The curve was measured at ≤ 50
+  entities because that is the CPU-affordable regime: a 100 × 36 run could not complete (a single period ran
+  many minutes once capacity stranded — the superlinear depth-6 discovery cost this experiment's sibling
+  `real-entity-scale` documents), while its memory was trivial (166 MB RSS at period 1). So the extrapolation
+  assumes per-entity-period heap cost stays constant; it slightly UNDER-estimates at high entity counts,
+  because a discovery search over a larger graph touches more nodes and saves more contexts per one-off.
+- **Top retainers** (50 × 72 snapshot: 3.14 M nodes, 221 MB shallow; attributed by dominator-tree retained
+  size, since `StoredContext`/`StoredPledge`/`PledgeRow` are TS interfaces ⇒ anonymous `object:Object`):
+  - **tallynet `MemoryParticipantStore.contexts` (discovery `StoredContext` map) — 123.5 MB over 50 nodes:
+    DOMINANT** (~56 % of the whole snapshot once the Objects/arrays/strings it uniquely holds are charged in).
+  - consensus `MemoryTrxStore` (records) — 9.4 MB over 50 nodes: secondary (not among the ticket's original 3).
+  - **`RealStrand` (`pledges` map + `finalizedLedger` array — the ticket's holders 2 & 3) — 2.3 MB over 70
+    tallies: negligible** (~2 %).
+  - Mix for interpretability: 2,589 one-off (49.7 %) / 2,625 repeat payments — so even at ~half one-off,
+    discovery-context retention beats RealStrand ≈ 56×.
+- **Refines the ticket's hypothesis:** MemoryParticipantStore is confirmed dominant; RealStrand is far smaller
+  than feared. The release ticket (`debt-tallysim-trading-memory-release`) should target holder (1) first —
+  drop expired-session `StoredContext`s (`saveContext`'s own doc says they "may be dropped once the session
+  expires"; `MemoryParticipantStore` never drops any) — and treat `finalizedLedger` (never read in production
+  beyond `.length`) as a small secondary. The period metrics read only each tally's settled `BalanceState`, so
+  releasing this history can stay byte-identical, as the ticket anticipated.
+
 ## 2026-12-05 — trading-year pilot
 
 - Commit: `b5486f1` (output `trading-year/out/pilot.{jsonl,csv}`).

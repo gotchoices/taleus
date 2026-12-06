@@ -99,6 +99,32 @@ gates, carried pledges, deadbeat recovery, voter nomination — its exclusive ca
 where the per-tally finalize and the per-tally shared strand are affordable and the shared discovery ceiling
 isn't hit.
 
+## Memory curve (trading run)
+
+This experiment times *discovery-only* RSS. The **trading run** (`cli/trade.js`, `sim/trading-run.ts`) keeps one
+wired network alive for the whole run and accumulates per-node / per-tally history across every payment, so its
+memory *grows with the run*. The `trade` CLI's opt-in `--mem` switch samples `process.memoryUsage()` once per
+period onto the stderr progress line, and `--heapsnapshot <path>` writes one V8 heap snapshot near run end;
+neither touches the JSONL/CSV bytes. Measured on the pilot economy (seed 0, real entity) — a representative
+sample, like this experiment's wall-clock figures, not a byte-pinned artifact:
+
+- **Growth is linear in `entities × periods`: ≈ 0.048 MB `heapUsed` per entity-period** (≈ 48 KB), i.e. ≈ 17.5
+  MB `heapUsed` / ≈ 27 MB RSS per entity over a 365-period year (RSS ≈ 1.5–1.6 × heapUsed). Four points, 25–50
+  entities × 18–72 periods, all within ±10 % of that slope. Extrapolated 500 × 365 showcase: ≈ 8.8 GB heapUsed
+  / ≈ 13 GB RSS (hence the showcase's `--max-old-space-size=12288`); a 32 GB machine tops out near
+  1,300–1,400 entities for a full year. Full numbers: `../RESULTS.md` (2026-12-06).
+- **Where the memory lives** (dominator-tree retained size on a 50 × 72 snapshot): the tallynet discovery store
+  `MemoryParticipantStore.contexts` — one never-evicted `StoredContext` per (session, path) per node, one fresh
+  session per one-off payment — **dominates (~56 %)**. The consensus `MemoryTrxStore` is a distant second
+  (~4 %), and `RealStrand`'s `pledges` + `finalizedLedger` (the per-tally lift history) are **negligible
+  (~2 %)**. The period metrics read only each tally's settled balance, so this history is releasable; the
+  follow-up ticket `debt-tallysim-trading-memory-release` targets the discovery contexts first.
+- **The agent-runnable ceiling here is wall-clock, not memory.** A 100 × 36 trading run cannot finish in the
+  agent idle budget (a single period runs many minutes once capacity strands — the same superlinear depth-6
+  discovery cost described under *Finding*), though its memory is trivial (≈ 166 MB RSS). So the curve above is
+  measured at ≤ 50 entities and extrapolated; the extrapolation slightly under-estimates at high entity counts,
+  where each one-off discovery touches more nodes and saves more contexts.
+
 ## Ceiling
 
 10,000 entities is the comfortable agent-runnable real-entity ceiling (≈ 1–2 min for the whole batch, peak RSS
