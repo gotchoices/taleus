@@ -2155,22 +2155,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@libp2p/crypto@npm:^5.1.10, @libp2p/crypto@npm:^5.1.23, @libp2p/crypto@npm:^5.1.9":
-  version: 5.1.23
-  resolution: "@libp2p/crypto@npm:5.1.23"
-  dependencies:
-    "@libp2p/interface": "npm:^3.3.0"
-    "@noble/curves": "npm:^2.0.1"
-    "@noble/hashes": "npm:^2.0.1"
-    multiformats: "npm:^14.0.0"
-    protons-runtime: "npm:^7.0.0"
-    uint8arraylist: "npm:^3.0.2"
-    uint8arrays: "npm:^6.1.1"
-  checksum: 10c0/4775920b749e4f38d2dc2ed8611dfa854bc22e174f5abcb8b95c537a32b119ad9ae7fe96dd957c83f2d3f4ea5787b7c3bf4b68b04d8cbed5b1df455058feeb9e
-  languageName: node
-  linkType: hard
-
-"@libp2p/crypto@npm:^5.2.0":
+"@libp2p/crypto@npm:5.2.0":
   version: 5.2.0
   resolution: "@libp2p/crypto@npm:5.2.0"
   dependencies:
@@ -2235,21 +2220,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@libp2p/interface@npm:^3.0.0, @libp2p/interface@npm:^3.1.0, @libp2p/interface@npm:^3.3.0":
-  version: 3.3.0
-  resolution: "@libp2p/interface@npm:3.3.0"
-  dependencies:
-    "@multiformats/dns": "npm:^1.0.6"
-    "@multiformats/multiaddr": "npm:^13.0.3"
-    main-event: "npm:^1.0.1"
-    multiformats: "npm:^14.0.0"
-    progress-events: "npm:^1.1.0"
-    uint8arraylist: "npm:^3.0.2"
-  checksum: 10c0/37f622c68fb359d05559188014846a180bfcd1ae70e31477e2f89d881c36cdb33ce692f0c858cd1366e5d3ba7450e05588113c44a91600509179ab3d4450a262
-  languageName: node
-  linkType: hard
-
-"@libp2p/interface@npm:^3.4.0":
+"@libp2p/interface@npm:3.4.0":
   version: 3.4.0
   resolution: "@libp2p/interface@npm:3.4.0"
   dependencies:
@@ -8908,6 +8879,8 @@ __metadata:
     "@formatjs/intl-getcanonicallocales": "npm:^3.2.11"
     "@formatjs/intl-locale": "npm:^5.3.10"
     "@formatjs/intl-pluralrules": "npm:^6.3.13"
+    "@libp2p/crypto": "npm:5.2.0"
+    "@libp2p/interface": "npm:3.4.0"
     "@optimystic/db-p2p-storage-rn": "npm:1.31.0"
     "@react-native-community/cli": "npm:20.2.0"
     "@react-native-community/cli-platform-android": "npm:20.2.0"

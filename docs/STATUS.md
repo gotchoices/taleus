@@ -83,9 +83,10 @@ citations) is prepared separately for transmission to Nathan; this is the digest
   still writing). On the phones (S7 and S21, both on 2.1, their tally founded on 1.25): both
   strands active through the relay after a cold start; $1 each way, each delivered within ~20 s; the
   S21 backgrounded (strand hibernating) and back (active), then an S7 payment reached its unopened
-  list on its own. Left as they were: two copies each of `@libp2p/crypto` and `@libp2p/interface` in the
-  phone's lockfile, and peer warnings that the app does not provide those two to
-  `db-p2p-storage-rn` (chat pins them in `resolutions`).
+  list on its own. The phone also pins `@libp2p/crypto` 5.2.0 and `@libp2p/interface` 3.4.0, the
+  newer of the two copies each it held (several libp2p packages need them), and provides both to
+  `db-p2p-storage-rn`; a payment still delivered after. The peer warnings left are inside
+  cadre-rn's and quereus-plugin-sereus's own declarations.
 - [x] **Stack: Sereus 1.25.0 / Optimystic 1.30.0 / Quereus 5.7.1, and `@serfab/cadre-client`**
   (2026-11-27; one copy each in both lockfiles).
 
