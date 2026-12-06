@@ -99,6 +99,7 @@ import { narrate, headEvent, type NarrationContext } from '../core/narration.js'
 import { derivePhaseBoundaries, nextPhaseBoundary, prevPhaseBoundary, type PhaseBoundaries } from '../core/phases.js'
 import { nextEventTimeAfter, phaseSegmentsOf, prevEventTimeBefore } from './transport-nav.js'
 import { buildOverlay, type IsolatedRoute, type ReplayOverlay } from './paint.js'
+import { swatchStyle } from './legend-swatch.js'
 import { buildTsvReadoutBody, type TsvReadoutBody } from './tsv-readout.js'
 import {
 	liftIsolate,
@@ -259,166 +260,63 @@ const COLOUR_BY_OPTIONS: readonly (readonly [value: ColourBy, label: string])[] 
 ]
 
 /**
- * Build the small palette-resolved colour **swatch** for one legend row. Pure (no controller state) and exported so
- * the Help overlay (`app/help-content.ts`) draws the identical swatch — including the ring/tally-colour variants
- * (`fault`/`offline`/`slow`, `searched`/`selected`/`promised`/`committed`/`voided`) that only Help's hand-built,
- * always-complete row set ever passes, since the live panel (`core/legend.ts`'s `deriveLegend`) never emits them.
- * The colour conventions are authoritative in `graph/marks.ts` (`RING_SPECS` / `BADGE_FIELDS`), `replay/paint.ts`,
- * and `app/theme.ts`.
+ * Build the small palette-resolved colour **swatch** for one legend row — the thin DOM applier over the pure
+ * {@link swatchStyle} (`replay/legend-swatch.ts`), which owns the colour resolution. This adds the element, each
+ * channel class and the glyph; `swatchStyle` decides the colour(s)/spec. Pure (no controller state) and exported
+ * so the Help overlay (`app/help-content.ts`) draws the identical swatch — including the ring/tally-colour
+ * variants (`fault`/`offline`/`slow`, `searched`/`selected`/`promised`/`committed`/`voided`) that only Help's
+ * hand-built, always-complete row set ever passes, since the live panel (`core/legend.ts`'s `deriveLegend`) never
+ * emits them. The colour conventions it mirrors are authoritative in `graph/mark-style.ts` (the shared
+ * `RING_SPECS` / `BADGE_FIELDS` the render tier reads too), `core/hops.ts` (`hopRampIndex`), `replay/paint.ts`,
+ * and `app/theme.ts` — `legend-swatch.ts` reads those same sources so its swatch can never drift from the mark.
  */
 export function legendSwatch(row: LegendRow, palette: Palette): HTMLElement {
 	const swatch = document.createElement('span')
 	swatch.className = 'tsv-legend-swatch'
-	switch (row.channel) {
-		case 'entity-fill': {
-			swatch.style.background = fillSwatchColour(row.variant, palette)
+	const style = swatchStyle(row, palette)
+	switch (style.kind) {
+		case 'fill': {
+			swatch.style.background = style.background
+			// The thickness swatch is a `fill` kind but carries its own class — keyed off the ROW CHANNEL, not the
+			// kind (tally-colour / entity-fill are `fill` too, and must not pick up the thickness styling).
+			if (row.channel === 'tally-thickness') {
+				swatch.classList.add('tsv-legend-swatch-thickness')
+			}
 			break
 		}
-		case 'tally-colour': {
-			swatch.style.background = tallyColourSwatchColour(row.variant, palette)
-			break
-		}
-		case 'entity-size': {
-			buildSizeSwatch(swatch, palette)
-			break
-		}
-		case 'tally-thickness': {
-			swatch.classList.add('tsv-legend-swatch-thickness')
-			swatch.style.background = palette.tallyResting
-			break
-		}
-		case 'tally-arrow': {
+		case 'arrow': {
 			swatch.classList.add('tsv-legend-swatch-arrow')
 			swatch.textContent = '→'
-			swatch.style.color = palette.tallyResting
+			swatch.style.color = style.color
 			break
 		}
-		case 'entity-ring': {
-			buildRingSwatch(swatch, row.variant, palette)
+		case 'size': {
+			// Two neutral dots of different radius (size encodes tally count — there is no single hue).
+			swatch.classList.add('tsv-legend-swatch-size')
+			for (const cls of ['tsv-legend-dot-small', 'tsv-legend-dot-large']) {
+				const dot = document.createElement('span')
+				dot.className = `tsv-legend-dot ${cls}`
+				dot.style.background = style.dotColor
+				swatch.append(dot)
+			}
 			break
 		}
-		case 'entity-badge': {
-			buildBadgeSwatch(swatch, row.variant, palette)
+		case 'ring': {
+			swatch.classList.add('tsv-legend-swatch-ring')
+			swatch.style.borderStyle = style.style
+			swatch.style.borderWidth = `${style.widthPx}px`
+			swatch.style.borderColor = style.borderColor
+			break
+		}
+		case 'badge': {
+			swatch.classList.add('tsv-legend-swatch-badge')
+			swatch.textContent = style.glyph
+			swatch.style.background = style.background
+			swatch.style.color = style.color
 			break
 		}
 	}
 	return swatch
-}
-
-/** entity-fill colour: the hop ramp (`hop-N` → `hopScale[N-1]`, `hop-6plus` → last), a payment state, or neutral. */
-function fillSwatchColour(variant: string | undefined, palette: Palette): string {
-	switch (variant) {
-		case 'promised': {
-			return palette.promised
-		}
-		case 'committed': {
-			return palette.committed
-		}
-		case 'voided': {
-			return palette.voidFlash
-		}
-		case 'unreached':
-		case undefined: {
-			return palette.node
-		}
-		default: {
-			// `profile-*` / `balance-*` never emit in phase-1 → `hopVariantIndex` returns undefined → neutral fallback.
-			const hop = hopVariantIndex(variant)
-			return hop === undefined ? palette.node : palette.hopScale[Math.min(hop, palette.hopScale.length - 1)]
-		}
-	}
-}
-
-/** `hop-1`..`hop-5` → the 0-based `hopScale` index; `hop-6plus` → 5; anything else → `undefined` (neutral fallback). */
-function hopVariantIndex(variant: string): number | undefined {
-	if (variant === 'hop-6plus') {
-		return 5
-	}
-	const match = /^hop-([1-5])$/.exec(variant)
-	return match === null ? undefined : Number(match[1]) - 1
-}
-
-/**
- * tally-colour: every state ux.md's "Tally colours during a payment" names. The live panel only ever emits
- * `rejected` (the pruned fade); the rest (`searched`/`selected`/`promised`/`committed`/`voided`) are rows only
- * the Help overlay's hand-built, always-complete set passes.
- */
-function tallyColourSwatchColour(variant: string | undefined, palette: Palette): string {
-	switch (variant) {
-		case 'searched': {
-			return palette.hopScale[0]
-		}
-		case 'selected': {
-			return palette.found
-		}
-		case 'promised': {
-			return palette.promised
-		}
-		case 'committed': {
-			return palette.committed
-		}
-		case 'voided': {
-			return palette.voidFlash
-		}
-		case 'rejected':
-		default: {
-			return palette.pruned
-		}
-	}
-}
-
-/** The palette field a ring variant's border colour resolves to (a subset of `graph/marks.ts`'s `RingColorField`). */
-type RingSwatchField = 'roleRing' | 'voidFlash' | 'sleeping' | 'late'
-
-/**
- * The per-ring-variant border spec, mirroring `graph/marks.ts`'s `RING_SPECS` (the render tier's source of
- * truth) so the legend swatch and the drawn ring always agree. `fault`/`offline`/`slow` are rows only the Help
- * overlay's hand-built set passes — `core/legend.ts`'s live `entity-ring` rows are always `payer`/`recipient`/`voter`.
- */
-const RING_VARIANT_SPECS: Record<string, { style: 'solid' | 'double' | 'dashed'; widthPx: number; field: RingSwatchField }> = {
-	payer: { style: 'solid', widthPx: 3, field: 'roleRing' },
-	recipient: { style: 'double', widthPx: 3, field: 'roleRing' },
-	voter: { style: 'dashed', widthPx: 2, field: 'roleRing' },
-	fault: { style: 'solid', widthPx: 2, field: 'voidFlash' },
-	offline: { style: 'solid', widthPx: 2, field: 'sleeping' },
-	slow: { style: 'solid', widthPx: 2, field: 'late' },
-}
-
-/** entity-ring: a ringed circle told apart by border style/width/colour per role variant (see {@link RING_VARIANT_SPECS}). */
-function buildRingSwatch(swatch: HTMLElement, variant: string | undefined, palette: Palette): void {
-	swatch.classList.add('tsv-legend-swatch-ring')
-	const spec = (variant !== undefined ? RING_VARIANT_SPECS[variant] : undefined) ?? RING_VARIANT_SPECS.payer
-	swatch.style.borderStyle = spec.style
-	swatch.style.borderWidth = `${spec.widthPx}px`
-	swatch.style.borderColor = palette[spec.field]
-}
-
-/** entity-badge: a glyph chip (background = badge colour, glyph text = surface) — the `marks.ts` `buildBadgeChips` idiom. */
-function buildBadgeSwatch(swatch: HTMLElement, variant: string | undefined, palette: Palette): void {
-	swatch.classList.add('tsv-legend-swatch-badge')
-	swatch.textContent = variant ?? ''
-	swatch.style.background =
-		variant === 'C'
-			? palette.committed
-			: variant === 'V'
-				? palette.voidFlash
-				: variant === '!'
-					? palette.equivocator
-					: variant === '↓'
-						? palette.pulled
-						: palette.node
-	swatch.style.color = palette.surface
-}
-
-/** entity-size: two neutral dots of different radius (size encodes tally count — there is no single hue). */
-function buildSizeSwatch(swatch: HTMLElement, palette: Palette): void {
-	swatch.classList.add('tsv-legend-swatch-size')
-	for (const cls of ['tsv-legend-dot-small', 'tsv-legend-dot-large']) {
-		const dot = document.createElement('span')
-		dot.className = `tsv-legend-dot ${cls}`
-		dot.style.background = palette.node
-		swatch.append(dot)
-	}
 }
 
 /** The resting narration line (before any event has happened at the current head). */

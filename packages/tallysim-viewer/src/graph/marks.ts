@@ -37,6 +37,7 @@ import type { TallyEdgeAttributes, TallyGraph, TallyNodeAttributes } from './mod
 import type { Palette } from '../app/theme.js'
 import { isImportantNode, type ImportantNodeSets } from '../core/lod.js'
 import type { NodeBadge, NodeRing, ReplayOverlay } from '../replay/paint.js'
+import { BADGE_FIELDS, RING_SPECS } from './mark-style.js'
 
 /** The handle {@link createMarkLayer} returns: push overlay data, re-theme, and tear down. */
 export interface MarkLayer {
@@ -46,41 +47,6 @@ export interface MarkLayer {
 	setPalette(palette: Palette): void
 	/** Set the destroyed flag and remove the layer div (the caller kills sigma, which drops the `afterRender` listener). */
 	destroy(): void
-}
-
-/** The palette colour fields a ring can resolve to — a subset of {@link Palette}'s string fields (never the arrays). */
-type RingColorField = 'roleRing' | 'voidFlash' | 'sleeping' | 'late'
-/** The palette colour fields a badge chip's background can resolve to. */
-type BadgeColorField = 'committed' | 'voidFlash' | 'equivocator' | 'pulled'
-
-/** How one ring draws: which palette colour, its border width, and its border style. */
-interface RingSpec {
-	field: RingColorField
-	widthPx: number
-	style: 'solid' | 'double' | 'dashed'
-}
-
-/**
- * The per-ring draw spec. The three `roleRing` rings (payer / recipient / voter) share one ink and are told
- * apart by **shape** (solid / double / dashed), per `theme.ts`'s note — `double` needs ≥3px to render its two
- * lines, which the thick (3px) width satisfies. Every ring is outline-only (transparent centre), so the node
- * fill shows through — which is also what gives `offline` its "hollow centre".
- */
-const RING_SPECS: Record<NodeRing, RingSpec> = {
-	payer: { field: 'roleRing', widthPx: 3, style: 'solid' },
-	recipient: { field: 'roleRing', widthPx: 3, style: 'double' },
-	voter: { field: 'roleRing', widthPx: 2, style: 'dashed' },
-	fault: { field: 'voidFlash', widthPx: 2, style: 'solid' },
-	offline: { field: 'sleeping', widthPx: 2, style: 'solid' },
-	slow: { field: 'late', widthPx: 2, style: 'solid' },
-}
-
-/** Each badge glyph's chip-background palette field (the glyph text rides `palette.surface` so it reads on the chip). */
-const BADGE_FIELDS: Record<NodeBadge, BadgeColorField> = {
-	C: 'committed',
-	V: 'voidFlash',
-	'!': 'equivocator',
-	'↓': 'pulled',
 }
 
 /** Gap (px) between the node's drawn radius and the ring's inner edge, so the ring frames the fill without touching it. */
