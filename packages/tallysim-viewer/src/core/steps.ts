@@ -38,10 +38,7 @@
 
 import type { TraceEvent } from 'tallynet'
 import type { TraceLiftEntry, TraceQueryEntry } from 'tallysim'
-// NOTE: core → replay import. `liftRoute`/`liftOutcome` are pure header-reading helpers that happen to live in
-// the replay tier; reusing them avoids re-deriving the chosen route. No cycle (routes.ts imports only core
-// types), but if the layering ever bites, promote these two functions into core/.
-import { liftOutcome, liftRoute, type LiftOutcome, type LiftRoute } from '../replay/routes.js'
+import { liftOutcome, liftRoute, type LiftOutcome, type LiftRoute } from './lift.js'
 import type { ActiveSet, ConsensusEdgeState, ConsensusState } from './timeline.js'
 import type { LiftResolver } from './trace-index.js'
 import { plural } from './format.js'

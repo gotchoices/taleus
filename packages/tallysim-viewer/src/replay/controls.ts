@@ -104,17 +104,15 @@ import { swatchStyle } from './legend-swatch.js'
 import { buildTsvReadoutBody, type TsvReadoutBody } from './tsv-readout.js'
 import {
 	liftIsolate,
-	liftOutcome,
 	liftVoterSummary,
 	reconstructRoute,
 	routeEdgeTallies,
 	routeLetter,
-	type LiftOutcome,
-	type LiftRoute,
 	type LiftVoterSummary,
 	type ReconstructedRoute,
 	type RouteInput,
 } from './routes.js'
+import { liftOutcome, type LiftOutcome, type LiftRoute } from '../core/lift.js'
 import type { TraceEvent } from 'tallynet'
 import type { GraphView } from '../graph/render.js'
 import type { Palette } from '../app/theme.js'
