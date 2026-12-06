@@ -53,6 +53,12 @@ The spec list lives in [`manifest.json`](manifest.json) — the single source `r
 can never drift. `yarn test` (`src/experiments-manifest.test.ts`) enforces at commit time that `specs/`,
 `out/` and `found-vs-oracle.jsonl` stay consistent (spec↔out↔combined); it does **not** re-run the engine.
 
+The strong guard that *does* re-run the engine is [`../verify.sh`](../verify.sh) (Layer 2): it regenerates
+every byte-stable experiment into a throwaway temp dir and fails on any byte drift from the committed data —
+catching the case where a code change moved the output but `out/` was never regenerated. It is **out-of-band**
+(rebuilds the workspace and drives the real engine; ~5-7 min total across all experiments) and is **not** part
+of `yarn test`; run it deliberately after a change that could move simulator output.
+
 ## Keep the grid modest (cost ceiling)
 
 Route discovery is **~O(network) per query** — seconds-scale, far costlier than the oracle's bounded BFS (a

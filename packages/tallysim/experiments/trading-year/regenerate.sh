@@ -19,6 +19,13 @@
 # (src/experiments-manifest.test.ts) enforces that specs/ and out/pilot.* stay consistent at commit time.
 #
 # Usage: experiments/trading-year/regenerate.sh
+#
+# verify.sh integration (the Layer 2 out-of-band drift guard, experiments/verify.sh): when TALLYSIM_OUT_DIR is
+# set, the pilot's out/ files are written there instead of the committed out/, so verify.sh can regenerate into
+# a throwaway temp dir and byte-diff WITHOUT mutating the working tree. (There is no combined artifact here, so
+# TALLYSIM_COMBINED_DIR is unused.) Unset — the normal human invocation — it defaults to the committed out/, so
+# behaviour is unchanged. TALLYSIM_SKIP_BUILD=1 skips the `yarn build` below (verify.sh builds the whole
+# workspace once up front, so rebuilding once per experiment would be wasted).
 
 set -euo pipefail
 
@@ -37,17 +44,25 @@ while IFS= read -r _s; do SPECS+=("$_s"); done < <(
 	node -p "JSON.parse(require('fs').readFileSync('$EXP_DIR/manifest.json','utf8')).specs.join('\n')"
 )
 
-cd "$PKG_DIR"
-echo "[regenerate] building tallysim (CLI needs dist/) ..."
-yarn build
+# Output redirect — see the verify.sh-integration note in the header. Defaults to the committed out/. (No
+# combined artifact here, so there is no COMBINED_DIR; manifest.combined is null for this experiment.)
+OUT_DIR="${TALLYSIM_OUT_DIR:-$EXP_DIR/out}"
 
-mkdir -p "$EXP_DIR/out"
+cd "$PKG_DIR"
+if [[ -z "${TALLYSIM_SKIP_BUILD:-}" ]]; then
+	echo "[regenerate] building tallysim (CLI needs dist/) ..."
+	yarn build
+else
+	echo "[regenerate] TALLYSIM_SKIP_BUILD set — skipping build (assuming a fresh dist/)"
+fi
+
+mkdir -p "$OUT_DIR"
 for name in "${SPECS[@]}"; do
 	echo "[regenerate] trading $name: specs/$name.json (real entity, ~2 min) ..."
 	node dist/cli/trade.js "$EXP_DIR/specs/$name.json" \
-		--jsonl "$EXP_DIR/out/$name.jsonl" \
-		--csv "$EXP_DIR/out/$name.csv" \
+		--jsonl "$OUT_DIR/$name.jsonl" \
+		--csv "$OUT_DIR/$name.csv" \
 		--seed 0
 done
 
-echo "[regenerate] done — $(wc -l <"$EXP_DIR/out/pilot.jsonl") lines in out/pilot.jsonl (1 header + one per period)"
+echo "[regenerate] done — $(wc -l <"$OUT_DIR/$name.jsonl") lines in out/$name.jsonl (1 header + one per period)"

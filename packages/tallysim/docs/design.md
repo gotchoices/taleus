@@ -603,6 +603,24 @@ whole grid runs in a few seconds (route existence is a cheap BFS), so the seed c
 not necessity. `regenerate.sh` rebuilds and reproduces the committed `out/*.{jsonl,csv}` and the combined
 `route-existence.jsonl` **byte-identically**.
 
+> **How the byte-identical invariant is enforced — a two-layer drift guard.** The checked-in experiments pin
+> numbers that this doc and the experiment READMEs quote, so stale committed data would silently make the prose
+> lie. Two layers guard against that, reading the same per-experiment `manifest.json` (spec list + combined
+> filename + `byteStable`), so they agree on which files each experiment owns:
+> - **Layer 1 (cheap, in `yarn test`):** `src/experiments-manifest.test.ts` checks `spec ↔ out/ ↔ combined`
+>   *structural* consistency with pure `fs` + `JSON.parse` — no engine, milliseconds, cross-platform. It
+>   catches a spec added/removed without regenerating, a missing/empty `out/`, or a combined artifact that is
+>   no longer the in-order concat of its parts. It does **not** re-run the simulator.
+> - **Layer 2 (strong, out-of-band):** `experiments/verify.sh` rebuilds the workspace and actually re-runs every
+>   `byteStable` experiment into a throwaway temp dir (via the `TALLYSIM_OUT_DIR` / `TALLYSIM_COMBINED_DIR`
+>   redirect, so the working tree is never mutated), then byte-diffs the fresh output against the committed
+>   files. This is the only layer that catches *the engine's output changed but `out/` was not regenerated* —
+>   the staleness mode Layer 1 is blind to. It takes ~5-7 min and is **not** part of `yarn test`; there is no CI
+>   in this repo yet, so it is run deliberately by a human/agent (and is the natural thing to wire into CI once
+>   CI lands). The timing harnesses (`entity-scale`, `real-entity-scale`) are deliberately excluded — their
+>   `out/run.log` is wall-clock, not byte-stable — and `entity-cross-check` is separately self-guarding (its own
+>   `regenerate.sh` exits non-zero on disagreement).
+
 **What the data shows.** There are *two distinct thresholds*, and the headline metric tracks the second, not
 the first:
 

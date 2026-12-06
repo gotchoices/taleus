@@ -77,6 +77,13 @@ the two can never drift. `pilot` is in-band; `showcase` is declared under `outOf
 there is no combined artifact here (`combined: null`), so the concat check is skipped, and it does **not**
 re-run the engine.
 
+The strong guard that *does* re-run the engine is [`../verify.sh`](../verify.sh) (Layer 2): it regenerates
+every byte-stable experiment into a throwaway temp dir and fails on any byte drift from the committed data —
+catching the case where a code change moved the output but `out/` was never regenerated. For this experiment it
+regenerates **only the pilot** (`manifest.specs`), never the multi-hour `showcase`. It is **out-of-band**
+(rebuilds the workspace and drives the real engine; ~5-7 min total across all experiments, of which the pilot
+is ~2 min) and is **not** part of `yarn test`; run it deliberately after a change that could move output.
+
 ## Finding
 
 Recorded in [`../../docs/design.md`](../../docs/design.md) § Trading run → *The trading-year experiment*. In

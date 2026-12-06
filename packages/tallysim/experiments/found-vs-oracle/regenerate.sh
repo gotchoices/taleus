@@ -20,6 +20,13 @@
 # stay consistent at commit time.
 #
 # Usage: experiments/found-vs-oracle/regenerate.sh
+#
+# verify.sh integration (the Layer 2 out-of-band drift guard, experiments/verify.sh): when TALLYSIM_OUT_DIR /
+# TALLYSIM_COMBINED_DIR are set, the per-spec out/ files and the combined artifact are written there instead of
+# the committed locations, so verify.sh can regenerate into a throwaway temp dir and byte-diff WITHOUT mutating
+# the working tree. Unset — the normal human invocation — they default to the committed paths, so behaviour is
+# unchanged. TALLYSIM_SKIP_BUILD=1 skips the `yarn build` below (verify.sh builds the whole workspace once up
+# front, so rebuilding once per experiment would be wasted).
 
 set -euo pipefail
 
@@ -36,22 +43,34 @@ while IFS= read -r _s; do SPECS+=("$_s"); done < <(
 	node -p "JSON.parse(require('fs').readFileSync('$EXP_DIR/manifest.json','utf8')).specs.join('\n')"
 )
 
-cd "$PKG_DIR"
-echo "[regenerate] building tallysim (CLI needs dist/) ..."
-yarn build
+# The combined-artifact filename also lives in manifest.json (manifest.combined), so this script and the Layer
+# 1 guard (experiments-manifest.test.ts) read the one source for it and cannot name different files.
+COMBINED="$(node -p "JSON.parse(require('fs').readFileSync('$EXP_DIR/manifest.json','utf8')).combined")"
 
-mkdir -p "$EXP_DIR/out"
+# Output redirect — see the verify.sh-integration note in the header. Default to the committed locations.
+OUT_DIR="${TALLYSIM_OUT_DIR:-$EXP_DIR/out}"
+COMBINED_DIR="${TALLYSIM_COMBINED_DIR:-$EXP_DIR}"
+
+cd "$PKG_DIR"
+if [[ -z "${TALLYSIM_SKIP_BUILD:-}" ]]; then
+	echo "[regenerate] building tallysim (CLI needs dist/) ..."
+	yarn build
+else
+	echo "[regenerate] TALLYSIM_SKIP_BUILD set — skipping build (assuming a fresh dist/)"
+fi
+
+mkdir -p "$OUT_DIR"
 for name in "${SPECS[@]}"; do
 	echo "[regenerate] sim sweep: $name"
 	node dist/cli/simulate.js "$EXP_DIR/specs/$name.json" \
-		--jsonl "$EXP_DIR/out/$name.jsonl" \
-		--csv "$EXP_DIR/out/$name.csv"
+		--jsonl "$OUT_DIR/$name.jsonl" \
+		--csv "$OUT_DIR/$name.csv"
 done
 
-echo "[regenerate] combining into found-vs-oracle.jsonl"
-: >"$EXP_DIR/found-vs-oracle.jsonl"
+echo "[regenerate] combining into $COMBINED"
+: >"$COMBINED_DIR/$COMBINED"
 for name in "${SPECS[@]}"; do
-	cat "$EXP_DIR/out/$name.jsonl" >>"$EXP_DIR/found-vs-oracle.jsonl"
+	cat "$OUT_DIR/$name.jsonl" >>"$COMBINED_DIR/$COMBINED"
 done
 
-echo "[regenerate] done — $(wc -l <"$EXP_DIR/found-vs-oracle.jsonl") records in found-vs-oracle.jsonl"
+echo "[regenerate] done — $(wc -l <"$COMBINED_DIR/$COMBINED") records in $COMBINED"
