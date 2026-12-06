@@ -44,6 +44,7 @@ import type { TraceLiftEntry, TraceQueryEntry } from 'tallysim'
 import { liftOutcome, liftRoute, type LiftOutcome, type LiftRoute } from '../replay/routes.js'
 import type { ActiveSet, ConsensusEdgeState, ConsensusState } from './timeline.js'
 import type { LiftResolver } from './trace-index.js'
+import { plural } from './format.js'
 
 /** The step numbers, in order. 1 Payment, 2 Search, 3 Paths, 4 Settle, 5 Outcome. */
 export type StepId = 1 | 2 | 3 | 4 | 5
@@ -192,11 +193,6 @@ const STEP_TITLES: Record<StepId, string> = { 1: 'Payment', 2: 'Search', 3: 'Pat
  */
 function stepTitle(id: StepId, mode: 'recorded' | 'live'): string {
 	return id === 1 && mode === 'live' ? 'Choose payer and recipient' : STEP_TITLES[id]
-}
-
-/** `"n thing"` / `"n things"` — simple count pluralisation for the summary lines. */
-function plural(n: number, singular: string): string {
-	return `${n} ${n === 1 ? singular : `${singular}s`}`
 }
 
 /** The distinct entity count on a route (a circular route's repeated origin counted once). */

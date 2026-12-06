@@ -92,6 +92,7 @@ import { checkNoRoute } from '../core/oracle-check.js'
 import { deriveHops, presentHopSteps, type HopModel } from '../core/hops.js'
 import { deriveLegend, type ColourBy, type LegendChannels, type LegendRow } from '../core/legend.js'
 import { deriveInspector, type InspectorSelection } from '../core/inspector.js'
+import { plural } from '../core/format.js'
 import { renderInspectorContent, type InspectorCallbacks, type InspectorFaultController } from './inspector-view.js'
 import { edgeKeyForTally, tallyOfEdgeKey } from '../graph/model.js'
 import { advanceClock, clampToBounds, progressFraction, timeAtFraction, type TimeBounds } from './clock.js'
@@ -2262,11 +2263,6 @@ function textDiv(className: string, text: string): HTMLDivElement {
 	div.className = className
 	div.textContent = text
 	return div
-}
-
-/** `"n thing"` / `"n things"` — simple count pluralisation for the step-panel labels. */
-function plural(n: number, singular: string): string {
-	return `${n} ${n === 1 ? singular : `${singular}s`}`
 }
 
 /** Exact node-sequence equality — the step-3 chosen-route match (a settled lift route deep-equals a reconstructed

@@ -17,6 +17,7 @@
 
 import { entityId } from 'tallysim'
 import type { PruneReason, TraceEvent } from 'tallynet'
+import { plural } from './format.js'
 
 /** What {@link narrate} needs to turn an event into a sentence: the payment's ends and the id resolvers. */
 export interface NarrationContext {
@@ -167,11 +168,6 @@ function narrateConsensus(event: Extract<TraceEvent, { transactionCode: string }
 			return `${subject(who)} gives up trying to recover the outcome.`
 		}
 	}
-}
-
-/** "n thing" / "n things" — count pluralisation for the narration clauses. */
-function plural(n: number, singular: string): string {
-	return `${n} ${n === 1 ? singular : `${singular}s`}`
 }
 
 /**
