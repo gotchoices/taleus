@@ -53,6 +53,11 @@
  *     in event time than discovery, so it wins past settlement) and is **suppressed in isolate mode** (isolate
  *     stays the green route selection). See the design doc's *Consensus phase*.
  *
+ * On top of the overlay {@link buildOverlay} produces, this module also exports {@link applyFocusResult} — the
+ * Focus/Filter **hide/dim** fold the replay controller composes *after* `buildOverlay` (a `FocusResult` in, the
+ * overlay mutated in place), kept here beside the key-mapping helpers rather than in the browser-only controller
+ * so it can be unit-tested. It is the one overlay channel not built by `buildOverlay` itself.
+ *
  * This module is sigma-free on purpose: it imports only the key-mapping helpers (`edgeKeyForTally`,
  * `entityName`) that are the one documented place the tally-index↔edge-key and id↔node-key conventions live.
  */
