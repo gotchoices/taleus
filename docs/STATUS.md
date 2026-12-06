@@ -57,6 +57,33 @@ citations) is prepared separately for transmission to Nathan; this is the digest
 - [x] **Workaround backed out: quereus#38** (2026-11-11). Fixed in Quereus 4.26; on 5.4 the repro
   shows one commit for an overlapping read. `StatementLane` is gone from `taleus-sereus/src/store.ts`
   (and `StatementTiming.waitedMs` with it); offline scenarios 6 of 6 without it, no "already sealed".
+- [x] **Stack: Sereus 2.1.0 / Optimystic 1.31.0 / Quereus 5.8.0, every package from npm**
+  (2026-12-06; as sereus chat). The cadre-client and cadre-rn tarballs, `scripts/pack-sereus.sh` and
+  `yarn sereus:pack` are gone. The libraries declare caret ranges; the root and the phone pin one
+  version of each stack package in `resolutions` (both lockfiles hold one copy of each). What changed
+  in Sereus that reaches Taleus:
+  - **Closed strands serve only their members' machines** (2.0, breaking): every machine of a tally
+    must run 2.x. A strand founded before 2.0 repairs its own `MemberPeer` bindings on 2.1.
+  - **A joiner is seated before it may write** (2.0, sereus#65 fixed), and on a slow link a closed-strand
+    join is writable in ~100 s, from 320-470 s (2.1).
+  - **`whenStrandWritable`/`addStrand` can reject with `StrandSeatUnobtainableError`** (2.1) where
+    they used to resolve into a strand whose writes are refused. The model answers it as failure kind
+    `seat-unobtainable` (not retryable; Sereus's message names the remedy), and the phone words it.
+  - **New events** Taleus does not use yet: `strand:seat-unobtainable`, `strand:syncing` (with the wait's
+    `phase`), `strand:refusing-party-machine`, `strand:admission-stalled`. `StrandAwaitingFirstSyncError`
+    carries the `phase`.
+  - **cadre-client**: `invitations.readiness` / `invitationReadinessStore` take the encoded invitation
+    and answer a record; `retryStrandAdmission` is gone. Taleus uses neither.
+  - Also: blobs usable (`StrandDatabase.blobs`), invitation tokens unguessable and out of logs,
+    `PeerJoinBackfillConfig.responseTimeoutMs` a function (Taleus sets none).
+
+  Checked: build and types clean with no code changes needed; core 339, model 68, sereus 14 (the
+  real-strand tests), mobile 215; CLI scenarios 11 of 11 on a loopback relay (forming 71 s). Fixed on
+  the way: `host.test.ts`'s "suite failed to run" (its temp folder removed while a stopped node was
+  still writing). Not yet run on the phones (they must both be on 2.1; the S7-S21 tally was founded
+  on 1.25). Left as they were: two copies each of `@libp2p/crypto` and `@libp2p/interface` in the
+  phone's lockfile, and peer warnings that the app does not provide those two to
+  `db-p2p-storage-rn` (chat pins them in `resolutions`).
 - [x] **Stack: Sereus 1.25.0 / Optimystic 1.30.0 / Quereus 5.7.1, and `@serfab/cadre-client`**
   (2026-11-27; one copy each in both lockfiles).
 

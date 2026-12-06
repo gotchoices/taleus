@@ -72,7 +72,8 @@ describe('two parties, each a node kept in its own folder', () => {
 
 	afterAll(async () => {
 		for (const party of running) await stopParty(party).catch((error: unknown) => console.warn('stopping a party failed:', error))
-		await rm(home, { recursive: true, force: true })
+		// A stopped node can still be finishing a write; retry rather than fail on a directory filling up.
+		await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 	}, LIFECYCLE_MS)
 
 	it('form a tally, and a party restarted from its folder comes back holding it', async () => {

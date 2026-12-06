@@ -19,6 +19,19 @@ export function storeUnavailable(error: unknown): boolean {
 	return false
 }
 
+/**
+ * Sereus's `StrandSeatUnobtainableError` (2.1), anywhere in the cause chain: a join that cannot take
+ * its seat -- nobody admitted this party, the invitation was cancelled, the strand was sealed. The
+ * tally reads but refuses writes, and calling again does not help: somebody else has to act first,
+ * and the error's message names who. Matched by name, as above, so the model does not load Sereus.
+ */
+export function seatUnobtainable(error: unknown): Error | undefined {
+	for (let at: unknown = error, depth = 0; at && depth < 8; at = (at as { cause?: unknown }).cause, depth++) {
+		if (at instanceof Error && at.name === 'StrandSeatUnobtainableError') return at
+	}
+	return undefined
+}
+
 /** A tally that cannot be read now, said at once rather than waited for (`Taleus.condition`). */
 export class TallyUnreadableError extends Error {
 	constructor(
@@ -52,6 +65,8 @@ export function guarded<T extends object>(namespace: T): T {
 			if (!(result instanceof Promise)) return result
 			return result.catch((error: unknown): Result<never> => {
 				if (error instanceof TallyUnreadableError) return unreadableFailure(error)
+				const seat = seatUnobtainable(error)
+				if (seat) return failed('seat-unobtainable', seat.message)
 				if (!storeUnavailable(error)) throw error
 				return failed('store-unavailable', `the tally's data cannot be reached right now: ${(error as Error).message}`, true)
 			})

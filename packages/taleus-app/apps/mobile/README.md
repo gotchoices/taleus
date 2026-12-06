@@ -53,17 +53,14 @@ Gradle run, then sets up `adb reverse` for Metro and launches the app on each.
 
 > **Note**: Make sure you have completed the [Set Up Your Environment](https://reactnative.dev/docs/set-up-your-environment) guide before proceeding.
 
-## Step 0: The Sereus kit from a clone
+## Step 0: Install
 
-Until a sereus release includes the reorganized `@serfab/cadre-rn` and `@serfab/cadre-client`, the
-app takes both as tarballs packed from a sereus clone beside this repository (`../sereus`):
+The Sereus stack (`@serfab/*`, `@optimystic/*`, `@quereus/quereus`) comes from npm, pinned to one
+version of each by `resolutions` in `package.json`; bump those together.
 
 ```sh
-yarn sereus:pack    # build and pack both into .local-packages/ (git-ignored); SEREUS_DIR=… for another clone
 yarn install
 ```
-
-Run both again after pulling sereus. Without the tarballs `yarn install` fails.
 
 ## Step 1: Start Metro
 
