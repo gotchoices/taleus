@@ -157,6 +157,10 @@ describe('experiment manifest consistency (Layer 1 drift guard)', () => {
 				it('every in-band spec has a non-empty out/<name>.{jsonl,csv}', () => {
 					const problems: string[] = []
 					for (const spec of manifest.specs) {
+						// NOTE: assumes every byteStable experiment emits BOTH out/<spec>.jsonl and .csv. True for all
+						// four today. A future spec-driven experiment that emits only one format would have to set
+						// byteStable:false (which also drops the concat check) — if that happens, give the manifest an
+						// `outputs: ["jsonl"]` field and read extensions from it instead of hardcoding both here.
 						for (const ext of ['jsonl', 'csv'] as const) {
 							const rel = `out/${spec}.${ext}`
 							const outPath = join(experimentsDir, dir, rel)
