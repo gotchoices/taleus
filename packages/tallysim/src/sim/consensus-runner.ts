@@ -45,19 +45,17 @@ import { type StructuralMetrics } from '../metrics.js'
 import { cloneNetwork, type Network } from '../model.js'
 import {
 	DEFAULT_CONSENSUS_IDENTITY_SEED,
-	cloneNetworkSource,
 	networkSourceLabels,
 	trustedVotersForNetwork,
-	type ConsensusSpec,
 	type RouteShape,
 	type SimScenario,
 	type SimSweepSpec,
-	type WorkloadSpec,
 } from '../scenario.js'
 import { connectedComponents, meanDegree } from '../structure.js'
-import { cartesian, coordsOf, requireNonEmptyValues, setByPath, type VaryAssignment } from '../sweep-vary.js'
+import { cartesian, coordsOf } from '../sweep-vary.js'
 import { materializeNetwork } from '../workload.js'
-import type { CompiledConsensusConditions, ConditionsSpec } from './conditions.js'
+import { applyVary, validateSweepSpec } from './sweep-clone.js'
+import type { CompiledConsensusConditions } from './conditions.js'
 import { compileConsensusConditions } from './conditions.js'
 import { runLiftForOutcome, type LiftResult, type RunLiftOptions } from './consensus-harness.js'
 import { analyzeLift, summarizeConsensusMetrics, type BookingReport, type ConsensusLiftMetrics, type ConsensusRunMetrics } from './consensus-metrics.js'
@@ -98,7 +96,7 @@ export interface ConsensusRunRecord {
 
 /** Run a consensus sweep, yielding one {@link ConsensusRunRecord} per `(cell × seed)`. Lazy; nothing buffered. */
 export async function* runConsensusSweep(spec: SimSweepSpec): AsyncGenerator<ConsensusRunRecord> {
-	validateConsensusSweep(spec)
+	validateSweepSpec(spec, { label: 'consensus sweep', allowedVaryPrefixes: ['workload.', 'conditions.', 'consensus.'] })
 	for (const assignment of cartesian(spec.vary)) {
 		const resolved = applyVary(spec.base, assignment)
 		const coords = coordsOf(assignment)
@@ -604,86 +602,3 @@ function refuserSpecs(refusers: Set<number>): Record<number, SimResourceSpec> {
 function structuralMetrics(network: Network): StructuralMetrics {
 	return { meanDegree: meanDegree(network), largestComponentFraction: connectedComponents(network).largestFraction }
 }
-
-// ── Sweep plumbing: duplicated from sim-runner.ts (private there) + consensus fields, to keep the pinned ──
-// ── byte-identical discovery sweep untouched. See the ticket's note on the deliberate duplication.      ──
-
-/** Reject a malformed spec fast. Mirrors `sim-runner.ts`'s `validateSimSweep`. */
-function validateConsensusSweep(spec: SimSweepSpec): void {
-	if (!Array.isArray(spec.seeds) || spec.seeds.length === 0) {
-		throw new Error('consensus sweep: `seeds` must be a non-empty array')
-	}
-	requireNonEmptyValues(spec.vary)
-	if ('materialized' in spec.base.network) {
-		for (const dim of spec.vary) {
-			if (!dim.path.startsWith('workload.') && !dim.path.startsWith('conditions.') && !dim.path.startsWith('consensus.')) {
-				throw new Error(`consensus sweep: vary path "${dim.path}" must target workload./conditions./consensus.* for a materialized network`)
-			}
-		}
-	}
-}
-
-/** Clone the base scenario and set each cell's varied values. */
-function applyVary(base: SimScenario, assignment: readonly VaryAssignment[]): SimScenario {
-	const scenario = cloneSimScenario(base)
-	for (const { path, value } of assignment) {
-		setByPath(scenario, path, value)
-	}
-	return scenario
-}
-
-/** A SimScenario clone deep enough to set varied leaves without touching the base — plus the consensus fields. */
-function cloneSimScenario(scenario: SimScenario): SimScenario {
-	const network = cloneNetworkSource(scenario.network)
-	const workload: WorkloadSpec = {
-		...scenario.workload,
-		amount: { dist: scenario.workload.amount.dist, params: { ...scenario.workload.amount.params } },
-		metrics: scenario.workload.metrics ? [...scenario.workload.metrics] : undefined,
-	}
-	const clone: SimScenario = { network, workload }
-	if (scenario.conditions !== undefined) {
-		clone.conditions = cloneConditions(scenario.conditions)
-	}
-	if (scenario.budget !== undefined) {
-		clone.budget = { ...scenario.budget }
-	}
-	if (scenario.conditionsSeed !== undefined) {
-		clone.conditionsSeed = scenario.conditionsSeed
-	}
-	if (scenario.consensus !== undefined) {
-		clone.consensus = cloneConsensus(scenario.consensus)
-	}
-	if (scenario.consensusSeed !== undefined) {
-		clone.consensusSeed = scenario.consensusSeed
-	}
-	// Load-bearing: `applyVary` clones the base before each swept cell, so an un-copied `entity` would silently
-	// drop back to the fast default for every cell. Copy it onto the clone like the other optional scalar fields.
-	if (scenario.entity !== undefined) {
-		clone.entity = scenario.entity
-	}
-	// Same load-bearing copy for the trading block (its nested `callDue` cloned so a varied leaf stays isolated).
-	if (scenario.trading !== undefined) {
-		clone.trading = { ...scenario.trading, ...(scenario.trading.callDue ? { callDue: { ...scenario.trading.callDue } } : {}) }
-	}
-	return clone
-}
-
-/** Clone a consensus spec one level deep so a varied leaf (e.g. `consensus.refuserFraction`) is isolated. */
-function cloneConsensus(consensus: ConsensusSpec): ConsensusSpec {
-	const clone: ConsensusSpec = { ...consensus }
-	// `consensusMethod` is the one nested (non-scalar) knob, so deep-clone it; the rest are scalars/strings.
-	if (consensus.consensusMethod !== undefined) {
-		clone.consensusMethod = { ...consensus.consensusMethod }
-	}
-	return clone
-}
-
-/** Clone a conditions spec one level deep (its nested `latency` too). */
-function cloneConditions(conditions: ConditionsSpec): ConditionsSpec {
-	const clone: ConditionsSpec = { ...conditions }
-	if (conditions.latency !== undefined) {
-		clone.latency = { ...conditions.latency }
-	}
-	return clone
-}
-

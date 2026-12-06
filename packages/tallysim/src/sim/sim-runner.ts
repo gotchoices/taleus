@@ -53,11 +53,11 @@ import { buildGraphView } from '../graph-view.js'
 import { type StructuralMetrics } from '../metrics.js'
 import type { Network } from '../model.js'
 import { Oracle } from '../oracle.js'
-import { cloneNetworkSource, networkSourceLabels, type SimScenario, type SimSweepSpec, type WorkloadSpec } from '../scenario.js'
+import { networkSourceLabels, type SimScenario, type SimSweepSpec, type WorkloadSpec } from '../scenario.js'
 import { connectedComponents, meanDegree } from '../structure.js'
-import { cartesian, coordsOf, requireNonEmptyValues, setByPath, type VaryAssignment } from '../sweep-vary.js'
+import { cartesian, coordsOf } from '../sweep-vary.js'
 import { materializeNetwork } from '../workload.js'
-import type { ConditionsSpec } from './conditions.js'
+import { applyVary, validateSweepSpec } from './sweep-clone.js'
 import { assertScenarioRunnable } from '../world/capability.js'
 import { resolveEntity } from './entity.js'
 import { drawCircularOrigins, drawPaymentQueries, issueQuery, type QueryOutcome, type QuerySpec } from './harness.js'
@@ -97,7 +97,7 @@ export interface SimRunnerDeps {
  * until the caller pulls a record, and no record is retained — a large sweep streams without buffering.
  */
 export async function* runSimSweep(spec: SimSweepSpec, deps: SimRunnerDeps = {}): AsyncGenerator<SimRunRecord> {
-	validateSimSweep(spec)
+	validateSweepSpec(spec, { label: 'sim sweep', allowedVaryPrefixes: ['workload.'] })
 	const concurrent = deps.concurrent ?? false
 	for (const assignment of cartesian(spec.vary)) {
 		const resolved = applyVary(spec.base, assignment)
@@ -260,67 +260,4 @@ function structuralMetrics(network: Network): StructuralMetrics {
 		meanDegree: meanDegree(network),
 		largestComponentFraction: connectedComponents(network).largestFraction,
 	}
-}
-
-/**
- * Light validation so a malformed spec fails fast with a clear message. Mirrors the oracle runner: a
- * non-empty seeds array, non-empty `vary` values, and — because a materialised network is shared by
- * reference across cells — a vary path reaching outside `workload.*` is rejected for a materialised network.
- */
-function validateSimSweep(spec: SimSweepSpec): void {
-	if (!Array.isArray(spec.seeds) || spec.seeds.length === 0) {
-		throw new Error('sim sweep: `seeds` must be a non-empty array')
-	}
-	requireNonEmptyValues(spec.vary)
-	if ('materialized' in spec.base.network) {
-		for (const dim of spec.vary) {
-			if (!dim.path.startsWith('workload.')) {
-				throw new Error(`sim sweep: vary path "${dim.path}" must target workload.* for a materialized network`)
-			}
-		}
-	}
-}
-
-/** Clone the base scenario and set each cell's varied values; the clone keeps a materialised network by ref. */
-function applyVary(base: SimScenario, assignment: readonly VaryAssignment[]): SimScenario {
-	const scenario = cloneSimScenario(base)
-	for (const { path, value } of assignment) {
-		setByPath(scenario, path, value)
-	}
-	return scenario
-}
-
-/**
- * A {@link SimScenario} clone deep enough to set varied leaves without touching the base. A materialised
- * {@link Network} is kept **by reference** (not deep-cloned): vary paths for a materialised scenario must
- * target `workload.*`, so {@link setByPath} throws before it could reach into the shared network. Optional
- * conditions / budget are cloned one level deep (their leaves are the plausible vary targets).
- */
-function cloneSimScenario(scenario: SimScenario): SimScenario {
-	const network = cloneNetworkSource(scenario.network)
-	const workload: WorkloadSpec = {
-		...scenario.workload,
-		amount: { dist: scenario.workload.amount.dist, params: { ...scenario.workload.amount.params } },
-		metrics: scenario.workload.metrics ? [...scenario.workload.metrics] : undefined,
-	}
-	const clone: SimScenario = { network, workload }
-	if (scenario.conditions !== undefined) {
-		clone.conditions = cloneConditions(scenario.conditions)
-	}
-	if (scenario.budget !== undefined) {
-		clone.budget = { ...scenario.budget }
-	}
-	if (scenario.conditionsSeed !== undefined) {
-		clone.conditionsSeed = scenario.conditionsSeed
-	}
-	return clone
-}
-
-/** Clone a conditions spec one level deep (its nested `latency` object too), so a varied leaf is isolated. */
-function cloneConditions(conditions: ConditionsSpec): ConditionsSpec {
-	const clone: ConditionsSpec = { ...conditions }
-	if (conditions.latency !== undefined) {
-		clone.latency = { ...conditions.latency }
-	}
-	return clone
 }

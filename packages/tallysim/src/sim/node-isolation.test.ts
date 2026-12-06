@@ -86,6 +86,7 @@ const OBSERVER_SETUP: Record<string, string> = {
 	'consensus-harness.ts': 'observer/driver: reconstructs the concrete route (reconstructRoute) and drives one found plan through the real lift, then books the money move',
 	'consensus-runner.ts': 'the sequential consensus sweep runner (manager): builds outcomes via buildCircularOutcome and sweeps cells × seeds',
 	'sim-runner.ts': 'the discovery sweep runner (manager): reads the oracle for ground truth and sweeps cells × seeds',
+	'sweep-clone.ts': 'shared sweep plumbing for the two SimScenario sweep runners (manager): clones a base scenario per swept cell and validates the sweep spec — plain scenario-data transforms, no node-runtime decision, no graph read',
 	'hostile-records.ts': 'hostile-actor test tooling: god-mints forged/equivocating records from the sim-held keys to attack a real node (a manager concern, not node runtime)',
 	'trace-format.ts': 'observer: serialises the whole-network snapshot and the trace-line union',
 	'trace-writer.ts': 'observer: streams a header + network snapshot + per-event trace lines',
