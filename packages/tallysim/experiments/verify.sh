@@ -159,6 +159,10 @@ for exp in "${EXPERIMENTS[@]}"; do
 	# Stream regenerate.sh's progress straight through (no silent redirect) and capture its exit via `if` so a
 	# failing run is recorded, not fatal — one engine error must not abort verification of the rest.
 	if TALLYSIM_OUT_DIR="$tmp/out" TALLYSIM_COMBINED_DIR="$tmp" TALLYSIM_SKIP_BUILD=1 bash "$regen"; then
+		# NOTE: assumes every byteStable experiment emits BOTH out/<spec>.jsonl and .csv (a spec that produced
+		# only one would spuriously drift here as a "regenerate produced no …" failure). True for all four
+		# today; mirrors the same assumption in Layer 1 (src/experiments-manifest.test.ts). If a future
+		# experiment emits only one, add a manifest `outputs` field and read extensions from it in both layers.
 		for spec in "${SPECS[@]}"; do
 			diff_against_committed "$exp" "$exp_dir/out/$spec.jsonl" "$tmp/out/$spec.jsonl"
 			diff_against_committed "$exp" "$exp_dir/out/$spec.csv" "$tmp/out/$spec.csv"
