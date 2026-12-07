@@ -857,12 +857,15 @@ by the same fairness mechanism checked at `N = 2` and quiescently at `N = 3`.
 **C13 conclusion, by id.** Positive half **holds** where checked: under the stated fairness, with
 a rule obeying 13.41 bound 3 (`CommitNeed + VoidNeed ≤ N + 1`), every honest participant of a
 fully promised lift eventually finalises — exhaustively on `LiveResolve` (N = 3, quiescent
-deadline) and `LiveResolveRace` (N = 2, live deadline race). The "unless" clause is **tight**: the
-only two ways a fully promised lift stays pending forever are exactly C13's named exclusions —
-votes cast that cannot reach a deciding majority (`LiveBreakSilent`, a silent deciding voter set;
-C6's stall) and the honest stalemate a hardened rule admits (`LiveStalemate`; bound 3's price of
-`f ≥ 1` tolerance, R24/C13 tradeoff). No third failure mode appeared: with fairness and a
-decidable vote set, `Resolves` held everywhere it should. The model tests and reports; whether
+deadline) and `LiveResolveRace` (N = 2, live deadline race). The "unless" clause is witnessed for
+**two of C13's three named causes** of "votes cast cannot reach a deciding majority": voters that
+fail to record an answer (`LiveBreakSilent`, a silent deciding voter set; C6's stall) and the
+honest stalemate a hardened rule admits (`LiveStalemate`; bound 3's price of `f ≥ 1` tolerance,
+R24/C13 tradeoff). C13's third cause — voter **equivocation** (a voter signing both C and NC,
+counting for neither) — is **not** witnessed as a liveness lasso here (scope limit #2 above); it
+remains covered only as a reachable *state* by 13.41's `ProbeStalemate`. Within the two checked
+break configs no OTHER stall mode appeared in the SCC search: with fairness and a decidable vote
+set, `Resolves` held everywhere it should. The model tests and reports; whether
 C13's prose should name the silent-*blocking-set* case (at unanimity any one voter blocks — C6
 says "majority") is for the doc owners.
 
