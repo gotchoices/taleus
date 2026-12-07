@@ -168,6 +168,9 @@ three ways, which differ in how far they can be relied on:
   has not seen may exist. Only evidence settles a lift.
 - A lift can therefore complete, to the satisfaction of the honest parties, without all its voters taking part in
   the final phase.
+- Clocks need not agree. Every tally settling alike must hold whatever any party's clock says. Expiration, and
+  differences between clocks, affect only whether and when a lift resolves. Each party judges expiration by its
+  own clock, allowing a margin for other clocks to differ.
 - A party that fails to record the signature block should harm only itself and/or its partners.
 - Ideally, a fully promised lift can break only if a majority of its voters colludes, or otherwise fails, to
   record _any_ answer (commit or void).
