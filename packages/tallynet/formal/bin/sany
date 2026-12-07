@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# SANY syntax/level checker wrapper — fast parse-only check of .tla modules.
+set -euo pipefail
+
+JAR="${TLA2TOOLS:-$HOME/bin/tla2tools.jar}"
+if [[ ! -f "$JAR" ]]; then
+	echo "error: tla2tools.jar not found at $JAR" >&2
+	echo "  set TLA2TOOLS=/path/to/tla2tools.jar, or place the jar at ~/bin/tla2tools.jar" >&2
+	echo "  download: https://github.com/tlaplus/tlaplus/releases" >&2
+	exit 1
+fi
+
+exec java -cp "$JAR" tla2sany.SANY "$@"
