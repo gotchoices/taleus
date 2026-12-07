@@ -78,6 +78,15 @@ unforgeable record of who signed what.
 4. **Containment:** a byzantine node's misbehaviour leaves pending/one-sided state only on its own edges or
    its direct partners' (design.md principle 5).
 
+## Known counterexample to reproduce first
+
+Today tallynet voids on **any** refusal (`participant.ts` `getRecordState` checks `NP` before any majority). A
+participant that signs both `P` and `NP` can then split a lift: nodes holding a commit majority without the `NP`
+finalise commit, nodes that see the `NP` first finalise void. Model the current rule first; TLC should find this
+split (validating the model). Then model the corrected rule from `docs/drafts/lift-model.md` (a refusal is grounds
+for voters to void; only a deciding majority settles) and show atomicity holds. The code fix follows the model,
+covering the originator's abort (which signs `NP`) and the deadline path together, as one ticket.
+
 ## Phase 2: secession
 
 Add the repair actions from `feat-lift-timeout-release`: a contiguous innocent arc whose members (including its

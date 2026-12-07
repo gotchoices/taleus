@@ -91,7 +91,10 @@ cause. This is the informal statement the lift formal model (TLA+) checks.
   signature, and optionally additional third-party voters.
 - The lift contract should specify the voting rules, the parties' rights, and so on.
 - In the first phase, each **participant** signs a promise if and when it agrees to proceed.
-- If any participant signs a refusal, the lift is provably dead.
+- A participant's refusal is grounds for the voters to void: an honest voter that holds a refusal, and has not
+  yet seen the complete promise set, votes to void. As with every outcome, the lift is decided only by a deciding
+  majority, never by a refusal alone. So a participant that signs both a promise and a refusal can at worst stall
+  the lift, not split it.
 - A participant may refuse at any time before it promises. A prudent one refuses when little time remains
   before expiration, since a late promise would tie up its credit with little chance of a timely commit.
 - A participant that never answers signs nothing. An **honest voter** that has not voted by expiration votes
