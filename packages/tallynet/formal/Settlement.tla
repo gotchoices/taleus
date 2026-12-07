@@ -27,7 +27,8 @@
 (* checked first); "corrected" is ClassifyCorrected (lift-model R20/R23/   *)
 (* R24: a refusal is grounds for voters to cancel, settlement only by a    *)
 (* deciding majority).  Containment (the ContainN5 configs) and voter-rule *)
-(* sweeps are checked configurations; follow-up adds liveness/fairness.    *)
+(* sweeps are checked configurations; liveness under fairness is LiveSpec  *)
+(* and the Live* configs (PROPERTY Resolves; see the liveness section).    *)
 (* The mechanisms those need — referee (non-participant) voters, crashed   *)
 (* nodes, message loss, deadline voting — exist here even where a checked  *)
 (* configuration keeps them quiescent.                                     *)
@@ -393,6 +394,74 @@ Next ==
     \/ Tick
 
 Spec == Init /\ [][Next]_vars
+
+--------------------------------------------------------------------------------
+(* Liveness (13.46).  Everything below is ADDITIVE: Spec, Next, vars and    *)
+(* every invariant above are untouched, and every safety config keeps using *)
+(* Spec.  LiveSpec = Spec + Fairness, so LiveSpec refines Spec and the      *)
+(* safety results carry over unchanged.                                     *)
+--------------------------------------------------------------------------------
+
+(* Deliver, parameterised by TARGET, so fairness can be stated per target:
+   WF on "some message reaches m" forces a persistently-waiting honest node
+   to receive.  A genuine sub-case of Deliver (same guard, same effect,
+   msg.to pinned to m), used ONLY to state Fairness — it is NOT a new Next
+   disjunct.  Per-target weak fairness suffices to drain every needed
+   message to every honest node: held sets only GROW, Push re-offers the
+   full held set whenever a peer lacks it, and the signature set is finite,
+   so there are finitely many distinct messages.  A single WF_vars(Deliver)
+   would be too weak — one message could starve while another is served
+   forever. *)
+DeliverTo(m) ==
+    /\ \E msg \in BagToSet(net) :
+        /\ msg.to = m
+        /\ m \notin down
+        /\ held' = [held EXCEPT ![m] = @ \cup msg.sigs]
+        /\ net' = IF NetGC THEN GCed(net (-) SetToBag({msg}), held')
+                           ELSE net (-) SetToBag({msg})
+    /\ UNCHANGED <<decision, now, down, edge>>
+
+(* Fairness only on HONEST actions and on delivery TO honest nodes.
+   Byzantine nodes get NO fairness — a byzantine voter is free to stay
+   silent forever, which is exactly the lift-model C13 "votes cast cannot
+   reach a deciding majority" case the Live break configs exercise; placing
+   fairness on ByzEquivocate/ByzVoteEquivocate would force byzantine action
+   and mis-witness those cases.  WF_vars(Tick) forces the clock up to
+   TimeLimit so DeadlineVote becomes enabled; Tick self-disables at
+   TimeLimit, so weak fairness is satisfiable (only required while
+   enabled) — every live config must keep TimeLimit >= Expire or
+   DeadlineVote never fires.  WF_vars(Finalize(n)) is required: without it
+   a node could reach a decidable held set and never lock (a false
+   liveness failure). *)
+Fairness ==
+    /\ \A p \in Participants \ Byzantine : WF_vars(Promise(p))
+    /\ \A v \in Voters \ Byzantine :
+           WF_vars(Vote(v)) /\ WF_vars(DeadlineVote(v)) /\ WF_vars(RefuseVote(v))
+    /\ \A n \in Honest : WF_vars(Push(n)) /\ WF_vars(Finalize(n))
+    /\ \A m \in Honest : WF_vars(DeliverTo(m))
+    /\ WF_vars(Tick)
+
+LiveSpec == Init /\ [][Next]_vars /\ Fairness
+
+HonestParticipants == Participants \ Byzantine
+
+(* docs/lift-model.md C13, positive half: every honest participant
+   eventually finalises (commit or void).  A plain <> over a
+   stuttering-insensitive state predicate; decisions never un-lock
+   (Finalize writes from "pending" only), so once reached it stays.
+   Checked under LiveSpec:
+   - holds where a deciding majority is always reachable (LiveResolve,
+     LiveResolveRace);
+   - must FAIL — the lasso is the witness, not a bug — in exactly C13's
+     excluded cases: a silent deciding voter set (LiveBreakSilent) and an
+     honest deadline-race stalemate under a hardened rule (LiveStalemate).
+   LIVENESS CONFIGS MUST NOT USE ANY CONSTRAINT (ExploreFrontier): a state
+   constraint cuts the graph TLC runs its liveness SCC search over, which
+   can both miss real counterexamples and report spurious ones.  Bound the
+   space by the finite signature set + TimeLimit alone, and do not enable
+   AllowLoss (no retransmit is modelled, so unbounded loss defeats fair
+   delivery for a modelling reason, not a protocol one). *)
+Resolves == <>(\A p \in HonestParticipants : decision[p] # "pending")
 
 --------------------------------------------------------------------------------
 
