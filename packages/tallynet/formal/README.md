@@ -357,7 +357,7 @@ Bearing on `docs/lift-model.md`:
   fails when the equivocating participant is also a voter.
 - **R24 / C8**: a "deciding majority" defined as a strict majority does not fix the outcome
   against one equivocating voter of three. The threshold rule must meet the intersection bound
-  for the number of equivocating voters it claims to tolerate (13.4's subject).
+  for the number of equivocating voters it claims to tolerate (the voting-rules sweep's subject).
 - **C6 / C7** (the voter-majority harm exception; the voter-set acceptance test): the harm here
   comes from **one voter, a minority**, not a voter majority. The split edge `A–B` is between
   two honest parties, so this is also a **containment** breach (principle 5 / 13.3). The
