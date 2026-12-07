@@ -1,5 +1,5 @@
 description: DEFERRED until explicitly needed. Run one very large simulated tally network spread across many machines — eventually thousands of volunteers' computers in a community simulation — possibly as clusters of Sereus databases talking the normal Sereus way.
-prereq: debt-tallysim-trading-memory-profile, feat-tallysim-lan-sweep-runner
+prereq: debt-tallysim-trading-memory-profile, feat-tallysim-farm-lan
 files: packages/tallysim/, packages/tallysim/docs/design.md
 difficulty: hard
 ----
@@ -7,7 +7,7 @@ difficulty: hard
 ## Status
 
 **Do not plan or build until the developer asks for it.** Today one run is one Node process with one virtual
-clock and every entity in one heap. Independent runs already scale across machines (`feat-tallysim-lan-sweep-runner`)
+clock and every entity in one heap. Independent runs already scale across machines (`feat-tallysim-farm-core` + `feat-tallysim-farm-lan`)
 and one run's memory is being trimmed (`debt-tallysim-trading-memory-profile`). This ticket is for when a *single*
 network outgrows one machine.
 
