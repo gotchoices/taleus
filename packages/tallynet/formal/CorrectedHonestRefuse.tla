@@ -23,8 +23,8 @@ PolylinesValue == {}
 VotersValue    == {A, B, C}
 ByzantineValue == {C}
 CrashedValue   == {}
-ThreshNumValue == 1
-ThreshDenValue == 2
+CommitNeedValue == 2
+VoidNeedValue   == 2
 TimeLimitValue == 0
 ExpireValue    == 1
 AllowLossValue == FALSE
@@ -36,7 +36,7 @@ NetGCValue == TRUE             \* sound message GC (see Settlement.tla GCed)
 (* Sound exploration frontier — same argument as CorrectedRefusalSplit.tla:
    once every honest node has decided, decision and edge are frozen (only
    Finalize writes them and it needs a pending honest decision), held only
-   grows, and Settles is upward-closed, so none of the four checked
+   grows, and SettlesVoid is upward-closed, so none of the four checked
    invariants can newly fail in a pruned suffix.  TLC still checks the
    invariants on every generated state, including the frontier itself. *)
 ExploreFrontier == \E n \in Honest : decision[n] = "pending"

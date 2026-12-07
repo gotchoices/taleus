@@ -22,8 +22,8 @@ PolylinesValue == {}
 VotersValue    == {A, B, C}
 ByzantineValue == {C}
 CrashedValue   == {}
-ThreshNumValue == 1
-ThreshDenValue == 2
+CommitNeedValue == 2
+VoidNeedValue   == 2
 TimeLimitValue == 0
 ExpireValue    == 1
 AllowLossValue == FALSE
@@ -43,7 +43,7 @@ NetGCValue == TRUE             \* sound message GC (see Settlement.tla GCed)
      - decision is frozen (Finalize is the only writer and requires a
        pending decision on an honest node — none is left);
      - edge is frozen (written only by Finalize);
-     - held only grows, so NCset(held[n]) only grows, and Settles is
+     - held only grows, so NCset(held[n]) only grows, and SettlesVoid is
        monotone (upward-closed) in its count — VoidSafety can only get
        easier;
      - Atomicity, EdgeAtomicity and TypeInvariant depend only on

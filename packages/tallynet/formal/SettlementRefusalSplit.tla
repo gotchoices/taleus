@@ -24,8 +24,8 @@ PolylinesValue == {}
 VotersValue    == {A, B, C}
 ByzantineValue == {C}
 CrashedValue   == {}
-ThreshNumValue == 1
-ThreshDenValue == 2
+CommitNeedValue == 2
+VoidNeedValue   == 2
 TimeLimitValue == 0
 ExpireValue    == 1
 AllowLossValue == FALSE

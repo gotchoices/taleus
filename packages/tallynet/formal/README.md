@@ -5,9 +5,21 @@ faces (`P` promise, `NP` refusal, `C` commit-vote, `NC` void-vote) each node hol
 each node has irrevocably finalised. No route discovery, no value arithmetic, no cryptography:
 "unforgeable" is structural (no action can create a face bearing another node's signer id).
 The settlement rule mirrors the **code as it runs today** (`src/consensus/participant.ts`
-`getRecordState` :655-730; majority math `settlesUnder`, `src/discovery/types.ts`), and the
+`getRecordState` :655-730), and the
 finalisation lock mirrors `releaseOnce` (:884-905): first finalisation wins, a later-arriving
 refusal never flips a locked decision.
+
+The **settle threshold is two absolute vote counts**, one per side: `CommitNeed` distinct commit
+votes settle a commit, `VoidNeed` distinct void votes settle a void — `SettlesCommit(count)` /
+`SettlesVoid(count)`, each simply `count >= need`, with `1 <= need <= Cardinality(Voters)` and
+**no strict-majority floor**. Symmetric counts `CommitNeed = VoidNeed = floor(V/2)+1` reproduce
+the code's `settlesUnder` 1/2 strict majority (`src/discovery/types.ts`) *exactly*: that is how
+every checked config below is wired (N=1→1, N=2→2, N=3→2, N=4→3), so the change is
+behaviour-preserving and every recorded verdict — including the deferred exhaustive reruns under
+§ Findings — stands unchanged. The counts can *also* express rules `settlesUnder` cannot:
+**asymmetric** (`CommitNeed # VoidNeed`) or **sub-majority** (e.g. 2 of 4 voters) — the degrees
+of freedom the voting-rules sweep (the follow-up ticket) needs to exhibit a rule that fails
+`Atomicity`.
 
 - `Settlement.tla` — the generic module: constants, actions, the settlement classifiers and
   invariants. **Both rules are parameterised**: the `RefusalRule` constant selects the
@@ -28,7 +40,8 @@ refusal never flips a locked decision.
 - Checked configurations, each a companion `.tla` + `.cfg` (TLC configs cannot express tuples,
   so route constants are defined in the companion module and substituted via `<-`, the pattern
   of MyCHIPs DSR's `LiftsExample.tla`). All share the same topology — ring `A–B–C`,
-  `Voters = Participants = {A,B,C}`, `Byzantine = {C}`, threshold `1/2` strict majority, no
+  `Voters = Participants = {A,B,C}`, `Byzantine = {C}`, symmetric counts
+  `CommitNeed = VoidNeed = 2` (the 1/2 strict majority over 3 voters), no
   crashes, no message loss, no byzantine vote equivocation, deadline beyond the tick horizon —
   and differ only in the rule and the honest-refusal toggle:
   - `SettlementRefusalSplit` — current rule, no honest refusal (13.1's witness; must fail).
@@ -39,8 +52,8 @@ refusal never flips a locked decision.
     with `-simulate` — see its Findings entry).
 
   The 13.22 **breadth sweep** adds six corrected-rule configs that vary the topology, the
-  voter mix and the fault instead (all threshold `1/2`, all checking the same four
-  invariants; see § Findings → *13.22 breadth sweep*):
+  voter mix and the fault instead (all symmetric majority counts `= floor(V/2)+1`, all checking
+  the same four invariants; see § Findings → *13.22 breadth sweep*):
   - `CorrectedSoleReferee` — ring `A–B–C`, `Voters = {R}`: one non-participant referee (V=1).
   - `CorrectedMixedVoters` — ring `A–B–C`, `Voters = {A, R}`: participant-voter + referee (V=2).
   - `CorrectedThreeReferees` — ring `A–B–C`, `Voters = {R1,R2,R3}`: three interchangeable
@@ -140,7 +153,7 @@ trip, found in 1 s (a few dozen states; exact counts at an early stop vary with 
 scheduling). The trace is three states: honest `A` signs `NP`
 (`HonestRefuse`, R21 — the refuse/abort path, no byzantine action involved), the any-`NP`
 clause classifies `A`'s own record void, and `A` locks void with **zero** `NC` votes cast —
-`Settles(0)` is false, so the lock has no deciding majority behind it. The current rule
+`SettlesVoid(0)` is false, so the lock has no deciding majority behind it. The current rule
 violates `VoidSafety` by construction: it settles void on a lone refusal, not on a vote.
 
 The equivocation split also still exists under this config: re-running with the invariant list
@@ -251,7 +264,7 @@ Reachability witnesses (each a `Probe*` violation trace found by `-simulate` aga
 
 - `CorrectedSoleReferee`: commit AND void both settle participants — the referee really
   receives the promises over `Peers` and its lone vote really reaches and settles the ring.
-  `Settles(1)` holds and `Settles(0)` does not with V = 1: a single `C` commits, a single `NC`
+  `SettlesCommit(1)`/`SettlesVoid(1)` hold and `SettlesVoid(0)` does not with V = 1: a single `C` commits, a single `NC`
   voids, no "majority of zero" (the degenerate-majority check). Bears on C6/C7 (one voter is a
   single point of trust) — reported, not judged.
 - `CorrectedMixedVoters`: commit, void AND a mixed 1-commit/1-void vote state are all
@@ -302,7 +315,7 @@ N ≤ 4, V ∈ {1,2,3,4}, participant/referee/mixed voter sets, under equivocati
 loss; **C5** — `EdgeAtomicity` checked, N ≤ 4 (all four N = 4 ring edges enumerated by
 `ASSUME`); **R20/R24** and design.md "the voter model" — `VoidSafety` checked, N ≤ 4: every
 void lock carries an `NC` majority in every run, including the V = 1 degenerate case
-(`Settles(0)` false) and deadline voids under crash/loss; **C6/C7** — the V = 1 row is the
+(`SettlesVoid(0)` false) and deadline voids under crash/loss; **C6/C7** — the V = 1 row is the
 single-point-of-trust shape, reported above; **C11** — `CorrectedCrash`/`CorrectedLoss` keep
 `Vote` un-clock-guarded alongside live `DeadlineVote`, the bounded-skew window, with no split.
 
@@ -362,7 +375,9 @@ payee→payer message path, not a tally). Byzantine vote equivocation (`AllowVot
 `ByzVoteEquivocate`) is live only in `CorrectedVoteEquiv` (it splits). With it enabled, the
 current-rule config also violates Atomicity, via a hybrid witness whose commit majority
 includes the equivocator's own `C` (12.7 M states, 53 s).
-Exotic thresholds (`ThreshNum/ThreshDen` ≠ 1/2) are 13.4's subject.
+Asymmetric and sub-majority thresholds — now expressible via the `CommitNeed`/`VoidNeed` counts
+(this ticket replaced the single symmetric `ThreshNum/ThreshDen` fraction) — are the
+voting-rules sweep's subject (the follow-up ticket).
 
 Do **not** add TLC symmetry sets over `Participants`: the route ring is ordered and the
 byzantine node is distinguished — a symmetry declaration here would be unsound. Symmetry over

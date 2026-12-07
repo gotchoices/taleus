@@ -43,8 +43,8 @@ CONSTANTS
                 \* participant, or not (a REFEREE)
     Byzantine,  \* nodes that may equivocate (sign both faces of a phase)
     Crashed,    \* nodes that MAY crash (mechanism for later configs)
-    ThreshNum,  \* method threshold numerator   (discovery/types.ts :107)
-    ThreshDen,  \* method threshold denominator (default method is 1/2)
+    CommitNeed, \* # of distinct commit votes (over Voters) that settles commit
+    VoidNeed,   \* # of distinct void  votes (over Voters) that settles void
     TimeLimit,  \* global tick horizon
     Expire,     \* the deadline tick: at/after it un-voted voters may vote NC
     AllowLoss,  \* TRUE enables the message-drop action
@@ -84,12 +84,19 @@ ASSUME Voters # {}
 ASSUME Byzantine \subseteq Nodes
 ASSUME Crashed \subseteq Nodes
 
-(* isValidMethod (discovery/types.ts :155-163): positive integers,
-   1/2 <= ThreshNum/ThreshDen <= 1. *)
-ASSUME /\ ThreshNum \in Nat \ {0}
-       /\ ThreshDen \in Nat \ {0}
-       /\ 2 * ThreshNum >= ThreshDen
-       /\ ThreshNum <= ThreshDen
+(* Two absolute vote counts, one per side, free of any strict-majority floor:
+   a side settles when its distinct-voter tally reaches the side's count.
+   Each is in 1..V (V = Cardinality(Voters)): a side reaches unanimity at = V,
+   and neither may be 0 — a "majority of zero" would settle nothing (the
+   CorrectedSoleReferee degenerate-referee finding).  The counts are a strict
+   generalisation of the old symmetric fraction-plus-floor strict majority
+   (settlesUnder): set CommitNeed = VoidNeed = floor(V/2)+1 to reproduce it
+   exactly.  They can also express rules settlesUnder (discovery/types.ts)
+   cannot — asymmetric (CommitNeed # VoidNeed), or sub-majority (e.g. 2 over
+   4 voters), which the voting-rules sweep needs.  NO strict-majority floor
+   is ASSUMEd. *)
+ASSUME CommitNeed \in 1..Cardinality(Voters)
+ASSUME VoidNeed   \in 1..Cardinality(Voters)
 
 ASSUME TimeLimit \in Nat
 ASSUME Expire \in Nat
@@ -155,15 +162,22 @@ vars == <<held, decision, net, now, down, edge>>
 (*   2. void majority -> void, even on an incomplete promise set (:689)     *)
 (*   3. promise set complete /\ commit majority -> commit        (:713-717) *)
 (*   4. else pending.                                                       *)
-(* Majority math is settlesUnder (discovery/types.ts :182-184).             *)
+(* The settle test is a count threshold, SettlesCommit/SettlesVoid: a side  *)
+(* settles when its distinct-voter tally reaches the side's absolute count   *)
+(* (CommitNeed / VoidNeed).  Symmetric counts (= floor(V/2)+1) reproduce the *)
+(* old settlesUnder strict majority (discovery/types.ts :182-184) exactly.   *)
+(* Under asymmetry (CommitNeed # VoidNeed) a held set could satisfy BOTH     *)
+(* sides at once (only when the rule fails to keep them disjoint); both      *)
+(* classifiers check void FIRST, so such a node locks void — a modelling     *)
+(* choice, not a protocol claim.  A split between two NODES (Atomicity), not *)
+(* which branch one node takes, is what a bad rule is caught by.             *)
 (* Under equivocation = "neither" a voter holding both C and NC is counted  *)
 (* in NEITHER tally, but its weight STAYS in the total (:685-691, :714):    *)
 (* set-difference on the counts, Cardinality(Voters) unchanged.             *)
 --------------------------------------------------------------------------------
 
-Settles(count) ==
-    /\ count * 2 > Cardinality(Voters)
-    /\ count * ThreshDen >= ThreshNum * Cardinality(Voters)
+SettlesCommit(count) == count >= CommitNeed
+SettlesVoid(count)   == count >= VoidNeed
 
 Cset(H)  == { s.signer : s \in { x \in H : x.face = "C"  /\ x.signer \in Voters } }
 NCset(H) == { s.signer : s \in { x \in H : x.face = "NC" /\ x.signer \in Voters } }
@@ -174,9 +188,9 @@ VoidCount(H)   == Cardinality(NCset(H) \ Equiv(H))
 PromiseComplete(H) == \A p \in Participants : Sig(p, "P") \in H
 
 ClassifyCurrent(H) ==
-    IF \E s \in H : s.face = "NP"                      THEN "void"
-    ELSE IF Settles(VoidCount(H))                      THEN "void"
-    ELSE IF PromiseComplete(H) /\ Settles(CommitCount(H)) THEN "commit"
+    IF \E s \in H : s.face = "NP"                              THEN "void"
+    ELSE IF SettlesVoid(VoidCount(H))                          THEN "void"
+    ELSE IF PromiseComplete(H) /\ SettlesCommit(CommitCount(H)) THEN "commit"
     ELSE "pending"
 
 (* The CORRECTED rule (lift-model R20/R23/R24; tallynet design.md principle 3
@@ -184,8 +198,8 @@ ClassifyCurrent(H) ==
    is grounds for the VOTERS to cancel (see RefuseVote), never a node-level
    settlement by itself; settlement is only by a deciding majority. *)
 ClassifyCorrected(H) ==
-    IF Settles(VoidCount(H))                              THEN "void"
-    ELSE IF PromiseComplete(H) /\ Settles(CommitCount(H)) THEN "commit"
+    IF SettlesVoid(VoidCount(H))                              THEN "void"
+    ELSE IF PromiseComplete(H) /\ SettlesCommit(CommitCount(H)) THEN "commit"
     ELSE "pending"
 
 Classify(H) == IF RefusalRule = "current" THEN ClassifyCurrent(H)
@@ -411,16 +425,16 @@ EdgeAtomicity ==
         (n \in Honest /\ edge[e] # "pending" /\ decision[n] # "pending") => edge[e] = decision[n]
 
 (* R20/R24 and design.md "the voter model": settlement only by a deciding
-   majority.  A void lock is legitimate only if a void majority of distinct
+   count of votes.  A void lock is legitimate only if VoidNeed distinct
    voters cast NC.  Counted over NCset (voters that signed NC), NOT
    NCset \ Equiv, so a later-arriving equivocating C that moves a voter into
    Equiv (lowering the live "neither" VoidCount) cannot retroactively
-   invalidate a decision that WAS a void majority when it locked (NCset only
-   grows; Settles is upward-closed, and
-   Settles(VoidCount) => Settles(Cardinality(NCset))).  Under the current rule
-   a node voids via the any-NP clause with NCset = {} -> Settles(0) = FALSE
-   -> violated. *)
+   invalidate a decision that WAS a deciding void count when it locked (NCset
+   only grows; SettlesVoid is upward-closed, and
+   SettlesVoid(VoidCount) => SettlesVoid(Cardinality(NCset))).  Under the
+   current rule a node voids via the any-NP clause with NCset = {} ->
+   SettlesVoid(0) = FALSE (VoidNeed >= 1) -> violated. *)
 VoidSafety ==
-    \A n \in Honest : decision[n] = "void" => Settles(Cardinality(NCset(held[n])))
+    \A n \in Honest : decision[n] = "void" => SettlesVoid(Cardinality(NCset(held[n])))
 
 ================================================================================

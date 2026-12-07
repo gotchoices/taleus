@@ -31,8 +31,8 @@ PolylinesValue == {}
 VotersValue    == {A, B, C}
 ByzantineValue == {}
 CrashedValue   == {}
-ThreshNumValue == 1
-ThreshDenValue == 2
+CommitNeedValue == 2
+VoidNeedValue   == 2
 TimeLimitValue == 1
 ExpireValue    == 1
 AllowLossValue == TRUE
@@ -54,7 +54,7 @@ NetGCValue == TRUE             \* sound message GC (see Settlement.tla GCed)
 
 (* Sound exploration frontier — same argument as CorrectedRefusalSplit.tla;
    Drop only shrinks net and is irrelevant to it: once every honest node has
-   decided, decision and edge are frozen, held only grows, and Settles is
+   decided, decision and edge are frozen, held only grows, and SettlesVoid is
    upward-closed, so none of the four checked invariants can newly fail in a
    pruned suffix. *)
 ExploreFrontier == \E n \in Honest : decision[n] = "pending"

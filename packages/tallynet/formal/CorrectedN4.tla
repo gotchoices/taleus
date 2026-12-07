@@ -31,8 +31,8 @@ PolylinesValue == {}
 VotersValue    == {A, B, C, D}
 ByzantineValue == {C}
 CrashedValue   == {}
-ThreshNumValue == 1
-ThreshDenValue == 2
+CommitNeedValue == 3
+VoidNeedValue   == 3
 TimeLimitValue == 0
 ExpireValue    == 1
 AllowLossValue == FALSE
@@ -46,7 +46,7 @@ ASSUME TallyEdges = { {A, B}, {B, C}, {C, D}, {D, A} }
 
 (* Sound exploration frontier — same argument as CorrectedRefusalSplit.tla:
    once every honest node has decided, decision and edge are frozen, held
-   only grows, and Settles is upward-closed, so none of the four checked
+   only grows, and SettlesVoid is upward-closed, so none of the four checked
    invariants can newly fail in a pruned suffix. *)
 ExploreFrontier == \E n \in Honest : decision[n] = "pending"
 

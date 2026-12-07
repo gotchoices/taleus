@@ -9,12 +9,13 @@
 (* no crashes, no message loss, no honest refusal, deadline beyond the     *)
 (* tick horizon.  RefusalRule = "corrected".                               *)
 (*                                                                         *)
-(* The degenerate-majority edge: with Cardinality(Voters) = 1,             *)
-(* Settles(count) is count*2 > 1 /\ count >= 1/2 — i.e. exactly count >= 1.*)
-(* The referee's lone C commits and its lone NC voids; there is no         *)
-(* "majority of zero" (Settles(0) is FALSE).  An honest referee signs at   *)
-(* most one vote face, so commit and void majorities can never coexist —   *)
-(* Atomicity is expected to hold with a single decision-maker.             *)
+(* The degenerate-majority edge: with Cardinality(Voters) = 1 the counts   *)
+(* are CommitNeed = VoidNeed = 1, so SettlesCommit(count) and              *)
+(* SettlesVoid(count) are both count >= 1.  The referee's lone C commits   *)
+(* and its lone NC voids; there is no "majority of zero" (SettlesVoid(0)   *)
+(* is FALSE since VoidNeed >= 1).  An honest referee signs at most one     *)
+(* vote face, so commit and void can never coexist — Atomicity is expected *)
+(* to hold with a single decision-maker.                                   *)
 (*                                                                         *)
 (* Expected outcome: NO violation, exhaustive (see README.md § Findings).  *)
 (***************************************************************************)
@@ -28,8 +29,8 @@ PolylinesValue == {}
 VotersValue    == {R}
 ByzantineValue == {C}
 CrashedValue   == {}
-ThreshNumValue == 1
-ThreshDenValue == 2
+CommitNeedValue == 1
+VoidNeedValue   == 1
 TimeLimitValue == 0
 ExpireValue    == 1
 AllowLossValue == FALSE
@@ -40,7 +41,7 @@ NetGCValue == TRUE             \* sound message GC (see Settlement.tla GCed)
 
 (* Sound exploration frontier — same argument as CorrectedRefusalSplit.tla:
    once every honest node has decided, decision and edge are frozen, held
-   only grows, and Settles is upward-closed, so none of the four checked
+   only grows, and SettlesVoid is upward-closed, so none of the four checked
    invariants can newly fail in a pruned suffix. *)
 ExploreFrontier == \E n \in Honest : decision[n] = "pending"
 

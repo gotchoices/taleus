@@ -34,8 +34,8 @@ PolylinesValue == {}
 VotersValue    == {A, B, C}
 ByzantineValue == {}
 CrashedValue   == {B}
-ThreshNumValue == 1
-ThreshDenValue == 2
+CommitNeedValue == 2
+VoidNeedValue   == 2
 TimeLimitValue == 1
 ExpireValue    == 1
 AllowLossValue == FALSE
@@ -50,7 +50,7 @@ NetGCValue == TRUE             \* sound message GC (see Settlement.tla GCed)
    suffix decision and edge are frozen exactly as in the
    CorrectedRefusalSplit.tla argument: Finalize has no enabled honest-up-
    pending target, further Crash steps only grow down, held only grows
-   (Deliver to up nodes), and Settles is upward-closed — none of the four
+   (Deliver to up nodes), and SettlesVoid is upward-closed — none of the four
    checked invariants can newly fail.  TLC still invariant-checks every
    generated state including the frontier itself. *)
 ExploreFrontier == \E n \in Honest \ down : decision[n] = "pending"
