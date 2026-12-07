@@ -115,7 +115,6 @@ MsgEdges == CycleEdges \cup PolyEdges \cup PolyClosing
    polyline CLOSING link is a payee->payer message path, not a tally, so it
    is excluded.  Unordered pairs: the tally is one record, not two ends. *)
 TallyEdges == { {d[1], d[2]} : d \in (CycleEdges \cup PolyEdges) }
-IncidentEdges(n) == { e \in TallyEdges : n \in e }
 
 Peers(n) == { m \in Nodes \ {n} :
                 \/ <<n, m>> \in MsgEdges
