@@ -41,6 +41,17 @@ RefusalRuleValue == "corrected"
 AllowHonestRefuseValue == FALSE
 NetGCValue == TRUE             \* sound message GC (see Settlement.tla GCed)
 
+(* NetGC soundness survives Drop (this is the first config to combine them —
+   the 13.21 review parked this as a tripwire).  GCed only removes messages
+   whose sigs the target already holds, so delivering or GC-dropping one is a
+   held-no-op under union-merge; Drop is an independent action that removes an
+   arbitrary message.  Neither depends on the other: GC's claim — the reachable
+   projection of <<held, decision, edge, now, down>> (everything the invariants
+   read) is identical with GC on or off — holds action-for-action in the world
+   with Drop enabled too, since a redundant message is a no-op whether it is
+   later delivered, GC-collected or Dropped.  So NetGC + Drop is sound for the
+   four checked invariants. *)
+
 (* Sound exploration frontier — same argument as CorrectedRefusalSplit.tla;
    Drop only shrinks net and is irrelevant to it: once every honest node has
    decided, decision and edge are frozen, held only grows, and Settles is
