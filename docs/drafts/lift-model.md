@@ -87,9 +87,11 @@ cause. This is the informal statement the lift formal model (TLA+) checks.
 
 ### Promise and commit
 
-- A lift proposal carries a reference to a lift contract, an expiration time, the originator's promise
-  signature, and optionally additional third-party voters.
-- The lift contract should specify the voting rules, the parties' rights, and so on.
+- A lift proposal carries its terms: the voter set, the voting rules, the expiration time, and a reference to a
+  lift contract, along with the originator's promise signature. Participants may nominate voters as the route
+  forms.
+- There are no global lift rules. Each participant judges the proposal's terms before promising, and its promise
+  is its acceptance of them. A lift contract may supply default terms and state the parties' rights.
 - In the first phase, each **participant** signs a promise if and when it agrees to proceed.
 - A participant's refusal is grounds for the voters to void: an honest voter that holds a refusal, and has not
   yet seen the complete promise set, votes to void. As with every outcome, the lift is decided only by a deciding
@@ -112,16 +114,27 @@ cause. This is the informal statement the lift formal model (TLA+) checks.
 
 ### Spreading the result
 
-- Next to that party are (generally) two others whose tallies receive committed chits as a result: one a
-  **receiver**, one a **grantor**.
-- The receiver has no hard incentive to do anything more but, as a team player, may pass the signature block on,
-  making good its own pledge to the next party in the chain.
-- The grantor is more interesting. It has already granted value through the first good chit, and the only way to
-  be made whole is to pass the signature block to the next party in the chain, which makes good the value it is
-  owed.
-- So the economic incentives run in one direction around the circuit: each party that has granted value needs to
-  act to be made whole. Every party wants the lift to complete, and so has reason to keep querying its neighbors,
-  the reachable lift participants, or the voters until it obtains the ratifying (or voiding) signatures.
+The signature block proves itself, so a party can use it no matter who delivered it. It can reach a party in
+three ways, which differ in how far they can be relied on:
+
+- **Bound to propagate (self-interest).** Each party has an interest in recording the commit on the tally where
+  it receives value. Since the partners share the tally, recording it there discloses the signature block to that
+  partner. That partner has now given value on that tally, so it has the same interest in recording on its own
+  receiving tally. The result therefore propagates one direction around the chain, from each party to the partner
+  that gave it value, as each acts for its own good.
+- **Obliged to answer (role).** An honest third-party voter answers anyone on the lift who asks for the outcome;
+  its reputation depends on it.
+- **May answer (courtesy).** A cooperative neighbor or other participant may answer a request. A neighbor acting
+  in its own interest will usually have recorded the result already, where their shared tally shows it.
+- A party that has given value wants the lift to complete, so it has reason to keep asking its neighbors, the
+  reachable participants and the voters until it obtains the deciding signatures.
+- In a circular lift, the self-interested path runs all the way around, so with the circuit intact every party
+  obtains the signatures. A linear lift closes the same loop through the communication between its two
+  endpoints. A party that goes silent breaks the circuit: the parties beyond it in that direction lose nothing
+  but stay pending, unless a voter or a contact point reaches them.
+- A participant may publish a reachable address (a **contact point**) in the lift proposal, committing to act as
+  a cooperative neighbor for anyone on the lift who asks. Before promising, a participant may judge a proposal
+  partly by these sources: its voters, its contact points, and the length of the chain.
 
 ## Rules for harm
 
