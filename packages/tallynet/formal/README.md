@@ -35,6 +35,24 @@ refusal never flips a locked decision.
   - `CorrectedRefusalSplit` — corrected rule, no honest refusal (must pass).
   - `CurrentHonestRefuse` — current rule, honest refusal on (report what trips).
   - `CorrectedHonestRefuse` — corrected rule, honest refusal on (must pass).
+
+  The 13.22 **breadth sweep** adds six corrected-rule configs that vary the topology, the
+  voter mix and the fault instead (all threshold `1/2`, all checking the same four
+  invariants; see § Findings → *13.22 breadth sweep*):
+  - `CorrectedSoleReferee` — ring `A–B–C`, `Voters = {R}`: one non-participant referee (V=1).
+  - `CorrectedMixedVoters` — ring `A–B–C`, `Voters = {A, R}`: participant-voter + referee (V=2).
+  - `CorrectedThreeReferees` — ring `A–B–C`, `Voters = {R1,R2,R3}`: three interchangeable
+    referees (V=3), with `SYMMETRY Permutations({R1,R2,R3})` — the one sound symmetry set here.
+  - `CorrectedN4` — ring `A–B–C–D`, all four participants vote (V=4).
+  - `CorrectedCrash` — ring `A–B–C`, no byzantine node; `B` may crash at any point; deadline
+    voting live (`TimeLimit = Expire = 1`).
+  - `CorrectedLoss` — ring `A–B–C`, no byzantine node; any in-flight message may drop
+    (`AllowLoss`); deadline voting live.
+
+  Each breadth config also defines `Probe*` operators: deliberately FALSE "invariants" whose
+  violation trace, checked from a scratch `.cfg` in `-simulate` mode, *witnesses* that an
+  outcome is really reachable (vacuity check — a config in which nothing settles would pass
+  the four invariants for the wrong reason). They are not referenced by the committed `.cfg`s.
 - `bin/tlc`, `bin/sany` — wrappers over `tla2tools.jar`. Set `TLA2TOOLS=/path/to/tla2tools.jar`
   or place the jar at `~/bin/tla2tools.jar`
   ([download](https://github.com/tlaplus/tlaplus/releases)). Dev-only; not wired into
@@ -54,7 +72,12 @@ Run (one command per config, from this directory):
 The two corrected (must-pass, exhaustive) runs are long; for them prefer more workers, a bigger
 heap and periodic checkpoints, e.g.
 `java -Xmx5g -cp ~/bin/tla2tools.jar tlc2.TLC -workers 8 -deadlock -checkpoint 3 <Config>.tla`
-(resume an interrupted run with `-recover states/<id>`).
+(resume an interrupted run with `-recover states/<id>`). The same goes for every 13.22 breadth
+config (`CorrectedSoleReferee`, `CorrectedMixedVoters`, `CorrectedThreeReferees`,
+`CorrectedN4`, `CorrectedCrash`, `CorrectedLoss`) — each adds a node, an action or a clock
+tick over `CorrectedRefusalSplit` and is strictly larger than its 184.7 M distinct states, so
+an exhaustive finish is a multi-hour batch job; use a **local-disk** `-metadir` and
+`-fpmem 0.5` (see the `CorrectedHonestRefuse` finding for why).
 
 ## Findings
 
@@ -195,16 +218,103 @@ same setup.
 Bearing: same ids as `CorrectedRefusalSplit` (C8/C5, R20/R21/R24); R21's honest refusal and the
 originator abort are exercised under the corrected rule with a byzantine equivocator in play.
 
+### 13.22 breadth sweep — corrected rule across sizes, voter mixes and faults: NO VIOLATION (all bounded)
+
+Six configs vary what the four corrected-rule configs above hold fixed. All use
+`RefusalRule = "corrected"`, threshold `1/2` strict majority, `NetGC = TRUE`, the
+`ExploreFrontier` constraint (crash-refined in `CorrectedCrash` — see its module comment), and
+check all four invariants `TypeInvariant`, `Atomicity`, `EdgeAtomicity`, `VoidSafety`.
+**None found any violation.** None ran to exhaustion: each config's state space is strictly
+larger than `CorrectedRefusalSplit`'s 184.7 M distinct (≈ 2.3 h), so — as with
+`CorrectedHonestRefuse` — the exhaustive finishes are multi-hour batch jobs deferred
+out-of-band, and every result below is **bounded**: a breadth-first chunk (TLC 2026.12.03,
+8 workers, 4 GB heap, `-fpmem 0.5`, local-disk `-metadir`, `-checkpoint 5`, stopped clean at
+~8.5 min) plus a random-trace pass (`-simulate`, trace depth cap 100, 8 workers, ~3–4 min)
+checking the same four invariants. Depth context: every violation the *current* rule exhibits
+on this family is shallow (`VoidSafety` at depth 4, `Atomicity` at depth 14 on N = 3), and
+each BFS chunk cleared frontier depth 12–19 while the simulations sampled on past depth 60.
+
+| Config | Route / V | Fault | BFS chunk: generated / distinct / frontier depth | Simulate: states / traces |
+|---|---|---|---|---|
+| `CorrectedSoleReferee` | N=3, V=1 (referee) | byz `C` | 174,686,149 / 34,209,342 / 15 | 41.2 M / 297,985 |
+| `CorrectedMixedVoters` | N=3, V=2 (A + referee) | byz `C` | 167,428,326 / 35,465,622 / 15 | 26.6 M / 166,491 |
+| `CorrectedThreeReferees` (SYMMETRY) | N=3, V=3 (referees) | byz `C` | 78,634,199 / 15,859,937 / 13 | 15.6 M / 24,829 (no-symm cfg) |
+| `CorrectedThreeReferees` (no symmetry) | N=3, V=3 (referees) | byz `C` | 161,513,618 / 35,099,024 / 12 | — |
+| `CorrectedN4` | N=4, V=4 (participants) | byz `C` | 148,373,071 / 35,165,079 / 16 | 23.0 M / 155,309 |
+| `CorrectedCrash` | N=3, V=3 (participants) | crash `B`, deadline live | 154,388,456 / 39,019,915 / 19 | 28.1 M / 1,075,566 |
+| `CorrectedLoss` | N=3, V=3 (participants) | drop any msg, deadline live | 194,836,803 / 32,156,408 / 19 | 29.8 M / 433,432 |
+
+Reachability witnesses (each a `Probe*` violation trace found by `-simulate` against a scratch
+`.cfg`, seconds each — so no row above is vacuously safe):
+
+- `CorrectedSoleReferee`: commit AND void both settle participants — the referee really
+  receives the promises over `Peers` and its lone vote really reaches and settles the ring.
+  `Settles(1)` holds and `Settles(0)` does not with V = 1: a single `C` commits, a single `NC`
+  voids, no "majority of zero" (the degenerate-majority check). Bears on C6/C7 (one voter is a
+  single point of trust) — reported, not judged.
+- `CorrectedMixedVoters`: commit, void AND a mixed 1-commit/1-void vote state are all
+  reachable; with V = 2 a strict majority is unanimity, and the 1–1 split settles neither
+  (stays pending) — present in the checked graph with no invariant violation, i.e. a stall,
+  not a split.
+- `CorrectedThreeReferees`: commit and void both reachable — the byzantine *participant*
+  equivocates `P`/`NP` but holds no vote, and the referees settle the ring purely on pushed
+  promise evidence (the containment-relevant shape for 13.3).
+- `CorrectedN4`: commit and void both reachable on the four-party ring. The module `ASSUME`
+  pins `TallyEdges = {{A,B},{B,C},{C,D},{D,A}}` (ring closes `D→A`); TLC evaluates it at
+  startup, so the runs above also prove the enumeration and `EdgeAtomicity` ranges over all
+  four edges.
+- `CorrectedCrash`: commit reachable; void-with-`B`-down reachable (crash before promising
+  strands no one — the surviving voters deadline-vote `NC` and settle void); and a
+  crashed-after-locking state reachable (`B` down with its decision set) — invariants hold
+  across all three, so no crash timing produces a commit/void split.
+- `CorrectedLoss`: commit and void both reachable with `Drop` enabled — loss only adds
+  pending end states (starvation), never a split, and a locked decision never flips
+  (`Finalize` writes from `"pending"` only; `EdgeAtomicity`/`VoidSafety` clean throughout).
+  The matrix row has no byzantine node, so no `NP` exists to lose; a supplementary
+  simulate-only pass on the same module with `Byzantine = {C}` substituted (scratch `.cfg`)
+  checked the four invariants over 35.5 M states / 411,852 traces with loss + equivocation —
+  no violation, so a dropped `NP` or vote also never flipped a locked decision there.
+  Loss+byzantine has **no committed exhaustive config** (state explosion with no added safety
+  coverage — the equivocation case is `CorrectedRefusalSplit`'s subject); noted as a gap.
+
+**Symmetry reduction** (`CorrectedThreeReferees`): with `SYMMETRY Permutations({R1,R2,R3})`
+TLC reached the depth-12 frontier with 2,175,854 distinct states; without, 13,826,987 —
+≈ 6.3×, essentially the theoretical 3! = 6. Canonicalisation roughly halves raw throughput
+(9.6 M vs 20 M states generated/min), so the net win at equal wall time is ≈ 2.2× distinct
+states and one extra frontier level (13 vs 12). Verdicts agree (no violation) in both runs,
+consistent with the referees being genuinely interchangeable; the exhaustive
+same-verdict comparison is deferred with the runs themselves. Symmetry stays **referee-only**:
+the ring is ordered and the byzantine node distinguished (participant symmetry is unsound —
+13.1 finding).
+
+**Deferred**: the six exhaustive finishes, out-of-band — rerun fresh per config, e.g.
+`java -XX:+UseParallelGC -Xmx5g -cp ~/bin/tla2tools.jar tlc2.TLC -workers 8 -deadlock
+-checkpoint 10 -fpmem 0.5 -metadir /tmp/tlc-<config> <Config>.tla` (local-disk `-metadir`;
+plausibly 3–10 h each, going by `CorrectedRefusalSplit`/`CorrectedHonestRefuse`). The 13.1
+tripwire (`Push` sends whole-`held` snapshots, so message variety grows with node count) is
+confirmed as the driver: adding even one node (a referee or `D`) or one clock tick puts every
+breadth config past agent-interactive size.
+
+Bearing on `docs/lift-model.md` (within the stated bounds): **C8** — `Atomicity` checked,
+N ≤ 4, V ∈ {1,2,3,4}, participant/referee/mixed voter sets, under equivocation, crash and
+loss; **C5** — `EdgeAtomicity` checked, N ≤ 4 (all four N = 4 ring edges enumerated by
+`ASSUME`); **R20/R24** and design.md "the voter model" — `VoidSafety` checked, N ≤ 4: every
+void lock carries an `NC` majority in every run, including the V = 1 degenerate case
+(`Settles(0)` false) and deadline voids under crash/loss; **C6/C7** — the V = 1 row is the
+single-point-of-trust shape, reported above; **C11** — `CorrectedCrash`/`CorrectedLoss` keep
+`Vote` un-clock-guarded alongside live `DeadlineVote`, the bounded-skew window, with no split.
+
 ## Notes for extension
 
-Mechanisms already present but quiescent in the checked config: referee (non-participant)
-voters (`Voters \ Participants`, reachable to/from every node), linear routes (`Polylines`,
-whose closing link is a payee→payer message path, not a tally), crashed nodes (`Crashed` /
-`Crash(n)`), message loss (`AllowLoss` / `Drop`), deadline voids (`Expire` / `DeadlineVote`),
-byzantine vote equivocation (`AllowVoteEquiv` / `ByzVoteEquivocate` — with it enabled the same
-config still violates Atomicity, via a hybrid witness whose commit majority includes the
-equivocator's own `C`; 12.7 M states, 53 s).
+Mechanisms exercised somewhere above: referee (non-participant) voters
+(`CorrectedSoleReferee`/`CorrectedMixedVoters`/`CorrectedThreeReferees`), crashed nodes
+(`CorrectedCrash`), message loss (`CorrectedLoss`), deadline voids (live in the crash and loss
+configs). Still quiescent everywhere: linear routes (`Polylines`, whose closing link is a
+payee→payer message path, not a tally) and byzantine vote equivocation (`AllowVoteEquiv` /
+`ByzVoteEquivocate` — with it enabled the current-rule config still violates Atomicity, via a
+hybrid witness whose commit majority includes the equivocator's own `C`; 12.7 M states, 53 s).
+Exotic thresholds (`ThreshNum/ThreshDen` ≠ 1/2) are 13.4's subject.
 
 Do **not** add TLC symmetry sets over `Participants`: the route ring is ordered and the
-byzantine node is distinguished — a symmetry declaration here would be unsound. (Symmetry over
-interchangeable referees is a later optimisation.)
+byzantine node is distinguished — a symmetry declaration here would be unsound. Symmetry over
+interchangeable referees is sound and measured (`CorrectedThreeReferees`, § Findings).
