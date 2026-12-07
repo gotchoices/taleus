@@ -35,3 +35,7 @@ A is the simulator scaling up; B is closer to a public testnet. Decide which (or
 
 When a question needs a single network larger than a 32 GB machine can hold after the memory work, or when a
 community testnet is wanted.
+
+Evidence so far (2026-12-07): the 500 × 365 showcase was CPU-bound, not memory-bound. It ran on one core of twelve and
+had not finished day 1 after 3.5 h. `feat-tallysim-scale-extrapolation` sizes the gap first. Even within one machine,
+direction A (partitions as worker threads) would use the idle cores.
