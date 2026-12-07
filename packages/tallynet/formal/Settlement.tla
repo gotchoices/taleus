@@ -206,6 +206,12 @@ ClassifyCorrected(H) ==
 Classify(H) == IF RefusalRule = "current" THEN ClassifyCurrent(H)
                                           ELSE ClassifyCorrected(H)
 
+(* Delivery observer (13.47): n holds a deciding signature block — enough to
+   settle on its own (docs/lift-model.md R26: the block proves itself, usable
+   no matter who delivered it).  Read by the SettlementDelivery configs; no
+   existing config references it, and it gates nothing. *)
+HoldsOutcome(n) == Classify(held[n]) \in {"commit", "void"}
+
 --------------------------------------------------------------------------------
 
 (* Whether node n has already signed a face of the promise / vote phase. *)
