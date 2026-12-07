@@ -22,12 +22,15 @@
 (* Structure (Cycles/Polylines constants and their ASSUMEs) borrowed from  *)
 (* MyCHIPs DSR phase-1 Lifts.tla (:37-46); nothing else is ported.         *)
 (*                                                                         *)
-(* This module checks the CURRENT rule only.  Follow-up work introduces a  *)
-(* RefusalRule constant selecting a corrected classifier (13.2),           *)
-(* liveness/fairness and containment (13.3), and voter-rule sweeps (13.4). *)
-(* The mechanisms those need — referee (non-participant) voters, crashed   *)
-(* nodes, message loss, deadline voting — exist here even though the       *)
-(* first checked configuration keeps them quiescent.                       *)
+(* The RefusalRule constant selects which classifier the actions use:      *)
+(* "current" is ClassifyCurrent (the code as it runs today, any-NP->void   *)
+(* checked first); "corrected" is ClassifyCorrected (lift-model R20/R23/   *)
+(* R24: a refusal is grounds for voters to cancel, settlement only by a    *)
+(* deciding majority).  Follow-up work adds liveness/fairness and          *)
+(* containment (13.3) and voter-rule sweeps (13.4).  The mechanisms those  *)
+(* need — referee (non-participant) voters, crashed nodes, message loss,   *)
+(* deadline voting — exist here even where a checked configuration keeps   *)
+(* them quiescent.                                                         *)
 (***************************************************************************)
 
 EXTENDS Integers, Sequences, FiniteSets, Bags, TLC
@@ -45,7 +48,11 @@ CONSTANTS
     TimeLimit,  \* global tick horizon
     Expire,     \* the deadline tick: at/after it un-voted voters may vote NC
     AllowLoss,  \* TRUE enables the message-drop action
-    AllowVoteEquiv \* TRUE enables byzantine VOTE equivocation (C and NC)
+    AllowVoteEquiv, \* TRUE enables byzantine VOTE equivocation (C and NC)
+    RefusalRule,    \* "current" | "corrected": which classifier actions use
+    AllowHonestRefuse, \* TRUE enables the HonestRefuse action (R21 / abort)
+    NetGC           \* TRUE drops in-flight messages made redundant by a
+                    \* delivery (a state-space optimisation; see Deliver)
 
 NextIndexIn(i, ring) == (i % Len(ring)) + 1
 
@@ -88,6 +95,9 @@ ASSUME TimeLimit \in Nat
 ASSUME Expire \in Nat
 ASSUME AllowLoss \in BOOLEAN
 ASSUME AllowVoteEquiv \in BOOLEAN
+ASSUME RefusalRule \in {"current", "corrected"}
+ASSUME AllowHonestRefuse \in BOOLEAN
+ASSUME NetGC \in BOOLEAN
 
 --------------------------------------------------------------------------------
 
@@ -99,6 +109,13 @@ CycleEdges == UNION { { <<c[i], c[NextIndexIn(i, c)]>> : i \in DOMAIN c } : c \i
 PolyEdges  == UNION { { <<p[i], p[i + 1]>> : i \in 1..(Len(p) - 1) } : p \in Polylines }
 PolyClosing == { <<p[Len(p)], p[1]>> : p \in Polylines }
 MsgEdges == CycleEdges \cup PolyEdges \cup PolyClosing
+
+(* The TALLY edges: route adjacencies that are real tallies — one shared
+   record either partner may finalise (tallynet design.md principle 3).  The
+   polyline CLOSING link is a payee->payer message path, not a tally, so it
+   is excluded.  Unordered pairs: the tally is one record, not two ends. *)
+TallyEdges == { {d[1], d[2]} : d \in (CycleEdges \cup PolyEdges) }
+IncidentEdges(n) == { e \in TallyEdges : n \in e }
 
 Peers(n) == { m \in Nodes \ {n} :
                 \/ <<n, m>> \in MsgEdges
@@ -122,14 +139,19 @@ VARIABLES
     net,      \* bag of in-flight messages [to: Nodes, sigs: SUBSET Signature];
               \* nondeterministic delivery gives reorder/delay for free
     now,      \* discrete global clock, 0..TimeLimit
-    down      \* the subset of Crashed that has actually crashed
+    down,     \* the subset of Crashed that has actually crashed
+    edge      \* [TallyEdges -> {"pending","commit","void"}]: each shared
+              \* tally record, settled ONCE by whichever endpoint finalises
+              \* first.  A pure observer: written only in Finalize, gates
+              \* no action.
 
-vars == <<held, decision, net, now, down>>
+vars == <<held, decision, net, now, down, edge>>
 
 --------------------------------------------------------------------------------
-(* The settlement classifier — ONE named operator, the swap point for the   *)
-(* corrected rule in follow-up work.  Mirrors getRecordState's TERMINAL     *)
-(* outcomes in its exact order (the ordering is load-bearing):              *)
+(* The settlement classifiers.  Actions go through the Classify indirection *)
+(* (selected by RefusalRule); ClassifyCurrent is the under-test reference.  *)
+(* ClassifyCurrent mirrors getRecordState's TERMINAL outcomes in its exact  *)
+(* order (the ordering is load-bearing):                                    *)
 (*   1. any NP among the promises -> void, checked first        (:657-659)  *)
 (*   2. void majority -> void, even on an incomplete promise set (:689)     *)
 (*   3. promise set complete /\ commit majority -> commit        (:713-717) *)
@@ -158,6 +180,18 @@ ClassifyCurrent(H) ==
     ELSE IF PromiseComplete(H) /\ Settles(CommitCount(H)) THEN "commit"
     ELSE "pending"
 
+(* The CORRECTED rule (lift-model R20/R23/R24; tallynet design.md principle 3
+   and "the voter model"): ClassifyCurrent minus the any-NP clause.  A refusal
+   is grounds for the VOTERS to cancel (see RefuseVote), never a node-level
+   settlement by itself; settlement is only by a deciding majority. *)
+ClassifyCorrected(H) ==
+    IF Settles(VoidCount(H))                              THEN "void"
+    ELSE IF PromiseComplete(H) /\ Settles(CommitCount(H)) THEN "commit"
+    ELSE "pending"
+
+Classify(H) == IF RefusalRule = "current" THEN ClassifyCurrent(H)
+                                          ELSE ClassifyCorrected(H)
+
 --------------------------------------------------------------------------------
 
 (* Whether node n has already signed a face of the promise / vote phase. *)
@@ -170,6 +204,7 @@ Init ==
     /\ net = EmptyBag
     /\ now = 0
     /\ down = {}
+    /\ edge = [e \in TallyEdges |-> "pending"]
 
 (* An honest participant signs its promise (at most one promise face ever). *)
 Promise(p) ==
@@ -177,7 +212,21 @@ Promise(p) ==
     /\ p \notin down
     /\ ~HasPromiseFace(p)
     /\ held' = [held EXCEPT ![p] = @ \cup {Sig(p, "P")}]
-    /\ UNCHANGED <<decision, net, now, down>>
+    /\ UNCHANGED <<decision, net, now, down, edge>>
+
+(* An honest participant may REFUSE instead of promising — lift-model R21
+   ("a participant may refuse at any time before it promises").  This is
+   also the originator's abort (design.md: abort signs the originator's NP
+   only on a record it seeded without having promised) — the model does not
+   single out the originator; signing NP before any P IS the abort.  Like
+   Promise it only mutates held and relies on Push to propagate. *)
+HonestRefuse(p) ==
+    /\ AllowHonestRefuse
+    /\ p \in Participants \ Byzantine
+    /\ p \notin down
+    /\ ~HasPromiseFace(p)                 \* at most one promise face ever
+    /\ held' = [held EXCEPT ![p] = @ \cup {Sig(p, "NP")}]
+    /\ UNCHANGED <<decision, net, now, down, edge>>
 
 (* An honest voter holding the complete promise set, and seeing no settled or
    refused record, votes commit (castCommit's fresh path).  Deliberately NOT
@@ -189,9 +238,9 @@ Vote(v) ==
     /\ v \notin down
     /\ ~HasVoteFace(v)
     /\ PromiseComplete(held[v])
-    /\ ClassifyCurrent(held[v]) = "pending"
+    /\ Classify(held[v]) = "pending"
     /\ held' = [held EXCEPT ![v] = @ \cup {Sig(v, "C")}]
-    /\ UNCHANGED <<decision, net, now, down>>
+    /\ UNCHANGED <<decision, net, now, down, edge>>
 
 (* An honest un-voted voter past its deadline votes void — castCommit's
    expired path, enabled with or without a complete promise set. *)
@@ -200,9 +249,24 @@ DeadlineVote(v) ==
     /\ v \notin down
     /\ ~HasVoteFace(v)
     /\ now >= Expire
-    /\ ClassifyCurrent(held[v]) = "pending"
+    /\ Classify(held[v]) = "pending"
     /\ held' = [held EXCEPT ![v] = @ \cup {Sig(v, "NC")}]
-    /\ UNCHANGED <<decision, net, now, down>>
+    /\ UNCHANGED <<decision, net, now, down, edge>>
+
+(* An honest voter holding a refusal that has NOT yet seen the complete
+   promise set votes void — lift-model R20's honest-voter behaviour.  Enabled
+   under BOTH rules (it is voter behaviour, independent of the node
+   classifier); it is what lets the corrected rule reach a void MAJORITY from
+   refusals, since ClassifyCorrected no longer voids on a lone NP. *)
+RefuseVote(v) ==
+    /\ v \in Voters \ Byzantine
+    /\ v \notin down
+    /\ ~HasVoteFace(v)
+    /\ \E s \in held[v] : s.face = "NP"   \* holds a refusal (only participants sign NP)
+    /\ ~PromiseComplete(held[v])          \* "has not yet seen the complete promise set" (R20)
+    /\ Classify(held[v]) = "pending"
+    /\ held' = [held EXCEPT ![v] = @ \cup {Sig(v, "NC")}]
+    /\ UNCHANGED <<decision, net, now, down, edge>>
 
 (* A byzantine participant signs BOTH promise faces and injects each into
    separate messages, so the two faces travel independently (shape of DSR's
@@ -216,7 +280,7 @@ ByzEquivocate(b) ==
     /\ net' = net (+) SetToBag(
            { [to |-> m, sigs |-> {Sig(b, "P")}]  : m \in Peers(b) } \cup
            { [to |-> m, sigs |-> {Sig(b, "NP")}] : m \in Peers(b) })
-    /\ UNCHANGED <<decision, now, down>>
+    /\ UNCHANGED <<decision, now, down, edge>>
 
 (* A byzantine voter may likewise emit both vote faces — mechanism for the
    voter-rule sweeps in follow-up work, gated off in the refusal-split config
@@ -230,7 +294,7 @@ ByzVoteEquivocate(b) ==
     /\ net' = net (+) SetToBag(
            { [to |-> m, sigs |-> {Sig(b, "C")}]  : m \in Peers(b) } \cup
            { [to |-> m, sigs |-> {Sig(b, "NC")}] : m \in Peers(b) })
-    /\ UNCHANGED <<decision, now, down>>
+    /\ UNCHANGED <<decision, now, down, edge>>
 
 (* Self-interested propagation: a node sends everything it holds to a peer.
    The two guards are sound state-space pruning, not protocol knowledge:
@@ -244,50 +308,71 @@ Push(n) ==
             /\ ~(held[n] \subseteq held[m])
             /\ ~BagIn(msg, net)
             /\ net' = net (+) SetToBag({msg})
-    /\ UNCHANGED <<held, decision, now, down>>
+    /\ UNCHANGED <<held, decision, now, down, edge>>
+
+(* Message GC, gated by NetGC (a state-space optimisation, FALSE by default
+   so a config reproduces 13.1's exact reachable states).  Drops every
+   in-flight message whose sigs the target already holds.  SOUND for the
+   checked invariants: delivering such a message is a held-no-op under
+   union-merge, and its only other effect — blocking an identical re-Push via
+   Push's ~BagIn dedup guard — is vacuous: a Push(n) blocked by that message
+   has msg.sigs = held[n], and redundancy (held[n] \subseteq held[to]) means
+   Push's own ~(held[n] \subseteq held[m]) guard fails anyway.  So the reachable
+   projections of <<held, decision, edge, now, down>> — everything the
+   invariants read — are identical with GC on or off; only the protocol-
+   irrelevant lingering of stale subset messages in net is collapsed. *)
+GCed(b, h) ==
+    LET keep == { m \in BagToSet(b) : ~(m.sigs \subseteq h[m.to]) }
+    IN [m \in keep |-> b[m]]
 
 (* Nondeterministic delivery: any in-flight message, in any order. *)
 Deliver ==
     /\ \E msg \in BagToSet(net) :
         /\ msg.to \notin down
         /\ held' = [held EXCEPT ![msg.to] = @ \cup msg.sigs]
-        /\ net' = net (-) SetToBag({msg})
-    /\ UNCHANGED <<decision, now, down>>
+        /\ net' = IF NetGC THEN GCed(net (-) SetToBag({msg}), held')
+                           ELSE net (-) SetToBag({msg})
+    /\ UNCHANGED <<decision, now, down, edge>>
 
 (* Message loss, gated by AllowLoss. *)
 Drop ==
     /\ AllowLoss
     /\ \E msg \in BagToSet(net) :
         net' = net (-) SetToBag({msg})
-    /\ UNCHANGED <<held, decision, now, down>>
+    /\ UNCHANGED <<held, decision, now, down, edge>>
 
 (* The release lock (releaseOnce :884-905): written once, from pending only —
    first finalisation wins; a later NP reaching held[n] never changes it.
    Restricted to honest nodes: a byzantine node's local "decision" is not a
    protocol output (it can claim anything), and the atomicity property is a
-   claim about what the protocol does to nodes that follow it. *)
+   claim about what the protocol does to nodes that follow it.
+   The edge write is folded in so it is atomic with the node lock: each
+   still-pending incident tally edge takes n's decision — the shared record
+   is settled ONCE, by whichever endpoint finalises first. *)
 Finalize(n) ==
     /\ n \in Honest
     /\ n \notin down
     /\ decision[n] = "pending"
-    /\ ClassifyCurrent(held[n]) \in {"commit", "void"}
-    /\ decision' = [decision EXCEPT ![n] = ClassifyCurrent(held[n])]
+    /\ Classify(held[n]) \in {"commit", "void"}
+    /\ decision' = [decision EXCEPT ![n] = Classify(held[n])]
+    /\ edge' = [e \in TallyEdges |->
+                   IF n \in e /\ edge[e] = "pending" THEN Classify(held[n]) ELSE edge[e]]
     /\ UNCHANGED <<held, net, now, down>>
 
 (* A node from the Crashed set stops forever (mechanism for later configs). *)
 Crash(n) ==
     /\ n \in Crashed \ down
     /\ down' = down \cup {n}
-    /\ UNCHANGED <<held, decision, net, now>>
+    /\ UNCHANGED <<held, decision, net, now, edge>>
 
 Tick ==
     /\ now < TimeLimit
     /\ now' = now + 1
-    /\ UNCHANGED <<held, decision, net, down>>
+    /\ UNCHANGED <<held, decision, net, down, edge>>
 
 Next ==
-    \/ \E p \in Participants : Promise(p)
-    \/ \E v \in Voters : Vote(v) \/ DeadlineVote(v)
+    \/ \E p \in Participants : Promise(p) \/ HonestRefuse(p)
+    \/ \E v \in Voters : Vote(v) \/ DeadlineVote(v) \/ RefuseVote(v)
     \/ \E b \in Byzantine : ByzEquivocate(b) \/ ByzVoteEquivocate(b)
     \/ \E n \in Nodes : Push(n) \/ Finalize(n) \/ Crash(n)
     \/ Deliver
@@ -305,14 +390,38 @@ TypeInvariant ==
     /\ \A msg \in BagToSet(net) : msg \in [to: Nodes, sigs: SUBSET Signature]
     /\ now \in 0..TimeLimit
     /\ down \subseteq Crashed
+    /\ edge \in [TallyEdges -> {"pending", "commit", "void"}]
 
 (* docs/lift-model.md C8 (a lift's outcome is fixed and consistent across the
    whole chain) — the negation of a refusal split (R20's guarantee that a
    participant signing both a promise and a refusal can at worst stall the
    lift, not split it).  Asserted over the LOCKED decision, not over
-   ClassifyCurrent(held): the steady state converges to all-void under the
+   Classify(held): the steady state converges to all-void under the
    "neither" rule — the bug lives in the transient locked-commit state. *)
 Atomicity ==
     ~ \E m, n \in Participants : decision[m] = "commit" /\ decision[n] = "void"
+
+(* C8 at tally-edge granularity + C5 (harm contained to a direct partner's
+   edge).  Once an edge is settled and an endpoint has locked, they agree —
+   the shared record is one value.  Under the current rule's refusal split,
+   edge {A,B} is set by whichever of A/B locks first, and the other endpoint
+   then locks the opposite outcome -> violated.  13.3 (containment) builds on
+   the edge variable. *)
+EdgeAtomicity ==
+    \A e \in TallyEdges : \A n \in e :
+        (n \in Honest /\ edge[e] # "pending" /\ decision[n] # "pending") => edge[e] = decision[n]
+
+(* R20/R24 and design.md "the voter model": settlement only by a deciding
+   majority.  A void lock is legitimate only if a void majority of distinct
+   voters cast NC.  Counted over NCset (voters that signed NC), NOT
+   NCset \ Equiv, so a later-arriving equivocating C that moves a voter into
+   Equiv (lowering the live "neither" VoidCount) cannot retroactively
+   invalidate a decision that WAS a void majority when it locked (NCset only
+   grows; Settles is upward-closed, and
+   Settles(VoidCount) => Settles(Cardinality(NCset))).  Under the current rule
+   a node voids via the any-NP clause with NCset = {} -> Settles(0) = FALSE
+   -> violated. *)
+VoidSafety ==
+    \A n \in Honest : decision[n] = "void" => Settles(Cardinality(NCset(held[n])))
 
 ================================================================================

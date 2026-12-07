@@ -30,5 +30,8 @@ TimeLimitValue == 0
 ExpireValue    == 1
 AllowLossValue == FALSE
 AllowVoteEquivValue == FALSE
+RefusalRuleValue == "current"
+AllowHonestRefuseValue == FALSE
+NetGCValue == FALSE            \* exact 13.1 semantics: no message GC
 
 ==============================================================================
