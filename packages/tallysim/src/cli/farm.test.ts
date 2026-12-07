@@ -118,6 +118,27 @@ describe('runFarmToOutputs (real child processes against dist/cli/sweep.js)', ()
 		expect(existsSync(join(twoDir, 'summary.json'))).toBe(true)
 	})
 
+	it('creates the combine target directory up front when it does not yet exist', async () => {
+		const specA = join(root, 'nested-a.json')
+		writeFileSync(specA, JSON.stringify(tinySweepSpec(2)))
+		const dir = join(root, 'nested')
+		const spec: FarmSpec = {
+			cli: 'sweep',
+			outputs: ['jsonl'],
+			outDir: join(dir, 'out'),
+			jobs: [{ id: 'a', argv: [specA] }],
+			// A combine target whose parent dir (dir/merged) does not exist yet — must be created, not fail late.
+			combine: { jsonl: join(dir, 'merged', 'combined.jsonl') },
+		}
+		const summary = await runFarmToOutputs(spec, {
+			slots: 1,
+			summaryPath: join(dir, 'summary.json'),
+			cliDir: CLI_DIR,
+		})
+		expect(summary.jobCount).toBe(1)
+		expect(readFileSync(join(dir, 'merged', 'combined.jsonl'), 'utf8').length).toBeGreaterThan(0)
+	})
+
 	it('a job-error (bad spec) fails the run and writes no combined artifact', async () => {
 		const dir = join(root, 'bad')
 		mkdirSync(dir, { recursive: true })

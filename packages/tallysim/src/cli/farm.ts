@@ -150,6 +150,9 @@ class LocalWorker implements Worker {
 
 	/** The first declared output path that is missing or empty after a 0-exit run, or `undefined` if all present. */
 	private firstMissingOutput(job: FarmJob): string | undefined {
+		// NOTE: an empty (zero-byte) output counts as a failure — for the batch CLIs it means the child exited 0
+		// without writing any records (a silent failure). A CLI that can legitimately emit an empty artifact would
+		// be misread here; relax to an existence-only check if such a job shape ever appears.
 		for (const ext of this.spec.outputs) {
 			const path = partPath(this.spec.outDir, job.id, ext)
 			if (!isNonEmptyFile(path)) {
@@ -240,6 +243,23 @@ function combineOutputs(spec: FarmSpec, jobIds: string[]): void {
 }
 
 /**
+ * Create the parent directory of each configured combined artifact up front, so a `combine` target in a fresh
+ * nested directory fails immediately — before any job runs — instead of after every job has already finished.
+ * Idempotent (`recursive`); a no-op when the spec has no `combine`.
+ */
+function ensureCombineDirs(spec: FarmSpec): void {
+	if (spec.combine === undefined) {
+		return
+	}
+	for (const ext of ['jsonl', 'csv'] as const) {
+		const target = spec.combine[ext]
+		if (target !== undefined) {
+			mkdirSync(dirname(target), { recursive: true })
+		}
+	}
+}
+
+/**
  * Run the farm described by `spec`: expand the jobs, make `outDir`, build one {@link LocalWorker}, drive
  * {@link runFarm}, and write the {@link FarmSummary} to `options.summaryPath`. Returns the summary on success.
  * On a {@link FarmError} it writes a summary recording the failure, then rethrows — the caller sets the exit code.
@@ -247,6 +267,7 @@ function combineOutputs(spec: FarmSpec, jobIds: string[]): void {
 export async function runFarmToOutputs(spec: FarmSpec, options: FarmRunOptions): Promise<FarmSummary> {
 	const jobs = expandJobs(spec)
 	mkdirSync(spec.outDir, { recursive: true })
+	ensureCombineDirs(spec)
 	const worker = new LocalWorker(options.slots, options.cliDir, spec)
 	const deps: FarmDeps = {
 		combine: (jobIds) => combineOutputs(spec, jobIds),
