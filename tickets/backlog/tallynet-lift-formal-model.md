@@ -4,6 +4,12 @@ files: packages/tallynet/formal/ (new: lift.tla, lift.cfg, README.md), docs/lift
 difficulty: hard
 ----
 
+## Staging
+
+Phase 1 runs as tess tickets 13.1–13.5 (`tickets/plan/`): current-rule model + refusal-split counterexample;
+corrected rule; liveness and containment; voting rules; findings to docs and code tickets. This file stays the
+reference they cite, and holds phase 2 (secession) afterwards.
+
 ## Why
 
 `feat-lift-timeout-release` rests on a claim we have argued but not proven: the only way a lift can break

@@ -9,6 +9,9 @@ the claims made here; how TallyNet implements them is in
 Statements about what a party *does* describe an honest party; nothing can force a remote party to behave so.
 What every party can enforce is validity: which signatures count.
 
+Statements carry ids for citation (by the formal model and elsewhere): **A** assumptions, **R** rules, **C** claims,
+**H** healing (provisional). Ids are stable: a new statement takes a new number; a removed one leaves a gap.
+
 ## Terms
 
 - **Party** — an entity (person, group, corporation) that holds tallies.
@@ -25,147 +28,147 @@ What every party can enforce is validity: which signatures count.
 
 ## General
 
-- The network is built from tallies, each a contract between two parties.
-- A local jurisdiction that enforces private contracts is a bonus, but is not always assumed.
-- Parties that trade regularly and repeatedly are natural tally partners.
-- A party is unwise to open a direct tally with a stranger, or with anyone else it does not trust.
-- Tally partners should benefit mutually from their trading relationship.
-- The natural incentive is to behave honorably, so that beneficial trade can continue.
-- There are no global rules and no global enforcement.
-- Parties are expected to enforce the contract with each other.
-- The primary enforcement is to stop trading with the other party, which removes one of its connections to
+- **A1.** The network is built from tallies, each a contract between two parties.
+- **A2.** A local jurisdiction that enforces private contracts is a bonus, but is not always assumed.
+- **A3.** Parties that trade regularly and repeatedly are natural tally partners.
+- **A4.** A party is unwise to open a direct tally with a stranger, or with anyone else it does not trust.
+- **A5.** Tally partners should benefit mutually from their trading relationship.
+- **A6.** The natural incentive is to behave honorably, so that beneficial trade can continue.
+- **A7.** There are no global rules and no global enforcement.
+- **A8.** Parties are expected to enforce the contract with each other.
+- **A9.** The primary enforcement is to stop trading with the other party, which removes one of its connections to
   the network.
-- Where available, civil or criminal recourse may also apply.
+- **A10.** Where available, civil or criminal recourse may also apply.
 
 ## Tallies
 
-- A tally comprises an agreement between the partners and a ledger.
-- The ledger consists of chits: pledges in some unit of account.
-- A direct chit (from party A to party B on a single tally) is signed cryptographically by the pledging party,
+- **A11.** A tally comprises an agreement between the partners and a ledger.
+- **A12.** The ledger consists of chits: pledges in some unit of account.
+- **A13.** A direct chit (from party A to party B on a single tally) is signed cryptographically by the pledging party,
   as its own deliberate act.
-- A pledge is expected to be satisfied (paid) within its terms (30 days, for example).
-- It can be satisfied by:
+- **A14.** A pledge is expected to be satisfied (paid) within its terms (30 days, for example).
+- **A15.** It can be satisfied by:
   - lifts (preferred);
   - other forms of money (dollars, crypto, etc.);
   - goods or services acceptable to the creditor.
-- Defaults (failures to pay) are expected. They are the error signal that drives the feedback that keeps the
+- **A16.** Defaults (failures to pay) are expected. They are the error signal that drives the feedback that keeps the
   system honest: dishonorable parties become disconnected from the network over time.
-- Honest partners who suffer loss from a default bear the cost of their own decisions, rather than spreading
+- **A17.** Honest partners who suffer loss from a default bear the cost of their own decisions, rather than spreading
   the loss across the whole network.
-- Tally partners can quantify how much they are willing to risk on a given tally: the amount they are willing
+- **A18.** Tally partners can quantify how much they are willing to risk on a given tally: the amount they are willing
   to lose to test the quality of that relationship.
 
 ## Lifts
 
-- A credit lift is an organized, atomic transaction in which chits are executed across a chain of tallies so
+- **R1.** A credit lift is an organized, atomic transaction in which chits are executed across a chain of tallies so
   that value moves from party A to party B.
-- If A and B are the same party (on different tallies), the lift is **circular**, or a **clearing** lift: it moves
+- **R2.** If A and B are the same party (on different tallies), the lift is **circular**, or a **clearing** lift: it moves
   value from one of the party's tallies to another.
-- If A and B are distinct, it is a **linear**, or **payment**, lift: net value moves from one party to another,
+- **R3.** If A and B are distinct, it is a **linear**, or **payment**, lift: net value moves from one party to another,
   presumably in exchange for goods or services.
-- The term "lift" implies that credit flows backward from the direction in which it was originally pledged.
-- A linear lift runs the same protocol as a circular one, minus the final chit back to the originator. In place of
+- **R4.** The term "lift" implies that credit flows backward from the direction in which it was originally pledged.
+- **R5.** A linear lift runs the same protocol as a circular one, minus the final chit back to the originator. In place of
   that tally, the payee's word reaches the payer directly (through a contact point) or back along the route. The
   two endpoints' incentives differ from a relay's: the payee wants the lift to commit, since it is being paid,
   while the payer needs a definite outcome, commit or void, to know whether it has paid.
 
 ### Route search
 
-- The payer is typically the originator, and starts with a breadth-first search of the network.
-- All the originator can do directly is query its own tally partners.
-- Propagating a search is voluntary; no one can enforce how a party responds to a search request. But a party
+- **R6.** The payer is typically the originator, and starts with a breadth-first search of the network.
+- **R7.** All the originator can do directly is query its own tally partners.
+- **R8.** Propagating a search is voluntary; no one can enforce how a party responds to a search request. But a party
   has an interest in finding a route, since the lift gives it a chance to (partly) clear balances on two of its
   own tallies. Fees may give it a further reason: its trading variables can charge for a lift (for example, for
   accumulating beyond its `Target`). How fees work in practice is not yet settled. To pay X, the payer would
   learn from the search that a route costs X plus fees, and that total would have to reach the payer's user
   interface before the payer chooses. Fees remain to be modeled.
-- The simplest propagation is to forward the search to every other tally partner whose tally has capacity for
+- **R9.** The simplest propagation is to forward the search to every other tally partner whose tally has capacity for
   the intended lift. With hundreds or thousands of such partners, some optimization is wise, but it cannot be
   enforced. A cache of past routes helps focus on partners with known good pathways.
-- Ideally, a party stops propagating a search at a suggested depth. This, too, cannot be enforced.
-- When the search reaches the intended recipient, that is reported back to the originator, presumably the way it
+- **R10.** Ideally, a party stops propagating a search at a suggested depth. This, too, cannot be enforced.
+- **R11.** When the search reaches the intended recipient, that is reported back to the originator, presumably the way it
   came. Several routes may be found at a given depth.
-- Once the originator has one or more suitable routes, it can propose a lift along the one it chooses.
+- **R12.** Once the originator has one or more suitable routes, it can propose a lift along the one it chooses.
 
 ## Lift processing
 
 ### Automation and trading variables
 
-- Lifts are normally carried out autonomously, without the party explicitly signing anything.
-- So the party's software is meant to act within predefined trading variables that the party has set and signed
+- **R13.** Lifts are normally carried out autonomously, without the party explicitly signing anything.
+- **R14.** So the party's software is meant to act within predefined trading variables that the party has set and signed
   with its signing key.
-- Trading variables are recorded on the tally, so only the other partner on that tally can enforce compliance
+- **R15.** Trading variables are recorded on the tally, so only the other partner on that tally can enforce compliance
   with them.
-- A lift chit is signed by the party's cadre node(s). Confirming that the cadre acted as the party intended means
+- **R16.** A lift chit is signed by the party's cadre node(s). Confirming that the cadre acted as the party intended means
   checking the chit against the party's trading variables.
 
 ### Promise and commit
 
-- A lift proposal carries its terms: the voter set, the voting rules, the expiration time, and a reference to a
+- **R17.** A lift proposal carries its terms: the voter set, the voting rules, the expiration time, and a reference to a
   lift contract, along with the originator's promise signature. Participants may nominate voters as the route
   forms.
-- There are no global lift rules. Each participant judges the proposal's terms before promising, and its promise
+- **R18.** There are no global lift rules. Each participant judges the proposal's terms before promising, and its promise
   is its acceptance of them. A lift contract may supply default terms and state the parties' rights.
-- In the first phase, each **participant** signs a promise if and when it agrees to proceed.
-- A participant's refusal is grounds for the voters to void: an honest voter that holds a refusal, and has not
+- **R19.** In the first phase, each **participant** signs a promise if and when it agrees to proceed.
+- **R20.** A participant's refusal is grounds for the voters to void: an honest voter that holds a refusal, and has not
   yet seen the complete promise set, votes to void. As with every outcome, the lift is decided only by a deciding
   majority, never by a refusal alone. So a participant that signs both a promise and a refusal can at worst stall
   the lift, not split it.
-- A participant may refuse at any time before it promises. A prudent one refuses when little time remains
+- **R21.** A participant may refuse at any time before it promises. A prudent one refuses when little time remains
   before expiration, since a late promise would tie up its credit with little chance of a timely commit.
-- A participant that never answers signs nothing. An **honest voter** that has not voted by expiration votes
+- **R22.** A participant that never answers signs nothing. An **honest voter** that has not voted by expiration votes
   to void, so silence, like refusal, leads to a void.
-- An honest voter holding the complete set of promise signatures before expiration votes to commit.
-- Two honest voters can therefore disagree: one sees the complete promise set before expiration and votes to
+- **R23.** An honest voter holding the complete set of promise signatures before expiration votes to commit.
+- **R24.** Two honest voters can therefore disagree: one sees the complete promise set before expiration and votes to
   commit, while another does not and votes to void. No single voter decides the lift (unless it is the only
   voter). The proposal's voting rules define a **deciding majority** for each outcome, and they must make it
   impossible for a commit majority and a void majority to both exist. The lift commits or voids when a deciding
   majority for that outcome has signed. Whether those rules may differ by outcome (asymmetric), how they apply
   to very small voter sets, and when they can leave honest voters in a stalemate are open questions for the
   formal model.
-- Any party holding a deciding majority of commit votes may record the commit on both of its tallies involved,
+- **R25.** Any party holding a deciding majority of commit votes may record the commit on both of its tallies involved,
   achieving good chits that accomplish the clearing it wanted.
 
 ### Spreading the result
 
-The signature block proves itself, so a party can use it no matter who delivered it. It can reach a party in
+**R26.** The signature block proves itself, so a party can use it no matter who delivered it. It can reach a party in
 three ways, which differ in how far they can be relied on:
 
-- **Bound to propagate (self-interest).** Each party has an interest in recording the commit on the tally where
+- **R27.** **Bound to propagate (self-interest).** Each party has an interest in recording the commit on the tally where
   it receives value. Since the partners share the tally, recording it there discloses the signature block to that
   partner. That partner has now given value on that tally, so it has the same interest in recording on its own
   receiving tally. The result therefore propagates one direction around the chain, from each party to the partner
   that gave it value, as each acts for its own good.
-- **Obliged to answer (role).** An honest third-party voter answers anyone on the lift who asks for the outcome;
+- **R28.** **Obliged to answer (role).** An honest third-party voter answers anyone on the lift who asks for the outcome;
   its reputation depends on it.
-- **May answer (courtesy).** A cooperative neighbor or other participant may answer a request. A neighbor acting
+- **R29.** **May answer (courtesy).** A cooperative neighbor or other participant may answer a request. A neighbor acting
   in its own interest will usually have recorded the result already, where their shared tally shows it.
-- A party that has given value wants the lift to complete, so it has reason to keep asking its neighbors, the
+- **R30.** A party that has given value wants the lift to complete, so it has reason to keep asking its neighbors, the
   reachable participants and the voters until it obtains the deciding signatures.
-- In a circular lift, the self-interested path runs all the way around, so with the circuit intact every party
+- **R31.** In a circular lift, the self-interested path runs all the way around, so with the circuit intact every party
   obtains the signatures. A linear lift closes the same loop through the communication between its two
   endpoints. A party that goes silent breaks the circuit: the parties beyond it in that direction lose nothing
   but stay pending, unless a voter or a contact point reaches them.
-- A participant may publish a reachable address (a **contact point**) in the lift proposal, committing to act as
+- **R32.** A participant may publish a reachable address (a **contact point**) in the lift proposal, committing to act as
   a cooperative neighbor for anyone on the lift who asks. Before promising, a participant may judge a proposal
   partly by these sources: its voters, its contact points, and the length of the chain.
 
 ## Rules for harm
 
-- Parties may act competently and in good faith. They may also act incompetently or maliciously; both count as
+- **C1.** Parties may act competently and in good faith. They may also act incompetently or maliciously; both count as
   acting badly.
-- Ideally, the consequences fall on the party that acts badly — if not in the short run, then in the long run.
-- Unfortunately, and by design, short-term harm falls on that party's immediate partners.
-- That harm should be limited to the immediate partner, and to the risk the partner accepted on the tally: its
+- **C2.** Ideally, the consequences fall on the party that acts badly — if not in the short run, then in the long run.
+- **C3.** Unfortunately, and by design, short-term harm falls on that party's immediate partners.
+- **C4.** That harm should be limited to the immediate partner, and to the risk the partner accepted on the tally: its
   credit limit for direct chits, and its trading variables for lifts.
-- Harm should not propagate beyond a direct partner.
-- Voters are the exception. A deciding majority of voters that colludes, or goes silent, can stall the lift for
+- **C5.** Harm should not propagate beyond a direct partner.
+- **C6.** Voters are the exception. A deciding majority of voters that colludes, or goes silent, can stall the lift for
   every participant, remote ones included. It cannot take value (once all have promised, either outcome is
   legitimate), but it can hold everyone's credit indefinitely. A participant-voter at least has a stake in the
   lift and tally contracts with its neighbors. A **referee** (third-party voter) has neither, and answers only to
   its reputation and to whoever nominated it. Participants accept this risk when they accept the voter set before
   promising.
-- A prudent participant refuses a voter set in which voters it does not trust could form a deciding majority
+- **C7.** A prudent participant refuses a voter set in which voters it does not trust could form a deciding majority
   without any voter it does trust (itself included). Within that test, different voter sets suit different
   circumstances. When every participant votes, there are no outsiders, but the lift needs much of the route
   online. A single well-trusted referee is simple and fast, but is a single point of trust. Which voter sets are
@@ -175,39 +178,39 @@ three ways, which differ in how far they can be relied on:
 
 What the design aims to make true; the formal model checks each.
 
-- A lift's outcome is fixed the moment it exists in signatures: committed once every participant has promised and
+- **C8.** A lift's outcome is fixed the moment it exists in signatures: committed once every participant has promised and
   a deciding majority has signed commit, void once a deciding majority has signed void. This holds whether or not
   any party has yet seen those signatures; until then the lift is pending. A committed lift is good, committed
   chits along the whole chain, even on tallies whose partners have not yet heard.
-- So no party can safely conclude a lift is void from silence or from its deadline passing: a commit majority it
+- **C9.** So no party can safely conclude a lift is void from silence or from its deadline passing: a commit majority it
   has not seen may exist. Only evidence settles a lift.
-- A lift can therefore complete, to the satisfaction of the honest parties, without all its voters taking part in
+- **C10.** A lift can therefore complete, to the satisfaction of the honest parties, without all its voters taking part in
   the final phase.
-- Clocks need not agree. Every tally settling alike must hold whatever any party's clock says. Expiration, and
+- **C11.** Clocks need not agree. Every tally settling alike must hold whatever any party's clock says. Expiration, and
   differences between clocks, affect only whether and when a lift resolves. Each party judges expiration by its
   own clock, allowing a margin for other clocks to differ.
-- A party that fails to record the signature block should harm only itself and/or its partners.
-- Ideally, a fully promised lift can break (stay pending) only when the votes cast cannot reach a deciding majority
+- **C12.** A party that fails to record the signature block should harm only itself and/or its partners.
+- **C13.** Ideally, a fully promised lift can break (stay pending) only when the votes cast cannot reach a deciding majority
   on either side. That happens when voters collude or fail to record any answer, when voters equivocate (a voter
   that signs both commit and void counts for neither side), or when the voting rules leave room for a stalemate
   among honest voters split by the deadline race.
-- That could happen through malicious collusion, equivocation, or a network partition.
-- A broken lift should probably be escalated to the user, in the user interface.
+- **C14.** That could happen through malicious collusion, equivocation, or a network partition.
+- **C15.** A broken lift should probably be escalated to the user, in the user interface.
 
 ## Healing a broken lift
 
 _Provisional._ Everything in this section, the unreserve aside, is an idea for the formal model to test, not
 settled design; how (and whether) secession works will follow from what the model shows.
 
-- A lighter step than secession: a party may stop holding lift capacity for a stuck chit (an **unreserve**). The
+- **H1.** A lighter step than secession: a party may stop holding lift capacity for a stuck chit (an **unreserve**). The
   chit stays on record and still applies if the lift later commits, so every tally still settles alike. In
   effect, the party relaxes its own trading variables for that one chit: a late commit may leave its balance past
   its own `Bound` for a while. That is a risk it chooses for itself, like any change to its trading variables.
-- Mechanisms for healing a broken lift are worth exploring.
-- Healing would involve the parties themselves, not just their software. Secession falls outside any party's
+- **H2.** Mechanisms for healing a broken lift are worth exploring.
+- **H3.** Healing would involve the parties themselves, not just their software. Secession falls outside any party's
   trading variables, so its cadre could not do it alone: it would need the party's own authority (its master
   signing key, or a human decision), plus whatever phone calls or letters it takes to coordinate with the others.
-- The guiding principles run along these lines:
+- **H4.** The guiding principles run along these lines:
   - If a lift has been fully promised but cannot be determined committed or void, because too few voters took
     part for either outcome to prevail, the remaining honest parties should have a way to opt out of (secede
     from) the lift, under certain conditions:
