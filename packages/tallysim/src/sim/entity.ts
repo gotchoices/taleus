@@ -139,6 +139,16 @@ export interface TallyStore {
 	 * store reads only the record.
 	 */
 	project(network: Network, tally: number): Record<string, LiftTerms>
+	/**
+	 * OPTIONAL per-lift retention hook: release everything the store kept for a FULLY-BOOKED lift that nothing
+	 * will read again — the **real** store drops the lift's settled strand pledges and its idempotency/
+	 * contradiction entries (`seenDecisions`); the **fast** store keeps no per-lift state and omits the method.
+	 * The long-run trading driver calls it once per lift, strictly after {@link TallyStore.book} returned for
+	 * that lift (never before — booking resolves the lift's own state). Calling it makes a later re-book of the
+	 * SAME lift non-idempotent (it would double-apply), so only a strictly-sequential, book-once driver may use
+	 * it; the sweep runner and the parity tests never call it.
+	 */
+	releaseLift?(sessionCode: string, tallyPath: readonly number[]): void
 }
 
 /**

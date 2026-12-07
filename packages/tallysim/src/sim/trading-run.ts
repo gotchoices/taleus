@@ -82,6 +82,23 @@
  * Clearing lifts and call-due settles obey it too: a clearing lift is awaited like a payment, and the
  * call-due sweep's direct settles run between periods, never while a lift is unbooked.
  *
+ * ── Memory release (the long-run retention policy) ───────────────────────────────────────────────────────
+ * The sequential-lift invariant gives every lift a clean "done" point: once it is classified and (on commit)
+ * booked, nothing in the run reads its history again — session codes and per-(lift, tally) liftIds are unique
+ * per lift, and the period metrics read only each tally's settled balance. The driver releases at that point:
+ * - after every booked lift (one-off, repeat, clearing): `store.releaseLift` drops the lift's settled strand
+ *   pledges and idempotency entries (real store only; the fast store keeps no per-lift state);
+ * - after every ONE-OFF attempt (the only path that runs discovery), whatever its outcome (committed, failed,
+ *   pending, settled-outside): `sim.net.dropSession` evicts the session's discovery contexts from every
+ *   node's store — the dominant heap holder in a year-long run (see experiments/RESULTS.md 2026-12-06) —
+ *   plus that session's consensus nonce-map entries. Strictly AFTER booking: `proceed` resolves the plan's
+ *   nonces through the session's stored contexts, so an early drop would break nonce resolution.
+ * None of this changes a byte of output (experiments/verify.sh pins the pilot); the sweeps never release.
+ * NOTE: the consensus MemoryTrxStore (one settled record per route node per lift) is NOT released — it is the
+ * residual growth's main holder (≈ 0.012 MB heapUsed per entity-period, fine through the 500 × 365 showcase);
+ * if runs ever push well past that scale, evict a transaction's consensus records at this same booking-complete
+ * point.
+ *
  * ── Measurement (the observability tier) ─────────────────────────────────────────────────────────────────
  * - **Oracle ground truth** — at each period START the driver snapshots every tally's live balance off the
  *   shared store and builds a {@link GraphView} + {@link Oracle} from it (once per period, not per payment).
@@ -414,6 +431,7 @@ async function clearOnce(
 	}
 	const before = strandedOnTallies(ctx.store, result.tallyPath)
 	await bookCommittedLift(ctx.sim, network, ctx.store, result)
+	ctx.store.releaseLift?.(result.sessionCode, result.tallyPath) // booking complete — this lift's history is dead
 	await applyRelayMargin(ctx, network, result, relayMargin)
 	const after = strandedOnTallies(ctx.store, result.tallyPath)
 	return { outcome: 'committed', recovered: Math.max(0, before - after) }
@@ -623,6 +641,11 @@ async function driveOneOff(
 	const found = await runQuery(ctx.sim, query)
 	const result = await runLiftForOutcome(ctx.sim, network, found, query, ctx.liftOptionsFor(payer))
 	const attempt = await classify(ctx, network, 'one-off', result)
+	// The attempt is terminal whatever its outcome (settled-outside/failed/pending are never retried), and a
+	// commit has just booked inside classify — so this session's discovery contexts are dead on every path.
+	// Evicting them (every node's store + nonce-map entries) is what keeps a year-long run's heap flat; it
+	// consumes no rng draw, so the payment stream is unchanged.
+	await ctx.sim.net.dropSession(found.sessionCode)
 	return { ...attempt, routeExisted }
 }
 
@@ -644,6 +667,7 @@ async function classify(
 	}
 	if (result.outcome === 'commit') {
 		await bookCommittedLift(ctx.sim, network, ctx.store, result)
+		ctx.store.releaseLift?.(result.sessionCode, result.tallyPath) // booking complete — this lift's history is dead
 		return { kind, outcome: 'committed' }
 	}
 	return { kind, outcome: result.outcome === 'void' ? 'failed' : 'pending' }

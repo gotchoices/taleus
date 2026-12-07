@@ -69,6 +69,15 @@ export interface ParticipantStore<TTerms, TPayload> {
 	saveContext(context: StoredContext<TTerms, TPayload>, path: string[]): Promise<void>
 	/** Union of every stored context's `nonceToLinkId` for this session (used by the later commit engine). */
 	getNonceToLinkMap(sessionCode: string): Promise<Record<string, string>>
+	/**
+	 * Drop every context stored under `sessionCode` — the host's retention hook for a session that is DONE
+	 * (expired, or its lift settled and booked). Opt-in: nothing in the protocol calls this; the commit engine
+	 * reads contexts mid-lift (`getNonceToLinkMap`), so a host must call it only strictly after the lift's
+	 * booking completes (or the session is abandoned). Dropping other sessions never changes a live session's
+	 * `getNonceToLinkMap` (contexts are filtered by session). A long-running host that never drops retains
+	 * every search's contexts forever (the dominant heap holder in tallysim's year-long trading runs).
+	 */
+	dropSession(sessionCode: string): Promise<void>
 }
 
 /**
@@ -113,5 +122,14 @@ export class MemoryParticipantStore<TTerms, TPayload> implements ParticipantStor
 			}
 		}
 		return Promise.resolve(merged)
+	}
+
+	dropSession(sessionCode: string): Promise<void> {
+		for (const [key, context] of this.contexts) {
+			if (context.query.sessionCode === sessionCode) {
+				this.contexts.delete(key) // deleting during Map iteration is defined-safe in JS
+			}
+		}
+		return Promise.resolve()
 	}
 }

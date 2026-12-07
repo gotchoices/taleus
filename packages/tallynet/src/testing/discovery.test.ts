@@ -240,6 +240,25 @@ describe('discovery end to end — ChipNet 6-node happy path', () => {
 		expect(traces.some((event) => event.type === 'plan-found')).toBe(true)
 		expect(net.clock.pendingTimers).toBe(0) // no leaked timers after a full run
 	})
+
+	it('dropSession evicts ONE finished session from every node, leaving another session fully usable', async () => {
+		const { net } = makeNet(graph, { hooks: minBalanceHooks() })
+		// Two complete searches = two sessions, each saving contexts on every visited node.
+		const first = await runDiscovery(net, 'N1', { address: { key: 'N6' } }, liftTerms(100))
+		const second = await runDiscovery(net, 'N1', { address: { key: 'N5' } }, liftTerms(100))
+		expect(first.plans).toHaveLength(1)
+		expect(second.plans).toHaveLength(1)
+		expect(Object.keys(await net.nonceToLinkMap(first.sessionCode)).length).toBeGreaterThan(0)
+
+		await net.dropSession(first.sessionCode)
+
+		// The dropped session is gone from every node's store (no nonce survives anywhere)…
+		expect(await net.nonceToLinkMap(first.sessionCode)).toEqual({})
+		// …while the second session's contexts are untouched: its plan still resolves through its own map.
+		const survivorMap = await net.storeOf('N1').getNonceToLinkMap(second.sessionCode)
+		expect(survivorMap[second.plans[0].path[0].nonce]).toBe('L1')
+		expect(net.clock.pendingTimers).toBe(0)
+	})
 })
 
 /* ── seeded random graph (hundreds of nodes): plan validity ───────────────────────────────────── */

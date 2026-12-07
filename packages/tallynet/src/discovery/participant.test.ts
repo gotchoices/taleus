@@ -509,6 +509,7 @@ describe('reenter — ticket validation', () => {
 			getContext: () => Promise.resolve(storedContext),
 			saveContext: () => Promise.resolve(),
 			getNonceToLinkMap: () => Promise.resolve({}),
+			dropSession: () => Promise.resolve(),
 		}
 		const h = makeHarness({ findAddress: findAddress({}), store })
 		await expect(h.participant.query(reentranceReq(ticket, []))).rejects.toThrow(/Session code mismatch/)
@@ -550,6 +551,7 @@ describe('durability — nothing stray or non-serialisable escapes', () => {
 			validateNewQuery: (code, path) => inner.validateNewQuery(code, path),
 			getContext: (code, path) => inner.getContext(code, path),
 			getNonceToLinkMap: (code) => inner.getNonceToLinkMap(code),
+			dropSession: (code) => inner.dropSession(code),
 			saveContext: (context, path) => {
 				// If a live Pending (or any class instance / function) had slipped into the context,
 				// this throws here and the reenter rejects — the test would fail loudly.

@@ -125,3 +125,42 @@ describe('MemoryParticipantStore.getNonceToLinkMap', () => {
 		expect(await store.getNonceToLinkMap('nobody')).toEqual({})
 	})
 })
+
+describe('MemoryParticipantStore.dropSession', () => {
+	it('drops every context of the named session and only that session', async () => {
+		const store = new MemoryParticipantStore<TTerms, TPayload>()
+
+		const first = sampleContext()
+		first.nonceToLinkId = { nA: 'linkA' }
+		await store.saveContext(first, ['nA'])
+		const second = sampleContext()
+		second.nonceToLinkId = { nC: 'linkC' }
+		await store.saveContext(second, ['nA', 'nC'])
+
+		const survivor = sampleContext()
+		survivor.query = { ...survivor.query, sessionCode: 'other' }
+		survivor.nonceToLinkId = { nX: 'linkX' }
+		await store.saveContext(survivor, ['nX'])
+
+		await store.dropSession('sess')
+
+		// Both 'sess' contexts are gone: unreadable, no nonce map, and the (session, path) slot is reusable.
+		expect(await store.getContext('sess', ['nA'])).toBeUndefined()
+		expect(await store.getContext('sess', ['nA', 'nC'])).toBeUndefined()
+		expect(await store.getNonceToLinkMap('sess')).toEqual({})
+		await expect(store.validateNewQuery('sess', ['nA'])).resolves.toBeUndefined()
+
+		// The surviving session is untouched: context, nonce map and duplicate-query rejection all intact.
+		expect(await store.getContext('other', ['nX'])).toBe(survivor)
+		expect(await store.getNonceToLinkMap('other')).toEqual({ nX: 'linkX' })
+		await expect(store.validateNewQuery('other', ['nX'])).rejects.toThrow(/already in progress/)
+	})
+
+	it('dropping an unknown session is a harmless no-op', async () => {
+		const store = new MemoryParticipantStore<TTerms, TPayload>()
+		const ctx = sampleContext()
+		await store.saveContext(ctx, ['nIn'])
+		await expect(store.dropSession('nobody')).resolves.toBeUndefined()
+		expect(await store.getContext('sess', ['nIn'])).toBe(ctx)
+	})
+})

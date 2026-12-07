@@ -369,7 +369,9 @@ function buildRealStore(network: Network, strands: RealStrand[]): TallyStore {
 			throw new Error(`RealStore.settle: amount must be an integer (strand balances are bigint), got ${amount}`)
 		}
 		const strand = strands[tally]
-		strand.chit(`chit:${tally}:${strand.finalizedLedger.length}`, t.stock === from ? -BigInt(amount) : BigInt(amount))
+		// The ref's sequence is the strand's ledger COUNT (rows ever appended), not a retained array — byte-identical
+		// to the old `finalizedLedger.length` while letting the strand retain no rows (see RealStrand's class doc).
+		strand.chit(`chit:${tally}:${strand.ledgerLength()}`, t.stock === from ? -BigInt(amount) : BigInt(amount))
 		const after = record(tally)
 		if (after.balance < -after.foilCreditLimit || after.balance > after.stockCreditLimit) {
 			throw new Error(
@@ -384,7 +386,20 @@ function buildRealStore(network: Network, strands: RealStrand[]): TallyStore {
 		return { [LIFT_CODE]: { capFwd: finiteCap(capStockToFoil(rec)), capBack: finiteCap(capFoilToStock(rec)), amount: 0 } }
 	}
 
-	return { record, book, settle, project }
+	// The per-lift retention hook (TallyStore.releaseLift): once a lift is fully booked, its per-(lift, tally)
+	// liftIds are dead — a new lift gets a fresh session code, so nothing re-reads them. Drop each hop's settled
+	// strand pledge and its `seenDecisions` entry. Only the strictly-sequential trading driver calls this (the
+	// sweep runner and the parity tests never do), so `applyResolution`'s idempotent re-apply of a PAST lift —
+	// which this makes non-idempotent — can no longer occur by construction.
+	const releaseLift = (sessionCode: string, tallyPath: readonly number[]): void => {
+		for (const tally of new Set(tallyPath)) {
+			const liftId = liftIdFor(sessionCode, tally)
+			seenDecisions.delete(liftId)
+			strands[tally]?.pruneSettled(liftId)
+		}
+	}
+
+	return { record, book, settle, project, releaseLift }
 }
 
 /**

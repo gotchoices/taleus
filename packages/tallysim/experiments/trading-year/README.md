@@ -23,8 +23,13 @@ ships **two configs of the same economy**:
 
 | config | spec | scale | entity | run by | wall-clock | outputs |
 |---|---|---|---|---|---|---|
-| **pilot** | `specs/pilot.json` | 40 entities × 36 periods | real | `regenerate.sh` (normal flow) | **~2:02**, peak RSS ~215 MB | `out/pilot.{jsonl,csv}` — **committed, byte-pinned** |
-| **showcase** | `specs/showcase.json` | 500 entities × 365 periods | real | `regenerate-showcase.sh` (**out-of-band**, human/CI) | **hours** (raised heap) | `out/<date>-showcase.{jsonl,csv,run.log}` — dated, one set per run |
+| **pilot** | `specs/pilot.json` | 40 entities × 36 periods | real | `regenerate.sh` (normal flow) | **~2:02**, peak RSS ~170 MB | `out/pilot.{jsonl,csv}` — **committed, byte-pinned** |
+| **showcase** | `specs/showcase.json` | 500 entities × 365 periods | real | `regenerate-showcase.sh` (**out-of-band**, human/CI) | **hours** (≈ 2.4 GB heapUsed / ≈ 3.5 GB RSS extrapolated — a 4 GB heap carries it) | `out/<date>-showcase.{jsonl,csv,run.log}` — dated, one set per run |
+
+The trading driver releases each lift's history the moment it is booked (discovery contexts, settled strand
+pledges — `sim/trading-run.ts` § Memory release), so memory grows only ≈ 0.012 MB heapUsed per entity-period
+(the residual: consensus records and V8 overhead). Measured curve and holders: `../RESULTS.md` (2026-12-06,
+release entry) and `../real-entity-scale/README.md` § Memory curve.
 
 Both drive the **same closed economy** (below), so the pilot is the showcase in miniature: the CI guard pins
 the trend numbers at a small scale, and the showcase makes the year-long statement at full scale. The pilot's
@@ -63,7 +68,7 @@ developer's default `callDue.periods: 30` over its ~365.
 
 ```
 ./regenerate.sh                                                  # the pilot — ~2 min, writes out/pilot.{jsonl,csv}
-NODE_OPTIONS=--max-old-space-size=12288 ./regenerate-showcase.sh  # the showcase — HOURS, out-of-band only
+NODE_OPTIONS=--max-old-space-size=4096 ./regenerate-showcase.sh   # the showcase — HOURS, out-of-band only
 ```
 
 `regenerate.sh` rebuilds tallysim and runs `cli/trade.js` over the pilot spec, streaming one progress line per

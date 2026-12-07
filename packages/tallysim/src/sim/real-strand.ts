@@ -20,6 +20,15 @@
  * NOTE: the AUTHORITATIVE lift gate is Quereus (the tally sApp schema); this strand is agent-layer BEHAVIOURAL
  * parity while no live Quereus lift-runner exists. If a live runner ever lands in taleus-core, swap this strand
  * for a thin adapter over it (the same tripwire `InMemoryTally`'s class doc carries).
+ *
+ * ── Settled-history retention (tallysim-only, on top of the gates) ─────────────────────────────────────────
+ * Unlike `InMemoryTally` (which keeps everything — it lives for one short test), this strand supports the
+ * SIMULATOR's long-run retention policy: the year-long trading run never re-reads a settled lift, so
+ * {@link RealStrand.pruneSettled} lets the driver drop a finalized/voided pledge once its lift has fully
+ * booked, and the inspection ledger rows are kept only on explicit opt-in (`retainLedger`) while
+ * {@link RealStrand.ledgerLength} keeps the row COUNT (the chit-ref sequence) always. The behavioural gates
+ * (single-finalize, void-after-finalize, PK collision, settled-balance sum) are untouched — pruning a settled
+ * pledge can never change them for a live lift, because every lift's per-tally liftId is unique.
  */
 
 import {
@@ -58,15 +67,25 @@ export class RealStrand implements EdgeStrand {
 	private readonly pledges = new Map<string, StoredPledge>()
 	/** Settled, stock-perspective balance (BalanceCorrect: Issuer='F' → +Units, 'S' → −Units). */
 	private settled: bigint
-	/** Append-only settled finalize deltas, for inspection (mirrors `Ledger` `Kind='lift'` rows). */
-	readonly finalizedLedger: Array<{ liftId: string; delta: bigint; balance: bigint }> = []
+	/** Count of every ledger row ever appended (finalizes + chits) — the always-kept chit-ref sequence. */
+	private ledgerCount = 0
+	/**
+	 * Settled ledger rows (mirrors `Ledger` rows), retained ONLY under the `retainLedger` opt-in — an
+	 * inspection aid for tests. Production paths read nothing but the count ({@link ledgerLength}), so the
+	 * long trading run leaves this `undefined` and retains no per-row history.
+	 */
+	readonly finalizedLedger?: Array<{ liftId: string; delta: bigint; balance: bigint }>
 
 	constructor(
 		readonly cid: string,
 		readonly linkId: string,
 		initialSettled = 0n,
+		retainLedger = false,
 	) {
 		this.settled = initialSettled
+		if (retainLedger) {
+			this.finalizedLedger = []
+		}
 	}
 
 	/** Signed delta a pledge contributes, stock-perspective. */
@@ -88,6 +107,31 @@ export class RealStrand implements EdgeStrand {
 	/** Settled (authoritative signed) balance, stock-perspective. */
 	settledBalance(): bigint {
 		return this.settled
+	}
+
+	/** How many ledger rows (finalizes + chits) this strand has ever appended — the chit-ref sequence number. */
+	ledgerLength(): number {
+		return this.ledgerCount
+	}
+
+	/** Append one ledger row: always counted; the row itself is retained only under the `retainLedger` opt-in. */
+	private appendLedger(liftId: string, delta: bigint): void {
+		this.ledgerCount++
+		this.finalizedLedger?.push({ liftId, delta, balance: this.settled })
+	}
+
+	/**
+	 * Drop the pledge for `liftId` iff it is SETTLED (finalized or voided) — the simulator's per-lift
+	 * retention hook (see the class doc). An open pledge is never dropped (it is what `reservedBalance`
+	 * sums), and an unknown liftId is a no-op. After pruning, `status(liftId)` reports un-pledged — so the
+	 * caller must be past every idempotent re-apply of that lift (the trading driver books each lift exactly
+	 * once, then prunes).
+	 */
+	pruneSettled(liftId: string): void {
+		const p = this.pledges.get(liftId)
+		if (p && (p.finalized || p.voided)) {
+			this.pledges.delete(liftId)
+		}
 	}
 
 	// Mutators return a REJECTED promise on a rejected insert (never a synchronous throw — a Promise-returning
@@ -120,7 +164,7 @@ export class RealStrand implements EdgeStrand {
 		}
 		p.finalized = true
 		this.settled += RealStrand.delta(p.row)
-		this.finalizedLedger.push({ liftId, delta: RealStrand.delta(p.row), balance: this.settled })
+		this.appendLedger(liftId, RealStrand.delta(p.row))
 		return Promise.resolve()
 	}
 
@@ -155,7 +199,7 @@ export class RealStrand implements EdgeStrand {
 	 */
 	chit(ref: string, delta: bigint): void {
 		this.settled += delta
-		this.finalizedLedger.push({ liftId: ref, delta, balance: this.settled })
+		this.appendLedger(ref, delta)
 	}
 
 	status(liftId: string): Promise<EdgeStatus> {

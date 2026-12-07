@@ -8,19 +8,22 @@
 # past the 10-minute agent idle ceiling (see README.md "The two configs"). Run it out-of-band (human/CI); the
 # per-period progress stream on stderr keeps the idle timer alive but the total wall-clock is measured in hours.
 #
-# Memory: the real accounting engine accumulates per-tally strand history across hundreds of thousands of
-# payments, so raise V8's heap to be safe (mirrors experiments/real-entity-scale's ceiling note). The run is
-# deterministic in its OUTCOMES (seeded). Output is dated (out/<YYYY-MM-DD>-showcase.*) so successive runs
-# accumulate rather than overwrite; commit the files you want kept and log the run in ../RESULTS.md.
+# Memory: the trading driver releases each lift's history once it books (discovery contexts, settled strand
+# pledges — see sim/trading-run.ts § Memory release), so the measured residual growth is ≈ 0.012 MB heapUsed
+# per entity-period (experiments/RESULTS.md 2026-12-06, release entry). Extrapolated 500 × 365: ≈ 2.4 GB
+# heapUsed / ≈ 3.5 GB RSS, so a 4 GB old-space ceiling carries the full year with margin (down from the
+# pre-release 12288). The run is deterministic in its OUTCOMES (seeded). Output is dated
+# (out/<YYYY-MM-DD>-showcase.*) so successive runs accumulate rather than overwrite; commit the files you want
+# kept and log the run in ../RESULTS.md.
 #
-# Usage: NODE_OPTIONS=--max-old-space-size=12288 experiments/trading-year/regenerate-showcase.sh
+# Usage: NODE_OPTIONS=--max-old-space-size=4096 experiments/trading-year/regenerate-showcase.sh
 
 set -euo pipefail
 
 EXP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PKG_DIR="$(cd "$EXP_DIR/../.." && pwd)"
 
-: "${NODE_OPTIONS:=--max-old-space-size=12288}"
+: "${NODE_OPTIONS:=--max-old-space-size=4096}"
 export NODE_OPTIONS
 
 cd "$PKG_DIR"

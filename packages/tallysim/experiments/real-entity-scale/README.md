@@ -108,22 +108,29 @@ period onto the stderr progress line, and `--heapsnapshot <path>` writes one V8 
 neither touches the JSONL/CSV bytes. Measured on the pilot economy (seed 0, real entity) — a representative
 sample, like this experiment's wall-clock figures, not a byte-pinned artifact:
 
-- **Growth is linear in `entities × periods`: ≈ 0.048 MB `heapUsed` per entity-period** (≈ 48 KB), i.e. ≈ 17.5
-  MB `heapUsed` / ≈ 27 MB RSS per entity over a 365-period year (RSS ≈ 1.5–1.6 × heapUsed). Four points, 25–50
-  entities × 18–72 periods, all within ±10 % of that slope. Extrapolated 500 × 365 showcase: ≈ 8.8 GB heapUsed
-  / ≈ 13 GB RSS (hence the showcase's `--max-old-space-size=12288`); a 32 GB machine tops out near
-  1,300–1,400 entities for a full year. Full numbers: `../RESULTS.md` (2026-12-06).
-- **Where the memory lives** (dominator-tree retained size on a 50 × 72 snapshot): the tallynet discovery store
-  `MemoryParticipantStore.contexts` — one never-evicted `StoredContext` per (session, path) per node, one fresh
-  session per one-off payment — **dominates (~56 %)**. The consensus `MemoryTrxStore` is a distant second
-  (~4 %), and `RealStrand`'s `pledges` + `finalizedLedger` (the per-tally lift history) are **negligible
-  (~2 %)**. The period metrics read only each tally's settled balance, so this history is releasable; the
-  follow-up ticket `debt-tallysim-trading-memory-release` targets the discovery contexts first.
+- **Per-lift release keeps the curve nearly flat.** The trading driver evicts each lift's history the moment
+  the lift is fully booked — the session's discovery contexts on every node (`InMemoryNetwork.dropSession`,
+  the dominant pre-release holder at ~56 %), the settled strand pledges and idempotency entries
+  (`TallyStore.releaseLift`), and the strand's inspection ledger rows (kept only behind a test-only opt-in;
+  production reads just the row COUNT for chit refs). See `sim/trading-run.ts` § Memory release. None of this
+  moves an output byte — `../verify.sh` still pins the pilot exactly.
+- **Residual growth is ≈ 0.012 MB `heapUsed` per entity-period** (≈ 12 KB — 4× below the pre-release
+  0.048), i.e. ≈ 4.4 MB `heapUsed` / ≈ 6.5 MB RSS per entity over a 365-period year. Three of the four
+  measured points (25–50 entities × 36–72 periods) sit on that slope; the 50 × 18 point reads lower because GC
+  timing dominates once growth is this small. Extrapolated 500 × 365 showcase: ≈ 2.4 GB heapUsed / ≈ 3.5 GB
+  RSS (hence the showcase's `--max-old-space-size=4096`, down from 12288); a 32 GB machine now carries roughly
+  5,000 entities for a full year, wall-clock permitting. Full numbers, before/after: `../RESULTS.md`
+  (2026-12-06, both entries).
+- **What still grows** is mostly the consensus `MemoryTrxStore` (one settled record per node per lift, never
+  evicted — the pre-release snapshot's distant-second holder at ~4 %) plus string/V8 overhead. Fine at the
+  showcase scale above; if runs ever push well past 500 × 365, evict a transaction's consensus records at the
+  same booking-complete point the other holders use.
 - **The agent-runnable ceiling here is wall-clock, not memory.** A 100 × 36 trading run cannot finish in the
   agent idle budget (a single period runs many minutes once capacity strands — the same superlinear depth-6
   discovery cost described under *Finding*), though its memory is trivial (≈ 166 MB RSS). So the curve above is
   measured at ≤ 50 entities and extrapolated; the extrapolation slightly under-estimates at high entity counts,
-  where each one-off discovery touches more nodes and saves more contexts.
+  where a larger graph means a bigger wired-network baseline and more consensus records per lift (the dropped
+  discovery contexts no longer scale the END-of-run heap, only its transient per-lift peak).
 
 ## Ceiling
 

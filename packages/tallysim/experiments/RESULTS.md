@@ -11,6 +11,39 @@ regenerated. Each entry: date, commit, experiment and spec, scale, headline numb
 
 The detailed reading of each experiment stays in its README § Finding and tallysim `docs/design.md`.
 
+## 2026-12-06 — trading-run memory release (ticket `debt-tallysim-trading-memory-release`)
+
+- What: the trading driver now RELEASES each lift's history at its booking-complete point (the sequential-lift
+  invariant makes that point clean): the session's discovery contexts on every node
+  (`ParticipantStore.dropSession` + `InMemoryNetwork.dropSession`, which also clears that session's consensus
+  nonce-map entries), the settled strand pledges and `seenDecisions` idempotency entries
+  (`TallyStore.releaseLift` → `RealStrand.pruneSettled`), and the strand's inspection ledger rows (replaced by
+  a monotonic count for the chit refs; rows retained only behind a test-only `retainLedger` opt-in). Eviction
+  is strictly opt-in/driver-called — the consensus + discovery sweeps and the viewer call none of it.
+- **Byte-identity held:** `experiments/verify.sh` PASS — all 4 byte-stable experiments, including the pinned
+  `trading-year/out/pilot.{jsonl,csv}`, reproduce byte-for-byte with eviction live. Pilot wall-clock unchanged
+  (~2:03); pilot peak RSS 215 → 171 MB.
+- **Memory curve, before → after** (same method/scales as the profile entry below: end `heapUsed` minus
+  period-1 `heapUsed`, seed 0, pilot economy, real entity; representative, not byte-pinned):
+
+  | scale (ent × per) | peak RSS | end heapUsed | growth | growth ÷ (ent×per) |
+  |---|---|---|---|---|
+  | 25 × 36 | 190 → 170 MB | 96 → 68 MB | 39 → 10.5 MB | 0.043 → 0.012 MB |
+  | 50 × 18 | 201 → 171 MB | 101 → 60 MB | 42 → 1.5 MB | 0.047 → 0.002 MB |
+  | 50 × 36 | 246 → 178 MB | 137 → 70 MB | 87 → 19.7 MB | 0.048 → 0.011 MB |
+  | 50 × 72 | 361 → 215 MB | 231 → 92 MB | 181 → 41.9 MB | 0.050 → 0.012 MB |
+
+  Residual slope ≈ **0.012 MB heapUsed per entity-period** (4× below the pre-release 0.048; the 50 × 18 point
+  reads lower because GC timing dominates once growth is this small) ⇒ ≈ 4.4 MB heapUsed / ≈ 6.5 MB RSS per
+  entity-year. Extrapolated (NOT run) 500 × 365 showcase: ≈ **2.4 GB heapUsed / ≈ 3.5 GB RSS** (was ≈ 8.8 /
+  ≈ 13 GB) — `regenerate-showcase.sh` now defaults `--max-old-space-size=4096` (was 12288). A 32 GB machine
+  now carries ≈ 5,000 entities for a full year (was 1,300–1,400) — the binding ceiling stays WALL-CLOCK (the
+  superlinear discovery cost `real-entity-scale` documents), not memory.
+- **What still grows:** mostly the consensus `MemoryTrxStore` (one settled record per route node per lift,
+  never evicted — the profile's distant-second holder) plus string/V8 overhead. Tripwire noted in
+  `sim/trading-run.ts` § Memory release: if runs push well past 500 × 365, evict a transaction's consensus
+  records at the same booking-complete point.
+
 ## 2026-12-06 — trading-run memory profile (ticket `debt-tallysim-trading-memory-profile`)
 
 - What: added opt-in `--mem` / `--heapsnapshot` switches to the `trade` CLI (stderr/side-channel only —

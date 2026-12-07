@@ -160,7 +160,7 @@ describe('RealStrand', () => {
 	})
 
 	it('reserves an open pledge, then finalize moves the settled balance by the signed +delta (issuer F)', async () => {
-		const strand = new RealStrand('cid-ab', 'ab')
+		const strand = new RealStrand('cid-ab', 'ab', 0n, true) // retainLedger: this test inspects the rows
 		await strand.pledge(pledgeRow('L_AB', 'F', 300n, strand))
 		// Open pledge: reserved reflects it, settled does not move until finalize.
 		expect(strand.reservedBalance()).toBe(300n)
@@ -169,10 +169,11 @@ describe('RealStrand', () => {
 		await strand.finalize('L_AB', committed)
 		expect(strand.settledBalance()).toBe(300n)
 		expect(strand.finalizedLedger).toEqual([{ liftId: 'L_AB', delta: 300n, balance: 300n }])
+		expect(strand.ledgerLength()).toBe(1)
 	})
 
 	it('finalize moves the settled balance by the signed −delta (issuer S)', async () => {
-		const strand = new RealStrand('cid-bc', 'bc')
+		const strand = new RealStrand('cid-bc', 'bc', 0n, true)
 		await strand.pledge(pledgeRow('L_BC', 'S', 500n, strand))
 		await strand.finalize('L_BC', committed)
 		expect(strand.settledBalance()).toBe(-500n)
@@ -180,12 +181,52 @@ describe('RealStrand', () => {
 	})
 
 	it('void after pledge sets voided and leaves the settled balance unchanged', async () => {
-		const strand = new RealStrand('cid-ab', 'ab')
+		const strand = new RealStrand('cid-ab', 'ab', 0n, true)
 		await strand.pledge(pledgeRow('L_AB', 'F', 300n, strand))
 		await strand.void('L_AB', voided)
 		expect(await strand.status('L_AB')).toEqual({ pledged: true, finalized: false, voided: true })
 		expect(strand.settledBalance()).toBe(0n)
 		expect(strand.finalizedLedger).toHaveLength(0)
+		expect(strand.ledgerLength()).toBe(0)
+	})
+
+	it('retains no ledger rows by default, yet ledgerLength still counts finalizes and chits', async () => {
+		const strand = new RealStrand('cid-ab', 'ab')
+		await strand.pledge(pledgeRow('L_AB', 'F', 300n, strand))
+		await strand.finalize('L_AB', committed)
+		strand.chit('chit:0:1', -50n)
+		// No per-row history (the long trading run's retention policy)…
+		expect(strand.finalizedLedger).toBeUndefined()
+		// …but the count — the chit-ref sequence — and the balance arithmetic are exactly as with retention.
+		expect(strand.ledgerLength()).toBe(2)
+		expect(strand.settledBalance()).toBe(250n)
+	})
+
+	it('pruneSettled drops a finalized pledge (settled balance kept, status reports un-pledged)', async () => {
+		const strand = new RealStrand('cid-ab', 'ab')
+		await strand.pledge(pledgeRow('L_AB', 'F', 300n, strand))
+		await strand.finalize('L_AB', committed)
+		strand.pruneSettled('L_AB')
+		expect(await strand.status('L_AB')).toEqual({ pledged: false, finalized: false, voided: false })
+		expect(strand.settledBalance()).toBe(300n) // the settled sum is independent of the pruned row
+		expect(strand.reservedBalance()).toBe(300n)
+	})
+
+	it('pruneSettled drops a voided pledge and never an OPEN one (reservedBalance stays correct)', async () => {
+		const strand = new RealStrand('cid-ab', 'ab')
+		// The voided pledge must match the voided record's edge (liftId L_AB, issuer F, 300n on link ab) —
+		// `void` verifies edge-in-record; the open pledge is never gated, so any distinct liftId works.
+		await strand.pledge(pledgeRow('L_AB', 'F', 300n, strand))
+		await strand.void('L_AB', voided)
+		await strand.pledge(pledgeRow('L_OPEN', 'F', 40n, strand))
+
+		strand.pruneSettled('L_AB') // settled (voided) → dropped
+		strand.pruneSettled('L_OPEN') // open → kept (it is what reservedBalance sums)
+		strand.pruneSettled('L_UNKNOWN') // unknown → no-op
+
+		expect(await strand.status('L_AB')).toEqual({ pledged: false, finalized: false, voided: false })
+		expect(await strand.status('L_OPEN')).toEqual({ pledged: true, finalized: false, voided: false })
+		expect(strand.reservedBalance()).toBe(40n)
 	})
 
 	it('status reports pledged → finalized through the lifecycle', async () => {

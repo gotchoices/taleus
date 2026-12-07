@@ -459,6 +459,27 @@ export class InMemoryNetwork<TTerms, TPayload> {
 		return merged
 	}
 
+	/**
+	 * Drop a FINISHED session's discovery state from every node: each store's contexts for `session`
+	 * (`ParticipantStore.dropSession`) and the same session's entries in each node's consensus nonce→linkId
+	 * map (the exact keys {@link populateNodeLocalNonceMaps} copied in — read back via `getNonceToLinkMap`
+	 * BEFORE the contexts go). A long-run driver (tallysim's trading run) calls this once per discovery-run
+	 * lift after the lift settles and books; nothing calls it automatically, so sweeps/tests that never drop
+	 * are byte-identical to before. Calling it for a session whose lift is still in flight breaks nonce
+	 * resolution — the caller owns that gate (same contract as `ParticipantStore.dropSession`).
+	 */
+	async dropSession(session: string): Promise<void> {
+		for (const [name, store] of this.storeByName) {
+			const target = this.nonceToLinkIdByName.get(name)
+			if (target) {
+				for (const nonce of Object.keys(await store.getNonceToLinkMap(session))) {
+					delete target[nonce]
+				}
+			}
+			await store.dropSession(session)
+		}
+	}
+
 	/** Convenience: run a search from node `from`. Drive {@link clock} to settle the returned promise. */
 	discover(
 		from: string,
