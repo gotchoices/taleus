@@ -14,6 +14,7 @@ cause. This is the informal statement the lift formal model (TLA+) checks.
 - **Participant** — a party on the lift's route; it promises or refuses. A party may be both a participant and
   a voter.
 - **Voter** — a party whose vote (commit or void) decides the lift; voters may include third parties.
+- **Referee** — a voter that is not a participant (a third-party voter).
 - **Trading variables** — a party's signed parameters that bound what its software may do on its behalf.
 
 ## General
@@ -144,6 +145,17 @@ three ways, which differ in how far they can be relied on:
 - Unfortunately, and by design, short-term harm falls on that party's immediate partners.
 - That harm should be limited to the immediate partner, and to the risk the partner accepted on the tally.
 - Harm should not propagate beyond a direct partner.
+- Voters are the exception. A deciding majority of voters that colludes, or goes silent, can stall the lift for
+  every participant, remote ones included. It cannot take value (once all have promised, either outcome is
+  legitimate), but it can hold everyone's credit indefinitely. A participant-voter at least has a stake in the
+  lift and tally contracts with its neighbors. A **referee** (third-party voter) has neither, and answers only to
+  its reputation and to whoever nominated it. Participants accept this risk when they accept the voter set before
+  promising.
+- A prudent participant refuses a voter set in which voters it does not trust could form a deciding majority
+  without any voter it does trust (itself included). Within that test, different voter sets suit different
+  circumstances. When every participant votes, there are no outsiders, but the lift needs much of the route
+  online. A single well-trusted referee is simple and fast, but is a single point of trust. Which voter sets are
+  safe, and for whom, is a question for the formal model and the simulator.
 
 ## Principles to consider
 
