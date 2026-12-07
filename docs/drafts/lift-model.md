@@ -97,8 +97,15 @@ cause. This is the informal statement the lift formal model (TLA+) checks.
 - A participant that never answers signs nothing. An **honest voter** that has not voted by expiration votes
   to void, so silence, like refusal, leads to a void.
 - An honest voter holding the complete set of promise signatures before expiration votes to commit.
-- Any party holding enough commit votes to win (under the contract's voting rules) may record the commit on both
-  of its tallies involved, achieving good chits that accomplish the clearing it wanted.
+- Two honest voters can therefore disagree: one sees the complete promise set before expiration and votes to
+  commit, while another does not and votes to void. No single voter decides the lift (unless it is the only
+  voter). The proposal's voting rules define a **deciding majority** for each outcome, and they must make it
+  impossible for a commit majority and a void majority to both exist. The lift commits or voids when a deciding
+  majority for that outcome has signed. Whether those rules may differ by outcome (asymmetric), how they apply
+  to very small voter sets, and when they can leave honest voters in a stalemate are open questions for the
+  formal model.
+- Any party holding a deciding majority of commit votes may record the commit on both of its tallies involved,
+  achieving good chits that accomplish the clearing it wanted.
 
 ### Spreading the result
 

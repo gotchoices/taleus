@@ -63,6 +63,10 @@ unforgeable record of who signed what.
   equivocate. It cannot forge another's signature.
 - The network may delay, reorder, drop, or partition messages.
 - Each tally edge has a chit state: pending, committed, voided.
+- Voting rules as vote **counts** per outcome, not percentages. Explore: symmetric vs asymmetric thresholds
+  (e.g. commit needs more than *t*, void at least 1−*t*, so a full vote always decides); how the rules read for
+  very small voter sets (N = 1, 2, 3, 5); and which rules let honest voters, split by the deadline race, reach
+  a stalemate. Keep only rules under which a commit majority and a void majority cannot both exist.
 
 ## Properties
 
