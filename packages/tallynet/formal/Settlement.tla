@@ -26,11 +26,11 @@
 (* "current" is ClassifyCurrent (the code as it runs today, any-NP->void   *)
 (* checked first); "corrected" is ClassifyCorrected (lift-model R20/R23/   *)
 (* R24: a refusal is grounds for voters to cancel, settlement only by a    *)
-(* deciding majority).  Follow-up work adds liveness/fairness and          *)
-(* containment (13.3) and voter-rule sweeps (13.4).  The mechanisms those  *)
-(* need — referee (non-participant) voters, crashed nodes, message loss,   *)
-(* deadline voting — exist here even where a checked configuration keeps   *)
-(* them quiescent.                                                         *)
+(* deciding majority).  Containment (the ContainN5 configs) and voter-rule *)
+(* sweeps are checked configurations; follow-up adds liveness/fairness.    *)
+(* The mechanisms those need — referee (non-participant) voters, crashed   *)
+(* nodes, message loss, deadline voting — exist here even where a checked  *)
+(* configuration keeps them quiescent.                                     *)
 (***************************************************************************)
 
 EXTENDS Integers, Sequences, FiniteSets, Bags, TLC
@@ -422,6 +422,42 @@ Atomicity ==
    the edge variable. *)
 EdgeAtomicity ==
     \A e \in TallyEdges : \A n \in e :
+        (n \in Honest /\ edge[e] # "pending" /\ decision[n] # "pending") => edge[e] = decision[n]
+
+(* The byzantine node(s) and their direct tally partners — the neighbourhood
+   docs/lift-model.md C5 says harm may fall on (a byzantine node's own edges
+   and its immediate partners').  VACUITY TRAP: on a ring of N <= 4 EVERY
+   node is in this neighbourhood of a single byzantine node, so the
+   containment invariants below pass vacuously there — they separate from
+   Atomicity/EdgeAtomicity only once the topology carries an edge REMOTE
+   from every byzantine node (N >= 5 ring; see the ContainN5* configs). *)
+ByzNbhd == Byzantine \cup { n \in Nodes : \E b \in Byzantine : {n, b} \in TallyEdges }
+
+(* C5: a split (two honest nodes locking opposite outcomes) never reaches a
+   node outside the byzantine neighbourhood.  Strictly WEAKER than
+   Atomicity: it tolerates a split as long as both locking nodes are
+   byzantine-adjacent, and only fails when harm propagates to a REMOTE
+   honest party.  C6 (a deciding voter majority may STALL the lift for every
+   participant) does not weaken this: a stall is pending, not a split, so it
+   leaves Containment untouched — Containment forbids inconsistent LOCKS,
+   not pending state. *)
+Containment ==
+    ~ \E m, n \in Honest :
+        /\ decision[m] = "commit"
+        /\ decision[n] = "void"
+        /\ (m \notin ByzNbhd \/ n \notin ByzNbhd)
+
+(* The tally edges remote from every byzantine node: both endpoints outside
+   ByzNbhd.  Empty on N <= 4 rings with one byzantine node (the vacuity trap
+   above); TLC evaluates it per state, so a config's module comment should
+   pin the expected value for its topology. *)
+RemoteEdges == { e \in TallyEdges : \A n \in e : n \notin ByzNbhd }
+
+(* C5 at tally-edge granularity — the shared-record view, parallel to
+   EdgeAtomicity but restricted to the remote edges, so a violation names
+   the exact remote edge the harm reached. *)
+EdgeContainment ==
+    \A e \in RemoteEdges : \A n \in e :
         (n \in Honest /\ edge[e] # "pending" /\ decision[n] # "pending") => edge[e] = decision[n]
 
 (* R20/R24 and design.md "the voter model": settlement only by a deciding
