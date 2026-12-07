@@ -1,7 +1,6 @@
----
 description: The trading simulation now throws away each payment's bookkeeping as soon as it is done, which keeps memory low — but no test checks that it still does this, so a future edit could quietly bring the hoarding back and nothing would notice.
 files: packages/tallysim/src/sim/trading-run.ts, packages/tallysim/src/sim/real-entity.ts, packages/tallynet/src/testing/network.ts
----
+----
 
 ## Background
 
