@@ -172,9 +172,11 @@ three ways, which differ in how far they can be relied on:
   differences between clocks, affect only whether and when a lift resolves. Each party judges expiration by its
   own clock, allowing a margin for other clocks to differ.
 - A party that fails to record the signature block should harm only itself and/or its partners.
-- Ideally, a fully promised lift can break only if a majority of its voters colludes, or otherwise fails, to
-  record _any_ answer (commit or void).
-- That could happen through malicious collusion or a network partition.
+- Ideally, a fully promised lift can break (stay pending) only when the votes cast cannot reach a deciding majority
+  on either side. That happens when voters collude or fail to record any answer, when voters equivocate (a voter
+  that signs both commit and void counts for neither side), or when the voting rules leave room for a stalemate
+  among honest voters split by the deadline race.
+- That could happen through malicious collusion, equivocation, or a network partition.
 - A broken lift should probably be escalated to the user, in the user interface.
 
 ## Healing a broken lift
