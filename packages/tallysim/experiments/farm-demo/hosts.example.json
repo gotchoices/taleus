@@ -1,0 +1,8 @@
+{
+	"workers": [
+		{ "host": "box-a.local", "user": "youruser", "slots": 8 },
+		{ "host": "box-b.local", "slots": 4 },
+		{ "host": "localhost", "slots": 2 }
+	],
+	"remoteRoot": "~/.tallysim-farm"
+}

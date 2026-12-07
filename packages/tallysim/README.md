@@ -48,12 +48,17 @@ this machine, then optionally concatenates the per-job outputs into one combined
 the result is byte-identical to running them sequentially regardless of slot count:
 
 ```
-yarn workspace tallysim farm <spec.json> [--slots <n>] [--summary <path>]
+yarn workspace tallysim farm <spec.json> [--slots <n>] [--summary <path>] [--hosts <file>]
 ```
 
-`--slots` defaults to the CPU count. Running jobs on *other* machines over the LAN (ssh/rsync) is the follow-on
-(`feat-tallysim-farm-lan`), which plugs a remote worker into the same scheduler seam. See
-[docs/design.md](docs/design.md) § *Farming independent jobs across slots*.
+`--slots` defaults to the CPU count. With **`--hosts <file>`** the farm spreads the run across several machines
+on your LAN over `ssh`: it builds locally, `rsync`s the built tree out to a scratch dir on each worker (no
+per-host `git`/`yarn install`/build — only `node` >= 18 + `ssh` key auth + `rsync`), runs the jobs there, and
+copies each result back. A `localhost` entry in the host file stays local, so you can mix your own machine into
+the pool. The host file (`{ workers: [{ host, user?, slots? }], remoteRoot? }`) carries real hostnames, so keep
+it out of git — copy the tracked [`experiments/farm-demo/hosts.example.json`](experiments/farm-demo/) template
+to a gitignored `hosts.json`. The one-command LAN trial is [`experiments/farm-demo/`](experiments/farm-demo/)
+(`./run.sh`). See [docs/design.md](docs/design.md) § *Farming independent jobs across slots*.
 
 - [docs/design.md](docs/design.md): the canonical simulator design — tiers, model, capacity model,
   generators, PRNG, oracle, the runner/experiments tier, and the first experiment's finding.

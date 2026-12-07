@@ -619,9 +619,67 @@ process, forwarding the child's stderr to the progress stream prefixed `[localho
 goes silent. On success it writes a `FarmSummary` (per-job `{ id, worker, wallMs, retries }` plus totals) to
 `--summary` (default `<outDir>/farm-summary.json`). **The summary is provenance, not data** — it carries host
 names and timings and so is *not* byte-deterministic; it is written to a side file and **never** enters a
-combined artifact. The LAN transport (ssh/rsync to other machines) is the follow-on ticket
-`feat-tallysim-farm-lan`: it plugs a remote `Worker` into the same seam, which is why the `host-lost` retry path
-exists and is tested before any real transport does.
+combined artifact.
+
+#### The LAN transport — spreading a run across machines over ssh
+
+`cli/farm-remote.ts` adds a **`RemoteWorker`** that runs jobs on other machines on the developer's LAN over
+`ssh`, plugging into the *same* `Worker` seam — the scheduler, job model, job-order determinism and the
+retry-once-on-`host-lost` logic above are **unchanged and reused**. With `--hosts <file>` the CLI builds a mixed
+`Worker[]` — a `localhost` entry → the `LocalWorker`, any other host → a `RemoteWorker` — and hands it to the
+unchanged scheduler; without `--hosts` the single-`localhost` default stands, so single-machine behaviour is
+unchanged. A **host file** is a small JSON list (`{ workers: [{ host, user?, slots? }], remoteRoot? }`): `user`
+defaults to the local `$USER`, `slots` to the host's probed core count (then the `--slots` fallback), and
+`remoteRoot` (default `~/.tallysim-farm`) is the base scratch dir on each worker. Real hostnames live only in a
+**gitignored** host file; `experiments/farm-demo/hosts.example.json` is the tracked template.
+
+```
+yarn workspace tallysim farm <spec.json> --hosts hosts.json [--slots <fallback>]
+```
+
+**Build distribution is `rsync`, not a per-host install.** Two options were weighed — (A) checkout + `yarn build`
+on every host (needs git, a matching toolchain, a network `yarn install` and a build per host) and (B) build
+once locally and `rsync` the already-built tree out. **B is chosen** because it needs the least per-host setup:
+only `node` + `rsync` + `ssh` on the worker. It works because of two verified facts about this repo — the yarn
+workspace symlinks in `node_modules/` are **relative** (`taleus-core -> ../packages/taleus-core`) and
+`nodeLinker: node-modules`. So `rsync -a` (symlinks preserved) of the **repo root** to `<remoteRoot>/<runId>/`
+keeps those symlinks pointing inside the synced tree: on the worker,
+`node <scratch>/packages/tallysim/dist/cli/<cli>.js` walks up to `<scratch>/node_modules`, follows the relative
+symlink to `<scratch>/packages/taleus-core`, and resolves `@noble/curves` from the real dir under
+`<scratch>/node_modules` — no install needed. The whole-tree sync also carries the spec files (they live under
+`experiments/…`) for free; a job's spec-path argv is just rewritten to its repo-relative path under the scratch
+root (an ad-hoc spec *outside* the repo is pushed into `<scratch>/specs/<id>.json` per job instead). The farm
+**builds locally first** so the worker runs the just-built code; the one-time first sync is the only expensive
+one (rsync delta transfer makes later syncs cheap). If a future toolchain ever emitted **absolute** workspace
+symlinks, the remedy is `rsync -L` / `--copy-links` (copy the symlink targets' contents).
+
+**Per host, once per run (preflight):** `ssh` a liveness + `node --version` (>= 18) check and a core-count probe,
+create the per-run scratch dir `<remoteRoot>/<runId>/` (a fresh `runId` per farm run, so concurrent farms on one
+box never collide), `rsync -a` the built tree there, then a **resolution smoke test**
+(`ssh … 'cd <scratch>/packages/tallysim && node -e "require.resolve(\"taleus-core\")"'`) so a broken sync (e.g.
+absolute symlinks, a partial copy) is caught *before* any job is dispatched. A host that fails preflight is
+**dropped with a clear warning** and the farm proceeds on the rest; if **no** host survives, it fails fast.
+
+**Per job (`run`):** one `ssh` command — `cd <scratch> && node packages/tallysim/dist/cli/<cli>.js
+<spec-rewritten-to-scratch> <args> --jsonl out/<id>.jsonl [--csv …] && test -s out/<id>.jsonl [&& test -s …]` —
+streaming the remote CLI's stderr back prefixed `[<host>#<slot>]`; on exit 0 the per-job output file(s) are
+`rsync`ed back to the local `outDir/<id>.<ext>`. The **failure → outcome mapping** is what makes the scheduler's
+existing retry do the right thing, with no new scheduler logic:
+
+- `ssh` connection failure (exit 255 / killed) → **`host-lost`** → the scheduler retries the job once elsewhere.
+- the remote CLI exited non-zero, **or** exited 0 but wrote no output → **`job-error`**: the trailing `test -s`
+  checks are folded into the *same* `ssh` command, so a missing output becomes a non-zero exit. This is a
+  deterministic failure (a bad spec fails identically on every host) and is never retried.
+- copy-back `rsync` failed for any reason → **`host-lost`**: the output never arrived locally, so retry elsewhere
+  rather than leave a silently missing part in the merge.
+
+On full success the scratch dir is best-effort removed from each worker; on failure it is left for debugging. The
+`host-lost` → retry path is proven on fake workers in `farm/scheduler.test.ts`; `RemoteWorker`'s own command
+construction and the `job-error`/`host-lost` classification are unit-tested on an **injected** ssh/rsync runner
+(`cli/farm.test.ts`) — **no** test performs a real ssh/rsync or a real multi-host run (impractical in CI). The
+cross-host determinism guarantee (a job's bytes depend only on its argv, so the merged artifact is identical
+whichever host ran which job) rests on that argv-only determinism plus the manual LAN trial in
+`experiments/farm-demo/` (its `README.md` is the click-level manual check).
 
 ### The "step the economy" seam
 

@@ -14,8 +14,9 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { FarmSpec, SweepSpec } from '../index.js'
-import { parseArgs, runFarmToOutputs } from './farm.js'
+import type { FarmJob, FarmSpec, JobOutcome, SweepSpec } from '../index.js'
+import { parseArgs, parseHostFile, resolveHosts, runFarmToOutputs } from './farm.js'
+import { RemoteWorker, parseCoreCount, parseNodeMajor, type RemoteCommand, type RemoteResult, type RemoteRunner, type RemoteWorkerConfig } from './farm-remote.js'
 
 /** The built CLIs live at <package>/dist/cli; jest runs with cwd = the package root (see no-node-globals.test.ts). */
 const CLI_DIR = join(process.cwd(), 'dist', 'cli')
@@ -43,6 +44,11 @@ describe('parseArgs', () => {
 
 	it('leaves slots/summary undefined so main() applies the defaults', () => {
 		expect(parseArgs(['spec.json'])).toEqual({ specPath: 'spec.json', slots: undefined, summaryPath: undefined })
+	})
+
+	it('parses --hosts <file> (the LAN transport)', () => {
+		expect(parseArgs(['spec.json', '--hosts', 'hosts.json'])).toMatchObject({ specPath: 'spec.json', hostsPath: 'hosts.json' })
+		expect(() => parseArgs(['spec.json', '--hosts'])).toThrow(/needs a value/)
 	})
 
 	it('throws on a missing spec, an unknown flag, a value-less flag, and a bad --slots', () => {
@@ -161,5 +167,174 @@ describe('runFarmToOutputs (real child processes against dist/cli/sweep.js)', ()
 		// The summary side-file records the failure for the operator.
 		const summary = JSON.parse(readFileSync(join(dir, 'summary.json'), 'utf8')) as { failed?: { jobId: string } }
 		expect(summary.failed?.jobId).toBe('oops')
+	})
+})
+
+// ── The LAN transport (--hosts): host-file parsing + RemoteWorker, all on an injected runner, no real network.
+
+describe('parseHostFile', () => {
+	it('parses a host file with mixed entries and an optional remoteRoot', () => {
+		const hostFile = parseHostFile(
+			JSON.stringify({
+				workers: [{ host: 'box-a', user: 'kyle', slots: 8 }, { host: 'box-b', slots: 4 }, { host: 'localhost', slots: 2 }],
+				remoteRoot: '~/.tallysim-farm',
+			}),
+		)
+		expect(hostFile.remoteRoot).toBe('~/.tallysim-farm')
+		expect(hostFile.workers).toEqual([
+			{ host: 'box-a', user: 'kyle', slots: 8 },
+			{ host: 'box-b', user: undefined, slots: 4 },
+			{ host: 'localhost', user: undefined, slots: 2 },
+		])
+	})
+
+	it('rejects bad shapes with plain-language errors', () => {
+		expect(() => parseHostFile('not json {')).toThrow(/not valid JSON/)
+		expect(() => parseHostFile(JSON.stringify({}))).toThrow(/`workers` array/)
+		expect(() => parseHostFile(JSON.stringify({ workers: [] }))).toThrow(/empty/)
+		expect(() => parseHostFile(JSON.stringify({ workers: [{ user: 'kyle' }] }))).toThrow(/non-empty "host"/)
+		expect(() => parseHostFile(JSON.stringify({ workers: [{ host: 'a', slots: 0 }] }))).toThrow(/positive integer/)
+		expect(() => parseHostFile(JSON.stringify({ workers: [{ host: 'a' }], remoteRoot: 7 }))).toThrow(/remoteRoot/)
+	})
+})
+
+describe('resolveHosts', () => {
+	it('defaults user to the local user, maps localhost to a local worker, and keeps explicit slots', () => {
+		const hostFile = parseHostFile(
+			JSON.stringify({ workers: [{ host: 'box-a', slots: 8 }, { host: 'localhost', slots: 2 }, { host: 'box-b', user: 'bob' }] }),
+		)
+		expect(resolveHosts(hostFile, { defaultUser: 'kyle' })).toEqual([
+			{ kind: 'remote', host: 'box-a', user: 'kyle', slots: 8 },
+			{ kind: 'local', host: 'localhost', user: 'kyle', slots: 2 },
+			{ kind: 'remote', host: 'box-b', user: 'bob', slots: undefined },
+		])
+	})
+})
+
+describe('version / core probe parsing', () => {
+	it('reads the node major version and the core count from the probe output', () => {
+		expect(parseNodeMajor('v20.11.0\n8\n')).toBe(20)
+		expect(parseNodeMajor('garbage')).toBeUndefined()
+		expect(parseCoreCount('v20.11.0\n8\n')).toBe(8)
+		expect(parseCoreCount('v20.11.0\n')).toBeUndefined()
+	})
+})
+
+describe('RemoteWorker', () => {
+	/** A trade farm spec over two outputs — only `cli` and `outputs` are read by the worker. */
+	const spec: FarmSpec = { cli: 'trade', outputs: ['jsonl', 'csv'], outDir: 'out', jobs: [] }
+
+	/** Build a RemoteWorker on an injected runner that records every command and answers via `script`. */
+	function mkWorker(
+		script: (command: RemoteCommand) => RemoteResult,
+		overrides: Partial<RemoteWorkerConfig> = {},
+	): { worker: RemoteWorker; calls: RemoteCommand[] } {
+		const calls: RemoteCommand[] = []
+		const run: RemoteRunner = (command) => {
+			calls.push(command)
+			return Promise.resolve(script(command))
+		}
+		const worker = new RemoteWorker({
+			host: 'box-a',
+			user: 'kyle',
+			requestedSlots: 4, // explicit ⇒ run() needs no probe
+			spec,
+			localRoot: '/repo',
+			localCwd: '/repo/packages/tallysim',
+			localOutDir: 'out',
+			remoteRoot: '~/.tallysim-farm',
+			runId: 'run-test',
+			rsyncExcludes: ['.git'],
+			run,
+			...overrides,
+		})
+		return { worker, calls }
+	}
+
+	const ok = (): RemoteResult => ({ code: 0, stdout: '', stderrTail: '' })
+	const job: FarmJob = { id: 'seed-2', argv: ['experiments/farm-demo/scenario.json', '--seed', '2'] }
+	const sshCall = (calls: RemoteCommand[]): RemoteCommand | undefined => calls.find((c) => c.tool === 'ssh')
+	const run = (worker: RemoteWorker, j: FarmJob = job): Promise<JobOutcome> => worker.run(j, () => {})
+
+	it('builds the exact ssh command for a repo-tree job: cd scratch, run the CLI with rewritten paths, test -s', async () => {
+		const { worker, calls } = mkWorker(ok)
+		const outcome = await run(worker)
+		expect(outcome.kind).toBe('ok')
+		const ssh = sshCall(calls)
+		expect(ssh?.argv.slice(0, -1)).toEqual(['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', 'kyle@box-a'])
+		expect(ssh?.argv.at(-1)).toBe(
+			"cd ~/.tallysim-farm/run-test && node 'packages/tallysim/dist/cli/trade.js' " +
+				"'packages/tallysim/experiments/farm-demo/scenario.json' '--seed' '2' " +
+				"'--jsonl' 'out/seed-2.jsonl' '--csv' 'out/seed-2.csv' && test -s 'out/seed-2.jsonl' && test -s 'out/seed-2.csv'",
+		)
+	})
+
+	it('copies each output back to the local outDir after a 0-exit job', async () => {
+		const { worker, calls } = mkWorker(ok)
+		await run(worker)
+		const backs = calls.filter((c) => c.tool === 'rsync')
+		expect(backs.map((c) => c.argv)).toEqual([
+			['-a', 'kyle@box-a:~/.tallysim-farm/run-test/out/seed-2.jsonl', 'out/seed-2.jsonl'],
+			['-a', 'kyle@box-a:~/.tallysim-farm/run-test/out/seed-2.csv', 'out/seed-2.csv'],
+		])
+	})
+
+	it('maps an ssh connection failure (exit 255) to host-lost so the scheduler retries elsewhere', async () => {
+		const { worker } = mkWorker((c) => (c.tool === 'ssh' ? { code: 255, stdout: '', stderrTail: 'Connection refused' } : ok()))
+		expect(await run(worker)).toMatchObject({ kind: 'host-lost' })
+	})
+
+	it('maps a killed ssh (signal, exit null) to host-lost', async () => {
+		const { worker } = mkWorker((c) => (c.tool === 'ssh' ? { code: null, stdout: '', stderrTail: 'killed' } : ok()))
+		expect(await run(worker)).toMatchObject({ kind: 'host-lost' })
+	})
+
+	it('maps a non-zero CLI exit (or a missing output) to job-error — a deterministic failure, never retried', async () => {
+		const { worker } = mkWorker((c) => (c.tool === 'ssh' ? { code: 1, stdout: '', stderrTail: 'bad spec' } : ok()))
+		expect(await run(worker)).toMatchObject({ kind: 'job-error' })
+	})
+
+	it('maps a failed copy-back to host-lost (the output never arrived locally)', async () => {
+		const { worker } = mkWorker((c) => (c.tool === 'rsync' ? { code: 23, stdout: '', stderrTail: 'rsync: link vanished' } : ok()))
+		expect(await run(worker)).toMatchObject({ kind: 'host-lost' })
+	})
+
+	it('pushes an out-of-tree spec into the scratch dir and rewrites its argv path', async () => {
+		const { worker, calls } = mkWorker(ok)
+		const adhoc: FarmJob = { id: 'seed-9', argv: ['/elsewhere/adhoc.json', '--seed', '9'] }
+		const outcome = await run(worker, adhoc)
+		expect(outcome.kind).toBe('ok')
+		// The first command is the per-job push of the one out-of-tree spec file into <scratch>/specs/.
+		expect(calls[0]).toEqual({ tool: 'rsync', argv: ['-a', '/elsewhere/adhoc.json', 'kyle@box-a:~/.tallysim-farm/run-test/specs/seed-9.json'] })
+		// …and the ssh command runs the CLI against that pushed path, not the local one.
+		expect(sshCall(calls)?.argv.at(-1)).toContain("'specs/seed-9.json' '--seed' '9'")
+	})
+
+	it('preflight probes node + cores, syncs, smoke-tests, and resolves slots from the probed core count', async () => {
+		const { worker, calls } = mkWorker(
+			(c) => (c.tool === 'ssh' && c.argv.at(-1)?.startsWith('node --version') ? { code: 0, stdout: 'v20.11.0\n6\n', stderrTail: '' } : ok()),
+			{ requestedSlots: undefined, fallbackSlots: 2 },
+		)
+		const result = await worker.preflight(() => {})
+		expect(result.ok).toBe(true)
+		expect(worker.slots).toBe(6) // probed core count wins over the --slots fallback
+		const tools = calls.map((c) => c.tool)
+		expect(tools).toEqual(['ssh', 'ssh', 'rsync', 'ssh']) // probe, mkdir, sync-tree, smoke
+		expect(calls[2].argv).toEqual(['-a', '--exclude', '.git', '/repo/', 'kyle@box-a:~/.tallysim-farm/run-test/'])
+		expect(calls[3].argv.at(-1)).toContain('require.resolve("taleus-core")')
+	})
+
+	it('preflight drops an unreachable host (ssh exit 255) with a reason, and a too-old node', async () => {
+		const unreachable = await mkWorker(() => ({ code: 255, stdout: '', stderrTail: 'timed out' }), { requestedSlots: undefined }).worker.preflight(
+			() => {},
+		)
+		expect(unreachable).toMatchObject({ ok: false })
+		expect(unreachable.reason).toMatch(/unreachable/)
+
+		const oldNode = await mkWorker((c) => (c.argv.at(-1)?.startsWith('node --version') ? { code: 0, stdout: 'v16.0.0\n', stderrTail: '' } : ok()), {
+			requestedSlots: undefined,
+		}).worker.preflight(() => {})
+		expect(oldNode).toMatchObject({ ok: false })
+		expect(oldNode.reason).toMatch(/too old/)
 	})
 })
