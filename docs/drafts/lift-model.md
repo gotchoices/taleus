@@ -11,6 +11,8 @@ cause. This is the informal statement the lift formal model (TLA+) checks.
 - **Lift** — an atomic set of chits across a chain of tallies that moves value from one party to another
   (**linear**) or between two of one party's tallies (**circular**).
 - **Originator** — the party that searches for a route and proposes the lift (usually the payer).
+- **Participant** — a party on the lift's route; it promises or refuses. A party may be both a participant and
+  a voter.
 - **Voter** — a party whose vote (commit or void) decides the lift; voters may include third parties.
 - **Trading variables** — a party's signed parameters that bound what its software may do on its behalf.
 
@@ -76,7 +78,7 @@ cause. This is the informal statement the lift formal model (TLA+) checks.
 ### Automation and trading variables
 
 - Lifts are normally carried out autonomously, without the party explicitly signing anything.
-- So the party's software must act according to predefined trading variables that the party has set and signed
+- So the party's software is meant to act within predefined trading variables that the party has set and signed
   with its signing key.
 - Trading variables are recorded on the tally, so only the other partner on that tally can enforce compliance
   with them.
@@ -88,10 +90,13 @@ cause. This is the informal statement the lift formal model (TLA+) checks.
 - A lift proposal carries a reference to a lift contract, an expiration time, the originator's promise
   signature, and optionally additional third-party voters.
 - The lift contract should specify the voting rules, the parties' rights, and so on.
-- In the first phase, each party along the chain signs a promise if and when it agrees to proceed.
-- If any party signs a refusal, the lift is provably dead.
-- If any party fails to sign by expiration, any other party may vote to void the lift.
-- Any party holding a block of unanimous promise signatures may add a vote to commit.
+- In the first phase, each **participant** signs a promise if and when it agrees to proceed.
+- If any participant signs a refusal, the lift is provably dead.
+- A participant may refuse at any time before it promises. A prudent one refuses when little time remains
+  before expiration, since a late promise would tie up its credit with little chance of a timely commit.
+- A participant that never answers signs nothing. An **honest voter** that has not voted by expiration votes
+  to void, so silence, like refusal, leads to a void.
+- An honest voter holding the complete set of promise signatures before expiration votes to commit.
 - Any party holding enough commit votes to win (under the contract's voting rules) may record the commit on both
   of its tallies involved, achieving good chits that accomplish the clearing it wanted.
 
@@ -104,9 +109,9 @@ cause. This is the informal statement the lift formal model (TLA+) checks.
 - The grantor is more interesting. It has already granted value through the first good chit, and the only way to
   be made whole is to pass the signature block to the next party in the chain, which makes good the value it is
   owed.
-- So the economic incentives run in one direction around the circuit: each party that has granted value must act
-  to be made whole. Every party wants the lift to complete, and is responsible for querying its neighbors, the
-  reachable lift participants, or the voters until it obtains the ratifying (or voiding) signatures.
+- So the economic incentives run in one direction around the circuit: each party that has granted value needs to
+  act to be made whole. Every party wants the lift to complete, and so has reason to keep querying its neighbors,
+  the reachable lift participants, or the voters until it obtains the ratifying (or voiding) signatures.
 
 ## Rules for harm
 
