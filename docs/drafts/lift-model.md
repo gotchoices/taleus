@@ -143,7 +143,8 @@ three ways, which differ in how far they can be relied on:
   acting badly.
 - Ideally, the consequences fall on the party that acts badly — if not in the short run, then in the long run.
 - Unfortunately, and by design, short-term harm falls on that party's immediate partners.
-- That harm should be limited to the immediate partner, and to the risk the partner accepted on the tally.
+- That harm should be limited to the immediate partner, and to the risk the partner accepted on the tally: its
+  credit limit for direct chits, and its trading variables for lifts.
 - Harm should not propagate beyond a direct partner.
 - Voters are the exception. A deciding majority of voters that colludes, or goes silent, can stall the lift for
   every participant, remote ones included. It cannot take value (once all have promised, either outcome is
@@ -171,6 +172,10 @@ three ways, which differ in how far they can be relied on:
 
 ## Healing a broken lift
 
+- A lighter step than secession: a party may stop holding lift capacity for a stuck chit (an **unreserve**). The
+  chit stays on record and still applies if the lift later commits, so every tally still settles alike. In
+  effect, the party relaxes its own trading variables for that one chit: a late commit may leave its balance past
+  its own `Bound` for a while. That is a risk it chooses for itself, like any change to its trading variables.
 - Mechanisms for healing a broken lift are worth exploring.
 - They would probably involve the parties' real signing keys, phone calls, letters, etc.
 - The guiding principles run along these lines:

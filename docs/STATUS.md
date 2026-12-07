@@ -31,7 +31,7 @@ ticket names (numbered when queued).
    `feat-tallynet-trust-query`, `feat-tallynet-multi-path-lift`, `feat-lift-lading-directional-advertise`;
    identity `feat-tallynet-identity-verification`, `-lift-identity-options`; currencies
    `feat-tallynet-multi-denomination`, `feat-tallysim-multi-denomination`.
-7. **G. Lift remedies — after B.** `feat-lift-timeout-release` (accepted limit; bilateral unreserve; repair
+7. **G. Lift remedies — after B.** `feat-lift-timeout-release` (accepted limit; unilateral unreserve; repair
    lift / secession).
 8. **H. Taleus app, engine, Sereus — off the tallynet branch's focus.** `feat-engine-tally-api` chain
    (run modes, attention, devices, disclosure, position), formation/invoice/offer/portfolio lifecycles,

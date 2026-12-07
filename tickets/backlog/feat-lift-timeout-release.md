@@ -1,4 +1,4 @@
-description: When a majority of a lift's voters never votes, the participants' conditional chits stay pending and their credit stays held. Accept this as the protocol's known limit, minimise it by voter choice, and record two partner-level remedies — a bilateral "unreserve" and the "repair lift" by which the innocent part of the route secedes. Low priority; promote when stuck lifts become a real problem.
+description: When a majority of a lift's voters never votes, the participants' conditional chits stay pending and their lift capacity stays held. Accept this as the protocol's known limit, minimise it by voter choice, and record two remedies — a unilateral "unreserve" (a single-chit relaxation of a party's own trading variables) and the "repair lift" by which the innocent part of the route secedes. Low priority; promote when stuck lifts become a real problem.
 prereq: feat-schema-lift-chits, tallynet-lift-formal-model
 files: packages/taleus-core/schema/draft1.qsql, packages/tallynet/docs/design.md, contracts/
 ----
@@ -28,18 +28,21 @@ Facts any remedy must respect (from the TallyNet timeout work):
   before expiry can surface and settle the lift long after the deadline. So nothing below may claim "this
   lift voided".
 
-## Remedy 1: bilateral unreserve
+## Remedy 1: unreserve
 
-What freezes is the credit reservation on each tally, not the lift's outcome. A tally is a private agreement
-between its two partners, so after the deadline plus a margin larger than plausible clock skew, the two
-partners may co-sign **"stop holding credit for this chit"**:
+What freezes is the lift capacity each party holds for the stuck chit, not the lift's outcome. After the
+deadline plus a margin larger than plausible clock skew, a party may **stop holding lift capacity for this
+chit**:
 
 - The chit stays on record, unresolved. If a commit record later arrives, either partner records it as
   usual — every edge still settles alike, so atomicity holds.
-- The only cost is credit risk: a late commit may land after that capacity was used elsewhere, pushing the
-  balance past the credit limit for a while. The two partners chose that risk. The tally contract states it
-  ("a lift record presented after an unreserve remains binding").
-- Never unilateral: it needs both partners' signatures.
+- The only cost is that a late commit may land after that capacity was used by other lifts, leaving the
+  balance past the party's own `Bound` (trading variables, docs/trading-variables.md) for a while. It is a
+  temporary, single-chit relaxation of the party's own trading variables. (A credit limit governs direct chits
+  only, so it is not involved.)
+- Unilateral: trading variables are each party's own policy, enforced by its own agent, and the risk falls on
+  the party whose `Bound` is exceeded. The partner agreed to each lift separately and its own variables still
+  protect its side. The tally contract states that a lift record presented after an unreserve remains binding.
 
 ## Remedy 2: the repair lift (innocents secede)
 
@@ -103,5 +106,5 @@ secession by a cooperative minority on top of that.
 ## Not urgent
 
 Nothing in the lift-chit schema is wrong without this. Promote when stuck lifts from silent voter majorities
-become a real operational concern. Remedy 1 is small (one schema rule plus contract text); Remedy 2 is a
+become a real operational concern. Remedy 1 is small (agent policy plus contract text); Remedy 2 is a
 design project on its own.
