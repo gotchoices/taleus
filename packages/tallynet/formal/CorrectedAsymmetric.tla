@@ -22,7 +22,7 @@
 (*    invariants are expected to HOLD (checked here, bounded).             *)
 (*                                                                         *)
 (*  - STALEMATE reachable (ProbeStalemate).  A node holding the complete   *)
-(*    promise set and a vote from every honest voter (A's C, B's NC) still *)
+(*    promise set and a vote from every honest voter (A's NC, B's C) still *)
 (*    has CommitCount = 1 < 3 and VoidCount = 1 < 2 — the C13 stalemate    *)
 (*    "the votes cast cannot reach a deciding majority on either side".    *)
 (*    This is the documented price of hardening past                       *)
