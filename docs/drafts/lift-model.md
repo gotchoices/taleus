@@ -160,8 +160,12 @@ three ways, which differ in how far they can be relied on:
 
 ## Principles to consider
 
-- A lift promised by all its participants constitutes good, committed chits along the whole chain once it carries
-  the required signatures of its voters.
+- A lift's outcome is fixed the moment it exists in signatures: committed once every participant has promised and
+  a deciding majority has signed commit, void once a deciding majority has signed void. This holds whether or not
+  any party has yet seen those signatures; until then the lift is pending. A committed lift is good, committed
+  chits along the whole chain, even on tallies whose partners have not yet heard.
+- So no party can safely conclude a lift is void from silence or from its deadline passing: a commit majority it
+  has not seen may exist. Only evidence settles a lift.
 - A lift can therefore complete, to the satisfaction of the honest parties, without all its voters taking part in
   the final phase.
 - A party that fails to record the signature block should harm only itself and/or its partners.
