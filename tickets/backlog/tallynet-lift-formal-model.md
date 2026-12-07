@@ -59,6 +59,8 @@ record push/pull), at the level of messages and signed facts — no real cryptog
 unforgeable record of who signed what.
 
 - A circular route of N participants (N = 3..5), a voter set V (|V| = 3 or 5), deadline as a discrete event.
+- Both lift shapes: circular, and linear as a circuit whose closing link is a message from payee to payer
+  rather than a tally.
 - Each node is honest, crashed (stops at any point), or byzantine within limits: it may refuse, go silent,
   equivocate. It cannot forge another's signature.
 - The network may delay, reorder, drop, or partition messages.

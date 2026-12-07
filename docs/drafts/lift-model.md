@@ -58,6 +58,10 @@ cause. This is the informal statement the lift formal model (TLA+) checks.
 - If A and B are distinct, it is a **linear**, or **payment**, lift: net value moves from one party to another,
   presumably in exchange for goods or services.
 - The term "lift" implies that credit flows backward from the direction in which it was originally pledged.
+- A linear lift runs the same protocol as a circular one, minus the final chit back to the originator. In place of
+  that tally, the payee's word reaches the payer directly (through a contact point) or back along the route. The
+  two endpoints' incentives differ from a relay's: the payee wants the lift to commit, since it is being paid,
+  while the payer needs a definite outcome, commit or void, to know whether it has paid.
 
 ### Route search
 
@@ -181,12 +185,17 @@ three ways, which differ in how far they can be relied on:
 
 ## Healing a broken lift
 
+_Provisional._ Everything in this section, the unreserve aside, is an idea for the formal model to test, not
+settled design; how (and whether) secession works will follow from what the model shows.
+
 - A lighter step than secession: a party may stop holding lift capacity for a stuck chit (an **unreserve**). The
   chit stays on record and still applies if the lift later commits, so every tally still settles alike. In
   effect, the party relaxes its own trading variables for that one chit: a late commit may leave its balance past
   its own `Bound` for a while. That is a risk it chooses for itself, like any change to its trading variables.
 - Mechanisms for healing a broken lift are worth exploring.
-- They would probably involve the parties' real signing keys, phone calls, letters, etc.
+- Healing would involve the parties themselves, not just their software. Secession falls outside any party's
+  trading variables, so its cadre could not do it alone: it would need the party's own authority (its master
+  signing key, or a human decision), plus whatever phone calls or letters it takes to coordinate with the others.
 - The guiding principles run along these lines:
   - If a lift has been fully promised but cannot be determined committed or void, because too few voters took
     part for either outcome to prevail, the remaining honest parties should have a way to opt out of (secede
