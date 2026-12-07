@@ -1,6 +1,6 @@
 description: Build a separate formal model of the lift protocol's settlement phase and prove, by exhaustive model checking, that a lift can only stay unresolved when a voter majority neither commits nor voids — then model secession by a cooperative minority (void or complete) and the end nodes' later obligation if the original lift commits.
 prereq:
-files: packages/tallynet/formal/ (new: lift.tla, lift.cfg, README.md), docs/drafts/lift-model.md, packages/tallynet/docs/design.md, tickets/backlog/feat-lift-timeout-release.md
+files: packages/tallynet/formal/ (new: lift.tla, lift.cfg, README.md), docs/lift-model.md, packages/tallynet/docs/design.md, tickets/backlog/feat-lift-timeout-release.md
 difficulty: hard
 ----
 
@@ -13,8 +13,8 @@ interleaving of a small configuration. If the claim holds, the secession remedie
 it with confidence. The engine is its own effort, separate from tallysim; the simulator UI may later
 visualise counterexample traces.
 
-**Informal spec.** `docs/drafts/lift-model.md` states the assumptions, rules and claims in prose (under review with
-the developer). Once numbered, each TLA+ property cites the claim it checks and the assumptions it
+**Informal spec.** `docs/lift-model.md` states the assumptions, rules and claims in prose (reviewed with the
+developer). Once numbered, each TLA+ property cites the claim it checks and the assumptions it
 needs; the formal README keeps that mapping.
 
 ## Tool
@@ -85,7 +85,7 @@ unforgeable record of who signed what.
 Today tallynet voids on **any** refusal (`participant.ts` `getRecordState` checks `NP` before any majority). A
 participant that signs both `P` and `NP` can then split a lift: nodes holding a commit majority without the `NP`
 finalise commit, nodes that see the `NP` first finalise void. Model the current rule first; TLC should find this
-split (validating the model). Then model the corrected rule from `docs/drafts/lift-model.md` (a refusal is grounds
+split (validating the model). Then model the corrected rule from `docs/lift-model.md` (a refusal is grounds
 for voters to void; only a deciding majority settles) and show atomicity holds. The code fix follows the model,
 covering the originator's abort (which signs `NP`) and the deadline path together, as one ticket.
 

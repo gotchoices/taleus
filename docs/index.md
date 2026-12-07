@@ -27,6 +27,9 @@ system) and flags its own open questions.
 - **[tally-lifecycle.md](tally-lifecycle.md)** — the negotiation state machine (draft → offer → open →
   closing → closed) and the **rights invariant** that governs every state transition, plus the
   taxonomy of ways a tally can (and cannot) get wedged.
+- **[lift-model.md](lift-model.md)** — the informal model of tallies and lifts: participants and voters,
+  deciding majorities, how a result spreads, the rules for harm, the claims the lift formal model (TLA+)
+  checks, and (provisionally) healing a broken lift.
 - **[timestamps.md](timestamps.md)** — why every dated record carries a time its creator asserted and
   signed, what backdating and postdating can buy a byzantine party on a direct chit, and what bounds
   the damage.
@@ -50,9 +53,6 @@ Design intentions still under analysis; not yet timeless. See [`drafts/`](drafts
 
 - **[drafts/credit-terms.md](drafts/credit-terms.md)** — roadmap from demand credit to rich instruments
   (interest, amortization, vesting). A gap carried over from MyCHIPs, not yet designed.
-- **[drafts/lift-model.md](drafts/lift-model.md)** — the informal model of tallies, lifts, harm and healing:
-  the assumptions and claims the lift formal model (TLA+) must answer to. Under review with the
-  developer.
 
 ## Working state
 

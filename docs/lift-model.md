@@ -1,7 +1,13 @@
-# Taleus Lift Model (informal)
+# Taleus Lift Model
 
 How tallies and lifts are meant to work, the incentives behind them, and what harm a misbehaving party can
-cause. This is the informal statement the lift formal model (TLA+) checks.
+cause, stated informally. The lift formal model (TLA+, `tickets/backlog/tallynet-lift-formal-model.md`) checks
+the claims made here; how TallyNet implements them is in
+[tallynet design.md](../packages/tallynet/docs/design.md), and the lift fee inputs in
+[trading-variables.md](trading-variables.md).
+
+Statements about what a party *does* describe an honest party; nothing can force a remote party to behave so.
+What every party can enforce is validity: which signatures count.
 
 ## Terms
 
@@ -69,7 +75,10 @@ cause. This is the informal statement the lift formal model (TLA+) checks.
 - All the originator can do directly is query its own tally partners.
 - Propagating a search is voluntary; no one can enforce how a party responds to a search request. But a party
   has an interest in finding a route, since the lift gives it a chance to (partly) clear balances on two of its
-  own tallies.
+  own tallies. Fees may give it a further reason: its trading variables can charge for a lift (for example, for
+  accumulating beyond its `Target`). How fees work in practice is not yet settled. To pay X, the payer would
+  learn from the search that a route costs X plus fees, and that total would have to reach the payer's user
+  interface before the payer chooses. Fees remain to be modeled.
 - The simplest propagation is to forward the search to every other tally partner whose tally has capacity for
   the intended lift. With hundreds or thousands of such partners, some optimization is wise, but it cannot be
   enforced. A cache of past routes helps focus on partners with known good pathways.
@@ -162,7 +171,9 @@ three ways, which differ in how far they can be relied on:
   online. A single well-trusted referee is simple and fast, but is a single point of trust. Which voter sets are
   safe, and for whom, is a question for the formal model and the simulator.
 
-## Principles to consider
+## Claims
+
+What the design aims to make true; the formal model checks each.
 
 - A lift's outcome is fixed the moment it exists in signatures: committed once every participant has promised and
   a deciding majority has signed commit, void once a deciding majority has signed void. This holds whether or not
