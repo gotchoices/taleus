@@ -28,6 +28,7 @@
 		"simulate": "node dist/cli/simulate.js",
 		"trade": "node dist/cli/trade.js",
 		"consensus": "node dist/cli/consensus.js",
+		"farm": "node dist/cli/farm.js",
 		"trace": "node dist/cli/trace.js",
 		"world": "node dist/cli/world.js",
 		"test": "cross-env NODE_OPTIONS=--experimental-vm-modules jest",

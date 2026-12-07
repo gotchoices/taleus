@@ -13,8 +13,11 @@
  * network on compressed time and measures it against the oracle. It also ships the population tier
  * (`population/`): the editable profile/population file formats, their neutral defaults, and the
  * plain-language validators — the data-model foundation the profile-aware generator and trading run build
- * on. The Node-only CLI (`cli/`) is deliberately **not** exported here — it is the one platform-specific
- * file and ships separately.
+ * on. It also ships the job-farm core (`farm/`): the farm spec + pure job expander (`farm/spec.ts`) and the
+ * pure, platform-neutral slot scheduler (`farm/scheduler.ts`) that farms a batch of independent CLI jobs across
+ * parallel slots and merges their outputs in job order. The Node-only CLI (`cli/`) — including the farm's local
+ * worker (`cli/farm.ts`) — is deliberately **not** exported here; it is the one platform-specific tier and
+ * ships separately.
  */
 
 export * from './model.js'
@@ -35,3 +38,5 @@ export * from './serialize-trading-records.js'
 export * from './sim/index.js'
 export * from './world/index.js'
 export * from './population/index.js'
+export * from './farm/spec.js'
+export * from './farm/scheduler.js'

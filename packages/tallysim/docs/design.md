@@ -572,6 +572,57 @@ seed (default 0), for the selected `--query` indices (default all) — by reusin
 so that trace is byte-identical to what `cli/trace.js` would write for the same scenario + seed. It is **not** a
 trace of a swept cell; use `cli/trace.js` on a materialised cell scenario for that.
 
+### Farming independent jobs across slots
+
+The experiment CLIs above are independent, deterministic runs — the trading-year showcase (500 entities ×
+~365 periods, **hours** of wall-clock) per seed, the discovery/consensus sweeps per spec. Running a batch of
+them one after another on one machine wastes most of the box. The **farm** (`cli/farm.ts`, `yarn workspace
+tallysim farm`) *farms out* a list of jobs across a fixed number of parallel **slots**. It does **not** replace
+any CLI: a **job** simply *is* one invocation of an existing CLI (`sweep` / `simulate` / `trade` / `consensus`)
+against a spec file, producing that CLI's normal `--jsonl` / `--csv` output.
+
+A **farm spec** (`farm/spec.ts`) is a plain JSON shape: the `cli` every job runs, the `outputs` each writes
+(`jsonl` / `csv`), an `outDir` the per-job files land in (`<outDir>/<id>.<ext>`), **either** an explicit `jobs`
+list (`{ id, argv }` — `argv` minus the `--jsonl`/`--csv` the farm injects) **or** an `expand` convenience
+(one `trade`-shaped `--seed` job per seed, `id = seed-<n>`), and an optional `combine` naming a combined
+artifact. `expandJobs(spec)` (pure) turns the spec into the explicit, ordered job list; **job order is the list
+order (or the `seeds` order)** and is the single source of truth for every ordering decision. A duplicate `id`
+is a spec error (two jobs would write the same output file and corrupt the merge), as is a `combine` target
+that is itself one of the per-job part files.
+
+```
+yarn workspace tallysim farm <spec.json> [--slots <n>] [--summary <path>]
+```
+
+**The slot scheduler** (`farm/scheduler.ts`) is pure and platform-neutral — it touches no filesystem and no
+Node globals (it passes the `no-node-globals` guard, living under `src/` outside `src/cli/`). It orchestrates an
+injected `Worker[]` and injected side-effect callbacks (`combine` / `progress` / `now`). Total parallelism is
+`Σ worker.slots`; a queue of pending jobs (in job order) and a set of free `(worker, slot)` units keep every
+worker busy — a fast worker pulls more jobs, a slow one fewer — with no global barrier. A `host-lost` outcome
+(the job never ran to completion) requeues the job **once** to any free unit; a second loss fails the farm. A
+`job-error` (the CLI exited non-zero, or a declared output is missing) is a deterministic failure and is **never
+retried**; on the first one the scheduler stops dispatching, lets the in-flight jobs drain, then rejects with a
+`FarmError` — and writes **no** combined artifact.
+
+**The job-order determinism contract.** Which worker/slot runs a job, and the order jobs *finish*, must never
+affect a job's output bytes (those come from its argv alone, run by a deterministic CLI) nor the combined
+artifact — `combine` concatenates the per-job files strictly in **job order**, never finish order (the exact
+`cat part >> combined` the experiment `regenerate.sh` scripts do). So a farm of N slots produces output
+**byte-identical** to running the same jobs sequentially (1 slot) and concatenating in order; the 1-slot run is
+the reference every higher-slot run must match. This is proven on fake workers that resolve in a deliberately
+scrambled order (`farm/scheduler.test.ts`) and anchored end-to-end on two tiny oracle `sweep` jobs
+(`cli/farm.test.ts`).
+
+The one Node-only piece is `cli/farm.ts`: it reads the spec, builds **one `LocalWorker`** (`name: 'localhost'`,
+`slots` from `--slots`, default `os.cpus().length`) that runs each job as a child `node dist/cli/<cli>.js …`
+process, forwarding the child's stderr to the progress stream prefixed `[localhost#<slot>]` so a long farm never
+goes silent. On success it writes a `FarmSummary` (per-job `{ id, worker, wallMs, retries }` plus totals) to
+`--summary` (default `<outDir>/farm-summary.json`). **The summary is provenance, not data** — it carries host
+names and timings and so is *not* byte-deterministic; it is written to a side file and **never** enters a
+combined artifact. The LAN transport (ssh/rsync to other machines) is the follow-on ticket
+`feat-tallysim-farm-lan`: it plugs a remote `Worker` into the same seam, which is why the `host-lost` retry path
+exists and is tested before any real transport does.
+
 ### The "step the economy" seam
 
 A real tally network is not static: entities trade, so credit capacity is consumed in one direction and

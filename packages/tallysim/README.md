@@ -41,6 +41,20 @@ yarn workspace tallysim simulate <spec.json> [--jsonl <out.jsonl>] [--csv <out.c
     [--trace <trace.ndjson> [--query <i> ...] [--seed <n>]]
 ```
 
+**Farming independent jobs.** These runs are independent, so a batch of them wastes most of a machine run one
+at a time. The `farm` CLI *farms out* a list of jobs — each job is one invocation of an existing CLI
+(`sweep`/`simulate`/`trade`/`consensus`) against a spec file — across a fixed number of parallel **slots** on
+this machine, then optionally concatenates the per-job outputs into one combined artifact in **job order**, so
+the result is byte-identical to running them sequentially regardless of slot count:
+
+```
+yarn workspace tallysim farm <spec.json> [--slots <n>] [--summary <path>]
+```
+
+`--slots` defaults to the CPU count. Running jobs on *other* machines over the LAN (ssh/rsync) is the follow-on
+(`feat-tallysim-farm-lan`), which plugs a remote worker into the same scheduler seam. See
+[docs/design.md](docs/design.md) § *Farming independent jobs across slots*.
+
 - [docs/design.md](docs/design.md): the canonical simulator design — tiers, model, capacity model,
   generators, PRNG, oracle, the runner/experiments tier, and the first experiment's finding.
 - [experiments/route-existence/](experiments/route-existence/): the first checked-in experiment —
