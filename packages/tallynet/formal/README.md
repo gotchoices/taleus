@@ -35,6 +35,8 @@ refusal never flips a locked decision.
   - `CorrectedRefusalSplit` — corrected rule, no honest refusal (must pass).
   - `CurrentHonestRefuse` — current rule, honest refusal on (report what trips).
   - `CorrectedHonestRefuse` — corrected rule, honest refusal on (must pass).
+  - `CorrectedVoteEquiv` — corrected rule, byzantine **vote** equivocation on (splits; run
+    with `-simulate` — see its Findings entry).
 
   The 13.22 **breadth sweep** adds six corrected-rule configs that vary the topology, the
   voter mix and the fault instead (all threshold `1/2`, all checking the same four
@@ -304,15 +306,62 @@ void lock carries an `NC` majority in every run, including the V = 1 degenerate 
 single-point-of-trust shape, reported above; **C11** — `CorrectedCrash`/`CorrectedLoss` keep
 `Vote` un-clock-guarded alongside live `DeadlineVote`, the bounded-skew window, with no split.
 
+### CorrectedVoteEquiv — corrected rule + byzantine vote equivocation: Atomicity VIOLATED
+
+Scope caveat for every corrected-rule result above: all of them run with
+`AllowVoteEquiv = FALSE`. Where the byzantine node is in `Voters` (every config except
+`CorrectedSoleReferee`/`CorrectedThreeReferees`/`CorrectedCrash`/`CorrectedLoss`), it is a
+voter that **never votes** — a silent voter, not an equivocating one. Their green verdicts
+cover promise equivocation only.
+
+Config: `CorrectedRefusalSplit` with `AllowVoteEquiv = TRUE` (ring `A–B–C`,
+`Voters = {A,B,C}`, `Byzantine = {C}`, strict majority 1/2). Result (TLC 2026.12.03,
+`-simulate -depth 60`, 4 workers): **`Atomicity` violated** in under a second (a few thousand
+states; a ~30-step trace). BFS does not reach it within ~5 min (frontier depth 14), so the
+config is run in simulation mode (the `.cfg` header says so).
+
+The trace, condensed:
+
+1. `C` equivocates its promise (`P` and `NP` as separate messages); `A`, `B` promise.
+2. `B` receives `C`'s `NP` before the complete promise set → `RefuseVote(B)`: `B` signs `NC`
+   (R20's honest voter behaviour).
+3. `C` equivocates its **vote**: signs both `C` and `NC`, sent as separate messages.
+4. `B` receives `NC_C`: `{NC_B, NC_C}` is a void majority (2 of 3) → `B` finalises **void**.
+5. `A` receives `C`'s `P` (complete promise set) and `C_C`, votes `C_A`: `{C_A, C_C}` is a
+   commit majority → `A` finalises **commit**.
+
+This is the quorum-intersection bound, not a modelling artefact: a strict majority of 3 makes
+commit and void quorums of 2 that overlap in exactly one voter. When honest voters are split by
+the refusal race (the honest-voter race the lift model describes), a single equivocating voter
+in that overlap completes both quorums. In general a split is prevented only when every commit
+quorum and every void quorum share more voters than can equivocate
+(`CommitNeed + VoidNeed − V > f`). Strict majority gives an overlap of 1 for odd V, so it
+tolerates **f = 0** equivocating voters.
+
+Bearing on `docs/lift-model.md`:
+
+- **R20** ("at worst stall, not split"): holds only while no *voter* equivocates its vote. It
+  fails when the equivocating participant is also a voter.
+- **R24 / C8**: a "deciding majority" defined as a strict majority does not fix the outcome
+  against one equivocating voter of three. The threshold rule must meet the intersection bound
+  for the number of equivocating voters it claims to tolerate (13.4's subject).
+- **C6 / C7** (the voter-majority harm exception; the voter-set acceptance test): the harm here
+  comes from **one voter, a minority**, not a voter majority. The split edge `A–B` is between
+  two honest parties, so this is also a **containment** breach (principle 5 / 13.3). The
+  equivocation is attributable: `B` (and later `A`) holds both of `C`'s vote signatures.
+
+Found by the 13.2 audit (orchestrator), not by the 13.2x tickets.
+
 ## Notes for extension
 
 Mechanisms exercised somewhere above: referee (non-participant) voters
 (`CorrectedSoleReferee`/`CorrectedMixedVoters`/`CorrectedThreeReferees`), crashed nodes
 (`CorrectedCrash`), message loss (`CorrectedLoss`), deadline voids (live in the crash and loss
 configs). Still quiescent everywhere: linear routes (`Polylines`, whose closing link is a
-payee→payer message path, not a tally) and byzantine vote equivocation (`AllowVoteEquiv` /
-`ByzVoteEquivocate` — with it enabled the current-rule config still violates Atomicity, via a
-hybrid witness whose commit majority includes the equivocator's own `C`; 12.7 M states, 53 s).
+payee→payer message path, not a tally). Byzantine vote equivocation (`AllowVoteEquiv` /
+`ByzVoteEquivocate`) is live only in `CorrectedVoteEquiv` (it splits). With it enabled, the
+current-rule config also violates Atomicity, via a hybrid witness whose commit majority
+includes the equivocator's own `C` (12.7 M states, 53 s).
 Exotic thresholds (`ThreshNum/ThreshDen` ≠ 1/2) are 13.4's subject.
 
 Do **not** add TLC symmetry sets over `Participants`: the route ring is ordered and the
