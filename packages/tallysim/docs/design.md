@@ -649,8 +649,9 @@ symlink to `<scratch>/packages/taleus-core`, and resolves `@noble/curves` from t
 `<scratch>/node_modules` — no install needed. The whole-tree sync also carries the spec files (they live under
 `experiments/…`) for free; a job's spec-path argv is just rewritten to its repo-relative path under the scratch
 root (an ad-hoc spec *outside* the repo is pushed into `<scratch>/specs/<id>.json` per job instead). The farm
-**builds locally first** so the worker runs the just-built code; the one-time first sync is the only expensive
-one (rsync delta transfer makes later syncs cheap). If a future toolchain ever emitted **absolute** workspace
+runs from the **locally-built** tree (you build first, exactly as for a single-machine run — the farm itself
+never builds), so the worker runs that same built code; the one-time first sync is the only expensive one
+(rsync delta transfer makes later syncs cheap). If a future toolchain ever emitted **absolute** workspace
 symlinks, the remedy is `rsync -L` / `--copy-links` (copy the symlink targets' contents).
 
 **Per host, once per run (preflight):** `ssh` a liveness + `node --version` (>= 18) check and a core-count probe,
@@ -666,11 +667,12 @@ streaming the remote CLI's stderr back prefixed `[<host>#<slot>]`; on exit 0 the
 `rsync`ed back to the local `outDir/<id>.<ext>`. The **failure → outcome mapping** is what makes the scheduler's
 existing retry do the right thing, with no new scheduler logic:
 
-- `ssh` connection failure (exit 255 / killed) → **`host-lost`** → the scheduler retries the job once elsewhere.
+- `ssh` connection failure (exit 255 / killed) → **`host-lost`** → the scheduler retries the job once (on the
+  next free slot — not guaranteed a *different* host; see the retry caveat in `farm/scheduler.ts`).
 - the remote CLI exited non-zero, **or** exited 0 but wrote no output → **`job-error`**: the trailing `test -s`
   checks are folded into the *same* `ssh` command, so a missing output becomes a non-zero exit. This is a
   deterministic failure (a bad spec fails identically on every host) and is never retried.
-- copy-back `rsync` failed for any reason → **`host-lost`**: the output never arrived locally, so retry elsewhere
+- copy-back `rsync` failed for any reason → **`host-lost`**: the output never arrived locally, so retry it once
   rather than leave a silently missing part in the merge.
 
 On full success the scratch dir is best-effort removed from each worker; on failure it is left for debugging. The

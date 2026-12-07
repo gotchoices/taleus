@@ -10,7 +10,8 @@
  * with node types by `tsconfig.cli.json`.
  *
  * ── Build distribution (rsync the built tree) ──────────────────────────────────────────────────────────────
- * The farm builds locally first, then `rsync -a`s the whole repo tree to a per-run scratch dir on each worker.
+ * The farm runs from the locally-built tree (you build first, as for any farm run — the farm never builds), then
+ * `rsync -a`s the whole repo tree to a per-run scratch dir on each worker.
  * It works with no per-host install because the yarn workspace symlinks in `node_modules/` are **relative**
  * (`taleus-core -> ../packages/taleus-core`) under `nodeLinker: node-modules`: syncing with symlinks preserved
  * keeps them pointing inside the synced tree, so on the worker `node <scratch>/packages/tallysim/dist/cli/<cli>.js`
@@ -19,11 +20,11 @@
  *
  * ── Failure → outcome mapping (what the scheduler's retry keys off) ────────────────────────────────────────
  * - `ssh` connection failure (exit 255 / killed) → `host-lost`: the job never ran to completion, so the
- *   scheduler retries it once on another worker.
+ *   scheduler retries it once (on the next free slot — not guaranteed a different host; see `farm/scheduler.ts`).
  * - The remote CLI exited non-zero, OR it exited 0 but wrote no (non-empty) output — both folded into one `ssh`
  *   command whose trailing `test -s <part>` checks turn a missing output into a non-zero exit → `job-error`: a
  *   deterministic failure (a bad spec fails identically on every host), never retried.
- * - Copy-back `rsync` failed for any reason → `host-lost`: the output never arrived locally, so retry elsewhere
+ * - Copy-back `rsync` failed for any reason → `host-lost`: the output never arrived locally, so retry it once
  *   rather than leave a silently missing part in the merge.
  *
  * Every external process goes through an injected {@link RemoteRunner}, so the exact command built for a job —

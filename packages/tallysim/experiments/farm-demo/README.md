@@ -57,7 +57,7 @@ ran which seed** — that is the whole point of the farm's job-order determinism
    [box-a.local#1] period 5/18: committed 31/40, cleared 6, called-due 0, stranded 0
    [box-b.local#1] seed-2: started
    ...
-   farm: 4 job(s) ok across 14 slot(s) on 2 worker(s) in 51200ms — summary at experiments/farm-demo/out/farm-summary.json
+   farm: 4 job(s) ok across 12 slot(s) on 2 worker(s) in 51200ms — summary at experiments/farm-demo/out/farm-summary.json
    ```
 
    When it finishes, the merged series is at `experiments/farm-demo/out/demo.jsonl` (one trading-run header line
@@ -76,7 +76,7 @@ ran which seed** — that is the whole point of the farm's job-order determinism
   `rsync` installed. Linux and macOS workers both work; Windows is out of scope.
 - **A flaky or missing host doesn't sink the run.** A host that fails preflight (unreachable, old node, broken
   sync) is **dropped with a warning** and the farm runs on the rest; if a host is lost mid-job, that job is
-  retried once on another worker. The run fails only if *no* worker survives preflight, or a single job is lost
+  retried once (on the next free slot). The run fails only if *no* worker survives preflight, or a single job is lost
   twice / fails deterministically (a bad spec).
 - **Cleanup.** On full success the per-run scratch dir is removed from each worker; on failure it is left in
   place (the run log says where) so you can inspect it.
