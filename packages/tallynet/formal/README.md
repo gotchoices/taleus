@@ -245,12 +245,14 @@ current rule exhibits on this topology is shallow (`VoidSafety` at depth 4, `Ato
 depth 14), and this run cleared the complete BFS frontier past both depths with margin.
 
 **Deferred**: finishing the run to exhaustion, out-of-band. Either resume the kept checkpoint
-(`/tmp/tlc-chr/26-12-07-02-58-43.329` on the dev box — note `/tmp` is volatile):
+(archived at `/mnt/work/kyle/tlc/tlc-chr/26-12-07-02-58-43.329` on aries; that drive is a slow USB disk, so copy
+`tlc-chr` to `/var/tmp/tlc/` first). It predates the `CommitNeed`/`VoidNeed` change to `Settlement.tla`, and resuming it
+against the current module is untested:
 
 ```
 java -XX:+UseParallelGC -Xmx5g -cp ~/bin/tla2tools.jar tlc2.TLC -workers 8 -deadlock \
-  -checkpoint 10 -fpmem 0.5 -metadir /tmp/tlc-chr \
-  -seed -8093431771482638050 -fp 49 -recover /tmp/tlc-chr/26-12-07-02-58-43.329 \
+  -checkpoint 10 -fpmem 0.5 -metadir /var/tmp/tlc/tlc-chr \
+  -seed -8093431771482638050 -fp 49 -recover /var/tmp/tlc/tlc-chr/26-12-07-02-58-43.329 \
   CorrectedHonestRefuse.tla
 ```
 
@@ -334,7 +336,7 @@ the ring is ordered and the byzantine node distinguished (participant symmetry i
 
 **Deferred**: the six exhaustive finishes, out-of-band — rerun fresh per config, e.g.
 `java -XX:+UseParallelGC -Xmx5g -cp ~/bin/tla2tools.jar tlc2.TLC -workers 8 -deadlock
--checkpoint 10 -fpmem 0.5 -metadir /tmp/tlc-<config> <Config>.tla` (local-disk `-metadir`;
+-checkpoint 10 -fpmem 0.5 -metadir /var/tmp/tlc/<config> <Config>.tla` (local-disk `-metadir`;
 plausibly 3–10 h each, going by `CorrectedRefusalSplit`/`CorrectedHonestRefuse`). The 13.1
 tripwire (`Push` sends whole-`held` snapshots, so message variety grows with node count) is
 confirmed as the driver: adding even one node (a referee or `D`) or one clock tick puts every
@@ -586,6 +588,33 @@ consequences:
   as a finding, and any code change is scoped by the `tallynet-formal-findings-to-code` follow-up ticket —
   the model does not decide it.
 
+#### Audit additions to the 13.41 sweep
+
+Found by the orchestrator's audit, not by the 13.4x tickets.
+
+- **`settlesUnder` can already express equivocation-tolerant rules**, as symmetric ones: a threshold that gives `k`
+  on both sides tolerates `f = 2k − N − 1` (bound 2). Only the asymmetric pairs need a code change. The proposal's
+  fraction rounds up to a whole vote, so the same fraction means different things at different sizes:
+
+  | N | 1/2 (default) | 2/3 | 3/4 |
+  |---|---|---|---|
+  | 3 | k=2, f=0 | k=2, **f=0** | k=3, f=2 |
+  | 4 | k=3, f=1 | k=3, f=1 | k=3, f=1 |
+  | 5 | k=3, f=0 | k=4, f=2 | k=4, f=2 |
+  | 6 | k=4, f=1 | k=4, f=1 | k=5, f=3 |
+  | 7 | k=4, f=0 | k=5, f=2 | k=6, f=4 |
+
+  "Two thirds" over three voters is still 2 of 3 and tolerates no equivocator. Every `f ≥ 1` cell can stalemate
+  (bound 3). Bears on **R24**: counts, not fractions, say what a rule guarantees.
+- **All-honest stalemate, witnessed.** `CorrectedAsymmetric`'s `ProbeStalemate` trace has an equivocating voter, so it
+  does not exhibit bound 3, which is about honest voters only. A scratch variant with the same (3, 2) rule,
+  `Voters = {A, B, R}` all honest and `C` equivocating only its promise, violates `ProbeStalemate` in about a second of
+  `-simulate`. Every vote is cast and held, and neither side reaches its need.
+- **Bounds and table re-derived** by enumerating every vote split for `N = 1..7`: no mismatch with the three bounds
+  or with any table row. This is a check of the arithmetic, separate from the TLC runs.
+- **`CorrectedAsymmetric` BFS rerun on local SSD:** no violation at 8.9 M distinct states, into depth 14 (3 min, stopped
+  by timeout; was 0.33 M, depth 11). Still bounded.
+
 #### R24 / C13 answers, by id
 
 - **R24 asymmetric?** Yes — asymmetric rules (`CommitNeed # VoidNeed`) are well-defined and obey the same
@@ -663,8 +692,11 @@ Result (all `-simulate -depth 80`, violations in under a minute each):
   traces, a 60-step trace): `D` and `E` see `C`'s `NP` first and refuse-vote `NC`; `A` and `B`
   see the complete promise set and vote `C`; `C` equivocates its vote; `B` locks **commit** on
   `{C_A, C_B, C_C}` and `A` locks **void** on `{NC_D, NC_E, NC_C}`. Note `A ∉ ByzNbhd`: this
-  first-found trace is *already* a containment breach — TLC reports `Atomicity` only because it
-  is checked first.
+  particular trace is *already* a containment breach — TLC reports `Atomicity` only because it
+  is checked first. (Simulation is seed-dependent: some seeds surface an adjacency-only split
+  first — e.g. `B` void / `D` commit, both in `ByzNbhd` — which trips `Atomicity` without
+  breaching containment. Either way `Atomicity` is violated; the *remote* breach is confirmed
+  independently by the `Containment`-alone run below.)
 - Scratch `.cfg`, `Containment` alone: **`Containment` violated** in 46 s (7.27 M states / 21,652
   traces, a 72-step trace): `A` and `B` refuse-vote, `D` and `E` vote commit; `D` (adjacent)
   locks **commit** on `{C_D, C_E, C_C}`, and **remote `A` locks void** on `{NC_A, NC_B, NC_C}` —

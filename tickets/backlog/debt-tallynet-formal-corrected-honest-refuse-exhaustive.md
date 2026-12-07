@@ -45,7 +45,7 @@ The README § Findings already carries per-config fresh-run recipes. Key operati
 13.21): use a **local-disk** `-metadir` and `-fpmem 0.5` — TLC's disk-backed structures run
 ~10× slower on an NFS home directory, which is the difference between hours and days. Example:
 `java -XX:+UseParallelGC -Xmx5g -cp ~/bin/tla2tools.jar tlc2.TLC -workers 8 -deadlock
--checkpoint 10 -fpmem 0.5 -metadir /tmp/tlc-<config> <Config>.tla`.
+-checkpoint 10 -fpmem 0.5 -metadir /var/tmp/tlc/<config> <Config>.tla`.
 
 These are independent runs; they can be farmed out in parallel on separate boxes. This is not
 blocking: the corrected rule's core proof (`CorrectedRefusalSplit`, the ring where the current
