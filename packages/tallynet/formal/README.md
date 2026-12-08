@@ -268,6 +268,11 @@ of freedom the 13.41 voting-rules sweep uses to exhibit a rule that fails `Atomi
   - `LivePayeeResolve` / `LivePayeeSilent` — the two `Resolves` checks on the 3-node
     shrink `⟨A,B,C⟩` (13.46 liveness budget): holds when the payee acts, fails — the
     lasso is the witness — when it stays silent.
+  - `PayeeReferee` — 13.4891, candidate 2's honest half (`Recovery` companion): the payee
+    still the only commit voter, plus a **timekeeper** referee that may sign a *receipt*
+    (before the deadline, having seen the payee's commit) or *expired* (after it, having
+    signed no receipt); expired-without-receipt licenses the full-route unwind and the
+    payee forfeits (see § Findings → *13.4891 payee decides + referee timekeeper*).
 
   Each breadth config also defines `Probe*` operators: deliberately FALSE "invariants" whose
   violation trace, checked from a scratch `.cfg` in `-simulate` mode, *witnesses* that an
@@ -3191,6 +3196,182 @@ kernels: `Resolves` holds with the deciding voter live, and fails in exactly the
 votes-cannot-decide case (here: the only voter cast nothing). **H1** — the capacity cost
 of both failure legs (silence and withhold-reveal) lands as reserved-capacity exposure,
 each party's own `Bound` the cap; the chit layer stays clean in every run.
+
+### 13.4891 payee decides + referee timekeeper — the referee can end a hanging lift, never decide one
+
+Candidate 2 of the "payee decides" study (plan 13.489), honest half; the byzantine, colluding
+and silent referee cases and the final candidate side-by-side are the follow-on abuse ticket.
+The payee is still the **sole commit voter** (candidate 1, § 13.489, unchanged); a referee `R`
+joins as a **timekeeper only** — lift-model **C6**'s third-party voter in its narrowest useful
+form, a party that can *stall or undo* a lift but never *decide* one:
+
+- `R` **never votes to commit** (or void): the payee's single `C` alone commits the lift
+  (**R24**'s single-voter exception, still), and a deciding commit block proves itself to
+  every holder (**R25/R26**), travelling payee→payer by gossip (**R27**).
+- **Before the deadline**, once it has *seen* the payee's commit, `R` may sign a **receipt**.
+  An honest `R` that has receipted **never** signs expired.
+- **After the deadline**, having signed no receipt, `R` may sign **expired** (**R28** is the
+  obligation behind this role: a referee answers when asked — the honest module gives it both
+  windows; whether it *must* act is the abuse ticket's silent case).
+- A commit **with** a receipt **stands permanently**. A commit **without** one **gives way to
+  expired**: the whole route unwinds — the reversal boundary is fixed **at the payee**, the
+  party that forfeits, so the payer's side comes back even and the cost runs to the payee.
+
+**Mechanism** (`PayeeReferee.tla` EXTENDS `Recovery`, reusing the entire value/wave layer —
+`recov`, `Bal`, `Intended`, `Contribution`, `WaveReached`). The timekeeper's two facts are
+module-local **monotone booleans** `receipt` / `rexpired`, read **god's-eye** — the same
+abstraction `Recovery.tla` already uses for `ProducedEquivs` (a union over all held sets,
+accepted in the 13.4882 review as sound for a single honest signer); the `NOTE:` tripwire at
+the variable declaration records when that stops being sound (any config where the receipt's
+*delivery schedule* matters must first move the facts into the `held`/`Signature` layer —
+deliberately not done by widening `Settlement.Faces`, which would touch every existing
+config's state footprint). `TimekeeperReverses == rexpired ∧ ~receipt` is the licence —
+stable once true, since `SignReceipt` is guarded on `~rexpired` — and `AttachExpired` is
+`AttachRecovery`'s exact shape (honest endpoint, wave order, idempotent) with the licence
+swapped (timekeeper, not equivocation proof) and the boundary fixed at `Pos(Payee)` = the
+whole route — `RecoveryPayee`'s full-unwind geometry (§ 13.4881) with a different trigger.
+The referee is a voter so it is a reachable node (`held[R]` exists, `Peers` reaches it from
+everywhere), but `PRNext` quantifies the inherited vote actions over `Voters \ {Ref}` only,
+so `Vote(R)` / `DeadlineVote(R)` / `RefuseVote(R)` / `ByzVoteEquivocate(R)` are **never
+disjuncts**. No equivocation is producible (`Byzantine = {}`, `AllowVoteEquiv = FALSE`), so
+`ProducedEquivs = {}` throughout, Recovery's own `ReversibleEdges` stays empty and
+`AttachRecovery` is never licensed — every reversal goes through `AttachExpired` (pinned by
+`GeometryInvPR` and `RecovOnlyByExpired`). `TimeLimit (2) > Expire (1)`, so the pre-deadline
+receipt window and the post-deadline expired window are **both** reachable under
+nondeterministic `Tick`/`Deliver` — **C11**'s clock skew and message delay are the explored
+nondeterminism, and a receipt signed just before the deadline followed by a tick past it
+never enables expired (the `~receipt` guard; `ReceiptBlocksExpired`). `DeadlineVote(payee)`
+is live at `now ≥ Expire` (unlike candidate 1's clock-free carrier): the honest payee may
+itself void a lift it no longer wants, and `VoidSafety` covers that branch (one `NC` from
+the one base voter *is* a deciding void count under `VoidNeed = 1`).
+
+**One deliberate deviation from the ticket sketch, recorded.** The sketch reused Recovery's
+`NoHonestShort` verbatim as the headline (`WaveDonePR ⇒ NoHonestShort`), but here the payee
+is *honest* and the expired branch is *designed* to cost it its payment: at the full unwind
+`Bal(D) = 0 < Intended(D) = +1`, so the verbatim form is reachably **false by the rule's own
+intent**. The checked headline `SettledNoHonestShortPR` therefore quantifies over
+`Honest \ {Payee}`, and `FullUnwindEvenPR` pins the payee's loss to **exactly the forfeited
+payment**: in the unwound steady state *every* party ends at `Bal = 0` — the payee gave
+nothing and got nothing (**C12**: a payee that skipped the receipt and let the deadline pass
+harmed only itself; no honest *other* party is touched, **C4/C5** at the value layer).
+
+All runs TLC 2026.12.03, 4 workers, `-fpmem 0.5`, local-disk `-metadir` under `/var/tmp/tlc`
+(deleted after recording); "bounded" is a BFS chunk stopped on an 8-minute timer with the
+frontier depth noted, "sim" a `-simulate -depth 80` sweep. **NO VIOLATION anywhere except
+the four vacuity probes, each recorded below as expected.**
+
+| Config | Shape | Checked | Outcome | Run stats |
+|---|---|---|---|---|
+| `PayeeReferee` | honest payee + honest timekeeper; `Voters = {D,R}`, `1/1`, `TimeLimit 2 > Expire 1` | `PRSpec`: `TypeInvariantPR`, `SettledNoHonestShortPR`, `FullUnwindEvenPR`, `ReceiptBranchPaid`, `ReceiptNoReversal`, `RecoStaysExpiredReversible`, `RecovOnlyByExpired`, `ReceiptBlocksExpired`, `ReceiptOnlyWithCommit`, `RefSignsNothing`, `GeometryInvPR`, `WaveOrderedPR`, `Atomicity`, `EdgeAtomicity`, `VoidSafety`; PROPERTIES `RecoveryStable`, `CommitStable`, `MonotonePR` | **all hold** — both branches end well (below) | bounded (83.4 M gen / 17.9 M distinct, depth 15) + sim (13.9 M / 75.4 k traces) |
+| `scratch-PayeeRefereeReceiptProbe` | `ProbeNoReceipt` | deliberately FALSE | **VIOLATED** — a receipt really gets signed | 83.7 M gen / 17.6 M distinct, depth 15, 4 min 32 s BFS (the receipt needs the full promise→vote→gossip prefix, so the witness is deep) |
+| `scratch-PayeeRefereeExpiredProbe` | `ProbeNoExpired` | deliberately FALSE | **VIOLATED** — an expired really gets signed | 230 gen / 148 distinct, <1 s |
+| `scratch-PayeeRefereeReversalProbe` | `ProbeNoExpiredReversal` | deliberately FALSE | **VIOLATED** — a reversal via expired really happens | 1.6 k gen / 756 distinct, <1 s |
+| `scratch-PayeeRefereeFullUnwindProbe` | `ProbeNoFullExpiredUnwind` | deliberately FALSE | **VIOLATED** — the full expired unwind is reached (the exact antecedent the headline invariants condition on) | `-simulate` at 45.9 k states / 253 traces, 1 s — deep probe states need `-simulate`, the § 13.4881 reproduce note again |
+| `scratch-PayeeRefereePinned` | add-a-variable regression: `RecoveryEnabled = FALSE`, `Expire = 99 > TimeLimit` (expired side quiescent) | `ProbeNoExpired`, `ProbeNoExpiredReversal`, `ReceiptOnlyWithCommit`, `ReceiptBlocksExpired`; PROPERTIES `RecoveryStable`, `MonotonePR` | **all hold** — every wrapped base action pins `recov` **and** the two new booleans (the trap applies twice here) | bounded, 149.8 M gen / 29.7 M distinct, depth 17 |
+
+**The receipt branch, in plain words.** The participants promise; the promises gossip to the
+payee `D`; `D` signs its one `C` — a self-proving deciding block (`CommitCountCW = 1 ≥ 1`,
+**R25/R26**) — and pushes it; the referee, holding `Sig(D,"C")` before the deadline, signs
+the receipt. From that state `SignExpired` is disabled *forever* (`~receipt`), so
+`TimekeeperReverses` is false forever, no recovery chit can ever attach
+(`ReceiptNoReversal`), and once every tally records the commit, every party holds exactly
+its intention — payer `−1`, payee `+1`, intermediaries and referee `0` (`ReceiptBranchPaid`).
+A commit with a receipt **stands**.
+
+**The expired branch, in plain words** (the 46-state `-simulate` witness from
+`scratch-PayeeRefereeFullUnwindProbe.cfg`). The participants promise and gossip; the clock
+ticks past `Expire` with no receipt signed — in the witness the payee's `C` lands **after**
+the deadline (`Vote` is deliberately not clock-guarded, the **C11** bounded-skew window), the
+payee finalises commit, and the referee signs expired. `TimekeeperReverses` now licenses the
+wave: `A` reverses `{A,B}`, `B` passes it to `{B,C}`, and `D` itself — either honest endpoint
+may attach — reverses its own receiving tally `{C,D}`. End state: every chit good, every
+tally reversed, **every party at `Bal = 0`** (`FullUnwindEvenPR`): the payer's payment came
+back, the intermediaries are even, and the payee forfeited the payment it committed too late
+to receipt. The same licence also covers the never-voted case (deadline passes, lift never
+commits): the chits are not good, so `Contribution` is already `0` and attaching reversal
+chits there is harmless — Recovery's "reviving a dead lift" boundary, unchanged.
+
+**The prudent payee waits for the receipt** (**C12**, and the goods layer — *reasoning, not
+modelled*). `TimekeeperReverses` reads `receipt` god's-eye, so a signed receipt blocks the
+reversal even before the payee *holds* its copy — the chit layer is safe either way. What the
+receipt protects is the **goods** decision: a payee that delivers goods against a commit it
+never receipted can still lose the payment to expired, and that loss is the payee's own
+choosing (**C12** — it harms only itself). So the rule's operating discipline is: commit,
+then **wait for the receipt**, then rely on the payment. The deadline conversely does *not*
+license the payer to conclude death and pay another way (**C9** — sharpened here: before
+`Expire` only the payee's signed void proves the lift dead, and after `Expire` the thing to
+wait for is the referee's expired, which *is* evidence — the improvement over candidate 1,
+where no evidence of death could ever exist). Capacity locked while a lift hangs is the
+**H1** reserved-capacity exposure, as in § 13.489 — *reasoning*; the chit layer stays clean
+in every run.
+
+**The silent-referee floor** (preview; the full treatment is the abuse ticket). A referee
+that signs nothing leaves `rexpired = FALSE` forever: no reversal is ever licensed, the
+payee's commit stands, and no honest party is short — the chit layer degrades exactly to
+candidate 1 with no referee. The timekeeper is therefore **additive at the chit layer**: its
+silence costs only what candidate 1 already cost (a hanging lift, the **H1** exposure), never
+value. What silence *does* re-open is C9's evidence gap — no receipt and no expired means
+the payee cannot safely deliver and the payer cannot conclude death — priced in the abuse
+ticket.
+
+#### Is this just a voting referee renamed? No — the powers differ in kind
+
+The suspicion is fair: "expired" looks like a provisional void vote with a receipt as its
+retraction window. The comparison, argued structurally and against the § 13.4883 witnesses:
+
+- **A sole voting referee decides both ways.** The `CorrectedSoleReferee` / `LiveReferee`
+  family (`Voters = {R}`, `1/1`) gives the referee the whole lift: its `C` commits, its `NC`
+  voids, and when it equivocates it **splits honest parties** — remote ones included
+  (`CorrectedSoleRefereeEquiv`, § 13.41: `Atomicity` VIOLATED; the single point of trust).
+  That is **C6**'s stall/undo power *plus* commit power, unbounded in reach.
+- **The timekeeper cannot cause a commit — structurally.** There is no action in `PRNext` by
+  which `R` produces a `C` or `NC` (the vote disjuncts quantify over `Voters \ {Ref}`), so
+  `Cset ⊆ {D}` in every reachable state and the payee's `C` is the only thing that ever
+  settles commit. `RefSignsNothing` (no base-layer signature of `R`'s exists *anywhere*, any
+  holder, any face) holds over the full bounded run — a checked pin of the structural
+  absence, recorded as such rather than as a vacuous "the referee never decided" probe.
+- **The timekeeper's only power is the payee-contained claw-back.** Its one lever is to
+  reverse an already-committed lift the payee left un-receipted, and the reversal boundary is
+  **fixed at the payee** (`ExpiredReversibleEdges` = the whole route, `GeometryInvPR`): the
+  payer side unwinds to even, and the only party below its intention is the payee
+  (`FullUnwindEvenPR` + `SettledNoHonestShortPR`) — harm contained to the party that chose to
+  skip the receipt (**C4/C5**), never a split between honest parties, never a remote
+  stranding. Compare the § 13.4883 finding for a *voting* referee's double vote: there the
+  **nominator** pays — a third party absorbs the loss. Here there is no third party in the
+  blast radius at all.
+- **Why "expired = provisional void vote" fails.** A void vote *prevents settlement*: it
+  acts on a pending lift, and under the voting rules it competes with the commit side for
+  the decision. Expired acts **after** the payee's commit is good and value has *flowed* —
+  it is a **reversal of a settled lift** (recovery-shaped: `recov` layer, wave order,
+  append-only), not a vote, and it is fenced by a fact the payee controls (get the receipt
+  and the power vanishes — `ReceiptNoReversal`). A voter cannot be fenced out by the party
+  it would vote against; a timekeeper can. The two mechanisms also fail differently: an
+  equivocating voting referee splits honest parties (§ 13.4883), while a misbehaving
+  timekeeper can at worst mis-time one claw-back whose cost geometry is pinned to the payee
+  — the abuse ticket prices exactly that (`ReceiptBlocksExpired` is the invariant built to
+  **fail** there).
+
+**Conclusion to record**: not the same thing renamed. The timekeeper trades away the
+referee's commit power entirely and keeps only a payee-contained claw-back; a voting referee
+keeps commit power and can harm everyone (**C6** priced against § 13.4883). Containment
+claims here are **structural + value-layer**, not topology-swept: on this N = 4 route every
+node is adjacent to the action, so no `Containment`-style remote-edge claim is made (the
+vacuity trap, § 13.45) — an N ≥ 5 variant, if wanted, belongs to the abuse ticket.
+
+**Bearing, by id.** **R24** — the payee stays the only commit-deciding voter; the referee's
+presence in `Voters` adds a node, not a vote. **R25/R26** — load-bearing twice again: the
+payee's `C` is self-proving (why one signature commits), and the receipt/expired layer never
+touches `decision`/`edge` (the reversal is value-layer, like all of § 13.488). **R27** — the
+block travels payee→payer by gossip; the witness traces show the referee receiving it the
+same way. **R28** — the referee's duty to answer is the honest module's two windows; the
+cost of *not* answering is the silent case (abuse ticket). **C4/C5** — the expired unwind's
+damage lands on the payee alone; every other party ends even. **C6** — the third-party
+power is priced at its minimum: stall/undo only, commit never. **C9** — improved over
+candidate 1: expired is *evidence of death* a payer may finally act on; before it, silence
+still proves nothing. **C11** — both windows explored under skew/delay; the late-commit
+witness is the skew case landing exactly as designed. **C12** — the only losable value is
+the payee's own payment, lost by its own omission (no receipt); checked as
+`FullUnwindEvenPR`, not just argued.
 
 ## Notes for extension
 
