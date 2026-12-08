@@ -4123,6 +4123,78 @@ receipt *and* deliver only after it". Caveat carried over from § 13.4891: both 
 god's-eye; a delivery-schedule treatment (who holds the pair when, forged or withheld
 copies) needs the signature layer first — flagged at `DoubleSignProof` in the module.
 
+### 13.4895 silence — the side-by-side
+
+The capstone of the silence-recovery study (plan 13.4895): the **timeout-and-recover** rule —
+commit-wins plus the § 13.488 recovery wave, plus a local per-tally timeout licence (the H1
+unreserve), re-assertion on a late commit (commit outranks timeout), a per-partner capacity
+**cap**, and the frozen-wave **completion licence** — set beside the rules already compared
+(§ 13.487: current / corrected / commit-wins / void-wins mirror; § 13.4883: recovery;
+§§ 13.489–13.4892: the two "payee decides" candidates). It is read under **both study voter
+bases**: *payee-decides* (the payee the only voter, `Voters = {D}`, `CommitNeed = VoidNeed = 1`)
+and *strict majority* (`Voters` = all participants, `floor(V/2)+1`). **No new runs**: every cell
+cites a recorded verdict — tagged `witnessed | bounded + sim | argued | reasoning` — and the
+subsection (§§ 13.48951–13.48954) that owns the analysis. This is the index and the cross-rule
+contrasts, not a re-derivation; link, don't restate. The model tests and reports; adopting any
+rule is the doc owners' call.
+
+| Question | payee-decides base | strict-majority base |
+|---|---|---|
+| **Who can be left short, and for how long?** | **During silence — nobody**: the silent giver's reserved capacity is held, pending, nothing lost yet (H1; no value on an unratified tally — `SettledNoHonestShortS`, `SilenceConverge`, bounded + sim, § 13.48951). **One permanent silence — its payee-side partner, one unit, but only transiently.** The stranded shape (that partner's receive tally unratified while the payee is paid) is reachable and isolates to it at exactly −1 (`ProbeNoStrandSS` witnessed; `StrandOneUnitSS` / `StrandNoOtherShortSS`), then **heals** — either tally partner may record the self-proving commit set, so the short party ratifies the shared tally itself with the silence dark (`ProbeNoSilentRatifySS` witnessed, § 13.48952). *This overturns the plan's expected permanent single-break loss.* "Never permanent on one break" rests on message-connectivity (the payee→payer closing link routes around the silence) — **argued / liveness, infeasible at N = 5**, not a checked property. **Two permanent silences — the honest party cut off between them, one unit, for good** (`ProbeNoIsolatedShortW` witnessed): short only via its silent partner's own one-sided `Finalize` (`IsolatedShortByPartnerTC`), magnitude capped at 1 (`OneUnitFloorTC`), harm never leaping past a silence (the payee never short — `RemotePartyNeverShortTC` / `EdgeContainmentTC`). Where the matching +1 rests is **not pinned** by any invariant (windfall at the payer-side silence once the payer commits, or against the payee earlier — argued). C4/C5. | **Same who-is-short geometry, voter-basis-independent** (`SilenceStrandMajority` / `SilenceTwoCutsMajority`, bounded; `ProbeNoStrandSSM` / `ProbeNoIsolatedShortWM` witnessed on this base, § 13.48952). One extra outcome on this base: both silences crashing early can make the commit set **unreachable** outright — a **stall**, not a short — which changes *whether* the lift settles, not *who* ends short. |
+| **The worst overlift?** | **`ReservedO = Bound + 1`**, witnessed at an **honest** giver: with `Bound = 1` it owes two units toward one partner where one was the agreed limit (`scratch-SilenceOverliftWitness`, `NoOverliftO` violated, § 13.48953). Both of its signatures were legitimate when made; only the withholder's **reveal timing** breaks the limit (`OverliftShapeO` held — every over-`Bound` state is a reassert stacked on a reused slot). The **per-party cap** bounds it: `Cap = 1` stops the attack cold (`SilenceOverliftCap`, `NoOverliftO` holds, bounded + sim). The general ceiling **excess ≤ Cap − 1** is **argued** (unit amounts, one hangable lift); **uncapped the excess is unbounded in the number of hung lifts** — the attacker's knob (argued). The cap's price: while a reversed chit can still return, its freed room is unusable (`CapNoCoexistO`) — the cap **trades overlift risk for stall risk**, the rule's cost, not a defect. Nothing is stolen (`ConvergesS` green); the overlifted pair recovers the excess through a compensating lift — **reasoning**, one-route scope. H1 / C4. | **Not modelled on this base.** The overlift study ran **payee-decides only** — all its configs are the linear route `⟨A,B,C,D⟩` with `Voters = {D}` (§ 13.48953). The accounting is a capacity-layer fact (derived exposure against `Bound`) orthogonal to the voter base, so a strict-majority rerun is expected to agree — but it is **not run**; flagged here as the study's scope, not implied. |
+| **What proof remains?** | **A reverse chit never proves a lift dead.** A tally that timed out *and* whose giver then went permanently dark still **re-asserts** when the commit set returns through the live partner (`ProbeNoSilentReassertSS` witnessed, § 13.48952) — silence is indistinguishable from an outage. Only a **signed void** settles death (C9), and the rule keeps **no signed-void-on-silence action**: that certainty's permanent absence, by design. **The re-assertion is self-proving** — a late commit set is a deciding block any holder records (R25/R26); commit **outranks** timeout, so value a timeout zeroed returns (`ConvergesS` green; `scratch-SilenceRankingProbe` shows the ranking is load-bearing, § 13.48951). That is the **opposite value verdict to pure recovery's timeout-wins reading** (`RecoveryDoubleReverse`) on the *identical* reachable state — the one cross-rule divergence the capstone weighs (C8). Chits are append-only, evidence-ranked (R31); the **strongest rank is a self-proving double-sign** — a receipt+expired pair from one referee, byzantine evidence no honest referee can produce (`DoubleSignProof`), which licenses any honest party to **finish** a frozen unwind (`FinishFrozenWave`, § 13.48954; C2). Both referee facts are god's-eye — delivery-schedule questions need the signature layer first (the § 13.4891 caveat). | **Convergence and the commit-over-timeout ranking carry over**, voter-basis-independent (`SilenceConvergeMajority`, bounded + sim; `scratch-SilenceMajorityReassertProbe` witnesses the reassert is reachable on this base too, so the green is non-vacuous — § 13.48951). The **double-sign rank lives only in the candidate-2 (payee + referee timekeeper) geometry** — the payee-decides base with a referee, § 13.48954 — and has no bare strict-majority analogue in the study. |
+| **What still gets stuck?** | Two permanent prices, both by design. **A timed-out lift is never *known* finished** without a signed void (C9) — the reassert witness is precisely a lift that "died" and completed anyway (§§ 13.48951–13.48952); the rule pays this to avoid a clock-void. **A re-assertion cut-off would reintroduce the deadline race, so the rule has none**: arming `ReassertCutoff` produces the straddle in one tick of skew — the give tally re-asserts just before the cut-off, the receive tally refuses just after, so the party has paid, cannot be repaid, **holds the full commit proof, and is short one unit for good** (`scratch-SilenceOverliftCutoffStraddle` witnessed; refusal permanent via monotone `now`, `CutoffRefusedStaysO`, § 13.48953) — a C8/C13 split landed on an honest party by the cut-off alone, no byzantine action, just C11 skew. *Verdict: the no-cut-off clause stays.* Under permanent silence the cap also locks new credit toward the silent partner **forever** (H1 — the isolated-party lock extended from "cannot free" to "cannot reuse", reasoning, § 13.48953). The **decision layer is unchanged** — the rule adds no new stall there. | Decision-layer stalls carry over unchanged (silent deciding voters, honest vote ties — C13, the study's standing set), plus the two-silences-crash **unreachable commit set** (a stall, § 13.48952). The **cut-off straddle ran payee-decides only** (§ 13.48953); the race is a clock / value-layer phenomenon, **argued basis-independent, not run** on this base. |
+
+**Where the silence rule leaves the whole study: no coalition beats walk-away.** Across
+§§ 13.488–13.4892 every checked coalition netted at most the walk-away default, with **one**
+exception — the § 13.4892 referee + payee **ordering finding**, where a bogus `expired` starts
+an unwind, a late `receipt` freezes it mid-route, and an honest intermediary is pinned
+`Bal = −1` for good while the coalition nets **+1** (the one break of the walk-away pin, and of
+C2 / C4 / C5 containment, in the entire study). The silence study's evidence ranking **closes
+it** (§ 13.48954): the self-proving receipt+expired pair licenses honest parties to finish the
+frozen wave, the route unwinds fully (`FullUnwindEvenPR`, `ColludePayerBal`: payer 0, payee 0,
+intermediaries even), and the coalition nets **0**. With the fix armed, **no coalition anywhere
+in the study beats walking away** — the standing the recovery / payee line (§ 13.4892) could not
+reach on its own.
+
+**Bearing, by id.** **R22 / R27** — convergence: both parties agree on a tally's value once
+reconnected, whatever order the evidence arrived (`ConvergesS`, both bases). **R30** — progress:
+a stalled honest giver frees its own reserved credit with no promise, vote or referee in the
+trace and **no trusted clock** (`scratch-SilenceTimeoutProbe`, the minimal 3-state witness; the
+guard set is giver-only, unratified tally, wave order). **R31** — the ledger is append-only
+(`LedgerAppendOnlyS`); the evidence ranking rides on it. **C4 / C5** — containment holds: harm
+stays on the silence's own and its partners' edges (single break heals, two breaks pin one
+honest unit, the payee-remote tally never inconsistent — § 13.48952), and is **restored for the
+one coalition that broke it** (§ 13.48954). **C6** — the referee's worst *coalition* act now
+nets the coalition 0 (was +1); its worst *solo* act still only forfeits its chooser's payment.
+**C7** — the prudence that prices the one loss: under candidate 2 the payee accepts a referee
+it must trust, so when that trust is misplaced the loss lands on the party that chose the voter
+set (the payee is its own nominator). **C8** — a
+committed outcome is fixed in signatures: commit outranks timeout, so a re-assertion restores
+value a timeout zeroed — the rule's convergence face, and the exact point where it diverges from
+pure recovery's timeout-wins reading. **C9** — silence and a passed deadline never prove death;
+only a signed void does, and the rule keeps none on silence (its permanent price). **C11** —
+`Expire` is each party's own deadline under bounded skew; a late commit always races a timeout,
+both orders reachable and checked. **C12** — a party that stalls the wave itself is short by its
+own hand. **C13** — a fully-promised lift still breaks only when the votes cast cannot decide;
+the silence rule adds no decision-layer stall. **C2** — the one break in the study (§ 13.4892)
+is closed (§ 13.48954), and the self-proving pair makes the fix **attributable**. **H1** — the
+capacity layer the value-layer siblings left off-model, priced by § 13.48953: reserve,
+unreserve, reuse, re-claim — bounded per partner by `Cap`.
+
+**Argued vs run, and the base coverage.** Convergence, progress, who-is-short and containment
+ran under **both** voter bases (payee-decides `Voters = {D}`, 1/1; strict majority `Voters` =
+all participants, `floor(V/2)+1`), and their verdicts are voter-basis-independent
+(§§ 13.48951–13.48952). The **overlift / cap / cut-off** study ran **payee-decides only**
+(§ 13.48953). The **frozen-wave fix** is specific to the **candidate-2 (payee + referee)**
+geometry (§ 13.48954) and has no bare strict-majority analogue. Every verdict above is a
+**bounded BFS + `-simulate`** leg or a **witnessed** probe, never exhaustive (the study
+convention; an exhaustive finish is a human/CI batch job, not agent-runnable). The "single break
+always heals" claim is **liveness, argued** (message-connectivity, infeasible at N = 5); the
+`excess ≤ Cap − 1` ceiling and the compensating-lift recovery are **argued / reasoning** (one
+hangable lift, one-route scope). No run was invented for a cell without evidence — where a base
+or a layer was not modelled, the cell says so.
+
 ## Notes for extension
 
 Mechanisms exercised somewhere above: referee (non-participant) voters
