@@ -287,6 +287,13 @@ of freedom the 13.41 voting-rules sweep uses to exhibit a rule that fails `Atomi
     (`Expire 1 < TimeLimit 2`): convergence + progress, the foundation verdicts.
   - `SilenceConvergeMajority` — the same holding set under strict majority
     (`Voters = {A,B,C}`, 2/2): the verdicts are voter-basis-independent.
+  - `SilenceOverlift` / `SilenceOverliftCap` / `SilenceOverliftCutoff` — the abuse/limits
+    study (13.48953, module `SilenceOverlift.tla` EXTENDS `Silence`): the **H1 capacity
+    layer** made concrete — derived per-tally exposure against a per-partner credit limit
+    `Bound`, plus one new variable `lift2`, an abstract second lift that reuses capacity a
+    timeout reversal freed — with the withhold-then-reveal **overlift** witness, the
+    per-party cap on still-returnable reversed chits, and the re-assertion **cut-off** race
+    (see § Findings → *13.48953 silence — overlift*).
 
   Each breadth config also defines `Probe*` operators: deliberately FALSE "invariants" whose
   violation trace, checked from a scratch `.cfg` in `-simulate` mode, *witnesses* that an
@@ -3856,6 +3863,151 @@ every step still implies `SSpec`'s `SNext`) is argued in the headers of
 witness generators only, never verdict carriers. The cross-rule side-by-side with pure
 recovery and the timekeeper remains the capstone's (`tallynet-formal-silence-recovery`), not
 reproduced here.
+
+### 13.48953 silence — overlift: withhold-then-reveal, the per-party cap, the re-assertion cut-off
+
+The abuse/limits study of the silence rule (plan 13.4895), built on § 13.48951's rule
+unchanged. This is the module that finally **models the H1 capacity layer** every value-layer
+sibling deliberately left unrepresented (`Silence.tla`'s `NOTE` at `AttachTimeout` pointed
+here). The attack under test is the one real way the rule can be abused for gain: a silent
+payee — or any colluding neighbour — **hangs** a lift by withholding the commit set past the
+payer side's deadline; the payer-side giver times out and reverses (the **H1** unreserve —
+its reserved capacity toward that partner is freed), **reuses** the freed room on another
+lift, which commits; then the withheld commit set is **revealed** and the hung lift
+re-asserts — correctly, per the rule (commit outranks timeout, no cut-off) — stacking the
+re-taken value on top of the reused capacity. Two valid commitments now coexist where one
+`Bound`'s worth of room was promised: the honest giver is **forced past its per-partner
+credit limit**. Nothing is stolen at the value layer — every re-assertion is backed by a real
+commit set, and `ConvergesS` stays green in every run below (the reveal-ordering regression:
+the overlift is a *capacity* fact, not a value divergence). The withholder needs **no
+byzantine action**: "withhold" is any schedule in which the payee's vote/`Push` lands after
+`Expire` (`Vote` is deliberately not clock-guarded), and "reveal" is that delayed `Push`
+finally firing — every node in every config here is honest.
+
+**Mechanism** (`SilenceOverlift.tla` EXTENDS `Silence`; module-list entry above). Reservation
+is **derived, not a variable**: tally `e` exposes its giver by one unit toward `Receiver(e)`
+iff the lift's chit on `e` is live — pending (giver promised, not reversed, not voided) or
+ratified (`orig`/`reassert`: committed debt occupies the credit it consumed); a reverse
+releases the unit, a reassert re-takes it (`Exposure1O`). The capacity **reuser** is the one
+new variable: `lift2 : [TallyEdges → {"none","pending","commit"}]`, an abstract second lift
+(its own route/voters/consensus elided — `Promise2` reserves, `Commit2` ratifies; the
+ticket's "two-lift witness" option, chosen over a `reserved` counter variable because the
+counter is derivable and the second lift is not; a worst-case witness generator, not a second
+protocol instance). `ReservedO(e)` is the sum; `Bound = 1` is the per-partner limit. Three
+discipline points: (1) **honest capacity discipline** — both promise actions are guarded by
+the live exposure at promise time (an honest party never signs past `Bound` against what it
+can see), without which the "overlift" would be witnessable by plain honest over-promising;
+(2) `AttachTimeoutO` narrows the base timeout to the **capacity-sound licence** the
+`Silence.tla` `NOTE` demands (only a *pending* tally the giver *promised* on holds a
+reservation to free); (3) every inherited action is wrapped `UNCHANGED lift2`
+(`scratch-SilenceOverliftPinned.cfg` is the add-a-variable regression). The two knobs under
+study: `Cap` — a party extends *new* credit toward a partner only while its
+timed-out-but-still-returnable reversed chits there (`ReturnableO`: reversed, not ratified)
+number below `Cap`; and `ReassertCutoff` — past that tick a reversed tally refuses to
+(re-)ratify (`CommittableO` gates the commit writes in `FinalizeO`/`RefinalizeO`; void writes
+untouched; disarmed by setting it past `TimeLimit`, which is the rule's own no-cut-off
+reading).
+
+All runs TLC 2026.12.08, 4 workers, `-fpmem 0.5`, local-disk `-metadir` under `/var/tmp/tlc`
+(deleted after recording); "bounded" is a BFS chunk stopped on an 8-minute timer with the
+frontier depth noted, "sim" a `-simulate -depth 80` sweep on a ~4-minute timer. **No
+violation anywhere except the deliberate witnesses, each recorded as expected.** Holding set
+(all three committed cfgs; linear `⟨A,B,C,D⟩`, payee-decides `Voters = {D}` 1/1, commit-wins,
+`Expire 1`, everyone honest): `TypeInvariantO` (incl. the carried `Len(ledger[e]) <= 2`
+bound), `ConvergesS`, `LedgerCommitConsistentS`, `LedgerRecovConsistentS`, `KindOnceS`,
+`ReassertAfterReverseS`, `SettledNoHonestShortS`, `GeometryInvO`/`WaveOrderedO`,
+`ProbeNoTimeoutAfterCommit`, `ReverseByGiverS`, `Atomicity`, `EdgeAtomicity`, `VoidSafety`;
+PROPERTIES `RecoveryStable`, `CommitStable`, `LedgerAppendOnlyS`, `Lift2MonotoneO` — plus the
+per-config operators named below.
+
+| Config | Shape | Outcome | Run stats |
+|---|---|---|---|
+| `SilenceOverlift` | no-cap: `Bound 1`, `lift2` on, `Cap 2` (never binds — one hangable lift), cut-off disarmed, `TimeLimit 2` | **no violation** of the holding set + `OverliftShapeO` (the only way past `Bound` is a reassert stacked on a reused slot) | bounded (29.7 M gen / 6.7 M distinct, depth 16) + sim (5.8 M / 98.3 k traces) |
+| `scratch-SilenceOverliftWitness` | `NoOverliftO`, deliberately FALSE under no-cap | **VIOLATED — the overlift witness** (40-state trace): everyone promises; D's vote is delayed past `Expire` (the withhold); `AttachTimeoutO(A)` reverses `{A,B}` (capacity freed); `Promise2`/`Commit2` reuse the unit; D's `C` finally reaches A over the closing link (the reveal) and `FinalizeO(A)` re-asserts — final `{A,B}` ledger `⟨reverse by A, reassert by A⟩` **plus** `lift2 = commit`: `ReservedO = 2 > Bound = 1` at honest A | sim 23.1 k / 390 traces, 1 s |
+| `SilenceOverliftCap` | `Cap 1`: new credit refused while any returnable chit is outstanding toward that partner | **no violation** — `NoOverliftO` **HOLDS** (the cap stops the attack) and `CapNoCoexistO` pins the mechanism (a reused slot and a returnable chit never coexist on one tally) | bounded (35.0 M / 7.8 M, depth 16) + sim (3.6 M / 62.3 k traces) |
+| `scratch-SilenceOverliftCapLift2` | `ProbeNoLift2`, deliberately FALSE under `Cap 1` | **VIOLATED** — the second lift is still reachable under the cap (it refuses credit only *while* a returnable is outstanding), so the capped green is not "lift2 dead" | sim 88 states, <1 s |
+| `SilenceOverliftCutoff` | cut-off armed (`ReassertCutoff 2 < TimeLimit 3`), `lift2` off | **no violation** — the holding set carries over (a refused edge simply never settles) + `CutoffRefusedStaysO` (the refusal is **permanent**: `now` is monotone) | bounded (40.9 M / 9.1 M, depth 17) + sim (6.1 M / 65.8 k traces) |
+| `scratch-SilenceOverliftCutoffStraddle` | `ProbeNoCutoffShort`, deliberately FALSE under the armed cut-off | **VIOLATED — the straddle witness** (37-state trace): both payer-side tallies reversed; the returning set re-asserts B's **give** `{B,C}` at `now = 1 < 2` (entry `⟨reassert by C⟩` — B's partner records it, R25/R26) and the clock passes the cut-off before B's **receive** `{A,B}` ratifies — `{A,B}` stays `⟨reverse by A⟩`, pending forever; B holds the full commit proof and is short one unit for good | sim 1.0 M / 10.8 k traces, 22 s |
+| `scratch-SilenceOverliftPinned` | add-a-variable regression: `AllowLift2 = FALSE`, cut-off disarmed | **all HOLD** — `ProbeNoLift2` positively (every wrapped action pins `lift2`), `TypeInvariantO`, both consistency invariants, `KindOnceS`; PROPERTIES `RecoveryStable`, `LedgerAppendOnlyS`, `Lift2MonotoneO` | bounded (63.2 M / 13.7 M, depth 17) |
+
+**(1) The overlift is real, and it is the silence rule's genuine cost (H1, C4 — witnessed).**
+The witness trace is exactly the plan's feared sequence, with nobody byzantine: the honest
+giver A ends owing **two** units toward B on a tally where one was the agreed limit —
+`Exposure1O = 1` (the re-asserted chit, backed by a real commit set) plus `Exposure2O = 1`
+(the committed reuse, promised honestly when the room was free). Both of A's signatures were
+legitimate when made (`OverliftShapeO`, green in the same config, pins this: **every**
+over-`Bound` state carries a reassert stacked on a reused slot — honest over-promising alone
+can never breach the limit); only the reveal's timing broke the limit, and the reveal is the
+withholder's to choose. The harm is a **credit-limit breach at an honest party**, not theft:
+`ConvergesS` and the whole value holding set stay green (reveal order never changes any
+tally's net), and the breach is *recoverable in principle* — the re-asserted value is real,
+so the overlifted pair can lift the excess back out through the network (**reasoning**, not
+run: routing a compensating lift is outside this model's one-route scope).
+
+**(2) How far past `Bound`? (run + argument.)** In-model: `ReservedO = Bound + 1`, the
+ceiling for one hangable lift, hit exactly (the witness) and never exceeded (the bounded
+sweep). In general the excess equals **the returnable chits that later re-assert**: uncapped,
+that is one unit per lift the withholder can get hung against the same partner —
+**unbounded in the number of hung lifts**, the attacker's knob. With the cap the bookkeeping
+closes it (hand argument, unit amounts): at the last moment the victim extends new credit,
+live exposure `≤ Bound` and returnables `< Cap`; every later reversal just moves a unit from
+live to returnable, keeping the sum constant; so at reveal the stack is at most
+`Bound + Cap − 1` — **excess ≤ Cap − 1**. The model's `Cap = 1` instance of that bound
+(excess 0) is run, not argued: `NoOverliftO` holds in `SilenceOverliftCap`.
+
+**(3) The cap works — by bringing the stall back (run + the key admission).** `Cap = 1`
+stops the attack cold (`NoOverliftO` green), and `CapNoCoexistO` pins *how*: a reused slot
+and a still-returnable reversed chit never coexist on one tally. Read from the other side,
+that same invariant is the **price**: while the reversal could still return, the freed
+capacity is unusable — the party is exactly back to holding a stuck chit, which is the stall
+the timeout rule was built to escape. The cap **trades overlift risk for stall risk**; there
+is no free lunch, and this is the rule's cost, not a defect (a party picks its own `Cap` per
+partner: how much withhold-reveal exposure it tolerates to keep trading through a hang). The
+non-vacuity scratch pins that the cap is a *conditional* refusal, not a dead feature. Two
+interactions, both reasoning: a capped party under **permanent** silence holds returnable
+chits that never resolve, so its new credit toward that partner is refused forever — the same
+H1 capacity lock § 13.48952 already recorded for the isolated party (`WaveReached` gating),
+extended from "cannot free" to "cannot reuse"; who ends *short* is unchanged from that
+section's enumeration (the cap moves no value). And a cap guards only its owner's **give**
+side — nothing in it protects the receiver `B` of the overlifted tally, whose exposure to A's
+double debt is `Bound`-denominated risk it priced for one unit; the receiver's own remedy is
+the compensating lift of finding (1).
+
+**(4) A re-assertion cut-off reintroduces the deadline race (C9/C11/C13 — witnessed).** The
+rule's precise reading — a re-assertion backed by a valid commit set cannot be refused and
+has **no cut-off date** — is load-bearing. Arming `ReassertCutoff` produces the straddle in
+one clock tick of skew: the commit set re-asserts B's give tally just *before* the cut-off
+(recorded by B's partner, as R25/R26 allow) and B's receive tally refuses it just *after* —
+B has paid, cannot be repaid, **holds the full commit proof**, and the refusal is permanent
+(`CutoffRefusedStaysO`: `now` is monotone, so a reversed tally at the cut-off never ratifies).
+This is the C8/C13 split shape the whole commit-wins line was built to avoid, landed on an
+honest party by the cut-off alone — no byzantine action anywhere in the trace, just C11's
+bounded skew (`Expire < ReassertCutoff < TimeLimit`). Note how it evades the settled
+headline: `SettledNoHonestShortS` stays green because the refused edge **never settles** —
+the straddle leaves a permanently half-ratified route, short *with* the proof in hand, which
+is strictly worse evidence-wise than the no-cut-off rule's "never certain" (§ 13.48952
+finding 4: there, at least, what timed out can still complete). Verdict: the no-cut-off
+clause stays.
+
+**(5) Ledger shape on the reversed-and-reused tally (checked).** The plan asked whether one
+tally ever carries the full `orig`/`reverse`/`reassert` triple here. It cannot — `KindOnceS`
+(green, carried over) makes `orig` and `reassert` mutually exclusive by construction (§
+13.48951's `Len <= 2` tightening of the original sketch), and the witness tally's history is
+the pending-promise → `reverse` → `reassert` *life cycle*, recorded as the two-entry ledger
+`⟨reverse, reassert⟩` **plus** the committed `lift2` slot beside it. The `Len(ledger[e]) <= 2`
+bound survives the capacity layer unchanged (`TypeInvariantO`, green in all three configs).
+
+**Scope notes.** The capacity model is one-victim-deep by design: `lift2` never hangs or
+reverses (a second withheld lift re-runs the same analysis one level up), amounts are unitary,
+and `Bound = 1` — the `Cap − 1` general bound above is argument, not sweep. Two capacity
+vectors are flagged in the module (`NOTE` at `Exposure1O`) but unreachable in these honest
+payee-decides configs and deliberately not studied: releasing exposure on a **provisional**
+void that commit-wins later flips back (a reuse vector needing a byzantine voter or the
+voidwins mirror), and equivocation-licensed reversals (armed `AttachRecoveryS` breaks
+`ReverseByGiverS` by design — § 13.48952's caveat). How the cap should be *set* (per partner,
+per amount, against lift frequency) is a trading-variables question for the design docs, not
+this model; the cross-rule side-by-side stays the capstone's
+(`tallynet-formal-silence-recovery`).
 
 ## Notes for extension
 
