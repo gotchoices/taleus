@@ -69,6 +69,12 @@ ExpireValue    == 1                \* Expire > TimeLimit: no clock void, ever
 AllowLossValue == FALSE
 AllowVoteEquivValue == TRUE        \* X's double vote is the proof under test
 RefusalRuleValue == "commitwins"
+\* NOTE: under the sole-voter rule (VoidNeed = 1) a holder that sees D's NC
+\* before its C transiently locks void (VoidCountCW = 1); commit-wins'
+\* Refinalize heals that to commit when the C arrives.  BENIGN here, but a
+\* base WITHOUT Refinalize ("corrected"/"current") would leave that void
+\* lock standing — do not port these constants off "commitwins" without
+\* re-checking VoidSafety and Atomicity at that transient.
 AllowHonestRefuseValue == FALSE
 NetGCValue == TRUE                 \* sound message GC (see Settlement.tla GCed)
 RecoveryProofValue   == "equiv-any"
