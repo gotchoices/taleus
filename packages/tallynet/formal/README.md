@@ -140,6 +140,18 @@ of freedom the 13.41 voting-rules sweep uses to exhibit a rule that fails `Atomi
     **exhaustively**, and the two R5 tiers — payer stranded with no help, payer reaches the
     outcome by pulling contact point `C` — are each a `Probe*` witness.
 
+  The 13.485 **one-honest-referee safety configs** check the single-trusted-referee arrangement
+  (`Voters = {R}`, one honest decider off the route, `CommitNeed = VoidNeed = 1`) with the
+  participants hostile — the safety half of the trusted-referees work (see § Findings → *13.485
+  trusted referees — one honest referee, safety*):
+  - `RefereeTwoByz` — ring `A–B–C`, `Byzantine = {B,C}` (two promise-equivocators), message loss
+    on, deadline live: `VoidSafety`/`EdgeAtomicity` hold; `Atomicity` is near-vacuous here (one
+    honest participant).
+  - `RefereeTwoByzN4` — ring `A–B–C–D`, `Byzantine = {B,D}`, **two honest** participants `A,C`:
+    the non-vacuous "honest participants never split" result.
+  - `LinearReferee` — linear `⟨A,B,C⟩`, `Byzantine = {C}` (payee): the ordinary-payment case, all
+    six invariants.
+
   Each breadth config also defines `Probe*` operators: deliberately FALSE "invariants" whose
   violation trace, checked from a scratch `.cfg` in `-simulate` mode, *witnesses* that an
   outcome is really reachable (vacuity check — a config in which nothing settles would pass
@@ -1117,6 +1129,87 @@ and witnessed reachable), **R26** (the pulled block settles `A` regardless of wh
 `C→A`-in-`ResultEdges` sketch is noted as incompatible with witnessing the stranding** and is the
 one place the model diverged from the ticket; the divergence is argued in `LinearSilent.tla`'s
 header and is the thing to scrutinise on review. `docs/lift-model.md` is not edited.
+
+### 13.485 trusted referees — one honest referee, safety: NO VIOLATION (bounded)
+
+The safety half of the 13.485 trusted-referees work. A lift whose originator names **one
+referee** and adds no other voter reduces to the old MyCHIPs single-referee arrangement: one
+trusted third party, off the route, is the sole decider (`docs/lift-model.md` **C6/C7** — "simple
+and fast, but a single point of trust"). These runs check that arrangement's **safety** — that no
+two honest parties end up disagreeing about whether the lift happened — with the referee **honest**
+and the participants hostile, on both a ring and a linear (payment) route, under the corrected
+rule, `Voters = {R}`, `CommitNeed = VoidNeed = 1`. (The *byzantine*-referee case is
+`CorrectedSoleRefereeEquiv`, 13.41; the silent/stalling failure modes are the sibling ticket
+`tallynet-formal-sole-referee-live-delivery`.)
+
+**Headline: a lone honest referee cannot be made to split anyone.** Promise equivocation by two of
+three (or two of four) participants, with message loss and a live deadline, produces at most a
+**stall** — never a commit/void split — on a ring and on a linear payment route. The structural
+reason (the 13.41 quorum-intersection bound at `f = 0` byzantine voters): a split needs *a voter*
+to supply opposite votes to two nodes, and the only voter here is honest and signs **one** vote
+face. Promise equivocation by any number of *participants* changes which promises arrive and in
+what order, but cannot manufacture a vote split (`CommitNeed + VoidNeed − V = 1 > 0 = f`).
+
+All runs TLC 2026.12.03, 4 workers, `-fpmem 0.5`, local-disk `-metadir`. Each committed config is
+**bounded BFS + `-simulate`**, exhaustive deferred out-of-band (same shape as every other N≥3
+broadcast corrected config in this suite — the 13.1 whole-`held`-snapshot `Push` tripwire puts
+them past agent-interactive size; two promise-equivocators only enlarge it). The **exhaustive**
+verdict for the one-referee family does *not* live here: it lives on the small directional
+carriers of the sibling liveness/delivery ticket (those graphs are tiny — `LinearSilent` is
+exhaustive in seconds). An exhaustive-finish *attempt* here — the `RefereeTwoByz` topology with the
+clock and loss off (deadline quiescent, `AllowLoss = FALSE`) — also did **not** finish in-run
+(bounded through depth 11 into depth 12, 46,862,226 states generated, 11,020,532 distinct, ~3 min,
+no violation); non-finish is expected. Rerun it fresh out-of-band:
+`java -XX:+UseParallelGC -Xmx5g -cp ~/bin/tla2tools.jar tlc2.TLC -workers 8 -deadlock -checkpoint 10 -fpmem 0.5 -metadir /var/tmp/tlc/RTB-exhaust <scratch .cfg = RefereeTwoByz.cfg with TimeLimit = 0, AllowLoss = FALSE> RefereeTwoByz.tla`.
+
+| Config | Route / byzantine | Invariants | Run | Outcome |
+|---|---|---|---|---|
+| `RefereeTwoByz` | ring `A–B–C`, `Byzantine = {B,C}`, loss on, **deadline live** (`TimeLimit = Expire = 1`) | `TypeInvariant`, `Atomicity`†, `EdgeAtomicity`, `VoidSafety` | BFS complete thru depth 10, into 11 (65.9 M gen, 12.7 M distinct); `-simulate -depth 80` 14.1 M states / 43 k traces (mean len 49) | **no violation** |
+| `RefereeTwoByzN4` | ring `A–B–C–D`, `Byzantine = {B,D}`, **two honest** `A,C`, deadline quiescent, no loss | `TypeInvariant`, `Atomicity`, `EdgeAtomicity`, `VoidSafety` | BFS complete thru depth 10, into 11 (32.3 M gen, 7.9 M distinct); `-simulate -depth 80` 7.7 M states / 19 k traces (mean len 50) | **no violation** |
+| `LinearReferee` | linear `⟨A,B,C⟩`, `Byzantine = {C}` (payee), deadline beyond horizon, no loss | all six (`…`, `Containment`, `EdgeContainment`) | BFS complete thru depth 13, into 14 (36.5 M gen, 7.9 M distinct); `-simulate -depth 80` 12.3 M states / 89 k traces (mean len 27) | **no violation** |
+
+Reachability witnesses (each a `Probe*` violation from a scratch `.cfg` under `-simulate`, found in
+≤ 1 s — so no green verdict is vacuous):
+
+| Config / probe | Witnesses (plain words) |
+|---|---|
+| `RefereeTwoByz` · `ProbeNoCommit` (35,655 states) | the honest participant `A` really **commits** — R's single `C` vote completes a commit (V=1) |
+| `RefereeTwoByz` · `ProbeNoVoid` (7,016 states) | `A` really **voids** — on R's signed `NC` in `A`'s held set (not on silence: `SettlesVoid(0)` is false) |
+| `RefereeTwoByzN4` · `ProbeNoBothCommit` (34,854 states) | **both** honest participants commit — trace ends `Finalize(A)→commit`, `Finalize(C)→commit` |
+| `RefereeTwoByzN4` · `ProbeNoBothVoid` (5,378 states) | **both** honest participants void — so `Atomicity` genuinely ranges over two settleable honest participants |
+| `LinearReferee` · `ProbeNoCommit` (3,994 states) | the honest participants `A,B` **commit** on the linear route |
+| `LinearReferee` · `ProbeNoVoid` (2,475 states) | the honest participants `A,B` **void** on the linear route |
+
+† **Atomicity-vacuity caveat for `RefereeTwoByz` — stated, not hidden.** With two of three
+participants byzantine, only `A` is an honest participant, so `Atomicity`'s "two honest
+participants disagree" clause is **thin** here (it needs two honest participants even to be
+falsifiable). What `RefereeTwoByz` substantively carries is (1) `VoidSafety` and `EdgeAtomicity`
+hold under *two* promise-equivocators **+ message loss + a live deadline**, and (2) a vote split is
+structurally impossible with a lone honest voter. The non-vacuous honest-split result is
+**`RefereeTwoByzN4`**: there `Byzantine = {B,D}` leaves **two** honest participants `A` and `C`,
+each of which the `ProbeNoBoth*` witnesses show can settle either way, so `Atomicity` genuinely
+ranges over two participants that *could* split and still never do. (On the ring `A–B–C–D` the
+honest pair is non-adjacent, so they share no single tally edge and `EdgeAtomicity`'s per-edge
+clause is still only exercised on byz-adjacent edges; `Atomicity` is the global claim that carries
+the result.) A reviewer should confirm `RefereeTwoByzN4` has two honest participants each shown
+settleable by the probes — that is what makes its passing `Atomicity` meaningful.
+
+Degenerate counts (as in `CorrectedSoleReferee`): at `V = 1`, `CommitNeed = VoidNeed = 1` is forced,
+`SettlesVoid(0)` is **false** (no "majority of zero" void), and an honest referee signs at most one
+vote face, so commit and void cannot coexist from it. Loss + live deadline (`RefereeTwoByz`): R's
+single vote may drop in flight and R may instead deadline-vote `NC`, but `Finalize` writes from
+`"pending"` only, so no dropped-then-redelivered message ever flips a locked decision — the witness
+of **C9** (a locked outcome is final). The linear closing link `{C,A}` is **not** a tally
+(`TallyEdges = {{A,B},{B,C}}`, `⟨C,A⟩ ∈ MsgEdges`, pinned by startup `ASSUME` — the run is the
+confirmation); `LinearReferee`'s `Containment`/`EdgeContainment` are **vacuous-safe** at this size
+(`RemoteEdges = {}`, by `ASSUME`) and listed for completeness.
+
+Bearing on `docs/lift-model.md`: **C8/C5** (`Atomicity`/`EdgeAtomicity` — honest parties never
+split); **R20/R24 + C9** (`VoidSafety` — a void lock requires a signed `NC`, never silence, and is
+final); **C6/C7** (this is the single-well-trusted-referee arrangement — **safe while the referee
+is honest**; the silent/equivocating failure modes are `CorrectedSoleRefereeEquiv` and the sibling
+ticket); **R5** (a linear lift runs the same protocol as a circular one). `docs/lift-model.md` and
+tallynet `design.md` are not edited.
 
 ## Notes for extension
 
