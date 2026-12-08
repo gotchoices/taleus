@@ -4,7 +4,7 @@
 (* SUBSTANTIVE new liveness fact — a single honest referee keeps the lift   *)
 (* LIVE even when a participant goes silent (never promises).  The lift     *)
 (* does not hang: it resolves to VOID, on the EVIDENCE of the referee's     *)
-(* signed deadline vote (C9/R22/R23), never on silence.                     *)
+(* signed deadline vote (C9/R22), never on silence.                         *)
 (*                                                                         *)
 (* Ring A-B, Voters = {R} (the lone off-route referee, honest),             *)
 (* CommitNeed = VoidNeed = 1, corrected rule.  Byzantine = {B}: B is the    *)

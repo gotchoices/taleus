@@ -34,7 +34,7 @@
 (* (RefereeTwoByz / LinearReferee, which show a lone honest referee cannot  *)
 (* be made to split anyone): the C6/C7 single-well-trusted-referee          *)
 (* arrangement is not merely safe but LIVE — it finishes — when the referee *)
-(* is honest and everyone promises.  Bears on R22 (an honest voter holding  *)
+(* is honest and everyone promises.  Bears on R23 (an honest voter holding  *)
 (* the complete promise set votes commit) and R27/R28 (the vote reaches     *)
 (* every participant).                                                      *)
 (*                                                                         *)

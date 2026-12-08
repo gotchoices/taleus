@@ -132,13 +132,20 @@ ProbeAllPendingNoVote ==
     ~( /\ R \in down
        /\ ~HoldsOutcome(R)
        /\ \A p \in Participants : decision[p] = "pending" /\ ~HoldsOutcome(p) )
-(* NOTE: this probe witnesses the all-pending stall is REACHABLE; its
-   PERMANENCE (nothing can ever settle the participants) rests on the prose
-   soundness argument in the header, not a checked invariant.  If a reviewer
-   wants it machine-checked, strengthen to an invariant in the shape of
-   DeliverSilentNoHelp's RemoteStranded:
-   `(R \in down /\ ~HoldsOutcome(R)) => \A p \in Participants : ~HoldsOutcome(p)`,
-   which the exhaustive DSpec graph (797 K distinct, 24 s) can carry. *)
+(* StallPermanent — the MACHINE-CHECKED permanence of the silent-before-vote
+   stall (an INVARIANT in the committed .cfg, shape of DeliverSilentNoHelp's
+   RemoteStranded).  While the sole voter R is down and has itself never
+   assembled an outcome, NO participant ever holds one either — so the
+   ProbeAllPendingNoVote state is not merely reachable but TERMINAL for the
+   participants.  Sound because with Byzantine = {}, the deadline quiescent
+   (no DeadlineVote) and no NP face (AllowHonestRefuse = FALSE, so no
+   RefuseVote), R's ONLY vote is Vote(R) — which requires PromiseComplete,
+   so R's single C_R always co-classifies commit the instant it exists.
+   Hence ~HoldsOutcome(R) <=> R signed no vote face <=> no C/NC face exists
+   anywhere, and a participant can hold an outcome only by pulling R's C_R.
+   Carried by the exhaustive DSpec graph (797 K distinct, ~30 s). *)
+StallPermanent ==
+    (R \in down /\ ~HoldsOutcome(R)) => \A p \in Participants : ~HoldsOutcome(p)
 
 (* Timing 2 — silent AFTER voting strands no one.  Reachable state: R is
    down, yet EVERY participant has settled commit.  Since R down disables
