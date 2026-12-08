@@ -51,9 +51,38 @@
 (* the pre-deadline receipt branch and the post-deadline expired branch.   *)
 (* Note DeadlineVote(Payee) is live at now >= Expire — the honest payee    *)
 (* may itself void a lift it no longer wants; VoidSafety covers that       *)
-(* branch (one NC from the one base voter IS a deciding void count).  The  *)
-(* byzantine/collusion/silent referee cases and the final side-by-side are *)
-(* the follow-on ticket (tallynet-formal-payee-referee-abuse).             *)
+(* branch (one NC from the one base voter IS a deciding void count).      *)
+(*                                                                         *)
+(* THE ABUSE LAYER (13.4892, additive): the timekeeper turns BYZANTINE.    *)
+(* Two switch-gated actions — ByzRefBoth (signs receipt AND expired in     *)
+(* one step) and ByzRefExpiredOnly (signs expired with NO deadline guard   *)
+(* and NO ~receipt guard) — are PRNext disjuncts guarded on               *)
+(* Ref \in Byzantine plus a per-config switch (ByzRefBothOn /              *)
+(* ByzRefExpiredOnlyOn, FALSE by default; abuse cfgs override them and     *)
+(* Byzantine via CONSTANT x <- y definition overrides, the Nominator       *)
+(* precedent), so the honest config's state graph is untouched (re-run     *)
+(* regression recorded in the README).  Findings, per abuse cfg:           *)
+(*   - PayeeRefereeBoth.cfg: double-signing is SELF-DEFEATING — the        *)
+(*     referee's own receipt blocks its own expired (TimekeeperReverses    *)
+(*     stays FALSE), the commit stands, nobody is short.                   *)
+(*     ReceiptBlocksExpired is VIOLATED by design (it was the honest       *)
+(*     guarantee); ReceiptOnlyWithCommit too (the byz receipt is blind).   *)
+(*   - PayeeRefereeAbuse.cfg: a bogus expired alone is THE ATTACK — it     *)
+(*     reverses a cleanly committed lift and THE PAYEE FORFEITS            *)
+(*     (PayeeNeverShortOnGoodLift VIOLATED, the witnessed C6 price),       *)
+(*     contained to the payee (SettledNoHonestShortPR still holds).        *)
+(*   - PayeeRefereeColludePayer.cfg: referee + payer collusion is pinned   *)
+(*     at walk-away (ColludePayerBal — the § 13.4882 ColludePinned shape). *)
+(*   - PayeeRefereeSilent.cfg: a silent byzantine referee degrades to      *)
+(*     candidate 1 — commit stands, nobody short (decision-layer liveness  *)
+(*     kernel: LivePayeeRefereeSilent.tla).                                *)
+(* One ORDERING finding beyond the ticket sketch, recorded: expired first, *)
+(* receipt later (both switches on) FREEZES a running unwind mid-wave —    *)
+(* nothing un-reverses (RecoveryStable holds), but an honest INTERMEDIARY  *)
+(* caught mid-wave can be stranded short FOR GOOD                          *)
+(* (ProbeNoFrozenShort's violation is the witness).  Evidence ranking for  *)
+(* a provably double-signed timekeeper is the silence ticket's C2 scope    *)
+(* (tallynet-formal-silence-recovery).                                     *)
 (*                                                                         *)
 (* Checked (SPECIFICATION PRSpec): INVARIANTS TypeInvariantPR,             *)
 (* SettledNoHonestShortPR, FullUnwindEvenPR, ReceiptBranchPaid,            *)
@@ -206,6 +235,59 @@ AttachExpired(n) ==
     /\ UNCHANGED <<held, decision, net, now, down, edge, receipt, rexpired>>
 
 --------------------------------------------------------------------------------
+(* 13.4892: the byzantine timekeeper (the abuse layer).  Switch-gated AND    *)
+(* Byzantine-gated so every honest config is untouched; each abuse cfg       *)
+(* overrides the switches and Byzantine from its CONSTANTS block             *)
+(* (CONSTANT x <- y definition overrides, the Nominator precedent).          *)
+--------------------------------------------------------------------------------
+
+(* Override targets for the abuse cfgs: Byzantine <- ByzRefValue puts the
+   timekeeper (and nothing else) in Byzantine; a switch is turned on with
+   <- SwitchOn. *)
+ByzRefValue == {R}
+SwitchOn    == TRUE
+
+(* Which byzantine timekeeper actions a config enables — FALSE by default,
+   so the honest PayeeReferee.cfg and every pre-13.4892 scratch cfg never
+   reach the two actions below (and the silent-referee cfg keeps them off
+   deliberately: Byzantine = {R} with both switches FALSE is a referee
+   that can do NOTHING — silence). *)
+ByzRefBothOn        == FALSE
+ByzRefExpiredOnlyOn == FALSE
+
+(* The byzantine timekeeper signs BOTH facts in one step — the double-sign
+   the honest guards (now windows, ~receipt/~rexpired) exclude;
+   ReceiptBlocksExpired is the invariant built to FAIL under this.
+   SELF-DEFEATING as an attack: TimekeeperReverses = rexpired /\ ~receipt
+   stays FALSE, so the referee's own receipt blocks its own expired and
+   the payee's commit stands (finding 1).  No PayeeHasCommitted guard — a
+   byzantine receipt may be blind (ReceiptOnlyWithCommit fails too,
+   harmlessly: a receipt only ever protects the payee).  Monotone (sets
+   TRUE only), every other variable pinned (the add-a-variable trap). *)
+ByzRefBoth ==
+    /\ ByzRefBothOn
+    /\ Ref \in Byzantine
+    /\ Ref \notin down
+    /\ receipt'  = TRUE
+    /\ rexpired' = TRUE
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov>>
+
+(* The byzantine timekeeper signs a BOGUS expired: no deadline guard, no
+   ~receipt guard, no sight of anything — the real attack (finding 2).  On
+   a lift the payee committed cleanly (one an honest referee would have
+   receipted), TimekeeperReverses goes TRUE and the full payee-boundary
+   unwind runs: the payee forfeits its committed payment
+   (PayeeNeverShortOnGoodLift VIOLATED — the witnessed attack) while every
+   other party ends even (SettledNoHonestShortPR / FullUnwindEvenPR still
+   hold — containment at the payee, C4/C5). *)
+ByzRefExpiredOnly ==
+    /\ ByzRefExpiredOnlyOn
+    /\ Ref \in Byzantine
+    /\ Ref \notin down
+    /\ rexpired' = TRUE
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, receipt>>
+
+--------------------------------------------------------------------------------
 (* Recovery's actions wrapped to pin the two new booleans (the              *)
 (* add-a-variable trap, twice: one missing UNCHANGED and TLC flips          *)
 (* receipt/rexpired freely on that action, silently voiding every property; *)
@@ -234,7 +316,10 @@ TickPR                 == TickR                 /\ UNCHANGED <<receipt, rexpired
    comparison, § 13.4891): the vote disjuncts quantify over BaseVoters =
    Voters \ {Ref}, so there is NO action by which the referee produces a C
    or NC — the referee cannot cause a commit (or a base void).  Its whole
-   power is SignReceipt / SignExpired / the AttachExpired licence.
+   power is SignReceipt / SignExpired / the AttachExpired licence — and,
+   in the 13.4892 abuse cfgs, the switch-gated byzantine forms of the same
+   two facts: still never a C or NC (RefSignsNothing holds in every abuse
+   cfg too).
    AttachRecoveryPR is kept as a disjunct for structural fidelity to RNext;
    it is never enabled here (no equivocation is producible, so HasProof is
    FALSE and ReversibleEdges = {} — GeometryInvPR / RecovOnlyByExpired pin
@@ -248,6 +333,8 @@ PRNext ==
            \/ CrashPR(n) \/ AttachRecoveryPR(n) \/ AttachExpired(n)
     \/ SignReceipt
     \/ SignExpired
+    \/ ByzRefBoth
+    \/ ByzRefExpiredOnly
     \/ DeliverPR
     \/ DropPR
     \/ TickPR
@@ -283,6 +370,33 @@ SettledNoHonestShortPR == WaveDonePR => NoHonestShortPR
    for the payee it is 0 < intended +1 — the forfeited payment, and nothing
    more (C12: the payee that skipped the receipt harmed only itself). *)
 FullUnwindEvenPR == WaveDonePR => \A n \in Nodes : Bal(n) = 0
+
+(* THE ATTACK INVARIANT (13.4892): on a GOOD lift — every chit committed,
+   which needs the payee's own C — with no HONEST deadline expired (an
+   honest referee's rexpired is always deadline- and ~receipt-gated;
+   Ref \in Honest is config-constant, so under Byzantine = {R} that
+   conjunct is vacuously true and the antecedent reduces to "the lift
+   committed cleanly"), the payee is never short.  HOLDS in the honest
+   module (an honest expired falsifies the antecedent, and without one no
+   reversal is ever licensed) and in the silent and both-signed abuse
+   configs; VIOLATED under ByzRefExpiredOnly, by design — the witnessed
+   trace IS finding 2: a bogus expired forfeits a legitimately committed
+   payment, the C6 price made concrete, borne by the party that accepted
+   this timekeeper. *)
+PayeeNeverShortOnGoodLift ==
+    (/\ \A e \in TallyEdges : edge[e] = "commit"
+     /\ ~(Ref \in Honest /\ rexpired))
+    => Bal(Payee) >= Intended(Payee)
+
+(* THE COALITION PIN (13.4892, finding 3 — referee + payer, the § 13.4882
+   ColludePinned shape): at the unwound quiescent state the payer holds
+   exactly what it had by never lifting (0 — the reversal returned its
+   payment) and the payee exactly 0 (the forfeited payment).  A corollary
+   of FullUnwindEvenPR, named separately so the walk-away comparison is a
+   recorded verdict: the coalition gains NOTHING at the chit layer beyond
+   the walk-away default; what it takes is the payee's committed lift.
+   (Intermediary evenness is FullUnwindEvenPR itself.) *)
+ColludePayerBal == WaveDonePR => (Bal(Payer) = 0 /\ Bal(Payee) = 0)
 
 (* The receipt branch: a commit with a receipt stands permanently.  Once the
    receipt is signed and every chit is good, every party holds exactly its
@@ -361,5 +475,51 @@ ProbeNoFullExpiredUnwind == ~(TimekeeperReverses /\ WaveDonePR)
    unwind.  Deep (needs the full promise->vote->gossip->receipt->finalise
    prefix within now = 0) — run with -simulate. *)
 ProbeNoReceiptPaid == ~(receipt /\ \A e \in TallyEdges : edge[e] = "commit")
+
+(* 13.4892 ordering probes, for the two-switch cfgs (ByzRefBothOn AND
+   ByzRefExpiredOnlyOn — expired may land first, both later).
+   ProbeNoLateReceipt is deliberately FALSE there: its violation witnesses
+   a receipt landing AFTER a reversal has already attached;
+   RecoveryStable holding through the same geometry
+   (scratch-PayeeRefereeBothOrder.cfg) is the "a late receipt un-reverses
+   nothing" confirmation — recov is append-only and TimekeeperReverses is
+   read only at attach time.
+   ProbeNoFrozenShort is deliberately FALSE too, and its violation is the
+   ORDERING FINDING the ticket sketch missed: on a FULLY COMMITTED lift
+   (every edge "commit", so no pending-settlement transient explains the
+   shortfall and committed edges are stable), once the late receipt lands
+   TimekeeperReverses is FALSE forever, the wave freezes where it stands,
+   and an honest intermediary caught mid-wave (upstream tally reversed,
+   its own downstream one not) is short FOR GOOD — receipt/recov are
+   monotone and committed edges are stable (CommitStable), so no action
+   ever changes its balance again.  Deep (commit + partial wave + late
+   receipt): needs -simulate.  What honest parties should do with proof of
+   a double-signed timekeeper (finish the wave? treat the receipt as
+   void?) is C2 evidence ranking — the silence ticket's scope, recorded in
+   the README, not resolved here. *)
+ProbeNoLateReceipt == ~(receipt /\ \E e \in TallyEdges : recov[e])
+ProbeNoFrozenShort ==
+    ~(/\ receipt /\ rexpired
+      /\ \A e \in TallyEdges : edge[e] = "commit"
+      /\ \E n \in Honest \ {Payee} : Bal(n) < Intended(n))
+
+(* The SHARP attack witness (13.4892, finding 2's companion):
+   PayeeNeverShortOnGoodLift's violation can be witnessed on a trace whose
+   deadline has already passed — the same TIMING an honest referee's
+   expired is allowed (the C11 honest-late shape), just without the
+   receipt duty.  This probe pins the unambiguous attack: the payee
+   forfeits its COMMITTED payment while the deadline has NOT EVEN PASSED
+   (now < Expire) — a state no honest referee can produce (SignExpired is
+   gated now >= Expire).  Stated on the payee's own receiving tally (its
+   only tally: committed AND reversed, so Bal(Payee) = 0 < +1 right
+   there) rather than on the whole-route commit, because the full
+   all-commit + full-wave + zero-tick window is too narrow for random
+   simulation to hit (530 k traces without a hit in the first attempt).
+   Deliberately FALSE under ByzRefExpiredOnly; needs -simulate, whole
+   violating prefix at now = 0 (the ProbeNoReceiptPaid narrowness note
+   again). *)
+ProbeNoEarlyExpiredForfeit ==
+    ~(/\ now < Expire
+      /\ \E e \in TallyEdges : Payee \in e /\ edge[e] = "commit" /\ recov[e])
 
 ================================================================================
