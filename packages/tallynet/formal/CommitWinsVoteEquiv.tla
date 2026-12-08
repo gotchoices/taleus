@@ -55,4 +55,29 @@ NetGCValue == TRUE             \* sound message GC (see Settlement.tla GCed)
    work to do on this topology, so the green CommitStable verdict is not
    vacuous. *)
 
+(* Cost-of-flip probes (13.487; deliberately FALSE "invariants", scratch
+   .cfgs under Spec, -simulate):
+   ProbeNoByzPivotFlip — the LATE-REVEAL flip: an honest node sits
+   void-locked with a commit-classifying held set in which the byzantine
+   voter's C is PIVOTAL (without it the commit quorum is short).  Any
+   Refinalize-enabled state already proves the quorum-completing signature
+   arrived AFTER the void lock (had it been held at lock time, commit is
+   checked first and Finalize would have locked commit); this probe pins
+   the completing signature to the equivocator's withheld C face — the
+   cheat chose WHEN the flip lands.  Byzantine actions have no fairness,
+   so nothing forces that C face out earlier: the reveal can wait until
+   the honest side has long treated the lift as cancelled (the overlift /
+   late-flip exposure — capacity release is value-layer reasoning the
+   model does not carry; see README § Findings and the recovery ticket).
+   ProbeNoCommitOverNP — a node locks commit while holding an NP:
+   ClassifyCommitWins ignores NP entirely, so a refusal face (here the
+   equivocator's own) neither blocks nor delays a formed commit proof. *)
+ProbeNoByzPivotFlip ==
+    ~(\E n \in Honest :
+        /\ decision[n] = "void"
+        /\ Classify(held[n]) = "commit"
+        /\ Cardinality(Cset(held[n]) \ Byzantine) < CommitNeed)
+ProbeNoCommitOverNP ==
+    ~(\E n \in Honest : decision[n] = "commit" /\ (\E s \in held[n] : s.face = "NP"))
+
 ==============================================================================

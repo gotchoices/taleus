@@ -28,7 +28,10 @@
 (* R24: a refusal is grounds for voters to cancel, settlement only by a    *)
 (* deciding majority); "commitwins" is ClassifyCommitWins (the candidate   *)
 (* trial-settlement rule: commit checked first, a voter's C counts even    *)
-(* when its NC is also seen, and void is PROVISIONAL — see Refinalize).    *)
+(* when its NC is also seen, and void is PROVISIONAL — see Refinalize);    *)
+(* "voidwins" is ClassifyVoidWins (13.487's MIRROR of commit-wins, built   *)
+(* for comparison only: void checked first, permanent; commit provisional  *)
+(* — see RefinalizeVoid).                                                  *)
 (* Containment (the ContainN5 configs) and voter-rule                      *)
 (* sweeps are checked configurations; liveness under fairness is LiveSpec  *)
 (* and the Live* configs (PROPERTY Resolves; see the liveness section).    *)
@@ -53,9 +56,9 @@ CONSTANTS
     Expire,     \* the deadline tick: at/after it un-voted voters may vote NC
     AllowLoss,  \* TRUE enables the message-drop action
     AllowVoteEquiv, \* TRUE enables byzantine VOTE equivocation (C and NC)
-    RefusalRule,    \* "current" | "corrected" | "commitwins": which
-                    \* classifier the actions use (and, for "commitwins",
-                    \* whether Refinalize is enabled)
+    RefusalRule,    \* "current" | "corrected" | "commitwins" | "voidwins":
+                    \* which classifier the actions use (and whether
+                    \* Refinalize / RefinalizeVoid is enabled)
     AllowHonestRefuse, \* TRUE enables the HonestRefuse action (R21 / abort)
     NetGC           \* TRUE drops in-flight messages made redundant by a
                     \* delivery (a state-space optimisation; see Deliver)
@@ -108,7 +111,7 @@ ASSUME TimeLimit \in Nat
 ASSUME Expire \in Nat
 ASSUME AllowLoss \in BOOLEAN
 ASSUME AllowVoteEquiv \in BOOLEAN
-ASSUME RefusalRule \in {"current", "corrected", "commitwins"}
+ASSUME RefusalRule \in {"current", "corrected", "commitwins", "voidwins"}
 ASSUME AllowHonestRefuse \in BOOLEAN
 ASSUME NetGC \in BOOLEAN
 
@@ -226,9 +229,32 @@ ClassifyCommitWins(H) ==
     ELSE IF SettlesVoid(VoidCountCW(H))                      THEN "void"
     ELSE "pending"
 
+(* The VOID-WINS rule (13.487): the exact MIRROR of commit-wins on the vote
+   layer, built so the two finality choices can be compared on evidence.
+   The duality is the swap C <-> NC, commit <-> void, CommitNeed <-> VoidNeed
+   applied to ClassifyCommitWins and Refinalize: void is checked FIRST, a
+   voter's NC counts for void even when its C is also seen, its C counts for
+   commit only while no NC from it is seen, and COMMIT is provisional — the
+   RefinalizeVoid action re-locks a commit-decided node to void when a void
+   proof (a deciding NC count — votes prove themselves just as a commit
+   block does) reaches it.  The duality is NOT total: PromiseComplete stays
+   attached to the commit side in both rules (void never needed promises —
+   it is the abort direction), so results driven by the PROMISE layer (NP,
+   incomplete promise sets) do not map under the swap; every vote-layer
+   result does.  Comparison mechanism only — no code or design doc proposes
+   this rule. *)
+VoidCountVW(H)   == Cardinality(NCset(H))                \* NC wins: equivocator's NC counts
+CommitCountVW(H) == Cardinality(Cset(H) \ NCset(H))      \* C counts only while no NC from same voter
+
+ClassifyVoidWins(H) ==
+    IF SettlesVoid(VoidCountVW(H))                            THEN "void"
+    ELSE IF PromiseComplete(H) /\ SettlesCommit(CommitCountVW(H)) THEN "commit"
+    ELSE "pending"
+
 Classify(H) == CASE RefusalRule = "current"    -> ClassifyCurrent(H)
                  [] RefusalRule = "corrected"  -> ClassifyCorrected(H)
                  [] RefusalRule = "commitwins" -> ClassifyCommitWins(H)
+                 [] RefusalRule = "voidwins"   -> ClassifyVoidWins(H)
 
 (* Delivery observer (13.47): n holds a deciding signature block — enough to
    settle on its own (docs/lift-model.md R26: the block proves itself, usable
@@ -425,6 +451,24 @@ Refinalize(n) ==
                    IF n \in e /\ edge[e] # "commit" THEN "commit" ELSE edge[e]]
     /\ UNCHANGED <<held, net, now, down>>
 
+(* Void-wins only: COMMIT IS PROVISIONAL — Refinalize's exact mirror
+   (commit <-> void swapped throughout).  Strictly commit->void, guarded on
+   RefusalRule = "voidwins", so it is vacuous under the other three rules
+   and every existing config is byte-identical in effect.  The edge update
+   flips n's incident non-void edges to void and leaves an already-void
+   edge alone ("void wins" at the shared record; a racing void is never
+   re-written — VoidStable / EdgeNoClobber's dual). *)
+RefinalizeVoid(n) ==
+    /\ RefusalRule = "voidwins"
+    /\ n \in Honest
+    /\ n \notin down
+    /\ decision[n] = "commit"
+    /\ Classify(held[n]) = "void"
+    /\ decision' = [decision EXCEPT ![n] = "void"]
+    /\ edge' = [e \in TallyEdges |->
+                   IF n \in e /\ edge[e] # "void" THEN "void" ELSE edge[e]]
+    /\ UNCHANGED <<held, net, now, down>>
+
 (* A node from the Crashed set stops forever (mechanism for later configs). *)
 Crash(n) ==
     /\ n \in Crashed \ down
@@ -440,7 +484,7 @@ Next ==
     \/ \E p \in Participants : Promise(p) \/ HonestRefuse(p)
     \/ \E v \in Voters : Vote(v) \/ DeadlineVote(v) \/ RefuseVote(v)
     \/ \E b \in Byzantine : ByzEquivocate(b) \/ ByzVoteEquivocate(b)
-    \/ \E n \in Nodes : Push(n) \/ Finalize(n) \/ Refinalize(n) \/ Crash(n)
+    \/ \E n \in Nodes : Push(n) \/ Finalize(n) \/ Refinalize(n) \/ RefinalizeVoid(n) \/ Crash(n)
     \/ Deliver
     \/ Drop
     \/ Tick
@@ -488,12 +532,14 @@ DeliverTo(m) ==
    counterpart — a void-locked node holding a commit proof eventually
    re-locks; under "current"/"corrected" Refinalize is never enabled, so
    the conjunct is vacuous and LiveSpec is unchanged for existing live
-   configs. *)
+   configs.  WF_vars(RefinalizeVoid(n)) is the "voidwins" mirror, vacuous
+   under the other three rules for the same reason. *)
 Fairness ==
     /\ \A p \in Participants \ Byzantine : WF_vars(Promise(p))
     /\ \A v \in Voters \ Byzantine :
            WF_vars(Vote(v)) /\ WF_vars(DeadlineVote(v)) /\ WF_vars(RefuseVote(v))
     /\ \A n \in Honest : WF_vars(Push(n)) /\ WF_vars(Finalize(n)) /\ WF_vars(Refinalize(n))
+                             /\ WF_vars(RefinalizeVoid(n))
     /\ \A m \in Honest : WF_vars(DeliverTo(m))
     /\ WF_vars(Tick)
 
@@ -561,6 +607,54 @@ ConvergesCommit ==
    set now classifies commit.  A green CommitStable/ConvergesCommit verdict
    is meaningful only alongside this witness. *)
 ProbeNoFlip == ~(\E n \in Honest : decision[n] = "void" /\ Classify(held[n]) = "commit")
+
+--------------------------------------------------------------------------------
+(* Void-wins mirror properties (13.487).  Additive, the exact duals of the  *)
+(* commit-wins block above under the swap C <-> NC, commit <-> void,        *)
+(* CommitNeed <-> VoidNeed; only VoidWins* configs reference them.          *)
+--------------------------------------------------------------------------------
+
+(* VOID IS PERMANENT under void-wins: Finalize writes from pending only,
+   RefinalizeVoid is commit->void only, Refinalize is disabled (its guard
+   names "commitwins"), and nothing else writes decision.  CommitStable's
+   dual; under "voidwins" CommitStable itself is expected to FAIL — the
+   reversal of a commit is the rule's point. *)
+VoidStep   == \A n \in Honest : decision[n] = "void" => decision'[n] = "void"
+VoidStable == [][VoidStep]_vars
+
+(* n's own held set classifies void — n holds a self-proving deciding void
+   block (a deciding NC count; votes prove themselves just as a commit
+   block does).  STABLE once true under void-wins: held only grows, NCset
+   only grows (so VoidCountVW only grows), and ClassifyVoidWins checks void
+   FIRST — the dual of HoldsCommitProof's stability argument. *)
+HoldsVoidProof(n) == Classify(held[n]) = "void"
+
+(* THE SPLIT HEALS TO VOID (void-wins convergence): ConvergesCommit's
+   mirror — once any honest node holds a void proof, every honest
+   participant eventually locks void.  Same liveness discipline
+   (model-checking mode only, NO state constraint; ExploreFrontier is
+   unsound under void-wins for the mirrored reason — a commit-decided node
+   still has a live RefinalizeVoid). *)
+ConvergesVoid ==
+    (\E p \in Honest : HoldsVoidProof(p)) ~> (\A p \in HonestParticipants : decision[p] = "void")
+
+(* VoidSafety's dual: a commit lock is legitimate only if CommitNeed
+   distinct voters cast C.  Counted over Cset (voters that signed C), not
+   Cset \ NCset, for the same reason VoidSafety counts NCset: a
+   later-arriving equivocating NC cannot retroactively invalidate a
+   decision that WAS a deciding commit count when it locked (Cset only
+   grows; SettlesCommit is upward-closed).  Expected to hold under ALL
+   FOUR rules — every classifier's commit arm requires SettlesCommit over
+   a subset of Cset — but only the void-wins configs check it (under the
+   other rules VoidSafety was the side at risk). *)
+CommitSafety ==
+    \A n \in Honest : decision[n] = "commit" => SettlesCommit(Cardinality(Cset(held[n])))
+
+(* ProbeNoFlip's mirror (deliberately FALSE "invariant"): its VIOLATION
+   witnesses a state where RefinalizeVoid is enabled — an honest node
+   locked commit while its held set now classifies void.  A green
+   VoidStable/ConvergesVoid verdict is meaningful only alongside it. *)
+ProbeNoVoidFlip == ~(\E n \in Honest : decision[n] = "commit" /\ Classify(held[n]) = "void")
 
 --------------------------------------------------------------------------------
 
