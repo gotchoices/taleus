@@ -255,6 +255,20 @@ of freedom the 13.41 voting-rules sweep uses to exhibit a rule that fails `Atomi
     route position, anchored at its nominator's seat via the `Nominator` map (a defaulted
     definition override: configs without a referee never mention it).
 
+  The 13.489 **payee-decides configs** check the simplest settlement rule — the payee is
+  the **only** voter (`Voters = {payee}`, `CommitNeed = VoidNeed = 1`) and **no clock
+  voids the lift** (`Expire > TimeLimit`), R24's single-voter exception taken at face
+  value — on the linear lift `⟨A,B,C,D⟩`, commit-wins base (see § Findings → *13.489
+  payee decides*):
+  - `PayeeHonestCommit` / `PayeeHonestRefuse` — honest payee commits / a participant
+    refuses: safety holds; a refusal stalls, never splits, and the payee may void it.
+  - `PayeeEquiv` — the sole decider equivocates (`Recovery` companion): the full unwind
+    runs; the cheating payee forfeits its payment, no honest party short.
+  - `PayeeSilent` — the sole decider silent: nothing ever locks.
+  - `LivePayeeResolve` / `LivePayeeSilent` — the two `Resolves` checks on the 3-node
+    shrink `⟨A,B,C⟩` (13.46 liveness budget): holds when the payee acts, fails — the
+    lasso is the witness — when it stays silent.
+
   Each breadth config also defines `Probe*` operators: deliberately FALSE "invariants" whose
   violation trace, checked from a scratch `.cfg` in `-simulate` mode, *witnesses* that an
   outcome is really reachable (vacuity check — a config in which nothing settles would pass
@@ -3050,6 +3064,133 @@ Three qualifications, honestly:
   the cheat's chosen time; recovery lets the payer side claw that choice's value back.
   The model tests and reports; `docs/lift-model.md` is not edited, and adopting any rule
   is the doc owners' call.
+
+### 13.489 payee decides — the payee is the only voter
+
+Candidate 1 of the "payee decides" study: **the payee is the *only* voter.** Once every
+participant has promised, the payee's single signature settles the lift — commit or void —
+and nothing else does: no other node votes, and **no clock voids the lift** (the payee
+decides even when time is up, because the payee is the party that wants the payment). This
+is exactly **R24**'s stated exception — "no single voter decides the lift *unless it is the
+only voter*" — taken at face value, and it confirms the small-voter-set boundary R24 leaves
+open: `CommitNeed = VoidNeed = 1` over a one-element voter set satisfies the model's
+`ASSUME CommitNeed ∈ 1..Cardinality(Voters)` at its minimum and is well-formed throughout.
+With one decider there are no honest vote ties, so the deadline-race stalemate
+`LiveStalemate` witnesses (§ 13.46) cannot arise. Candidate 2 (payee **plus** a referee as
+timekeeper) is the follow-on tickets' scope, and the final both-candidates side-by-side
+belongs to the abuse ticket — deliberately **not** added here.
+
+The rule is almost all configuration, no new mechanism: `Voters = {payee}`,
+`CommitNeed = VoidNeed = 1`, and — load-bearing for the "even when time is up" claim —
+`Expire (1) > TimeLimit (0)`, so `DeadlineVote`'s `now >= Expire` guard never fires (pinned
+per config by the invariant `ClockNeverExpires`, and by `ProbeNoNCFromClock` in the
+honest-commit configs: no `NC` face is ever signed by anyone). Base rule `"commitwins"`
+(R25/R26: a deciding commit block proves itself, either tally partner may record it; R27:
+it travels payee→payer) with the § 13.488 recovery layer on in the equivocation config. No
+new TLA+ action was needed.
+
+All configs sit on the linear lift `⟨A,B,C,D⟩` (payer `A`, payee `D`,
+`TallyEdges = {{A,B},{B,C},{C,D}}` pinned by `ASSUME`), except the two liveness kernels:
+a temporal `PROPERTY` on the 4-node polyline exceeds the 13.46 liveness budget (measured
+here: >3.4 M distinct states at depth 20 and still expanding after 10 min), so per the
+recorded *shrink, never constrain* rule the two `Resolves` checks live on the 3-node
+shrink `⟨A,B,C⟩` (payer `A`, intermediary `B`, payee `C`) — the mechanism (a single
+deciding payee across a non-voting intermediary) survives the shrink intact. **No
+`ExploreFrontier` anywhere** (commit-wins discipline: `Refinalize` — and in the recovery
+config `AttachRecovery` — stays live after every node has decided).
+
+All runs TLC 2026.12.03, 4 workers, `-fpmem 0.5`, local-disk `-metadir` under
+`/var/tmp/tlc` (deleted after recording); "bounded" is a BFS chunk stopped on an 8-minute
+timer with the frontier depth noted, "sim" a `-simulate -depth 80` sweep.
+**NO VIOLATION anywhere except the two deliberate witnesses (the silent-payee lasso and
+the vacuity probes), each recorded below as expected.**
+
+| Config | Shape | Checked | Outcome | Run stats |
+|---|---|---|---|---|
+| `PayeeHonestCommit` | honest payee commits; `Byzantine = {}` | `Spec`: `TypeInvariant`, `Atomicity`, `EdgeAtomicity`, `VoidSafety`, `ProbeNoNCFromClock`, `ClockNeverExpires` | **all hold** — one decider cannot split, and no `NC` ever exists | bounded (110.9 M gen / 17.9 M distinct, depth 25) + sim (22.9 M / 281.9 k traces); probe `ProbeNoCommit` VIOLATED (= a commit really locks) at 169.8 k gen / 52.5 k distinct, 2 s |
+| `LivePayeeResolve` | 3-node liveness kernel of the above | `LiveSpec`, PROPERTY `Resolves` + the same safety set | **holds (exhaustive)** — WF on `Vote(payee)` + `Push`/`DeliverTo`/`Finalize` drives every honest participant to a commit lock | exhaustive, 247.0 k gen / 36.9 k distinct, depth 24, 8 s |
+| `PayeeHonestRefuse` | `PayeeHonestCommit` + `AllowHonestRefuse = TRUE` | `Spec`: the same safety set + `RefusalBlocksCommit` | **all hold** — a refusal **stalls** the lift (no commit proof can ever exist: the refuser never signs `P`, so `PromiseComplete` is false forever and `Vote(payee)` stays disabled), it never splits it; the payee may still settle the refused lift **void** by its own `RefuseVote` `NC` | bounded (95.5 M / 23.9 M, depth 17) + sim (13.7 M / 161.1 k traces); probe `ProbeNoRefusalVoid` VIOLATED (= a refusal branch really settles void) at 1.2 k gen, <1 s |
+| `PayeeEquiv` | the sole decider **cheats**: `Byzantine = {D}`, vote equivocation on, recovery on (`"equiv-any"`) | `RSpec`: `TypeInvariantR`, `SettledNoHonestShort`, `XPayeeGetsNothing`, `FullUnwindEven`, `GeometryInvPayee`, `WaveOrderedPayee`, `ReversedStaysReversible`, `VoidSafety`; PROPERTIES `RecoveryStable`, `CommitStable`, `BoundaryMonotone` | **all hold** — the full unwind runs and the cheating payee forfeits its payment (below) | bounded (10.6 M / 2.9 M, depth 12) + sim (1.2 M / 7.0 k traces); probe `ProbeNoFullRecovery` VIOLATED (= the full-unwind state is reached) via `-simulate` at 2.4 k states, <1 s — deep probe states need `-simulate`, the § 13.4881 reproduce note again |
+| `PayeeSilent` | the sole decider goes **silent**: `Byzantine = {D}`, no equivocation, no fairness on `D` | `Spec`: `TypeInvariant`, `Atomicity`, `EdgeAtomicity`, `VoidSafety`, `NothingEverLocks` | **all hold** — with the only voter silent no `C` or `NC` can ever exist, so **nothing ever locks**, anywhere (the ticket sketched this probe as `~(∀p : pending)`, which is violated at `Init` by construction; it is recorded here in its positive form with the same content) | bounded (124.4 M / 24.7 M, depth 18) + sim (25.8 M / 251.1 k traces) |
+| `LivePayeeSilent` | 3-node liveness kernel of the above | `LiveSpec`, PROPERTY `Resolves` | **fails — the lasso is the witness, not a bug** (below) | VIOLATED at 125.7 k gen / 33.3 k distinct, 4 s |
+
+**The equivocation full unwind, in plain words** (the 43-state witness trace from
+`scratch-PayeeEquivProbe.cfg`). The cheating payee `D` signs both vote faces; its `C` is a
+deciding commit set on its own (`CommitCountCW = 1 ≥ 1`), so the chits go **good** first —
+the wave reverses already-good chits, it never manufactures one (`Contribution` is 0 on a
+non-committed edge; `WaveDone` itself requires every edge committed). Do the two signatures
+always meet somewhere? **Yes**: `ByzVoteEquivocate(D)` pushes both faces to `D`'s peers,
+`C` among them, so `D`'s own direct partner comes to hold `Equiv = {D}` — and the wave is
+gated on `HasProof`, so the full unwind is reachable only through an honest proof-holder.
+The wave then runs the whole route (`XStarPos = Pos(D) = 4`, every edge reversible —
+`RecoveryPayee`'s geometry verbatim): `{A,B}`, then `{B,C}`, then `{C,D}`. End state:
+every party at `Bal = 0` (`FullUnwindEven`) — the cheating payee forfeits its payment
+(`Bal(D) = 0` against intended `+1`, `XPayeeGetsNothing`) and **no honest party is left
+short**, including `D`'s own partner `C`, which reverses `{C,D}` and takes its value back.
+Unlike the referee case (§ 13.4883, where the nominator pays), there is **no third party to
+absorb the loss: the sole decider that cheats pays itself.** One delta from
+`RecoveryPayee`'s 2-of-3 run is worth recording: there, `D`'s lone `NC` could never void
+anything; here `VoidNeed = 1`, so a holder that sees the `NC` **before** the `C`
+transiently locks void (`VoidCountCW = 1`) — `VoidSafety` holds at that lock (one `NC`
+from one voter *is* a deciding void count under this rule) and commit-wins' `Refinalize`
+heals it to commit when the `C` arrives. "The lift never void-settles" is therefore true
+of the quiescent state, not of every transient. Containment is **vacuous** on this N = 4
+route (every node is byzantine-adjacent); no containment claim is made — the remote-edge
+separation stays `RecoveryContainN5`'s.
+
+**The silent-payee stuck report** (C13's "the votes cast cannot reach a deciding majority",
+degenerated to a single silent decider; **R31**'s broken-circuit reading — the silent party
+strands the rest). Who is stuck: **everyone** — every participant pending, payer and
+intermediaries included (`NothingEverLocks` over the whole bounded space; the
+`LivePayeeSilent` lasso: the honest participants promise, the promises gossip everywhere,
+the payee casts nothing, stuttering forever). For how long: **forever, until the payee
+acts** — there is no deadline vote to cut it off, by the rule's own design. No value moves
+(`VoidSafety`/`Atomicity` hold vacuously — nothing locks), but every participant's reserved
+capacity stays locked up: **H1** — the unreserve is each party's own lighter step; whether
+and when parties may *permanently* release a silently-stuck lift is the silence ticket's
+scope (`tallynet-formal-silence-recovery`, which builds on exactly this configuration).
+
+**Argued, not run** (recorded honestly):
+
+- **Honest payee that voids.** Symmetric to `PayeeHonestCommit` by the classifier's
+  determinism: a single voter yields one consistent outcome, so a payee that voids drives
+  every honest participant to a void lock with no split — `Atomicity` holds for the same
+  structural reason (two opposite locks would need both a deciding `C` set and a deciding
+  `NC` set from the *same single voter*, i.e. an equivocation, excluded here by honesty).
+  The model has no at-will honest-void action (`DeadlineVote` is clock-gated and the clock
+  never expires; `RefuseVote` needs an `NP`), so this direction is an **argument**, not a
+  run — though `PayeeHonestRefuse` runs its nearest reachable neighbour: the payee's
+  `RefuseVote` void after a refusal, locked under the full safety set. *If* a reviewer
+  wants the at-will case run, the minimal addition is a one-action module
+  (`PayeeVoid(p) == p = Payee ∧ ~HasVoteFace(p) ∧ PromiseComplete(held[p]) ∧ …`) over
+  `Settlement` — deliberately not built unless the argument is judged insufficient.
+- **Withhold-then-reveal (the H1 exposure).** The payee signs commit, withholds it, and
+  reveals late — after partners have released capacity against the apparently-stuck lift.
+  Under commit-wins this is the **overlift exposure** already witnessed in § 13.487 (the
+  late-uniform-commit flip; the capacity-release damage is *reasoning* — the chit layer
+  only shows the flip). Who is exposed: every party that unreserved — pushed past its own
+  `Bound` by the late commit, a self-chosen risk bounded by each party's `Bound` (H1).
+  **Should a payer pay another way before it holds the payee's signed void? No** (**C9**):
+  no party may conclude a lift is void from silence or a passed deadline — a withheld
+  commit may still surface, and paying another way risks a double payment. The price of
+  this rule, stated plainly: **a timed-out lift is never known finished without the
+  payee's signed void** (C9) — the payee holds not just the only commit pen but the only
+  void pen too.
+
+**Bearing, by id.** **R24** — the exception is exercised, not just permitted: a
+single-voter rule is well-formed at the `ASSUME` boundary (`need = 1` of `V = 1`), settles
+cleanly when honest, and cannot tie. **R25/R26** — load-bearing twice: the payee's single
+`C` is a self-proving deciding block (that is *why* one signature settles), and it is also
+why the equivocation wave reverses good chits rather than blocking them. **R27** — the
+block still travels payee→payer by self-interested gossip; the kernels' `Resolves` run
+pins that fair gossip alone finishes the job. **R31** — the broken circuit is this rule's
+honest cost: one silent party (the payee) strands every participant, with no clock to cut
+it loose. **C9** — sharpened by this rule: with no deadline vote there is literally no
+evidence of death except the payee's signed void. **C13** — both halves witnessed on the
+kernels: `Resolves` holds with the deciding voter live, and fails in exactly the
+votes-cannot-decide case (here: the only voter cast nothing). **H1** — the capacity cost
+of both failure legs (silence and withhold-reveal) lands as reserved-capacity exposure,
+each party's own `Bound` the cap; the chit layer stays clean in every run.
 
 ## Notes for extension
 
