@@ -2542,6 +2542,201 @@ where the *receiver* must act against its narrow interest (first ring edge under
 cheating originator; the edge between two cheats) are now explicit in `AttachRecovery`'s
 either-endpoint rule — a party that declines there harms only itself (C12 again).
 
+#### 13.4882 recovery — can it be abused?
+
+The recovery chit (§ 13.488) reverses value on evidence of a double vote. **Can a cheat
+turn that reversal into a profit, or push the loss onto an honest party?** Four byzantine
+*uses* of recovery, each a module over the generalised `Recovery.tla` from § 13.4881, each
+judged against one ground rule the ticket fixes: **a trick is an *attack* only if the
+cheat nets MORE than it would by simply walking away** — taking whatever it got and
+letting the lift void. Walk-away is the baseline; "no better than plain default" is a
+pass, not a finding. Two things stay **outside the model and are flagged *reasoning*
+wherever the prose leans on them: goods** (whether the payer actually received value worth
++1 off-ledger — the collusion and dead-lift cases) and **reserved capacity** (**H1** — what
+a partner releases when a lift merely *looks* committed — the withhold case). TLC pins the
+chit-layer ledger balances only; the value-layer story is argued, not checked.
+
+**The colluders' reach** (the ticket's "a collusion config must say what the cheats can
+send where") is stated in full in `RecoveryCollude.tla` and is the widest any abuse case
+gets:
+
+- the **inherited** byzantine broadcast — `ByzEquivocate`/`ByzVoteEquivocate` push both
+  signature faces to route-adjacent peers, and `Push` offers a byzantine held set to any
+  peer (nothing new);
+- **`ColludeShare`** (new) — the conspiracy's side channel: either colluder merges the
+  other's held set directly, with no message and no honest relay, because the payer `A`
+  and the equivocator `C` are *not* route-adjacent and a real conspiracy is not forced
+  through honest gossip (monotone `held` growth, so every inherited monotonicity argument
+  survives);
+- **`ByzAttachRecovery`** (new) — a byzantine endpoint attaches a reversal to a tally it
+  is party to, **out of wave order** (a cheat does not queue). Its guards are *what the
+  partner can verify*, not byzantine politeness: the chit must carry a double-vote proof
+  of some participant `x`, and the tally must lie on the payer's side of `x`
+  (`RIdx(e) <= BoundaryPos(x) <= XStarPos`, which is what keeps
+  `ReversedStaysReversible` — a byzantine attach can jump the queue but never cross the
+  boundary). Because the chit carries the proof, accepting it **delivers `x`'s two vote
+  faces into the partner's held set** — validating the chit *is* seeing the proof.
+
+**The four modules** (all `EXTENDS Recovery`, linear `⟨A,B,C,D⟩` unless noted,
+commit-wins base, `RecoveryProof = "equiv-any"` unless swept, `RecoveryEnabled = TRUE`;
+**no `ExploreFrontier`** — `AttachRecovery` stays live after every decision locks):
+`RecoveryCollude` (`CSpec = RSpec` + `ColludeShare` + `ByzAttachRecovery`,
+`Byzantine = {A, C}`); `RecoveryWithhold` (`RSpec`, **no new action** — the late reveal is
+`ByzVoteEquivocate` injecting each face as its own message plus nondeterministic delivery,
+`Byzantine = {B}`); `RecoveryDeadLift` (`RSpec`, `Voters = {A,B,C,D}` — all four,
+`Byzantine = {C}`, counts deliberately non-exclusive 2/2); `RecoveryDoubleReverse`
+(`LSpec`, which adds a per-tally append-only `ledger` variable **in this module only** —
+the base configs keep the boolean `recov`).
+
+**The abuse table.** All runs TLC 2026.12.08, 4 workers, `-fpmem 0.5`, local-disk
+`-metadir` under `/var/tmp/tlc` (since deleted), **no `ExploreFrontier`**; "bounded" is a
+BFS chunk stopped on a timer with the frontier depth noted, "+ sim" a `-simulate -depth 80`
+sweep. Every config checks `TypeInvariantR`, `SettledNoHonestShort`, `XBearsAmount`,
+`ReversedStaysReversible`, `VoidSafety` and the properties `RecoveryStable`,
+`CommitStable`, `BoundaryMonotone`, plus the per-config geometry/wave guards and balance
+pins named below. **NO VIOLATION anywhere; every witness probe VIOLATED (= reached) in
+seconds, bar the two rare-state sims noted.**
+
+| Case | The attack | Cheat's gain vs plain default | Honest party exposed, and by how much | Verdict |
+|---|---|---|---|---|
+| **Collude** (`RecoveryCollude`, `Byzantine = {A,C}`) | the payer `A` and voter `C` collude: `C` equivocates, the lift commits (goods to `A` — *reasoning*), `A` reverses its own payer-side tally `{A,B}` to claw the value back | **none**: coalition pinned at exactly **−1** once settled (`ColludePinned`); `ColludeGainBounded` = `≤ 0` the walk-away baseline. Value layer (*reasoning*): with goods worth +1 to `A`, net 0 = plain take-the-goods-and-default | **none at steady state**: `B` ends even; recovery shifts the −1 **from `A` onto the co-conspirator `C`**, never onto honest `B` (`ColludeNoStrand`: `B` holds the proof the instant any reversal touches its tallies) | bounded (5.99 M gen / 1.86 M distinct, depth 11) + sim (370 k checked / 1.7 k traces). Contrast `RecoveryColludeOff` (`RecoveryEnabled = FALSE`): bounded (26.9 M / 7.6 M, depth 11) + sim (6.5 M / 28.3 k) |
+| **Withhold-then-reveal** (`RecoveryWithhold`, `Byzantine = {B}` = `X` at pos 2) | `X` signs both vote faces, lets the lift *look* committed (partners release capacity — **H1**, *reasoning*), then reveals the second face long afterward (a late delivery of an old signature) | **none**: `X` bears **−1** (`XBearsAmount`, `WithholdFinalPinned`); the late proof only licenses reversal on `X`'s payer side (`{A,B}` alone — `GeometryInvWithhold`) | `Y = C` (the payee-side direct partner) is at most **one unit** below intention in *any* reachable state (`YLossBounded`, a bare state invariant), whole at quiescence; the remote payee `D` is **never short** (`RemoteNeverShort`: `Bal(D) ≥ 0`) — no cascade past `Y` | bounded (4.55 M / 1.35 M, depth 11) + sim (440 k / 2.1 k traces) |
+| **Revive a dead lift** (`RecoveryDeadLift`, `Voters = {A,B,C,D}`, `Byzantine = {C}`, 2/2) | honest `B` and `D` refuse-vote `NC` (the honest votes killed it), then `X = C`'s withheld `C` completes `Cset = {A,C} = CommitNeed`; commit-wins checks commit first and `Refinalize` re-locks void → commit | **none**: the revived lift repairs to `X` at **−1** (`ReviveRepairPinned`), strictly less than walking away (0) | **none at steady state**: `A` and `B` end whole; the revival's cost lands on `X` | bounded (7.74 M / ~1.6 M, depth 12) + sim (676 k / 3.0 k traces). `DeadStaysDead` is **VIOLATED at 2/2** (the finding, below) and **HOLDS at 3/3** (`RecoveryDeadLiftMajority`: bounded 3.99 M / 1.19 M, depth 11 + sim 336 k / 1.5 k) |
+| **Double reversal / late commit** (`RecoveryDoubleReverse`, `ledger` layer) | a tally reversed **twice** (two payer-side holders race), and a **commit arriving at an already-reversed tally** (orig entry lands after a reverse entry) | **none**: both are **no-ops**. `ReverseIdempotent` (ledger-derived balance = recov-derived balance in every state); `RedundantReverseNoBalChange` (the redundant attach moves nobody); a late orig does not un-reverse | **none**: reversal is idempotent and permanent, so neither multiplicity nor late commit changes any balance | bounded (3.46 M / 1.02 M, depth 11) + sim (332 k / 1.6 k traces) |
+
+**The dead-lift proof-knob sweep.** The ticket expected the proof-strength knob
+(`RecoveryProof`) to govern whether a dead lift can be revived. It does **not** — see the
+first analytic finding below. The sweep runs the full value-layer invariant set under each
+knob value; all three legs **HOLD** (`DeadStaysDead` is not in this list — it is a
+decision-layer property the knob cannot touch), and the knob's only observable effect is at
+the value layer, on proof monotonicity:
+
+| Knob (`RecoveryProof`) | Value-layer invariants | Proof behaviour | Run |
+|---|---|---|---|
+| `"equiv-any"` (`RecoveryDeadLift`) | NO VIOLATION | monotone — proof, once held, stays (`Equivs` only grows); the wave always finishes | bounded (7.74 M / ~1.6 M, depth 12) + sim (676 k / 3.0 k) |
+| `"equiv-submajority"` (`RecoveryDeadLiftSubmaj`) | NO VIOLATION | **NON-monotone** — a late honest `C` vote (`D`'s) can make `X` non-pivotal and retract everyone's licence mid-wave, stranding `{A,B}` reversed and `{B,C}` not (`ProbeNoStrandedWave`, below); quiescence-conditioned invariants stay vacuously true in stranded states | bounded (3.96 M / 1.20 M, depth 12) + sim (348 k / 1.6 k) |
+| `"void-set"` (`RecoveryDeadLiftVoidSet`) | NO VIOLATION | monotone — a deciding `NC` count in the holder's own set licenses the chit; `NCset` only grows | bounded (4.23 M / 1.27 M, depth 12) + sim (346 k / 1.5 k) |
+
+**The collusion trace, in plain words** (`ProbeNoColludeFull`, VIOLATED = reached): all
+four promises circulate; `C` (byzantine) signs **both** vote faces; the commit quorum
+`{A,C}` forms with `C`'s `C` pivotal and every chit goes good — the lift commits (`A`
+receives the goods, off-model). `C` hands its whole held set, proof included, straight to
+its co-conspirator `A` through `ColludeShare` — `A` and `C` share no tally, so honest
+gossip would never carry it. `A`, now holding `C`'s double vote and being a byzantine
+endpoint of `{A,B}`, uses `ByzAttachRecovery` to reverse `{A,B}` — the tally where it gave
+value — **out of wave order**, and the chit delivers the proof into honest `B`'s held set.
+`B` now holds the proof (`ColludeNoStrand`) and its own `{A,B}` is reversed upstream, so
+`B` attaches the recovery chit to `{B,C}`. The wave stops: `{C,D}` is on `C`'s payee side
+and is never reversible (`PayeeSideNeverReversedCollude`). Final balances `Bal(A) = 0` (the
+payment came back), `Bal(B) = 0` (reversed on both sides — even), **`Bal(C) = −1` — the
+co-conspirator eats the price**, `Bal(D) = +1` (the payee keeps the payment). Combined
+coalition **−1** (`ColludeFinalPinned`). The contrast run makes the one-line reading exact:
+with `RecoveryEnabled = FALSE` the same collusion leaves `A` at −1 and `C` at 0 — combined
+−1, the *same* coalition price (`ColludePinnedOff`) — so **recovery moves the −1 from `A`
+onto `C` but never shrinks it**, and it is always a co-conspirator, never the honest
+partner `B`, left holding it (recovery converts C3/C4's "`A` defaults, `B` eats it" into
+"`A` defaults, `C` eats it").
+
+**The dead-lift revival trace, in plain words** (the 43-state `scratch-RecoveryDeadLiftRevive`
+witness). `C` (byzantine) promise-equivocates — it delivers its *no-promise* (`NP`) face to
+`B` and `D`; both honest voters, seeing `C` refuse, refuse-vote `NC`, so the honest votes
+**decide void** (`HonestVoidDecided`: two honest `NC`s). `A` votes `C`. Then `C`'s withheld
+`C` face arrives: `Cset = {A, C} = CommitNeed = 2`. Under commit-wins the classifier checks
+commit *first* and `Refinalize` re-locks the void edges to commit — **the dead lift
+revives**. At the value layer the proof now exists, the payer side `{A,B}`,`{B,C}` reverses,
+and the revived lift repairs to `A` 0, `B` 0, `C` −1, `D` +1 — `X` pays for its own
+revival. **Crucially, the revival is not an equivocation attack at all.** A zero-cheat
+variant (`scratch-RecoveryDeadLiftHonestRevive`, `Byzantine = {}`, `AllowVoteEquiv = FALSE`,
+`TimeLimit = 1`) reaches the same revival with **no cheater**: honest `B` and `D`
+deadline-vote a deciding `NC` set, then honest `A` and `C` vote `C` late and complete the
+commit set — `Refinalize` commits. With nobody cheating there is no proof to claw anything
+back, and nothing *to* claw back: the revival is a pure **threshold artifact** of the
+non-exclusive counts (it needs `CommitNeed + VoidNeed <= V`), the exclusivity bound of
+§ 13.41 wearing its recovery hat. (sim 78,283 states.)
+
+**Non-vacuity — the witness probes** (each a scratch `.cfg`; a violation is the reachability
+witness; TLC 2026.12.08, `-simulate -depth 100` unless the first row's BFS). These are
+recorded from the modelling runs, not re-run here:
+
+| Scratch probe (invariant) | Result | States |
+|---|---|---|
+| `ColludeOrderProbe` (`ProbeNoByzOutOfOrder`) | VIOLATED — `C` equivocates, then byz-attaches `{B,C}` **before** `{A,B}`, proof merged to `B` | BFS, 237 gen / 196 distinct, witness depth 5 |
+| `ColludeFullProbe` (`ProbeNoColludeFull`) | VIOLATED — full collusion + recovered quiescent state reached | sim, 2,066 |
+| `WithholdCommitProbe` (`ProbeNoWithheldCommit`) | VIOLATED — every chit good, double vote signed, **no honest holder has the proof yet** (the lift "looks committed") | sim, 3,958,870 (34 s — rare state) |
+| `WithholdRepairProbe` (`ProbeNoLateRepair`) | VIOLATED — a reversal lands while every chit stands good | sim, 2,270 |
+| `DeadLiftRevive` (`DeadStaysDead`, 2/2, `Byz={C}`) | **VIOLATED — the finding** (43-state revival trace above) | sim, 3,017 |
+| `DeadLiftHonestRevive` (`DeadStaysDead`, `Byz={}`) | **VIOLATED — zero-cheat revival**: a threshold artifact, not an attack | sim, 78,283 |
+| `DeadLiftFlipProbe` (`ProbeNoDeadRevive`) | VIOLATED — a void-locked node bound to flip (the revival moment) | sim, 2,413 |
+| `DeadLiftRepairProbe` (`ProbeNoRevivedRepair`) | VIOLATED — the repaired revival is reached | sim, 2,834 |
+| `DeadLiftStrandProbe` (`ProbeNoStrandedWave`, `"equiv-submajority"`) | **VIOLATED — the knob finding**: proof retracted by late honest evidence, `{A,B}` stranded reversed, `{B,C}` not, nobody holding proof | sim, 3,756 |
+| `DeadLiftMajorityDeadProbe` (`ProbeNoHonestDead`, 3/3) | VIOLATED — three honest `NC`s reachable (the Majority `DeadStaysDead` verdict is non-vacuous) | sim, 1,516 |
+| `DoubleReverseTwoProbe` (`ProbeNoDoubleReverse`) | VIOLATED — two different holders' reverse chits on one tally | sim, 1,731 |
+| `DoubleReverseLateOrigProbe` (`ProbeNoLateOrig`) | VIOLATED — orig entry lands after a reverse entry | sim, 1,822 |
+| `DoubleReverseParityProbe` (`ProbeParityFaithful`) | VIOLATED — parity semantics would *restore* a double-reversed chit | sim, 2,220 |
+| `DoubleReverseLastWinsProbe` (`ProbeLastWinsFaithful`) | VIOLATED — last-wins semantics would *un-reverse* on the late orig | sim, 2,395 |
+
+**Three analytic findings** (argued in the module headers):
+
+1. **`DeadStaysDead` is knob-independent — and the plan's expectation is refuted by
+   construction.** `RecoveryProof` gates only `AttachRecovery` (the `recov` layer), never
+   `Classify`/`Finalize`/`Refinalize`, so it cannot change any decision-layer verdict; the
+   original expectation that `"equiv-submajority"`/`"void-set"` would block decision-layer
+   revival is therefore false. What actually blocks revival is the **counting rule**: one
+   double voter can revive a dead lift iff `CommitNeed + VoidNeed <= V` (and at the
+   non-exclusive 2/2 counts even a *slow honest voter* revives it — the zero-cheat trace).
+   Strict majority (3/3, `CommitNeed + VoidNeed = 6 > V + 1 = 5`) makes `DeadStaysDead`
+   hold. The other lever is the recorded choice in `Recovery.tla`'s header — whether a
+   *proven* equivocator's `C` should keep counting toward `CommitNeed` (`CommitCountCW`
+   counts `Cset` whole) — which the write-up ticket owns, not this rule.
+2. **The knob *does* differ at the value layer.** `"equiv-any"` and `"void-set"` proofs are
+   monotone (the wave always finishes); **`"equiv-submajority"` proof can be retracted by
+   later honest evidence**, stranding a half-run wave (the `DeadLiftStrandProbe` witness).
+   The stall analysis belongs to the silence sibling ticket; the comparison is named here.
+3. **The collusion yardstick.** The coalition's combined balance is pinned at exactly **−1**
+   in every recovered quiescent state (`ColludePinned`) — the committed lift's price,
+   wherever they shuffle it between themselves — against a walk-away default of 0
+   combined. So the trick nets the cheats **no more than plain default**. Goods and reserved
+   capacity (**H1**) are outside the model and marked *reasoning*.
+
+**Regression — `Recovery.tla` took comment-only edits, so verdicts are unchanged.**
+`RecoveryVoteEquiv` (the § 13.488 headline): **NO VIOLATION**, bounded BFS 6.35 M generated
+/ 1.84 M distinct, depth 12, + sim 787 k checked / 3.8 k traces; the three probes re-VIOLATED
+(`ProbeNoRecovery` 1.8 k, `ProbeNoWave` 1.0 k, `ProbeNoFullRecovery` 1.9 k states); the
+pinned run (`RecoveryEnabled = FALSE`) re-HOLDS `ProbeNoRecovery` (34.5 M / 9.3 M, depth 13).
+The five § 13.4881 position configs re-checked, all **NO VIOLATION**: `RecoveryPayer`
+(3.59 M / 1.06 M, depth 11 + sim 609 k / 3.0 k), `RecoveryPayee` (2.44 M / 734 k, depth 11
++ sim 310 k / 1.5 k), `RecoveryCircular` (2.28 M / 688 k, depth 11 + sim 289 k / 1.4 k) and
+`RecoveryCircularOrig` (3.29 M / 980 k, depth 12 + sim 285 k / 1.4 k), `RecoveryContainN5`
+(sim-only per the § 13.45 note, 356 k / 1.1 k traces), `RecoveryTwoEquiv` (2.0 M / 603 k,
+depth 10 + sim 144 k / 307 traces).
+
+**Bearing, by id.** **C3/C4** — recovery *re-targets* the by-design short-term harm:
+§ 13.488 already lands it on the cheat or its direct partner; the collusion case shows a
+cheat cannot slide it off itself onto an honest partner — `ColludeNoStrand` keeps honest
+`B` un-strandable, and the −1 moves only between co-conspirators. **C5** — holds through
+every abuse: `SettledNoHonestShort` everywhere, and the withhold case checks the no-cascade
+claim directly (`RemoteNeverShort`: the remote payee `D` is never short even transiently).
+**C8** — the outcome stays fixed at the decision layer; the dead-lift case is the sharp
+edge — a lift the honest votes voided can still *legitimately* commit when the counts are
+non-exclusive (`CommitNeed + VoidNeed <= V`), with or without a cheat, so "dead" is a
+property of the counting rule, not of recovery. **C13** — untouched: recovery adds no new
+stall; the one new stall shape (the `"equiv-submajority"` stranded wave) is a *value*-layer
+retraction owned by the silence ticket, not a decision-layer break. **R24** — the vote
+count still settles the chit; the recovery chit is licensed by *proof of a double vote*,
+not by a new count — which is exactly why the knob cannot move `DeadStaysDead`. **R25** —
+load-bearing: the self-proving commit block is what makes the payee-side chits stand in the
+collude and withhold cases (the double vote alone never manufactures a chit). **R27** — the
+proof propagates like any signature set; `ByzAttachRecovery` models the adversarial edge of
+this — a cheat need not wait for honest gossip, and the proof rides the chit into the
+partner's hands. **H1** — named only as *reasoning*: reserved-capacity release is the
+value-layer harm the withhold case leans on, and is outside the chit-layer model.
+
+The silence sibling ticket (`tallynet-formal-silence-recovery`) owns the stall analysis of
+the `"equiv-submajority"` stranded wave and the **re-assertion** question (un-reversing a
+chit on later commit evidence) — deliberately *not* in the pure recovery rule; the
+`ledger` in `RecoveryDoubleReverse.tla` carries a `NOTE:` at its declaration marking that
+boundary.
+
 ## Notes for extension
 
 Mechanisms exercised somewhere above: referee (non-participant) voters
