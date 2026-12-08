@@ -1211,6 +1211,133 @@ is honest**; the silent/equivocating failure modes are `CorrectedSoleRefereeEqui
 ticket); **R5** (a linear lift runs the same protocol as a circular one). `docs/lift-model.md` and
 tallynet `design.md` are not edited.
 
+### 13.485 trusted referees — one honest referee, liveness & silence
+
+The liveness + delivery complement of the safety section above, same arrangement (one trusted
+third party, off the route, is the sole decider: `Voters = {R}`, `CommitNeed = VoidNeed = 1`,
+corrected rule, `AllowLoss = FALSE`). It answers two questions safety does not: does the lift still
+**finish** when a *participant* goes quiet (liveness, under `LiveSpec` + `PROPERTY Resolves`,
+`Settlement.tla`), and what the parties **learn** when the *referee* — the lone decider — goes
+quiet, before vs. after it has decided (delivery, under `DSpec`, `SettlementDelivery.tla`). All
+runs TLC 2026-12-07, 4 workers (8 for the one 7-minute run), 5 GB heap, `-fpmem 0.5`, local-disk
+`-metadir`.
+
+#### Liveness — a single honest referee keeps the lift live even when a participant goes silent
+
+**Headline: the lift never hangs. When every participant promises it commits; when a participant
+goes silent it voids — and the void rests on the referee's *signed deadline vote* (C9/R22/R23),
+never on the silence itself.** The referee's `NC` is the evidence that lets every honest
+participant resolve, so a non-promising or absent participant causes a void, not a stall. Both
+halves checked exhaustively under `LiveSpec` (no `CONSTRAINT` — a state constraint is unsound under
+a temporal property, 13.46 rule; `-simulate` cannot check liveness, so these are true
+model-checking runs). Both carriers were shrunk from the ticket's nominal topologies per the
+13.46 shrink-don't-constrain rule (measured, not constrained — see each module header).
+
+| Config | Topology / faults | `Resolves` | Run (complete, exhaustive) |
+|---|---|---|---|
+| `LiveReferee` | ring `A–B` + off-route referee `R`, **all participants honest**, deadline quiescent (`TimeLimit = 0 < Expire = 1`) | **HOLDS** (to commit) | 2,046 generated / 508 distinct, depth 15, 0 on queue, 1 s |
+| `LiveRefereeNoPromise` | ring `A–B` + `R`, `Byzantine = {B}` (the **non-promiser**, so `HonestParticipants = {A}`), deadline **live** (`TimeLimit = Expire = 1`) | **HOLDS** (to void) | 20,627,129 generated / **2,040,764 distinct**, depth 27, 0 on queue, **7 min 02 s** |
+
+- **`LiveReferee` — the positive half.** All honest: fairness drives `Promise(A)`, `Promise(B)` →
+  propagation → `R` sees the complete promise set `{P_A, P_B}` → `Vote(R)` (a single `C_R`, which
+  settles commit at `V = 1`) → fair delivery + `Finalize` carry `C_R` to both participants. Commit
+  is the only reachable outcome (no byzantine node, no refusal, deadline quiescent, so no `NP` or
+  `NC` face ever exists). `ProbeNoAllCommit` violated in a scratch `Spec` run (508 distinct) —
+  trace ends `decision = (A ↦ commit, B ↦ commit)` — witnesses all-commit really reached, so the
+  verdict is not vacuous. This is the liveness complement of the safety configs (`RefereeTwoByz` /
+  `LinearReferee`): the C6/C7 single-well-trusted-referee arrangement is not merely safe but
+  **live** when the referee is honest and everyone promises (R22/R27/R28).
+- **`LiveRefereeNoPromise` — the substantive new fact (never promises → void, not hang).** `A`
+  promises; `B` is byzantine, gets **no fairness** (`Settlement.Fairness`), and is free to never
+  promise, so the promise set `{P_A, P_B}` need never complete and `R` can never `Vote` commit.
+  But `R` is honest and fair: past `Expire`, `DeadlineVote(R)` is enabled and stays enabled (`R` is
+  the only voter, so `Classify(held[R])` stays pending until `R` itself votes), so weak fairness
+  forces `R` to sign a deadline `NC_R` — **a signed vote, not mere silence (C9)**. `SettlesVoid(1)`
+  holds at `V = 1`, so void settles; fair delivery + `Finalize(A)` carry `NC_R` to `A` and `A`
+  finalises void. (If `B` instead *equivocates* its promise, `R` may complete the set and commit,
+  or `RefuseVote` on the `NP` and void — every branch still ends with `R` casting exactly one vote
+  face that reaches `A`, so `A` resolves in all fair behaviours; this is why the exhaustive graph
+  is ~2 M states rather than tiny.) `ProbeNoDeadlineVoid` violated in a scratch `Spec` run (743
+  distinct) — reachable state with `NC_R ∈ held[R]`, no `NP` held by `R`, `R` never saw `B`'s
+  promise, `now ≥ Expire`, `decision[A] = void` — witnesses that the resolution really runs through
+  the referee's **deadline** vote with the non-promiser absent, not vacuously.
+- **Why the non-promiser must be byzantine, not a crashed honest node** (a reviewer check): `Resolves`
+  ranges over `HonestParticipants = Participants \ Byzantine`. A byzantine `B` is *outside* that
+  set, so `Resolves` does not demand `B` resolve (here it demands only `A` finish) — and a
+  byzantine node gets no fairness, so it is free to stay silent. A *crashed honest* participant
+  would instead leave its **own** `decision` pending forever (no retransmit is modelled, and
+  `Finalize` needs `n ∉ down`), failing `Resolves` for a modelling reason, not a protocol one. So
+  "the silent participant" is modelled as byzantine; the `ASSUME HonestParticipants = {A}` in the
+  module pins this, and TLC evaluates it at startup (a false `ASSUME` aborts the run).
+
+**On the 7-minute run (honest flag).** `LiveRefereeNoPromise` is a genuine exhaustive liveness
+verification (0 states left on queue, complete state graph depth 27) but **not** a tiny one:
+byzantine promise-equivocation broadcast + a live deadline is exactly the "3-node config with a
+live vote race" 13.46 measured at 10⁷–10⁸, and even on the 2-participant carrier it is ~2 M
+distinct states over ~7 min. It is agent-runnable **only because its output was streamed** (no
+idle-timeout) and it finishes under 10 min; a reviewer re-running it should expect ~7 min and
+budget ≥ 5 GB heap. Had it exceeded the window it would have had to move out-of-band — it did not.
+
+#### Delivery — what the parties learn when the sole referee goes silent
+
+`RefereeSilent` (`DSpec`): ring `A–B–C`, `Voters = {R}` the sole voter, `Crashed = {R}` (the
+referee may go silent at any point), `Byzantine = {}`, deadline quiescent (so the only vote is the
+referee's commit — the focus is delivery). `ResultEdges` orients the result flow **around the
+participant ring** `A→B→C→A` (R27 self-interest), `R ∈ ContactPoints` with `AllowPull = TRUE` (the
+standard bare-referee-needs-a-contact-point handling — under `DSpec` a referee has no inbound
+channel otherwise, so this is how `R` is fed promises and serves while up), and `DPushTargets(R) =
+{}` is pinned by `ASSUME` so `R` never pushes — its single vote escapes only via a participant's
+`Pull` while `R` is up, after which the R27 relay carries it. **No split is possible** (one honest
+voter signs at most one vote face), so `Atomicity`/`EdgeAtomicity`/`VoidSafety` cannot fail; they
+are checked so the delivery run meets the full safety set. **Result: no violation, exhaustive** —
+5,515,228 generated / **797,004 distinct**, complete state graph depth 32, 0 on queue, 24 s (the
+directional model with a sole voter stays small even on a triangle).
+
+The two silence **timings** are reachability witnesses (`Probe*` violations from scratch `.cfg`s
+under `-simulate -depth 100`, each found in well under a second — so the green verdict is not
+vacuous):
+
+| Timing | Probe (witness) | Who stays pending | Can a holder pass it on? |
+|---|---|---|---|
+| Silent **before** voting | `ProbeAllPendingNoVote` violated (62 states): `A` promises, `R` crashes with `held[R] = {}` (`~HoldsOutcome(R)`), every participant pending with no deciding block | **everyone** | n/a — no vote ever existed to pass on |
+| Silent **after** voting, partial delivery | `ProbeRelayReachesAll` violated (6,589 states): `R` casts `C_R`, it reaches one participant, `R` crashes (`down = {R}`), and every participant settles — final state `decision = (A ↦ commit, B ↦ commit, C ↦ commit)` with `R` down | **no one** | **yes** — by the R27 self-interest relay around the ring, with no further help from `R` |
+
+- **Silent before voting strands everyone — the C6/C7 single-point-of-trust stall.** With `R` the
+  only voter, the deadline quiescent (no `DeadlineVote`) and `Byzantine = {}` (no equivocation), if
+  `R` never signs a vote face then no `C_R` or `NC_R` ever exists, so no participant can ever
+  assemble a deciding block — `~HoldsOutcome` everywhere, permanently. The lone referee takes no
+  value (C6) but holds everyone's credit pending. This is the one-referee **break mode C13 names**,
+  witnessed: the silent deciding voter.
+- **Silent after voting strands no one — a holder relays it.** Once `R`'s single vote reaches one
+  party on the self-interest circuit, that party's R27 `DPush` carries it one step at a time all
+  the way around, and every participant settles **with no referee availability at all**. Soundness
+  that the post-crash spread is the R27 relay (not more pulls): with `R ∈ down`, `Pull` from `R` is
+  disabled (`Pull`'s `a ∉ down` guard, and `R` is the only answerer in `Referees ∪ ContactPoints`),
+  so nothing new can be obtained by pull once `R` is silent; and since `R` itself cannot `DPush`
+  (`DPushTargets(R) = {}`), the vote must first have escaped `R` via a `Pull` while `R` was up — so
+  the trace is pull-then-relay, and every participant that had not pulled before the crash obtained
+  the vote by the relay. **The referee's R28 obligation to answer is a second path, but unnecessary
+  once one party holds the vote.**
+- **Soundness of the `~HoldsOutcome` discriminator** (a reviewer check, same argument as
+  `DeliverSilentNoHelp`'s `RemoteStranded` / `LinearSilent`'s `PayerStranded`): messages carry
+  whole `held` snapshots and `Byzantine = {}`, so with `R` down and never having voted, nothing it
+  ever sent can contain a deciding block — which is what makes the silent-before-vote stall total
+  rather than a race that a late message could rescue.
+
+**Headline: the referee silent *before* voting stalls everyone (the C6/C7 single-point-of-trust
+stall); silent *after* voting strands no one, because any participant holding the vote relays it
+around the self-interest circuit (R27), with the referee's R28 obligation as a backup path.**
+
+Bearing on `docs/lift-model.md`: **C6/C7** (single point of trust, and the stall it causes before
+deciding — witnessed); **C9** (void only on evidence — the referee's signed deadline `NC`, never
+silence); **C13** (the one-referee break mode is exactly the silent deciding voter, witnessed as
+the all-pending stall); **R22/R23** (an honest voter votes commit on the complete promise set /
+void at expiration — the two liveness halves); **R24** (no single voter decides *unless it is the
+only voter* — here it is, so `V = 1` is legitimate); **R27/R28/R31** (result propagation: the R27
+self-interest relay carries the vote around the ring, the R28 referee answer is the backup, and
+R31's silent-member question is answered for the referee as member). `docs/lift-model.md` and
+tallynet `design.md` are not edited.
+
 ## Notes for extension
 
 Mechanisms exercised somewhere above: referee (non-participant) voters

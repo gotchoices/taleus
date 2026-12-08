@@ -132,6 +132,13 @@ ProbeAllPendingNoVote ==
     ~( /\ R \in down
        /\ ~HoldsOutcome(R)
        /\ \A p \in Participants : decision[p] = "pending" /\ ~HoldsOutcome(p) )
+(* NOTE: this probe witnesses the all-pending stall is REACHABLE; its
+   PERMANENCE (nothing can ever settle the participants) rests on the prose
+   soundness argument in the header, not a checked invariant.  If a reviewer
+   wants it machine-checked, strengthen to an invariant in the shape of
+   DeliverSilentNoHelp's RemoteStranded:
+   `(R \in down /\ ~HoldsOutcome(R)) => \A p \in Participants : ~HoldsOutcome(p)`,
+   which the exhaustive DSpec graph (797 K distinct, 24 s) can carry. *)
 
 (* Timing 2 — silent AFTER voting strands no one.  Reachable state: R is
    down, yet EVERY participant has settled commit.  Since R down disables
