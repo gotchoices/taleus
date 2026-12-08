@@ -2126,10 +2126,12 @@ owners' call.
 - **current / corrected: none.** `Finalize` writes from `"pending"` only (the `releaseOnce`
   lock); no action rewrites a decision. That finality is not a free good — it is exactly what
   makes the splits above *permanent* (C8 bought at the price of C5/R20 under equivocation).
-- **commit-wins: void→commit only.** `CommitStable` holds in **every** commit-wins run above
-  (exhaustive on the four kernels, bounded + simulate on the seven larger topologies), the mutant
-  check shows the property has teeth, and the `ProbeNoFlip` family shows the void→commit
-  direction genuinely fires. No action re-opens a commit.
+- **commit-wins: void→commit only.** `CommitStable` holds in **every** commit-wins run that
+  checks it — exhaustive on three kernels (`CommitWinsConverge`, `CommitWinsCrashHeal`,
+  `CommitWinsHonestRefuse`), bounded + simulate on the nine larger topologies — the mutant check
+  shows the property has teeth, and the `ProbeNoFlip` family shows the void→commit direction
+  genuinely fires. (`CommitWinsStalemate`/`CommitWinsBreakSilent` form no proof, so no flip can
+  arise there; they check `Atomicity`/`VoidSafety` in its place.) No action re-opens a commit.
 - **mirror: commit→void only.** `VoidStable` holds on `VoidWinsConverge` (exhaustive), and the
   scratch `CommitStable` check there is genuinely **violated** — commits really do reverse under
   the mirror, confirming the asymmetry is the rule's, not the model's.
@@ -2177,8 +2179,9 @@ Three qualifications:
 `|NCset \ Equiv| = |NCset \ Cset|` — the **identical function** commit-wins uses
 (`VoidCountCW`). The commit counts differ: commit-wins counts `|Cset|`, corrected counts
 `|Cset \ Equiv| ≤ |Cset|`. So any held set pending under commit-wins is pending under corrected:
-**stuck(commit-wins) ⊆ stuck(corrected)**, strictly smaller exactly where an equivocator's `C`
-was pivotal — witnessed: the same held set that corrected classifies pending forever locks
+**stuck(commit-wins) ⊆ stuck(corrected)** (a per-held-set, classifier-level inclusion — the two
+rules' *reachable* held sets are not identical, since a flip disables the vote guards),
+strictly smaller exactly where an equivocator's `C` was pivotal — witnessed: the same held set that corrected classifies pending forever locks
 commit under commit-wins (`CommitWinsAsymmetric.ProbeNoHealedStall`,
 `CommitWinsTwoByzVoters.ProbeNoFullViewStall`). Everything honest is unchanged: honest vote ties
 (`CommitWinsMixedVoters.ProbeNoTie`, the 1–1 stall), the honest deadline-race stalemate
