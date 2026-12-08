@@ -126,6 +126,12 @@ Receiver(e) == (CHOOSE d \in DirEdges : {d[1], d[2]} = e)[2]
    the cyclic case an index comparison rather than an arc computation: the
    naive Pos(Receiver(e)) is the wrap BUG — it scores the wrap edge 1,
    putting it on the payer's side of every boundary. *)
+\* NOTE: RIdx/Giver/Receiver are partial — Giver CHOOSEs over DirEdges
+\* (route edges only), so they are undefined for a tally edge NOT on the
+\* route, and ReversibleEdges iterates ALL TallyEdges.  Every config here
+\* pins TallyEdges = exactly the route edges (per-config ASSUME), so this
+\* is sound today; a future config with an off-route tally must extend
+\* DirEdges (or guard RIdx) first.
 RIdx(e) == Pos(Giver(e)) + 1
 
 --------------------------------------------------------------------------------
