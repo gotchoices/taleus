@@ -54,16 +54,17 @@
 (* honest party is short.  XBearsAmount pins the damage: in that same      *)
 (* quiescent state the equivocator's balance is -1.                        *)
 (*                                                                         *)
-(* SCOPE.  Polyline AND cycle routes, every equivocator a participant (the *)
-(* plan's "every voter is a participant" variant), any number of           *)
-(* equivocators (the nearest-to-payee one, XStar, sets the boundary; see   *)
-(* BoundaryPos for the cycle-originator case).  Byzantine recovery abuse   *)
+(* SCOPE.  Polyline AND cycle routes, participant equivocators in every    *)
+(* seat, any number of equivocators (the nearest-to-payee one, XStar, sets *)
+(* the boundary; see BoundaryPos for the cycle-originator case), and —     *)
+(* 13.4883 — a REFEREE equivocator, anchored at its nominator's route      *)
+(* position via the Nominator map (RecoveryReferee; the nominator, not the *)
+(* referee, ends short there).  Byzantine recovery abuse                   *)
 (* (13.4882) is the four abuse configs: RecoveryCollude (a byzantine       *)
 (* holder attaching chits — its ByzAttachRecovery action lives there),     *)
 (* RecoveryWithhold (late reveal), RecoveryDeadLift (reviving a dead lift, *)
-(* the RecoveryProof sweep), RecoveryDoubleReverse (chit multiplicity);    *)
-(* referee equivocators (no route position) are                            *)
-(* tallynet-formal-recovery-referees-writeup.  AttachRecovery is           *)
+(* the RecoveryProof sweep), RecoveryDoubleReverse (chit multiplicity).    *)
+(* AttachRecovery is                                                       *)
 (* restricted to Honest HERE — the byzantine attach is additive in the     *)
 (* collusion config — so the wave stopping at X is enforced BOTH by        *)
 (* ReversibleEdges geometry (the protocol claim, checked by the per-config *)
@@ -190,25 +191,53 @@ HasProof(H) ==
              \E x \in Equivs(H) : ~SettlesCommit(Cardinality(Cset(H) \ {x}))
       [] RecoveryProof = "void-set"          -> SettlesVoid(Cardinality(NCset(H)))
 
-(* The route-participant equivocators whose double votes EXIST anywhere
-   (an equivocator's own held set carries both faces from the moment it
-   signs them, so this is "the equivocators the model has produced").
-   Restricted to Participants: a referee equivocator has no route position
-   and does not divide the route (the referees ticket's subject). *)
-ProducedEquivs == (UNION { Equivs(held[n]) : n \in Nodes }) \cap Participants
+(* REFEREE ANCHORING (13.4883).  A referee is a voter with no route
+   position (Referees == Voters \ Participants), so its double vote cannot
+   divide the route by itself.  The rule under test: a nominated referee is
+   anchored at THE ROUTE POSITION OF THE PARTICIPANT THAT NOMINATED IT — a
+   nominator answers for the referee it chose.  Nominator maps each
+   nominated referee to its nominating participant; the DEFAULT below is
+   the empty map ("no referee"), so every config that does not override it
+   — every pre-13.4883 config, scratch cfgs included — is untouched.  A
+   referee config overrides the definition from its cfg
+   (CONSTANT Nominator <- NominatorValue, e.g. R :> N — TLC definition
+   override).  An UN-nominated referee equivocator anchors nowhere and
+   never enters ProducedEquivs: under "equiv-any" its double vote still
+   satisfies HasProof, but it sets no boundary, so alone it licenses no
+   reversal (ReversibleEdges stays empty — the licence needs a positioned
+   offender). *)
+Nominator == [r \in {} |-> r]
+
+ASSUME /\ DOMAIN Nominator \subseteq Referees
+       /\ \A r \in DOMAIN Nominator : Nominator[r] \in Participants
+
+(* The POSITIONED equivocators whose double votes EXIST anywhere (an
+   equivocator's own held set carries both faces from the moment it signs
+   them, so this is "the equivocators the model has produced").  A
+   participant carries its own route position; a nominated referee is
+   anchored at its nominator's (BoundaryPos below).  An un-nominated
+   referee has no position and is excluded — see the Nominator comment. *)
+ProducedEquivs == (UNION { Equivs(held[n]) : n \in Nodes })
+                      \cap (Participants \cup DOMAIN Nominator)
 
 (* An equivocator's BOUNDARY position: where it divides the route, measured
-   on the same scale as RIdx.  One special case: a CYCLE's originator is
-   both payer and payee, and when IT equivocates the dividing point is its
-   PAYEE identity — the flow's end, Len + 1 — so everything is on the
-   payer's side and every edge may be reversed (the plan's explicit case).
-   Everywhere else the boundary is the plain route position. *)
+   on the same scale as RIdx.  A nominated REFEREE anchors at its
+   nominator's position (13.4883) — the boundary falls at the nominator,
+   exactly as if the nominator itself had equivocated.  One special case: a
+   CYCLE's originator is both payer and payee, and when IT equivocates (or
+   its referee does) the dividing point is its PAYEE identity — the flow's
+   end, Len + 1 — so everything is on the payer's side and every edge may
+   be reversed (the plan's explicit case).  Everywhere else the boundary is
+   the anchor's plain route position. *)
 BoundaryPos(x) ==
-    IF IsCycle /\ x = RouteSeq[1] THEN Len(RouteSeq) + 1 ELSE Pos(x)
+    LET a == IF x \in Participants THEN x ELSE Nominator[x]
+    IN IF IsCycle /\ a = RouteSeq[1] THEN Len(RouteSeq) + 1 ELSE Pos(a)
 
 (* The nearest-to-payee produced equivocator — the greatest boundary
-   position (unique: route positions are distinct and the cycle-originator
-   case maps one node).  Only evaluated under ProducedEquivs # {}. *)
+   position.  Unique as a POSITION always; unique as a NODE except when a
+   referee and its own nominator both equivocate (they share an anchor —
+   CHOOSE then picks one deterministically, and XStarPos is unaffected; no
+   checked config pairs them).  Only evaluated under ProducedEquivs # {}. *)
 XStar == CHOOSE x \in ProducedEquivs :
              \A y \in ProducedEquivs : BoundaryPos(y) <= BoundaryPos(x)
 
@@ -340,7 +369,9 @@ SettledNoHonestShort == WaveDone => NoHonestShort
 (* THE DAMAGE LANDS ON THE CHEATER: in that same quiescent state the
    nearest-to-payee equivocator bears the amount — it gave value on its
    payee-side tally (which stands: not reversible) and its receipt on the
-   payer side was reversed. *)
+   payer side was reversed.  Presumes XStar is a PARTICIPANT: a referee
+   XStar has no tally (Bal = 0 structurally), so the referee config checks
+   NominatorBears — the anchor position pays — in place of this. *)
 XBearsAmount == (ProducedEquivs # {} /\ WaveDone) => Bal(XStar) = -1
 
 (* Reversal is append-only: a recovery chit, once attached, is never
@@ -380,5 +411,22 @@ ProbeNoRecovery == ~(\E e \in TallyEdges : recov[e])
 ProbeNoWave ==
     ~(\E e1, e2 \in TallyEdges : e1 # e2 /\ recov[e1] /\ recov[e2])
 ProbeNoFullRecovery == ~(ProducedEquivs # {} /\ WaveDone)
+
+(* 13.4883 proof-strength discriminator (deliberately FALSE "invariant",
+   scratch .cfg under "equiv-any" only): its VIOLATION witnesses a state
+   where an honest holder's OWN VIEW shows the lift honestly sound — a
+   commit quorum among the non-byzantine votes alone — while HasProof still
+   licenses it to reverse.  That is the "equiv-any" hazard: ONE late double
+   vote lets a lone voter force the unwind of an otherwise-sound lift.
+   Under "equiv-submajority" the same view carries no proof, closed-form:
+   Cset \ {x} contains the honest quorum, so SettlesCommit still holds and
+   x is not pivotal.  Under "void-set" at exclusivity
+   (CommitNeed + VoidNeed > V) a deciding NC count cannot coexist in one
+   view with an honest commit quorum.  Both argued in the README § 13.4883
+   proof-strength table; only the "equiv-any" violation needs a run. *)
+ProbeNoSoundUndoLicence ==
+    ~(\E n \in Honest :
+        /\ SettlesCommit(Cardinality(Cset(held[n]) \ Byzantine))
+        /\ HasProof(held[n]))
 
 ================================================================================

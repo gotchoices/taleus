@@ -241,11 +241,19 @@ of freedom the 13.41 voting-rules sweep uses to exhibit a rule that fails `Atomi
   of the tallies on the **payer's side of the equivocator**, payer-first, stopping at the
   cheater. Derived value layer (`Giver`/`Receiver`/`Bal`/`Intended`), proof knob
   (`RecoveryProof`), positional reversible set (`XStar`/`ReversibleEdges`/`WaveReached`),
-  and `RSpec` over `varsR`. One config so far (see § Findings → *13.488 recovery*):
-  - `RecoveryVoteEquiv` — linear lift `⟨A,B,C,D⟩`, one equivocating intermediary `C`:
-    `SettledNoHonestShort` (nobody honest ends short once the wave has run) and
-    `XBearsAmount` (the cheater bears the amount) hold (bounded BFS + simulation), with
-    geometry/wave-order guards and three vacuity probes (`scratch-*.cfg`, kept in-tree).
+  and `RSpec` over `varsR`. Configs (see § Findings → *13.488 recovery* and its subsections):
+  - `RecoveryVoteEquiv` — the headline: linear lift `⟨A,B,C,D⟩`, one equivocating
+    intermediary `C`: `SettledNoHonestShort` (nobody honest ends short once the wave has
+    run) and `XBearsAmount` (the cheater bears the amount) hold (bounded BFS + simulation),
+    with geometry/wave-order guards and vacuity probes (`scratch-*.cfg`, kept in-tree).
+  - the 13.4881 **position configs** (`RecoveryPayer`/`RecoveryPayee`/`RecoveryCircular`(+
+    `Orig`)/`RecoveryContainN5`/`RecoveryTwoEquiv`) — every seat the cheater can hold, plus
+    the boundary-monotonicity convergence claim.
+  - the 13.4882 **abuse configs** (`RecoveryCollude`/`RecoveryWithhold`/`RecoveryDeadLift`
+    (+ proof-knob cfgs)/`RecoveryDoubleReverse`) — byzantine uses of the recovery chit.
+  - the 13.4883 **referee config** (`RecoveryReferee`) — the cheater is a referee with no
+    route position, anchored at its nominator's seat via the `Nominator` map (a defaulted
+    definition override: configs without a referee never mention it).
 
   Each breadth config also defines `Probe*` operators: deliberately FALSE "invariants" whose
   violation trace, checked from a scratch `.cfg` in `-simulate` mode, *witnesses* that an
@@ -2412,13 +2420,11 @@ load-bearing: the self-proving commit block is what makes the payee-side chits s
 **R27** — the proof propagates exactly like any signature set (the wave moves at gossip
 speed, `HasProof` over `held`); who the proof reaches remains the delivery-tier question.
 
-Open here, owned downstream: byzantine recovery abuse — double reversal,
-reviving a dead lift, `X` attaching chits (`tallynet-formal-recovery-abuse`), referee
-equivocators (no route position) and the proof-strength sweep
-(`"equiv-submajority"`/`"void-set"`, defined but unexercised) — and **the side-by-side:
-the recovery column of § 13.487's comparison is left as a stub for the write-up ticket**
-(`tallynet-formal-recovery-referees-writeup`). Cycles and multi-equivocator placement
-were owned by `tallynet-formal-recovery-positions` and are now § 13.4881 below.
+Open here, resolved downstream: byzantine recovery abuse (double reversal, reviving a
+dead lift, `X` attaching chits) is § 13.4882; referee equivocators, the proof-strength
+sweep (`"equiv-submajority"`/`"void-set"`), and **the side-by-side comparison** are
+§ 13.4883 below. Cycles and multi-equivocator placement were owned by
+`tallynet-formal-recovery-positions` and are § 13.4881 below.
 
 #### 13.4881 recovery positions — payer, payee, rings, and two cheats
 
@@ -2736,6 +2742,314 @@ the `"equiv-submajority"` stranded wave and the **re-assertion** question (un-re
 chit on later commit evidence) — deliberately *not* in the pure recovery rule; the
 `ledger` in `RecoveryDoubleReverse.tla` carries a `NOTE:` at its declaration marking that
 boundary.
+
+#### 13.4883 recovery — the referee equivocator: the nominator pays
+
+The one seat 13.4881 could not cover: the cheater is a **referee** — a voter with no
+position on the route (`Referees == Voters \ Participants`), so `XStar`/`ReversibleEdges`
+have nothing to anchor on. The rule under test (the plan's instruction): **anchor the
+referee at the route position of the participant that nominated it.** Mechanism (in
+`Recovery.tla`): a `Nominator` map from nominated referees to their nominating
+participants, **defaulted to the empty map** as a definition a referee config overrides
+from its `.cfg` (`Nominator <- NominatorValue`) — no earlier config, scratch cfgs
+included, ever mentions it (regression row below). `ProducedEquivs` now admits nominated
+referees, and `BoundaryPos` reads a referee's anchor; an **un-nominated** referee
+equivocator anchors nowhere: under `"equiv-any"` its double vote still satisfies
+`HasProof`, but it sets no boundary, so alone it licenses no reversal
+(`ReversibleEdges` stays empty — structural, by the `ProducedEquivs` definition).
+
+`RecoveryReferee`: linear lift `⟨A,B,C,D⟩`, `Voters = {A, B, R}` with `R` a referee,
+`Byzantine = {R}`, 2/3, commit-wins base, `"equiv-any"`, `Nominator = (R :> C)` —
+participant `C` at position 3 named `R`. The anchoring puts the boundary exactly where
+`RecoveryVoteEquiv`'s own equivocating `C` put it (payer side `{A,B}`, `{B,C}`; payee
+side `{C,D}`), so the two configs reach the same reversible set and the same final
+balances — with one decisive difference in who the −1 lands on.
+
+**Who pays: the nominator — and the nominator is honest.** TLC 2026.12.08, 4 workers,
+`-fpmem 0.5`, local-disk `-metadir` under `/var/tmp/tlc` (since deleted), no
+`ExploreFrontier`:
+
+- **Main config NO VIOLATION** — bounded BFS chunk 6.33 M generated / 1.62 M distinct,
+  frontier depth 11 (4.5 min), + sim `-depth 80` 1.07 M states / 2.8 k traces.
+  `GeometryInvRef` (the reversible set is exactly the **nominator's** payer side, both
+  ways), `NominatorBears` (`WaveDone ⇒ Bal(C) = −1`), `RefereeNoBalance` (`Bal(R) = 0` —
+  the phantom-tally guard: `R` never enters the value layer), `OthersWholeRef` (every
+  honest party *except* the nominator ends whole), `WaveOrderedRef`,
+  `PayeeSideNeverReversedRef`, `ReversedStaysReversible`, `VoidSafety`, `TypeInvariantR`;
+  properties `RecoveryStable`, `CommitStable`, `BoundaryMonotone`.
+- **The finding, TLC-witnessed: `SettledNoHonestShort` VIOLATED**
+  (`scratch-RecoveryRefereeShort.cfg`, sim, 4,051 states, 72-step trace) — the one
+  recovery config where an **honest** party ends short at the recovered quiescent state.
+  Non-vacuity: `ProbeNoFullRecovery` VIOLATED (`scratch-RecoveryRefereeProbe.cfg`, sim,
+  2,786 states).
+
+The witness, in plain words: all four participants (honest) promise; referee `R` signs
+**both** vote faces; a commit quorum forms **with `R`'s `C` in it** (`{B, R}` in the
+recorded trace — `R` pivotal; the honest-only quorum `{A,B}` is also reachable and
+changes nothing below); every chit goes good. `R`'s two faces spread; the payer side
+holds proof, `{A,B}` and then `{B,C}` reverse in wave order, and the wave stops at the
+**nominator's** boundary — `{C,D}` stands. Final balances: `A` 0, `B` 0, **`C` −1 — the
+honest nominator bears the amount**, `D` +1, `R` **0**.
+
+The expected framing is **confirmed, with its sting stated plainly**: a referee has no
+tally, so nothing of its own can be made short — `Bal(R) = 0` structurally
+(`RefereeNoBalance`), `AttachRecovery`'s `n ∈ e` guard never selects it, and
+`XBearsAmount` is *uncheckable* here (`XStar = R`, `Bal(R) = 0 ≠ −1` — deliberately not
+in the `.cfg`; see its comment in `Recovery.tla`). The cost lands on the nominator's
+position: **a nominator answers for the referee it chose.** That is lift-model **C6**
+read back at the value layer — a referee "has neither [stake nor tallies], and answers
+only to its reputation and to whoever nominated it"; under this anchoring rule the
+answering runs the other way, the nominator answering *for* it — and **C4** names the
+risk honestly: the nominator accepted this exposure when it named the referee, the way a
+partner accepts a credit limit. **C5 holds**: the −1 never leaves the nominator; every
+other honest party is whole (`OthersWholeRef`). The payee-decides plan ticket
+(`tallynet-formal-payee-decides`, 13.489) has the same shape in its "payee nominated the
+referee" case — cross-reference, not duplication. Whether a real deployment softens this
+(a referee bond, splitting the bill among all nominators of a multi-referee set) is a
+design question the model only prices: *somebody* on the route must absorb a referee's
+double vote, and every other candidate is further from the party that chose it.
+
+**Regression (the `Nominator`/`ProducedEquivs`/`BoundaryPos` edits are
+default-preserving):** `RecoveryVoteEquiv` **NO VIOLATION** — bounded BFS 17.37 M
+generated / 4.87 M distinct, frontier depth 13 (4 min), + sim 1.53 M / 7.4 k traces; its
+three probes re-VIOLATED (0.7 k / 1.3 k / 2.3 k states); the pinned run
+(`RecoveryEnabled = FALSE`) re-HOLDS `ProbeNoRecovery` (51.7 M / 13.7 M, depth 13).
+The two configs that exercise the changed operators hardest both re-clean in sim:
+`RecoveryCircularOrig` (the cycle-originator `BoundaryPos` arm; 551 k / 2.7 k traces)
+and `RecoveryTwoEquiv` (multi-equivocator `XStar`; 225 k / 474 traces). Non-recovery
+regression: `CommitWinsConverge` **exhaustive with the exact 13.486 counts** (13,925
+generated / 3,646 distinct / complete depth 17, no error).
+
+#### 13.4883 proof strength — what evidence should license a reversal?
+
+The `RecoveryProof` knob, swept across its three values and pulled into one answer. The
+knob gates **only** `AttachRecovery` (the value layer) — it cannot touch any
+decision-layer verdict (§ 13.4882 finding 1), and under every value the *boundary* still
+needs a positioned equivocator (`ReversibleEdges` reads `ProducedEquivs`). The
+discriminating hazard is new here: **can one voter undo an otherwise-sound lift** — a
+lift whose commit quorum stands on honest votes alone?
+
+| Knob (`RecoveryProof`) | Equivocators to enable reversal | One voter undoes a sound lift? | Residual hazard | Verdict |
+|---|---|---|---|---|
+| `"equiv-any"` | **1** — any double vote (participant, or nominated referee) | **YES** — `ProbeNoSoundUndoLicence` VIOLATED (`scratch-RecoverySoundUndo.cfg`, sim, 7.6 k states): an honest holder whose own view shows an honest-only commit quorum `{A,B}` is still licensed by `X`'s late double vote | harmless at the chit layer when the offender is a **participant** (the unwind re-lands the amount on `X` — `XBearsAmount`, bounded + sim everywhere); **harmful when it is a nominated referee** — the honest nominator eats a sound lift's amount (the § 13.4883 referee finding) | witnessed + bounded |
+| `"equiv-submajority"` | 1 — and it must be **pivotal in the attacher's own view** (`¬SettlesCommit(\|Cset \ {x}\|)`) | **no, closed-form**: a view holding an honest quorum keeps `SettlesCommit` after removing `x`, so it carries no proof — the licence and the honest quorum cannot coexist in one view | proof is **non-monotone**: a late honest `C` vote retracts everyone's licence mid-wave and strands it — `{A,B}` reversed, `{B,C}` not, nobody holding proof (`DeadLiftStrandProbe` VIOLATED, § 13.4882; stall analysis owned by the silence ticket) | closed-form + witnessed strand |
+| `"void-set"` | 1 positioned equivocator (the boundary) **plus** `VoidNeed` distinct `NC` votes (the licence — which alone, with no equivocator, reverses nothing: `ReversibleEdges` stays empty) | **no at exclusive counts, closed-form**: honest voters sign one face, so a wholly-honest commit quorum leaves at most `V − CommitNeed` possible `NC` signers — coexistence in one view needs `CommitNeed + VoidNeed ≤ V`, the non-exclusive regime | at non-exclusive counts the licence coexists with a commit — but there the lift was never unambiguously sound: the honest votes themselves decided void (the § 13.4882 zero-cheat revival, `CommitNeed + VoidNeed ≤ V` again) | closed-form + § 13.4882 runs |
+
+All three knob legs HOLD the full value-layer invariant set (the § 13.4882 dead-lift
+sweep: bounded + sim per leg); the rows above add only the one new witness run — the
+`"equiv-any"` violation — and arguments.
+
+**Two hazards, not one (do not conflate).** Under commit-wins counting a lone
+equivocator's `C` counts toward `CommitNeed` (`CommitCountCW` counts `Cset` whole), so
+one voter can **complete** a commit set the honest votes alone would not — that is
+**payee-side completion**, a *decision-layer* fact of the counting rule, knob-independent
+(the dead-lift revival; blocked only by exclusive counts, `CommitNeed + VoidNeed > V`).
+The table's hazard is **payer-side reversal** — a *value-layer* licence the knob does
+govern. The dead-lift case composes both: `X`'s withheld `C` completes the commit *and*
+hands every holder the reversal licence; the repair then bills `X` itself
+(`ReviveRepairPinned`). Same cheat, two different levers.
+
+**The threshold, unified** (§ 13.4882 recorded two phrasings; they agree at both tested
+counts and differ in the middle). With one double voter, a **wholly-honest** deciding
+void set can coexist with a completable commit set iff `CommitNeed + VoidNeed ≤ V`
+(the honest void voters and honest commit voters are disjoint, and `X` donates one `C`):
+that is `DeadStaysDead`'s boundary — VIOLATED at 2/2 over 4 (`4 ≤ 4`), HOLDS at 3/3
+(`6 > 4`), both TLC-checked. The looser `f ≥ CommitNeed + VoidNeed − V` (13.41 bound 2,
+the "`> V + 1`" phrasing at `f = 1`) governs **mixed** splits, where the equivocator's
+`NC` also counts toward void. In the untested middle — `CommitNeed + VoidNeed = V + 1` —
+an honest-decided void therefore cannot revive, while a mixed transient split is still
+possible: closed-form, no run.
+
+**The model's finding, stated as a finding** (the plan: test and report, not decide):
+`"equiv-any"` maximises repair — the licence is monotone (`Equivs` only grows: the wave,
+once started, always finishes) and one proof repairs everything on the payer side — at
+the price of the sound-undo licence, which is self-punishing for a participant cheat and
+**honest-nominator-punishing for a referee cheat**. `"equiv-submajority"` blocks the
+sound-undo exactly, but its licence is view-local and retractable: the stranded half-wave
+is a new stall shape recovery otherwise does not have. `"void-set"` is monotone and
+blocks the sound-undo at exclusive counts, but it is the weakest repair: it licenses
+nothing without a positioned equivocator *and* a deciding void count, so the plain
+withheld-vote cheats (`RecoveryWithhold`, where no honest `NC` quorum ever forms) go
+un-repaired under it. No single value dominates; `"equiv-any"` + exclusive counts is the
+only combination in which every checked attack lands its bill on the cheat — except the
+referee, whose bill the anchoring rule hands to its nominator under every knob.
+
+#### 13.4883 the wave's law — direction, stops, and who is short (consolidated)
+
+No new runs — every claim cites a recorded § 13.488/1/2/3 verdict.
+
+**Direction.** The committed result spreads payee-ward → payer-ward: each party records
+the commit on the tally where it *receives* value, disclosing the block to the partner
+that gave it (**R27**). The recovery wave runs the **opposite** way: it starts at the
+route's first tally (`WaveReached`: `RIdx = 2`) and travels payer-ward → payee-ward,
+stopping at the boundary. Who has reason to start it: the **payer** (the party the
+committed lift bills — it attaches on the tally where it gave value: the § 13.488 trace),
+and after each reversal the next **giver left short** regains its balance by passing the
+wave on — R27's self-interest argument, mirrored (recorded in § 13.4881's bearing). The
+order is checked, not assumed: `WaveOrdered*` holds in every linear config; the
+two-equivocator both-orders traces (§ 13.4881) and the byzantine out-of-order attach
+(§ 13.4882 — a cheat can *skip the queue* but never cross the boundary:
+`ReversedStaysReversible`) pin the payer-ward → payee-ward direction in every recorded
+config. *bounded + sim throughout.*
+
+**Where it stops, and who is short there** (each against **C4**, **C5**, **C12**):
+
+- **Circular lift, member cheat** — the arc originator → `X` reverses; the wrap stands.
+  `X` −1; every honest member even or better (`RingMemberBalances`; ring `Intended` = 0).
+  C4/C5 hold. *bounded + sim (`RecoveryCircular`).*
+- **Circular lift, originator cheat** — all the way around, wrap included (boundary
+  `Len + 1`); the lift fully unwinds, **everyone** at 0 — `X` paid itself. C4/C5 hold
+  trivially. *bounded + sim (`RecoveryCircularOrig`).*
+- **Linear lift, payee cheat** — the full chain unwinds; the payer gets its money back,
+  everyone even, `X` forfeits its receipt (`FullUnwindEven`). *bounded + sim
+  (`RecoveryPayee`).*
+- **Linear lift, payer cheat** — nothing reverses (`ReversibleEdges = {}` always); `X`
+  pays what it owed. *bounded (`RecoveryPayer`).*
+- **A silent / offline / refusing party** — the wave halts at the first edge whose
+  honest endpoints won't or can't attach; the stalled party is the one left short
+  (mid-wave transient #3, `WaveReached`'s gate) — **C12** verbatim: a party that fails to
+  record harms only itself. Whether that boundary is transient or permanent is the
+  silence ticket's subject (`tallynet-formal-silence-recovery`) — cross-referenced, not
+  duplicated here. *recorded transient analysis (§ 13.488) + argued.*
+- **A tally that never recorded the commit** — reversing it is a harmless no-op
+  (`Contribution` already 0; a late-arriving commit does not un-reverse —
+  `RecoveryDoubleReverse`'s late-orig witness). *bounded + sim.*
+- **A referee cheat** — the boundary falls at the **nominator**, who is short
+  (§ 13.4883 above); **C5 holds** (nobody past the nominator), **C4** reads the
+  nominator's exposure as accepted risk. *bounded + sim + witnessed.*
+
+**C12**, cited precisely: "a party that fails to record the signature block should harm
+only itself and/or its partners" (`docs/lift-model.md`) — at the recovery layer the
+"block" is the equivocation proof riding the chit, and the checked statement is exactly
+that shape: every stall boundary leaves only the staller (and no one remote) short.
+
+**Honest parties even.** Once recovery has run as far as it can
+(`WaveDone`), every honest intermediary's two tallies agree — `Bal = 0`
+(`SettledNoHonestShort` in every participant-cheat config; `OthersWholeRef` in the
+referee config). Two distinct "not even yet" states must not be conflated: **not yet
+passed on** — the pending-wave transient, a giver short until it attaches downstream
+(reachable and non-damaging, § 13.488's transient #3) — and **can never be passed on** —
+a permanent silence/refusal boundary, or the `"equiv-submajority"` licence retraction
+(`DeadLiftStrandProbe`), where quiescence never arrives; the conditioned invariants are
+then vacuously green, and the stall itself is the silence ticket's. *bounded + sim +
+witnessed strand.*
+
+#### 13.4883 a recovery time limit — argued, against
+
+Should recovery chits stop being accepted after some cut-off? **Argued (no run): a
+cut-off does not retire the risk, it relocates the deadline race into the repair layer
+and hands the cheat a clock.** Three recorded results compose into the answer:
+
+- **The race reappears one layer up.** A mid-chain party whose upstream tally is
+  reversed just before its cut-off cannot pass the reversal downstream after it: an
+  honest intermediary permanently short — precisely the C4/C5 break recovery exists to
+  close, now created by the rule itself. This is the honest deadline-race stalemate shape
+  of § 13.46 `LiveStalemate` (exhaustive; C13's "stalemate among honest voters split by
+  the deadline race") transplanted from votes to attaches: the race between evidence
+  arriving and a clock expiring does not disappear when the evidence changes kind.
+- **The cheat times the reveal.** Byzantine actions carry no fairness, and
+  `ProbeNoWithheldCommit` (§ 13.4882, witnessed) reaches "every chit good, double vote
+  signed, **no honest holder has the proof yet**" — the reveal can wait arbitrarily.
+  Under a cut-off, revealing the second face after the victims' deadlines converts the
+  withhold case's recorded verdict (`X` bears −1) into its negation: the one lever that
+  turns § 13.4882's "no attack profits" table back into attacks.
+- **The boundary freezes mid-move.** `BoundaryMonotone` (bounded + sim, every config) is
+  what makes discovery order irrelevant (§ 13.4881's both-orders traces); a cut-off
+  re-introduces order dependence — an offender surfacing after `T` moves the boundary
+  payee-ward onto edges that may no longer be attached.
+
+A `RecoveryDeadline` config was therefore **not** added: the claim composes three
+recorded verdicts and would need a new mechanism (a time-gated `AttachRecovery`) built
+only to re-derive them. What a deployment *can* bound safely is outside the chit layer:
+how long a party **reserves capacity** against a possibly-reversible chit is an **H1**
+unreserve decision (*reasoning* — the model carries no capacity), not a validity window
+on the chit itself.
+
+#### 13.4883 what recovery does not fix
+
+**Recovery cannot repair what leaves no signed proof.** Stalls from **silence** and from
+an **honest tie** produce no double vote and no deciding void count, so `HasProof` is
+false for every holder under every knob and `AttachRecovery` never fires — the recov
+layer is inert there by construction. The recorded findings stand unchanged under
+recovery: `LiveBreakSilent` (a silent deciding voter set — one cast `NC`, neither side
+can ever reach its need; exhaustive) and `LiveStalemate` (the honest deadline-race
+stalemate under a hardened rule; exhaustive), both `Resolves`-violating lassos
+(§ 13.46), and every recovery config's own recorded "recovery adds no new stall" bearing
+(**C13** untouched, §§ 13.488–13.4882). Recovery is a rule about **misallocated value
+after a decided outcome built on provable misbehaviour**; a lift that merely *pends* has
+moved no value to reverse and names no offender to bill. The capacity such stalls tie up
+is **H1**'s unreserve territory (*reasoning*), and the one stall recovery *adds* — the
+`"equiv-submajority"` stranded wave — plus crashed-party self-repair are the silence
+ticket's (`tallynet-formal-silence-recovery`).
+
+#### 13.4883 either-endpoint attach — reported as a design seam, not decided
+
+`AttachRecovery` lets **either** honest endpoint attach the reversing chit (`n ∈ e`),
+not only the giver. The model's position and its grounds (recorded in § 13.4881 and the
+operator comment): the tally is one shared record either partner may write — the
+`Finalize`/`Refinalize` precedent — and the widening is **load-bearing in exactly two
+checked places**, both of which have no honest giver: the first edge of a ring whose
+originator equivocates (`RecoveryCircularOrig` — the giver *is* `X`) and the edge
+between two equivocators (`RecoveryTwoEquiv` — the giver is the other cheat). In both,
+the honest **receiver** attaches against its own balance — it reverses a receipt it was
+entitled to, goes transiently short, and comes even when it passes the wave on — because
+the protocol says the payer's side unwinds.
+
+Whether a real protocol should let an honest party reverse *its own receipt* without its
+partner's signature is a **design** question this model only frames. The finding, for
+the doc owners: the restriction a deployment would plausibly want — *the receiver may
+attach alone only when the tally's giver is itself a proven equivocator (the chit's own
+carried proof establishes this — § 13.4882's carriage argument) or unresponsive;
+otherwise the giver attaches* — is satisfied by **every checked topology**: both
+load-bearing receiver-attach edges have a proven-equivocator giver, and every other
+reversible edge has an honest giver who is the party the reversal makes whole (R27
+self-interest, no altruism needed). Requiring the giver's *cooperation* outright, by
+contrast, deadlocks both named cases. Cost of the restriction in-model: none observed;
+what it buys outside the model: an honest holder's receipt cannot be reversed by its
+honest partner's unilateral act. *argued over the recorded configs; not decided here.*
+
+### 13.4883 recovery — the side-by-side
+
+The study's deliverable: **today's rule** (`"current"` — the code as it runs),
+**commit-wins** (13.486/13.487's candidate), and **recovery** (commit-wins + the
+append-only recovery chit), compared on the plan's four questions. The corrected rule's
+cells are in § 13.487's table (today's rule is weaker than corrected on every row);
+**void-wins stays the recorded duality check** (§ 13.487 — vote-layer-exact mirror, not
+a candidate). **No new runs**: every cell cites a recorded verdict, tagged
+`exhaustive | bounded | simulate | witnessed | closed-form | argued` (bounded + sim
+abbreviates the standard two-leg treatment; *witnessed* = a deliberately-false probe's
+violation trace).
+
+| Question | today (`"current"`) | commit-wins | recovery |
+|---|---|---|---|
+| **Who can be left short for good?** | Any honest party, with **zero** byzantine voters: one promise-equivocating participant splits the route permanently (`SettlementRefusalSplit`, `Atomicity` violated at depth 14 — witnessed), and an honest refusal voids a node with **no vote behind it** (`CurrentHonestRefuse`, `VoidSafety` violated at depth 4 — witnessed); every lock is final, so whoever gave value on the wrong side stays short | Honest parties **the commit proof cannot reach**: a crashed party (`CommitWinsCrashHeal` — exhaustive kernel) and a segment behind two cuts (`CommitWinsTwoCuts` — bounded); everyone the proof reaches heals (`CommitWinsConverge` — exhaustive). Plus the **overlift exposure**: a lift long treated as cancelled turns committed at the cheat's chosen time (witnessed flip; H1 damage is *reasoning*) | **Nobody honest, at recovered quiescence** — `SettledNoHonestShort` in every participant-cheat config (bounded + sim, §§ 13.488–13.4882) — with three edges: the honest **nominator** of a cheating referee (witnessed, § 13.4883 — the one honest-short-for-good recovery admits, borne by the party that chose the referee); parties the **proof** cannot reach (the commit-wins crash/two-cuts residue carries over — argued: the recov layer travels by the same gossip, R27); and a party that **stalls the wave itself** (C12 — short by its own hand; permanence is the silence ticket's) |
+| **How many colluders, and what do they gain** (vs plain walk-away default)? | One byzantine **participant**, `f = 0` voters: the refusal split is free (witnessed). Gain: the cheat's partner on the wrong side of the split bears the amount — C3's "A defaults, B eats it" with the rule's own blessing, permanent (argued from the witness traces; no run pins the chit-layer transfer) | `f_flip = max(0, CommitNeed + VoidNeed − V)` equivocating voters to flip a void late (closed-form; the § 13.487 flip table carries each cell's run — four witnessed, one arithmetic-only). Gain: **timing power**, not chit-layer value — when the lift turns committed, with capacity released meanwhile (H1, *reasoning*) | Every checked abuse nets the cheats **no more than walking away**: collusion coalition pinned at exactly −1 = the walk-away price (`ColludePinned`, bounded + sim); withhold-then-reveal bills `X` (bounded + sim); reviving a dead lift costs `X` the amount (bounded + sim); double reversal and late commits are no-ops (bounded + sim) — § 13.4882's table. The exception, again: a byzantine **referee** under `"equiv-any"` moves −1 onto its honest nominator at zero cost to itself (witnessed, § 13.4883) |
+| **What proof remains after the dust settles?** | The two opposing locks and whatever held sets happen to exist; the rule neither demands nor uses evidence — a void lock may stand with **zero** `NC` votes behind it (`VoidSafety` violated — witnessed), so the record cannot even justify the outcome it locked | The **self-proving commit block** (R25/R26) on every committed tally — any party can re-derive the outcome from signatures alone (exhaustive on the kernels). An equivocator's double faces may sit in held sets, but nothing acts on them | Everything commit-wins leaves, **plus the double vote as permanent, attributable evidence**: the recovery chit carries the proof (accepting it *is* seeing it — § 13.4882's carriage), `recov` is append-only (`RecoveryStable`, bounded + sim everywhere), and at quiescence every party the wave touched holds the equivocation proof — the offender is identified in signatures, not inference |
+| **What still gets stuck?** | Honest vote ties, silent deciding voters, deadline stalemates (C13's list) — plus the splits above, which are worse than stuck | `stuck(commit-wins) ⊆ stuck(corrected)` (closed-form, § 13.487): strictly less, never more; the honest residue is exactly C13's — `CommitWinsStalemate` / `CommitWinsBreakSilent` (exhaustive), the `LiveStalemate` / `LiveBreakSilent` lassos (exhaustive) | The **same decision-layer residue as commit-wins** — recovery adds no stall there (recorded per config, C13 untouched) and repairs none of it (no proof forms — § 13.4883 *what it does not fix*); it adds **one value-layer stall of its own**: the `"equiv-submajority"` stranded wave (witnessed; owned by the silence ticket) |
+
+Three qualifications, honestly:
+
+- **The recovery column's crash/two-cuts residue is a carry-over, not a re-run.** No
+  recovery config crashes a party mid-wave; the claim that recovery inherits
+  commit-wins' reachability residue is *argued* (the proof and the chit travel by the
+  same `Push`/`Deliver` gossip, and broadcast `Push` is already the generous
+  over-approximation — § 13.47). Crashed-party self-repair is the silence ticket's.
+- **The chit-layer/value-layer seam.** Every "gain" cell above is a chit-layer balance
+  fact; **goods** received off-ledger and **reserved capacity** released against an
+  apparently-committed lift (H1) are *reasoning* wherever cited, here as in §§ 13.487
+  and 13.4882.
+- **What the comparison buys, by id.** **C2** ("consequences fall on the party that acts
+  badly") — false under today's rule (the partner pays — witnessed), false-by-timing
+  under commit-wins (the honest side carries the overlift window), and true at the chit
+  layer under recovery in every checked case but one: the referee, whose consequences
+  fall on its nominator — C6's warning priced exactly. **C8** — an invariant today only
+  in the sense that it is violated (witnessed); a convergence guarantee under
+  commit-wins (exhaustive kernels); under recovery, the same convergence *plus* the
+  value layer repositioned onto the offender (bounded + sim). **R20**'s ladder: today
+  splits below any budget; commit-wins converts the split to a late uniform commit at
+  the cheat's chosen time; recovery lets the payer side claw that choice's value back.
+  The model tests and reports; `docs/lift-model.md` is not edited, and adopting any rule
+  is the doc owners' call.
 
 ## Notes for extension
 
