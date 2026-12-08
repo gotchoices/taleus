@@ -123,7 +123,18 @@ ProbeNoStrandSS == ~StrandedSS
    signature on the orig/reassert entry — while X is DOWN, i.e. permanently
    dark, never to sign again.  This is R25/R26 doing the containment work:
    the self-proving commit set needs no signature from the silent partner,
-   so the stranding cannot be permanent on a connected remainder. *)
+   so the stranding cannot be permanent on a connected remainder.
+
+   NOTE (tripwire — scope of the "heals" claim): this probe proves the heal
+   is REACHABLE.  That the single-break stranding is NEVER permanent is a
+   LIVENESS claim (the commit set eventually reaches C over the live D->A
+   closing link, sound while AllowLoss = FALSE), which this safety study does
+   not model-check — a heal-liveness run is infeasible at N=5 (the README
+   liveness budget puts any 3-node live-race config at 10^7-10^8 states).  If
+   a cheap liveness carrier for the heal ever appears (a 2-node reduction, or
+   a directional SettlementDelivery refinement that shrinks the space), make
+   the "always heals" claim a checked [](stranded ~> ~stranded) rather than a
+   witness + connectivity argument. *)
 ProbeNoSilentRatifySS ==
     ~(/\ X \in down
       /\ \E i \in DOMAIN ledger[{X, C}] :

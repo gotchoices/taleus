@@ -3785,7 +3785,12 @@ reach C. `ProbeNoSilentRatifySS` is that heal caught in the act: X `down`, the `
 carrying C's own `orig`/`reassert` entry, every edge committed. C's `-1` is therefore the
 same transient the recovery study already admits (a downstream tally committing before an
 upstream one), pinned to one unit while it lasts. **This contradicts the ticket's expected
-trace** — the evidence is the heal witness, not an argument.
+trace.** The heal witness shows the stranding *can* clear with X dark; that it *always*
+clears (never permanent on a single break) is the message-connectivity argument above — a
+liveness claim, not a safety invariant checked here (`AllowLoss = FALSE` keeps the closing
+link delivering, but a heal-liveness run is infeasible at N=5; see the liveness-budget note
+in § Notes for extension). The safety floor that *is* checked is the magnitude and shape:
+`StrandOneUnitSS` / `StrandNoOtherShortSS`.
 
 **(2) Two silences — who is short for good, and the harm stays contained (C4/C5).** A
 *permanent* one-unit loss needs the victim to also lose **message** connectivity, which takes
@@ -3797,12 +3802,19 @@ is its **silent partner X2's own legitimate `Finalize`** (`IsolatedShortByPartne
 commit entry on `{B,X2}` in a B-short state is `by = X2`). B never signs itself short: its
 own finalisation would write **both** its tallies atomically. Nobody ever loses more than one
 unit (`OneUnitFloorTC` — each party gives on at most one tally of a one-unit lift; the
-payer's `-1` *is* its committed intention). The displaced unit does not vanish: it sits as a
-**windfall at the payer-side silence X1** (+1, paid by A on the committed `{A,X1}` and never
-passed on across the dead `{X1,B}`) — B's loss and X1's gain are the two faces of the one
-stuck unit, both readable off the witness state. Crucially the harm **never leaps past a
+payer's `-1` *is* its committed intention). The displaced unit does not vanish — but where
+its matching `+1` rests depends on how far the lift settles around the cut, and **no invariant
+pins the location** (`OneUnitFloorTC` bounds only the magnitude). Once the intended payment
+settles around the cut (A commits `{A,X1}`), it sits as a **windfall at the payer-side silence
+X1** (+1, paid by A and never passed on across the dead `{X1,B}`) — B's loss and X1's gain are
+then the two faces of the one stuck *unintended* unit. Earlier on that path — e.g. the
+shortest sim witness, where `{A,X1}` is still pending and A has not yet paid — B's `-1` shows
+instead against the payee D's `+1`, B momentarily subsidising the payment; the `+1` migrates
+to X1 only when A finally commits. Crucially the harm **never leaps past a
 silence**: D — the one party outside *every* silence's neighbourhood — is never below even in
-any reachable state (`RemotePartyNeverShortTC`), and the silence-remote tally `{C,D}` (pinned
+any reachable state (`RemotePartyNeverShortTC`; note D is the payee and gives on no tally, so
+this is a floor D cannot structurally breach — the sharper shared-record containment is
+`EdgeContainmentTC`), and the silence-remote tally `{C,D}` (pinned
 non-empty by the `ASSUME`) never ends inconsistent with an honest endpoint's lock
 (`EdgeContainmentTC`). C's own stranding here is the single-break shape against X2 and heals
 the same way (`CutPartnerShortShapeTC` — C's live peer D re-delivers the set). Both findings
