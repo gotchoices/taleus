@@ -26,7 +26,10 @@
 (* "current" is ClassifyCurrent (the code as it runs today, any-NP->void   *)
 (* checked first); "corrected" is ClassifyCorrected (lift-model R20/R23/   *)
 (* R24: a refusal is grounds for voters to cancel, settlement only by a    *)
-(* deciding majority).  Containment (the ContainN5 configs) and voter-rule *)
+(* deciding majority); "commitwins" is ClassifyCommitWins (the candidate   *)
+(* trial-settlement rule: commit checked first, a voter's C counts even    *)
+(* when its NC is also seen, and void is PROVISIONAL — see Refinalize).    *)
+(* Containment (the ContainN5 configs) and voter-rule *)
 (* sweeps are checked configurations; liveness under fairness is LiveSpec  *)
 (* and the Live* configs (PROPERTY Resolves; see the liveness section).    *)
 (* The mechanisms those need — referee (non-participant) voters, crashed   *)
@@ -50,7 +53,9 @@ CONSTANTS
     Expire,     \* the deadline tick: at/after it un-voted voters may vote NC
     AllowLoss,  \* TRUE enables the message-drop action
     AllowVoteEquiv, \* TRUE enables byzantine VOTE equivocation (C and NC)
-    RefusalRule,    \* "current" | "corrected": which classifier actions use
+    RefusalRule,    \* "current" | "corrected" | "commitwins": which
+                    \* classifier the actions use (and, for "commitwins",
+                    \* whether Refinalize is enabled)
     AllowHonestRefuse, \* TRUE enables the HonestRefuse action (R21 / abort)
     NetGC           \* TRUE drops in-flight messages made redundant by a
                     \* delivery (a state-space optimisation; see Deliver)
@@ -103,7 +108,7 @@ ASSUME TimeLimit \in Nat
 ASSUME Expire \in Nat
 ASSUME AllowLoss \in BOOLEAN
 ASSUME AllowVoteEquiv \in BOOLEAN
-ASSUME RefusalRule \in {"current", "corrected"}
+ASSUME RefusalRule \in {"current", "corrected", "commitwins"}
 ASSUME AllowHonestRefuse \in BOOLEAN
 ASSUME NetGC \in BOOLEAN
 
@@ -203,8 +208,27 @@ ClassifyCorrected(H) ==
     ELSE IF PromiseComplete(H) /\ SettlesCommit(CommitCount(H)) THEN "commit"
     ELSE "pending"
 
-Classify(H) == IF RefusalRule = "current" THEN ClassifyCurrent(H)
-                                          ELSE ClassifyCorrected(H)
+(* The COMMIT-WINS rule (plan 13.487; lift-model R25/R26: a deciding commit
+   block proves itself no matter who delivered it, and either tally partner
+   may record it).  Three deltas from ClassifyCorrected:
+     - commit is checked FIRST;
+     - a voter's C counts for commit even when its NC is also seen, and its
+       NC counts for void only while no C from it is seen (per-voter, C
+       beats NC) — so the counts are NOT the "neither" set-difference pair;
+     - void is PROVISIONAL: the Refinalize action (below) re-locks a
+       void-decided node to commit when its held set later classifies
+       commit.  Commit stays permanent (CommitStable, below). *)
+CommitCountCW(H) == Cardinality(Cset(H))                 \* C wins: equivocator's C counts
+VoidCountCW(H)   == Cardinality(NCset(H) \ Cset(H))      \* NC counts only while no C from same voter
+
+ClassifyCommitWins(H) ==
+    IF PromiseComplete(H) /\ SettlesCommit(CommitCountCW(H)) THEN "commit"
+    ELSE IF SettlesVoid(VoidCountCW(H))                      THEN "void"
+    ELSE "pending"
+
+Classify(H) == CASE RefusalRule = "current"    -> ClassifyCurrent(H)
+                 [] RefusalRule = "corrected"  -> ClassifyCorrected(H)
+                 [] RefusalRule = "commitwins" -> ClassifyCommitWins(H)
 
 (* Delivery observer (13.47): n holds a deciding signature block — enough to
    settle on its own (docs/lift-model.md R26: the block proves itself, usable
@@ -379,6 +403,28 @@ Finalize(n) ==
                    IF n \in e /\ edge[e] = "pending" THEN Classify(held[n]) ELSE edge[e]]
     /\ UNCHANGED <<held, net, now, down>>
 
+(* Commit-wins only: VOID IS PROVISIONAL.  A node that locked void re-locks
+   commit when its held set later classifies commit (it now holds a deciding
+   commit block — the proof binds it, lift-model R25/R26).  This is the ONLY
+   un-freeze in the model, and it is void->commit only: commit stays
+   permanent (CommitStable), and Finalize is untouched (first-wins, from
+   pending only), so the "current"/"corrected" configs are byte-identical in
+   effect — under them the first conjunct is false and this action never
+   fires.  The edge update flips n's incident non-commit edges (pending OR
+   void) to commit and leaves an already-committed edge alone: "commit wins"
+   at the shared tally record too — either partner may present the proof,
+   and a racing commit already on the record is never re-written. *)
+Refinalize(n) ==
+    /\ RefusalRule = "commitwins"
+    /\ n \in Honest
+    /\ n \notin down
+    /\ decision[n] = "void"
+    /\ Classify(held[n]) = "commit"
+    /\ decision' = [decision EXCEPT ![n] = "commit"]
+    /\ edge' = [e \in TallyEdges |->
+                   IF n \in e /\ edge[e] # "commit" THEN "commit" ELSE edge[e]]
+    /\ UNCHANGED <<held, net, now, down>>
+
 (* A node from the Crashed set stops forever (mechanism for later configs). *)
 Crash(n) ==
     /\ n \in Crashed \ down
@@ -394,7 +440,7 @@ Next ==
     \/ \E p \in Participants : Promise(p) \/ HonestRefuse(p)
     \/ \E v \in Voters : Vote(v) \/ DeadlineVote(v) \/ RefuseVote(v)
     \/ \E b \in Byzantine : ByzEquivocate(b) \/ ByzVoteEquivocate(b)
-    \/ \E n \in Nodes : Push(n) \/ Finalize(n) \/ Crash(n)
+    \/ \E n \in Nodes : Push(n) \/ Finalize(n) \/ Refinalize(n) \/ Crash(n)
     \/ Deliver
     \/ Drop
     \/ Tick
@@ -438,12 +484,16 @@ DeliverTo(m) ==
    enabled) — every live config must keep TimeLimit >= Expire or
    DeadlineVote never fires.  WF_vars(Finalize(n)) is required: without it
    a node could reach a decidable held set and never lock (a false
-   liveness failure). *)
+   liveness failure).  WF_vars(Refinalize(n)) is its commit-wins
+   counterpart — a void-locked node holding a commit proof eventually
+   re-locks; under "current"/"corrected" Refinalize is never enabled, so
+   the conjunct is vacuous and LiveSpec is unchanged for existing live
+   configs. *)
 Fairness ==
     /\ \A p \in Participants \ Byzantine : WF_vars(Promise(p))
     /\ \A v \in Voters \ Byzantine :
            WF_vars(Vote(v)) /\ WF_vars(DeadlineVote(v)) /\ WF_vars(RefuseVote(v))
-    /\ \A n \in Honest : WF_vars(Push(n)) /\ WF_vars(Finalize(n))
+    /\ \A n \in Honest : WF_vars(Push(n)) /\ WF_vars(Finalize(n)) /\ WF_vars(Refinalize(n))
     /\ \A m \in Honest : WF_vars(DeliverTo(m))
     /\ WF_vars(Tick)
 
@@ -468,6 +518,49 @@ HonestParticipants == Participants \ Byzantine
    AllowLoss (no retransmit is modelled, so unbounded loss defeats fair
    delivery for a modelling reason, not a protocol one). *)
 Resolves == <>(\A p \in HonestParticipants : decision[p] # "pending")
+
+--------------------------------------------------------------------------------
+(* Commit-wins properties (13.486).  Additive: nothing above references    *)
+(* them, and no existing config checks them.                               *)
+--------------------------------------------------------------------------------
+
+(* COMMIT IS PERMANENT, for any number of equivocators and under all three
+   rules: Finalize writes from pending only, Refinalize is void->commit
+   only, and nothing else writes decision.  An ACTION property (a reversal
+   is a two-state event, invisible to any state invariant), checked during
+   state generation — valid under -simulate as well as BFS, and needing no
+   SCC search and no state constraint. *)
+CommitStep   == \A n \in Honest : decision[n] = "commit" => decision'[n] = "commit"
+CommitStable == [][CommitStep]_vars
+
+(* n's own held set classifies commit — n holds a self-proving deciding
+   commit block (lift-model R25/R26).  STABLE once true under commit-wins:
+   held only grows, PromiseComplete is monotone, Cset only grows (so
+   CommitCountCW only grows), and ClassifyCommitWins checks commit FIRST —
+   no later signature can un-classify the set.  That stability is what
+   makes ConvergesCommit's antecedent well-posed. *)
+HoldsCommitProof(n) == Classify(held[n]) = "commit"
+
+(* THE SPLIT HEALS (commit-wins convergence): once ANY honest node holds a
+   commit proof, every honest participant eventually locks commit — a
+   void-locked party re-locks via Refinalize when the proof reaches it.
+   A leads-to over LiveSpec: fair Push re-offers the growing held set, fair
+   DeliverTo drains it to every honest node, and fair Finalize/Refinalize
+   lock the result.  Liveness discipline applies (model-checking mode only,
+   NO state constraint) — and note ExploreFrontier's soundness argument does
+   NOT survive commit-wins even for safety runs: a void-decided node still
+   has a live Refinalize, so "all honest nodes decided" is not a frontier. *)
+ConvergesCommit ==
+    (\E p \in Honest : HoldsCommitProof(p)) ~> (\A p \in HonestParticipants : decision[p] = "commit")
+
+(* Vacuity probe for the commit-wins configs (deliberately FALSE
+   "invariant", same convention as the per-config Probe* operators —
+   generic here because the flip is topology-independent): checked from a
+   scratch .cfg under Spec in -simulate, its VIOLATION witnesses a state
+   where Refinalize is enabled — an honest node locked void while its held
+   set now classifies commit.  A green CommitStable/ConvergesCommit verdict
+   is meaningful only alongside this witness. *)
+ProbeNoFlip == ~(\E n \in Honest : decision[n] = "void" /\ Classify(held[n]) = "commit")
 
 --------------------------------------------------------------------------------
 

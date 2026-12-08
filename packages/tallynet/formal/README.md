@@ -22,11 +22,15 @@ of freedom the 13.41 voting-rules sweep uses to exhibit a rule that fails `Atomi
 (`CorrectedSubMajority`, § Findings).
 
 - `Settlement.tla` — the generic module: constants, actions, the settlement classifiers and
-  invariants. **Both rules are parameterised**: the `RefusalRule` constant selects the
+  invariants. **The rules are parameterised**: the `RefusalRule` constant selects the
   classifier the actions use — `"current"` is `ClassifyCurrent` (the code as it runs today,
   any-`NP`→void checked first), `"corrected"` is `ClassifyCorrected` (`docs/lift-model.md`
   R20/R23/R24: a refusal is grounds for the voters to cancel, settlement only by a deciding
-  majority). `AllowHonestRefuse` gates the `HonestRefuse` action (R21 / the originator abort).
+  majority), and `"commitwins"` is `ClassifyCommitWins` (13.486, plan 13.487's candidate
+  trial-settlement rule: commit checked first, a voter's `C` counts even beside its `NC`, and
+  void is **provisional** — the `Refinalize` action, enabled only under this rule, re-locks a
+  void-decided node to commit when a commit proof reaches it).
+  `AllowHonestRefuse` gates the `HonestRefuse` action (R21 / the originator abort).
   The `edge` variable tracks each shared tally record (one record either partner may finalise,
   design.md principle 3), settled once by whichever endpoint finalises first — a pure observer,
   written only in `Finalize`, gating nothing.
@@ -162,6 +166,23 @@ of freedom the 13.41 voting-rules sweep uses to exhibit a rule that fails `Atomi
     race **splits** two honest participants with **no malice** (`Atomicity`/`EdgeAtomicity`).
   - `TwoRefAsymEquiv` — `(2,1)`, `Byzantine = {R2}` (one equivocating referee), `AllowVoteEquiv`:
     the equivocating referee **splits** the participants.
+
+  The 13.486 **commit-wins configs** exercise the third `RefusalRule` value, `"commitwins"`:
+  once any party holds a valid commit proof (every promise plus a deciding count of `C`
+  signatures), that commit stands — a party that had already recorded void moves to commit when
+  the proof reaches it (`Refinalize`), and no commit, once recorded, ever reverses
+  (`CommitStable`, an action property). These configs deliberately do **not** check
+  `Atomicity`/`Containment`: the transient disagreement is exactly the state the rule admits
+  and then heals, and the healing claim (`ConvergesCommit`, a leads-to) replaces them. They
+  also carry **no `ExploreFrontier` constraint** — its soundness argument assumes decisions
+  freeze once made, which `Refinalize` breaks (see § Findings → *13.486 commit-wins*):
+  - `CommitWinsConverge` — ring `A–B`, both honest, `CommitNeed = VoidNeed = 1` (non-exclusive,
+    so the honest deadline race splits it under the corrected rule), deadline live:
+    `ConvergesCommit`, `CommitStable` and `EdgeNoClobber` all hold (**exhaustive**).
+  - `CommitWinsVoteEquiv` — `CorrectedVoteEquiv`'s exact constants (the `f = 1` splitting
+    topology) under `"commitwins"`: `CommitStable` holds (bounded BFS + simulation).
+  - `CommitWinsContainN5` — `ContainN5Equiv`'s exact constants (the remote-split topology)
+    under `"commitwins"`: `CommitStable` holds (bounded BFS + simulation).
 
   Each breadth config also defines `Probe*` operators: deliberately FALSE "invariants" whose
   violation trace, checked from a scratch `.cfg` in `-simulate` mode, *witnesses* that an
@@ -1648,6 +1669,149 @@ the MyCHIPs repo is read-only and unchanged, and `docs/lift-model.md` / tallynet
 edited. Bears on **C6**, **C7**, **C9**, **C13**, **R24**, **R28** (and R22/R27/R31 via the sibling
 sections).
 
+### 13.486 commit-wins — a valid commit always wins once seen: commit is permanent, and a split heals
+
+Plan 13.487's candidate **trial-settlement rule**, built and checked here as the third
+`RefusalRule` value `"commitwins"`. The problem it answers is the headline failure above: under
+the corrected rule, **one voter that signs both `C` and `NC` splits two honest parties
+permanently** (`CorrectedVoteEquiv`; remote parties included, `ContainN5Equiv`), because every
+answer is final on sight and strict majority at odd `N` tolerates `f = 0` (13.41 bound 2). The
+commit-wins rule gives up the finality of **void only**:
+
+- Per voter, `C` beats `NC`: a voter's `C` counts for commit even when its `NC` is also seen
+  (`CommitCountCW = |Cset|`); its `NC` counts for void only while no `C` from it is seen
+  (`VoidCountCW = |NCset \ Cset|`). These are *not* the old "neither" set-difference counts.
+- A record with every promise and `CommitNeed` `C` signatures is **commit, checked before void**
+  (`ClassifyCommitWins`).
+- **Commit is permanent; void is provisional.** A party that recorded void moves to commit when
+  it later sees a commit proof — the new `Refinalize` action, the model's only un-freeze, strictly
+  void→commit, guarded to fire only under `"commitwins"` (so `Finalize` and every existing config
+  are untouched). Its edge write flips the shared tally record to commit unless the record already
+  reads commit (either partner may present the proof; a racing commit is never re-written). This
+  is lift-model **R25/R26** taken at full strength: the deciding commit block proves itself, binds
+  both partners of a tally, and loses nothing by arriving late.
+
+Two support properties were added to `Settlement.tla` (both additive — no existing config
+references them): `CommitStable == [][\A n ∈ Honest : decision[n] = "commit" ⇒ decision'[n] =
+"commit"]_vars`, an **action** property (a reversal is a two-state event no state invariant can
+see; TLC checks it during state generation, so it is valid under `-simulate` as well as BFS and
+needs no SCC search), and `ConvergesCommit == (∃ honest p : Classify(held[p]) = "commit") ~>
+(∀ honest participants : decision = "commit")`, a genuine leads-to under `LiveSpec`. The
+antecedent is **stable** once true (held sets only grow, `PromiseComplete` is monotone, `Cset`
+only grows, commit is checked first), so the leads-to is well-posed. A relocked node never
+re-enters the vote actions (`Vote`/`DeadlineVote`/`RefuseVote` all require `Classify = "pending"`,
+and its held set classifies commit).
+
+**Checking discipline for commit-wins — no `ExploreFrontier`, ever.** The frontier's soundness
+argument ("once every honest node has decided, decision and edge are frozen") is false under this
+rule: a void-decided node still has a live `Refinalize`, so the constraint would prune the graph
+*before* the flip. The commit-wins runs bound the space by the finite signature set + `TimeLimit`
+alone (and the liveness run must also be constraint-free for the usual 13.46 reason).
+
+**Claim 1 — commit never reverses (`CommitStable`), on the two splitting topologies.** Both
+rerun with their corrected-rule twin's exact constants and `RefusalRule = "commitwins"`,
+checking `CommitStable` plus `TypeInvariant`/`VoidSafety` (TLC 2026-12-07, 8 workers, 5 GB heap,
+`-fpmem 0.5`, local-disk `-metadir`):
+
+- `CommitWinsVoteEquiv` (triangle, equivocating voter `C`, strict majority 2/3): **no
+  violation** — simulation `-depth 80`, 61.3 M states / 514 k traces (5 min), and a bounded BFS
+  chunk, 136.7 M generated / 34.8 M distinct, complete through frontier depth 15 (8 min).
+- `CommitWinsContainN5` (N = 5 ring, equivocating voter `C`, strict majority 3/5, remote edge
+  `{E,A}`): **no violation** — simulation `-depth 80`, 42.1 M states / 123 k traces (5 min), and
+  a bounded BFS chunk, 132.7 M generated / 33.5 M distinct, through frontier depth 14 (8 min).
+- **Non-vacuity (the flip really happens there)**: `ProbeNoFlip` (`Settlement.tla` — FALSE iff
+  some honest node sits void-locked while its held set classifies commit, i.e. `Refinalize`
+  enabled) is **violated in under a second** on both topologies from scratch `.cfg`s under
+  `Spec`/`-simulate` (7.8 k and 35.9 k states respectively).
+- **The green verdict can fail (mutant sanity)**: a scratch copy of `Settlement.tla` whose
+  `Finalize` may overwrite a locked commit with void makes TLC report **"Action property
+  CommitStable is violated"** — in BFS *and* in `-simulate` mode — on the kernel config. So the
+  property genuinely catches reversals, in both run modes used here.
+
+`VoidSafety` still holds under commit-wins by the same monotonicity as before: a void lock needs
+`SettlesVoid(VoidCountCW)`, `VoidCountCW ≤ |NCset|`, and `SettlesVoid` is upward-closed. Neither
+config checks `Atomicity`/`Containment` — see claim 2.
+
+**Claim 2 — the split heals (`ConvergesCommit`), exhaustive on a kernel + argued on the
+equivocation topologies.** The leads-to needs TLC's SCC search over the full unconstrained
+graph, and the equivocation topologies are `>10⁷` states (the 13.46 wall), so per
+shrink-don't-constrain the convergence proof splits:
+
+- **`CommitWinsConverge` (exhaustive kernel).** The smallest topology carrying a void→commit
+  flip with *no* equivocation: ring `A–B`, both honest, `CommitNeed = VoidNeed = 1` (sum
+  `2 = N` — non-exclusive by 13.41 bound 1, so under the corrected rule the honest deadline race
+  alone splits it, the `TwoRefWeakDeadline` shape), deadline live (`Expire = TimeLimit = 1`),
+  no loss. Under `LiveSpec` with `-lncheck final`, no constraint: **`ConvergesCommit`,
+  `CommitStable` and `EdgeNoClobber` all HOLD, exhaustively** — 13,925 states generated / 3,646
+  distinct, complete depth 17, 2 s; `TypeInvariant`/`VoidSafety` clean alongside.
+  The flip, in plain words (the 11-state BFS witness from `ProbeNoFlip`): both parties promise;
+  `A`, its view still incomplete at the deadline, deadline-votes `NC` and — one `NC` sufficing —
+  **locks void** (the shared record now reads void); `B` receives `A`'s promise, sees the
+  complete set, votes `C` and holds a commit proof; `B`'s push delivers the proof to `A`, whose
+  held set now classifies commit while its decision reads void — `Refinalize` fires, `A`
+  re-locks commit and flips the shared record. The two honest parties that *disagreed* about the
+  lift end **agreed on commit**.
+- **The edge race, both orders (exhaustive on the kernel).** `EdgeNoClobber ==
+  [][edge commit ⇒ stays commit]_vars` (defined in the kernel module) holds over every
+  transition, and two probes witness both racing orders really occur: the shared record settles
+  **void first** and the other endpoint then finalises commit against it
+  (`ProbeNoCommitDecisionOverVoidEdge` violated — `Refinalize` is what later flips the record),
+  and the record settles **commit first** while the other endpoint locks void
+  (`ProbeNoVoidDecisionOverCommitEdge` violated — `Refinalize`'s `edge ≠ commit` guard then
+  leaves the record alone, no double-write).
+- **The equivocation topologies (argued + probed, NOT an exhaustive liveness verdict).** On
+  `CommitWinsVoteEquiv`/`CommitWinsContainN5` convergence to commit is argued from the mechanism
+  the kernel checks exhaustively: held sets only grow and the commit proof is self-proving
+  (R26), so once any honest node holds it, fair `Push` re-offers it, fair `DeliverTo` drains it
+  to every honest node, and each then classifies commit (the antecedent-stability argument) and
+  locks via fair `Finalize`/`Refinalize` — the identical chain, just over more nodes. Confirmed
+  on each topology by (a) the `ProbeNoFlip` violation (the flip occurs there) and (b)
+  `CommitStable` holding (the healed state never regresses). Stated as a bounded/argued result,
+  mirroring 13.46's treatment of the same topologies.
+
+**What stays stuck, noted (the sibling ticket's subject).** `Refinalize` guards `n ∉ down`: a
+party that locked void and then crashed stays void forever — the proof chain stops at a vanished
+party. And a behaviour in which *no* commit proof ever forms (e.g. both kernel parties
+deadline-vote `NC`) settles all-void and stays there — commit-wins only privileges a commit that
+*exists*. The containment/cost-of-flip/mirror-rule analyses and the side-by-side rule comparison
+are the sibling ticket `tallynet-formal-commit-wins` (13.487).
+
+**Additivity regression — every existing verdict unchanged** (the three-way `CASE` classifier,
+the guarded `Refinalize` in `Next`, and the vacuous `WF_vars(Refinalize)` conjunct are
+byte-identical in effect under `"current"`/`"corrected"`):
+
+- `CorrectedVoteEquiv`: `Atomicity` **still VIOLATED** (`-simulate`, seconds) — unchanged.
+- `ContainN5Equiv`: `Atomicity` **still VIOLATED** (`-simulate`, seconds) — unchanged.
+- `LiveResolve`: `Resolves` **still HOLDS, exhaustively** — and with the *exact* 13.46 counts,
+  1,066,522 generated / 155,355 distinct / complete depth 34, strong evidence the reachable
+  graph under `"corrected"` is bit-for-bit what it was.
+- `CorrectedRefusalSplit`: **no violation** in a bounded BFS chunk, complete through frontier
+  depth 19 (134.9 M generated / 22.9 M distinct, 8 min) — well past the depths at which the
+  current rule trips (`VoidSafety` 4, `Atomicity` 14). Reproducing its full 184.7 M-state
+  exhaustive verdict is a ~2.3 h batch job, deferred with the other exhaustive reruns (the
+  depth-19-clean chunk plus the `LiveResolve` exact-count match carry the additivity claim).
+
+**Scope note — referees.** All three commit-wins configs have `Voters ⊆ Participants` (no
+referee), so `ConvergesCommit`'s consequent over `HonestParticipants` and its antecedent over
+`Honest` range over the same nodes here. With referees, a referee can be the commit-proof
+holder (antecedent) — fine — but the consequent deliberately stays over participants: whether
+an all-`Honest` consequent (referees also "end in commit") is worth a second property is left
+to the sibling ticket; recorded as a choice, not checked.
+
+**The two headline facts.** (1) **A committed lift never un-commits** — `CommitStable` holds
+exhaustively on the kernel and bounded+simulated on both splitting topologies, with the flip
+witnessed and the mutant showing the check has teeth. (2) **The disagreement heals** — on the
+kernel, exhaustively: every behaviour in which any honest party ever holds a commit proof ends
+with *every* honest participant locked commit; on the equivocation topologies the same
+mechanism is argued and probed. Bearing on `docs/lift-model.md`: **C8** is traded from an
+invariant to a convergence guarantee (transiently violated, permanently restored); **C5**
+likewise at the remote parties (`CommitWinsContainN5`'s transient remote split heals); **R20**'s
+"at worst stall, not split" becomes "at worst *transiently* split, then commit" under `f ≥ 1`;
+**R24**'s deciding-majority exclusivity is relaxed only in the void→commit direction; **R25/R26**
+supply the mechanism (the self-proving block binds both tally partners whenever it arrives);
+**C6/C13** are untouched (a stall where no proof forms remains a stall). The model tests and
+reports; whether to adopt the rule is 13.487's comparison and the doc owners' call.
+
 ## Notes for extension
 
 Mechanisms exercised somewhere above: referee (non-participant) voters
@@ -1691,6 +1855,15 @@ the quiescent-deadline triangle ≈ 1.5 × 10⁵, and **any** 3-node config with
 2-node carriers or quiescent-race topologies; shrink, never constrain. `NetGC = TRUE` is safe with
 liveness (it collapses only protocol-irrelevant lingering messages); `AllowLoss` is not meaningful
 under `LiveSpec` until a retransmit action exists (see the 13.46 scope limits).
+
+**`ExploreFrontier` is unsound under `RefusalRule = "commitwins"` — even for safety runs.** The
+frontier prunes expansion once every honest node has decided, on the argument that decisions and
+edges are then frozen; `Refinalize` (13.486) keeps a void-decided node live, so the flip — and
+anything downstream of it — lies beyond the pruned frontier. Commit-wins configs bound the state
+space by the finite signature set + `TimeLimit` alone (the three committed ones do), and any new
+commit-wins config must not reuse a corrected-rule module's `ExploreFrontier`. The commit-wins
+analogue of `Atomicity` is the pair `CommitStable` (action property, simulate-safe) +
+`ConvergesCommit` (leads-to, exhaustible only on 2-node carriers — same budget as 13.46).
 
 **Broadcast `Push` is an over-approximation; `SettlementDelivery` is the directional
 refinement.** `Settlement`'s `Push` lets any node send to any peer (`Peers`), which is sound for
