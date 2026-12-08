@@ -1538,6 +1538,116 @@ rule that lets an untrusted or racing referee split or stall them); **C8/C5**
 (`Atomicity`/`EdgeAtomicity` — the splits); **C13** (the honest deadline-race stalemate at (2,2), and
 the equivocation break at (2,1)/(1,1)). `docs/lift-model.md` and tallynet `design.md` are not edited.
 
+### 13.485 trusted referees — summary & MyCHIPs
+
+The synthesis of the three 13.485 sibling sections above (one honest referee — safety; one honest
+referee — liveness & silence; two referees). It assembles the single summary table across **one
+referee** and **two referees** × **referee honest / silent / equivocating**, then reads the old
+MyCHIPs single-referee analysis against it. **No new runs** — every cell cites a config recorded
+above (marked **exhaustive** | **bounded** | **simulate**) or a **closed-form** argument from the
+13.41 quorum-intersection bounds. Terms: a **split** = two honest participants lock opposite
+outcomes (one believes the lift happened, the other that it did not — a C8/C5 safety break); a
+**stall** = participants hang pending forever (a liveness break, C13); the **rule** is the voter pair
+`(CommitNeed, VoidNeed)` — how many distinct commit / void votes settle each side — over `N = |Voters|`.
+
+#### The summary table
+
+Each cell: **can it split**, **can it stall**, **who is affected**, and the backing run or argument.
+
+| Voters | Rule | Referee **honest** | Referee **silent** | Referee **equivocating** |
+|---|---|---|---|---|
+| **one referee** | (1,1) | **no split, no stall — resolves**: commit when every participant promises (`LiveReferee`, exhaustive), void when a participant stays quiet — on the referee's *signed deadline `NC`*, not on silence (`LiveRefereeNoPromise`, exhaustive); safety confirmed with hostile participants (`RefereeTwoByz`/`RefereeTwoByzN4`/`LinearReferee`, bounded). Affects: **none** | **no split**; **stalls everyone** if silent *before* voting (no vote face ever exists → no deciding block anywhere — the C6/C7 single-point-of-trust stall, `StallPermanent`), strands **no one** if silent *after* voting (one holder relays the vote around the self-interest ring, R27). `RefereeSilent`, exhaustive + simulate probes. Affects: **everyone / none** | **SPLIT** — the lone byzantine voter signs both `C` and `NC`, each reaching a different honest participant. `CorrectedSoleRefereeEquiv`, simulate (13.41). Affects: **honest participants** |
+| **two referees** | (2,2) unanimity · sum 4 · exclusive | **no split**; **can STALL** on a 1-commit/1-void referee race (neither side reaches need 2). `TwoRefUnanimity`, bounded + simulate. Affects: **everyone** | **no split**; **STALLS** — the silent voter sits in every quorum of 2, one live vote ≤ 1 < 2. Closed-form (the `LiveBreakSilent` shape). Affects: **everyone** | **no split** (bound 2 tolerates `f = 1`) but a **pure stall** — void needs 2 clean `NC`, only the equivocator supplies `NC` (≤ 1), so void never settles; commit settles or hangs. Closed-form. Affects: **everyone** (when it stalls) |
+| **two referees** | (2,1) asymmetric · sum 3 · exclusive | **no split**, decides **void** (one `NC` meets `VoidNeed = 1`; one `C` never meets `CommitNeed = 2`); no stall. Closed-form. Affects: **none** | **no split**, decides **void or stalls** (silent voter blocks commit — needs both; live one voids on one `NC`, or hangs if it votes `C`). Closed-form. Affects: **none / everyone** | **SPLIT** — one equivocating referee completes commit at one node and void at another. `TwoRefAsymEquiv`, simulate. Bound 2: `2+1−2−1 = 0`, tolerates `f = 0`, splits at `f = 1`. Affects: **honest participants** |
+| **two referees** | (1,1) sub-majority · sum 2 · **not** exclusive | **SPLIT** on an **honest deadline (or refusal) race alone — no malice**. `TwoRefWeakDeadline`, simulate. Affects: **honest participants** | **no split, decides** (no stall) — the live referee's single vote meets either need of 1; the silent one is irrelevant (effectively a one-referee lift). Closed-form; cross-ref `LiveReferee` / `RefereeTwoByz`. Affects: **none** | **SPLIT** — splits already on honest votes (left cell); equivocation only makes a 1 `C`/1 `NC` split easier. Cite `CorrectedSoleRefereeEquiv` (N=1) + `TwoRefWeakDeadline`. Affects: **honest participants** |
+
+Every cell above agrees with the sibling section that produced it (no verdict is asserted that a run
+or bound does not back). **`settlesUnder` reach:** tallynet's configurable rule
+(`packages/tallynet/src/discovery/types.ts`) imposes a strict-majority floor, so of the two-referee
+rules it can express **only (2,2)** — the (2,1) asymmetric and (1,1) sub-majority rows are
+well-defined in the model but outside tallynet's current configurable space (the existing 13.41
+`settlesUnder` finding). The one-referee (1,1) is the forced sole-voter rule and *is* expressible.
+
+**Reading the table.** A single **honest** referee is the safe-and-live corner: it never splits
+anyone, never stalls while it is up and voting, and resolves to commit (everyone promised) or void
+(the referee's signed deadline `NC`). Its only failure modes are *its own*: silent before voting it
+stalls everyone (C6/C7), byzantine it splits everyone (`CorrectedSoleRefereeEquiv`). Adding a second
+referee buys nothing for safety and can *cost* it: **two referees are only as safe as the rule
+binding them** — unanimity (2,2) never splits but can hang on an honest 1–1 race; asymmetric (2,1)
+decides cleanly while both are honest but splits under one equivocating referee; sub-majority (1,1)
+splits on an honest deadline race with no malice at all. This closes **C7**'s open question (*"a
+single well-trusted referee is simple and fast, but is a single point of trust — which voter sets
+are safe, and for whom, is a question for the formal model"*): honest ⇒ safe **and** live;
+silent-before-vote ⇒ stalls everyone; byzantine ⇒ splits everyone — and **R24**'s two-referee
+question with the rule comparison above.
+
+#### The four MyCHIPs issues under one honest referee
+
+The TLA+ analysis at `~/share/devel/mc/mychips/test/analysis/dsr/phase-1/results.md` lists four
+issues that arise when its stated assumptions are violated (its numbering 3–6, kept). For each, the
+verdict is whether the one-honest-referee lift **rules it out**, **still allows it**, or is **outside
+what this model checks**.
+
+- **Issue 3 — overlift when a non-originator node cancels a timed-out lift on its own, then obeys a
+  belated commit. Ruled out** (for the decision inconsistency that causes it). In this model there is
+  *no participant-cancel action*: only a **voter** settles, and the lone voter is the referee. A
+  participant never unilaterally voids a timed-out lift — it waits for the referee's vote (or the
+  referee's own deadline `NC`), and `Finalize` writes a decision **once, from `"pending"` only** (the
+  `releaseOnce` lock, participant.ts :884-905), so a locked void can never be flipped to commit by a
+  belated message. This is exactly MyCHIPs *Option 1* (one authority cancels; everyone else waits)
+  with the referee as that authority — the C9 "a locked outcome is final" witness runs through the
+  safety configs (`RefereeTwoByz`'s loss + live deadline keeps a dropped-then-redelivered message
+  from flipping a lock). **Outside this model:** the balance/overlift *arithmetic* itself — the model
+  checks decision consistency, not chip balances; the overlift is the downstream consequence of the
+  flip the model shows cannot happen.
+
+- **Issue 4 — liveness: a crashed node hangs the lift. Ruled out for crashed participants, relocated
+  to the referee.** A participant that crashes or never promises does not hang the lift: the honest
+  referee deadline-votes `NC`, void settles, and every honest participant resolves
+  (`LiveRefereeNoPromise`, exhaustive — the non-promiser is byzantine, gets no fairness, stays silent;
+  `A` still finishes to void on the referee's signed `NC`). A participant stranded from the *result*
+  obtains it by the R27 relay or an R28 pull (`RefereeSilent`, silent-after-voting timing). **But if
+  the referee itself goes silent *before* voting, every participant stalls** (`RefereeSilent`,
+  `ProbeAllPendingNoVote` + `StallPermanent`) — the single-point-of-trust stall C6/C7 name. So the
+  one-referee lift removes the crashed-*participant* liveness failure (the referee is the
+  always-available authority — MyCHIPs Option 1's "ask the originator" becomes "ask the referee") but
+  concentrates the remaining liveness risk in the one referee.
+
+- **Issue 5 — liveness: a malicious originator never commits or times out. Ruled out.** Settlement
+  authority is the referee, not the originator. A malicious or silent originator is just a
+  participant: it can refuse to promise or go quiet, but cannot block settlement — the referee
+  deadline-votes and void settles (`LiveRefereeNoPromise`). The worst a malicious originator achieves
+  is a **void** (denying its own service), never a hang or a split. This realises MyCHIPs *Option 2*'s
+  benefit (removing the originator-trust assumption) via the referee rather than via downstream-only
+  messaging.
+
+- **Issue 6 — safety: two colluding nodes split a remote victim. Ruled out under one honest referee;
+  reintroduced only if the trusted party is byzantine.** MyCHIPs issue 6 relies on key substitution
+  (forgery) and on each node being its own settlement authority. This model forbids forgery
+  *structurally* — no action creates a face bearing another node's signer id (the "unforgeable is
+  structural" assumption, README top) — and makes the lone honest referee the only settler: promise
+  equivocation and collusion by two (or more) byzantine *participants* cannot manufacture a vote split
+  (`RefereeTwoByz`, two promise-equivocators + loss + live deadline; `RefereeTwoByzN4`, the
+  non-vacuous two-honest-participants result — both no split). The split re-appears *exactly* when the
+  **trusted party** is the attacker — a byzantine referee (`CorrectedSoleRefereeEquiv`) or, with two
+  referees, a rule weaker than the trust warrants (`TwoRefAsymEquiv`, `TwoRefWeakDeadline`). So the
+  one-referee lift converts MyCHIPs' "colluding participants" safety risk into the explicit, accepted
+  "trust the referee" assumption (C6/C7). **Partly outside this model:** the specific key-substitution
+  mechanism (cryptographic identity binding) is abstracted away — the model assumes unforgeable
+  signatures and reasons about *who can settle*, not about how keys are bound to identities.
+
+**Framing.** Taken together, the four answers make MyCHIPs' own recommended **Arbiter** direction
+precise (`results.md` → *Ideas for further research*, Option A: "arbiter nodes establishing trust for
+the lift … we have to assume that Arbiter is never malicious and 24/7 available"). The
+one-honest-referee arrangement removes the crashed-node liveness failure (issue 4, for participants),
+the malicious-originator liveness failure (issue 5), and the colluding-participant safety failure
+(issue 6) — at the single stated cost MyCHIPs names for an arbiter: trusting one party that is honest
+and available (C6/C7). The formal findings now **bound that cost precisely**: honest ⇒ safe and live;
+silent before voting ⇒ stalls everyone; byzantine ⇒ splits everyone. The model tests and reports;
+the MyCHIPs repo is read-only and unchanged, and `docs/lift-model.md` / tallynet `design.md` are not
+edited. Bears on **C6**, **C7**, **C9**, **C13**, **R24**, **R28** (and R22/R27/R31 via the sibling
+sections).
+
 ## Notes for extension
 
 Mechanisms exercised somewhere above: referee (non-participant) voters
