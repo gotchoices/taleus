@@ -89,8 +89,11 @@ SilentEvenAtDoneTCM == WaveDone => (BalS(X1) = 0 /\ BalS(X2) = 0)
 ReachableByBM ==
     held[B] \cup UNION { m.sigs : m \in { mm \in BagToSet(net) : mm.to = B } }
 
-(* Non-vacuity on this basis (deliberately FALSE, scratch .cfg): the
-   permanent B-short ending is reachable under the majority base too. *)
+(* Non-vacuity on this basis (deliberately FALSE): the permanent B-short
+   ending is reachable under the majority base too.  Witnessed via the
+   restricted module SilenceTwoCutsMajorityWitness.tla (ProbeNoIsolatedShortWM),
+   sound by step-inclusion — a uniform sim over the full action set does not
+   reach it.  Kept here as the SSpec-level statement of the claim. *)
 ProbeNoIsolatedShortTCM ==
     ~(/\ X1 \in down
       /\ X2 \in down

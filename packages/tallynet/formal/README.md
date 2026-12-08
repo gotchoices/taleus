@@ -3717,6 +3717,134 @@ and the timeout licence should rank against each other, flagged in `Silence.tla`
 `AttachRecoveryS`: under this module's ranking an equivocation reversal of a ratified chit
 would be value-inert, which is faithful to *this* rule and an open question for that one).
 
+### 13.48952 silence — containment & bearing: who is short, false timeouts, what is never certain
+
+The who-is-short half of the silence study (plan 13.4895), built on § 13.48951's rule
+unchanged. § 13.48951 proved the timeout-and-recover rule converges and makes progress; this
+section asks the harder question the plan set aside — when a party goes **permanently**
+silent (modelled as a `Crashed` node: once `down` it never pushes, votes, finalises or
+attaches again), **who ends short, by how much, and for how long**, and whether the harm
+stays contained near the silence. Two geometries, both the linear lift of § 13.48 (payer at
+the head, payee at the tail), each under both study voter bases: one silence
+(`SilenceStrand`/`-Majority`, route `⟨A,B,X,C,D⟩`, `X` the lone silence) and two silences
+with an honest party strictly between them (`SilenceTwoCuts`/`-Majority`, route
+`⟨A,X1,B,X2,C,D⟩`). The headline **overturns the ticket's own expectation**: the feared
+*permanent* one-unit loss does **not** happen on a single break — it heals — and a permanent
+loss needs the victim to lose message connectivity, which takes **two** silences.
+
+**Mechanism.** No new action — the rule is § 13.48951's `Silence.tla` verbatim. What is new
+is the geometry (`Crashed` now non-empty: `{X}`, resp. `{X1,X2}`) and two classes of
+operator. (1) Shape-conditioned who-is-short invariants per module — `StrandedSS` /
+`StrandOneUnitSS` / `StrandNoOtherShortSS` / `SilentEvenAtDoneSS` (one break);
+`OneUnitFloorTC` / `RemotePartyNeverShortTC` / `EdgeContainmentTC` / `IsolatedShortShapeTC` /
+`IsolatedShortByPartnerTC` / `CutPartnerShortShapeTC` / `SilentEvenAtDoneTC` (two breaks).
+A `Crashed`-based config explores **both** schedules where the silence acts before going
+dark and schedules where it never acts at all; the invariants quantify over all of them.
+(2) Two operators added to the bottom of `Silence.tla` (additive; existing configs
+untouched): `ProbeNoTimeoutAfterCommit` (the false-timeout claim — expected to HOLD) and
+`ReverseByGiverS` (every reverse chit bears its giver's signature — HOLD; **FALSE by design
+if equivocation is ever armed**, so checked only in these all-honest configs). The N≥5
+non-vacuity trap is handled by a startup `ASSUME` pinning `RemoteEdgesTC = {{C,D}}` (the one
+tally with no silent endpoint): without it the containment claims over silence-remote
+tallies would pass vacuously.
+
+All runs TLC 2026.12.03, 4 workers, `-fpmem 0.5`, local-disk `-metadir` under `/var/tmp/tlc`
+(deleted after recording); "bounded" is a BFS chunk stopped on an ~8-minute timer with the
+frontier depth noted, "sim" a `-simulate -depth 80` sweep on a ~4-minute timer. **No
+violation anywhere except the deliberate witnesses, each recorded as expected.** Holding set
+(all four green cfgs): `TypeInvariantS`, `ConvergesS`, `LedgerCommitConsistentS`,
+`LedgerRecovConsistentS`, `KindOnceS`, `ReassertAfterReverseS`, `SettledNoHonestShortS`, the
+module's `GeometryInv*`/`WaveOrdered*`/who-is-short set, `ProbeNoTimeoutAfterCommit`,
+`ReverseByGiverS`, `Atomicity`, `EdgeAtomicity`, `VoidSafety`; PROPERTIES `RecoveryStable`,
+`CommitStable`, `LedgerAppendOnlyS`.
+
+| Config | Shape | Outcome | Run stats |
+|---|---|---|---|
+| `SilenceStrand` | one silence `X` mid-route, payee-decides (`Voters={D}`, 1/1, commit-wins, `Crashed={X}`, `Expire 1<TimeLimit 2`) | **no violation** of the full holding set — the stranding is transient (see below) | bounded (36.6 M gen / 8.1 M distinct, depth 15) + sim (4.7 M / 63.7 k traces, mean depth 34) |
+| `SilenceStrandMajority` | same, strict-majority base (`Voters` = all five, 3/3) | **no violation** — single-break verdicts are voter-basis-independent | bounded (30.9 M / 7.4 M, depth 13) |
+| `SilenceTwoCuts` | two silences `X1,X2` with honest `B` between, payee-decides (`Voters={D}`, 1/1, `Crashed={X1,X2}`) | **no violation** of the full holding set — `B` short only via its silent partner's one-sided ratification, by one unit, harm never leaps past a silence | bounded (22.8 M / 5.1 M, depth 14) + sim (3.1 M / 56.0 k traces, mean depth 26) |
+| `SilenceTwoCutsMajority` | same, strict-majority base (`Voters` = all six, 4/4) | **no violation** — two-break who-is-short geometry is voter-basis-independent | bounded (21.3 M / 5.1 M, depth 12) |
+| `scratch-SilenceStrandShapeProbe` | `ProbeNoStrandSS`, deliberately FALSE | **VIOLATED** — the stranded shape (`{C,D}` ratified, `{X,C}` not) is reachable | sim 22.5 k / 310 traces, <1 s |
+| `scratch-SilenceStrandHealProbe` | `ProbeNoSilentRatifySS`, deliberately FALSE | **VIOLATED — the heal witness**: with `X` **down**, `C` itself signs the `orig`/`reassert` entry on the shared `{X,C}` tally (`by = C`); final state has every edge `commit` and everyone decided except the dark `X` | sim 509 k / 6 905 traces, 4 s |
+| `scratch-SilenceStrandReassertProbe` | `ProbeNoSilentReassertSS`, deliberately FALSE | **VIOLATED — the never-certain witness (C9)**: a tally that timed out AND whose giver `X` has since gone permanently dark **still re-asserts** when the commit set returns through the live partner | sim 517 k / 7 028 traces, 4 s |
+| `scratch-SilenceStrandMajorityProbe` | `ProbeNoStrandSSM`, deliberately FALSE | **VIOLATED** — stranded shape reachable under the majority base too (non-vacuity on that basis) | sim 646 k / 6 371 traces, 16 s |
+| `scratch-SilenceTwoCutsWitness` (witness module) | `ProbeNoIsolatedShortW`, deliberately FALSE | **VIOLATED — the permanent who-is-short witness**: both silences down, `B` short exactly one unit, `{B,X2}` ratified `⟨orig by X2⟩` (one-sided), `{X1,B}` empty, and nothing `B` holds or can ever receive classifies commit | sim 37.2 k / 187 traces, <1 s |
+| `scratch-SilenceTwoCutsMajorityWitness` (witness module) | `ProbeNoIsolatedShortWM`, deliberately FALSE | **VIOLATED** — the same permanent `B`-short ending is reachable under the strict-majority base | sim 7.08 M / 33.9 k traces, 27 s |
+
+**(1) One permanent silence — the feared stranding HEALS (C4/C5).** The ticket expected the
+silence's payee-side partner to be left short one unit *forever*. The model says otherwise.
+The stranded shape — `{C,D}` ratified (D is paid), `{X,C}` (C's receiving tally, toward the
+silence) not — **is** reachable (`ProbeNoStrandSS`), and while it lasts C is short *exactly*
+one unit and no one else is short at all (`StrandOneUnitSS`, `StrandNoOtherShortSS`). But it
+is **transient**: the commit set is self-proving and **either tally partner may record it**
+(R25/R26 — `Finalize`/`Refinalize` write every incident edge), so **C ratifies the shared
+`{X,C}` tally itself, with no signature from the dark X**. On a single break the honest
+remainder stays message-connected — the payee→payer closing link `⟨D,A⟩` routes *around* the
+silence, so both the A–B side and the C–D side still hear the payee — so the set can always
+reach C. `ProbeNoSilentRatifySS` is that heal caught in the act: X `down`, the `{X,C}` ledger
+carrying C's own `orig`/`reassert` entry, every edge committed. C's `-1` is therefore the
+same transient the recovery study already admits (a downstream tally committing before an
+upstream one), pinned to one unit while it lasts. **This contradicts the ticket's expected
+trace** — the evidence is the heal witness, not an argument.
+
+**(2) Two silences — who is short for good, and the harm stays contained (C4/C5).** A
+*permanent* one-unit loss needs the victim to also lose **message** connectivity, which takes
+a second silence: honest `B` strictly between `X1` and `X2`, so once both are down B's only
+peers are gone. There B *can* end `-1` forever (`ProbeNoIsolatedShortW`, witnessed) — but
+only in a tightly forced shape. B is short **only** via the one-sided geometry — its give
+`{B,X2}` ratified, its receive `{X1,B}` not (`IsolatedShortShapeTC`) — and that ratification
+is its **silent partner X2's own legitimate `Finalize`** (`IsolatedShortByPartnerTC`: every
+commit entry on `{B,X2}` in a B-short state is `by = X2`). B never signs itself short: its
+own finalisation would write **both** its tallies atomically. Nobody ever loses more than one
+unit (`OneUnitFloorTC` — each party gives on at most one tally of a one-unit lift; the
+payer's `-1` *is* its committed intention). The displaced unit does not vanish: it sits as a
+**windfall at the payer-side silence X1** (+1, paid by A on the committed `{A,X1}` and never
+passed on across the dead `{X1,B}`) — B's loss and X1's gain are the two faces of the one
+stuck unit, both readable off the witness state. Crucially the harm **never leaps past a
+silence**: D — the one party outside *every* silence's neighbourhood — is never below even in
+any reachable state (`RemotePartyNeverShortTC`), and the silence-remote tally `{C,D}` (pinned
+non-empty by the `ASSUME`) never ends inconsistent with an honest endpoint's lock
+(`EdgeContainmentTC`). C's own stranding here is the single-break shape against X2 and heals
+the same way (`CutPartnerShortShapeTC` — C's live peer D re-delivers the set). Both findings
+are **voter-basis-independent**: the majority base changes which votes ratify (and can make
+the commit set *unreachable* outright if both silences crash early — a **stall**, not a
+short) but not *who* can end short (`SilenceTwoCutsMajority`, witnessed via the majority
+witness module).
+
+**(3) False timeouts — green (C9/C11).** `ProbeNoTimeoutAfterCommit` holds in every reachable
+state of all four green cfgs: no reverse chit ever lands on a tally whose record already
+carries the commit set, so a party **cannot sign a timeout while holding the proof** — a
+violation here would be a bug report against the rule, not vacuity. An *early* or
+clock-skewed timeout (the window `Expire < TimeLimit` opens, C11's own-deadline-under-bounded-
+skew) is value-inert and converges: `ConvergesS` carries over unchanged, the reassert
+restoring any value a late commit raced. `ReverseByGiverS` pins that **the wave cannot cross a
+silent party** — every reverse chit bears its giver's own signature, so a reverse past a
+silence exists only in schedules where that silence itself acted before going dark (which is
+why `WaveOrdered*` reads as "the wave stops at each silence").
+
+**(4) What is never certain — the price of the rule (C9).** `ProbeNoSilentReassertSS` is the
+hardest honest admission: a tally that timed out AND whose giver has since gone **permanently
+dark** still re-asserts when the commit set returns through the live partner. So a reverse
+chit **never proves a lift dead**, even when the silence turns out to be forever — the timeout
+frees reserved capacity (H1), it does not certify death. The only certainty the rule admits
+is a **signed void**, exactly as in the payee-decides study (§ 13.489); this module has no
+signed-void-on-silence action, which is that certainty's permanent absence stated as a
+structural fact, not a gap to be closed here.
+
+**H1 cross-reference (the overlift sibling).** Value-inert here but priced by the
+overlift/capacity sibling: an isolated party cannot even run its own timeout on its give-tally
+until its receive-tally is reversed (`WaveReached` gates `AttachTimeout`), and that receive
+tally's giver is the upstream silence — so an isolated party's **reserved capacity stays
+locked** unless the wave arrived before the cut. Reverse chits move no value, so this costs
+nothing at the chit layer in this module; it is the capacity layer the overlift ticket owns.
+
+**Scope note.** The witness-module soundness (a restricted, crash-gated next-relation whose
+every step still implies `SSpec`'s `SNext`) is argued in the headers of
+`SilenceTwoCutsWitness.tla` / `SilenceTwoCutsMajorityWitness.tla`; those scratch modules are
+witness generators only, never verdict carriers. The cross-rule side-by-side with pure
+recovery and the timekeeper remains the capstone's (`tallynet-formal-silence-recovery`), not
+reproduced here.
+
 ## Notes for extension
 
 Mechanisms exercised somewhere above: referee (non-participant) voters

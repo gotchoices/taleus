@@ -14,10 +14,13 @@
 (* containment claims here do not pass vacuously.                          *)
 (*                                                                         *)
 (* WHO IS SHORT (C4/C5, confirmed by run):                                 *)
-(*   - B can be left short EXACTLY one unit, permanently                   *)
-(*     (ProbeNoIsolatedShortTC's violation is the witness: both silences   *)
-(*     down, B's give on {B,X2} ratified, B's receive on {X1,B} not, and   *)
-(*     no in-flight message can ever bring B the deciding vote).  The      *)
+(*   - B can be left short EXACTLY one unit, permanently.  The witness     *)
+(*     state (both silences down, B's give on {B,X2} ratified, B's receive *)
+(*     on {X1,B} not, and no in-flight message able to bring B the         *)
+(*     deciding vote) is ProbeNoIsolatedShortTC's violation — produced by  *)
+(*     the restricted witness module SilenceTwoCutsWitness.tla (as         *)
+(*     ProbeNoIsolatedShortW), sound by step-inclusion; a uniform sim over *)
+(*     the full action set does NOT reach the deep relay ordering.  The    *)
 (*     shape is forced: B is short ONLY via that one-sided ratification    *)
 (*     (IsolatedShortShapeTC), and only its silent partner X2's own        *)
 (*     legitimate Finalize can produce it (IsolatedShortByPartnerTC — B's  *)
@@ -143,8 +146,14 @@ CutPartnerShortShapeTC ==
 SilentEvenAtDoneTC == WaveDone => (BalS(X1) = 0 /\ BalS(X2) = 0)
 
 --------------------------------------------------------------------------------
-(* Vacuity probe (deliberately FALSE, scratch .cfg; the VIOLATION is the    *)
-(* permanent-loss witness).                                                  *)
+(* Vacuity probe (deliberately FALSE; the VIOLATION is the permanent-loss   *)
+(* witness).  NOTE: a uniform -simulate over the full SNext action set does  *)
+(* NOT reach the deep relay ordering (~40 M states / ~700 k traces found     *)
+(* nothing, and bounded BFS stalls below the depth-~24 witness).  The        *)
+(* witness is produced instead by the restricted module                      *)
+(* SilenceTwoCutsWitness.tla (ProbeNoIsolatedShortW) — sound by              *)
+(* step-inclusion; see that module's header.  ProbeNoIsolatedShortTC is kept *)
+(* here as the SSpec-level statement of the claim the witness demonstrates.  *)
 --------------------------------------------------------------------------------
 
 (* Everything B can ever come to hold: its held set plus every signature
@@ -157,7 +166,7 @@ ReachableByB ==
 (* THE PERMANENT WHO-IS-SHORT WITNESS (C4/C5): both silences down, B short
    one unit, and nothing B holds or will ever receive classifies commit —
    so B can never finalise {X1,B} itself and no one else can either: the
-   -1 is forever.  The violation trace is the frozen-wave shape of 13.4892
+   -1 is forever.  The violating state is the frozen-wave shape of 13.4892
    reached through honest silence instead of a byzantine freeze. *)
 ProbeNoIsolatedShortTC ==
     ~(/\ X1 \in down
