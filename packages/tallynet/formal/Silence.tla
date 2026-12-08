@@ -397,4 +397,36 @@ TimeoutWinsEffectS(e) == RuleEffectS(e) /\ ~HasReverseS(e)
 ProbeCommitLosesToTimeout ==
     \A e \in TallyEdges : TimeoutWinsEffectS(e) <=> RuleEffectS(e)
 
+--------------------------------------------------------------------------------
+(* Containment-study additions (13.48952).  Unlike the vacuity probes above  *)
+(* these are expected to HOLD — a violation is a finding, not a witness.     *)
+--------------------------------------------------------------------------------
+
+(* THE EVIDENCE RANKING CANNOT BE CIRCUMVENTED (C9, the false-timeout
+   question): no reverse chit ever lands on an already-ratified tally — a
+   party cannot sign a timeout on a tally whose record already carries the
+   commit set.  Stated over the ledger, independently of AttachTimeout's
+   edge # "commit" guard: "orig" is exactly "ratified with no reverse yet
+   present", a ratification stays (the edge never leaves "commit" under
+   commit-wins), so a reverse AFTER an orig would need the guard to fail;
+   a reverse BEFORE the ratification makes the ratification land as
+   "reassert", not "orig".  Hence orig and reverse are mutually exclusive.
+   If this is ever VIOLATED the guard is wrong — that is a bug report
+   against the rule, not vacuity.  (The reverse-first ordering is pinned
+   separately by ReassertAfterReverseS.) *)
+ProbeNoTimeoutAfterCommit ==
+    \A e \in TallyEdges : ~(HasOrigS(e) /\ HasReverseS(e))
+
+(* Every reverse chit is signed by the tally's GIVER — the party freeing
+   its own reserved credit (H1), never its partner.  Consequence for the
+   silence geometry: the timeout wave cannot cross a party that never acts,
+   because the reverse chit on a silent giver's tally would need that
+   giver's own signature.  NOTE: with the equivocation licence ARMED this
+   is FALSE by design (AttachRecoveryS lets either endpoint attach, the
+   receiver included — see its header comment); check it only in configs
+   where no equivocation is producible (every 13.4895* config so far). *)
+ReverseByGiverS ==
+    \A e \in TallyEdges :
+        \A i \in RevIdxsS(e) : ledger[e][i].by = Giver(e)
+
 ================================================================================
