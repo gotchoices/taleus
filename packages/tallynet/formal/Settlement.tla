@@ -29,7 +29,7 @@
 (* deciding majority); "commitwins" is ClassifyCommitWins (the candidate   *)
 (* trial-settlement rule: commit checked first, a voter's C counts even    *)
 (* when its NC is also seen, and void is PROVISIONAL — see Refinalize).    *)
-(* Containment (the ContainN5 configs) and voter-rule *)
+(* Containment (the ContainN5 configs) and voter-rule                      *)
 (* sweeps are checked configurations; liveness under fairness is LiveSpec  *)
 (* and the Live* configs (PROPERTY Resolves; see the liveness section).    *)
 (* The mechanisms those need — referee (non-participant) voters, crashed   *)
