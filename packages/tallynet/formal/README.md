@@ -152,6 +152,17 @@ of freedom the 13.41 voting-rules sweep uses to exhibit a rule that fails `Atomi
   - `LinearReferee` — linear `⟨A,B,C⟩`, `Byzantine = {C}` (payee): the ordinary-payment case, all
     six invariants.
 
+  The 13.485 **two-referee configs** compare three two-voter rules on a ring `A–B–C` with
+  `Voters = {R1, R2}` (both off the route), corrected rule, to show which rule lets two referees
+  split the participants, which only stall, and who is affected (see § Findings → *13.485 trusted
+  referees — two referees*):
+  - `TwoRefUnanimity` — `(CommitNeed, VoidNeed) = (2,2)`, both referees honest, `Byzantine = {C}`
+    (promise-equivocating participant): no split, a 1–1 referee split **stalls** everyone.
+  - `TwoRefWeakDeadline` — `(1,1)`, `Byzantine = {}` (all honest), deadline live: an honest deadline
+    race **splits** two honest participants with **no malice** (`Atomicity`/`EdgeAtomicity`).
+  - `TwoRefAsymEquiv` — `(2,1)`, `Byzantine = {R2}` (one equivocating referee), `AllowVoteEquiv`:
+    the equivocating referee **splits** the participants.
+
   Each breadth config also defines `Probe*` operators: deliberately FALSE "invariants" whose
   violation trace, checked from a scratch `.cfg` in `-simulate` mode, *witnesses* that an
   outcome is really reachable (vacuity check — a config in which nothing settles would pass
@@ -1342,6 +1353,190 @@ only voter* — here it is, so `V = 1` is legitimate); **R27/R28/R31** (result p
 self-interest relay carries the vote around the ring, the R28 referee answer is the backup, and
 R31's silent-member question is answered for the referee as member). `docs/lift-model.md` and
 tallynet `design.md` are not edited.
+
+### 13.485 trusted referees — two referees: the rule binding them decides who they can split
+
+The two-referee case of the trusted-referees work. Two trusted third parties, **both off the
+route** (pure *referees* — they vote but hold no credit in the lift), decide a lift on a ring of
+three participants `A–B–C`, under the corrected rule. The question is which of three two-voter rules
+— the pair `(CommitNeed, VoidNeed)` = **(2,2)** unanimity, **(2,1)** asymmetric, **(1,1)**
+sub-majority — lets the two referees **split** the participants (two honest participants end up
+locking opposite outcomes, so one thinks the lift happened and the other thinks it did not), which
+only **stall** them (every participant hangs pending forever), and who is affected, across three
+fault scenarios: both referees honest but split by the refusal/deadline race, one referee silent,
+one referee equivocating (signing both `C` and `NC`). `CommitNeed`/`VoidNeed` are the two absolute
+vote counts a side needs to settle (commit / void); `N = |Voters| = 2`; `f` is the number of
+equivocating voters.
+
+**The arithmetic is the 13.41 sweep at N = 2 — this section instantiates and confirms it, it does
+not re-derive it.** The three closed-form bounds (§ Findings → *13.41 voting-rules sweep*) give the
+whole answer for `N = 2`; the TLC runs below confirm the three headline cells (the honest-race cell
+of each rule) and the remaining six cells are cited from the bounds with a one-line argument each
+(the 13.41 pattern — an enumerated set of runs, not a config per cell).
+
+| Rule `(CommitNeed, VoidNeed)` · sum · exclusive? | both honest, **refusal/deadline race** | **one silent** referee | **one equivocating** referee (`f = 1`) |
+|---|---|---|---|
+| **(2,2)** unanimity · 4 · yes (bound 1: 4 > 2) | **no split, STALLS** (a 1-commit/1-void referee split reaches neither need of 2); who: **everyone** pending. `TwoRefUnanimity` — bounded BFS + `-simulate`, **confirmed** | **no split, STALLS**; who: **everyone**. A silent voter sits in every quorum at N = 2 unanimity (one live vote ≤ 1 < 2 on both sides). Closed-form; the `LiveBreakSilent` shape | **no split**, commit or stall. Bound 2 tolerates `f = 1`, but this is a **pure stall**: void needs 2 clean `NC` and only the equivocator supplies `NC` (≤ 1), so void can never settle — commit settles or the lift hangs. Closed-form |
+| **(2,1)** asymmetric · 3 · yes (bound 1: 3 > 2) | **no split**, decides **void** (one `NC` meets `VoidNeed = 1`; one `C` never meets `CommitNeed = 2`); no stall. Closed-form | **no split**, decides **void or stalls**: the silent voter blocks commit (needs both), the live one voids on one `NC` or, if it votes `C`, hangs. Closed-form | **SPLIT**. `TwoRefAsymEquiv` — `-simulate`, `Atomicity` + `EdgeAtomicity` VIOLATED, **confirmed**. Bound 2: `2+1−2−1 = 0` tolerates `f = 0`, splits at `f = 1` |
+| **(1,1)** sub-majority · 2 · **no** (bound 1: 2 **not** > 2) | **SPLIT**, on an **honest deadline race alone — no malice**. `TwoRefWeakDeadline` — `-simulate`, `Atomicity` + `EdgeAtomicity` VIOLATED, **confirmed**. The refusal-race variant gives the same 1 `C`/1 `NC` split (argued below) | **no split, decides** (no stall): the live referee's single vote meets the need of 1, the silent one is irrelevant — effectively a one-referee lift. Closed-form; cross-ref the one-honest-referee configs `LiveReferee` / `RefereeTwoByz` | **SPLIT** (splits already with honest votes; equivocation only makes it easier). Cite `CorrectedSoleRefereeEquiv` (N = 1) + `TwoRefWeakDeadline` |
+
+**Headline.** *Two trusted referees are only as safe as the rule binding them.* Unanimity **(2,2)**
+never splits but can **hang on an honest 1–1 race**; the asymmetric **(2,1)** decides cleanly when
+both referees are honest but **splits under one equivocating referee**; the sub-majority **(1,1)**
+**splits on an honest deadline race alone, with no malice at all**. A participant choosing who to
+trust as referees is also choosing the rule that binds them — and a rule weaker than unanimity can
+turn two honest-but-racing referees, or one dishonest one, into a split.
+
+**`settlesUnder` expresses only (2,2).** tallynet's configurable voting rule
+(`settlesUnder`, `packages/tallynet/src/discovery/types.ts`) imposes a strict-majority floor, which
+over two voters forces `CommitNeed = VoidNeed = 2` — so **only the (2,2) unanimity row is
+expressible through tallynet as built**. The (2,1) asymmetric row and the (1,1) sub-majority row are
+well-defined in the model but **outside tallynet's current configurable space** (asymmetric and
+sub-majority rules both need the model's floor-free counts even to state — the existing 13.41
+`settlesUnder` finding, not re-derived here). Whether to widen `settlesUnder` to asymmetric /
+sub-majority rules is **not decided here** — it is a developer decision scoped by the
+`tallynet-formal-findings-to-code` follow-up ticket; this section records it as a finding only.
+
+All runs TLC 2026.12.03, 2026-12-07, 4 workers, `-fpmem 0.5`, local-disk `-metadir`.
+
+#### TwoRefUnanimity — (2,2), both honest referees, refusal race: NO VIOLATION (bounded) + 1–1 stall reachable
+
+Config: ring `A–B–C`, `Voters = {R1, R2}` (both referees, off the route), `Byzantine = {C}` (the
+participant `C` equivocates its promise — `P`/`NP` as separate messages — to create the refusal
+race), `CommitNeed = VoidNeed = 2`, `AllowVoteEquiv = FALSE`, deadline quiescent
+(`TimeLimit = 0 < Expire = 1`), no loss. `.cfg` checks all four invariants. This is
+`CorrectedMixedVoters` (the 13.22 V = 2 stall) with **both** voters moved off the route.
+
+Result: **no violation.** Bounded BFS cleared depth 11 and into depth 12 — 37.3 M states generated,
+8.37 M distinct, no violation (stopped by the agent time cap; an exhaustive finish is deferred
+out-of-band exactly as for every other N ≥ 3 corrected config — the 13.1 whole-`held`-snapshot
+`Push` tripwire puts it past agent-interactive size). A `-simulate -depth 60` random-trace pass ran
+90 s clean (0 violations). This is bound 1 holding: `2 + 2 = 4 > N = 2`, so no single view and no two
+views hold opposite majorities — a 1-commit/1-void referee split reaches neither need of 2 and the
+lift stays pending (a **stall**, who: everyone).
+
+Reachability witnesses (each a `Probe*` violation from a scratch `.cfg` under `-simulate`, ≤ 1 s — so
+the green verdict is not vacuous):
+
+- `ProbeNoCommit` violated (33,667 states) → **commit reachable** (both referees see the complete
+  promise set and vote `C`; `CommitCount = 2`).
+- `ProbeNoVoid` violated (5,315 states) → **void reachable** (both referees `RefuseVote` `NC` on
+  `C`'s `NP` before the complete set; `VoidCount = 2`).
+- `ProbeNoMixedVotes` violated (5,569 states) → **the 1–1 stall reachable**: a node holds `R1`'s `NC`
+  **and** `R2`'s `C`, every tally edge pending, no decision locked — `CommitCount = 1 < 2` and
+  `VoidCount = 1 < 2`, the lift hangs. With two honest voters each signing at most one vote face, a
+  node holding both a `C` and an `NC` is exactly the split-but-undecided state.
+
+#### TwoRefWeakDeadline — (1,1), all honest, honest deadline race: Atomicity VIOLATED (no malice)
+
+Config: ring `A–B–C`, **all participants and both referees honest** (`Byzantine = {}`),
+`Voters = {R1, R2}` (off the route), `CommitNeed = VoidNeed = 1`, deadline **live**
+(`TimeLimit = Expire = 1`), `AllowVoteEquiv = FALSE`, no loss. `.cfg` checks all four invariants.
+This is the N = 2 analogue of `CorrectedSubMajority` (bound 1 failing, `1 + 1 = 2 = N`, **not**
+`> N`) — but with **no byzantine node at all**.
+
+Result (`-simulate -depth 80`): **`Atomicity` violated** in ~1 s (101,090 states, trace length
+mean 48). The trace is the honest deadline race: `R1` sees the complete promise set and `Vote`s `C`;
+`R2`, its own view still short of the complete set past the deadline (`now ≥ Expire`),
+`DeadlineVote`s `NC` (R22's expired path). With `CommitNeed = 1` the participant holding `R1`'s `C`
+locks **commit**; with `VoidNeed = 1` the participant holding `R2`'s `NC` locks **void** — the
+witnessed final state is `decision[A] = void`, `decision[C] = commit` (two honest participants
+disagree). `EdgeAtomicity` fails in the same split (confirmed separately, violated in 13,467 states):
+the honest tally edge the two locking participants share is settled one way while an endpoint locks
+the other. **No malice, no byzantine node, no message loss — an honest clock-skew race splits a
+sub-majority rule.**
+
+The **refusal-race variant** gives the identical 1 `C`/1 `NC` honest split through a different
+mechanism: `Byzantine = {C}` (a promise-equivocating participant), deadline quiescent, one referee
+`RefuseVote`s `NC` (it holds `C`'s `NP` and has not yet seen the complete promise set — R20) while
+the other `Vote`s `C`. One `-simulate` config is committed (the deadline race); the refusal race is
+argued — both need only a 1-commit/1-void referee split, which a non-exclusive rule turns into a
+lock split.
+
+Reachability witnesses: `ProbeNoCommit` violated (93,089 states) → commit reachable;
+`ProbeNoVoid` violated (324 states) → void reachable. Both locks reachable, so the `Atomicity`
+violation is a real split, not a one-sided artefact.
+
+#### TwoRefAsymEquiv — (2,1), one equivocating referee: Atomicity VIOLATED
+
+Config: ring `A–B–C`, **all three participants honest**, `Voters = {R1, R2}` (off the route),
+`Byzantine = {R2}` (the equivocating referee), `AllowVoteEquiv = TRUE` (`f = 1`), `CommitNeed = 2`,
+`VoidNeed = 1`, deadline quiescent (`TimeLimit = 0 < Expire = 1`), no loss. `.cfg` checks all four
+invariants. Participants honest means `Atomicity` is **non-vacuous** — two honest participants
+genuinely can (and here do) lock opposite outcomes.
+
+Result (`-simulate -depth 60`): **`Atomicity` violated** in ~1 s (32,181 states, trace length
+mean 45). `R1` votes `C`; `R2` equivocates (signs both `C` and `NC`, injected as separate messages).
+The node holding `C_R1` **and** `C_R2` (but **not** `NC_R2`) reaches `CommitCount = 2` and locks
+**commit** — `R2` counts toward commit at that node because the node holds only its `C` face, so the
+per-node `Equiv` set is empty; the node holding only `NC_R2` reaches `VoidCount = 1` and locks
+**void**. Witnessed final state: `decision[A] = commit`, `decision[B] = decision[C] = void` — the
+honest participants split. `EdgeAtomicity` fails on the honest edges `A` shares (confirmed
+separately, violated in 92,955 states). This matches bound 2: `2 + 1 − 2 − 1 = 0`, tolerance
+`f = 0`, splits at `f = 1`. **Contrast the (2,2) unanimity cell, which does *not* split under one
+equivocating voter** (bound 2 tolerates `f = 1` there — the pure-stall tolerance above): asymmetric
+(2,1) is exclusive while honest but gives away all equivocation tolerance.
+
+Reachability witnesses: `ProbeNoCommit` violated (19,877 states) → commit reachable;
+`ProbeNoVoid` violated (379 states) → void reachable. Both locks reachable.
+
+#### The six cells cited from the bounds (one-line arguments)
+
+The honest-race cell of each rule is confirmed by a run above; the other six follow from the three
+bounds and the per-node equivocation accounting (`Equiv(H)` is computed per node — an equivocating
+referee's `C` counts at a node that does **not** also hold its `NC`):
+
+- **(2,2), one silent → STALL, everyone.** The silent referee sits in every deciding quorum at N = 2
+  unanimity (any quorum of 2 over 2 voters needs both); the one live vote leaves both sides at
+  ≤ 1 < 2, forever. The `LiveBreakSilent` shape (N = 2 unanimity, one voter silent).
+- **(2,2), one equivocating → NO split (pure stall).** Bound 2 tolerates `f = 1`, so no split. But
+  void needs 2 clean `NC` and only the equivocator ever supplies `NC` (≤ 1 clean), so void can never
+  settle; commit may settle (honest `C` + the equivocator's `C` at a node holding only its `C`) or
+  the lift stalls. Safety without progress — the N = 2 footnote from the 13.41 table.
+- **(2,1), both honest, race → decides VOID, no split, no stall.** One `NC` meets `VoidNeed = 1`; one
+  `C` never meets `CommitNeed = 2`. The race can only produce void or (both voting `C`, needing both)
+  commit — never opposite locks.
+- **(2,1), one silent → decides VOID or stalls.** The silent referee blocks commit (`CommitNeed = 2`
+  needs both); the live referee voids on one `NC` (`VoidNeed = 1`) or, if it votes `C`, the lift
+  stalls (`CommitCount = 1 < 2`, `VoidCount = 0`).
+- **(1,1), one silent → decides, no split.** The live referee alone meets either need of 1; the
+  silent one is irrelevant. Effectively a one-referee lift — cross-ref the one-honest-referee
+  configs (`LiveReferee` liveness, `RefereeTwoByz` safety).
+- **(1,1), one equivocating → SPLIT.** It already splits with honest votes alone (the honest race,
+  `TwoRefWeakDeadline`); an equivocating referee only makes a 1 `C`/1 `NC` split easier. Cite
+  `CorrectedSoleRefereeEquiv` (the N = 1 single equivocating referee) and `TwoRefWeakDeadline`.
+
+#### Notes on the mechanics (for a reviewer)
+
+- **Per-node equivocation accounting is what makes `TwoRefAsymEquiv` split.** The split needs `R2`'s
+  two faces to reach **different** nodes as separate messages: the commit-locking node holds only
+  `C_R2`, the void-locking node only `NC_R2`, so `R2` counts toward one side at each. A single node
+  holding both faces would move `R2` into `Equiv` and count it in **neither** — removing the
+  equivocator from both tallies. The witnessed trace shows the two faces at different nodes.
+- **The (2,2) "f = 1 tolerance" is a pure stall, not progress.** Bound 2 says (2,2) tolerates one
+  equivocator without a *split*, but with one of two voters equivocating only one honest voter
+  remains, which can never reach a need of 2 — the lift stalls. A clean illustration that "no split"
+  (safety, `Atomicity`) and "makes progress" (liveness, `Resolves`) are different guarantees — the
+  N = 2 footnote of the 13.41 table, here across the whole two-referee comparison.
+- **A silent referee is just a voter that never votes** — no new action: `Vote`/`DeadlineVote`/
+  `RefuseVote` for that voter simply never fires (reachable in any config), so the silent-referee
+  cells are witnessed by the same `Probe*` discipline (and by the existing `LiveBreakSilent` /
+  one-honest-referee configs) rather than a separate module.
+- **Deadline race ≡ refusal race** for producing the 1 `C`/1 `NC` honest split: the deadline race
+  needs the clock live (`TimeLimit = Expire = 1`) and no byzantine node; the refusal race needs a
+  byzantine participant's promise equivocation and can be deadline-quiescent. One is run per split
+  rule; the other is argued.
+- **`Atomicity` is non-vacuous in the split configs.** `TwoRefWeakDeadline` (all honest) and
+  `TwoRefAsymEquiv` (participants honest, only a referee byzantine) both keep `A`, `B`, `C` honest,
+  so two honest participants genuinely can lock opposite outcomes — the split findings are real, not
+  thin.
+
+Bearing on `docs/lift-model.md`: **R24** (two honest voters may disagree; deciding-majority rules;
+this is R24's two-referee answer — asymmetric and small-voter-set rules, and the honest stalemate);
+**C6/C7** (the referee set is the trust the participants accept — a prudent participant refuses a
+rule that lets an untrusted or racing referee split or stall them); **C8/C5**
+(`Atomicity`/`EdgeAtomicity` — the splits); **C13** (the honest deadline-race stalemate at (2,2), and
+the equivocation break at (2,1)/(1,1)). `docs/lift-model.md` and tallynet `design.md` are not edited.
 
 ## Notes for extension
 
