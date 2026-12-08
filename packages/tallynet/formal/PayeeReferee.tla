@@ -80,9 +80,10 @@
 (* receipt later (both switches on) FREEZES a running unwind mid-wave —    *)
 (* nothing un-reverses (RecoveryStable holds), but an honest INTERMEDIARY  *)
 (* caught mid-wave can be stranded short FOR GOOD                          *)
-(* (ProbeNoFrozenShort's violation is the witness).  Evidence ranking for  *)
-(* a provably double-signed timekeeper is the silence ticket's C2 scope    *)
-(* (tallynet-formal-silence-recovery).                                     *)
+(* (ProbeNoFrozenShort's violation is the witness).  THE FIX (13.48954,    *)
+(* additive, switch-gated): the receipt+expired pair is self-proving       *)
+(* byzantine evidence and licenses honest parties to FINISH the frozen     *)
+(* wave — see the FinishFrozenWave section below and FrozenWaveHealed.     *)
 (*                                                                         *)
 (* Checked (SPECIFICATION PRSpec): INVARIANTS TypeInvariantPR,             *)
 (* SettledNoHonestShortPR, FullUnwindEvenPR, ReceiptBranchPaid,            *)
@@ -288,6 +289,70 @@ ByzRefExpiredOnly ==
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, receipt>>
 
 --------------------------------------------------------------------------------
+(* 13.48954: the frozen-wave fix (the wave-completion licence).  The one     *)
+(* theft the whole study found (§ 13.4892 ordering finding): expired first   *)
+(* starts the unwind, a late receipt turns TimekeeperReverses FALSE forever, *)
+(* the wave freezes mid-route, and the intermediary at the frozen front is   *)
+(* short FOR GOOD (ProbeNoFrozenShort's witness: Bal(C) = -1, Bal(D) = +1 — *)
+(* referee + payee net +1 off an innocent party).  The fix: a receipt AND an *)
+(* expired from the SAME referee is a self-contradiction no honest referee   *)
+(* can produce (ReceiptBlocksExpired was the honest guarantee), so holding   *)
+(* the pair is SELF-PROVING byzantine evidence — the strongest rank of the   *)
+(* silence study's evidence ladder (§ 13.48951: chits are append-only and    *)
+(* evidence-ranked; proof of double-signing outranks either signature        *)
+(* alone).  That proof outranks the receipt's freeze and LICENSES honest     *)
+(* parties to FINISH the reversal wave to the payee boundary — completing    *)
+(* the unwind the bogus expired started, instead of leaving it frozen.  The  *)
+(* theft collapses to the walk-away default: the route fully unwinds,        *)
+(* everyone ends even (FullUnwindEvenPR), the payee — who CHOSE this         *)
+(* referee — forfeits its payment and nothing more (C2/C4/C5 restored, C6    *)
+(* priced back down, C9: the completer can show exactly why it acted).       *)
+(*                                                                           *)
+(* A LICENCE, NOT AN OBLIGATION — and only ever a licence to FINISH: the     *)
+(* wave-started guard (\E u : recov[u]) keeps the action dead when the pair  *)
+(* exists but no unwind ever began (finding 1's harmless one-step            *)
+(* double-sign: the commit stands, nobody is short, nothing needs           *)
+(* finishing).  DEVIATION FROM THE TICKET SKETCH, recorded: the sketch      *)
+(* assumed WaveReached alone requires an upstream reversal, but its base    *)
+(* case (RIdx = 2) holds unconditionally — without the explicit guard the   *)
+(* pair would license STARTING a fresh unwind of an unharmed lift from      *)
+(* {A,B}.  The guard pins "finish", never "start".                          *)
+--------------------------------------------------------------------------------
+
+(* The self-proving pair.  Read god's-eye like receipt/rexpired themselves
+   (the § 13.4891 NOTE: sound for this single-referee, single-signer
+   abstraction; a config where WHO HOLDS the pair matters must first move
+   the facts into the held/Signature layer). *)
+DoubleSignProof == receipt /\ rexpired
+
+(* Per-config switch, FALSE by default like the ByzRef*On switches: every
+   existing cfg — honest and abuse — is byte-identical until a cfg turns it
+   on (the fix cfgs override it with <- SwitchOn). *)
+FinishFrozenWaveOn == FALSE
+
+(* AttachExpired's shape with the licence swapped: DoubleSignProof instead
+   of TimekeeperReverses, same payee-fixed boundary, same wave order, same
+   idempotence — plus the wave-started guard (see the section header).
+   Honest-gated: this is the HONEST completer acting on proof, not a
+   byzantine action, so no Byzantine gate — but it is unreachable in every
+   honest config anyway (DoubleSignProof needs both booleans, and an honest
+   referee never signs both: ReceiptBlocksExpired). *)
+FinishFrozenWave(n) ==
+    /\ FinishFrozenWaveOn
+    /\ RecoveryEnabled
+    /\ n \in Honest
+    /\ n \notin down
+    /\ DoubleSignProof
+    /\ \E u \in TallyEdges : recov[u]   \* finish a started wave, never start one
+    /\ \E e \in TallyEdges :
+         /\ n \in e
+         /\ e \in ExpiredReversibleEdges
+         /\ ~recov[e]
+         /\ WaveReached(e)
+         /\ recov' = [recov EXCEPT ![e] = TRUE]
+    /\ UNCHANGED <<held, decision, net, now, down, edge, receipt, rexpired>>
+
+--------------------------------------------------------------------------------
 (* Recovery's actions wrapped to pin the two new booleans (the              *)
 (* add-a-variable trap, twice: one missing UNCHANGED and TLC flips          *)
 (* receipt/rexpired freely on that action, silently voiding every property; *)
@@ -331,6 +396,7 @@ PRNext ==
     \/ \E n \in Nodes :
            PushPR(n) \/ FinalizePR(n) \/ RefinalizePR(n) \/ RefinalizeVoidPR(n)
            \/ CrashPR(n) \/ AttachRecoveryPR(n) \/ AttachExpired(n)
+           \/ FinishFrozenWave(n)
     \/ SignReceipt
     \/ SignExpired
     \/ ByzRefBoth
@@ -397,6 +463,51 @@ PayeeNeverShortOnGoodLift ==
    the walk-away default; what it takes is the payee's committed lift.
    (Intermediary evenness is FullUnwindEvenPR itself.) *)
 ColludePayerBal == WaveDonePR => (Bal(Payer) = 0 /\ Bal(Payee) = 0)
+
+(* 13.48954 — THE HEALED THEFT, two layers.  ProbeNoFrozenShort's witnessed
+   state (the § 13.4892 theft: both facts signed, every chit committed, an
+   honest intermediary short) is still REACHABLE with the fix on — the fix
+   adds a way OUT, it does not remove the state — so the ticket's sketched
+   invariant ("no honest non-payee is short", the probe's bare negation) is
+   reachably false BY THE FIX'S OWN SHAPE, a deviation recorded here.  What
+   the fix buys, and what these invariants pin, is that a frozen wave is
+   never a DEAD END.
+     FrozenWaveHealed is the strong, mid-wave form: WHENEVER the pair is
+   signed and a started wave has an unreversed tally left, some honest
+   party is licensed to take it one step further (the wave frontier: its
+   upstream reversal is exactly what WaveReached reads).  Its antecedent is
+   shallow (depth ~4: bogus expired, one attach, late receipt), so the
+   bounded BFS leg exercises it — and the ENABLED consequent — massively;
+   the pre-state of ProbeNoWaveCompletion's recorded witness is a concrete
+   antecedent state.
+     FrozenShortHealed is the ticket's exact shape (the negation of
+   ProbeNoFrozenShort's witnessed state, with "may finish" as consequent)
+   and FOLLOWS from the strong form: a short honest intermediary means its
+   upstream tally is reversed (wave started) and its give-side tally is
+   not (wave unfinished).  Checked separately so the theft state is named;
+   its antecedent is DEEP (the § 13.4892 witness geometry) — reachable
+   under the fix by transition-superset (the switch removes no guard, so
+   the recorded 50-state witness replays verbatim), but rarely visited by
+   random simulation WITH the fix armed, because the completion action
+   out-competes the freeze (~2.2 M fix-cfg sim traces produced no
+   frozen-short state, where the no-fix geometry yields one per ~2–3 k
+   traces — the suppression is itself the fix acting; see
+   scratch-PayeeRefereeFrozenFixShortProbe.cfg).
+     Permanence was the theft; with the exit always enabled, the shortfall
+   is transient and the completed unwind (FullUnwindEvenPR,
+   ColludePayerBal — re-checked in the fix cfg) is the walk-away default:
+   the referee + payee coalition nets 0, no innocent party stays short. *)
+FrozenWaveHealed ==
+    (/\ DoubleSignProof
+     /\ \E u \in TallyEdges : recov[u]
+     /\ \E e \in ExpiredReversibleEdges : ~recov[e])
+    => \E m \in Nodes : ENABLED FinishFrozenWave(m)
+
+FrozenShortHealed ==
+    (/\ receipt /\ rexpired
+     /\ \A e \in TallyEdges : edge[e] = "commit"
+     /\ \E n \in Honest \ {Payee} : Bal(n) < Intended(n))
+    => \E m \in Nodes : ENABLED FinishFrozenWave(m)
 
 (* The receipt branch: a commit with a receipt stands permanently.  Once the
    receipt is signed and every chit is good, every party holds exactly its
@@ -521,5 +632,21 @@ ProbeNoFrozenShort ==
 ProbeNoEarlyExpiredForfeit ==
     ~(/\ now < Expire
       /\ \E e \in TallyEdges : Payee \in e /\ edge[e] = "commit" /\ recov[e])
+
+(* 13.48954 completion witness — an ACTION property (PROPERTIES section),
+   deliberately FALSE in the fix cfg: its violation is a step that attaches
+   the reversal on {C, D} — the recorded theft's frozen front — while the
+   receipt ALREADY stands.  AttachExpired cannot take that step
+   (TimekeeperReverses is FALSE once receipt is), so the violating step IS
+   FinishFrozenWave firing: the previously-frozen wave really completes.
+   Stated on the step, not the state, because the healed END STATE (receipt
+   + full reversal) is also reachable the uninteresting way — full wave
+   first, late receipt after (ProbeNoLateReceipt's geometry) — which a
+   state predicate cannot tell apart.  The same property HOLDS positively
+   in the honest-config regression (scratch-PayeeRefereeFrozenFixHonest):
+   with no byzantine switch on, DoubleSignProof is unreachable
+   (ReceiptBlocksExpired) and the completion licence is dead code. *)
+ProbeNoWaveCompletion ==
+    [][~(receipt /\ ~recov[{C, D}] /\ recov'[{C, D}])]_varsPR
 
 ================================================================================

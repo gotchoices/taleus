@@ -273,6 +273,11 @@ of freedom the 13.41 voting-rules sweep uses to exhibit a rule that fails `Atomi
     (before the deadline, having seen the payee's commit) or *expired* (after it, having
     signed no receipt); expired-without-receipt licenses the full-route unwind and the
     payee forfeits (see § Findings → *13.4891 payee decides + referee timekeeper*).
+  - `PayeeRefereeFrozenFix` — 13.48954, the frozen-wave fix on the same module: a
+    receipt+expired pair from one referee is self-proving byzantine evidence and licenses
+    honest parties to **finish** a frozen unwind (`FinishFrozenWave`, switch-gated,
+    default off); § 13.4892's one theft collapses to walk-away (see § Findings →
+    *13.48954 silence — frozen-wave fix*).
 
   The 13.4895 **silence module** (`Silence.tla`, `EXTENDS Recovery`) models the
   timeout-and-recover rule for a lift that goes silent: a three-kind append-only per-tally
@@ -3103,10 +3108,10 @@ shared baseline.
 
 | Question | payee-decides (candidate 1) | payee + referee timekeeper (candidate 2) |
 |---|---|---|
-| **Who can be left short for good?** | **No honest party, in every checked case** (`SettledNoHonestShort` et al., bounded + sim, § 13.489): one decider cannot split (no vote ties exist), and a *cheating* payee's equivocation full-unwinds with the cheat itself forfeiting (`XPayeeGetsNothing` — witnessed). The failure mode is not shortness but **stranding**: a silent payee leaves everyone pending forever (witnessed lasso, `LivePayeeSilent`) — no value moves, but no one gets paid either | **The payee, by design** — it forfeits any commit it let expire un-receipted (`FullUnwindEvenPR`, bounded + sim, § 13.4891), and a byzantine referee can force that forfeit on a *cleanly committed* lift (witnessed, § 13.4892 finding 2); **and — the § 13.4892 ordering finding — an honest intermediary at the frozen wave-front under a double-signing referee** (witnessed: expired starts the unwind, a late receipt freezes it mid-route; `Bal(C) = −1` permanently). Every other honest party ends even in every recorded run (`SettledNoHonestShortPR`, bounded + sim) |
-| **How many colluders, and what do they gain** (vs plain walk-away default)? | There is no one to collude *with* at the decision layer — the payee alone decides, and cheating alone costs it its own payment (witnessed, § 13.489). The real lever is **timing**: withhold-then-reveal is commit-wins' overlift exposure (flip witnessed in § 13.487; the capacity damage is H1 — *reasoning*) | Split by coalition: **referee + payer** nets exactly walk-away — the clawed-back payment returns to even, nothing more (`ColludePayerBal`, bounded + sim); **referee + payee** is the study's one theft: expired-then-receipt freezes the wave and **nets the coalition +1 off an honest intermediary** (witnessed, § 13.4892 ordering finding) — the one checked coalition anywhere in §§ 13.488–13.4892 that beats walk-away |
-| **What proof remains after the dust settles?** | Commit-wins' self-proving block, and nothing else: **the payee holds the only commit pen and the only void pen** — silence and passed deadlines prove nothing (C9), so a hung lift leaves *no* evidence of death, ever (argued from the rule's shape; the stuck witness is the lasso) | The commit block **plus the referee's two dated facts**: a receipt makes the commit permanent (`ReceiptNoReversal`, bounded + sim — holds even against a byzantine referee), an expired is *evidence of death* a payer may act on (C9, improved over candidate 1). A bogus-early expired is **self-incriminating** against the commit timeline (the sharp witness, § 13.4892), and a receipt+expired *pair* is self-proving referee byzantine — the evidence-ranking fix it suggests is the silence ticket's (*argued*). Caveat: both facts are modelled god's-eye (the § 13.4891 tripwire) — delivery-schedule questions need the signature layer first |
-| **What still gets stuck?** | **Everything the payee ignores, forever**: every participant of a lift the payee never decides (witnessed lasso + `NothingEverLocks`, bounded) — no deadline vote exists by design, so the stuck set is the rule's standing cost (R31, H1 — *reasoning*) | **Strictly less when the referee answers** (expired ends every hung lift — the honest module's point, § 13.4891); a *silent* referee degrades exactly to candidate 1's stuck set (bounded, § 13.4892 finding 4; decision-layer liveness kernel built, exhaustive run **deferred** — clean 2.97 M-state prefix recorded); and the frozen wave adds one stuck shape of its own: a **permanently half-unwound route** (witnessed) — stuck *with* value displaced, owned by the silence ticket |
+| **Who can be left short for good?** | **No honest party, in every checked case** (`SettledNoHonestShort` et al., bounded + sim, § 13.489): one decider cannot split (no vote ties exist), and a *cheating* payee's equivocation full-unwinds with the cheat itself forfeiting (`XPayeeGetsNothing` — witnessed). The failure mode is not shortness but **stranding**: a silent payee leaves everyone pending forever (witnessed lasso, `LivePayeeSilent`) — no value moves, but no one gets paid either | **The payee, by design** — it forfeits any commit it let expire un-receipted (`FullUnwindEvenPR`, bounded + sim, § 13.4891), and a byzantine referee can force that forfeit on a *cleanly committed* lift (witnessed, § 13.4892 finding 2); **and — the § 13.4892 ordering finding — an honest intermediary at the frozen wave-front under a double-signing referee** (witnessed: expired starts the unwind, a late receipt freezes it mid-route; `Bal(C) = −1` permanently — **healed by § 13.48954's switch-gated completion licence**: the pair licenses finishing the wave, the shortfall becomes transient). Every other honest party ends even in every recorded run (`SettledNoHonestShortPR`, bounded + sim) |
+| **How many colluders, and what do they gain** (vs plain walk-away default)? | There is no one to collude *with* at the decision layer — the payee alone decides, and cheating alone costs it its own payment (witnessed, § 13.489). The real lever is **timing**: withhold-then-reveal is commit-wins' overlift exposure (flip witnessed in § 13.487; the capacity damage is H1 — *reasoning*) | Split by coalition: **referee + payer** nets exactly walk-away — the clawed-back payment returns to even, nothing more (`ColludePayerBal`, bounded + sim); **referee + payee** is the study's one theft: expired-then-receipt freezes the wave and **nets the coalition +1 off an honest intermediary** (witnessed, § 13.4892 ordering finding) — the one checked coalition anywhere in §§ 13.488–13.4892 that beats walk-away, and § 13.48954's wave-completion licence pins it back to 0 |
+| **What proof remains after the dust settles?** | Commit-wins' self-proving block, and nothing else: **the payee holds the only commit pen and the only void pen** — silence and passed deadlines prove nothing (C9), so a hung lift leaves *no* evidence of death, ever (argued from the rule's shape; the stuck witness is the lasso) | The commit block **plus the referee's two dated facts**: a receipt makes the commit permanent (`ReceiptNoReversal`, bounded + sim — holds even against a byzantine referee), an expired is *evidence of death* a payer may act on (C9, improved over candidate 1). A bogus-early expired is **self-incriminating** against the commit timeline (the sharp witness, § 13.4892), and a receipt+expired *pair* is self-proving referee byzantine — the evidence-ranking fix it suggests is now built and checked (§ 13.48954). Caveat: both facts are modelled god's-eye (the § 13.4891 tripwire) — delivery-schedule questions need the signature layer first |
+| **What still gets stuck?** | **Everything the payee ignores, forever**: every participant of a lift the payee never decides (witnessed lasso + `NothingEverLocks`, bounded) — no deadline vote exists by design, so the stuck set is the rule's standing cost (R31, H1 — *reasoning*) | **Strictly less when the referee answers** (expired ends every hung lift — the honest module's point, § 13.4891); a *silent* referee degrades exactly to candidate 1's stuck set (bounded, § 13.4892 finding 4; decision-layer liveness kernel built, exhaustive run **deferred** — clean 2.97 M-state prefix recorded); and the frozen wave adds one stuck shape of its own: a **permanently half-unwound route** (witnessed) — stuck *with* value displaced, un-stuck by § 13.48954's completion licence (the pair lets any honest party finish the unwind) |
 
 The study's plain-English bottom line, recorded as reasoning: candidate 1 is **harmless
 but stranding** — nobody honest is ever short, and nothing ever finishes without the
@@ -3114,8 +3119,9 @@ payee. Candidate 2 buys liveness and evidence (expired ends hung lifts, receipts
 commits final) at the price of a new trusted party whose *solo* worst case is priced to
 the payee that chose it — and whose **collusion with that same payee is the study's one
 checked theft** (one unit, one honest intermediary, witnessed). Neither candidate is
-adopted here; the frozen-wave fix direction (treat a receipt+expired pair as byzantine
-proof licensing wave completion) is `tallynet-formal-silence-recovery`'s scope.
+adopted here; the frozen-wave fix (treat a receipt+expired pair as byzantine proof
+licensing wave completion) is now built and checked — § 13.48954: the theft collapses to
+walk-away, the coalition nets 0.
 
 ### 13.489 payee decides — the payee is the only voter
 
@@ -3531,9 +3537,10 @@ party that neither chose the referee nor skipped any receipt — under the order
 finding, the payee's own *partner* can pay). What stays true: the freeze is **attributable
 in principle** — a receipt+expired pair from one referee is self-proving byzantine
 evidence, and honest parties holding both could treat the pair as licence to *finish* the
-frozen wave. That fix direction (evidence ranking, wave-completion licence) is
-deliberately **not** designed here: it is the silence ticket's scope
-(`tallynet-formal-silence-recovery`, plan 13.4895) — this finding is its first priced
+frozen wave. That fix (evidence ranking, wave-completion licence) was deliberately **not**
+designed here when this section was recorded; it is now built, switch-gated, in
+§ 13.48954 (`FinishFrozenWave`, `PayeeRefereeFrozenFix.cfg`): the wave completes, the
+coalition nets 0, C2/C4/C5 containment is restored — this finding was its first priced
 input. Also recorded from the BothOrder leg: a late receipt **un-reverses nothing**
 (`RecoveryStable` and `MonotonePR` hold with both switches on) — the theft needs no
 rollback mechanics, only a well-timed freeze.
@@ -3590,9 +3597,11 @@ party at the front, everyone behind it even, everyone ahead paid) is pinned by
 **Bearing, by id.** **C2** (consequences fall on the party acting badly) — holds for
 findings 1–4 (the referee's mischief costs the payee that chose it, or nobody), **fails
 for the referee + payee coalition** (the frozen wave bills an honest intermediary —
-witnessed; the one C2 break in the whole candidate-2 study). **C4/C5** — containment
+witnessed; the one C2 break in the whole candidate-2 study — **closed by the § 13.48954
+wave-completion licence**, which turns the self-proving pair into the honest parties'
+licence to finish the unwind). **C4/C5** — containment
 holds in every single-cheat case (`SettledNoHonestShortPR` everywhere), breaks only for
-that same coalition. **C6** — the third-party power is now priced byzantine: its worst
+that same coalition (restored with the § 13.48954 fix armed). **C6** — the third-party power is now priced byzantine: its worst
 *solo* act forfeits the payee's payment (witnessed, finding 2) and its worst *coalition*
 act moves one unit (witnessed, ordering finding); both strictly smaller than a voting
 referee's honest-party split (§ 13.4883 contrast). **C9** — expired remains evidence of
@@ -3717,7 +3726,8 @@ endings and what stays uncertain (`tallynet-formal-silence-containment`); the ca
 freed by a reversal being re-used and then re-claimed by a reassert — the **overlift**
 bound over `Bound` (`tallynet-formal-silence-overlift`, which owns the H1 capacity layer
 this module leaves unrepresented); a wave frozen mid-route by returning evidence
-(`tallynet-formal-silence-frozen-wave`, seeded by § 13.4892's frozen-wave theft finding);
+(§ 13.48954, seeded by § 13.4892's frozen-wave theft finding — the pair-licensed
+wave-completion fix, built on this section's evidence-ranking framing);
 and the cross-rule side-by-side with pure recovery and the timekeeper
 (`tallynet-formal-silence-recovery`, the capstone — including how the equivocation licence
 and the timeout licence should rank against each other, flagged in `Silence.tla` at
@@ -4008,6 +4018,110 @@ voidwins mirror), and equivocation-licensed reversals (armed `AttachRecoveryS` b
 per amount, against lift frequency) is a trading-variables question for the design docs, not
 this model; the cross-rule side-by-side stays the capstone's
 (`tallynet-formal-silence-recovery`).
+
+### 13.48954 silence — frozen-wave fix: the double-sign pair licenses finishing the unwind
+
+The fix for the one priced theft channel in the whole recovery/payee study — § 13.4892's
+ordering finding, where a byzantine timekeeper signs a bogus **expired** early (the unwind
+wave starts), then a late **receipt** (`TimekeeperReverses` goes FALSE forever, the wave
+freezes mid-route), and the honest intermediary at the frozen front is short for good:
+`Bal(C) = −1, Bal(D) = +1`, the referee + payee coalition netting +1 off an innocent party —
+the study's only break of the walk-away pin and of C2/C4/C5 containment. The fix is the
+evidence-ranking move § 13.4892 flagged but deliberately did not design: a **receipt and an
+expired from the same referee** is a self-contradiction no honest referee can produce
+(`ReceiptBlocksExpired` was the honest guarantee), so holding the pair is **self-proving
+byzantine evidence** — the strongest rank of the silence study's evidence ladder
+(§ 13.48951: chits are append-only and evidence-ranked). That proof outranks the receipt's
+freeze and **licenses honest parties to finish the reversal wave to the payee boundary**,
+completing the unwind the bogus expired started. The theft collapses to the study's standard
+outcome: the route fully unwinds, every party ends at 0 (`FullUnwindEvenPR`,
+`ColludePayerBal`), the payee — who chose this referee — forfeits its payment and nothing
+more, and the coalition nets **0**, the walk-away default.
+
+**Mechanism** (additive to `PayeeReferee.tla`; every pre-existing cfg byte-identical —
+regressions below). `DoubleSignProof == receipt ∧ rexpired` (read god's-eye like the booleans
+themselves — the § 13.4891 tripwire applies unchanged: a config where *who holds* the pair
+matters must first move the facts into the signature layer). One new `PRNext` disjunct,
+`FinishFrozenWave(n)`: `AttachExpired`'s exact shape — honest attacher, payee-fixed boundary
+(`ExpiredReversibleEdges`), `WaveReached` order, idempotent, all other variables pinned —
+with the licence swapped to `DoubleSignProof` and gated on a new per-config switch
+`FinishFrozenWaveOn` (FALSE by default, flipped via `<- SwitchOn` like the `ByzRef*On`
+switches), **plus one guard beyond the ticket sketch, recorded as a deviation**: an explicit
+wave-started conjunct (`∃u : recov[u]`). The sketch assumed `WaveReached` alone requires an
+upstream reversal, but its base case (`RIdx = 2`) holds unconditionally — without the guard
+the pair would license *starting* a fresh unwind of an unharmed lift from `{A,B}`. The guard
+pins the licence to **finish**, never start (and keeps § 13.4892 finding 1 — the harmless
+one-step double-sign — intact below).
+
+**The healed claim is "no dead end", not "no short state" — a second recorded deviation.**
+The ticket sketched the fix invariant as the bare negation of `ProbeNoFrozenShort`'s
+witnessed state, but that state is still **reachable** with the fix on — the switch removes
+no guard, so the recorded 50-state § 13.4892 witness replays verbatim; the fix adds a way
+*out*, it does not remove the state, and TLC checks invariants at every state. What the fix
+actually buys, and what is checked, is that a frozen wave is never a dead end, in two layers:
+`FrozenWaveHealed` (the strong, mid-wave form: pair signed ∧ a wave started ∧ a reversible
+tally unreversed ⇒ some honest party's `FinishFrozenWave` is `ENABLED` — its antecedent is
+depth-~4 shallow, so the bounded BFS leg exercises it and the `ENABLED` consequent
+massively) and `FrozenShortHealed` (the ticket's exact theft-state shape, pair + all-commit +
+honest non-payee short ⇒ exit enabled; it follows from the strong form, since a short honest
+intermediary *means* its upstream tally is reversed and its give-side tally is not — named
+separately so the theft state itself carries a verdict). Permanence was the theft; with the
+exit always enabled, the shortfall is transient and the completed unwind is the walk-away
+default.
+
+All runs TLC 2026.12.03, 4 workers, `-fpmem 0.5`, local-disk `-metadir` under `/var/tmp/tlc`
+(deleted after recording); "bounded" is a BFS chunk stopped on a timer (duration noted) with
+the frontier depth noted, "sim" a `-simulate` sweep (depth 80 unless noted). **NO VIOLATION
+anywhere except the deliberate witness, recorded as expected.**
+
+| Config | Shape | Outcome | Run stats |
+|---|---|---|---|
+| `PayeeRefereeFrozenFix` | both byz switches **and** `FinishFrozenWaveOn`, `Byzantine = {R}` — the theft geometry with the fix armed | **no violation**: `TypeInvariantPR`, `FrozenWaveHealed`, `FrozenShortHealed`, `ColludePayerBal`, `SettledNoHonestShortPR`, `FullUnwindEvenPR`, `RecoStaysExpiredReversible`, `RefSignsNothing`, `GeometryInvPR`, `WaveOrderedPR`, `Atomicity`, `EdgeAtomicity`, `VoidSafety`; PROPERTIES `RecoveryStable`, `CommitStable`, `MonotonePR` (`ReceiptNoReversal` / `RecovOnlyByExpired` deliberately absent — completion attaches **under** a standing receipt: that is the fix; the BothOrder precedent) | bounded 8 min (78.9 M gen / 15.5 M distinct, depth 15) + sim 4 min (10.2 M / 53.3 k traces) |
+| `scratch-PayeeRefereeWaveCompletionProbe` | `ProbeNoWaveCompletion` (action property), deliberately FALSE | **VIOLATED** — the completion witness: the violating **step** attaches the reversal on `{C,D}` (the recorded theft's frozen front) with the receipt already standing, a step only `FinishFrozenWave` can take (`AttachExpired` dies with the receipt) — the trace is bogus expired → wave `{A,B}`, `{B,C}` → late receipt (`ByzRefBoth`) → `FinishFrozenWave(C)`, depth 6; its pre-state is a concrete `FrozenWaveHealed` antecedent state | BFS, 28.8 k gen / 8.6 k distinct, 1 s |
+| `scratch-PayeeRefereeFrozenFixShortProbe` | `ProbeNoFrozenShort` re-run under the fix constants, deliberately FALSE in principle | **no violation in ~2.2 M sim traces — the suppression note below**; reachability of the frozen-short state under the fix stands on the recorded § 13.4892 witness + the transition-superset argument (a long run is expected to violate eventually — human/CI budget) | sim, three legs (depths 80/80/60), ~360 M states / ~2.2 M traces, 22 min total |
+| `scratch-PayeeRefereeFrozenFixBothIntact` | `ByzRefBothOn` + `FinishFrozenWaveOn` (pair lands in one step, no expired-first window) | **no violation**, with `ProbeNoExpiredReversal` held **positively** — the pair alone, with no started wave, completes nothing (the wave-started guard): finding 1's verdict (`PayeeNeverShortOnGoodLift`, `ReceiptBranchPaid` — commit stands, everyone paid) reproduced with the fix present and armed | bounded 6 min (52.4 M / 11.1 M, depth 14) + sim 2 min (3.3 M / 15.9 k traces) |
+| `scratch-PayeeRefereeFrozenFixHonest` | the honest `PayeeReferee.cfg` constants with `FinishFrozenWaveOn` armed | **no violation** of the full honest holding set, with `ProbeNoWaveCompletion` held **positively** as a PROPERTY — the licence is dead code in every honest world (`ReceiptBlocksExpired` makes `DoubleSignProof` unreachable) | bounded 6 min (52.0 M / 11.2 M, depth 14) + sim 2 min (3.5 M / 19.3 k traces) |
+| switch-off regressions | all seven pre-existing cfgs re-run with the new action present, its switch FALSE: `PayeeReferee`, `PayeeRefereeAbuse`, `PayeeRefereeBoth`, `PayeeRefereeColludePayer`, `PayeeRefereeSilent`, `scratch-PayeeRefereeBothOrder`, `scratch-PayeeRefereePinned` | **no violation** in any — each cfg's § 13.4891/13.4892 invariant set is unchanged and holds (BFS chunk boundaries differ run to run, as always) | bounded 3–4 min each: 31.0 M/6.9 M d14; 32.7 M/7.0 M d14; 33.3 M/7.3 M d14; 44.9 M/9.3 M d14; 22.3 M/5.2 M d14; 23.7 M/4.9 M d13; 39.1 M/8.2 M d15 |
+
+**The healed theft, and the licence-not-obligation reading.** With the fix armed in the
+theft geometry, the quiescent outcomes are exactly the study's standard set: the receipt
+branch pays everyone, the expired branch unwinds everyone to 0, and the *frozen* branch is
+no longer an outcome at all — any party at the frozen front may finish the wave
+(`FrozenWaveHealed`), and the completed unwind is pinned at walk-away (`FullUnwindEvenPR`,
+`ColludePayerBal`: payer 0, payee 0, intermediaries even — the coalition nets 0, not +1).
+The licence is a **may**, never a must: no invariant forces completion (a frozen-short
+state is legal while it lasts; only its *permanence* is gone), and the wave-started guard
+means a pair with no wave licenses nothing — § 13.4892 finding 1 (the one-step double-sign
+harms nobody, so there is nothing to finish) is re-verified with the fix armed
+(`FrozenFixBothIntact`). Order-independence collapses to one real case: the wave requires
+`TimekeeperReverses`, so an expired always precedes any wave — "receipt first" exists only
+as the one-step pair, which the wave-started guard keeps inert.
+
+**The suppression note (recorded, and itself evidence the fix acts).** Random simulation of
+the fix cfg produced **zero** frozen-short states in ~2.2 M traces, where the identical
+geometry without the fix switch yields one per ~2–3 k traces (re-confirmed in 4 s during
+this work): once the late receipt lands mid-wave, the walk keeps picking the newly-enabled
+completion action and unfreezes before the commits finish — the healing out-competes the
+freeze by orders of magnitude even under *uniformly random* scheduling, never mind a party
+that is actually short and motivated. The cost is honesty about `FrozenShortHealed`'s
+vacuity: in the recorded runs its deep antecedent is never visited, so its green rides on
+the strong form (`FrozenWaveHealed`, exercised massively in BFS) plus the implication
+argument above.
+
+**Bearing, by id.** **C2** — restored for the referee + payee coalition, *because* the
+evidence is self-proving and attributable: the honest completer holds the
+receipt+expired pair and can show exactly why it finished the wave (the § 13.48951 ranking's
+strongest rank — proof of double-signing — doing its job; the one C2 break in the
+candidate-2 study is closed). **C4/C5** — containment holds again for every coalition: the
+loss lands on the payee that chose the referee, never on an intermediary. **C6** — the
+third-party power is re-priced: the referee's worst *coalition* act now nets the coalition
+0 (was +1), and its worst solo act still only forfeits its chooser's payment (§ 13.4892
+finding 2, unchanged). **C9** — the pair is evidence usable by *anyone* holding it, not
+just the victim; what it licenses is bounded (finish, never start — the wave-started
+guard). **C12** — unchanged: the payee's defence against its own referee remains "get the
+receipt *and* deliver only after it". Caveat carried over from § 13.4891: both facts are
+god's-eye; a delivery-schedule treatment (who holds the pair when, forged or withheld
+copies) needs the signature layer first — flagged at `DoubleSignProof` in the module.
 
 ## Notes for extension
 
