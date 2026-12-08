@@ -274,6 +274,20 @@ of freedom the 13.41 voting-rules sweep uses to exhibit a rule that fails `Atomi
     signed no receipt); expired-without-receipt licenses the full-route unwind and the
     payee forfeits (see § Findings → *13.4891 payee decides + referee timekeeper*).
 
+  The 13.4895 **silence module** (`Silence.tla`, `EXTENDS Recovery`) models the
+  timeout-and-recover rule for a lift that goes silent: a three-kind append-only per-tally
+  chit `ledger` (`orig` / `reverse` / `reassert` — the `RecoveryDoubleReverse` shape, kind
+  set widened), a **local, per-tally timeout licence** (`AttachTimeout`: the giver of a
+  still-unratified tally, past its own deadline, attaches the reversing chit — no referee,
+  no offender boundary; the repair boundary is *emergent*), re-assertion on late commit
+  (`FinalizeS`/`RefinalizeS` append `reassert` when a commit lands on a reversed tally —
+  commit outranks timeout), and the ledger-derived value layer
+  (`RuleEffectS`/`BalS`/`ConvergesS`).  Configs (see § Findings → *13.4895 silence*):
+  - `SilenceConverge` — payee-decides base (`Voters = {D}`, 1/1), clock live
+    (`Expire 1 < TimeLimit 2`): convergence + progress, the foundation verdicts.
+  - `SilenceConvergeMajority` — the same holding set under strict majority
+    (`Voters = {A,B,C}`, 2/2): the verdicts are voter-basis-independent.
+
   Each breadth config also defines `Probe*` operators: deliberately FALSE "invariants" whose
   violation trace, checked from a scratch `.cfg` in `-simulate` mode, *witnesses* that an
   outcome is really reachable (vacuity check — a config in which nothing settles would pass
@@ -3582,6 +3596,125 @@ paired with the commit timeline. **R24** — unchanged: no byzantine action adds
 answer: silence costs evidence (and H1 capacity — *reasoning*), never chit-layer value.
 **H1** — every capacity/goods claim above is *reasoning*; the chit layer stays clean in
 every recorded run.
+
+### 13.48951 silence — timeout-and-recover: convergence and progress
+
+The foundation of the silence-recovery study (plan 13.4895). When a party in the middle of
+a lift stops answering, ratification cannot propagate and parties upstream are left holding
+pending chits that reserve capacity forever. The candidate rule: past its own deadline, a
+party may attach a **timeout-reversal chit** to a pending tally where it gives value (the
+**H1** unreserve), the wave running payer→silence; if contact returns and the valid commit
+set finally arrives, it ratifies a **re-asserting chit** — value moves after all. Chits are
+append-only and **evidence-ranked**: a commit ratification outranks a timeout, so a timeout
+never reverses a ratified chit, and a late commit un-does a timeout's value effect (the
+exact opposite of `RecoveryDoubleReverse`'s pure-recovery rule, whose ledger `NOTE:` pointed
+here). This section checks the two promises every harder question rests on — **convergence**
+(everyone agrees once reconnected, whatever order the evidence arrived in) and **progress**
+(a stalled honest party can act without a trusted clock) — under both study voter bases.
+Abuse, who-is-short enumeration, capacity/overlift accounting and the frozen-wave repair
+are the sibling tickets (§ scope notes below).
+
+**Mechanism** (`Silence.tla` EXTENDS `Recovery`; module-list entry above). One new
+variable, the three-kind per-tally ledger
+(`[TallyEdges → Seq([kind: {"orig","reverse","reassert"}, by: Nodes])]`, append-only;
+`recov` stays alongside as the reverse-chit digest, `LedgerRecovConsistentS` pins the
+correspondence). `AttachTimeout(n)` is the new action: **local, per-tally licence** — the
+giver, past `now >= Expire`, on a tally with `edge # "commit"`, in `WaveReached` order —
+no referee, no global `XStar` boundary; the repair boundary is **emergent** (tallies
+ratified before their timeout stand; tallies that timed out first are reversed).
+`FinalizeS`/`RefinalizeS` append `orig` (commit with no reverse present) or `reassert`
+(commit onto a reversed tally). The value function is the ranking:
+`RuleEffectS(e) == HasOrigS(e) ∨ HasReassertS(e)` — value moves iff **any** commit
+ratification is attached, a reverse chit is **value-inert** (its payoff is the H1 capacity
+layer, deliberately not represented here — the overlift sibling's). Every inherited action
+is wrapped `UNCHANGED ledger` (the add-a-variable trap; `scratch-SilencePinned.cfg` is the
+regression). "Silence" needs no constant: a silent party is any Push/Deliver/Tick schedule
+in which it has not acted yet (BFS covers all schedules), and `Crashed`/`down` — kept `{}`
+in both configs — only *disables* actions, adding no reachable chit-layer state. One
+deliberate deviation from the ticket sketch, both tightenings: `Len(ledger[e]) <= 2`
+replaces the sketch's `<= 3` (the reverse lands at most once by `~recov[e]`, and
+orig/reassert together at most once because an edge commits at most once — checked, holds),
+and the double-timeout race is resolved as the single-reverse `~recov[e]` guard (the
+sketch's named simplest option; multiplicity itself was already settled by
+`RecoveryDoubleReverse` — redundant reverse chits move nobody).
+
+All runs TLC 2026.12.03, 4 workers, `-fpmem 0.5`, local-disk `-metadir` under
+`/var/tmp/tlc` (deleted after recording); "bounded" is a BFS chunk stopped on an 8-minute
+timer with the frontier depth noted, "sim" a `-simulate -depth 80` sweep stopped on a
+4-minute timer. **NO VIOLATION anywhere except the deliberate witnesses, each recorded as
+expected.** Holding set (both base cfgs): INVARIANTS `TypeInvariantS` (incl. the
+`Len <= 2` bound), `ConvergesS`, `LedgerCommitConsistentS`, `LedgerRecovConsistentS`,
+`KindOnceS`, `ReassertAfterReverseS`, `SettledNoHonestShortS`, `GeometryInvSC`/`-SM`
+(`ReversibleEdges = {}` — every reverse chit is a timeout chit), `WaveOrderedSC`/`-SM`,
+`Atomicity`, `EdgeAtomicity`, `VoidSafety`; PROPERTIES `RecoveryStable`, `CommitStable`,
+`LedgerAppendOnlyS`.
+
+| Config | Shape | Outcome | Run stats |
+|---|---|---|---|
+| `SilenceConverge` | payee-decides base: `Voters = {D}`, 1/1, commit-wins, `Expire 1 < TimeLimit 2`, everyone honest | **no violation** of the full holding set | bounded (45.8 M gen / 10.0 M distinct, depth 17) + sim (6.6 M / 75.4 k traces) |
+| `SilenceConvergeMajority` | strict-majority base: `Voters = {A,B,C}`, 2/2, same clock | **no violation** of the same holding set — the verdicts are voter-basis-independent | bounded (42.9 M / 10.5 M, depth 15) + sim (6.2 M / 52.8 k traces) |
+| `scratch-SilenceTimeoutProbe` | `ProbeNoTimeout`, deliberately FALSE | **VIOLATED** — **the progress witness** (R30/H1): 4-state trace `Promise(B)` → `Tick` → `AttachTimeout(A)` — a reverse chit attaches with **no vote, no finalisation, no referee** in the trace | BFS, 147 gen / 96 distinct, <1 s |
+| `scratch-SilenceWaveProbe` | `ProbeNoTimeoutWave`, deliberately FALSE | **VIOLATED** — the wave moves a hop with *nobody else acting at all*: `Tick` → `AttachTimeout(A)` → `AttachTimeout(B)` (B, made whole on `{A,B}`, frees its own give on `{B,C}`) | BFS, 794 gen / 405 distinct, <1 s |
+| `scratch-SilenceReassertProbe` | `ProbeNoReassert`, deliberately FALSE | **VIOLATED** — a commit set lands on an already timed-out tally and value moves after all; shortest witness at depth 17 | BFS 44.7 M / 9.6 M, depth 17, 3 min 21 s; also `-simulate` at 2.9 k states / 33 traces, 1 s |
+| `scratch-SilenceRankingProbe` | `ProbeCommitLosesToTimeout` (the naive "timeout wins" semantics — `RecoveryDoubleReverse`'s own `RuleEffect` — agrees with the rule), deliberately FALSE | **VIOLATED** — 32-state witness ends with `{A,B}` ledger `⟨reverse by A, reassert by A⟩`, edge committed: timeout-wins would zero the value the commit set ratified — **the ranking is load-bearing** | `-simulate` at 3.0 k states / 35 traces, 1 s |
+| `scratch-SilenceMajorityReassertProbe` | `ProbeNoReassert` under the majority basis | **VIOLATED** — the reassert (and its prerequisite timeout chit) is reachable under the majority basis too, so that config's green is non-vacuous on its own basis | `-simulate` at 35.3 k states / 310 traces, 2 s |
+| `scratch-SilencePinned` | add-a-variable regression: `RecoveryEnabled = FALSE` (both attaches dead) | **all HOLD** — `ProbeNoTimeout` positively (recov/ledger never gain a reverse), `TypeInvariantS` + both consistency invariants (`FinalizeS` still appends `orig`, only on real commit transitions), `KindOnceS`; PROPERTIES `RecoveryStable`, `LedgerAppendOnlyS` — every wrapped base action pins `recov` **and** `ledger` | bounded (83.9 M / 18.1 M, depth 19) |
+
+**Convergence (R22/R27/R31) — green.** `ConvergesS` holds in every reachable state of both
+bases: the net derived from the full chit ledger equals the net read straight off
+"a commit set ratified this tally", so **no reverse chit and no evidence order ever changes
+a tally's value**. This is what makes the rule reconnection-safe: whatever interleaving of
+timeouts, late ratifications and gossip a partition produced, every party that replays the
+(append-only, `LedgerAppendOnlyS`) ledger computes the same net — the R22/R27 "both
+parties agree on the tally once they can talk again" claim at the value layer, and R31's
+append-only discipline checked rather than assumed. The structure under it is pinned
+separately: each kind lands at most once per tally (`KindOnceS` — orig and reassert
+mutually exclusive), a reassert always sits after its reverse (`ReassertAfterReverseS`),
+reversals are never removed (`RecoveryStable`), and the ranking being *load-bearing* — not
+a no-op — is the `scratch-SilenceRankingProbe` witness: on the reasserted tally the
+timeout-wins reading and this rule genuinely diverge. That witness state is the **same**
+reverse-then-commit state `RecoveryDoubleReverse`'s `ProbeNoLateOrig` pinned, with the
+opposite value verdict — the two modules agree on the reachable *state* and differ only in
+`RuleEffect`, which is exactly the design choice the capstone ticket must weigh.
+
+**Progress (R30/H1) — green, and clock-free.** The `scratch-SilenceTimeoutProbe` witness
+is the R30 statement made concrete: an honest payer-side giver, past its own deadline,
+frees its reserved credit by itself — the 4-state trace contains **no voter, referee or
+partner action** (and the wave probe's trace none at all beyond the two givers). No
+trusted clock is needed: `Expire` is each party's *own* deadline under the model's
+bounded-skew abstraction (**C11** — the global `now` plus nondeterministic action timing;
+`Vote` is deliberately not clock-guarded, so a late commit can always race a timeout, and
+both orders are reachable and checked). The guard set is the whole licence: giver-only,
+unratified tally, wave order — nothing a silent counterparty must sign.
+
+**What a party can and cannot do, keyed to C9/C13 (argument, grounded in the runs).** With
+a valid commit set in hand, any holder ratifies — `FinalizeS`/`RefinalizeS` write the edge
+and the `orig`/`reassert` entry no matter who delivered the set (R25/R26 carried over), so
+the payee side's power is exactly "present the proof". *Without* one, a party can only
+wait or time out: no action manufactures value (a reverse chit on a never-ratified tally
+leaves every contribution 0 — the timeout-only ending is reachable and value-silent), and
+a timed-out lift is never *known* finished — the reassert witness is precisely a lift that
+"died" and then completed, so the model shows **C9's** limit honestly: a timeout frees
+capacity (H1), it does not certify death, and the lift can still ratify later (**C13**'s
+"cast votes may still decide" face). What is *never certain* after a timeout — and who
+ends short when one side of a node ratifies while the other stays silent — is enumerated
+by the containment sibling; no guard here forces both sides of a node to settle together
+(checked by construction: `SettledNoHonestShortS` conditions on the fully-committed
+quiescent state only, and reads the ledger-derived `BalS`, since Recovery's inherited
+`Bal` digest — "commit and not reversed" — is reachably wrong here *by the rule's own
+intent* on a reasserted tally).
+
+**Scope notes (the siblings).** Deliberately not asked here: who is short in the mixed
+endings and what stays uncertain (`tallynet-formal-silence-containment`); the capacity
+freed by a reversal being re-used and then re-claimed by a reassert — the **overlift**
+bound over `Bound` (`tallynet-formal-silence-overlift`, which owns the H1 capacity layer
+this module leaves unrepresented); a wave frozen mid-route by returning evidence
+(`tallynet-formal-silence-frozen-wave`, seeded by § 13.4892's frozen-wave theft finding);
+and the cross-rule side-by-side with pure recovery and the timekeeper
+(`tallynet-formal-silence-recovery`, the capstone — including how the equivocation licence
+and the timeout licence should rank against each other, flagged in `Silence.tla` at
+`AttachRecoveryS`: under this module's ranking an equivocation reversal of a ratified chit
+would be value-inert, which is faithful to *this* rule and an open question for that one).
 
 ## Notes for extension
 
