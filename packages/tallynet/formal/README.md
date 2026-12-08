@@ -3653,7 +3653,7 @@ expected.** Holding set (both base cfgs): INVARIANTS `TypeInvariantS` (incl. the
 |---|---|---|---|
 | `SilenceConverge` | payee-decides base: `Voters = {D}`, 1/1, commit-wins, `Expire 1 < TimeLimit 2`, everyone honest | **no violation** of the full holding set | bounded (45.8 M gen / 10.0 M distinct, depth 17) + sim (6.6 M / 75.4 k traces) |
 | `SilenceConvergeMajority` | strict-majority base: `Voters = {A,B,C}`, 2/2, same clock | **no violation** of the same holding set — the verdicts are voter-basis-independent | bounded (42.9 M / 10.5 M, depth 15) + sim (6.2 M / 52.8 k traces) |
-| `scratch-SilenceTimeoutProbe` | `ProbeNoTimeout`, deliberately FALSE | **VIOLATED** — **the progress witness** (R30/H1): 4-state trace `Promise(B)` → `Tick` → `AttachTimeout(A)` — a reverse chit attaches with **no vote, no finalisation, no referee** in the trace | BFS, 147 gen / 96 distinct, <1 s |
+| `scratch-SilenceTimeoutProbe` | `ProbeNoTimeout`, deliberately FALSE | **VIOLATED** — **the progress witness** (R30/H1): minimal 3-state trace `Tick` → `AttachTimeout(A)` — a reverse chit attaches with **no promise, vote, finalisation or referee** in the trace (every `held` set still empty). Parallel BFS may surface an equivalent longer trace (e.g. with an incidental `Promise(B)`), but the minimal witness needs only the Tick past `Expire`. | BFS, ~160 gen / ~105 distinct, <1 s |
 | `scratch-SilenceWaveProbe` | `ProbeNoTimeoutWave`, deliberately FALSE | **VIOLATED** — the wave moves a hop with *nobody else acting at all*: `Tick` → `AttachTimeout(A)` → `AttachTimeout(B)` (B, made whole on `{A,B}`, frees its own give on `{B,C}`) | BFS, 794 gen / 405 distinct, <1 s |
 | `scratch-SilenceReassertProbe` | `ProbeNoReassert`, deliberately FALSE | **VIOLATED** — a commit set lands on an already timed-out tally and value moves after all; shortest witness at depth 17 | BFS 44.7 M / 9.6 M, depth 17, 3 min 21 s; also `-simulate` at 2.9 k states / 33 traces, 1 s |
 | `scratch-SilenceRankingProbe` | `ProbeCommitLosesToTimeout` (the naive "timeout wins" semantics — `RecoveryDoubleReverse`'s own `RuleEffect` — agrees with the rule), deliberately FALSE | **VIOLATED** — 32-state witness ends with `{A,B}` ledger `⟨reverse by A, reassert by A⟩`, edge committed: timeout-wins would zero the value the commit set ratified — **the ranking is load-bearing** | `-simulate` at 3.0 k states / 35 traces, 1 s |
@@ -3679,8 +3679,9 @@ opposite value verdict — the two modules agree on the reachable *state* and di
 
 **Progress (R30/H1) — green, and clock-free.** The `scratch-SilenceTimeoutProbe` witness
 is the R30 statement made concrete: an honest payer-side giver, past its own deadline,
-frees its reserved credit by itself — the 4-state trace contains **no voter, referee or
-partner action** (and the wave probe's trace none at all beyond the two givers). No
+frees its reserved credit by itself — the minimal 3-state trace contains **no promise,
+voter, referee or partner action** (and the wave probe's trace none at all beyond the two
+givers). No
 trusted clock is needed: `Expire` is each party's *own* deadline under the model's
 bounded-skew abstraction (**C11** — the global `now` plus nondeterministic action timing;
 `Vote` is deliberately not clock-guarded, so a late commit can always race a timeout, and

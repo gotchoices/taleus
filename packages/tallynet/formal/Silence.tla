@@ -178,7 +178,20 @@ BalCP(n) == SumContribCP(n, { e \in TallyEdges : n \in e })
    twice independently).  ~recov[e] keeps the reversal single; WaveReached
    (Recovery's, unchanged) gates the payer -> silence wave order.  Unlike
    AttachRecovery, only the GIVER attaches: the reversal is the giver
-   freeing its own reserved credit. *)
+   freeing its own reserved credit.
+
+   NOTE: the guard set does NOT require a promise (or any held set) on the
+   tally — AttachTimeout fires even when held[n] = {} and no lift was ever
+   proposed on e (the vacuity probes witness exactly this: the reverse chit
+   attaches with every held set empty).  Value-inert here (Contribution and
+   RuleEffectS are 0 on a tally with no ratification either way, so
+   convergence/progress are unaffected), so it is deliberately left
+   unguarded in this module.  But the overlift/capacity sibling
+   (tallynet-formal-silence-overlift) models the H1 RESERVED capacity a
+   promise sets aside: there, "freeing reserved credit" on a tally that
+   reserved none is meaningless, so that module must add a promise/pending
+   guard (e.g. held carries n's promise face on e) before AttachTimeout's
+   capacity effect is sound. *)
 AttachTimeout(n) ==
     /\ RecoveryEnabled
     /\ n \in Honest
