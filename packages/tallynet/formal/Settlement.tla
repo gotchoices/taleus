@@ -31,7 +31,11 @@
 (* when its NC is also seen, and void is PROVISIONAL — see Refinalize);    *)
 (* "voidwins" is ClassifyVoidWins (13.487's MIRROR of commit-wins, built   *)
 (* for comparison only: void checked first, permanent; commit provisional  *)
-(* — see RefinalizeVoid).                                                  *)
+(* — see RefinalizeVoid).  A FIFTH candidate, "recovery" (13.488), is NOT  *)
+(* a classifier arm: it is commit-wins plus an append-only recovery-chit   *)
+(* layer, modelled additively in Recovery.tla (which EXTENDS this module   *)
+(* and adds the one variable recov); recovery configs set RefusalRule =    *)
+(* "commitwins".                                                           *)
 (* Containment (the ContainN5 configs) and voter-rule                      *)
 (* sweeps are checked configurations; liveness under fairness is LiveSpec  *)
 (* and the Live* configs (PROPERTY Resolves; see the liveness section).    *)
@@ -439,7 +443,10 @@ Finalize(n) ==
    fires.  The edge update flips n's incident non-commit edges (pending OR
    void) to commit and leaves an already-committed edge alone: "commit wins"
    at the shared tally record too — either partner may present the proof,
-   and a racing commit already on the record is never re-written. *)
+   and a racing commit already on the record is never re-written.
+   The recovery candidate (13.488, Recovery.tla) builds on this rule
+   unchanged: its reversals live in a separate append-only recov layer
+   over the VALUE of a committed chit, never in decision/edge. *)
 Refinalize(n) ==
     /\ RefusalRule = "commitwins"
     /\ n \in Honest

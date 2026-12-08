@@ -234,6 +234,19 @@ of freedom the 13.41 voting-rules sweep uses to exhibit a rule that fails `Atomi
   - `CommitWinsVoteEquiv` — reused from 13.486 with two added cost-of-flip probes
     (`ProbeNoByzPivotFlip` — the withheld-`C` late-reveal witness; `ProbeNoCommitOverNP`).
 
+  The 13.488 **recovery module** (`Recovery.tla`, `EXTENDS Settlement`) adds the fourth
+  settlement candidate as a *layer*, not a classifier arm: commit-wins chits plus an
+  append-only recovery chit (one new variable, `recov`; every inherited action wrapped
+  with `UNCHANGED recov`) that lets a holder with proof of equivocation reverse the value
+  of the tallies on the **payer's side of the equivocator**, payer-first, stopping at the
+  cheater. Derived value layer (`Giver`/`Receiver`/`Bal`/`Intended`), proof knob
+  (`RecoveryProof`), positional reversible set (`XStar`/`ReversibleEdges`/`WaveReached`),
+  and `RSpec` over `varsR`. One config so far (see § Findings → *13.488 recovery*):
+  - `RecoveryVoteEquiv` — linear lift `⟨A,B,C,D⟩`, one equivocating intermediary `C`:
+    `SettledNoHonestShort` (nobody honest ends short once the wave has run) and
+    `XBearsAmount` (the cheater bears the amount) hold (bounded BFS + simulation), with
+    geometry/wave-order guards and three vacuity probes (`scratch-*.cfg`, kept in-tree).
+
   Each breadth config also defines `Probe*` operators: deliberately FALSE "invariants" whose
   violation trace, checked from a scratch `.cfg` in `-simulate` mode, *witnesses* that an
   outcome is really reachable (vacuity check — a config in which nothing settles would pass
@@ -2279,6 +2292,133 @@ one direction (void→commit under commit-wins, commit→void under the mirror),
 **R25/R26** — the mechanism doing the healing: the self-proving block binds both of a holder's
 tallies whenever it arrives. **R27–R29** — the delivery tiers that decide who the proof reaches,
 hence who the residue is. The model tests and reports; `docs/lift-model.md` is not edited.
+
+### 13.488 recovery — the offender's position decides
+
+The fourth settlement candidate: **commit-wins at the chit layer plus an append-only
+recovery chit**. A lift chit is good the moment a valid commit set attaches (no recovery
+window); the ledger on a tally is append-only; and a holder with **proof of equivocation**
+(some voter signed both `C` and `NC`) may attach a recovery chit that *reverses the value*
+of the original — without its partner's signature — on the tallies that lie on the
+**payer's side of the equivocator**, in a wave that starts at the payer and stops at the
+cheater. Modelled additively in `Recovery.tla` (`EXTENDS Settlement`, one new variable
+`recov : [TallyEdges → BOOLEAN]`, monotone `FALSE → TRUE`; every inherited action wrapped
+with `UNCHANGED recov`); the base chit rule is `RefusalRule = "commitwins"` — recovery is
+the extra `recov` layer, **not** a fifth `Classify` arm. (Recorded choice: the alternative
+base is `"corrected"`, and whether the equivocator's own `C` should count toward the chit
+it later proves false is revisited with the proof-strength sweep in the abuse/write-up
+tickets.) The value layer is derived, not stored: on polyline `p` the giver of edge
+`{p[i], p[i+1]}` is `p[i]`; `Bal(n)` sums ±1 per incident tally whose chit is good
+(`edge = "commit"`) *and* not reversed; `Intended` is −1 payer / +1 payee / 0 else;
+`NoHonestShort == ∀ honest n : Bal(n) ≥ Intended(n)`.
+
+**`NoHonestShort` is deliberately checked as `SettledNoHonestShort == WaveDone ⇒
+NoHonestShort`** (`WaveDone`: every chit good and every reversible tally reversed), not as
+a bare state invariant — three reachable transients break the bare form by design, none of
+them damage: the payee sits at `0 < +1` until its own tally commits (including the clean
+all-void outcome); a party's downstream tally can commit before its upstream one
+(settlement is per-tally); and **mid-wave, the honest giver whose upstream tally was just
+reversed is short until it reverses its own downstream tally** — which is exactly the
+wave-order gate `WaveReached`, and the partial-recovery boundary: a party that stalls
+there (offline or by choice) harms only itself; the payer and payee of this config are
+structurally floored at their intended outcomes (one incident tally each), so no *remote*
+honest party is ever the one left off-balance. The fuller silence analysis is the sibling
+ticket `tallynet-formal-silence-recovery`.
+
+#### RecoveryVoteEquiv — one equivocating intermediary: NO VIOLATION (bounded + simulate), damage lands on X
+
+Linear lift `⟨A, B, C, D⟩` (payer `A`, payee `D`), `Voters = {A, B, C}` (every voter a
+participant), strict majority 2/3, `Byzantine = {C}` with `AllowVoteEquiv = TRUE`,
+deadline quiescent, `RecoveryProof = "equiv-any"`, `RecoveryEnabled = TRUE`. **Geometry
+note (a deviation from the ticket sketch, argued in the module comment):** the equivocator
+is `C` at route position 3, *not* `B` — with `X = B` the payer side holds a single tally,
+so the mandated "wave passed on at least once" witness (`ProbeNoWave`, two tallies
+reversed) could never fire. With `X = C` the payer side is `{A,B}, {B,C}` (two reversible
+tallies — the wave runs and is passed on by the honest intermediary `B`) and the payee
+side is `{C,D}` (never reversible — the wave stops at `X`).
+
+Verdicts (TLC 2026.12.03, 4 workers, 2.7 GB heap, `-fpmem 0.5`, local-disk `-metadir`
+under `/var/tmp/tlc`; **no `ExploreFrontier`** — `AttachRecovery` stays live after every
+decision locks, so "all decided" is not a frontier, the `Refinalize` hazard again):
+
+- **`SettledNoHonestShort` (the headline) and `XBearsAmount` (`WaveDone ⇒ Bal(X) = −1`):
+  NO VIOLATION** — bounded BFS chunk, 62.9 M states generated / 16.7 M distinct, frontier
+  depth 14 when stopped (9.3 min), plus simulation `-depth 80`, 9.9 M states / 47.8 k
+  traces (5 min). Alongside: `TypeInvariantR`, `VoidSafety`, and the three wiring guards
+  `GeometryInv` (`ReversibleEdges` is exactly the payer side once the double vote exists,
+  empty before), `WaveOrdered` (`{B,C}` reversed only after `{A,B}`),
+  `PayeeSideNeverReversed` (`{C,D}` never reversed — the stop at `X`, which a geometry bug
+  would convert into `X` made even and the payee short). Action properties
+  `RecoveryStable` (reversal is append-only) and `CommitStable` (the recov layer never
+  un-commits a decision) hold over the same runs.
+- **Non-vacuity — all three probes VIOLATED in under a second each** (scratch
+  `scratch-Probe*.cfg` under `RSpec`/`-simulate`): `ProbeNoRecovery` (a recovery chit
+  really attaches; 5.1 k states), `ProbeNoWave` (two tallies reversed — the wave moved;
+  2.3 k states), `ProbeNoFullRecovery` (the full headline state — equivocation produced,
+  every chit good, wave fully run — is reached; 3.6 k states). The green verdicts above
+  are conditioned on exactly that antecedent, so without these witnesses they would be
+  vacuous.
+- **The add-a-variable pin check: recov is pinned by every inherited action** — with
+  `RecoveryEnabled = FALSE` (`scratch-RecoveryPinned.cfg`), `ProbeNoRecovery` **HOLDS**
+  (recov never moves) and `RecoveryStable` holds: BFS chunk 68.2 M generated / 17.9 M
+  distinct, frontier depth 13 (4.8 min), plus 31.7 M simulated states / 155 k traces.
+
+The wave, in plain words (the 48-state `ProbeNoFullRecovery` witness): all four parties'
+promises circulate (`C`, byzantine, promise-equivocates to deliver its `P`); `C` signs
+**both** `C` and `NC` vote faces; `B` — holding `C`'s refusal face before the promise set
+completed — refuse-votes `NC`; `A` votes `C`. The commit quorum `{A, C}` forms **with the
+equivocator's `C` pivotal**, every chit goes good (`A`, `B`, `D` lock commit; all three
+tally records read commit — the payee is paid on evidence, R25/R26). Both of `X`'s vote
+faces reach `A`: `A` now *holds proof* that `X` signed both ways, and attaches a recovery
+chit to `{A,B}` — the tally where `A` gave value. The proof and the reversal reach `B`,
+now short on its payer side; `B` attaches the recovery chit to `{B,C}` — the wave passed
+on. It stops there: `{C,D}` is on the payee's side of `X` and is never reversible. Final
+balances: `Bal(A) = 0` (its payment came back), `Bal(B) = 0` (reversed on both sides —
+even), **`Bal(C) = −1` — the equivocator gave value on `{C,D}` and never receives it
+back: X bears the amount**, `Bal(D) = +1` — the payee keeps the payment.
+
+Boundary facts carried by the model's structure and checked guards: a holder with only
+one of `X`'s faces has no proof (`HasProof` reads `held[n]`, so the wave cannot outrun
+delivery); a recovery chit attached before the chit is good is harmless (`Contribution`
+is already 0 for a non-commit edge — the "reviving a dead lift" boundary the abuse ticket
+builds on); a second attach on the same tally is a no-op (`recov` monotone + the
+`¬recov[e]` guard); and `X` itself never attaches here both because its giving tally
+`{C,D}` is not reversible (the protocol claim, checked by `GeometryInv` /
+`PayeeSideNeverReversed`) and because `AttachRecovery` is restricted to honest nodes in
+this ticket — byzantine *use* of recovery chits is `tallynet-formal-recovery-abuse`.
+
+**Additivity regression — Settlement untouched in behaviour** (its only edit is two
+pointer comments): `CommitWinsConverge` **exhaustive with the exact 13.486 counts**
+(13,925 generated / 3,646 distinct / complete depth 17, all properties hold);
+`CorrectedVoteEquiv` and `ContainN5Equiv`: `Atomicity` **still VIOLATED** (`-simulate`,
+seconds); `SettlementRefusalSplit`: `Atomicity` **still VIOLATED at depth 14** (BFS,
+14 s). All four match their recorded verdicts.
+
+**Bearing, by id.** **C4/C5** — `SettledNoHonestShort` is their statement at the value
+layer: once the chits stand and the wave has run, no honest party ends with less than it
+bargained for, and the harm lands on the cheater's own balance (`XBearsAmount`) — on this
+topology even the *transient* short (mid-wave `B`) is the cheat's direct partner. **C8** —
+sharpened beyond commit-wins: the *decision* layer still converges to commit, and the
+*value* layer adds that the committed outcome's damage is repositioned onto `X`; the
+payee-side chits stand (a complete valid commit set prevails — the double vote alone never
+manufactures a chit). **C13** — untouched: recovery adds no new stall (where no proof and
+no commit form, everything pends as before). **R20** — extended above the equivocator
+budget: where corrected splits permanently and commit-wins heals to a late uniform commit
+*at the cheat's chosen time*, recovery lets the payer side claw the late flip's value
+back — the overlift exposure 13.487 flagged is bounded by reversal instead of borne.
+**R24** — the vote-count rule still settles the chit; the recovery chit is licensed by
+*evidence of its violation* (a double vote), not by a new count. **R25** — unchanged and
+load-bearing: the self-proving commit block is what makes the payee-side chits stand.
+**R27** — the proof propagates exactly like any signature set (the wave moves at gossip
+speed, `HasProof` over `held`); who the proof reaches remains the delivery-tier question.
+
+Open here, owned downstream: cycles and multi-equivocator placement
+(`tallynet-formal-recovery-positions`), byzantine recovery abuse — double reversal,
+reviving a dead lift, `X` attaching chits (`tallynet-formal-recovery-abuse`), referee
+equivocators (no route position) and the proof-strength sweep
+(`"equiv-submajority"`/`"void-set"`, defined but unexercised) — and **the side-by-side:
+the recovery column of § 13.487's comparison is left as a stub for the write-up ticket**
+(`tallynet-formal-recovery-referees-writeup`).
 
 ## Notes for extension
 
