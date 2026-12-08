@@ -3267,6 +3267,7 @@ the four vacuity probes, each recorded below as expected.**
 | `scratch-PayeeRefereeExpiredProbe` | `ProbeNoExpired` | deliberately FALSE | **VIOLATED** — an expired really gets signed | 230 gen / 148 distinct, <1 s |
 | `scratch-PayeeRefereeReversalProbe` | `ProbeNoExpiredReversal` | deliberately FALSE | **VIOLATED** — a reversal via expired really happens | 1.6 k gen / 756 distinct, <1 s |
 | `scratch-PayeeRefereeFullUnwindProbe` | `ProbeNoFullExpiredUnwind` | deliberately FALSE | **VIOLATED** — the full expired unwind is reached (the exact antecedent the headline invariants condition on) | `-simulate` at 45.9 k states / 253 traces, 1 s — deep probe states need `-simulate`, the § 13.4881 reproduce note again |
+| `scratch-PayeeRefereeReceiptPaidProbe` | `ProbeNoReceiptPaid` | deliberately FALSE | **VIOLATED** — the receipt branch's paid steady state is reached (receipt signed **and** every chit good — the antecedent `ReceiptBranchPaid` conditions on, the twin ending of the unwind above) | `-simulate` at 12.0 M states / 64.9 k traces (mean trace len 48) — receipt must be signed before the first tick (now = 0), so deep for BFS and narrow for a short sim; needs the longer `-simulate` sweep |
 | `scratch-PayeeRefereePinned` | add-a-variable regression: `RecoveryEnabled = FALSE`, `Expire = 99 > TimeLimit` (expired side quiescent) | `ProbeNoExpired`, `ProbeNoExpiredReversal`, `ReceiptOnlyWithCommit`, `ReceiptBlocksExpired`; PROPERTIES `RecoveryStable`, `MonotonePR` | **all hold** — every wrapped base action pins `recov` **and** the two new booleans (the trap applies twice here) | bounded, 149.8 M gen / 29.7 M distinct, depth 17 |
 
 **The receipt branch, in plain words.** The participants promise; the promises gossip to the
@@ -3276,7 +3277,11 @@ the receipt. From that state `SignExpired` is disabled *forever* (`~receipt`), s
 `TimekeeperReverses` is false forever, no recovery chit can ever attach
 (`ReceiptNoReversal`), and once every tally records the commit, every party holds exactly
 its intention — payer `−1`, payee `+1`, intermediaries and referee `0` (`ReceiptBranchPaid`).
-A commit with a receipt **stands**.
+A commit with a receipt **stands**. That `ReceiptBranchPaid` is not vacuous — the state it
+conditions on (receipt signed **and** every chit good) really is reached — is witnessed by
+`scratch-PayeeRefereeReceiptPaidProbe.cfg` (`ProbeNoReceiptPaid`, VIOLATED under `-simulate`),
+the twin of the unwind's `ProbeNoFullExpiredUnwind` so that **both** endings carry a
+reachability witness, not just the unwind.
 
 **The expired branch, in plain words** (the 46-state `-simulate` witness from
 `scratch-PayeeRefereeFullUnwindProbe.cfg`). The participants promise and gossip; the clock

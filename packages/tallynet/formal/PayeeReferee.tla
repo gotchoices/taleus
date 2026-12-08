@@ -62,8 +62,11 @@
 (* GeometryInvPR, WaveOrderedPR, Atomicity, EdgeAtomicity, VoidSafety;     *)
 (* PROPERTIES RecoveryStable, CommitStable, MonotonePR.  Expected: ALL     *)
 (* HOLD.  Non-vacuity (scratch cfgs, each VIOLATED): ProbeNoReceipt,       *)
-(* ProbeNoExpired, ProbeNoExpiredReversal, ProbeNoFullExpiredUnwind (deep  *)
-(* — needs -simulate, the 13.4881 reproduce note).  Add-a-variable         *)
+(* ProbeNoExpired, ProbeNoExpiredReversal, plus one deep witness per       *)
+(* ending (both need -simulate, the 13.4881 reproduce note):               *)
+(* ProbeNoFullExpiredUnwind (the unwind ending) and ProbeNoReceiptPaid     *)
+(* (the receipt-stands-and-pays ending ReceiptBranchPaid conditions on).   *)
+(* Add-a-variable                                                          *)
 (* regression: scratch-PayeeRefereePinned.cfg (RecoveryEnabled = FALSE,    *)
 (* Expire = 99 > TimeLimit so the referee's expired side is quiescent)     *)
 (* where ProbeNoExpired and ProbeNoExpiredReversal must HOLD — certifying  *)
@@ -349,5 +352,14 @@ ProbeNoReceipt         == ~receipt
 ProbeNoExpired         == ~rexpired
 ProbeNoExpiredReversal == ~(\E e \in TallyEdges : recov[e])
 ProbeNoFullExpiredUnwind == ~(TimekeeperReverses /\ WaveDonePR)
+
+(* The RECEIPT branch's full paid state — the twin of ProbeNoFullExpiredUnwind
+   for the other ending: a receipt is signed AND every chit stands good, the
+   exact antecedent ReceiptBranchPaid conditions on (without this witness that
+   invariant could hold vacuously).  Its VIOLATION is the "receipted commit
+   stands, everyone paid" ending the ticket asks to confirm alongside the
+   unwind.  Deep (needs the full promise->vote->gossip->receipt->finalise
+   prefix within now = 0) — run with -simulate. *)
+ProbeNoReceiptPaid == ~(receipt /\ \A e \in TallyEdges : edge[e] = "commit")
 
 ================================================================================
