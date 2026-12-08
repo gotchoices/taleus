@@ -3070,6 +3070,32 @@ Three qualifications, honestly:
   The model tests and reports; `docs/lift-model.md` is not edited, and adopting any rule
   is the doc owners' call.
 
+#### The companion table — the two "payee decides" candidates (§§ 13.489–13.4892)
+
+The same four questions over the study's final two rules: **payee-decides** (candidate 1,
+§ 13.489 — the payee is the only voter, no clock void) and **payee + referee timekeeper**
+(candidate 2, §§ 13.4891 honest + 13.4892 abuse — the payee still the sole decider, a
+referee that can receipt a commit or expire an un-receipted one, never vote). **No new
+runs**; every cell cites a recorded verdict, same tags as above. Both candidates sit on
+commit-wins + the § 13.488 recovery wave, so the main table's commit-wins column is their
+shared baseline.
+
+| Question | payee-decides (candidate 1) | payee + referee timekeeper (candidate 2) |
+|---|---|---|
+| **Who can be left short for good?** | **No honest party, in every checked case** (`SettledNoHonestShort` et al., bounded + sim, § 13.489): one decider cannot split (no vote ties exist), and a *cheating* payee's equivocation full-unwinds with the cheat itself forfeiting (`XPayeeGetsNothing` — witnessed). The failure mode is not shortness but **stranding**: a silent payee leaves everyone pending forever (witnessed lasso, `LivePayeeSilent`) — no value moves, but no one gets paid either | **The payee, by design** — it forfeits any commit it let expire un-receipted (`FullUnwindEvenPR`, bounded + sim, § 13.4891), and a byzantine referee can force that forfeit on a *cleanly committed* lift (witnessed, § 13.4892 finding 2); **and — the § 13.4892 ordering finding — an honest intermediary at the frozen wave-front under a double-signing referee** (witnessed: expired starts the unwind, a late receipt freezes it mid-route; `Bal(C) = −1` permanently). Every other honest party ends even in every recorded run (`SettledNoHonestShortPR`, bounded + sim) |
+| **How many colluders, and what do they gain** (vs plain walk-away default)? | There is no one to collude *with* at the decision layer — the payee alone decides, and cheating alone costs it its own payment (witnessed, § 13.489). The real lever is **timing**: withhold-then-reveal is commit-wins' overlift exposure (flip witnessed in § 13.487; the capacity damage is H1 — *reasoning*) | Split by coalition: **referee + payer** nets exactly walk-away — the clawed-back payment returns to even, nothing more (`ColludePayerBal`, bounded + sim); **referee + payee** is the study's one theft: expired-then-receipt freezes the wave and **nets the coalition +1 off an honest intermediary** (witnessed, § 13.4892 ordering finding) — the one checked coalition anywhere in §§ 13.488–13.4892 that beats walk-away |
+| **What proof remains after the dust settles?** | Commit-wins' self-proving block, and nothing else: **the payee holds the only commit pen and the only void pen** — silence and passed deadlines prove nothing (C9), so a hung lift leaves *no* evidence of death, ever (argued from the rule's shape; the stuck witness is the lasso) | The commit block **plus the referee's two dated facts**: a receipt makes the commit permanent (`ReceiptNoReversal`, bounded + sim — holds even against a byzantine referee), an expired is *evidence of death* a payer may act on (C9, improved over candidate 1). A bogus-early expired is **self-incriminating** against the commit timeline (the sharp witness, § 13.4892), and a receipt+expired *pair* is self-proving referee byzantine — the evidence-ranking fix it suggests is the silence ticket's (*argued*). Caveat: both facts are modelled god's-eye (the § 13.4891 tripwire) — delivery-schedule questions need the signature layer first |
+| **What still gets stuck?** | **Everything the payee ignores, forever**: every participant of a lift the payee never decides (witnessed lasso + `NothingEverLocks`, bounded) — no deadline vote exists by design, so the stuck set is the rule's standing cost (R31, H1 — *reasoning*) | **Strictly less when the referee answers** (expired ends every hung lift — the honest module's point, § 13.4891); a *silent* referee degrades exactly to candidate 1's stuck set (bounded, § 13.4892 finding 4; decision-layer liveness kernel built, exhaustive run **deferred** — clean 2.97 M-state prefix recorded); and the frozen wave adds one stuck shape of its own: a **permanently half-unwound route** (witnessed) — stuck *with* value displaced, owned by the silence ticket |
+
+The study's plain-English bottom line, recorded as reasoning: candidate 1 is **harmless
+but stranding** — nobody honest is ever short, and nothing ever finishes without the
+payee. Candidate 2 buys liveness and evidence (expired ends hung lifts, receipts make
+commits final) at the price of a new trusted party whose *solo* worst case is priced to
+the payee that chose it — and whose **collusion with that same payee is the study's one
+checked theft** (one unit, one honest intermediary, witnessed). Neither candidate is
+adopted here; the frozen-wave fix direction (treat a receipt+expired pair as byzantine
+proof licensing wave completion) is `tallynet-formal-silence-recovery`'s scope.
+
 ### 13.489 payee decides — the payee is the only voter
 
 Candidate 1 of the "payee decides" study: **the payee is the *only* voter.** Once every
@@ -3377,6 +3403,185 @@ still proves nothing. **C11** — both windows explored under skew/delay; the la
 witness is the skew case landing exactly as designed. **C12** — the only losable value is
 the payee's own payment, lost by its own omission (no receipt); checked as
 `FullUnwindEvenPR`, not just argued.
+
+### 13.4892 payee + referee timekeeper — abuse: the referee's worst is priced, and one coalition can steal
+
+Candidate 2's byzantine half, closing the "payee decides" study. The timekeeper referee
+`R` of § 13.4891 turns **byzantine**: the plan's four cases — double-signing (receipt AND
+expired), a bogus early expired, collusion with the payer, and total silence — plus **one
+ordering finding beyond the plan's sketch**, found by probing what happens when the two
+byzantine signatures land *apart* rather than together: **expired first, receipt later
+freezes a running unwind mid-wave, and an honest intermediary caught at the frozen
+wave-front is left short for good — a genuine theft channel for a referee + payee
+coalition.** That finding is the section's headline; the four planned cases otherwise
+price the referee's worst at or below what § 13.4891 already charged.
+
+**Mechanism** (additive to `PayeeReferee.tla`; the honest config's state graph is
+untouched — regression re-runs below). Definition-override knobs `ByzRefValue == {R}`,
+`SwitchOn == TRUE`, `ByzRefBothOn / ByzRefExpiredOnlyOn == FALSE` let each abuse cfg
+flip `Byzantine` and one switch via `CONSTANT x <- y` (the Nominator precedent), leaving
+every existing cfg's assignments untouched. Two new `PRNext` disjuncts, both gated on
+`Ref ∈ Byzantine` plus their switch, all other variables pinned: `ByzRefBoth` sets
+`receipt` **and** `rexpired` in one step (no guards at all — the blind double-sign), and
+`ByzRefExpiredOnly` sets `rexpired` with **no** deadline guard and **no** `~receipt`
+guard (the bogus early expired). New invariants: `PayeeNeverShortOnGoodLift` (the attack
+invariant — antecedent "every edge committed ∧ not an honest-referee expired", built to
+**fail** under the attack) and `ColludePayerBal` (`WaveDonePR ⇒ Bal(Payer) = 0 ∧
+Bal(Payee) = 0` — the § 13.4882 `ColludePinned` shape for the referee + payer coalition).
+New probes: `ProbeNoLateReceipt`, `ProbeNoFrozenShort` (receipt ∧ rexpired ∧ all edges
+committed ∧ an honest non-payee short — the ordering finding's witness), and
+`ProbeNoEarlyExpiredForfeit` (the payee's tally committed **and** reversed at
+`now < Expire` — a state no honest referee can produce, see finding 2).
+
+All runs TLC 2026.12.03, 4 workers, `-fpmem 0.5`, local-disk `-metadir` under
+`/var/tmp/tlc` (deleted after recording); "bounded" is a BFS chunk stopped on an 8-minute
+timer with the frontier depth noted, "sim" a `-simulate -depth 80` sweep stopped on a
+4-minute timer. **NO VIOLATION anywhere except the deliberate witnesses, each recorded
+as expected.**
+
+| Config | Shape | Outcome | Run stats |
+|---|---|---|---|
+| `PayeeRefereeAbuse` | `Byzantine = {R}`, `ByzRefExpiredOnlyOn` — bogus expired at will | **no violation** of the holding set: `TypeInvariantPR`, `SettledNoHonestShortPR`, `FullUnwindEvenPR`, `ReceiptNoReversal`, `RecoStaysExpiredReversible`, `RecovOnlyByExpired`, `ReceiptBlocksExpired`, `ReceiptOnlyWithCommit`, `RefSignsNothing`, `GeometryInvPR`, `WaveOrderedPR`, `Atomicity`, `EdgeAtomicity`, `VoidSafety`; PROPERTIES `RecoveryStable`, `CommitStable`, `MonotonePR` — the attack's damage stays inside § 13.4891's containment claims | bounded (78.3 M gen / 16.0 M distinct, depth 15) + sim (11.2 M / 55.8 k traces) |
+| `scratch-PayeeRefereeAttackProbe` | `PayeeNeverShortOnGoodLift`, deliberately FALSE under the attack | **VIOLATED** — the attack witness: a cleanly committed lift unwinds on a bogus expired and the payee forfeits (57-state trace, below) | `-simulate -depth 80` at 155.5 k states, ~2 s |
+| `scratch-PayeeRefereeEarlyForfeitProbe` | `ProbeNoEarlyExpiredForfeit`, deliberately FALSE | **VIOLATED** — the **sharp** witness: committed + reversed with the deadline not yet passed, all 25 states at `now = 0` — unreachable by any honest referee | `-simulate -depth 30` at 1.35 M states / 23.6 k traces, 5 s |
+| `PayeeRefereeBoth` | `Byzantine = {R}`, `ByzRefBothOn` — blind double-sign | **no violation** incl. `PayeeNeverShortOnGoodLift`, `ReceiptBranchPaid`, `ReceiptNoReversal`, and `ProbeNoExpiredReversal` held **positively** — the double-sign licenses nothing (`ReceiptOnlyWithCommit` deliberately excluded: a byzantine receipt is blind by construction — *argued*, not run; a receipt only ever protects the payee) | bounded (77.8 M / 16.5 M, depth 15) + sim (10.7 M / 52.7 k traces) |
+| `scratch-PayeeRefereeBothProbe` | `ReceiptBlocksExpired`, deliberately FALSE | **VIOLATED** — the both-signed state really exists, at depth 2 via `ByzRefBoth` (it was § 13.4891's honest guarantee; here it is the byzantine marker) | BFS, 27 gen / 24 distinct, <1 s |
+| `scratch-PayeeRefereeBothPaidProbe` | `ProbeNoReceiptPaid`, deliberately FALSE | **VIOLATED** — blind both-sign from init, then the lift commits and **everyone is paid** (A −1, D +1, rest 0): double-signing at once harms nobody | `-simulate -depth 80` at 10.2 k states / 54 traces, 1 s (54-state trace) |
+| `PayeeRefereeColludePayer` | `Byzantine = {R}`, `ByzRefExpiredOnlyOn`, read as referee acting *for* the payer | **no violation**: `ColludePayerBal` + the full holding set — the coalition is pinned at walk-away (below) | bounded (104.5 M / 21.2 M, depth 15) + sim (22.6 M / 112.2 k traces) |
+| `PayeeRefereeSilent` | `Byzantine = {R}`, both switches off — the referee signs **nothing** | **no violation**, and `ProbeNoReceipt` / `ProbeNoExpired` / `ProbeNoExpiredReversal` held **positively**: a silent referee signs nothing and reverses nothing; `PayeeNeverShortOnGoodLift` holds — the chit layer degrades exactly to candidate 1 | bounded (76.7 M / 16.9 M, depth 15) + sim (11.3 M / 64.4 k traces) |
+| `scratch-PayeeRefereeBothOrder` | **both** switches on (expired may land first, receipt later); holding set incl. `RecoveryStable`, `MonotonePR`, `SettledNoHonestShortPR`, `FullUnwindEvenPR`; `RecovOnlyByExpired` deliberately absent | **no violation** — a late receipt **un-reverses nothing**: reversals already attached stand (`RecoveryStable`), the receipt only stops the wave's *future* | bounded (79.8 M / 15.5 M, depth 14); the sim leg of this cfg was not run (budget) — the BFS leg plus the two witness probes below carry the finding |
+| `scratch-PayeeRefereeLateReceiptProbe` | `ProbeNoLateReceipt`, deliberately FALSE | **VIOLATED** — expired → `AttachExpired(A)` on `{A,B}` → `ByzRefBoth`: a receipt really can land on a route already part-reversed, at depth 4 | BFS, 1.7 k gen / 735 distinct, <1 s |
+| `scratch-PayeeRefereeFrozenShortProbe` | `ProbeNoFrozenShort`, deliberately FALSE | **VIOLATED** — **the ordering finding's witness** (50-state trace, below): an honest intermediary short, permanently, with every edge committed | `-simulate -depth 80` at 444.9 k states / 2.35 k traces, 3 s |
+| `PayeeReferee` (honest) re-run | additivity regression after the abuse-layer edit | **no violation** — the honest config is untouched (§ 13.4891 recorded 83.4 M / 17.9 M depth 15; BFS chunk boundaries differ run to run) | bounded (73.0 M / 15.7 M, depth 15) |
+| `scratch-PayeeRefereePinned` re-run | add-a-variable regression after the edit | **no violation** — every wrapped base action still pins `recov` and the two booleans (recorded shape 149.8 M / 29.7 M depth 17) | bounded (132.8 M / 26.7 M, depth 17) |
+
+**Finding 1 — double-signing at once is self-defeating.** `ByzRefBoth` fires from init
+(depth 2): both booleans set, no guard consulted. But `TimekeeperReverses` is
+`rexpired ∧ ~receipt`, so the referee's own receipt blocks its own expired — **no reversal
+is ever licensed** (`ProbeNoExpiredReversal` held positively in the Both cfg), the commit
+stands, and the BothPaid witness runs to the fully-paid steady state: payer −1, payee +1,
+everyone else 0. The two § 13.4891 invariants that "fail" here fail as designed:
+`ReceiptBlocksExpired` was the *honest* guarantee (its violation is the byzantine marker,
+witnessed at depth 2), and `ReceiptOnlyWithCommit` is excluded because a byzantine receipt
+is blind by construction — *argued, not run*, and harmless: a receipt only ever protects
+the payee.
+
+**Finding 2 — a bogus expired is the attack: the payee forfeits a cleanly committed
+payment.** The 57-state witness (`scratch-PayeeRefereeAttackProbe`): promises gossip; two
+ticks pass `Expire`; `ByzRefExpiredOnly` signs the bogus expired; the wave attaches
+`{A,B}`, `{B,C}`, `{C,D}` — all **before** the commit lands (reversing a not-yet-good chit
+is harmless, Recovery's reviving-dead-lift boundary); `D` votes `C` after the deadline
+(the **C11** skew window), all three edges finalise commit. End state: every chit good,
+every tally reversed, `Bal(D) = 0` against intended +1, with no honest expired anywhere —
+`PayeeNeverShortOnGoodLift` VIOLATED. This is **C6**'s price, witnessed: a third party
+trusted with stall/undo power can exercise it wrongly, and the party that pays is exactly
+the party that **chose to accept this referee** — under candidate 2 the payee is
+effectively its own nominator, so the § 13.4883 voting-referee contrast closes cleanly:
+*there the nominator pays; here the nominator and the victim are the same node.* The
+damage is contained (`SettledNoHonestShortPR` holds in the same run — no honest
+*non-payee* party is touched, **C4/C5**), and the payee's defence is unchanged from the
+honest analysis: **get the receipt** (`ReceiptNoReversal` holds even against a byzantine
+referee — a receipt, once signed, is a fence the referee cannot un-sign). One honesty
+note on the 57-state witness: its bogus expired lands *after* `Expire` has passed, so its
+**timing** is indistinguishable from an honest-late expired — which is why the **sharp**
+witness exists: `scratch-PayeeRefereeEarlyForfeitProbe`'s 25-state trace does the whole
+attack **at `now = 0`** (bogus expired before any promise, wave reverses all three
+tallies, promises complete, `D` votes, `FinalizePR(D)` commits `{C,D}`): the payee's
+tally committed **and** reversed with the deadline not yet passed — a state `SignExpired`'s
+`now ≥ Expire` guard makes unreachable for any honest referee. Unambiguously byzantine.
+
+**The ordering finding — expired then receipt freezes the wave: a theft channel (the
+major new finding, beyond the plan's sketch).** The 50-state witness
+(`scratch-PayeeRefereeFrozenShortProbe`): `ByzRefExpiredOnly` signs the bogus expired
+early; the wave starts — `AttachExpired` reverses `{A,B}`, then `{B,C}`; **then**
+`ByzRefBoth` lands the late receipt. `TimekeeperReverses` goes FALSE **forever** (both
+booleans are monotone), so the wave freezes **before `{C,D}`**; the lift then commits
+fully. End state, permanent (receipt and `recov` are monotone, committed edges are
+stable): `{A,B}` and `{B,C}` reversed, `{C,D}` good — **`Bal(C) = −1, Bal(D) = +1`, A and
+B even. One unit moved from the honest intermediary `C` to the payee `D`, for good.** So
+"expired-then-receipt" is **not** merely finding 1's self-defeating double-sign split
+across two steps: sequenced around a running wave it is a **theft channel for a
+referee + payee coalition** — and since the payee is its own nominator under candidate 2,
+this coalition is exactly the one the rule's trust story cannot shrug off. It breaks two
+claims that held everywhere else in the study: the "no coalition gains more than
+walking away" pin (§ 13.4882's standard, met by every other coalition here — the thieves
+net +1), and **C4/C5** containment *for this coalition* (the loss lands on an honest
+party that neither chose the referee nor skipped any receipt — under the ordering
+finding, the payee's own *partner* can pay). What stays true: the freeze is **attributable
+in principle** — a receipt+expired pair from one referee is self-proving byzantine
+evidence, and honest parties holding both could treat the pair as licence to *finish* the
+frozen wave. That fix direction (evidence ranking, wave-completion licence) is
+deliberately **not** designed here: it is the silence ticket's scope
+(`tallynet-formal-silence-recovery`, plan 13.4895) — this finding is its first priced
+input. Also recorded from the BothOrder leg: a late receipt **un-reverses nothing**
+(`RecoveryStable` and `MonotonePR` hold with both switches on) — the theft needs no
+rollback mechanics, only a well-timed freeze.
+
+**Finding 3 — referee + payer collusion gains nothing beyond walk-away.** Read
+`PayeeRefereeColludePayer` as the referee acting for the payer: the bogus expired is now
+the *payer's* tool to claw back a payment it had legitimately committed. The run pins the
+coalition at exactly the walk-away default: `ColludePayerBal` holds — at `WaveDonePR` the
+payer ends at 0 (its payment came back; it gained nothing it did not already have before
+the lift) and the payee at 0 (the forfeit, as in finding 2). No honest intermediary is
+touched (`SettledNoHonestShortPR`), and the payer cannot *keep goods and the money* at the
+chit layer — whether goods already shipped against the un-receipted commit are lost is the
+**goods layer**, *reasoning not modelled*: the prudent payee's **C12** discipline (deliver
+only after the receipt) is exactly what makes this coalition's gain zero in practice. The
+§ 13.4882 `ColludePinned` shape, reproduced under a different cheat.
+
+**Finding 4 — the silent referee degrades to candidate 1.** `PayeeRefereeSilent` holds
+its whole set with the three signing probes held **positively**: a referee that signs
+nothing produces no receipt, no expired, no reversal — the chit layer is exactly
+candidate 1 (§ 13.489), and `PayeeNeverShortOnGoodLift` holds. The timekeeper is additive
+at the chit layer, now checked against a *byzantine*-silent referee, not just argued from
+the honest module. What silence costs is **R28**'s evidence, not value: no receipt means
+the payee cannot safely deliver (**C12**, goods layer — *reasoning*), no expired means the
+payer still cannot conclude death (**C9** falls back to candidate 1's "only the payee's
+signed void proves anything"), and the hanging lift's reserved capacity is **H1** —
+*reasoning*, the chit layer stays clean in every run. **The decision-layer liveness
+kernel is built but its exhaustive run is DEFERRED to a human/CI budget.**
+`LivePayeeRefereeSilent.tla/.cfg` (3-node shrink of `LivePayeeResolve` + the silent
+byzantine referee in `Voters`; PROPERTY `Resolves`, expected HOLDS) was launched in
+model-checking mode per the 13.46 discipline and stopped at the ~10-minute agent-runnable
+wall-clock limit still expanding: 18.2 M states generated / 2.97 M distinct at depth 19,
+queue ≈ 1.1 M and growing, throughput ≈ 2.3 M states/min, **no violation in the explored
+prefix** (every periodic temporal-property pass clean). The § 13.46 budget note predicted
+the blow-up class, with a new datum worth recording for extenders: the silent referee is a
+**gossip sink** — `held[R]` grows with every deliverable signature subset, multiplying
+the 36.9 k-state base kernel by ~100× and counting. The liveness *claim* for the silent
+case therefore stands as: structurally argued (R has no enabled action, so `LiveSpec`'s
+fairness obligations and `Resolves`' honest quantifier are untouched by its presence) +
+the clean explored prefix + `PayeeRefereeSilent`'s bounded chit-layer verdicts — with the
+exhaustive temporal verdict deferred, not quietly dropped.
+
+**Containment at N ≥ 5: argued, not run** (the original ticket's allowance). No
+`Containment`-style sweep was run for the abuse layer; on this N = 4 route every
+remote-edge invariant is vacuous (§ 13.45's trap). The argument: every reversal here
+travels the same `AttachExpired` wave whose boundary is **fixed at the payee**
+(`GeometryInvPR`), so the blast radius is the route itself, as in § 13.4881's
+`RecoveryPayee` geometry; and the § 13.4882 N = 5 carry-over applies unchanged (the
+recov layer travels by the same gossip). The one place the argument thins is the frozen
+wave: on a longer route the frozen front strands whichever intermediary it stopped at —
+the *identity* of the victim scales with route length, but the *mechanism* (one short
+party at the front, everyone behind it even, everyone ahead paid) is pinned by
+`GeometryInvPR` + `WaveOrderedPR` independent of N.
+
+**Bearing, by id.** **C2** (consequences fall on the party acting badly) — holds for
+findings 1–4 (the referee's mischief costs the payee that chose it, or nobody), **fails
+for the referee + payee coalition** (the frozen wave bills an honest intermediary —
+witnessed; the one C2 break in the whole candidate-2 study). **C4/C5** — containment
+holds in every single-cheat case (`SettledNoHonestShortPR` everywhere), breaks only for
+that same coalition. **C6** — the third-party power is now priced byzantine: its worst
+*solo* act forfeits the payee's payment (witnessed, finding 2) and its worst *coalition*
+act moves one unit (witnessed, ordering finding); both strictly smaller than a voting
+referee's honest-party split (§ 13.4883 contrast). **C9** — expired remains evidence of
+death even from a byzantine referee (it can only be *wrongly early*, not forged into
+commit power); the sharp witness shows early-expired is **self-incriminating** when
+paired with the commit timeline. **R24** — unchanged: no byzantine action adds a vote;
+`RefSignsNothing` held in every abuse run. **R28** — the silent case prices the duty to
+answer: silence costs evidence (and H1 capacity — *reasoning*), never chit-layer value.
+**H1** — every capacity/goods claim above is *reasoning*; the chit layer stays clean in
+every recorded run.
 
 ## Notes for extension
 
