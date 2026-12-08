@@ -31,11 +31,13 @@
 (* keeps its state footprint and verdict.                                  *)
 (*                                                                         *)
 (* VALUE LAYER.  The lift moves one unit of value payer->payee; on         *)
-(* polyline p, edge {p[i], p[i+1]} has GIVER p[i] and RECEIVER p[i+1].     *)
-(* Bal(n) sums each incident tally's contribution: +1/-1 when the          *)
-(* original chit is good (edge = "commit") and NOT reversed, else 0.       *)
-(* Intended(n) is the COMMITTED lift's outcome (-1 payer, +1 payee,        *)
-(* 0 else), so NoHonestShort (Bal >= Intended for every honest node) is    *)
+(* polyline p, edge {p[i], p[i+1]} has GIVER p[i] and RECEIVER p[i+1];     *)
+(* on a cycle the wrap edge {c[Len], c[1]} has giver c[Len].  Bal(n) sums  *)
+(* each incident tally's contribution: +1/-1 when the original chit is     *)
+(* good (edge = "commit") and NOT reversed, else 0.  Intended(n) is the    *)
+(* COMMITTED lift's outcome (-1 payer, +1 payee, 0 else on a polyline;     *)
+(* 0 for EVERYONE on a cycle — each member pays one unit and receives      *)
+(* one), so NoHonestShort (Bal >= Intended for every honest node) is       *)
 (* NOT a plain state invariant — three reachable transients break it by    *)
 (* design, none of them damage:                                            *)
 (*   1. the payee sits at Bal = 0 < +1 until its own tally commits         *)
@@ -51,11 +53,11 @@
 (* honest party is short.  XBearsAmount pins the damage: in that same      *)
 (* quiescent state the equivocator's balance is -1.                        *)
 (*                                                                         *)
-(* SCOPE.  Polyline routes with every equivocator a participant (the       *)
-(* plan's "every voter is a participant" variant).  Cycle direction (the   *)
-(* originator is both ends) and multi-equivocator positions are            *)
-(* tallynet-formal-recovery-positions; byzantine recovery abuse (X         *)
-(* attaching chits, double reversal, reviving a dead lift) is              *)
+(* SCOPE.  Polyline AND cycle routes, every equivocator a participant (the *)
+(* plan's "every voter is a participant" variant), any number of           *)
+(* equivocators (the nearest-to-payee one, XStar, sets the boundary; see   *)
+(* BoundaryPos for the cycle-originator case).  Byzantine recovery abuse   *)
+(* (X attaching chits, double reversal, reviving a dead lift) is           *)
 (* tallynet-formal-recovery-abuse; referee equivocators (no route          *)
 (* position) are tallynet-formal-recovery-referees-writeup.  AttachRecovery *)
 (* is restricted to Honest here — what a byzantine holder can do with a    *)
@@ -66,8 +68,9 @@
 (* DISCIPLINE.  No ExploreFrontier under recovery: recov is monotone but   *)
 (* AttachRecovery stays live after every node has decision-locked, so      *)
 (* "all decided" is not a frontier (the commit-wins Refinalize hazard,     *)
-(* again).  Liveness (the wave eventually completes) is the positions      *)
-(* ticket; this module defines no fairness of its own.                     *)
+(* again).  Liveness (the wave eventually completes; who can stall it) is  *)
+(* the silence ticket, tallynet-formal-silence-recovery; this module       *)
+(* defines no fairness of its own.                                         *)
 (***************************************************************************)
 
 EXTENDS Settlement, Integers, Sequences, FiniteSets, TLC
@@ -92,18 +95,22 @@ varsR == <<held, decision, net, now, down, edge, recov>>
 
 --------------------------------------------------------------------------------
 (* Route geometry.  Exactly one route exists (Settlement's ASSUME).  On a  *)
-(* polyline the direction payer -> payee is the sequence order; Payer/     *)
-(* Payee/Intended carry POLYLINE semantics only (on a cycle the originator *)
-(* is both ends — the positions ticket's job, together with the 2-ring     *)
-(* ambiguity of Giver/Receiver below).                                     *)
+(* polyline the direction payer -> payee is the sequence order.  On a      *)
+(* CYCLE the originator RouteSeq[1] is both ends: value flows              *)
+(* RouteSeq[1] -> ... -> RouteSeq[k] -> RouteSeq[1] (the wrap edge), so    *)
+(* Payer = Payee = the originator and Intended is 0 for everyone (each     *)
+(* ring member pays one unit and receives one).  The 2-ring ambiguity of   *)
+(* Giver/Receiver remains out of scope (routes here have >= 3 nodes).      *)
 --------------------------------------------------------------------------------
 
 RouteSeq == CHOOSE r \in Cycles \cup Polylines : TRUE
 
+IsCycle == Cycles # {}
+
 Pos(n) == CHOOSE i \in DOMAIN RouteSeq : RouteSeq[i] = n
 
 Payer == RouteSeq[1]
-Payee == RouteSeq[Len(RouteSeq)]
+Payee == IF IsCycle THEN RouteSeq[1] ELSE RouteSeq[Len(RouteSeq)]
 
 (* The directed giver->receiver pairs underlying the unordered TallyEdges.
    On routes with >= 3 nodes each tally edge matches exactly one pair. *)
@@ -111,6 +118,15 @@ DirEdges == CycleEdges \cup PolyEdges
 
 Giver(e)    == (CHOOSE d \in DirEdges : {d[1], d[2]} = e)[1]
 Receiver(e) == (CHOOSE d \in DirEdges : {d[1], d[2]} = e)[2]
+
+(* The RECEIVER INDEX of a tally edge: where along the value flow the edge
+   DELIVERS, counted 2..Len (polyline) or 2..Len+1 (cycle — the wrap edge
+   {RouteSeq[k], RouteSeq[1]} delivers at k+1, the flow's END, not at the
+   originator's sequence position 1).  Uniform Pos(Giver) + 1 is what makes
+   the cyclic case an index comparison rather than an arc computation: the
+   naive Pos(Receiver(e)) is the wrap BUG — it scores the wrap edge 1,
+   putting it on the payer's side of every boundary. *)
+RIdx(e) == Pos(Giver(e)) + 1
 
 --------------------------------------------------------------------------------
 (* The value layer: "short" as a checked quantity.                          *)
@@ -135,10 +151,14 @@ SumContrib(n, S) ==
 
 Bal(n) == SumContrib(n, { e \in TallyEdges : n \in e })
 
-(* The COMMITTED lift's outcome per node (polyline semantics).  See the
-   header: Bal >= Intended is a claim about the settled-and-recovered
-   steady state, not about every reachable state. *)
-Intended(n) == IF n = Payer THEN -1 ELSE IF n = Payee THEN 1 ELSE 0
+(* The COMMITTED lift's outcome per node.  On a cycle every member pays one
+   unit and receives one, so everyone's intended net is 0 (the originator
+   included — it is both payer and payee).  See the header: Bal >= Intended
+   is a claim about the settled-and-recovered steady state, not about every
+   reachable state. *)
+Intended(n) ==
+    IF IsCycle THEN 0
+    ELSE IF n = Payer THEN -1 ELSE IF n = Payee THEN 1 ELSE 0
 
 --------------------------------------------------------------------------------
 (* Equivocation proof and the positional reversible set.                    *)
@@ -167,34 +187,63 @@ HasProof(H) ==
    and does not divide the route (the referees ticket's subject). *)
 ProducedEquivs == (UNION { Equivs(held[n]) : n \in Nodes }) \cap Participants
 
-(* The nearest-to-payee produced equivocator: the greatest route position. *)
-XStar == CHOOSE x \in ProducedEquivs : \A y \in ProducedEquivs : Pos(y) <= Pos(x)
+(* An equivocator's BOUNDARY position: where it divides the route, measured
+   on the same scale as RIdx.  One special case: a CYCLE's originator is
+   both payer and payee, and when IT equivocates the dividing point is its
+   PAYEE identity — the flow's end, Len + 1 — so everything is on the
+   payer's side and every edge may be reversed (the plan's explicit case).
+   Everywhere else the boundary is the plain route position. *)
+BoundaryPos(x) ==
+    IF IsCycle /\ x = RouteSeq[1] THEN Len(RouteSeq) + 1 ELSE Pos(x)
 
-(* A tally edge is REVERSIBLE iff it lies strictly on the payer's side of
-   XStar: its receiver's route position is <= XStar's.  XStar's own
-   payee-side giving tally has receiver position > Pos(XStar), so it is
-   NEVER reversible — that is where the wave stops, and what makes X bear
-   the amount. *)
-ReversibleEdges ==
-    IF ProducedEquivs = {} THEN {}
-    ELSE { e \in TallyEdges : Pos(Receiver(e)) <= Pos(XStar) }
+(* The nearest-to-payee produced equivocator — the greatest boundary
+   position (unique: route positions are distinct and the cycle-originator
+   case maps one node).  Only evaluated under ProducedEquivs # {}. *)
+XStar == CHOOSE x \in ProducedEquivs :
+             \A y \in ProducedEquivs : BoundaryPos(y) <= BoundaryPos(x)
 
-(* The wave order: reversal starts at the payer and runs downstream toward
-   X.  A non-payer giver may reverse its downstream tally only once its own
-   upstream (payer-side) tally is reversed — i.e. once it is itself short.
-   (e is unused on a polyline; kept in the signature for the positions
-   ticket's cycle geometry.) *)
-WaveReached(n, e) ==
-    \/ n = Payer
-    \/ \E u \in TallyEdges : Receiver(u) = n /\ recov[u]
+(* The repair boundary as a number, with sentinel 0 ("below the payer")
+   while no equivocator is yet produced.  held sets only grow and faces are
+   never removed, so ProducedEquivs only grows and XStarPos is MONOTONE
+   NON-DECREASING toward the payee — new evidence only ever moves the
+   boundary payee-ward (BoundaryMonotone below), which is why no reversal
+   ever has to be undone whatever order the offenders are discovered in. *)
+XStarPos == IF ProducedEquivs = {} THEN 0 ELSE BoundaryPos(XStar)
+
+(* A tally edge is REVERSIBLE iff it delivers at or before the boundary:
+   RIdx(e) <= XStarPos.  XStar's own payee-side giving tally delivers past
+   the boundary, so it is NEVER reversible — that is where the wave stops,
+   and what makes X bear the amount.  No empty-set branch is needed: every
+   edge has RIdx >= 2 > 0 = the no-equivocator sentinel.  Because XStarPos
+   is monotone, this set only GROWS — a reversed edge stays reversible
+   (ReversedStaysReversible below). *)
+ReversibleEdges == { e \in TallyEdges : RIdx(e) <= XStarPos }
+
+(* The wave order, per EDGE: reversal starts at the route's first tally
+   (RIdx = 2) and runs downstream toward X — an edge may be reversed only
+   once the edge one step upstream is.  (The giver-centric reading — a
+   giver reverses its downstream tally once its own upstream tally is
+   reversed, i.e. once it is itself short — is this same relation; the
+   edge form also covers the first edge of a cycle whose giver is the
+   equivocating originator.) *)
+WaveReached(e) ==
+    \/ RIdx(e) = 2
+    \/ \E u \in TallyEdges : RIdx(u) = RIdx(e) - 1 /\ recov[u]
 
 --------------------------------------------------------------------------------
 (* The recovery action, and Settlement's actions wrapped to pin recov.      *)
 --------------------------------------------------------------------------------
 
-(* A holder with proof of equivocation attaches a recovery chit to the
-   reversible tally where IT gave value, in wave order.  No signature from
-   its partner is needed (the proof licenses it); showing the proof to the
+(* A holder with proof of equivocation attaches a recovery chit to a
+   reversible tally IT IS AN ENDPOINT OF, in wave order.  Either honest
+   endpoint may attach: the tally is one shared record either partner may
+   write (the Finalize / Refinalize precedent), and the giver — the party
+   the reversal makes whole — is not always available: the first edge of a
+   cycle whose ORIGINATOR equivocates is given by X itself, and an edge
+   BETWEEN two equivocators (two-equivocator routes) has a byzantine giver;
+   in both the honest RECEIVER attaches, against its own balance, because
+   the protocol says the payer's side unwinds.  No signature from the
+   partner is needed (the proof licenses it); showing the proof to the
    partner is the existing gossip (Push/Deliver) — attaching mutates only
    recov.  ~recov[e] makes a second attach on the same tally a no-op
    (idempotent: two endpoints reverse the same edge once).  Note the edge's
@@ -206,10 +255,10 @@ AttachRecovery(n) ==
     /\ n \notin down
     /\ HasProof(held[n])
     /\ \E e \in TallyEdges :
-         /\ n = Giver(e)
+         /\ n \in e
          /\ e \in ReversibleEdges
          /\ ~recov[e]
-         /\ WaveReached(n, e)
+         /\ WaveReached(e)
          /\ recov' = [recov EXCEPT ![e] = TRUE]
     /\ UNCHANGED <<held, decision, net, now, down, edge>>
 
@@ -288,6 +337,24 @@ XBearsAmount == (ProducedEquivs # {} /\ WaveDone) => Bal(XStar) = -1
    undone.  An action property; with AttachRecovery disabled (the pinned
    scratch run) it also certifies every wrapped action pins recov. *)
 RecoveryStable == [][\A e \in TallyEdges : recov[e] => recov'[e]]_varsR
+
+(* BOUNDARY MONOTONICITY — the convergence claim: new evidence only ever
+   moves the repair boundary toward the payee, never back.  Faces are never
+   removed and held sets only grow, so ProducedEquivs only grows and the
+   max over it is non-decreasing; a model that recomputed the boundary off
+   a shrinking set, or took the MIN (nearest-to-payer) equivocator, would
+   violate this and force reversals to be undone when a nearer-to-payee
+   offender surfaced late.  With RecoveryStable + ReversedStaysReversible
+   this is the "no reversal is ever undone, whatever the discovery order"
+   guarantee. *)
+BoundaryMonotone == [][XStarPos' >= XStarPos]_varsR
+
+(* Every attached reversal stays justified: recov[e] only while e is (still)
+   reversible.  An attach requires e \in ReversibleEdges at attach time, and
+   ReversibleEdges only grows (XStarPos monotone), so this is a state
+   invariant — the complement of PayeeSideNeverReversed-style per-config
+   guards, stated generically. *)
+ReversedStaysReversible == \A e \in TallyEdges : recov[e] => e \in ReversibleEdges
 
 (* Vacuity probes (deliberately FALSE "invariants", scratch .cfgs; each
    VIOLATION is a reachability witness — a green SettledNoHonestShort /

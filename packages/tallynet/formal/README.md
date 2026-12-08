@@ -2412,13 +2412,135 @@ load-bearing: the self-proving commit block is what makes the payee-side chits s
 **R27** — the proof propagates exactly like any signature set (the wave moves at gossip
 speed, `HasProof` over `held`); who the proof reaches remains the delivery-tier question.
 
-Open here, owned downstream: cycles and multi-equivocator placement
-(`tallynet-formal-recovery-positions`), byzantine recovery abuse — double reversal,
+Open here, owned downstream: byzantine recovery abuse — double reversal,
 reviving a dead lift, `X` attaching chits (`tallynet-formal-recovery-abuse`), referee
 equivocators (no route position) and the proof-strength sweep
 (`"equiv-submajority"`/`"void-set"`, defined but unexercised) — and **the side-by-side:
 the recovery column of § 13.487's comparison is left as a stub for the write-up ticket**
-(`tallynet-formal-recovery-referees-writeup`).
+(`tallynet-formal-recovery-referees-writeup`). Cycles and multi-equivocator placement
+were owned by `tallynet-formal-recovery-positions` and are now § 13.4881 below.
+
+#### 13.4881 recovery positions — payer, payee, rings, and two cheats
+
+Every other position the offender can sit in, plus multiple offenders, plus the
+convergence claim: **new evidence only ever moves the repair boundary toward the payee,
+so no reversal ever has to be undone, whatever order the offenders are discovered in.**
+Five new configs over a generalised `Recovery.tla`; the 13.488 headline above was re-run
+after the operator changes and its verdict is unchanged (regression row below).
+
+**The operator generalisation** (all in `Recovery.tla`; no new variable):
+
+- **`RIdx(e) == Pos(Giver(e)) + 1`** — a tally's *receiver index*: where along the value
+  flow it delivers (2…Len on a polyline, 2…Len+1 on a ring — the wrap edge delivers at
+  the END of the flow, Len+1). This replaces the old `Pos(Receiver(e))` comparison, which
+  is the **ring-wrap bug**: the wrap edge's receiver is the originator at sequence
+  position 1, so the naive form scores it *below every boundary* and would wrongly
+  reverse it on any ring. Each ring config pins its expected `ReversibleEdges` in the
+  module comment (the `RemoteEdges` discipline), so a wrong wrap is caught by inspection
+  too.
+- **`BoundaryPos(x)`** — an equivocator's dividing point. One special case: a **cycle's
+  originator is both payer and payee**, and when *it* equivocates the boundary is its
+  payee identity, `Len + 1` — everything is on the payer's side (the plan's explicit
+  case). `XStarPos` is the **max** of `BoundaryPos` over the proven-equivocator set
+  (sentinel `0`, below the payer, while the set is empty), and
+  `ReversibleEdges == { e : RIdx(e) <= XStarPos }`.
+- **`BoundaryMonotone == [][XStarPos' >= XStarPos]_varsR`** — the convergence claim as an
+  action property. Faces are never removed and `held` only grows, so the equivocator set
+  only grows and its max only moves payee-ward; a model that took the min, or recomputed
+  off a shrinking set, would have to *undo* reversals when a nearer-to-payee offender
+  surfaced late. Checked in every 13.4881 config. Its state-invariant companion
+  **`ReversedStaysReversible`** (`recov[e] => e ∈ ReversibleEdges`) holds because the
+  reversible set only grows; together with `RecoveryStable` (append-only `recov`) these
+  three are the "no repair is ever rolled back" guarantee.
+- **`AttachRecovery` widened to either honest endpoint** (`n ∈ e`, was `n = Giver(e)`),
+  and `WaveReached` restated per edge (first edge of the flow, or the edge one step
+  upstream already reversed — the same relation as before, no longer giver-centric). The
+  tally is one shared record either partner may write (the `Finalize`/`Refinalize`
+  precedent), and the giver is not always available: the first edge of a ring whose
+  **originator** equivocates is given by X itself, and an edge **between two
+  equivocators'** positions can have a byzantine giver — in both, the honest *receiver*
+  attaches, against its own balance, because the protocol says the payer's side unwinds.
+- **Cycle value semantics**: on a ring every member pays one unit and receives one, so
+  `Intended` is 0 for everyone and `Payee` is the originator.
+
+**The position table.** All runs TLC 2026.12.03, 4 workers, `-fpmem 0.5`, local-disk
+`-metadir` under `/var/tmp/tlc`, **no `ExploreFrontier`** (commit-wins base); "bounded"
+is a BFS chunk stopped on a timer with the frontier depth noted, "+ sim" a
+`-simulate -depth 80` sweep. Every config checks `TypeInvariantR`,
+`SettledNoHonestShort`, `ReversedStaysReversible`, `VoidSafety` and the properties
+`RecoveryStable`, `CommitStable`, `BoundaryMonotone`, plus the per-config geometry/wave
+guards and balance pins named below. **NO VIOLATION anywhere; every wave probe VIOLATED
+(= witnessed) in seconds.**
+
+| Config | X sits as | Does the wave run? | Who bears the amount | Verdict |
+|---|---|---|---|---|
+| `RecoveryPayer` | the payer (pos 1) | **no — correctly**: no tally lies on the payer's side of the payer, `ReversibleEdges = {}` always (`GeometryInvPayer`), `ProbeNoRecovery` *holds* | X pays what it always owed: `Bal = −1 = Intended(payer)`, no reversal (`XBearsAmount`, trivially) | bounded (10.5 M gen / 2.9 M distinct, depth 12, 4 min) + sim (2.5 M / 12.2 k traces) |
+| `RecoveryPayee` | the payee (pos 4), a voter | **full chain** — all three tallies reverse, the lift unwinds | X forfeits its receipt: `Bal(X) = 0` against intended +1; *everyone* ends even (`FullUnwindEven`), the payer gets its money back | bounded (6.9 M / 2.0 M, depth 12) + sim (1.3 M / 6.4 k); probe 1.7 k states |
+| `RecoveryCircular` | ordinary ring member (pos 3 of ⟨A,B,C,D⟩) | the **arc** originator→X (`{A,B},{B,C}`); `{C,D}` and the wrap `{D,A}` stand | X at −1; the **originator ends +1** (outgoing reversed, incoming wrap stands) — `RingMemberBalances`; `NoHonestShort` holds (ring `Intended` = 0) | bounded (6.5 M / 1.9 M, depth 12) + sim (1.1 M / 5.3 k); probe 2.0 k states |
+| `RecoveryCircularOrig` | the **ring originator** (boundary Len+1 = 5) | **the full ring**, wrap included — receiver `B` starts the wave on `{A,B}` (its giver is X itself); start and stop coincide at X with no deadlock | nobody: the lift fully unwinds, every party at 0 (`FullUnwindEvenOrig`) — X paid itself, every honest member even | bounded (9.5 M / 2.7 M, depth 12) + sim (1.2 M / 5.6 k); probe 2.8 k states |
+| `RecoveryContainN5` | ring member on the **containment topology** (N = 5, `RemoteEdges = {{E,A}}` non-empty, pinned) | the arc `{A,B},{B,C}`; the three payee-side tallies incl. the wrap stand | X at −1; **neither remote endpoint is left short** (`RemoteBalances`: E = 0, A = +1) — where the corrected rule *split* a remote party (§ 13.45), recovery leaves every honest party whole | simulate (1.4 M states / 4.1 k traces, 5 min; BFS impractical at N = 5, the 13.45 note); probe 15 k states |
+| `RecoveryTwoEquiv` | **two equivocators**: upstream B (pos 2) + nearest-to-payee D (pos 4), non-adjacent | up to the **payee-most** boundary (`{A,B},{B,C},{C,D}`; `{B,C}` attached by its honest receiver — its giver is the other cheat) | the nearest-to-payee equivocator D (−1); **the upstream equivocator B ends even** (`UpstreamEquivEven`) — its own double vote adds nothing once D is produced (`GeometryInvTwo` pins the boundary per produced-set) | bounded (7.3 M / 2.1 M, depth 11, 4.5 min) + sim (0.9 M / 1.9 k traces) |
+
+A note on the decision layer at N = 5: like `CommitWinsContainN5` (§ 13.486),
+`RecoveryContainN5` does **not** check `Atomicity`/`Containment`/`EdgeContainment` as
+state invariants — the commit-wins base *admits* the transient remote decision split and
+heals it (`CommitStable` + the recorded `ProbeNoFlip` witness); the `recov` layer never
+touches `decision`. Recovery's containment claim lives at the **value** layer, and that
+is what `SettledNoHonestShort`/`RemoteBalances` check: once the chits stand and the wave
+has run, no honest party — remote parties included — is left short. The ticket asked for
+the inherited decision-layer invariants; this deviation is deliberate and inherited from
+the 13.486 treatment, not a weakening introduced here.
+
+**The two-equivocator both-orders trace, in plain words.** The adversarial order first
+(each stage is a checked reachability witness, violated from its own scratch config in
+seconds): *farthest first* — B signs both vote faces; its proof reaches A; the boundary
+is position 2, only `{A,B}` is reversible, and A attaches the recovery chit there
+(`ProbeNoFarFirst`, 24 k states). Then D signs both faces: **the boundary jumps to
+position 4** — `{A,B}` *stays reversed* (it is still inside the grown reversible set) and
+`{B,C}`, `{C,D}` become newly reversible with nothing rolled back
+(`ProbeNoBoundaryJump`, 3.2 k states). C — holding D's two faces — attaches on `{B,C}`
+(receiver side; the giver is the other cheat) and then on `{C,D}`, and the wave is done.
+*Nearest first* — D's faces land before B ever double-votes: all three tallies are
+reversible at once, the wave runs `{A,B}`, `{B,C}`, `{C,D}` in order and completes with
+`ProducedEquivs = {D}` (`ProbeNoNearFirstDone`, 880 k states); B's later double vote
+moves nothing (the max is unchanged). **Either way the quiescent state is the same**,
+pinned exactly by the invariant `FinalPinnedTwo` over every path that reaches it
+(`ProbeNoBothFull` witnesses reachability): `recov` = exactly the three payer-side
+tallies, balances A 0, B 0, C 0, **D −1**, E +1. `BoundaryMonotone` held as an action
+property over all bounded + simulated runs — the boundary never moved payer-ward.
+
+**Regression** (mandatory after the operator changes): `RecoveryVoteEquiv` — **NO
+VIOLATION**, bounded BFS 23.9 M generated / 6.6 M distinct, frontier depth 13 (5 min),
+plus sim 4.7 M states / 22.9 k traces; all three probes re-VIOLATED (0.9 k / 2.9 k /
+1.6 k states); the pinned run (`RecoveryEnabled = FALSE`) re-HOLDS `ProbeNoRecovery`
+(34.8 M / 9.3 M, depth 13). `Settlement.tla` was not touched by this ticket, so the base
+configs stand on the 13.488 additivity regression.
+
+**Bearing, by id.** **C4/C5** — extended to every position: whichever seat the cheater
+holds, the recovered steady state leaves no honest party short of its intention, and the
+damage lands on the cheater's own balance (intermediary/ring member/nearest-of-two: −1;
+payee: forfeited receipt; payer: it pays what it owed). **C6** — unchanged: two colluding
+voter-equivocators can still *stall* or *steer* the vote, but `RecoveryTwoEquiv` shows
+they cannot shift the settled loss onto an honest party — the payee-most cheat absorbs
+it. **C8** — the outcome stays fixed and consistent: the decision layer converges to
+commit as in 13.486, and `FinalPinnedTwo` adds that the *value* endpoint is unique — the
+same final ledger whatever the discovery order. **C12** — the stalling shape at the recov
+layer: a party that refuses to pass the wave on harms only itself (the mid-wave transient
+is the stalled party's own short, `WaveReached`'s gate; the silence ticket owns the full
+analysis). **C13** — still untouched: recovery adds no new stall; `RecoveryPayer` shows
+the degenerate case where there is nothing to repair and nothing pends on it. **R20** —
+the reversal wave is the voters'-evidence rule carried past settlement: the payer side
+claws back exactly the value a proven double vote moved, bounded by the cheat's position.
+**R24** — honest voters may still disagree en route (refuse-votes and provisional voids
+appear in these runs); the boundary is set by *proof*, not by the disagreement. **R25** —
+load-bearing in every config: the self-proving commit block is why the payee-side chits
+stand, including the whole route when X is the payer (nothing reverses) and nothing at
+all when X is the payee (everything reverses *despite* the valid commit set — the chits
+are good; their *value* is what the recovery chit reverses). **R27** — self-interest
+still propagates: the giver of each reversible tally gains by attaching; the two spots
+where the *receiver* must act against its narrow interest (first ring edge under a
+cheating originator; the edge between two cheats) are now explicit in `AttachRecovery`'s
+either-endpoint rule — a party that declines there harms only itself (C12 again).
 
 ## Notes for extension
 
