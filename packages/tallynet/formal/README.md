@@ -26,10 +26,14 @@ of freedom the 13.41 voting-rules sweep uses to exhibit a rule that fails `Atomi
   classifier the actions use — `"current"` is `ClassifyCurrent` (the code as it runs today,
   any-`NP`→void checked first), `"corrected"` is `ClassifyCorrected` (`docs/lift-model.md`
   R20/R23/R24: a refusal is grounds for the voters to cancel, settlement only by a deciding
-  majority), and `"commitwins"` is `ClassifyCommitWins` (13.486, plan 13.487's candidate
+  majority), `"commitwins"` is `ClassifyCommitWins` (13.486, plan 13.487's candidate
   trial-settlement rule: commit checked first, a voter's `C` counts even beside its `NC`, and
   void is **provisional** — the `Refinalize` action, enabled only under this rule, re-locks a
-  void-decided node to commit when a commit proof reaches it).
+  void-decided node to commit when a commit proof reaches it), and `"voidwins"` is
+  `ClassifyVoidWins` (13.487, the commit-wins **mirror** used as a duality check: void checked
+  first and permanent, commit provisional via the `RefinalizeVoid` action — enabled only under
+  this rule — which re-locks a commit-decided node to void when a deciding void count reaches it;
+  the duality is not total, as `PromiseComplete` stays on the commit side in both rules).
   `AllowHonestRefuse` gates the `HonestRefuse` action (R21 / the originator abort).
   The `edge` variable tracks each shared tally record (one record either partner may finalise,
   design.md principle 3), settled once by whichever endpoint finalises first — a pure observer,
@@ -183,6 +187,52 @@ of freedom the 13.41 voting-rules sweep uses to exhibit a rule that fails `Atomi
     topology) under `"commitwins"`: `CommitStable` holds (bounded BFS + simulation).
   - `CommitWinsContainN5` — `ContainN5Equiv`'s exact constants (the remote-split topology)
     under `"commitwins"`: `CommitStable` holds (bounded BFS + simulation).
+
+  The 13.487 **commit-wins analyses + void-wins mirror** add twelve configs that answer the
+  sibling study's three questions — *what does a cheater's flip cost and when can they time it?
+  who gets stranded when the proof chain is cut? what stays stuck?* — and one mirror
+  (`"voidwins"`) as a duality check (see § Findings → *13.487 commit-wins analyses + void-wins
+  mirror*). All use `RefusalRule = "commitwins"` except `VoidWinsConverge`; none check
+  `Atomicity`/`Containment` (the transient split is admitted and heals) except the two
+  no-flip-possible cells, and none carry `ExploreFrontier`:
+  - `VoidWinsConverge` — `CommitWinsConverge`'s exact constants under the **mirror** rule
+    `"voidwins"`: the honest deadline race heals to **void** instead of commit; `ConvergesVoid`,
+    `VoidStable`, `EdgeNoClobberVoid`, `CommitSafety` all hold (**exhaustive**).
+  - `CommitWinsCrashHeal` — kernel ring `A–B` + `Crashed = {A}`: `LiveAgree` (disagreement among
+    non-crashed honest parties is always temporary) + `CommitStable` hold (**exhaustive**); the
+    crashed party is who `Refinalize` (guarded `n ∉ down`) can leave short.
+  - `CommitWinsHonestRefuse` — kernel ring `A–B` + honest refusal on: `RefusalBlocksCommit`,
+    `VoidSafety`, `CommitStable` hold (**exhaustive**).
+  - `CommitWinsN5Crash` — `CommitWinsContainN5`'s constants + `Crashed = {A}` (the remote party):
+    one stopped node strands no one (the ring routes round it); `CommitStable`/`VoidSafety` hold
+    (bounded).
+  - `CommitWinsTwoCuts` — N = 5 ring, all honest, `Crashed = {B, E}`, `(1,1)`, deadline live: two
+    cuts strand the honest segment `{C, D}`; `CommitStable`/`VoidSafety` hold (bounded).
+  - `CommitWinsTwoByzVoters` — ring `A–B–C–D`, `Voters = {A,B,C}`, `Byzantine = {B,C}` (a
+    dishonest voter **majority**): the pair forces a uniform outcome under commit-wins (splits the
+    honest parties under corrected); `CommitStable`/`VoidSafety` hold (bounded).
+  - `CommitWinsSoleRefereeEquiv` — `CorrectedSoleRefereeEquiv`'s constants (`Voters = {R}`
+    byzantine, `f = 1`) under `"commitwins"`: the single-point-of-trust split becomes a transient
+    disagreement healing to commit; `CommitStable`/`VoidSafety` hold (bounded).
+  - `CommitWinsMixedVoters` — `CorrectedMixedVoters`'s constants (`Voters = {A, R}`, no voter
+    equivocates): **no flip possible** (`2+2 > 2+0`), so the full four-invariant list is sound and
+    kept; all hold, plus `CommitStable` (bounded).
+  - `CommitWinsAsymmetric` — `CorrectedAsymmetric`'s constants (`(3,2)`, `f = 1`): **no flip
+    possible** (`3+2 > 3+1`); full four invariants + `CommitStable` hold; the equivocation stall
+    heals to commit while the honest stalemate stays (bounded).
+  - `CommitWinsStalemate` — kernel ring `A–B`, all honest, unanimity `(2,2)` (sum `N + 2`),
+    deadline live: `Resolves` must **FAIL** — the honest deadline-race stalemate lasso survives
+    commit-wins unchanged (commit-wins only privileges a proof that forms; here none does);
+    `Atomicity`/`VoidSafety` hold (**exhaustive**).
+  - `CommitWinsBreakSilent` — kernel ring `A–B`, `Byzantine = {B}` (silent voter), unanimity
+    `(2,2)`, deadline live: `Resolves` must **FAIL** — the silent-voter lasso survives commit-wins
+    unchanged; `Atomicity`/`VoidSafety` hold (**exhaustive**).
+  - `CommitWinsLinear` — polyline `⟨A,B,C⟩`, intermediary `B` with two tally edges, `(1,1)`,
+    deadline live: `CommitStable`/`VoidSafety` hold (bounded); the transitive claims
+    `IntermediaryAgrees`/`ConvergesCommit` are **argued** (the liveness run is past the 13.46
+    wall), grounded by two probes.
+  - `CommitWinsVoteEquiv` — reused from 13.486 with two added cost-of-flip probes
+    (`ProbeNoByzPivotFlip` — the withheld-`C` late-reveal witness; `ProbeNoCommitOverNP`).
 
   Each breadth config also defines `Probe*` operators: deliberately FALSE "invariants" whose
   violation trace, checked from a scratch `.cfg` in `-simulate` mode, *witnesses* that an
@@ -1811,6 +1861,220 @@ likewise at the remote parties (`CommitWinsContainN5`'s transient remote split h
 supply the mechanism (the self-proving block binds both tally partners whenever it arrives);
 **C6/C13** are untouched (a stall where no proof forms remains a stall). The model tests and
 reports; whether to adopt the rule is 13.487's comparison and the doc owners' call.
+
+### 13.487 commit-wins analyses + void-wins mirror — cost of a flip, who gets stranded, what stays stuck
+
+The 13.486 section above established the rule (commit permanent, void provisional) on its two
+splitting topologies. This section records the **raw verdicts** for the sibling study that pushes
+the rule across three questions — *what does a cheater's void→commit flip cost, and when can they
+time it? who is left short when the proof chain is cut? what stays stuck?* — plus one mirror rule
+(`"voidwins"`) run as a duality check. The side-by-side rule comparison table and the cross-rule
+narrative are the sibling ticket `tallynet-formal-commit-wins` (13.4872); here are the numbers it
+stands on. All runs TLC 2026-12-07, 4 workers, `-fpmem 0.5`, local-disk `-metadir`, commit-wins
+discipline (**no `ExploreFrontier`** — a void-decided node keeps a live `Refinalize`). Every
+commit-wins config's **safety set holds**: `CommitStable` (commit never reverses), `TypeInvariant`,
+`VoidSafety` — the two no-flip-possible cells additionally keep the full `Atomicity`/`EdgeAtomicity`
+list and it holds there too. Bounded results are a `-simulate` pass plus a breadth-first chunk
+(stopped clean at its last progress line); the five small kernels finish exhaustively.
+
+#### The mirror and the kernels (exhaustive)
+
+- **`VoidWinsConverge` — the duality check: the race heals to VOID.** `CommitWinsConverge`'s exact
+  constants (ring `A–B`, both honest, `(1,1)`, deadline live) under `"voidwins"`. Under `LiveSpec`
+  `-lncheck final`, no constraint: **`ConvergesVoid`, `VoidStable`, `EdgeNoClobberVoid`,
+  `CommitSafety` all HOLD, exhaustively** — 14,141 generated / 3,694 distinct / complete depth 17.
+  Where commit-wins heals the honest deadline race to commit, the mirror heals the same race to
+  void: one party sees the complete promise set, votes `C` and locks commit *provisionally*; the
+  other deadline-votes `NC` and locks void *permanently*; when the self-proving `NC` reaches the
+  commit-locked party, `RefinalizeVoid` re-locks it void. Non-vacuity: `ProbeNoVoidFlip` **VIOLATED**
+  (362 states) — a commit-locked node whose held set classifies void, i.e. `RefinalizeVoid` enabled.
+  **Teeth check** (the mirror really reverses commits — the dual of the 13.486 mutant): a scratch
+  cfg checking `CommitStable` reports **"Action property `CommitStable` is violated"** (6,188
+  generated / 2,161 distinct) on a `commit → void` reversal. The duality is not total —
+  `PromiseComplete` stays on the commit side in both rules (`ClassifyVoidWins` in `Settlement.tla`).
+- **`CommitWinsCrashHeal` — disagreement among the living is temporary; the crashed party is who's
+  left short.** Kernel ring `A–B`, `Crashed = {A}`, `(1,1)`, deadline live. Under `LiveSpec`:
+  **`LiveAgree` (a commit/void disagreement among non-crashed honest parties eventually clears and
+  stays clear) and `CommitStable` HOLD, exhaustively** — 24,593 generated / 7,292 distinct / complete
+  depth 18. The complement is the "who is left short" statement, confirmed by the **`ConvergesCommit`
+  contrast** (scratch cfg, `LiveSpec` + `PROPERTY ConvergesCommit`): **"Temporal property
+  `ConvergesCommit` was violated"**, exhaustive over the same 7,292 distinct — the lasso locks `B`
+  commit while `A ∈ down` (crashed) never reaches the commit consequent and stutters. That is not a
+  bug: `Refinalize` guards `n ∉ down`, so a party that crashed off the void side of a commit proof
+  stays there. The shared edge keeps `B`'s self-proving commit block (R25/R26) against a vanished
+  partner — what `B` does with it is the recovery ticket `tallynet-formal-recovery`.
+- **`CommitWinsHonestRefuse` — the originator abort under commit-wins.** Kernel ring `A–B`, both
+  honest, `(1,1)`, deadline live, `AllowHonestRefuse = TRUE`. **`RefusalBlocksCommit`, `VoidSafety`,
+  `CommitStable` HOLD, exhaustively** — 53,404 generated / 12,856 distinct / complete depth 17.
+  Non-vacuity: `ProbeNoRefusalVoid` **VIOLATED** (127 states — an honest node locks void on its own
+  `NP`) and `ProbeNoCommit` **VIOLATED** (141 states — the no-refusal branch still commits), so
+  `RefusalBlocksCommit` is not holding for want of either outcome being reachable.
+- **`CommitWinsStalemate` / `CommitWinsBreakSilent` — C13's stalemates survive commit-wins
+  unchanged.** Both kernel ring `A–B`, unanimity `(2,2)` (sum `N + 2`), deadline live, under
+  `LiveSpec`. `Resolves` must **FAIL**, and does — the lasso is the *witness*, not a bug:
+  `CommitWinsStalemate` (all honest) **`Resolves` VIOLATED** (5,683 generated / 1,678 distinct) on
+  the honest deadline-race stalemate; `CommitWinsBreakSilent` (`Byzantine = {B}`, a silent voter)
+  **`Resolves` VIOLATED** (2,773 / 728) on the silent-voter lasso. `Atomicity`/`VoidSafety` hold in
+  both (checkable here — unanimity is exclusive and no voter equivocates, so no flip can arise).
+  Commit-wins only privileges a commit proof that *forms*; where no deciding majority is ever cast,
+  nothing settles, exactly as under the corrected rule (lift-model **C13/C6**, untouched).
+
+#### Who is left short — crash and cut topologies (bounded + argued)
+
+- **`CommitWinsN5Crash` — one stopped node strands no one.** `CommitWinsContainN5`'s constants
+  (N = 5 ring, `Byzantine = {C}` equivocating its vote, `f = 1`, strict majority `3/5`, remote edge
+  `{E,A}`) plus `Crashed = {A}` (the remote party). Safety set **HOLDS** (bounded): `-simulate
+  -depth 80` 9,533,002 states / 51,934 traces (length mean 54); BFS chunk cleared frontier depth 12
+  into 13, 50,179,791 generated / 12,947,378 distinct. The ring minus `A` is still connected
+  (`B–C–D–E`), so once any survivor holds the proof, fair `Push`/`Finalize`/`Refinalize` carry it to
+  every survivor — **stranding a *segment* needs two cuts** (`CommitWinsTwoCuts`). Witnesses:
+  `ProbeNoSurvivorFlip` **VIOLATED** (22.99 M states — a surviving honest node void-locked while its
+  held set classifies commit, so the flip does real work here), and `ProbeNoCrashShort` **VIOLATED**
+  (random simulation `-depth 100`, 51,771,560 states / 282,022 traces): `decision[A] = "void"`,
+  `A ∈ down`, a survivor holds commit — the crashed remote party left short, its void now unflippable
+  (`Refinalize` guards `n ∉ down`). That shape is **not reachable within the BFS frontier at depth
+  ≤ 13** (77 M generated / 19.2 M distinct cleared, no hit) — it is a deep interleaving — so
+  containment *at quiescence* here is **argued** (the equivocation graph at N = 5 is past exhaustion),
+  carried by the kernel `CommitWinsCrashHeal`'s exhaustive `LiveAgree` plus these two probes.
+- **`CommitWinsTwoCuts` — two cuts strand the honest segment, and it moves as one.** N = 5 ring, all
+  honest (the provisional void is the honest deadline race, not a cheat), `(1,1)`, deadline live,
+  `Crashed = {B, E}`. Safety set **HOLDS** (bounded): `-simulate -depth 80` 11,033,836 states /
+  270,844 traces (mean 20); BFS chunk cleared frontier depth 11 into 12, 39,424,203 generated /
+  9,718,699 distinct. Arithmetic: `Peers(C) = {B,D}`, `Peers(D) = {C,E}`, so every message path from
+  `A` into the segment `{C,D}` crosses `B` or `E`; with both down and no new-signature message in
+  flight, `held[C]`/`held[D]` are frozen and a provisional void there is permanent — but `C` and `D`
+  are adjacent and alive, so they stay consistent with each other. Witnesses: `ProbeNoStranded`
+  **VIOLATED** (7.19 M states — `down = {B,E}`, `decision[A] = "commit"`,
+  `decision[C] = decision[D] = "void"`: the parties left short, **by name, `C` and `D`**), and
+  `ProbeNoSegmentHeal` **VIOLATED** (515,828 states — `C` and `D` *both* commit when the proof beats
+  the second cut).
+
+#### The cost of a flip, and who can time it — dishonest-voter topologies (bounded)
+
+- **`CommitWinsTwoByzVoters` — a dishonest voter majority forces a UNIFORM outcome (and times it).**
+  Ring `A–B–C–D`, `Voters = {A,B,C}` (strict majority `2/3`), `Byzantine = {B,C}` equivocating both
+  promise and vote; two honest parties `A` (a voter) and `D` (a bystander). Safety set **HOLDS**
+  (bounded): `-simulate -depth 80` 9,109,483 states / 27,657 traces (mean 41); BFS chunk cleared
+  frontier depth 10 into 11, 30,427,236 generated / 8,504,888 distinct. `VoidSafety` stays safe under
+  forcing — the forced provisional void carries a genuine `NC` quorum (the byzantine pair really
+  signed `NC`). What two of three voters can force, all **VIOLATED** as witnesses:
+  `ProbeNoByzQuorumCommit` (2,625 — an honest node commits on a quorum of byzantine `C` faces alone),
+  `ProbeNoOverruledVoter` (5,147 — the honest voter ends commit although its own cast vote was `NC`),
+  `ProbeNoByzForcedVoid` (9,270 — an honest node locks provisional void on the pair's `NC` faces
+  alone, which their withheld `C` faces can later overturn), `ProbeNoFullViewStall` (2,592 — a node
+  holding all four byzantine vote faces plus an honest `NC` classifies *pending forever* under
+  corrected but *commit* under commit-wins). **Contrast** (scratch cfg, `RefusalRule <- "corrected"`,
+  `-simulate`): `Atomicity` **VIOLATED** (234,086 states) — `decision[A] = "commit"`,
+  `decision[D] = "void"`, the pair **splits** the two honest parties, each lock final. So under a
+  dishonest voter majority the choice is forced-but-uniform (commit-wins) versus permanent split or
+  stall (corrected); the loss of containment is lift-model **C6** verbatim (voters are the
+  exception), not a commit-wins regression.
+- **`CommitWinsSoleRefereeEquiv` — the single point of trust: the split becomes transient, healed by
+  the cheater's own signature.** `CorrectedSoleRefereeEquiv`'s constants (ring `A–B–C` all honest,
+  `Voters = {R}` byzantine and equivocating its vote, `(1,1)`, `f = 1` over `V = 1`). Safety set
+  **HOLDS** (bounded): `-simulate -depth 60` 13,100,166 states / 77,205 traces (mean 31); BFS chunk
+  cleared frontier depth 12 into 13, 57,886,691 generated / 13,247,182 distinct. Under corrected this
+  is the single-point-of-trust split (`Atomicity` violated); under commit-wins the void lock is
+  provisional and `R`'s `C` face (with the complete promise set) heals it to commit wherever it
+  lands. Witnesses: `ProbeNoFlip` **VIOLATED** (the corrected-split state arises and is flip-enabled —
+  `B` void-locked, `R`'s `C` delivers, `held[B]` classifies commit), and `ProbeNoByzOnlyQuorum`
+  **VIOLATED** (1,367 — the healing quorum is `R`'s **lone** `C` face, `Cset ⊆ Byzantine`): with
+  `V = 1`, "commit wins" means the equivocating referee's `C` decides and times the outcome for
+  everyone (**C6/C7** — a voter set you don't trust is the harm, not the settlement rule).
+- **`CommitWinsVoteEquiv` — the withheld-`C` late-reveal: the cheat chooses WHEN the flip lands.**
+  The 13.486 `CommitStable`/non-vacuity verdict stands (the `"voidwins"` edit to `Settlement.tla` is
+  vacuous under commit-wins — see *Additivity* below — so the graph is unchanged). This ticket adds
+  two cost-of-flip probes, both **VIOLATED**: `ProbeNoCommitOverNP` (3,022 — a node locks commit while
+  holding an `NP`: `ClassifyCommitWins` ignores `NP` entirely, so a refusal face never blocks or
+  delays a formed commit proof) and `ProbeNoByzPivotFlip` (4,128 — an honest node sits void-locked
+  with a commit-classifying held set in which the byzantine voter's `C` is *pivotal*,
+  `|Cset \ Byzantine| < CommitNeed`). Any `Refinalize`-enabled state already proves the
+  quorum-completing signature arrived *after* the void lock (had it been held at lock time, commit is
+  checked first and `Finalize` would have locked commit); pinned to the equivocator's withheld `C`
+  face, and byzantine actions carry no fairness, the reveal can wait until the honest side has long
+  treated the lift as cancelled — the overlift / late-flip exposure. Capacity release is value-layer
+  reasoning this model does not carry; it is the recovery ticket's subject.
+
+#### What stays stuck — the no-flip cells (bounded, full invariant list sound)
+
+When no *voter* equivocates and the rule is exclusive, the flip law `CommitNeed + VoidNeed ≤ V + f`
+is unsatisfiable, so `Refinalize` can never fire and commit-wins has the **same reachable graph** as
+the corrected rule — which makes checking the full `Atomicity`/`EdgeAtomicity` list sound (no
+transient disagreement can arise to trip it spuriously). Both cells keep that list and it **HOLDS**.
+
+- **`CommitWinsMixedVoters`** — `CorrectedMixedVoters`'s constants (ring `A–B–C`, `Voters = {A, R}`,
+  `Byzantine = {C}` promise-only, `(2,2)`). `TypeInvariant`, `Atomicity`, `EdgeAtomicity`,
+  `VoidSafety`, `CommitStable` all **HOLD** (bounded): `-simulate -depth 80` 11,622,966 states /
+  72,217 traces (mean 33); BFS chunk cleared frontier depth 13 into 14, 35,445,919 generated /
+  8,013,531 distinct. Arithmetic: `2 + 2 = 4 > 2 + 0` (no voter is byzantine — `C` holds no vote), so
+  no flip. `ProbeNoTie` **VIOLATED** (2,163 — the 1–1 honest vote tie settles neither side and stays
+  pending, the stuck case unchanged from corrected); `ProbeNoFlip` **NOT violated** over 19,094,787
+  states / 118,591 traces (bounded) — the no-find corroborates the arithmetic (the arithmetic is the
+  proof).
+- **`CommitWinsAsymmetric`** — `CorrectedAsymmetric`'s constants (ring `A–B–C`, `Voters = {A,B,C}`,
+  `Byzantine = {C}` equivocating its vote, `(3,2)`, `f = 1`). Same five properties **HOLD** (bounded):
+  `-simulate -depth 80` 11,483,625 states / 96,138 traces (mean 26); BFS chunk cleared frontier depth
+  13 into 14, 31,566,077 generated / 8,907,956 distinct. Arithmetic: `3 + 2 = 5 > 3 + 1`, so no flip
+  even at `f = 1` (a void lock needs an honest `NC` ballot, and that voter can never also be in the
+  unanimous `Cset`). Two stuck-comparison cells meet here: `ProbeStalemateCW` **VIOLATED** (2,858 —
+  the C13 honest stalemate survives: full promises, a vote from every honest voter, both
+  equivocator faces, yet `CommitCountCW = 2 < 3` and `VoidCountCW = 1 < 2`), and `ProbeNoHealedStall`
+  **VIOLATED** (3,883 — a node *locks* commit on a held set the corrected rule classifies pending
+  forever, because the equivocator's `C` counts under commit-wins where the "neither" count erases
+  it). `ProbeNoFlip` **NOT violated** over 18,657,395 states / 156,313 traces, as the arithmetic
+  predicts.
+
+#### The intermediary on a linear route (bounded + argued)
+
+- **`CommitWinsLinear` — the party charged on one tally that must collect on the other.** Polyline
+  `⟨A,B,C⟩`, `B` the intermediary with two tally edges `{A,B}`/`{B,C}`, `Voters = {A,C}`, all honest,
+  `(1,1)`, deadline live from the first state (`Expire = 0`). **Decision recorded for the reviewer:**
+  the committed cfg originally ran the transitive claim as liveness (`IntermediaryAgrees` +
+  `ConvergesCommit` + `CommitStable` under `LiveSpec`), but a `-lncheck final` run is **past the 13.46
+  liveness wall** — it reached depth 14 with 2,827,323 generated / 762,527 distinct / 421,000 on queue
+  still growing (~0.9 M states/min, liveness mode), no completion. Per shrink-don't-constrain the cfg
+  is therefore **demoted to a safety run** (`SPECIFICATION Spec`, `PROPERTY CommitStable`,
+  `INVARIANTS TypeInvariant VoidSafety`; the module comment and cfg are edited to match honestly), and
+  `IntermediaryAgrees`/`ConvergesCommit` are stated **argued**: the structural argument is that one
+  held proof settles *both* of `B`'s edges in one atomic step (`Finalize(B)` writes both pending
+  incident edges, `Refinalize(B)` flips both non-commit incident edges), so `B` never needs a second
+  evidence source to match its charged and collecting tallies; the kernel `CommitWinsConverge` proves
+  `ConvergesCommit` exhaustively on the same `(1,1)` deadline race (the only new fact here is the
+  two-edge atomicity), and the two probes ground the reachability — mirroring how `CommitWinsVoteEquiv`
+  treats convergence. The safety run: `CommitStable`, `TypeInvariant`, `VoidSafety` all **HOLD**
+  (bounded) — `-simulate -depth 80` 14,118,303 states / 319,405 traces (mean 16); BFS chunk cleared
+  frontier depth 16 into 17, 35,489,718 generated / 7,494,578 distinct. Witnesses: `ProbeNoEdgeSplit`
+  **VIOLATED** (25,333 — `B`'s two records transiently disagree, one commit and one void), and
+  `ProbeNoIntermediaryFlip` **VIOLATED** (2,892 — `B` itself locks void and later holds a
+  commit-classifying set, so `Refinalize(B)`'s one-proof-flips-both-records step really fires).
+
+#### Additivity — the `"voidwins"` edit changed nothing under the other rules
+
+The mirror rule added a fourth `CASE` branch to `Classify`, a guarded `RefinalizeVoid` in `Next`, and
+a `WF_vars(RefinalizeVoid)` conjunct to `Fairness` — all guarded by `RefusalRule = "voidwins"`, so
+vacuous under `"current"`/`"corrected"`/`"commitwins"`. Three reruns confirm the reachable graph is
+unchanged:
+
+- `CommitWinsConverge` (commit-wins kernel): **exact additivity match** — 13,925 generated / 3,646
+  distinct / complete depth 17, all properties hold.
+- `LiveResolve` (corrected, liveness): `Resolves` **still HOLDS, exhaustively**, with the *exact* 13.46
+  counts — 1,066,522 generated / 155,355 distinct / complete depth 34. Bit-for-bit evidence.
+- `CorrectedVoteEquiv` (corrected): `Atomicity` **still VIOLATED** in seconds (`-simulate`, 41,816
+  states) — `decision[A] = "void"`, `decision[B] = "commit"`, unchanged.
+
+**Bearing on `docs/lift-model.md` (within the stated bounds).** The 13.486 trades — **C8**/**C5** from
+invariants to convergence guarantees, **R20**'s "stall not split" to "transiently split then commit",
+**R24**'s exclusivity relaxed void→commit only, **R25/R26** supplying the mechanism — are confirmed to
+**survive every stress** this section adds: a dishonest voter *majority* (forced-but-uniform, C6), a
+single byzantine referee (the cheater's lone signature decides and times the outcome, C6/C7), crashes
+and cuts (the crashed or cut-off party is who stays short — a recovery concern, not a safety one), the
+linear route (the intermediary's two tallies agree), and the hardened/no-flip rules (**C13**'s stalemate
+and the honest tie are untouched). The one new exposure the model surfaces but does not carry is the
+**withheld-`C` late reveal** (`CommitWinsVoteEquiv.ProbeNoByzPivotFlip`): commit-wins lets a byzantine
+voter choose *when* an already-cancelled-looking lift flips to commit — a value-layer / capacity-release
+concern for the recovery ticket. The `"voidwins"` mirror confirms the construction is a genuine duality
+(the same race heals to void, commits really reverse there), not an artefact of checking commit only.
+The model tests and reports; the rule comparison and any adoption are 13.4872 and the doc owners' call.
 
 ## Notes for extension
 
