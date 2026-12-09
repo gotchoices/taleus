@@ -603,7 +603,17 @@ DeliverConfL ==
    edge = "commit" keeps every re-assertion ratification-backed
    (ReassertOnCommitL): a released tally with no commit evidence stays
    dead until the evidence lands (commit-wins Finalize/Refinalize stay
-   live, so "until" is real).  ~HasReassertL keeps the kind single. *)
+   live, so "until" is real).  ~HasReassertL keeps the kind single.
+   NOTE (13.48964, the carriage asymmetry): this honest reassert does NOT
+   carry the confirmation that licensed it to the tally's giver, while the
+   adversarial ByzReassert deliberately does.  A reassert chit that carried
+   its licence would close the selective-reveal window: a coalition that
+   shows the confirmation only to its own side can reassert its own receive
+   while the honest giver, never shown it, cannot reassert ITS receive and
+   sits at -1 until gossip catches up — with carriage the honest partner
+   learns the confirmation from the chit itself and heals the chain onward,
+   collapsing the selective-reveal gain to 0.  Priced in
+   LocalColludePayerPayee; a design note, not a bug here. *)
 ReassertL(n) ==
     /\ ConfirmRace = "L2a"
     /\ n \in Honest
@@ -645,6 +655,145 @@ Commit2L ==
          /\ lift2' = [lift2 EXCEPT ![e] = "commit"]
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
                    rel, rheld, rnet, conf, cheld, cnet>>
+
+(* ===== 13.48964: THE ADVERSARIAL LAYER ================================== *)
+(* Switch-gated byzantine actions (PayeeReferee's ByzRef* precedent): each  *)
+(* switch is an overridable DEFINITION defaulting FALSE, so every honest    *)
+(* config stays byte-identical — the new LNext disjuncts are dead twice     *)
+(* over (switch FALSE, and Byzantine = {} in every honest config); the      *)
+(* regression is the LocalDirectOff exhaustive re-run.  Every attack        *)
+(* writes only EXISTING state (held/rel/rnet/conf/cheld), so the            *)
+(* add-a-variable trap does not bite.                                       *)
+(*                                                                          *)
+(* WITHHOLDING IS SCHEDULING: Push/Deliver are optional actions, so "hides  *)
+(* the commit" / "refuses to release" need no new action at all — and       *)
+(* Vote, SignRelease, Finalize, CarryRelease, SignConfirm and ReassertL     *)
+(* all require honesty, so a byzantine node LOSES them automatically (a     *)
+(* pure-refusal cfg is just Byzantine = {V} with no switches).  Note that   *)
+(* ByzEquivocate (promise equivocation) is NOT switch-gated: it is every    *)
+(* byzantine PARTICIPANT's only way to promise at all (honest Promise       *)
+(* excludes byzantine), and under commit-wins its NP face is near-inert     *)
+(* (only the voter's RefuseVote NC branch reads it) — each attack cfg says  *)
+(* so in its header instead of fighting it.                                 *)
+(*                                                                          *)
+(* GUARDS MODEL WHAT THE PARTNER CAN VERIFY on the shared two-party record  *)
+(* (RecoveryCollude's ByzAttachRecovery discipline): form guards — whose    *)
+(* signature, is the tally ratified on the record, is the chit single —     *)
+(* stay, because a partner REJECTS a facially invalid chit; licence guards  *)
+(* the partner cannot check (the signer's clock, what the signer's held     *)
+(* set classifies, whether the signer really saw a release/confirmation)    *)
+(* are DROPPED, and that unverifiability is itself the C9 finding.          *)
+(* ======================================================================== *)
+
+ByzQuietCommitOn  == FALSE  \* arms ByzQuietVote   (hide-the-commit)
+ByzEarlyReleaseOn == FALSE  \* arms ByzEarlyRelease (the false "it timed out")
+ByzFalseCarryOn   == FALSE  \* arms ByzFalseCarry   (ungrounded carried release)
+ByzBlindConfirmOn == FALSE  \* arms ByzBlindConfirm (confirmation w/o the chit)
+ByzReassertOn     == FALSE  \* arms ByzReassert     (byz-timed re-assertion)
+
+(* ATTACK 1 — HIDE THE COMMIT.  A byzantine VOTER signs its C into its own
+   held set and broadcasts nothing: Vote minus honesty minus the Classify
+   guard (honest Vote never broadcasts either — what the cheat buys is the
+   SCHEDULE: reveal later via ordinary Push, or never).  Finalize is
+   honest-gated, so a hidden C ratifies no edge until an honest holder
+   sees it. *)
+ByzQuietVote(b) ==
+    /\ ByzQuietCommitOn
+    /\ b \in Byzantine \cap Voters
+    /\ b \notin down
+    /\ ~HasVoteFace(b)
+    /\ PromiseComplete(held[b])
+    /\ held' = [held EXCEPT ![b] = @ \cup {Sig(b, "C")}]
+    /\ UNCHANGED <<decision, net, now, down, edge, recov, rel, rheld, rnet>>
+    /\ UNCHANGED varsC
+
+(* ATTACK 2 — THE FALSE TIMEOUT.  A byzantine RECEIVER signs the release
+   chit with the clock, the Classify produce-the-commit duty and the
+   SeekFirst order dropped — "the lift timed out" when it did not.  Kept
+   guards are what the partner verifies on the record: the signature is the
+   receiver's own (ReleaseByEndpointL survives), the tally is unratified
+   (edge # "commit"), the release is single.  Self-harm by shape: the
+   signer forfeits its own receipt (it is the tally's receiver). *)
+ByzEarlyRelease(b) ==
+    /\ ByzEarlyReleaseOn
+    /\ b \in Byzantine
+    /\ b \notin down
+    /\ \E e \in TallyEdges :
+         /\ b = Receiver(e)
+         /\ edge[e] # "commit"
+         /\ ~HasReleaseL(e)
+         /\ rel' = [rel EXCEPT ![e] =
+                       Append(@, [kind |-> "release", by |-> b])]
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, rnet>>
+    /\ UNCHANGED varsC
+
+(* ATTACK 3 — THE FALSE CARRY (needs CarriedRelease: in an L0 world a
+   giver-signed release is facially invalid and the partner rejects it on
+   sight — which is why the switch requires L1).  CarryRelease minus
+   honesty minus the SeenRelsL LICENCE: a byzantine giver releases its own
+   give-tally UNGROUNDED — "my own receive was released", with nothing
+   behind it — and queues the token on, which licenses the next HONEST
+   carrier for real.  The ungrounded chit is attributable C2 evidence
+   (CarryOrderedChainL's violation names it) but only to a CHAIN AUDIT:
+   the direct partner sees a well-formed giver-signed chit it cannot
+   locally refute (the C9 caveat). *)
+ByzFalseCarry(b) ==
+    /\ ByzFalseCarryOn
+    /\ CarriedRelease
+    /\ b \in Byzantine
+    /\ b \notin down
+    /\ \E e \in TallyEdges :
+         /\ b = Giver(e)
+         /\ ~HasReleaseL(e)
+         /\ rel' = [rel EXCEPT ![e] =
+                       Append(@, [kind |-> "release", by |-> b])]
+         /\ rnet' = rnet \cup {[to |-> Receiver(e), rels |-> {e}]}
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld>>
+    /\ UNCHANGED varsC
+
+(* ATTACK 4 — THE BLIND CONFIRMATION.  A byzantine PAYER signs the rule-6
+   confirmation with NO edge guard: nothing says its own give-tally turned
+   good (ConfirmNeedsGoodChit is deliberately violated here, and off the
+   attack cfgs' holding sets).  The confirmation is a bare signed bit —
+   nobody downstream can verify the chit it claims to attest without
+   fetching that tally's own record. *)
+ByzBlindConfirm ==
+    /\ ByzBlindConfirmOn
+    /\ ConfirmRace # "none"
+    /\ ~conf
+    /\ Payer \in Byzantine
+    /\ Payer \notin down
+    /\ conf' = TRUE
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
+                   rel, rheld, rnet, cheld, cnet, lift2>>
+
+(* ATTACK 5 — THE BYZ-TIMED REASSERT (L2a only).  ReassertL minus honesty,
+   PLUS the carriage discipline: the chit CARRIES the confirmation that
+   licensed it to the tally's giver (cheld'[Giver(e)] = TRUE — validation
+   is delivery, RecoveryCollude's chit-carries-its-proof precedent).  The
+   record-verifiable guards stay (committed, released, single) and so does
+   SeenConfL(b): the reassert's FORM cannot be counterfeited
+   (ReassertNeedsConfirmL / ReassertByReceiverL / ReassertOnCommitL all
+   survive the attack) — what the coalition controls is the TIMING.  See
+   the NOTE at ReassertL for why the carriage is given to the byzantine
+   form: it collapses the selective-reveal value gain to zero, leaving
+   timing (the overlift) as the only lever. *)
+ByzReassert(b) ==
+    /\ ByzReassertOn
+    /\ ConfirmRace = "L2a"
+    /\ b \in Byzantine
+    /\ b \notin down
+    /\ SeenConfL(b)
+    /\ \E e \in TallyEdges :
+         /\ b = Receiver(e)
+         /\ edge[e] = "commit"
+         /\ HasReleaseL(e)
+         /\ ~HasReassertL(e)
+         /\ rel' = [rel EXCEPT ![e] =
+                       Append(@, [kind |-> "reassert", by |-> b])]
+         /\ cheld' = [cheld EXCEPT ![Giver(e)] = TRUE]
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, rnet,
+                   conf, cnet, lift2>>
 
 (* The edges this finalisation turns to commit get their "orig" entry IFF no
    release is present — a commit landing on a released tally appends nothing
@@ -733,13 +882,17 @@ LInit ==
 LNext ==
     \/ \E p \in Participants : PromiseL(p) \/ HonestRefuseL(p)
     \/ \E v \in Voters : VoteL(v) \/ DeadlineVoteL(v) \/ RefuseVoteL(v)
-    \/ \E b \in Byzantine : ByzEquivocateL(b) \/ ByzVoteEquivocateL(b)
+    \/ \E b \in Byzantine :
+           ByzEquivocateL(b) \/ ByzVoteEquivocateL(b)
+           \/ ByzQuietVote(b) \/ ByzEarlyRelease(b)
+           \/ ByzFalseCarry(b) \/ ByzReassert(b)
     \/ \E n \in Nodes :
            PushL(n) \/ FinalizeL(n) \/ RefinalizeL(n) \/ RefinalizeVoidL(n)
            \/ CrashL(n) \/ AttachRecoveryL(n) \/ SignRelease(n)
            \/ CarryRelease(n) \/ PushReleaseL(n)
            \/ PushConfL(n) \/ ReassertL(n) \/ Promise2L(n)
     \/ SignConfirm
+    \/ ByzBlindConfirm
     \/ Commit2L
     \/ DeliverL
     \/ DeliverReleaseL
@@ -1250,5 +1403,135 @@ ProbeNoConfLostL ==
       /\ Payer \in down
       /\ cnet = {}
       /\ \A n \in Nodes : ~cheld[n])
+
+--------------------------------------------------------------------------------
+(* 13.48964 (adversarial) value layer and rest laws — checked only by the   *)
+(* LocalByz* / LocalCollude* configs; in every honest config BalA = BalL    *)
+(* (recov frozen all-FALSE there).                                          *)
+--------------------------------------------------------------------------------
+
+(* THE TESTED CROSS-LICENCE RANKING (reported, not decided — the L0 header
+   deferred exactly this to the adversarial sibling): a recovery chit,
+   licensed by PROVEN equivocation (C2 evidence), outranks EVERYTHING on
+   its tally — the reassert included; the release-ledger ranking is
+   otherwise RuleEffectL unchanged. *)
+ContributionA(n, e) ==
+    IF RuleEffectL(e) /\ ~recov[e]
+    THEN (IF n = Receiver(e) THEN 1 ELSE IF n = Giver(e) THEN -1 ELSE 0)
+    ELSE 0
+
+RECURSIVE SumContribA(_, _)
+SumContribA(n, S) ==
+    IF S = {} THEN 0
+    ELSE LET e == CHOOSE x \in S : TRUE
+         IN ContributionA(n, e) + SumContribA(n, S \ {e})
+
+BalA(n) == SumContribA(n, { e \in TallyEdges : n \in e })
+
+(* THE STRUCTURAL WALK-AWAY CEILING (checked, not just argued): on a
+   one-unit lift every node has at most one receive-tally (+1 at best) and
+   at most one give-tally (-1 at worst), so BalA(n) \in -1..1 in EVERY
+   reachable state — no single cheat can net more than +1, which is exactly
+   what defaulting on one direct partner yields.  A coalition's net is the
+   sum over its EXTERNAL edges (internal edges cancel), bounded by its
+   incoming external edges = the number of direct-partner defaults
+   available to it: no coalition beats walk-away in magnitude either.  The
+   per-cfg coalition sums (in the wrapper modules) pin each instance. *)
+UnitRangeA == \A n \in Nodes : BalA(n) \in -1..1
+
+(* No recovery chit anywhere — the recovery wave has not begun (identically
+   RecovInertL wherever RecoveryEnabled = FALSE). *)
+RecovQuietA == \A e \in TallyEdges : ~recov[e]
+
+(* CarryRestL with the HONEST carve-out in the antecedent: a LIVE BYZANTINE
+   giver that refuses to carry would otherwise hold the plain conditioner
+   FALSE forever, making every conditioned invariant vacuous exactly where
+   the attack parks the harm.  The byzantine giver's un-carried tally is
+   the attack itself, not mid-wave. *)
+CarryRestA ==
+    \A e \in TallyEdges :
+        (/\ Giver(e) \in Honest
+         /\ Giver(e) \notin down
+         /\ \E f \in TallyEdges : Receiver(f) = Giver(e) /\ HasReleaseL(f))
+            => HasReleaseL(e)
+
+(* CarriedContainmentL over BalA with the honest carve-out, the recovery
+   wave quiet: at carried rest no LIVE honest party except the PAYEE ends
+   short, byzantine neighbours or not.  A violation reaching OUTSIDE
+   ByzNbhd is a remote-harm finding against the design (routing: a fix/
+   ticket with the trace). *)
+CarriedContainmentA ==
+    (AllDealtL /\ CarryRestA /\ RecovQuietA) =>
+        \A n \in Honest :
+            (n \notin down /\ n # Payee) => BalA(n) >= Intended(n)
+
+(* The ring rest law over BalA (~conf keeps L2a mid-/post-reassert states
+   out, exactly as RingCarriedNoConfEvenL does). *)
+RingCarriedEvenA ==
+    (AllDealtL /\ CarryRestA /\ RecovQuietA /\ ~conf) =>
+        \A n \in Honest : BalA(n) = 0
+
+(* THE FULL-RECOVERY REST (terminus-double / circular, where the
+   equivocation boundary sits at the payee and EVERY tally is reversible):
+   once proof is produced and the recovery wave has run over every
+   reversible tally, every honest party sits exactly even — the forfeited
+   payment lands on the (byzantine) payee: self-harm.  Mid-wave is excluded
+   exactly as WaveDone excludes it. *)
+RecoveredEvenA ==
+    (ProducedEquivs # {} /\ \A e \in ReversibleEdges : recov[e]) =>
+        \A n \in Honest : BalA(n) = 0
+
+--------------------------------------------------------------------------------
+(* 13.48964 probes (deliberately FALSE where so marked; scratch cfgs,       *)
+(* -simulate; each violation is a reachability witness).                    *)
+--------------------------------------------------------------------------------
+
+(* A byzantine-signed release chit really lands on the shared record — the
+   attack fires at all.  Its FORM still passes ReleaseByEndpointL: the
+   signature is genuine; the LICENCE is what was missing. *)
+ProbeNoByzChitA ==
+    ~(\E e \in TallyEdges : \E i \in RelIdxsL(e) : rel[e][i].by \in Byzantine)
+
+(* THE LAUNDERING (C2 with the C9 caveat): the payee's receive-tally is
+   carried-released by its HONEST giver while NO receiver-signed two-party
+   release exists anywhere — nothing timed out; the chain bottoms in a
+   byzantine false carry, and the honest carrier could not locally tell
+   (its licence reads only "a release exists on my receive-tally"). *)
+ProbeNoLaunderA ==
+    ~(/\ CarriedRelL(PayeeEdgeL)
+      /\ Giver(PayeeEdgeL) \in Honest
+      /\ \A e \in TallyEdges :
+            \A i \in RelIdxsL(e) : rel[e][i].by # Receiver(e))
+
+(* C2, both faces held: some HONEST node holds a voter's C and NC — the
+   self-proving, attributable evidence a double-sign leaves behind. *)
+ProbeNoBothFacesA == ~(\E n \in Honest : Equivs(held[n]) # {})
+
+(* The full-recovery rest really is reachable (RecoveredEvenA non-vacuity). *)
+ProbeNoFullRecovA ==
+    ~(ProducedEquivs # {} /\ \A e \in TallyEdges : recov[e])
+
+(* C9, refusal = outage: the payer sits past the grace window on a pending,
+   unreleased give-tally whose receiver is LIVE — from the payer's chair a
+   live refuser and a dark partner produce the same record: nothing. *)
+ProbeNoStuckLiveRefuserA ==
+    ~(/\ now >= Expire + Grace
+      /\ edge[PayerEdgeL] = "pending"
+      /\ ~HasReleaseL(PayerEdgeL)
+      /\ Receiver(PayerEdgeL) \notin down)
+
+(* The withheld confirmation (L2a, byzantine payer, no switches): the clean
+   all-committed ending with the confirmation never signed — the payee ends
+   even and UNSHIPPED: stuck, not short. *)
+ProbeNoCleanUnshippedA == ~(AllCommittedCleanL /\ ~conf)
+
+(* The BYZ-TIMED overlift: exposure past BoundL where the reassert that did
+   it is byzantine-signed.  OverliftShapeL still bounds the road — the
+   coalition cannot overlift MORE than the honest L2a clash (BoundL + 1);
+   it can only choose WHEN, and against WHOM. *)
+ProbeNoByzTimedOverliftA ==
+    ~(\E e \in TallyEdges :
+        /\ ReservedL(e) > BoundL
+        /\ \E i \in ReassertIdxsL(e) : rel[e][i].by \in Byzantine)
 
 ================================================================================
