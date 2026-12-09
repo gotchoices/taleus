@@ -89,6 +89,12 @@ an exhaustive finish is a multi-hour batch job; use a **local-disk** `-metadir` 
 
 ## Findings
 
+**Start here: [`findings/summary.md`](findings/summary.md)** — one standalone report, written for a developer
+who has *not* run TLC, that gathers what every study found, states each result at its true strength (complete
+vs bounded vs simulation vs argued), corrects the per-file overclaims, and says what each result implies for
+`docs/lift-model.md` and for the settlement code. Read it first; the per-topic files below are the detail
+behind it.
+
 Each file opens with the question, the setup, a results table (holds / fails / witness found / argued, and whether
 the search was complete, bounded or simulated), the lift-model statements it bears on, and caveats. The detailed
 records follow. [`findings/runs.md`](findings/runs.md) lists every configuration.
