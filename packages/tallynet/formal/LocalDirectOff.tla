@@ -111,7 +111,7 @@ DPushOff(n) ==
             /\ ~(held[n] \subseteq held[m])
             /\ ~BagIn(msg, net)
             /\ net' = net (+) SetToBag({msg})
-    /\ UNCHANGED <<held, decision, now, down, edge, recov, rel>>
+    /\ UNCHANGED <<held, decision, now, down, edge, recov, rel, rheld, rnet>>
 
 (* Local's LNext with DPushOff in place of the broadcast PushL. *)
 OffNext ==
