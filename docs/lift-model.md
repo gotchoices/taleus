@@ -39,6 +39,10 @@ Statements carry ids for citation (by the formal model and elsewhere): **A** ass
 - **A9.** The primary enforcement is to stop trading with the other party, which removes one of its connections to
   the network.
 - **A10.** Where available, civil or criminal recourse may also apply.
+- **A19.** We know of no lift protocol that withstands every collusion, and we do not assume one will be found.
+- **A20.** The design therefore aims to make bad behavior evident, documentable, consequential, painful and rare.
+- **A21.** Where bad behavior still does harm, the harm should be repairable: honest parties can reach the same view of
+  the facts, and valid chits can then carry the cost back toward the offender.
 
 ## Tallies
 
