@@ -300,6 +300,34 @@ of freedom the 13.41 voting-rules sweep uses to exhibit a rule that fails `Atomi
     per-party cap on still-returnable reversed chits, and the re-assertion **cut-off** race
     (see § Findings → *13.48953 silence — overlift*).
 
+  The 13.48961 **local-lift module** (`Local.tla`, `EXTENDS Recovery`) models layer L0 of
+  the local-lift candidate (plan 13.4896): the payee the **only** outcome signer, plus a
+  **two-party timeout release** — a three-kind append-only per-tally chit `rel`
+  (`orig` / `release` / `reassert`, the `Silence.tla` ledger shape with the **opposite
+  ranking**: `RuleEffectL == HasOrigL ∧ ¬HasReleaseL` — release wins, a late commit never
+  revives a released tally, which is `RecoveryDoubleReverse`'s rule renamed; that opposition
+  is why this extends `Recovery` directly, not `Silence`), the release action
+  (`SignRelease`: only the tally's **receiver**, past `Expire + Grace`, on a still-unratified
+  tally, not itself holding the commit proof; no wave order — releases are independent
+  two-party acts), and the optional honest ordering `SeekFirst` (a receiver may release its
+  giver only once its own give-tally is released or committed).  `reassert` is in the kind
+  set but never produced in L0 (the carried release and the confirmation are the L1/L2
+  sibling tickets).  Configs (see § Findings → *13.48961 local lift — L0*):
+  - `LocalConverge` — all-honest payee-decides base `⟨A,B,C,D⟩`, clock live
+    (`Expire 1 + Grace 0 < TimeLimit 2`): convergence, the release/commit race, the skew
+    strand; `LocalEarlyVoid` (a probe cfg over it) is the payee's early-void ending.
+  - `LocalBreakSilent` / `LocalTwoBreaks` — one break `⟨A,B,C,D,E⟩` (`Crashed = {D}`) and
+    two (`{B, D}`, honest C isolated between them): who is short, and what stays locked.
+  - `LocalDropAfterRelease` — the party that both signs and gets a release (`Crashed = {B}`)
+    goes dark on either side of its own release: which stranding is repairable.
+  - `LocalCircular` — the ring `⟨A,B,C,D,E⟩`, originator = payee: the harm is
+    route-shape-independent.
+  - `LocalDirectOff` — the payee→payer direct channel OFF (`OffSpec`: directional push back
+    along the route, no closing-link edge): the payer stranded on knowledge AND capacity.
+  - `LocalBreakSilentWitness` / `LocalTwoBreaksWitness` — scratch-only steered witness
+    generators for the two deep short endings (the `SilenceTwoCutsWitness` technique;
+    never verdict carriers).
+
   Each breadth config also defines `Probe*` operators: deliberately FALSE "invariants" whose
   violation trace, checked from a scratch `.cfg` in `-simulate` mode, *witnesses* that an
   outcome is really reachable (vacuity check — a config in which nothing settles would pass
@@ -4122,6 +4150,236 @@ guard). **C12** — unchanged: the payee's defence against its own referee remai
 receipt *and* deliver only after it". Caveat carried over from § 13.4891: both facts are
 god's-eye; a delivery-schedule treatment (who holds the pair when, forged or withheld
 copies) needs the signature layer first — flagged at `DoubleSignProof` in the module.
+
+### 13.48961 local lift — L0 (two-party release): release outranks commit, the race, and who hangs on a silent receiver
+
+The first layer of the local-lift study (plan 13.4896, body preserved in git as
+`13.4896-tallynet-formal-local-lift.md`, commit `65fca8a`). The candidate under test — a
+candidate, not a decision — asks whether a lift can be reduced to **local realities**: what
+each party decides for itself (the payee alone signs the outcome — rule 1; it may void
+early), the rights it has with its *direct* partners (commit propagates payee→payer, void
+payer→payee — rules 2–3), and a **timeout release** (rule 5): past the deadline plus a
+grace period, the giver of a still-pending tally may ask its receiver to sign a release
+chit — the tally then moves no value, and a commit arriving *later* does **not** revive it
+(release outranks commit — the exact opposite of § 13.48951's commit-outranks-timeout,
+which is why `Local.tla` extends `Recovery` and builds a fresh ledger rather than reusing
+`Silence.tla`). L0 pins the release as strictly **two-party**: only the receiver's
+signature releases, so a silent receiver means no release, ever. The carried release (L1),
+the originator's confirmation and its race (L2), cheating and collusion (adversarial), and
+the cross-design writeup are the sibling tickets.
+
+**Mechanism** (`Local.tla` EXTENDS `Recovery`; module-list entry above). One new variable,
+the per-tally chit ledger `rel` (`orig` / `release` / `reassert`, append-only, `Len <= 2`
+typed but in fact `<= 1` in every L0 state). `SignRelease(n)` is the new action — its
+guards are the whole licence: `n = Receiver(e)` (two-party), `now >= Expire + Grace` (the
+C11 bounded-skew window; `Grace` adds no state, it only gates within the clock range),
+`edge[e] # "commit"`, one release per tally, `Classify(held[n]) # "commit"` (the duty's
+"produce the commit" arm: a receiver *holding* the proof ratifies instead of signing away
+its own receipt — a proof merely in flight does not block, which is the race), and the
+optional `SeekFirstOK`. `FinalizeL`/`RefinalizeL` append `orig` **iff no release is
+present** — a commit landing on a released tally appends *nothing*: the ledger's silence is
+the ranking, the `edge` variable still records the ratification, and that is exactly where
+the ledger net `BalL` and the release-blind digest `BalCP` part ways. Consequences checked
+rather than assumed: release and ratification never share a tally
+(`ReleaseCommitExclusiveL` — holds by construction), `HasOrigL ⟺ committed-with-no-release`
+(`LedgerCommitConsistentL`), every release the receiver's (`ReleaseByReceiverL`), ledger
+append-only, each kind at most once, no reassert ever. Recovery's equivocation layer stays
+structurally dead in every L0 config (`RecoveryEnabled = FALSE`, pinned by `RecovInertL`;
+how the release and equivocation licences *rank* is deliberately left to the adversarial
+sibling). Every inherited action is wrapped `UNCHANGED rel` (the add-a-variable trap;
+`scratch-LocalPinned.cfg` is the regression). No `ExploreFrontier`: `SignRelease` and
+commit-wins `Refinalize` stay live after every node has decided, and the space is bounded
+by the finite signature set + `TimeLimit` alone.
+
+All runs TLC 2026.12.08, 4 workers, `-fpmem 0.5`, local-disk `-metadir` under
+`/var/tmp/tlc` (deleted after recording); "bounded" is a BFS chunk stopped on a 4-minute
+timer with the frontier depth noted, "sim" a `-simulate -depth 80` sweep stopped on a
+2-minute timer (`-depth 60` for the two steered witness generators). **NO VIOLATION
+anywhere except the deliberate witnesses, each recorded as expected.** Holding set (every
+committed cfg): INVARIANTS `TypeInvariantL`, `ConvergesL`, `LedgerCommitConsistentL`,
+`KindOnceL`, `NoReassertL`, `ReleaseCommitExclusiveL`, `ReleaseByReceiverL`, `RecovInertL`,
+`OneUnitFloorL`, `SettledNoHonestShortL`, `VoidEndEvenL`, `Atomicity`, `EdgeAtomicity`,
+`VoidSafety`; PROPERTIES `RecoveryStable`, `CommitStable`, `LedgerAppendOnlyL`
+(`LocalDirectOff` adds `PayerStrandedOff`).
+
+| Config | Shape | Outcome | Run stats |
+|---|---|---|---|
+| `LocalConverge` | all-honest base `⟨A,B,C,D⟩`, `Voters = {D}`, 1/1, commit-wins, `Expire 1 + Grace 0 < TimeLimit 2` | **no violation** of the full holding set | bounded (27.9 M gen / 5.46 M distinct, depth 16) + sim (3.10 M / 34.7 k traces) |
+| `scratch-LocalReleaseProbe` | `ProbeNoReleaseL`, deliberately FALSE | **VIOLATED** — a release really attaches | sim, 158 states / 22 traces, <1 s |
+| `scratch-LocalReleaseWaveProbe` | `ProbeNoReleaseWaveL`, FALSE | **VIOLATED** — two tallies released: the ask moves a hop (each release still an independent two-party act) | sim, 351 / 26, <1 s |
+| `scratch-LocalCommitProbe` | `ProbeNoCommitL`, FALSE | **VIOLATED** — the lift can complete at all | sim, 4.9 k / 56, <1 s |
+| `scratch-LocalRaceProbe` | `ProbeNoCommitAfterReleaseL`, FALSE | **VIOLATED** — **the race**: a tally released first, ratified after (edge commit, ledger released, value 0) | sim, 5.2 k / 57, <1 s |
+| `scratch-LocalDigestProbe` | `ProbeDigestsAgreeL`, FALSE | **VIOLATED** — `BalL ≠ BalCP` on the raced tally: a release-blind reader would move the killed value — **the ranking is load-bearing** | sim, 21.8 k / 248, <1 s |
+| `scratch-LocalStrandProbe` | `ProbeNoStrandL`, FALSE | **VIOLATED** — **the L0 harm, skew alone** (finding 3): an honest intermediary short with its receive released, no break, no byzantine party | sim, 41.9 k / 466, <1 s |
+| `LocalEarlyVoid` | `ProbeNoVoidEndL`, FALSE (over `LocalConverge.tla`) | **VIOLATED** — the payee's early NC voids every tally; `VoidEndEvenL` (green in the committed run) says that ending leaves everyone exactly even | sim, 1.4 k / 21, <1 s |
+| `scratch-LocalGrace1` | `Grace = 1`: the window opens at exactly `Expire + Grace = TimeLimit` | **VIOLATED** (`ProbeNoCommitAfterReleaseL`) — the race is reachable **at the latest possible release instant**: Grace narrows the window, it cannot close it | sim, 4.1 k / 50, <1 s |
+| `scratch-LocalSeek` | `SeekFirst = TRUE` leg | **all HOLD** — full holding set + `SeekOrderedL` (every release's signer already had its own give dealt with) | bounded (25.0 M / 5.64 M, depth 16) |
+| `scratch-LocalSeekReleaseProbe` | `ProbeNoReleaseWaveL` under `SeekFirst = TRUE`, FALSE | **VIOLATED** — releases reachable (payee-side first) under the ordering: the Seek green is non-vacuous | sim, 1.6 k / 66, <1 s |
+| `scratch-LocalPinned` | add-a-variable regression: `ReleaseEnabled = FALSE` | **all HOLD** — `ProbeNoReleaseL` positively, both consistency invariants, `LedgerAppendOnlyL`: every wrapped action pins `recov` **and** `rel` | bounded (36.8 M / 8.31 M, depth 17) |
+| `LocalBreakSilent` | one break: `⟨A,B,C,D,E⟩`, `Voters = {E}`, `Crashed = {D}` (one seat from the payee) | **no violation** of the full holding set | bounded (24.6 M / 4.80 M, depth 14) + sim (2.47 M / 31.3 k) |
+| `scratch-LocalDirectShortBS` | `ProbeNoDirectShortBS`, FALSE | **VIOLATED** — C short, the silence a **direct partner** (C3/C4): receive `{B,C}` released, give `{C,D}` ratified, D dark | sim, 76.4 k / 972, 2 s |
+| `scratch-LocalRemoteShortBSW` | `ProbeNoRemoteShortBS` via the **steered generator** `LocalBreakSilentWitness` | **VIOLATED** — B short, the silence **remote** (C5 broken at the value layer; finding 4's 49-state trace).  Unsteered, the witness was NOT found: sim 15.5 M states / 196 k traces (180 s) and BFS 94.6 M / 17.3 M to depth 15 (7 min) both came up empty — the ordering is deep (~depth 24), not absent | steered sim, 3.29 M / 22.2 k, 18 s |
+| `scratch-LocalStuckGiveBS` | `ProbeNoStuckGiveBS`, FALSE | **VIOLATED** — **the trap held open**: C surrendered its receipt while its give `{C,D}` sits pending, window open, its only releaser dark | sim, 382 / 11, <1 s |
+| `scratch-LocalSeekBS` | `SeekFirst = TRUE` over the one-break config | **all HOLD** — incl. `ProbeNoStuckGiveBS` **as a positive invariant**: the free-mode trap state is unreachable under the ordering (finding 9) | bounded (26.9 M / 6.13 M, depth 15) |
+| `LocalTwoBreaks` | two breaks: `Crashed = {B, D}`, honest C isolated | **no violation** of the full holding set | bounded (25.4 M / 5.03 M, depth 13) + sim (2.80 M / 76.9 k) |
+| `scratch-LocalIsolatedShortTBW` | `ProbeNoIsolatedShortTB` via the steered generator `LocalTwoBreaksWitness` | **VIOLATED** — C short with both partners dark: unrepairable (no reassert, no live peer).  Unsteered sim: 18.0 M / 496 k (150 s), no hit | steered sim, 427 k / 2.9 k, 3 s |
+| `scratch-LocalIsolatedStuckTB` | `ProbeNoIsolatedStuckTB`, FALSE | **VIOLATED** — the locked ending: outer tallies released, C even, its give `{C,D}` locked for good; its receive `{B,C}` stays its own to surrender | sim, 2.8 k / 70, <1 s |
+| `LocalDropAfterRelease` | `⟨A,B,C,D⟩`, `Crashed = {B}` — the party that both signs and gets a release | **no violation** of the full holding set | bounded (28.5 M / 5.75 M, depth 15) + sim (3.21 M / 70.2 k) |
+| `scratch-LocalFreedThenDarkDR` | `ProbeNoFreedThenDarkDR`, FALSE | **VIOLATED** — B freed on its give, then dark: A's tally `{A,B}` unreleasable **forever** | sim, 214 / 6, <1 s |
+| `scratch-LocalSignedThenDarkDR` | `ProbeNoSignedThenDarkDR`, FALSE | **VIOLATED** — the repairable mirror: B signed A's release then went dark; live C remains `{B,C}`'s releaser | sim, 1.1 k / 27, <1 s |
+| `LocalCircular` | ring `⟨A,B,C,D,E⟩`, originator A = payee = sole voter, `Crashed = {C}`, wrap edge `{E,A}` a tally | **no violation** of the full holding set (ring `Intended` = 0 for everyone) | bounded (22.5 M / 4.37 M, depth 13) + sim (2.05 M / 26.1 k) |
+| `scratch-LocalCircularStrand` | generic `ProbeNoStrandL` on the ring | **VIOLATED** — a ring member short with its receive released: the harm is **route-shape-independent** | sim, 188 k / 2.4 k, 4 s |
+| `LocalDirectOff` | `⟨A,B,C⟩`, `Voters = {C}`, `Crashed = {B}`, directional push only (`OffSpec`), **no payee→payer edge** | **no violation — EXHAUSTIVE**, incl. `PayerStrandedOff` (B dark without a deciding block ⇒ A never holds one, commit **or** void) | **exhaustive** (6.10 M gen / 894 k distinct, full depth 30, 41 s) + sim (4.13 M / 294 k) |
+| `scratch-LocalPayerOutcomeOff` | `ProbeNoPayerOutcomeOff`, FALSE | **VIOLATED** — the intact contrast: with B relaying, A does obtain the outcome back along the route | sim, 1.7 k / 129, <1 s |
+| `scratch-LocalFreedStrandedOff` | `ProbeNoFreedStrandedOff`, FALSE | **VIOLATED** — A freed by B's release yet never learning the outcome: **capacity repaired, knowledge not** | sim, 217 / 19, <1 s |
+| `scratch-LocalLockedStrandedOff` | `ProbeNoLockedStrandedOff`, FALSE | **VIOLATED** — B dark before signing: A stuck on knowledge **and** capacity, repairable by nobody alive | sim, 49 / 11, <1 s |
+
+**1. Convergence and ledger discipline (R22) — green.** `ConvergesL` holds in every
+reachable state of every config: a tally's value is a function of (edge status, release
+presence) alone, whatever order the evidence landed in — anyone replaying the append-only
+shared records computes the same nets, the reconnection-safety claim § 13.48951 made for
+the silence rule carried to the opposite ranking. The structure under it is pinned the same
+way (exclusivity, consistency, kind-once, receiver-only — table above), and the ranking is
+*load-bearing*, not a bookkeeping nicety: on the released-then-committed tally the ledger
+net `BalL` and the release-blind digest `BalCP` genuinely diverge
+(`scratch-LocalDigestProbe`) — a reader that ignores releases would move value the release
+killed.
+
+**2. The race (C11) — Grace narrows the window, it cannot close it (run).** `Vote` is
+deliberately not clock-guarded (the bounded-skew abstraction), so a commit *in flight* when
+the release window opens can always ratify afterwards: witnessed at `Grace = 0`
+(`scratch-LocalRaceProbe`) and at the **latest possible release instant** (`Grace = 1`,
+window opening exactly at `TimeLimit` — `scratch-LocalGrace1`). The raced tally ends edge
+committed, ledger released, value dead. This is the rule's standing cost, reported not
+fixed: any party pondering a release is betting the proof is *not* already on the wire.
+
+**3. The strand — the L0 harm needs no break and no cheat (run,
+`scratch-LocalStrandProbe`).** In plain words: the deadline passes with the payee's
+decision still in flight; honest C, asked by its giver B, signs the release on its
+*receive* tally `{B,C}` — surrendering its own receipt; the commit set then arrives anyway
+and ratifies C's *give* tally `{C,D}`. C ends at `BalL = −1` with the receipt signed away,
+and — release outranks commit — **no late proof can ever revive it**: short, final. Skew
+alone produces this on the all-honest base. The probe deliberately conditions on the
+released receive: an intermediary merely waiting for an upstream proof (downstream
+committed first) is Recovery's admitted *transient*, which heals when the proof arrives —
+that is NOT this. Contrast § 13.48951: under the silence rule exactly this state heals by
+re-assertion; under L0's ranking it is the permanent loss the rule trades for its finality.
+
+**4. One break — the shortfall reaches a REMOTE party: C5 is broken at the value layer
+(run, steered witness).** With one silence D a seat from the payee (`LocalBreakSilent`):
+the *direct*-partner short (C3/C4 — the risk a partner accepted on its own tally) is
+witnessed at trivial depth, but so is the **remote** one, and that is the headline. The
+49-state trace (`scratch-LocalRemoteShortBSW`): every promise circulates; the clock passes
+the deadline with the payee E's vote still unmade; the receivers D, E and B each answer
+their givers' asks — `{C,D}`, `{D,E}`, `{A,B}` all released; E then votes commit after all,
+the set circulates over the closing link `⟨E,A⟩`, and **every edge ratifies** — three
+raced tallies move nothing, but `{B,C}`, never released, moves value. End state: B at −1
+(give ratified, receipt signed away), C at +1, D dark — **the harm landed two seats from
+the silence, on a party with no tally to the silent node**. Delay anywhere turns honest
+releases elsewhere into losses, and the break only pins the result permanent. Contrast the
+containment principle (C5, design.md principle 5) and § 13.48952, where the silence rule's
+re-assertion heals every such shape: under L0 the two-party release **breaks C5**. Also
+witnessed: **the trap** (`scratch-LocalStuckGiveBS`) — C surrendered its receipt while its
+own give `{C,D}` sits pending with its only possible releaser dark: a party can always
+surrender its *receipts*, it can never free its own *gives*. That asymmetry is the shape of
+everything below.
+
+**5. Two breaks — the isolated party, short or locked (run).** Honest C between two
+silences (`LocalTwoBreaks`): the **short** ending (receive released, give ratified, both
+partners dark — `scratch-LocalIsolatedShortTBW`, steered) is permanent on two independent
+grounds: no reassert exists, and C's held set can never grow (its only peers are down). The
+**locked** ending (`scratch-LocalIsolatedStuckTB`): both outer tallies released — B freed A
+before going dark, E freed D — C exactly even, and C's give `{C,D}` unreleasable for good,
+while its receive `{B,C}` remains its own to surrender at any time. C loses nothing but
+carries dead reserved capacity (H1) on the give side forever.
+
+**6. Partial failure around the release — which stranding is repairable (run).**
+`LocalDropAfterRelease` (`Crashed = {B}`, the party that both signs and gets releases):
+**freed-then-dark** (`scratch-LocalFreedThenDarkDR`) — C releases B's give, B walks away
+whole and goes dark, and A — who did nothing, and whose partner lost nothing — is left with
+`{A,B}` unreleasable forever. **Signed-then-dark** (`scratch-LocalSignedThenDarkDR`) is the
+mirror and is *repairable*: B freed A before going dark, and B's own give `{B,C}` stays
+releasable by the live C. In L0 nothing "passes on": a release helps exactly one giver,
+once. The unrepairable direction is precisely what L1's carried release exists to address —
+the asymmetry to test there. **Modelling boundary (stated, not checked):** `rel` is a
+shared per-tally record (the `edge` precedent), so "receiver signs, then crashes *before
+the giver sees it*" is not representable — signature and mutual visibility are one atomic
+step; what the config does explore is every ordering of sign/crash/ratify across
+*different* tallies. A signature-delivery treatment needs the held-layer release first
+(flagged for L1, where the release must travel).
+
+**7. Circular — the harm is route-shape-independent (run).** On the ring
+(`LocalCircular`, originator = payee = sole voter, wrap edge `{E,A}` a real tally —
+`RIdx = Pos(Giver)+1` uniform, the `RecoveryCircular` wrap note) everyone's `Intended` is
+0, and the *generic* `ProbeNoStrandL` is violated as-is (`scratch-LocalCircularStrand`): a
+ring member whose receive was released while its give ratified ends short exactly as a
+polyline intermediary does. Nothing about rule 5's failure modes is special to payments.
+
+**8. The direct channel off (open choice (b), R5/R31) — the payer learns NOTHING, commit
+or void, and the release does not help it learn (run, exhaustive).** `LocalDirectOff`
+replaces the broadcast gossip with directional push back along the route and **removes the
+payee→payer edge** (`REdgesOff`; `SettlementDelivery.DPush`'s shape inline — the module
+cannot be co-extended past the Settlement diamond — with `ContactPoints`/`Pull`
+deliberately absent: the committed no-help tier). The model is small enough to finish:
+**`PayerStrandedOff` holds over the complete state space** (894 k states, depth 30) — once
+the interior B is dark without itself holding a deciding block, the payer A never obtains
+one, **commit or void**: the plan's "do payer-side parties learn of a void without the
+direct channel?" is answered **no** by the same stranding as the commit case (the
+soundness argument is LinearSilent's, re-derived in the module header for both outcomes
+under the live clock: every outcome needs a payee signature, and every path for one runs
+through B; unlike LinearSilent this leg has releases and the deadline NC live, so it is
+its own model, not a citation — the shared parts are the geometry pins and the argument's
+shape). What the release adds is the finding: **knowledge and capacity part ways**. A freed
+by B's release yet never learning the outcome (`scratch-LocalFreedStrandedOff` — capacity
+repaired, knowledge not); A stuck on **both** when B goes dark before signing
+(`scratch-LocalLockedStrandedOff` — and with the channel off, nobody alive can repair
+either). The intact contrast (`scratch-LocalPayerOutcomeOff`) pins that the stranding is
+the silence, not an unreachable result. R5's rescue (a contact point) is the delivery
+study's answer (§ 13.47/13.48) and is deliberately not armed here.
+
+**9. SeekFirst — the honest ordering converts "short" into "stuck" (run + argument).**
+With the "first seek the same release toward the payee" duty armed (`SeekFirst = TRUE`), a
+receiver may release its giver only once its own give is released or committed; the full
+holding set still holds and the order is pinned payee→payer (`scratch-LocalSeek` +
+`SeekOrderedL`; non-vacuous by `scratch-LocalSeekReleaseProbe`). Over the one-break config
+the free-mode trap state — receipt surrendered while the give sits locked — is
+**unreachable**: `scratch-LocalSeekBS` checks `ProbeNoStuckGiveBS` *as a positive
+invariant* and it holds (bounded, depth 15; the free-mode witness sat at trivial depth, 382
+sim states). It also holds by argument: at sign time the gate requires the give released or
+committed, releases are append-only and commits permanent, so the gate cannot be un-met in
+any later state. The price is the conversion: while a dark receiver keeps one give pending,
+**nobody payer-side of it may release at all** — the silence's lock spreads route-wide as
+reserved capacity (H1) instead of landing on one party as a loss. Ordering trades "V short"
+for "everyone payer-side stuck", it does not remove the harm.
+
+**10. The early void (open choice (a)) — clean (run).** The payee's deadline NC before any
+C ends the lift: every tally voids (`LocalEarlyVoid` witness) and that ending leaves every
+party exactly even (`VoidEndEvenL`, green in every committed run — it also covers a
+released tally that later voids: both are value-inert). Rule 1's early-void option costs
+nobody anything at the value layer; what it costs at the *knowledge* layer with the channel
+off is finding 8.
+
+**11. Blame (C9) — argument, grounded in the runs.** At the signature layer a receiver
+that *hides* and one that is *dead* produce the identical observable: no release, no
+commit, a passed deadline. The ledger records who **did** act (`by` on every chit), so a
+signed release is attributable evidence of cooperation — but absence of one proves nothing
+against anyone (C9: silence and outage are indistinguishable; a timed-out lift is never
+known dead — C13's face here is that the raced commit *does* still arrive and ratify, it
+just moves nothing). L0 therefore has no blame story for the stuck-give trap: the giver
+locked by a silent receiver cannot even demonstrate the silence. What evidence a *carried*
+release or a confirmation adds is the L1/L2 siblings' question.
+
+**Scope notes (the siblings).** Deliberately not asked here: the carried release — a
+signed release voiding a give-tally unilaterally, the candidate repair for findings 4–6's
+unrepairable strandings (`-l1`); the originator's confirmation and the L2a/L2b race
+(`-confirm`); cheating alone, collusion and the blame ledger under malice (`-adversarial`
+— including how the release licence ranks against Recovery's equivocation licence, flagged
+in the module at `AttachRecoveryL`); and the cross-design side-by-side with the silence
+rule and the timekeeper (`-writeup` — this section deliberately does not touch the
+§ 13.4895 comparison table). All L0 verdicts here are bounded + sim except `LocalDirectOff`
+(exhaustive) and the sub-second probe witnesses; the two steered witnesses are genuine
+reachable states of their unsteered specs (restriction only removes behaviours — soundness
+argument in each witness module's header).
 
 ### 13.4895 silence — the side-by-side
 
