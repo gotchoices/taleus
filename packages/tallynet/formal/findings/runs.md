@@ -262,6 +262,12 @@ Configs that later studies re-ran as regression checks are listed once, under th
 | `scratch-LocalPayerOutcomeOff` | Probe: with B relaying, payer does learn the outcome | witness found | simulation |  |
 | `scratch-LocalFreedStrandedOff` | Channel off: payer freed by release yet never learns outcome | witness found | simulation |  |
 | `scratch-LocalLockedStrandedOff` | Channel off: payer stuck on knowledge and credit, nobody can repair | witness found | simulation |  |
+| `LocalFallback` | L0 third release behaviour (seek-then-sign, 13.4897): full holding set minus `SeekOrderedL` | holds | bounded + simulation |  |
+| `scratch-LocalFallbackReleaseProbe` | Probe: a fallback release fires at all | witness found | simulation |  |
+| `scratch-LocalFallbackPrematureProbe` | Probe: the per-tally deadline arm fires (own give still pending) | witness found | simulation |  |
+| `scratch-LocalFallbackLateSeekProbe` | Probe: the seek arm fires before the deadline | witness found | simulation |  |
+| `scratch-LocalFallbackOff` | Off-mode pin: fallback off, a release exists only after the flat window opens | holds | simulation |  |
+| `scratch-LocalFallbackSeekIdentity` | Byte-identity: gate refactor a no-op on the `SeekFirst = TRUE` arm | holds | complete |  |
 | `LocalCarriedPayee` | L1 all-honest 4-node base: carried release holding set | holds | bounded + simulation |  |
 | `scratch-LocalCarryProbe` | Probe: a unilateral carried release really attaches | witness found | simulation |  |
 | `scratch-LocalCarryWaveProbe` | Probe: carried release moves a hop | witness found | simulation |  |
