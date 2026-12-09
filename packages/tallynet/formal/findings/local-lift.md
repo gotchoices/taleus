@@ -526,6 +526,64 @@ should weigh: under the fallback the payee releases its own receive-tally immedi
 seek arm at `now = 0`, before `Expire`), because `OwnGivesDoneL` is vacuous for a party
 that gives on no tally — settled as a mode choice in this ticket, but a choice.
 
+**Mechanism added — THE DELIVERY BOUND (13.48971).** The fallback's safety hangs on a
+*network* assumption: the outcome from the payee must propagate payer-ward faster than the
+per-position deadlines fall due, and with unbounded delivery (the model's default) there
+is, for **any** finite `Step`, a schedule where a payer-side deadline fires before the
+outcome arrives — that dependence is itself the key finding, and it is what this knob lets
+the `-fallback-study` sibling quantify. Two overridable definitions, `DelayBound` (default
+FALSE) and `Delay` (default 0): with the knob on, exploration is restricted to the
+schedules a real network can promise — a signature message between two **live** parties is
+delivered within `Delay` ticks of being sent. **Encoding (the soundness requirement):**
+each in-flight message carries its **own birth tick** — a new variable `msgs`, a set of
+`[to, sigs, born]` records mirroring `net`'s live content — and `TickL` may not advance
+`now` past `born + Delay` while a live-destined stamped message is pending. A single
+global lag counter would be unsound: a message sent into an already-busy network would
+inherit a high count and be forced to deliver early, a strict *subset* of the
+per-message-timely schedules, and any green invariant over it would be overclaimed;
+per-message stamps allow every timely schedule (each message may sit its full `Delay`
+regardless of other traffic) and forbid every late one — the faithful superset. Scoping
+and limits, stated in the module header: the stamp layer covers the signature network
+`net` **only** (`rnet`/`cnet` are frozen empty in every config the knob is meant for —
+L1/L2 off — so the outcome evidence racing the deadlines travels entirely in `net`);
+byzantine broadcasts and `LocalDirectOff`'s `DPushOff` feed `net` unstamped (unbounded
+under the knob — superset-safe, but a byzantine or L1/L2 delivery-bound study must extend
+the stamp set first); `NetGC` is incompatible (GC would orphan a stamp and hold the clock
+against a message nothing can deliver) and an `ASSUME` rejects the pair, so bound configs
+run GC off. Messages to `down` destinations are exempt (the bound is between live parties;
+the exemption reads *current* `down`). On `Deliver`/`Drop` of one of several duplicates
+sharing `[to, sigs]`, the **oldest** stamp is removed (keeping the younger bound on the
+survivor only widens the schedule set; the reverse would force it early — unsound). No
+spurious deadlock: `StampBackedL` (checked) pins every stamp group to at least as many
+in-flight `net` copies, so whenever the guard blocks `TickL`, `DeliverL` of the blocking
+message is enabled.
+
+**Validation (all 2026-12-09, same jar/machine).** New smoke config `LocalFallbackDelay`
+(the `LocalFallback` constants with `DelayBound` TRUE / `Delay` 1 / `NetGC` FALSE): the
+full `LocalFallback` holding set plus `StampBackedL` HELD — bounded BFS to a recorded
+cutoff (93.3 M generated / 24.2 M distinct, depth 16, ~19 min, no violation; the bound
+only removes schedules, so every state here is a `LocalFallback` state, but the `NetGC`
+flip makes the counts incomparable to that config's) plus a `-simulate num=50000 -depth 80`
+sweep (26,347,971 states checked / 200 k traces, no violation; mean trace length 38 — runs
+quiesce well before the depth cap). The three reachability probes each VIOLATED in seconds: `DelayInertL` (the
+stamp layer really moves), `ProbeNoBoundedDeliveryL` (a message really is delivered under
+the bound), and `ProbeNoClockStallL` — whose 8-state trace is the mechanism in one
+picture: D's promise to C pushed at `now = 0`, one tick to `now = 1 = born + Delay`, the
+message still pending to the live C, exactly where the guard blocks `TickL` and only that
+delivery can move the run on. **Byte-identity with the knob off, by complete search** (the
+only deterministic comparators — see the discovery note above): `LocalDirectOff.cfg`
+re-ran to **6,099,717 generated / 893,658 distinct / depth 30** and
+`scratch-LocalFallbackSeekIdentity.cfg` to **4,003,209 / 672,082 / depth 30**, both the
+exact recorded numbers — the frozen `msgs` layer adds zero states. The off-mode pin ran
+positively over the same complete space: `scratch-LocalDelayOff.cfg` (`DelayInertL` as an
+invariant over `LocalDirectOff.tla`) finished clean at the same 6,099,717 / 893,658 /
+depth 30 (an invariant list never changes the state graph).
+
+**Study verdicts are pending (`-fallback-study`).** This knob adds the *mechanism* only.
+Whether a timely network lets the fallback keep everyone whole — the smallest `Step` (as a
+function of `Delay`) under which no honest party ends short, and what breaks when no such
+promise holds — is the `-fallback-study` sibling's question and is NOT answered here.
+
 ## 13.48962 local lift — L1 (carried release): containment repaired, the loss runs to the payee or parks on the dark
 
 The second layer of the local-lift study (plan 13.4896; mechanism in `Local.tla` behind the

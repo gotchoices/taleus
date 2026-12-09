@@ -98,6 +98,46 @@
 (* new blocks an append), so any weak-fairness LiveSpec would discharge    *)
 (* it; an exhaustive liveness run is left to a later ticket if wanted.     *)
 (*                                                                         *)
+(* DELIVERY BOUND (13.48971, switches DelayBound / Delay — overridable     *)
+(* definitions defaulting FALSE / 0, so every pre-existing config is       *)
+(* byte-identical).  The fallback's safety hangs on the outcome            *)
+(* propagating payer-ward FASTER than the per-position deadlines fall      *)
+(* due; with unbounded delivery (the default) there is, for ANY finite     *)
+(* Step, a schedule where a payer-side deadline fires before the outcome   *)
+(* arrives — that dependence is itself the key finding.  DelayBound =      *)
+(* TRUE restricts exploration to the schedules a real network can          *)
+(* promise: a message between two LIVE parties arrives within Delay        *)
+(* ticks of being sent.  ENCODING (the soundness requirement): each        *)
+(* in-flight signature message carries its OWN birth tick — msgs is a      *)
+(* set of [to, sigs, born] mirroring net's live content — and TickL may    *)
+(* not advance now past born + Delay while a live-destined stamped         *)
+(* message is pending.  A single global "ticks since the network was       *)
+(* busy" counter would be UNSOUND: a message sent into an already-busy     *)
+(* network would inherit a high counter and be forced to deliver early,    *)
+(* a strict SUBSET of the per-message-timely schedules, and a green        *)
+(* invariant over it would be overclaimed.  Per-message stamps allow       *)
+(* every timely schedule (each message may sit its full Delay regardless   *)
+(* of other traffic) and forbid every late one — the faithful superset.    *)
+(* Messages to down destinations are exempt (the bound is between LIVE     *)
+(* parties; they wait forever, matching net), and the exemption reads      *)
+(* CURRENT down, so a destination crashing after the send frees the        *)
+(* clock.  SCOPE: the stamp layer covers the signature network net ONLY    *)
+(* — rnet and cnet are frozen empty in every config this knob is used      *)
+(* with (L1/L2 off), so the outcome evidence racing the deadlines          *)
+(* travels entirely in net.  NOTE (limitation): byzantine broadcasts       *)
+(* (ByzEquivocateL / ByzVoteEquivocateL) and LocalDirectOff's DPushOff     *)
+(* also feed net but are NOT stamped — under the knob their messages       *)
+(* stay unbounded, which only WIDENS the schedule set (superset-safe       *)
+(* for invariants); a study arming DelayBound together with               *)
+(* CarriedRelease, ConfirmRace or byzantine senders must first extend      *)
+(* the stamp set to those producers.  NetGC is incompatible (GC would      *)
+(* collapse a net message without touching its stamp, and the orphan       *)
+(* stamp would hold the clock against a message nothing can deliver);     *)
+(* the ASSUME below rejects the pair.  NO SPURIOUS DEADLOCK: every         *)
+(* stamp group is backed by at least as many in-flight net copies          *)
+(* (StampBackedL, checked), so whenever the guard blocks TickL,            *)
+(* DeliverL of the blocking message is enabled.                            *)
+(*                                                                         *)
 (* SIGNATURES ARE HELD, NOT GOD'S-EYE.  The per-tally rel ledger is the    *)
 (* shared two-party record both endpoints hold (the edge/Finalize          *)
 (* precedent) — visible to the tally's OWN endpoints only.  Nothing in L0  *)
@@ -306,6 +346,22 @@ SeekFallback == FALSE
 
 ASSUME ~(SeekFallback /\ SeekFirst)
 
+(* 13.48971 delivery-bound switches (same overridable-definition
+   precedent; header DELIVERY BOUND).  DelayBound = TRUE restricts
+   exploration to schedules where a net message between two live parties
+   is delivered within Delay ticks of its send; the default keeps
+   delivery unbounded — today's model, every pre-existing config
+   byte-identical (the stamp layer msgs frozen {}). *)
+DelayBound == FALSE   \* TRUE enforces the per-message delivery bound
+Delay      == 0       \* max ticks a live-to-live message may sit in flight
+
+ASSUME Delay \in Nat
+
+(* NetGC collapses a net message without touching its stamp; the orphan
+   stamp would hold the clock against a message nothing can deliver — a
+   spurious deadlock.  DelayBound configs run GC off. *)
+ASSUME ~(DelayBound /\ NetGC)
+
 (* L2 switches (same precedent).  ConfirmRace: "none" keeps L0/L1
    byte-identical (no confirmation layer at all); "L2a" arms SignConfirm +
    the transport + ReassertL (confirmation wins); "L2b" arms SignConfirm +
@@ -334,12 +390,19 @@ VARIABLES
             \* this node (L2; frozen all-FALSE off).
     cnet,   \* SUBSET Nodes: in-flight confirmation messages — one fact,
             \* so a message is just its destination (L2; frozen {} off).
-    lift2   \* [TallyEdges -> {"none","pending","commit"}]: the abstract
+    lift2,  \* [TallyEdges -> {"none","pending","commit"}]: the abstract
             \* second lift reusing freed capacity (SilenceOverlift.tla's
             \* lift2 adapted; frozen all-"none" with AllowLift2L off).
+    msgs    \* SUBSET [to: Nodes, sigs: SUBSET Signature, born:
+            \* 0..TimeLimit]: the delivery-bound stamp layer — net's live
+            \* content with each message's birth tick (13.48971; frozen {}
+            \* with DelayBound off).  Two in-flight duplicates sharing
+            \* [to, sigs] are distinct entries by born, or coincide —
+            \* either way each is delivered within its own bound.  See
+            \* header DELIVERY BOUND.
 
 varsL == <<held, decision, net, now, down, edge, recov, rel, rheld, rnet,
-           conf, cheld, cnet, lift2>>
+           conf, cheld, cnet, lift2, msgs>>
 
 (* The L2 variable block, pinned as one tuple by every action that does
    not touch it (the add-a-variable trap, third round). *)
@@ -568,7 +631,8 @@ SignRelease(n) ==
          /\ ReleaseWindowOK(n, e)
          /\ rel' = [rel EXCEPT ![e] =
                        Append(@, [kind |-> "release", by |-> n])]
-    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, rnet>>
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, rnet,
+                   msgs>>
     /\ UNCHANGED varsC
 
 (* RULE 5+, the CARRIED release (L1; dead with CarriedRelease = FALSE).
@@ -596,7 +660,7 @@ CarryRelease(n) ==
          /\ rel' = [rel EXCEPT ![e] =
                        Append(@, [kind |-> "release", by |-> n])]
          /\ rnet' = rnet \cup {[to |-> Receiver(e), rels |-> {e}]}
-    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld>>
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, msgs>>
     /\ UNCHANGED varsC
 
 (* Token re-gossip ("W may SHOW the release to X"): a node re-offers
@@ -613,7 +677,8 @@ PushReleaseL(n) ==
             /\ ~(SeenRelsL(n) \subseteq SeenRelsL(m))
             /\ msg \notin rnet
             /\ rnet' = rnet \cup {msg}
-    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, rheld>>
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, rheld,
+                   msgs>>
     /\ UNCHANGED varsC
 
 (* Token delivery, Deliver's shape: any in-flight token message, any
@@ -632,7 +697,7 @@ DeliverReleaseL ==
                 THEN { m \in rest :
                          ~(m.rels \subseteq (SignedRelsL(m.to) \cup rheld'[m.to])) }
                 ELSE rest
-    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel>>
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, msgs>>
     /\ UNCHANGED varsC
 
 (* RULE 6, the CONFIRMATION (L2; dead with ConfirmRace = "none").  The
@@ -650,7 +715,7 @@ SignConfirm ==
     /\ ~HasReleaseL(PayerEdgeL)
     /\ conf' = TRUE
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
-                   rel, rheld, rnet, cheld, cnet, lift2>>
+                   rel, rheld, rnet, cheld, cnet, lift2, msgs>>
 
 (* Confirmation re-gossip, Push's shape on a single fact: any holder
    offers it to a peer that lacks it. *)
@@ -663,7 +728,7 @@ PushConfL(n) ==
         /\ m \notin cnet
         /\ cnet' = cnet \cup {m}
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
-                   rel, rheld, rnet, conf, cheld, lift2>>
+                   rel, rheld, rnet, conf, cheld, lift2, msgs>>
 
 (* Confirmation delivery, Deliver's shape: any in-flight message, any
    order; a message to a down node waits forever. *)
@@ -674,7 +739,7 @@ DeliverConfL ==
         /\ cheld' = [cheld EXCEPT ![m] = TRUE]
         /\ cnet' = cnet \ {m}
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
-                   rel, rheld, rnet, conf, lift2>>
+                   rel, rheld, rnet, conf, lift2, msgs>>
 
 (* THE L2a RESOLUTION: a party that has SEEN the confirmation re-asserts a
    released-but-ratified tally where it is RECEIVER — the value the release
@@ -707,7 +772,8 @@ ReassertL(n) ==
          /\ ~HasReassertL(e)
          /\ rel' = [rel EXCEPT ![e] =
                        Append(@, [kind |-> "reassert", by |-> n])]
-    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, rnet>>
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, rnet,
+                   msgs>>
     /\ UNCHANGED varsC
 
 (* The abstract second lift (H1; SilenceOverlift.Promise2/Commit2 adapted):
@@ -727,7 +793,7 @@ Promise2L(n) ==
          /\ Exposure1L(e) < BoundL
          /\ lift2' = [lift2 EXCEPT ![e] = "pending"]
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
-                   rel, rheld, rnet, conf, cheld, cnet>>
+                   rel, rheld, rnet, conf, cheld, cnet, msgs>>
 
 Commit2L ==
     /\ AllowLift2L
@@ -735,7 +801,7 @@ Commit2L ==
          /\ lift2[e] = "pending"
          /\ lift2' = [lift2 EXCEPT ![e] = "commit"]
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
-                   rel, rheld, rnet, conf, cheld, cnet>>
+                   rel, rheld, rnet, conf, cheld, cnet, msgs>>
 
 (* ===== 13.48964: THE ADVERSARIAL LAYER ================================== *)
 (* Switch-gated byzantine actions (PayeeReferee's ByzRef* precedent): each  *)
@@ -785,7 +851,8 @@ ByzQuietVote(b) ==
     /\ ~HasVoteFace(b)
     /\ PromiseComplete(held[b])
     /\ held' = [held EXCEPT ![b] = @ \cup {Sig(b, "C")}]
-    /\ UNCHANGED <<decision, net, now, down, edge, recov, rel, rheld, rnet>>
+    /\ UNCHANGED <<decision, net, now, down, edge, recov, rel, rheld, rnet,
+                   msgs>>
     /\ UNCHANGED varsC
 
 (* ATTACK 2 — THE FALSE TIMEOUT.  A byzantine RECEIVER signs the release
@@ -805,7 +872,8 @@ ByzEarlyRelease(b) ==
          /\ ~HasReleaseL(e)
          /\ rel' = [rel EXCEPT ![e] =
                        Append(@, [kind |-> "release", by |-> b])]
-    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, rnet>>
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, rnet,
+                   msgs>>
     /\ UNCHANGED varsC
 
 (* ATTACK 3 — THE FALSE CARRY (needs CarriedRelease: in an L0 world a
@@ -829,7 +897,7 @@ ByzFalseCarry(b) ==
          /\ rel' = [rel EXCEPT ![e] =
                        Append(@, [kind |-> "release", by |-> b])]
          /\ rnet' = rnet \cup {[to |-> Receiver(e), rels |-> {e}]}
-    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld>>
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, msgs>>
     /\ UNCHANGED varsC
 
 (* ATTACK 4 — THE BLIND CONFIRMATION.  A byzantine PAYER signs the rule-6
@@ -846,7 +914,7 @@ ByzBlindConfirm ==
     /\ Payer \notin down
     /\ conf' = TRUE
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
-                   rel, rheld, rnet, cheld, cnet, lift2>>
+                   rel, rheld, rnet, cheld, cnet, lift2, msgs>>
 
 (* ATTACK 5 — THE BYZ-TIMED REASSERT (L2a only).  ReassertL minus honesty,
    PLUS the carriage discipline: the chit CARRIES the confirmation that
@@ -874,7 +942,7 @@ ByzReassert(b) ==
                        Append(@, [kind |-> "reassert", by |-> b])]
          /\ cheld' = [cheld EXCEPT ![Giver(e)] = TRUE]
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, rnet,
-                   conf, cnet, lift2>>
+                   conf, cnet, lift2, msgs>>
 
 (* The edges this finalisation turns to commit get their "orig" entry IFF no
    release is present — a commit landing on a released tally appends nothing
@@ -892,21 +960,22 @@ FinalizeL(n) ==
     /\ Finalize(n)
     /\ UNCHANGED recov
     /\ rel' = RelAfterCommit(n)
-    /\ UNCHANGED <<rheld, rnet>>
+    /\ UNCHANGED <<rheld, rnet, msgs>>
     /\ UNCHANGED varsC
 
 RefinalizeL(n) ==
     /\ Refinalize(n)
     /\ UNCHANGED recov
     /\ rel' = RelAfterCommit(n)
-    /\ UNCHANGED <<rheld, rnet>>
+    /\ UNCHANGED <<rheld, rnet, msgs>>
     /\ UNCHANGED varsC
 
 (* Recovery's equivocation-licensed attach, rel-pinned — kept as a disjunct
    for structural fidelity to RNext, and STRUCTURALLY DEAD in every L0
    config (RecoveryEnabled = FALSE; RecovInertL pins it).  See the header
    NOTE on the undecided cross-licence ranking before ever arming it. *)
-AttachRecoveryL(n)    == AttachRecovery(n)    /\ UNCHANGED <<rel, rheld, rnet>>
+AttachRecoveryL(n)    == AttachRecovery(n)    /\ UNCHANGED <<rel, rheld, rnet,
+                                                             msgs>>
                                               /\ UNCHANGED varsC
 
 (* Every other inherited action pins rel, the L1 token layer AND the L2
@@ -923,32 +992,106 @@ AttachRecoveryL(n)    == AttachRecovery(n)    /\ UNCHANGED <<rel, rheld, rnet>>
 PromiseL(p) ==
     /\ PromiseR(p)
     /\ \A e \in TallyEdges : p = Giver(e) => Exposure2L(e) < BoundL
+    /\ UNCHANGED <<rel, rheld, rnet, msgs>>
+    /\ UNCHANGED varsC
+(* NOTE (13.48971 limitation, header DELIVERY BOUND): ByzEquivocateL and
+   ByzVoteEquivocateL broadcast into net but pin msgs — their messages are
+   NOT stamped, i.e. unbounded under DelayBound.  Superset-safe (only
+   widens the schedule set); a byzantine delivery-bound study must stamp
+   them first. *)
+HonestRefuseL(p)      == HonestRefuseR(p)      /\ UNCHANGED <<rel, rheld,
+                                                              rnet, msgs>>
+                                               /\ UNCHANGED varsC
+VoteL(v)              == VoteR(v)              /\ UNCHANGED <<rel, rheld,
+                                                              rnet, msgs>>
+                                               /\ UNCHANGED varsC
+DeadlineVoteL(v)      == DeadlineVoteR(v)      /\ UNCHANGED <<rel, rheld,
+                                                              rnet, msgs>>
+                                               /\ UNCHANGED varsC
+RefuseVoteL(v)        == RefuseVoteR(v)        /\ UNCHANGED <<rel, rheld,
+                                                              rnet, msgs>>
+                                               /\ UNCHANGED varsC
+ByzEquivocateL(b)     == ByzEquivocateR(b)     /\ UNCHANGED <<rel, rheld,
+                                                              rnet, msgs>>
+                                               /\ UNCHANGED varsC
+ByzVoteEquivocateL(b) == ByzVoteEquivocateR(b) /\ UNCHANGED <<rel, rheld,
+                                                              rnet, msgs>>
+                                               /\ UNCHANGED varsC
+RefinalizeVoidL(n)    == RefinalizeVoidR(n)    /\ UNCHANGED <<rel, rheld,
+                                                              rnet, msgs>>
+                                               /\ UNCHANGED varsC
+CrashL(n)             == CrashR(n)             /\ UNCHANGED <<rel, rheld,
+                                                              rnet, msgs>>
+                                               /\ UNCHANGED varsC
+
+(* ----- 13.48971: the three net-touching wrappers maintain the stamp
+   layer; every other action pins it (the add-a-variable trap, fourth
+   round).  With DelayBound = FALSE each writer freezes msgs at {} — the
+   off-mode pin DelayInertL — and the reachable projection of every other
+   variable is unchanged (regression: the LocalDirectOff /
+   scratch-LocalFallbackSeekIdentity complete-search re-runs). ----- *)
+
+(* The messages this step newly added to net.  Push's ~BagIn dedup guard
+   guarantees the pushed message was not already in flight, so under PushL
+   this names exactly the one new message — never one already mid-flight,
+   whose stamp must not be renewed (a fresh born would EXTEND its
+   deadline: unsound). *)
+NewInNet == { m \in BagToSet(net') : ~BagIn(m, net) }
+
+(* One stamp removed for the one net copy this step removed (Deliver /
+   Drop).  The removed message is re-derived from the bag difference —
+   unique because NetGC is off wherever DelayBound is on (the ASSUME), so
+   net' = net (-) {msg} exactly.  Where in-flight duplicates share
+   [to, sigs] (distinct stamps by born), the OLDEST stamp goes: keeping
+   the younger bound on the surviving copy only WIDENS the allowed
+   schedules (superset-safe); removing the younger one would force the
+   survivor to deliver early (unsound).  A removed message with no
+   matching stamp (a byzantine broadcast) removes nothing. *)
+MsgsLessRemoved ==
+    LET gone  == CHOOSE m \in BagToSet(net) :
+                     net' = net (-) SetToBag({m})
+        match == { s \in msgs : s.to = gone.to /\ s.sigs = gone.sigs }
+    IN IF match = {}
+       THEN msgs
+       ELSE msgs \ { CHOOSE s \in match : \A x \in match : s.born <= x.born }
+
+PushL(n) ==
+    /\ PushR(n)
+    /\ msgs' = IF DelayBound
+               THEN msgs \cup
+                      { [to |-> m.to, sigs |-> m.sigs, born |-> now] :
+                          m \in NewInNet }
+               ELSE {}
     /\ UNCHANGED <<rel, rheld, rnet>>
     /\ UNCHANGED varsC
-HonestRefuseL(p)      == HonestRefuseR(p)      /\ UNCHANGED <<rel, rheld, rnet>>
-                                               /\ UNCHANGED varsC
-VoteL(v)              == VoteR(v)              /\ UNCHANGED <<rel, rheld, rnet>>
-                                               /\ UNCHANGED varsC
-DeadlineVoteL(v)      == DeadlineVoteR(v)      /\ UNCHANGED <<rel, rheld, rnet>>
-                                               /\ UNCHANGED varsC
-RefuseVoteL(v)        == RefuseVoteR(v)        /\ UNCHANGED <<rel, rheld, rnet>>
-                                               /\ UNCHANGED varsC
-ByzEquivocateL(b)     == ByzEquivocateR(b)     /\ UNCHANGED <<rel, rheld, rnet>>
-                                               /\ UNCHANGED varsC
-ByzVoteEquivocateL(b) == ByzVoteEquivocateR(b) /\ UNCHANGED <<rel, rheld, rnet>>
-                                               /\ UNCHANGED varsC
-PushL(n)              == PushR(n)              /\ UNCHANGED <<rel, rheld, rnet>>
-                                               /\ UNCHANGED varsC
-RefinalizeVoidL(n)    == RefinalizeVoidR(n)    /\ UNCHANGED <<rel, rheld, rnet>>
-                                               /\ UNCHANGED varsC
-CrashL(n)             == CrashR(n)             /\ UNCHANGED <<rel, rheld, rnet>>
-                                               /\ UNCHANGED varsC
-DeliverL              == DeliverR              /\ UNCHANGED <<rel, rheld, rnet>>
-                                               /\ UNCHANGED varsC
-DropL                 == DropR                 /\ UNCHANGED <<rel, rheld, rnet>>
-                                               /\ UNCHANGED varsC
-TickL                 == TickR                 /\ UNCHANGED <<rel, rheld, rnet>>
-                                               /\ UNCHANGED varsC
+
+DeliverL ==
+    /\ DeliverR
+    /\ msgs' = IF DelayBound THEN MsgsLessRemoved ELSE {}
+    /\ UNCHANGED <<rel, rheld, rnet>>
+    /\ UNCHANGED varsC
+
+DropL ==
+    /\ DropR
+    /\ msgs' = IF DelayBound THEN MsgsLessRemoved ELSE {}
+    /\ UNCHANGED <<rel, rheld, rnet>>
+    /\ UNCHANGED varsC
+
+(* THE CLOCK GUARD (13.48971): a tick that would carry now past
+   born + Delay for a live-destined pending message is blocked; DeliverL
+   of that message stays enabled (StampBackedL: every stamp is backed by
+   an in-flight copy, and Deliver's only guard is a live destination), so
+   TLC is forced to deliver it in time — never a spurious deadlock.
+   Messages to down destinations are exempt (the bound is between LIVE
+   parties; the exemption reads CURRENT down, so a destination that
+   crashes after the send frees the clock).  A tick changes now, not
+   membership. *)
+TickL ==
+    /\ TickR
+    /\ (DelayBound => \A m \in msgs : m.to \in down \/ now < m.born + Delay)
+    /\ msgs' = msgs
+    /\ UNCHANGED <<rel, rheld, rnet>>
+    /\ UNCHANGED varsC
 
 LInit ==
     /\ RInit
@@ -959,6 +1102,7 @@ LInit ==
     /\ cheld = [n \in Nodes |-> FALSE]
     /\ cnet = {}
     /\ lift2 = [e \in TallyEdges |-> "none"]
+    /\ msgs = {}
 
 LNext ==
     \/ \E p \in Participants : PromiseL(p) \/ HonestRefuseL(p)
@@ -1003,6 +1147,8 @@ TypeInvariantL ==
     /\ \A m \in rnet :
           /\ m \in [to: Nodes, rels: SUBSET TallyEdges]
           /\ m.rels # {}
+    /\ \A m \in msgs :
+          m \in [to: Nodes, sigs: SUBSET Signature, born: 0..TimeLimit]
 
 (* Each chit kind at most once per tally. *)
 KindOnceL ==
@@ -1191,6 +1337,44 @@ FallbackOffInertL ==
     ~SeekFallback =>
         ((\E e \in TallyEdges : HasReleaseL(e)) => now >= Expire + Grace)
 
+(* ----- 13.48971 delivery-bound pins and probes (header DELIVERY
+   BOUND). ----- *)
+
+(* The off-mode pin: with DelayBound = FALSE the stamp layer never moves
+   (positive in every off config — checked over the complete
+   LocalDirectOff space by scratch-LocalDelayOff.cfg); deliberately FALSE
+   in a DelayBound = TRUE config where a push happens
+   (scratch-LocalDelayInert.cfg — the non-vacuity leg).  The REAL
+   byte-identity regression is the complete-search re-run of
+   LocalDirectOff / scratch-LocalFallbackSeekIdentity against their
+   recorded counts (findings/local-lift.md). *)
+DelayInertL == msgs = {}
+
+(* No orphan stamp: every [to, sigs] stamp group is backed by at least as
+   many in-flight net copies, so a stamp that blocks TickL always has a
+   deliverable message behind it — the no-spurious-deadlock argument,
+   checked rather than assumed.  (Vacuously TRUE with DelayBound off:
+   msgs = {}.) *)
+StampBackedL ==
+    \A m \in msgs :
+        Cardinality({ s \in msgs : s.to = m.to /\ s.sigs = m.sigs })
+            <= CopiesIn([to |-> m.to, sigs |-> m.sigs], net)
+
+(* A message really is delivered under the bound (deliberately FALSE in a
+   DelayBound = TRUE config — scratch-LocalDelayDeliver.cfg): somebody
+   holds a signature it did not sign itself, which only delivery
+   produces. *)
+ProbeNoBoundedDeliveryL ==
+    ~(DelayBound /\ \E n \in Nodes : \E s \in held[n] : s.signer # n)
+
+(* The clock genuinely stalls at the bound (deliberately FALSE —
+   scratch-LocalDelayStall.cfg): a live-destined stamped message is
+   pending with now = born + Delay — exactly where the guard blocks TickL,
+   so from this state only DeliverL (or DropL) of that message can move
+   the clock on. *)
+ProbeNoClockStallL ==
+    ~(DelayBound /\ \E m \in msgs : m.to \notin down /\ now = m.born + Delay)
+
 --------------------------------------------------------------------------------
 (* L1 (carried release) properties — checked only by LocalCarried* configs; *)
 (* with CarriedRelease = FALSE the token layer is frozen (CarryInertL).     *)
@@ -1337,6 +1521,8 @@ TypeInvariantL2 ==
     /\ \A m \in rnet :
           /\ m \in [to: Nodes, rels: SUBSET TallyEdges]
           /\ m.rels # {}
+    /\ \A m \in msgs :
+          m \in [to: Nodes, sigs: SUBSET Signature, born: 0..TimeLimit]
     /\ conf \in BOOLEAN
     /\ cheld \in [Nodes -> BOOLEAN]
     /\ cnet \subseteq Nodes

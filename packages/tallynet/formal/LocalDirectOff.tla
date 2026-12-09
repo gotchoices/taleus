@@ -113,8 +113,12 @@ DPushOff(n) ==
             /\ ~(held[n] \subseteq held[m])
             /\ ~BagIn(msg, net)
             /\ net' = net (+) SetToBag({msg})
-    /\ UNCHANGED <<held, decision, now, down, edge, recov, rel, rheld, rnet>>
+    /\ UNCHANGED <<held, decision, now, down, edge, recov, rel, rheld, rnet,
+                   msgs>>
     /\ UNCHANGED varsC
+    \* NOTE (13.48971): msgs pinned, NOT stamped — this module never arms
+    \* DelayBound; arming it here would leave DPushOff traffic unbounded
+    \* (superset-safe but not the bound you asked for — stamp it first).
 
 (* Local's LNext with DPushOff in place of the broadcast PushL. *)
 OffNext ==
