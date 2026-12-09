@@ -1382,6 +1382,38 @@ ProbeNoBoundedDeliveryL ==
 ProbeNoClockStallL ==
     ~(DelayBound /\ \E m \in msgs : m.to \notin down /\ now = m.born + Delay)
 
+(* ----- 13.48972 fallback-study probes. ----- *)
+
+(* THE COMMITTED-GIVE SEEK SHORT (deliberately FALSE under SeekFallback):
+   a relay's receive-tally carries a release while its give-tally already
+   carries an orig — and the whole state sits BEFORE Expire, so no release
+   window ever opened and no delivery schedule was outwaited: the seek
+   arm's "or committed" face let a receiver sign away its receipt against
+   a give it could see ratified on its own shared record, while the
+   commit evidence that would have blocked the release (the Classify
+   guard) was still in flight.  Timing-free: reachable at ANY Step and
+   ANY Delay, bound on or off — no deadline spacing or delivery promise
+   touches it.  (The inner \E f excludes the payee, which gives on no
+   tally: a payee self-release is the separate mode choice recorded at
+   OwnGivesDoneL.) *)
+ProbeNoSeekCommitShortL ==
+    ~(/\ now < Expire
+      /\ \E e \in TallyEdges :
+           /\ HasReleaseL(e)
+           /\ \E f \in TallyEdges :
+                 Giver(f) = Receiver(e) /\ HasOrigL(f))
+
+(* C9 under the fallback deadlines (the ProbeNoStuckLiveRefuserA shape
+   with the flat window replaced by the payer give-tally's own per-position
+   deadline): the payer sits past ReleaseTimeL of its give-tally, pending
+   and unreleased, with its receiver LIVE — a live withholder and a dark
+   partner leave the identical record: nothing.  Deliberately FALSE. *)
+ProbeNoStuckLiveRefuserFbL ==
+    ~(/\ now >= ReleaseTimeL(PayerEdgeL)
+      /\ edge[PayerEdgeL] = "pending"
+      /\ ~HasReleaseL(PayerEdgeL)
+      /\ Receiver(PayerEdgeL) \notin down)
+
 --------------------------------------------------------------------------------
 (* L1 (carried release) properties — checked only by LocalCarried* configs; *)
 (* with CarriedRelease = FALSE the token layer is frozen (CarryInertL).     *)
