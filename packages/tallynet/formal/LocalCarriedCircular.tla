@@ -10,7 +10,7 @@
 (* does when the route closes on itself and the "payee" (A's receive, the  *)
 (* wrap {E,A}) is also the payer (A's give {A,B}).                         *)
 (*                                                                         *)
-(* THE RING REST LAW (committed, not just probed): downstream closure on   *)
+(* THE RING REST LAW (committed, not just probed): payee-ward closure on   *)
 (* a cycle is the whole ring, so at rest (AllDealtL /\ CarryRestL —        *)
 (* everyone alive here) the chain cannot stop partway: one released tally  *)
 (* forces, receiver by receiver around the ring (CarryRestL's closure),    *)

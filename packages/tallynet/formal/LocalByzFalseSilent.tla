@@ -19,7 +19,7 @@
 (*                                                                         *)
 (* PROOF trail (C2 with a C9 caveat): the ungrounded chit IS the evidence  *)
 (* — CarryOrderedChainL's violation names a giver-signed release with NO   *)
-(* released tally upstream, attributable to C's signature — but only to a  *)
+(* released payer-side tally, attributable to C's signature — but only to a  *)
 (* CHAIN AUDIT: the direct partner D sees a well-formed giver-signed chit  *)
 (* it cannot locally refute (its licence reads only "a release exists on   *)
 (* my receive-tally").  ByzEarlyRelease is pure self-harm: the signer is   *)

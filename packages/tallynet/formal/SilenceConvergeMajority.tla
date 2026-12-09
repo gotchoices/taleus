@@ -55,7 +55,7 @@ GeometryInvSM == ReversibleEdges = {}
 
 (* The wave order on the full chain, payer -> silence (recov is monotone,
    so the implications are stable): no tally is reversed before the one
-   upstream of it. *)
+   on its payer side. *)
 WaveOrderedSM ==
     /\ recov[{B, C}] => recov[{A, B}]
     /\ recov[{C, D}] => recov[{B, C}]

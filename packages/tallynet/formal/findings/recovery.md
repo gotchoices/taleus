@@ -191,9 +191,9 @@ tickets.) The value layer is derived, not stored: on polyline `p` the giver of e
 NoHonestShort`** (`WaveDone`: every chit good and every reversible tally reversed), not as
 a bare state invariant — three reachable transients break the bare form by design, none of
 them damage: the payee sits at `0 < +1` until its own tally commits (including the clean
-all-void outcome); a party's downstream tally can commit before its upstream one
-(settlement is per-tally); and **mid-wave, the honest giver whose upstream tally was just
-reversed is short until it reverses its own downstream tally** — which is exactly the
+all-void outcome); a party's payee-side tally can commit before its payer-side one
+(settlement is per-tally); and **mid-wave, the honest giver whose payer-side tally was just
+reversed is short until it reverses its own payee-side tally** — which is exactly the
 wave-order gate `WaveReached`, and the partial-recovery boundary: a party that stalls
 there (offline or by choice) harms only itself; the payer and payee of this config are
 structurally floored at their intended outcomes (one incident tally each), so no *remote*
@@ -287,7 +287,7 @@ load-bearing: the self-proving commit block is what makes the payee-side chits s
 **R27** — the proof propagates exactly like any signature set (the wave moves at gossip
 speed, `HasProof` over `held`); who the proof reaches remains the delivery-tier question.
 
-Open here, resolved downstream: byzantine recovery abuse (double reversal, reviving a
+Open here, resolved in later tickets: byzantine recovery abuse (double reversal, reviving a
 dead lift, `X` attaching chits) is § 13.4882; referee equivocators, the proof-strength
 sweep (`"equiv-submajority"`/`"void-set"`), and **the side-by-side comparison** are
 § 13.4883 below. Cycles and multi-equivocator placement were owned by
@@ -327,7 +327,7 @@ after the operator changes and its verdict is unchanged (regression row below).
   three are the "no repair is ever rolled back" guarantee.
 - **`AttachRecovery` widened to either honest endpoint** (`n ∈ e`, was `n = Giver(e)`),
   and `WaveReached` restated per edge (first edge of the flow, or the edge one step
-  upstream already reversed — the same relation as before, no longer giver-centric). The
+  payer side already reversed — the same relation as before, no longer giver-centric). The
   tally is one shared record either partner may write (the `Finalize`/`Refinalize`
   precedent), and the giver is not always available: the first edge of a ring whose
   **originator** equivocates is given by X itself, and an edge **between two
@@ -352,7 +352,7 @@ guards and balance pins named below. **NO VIOLATION anywhere; every wave probe V
 | `RecoveryCircular` | ordinary ring member (pos 3 of ⟨A,B,C,D⟩) | the **arc** originator→X (`{A,B},{B,C}`); `{C,D}` and the wrap `{D,A}` stand | X at −1; the **originator ends +1** (outgoing reversed, incoming wrap stands) — `RingMemberBalances`; `NoHonestShort` holds (ring `Intended` = 0) | bounded (6.5 M / 1.9 M, depth 12) + sim (1.1 M / 5.3 k); probe 2.0 k states |
 | `RecoveryCircularOrig` | the **ring originator** (boundary Len+1 = 5) | **the full ring**, wrap included — receiver `B` starts the wave on `{A,B}` (its giver is X itself); start and stop coincide at X with no deadlock | nobody: the lift fully unwinds, every party at 0 (`FullUnwindEvenOrig`) — X paid itself, every honest member even | bounded (9.5 M / 2.7 M, depth 12) + sim (1.2 M / 5.6 k); probe 2.8 k states |
 | `RecoveryContainN5` | ring member on the **containment topology** (N = 5, `RemoteEdges = {{E,A}}` non-empty, pinned) | the arc `{A,B},{B,C}`; the three payee-side tallies incl. the wrap stand | X at −1; **neither remote endpoint is left short** (`RemoteBalances`: E = 0, A = +1) — where the corrected rule *split* a remote party (§ 13.45), recovery leaves every honest party whole | simulate (1.4 M states / 4.1 k traces, 5 min; BFS impractical at N = 5, the 13.45 note); probe 15 k states |
-| `RecoveryTwoEquiv` | **two equivocators**: upstream B (pos 2) + nearest-to-payee D (pos 4), non-adjacent | up to the **payee-most** boundary (`{A,B},{B,C},{C,D}`; `{B,C}` attached by its honest receiver — its giver is the other cheat) | the nearest-to-payee equivocator D (−1); **the upstream equivocator B ends even** (`UpstreamEquivEven`) — its own double vote adds nothing once D is produced (`GeometryInvTwo` pins the boundary per produced-set) | bounded (7.3 M / 2.1 M, depth 11, 4.5 min) + sim (0.9 M / 1.9 k traces) |
+| `RecoveryTwoEquiv` | **two equivocators**: payer-side B (pos 2) + nearest-to-payee D (pos 4), non-adjacent | up to the **payee-most** boundary (`{A,B},{B,C},{C,D}`; `{B,C}` attached by its honest receiver — its giver is the other cheat) | the nearest-to-payee equivocator D (−1); **the payer-side equivocator B ends even** (`UpstreamEquivEven`) — its own double vote adds nothing once D is produced (`GeometryInvTwo` pins the boundary per produced-set) | bounded (7.3 M / 2.1 M, depth 11, 4.5 min) + sim (0.9 M / 1.9 k traces) |
 
 A note on the decision layer at N = 5: like `CommitWinsContainN5` (§ 13.486),
 `RecoveryContainN5` does **not** check `Atomicity`/`Containment`/`EdgeContainment` as
@@ -498,7 +498,7 @@ its co-conspirator `A` through `ColludeShare` — `A` and `C` share no tally, so
 gossip would never carry it. `A`, now holding `C`'s double vote and being a byzantine
 endpoint of `{A,B}`, uses `ByzAttachRecovery` to reverse `{A,B}` — the tally where it gave
 value — **out of wave order**, and the chit delivers the proof into honest `B`'s held set.
-`B` now holds the proof (`ColludeNoStrand`) and its own `{A,B}` is reversed upstream, so
+`B` now holds the proof (`ColludeNoStrand`) and its own `{A,B}` is reversed on its payer side, so
 `B` attaches the recovery chit to `{B,C}`. The wave stops: `{C,D}` is on `C`'s payee side
 and is never reversible (`PayeeSideNeverReversedCollude`). Final balances `Bal(A) = 0` (the
 payment came back), `Bal(B) = 0` (reversed on both sides — even), **`Bal(C) = −1` — the
@@ -794,7 +794,7 @@ that shape: every stall boundary leaves only the staller (and no one remote) sho
 (`WaveDone`), every honest intermediary's two tallies agree — `Bal = 0`
 (`SettledNoHonestShort` in every participant-cheat config; `OthersWholeRef` in the
 referee config). Two distinct "not even yet" states must not be conflated: **not yet
-passed on** — the pending-wave transient, a giver short until it attaches downstream
+passed on** — the pending-wave transient, a giver short until it attaches toward the payee
 (reachable and non-damaging, § 13.488's transient #3) — and **can never be passed on** —
 a permanent silence/refusal boundary, or the `"equiv-submajority"` licence retraction
 (`DeadLiftStrandProbe`), where quiescence never arrives; the conditioned invariants are
@@ -807,8 +807,8 @@ Should recovery chits stop being accepted after some cut-off? **Argued (no run):
 cut-off does not retire the risk, it relocates the deadline race into the repair layer
 and hands the cheat a clock.** Three recorded results compose into the answer:
 
-- **The race reappears one layer up.** A mid-chain party whose upstream tally is
-  reversed just before its cut-off cannot pass the reversal downstream after it: an
+- **The race reappears one layer up.** A mid-chain party whose payer-side tally is
+  reversed just before its cut-off cannot pass the reversal toward the payee after it: an
   honest intermediary permanently short — precisely the C4/C5 break recovery exists to
   close, now created by the rule itself. This is the honest deadline-race stalemate shape
   of § 13.46 `LiveStalemate` (exhaustive; C13's "stalemate among honest voters split by

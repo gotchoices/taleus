@@ -2,7 +2,7 @@
 (***************************************************************************)
 (* TWO equivocators (13.4881): linear lift <<A, B, C, D, E>> (payer A,     *)
 (* payee E), Voters = {A, B, D}, strict majority 2/3, Byzantine = {B, D}   *)
-(* with vote equivocation on — the upstream equivocator B at route         *)
+(* with vote equivocation on — the payer-side equivocator B at route       *)
 (* position 2 and the nearest-to-payee equivocator D at position 4,        *)
 (* deliberately NON-ADJACENT so every reversible tally has at least one    *)
 (* honest endpoint to attach it ({B,C} is attached by its honest RECEIVER  *)
@@ -14,7 +14,7 @@
 (*   ProducedEquivs = {}     -> ReversibleEdges = {}                       *)
 (*   ProducedEquivs = {B}    -> {{A,B}}                 (boundary 2)       *)
 (*   D \in ProducedEquivs    -> {{A,B}, {B,C}, {C,D}}   (boundary 4 —      *)
-(*     whether or not B also double-voted: the upstream equivocator        *)
+(*     whether or not B also double-voted: the payer-side equivocator      *)
 (*     changes NOTHING once the payee-most one is produced)                *)
 (* {D,E} (RIdx 5) is never reversible (PayeeSideNeverReversedTwo).         *)
 (*                                                                         *)
@@ -35,7 +35,7 @@
 (* FinalPinnedTwo: recov = {{A,B},{B,C},{C,D}} and balances A 0, B 0,      *)
 (* C 0, D -1, E +1 — every honest party even or whole, the payee paid,     *)
 (* the NEAREST-TO-PAYEE equivocator D bears the amount (XBearsAmount),     *)
-(* and the upstream equivocator B — sitting on the reversed payer side —   *)
+(* and the payer-side equivocator B — sitting on the reversed payer side — *)
 (* ends EVEN (UpstreamEquivEven): reversed on both its tallies, it gains   *)
 (* and bears nothing; its own double vote neither shields D nor creates a  *)
 (* second, conflicting boundary.                                           *)
@@ -90,7 +90,7 @@ RecoveryEnabledValue == TRUE
 ASSUME TallyEdges = {{A, B}, {B, C}, {C, D}, {D, E}}
 
 (* The boundary as a function of WHICH equivocators are produced — the
-   payee-most one decides, the upstream one adds nothing (module comment). *)
+   payee-most one decides, the payer-side one adds nothing (module comment). *)
 GeometryInvTwo ==
     ReversibleEdges =
         CASE ProducedEquivs = {}     -> {}
@@ -103,7 +103,7 @@ WaveOrderedTwo ==
 
 PayeeSideNeverReversedTwo == ~recov[{D, E}]
 
-(* The upstream equivocator, lying wholly on the reversed payer side, ends
+(* The payer-side equivocator, lying wholly on the reversed payer side, ends
    even — its own cheating neither gains it anything nor shields XStar. *)
 UpstreamEquivEven ==
     (ProducedEquivs = {B, D} /\ WaveDone) => Bal(B) = 0

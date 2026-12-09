@@ -17,7 +17,7 @@
 (*     route.  On the PAYEE's side of X the chits stand (a complete valid  *)
 (*     commit set prevails; the double vote alone never manufactures a     *)
 (*     chit).  On the PAYER's side of X they may be reversed, in a WAVE    *)
-(*     that starts at the payer and runs downstream, stopping at X.        *)
+(*     that starts at the payer and runs toward the payee, stopping at X. *)
 (*     Expected (checked, not assumed): X gave value and never receives    *)
 (*     it back, so X bears the amount; honest intermediaries end even;     *)
 (*     the payee is paid.                                                  *)
@@ -43,11 +43,11 @@
 (* design, none of them damage:                                            *)
 (*   1. the payee sits at Bal = 0 < +1 until its own tally commits         *)
 (*      (including the clean all-void outcome, where nobody owes anyone);  *)
-(*   2. a party's downstream tally can commit before its upstream one      *)
+(*   2. a party's payee-side tally can commit before its payer-side one    *)
 (*      (settlement is per-tally; Finalize on the far endpoint writes      *)
 (*      only that endpoint's incident edges);                              *)
-(*   3. MID-WAVE, the honest giver whose upstream tally was just reversed  *)
-(*      is short until it reverses its own downstream tally (WaveReached   *)
+(*   3. MID-WAVE, the honest giver whose payer-side tally was just reversed*)
+(*      is short until it reverses its own payee-side tally (WaveReached   *)
 (*      gates exactly this; a node that stalls there harms only itself).   *)
 (* The checked headline is therefore SettledNoHonestShort: WHEN the        *)
 (* original chits all stand and the wave has fully run (WaveDone), no      *)
@@ -259,9 +259,9 @@ XStarPos == IF ProducedEquivs = {} THEN 0 ELSE BoundaryPos(XStar)
 ReversibleEdges == { e \in TallyEdges : RIdx(e) <= XStarPos }
 
 (* The wave order, per EDGE: reversal starts at the route's first tally
-   (RIdx = 2) and runs downstream toward X — an edge may be reversed only
-   once the edge one step upstream is.  (The giver-centric reading — a
-   giver reverses its downstream tally once its own upstream tally is
+   (RIdx = 2) and runs toward the payee, to X — an edge may be reversed only
+   once the edge one step toward the payer is.  (The giver-centric reading — a
+   giver reverses its payee-side tally once its own payer-side tally is
    reversed, i.e. once it is itself short — is this same relation; the
    edge form also covers the first edge of a cycle whose giver is the
    equivocating originator.) *)

@@ -116,6 +116,10 @@ records follow. [`findings/runs.md`](findings/runs.md) lists every configuration
 
 ## Notes for extension
 
+**Direction words.** Say "toward the payer" / "toward the payee" or "payer side" / "payee side". Do not use
+"upstream"/"downstream": readers take them in opposite senses (value flows payer → payee; the developer's notes
+call the payee end "upstream").
+
 Mechanisms exercised across the findings: referee (non-participant) voters
 (`CorrectedSoleReferee`/`CorrectedMixedVoters`/`CorrectedThreeReferees`), crashed nodes
 (`CorrectedCrash`), message loss (`CorrectedLoss`), deadline voids (live in the crash and loss

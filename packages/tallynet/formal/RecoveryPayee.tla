@@ -72,7 +72,7 @@ GeometryInvPayee ==
         IF ProducedEquivs = {} THEN {} ELSE {{A, B}, {B, C}, {C, D}}
 
 (* The wave order on the full chain: each tally reversed only after the one
-   upstream of it (recov is monotone, so the implications are stable). *)
+   on its payer side (recov is monotone, so the implications are stable). *)
 WaveOrderedPayee ==
     /\ recov[{B, C}] => recov[{A, B}]
     /\ recov[{C, D}] => recov[{B, C}]

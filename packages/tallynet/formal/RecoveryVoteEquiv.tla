@@ -81,8 +81,8 @@ ASSUME TallyEdges = {{A, B}, {B, C}, {C, D}}
    double vote exists anywhere, and empty before (Pos/Receiver/XStar
    wiring, checked both ways per the ticket).
 
-   WaveOrdered — the downstream payer-side tally is reversed only after
-   the upstream one (WaveReached's order; recov is monotone, so the
+   WaveOrdered — a payer-side tally further toward the payee is reversed
+   only after the one before it toward the payer (WaveReached's order; recov is monotone, so the
    implication is stable).
 
    PayeeSideNeverReversed — the wave stops at X: X's payee-side giving

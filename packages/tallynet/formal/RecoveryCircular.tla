@@ -32,7 +32,7 @@
 (* (X bears the amount), Bal(D) = 0.  NoHonestShort holds (cycle Intended  *)
 (* is 0 for everyone; +1 >= 0).                                            *)
 (* X = A: start and stop points COINCIDE at the originator.  The edge      *)
-(* WaveReached order (first edge RIdx 2, then downstream) does not         *)
+(* WaveReached order (first edge RIdx 2, then toward the payee) does not  *)
 (* deadlock there: {A,B}'s GIVER is X itself, so the honest RECEIVER B     *)
 (* attaches first (AttachRecovery's either-endpoint rule exists for        *)
 (* exactly this), then C, D pass it on and D reverses the wrap {D,A}.      *)

@@ -82,7 +82,7 @@ GeometryInvSS == ReversibleEdges = {}
 
 (* The wave order on the full chain, payer -> silence (recov is monotone,
    so the implications are stable): no tally is reversed before the one
-   upstream of it.  With ReverseByGiverS this is the "wave stops at the
+   on its payer side.  With ReverseByGiverS this is the "wave stops at the
    silence" claim: recov[{X,C}] requires X's own signature, so while X
    never acts no reverse exists payee-side of X. *)
 WaveOrderedSS ==

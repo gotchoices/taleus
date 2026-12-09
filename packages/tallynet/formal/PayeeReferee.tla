@@ -313,7 +313,7 @@ ByzRefExpiredOnly ==
 (* exists but no unwind ever began (finding 1's harmless one-step            *)
 (* double-sign: the commit stands, nobody is short, nothing needs           *)
 (* finishing).  DEVIATION FROM THE TICKET SKETCH, recorded: the sketch      *)
-(* assumed WaveReached alone requires an upstream reversal, but its base    *)
+(* assumed WaveReached alone requires a payer-side reversal, but its base    *)
 (* case (RIdx = 2) holds unconditionally — without the explicit guard the   *)
 (* pair would license STARTING a fresh unwind of an unharmed lift from      *)
 (* {A,B}.  The guard pins "finish", never "start".                          *)
@@ -475,7 +475,7 @@ ColludePayerBal == WaveDonePR => (Bal(Payer) = 0 /\ Bal(Payee) = 0)
      FrozenWaveHealed is the strong, mid-wave form: WHENEVER the pair is
    signed and a started wave has an unreversed tally left, some honest
    party is licensed to take it one step further (the wave frontier: its
-   upstream reversal is exactly what WaveReached reads).  Its antecedent is
+   payer-side reversal is exactly what WaveReached reads).  Its antecedent is
    shallow (depth ~4: bogus expired, one attach, late receipt), so the
    bounded BFS leg exercises it — and the ENABLED consequent — massively;
    the pre-state of ProbeNoWaveCompletion's recorded witness is a concrete
@@ -483,7 +483,7 @@ ColludePayerBal == WaveDonePR => (Bal(Payer) = 0 /\ Bal(Payee) = 0)
      FrozenShortHealed is the ticket's exact shape (the negation of
    ProbeNoFrozenShort's witnessed state, with "may finish" as consequent)
    and FOLLOWS from the strong form: a short honest intermediary means its
-   upstream tally is reversed (wave started) and its give-side tally is
+   payer-side tally is reversed (wave started) and its give-side tally is
    not (wave unfinished).  Checked separately so the theft state is named;
    its antecedent is DEEP (the § 13.4892 witness geometry) — reachable
    under the fix by transition-superset (the switch removes no guard, so
@@ -600,8 +600,8 @@ ProbeNoReceiptPaid == ~(receipt /\ \A e \in TallyEdges : edge[e] = "commit")
    (every edge "commit", so no pending-settlement transient explains the
    shortfall and committed edges are stable), once the late receipt lands
    TimekeeperReverses is FALSE forever, the wave freezes where it stands,
-   and an honest intermediary caught mid-wave (upstream tally reversed,
-   its own downstream one not) is short FOR GOOD — receipt/recov are
+   and an honest intermediary caught mid-wave (payer-side tally reversed,
+   its own payee-side one not) is short FOR GOOD — receipt/recov are
    monotone and committed edges are stable (CommitStable), so no action
    ever changes its balance again.  Deep (commit + partial wave + late
    receipt): needs -simulate.  What honest parties should do with proof of

@@ -65,8 +65,8 @@
 (* TRUE a receiver may release its giver only once its OWN give-tally is   *)
 (* already released or committed.  A SILENT receiver => that tally never   *)
 (* gets a release => it stays pending: that is the L0 trap the Break       *)
-(* configs quantify (a giver whose upstream was released but whose         *)
-(* downstream receiver is silent is stuck, and short if the commit then    *)
+(* configs quantify (a giver whose payer side was released but whose      *)
+(* payee-side receiver is silent is stuck, and short if the commit then    *)
 (* returns).                                                               *)
 (*                                                                         *)
 (* RULE 5 FALLBACK (13.4897) — the THIRD release behaviour, the rule as    *)
@@ -904,7 +904,7 @@ ByzFalseCarry(b) ==
    confirmation with NO edge guard: nothing says its own give-tally turned
    good (ConfirmNeedsGoodChit is deliberately violated here, and off the
    attack cfgs' holding sets).  The confirmation is a bare signed bit —
-   nobody downstream can verify the chit it claims to attest without
+   nobody toward the payee can verify the chit it claims to attest without
    fetching that tally's own record. *)
 ByzBlindConfirm ==
     /\ ByzBlindConfirmOn
@@ -1286,7 +1286,7 @@ ProbeDigestsAgreeL == \A n \in Nodes : BalL(n) = BalCP(n)
    WITH ITS RECEIVE-TALLY RELEASED — its give ratified, its receipt signed
    away, and (release outranks commit) no late proof can ever revive it.
    The released-receive conjunct is what separates this from the ordinary
-   commit-order transient (a downstream tally committing before an upstream
+   commit-order transient (a payee-side tally committing before a payer-side
    one, which heals when the proof arrives — Recovery's admitted
    transient #2).  (The polyline payer is excluded: its -1 IS its committed
    intention, and OneUnitFloorL caps everyone at -1.) *)
@@ -1447,7 +1447,7 @@ LedgerCommitConsistentCL ==
         /\ (edge[e] = "commit" /\ ~HasReleaseL(e)) => HasOrigL(e)
 
 (* "Finish, never start" (header decision 1), as a state invariant: every
-   carried (giver-signed) release sits immediately downstream of a released
+   carried (giver-signed) release sits immediately payee-side of a released
    tally, so by induction every chain grounds in a receiver-signed two-party
    release.  Stable: the licence read SeenRelsL at carry time, SeenRelsL
    only names genuinely released tallies (TokenGenuineL), and releases are
@@ -1499,7 +1499,7 @@ CarriedContainmentL ==
 PayeeSinkEvenL ==
     (AllDealtL /\ CarryRestL /\ HasReleaseL(PayeeEdgeL)) => BalL(Payee) = 0
 
-(* The ring's rest law (circular configs, Crashed = {}): downstream closure
+(* The ring's rest law (circular configs, Crashed = {}): payee-ward closure
    on a cycle is the whole ring, so at rest the lift either committed clean
    or fully unwound — either way everyone ends exactly even. *)
 RingCarriedEvenL ==

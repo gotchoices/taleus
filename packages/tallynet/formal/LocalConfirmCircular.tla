@@ -18,7 +18,7 @@
 (* The committed holding set is LocalConfirmPaid's MINUS                   *)
 (* ConfirmedChitStandsL (violated here by design) and with the ring rest   *)
 (* law RingCarriedNoConfEvenL in place of CarriedContainmentNoConfL        *)
-(* (downstream closure on a cycle is the whole ring, and on a ring         *)
+(* (payee-ward closure on a cycle is the whole ring, and on a ring         *)
 (* Intended(n) = 0 for everyone — the ~conf restriction of L1's            *)
 (* RingCarriedEvenL, which breaks under L2a only on mid-reassert states;   *)
 (* the confirmed rests are ConfirmedEvenA's, payee included).              *)

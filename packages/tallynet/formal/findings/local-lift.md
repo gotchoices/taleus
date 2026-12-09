@@ -109,7 +109,8 @@ release), L2b (release beats the confirmation). Then: what can a cheat or a coal
   body line 864 ("positive in every L0/L1 attack config") stretch the L1 runs onto L0.
 - "A silent payee still strands the lift" (capstone) is cited from payee-decides, not run here. L1's own hide-commit
   run shows releases fire and the wave unwinds to the payee, so the strand is in knowledge, not credit.
-- Body uses "upstream" = toward the payer (lines 111, 702, 780) — the opposite of the developer's notes.
+- The detailed records once used "upstream" for toward the payer, the opposite of the developer's notes; they now say
+  "toward the payer" / "payer side" (and "payee" likewise).
 - R22, R30, R31 are used in senses that don't match `docs/lift-model.md` (silence→void; keep asking; circular path).
 - Ticket asks not answered: skew beyond grace (only Grace 0/1 run); temporary vs permanent break (crashes are
   permanent); "every tally ends alike" when all honest (strand implies no, not stated); "terminus signs late" (only via
@@ -334,7 +335,7 @@ decision still in flight; honest C, asked by its giver B, signs the release on i
 and ratifies C's *give* tally `{C,D}`. C ends at `BalL = −1` with the receipt signed away,
 and — release outranks commit — **no late proof can ever revive it**: short, final. Skew
 alone produces this on the all-honest base. The probe deliberately conditions on the
-released receive: an intermediary merely waiting for an upstream proof (downstream
+released receive: an intermediary merely waiting for a proof from the payee side (payee-side
 committed first) is Recovery's admitted *transient*, which heals when the proof arrives —
 that is NOT this. Contrast § 13.48951: under the silence rule exactly this state heals by
 re-assertion; under L0's ranking it is the permanent loss the rule trades for its finality.
@@ -741,7 +742,7 @@ unchanged: the raced commit still arrives and ratifies, it just moves nothing.
 **5. The ring — fully committed or fully unwound, nothing between (run + argument).** On
 the no-crash ring the rest law `RingCarriedEvenL` holds as an invariant: **everyone
 exactly even at rest, always**. The argument (module header): one released tally at rest
-forces, receiver by receiver around the ring (`CarryRestL`'s closure — downstream closure
+forces, receiver by receiver around the ring (`CarryRestL`'s closure — closure toward the payee
 on a cycle is the whole ring), every tally released; so rest is full circulation or full
 unwind, both value-even. Both endings witnessed: the full carried unwind
 (`scratch-LocalCarriedFullUnwindCR`) and the originator itself carrying across the wrap
@@ -767,7 +768,7 @@ short at rest — the per-tally discipline and the value law are order-independe
 breaks is exactly the chain law: `scratch-LocalCarriedUnorderedStart` violates
 `CarryOrderedChainL` in a 508-state sim — **the payer, licensed by a remote token, starts
 a fresh unwind of a tally whose giver was never freed by its receiver**. In honest hands
-that is harmless here (the payer sheds a give it would otherwise pay — someone downstream
+that is harmless here (the payer sheds a give it would otherwise pay — someone toward the payee
 ends short or the payee does, and containment still holds at rest); in *byzantine* hands
 "any token licenses my give" is a payer-escape primitive — mint or forward one token,
 unwind your own payment while the lift completes elsewhere. The ordered licence is the
@@ -1066,7 +1067,7 @@ remote; the pin is now honestly `{}` (TLC rejected the false `ASSUME` on first r
 | `scratch-LocalByzRelayShort` | `ProbeNoRelayShort` (`BalA(B) ≥ 0`), FALSE | **VIOLATED** — honest B transiently short: released its receive pre-proof, give ratified when the commit came round the closing link; heals by carrying at rest (finding 3) | sim, 3.10 M / 12.7 k, 32 s |
 | `LocalByzFalseSilent` | `⟨A,B,C,D,E⟩`, byzantine interior C: `ByzFalseCarry` + `ByzEarlyRelease`, L1 | **no violation** — L1 set **minus `CarryOrderedChainL`** (the attack's fingerprint, off by design) + `CarriedContainmentA` (HOLDS — the laundering exploits the payee sink, it does not break containment) | bounded (15.5 M / 3.50 M, depth 12) + sim (1.16 M / 4.8 k) |
 | `scratch-LocalByzChitLands` | `ProbeNoByzChitA`, FALSE | **VIOLATED** — a byzantine-signed release chit lands on the record: form valid, licence absent | sim, 76 / 10, <1 s |
-| `scratch-LocalByzFalseCarryFires` | `CarryOrderedChainL`, FALSE here | **VIOLATED** — the ungrounded giver-signed chit with no released tally upstream: the C2 fingerprint a chain audit names (finding 4) | sim, 98 / 6, <1 s |
+| `scratch-LocalByzFalseCarryFires` | `CarryOrderedChainL`, FALSE here | **VIOLATED** — the ungrounded giver-signed chit with no released tally on its payer side: the C2 fingerprint a chain audit names (finding 4) | sim, 98 / 6, <1 s |
 | `scratch-LocalByzLaunder` | `ProbeNoLaunderA`, FALSE | **VIOLATED** — **the laundering**: the payee's receive carried-released by its honest giver while *no receiver-signed release exists anywhere* — nothing timed out (finding 4) | sim, 496 / 5, <1 s |
 | `LocalByzRefuseRelease` | `⟨A,B,C,D⟩`, byzantine B = the payer's receiver, **no switches**, L1 | **no violation** — L1 holding set (A-forms) + `UnitRangeA` (the refuser's ceiling = the honest windfall geometry) | bounded (19.2 M / 4.19 M, depth 13) + sim (1.99 M / 13.5 k) |
 | `scratch-LocalByzPayerStuck` | `ProbeNoStuckLiveRefuserA`, FALSE | **VIOLATED** — the payer stuck past grace on a pending give with a **live** partner: refusal = outage on the record (finding 3) | sim, 89 / 17, <1 s |
@@ -1144,7 +1145,7 @@ not that it breaks containment; wherever containment contains in this study, the
 payee-sink exemption is doing the containing. The cheat's gain is the ceiling +1
 (receive committed, give self-released), never more. **Proof**: the ungrounded chit is
 attributable C2 evidence — `CarryOrderedChainL`'s violation names a giver-signed release
-with no released tally upstream — **but only to a chain audit**: the direct partner sees
+with no released tally on its payer side — **but only to a chain audit**: the direct partner sees
 a well-formed chit it cannot locally refute (its licence reads only "a release exists on
 my receive-tally") — the C9 caveat on an otherwise C2 proof. The two-colluder version
 (`LocalColludeUV`, N6) deepens the audit, not the theft: the chain now bottoms through

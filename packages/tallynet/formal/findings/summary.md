@@ -81,13 +81,31 @@ face, not one the report makes.
    the loss. *Decision:* whether the heal is worth the timed-flip exposure; if adopted, the recovery layer
    (below) is what bounds the exposure. See the R20/R24/R25/R26 entries and **Code vs lift-model**.
 
-5. **The local-lift "seek-first / sign-anyway" release rule needs its seek-arm fix before it can claim
-   containment.** As written (receivers release a timed-out tally without first seeking the same release toward
-   the payee), it breaks C5 on free schedules — harm reaches a party two seats from the silent node
-   (`scratch-LocalRemoteShortBSW`, steered simulation). The shorts close only on duty-compliant *timely*
-   schedules with the seek-arm fix (`LocalFallbackSilentTimely`), and those greens are restricted-schedule,
-   time-cut + simulation — never complete. This is a candidate not in code; decide whether the local-lift path
-   is pursued with the fix, or dropped. See the C5/local-lift entry.
+5. **The local-lift release rule, as the developer wrote it, holds only if parties keep four duties and messages
+   arrive within a known time.** The rule: a receiver first seeks the same release from its partner toward the payee,
+   and signs anyway at its own tally's deadline, with deadlines later toward the payer
+   ([local-lift § 13.48972](local-lift.md)). It holds when every party keeps these duties:
+   - the payee decides by the expiry;
+   - each receiver answers by its deadline;
+   - everyone forwards what they hold promptly;
+   - everyone applies the outcomes they hold.
+
+   It also needs one tightening: a party whose own give is already committed must answer with the commit, never
+   by releasing its receive. With all of that, and deadline spacing longer than the delivery bound (`Step ≥
+   Delay + 1`, more when the proof must detour around a dark relay), nobody honest ended short. This covers one
+   dark party (`LocalFallbackSilentTimely`) and a late payee, where the loss lands on the payee's direct partner
+   (`LocalFallbackLate`). No cheat beat walking away, and the withholder's victim is its direct partner
+   (`LocalFallbackByz`).
+
+   **Where this breaks.** If a duty is skipped or a message runs late, an honest party can end short at any
+   spacing, including two seats from a silence (C5). So the residual risk is an honest party whose incoming proof
+   was delayed past the bound.
+
+   **How strong.** The results are time-cut + simulation on restricted schedules, never complete.
+
+   *Decision:* whether to pursue this path with the duties and the tightening, and what delivery bound and spacing
+   to promise. Free release (signing without seeking first) breaks C5 even when everyone is honest
+   (`scratch-LocalRemoteShortBSW`).
 
 ---
 
@@ -382,9 +400,9 @@ Every place the code and the lift-model's statements disagree, and which the mod
    (`CommitWinsVoteEquiv`); the monetary damage of the timing is reasoning, bounded in principle by the
    recovery layer (also not in code).
 
-4. **The local-lift seek-arm fix is a candidate, not in code.** The release rule as written breaks C5 on free
-   schedules; the fix (no release while your own give is ratified, on timely schedules) restores containment
-   only under restricted schedules (decision #5).
+4. **The local-lift release rule is a candidate, not in code.** As written (seek first, sign at a per-tally
+   deadline) it keeps containment only under the four duties, a delivery bound, and the tightening "answer with
+   the commit if your give is committed" (decision #5).
 
 5. **Two audit-surfaced code preconditions for any recovery/reversal design** (from the independent model,
    complete at 4–5 nodes): a reversal chit **must carry its proof** (`nocarry4` **fails** without it), and **any**

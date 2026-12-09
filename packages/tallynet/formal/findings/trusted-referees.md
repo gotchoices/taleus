@@ -560,7 +560,7 @@ what this model checks**.
   with the referee as that authority — the C9 "a locked outcome is final" witness runs through the
   safety configs (`RefereeTwoByz`'s loss + live deadline keeps a dropped-then-redelivered message
   from flipping a lock). **Outside this model:** the balance/overlift *arithmetic* itself — the model
-  checks decision consistency, not chip balances; the overlift is the downstream consequence of the
+  checks decision consistency, not chip balances; the overlift is the follow-on consequence of the
   flip the model shows cannot happen.
 
 - **Issue 4 — liveness: a crashed node hangs the lift. Ruled out for crashed participants, relocated
@@ -580,8 +580,8 @@ what this model checks**.
   participant: it can refuse to promise or go quiet, but cannot block settlement — the referee
   deadline-votes and void settles (`LiveRefereeNoPromise`). The worst a malicious originator achieves
   is a **void** (denying its own service), never a hang or a split. This realises MyCHIPs *Option 2*'s
-  benefit (removing the originator-trust assumption) via the referee rather than via downstream-only
-  messaging.
+  benefit (removing the originator-trust assumption) via the referee rather than via messaging only toward the
+  payee.
 
 - **Issue 6 — safety: two colluding nodes split a remote victim. Ruled out under one honest referee;
   reintroduced only if the trusted party is byzantine.** MyCHIPs issue 6 relies on key substitution

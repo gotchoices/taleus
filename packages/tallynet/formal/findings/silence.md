@@ -1,6 +1,6 @@
 # Silence: timing out a stuck lift, and what it costs
 
-**Question.** When a mid-route party goes quiet, can upstream parties free their stuck credit alone (a timeout
+**Question.** When a mid-route party goes quiet, can the parties on its payer side free their stuck credit alone (a timeout
 chit) and still agree on every tally if the commit turns up later? Who ends short, and how can it be abused?
 Does a referee's receipt+expired double-sign let honest parties finish a frozen unwind?
 
@@ -122,7 +122,7 @@ Does a referee's receipt+expired double-sign let honest parties finish a frozen 
 ## 13.48951 silence — timeout-and-recover: convergence and progress
 
 The foundation of the silence-recovery study (plan 13.4895). When a party in the middle of
-a lift stops answering, ratification cannot propagate and parties upstream are left holding
+a lift stops answering, ratification cannot propagate and parties on the payer side are left holding
 pending chits that reserve capacity forever. The candidate rule: past its own deadline, a
 party may attach a **timeout-reversal chit** to a pending tally where it gives value (the
 **H1** unreserve), the wave running payer→silence; if contact returns and the valid commit
@@ -306,8 +306,8 @@ remainder stays message-connected — the payee→payer closing link `⟨D,A⟩`
 silence, so both the A–B side and the C–D side still hear the payee — so the set can always
 reach C. `ProbeNoSilentRatifySS` is that heal caught in the act: X `down`, the `{X,C}` ledger
 carrying C's own `orig`/`reassert` entry, every edge committed. C's `-1` is therefore the
-same transient the recovery study already admits (a downstream tally committing before an
-upstream one), pinned to one unit while it lasts. **This contradicts the ticket's expected
+same transient the recovery study already admits (a payee-side tally committing before a
+payer-side one), pinned to one unit while it lasts. **This contradicts the ticket's expected
 trace.** The heal witness shows the stranding *can* clear with X dark; that it *always*
 clears (never permanent on a single break) is the message-connectivity argument above — a
 liveness claim, not a safety invariant checked here (`AllowLoss = FALSE` keeps the closing
@@ -369,7 +369,7 @@ structural fact, not a gap to be closed here.
 **H1 cross-reference (the overlift sibling).** Value-inert here but priced by the
 overlift/capacity sibling: an isolated party cannot even run its own timeout on its give-tally
 until its receive-tally is reversed (`WaveReached` gates `AttachTimeout`), and that receive
-tally's giver is the upstream silence — so an isolated party's **reserved capacity stays
+tally's giver is the payer-side silence — so an isolated party's **reserved capacity stays
 locked** unless the wave arrived before the cut. Reverse chits move no value, so this costs
 nothing at the chit layer in this module; it is the capacity layer the overlift ticket owns.
 
@@ -554,7 +554,7 @@ with the licence swapped to `DoubleSignProof` and gated on a new per-config swit
 `FinishFrozenWaveOn` (FALSE by default, flipped via `<- SwitchOn` like the `ByzRef*On`
 switches), **plus one guard beyond the ticket sketch, recorded as a deviation**: an explicit
 wave-started conjunct (`∃u : recov[u]`). The sketch assumed `WaveReached` alone requires an
-upstream reversal, but its base case (`RIdx = 2`) holds unconditionally — without the guard
+payer-side reversal, but its base case (`RIdx = 2`) holds unconditionally — without the guard
 the pair would license *starting* a fresh unwind of an unharmed lift from `{A,B}`. The guard
 pins the licence to **finish**, never start (and keeps § 13.4892 finding 1 — the harmless
 one-step double-sign — intact below).
@@ -570,7 +570,7 @@ tally unreversed ⇒ some honest party's `FinishFrozenWave` is `ENABLED` — its
 depth-~4 shallow, so the bounded BFS leg exercises it and the `ENABLED` consequent
 massively) and `FrozenShortHealed` (the ticket's exact theft-state shape, pair + all-commit +
 honest non-payee short ⇒ exit enabled; it follows from the strong form, since a short honest
-intermediary *means* its upstream tally is reversed and its give-side tally is not — named
+intermediary *means* its payer-side tally is reversed and its give-side tally is not — named
 separately so the theft state itself carries a verdict). Permanence was the theft; with the
 exit always enabled, the shortfall is transient and the completed unwind is the walk-away
 default.

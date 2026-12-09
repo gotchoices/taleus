@@ -12,7 +12,7 @@
 (*     {B,C} release), then goes dark: A's tally {A,B} is now              *)
 (*     unreleasable FOREVER — only B's signature could release it          *)
 (*     (ReleaseByReceiverL) and down is permanent.  B walked away whole;   *)
-(*     the lock lands one seat upstream, on A.                             *)
+(*     the lock lands one seat payer-side, on A.                           *)
 (*   ProbeNoSignedThenDarkDR — the mirror: B SIGNS {A,B}'s release first   *)
 (*     (freeing A), then goes dark before its own give {B,C} is dealt      *)
 (*     with.  In L0 nothing "passes on": the release B signed helps only   *)

@@ -142,7 +142,7 @@ each found in under a second — so no verdict above is vacuous):
 - **`DeliverSilentReferee` / `ProbeRemoteGetsOutcome` — R28 confirmed.** The 37-step trace: `C`
   promises, pushes its promise to `D`, crashes with `held[C] = {P_C}` (no outcome — so nothing
   `C` ever sent can contain one); promises and votes reach `R` by push; `A` even assembles its
-  own majority by pulling `R` (its upstream `B` could only push toward the dead `C` and to `R`)
+  own majority by pulling `R` (its neighbour `B` could only push toward the dead `C` and to `R`)
   and finalises commit; the final step is **`Pull(D)`** — the stranded `D` unions in `R`'s
   merged copy and now holds the deciding block (`HoldsOutcome(D)`), usable no matter who
   delivered it (R26). A referee answering reaches a party the self-interest path stranded.
