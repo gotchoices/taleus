@@ -5194,6 +5194,177 @@ always heals" claim is **liveness, argued** (message-connectivity, infeasible at
 hangable lift, one-route scope). No run was invented for a cell without evidence — where a base
 or a layer was not modelled, the cell says so.
 
+### 13.4896 local lift — the side-by-side
+
+The capstone of the local-lift study (plan 13.4896): the **local-reality** settlement design — a
+lift reduced to what each party can decide and check for itself, with no referee and no voter
+count — set beside every other settlement rule the model has run. The four studies behind it
+(§§ 13.48961–13.48964) built the design in layers and attacked the finished thing; this section is
+their index and the cross-rule contrasts, **no new runs**. Every cell cites a recorded verdict in
+those subsections (by config name) and carries a tag; where a layer or a shape was not modelled,
+the cell says so rather than inventing a run.
+
+**The design, in one build.** Five pieces, each a layer of the study:
+
+- **Payee-only decider** (rule 1): the payee is the lift's *only* voter — it alone signs the
+  outcome (it may also void early), and there is no clock-driven vote, so no vote ties and no
+  majority exist. The whole decision collapses to one party.
+- **Directional settlement** (rules 2–3): a commit propagates payee→payer along the route, a void
+  payer→payee — each party learns the outcome from the neighbour toward the decider.
+- **Two-party release — L0** (rule 5): once a still-pending tally is past its deadline plus a grace
+  window, its *giver* may ask its *receiver* to sign a **release** chit; the tally then moves no
+  value, and a commit arriving **later does not revive it** — *release outranks commit* (the exact
+  inverse of the silence rule's commit-outranks-timeout). Only the receiver signs, so a **silent
+  receiver means no release, ever**.
+- **Carried release — L1** (rule 5+): once a party has *seen* a release on the tally where it is
+  receiver (its own receipt is gone), it may append a release to the tally where it is *giver*
+  **unilaterally, no receiver signature**, and pass a token on — so the release runs hop by hop to
+  the payee, which has no give-tally and absorbs the loss.
+- **Confirmation — L2** (rule 6): the payer signs a **confirmation** once its own give-tally is
+  committed with no release attached, and the payee does not ship before the confirmation reaches
+  it. Goods are outside the model, so "shipped" reads throughout as *the payee holds the
+  confirmation*. The one remaining clash — a confirmation meeting a timeout release on the same
+  tally — is priced under **both** resolutions, as a comparison, not a decision: **L2a**
+  (confirmation wins — the released chit *re-asserts*; the ranking becomes
+  confirmation › release › unconfirmed commit) and **L2b** (release wins — the confirmation is
+  value-inert information and the unwind runs to the payee even after it shipped).
+
+**Tag convention** (same bar as § 13.4895). **witnessed** — a deliberately-false probe fired its
+violation trace, or a steered generator reached a genuine reachable state (a reachability fact, not
+a proof). **bounded + sim** — the standard two-leg treatment: a breadth-first chunk stopped on a
+4-minute timer (frontier depth noted) plus a `-simulate` sweep stopped on a 2-minute timer; a
+breadth result over the explored prefix, never exhaustive. **argued** — a mechanism or arithmetic
+argument grounded in the runs (e.g. the walk-away ceiling's edge-sum, the overlift ceiling).
+**reasoning** — a conclusion one layer *outside* the model: the goods / reserved-capacity (H1)
+layer, or a party's reliance on an off-ledger signal. **exhaustive** attaches to a verdict TLC ran
+to its complete state space — in this entire study that is **only** `LocalDirectOff` (893,658
+distinct states, full depth 30), re-run byte-identical across L0/L1/L2/adversarial. Both route
+shapes ran — **payment** (polyline `⟨A,B,C,D⟩`, whose closing link is a payee→payer message path,
+not a tally) and **circular** (ring `⟨A,B,C,D,E⟩`) — and the all-honest and attack studies reached
+**N = 5/N = 6**; where a variant ran on only one shape the cell says so.
+
+**The standing line, read first.** The local-lift design buys **finality with no trusted third
+party** — the payee alone decides, a timeout lets any giver free its own capacity, and (L2a) the
+payee's own held confirmation tells it when it is safe to ship — and pays for it with a forfeit
+that lands on the **payee or a dark party** rather than a referee (L1), a **bounded one-unit
+overlift** (L2a only), and a lift that a **silent payee still strands**; no coalition anywhere beats
+walking away, and equivocation is the one cheat the record can prove by itself. The model tests and
+reports; adopting any rule is the doc owners' call.
+
+#### The four variants, across the six axes
+
+Every cell traces to §§ 13.48961 (L0) / 13.48962 (L1) / 13.48963 (L2a, L2b) / 13.48964
+(adversarial). "Short" is at the resting shape unless marked transient; goods/capacity cells are
+**reasoning** because the goods layer is off-model.
+
+| Axis | L0 (two-party release) | L1 (carried release) | L2a (confirmation wins) | L2b (release wins) |
+|---|---|---|---|---|
+| **Who can be left short, and for how long** | **An honest intermediary, forever, with no break and no cheat**: skew alone releases its *receive* while its *give* ratifies (`scratch-LocalStrandProbe`, witnessed), and release outranks commit so no late proof revives it. The harm reaches a **remote** party two seats from a silence — **containment (C5) broken at the value layer** (`scratch-LocalRemoteShortBSW`, steered witnessed) — and is route-shape-independent (`scratch-LocalCircularStrand`, witnessed on the ring). | **No live honest non-payee, anywhere, at rest** — containment repaired (`CarriedContainmentL`, bounded + sim). The −1 instead lands on the **payee** (payment forfeited, exactly: `PayeeSinkEvenL` / `scratch-LocalPayeeSinkProbe`, witnessed) or parks on a **dark/dropped party** the wave cannot cross to (`scratch-LocalCarriedDarkSinkCC` / `scratch-LocalCarriedLossAtDropCDW`, witnessed). | As L1, **plus the payee rescued wherever the confirmation reaches**: holding its own confirmation it self-reasserts its released receive (`ConfirmedEvenA`; `scratch-LocalPayeeHealA`, witnessed) — at the healed rest **everyone, payee included, sits at committed intention**. Residual short only **behind a dark party** (a released receive whose receiver is dark can never re-assert — read from the Partial traces). Pre-heal shortfall is transient (`scratch-LocalShipLossRaceA`, witnessed). | **The payee, forever, even after it shipped**: it holds the confirmation *and* the full commit proof, its receive is ratified then carry-reversed, and nothing revives it (`scratch-LocalShipLossProbe`, witnessed; `PayeeSinkEvenL` green in RaceB) — short by exactly its forfeited payment. Live honest intermediaries even (containment holds). |
+| **How many colluders, and what they gain** (vs walk-away) | **Nobody beats walk-away**: `UnitRangeA` pins every party in `BalA ∈ −1..1` in every reachable state (bounded + sim), so the best any cheat nets is **+1 = one direct-partner default**, exactly what walking away yields. The one value-moving cheat is the **laundering** — an ungrounded giver-signed release runs the wave to the payee though nothing timed out (`scratch-LocalByzLaunder`, witnessed) — still ≤ +1, exploiting the payee-sink, not breaking containment. | Same ceiling; coalitions **do not stack** — internal edges cancel, external edges bound (`CoalitionCeilingA` ≤ 1 at `{D,E}`, `{C,D}`-N6, `{A,D}`; `CoalitionClawbackA` ≤ 0 at carried recovery-quiet rest; argued + checked). A second colluder buys **reach, not value** (`LocalColludeUV`, N6, witnessed). No side channel is ever needed (adjacent / closing-link colluders are peers). | The payer+payee coalition (`LocalColludePayerPayee`) buys **timing, not depth**: it can only *time* the known `BoundL + 1` overlift and choose its honest victim (`scratch-LocalByzTimedOverliftA`, witnessed), never overlift more (`OverliftShapeL` green under attack). With the reassert licence **carried**, even the value gain collapses to 0 — timing is all that is left (argued). | Nothing to spring — the confirmation is value-inert, so suppressing it is just the walk-away unwind, already priced (**argued**; the L2b attack leg is not separately run). |
+| **What proof remains** (self-proving / attributable / nothing) | A signed release is **attributable cooperation evidence** (every chit carries its signer in `by`), but its **absence proves nothing** — a silent receiver and a dead one are the same observable (C9); the giver locked by a silent receiver **cannot even demonstrate the silence** (§ 13.48961 finding 11). Nothing self-proving. | Same, and the carried chit **outlives its carrier** (`scratch-LocalCarriedHandoffCD`, witnessed). The **laundering** leaves attributable C2 evidence **but only to a chain audit** (`scratch-LocalByzFalseCarryFires` / `CarryOrderedChainL`) — the direct partner sees a well-formed chit it cannot locally refute (the C9 caveat on an otherwise-C2 proof). | The confirmation is **not a whole-route proof** (`scratch-LocalConfirmNotProof`; the remote-clash sharpener `scratch-LocalConfirmRemoteN5`, witnessed) — one more attributable signed fact, which can even travel *without* the evidence it attests (`scratch-LocalBlindConfirmW`, steered witnessed). | Same as L2a — the confirmation is a claim *about* evidence, not a settlement certificate. **The one self-proving cheat (any variant, recovery armed): the double-sign** — a byzantine payee signing both C and NC hands any honest node a portable, attributable, self-proving licence (`scratch-LocalByzBothFacesA`, witnessed); recovery reverses onto the offender (`RecoveredEvenA`). *Signing two things proves itself; signing nothing proves nothing.* |
+| **What still gets stuck** | **The stuck-give trap**: a party can always surrender its own *receipts*, it can never free its own *gives* — a give pending with its only releaser dark is locked **forever** (`scratch-LocalStuckGiveBS` / `scratch-LocalIsolatedStuckTB`, witnessed), carrying dead reserved capacity (H1, **reasoning**). `SeekFirst` converts "one party short" into "everyone payer-side stuck" (§ 13.48961 finding 9) — it relocates the harm, never removes it. | The trap **dissolves for live parties**: the carried release frees a giver with **no live partner at all** (a self-signed release is self-seen — `scratch-LocalCarriedIsolatedCT`, witnessed; R30 strengthened to "frees even when every partner is dark"). What stays stuck: the loss **parked on a dark party** the wave cannot cross to. | The **lost confirmation**: the payer signs then crashes before any push, the confirmation is unlearnable forever, the payee never ships — **stuck, not short** (`scratch-LocalConfLostDarkW`, steered witnessed); a liveness cost, never a value cost. | As L2a, **plus**: "when may I ship?" has **no held-evidence answer at all** — the sufficient fact is god's-eye `AllCommittedCleanL` (`CleanStaysCleanL`), whole-route knowledge the payee cannot locally have — so an honest payee can wait forever on a route it cannot certify. *(All variants inherit payee-decides' standing stall: a silent payee strands every participant; the decision layer adds no new stall, one decider having no ties.)* |
+| **The worst overlift** | **None** — nothing revives a released tally's value (`ReleaseFreesGiverL` / `NoReassertL` positive). Capacity stays exact. | **None** — unchanged from L0 (`ReleaseFreesGiverL` / `NoReassertL` positive in every carried config). | **`ReservedL = 2 = BoundL + 1` at an honest giver** (`scratch-LocalOverliftProbe`, 60-state witness): a released give frees capacity, a second lift reuses the room, the confirmation lands, the payee reasserts, and the re-taken unit stacks on the reused slot. `OverliftShapeL` pins the reassert as the **only** road past `BoundL` (bounded + sim); the ceiling **excess ≤ 1 per tally** is **argued** (`Exposure1L, Exposure2L ≤ 1`) — the same one-unit shape as the silence rule's H1 overlift. The per-party cap and the cut-off race are priced in § 13.48953, cited not re-run. **Ran payment shape only** (the ring confirm config kept lift2 off). | **None** — `ProbeNoOverliftL` holds *positively* with lift2 armed (`LocalConfirmRaceB`): freed capacity, once reused, is never re-taken because nothing re-takes it. Capacity stays exact; the price is paid instead as the ship-loss (row 1). |
+| **Who must be trusted or online** | The **payee alone** decides (sole voter — no majority, no referee of any kind), and the **payer** must be online to sign the confirmation (a lost one strands the ship — L2). **Also the receiver**: the release is two-party, so a release needs the receiver online (a silent receiver is the stuck-give trap). | As L0, **minus the receiver dependence**: a giver frees its give **unilaterally** once it has seen a release on its receive — self-release needs **no live partner at all**. Decider and payer only. | As L1. **Safe to ship rests on the payee's own held confirmation** — no live partner needed (§ 13.48963 finding 1). | As L1. **Safe to ship rests on whole-route knowledge the payee cannot locally have** — effectively it must trust the route is clean without being able to verify it (§ 13.48963 finding 1). |
+
+#### Beside the six rules already studied
+
+The same six axes over the alternatives, terse — each cell is a pointer into that rule's own section
+(today / commit-wins: § 13.487; recovery: § 13.4883; payee-decides and payee+referee: the § 13.4883
+companion table + §§ 13.489–13.4892; silence: § 13.4895), not a re-derivation.
+
+| Axis | today (`current`) | commit-wins | recovery | payee-decides (cand. 1) | payee + referee (cand. 2) | silence (timeout-and-recover) |
+|---|---|---|---|---|---|---|
+| **Short, how long** | Any honest party **forever**, with **zero** byzantine voters — one equivocator splits the route permanently (`SettlementRefusalSplit` / `CurrentHonestRefuse`, witnessed) | Parties the **proof cannot reach** — a crashed party, a segment behind two cuts (`CommitWinsTwoCuts`, bounded); everyone reached **heals** (`CommitWinsConverge`, exhaustive) | **Nobody honest at recovered quiescence** (`SettledNoHonestShort`, bounded + sim); edges: a cheating referee's honest **nominator** (witnessed), proof-unreached parties (argued), a self-staller (C12) | **No honest party** in any checked case (`SettledNoHonestShort`, bounded + sim); a cheating payee forfeits (`XPayeeGetsNothing`, witnessed). Failure is **stranding**, not shortness | **The payee, by design** (forfeits an expired-un-receipted commit); a byzantine referee can force that on a clean lift (witnessed); the **ordering theft** pinned an honest intermediary at −1 until § 13.48954's licence healed it (`FullUnwindEvenPR`, bounded + sim) | During silence **nobody** (H1); one permanent silence strands a partner **−1 transiently, then heals** (`ProbeNoStrandSS` / `ProbeNoSilentRatifySS`, witnessed); two silences pin one honest unit **forever** (`ProbeNoIsolatedShortW`, witnessed) |
+| **Colluders / gain** | **One participant, `f = 0`** — the refusal split is *free*; the wrong-side partner bears it, permanent (argued) | `f_flip = max(0, CommitNeed+VoidNeed−V)` equivocating voters to time a late flip; gain = **timing**, not chit value (closed-form + witnessed) | Every checked abuse nets **≤ walk-away** (`ColludePinned` = −1, bounded + sim) — except a byzantine **referee** moving −1 onto its nominator at zero cost (witnessed) | **No one to collude with** at the decision layer — cheating alone costs the payee its own payment (witnessed); the lever is timing | referee+payer = walk-away (`ColludePayerBal`, bounded + sim); **referee+payee = the study's one theft, +1 off an honest intermediary** (witnessed) — closed to 0 by § 13.48954 | **No coalition beats walk-away** once the frozen-wave fix is armed (`FullUnwindEvenPR` / `ColludePayerBal`, § 13.48954) |
+| **Proof remains** | **Nothing** — a void lock may stand with zero `NC` votes behind it (`VoidSafety` violated, witnessed) | The **self-proving commit block** (R25/R26) on every committed tally (exhaustive kernels) | Commit-wins' block **plus the double vote as permanent attributable evidence** (`RecoveryStable`, bounded + sim) | The commit block and **nothing else** — the payee holds the only pens, so a hung lift leaves **no evidence of death** (C9, argued) | The commit block **plus the referee's two dated facts** — a receipt makes commit permanent, an expired is **evidence of death** (C9 improved); god's-eye caveat | A reverse chit **never proves a lift dead** — a timed-out tally re-asserts when the commit returns (`ProbeNoSilentReassertSS`, witnessed); only a signed void settles death, and the rule keeps none (C9) |
+| **Still stuck** | Honest ties / silent voters / deadline stalemates — **plus** the permanent splits, worse than stuck | `stuck(commit-wins) ⊆ stuck(corrected)` — honest ties / silent voters / stalemates only (exhaustive lassos) | Commit-wins' decision-layer residue unchanged, plus one value-layer stall (the `equiv-submajority` stranded wave, witnessed) | **Everything the payee ignores, forever** — a silent payee strands every participant (`LivePayeeSilent` / `NothingEverLocks`, witnessed / bounded) | **Strictly less when the referee answers** (expired ends hung lifts); a *silent* referee degrades to candidate 1 (bounded) | A timed-out lift is **never known finished** without a signed void (C9); **no re-assertion cut-off** (it would reintroduce the deadline straddle, witnessed) |
+| **Worst overlift** | **None** — every lock is final, so no late flip and no overlift window | **The late-flip exposure** — a lift treated as cancelled turns committed at the cheat's chosen time; H1 damage is **reasoning** (witnessed flip). This is what motivated recovery | Lets the payer side **claw back** commit-wins' late-flip value (bounded + sim) — the H1 damage repositioned onto the offender | Commit-wins' late-flip window (timing lever), H1 damage **reasoning**; no new overlift of its own | Commit-wins' timing lever; the referee adds timekeeping, not an overlift | `ReservedO = Bound + 1` at an honest giver (withhold-then-reveal, witnessed), bounded by the per-party `Cap` (`SilenceOverliftCap`, bounded + sim) — the cap trades overlift risk for stall risk |
+| **Trusted / online** | A **voter set** (majority or whoever the tally named) — today's `settlesUnder` | A **voter set**; a dishonest voter majority keeps full C6 power under every rule | A **voter set**, and whoever **nominated** a referee bears its misbehavior (the one honest-short edge) | The **payee alone** — must be online or everyone strands | The payee **and a trusted referee** — the referee's solo worst is priced to the payee that chose it | The **voter base** (ran both payee-decides and strict majority); **commit outranks timeout** — the exact inverse of local lift's ranking |
+
+#### Where the local-lift design leaves the whole study
+
+It is the first design to collapse the trusted set to **the payee alone** *and* give a giver a
+unilateral way out from under a silent partner (the carried release) *and* — under L2a — make the
+payee's **own held confirmation** a sufficient signal that it is safe to ship, all with **no
+referee and no voter count**. Its defining choice is the inversion of the silence rule: here
+**release outranks commit** (a timeout frees the giver for good), where silence had **commit
+outranks timeout** (a late commit revives) — the *same* reachable strand state, opposite verdict
+(§ 13.48961 finding 3 against § 13.48951). On the walk-away axis it reaches the standing the
+recovery, payee-decides and fixed-silence rules reach — **no coalition beats walking away**
+(`UnitRangeA`, `CoalitionCeilingA`, bounded + sim across all ten attack configs) — and it reaches
+it with no referee, so the payee+referee candidate's one theft (§ 13.4892, +1 off an honest
+intermediary) has **no analogue here**: the sole decider has no co-decider to bribe.
+
+What it costs that the siblings do not: the **two-party release alone (L0) breaks containment** —
+an honest party two seats from a silence ends short with no tally to the silent node
+(`scratch-LocalRemoteShortBSW`, C5 broken), a regression today's rule and recovery do not have on
+that shape — and **only the carried release (L1) repairs it**, by routing the loss onto the payee
+(the design's sink) or a dark party rather than a referee. **L2a** then buys the payee a held
+ship-signal at a **bounded, one-unit, L2a-only overlift** (`BoundL + 1`, the silence rule's H1
+shape licensed by a confirmation rather than a bare commit); **L2b** keeps capacity exact but
+leaves the payee with **no sufficient held signal** and a ship-loss that is final. The irreducible
+residue, the price of local reality with no referee: a **silent payee still strands the lift**
+(inherited from payee-decides), a **lost confirmation strands the ship** (L2 finding 6), and a loss
+**parked behind a dark party** is unrepairable by anyone alive. Reported, not decided.
+
+**Bearing, by id.** **R5** — the closing link is a payee→payer *message* path, not a tally; with
+the direct channel off the payer learns **nothing, commit or void** (`LocalDirectOff` /
+`PayerStrandedOff`, **exhaustive**), and the confirmation is one more attributable signed fact, not
+a route-wide certificate. **R22** — convergence: a tally's value is a function of (edge, release,
+reassert) alone, order-independent, and reconnection-replay convergence carries L0→L1→L2
+(`ConvergesL` / `ConvergesL2` green everywhere). **R26** — the self-proving block proves itself; a
+single relay cannot hide the commit, the closing link routes it around (§ 13.48964 finding 3b).
+**R27** — bound to propagate: the carried release/token and the confirmation re-gossip in
+`Push`/`Deliver`'s exact shape, and the chit outlives its carrier. **R30** — progress: a stalled
+giver frees its own reserved credit (L0), and L1 strengthens this to *even when every partner is
+dark*; that freeing is the whole point of the release — and exactly what L2a's reassert exploits.
+**R31** — the ledger is append-only (`LedgerAppendOnlyL`), chits are evidence-ranked, and every
+carried chit names its signer (attributable). **C2** — consequences on the actor: the double-sign
+is self-proving and recovery reverses onto the offender (`scratch-LocalByzBothFacesA` /
+`RecoveredEvenA`); the laundering is attributable **only to a chain audit** (the C9 caveat).
+**C4/C5** — containment: **broken by L0** (the remote short), **restored by L1**
+(`CarriedContainmentL`); the loss then lands only on the payee (exempt by design) or a dark party,
+and the laundering exploits that payee-sink exemption rather than breaking it. **C6** — the "voters
+are the exception" warning has no bite: the payee is the *only* voter, so there is no voter majority
+to turn byzantine (contrast every voter-set rule, and candidate 2's referee). **C7** — the party
+that chose the voter set bears its misplaced reliance: the payee is its own sole nominator, so the
+ship-loss (L2b) and forfeit (L1) landing on the payee is C7 exactly. **C8** — a committed outcome
+vs a released one is settled by the ranking (release › unconfirmed commit under L0/L1; confirmation
+› release under L2a), the inverse of silence's commit › timeout. **C9** — silence and outage are
+indistinguishable, withholding leaves no signature, and only the double-sign escapes this gap — the
+recurring finding of the adversarial study. **C11** — the race: `Vote` is not clock-guarded, so a
+commit in flight when the window opens always races the release; **Grace narrows the window, it
+cannot close it** (`scratch-LocalRaceProbe`, `scratch-LocalGrace1`, `scratch-LocalConfirmGrace1`,
+witnessed). **C12** — a party that stalls or drops the wave itself is short by its own hand (the
+dropout sink, the lost-confirmation crash). **C13** — the raced commit still arrives and ratifies,
+it just moves nothing; no decision-layer stall is added. **H1** — the capacity layer
+(reserve / free / reuse / re-take): the release frees capacity, the L2a reassert re-takes it
+(`BoundL + 1`), the L0 stuck-give lock carries dead reserved capacity, and L1 dissolves that for
+live parties — all **reasoning** where it touches goods, since goods are off-model.
+
+**Argued vs run.** Every verdict above is a **bounded BFS (depth 11–16) + sim** leg or a
+**witnessed** probe — breadth results over the explored prefix, never exhaustive — with the single
+exception of `LocalDirectOff` (**exhaustive**, 893,658 distinct states, full depth 30,
+`PayerStrandedOff` holding; re-run byte-identical across L0/L1/L2/adversarial, which is itself the
+regression that the frozen layers add zero reachable states). Both **route shapes** ran — payment
+(`LocalConverge` / `LocalCarriedPayee` / `LocalConfirmPaid` and the attack polylines) and circular
+(`LocalCircular` / `LocalCarriedCircular` / `LocalConfirmCircular` / `LocalByzCircular`) — and the
+study reached **N = 5** (`LocalBreakSilent` / `LocalConfirmN5` / the N5 attacks) and **N = 6**
+(`LocalColludeUV`). A handful of deep witnesses needed a **steered** generator
+(`LocalBreakSilentWitness`, `LocalTwoBreaksWitness`, `LocalCarriedDropMidWitness`,
+`LocalBlindConfirmWitness`, `LocalConfLostWitness`); each is a genuine reachable state of its
+unsteered spec (restriction only removes behaviours — soundness in each witness module's header),
+and the unsteered no-hit legs are recorded in the owning subsections. The **argued / reasoning**
+cells, called out where they appear: the walk-away coalition ceiling (an edge-sum argument plus
+three checked instances), the L2a overlift ceiling (a witnessed worst plus a two-line
+`Exposure ≤ 1` argument), the windfall location (read from witness traces, pinned by no invariant),
+and all of the "safe to ship" and reserved-capacity conclusions (one layer outside the model, since
+"shipped" = the payee holds the confirmation and goods are off-ledger). **No exhaustive leg exists
+for any carried, confirmation, or attack config** (the token/confirmation breadth puts even the
+4-node base past an agent-runnable exhaustive run — a human/CI batch could close that); and the L2a
+overlift ran the payment shape only. No run was invented for any cell: where a shape or a layer was
+not modelled, the cell says so.
+
 ## Notes for extension
 
 Mechanisms exercised somewhere above: referee (non-participant) voters
