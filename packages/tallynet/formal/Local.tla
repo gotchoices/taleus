@@ -445,4 +445,10 @@ ProbeNoStrandL ==
    voter no C can coexist with its NC). *)
 ProbeNoVoidEndL == ~(\A e \in TallyEdges : edge[e] = "void")
 
+(* The clean all-committed-no-release ending really is reachable — the
+   antecedent SettledNoHonestShortL conditions on.  Without this, that
+   headline could hold vacuously (the symmetric partner of ProbeNoVoidEndL
+   for VoidEndEvenL; the Recovery.ProbeNoFullRecovery shape). *)
+ProbeNoCleanEndL == ~AllCommittedCleanL
+
 ================================================================================
