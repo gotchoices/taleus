@@ -300,7 +300,8 @@ of freedom the 13.41 voting-rules sweep uses to exhibit a rule that fails `Atomi
     per-party cap on still-returnable reversed chits, and the re-assertion **cut-off** race
     (see § Findings → *13.48953 silence — overlift*).
 
-  The 13.48961 **local-lift module** (`Local.tla`, `EXTENDS Recovery`) models layer L0 of
+  The 13.48961/13.48962 **local-lift module** (`Local.tla`, `EXTENDS Recovery`) models
+  layers L0 and L1 of
   the local-lift candidate (plan 13.4896): the payee the **only** outcome signer, plus a
   **two-party timeout release** — a three-kind append-only per-tally chit `rel`
   (`orig` / `release` / `reassert`, the `Silence.tla` ledger shape with the **opposite
@@ -311,8 +312,17 @@ of freedom the 13.41 voting-rules sweep uses to exhibit a rule that fails `Atomi
   tally, not itself holding the commit proof; no wave order — releases are independent
   two-party acts), and the optional honest ordering `SeekFirst` (a receiver may release its
   giver only once its own give-tally is released or committed).  `reassert` is in the kind
-  set but never produced in L0 (the carried release and the confirmation are the L1/L2
-  sibling tickets).  Configs (see § Findings → *13.48961 local lift — L0*):
+  set but never produced in L0 or L1 (the confirmation is the L2 sibling ticket).
+  **Layer L1 (13.48962), the carried release**, lives in the same module behind two
+  overridable definitions (`CarriedRelease` / `CarryOrdered`, default FALSE/TRUE — the
+  `Recovery.Nominator` precedent, so no L0 `.cfg` changes): `CarryRelease` (rule 5+ — a
+  party that has SEEN a release on its own receive-tally appends a giver-signed release to
+  its own give-tally unilaterally and queues a token to its partner) plus a held-visibility
+  token layer (`rheld`/`rnet`, `SeenRelsL = chits-you-signed ∪ tokens-delivered`; every
+  carry-licence read goes through it, never god's-eye — the `PayeeReferee` receipt NOTE
+  done right this time) and the re-gossip pair `PushReleaseL`/`DeliverReleaseL` (Push /
+  Deliver's shape on the release layer).  Configs (see § Findings → *13.48961 local lift —
+  L0* and *13.48962 local lift — L1*):
   - `LocalConverge` — all-honest payee-decides base `⟨A,B,C,D⟩`, clock live
     (`Expire 1 + Grace 0 < TimeLimit 2`): convergence, the release/commit race, the skew
     strand; `LocalEarlyVoid` (a probe cfg over it) is the payee's early-void ending.
@@ -327,6 +337,16 @@ of freedom the 13.41 voting-rules sweep uses to exhibit a rule that fails `Atomi
   - `LocalBreakSilentWitness` / `LocalTwoBreaksWitness` — scratch-only steered witness
     generators for the two deep short endings (the `SilenceTwoCutsWitness` technique;
     never verdict carriers).
+  - **L1 (carried release)**: `LocalCarriedPayee` — the all-honest carried base
+    (`LocalConverge` constants, carry armed; also the carrier for the five L1 vacuity
+    probes and the `CarryOrdered = FALSE` sweep legs); `LocalCarriedConverge` /
+    `LocalCarriedTwoBreaks` — one break and two, carry armed (the direct contrasts to
+    `LocalBreakSilent` / `LocalTwoBreaks`: who the wave repairs, where the loss parks);
+    `LocalCarriedDropMid` — the carrier drops mid-wave (does the handoff survive?);
+    `LocalCarriedCircular` — the ring with **no** crash (deliberate deviation from
+    `LocalCircular`: isolates the wrap-around; commits the rest law `RingCarriedEvenL`);
+    `LocalCarriedDropMidWitness` — scratch-only steered generator for the
+    loss-ends-at-the-dropout ending.
 
   Each breadth config also defines `Probe*` operators: deliberately FALSE "invariants" whose
   violation trace, checked from a scratch `.cfg` in `-simulate` mode, *witnesses* that an
@@ -4381,6 +4401,208 @@ rule and the timekeeper (`-writeup` — this section deliberately does not touch
 (exhaustive) and the sub-second probe witnesses; the two steered witnesses are genuine
 reachable states of their unsteered specs (restriction only removes behaviours — soundness
 argument in each witness module's header).
+
+### 13.48962 local lift — L1 (carried release): containment repaired, the loss runs to the payee or parks on the dark
+
+The second layer of the local-lift study (plan 13.4896; mechanism in `Local.tla` behind the
+`CarriedRelease` switch — module-list entry above). **Rule 5+**: once a party has *seen* a
+release on the tally where it is RECEIVER — its own receipt is gone — it may append a
+release chit to the tally where it is GIVER, **unilaterally, no receiver signature**, and
+pass the token on; so on down the route to the payee, which has no give-tally and absorbs
+the loss. This is the candidate repair for exactly what L0 reported broken: finding 3's
+permanent skew strand, finding 4's remote short (C5 broken), findings 5–6's unrepairable
+strandings behind a dark receiver. The headline, run: **it works at the value layer** —
+`CarriedContainmentL` (at rest, no *live* honest party except the payee ends short) holds
+in every carried config, bounded + sim, **containment (C4/C5) restored** where L0's
+two-party release broke it. What the repair costs, also run: the loss has to land
+somewhere — on the **payee** (its payment forfeited, exactly −1 of intention:
+`PayeeSinkEvenL`) or on a **dark party** (the dropout sink), and the matching **+1
+windfall rests wherever the first release was seeded, pinned by no invariant** (finding 4
+below).
+
+**Mechanism notes** (header of `Local.tla`, decisions pinned there). Two new variables
+over L0: `rheld` (tokens delivered per node) and `rnet` (in-flight token messages), both
+frozen `{}` with the switch off. **Visibility is held, not god's-eye** (the ticket's
+central constraint): a chit is held by its *signer* from the signing instant
+(`SignedRelsL`, derived from `rel`'s `by` field); everyone else — the tally's co-endpoint
+included — holds it only after delivery (`SeenRelsL(n) = SignedRelsL(n) ∪ rheld[n]`), and
+every carry-licence read goes through `SeenRelsL`. Contrast `PayeeReferee.tla`'s
+receipt/`rexpired` NOTE, which declined exactly this and read its booleans god's-eye
+(sound there — one honest signer, delivery schedule irrelevant): here *who has seen the
+release* IS the question, so the signature travels — `CarryRelease` queues the new chit's
+token to the give-tally partner atomically (appending to the shared record initiates its
+sync; the partner's *visibility* still waits for `DeliverReleaseL`), and
+`PushReleaseL`/`DeliverReleaseL` re-gossip in `Push`/`Deliver`'s exact shape. God's-eye
+reads of `rel` remain only in the value layer (`BalL` — analyst's accounting), the dedup
+guards, and property *antecedents*.
+
+All runs TLC 2026.12.08, 4 workers, `-fpmem 0.5`, local-disk `-metadir` under
+`/var/tmp/tlc` (deleted after recording); "bounded" is a BFS chunk stopped on a 4-minute
+timer with the frontier depth noted, "sim" a `-simulate -depth 80` sweep stopped on a
+2-minute timer (`-depth 60` for the steered witness generator). **NO VIOLATION anywhere
+except the deliberate witnesses, each recorded as expected.** The L1 holding set (every
+committed carried cfg): INVARIANTS `TypeInvariantL`, `ConvergesL`,
+`LedgerCommitConsistentCL`, `KindOnceL`, `NoReassertL`, `ReleaseByEndpointL`,
+`TokenGenuineL`, `CarryOrderedChainL`, `CarriedContainmentL`, `PayeeSinkEvenL`,
+`ReleaseFreesGiverL`, `RecovInertL`, `OneUnitFloorL`, `SettledNoHonestShortL`,
+`VoidEndEvenL`, `Atomicity`, `EdgeAtomicity`, `VoidSafety`; PROPERTIES `RecoveryStable`,
+`CommitStable`, `LedgerAppendOnlyL` (`LocalCarriedCircular` adds `RingCarriedEvenL`).
+Note the deliberate swap against L0: the strict `ReleaseCommitExclusiveL` /
+`LedgerCommitConsistentL` / `ReleaseByReceiverL` hold **only with the switch off** — the
+reverse arm breaks them by design (finding 3).
+
+| Config | Shape | Outcome | Run stats |
+|---|---|---|---|
+| `LocalCarriedPayee` | all-honest carried base `⟨A,B,C,D⟩` (= `LocalConverge` constants + carry, ordered licence) | **no violation** of the full L1 holding set | bounded (19.6 M gen / 4.20 M distinct, depth 14) + sim (1.58 M / 12.5 k traces) |
+| `scratch-LocalCarryProbe` | `ProbeNoCarryL`, deliberately FALSE | **VIOLATED** — a unilateral giver-signed release really attaches: rule 5+ fires | sim, 2.1 k / 19, <1 s |
+| `scratch-LocalCarryWaveProbe` | `ProbeNoCarryWaveL`, FALSE | **VIOLATED** — two tallies carried-released: the token moved a hop, the wave is real | sim, 6.9 k / 56, 1 s |
+| `scratch-LocalPayeeSinkProbe` | `ProbeNoPayeeSinkL`, FALSE | **VIOLATED** — the loss runs **all the way to the payee**: its own receive `{C,D}` carried-released by its giver | sim, 366 / 7, <1 s |
+| `scratch-LocalLateCommitProbe` | `ProbeNoLateCommitRevivesL`, FALSE | **VIOLATED** — a late commit lands on a carried-released tally: edge ratified, no `orig`, value stays 0 (finding 6 non-vacuous) | sim, 16.0 k / 123, 1 s |
+| `scratch-LocalReverseCarryProbe` | `ProbeNoReverseCarryL`, FALSE | **VIOLATED** — the **reverse arm** fires: a carried release lands on an already-committed tally and zeroes it | sim, 125 k / 1.0 k, 2 s |
+| `scratch-LocalCarriedUnordered` | `CarryOrdered = FALSE` sweep: holding set MINUS `CarryOrderedChainL` | **all HOLD** — unordered carrying reaches no per-tally-unsound state (finding 7) | bounded (20.3 M / 4.39 M, depth 14) + sim (1.68 M / 13.3 k) |
+| `scratch-LocalCarriedUnorderedStart` | `CarryOrderedChainL` alone under `CarryOrdered = FALSE` | **VIOLATED** — **the payer-start escape**: a remote token licenses the payer to start a fresh unwind (finding 7) | sim, 508 / 8, <1 s |
+| `LocalCarriedConverge` | one break `⟨A,B,C,D,E⟩`, `Crashed = {D}` (= `LocalBreakSilent` + carry) | **no violation** of the full L1 holding set | bounded (17.8 M / 3.79 M, depth 12) + sim (1.27 M / 10.7 k) |
+| `scratch-LocalCarriedRepairedCC` | `ProbeNoRepairedCC`, FALSE | **VIOLATED** — **C repaired**: L0 finding 4's short party rests EVEN — receive `{B,C}` released, give `{C,D}` shed by its own carry, D dark | sim, 436 / 14, <1 s |
+| `scratch-LocalCarriedDarkSinkCC` | `ProbeNoDarkSinkCC`, FALSE | **VIOLATED** — **the dark sink**: the loss moved ONTO the silent D (−1, its receive carried away, its give committed); 43-state trace, windfall rests at the payer A (finding 4) | sim, 333 k / 2.8 k, 6 s |
+| `LocalCarriedTwoBreaks` | two breaks, `Crashed = {B, D}`, honest C isolated | **no violation** of the full L1 holding set | bounded (18.2 M / 3.99 M, depth 12) + sim (1.68 M / 33.3 k) |
+| `scratch-LocalCarriedIsolatedCT` | `ProbeNoIsolatedRepairedCT`, FALSE | **VIOLATED** — the isolated C **repairs itself**: both partners dark, receive self-released (self-signed = self-seen), give self-carried, C even — the ending L0 could not reach | sim, 1.3 k / 41, <1 s |
+| `scratch-LocalCarriedDarkShortCT` | `ProbeNoDarkShortCT`, FALSE | **VIOLATED** — loss on dark D again; 36-state trace: windfall rests at dark B this time (finding 4) | sim, 103 k / 2.0 k, 3 s |
+| `LocalCarriedDropMid` | `⟨A,B,C,D⟩`, `Crashed = {B}` — the carrier drops mid-wave | **no violation** of the full L1 holding set | bounded (19.7 M / 4.32 M, depth 14) + sim (2.14 M / 36.5 k) |
+| `scratch-LocalCarriedLossAtDropCDW` | `ProbeNoLossAtDropCD` via the **steered generator** `LocalCarriedDropMidWitness` | **VIOLATED** — the loss **ends at the dropout**: B freed its giver pre-crash, dropped before shedding its give, give ratified — B dark and short (25-state trace).  Unsteered: sim 150 s no hit (after B's release the walk usually carries `{B,C}`, killing the un-released conjunct); BFS saturates depth 14 at 5 min (51.0 M gen / 10.6 M distinct), witness at ~depth 17+ | steered sim, 58.1 k / 648, 1 s |
+| `scratch-LocalCarriedHandoffCD` | `ProbeNoHandoffCD`, FALSE | **VIOLATED** — **the handoff survives the crash**: B carried `{B,C}` (token queued atomically) then dropped; C, holding the delivered token, carries `{C,D}` on (finding 2) | sim, 22.7 k / 394, 1 s |
+| `LocalCarriedCircular` | ring `⟨A,B,C,D,E⟩`, originator A = payee = sole voter, **`Crashed = {}`** (deliberate deviation from L0's `{C}`: dropout geometry is DropMid's; this isolates the wrap-around) | **no violation** — full L1 holding set **+ `RingCarriedEvenL`** (the rest law: everyone exactly even at rest) | bounded (15.1 M / 3.36 M, depth 12) + sim (715 k / 3.2 k) |
+| `scratch-LocalCarriedFullUnwindCR` | `ProbeNoFullUnwindCR`, FALSE | **VIOLATED** — the **full carried unwind**: all five ring tallies released, seeded by one two-party release and carried the rest of the way round | sim, 830 / 23, <1 s |
+| `scratch-LocalCarriedWrapCarryCR` | `ProbeNoWrapCarryCR`, FALSE | **VIOLATED** — the **originator carries across the wrap**: its receive `{E,A}` released, its give `{A,B}` shed by its own hand — "finish, never start" does not special-case the originator | sim, 1.5 k / 10, <1 s |
+| `scratch-LocalCarryPinned` | add-a-variable regression for the **token layer**: pure L0 constants over `LocalConverge.tla`, switch off | **all HOLD** — `CarryInertL` positively (`rnet`/`rheld` frozen), L0 ledger discipline, `LedgerAppendOnlyL`: every wrapped action pins the two new variables | bounded (33.2 M / 6.44 M, depth 16) |
+| `LocalDirectOff` (re-run) | the L0 exhaustive leg, now carrying two frozen extra variables | **no violation — EXHAUSTIVE, EXACT match to the L0 run**: 6,099,717 generated / 893,658 distinct / full depth 30, `PayerStrandedOff` holds — the frozen token layer adds zero states | exhaustive, 42 s |
+
+**1. The headline — containment repaired at the value layer (C4/C5, R30; run).** Every
+shape L0 reported as a live honest party's permanent loss or lock now rests even, by that
+party's *own unilateral act*: the one-break short (L0 finding 4's C — witnessed even,
+`scratch-LocalCarriedRepairedCC`), the isolated two-breaks party (L0 finding 5 — it can
+always release its own receive, and that self-signed chit is already *seen*, so the carry
+on its give needs **no live partner at all**: `scratch-LocalCarriedIsolatedCT`), and the
+freed-then-dark stranding (L0 finding 6 — the carried release is precisely the
+"passes on" L0 lacked). `CarriedContainmentL` pins it as an invariant, conditioned on rest
+(`AllDealtL ∧ CarryRestL` — a licensed carrier that has not yet carried is mid-wave,
+Recovery's admitted transient #3, excluded exactly as `WaveDone` excludes it): **no live
+honest non-payee below its committed intention, anywhere, in any carried config** —
+bounded + sim, not exhaustive. R30's progress claim strengthens from L0's "frees its own
+reserved credit" to "frees it even when every partner is dark or silent" (H1: the L0
+stuck-give trap and the two-breaks lock both dissolve — no dead reserved capacity at rest
+for live parties).
+
+**2. The signature travels — and the handoff survives the carrier (R31; run).** The wave
+is a chain of *held* facts: each carry is licensed by a chit the carrier signed itself or
+a token delivered to it, never by a fact it cannot possess (the module-header contrast
+with `PayeeReferee`'s god's-eye receipt). Because `CarryRelease` appends to the shared
+two-party record *and* queues the token atomically, a carrier crashing immediately after
+its carry does not break the chain: the next party still receives the token and carries on
+(`scratch-LocalCarriedHandoffCD` — B carries, drops, C passes it on). The chit outlives
+its carrier; `rel` stays append-only (`LedgerAppendOnlyL`, R31) and no token ever names an
+unreleased tally (`TokenGenuineL`). The L0 modelling boundary ("receiver signs then
+crashes before the giver sees it" unrepresentable) is now half-lifted: *carried* chits
+have an explicit delivery schedule; the two-party `SignRelease` chit still appears to both
+endpoints atomically — flagged for the adversarial sibling if signature withholding is to
+be modelled.
+
+**3. The two pinned guard decisions (module header; run).** (i) **Ordered licence, not
+`WaveReached`** — the licence is "a seen release on the tally where *n* is receiver",
+which has **no unconditional base case**: a chain must be seeded by a genuine two-party
+release, and a polyline's payer (no receive-tally) can never start one ("finish, never
+start" — the `PayeeReferee.FinishFrozenWave` lesson, whose `RIdx = 2` base case would have
+licensed the payer; `CarryOrderedChainL` pins the chain grounding as an invariant).
+(ii) **The reverse arm** — no `edge ≠ "commit"` guard: a carry may land on an
+already-ratified tally and *reverse* it (rule 5+'s "void or reverse", witnessed
+`scratch-LocalReverseCarryProbe` → `ProbeNoReverseCarryL`). Without it the C11 race
+would re-strand whoever a commit outran and the loss would stop short of the payee.
+Consequence, checked: `orig` and `release` may now share a tally, so the holding set
+carries the weakened `LedgerCommitConsistentCL` (`orig` still only on a committed edge; a
+committed edge with no release still carries its `orig`) and `ReleaseByEndpointL` (every
+chit signed by one of the tally's own endpoints — receiver for rule 5, giver for rule 5+);
+`ConvergesL` survives **unchanged** (R22 — the value law never cared which side signed,
+and reconnection-replay convergence carries straight over from L0). No clock and no
+`Classify` guard on the carry: a carry is only enabled once some release exists and
+`SignRelease` is already clock-gated, so carries are inherently post-window; a holder of
+the full commit set may still carry — that is the reverse arm, not an accident.
+
+**4. Where the loss lands now — and where the windfall rests, unpinned (C13, H1; run).**
+At rest the −1 sits on the **payee** (its payment forfeited, exactly: `PayeeSinkEvenL`,
+reachability `scratch-LocalPayeeSinkProbe`) or on a **dark party** — the wave cannot cross
+a break (a token queued to a down node waits forever, `Deliver`'s rule), so the loss parks
+at whoever stopped passing it on: the silent D in one-break
+(`scratch-LocalCarriedDarkSinkCC`), dark D behind isolated C in two-breaks
+(`scratch-LocalCarriedDarkShortCT`), the dropout B itself in DropMid
+(`scratch-LocalCarriedLossAtDropCDW` — B freed its giver then dropped before shedding its
+own give: self-inflicted by its own pre-crash signature, C12's shape). The matching **+1
+rests at the giver of the first-released (seed) tally, and no invariant pins that**: in
+the dark-sink trace it is the *payer* A (its give raced — released, committed, value
+dead — so A keeps its unit while the payee is still paid by D); in the two-breaks trace it
+is the *dark B*. Read from witness traces, not proven as a law. Note what this means one
+layer up: a party can profit from a lift completing against a released tally, and under L1
+nothing claws that back — the originator's confirmation (L2) is the sibling that asks
+whether the windfall can be prevented rather than just located. C13's L0 face persists
+unchanged: the raced commit still arrives and ratifies, it just moves nothing.
+
+**5. The ring — fully committed or fully unwound, nothing between (run + argument).** On
+the no-crash ring the rest law `RingCarriedEvenL` holds as an invariant: **everyone
+exactly even at rest, always**. The argument (module header): one released tally at rest
+forces, receiver by receiver around the ring (`CarryRestL`'s closure — downstream closure
+on a cycle is the whole ring), every tally released; so rest is full circulation or full
+unwind, both value-even. Both endings witnessed: the full carried unwind
+(`scratch-LocalCarriedFullUnwindCR`) and the originator itself carrying across the wrap
+seam (`scratch-LocalCarriedWrapCarryCR` — the originator is just another finisher;
+`CarryOrderedChainL` stays green because the wrap release grounds its chain). Bounded +
+sim, plus the closure argument; `Crashed = {}` by design — a ring with a dropout is
+DropMid's geometry wrapped, not re-run (deviation from L0's `LocalCircular` recorded in
+the module header).
+
+**6. A release stays final under L1 (R30/R31; run).** `ReleaseFreesGiverL` — the
+`-writeup` claim "a release frees the giver for good" — holds in every carried config:
+nothing in L1 revives a released tally's value; a late commit still ratifies the edge and
+moves nothing (`scratch-LocalLateCommitProbe`). Definitionally immediate from the ranking
+plus append-only, committed so the *absence* of any reviving mechanism is pinned where L2a
+will add one (`reassert` sits unused in the kind set; `NoReassertL` still green). The
+answer changes under L2a — that is the sibling's question, not this layer's.
+
+**7. The unordered leg — per-tally sound, but the payer escapes (run; flagged for
+`-adversarial`).** With the wave guard off (`CarryOrdered = FALSE`: *any* seen release
+licenses *any* give) the holding set minus `CarryOrderedChainL` **still holds**
+(`scratch-LocalCarriedUnordered`, bounded + sim): no unsound ledger state, no live honest
+short at rest — the per-tally discipline and the value law are order-independent. What
+breaks is exactly the chain law: `scratch-LocalCarriedUnorderedStart` violates
+`CarryOrderedChainL` in a 508-state sim — **the payer, licensed by a remote token, starts
+a fresh unwind of a tally whose giver was never freed by its receiver**. In honest hands
+that is harmless here (the payer sheds a give it would otherwise pay — someone downstream
+ends short or the payee does, and containment still holds at rest); in *byzantine* hands
+"any token licenses my give" is a payer-escape primitive — mint or forward one token,
+unwind your own payment while the lift completes elsewhere. The ordered licence is the
+committed form; the unordered result is a report, and the escape shape is flagged for the
+`-adversarial` sibling (R5's evidence question: a carried chit names its signer, so an
+unordered carry is at least *attributable*).
+
+**8. Regressions — L0 is byte-for-byte undisturbed (run).** The token layer adds two
+variables to every L0 config's state vector; two pins certify nothing else moved:
+`scratch-LocalCarryPinned` (pure L0 constants, switch off) holds `CarryInertL` positively
+— `rnet`/`rheld` frozen at `{}` through every wrapped inherited action — alongside the L0
+ledger discipline; and the `LocalDirectOff` **exhaustive** leg re-ran to the **exact**
+L0 numbers (6,099,717 generated / 893,658 distinct / depth 30, `PayerStrandedOff` green),
+so the frozen layer provably adds zero reachable states there. The L0 findings table
+stands unmodified.
+
+**Honest scope.** Every L1 verdict is **bounded BFS (depth 12–16) + sim**, except the
+`LocalDirectOff` regression (exhaustive) and the sub-second probe witnesses; the ring rest
+law adds the closure **argument**; the windfall location (finding 4) is **read from two
+witness traces**, not an invariant; the steered `LocalCarriedDropMidWitness` run is a
+genuine reachable state of the unsteered spec (restriction only removes behaviours —
+soundness argument in the module header, the `LocalBreakSilentWitness` precedent). Resting
+states deeper than the bounded frontiers are unchecked — in particular no exhaustive leg
+exists for any *carried* config (the token layer's breadth puts even the 4-node base past
+an agent-runnable exhaustive run; a human/CI batch could close that). Deliberately not
+asked here: byzantine token forgery, withheld tokens, and the release-vs-equivocation
+licence ranking (`-adversarial`); the confirmation and its race (`-confirm`); the
+cross-design comparison (`-writeup`). The goods/capacity layer stays off-model (H1 enters
+only as the freed-capacity reading in finding 1).
 
 ### 13.4895 silence — the side-by-side
 
