@@ -443,6 +443,89 @@ rule and the timekeeper (`-writeup` — this section deliberately does not touch
 reachable states of their unsteered specs (restriction only removes behaviours — soundness
 argument in each witness module's header).
 
+**Mechanism added — RULE 5 FALLBACK, the seek-then-sign release (13.4897).** A third
+release behaviour now lives in the same module behind one overridable switch `SeekFallback`
+(default FALSE, so every pre-existing config is byte-identical), the rule as the
+developer's notes describe it: a receiver first *seeks* the same release toward the payee,
+and need not wait on the clock if that succeeds — the moment its own give-tallies are all
+released or committed (`OwnGivesDoneL(n)`) it may sign at once — but past a **per-tally**
+deadline it signs regardless. The deadline is
+`ReleaseTimeL(e) = Expire + Grace + PositionL(e) * Step`, where
+`PositionL(e) = RIdx(PayeeEdgeL) - RIdx(e)` counts the hops a tally sits from the payee
+(the payee's own receive-tally is position 0, rising toward the payer), so a tally nearer
+the payer opens later and its receiver has time to finish asking payee-ward before it must
+answer payer-ward; `Step = 0` collapses every deadline back to the flat `Expire + Grace`
+gate. The flat and the fallback gates share one definition, `ReleaseWindowOK(n, e)`
+(fallback arm `OwnGivesDoneL(n) \/ now >= ReleaseTimeL(e)`, non-fallback arm the old
+`now >= Expire + Grace /\ SeekFirstOK(n)` verbatim), evaluated inside `SignRelease`'s
+`\E e` so the per-tally deadline can read `e`. Fallback and the strict flat ordering
+`SeekFirst` are **separate modes**: a fallback config sets `SeekFirst = FALSE`, and
+`ASSUME ~(SeekFallback /\ SeekFirst)` rejects both at once (the seek is intrinsic to the
+fallback gate — stacking the strict ordering on top is not a configuration the study
+means). The duty — an honest live receiver past `ReleaseTimeL(e)`, holding no commit
+proof, on an unsettled unreleased tally MUST sign — is argued in the module header, not
+checked: this is a safety model with no fairness, and an honest node that withholds there
+is behaving byzantinely (already covered by scheduling freedom), so it is not modelled as a
+new action.
+
+**Validation (all 2026-12-09, same jar/machine; no violation except the deliberate
+witnesses).** New wrapper `LocalFallback` (`LocalConverge` constants, `SeekFallback` TRUE /
+`SeekFirst` FALSE / `Step 1` / `Expire 1 + Grace 0`, `TimeLimit` raised 2 → 3 so the
+payer-side deadline 1 + 0 + 2·1 = 3 sits inside the clock). The three reachability probes
+each VIOLATED under `-simulate` (seconds each): `ProbeNoFallbackReleaseL` — a release fires
+at all (payee D releases `{C,D}` at `now = 0` via the seek arm, since `OwnGivesDoneL` is
+vacuously true for the payee, which gives on no tally — the expected edge case, matching
+strict mode's unconstrained treatment of the payee, not a spurious hit);
+`ProbeNoPrematureReleaseL` — the deadline arm (C releases `{B,C}` at
+`now = 2 = ReleaseTimeL({B,C})` with its own give `{C,D}` still pending, the path strict
+mode forbids); `ProbeNoLateSeekReleaseL` — the seek arm before the deadline (the early-sign
+shortcut is live). The off-mode pin `FallbackOffInertL` HELD over an 18.7 M-state
+`-simulate` sweep (`scratch-LocalFallbackOff.cfg` over `LocalConverge.tla`). The full
+`LocalFallback` holding set (the LocalConverge L0 set, minus `SeekOrderedL`, which the
+deadline arm violates by design) was checked clean two ways: one bounded BFS to a recorded
+cutoff (272 M generated / 50.5 M distinct, depth 19, no violation) and a
+`-simulate num=50000 -depth 80` sweep (18,774,574 states checked / 200 k traces, no
+violation). A complete search of this config is not agent-runnable (the seek arm opens
+releases from `now = 0`, roughly 10× LocalConverge), so, as elsewhere in this study, the
+LocalFallback verdict is bounded + sim, not exhaustive.
+
+**The gate refactor is a no-op in non-fallback mode — PROVEN by complete search.** Hoisting
+the old flat gate inside `SignRelease`'s `\E e` is byte-identical because the non-fallback
+arm of `ReleaseWindowOK` does not depend on `e`. The two L0 configs small enough to search
+completely confirm it exactly (complete-search state counts are deterministic, so equality
+is a proof, not a snapshot): `LocalDirectOff.cfg` (the `SeekFirst = FALSE` arm) on the
+modified model finishes at **6,099,717 generated / 893,658 distinct / depth 30** — the
+identical numbers of the pre-change run; `scratch-LocalFallbackSeekIdentity.cfg` (the
+`SeekFirst = TRUE` arm, over `LocalDirectOff.tla`) finishes at
+**4,003,209 / 672,082 / depth 30** on the modified tree and on a pristine-HEAD extract
+alike. The three big regression configs (`LocalConverge`, `scratch-LocalSeek`,
+`LocalBreakSilent`) were additionally re-run on the modified model as a health check: each
+green (no violation) to a ~5-minute cutoff (24.1 M gen / 4.71 M distinct depth 15;
+21.2 M / 4.87 M depth 16; 21.7 M / 4.32 M depth 14 — including `SeekOrderedL` on the seek
+leg), the BFS queue still growing at the cut.
+
+**Why the big configs' recorded counts cannot be matched (discovery).** The 13.4897 ticket
+first asked the byte-identity check to reproduce the "bounded" state counts in the run
+index (e.g. LocalConverge "27.9 M gen / 5.46 M distinct, depth 16"). Those are **time-cut
+progress snapshots of uncompleted BFS runs**, not completed searches (the run index itself
+says only `LocalDirectOff` is a complete search; everything else is bounded + simulation),
+so they are not reproducible — a fresh unmodified-HEAD `LocalConverge` run sails past them
+with the queue still growing, and the modified model tracks it within noise. The
+complete-search configs (`LocalDirectOff`, `scratch-LocalFallbackSeekIdentity`) are
+therefore the only deterministic byte-identity comparators, and that is how the no-op is
+proven above; future byte-identity checks should use them, not the big-config run-index
+numbers.
+
+**Study verdicts are pending (`-fallback-study`).** This ticket adds and validates the
+*mechanism* only — that the seek-then-sign release is reachable, that its deadline and seek
+arms both fire, and that it leaves the L0 holding set and every pre-existing config
+untouched. Whether the fallback actually repairs L0's findings 3–6 (the skew strand, the
+remote short that breaks C5, the unrepairable strandings) — and at what cost — is the
+`-fallback-study` sibling's question and is NOT answered here. One behaviour the study
+should weigh: under the fallback the payee releases its own receive-tally immediately (the
+seek arm at `now = 0`, before `Expire`), because `OwnGivesDoneL` is vacuous for a party
+that gives on no tally — settled as a mode choice in this ticket, but a choice.
+
 ## 13.48962 local lift — L1 (carried release): containment repaired, the loss runs to the payee or parks on the dark
 
 The second layer of the local-lift study (plan 13.4896; mechanism in `Local.tla` behind the
