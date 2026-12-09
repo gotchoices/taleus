@@ -300,8 +300,8 @@ of freedom the 13.41 voting-rules sweep uses to exhibit a rule that fails `Atomi
     per-party cap on still-returnable reversed chits, and the re-assertion **cut-off** race
     (see § Findings → *13.48953 silence — overlift*).
 
-  The 13.48961/13.48962 **local-lift module** (`Local.tla`, `EXTENDS Recovery`) models
-  layers L0 and L1 of
+  The 13.48961/13.48962/13.48963 **local-lift module** (`Local.tla`, `EXTENDS Recovery`)
+  models layers L0–L2 of
   the local-lift candidate (plan 13.4896): the payee the **only** outcome signer, plus a
   **two-party timeout release** — a three-kind append-only per-tally chit `rel`
   (`orig` / `release` / `reassert`, the `Silence.tla` ledger shape with the **opposite
@@ -312,7 +312,7 @@ of freedom the 13.41 voting-rules sweep uses to exhibit a rule that fails `Atomi
   tally, not itself holding the commit proof; no wave order — releases are independent
   two-party acts), and the optional honest ordering `SeekFirst` (a receiver may release its
   giver only once its own give-tally is released or committed).  `reassert` is in the kind
-  set but never produced in L0 or L1 (the confirmation is the L2 sibling ticket).
+  set but never produced in L0 or L1 (the L2a re-assertion below is its only producer).
   **Layer L1 (13.48962), the carried release**, lives in the same module behind two
   overridable definitions (`CarriedRelease` / `CarryOrdered`, default FALSE/TRUE — the
   `Recovery.Nominator` precedent, so no L0 `.cfg` changes): `CarryRelease` (rule 5+ — a
@@ -347,6 +347,33 @@ of freedom the 13.41 voting-rules sweep uses to exhibit a rule that fails `Atomi
     `LocalCircular`: isolates the wrap-around; commits the rest law `RingCarriedEvenL`);
     `LocalCarriedDropMidWitness` — scratch-only steered generator for the
     loss-ends-at-the-dropout ending.
+
+  **Layer L2 (13.48963), the confirmation**, same module, three more overridable
+  definitions — `ConfirmRace ∈ {"none","L2a","L2b"}` (default `"none"`, which keeps every
+  L0/L1 config byte-identical), `AllowLift2L` (default FALSE) and `BoundL` (the
+  per-partner credit limit, 1) — and four more variables, all frozen with the switches
+  off: `conf` (the payer's one-bit signed confirmation, rule 6 — `SignConfirm` enabled
+  only once the payer's own give-tally is orig-good with no release), `cheld`/`cnet` (the
+  confirmation's held-visibility transport, `PushConfL`/`DeliverConfL` —
+  `SeenConfL(n) = signed-by-n ∨ delivered-to-n`, never god's-eye), and `lift2` (the
+  abstract capacity reuser: `SilenceOverlift.tla`'s H1 layer adapted — derived
+  `Exposure1L`/`Exposure2L`/`ReservedL` against `BoundL`, honest-discipline guards on both
+  promise arms).  `ConfirmRace = "L2a"` arms `ReassertL` — a receiver that has SEEN the
+  confirmation re-asserts its released-but-ratified receive-tally, producing the ledger's
+  third kind (`RuleEffectL` gains the `∨ HasReassertL` arm: confirmation outranks release
+  outranks unconfirmed commit); `"L2b"` arms the confirmation as **value-inert**
+  information (the L0/L1 release-wins ranking stands).  Configs (see § Findings →
+  *13.48963 local lift — L2*):
+  - `LocalConfirmPaid` — the all-honest L2a base (`LocalCarriedPayee` constants + the
+    confirmation; also the carrier for most L2 vacuity probes, the `"none"` byte-identity
+    twin and the `Grace 1` boundary leg); `LocalConfirmRaceA` / `LocalConfirmRaceB` — the
+    **comparison pair**: same constants, `lift2` armed, one per resolution (L2a pays in
+    overlift, L2b in ship loss); `LocalConfirmPartial` — one break `⟨A,B,C,D,E⟩`
+    (`Crashed = {D}`, plus the `{A}` lost-confirmation leg): the confirmation-race resting
+    states; `LocalConfirmN5` — five nodes all honest (the remote clash);
+    `LocalConfirmCircular` — the ring (the polyline shield's deliberate counterexample);
+    `LocalConfLostWitness` / `LocalBlindConfirmWitness` — scratch-only steered witness
+    generators (never verdict carriers).
 
   Each breadth config also defines `Probe*` operators: deliberately FALSE "invariants" whose
   violation trace, checked from a scratch `.cfg` in `-simulate` mode, *witnesses* that an
@@ -4603,6 +4630,233 @@ asked here: byzantine token forgery, withheld tokens, and the release-vs-equivoc
 licence ranking (`-adversarial`); the confirmation and its race (`-confirm`); the
 cross-design comparison (`-writeup`). The goods/capacity layer stays off-model (H1 enters
 only as the freed-capacity reading in finding 1).
+
+### 13.48963 local lift — L2 (confirmation; L2a vs L2b): the payer's sign-off, safe-to-ship, and the clash priced both ways
+
+The third layer of the local-lift study (plan 13.4896; mechanism in `Local.tla` behind the
+`ConfirmRace` switch — module-list entry above). **Rule 6**: the originator (payer) signs
+a **confirmation** once its own give-tally is orig-good with no release attached
+(`SignConfirm`'s guard; `ConfirmNeedsGoodChit` pins that it never attests anything less),
+and the payee does not ship before the confirmation reaches it — goods are outside the
+model, so "shipped" reads as `SeenConfL(Payee)` throughout. Like the L1 token, the
+confirmation is a **held fact, never god's-eye**: the signer holds it from the signing
+instant, everyone else only after a delivery (`SeenConfL(n) = signed-by-n ∨ cheld[n]`;
+transport `PushConfL`/`DeliverConfL` in `Push`/`Deliver`'s shape; `ConfGenuineL` — no
+counterfeit in flight; `ConfStableL` — signed once, never unsigned). L2 exists to answer
+**when is it safe for the payee to ship**, and to price the one remaining clash — a
+confirmation meeting a timeout release on the same tally — under **both** resolutions, as
+a comparison, not a decision: **L2a**, confirmation wins (the released chit **re-asserts**
+— `ReassertL`, the ledger's third kind, receiver-signed and licensed only by a *seen*
+confirmation on a ratified, released tally: `ReassertNeedsConfirmL` /
+`ReassertByReceiverL` / `ReassertOnCommitL`; the ranking becomes
+confirmation-outranks-release-outranks-unconfirmed-commit —
+`ReleasedDeadUnlessReassertL`, `Silence.RuleEffectS`'s shape licensed by the confirmation
+instead of the bare commit), and **L2b**, release wins (no re-assertion exists; the
+confirmation is value-inert information and a carried unwind runs to the payee even when
+it already shipped). The L2a capacity price is measured with `SilenceOverlift.tla`'s H1
+layer adapted (`lift2`, an abstract second lift reusing freed room; derived
+`ReservedL = Exposure1L + Exposure2L` against the per-partner `BoundL`; both promise arms
+honest-discipline-guarded, so mere over-promising can never be the culprit —
+`OverliftShapeL`, `Lift2MonotoneL`).
+
+All runs TLC 2026.12.08, 4 workers, `-fpmem 0.5`, local-disk `-metadir` under
+`/var/tmp/tlc` (deleted after recording); "bounded" is a BFS chunk stopped on a 4-minute
+timer with the frontier depth noted, "sim" a `-simulate -depth 80` sweep stopped on a
+2-minute timer (`-depth 60` for the steered witness generators). **NO VIOLATION anywhere
+except the deliberate witnesses, each recorded as expected.** The **L2a holding set**
+(`LocalConfirmPaid` / `LocalConfirmPartial` / `LocalConfirmN5`): INVARIANTS
+`TypeInvariantL2` (the `rel` bound grows to 3 — orig + release + reassert can share a
+committed-then-reversed-then-reasserted tally; L0/L1 keep the tight `TypeInvariantL`),
+`ConvergesL2`, `LedgerCommitConsistentCL`, `KindOnceL`, `ReleaseByEndpointL`,
+`TokenGenuineL`, `CarryOrderedChainL`, `ConfirmNeedsGoodChit`, `ConfGenuineL`,
+`ReassertNeedsConfirmL`, `ReassertByReceiverL`, `ReassertOnCommitL`,
+`ReleasedDeadUnlessReassertL`, `ConfirmedChitStandsL`, `ConfirmedEvenA`,
+`CarriedContainmentNoConfL`, `ProbeNoLift2L` (positive — capacity layer frozen where the
+overlift question is not asked), `RecovInertL`, `OneUnitFloorL`, `SettledNoHonestShortL`,
+`VoidEndEvenL`, `Atomicity`, `EdgeAtomicity`, `VoidSafety`; PROPERTIES `RecoveryStable`,
+`CommitStable`, `LedgerAppendOnlyL`, `ConfStableL`, `CleanStaysCleanL`. Note the
+deliberate swaps against L1: `NoReassertL`, `ReleaseFreesGiverL`, `ConvergesL`,
+`CarriedContainmentL` / `PayeeSinkEvenL` and (on the ring) `RingCarriedEvenL` are **not**
+checked under L2a — the re-assertion breaks each by design (mid-reassert states, or the
+reassert arm itself); their successors are `ReleasedDeadUnlessReassertL`, `ConvergesL2`,
+the `~conf` restrictions `CarriedContainmentNoConfL` / `RingCarriedNoConfEvenL`, and the
+L2a headline `ConfirmedEvenA`. `LocalConfirmRaceA` swaps `ProbeNoLift2L` for
+`OverliftShapeL` + `Lift2MonotoneL` (lift2 armed); `LocalConfirmRaceB` (L2b) instead
+carries **L1's value layer pin for pin** — `NoReassertL`, `ReleaseFreesGiverL`, original
+`ConvergesL`, unrestricted `CarriedContainmentL` / `PayeeSinkEvenL` — plus the
+confirmation pins and `ProbeNoOverliftL` **positive with lift2 armed**;
+`LocalConfirmCircular` drops `ConfirmedChitStandsL` (ring counterexample, finding 5) and
+uses `RingCarriedNoConfEvenL`.
+
+| Config | Shape | Outcome | Run stats |
+|---|---|---|---|
+| `LocalConfirmPaid` | all-honest L2a base `⟨A,B,C,D⟩` (= `LocalCarriedPayee` constants + confirmation, lift2 off) | **no violation** of the L2a holding set | bounded (22.1 M gen / 4.73 M distinct, depth 14) + sim (2.97 M / 23.2 k traces) |
+| `scratch-LocalConfirmProbe` | `ProbeNoConfirmL`, deliberately FALSE | **VIOLATED** — a confirmation really signs and propagates beyond its signer: rule 6 fires | sim, 93.7 k / 735, 2 s |
+| `scratch-LocalConfirmPaidProbe` | `ProbeNoConfirmPaidL`, FALSE | **VIOLATED** — the **clean confirmed ending**: everything committed, no release anywhere, payee holds the confirmation — the state the payee ships in | sim, 1.57 M / 12.2 k, 14 s |
+| `scratch-LocalReassertProbe` | `ProbeNoReassertL` (= `NoReassertL`), FALSE | **VIOLATED** — a released chit really **re-asserts**: the third kind is produced, the confirmation outranks the release | sim, 689 k / 5.4 k, 8 s |
+| `scratch-LocalConfirmHealedRest` | `ProbeNoConfirmHealedRestL`, FALSE | **VIOLATED** — the **healed rest** is reachable with a genuine reassert in it: `ConfirmedEvenA`'s antecedent met other than by the clean ending | sim, 1.58 M / 12.3 k, 14 s |
+| `scratch-LocalPayeeHealA` | `ProbeNoPayeeHealA`, FALSE | **VIOLATED** — the shipped payee's own reversed chit comes back **by its own hand**: it holds the confirmation and its receive-tally carries a reassert | sim, 296 k / 2.3 k, 4 s |
+| `scratch-LocalShipLossRaceA` | `ProbeNoShipLossL` under **L2a**, FALSE | **VIOLATED** — the **shared pre-heal race state** (payee shipped, receive released, not yet reasserted) is reachable under L2a too; there it heals, under L2b it is the loss | sim, 72.9 k / 570, 2 s |
+| `scratch-LocalConfirmGrace1` | `Grace 1` boundary leg: `ProbeNoReassertL`, FALSE | **VIOLATED** — a release signed at the latest possible instant (window opens exactly at `TimeLimit`) is still outrun and re-asserted: Grace narrows the clash window, never closes it | sim, 283 k / 2.2 k, 4 s |
+| `LocalConfirmRaceA` | L2a + **lift2 armed** (`AllowLift2L`), same constants | **no violation** — Paid set − `ProbeNoLift2L` + `OverliftShapeL` + `Lift2MonotoneL`: the only road past `BoundL` is a reassert stacked on a reused slot | bounded (20.8 M / 4.42 M, depth 13) + sim (2.76 M / 27.7 k) |
+| `scratch-LocalOverliftProbe` | `ProbeNoOverliftL` over RaceA, FALSE | **VIOLATED** — **THE OVERLIFT**: 60-state trace — C's give `{C,D}` released (capacity freed), lift2 reuses the room, confirmation lands, D reasserts: `ReservedL({C,D}) = 2 = BoundL + 1` at honest C, the in-model worst (and the ceiling — finding 2) | sim, 2.95 M / 29.7 k, 37 s |
+| `LocalConfirmRaceB` | **L2b** + the same armed lift2 — the contrast | **no violation** — L1's value layer pin for pin (`NoReassertL`, `ReleaseFreesGiverL`, `ConvergesL`, `CarriedContainmentL`, `PayeeSinkEvenL`) + confirmation pins + **`ProbeNoOverliftL` positive**: L2b never overlifts | bounded (20.9 M / 4.44 M, depth 13) + sim (2.61 M / 26.1 k) |
+| `scratch-LocalShipLossProbe` | `ProbeNoShipLossL` over RaceB, FALSE | **VIOLATED** — **THE SHIP LOSS**: 41-state trace — payee D holds the confirmation (shipped), its receive `{C,D}` ratified then carry-reversed, and under L2b forever; windfall rests at B (finding 3) | sim, 4.34 M / 43.6 k, 41 s |
+| `LocalConfirmPartial` | one break `⟨A,B,C,D,E⟩`, `Crashed = {D}`, L2a, lift2 off | **no violation** of the L2a holding set | bounded (19.9 M / 4.25 M, depth 12) + sim (2.32 M / 19.5 k) |
+| `scratch-LocalConfirmNotProof` | `ConfirmIsNotGlobalProof`, FALSE | **VIOLATED** — **the headline coexistence**: the payer's confirmation stands while a released, un-reasserted chit sits elsewhere on the route (finding 4) | sim, 383 k / 3.2 k, 7 s |
+| `scratch-LocalBlindConfirm` → `scratch-LocalBlindConfirmW` | `ProbeNoBlindConfirmL`, FALSE; unsteered no hit (130 s, ~80 k traces — commit gossip outruns the confirmation), steered via `LocalBlindConfirmWitness` (gossip frozen once `conf` signs; restriction-only, soundness in its header) | **VIOLATED** — a party holds the confirmation while **not holding the commit evidence it attests**: the two facts travel independently | steered sim, 3.8 k / 26, <1 s |
+| `scratch-LocalConfLostDark` → `scratch-LocalConfLostDarkW` | `ProbeNoConfLostL` over `Crashed = {A}`, FALSE; unsteered no hit (130 s, ~78 k traces — the walk kills A long before `conf` signs), steered via `LocalConfLostWitness` (crash guarded on `conf`, push layer omitted) | **VIOLATED** — the payer signs then crashes before any push: the confirmation is held by nobody live, in flight to nobody, unlearnable forever — the payee never ships: **stuck, not short** (finding 6) | steered sim, 5.2 k / 37, <1 s |
+| `LocalConfirmN5` | five nodes all honest, L2a, lift2 off | **no violation** of the L2a holding set (route-length-independent) | bounded (19.6 M / 4.17 M, depth 13) + sim (2.21 M / 10.3 k) |
+| `scratch-LocalConfirmRemoteN5` | `ProbeNoRemoteClashN5`, FALSE | **VIOLATED** — **the remote clash**: the confirmation coexists with a released, un-reasserted MIDDLE tally `{C,D}`, adjacent to neither the payer's confirmed edge nor the payee's | sim, 1.44 M / 6.7 k, 15 s |
+| `LocalConfirmCircular` | ring `⟨A,B,C,D,E⟩`, originator A = payer = payee, L2a, lift2 off | **no violation** — Paid set − `ConfirmedChitStandsL`, with `RingCarriedNoConfEvenL` | bounded (16.6 M / 3.67 M, depth 12) + sim (1.68 M / 7.5 k) |
+| `scratch-LocalConfirmWrapRelease` | `ConfirmedChitStandsL` on the ring, FALSE there | **VIOLATED** — **the wrap carry**: the originator receives on the wrap `{E,A}`, so once it is released A itself carries onto its own **confirmed** give `{A,B}` (finding 5) | sim, 3.14 M / 14.0 k, 35 s |
+| `scratch-LocalConfirmNone` | the `ConfirmRace <- "none"` byte-identity twin over `LocalConfirmPaid` | **all HOLD** — the L1 holding set (as `LocalCarriedPayee`) + `ConfInertL` + `NoReassertL` + `ReleaseFreesGiverL` + `CarriedContainmentL` + `PayeeSinkEvenL` + `ProbeNoLift2L`, positively | bounded (22.2 M / 4.74 M, depth 14) |
+| `scratch-LocalConfirmPinned` | add-a-variable regression for the **L2 block**: pure L0 constants over `LocalConverge.tla`, all switches at defaults | **all HOLD** — `ConfInertL` positively (`conf`/`cheld`/`cnet`/`lift2` frozen through every wrapped action) + `CarryInertL` + the L0 ledger discipline | bounded (30.9 M / 6.02 M, depth 16) |
+| `LocalDirectOff` (re-run) | the L0 exhaustive leg, now carrying six frozen extra variables | **no violation — EXHAUSTIVE, EXACT match to the L0/L1 runs**: 6,099,717 generated / 893,658 distinct / full depth 30 — after this very re-run first **caught `DPushOff` missing the `varsC` pin** (finding 9) | exhaustive, 46 s |
+
+**1. Safe to ship — the question answered, differently per variant (R26/R27, C9, C4/C5;
+run + argument).** The clean path works under both variants: the confirmation signs and
+propagates (`scratch-LocalConfirmProbe`), and the all-committed-no-release ending with the
+payee holding it is reachable (`scratch-LocalConfirmPaidProbe`) — that is the state the
+payee ships in. The variants part on what the payee's shipping *rests on*. **Under L2a the
+payee's own held confirmation suffices**: the payee is its tally's receiver and (rule 1)
+its own sole outcome signer, so it can always self-produce the ratification and, holding
+the confirmation, self-reassert a released receive (`scratch-LocalPayeeHealA` — healed by
+its own hand; no live partner needed). Pinned at rest by **`ConfirmedEvenA`**, the L2a
+headline: once every tally is dealt and every released tally re-ratified and re-asserted
+(`ReassertRestA`), **everyone — payee included, no exemption — sits at exactly its
+committed intention**; its non-vacuity is `scratch-LocalConfirmHealedRest`'s witness, and
+the pre-heal race state is explicitly reachable and explicitly transient
+(`scratch-LocalShipLossRaceA`). That strengthens L1's containment (C4/C5): the payee
+stops being the designated loss sink wherever the confirmation can reach. **Under L2b no
+fact the payee can hold suffices**: the ship-loss witness has the payee holding the
+confirmation *and* the full commit proof and reversed anyway (finding 3). What does
+suffice is god's-eye `AllCommittedCleanL` — permanent once true (**`CleanStaysCleanL`**: a
+first release needs an unratified edge, a carry needs an existing release) — but that is
+whole-route knowledge, exactly what a local-reality protocol denies any single party. So
+L2b's honest answer to "when may I ship?" is **never on held evidence alone**; L2a's is
+"on your own held confirmation" — at the price of finding 2.
+
+**2. The L2a price — overlift, worst and ceiling `BoundL + 1` (H1, R30; run + argument).**
+`scratch-LocalOverliftProbe`'s 60-state trace is the priced clash: C's give `{C,D}`
+released (the release *frees the giver's reserved capacity* — R30, the whole point of rule
+5), the abstract second lift reuses the freed room under honest discipline (both promise
+arms are guarded by the then-visible exposure), the confirmation lands and D re-asserts —
+the re-taken unit stacks on the reused slot and honest C sits at
+`ReservedL = 2 = BoundL + 1`. `OverliftShapeL` (held in RaceA, bounded + sim) pins that
+the re-assertion is the **only** road past `BoundL` — mere honest over-promising can
+never do it. The ceiling is an argument, not just the witnessed worst: `Exposure1L ≤ 1`
+and `Exposure2L ≤ 1` per tally by construction, so `ReservedL ≤ 2` — the overlift is
+**at most one unit per tally**, the same one-unit shape as Silence's H1 finding. Whether
+to cap re-assertable exposure per party, and what the cap costs, was priced in the
+overlift sibling — see § *13.48953 silence — overlift* (the per-party cap and the cut-off
+race); deliberately not re-run here.
+
+**3. The L2b price — the ship loss, exactly the forfeited payment (C13; run).**
+`scratch-LocalShipLossProbe`'s 41-state trace: payee D holds the confirmation — it
+shipped — and its receive `{C,D}` is ratified (`orig` present, D's own commit) and then
+carry-reversed by C; under L2b nothing ever revives it (`ReleaseFreesGiverL` green in
+RaceB). The loss is priced exactly: `PayeeSinkEvenL` (unrestricted, green in RaceB) puts
+the shipped-and-reversed payee at `BalL = 0`, i.e. short by precisely its `Intended = 1` —
+the forfeited payment, nothing more (`OneUnitFloorL` caps everyone at −1 regardless).
+The windfall geometry is L1 finding 4's unchanged: in the witness trace the +1 rests at B
+(receiver of the still-good `{A,B}`, giver of the released `{B,C}`), unpinned by any
+invariant. What L2b adds to L1 is not a new value outcome but a broken *promise*: the
+payee relied on a signal the protocol itself told it to wait for.
+
+**4. The confirmation is NOT a whole-route proof (R5, C11; run).** The payer confirms on
+its own chit alone, and that is all the confirmation ever attests:
+`scratch-LocalConfirmNotProof` violates `ConfirmIsNotGlobalProof` — the confirmation
+stands while a released, un-reasserted chit sits elsewhere on the route — and the N5 leg
+sharpens it (`scratch-LocalConfirmRemoteN5`): the coexisting release sits on the **middle**
+tally, adjacent to neither the payer's confirmed edge nor the payee's, so the clash is not
+an endpoint phenomenon — it lives anywhere a release can. The two facts even travel
+independently: a party can hold the confirmation without holding the commit evidence it
+attests (`scratch-LocalBlindConfirmW` — the steered witness; the confirmation is a claim
+*about* evidence, not the evidence). So "the payee waits for the confirmation" is
+**necessary but not sufficient** under both variants — and what else it must wait for is
+exactly the variants' split: under **L2a, nothing more** (its own held confirmation
+completes its position by its own hand — finding 1); under **L2b, whole-route knowledge**
+(`AllCommittedCleanL`) **it cannot locally have**. R5's evidence reading: the
+confirmation is one more *attributable signed fact* in the gossip layer, not a route-wide
+settlement certificate.
+
+**5. The polyline shield — and the ring seam where it fails (run).** On every polyline a
+confirmed payer chit is unassailable: `ConfirmedChitStandsL` (green in Paid/RaceA/RaceB/
+Partial/N5) — at sign time the edge is ratified with no release, a two-party release needs
+an unratified edge, and a carried release onto `PayerEdgeL` would need the **payer itself**
+to carry, which a polyline payer (no receive-tally) never can under the ordered licence.
+On the **ring** the originator *does* receive — on the wrap `{E,A}` — and
+`scratch-LocalConfirmWrapRelease` violates the same invariant by design: the wrap release
+carry-licenses A onto its own confirmed give `{A,B}`. The confirmation's own ground can be
+pulled out across the route's seam, so the ring keeps only the rest laws: the `~conf` ring
+law `RingCarriedNoConfEvenL` plus `ConfirmedEvenA` (on a ring `Intended = 0` for everyone,
+so the confirmed healed rest is everyone-even). Same lesson as L1 finding 5: the
+originator is not special — here, not even to its own confirmation.
+
+**6. The lost confirmation — stuck, not short (R31, C12; run, steered).**
+`scratch-LocalConfLostDarkW`: the payer signs and crashes before any push — the
+confirmation is held by nobody live, in flight to nobody, and `PushConfL` needs a live
+holder, so no party can ever learn it. The value layer is untouched (no release is forced
+by a lost confirmation; the lift simply rests unconfirmed), the payee never sees the
+signal and never ships: a **liveness** cost, never a value cost — the exact mirror of
+finding 3, where the signal arrives and still lies. Together they bound what the
+confirmation can be: present, it is not proof (finding 4); absent, it is not loss. C12's
+reading: the crash is the payer's own, and the stuck state is self-inflicted in the same
+sense as L1's dropout sink.
+
+**7. Order independence — the clash verdict is a function of the final held sets (R22;
+run).** `ConvergesL2` (green in every L2a config): per-edge value is a function of
+(edge status, release presence, reassert presence) alone — confirmation-then-release and
+release-then-confirmation on the same tally land in the same place given the same final
+chits, because the ledger is append-only (`LedgerAppendOnlyL`) and the confirmation
+monotone (`ConfStableL`). The ticket's ordering pin: reconnection-replay convergence
+(L0 finding 1, L1 finding 3) survives the third kind.
+
+**8. L2b is L1 at the value layer — the confirmation as pure information (R22, R30;
+run).** `LocalConfirmRaceB` holds L1's entire value-layer pin set **unchanged**
+(`NoReassertL`, `ReleaseFreesGiverL`, original `ConvergesL`, unrestricted
+`CarriedContainmentL` / `PayeeSinkEvenL`) *and* never overlifts even with lift2 armed
+(`ProbeNoOverliftL` positive — freed capacity, once reused, is never re-taken, because
+nothing re-takes it). So the L2a-vs-L2b choice is cleanly separable: L2b changes **no**
+value semantics at all — it only adds a signal — while L2a changes exactly one thing (the
+reassert arm) and pays exactly one price (finding 2). The comparison the plan asked for,
+in one line: **L2a trades a bounded, per-tally, one-unit capacity excursion for making the
+payee's held confirmation sufficient; L2b keeps capacity exact and makes no held fact
+sufficient.** Reported, not decided.
+
+**9. Regressions — and the trap caught a real omission (run).** Three pins certify the
+earlier layers undisturbed: `scratch-LocalConfirmNone` (the `"none"` twin over the L2a
+base constants) holds the full L1 set + `ConfInertL` positively;
+`scratch-LocalConfirmPinned` (pure L0 constants) holds `ConfInertL` + `CarryInertL`
+through every wrapped inherited action to depth 16; and the `LocalDirectOff` exhaustive
+leg re-ran to the **exact** L0/L1 numbers (6,099,717 / 893,658 / depth 30,
+`PayerStrandedOff` green) — the frozen L2 block provably adds zero reachable states
+there. That last run earned its keep twice: the first attempt **failed immediately**
+("successor state not completely specified") because `LocalDirectOff`'s own `DPushOff`
+action — the one inherited action defined *outside* `Local.tla` — was missing the
+`UNCHANGED varsC` conjunct; one-line fix, re-run exact. The add-a-variable discipline
+(every action pins what it does not touch, and a regression re-runs the frozen layers) is
+load-bearing, not ceremony.
+
+**Honest scope.** Every L2 verdict is **bounded BFS (depth 12–14) + sim**, except the
+`LocalDirectOff` regression (exhaustive) and the probe witnesses; no exhaustive leg exists
+for any confirmation-armed config. `ConfirmedEvenA`'s antecedent (`ReassertRestA` — every
+released tally re-ratified AND re-asserted) is deliberately strong: weaker antecedents
+admit reachable mid-gossip states where the conclusion fails (the derivation is the module
+header's SAFE TO SHIP paragraph), so the invariant speaks only where the healing wave
+could finish — who is short at the *excluded* rests (a released receive whose receiver is
+dark can never re-assert) is read from the Partial witness traces, the L1 dark-sink
+geometry with the confirmation watching. The overlift ceiling is a witnessed worst plus a
+two-line argument, not an exhaustive sweep; the two steered witnesses are genuine
+reachable states of the unsteered specs (restriction-only `WNext`, soundness argued in
+each module header — the `LocalCarriedDropMidWitness` precedent), and their *unsteered*
+no-hit legs are recorded in the scratch cfg headers. Goods stay outside the model
+("shipped" = `SeenConfL(Payee)`), so the ship loss is a reasoning about reliance, not
+modelled inventory. Deliberately not asked here: byzantine confirmation forgery or
+withholding, the confirmation-vs-equivocation ranking (`-adversarial`); a per-party cap
+on re-assertable exposure (priced in § 13.48953, not re-run); the L2a-vs-L2b **decision**
+(`-writeup` — this section is the comparison it will cite).
 
 ### 13.4895 silence — the side-by-side
 

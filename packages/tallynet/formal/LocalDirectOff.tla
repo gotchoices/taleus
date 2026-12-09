@@ -102,7 +102,9 @@ DPushTargetsOff(n) == { m \in Nodes \ {n} : <<n, m>> \in REdgesOff }
 ASSUME \A n \in Nodes : (A \in DPushTargetsOff(n)) <=> (n = B)
 
 (* SettlementDelivery.DPush's shape, inline (see module comment), pinning
-   Local's two extra variables. *)
+   Local's extra variables — the L0 ledger, the L1 token layer AND the L2
+   block varsC (the add-a-variable trap: the L2 regression re-run of this
+   module caught exactly this conjunct missing). *)
 DPushOff(n) ==
     /\ n \notin down
     /\ held[n] # {}
@@ -112,6 +114,7 @@ DPushOff(n) ==
             /\ ~BagIn(msg, net)
             /\ net' = net (+) SetToBag({msg})
     /\ UNCHANGED <<held, decision, now, down, edge, recov, rel, rheld, rnet>>
+    /\ UNCHANGED varsC
 
 (* Local's LNext with DPushOff in place of the broadcast PushL. *)
 OffNext ==
