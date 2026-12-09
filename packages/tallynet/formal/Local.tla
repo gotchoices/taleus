@@ -69,6 +69,35 @@
 (* downstream receiver is silent is stuck, and short if the commit then    *)
 (* returns).                                                               *)
 (*                                                                         *)
+(* RULE 5 FALLBACK (13.4897) — the THIRD release behaviour, the rule as    *)
+(* the developer's notes describe it (switch SeekFallback, an overridable  *)
+(* definition defaulting FALSE, so every pre-existing config is            *)
+(* byte-identical).  The receiver FIRST seeks the same release toward the  *)
+(* payee: the moment its own gives are all dealt with (OwnGivesDoneL — the *)
+(* seek succeeded, or the commit proof settled them) it may sign at once,  *)
+(* no clock; and past a PER-TALLY deadline it signs regardless —           *)
+(* ReleaseTimeL(e) = Expire + Grace + PositionL(e) * Step, where           *)
+(* PositionL(e) counts the hops a tally sits from the payee (the payee's   *)
+(* own receive-tally is 0, rising toward the payer), so a deadline falls   *)
+(* LATER the closer the tally sits to the payer and a receiver has time    *)
+(* to finish asking toward the payee before it must answer toward the      *)
+(* payer.  Step = 0 collapses every deadline to the flat Expire + Grace    *)
+(* gate.  SeekFallback and SeekFirst are SEPARATE MODES: fallback configs  *)
+(* set SeekFirst = FALSE — the seek is intrinsic to the fallback gate, the *)
+(* strict flat ordering must not stack on top (the ASSUME by the switch    *)
+(* rejects both at once).  THE DUTY: under the fallback an honest live     *)
+(* receiver past ReleaseTimeL(e), holding no commit proof, on an           *)
+(* unsettled unreleased tally MUST sign — withholding past that point is   *)
+(* a breach, not a choice.  This safety model (bounded BFS, no fairness)   *)
+(* cannot force it, and withholding by an honest node is NOT modelled as   *)
+(* a new action: a node that withholds there is behaving byzantinely, and  *)
+(* byzantine withholding is already scheduling (Push/Deliver are           *)
+(* optional).  The positive obligation ("eventually signs") is a liveness  *)
+(* claim, deferred — argued, not checked: SignRelease stays enabled from   *)
+(* the deadline on (its guards only widen: now is monotone, and nothing    *)
+(* new blocks an append), so any weak-fairness LiveSpec would discharge    *)
+(* it; an exhaustive liveness run is left to a later ticket if wanted.     *)
+(*                                                                         *)
 (* SIGNATURES ARE HELD, NOT GOD'S-EYE.  The per-tally rel ledger is the    *)
 (* shared two-party record both endpoints hold (the edge/Finalize          *)
 (* precedent) — visible to the tally's OWN endpoints only.  Nothing in L0  *)
@@ -266,6 +295,17 @@ CarryOrdered   == TRUE   \* TRUE: carry licensed only by a seen release on
                          \* form); FALSE: any seen release licenses — the
                          \* no-wave-guard sweep leg (header decision 1)
 
+(* 13.4897 fallback switches (same overridable-definition precedent; the
+   defaults keep every pre-existing config byte-identical).  Step is the
+   per-position deadline increment in ticks — 0 is the flat Expire + Grace
+   gate for every tally, today's behaviour.  SeekFallback = TRUE selects
+   the seek-then-sign release (header RULE 5 FALLBACK); such configs must
+   set SeekFirst = FALSE — the modes are exclusive, pinned below. *)
+Step         == 0
+SeekFallback == FALSE
+
+ASSUME ~(SeekFallback /\ SeekFirst)
+
 (* L2 switches (same precedent).  ConfirmRace: "none" keeps L0/L1
    byte-identical (no confirmation layer at all); "L2a" arms SignConfirm +
    the transport + ReassertL (confirmation wins); "L2b" arms SignConfirm +
@@ -338,6 +378,24 @@ PayeeEdgeL == CHOOSE e \in TallyEdges : Receiver(e) = Payee
    every node gives on exactly one route edge; partial like PayeeEdgeL and
    sound under the same per-config TallyEdges pin). *)
 PayerEdgeL == CHOOSE e \in TallyEdges : Giver(e) = Payer
+
+(* 13.4897: how many hops a tally sits from the payee — the payee's own
+   receive-tally is 0, rising toward the payer.  RIdx (Recovery) is where a
+   tally DELIVERS along the value flow, and RIdx(PayeeEdgeL) is the largest
+   RIdx on the route (the wrap edge on a cycle — already scored at the
+   flow's END, not position 1; = Pos(Payee) on a polyline), so PositionL is
+   >= 0 on both shapes.  Polyline <<A,B,C,D>>: {C,D}/{B,C}/{A,B} sit at
+   0/1/2; on the 5-ring the wrap edge {E,A} is 0 and the payer's give
+   {A,B} is 4 (opens last). *)
+PositionL(e) == RIdx(PayeeEdgeL) - RIdx(e)
+
+(* The tick at which tally e opens for FALLBACK release.  Keeps Grace, so
+   Step = 0 gives Expire + Grace for EVERY tally — the flat gate,
+   byte-for-byte.  CLOCK HORIZON: a config must keep the payer-side
+   deadlines inside the clock (ReleaseTimeL of the payer's give-tally <=
+   TimeLimit) or the late windows never open and the config silently tests
+   nothing. *)
+ReleaseTimeL(e) == Expire + Grace + PositionL(e) * Step
 
 (* CONFIRMATION VISIBILITY (held, not god's-eye — the release-token
    discipline again): the payer holds its own signature from the signing
@@ -441,18 +499,38 @@ ReservedL(e) == Exposure1L(e) + Exposure2L(e)
 (* and every other inherited action pinned.                                  *)
 --------------------------------------------------------------------------------
 
-(* The honest "first seek toward the payee" order (SeekFirst = TRUE): n may
-   release its giver only once every tally where n itself GIVES is already
-   released or committed.  A polyline's payee gives on no tally, so it is
-   unconstrained; on a cycle everyone gives on exactly one.  Stable once
-   true (rel append-only, commit permanent), so SeekOrderedL below is a
-   state invariant under SeekFirst.  NOTE: Giver is partial (defined for
-   route edges only — Recovery's RIdx NOTE); every config pins TallyEdges =
-   the route edges. *)
-SeekFirstOK(n) ==
-    \/ ~SeekFirst
-    \/ \A f \in TallyEdges :
-           Giver(f) = n => (HasReleaseL(f) \/ edge[f] = "commit")
+(* "My own gives are all dealt with": every tally where n itself GIVES is
+   already released or committed — the seek test both release orderings
+   (strict SeekFirst and the 13.4897 fallback) share.  A polyline's payee
+   gives on no tally, so it is vacuously TRUE there (in fallback mode the
+   payee may therefore release its receive-tally immediately — matching
+   strict mode's unconstrained treatment of the payee); on a cycle everyone
+   gives on exactly one.  Stable once true (rel append-only, commit
+   permanent).  NOTE: Giver is partial (defined for route edges only —
+   Recovery's RIdx NOTE); every config pins TallyEdges = the route edges. *)
+OwnGivesDoneL(n) ==
+    \A f \in TallyEdges :
+        Giver(f) = n => (HasReleaseL(f) \/ edge[f] = "commit")
+
+(* The honest "first seek toward the payee" order (SeekFirst = TRUE),
+   meaning unchanged: n may release its giver only once its own gives are
+   dealt with.  Stable once true, so SeekOrderedL below is a state
+   invariant under SeekFirst. *)
+SeekFirstOK(n) == ~SeekFirst \/ OwnGivesDoneL(n)
+
+(* THE RELEASE WINDOW, per tally (13.4897).  Non-fallback: today's flat
+   clock gate plus the optional strict ordering, VERBATIM — e-independent,
+   so evaluating it inside SignRelease's \E e changes no reachable state
+   (the byte-identity regression re-runs LocalConverge / scratch-LocalSeek
+   / LocalBreakSilent and compares state counts).  Fallback: the receiver
+   may sign the moment its own gives are all dealt with (the seek
+   SUCCEEDED — no clock gate on this arm), and from the tally's own
+   per-position deadline on it may sign regardless (the seek ran out of
+   time; from here the duty applies — see header RULE 5 FALLBACK). *)
+ReleaseWindowOK(n, e) ==
+    IF SeekFallback
+    THEN OwnGivesDoneL(n) \/ now >= ReleaseTimeL(e)
+    ELSE now >= Expire + Grace /\ SeekFirstOK(n)
 
 (* RULE 5, the two-party release.  The RECEIVER of a still-unratified tally,
    past the deadline plus grace, signs the one release chit — freeing its
@@ -460,9 +538,14 @@ SeekFirstOK(n) ==
      - n = Receiver(e): L0's two-party restriction — ONLY the receiver's
        signature releases (a silent receiver => no release, ever: the L0
        trap).  The giver's "ask" is gossip, modelled as this enabling.
-     - now >= Expire + Grace: the grace window (C11 bounded-skew — see
-       header; Vote is not clock-guarded, so the in-flight race stays
-       reachable at any Grace).
+     - ReleaseWindowOK(n, e): the clock/seek gate, per tally.  Non-fallback
+       that is now >= Expire + Grace (the grace window; C11 bounded-skew —
+       see header; Vote is not clock-guarded, so the in-flight race stays
+       reachable at any Grace) plus the optional SeekFirst ordering;
+       fallback it is the seek-then-sign window (header RULE 5 FALLBACK).
+       It sits inside the \E e so the fallback's PER-TALLY deadline can
+       read e; in non-fallback mode it does not depend on e, so the
+       hoisting is a pure no-op (byte-identity regression).
      - edge[e] # "commit": a release never lands on a ratified tally (the
        ranking's other face; note # "commit" also admits a VOID edge — a
        release there is value-inert either way, and commit-wins Refinalize
@@ -472,19 +555,17 @@ SeekFirstOK(n) ==
        a receiver holding the proof ratifies (Finalize/Refinalize) instead
        of signing away its own receipt.  A proof merely IN FLIGHT does not
        block the release: that is the race.
-     - ~HasReleaseL(e): the release is single (KindOnceL).
-     - SeekFirstOK(n): the optional honest ordering. *)
+     - ~HasReleaseL(e): the release is single (KindOnceL). *)
 SignRelease(n) ==
     /\ ReleaseEnabled
     /\ n \in Honest
     /\ n \notin down
-    /\ now >= Expire + Grace
     /\ Classify(held[n]) # "commit"
-    /\ SeekFirstOK(n)
     /\ \E e \in TallyEdges :
          /\ n = Receiver(e)
          /\ edge[e] # "commit"
          /\ ~HasReleaseL(e)
+         /\ ReleaseWindowOK(n, e)
          /\ rel' = [rel EXCEPT ![e] =
                        Append(@, [kind |-> "release", by |-> n])]
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, rnet>>
@@ -1072,6 +1153,43 @@ ProbeNoVoidEndL == ~(\A e \in TallyEdges : edge[e] = "void")
    headline could hold vacuously (the symmetric partner of ProbeNoVoidEndL
    for VoidEndEvenL; the Recovery.ProbeNoFullRecovery shape). *)
 ProbeNoCleanEndL == ~AllCommittedCleanL
+
+(* ----- 13.4897 fallback probes (deliberately FALSE under SeekFallback =
+   TRUE; scratch-LocalFallback*.cfg, -simulate; each violation a
+   reachability witness) and the off-mode pin. ----- *)
+
+(* A release really fires in fallback mode (positive — vacuously — in every
+   SeekFallback = FALSE config). *)
+ProbeNoFallbackReleaseL ==
+    ~(SeekFallback /\ \E e \in TallyEdges : HasReleaseL(e))
+
+(* THE DEADLINE ARM fires: some released tally's receiver still has its own
+   give pending — the path free mode has and strict mode forbids, here
+   gated by the per-position clock.  Sound as a state probe: OwnGivesDoneL
+   is stable once true, so a state where it is still FALSE pins the sign
+   itself to the deadline arm.  (Reads the receiver, so meaningful only in
+   configs where every release is receiver-signed — all honest, no carry.) *)
+ProbeNoPrematureReleaseL ==
+    ~(\E e \in TallyEdges :
+        HasReleaseL(e) /\ ~OwnGivesDoneL(Receiver(e)))
+
+(* THE SEEK ARM fires early: a released tally before its own deadline.
+   Sound as a state probe: now is monotone, so this state exists only if
+   the sign itself beat ReleaseTimeL(e) — the early-sign shortcut is live. *)
+ProbeNoLateSeekReleaseL ==
+    ~(\E e \in TallyEdges : HasReleaseL(e) /\ now < ReleaseTimeL(e))
+
+(* The off-mode pin (positive in SeekFallback = FALSE configs —
+   scratch-LocalFallbackOff.cfg): with the fallback off, a release exists
+   only once the flat window has opened (now is monotone, so the sign-time
+   gate leaves this residue) — the gate refactor left the old clock in
+   charge.  The REAL byte-identity check is the regression re-run of the
+   unchanged configs against the state counts in findings/local-lift.md.
+   Honest-release configs only: ByzEarlyRelease and CarryRelease sign
+   without the clock by design. *)
+FallbackOffInertL ==
+    ~SeekFallback =>
+        ((\E e \in TallyEdges : HasReleaseL(e)) => now >= Expire + Grace)
 
 --------------------------------------------------------------------------------
 (* L1 (carried release) properties — checked only by LocalCarried* configs; *)
