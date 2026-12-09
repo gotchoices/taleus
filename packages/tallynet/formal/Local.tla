@@ -1046,7 +1046,14 @@ NewInNet == { m \in BagToSet(net') : ~BagIn(m, net) }
    the younger bound on the surviving copy only WIDENS the allowed
    schedules (superset-safe); removing the younger one would force the
    survivor to deliver early (unsound).  A removed message with no
-   matching stamp (a byzantine broadcast) removes nothing. *)
+   matching stamp (a byzantine broadcast) removes nothing.
+   NOTE: the multi-element `match` branch (two stamps sharing [to, sigs],
+   oldest wins) is unreachable while PushL is the ONLY stamped producer —
+   its ~BagIn dedup means a content is stamped only when net holds zero
+   copies of it, so msgs never carries two stamps of one [to, sigs] and
+   `match` is always 0 or 1.  The oldest-selection is sound defence for a
+   future stamped producer that can create net-duplicates; it only becomes
+   live then. *)
 MsgsLessRemoved ==
     LET gone  == CHOOSE m \in BagToSet(net) :
                      net' = net (-) SetToBag({m})
