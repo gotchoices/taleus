@@ -53,9 +53,13 @@ SeekFirstValue    == FALSE
 CarriedReleaseValue == TRUE
 CarryOrderedValue   == TRUE
 
-(* Topology + containment pins. *)
+(* Topology + containment pins.  RemoteEdges pinned HONESTLY empty: with
+   the cheat at B, ByzNbhd = {A,B,C} leaves only the payee D outside, and
+   every tally edge touches the neighbourhood ({C,D} has C inside) — edge-
+   level remoteness is vacuous at N4 with an interior cheat; NODE-level
+   covers D, which here is the payee-exempt sink of CarriedContainmentA. *)
 ASSUME TallyEdges = {{A, B}, {B, C}, {C, D}}
 ASSUME ByzNbhd = {A, B, C}
-ASSUME RemoteEdges = {{C, D}}
+ASSUME RemoteEdges = {}
 
 ==============================================================================

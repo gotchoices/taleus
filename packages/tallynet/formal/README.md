@@ -375,6 +375,33 @@ of freedom the 13.41 voting-rules sweep uses to exhibit a rule that fails `Atomi
     `LocalConfLostWitness` / `LocalBlindConfirmWitness` — scratch-only steered witness
     generators (never verdict carriers).
 
+  **The adversarial layer (13.48964)**, same module: five more overridable switches,
+  default FALSE (`ByzQuietCommitOn` / `ByzEarlyReleaseOn` / `ByzFalseCarryOn` /
+  `ByzBlindConfirmOn` / `ByzReassertOn`), arming five switch-gated byzantine actions
+  (`ByzQuietVote` — sign C into your own held set, broadcast nothing; `ByzEarlyRelease` —
+  the false "it timed out"; `ByzFalseCarry` — an ungrounded giver-signed carried release;
+  `ByzBlindConfirm` — the rule-6 confirmation with no edge guard; `ByzReassert` — the
+  byz-timed re-assertion, which *carries* its licensing confirmation to the tally's giver
+  — see the carriage NOTE at `ReassertL`).  Guards model only what the direct partner can
+  verify on the shared two-party record (form: whose signature, is the tally ratified, is
+  the chit single); the unverifiable licence guards are dropped, and that unverifiability
+  is itself a finding (C9).  Withholding needs no action at all — Push/Deliver are
+  optional, and every honest duty is honesty-gated, so a byzantine node simply *lacks*
+  it.  A value layer over the ledger (`BalA`, = `BalL` wherever recovery is quiet, with
+  the **tested** cross-licence ranking: a recovery chit outranks everything on its tally,
+  reassert included — reported, not decided), the structural walk-away ceiling
+  `UnitRangeA` (`BalA ∈ −1..1` in every reachable state), rest laws with the honest
+  carve-out (`CarryRestA`, `CarriedContainmentA`, `RingCarriedEvenA`, `RecoveredEvenA`)
+  and the attack-reachability probes (`ProbeNoByzChitA`, `ProbeNoLaunderA`,
+  `ProbeNoBothFacesA`, `ProbeNoFullRecovA`, `ProbeNoStuckLiveRefuserA`,
+  `ProbeNoCleanUnshippedA`, `ProbeNoByzTimedOverliftA`).  Configs — seven single-cheat /
+  one-coalition wrappers plus three collusion/circular wrappers, each pinning its
+  topology, `ByzNbhd` and (honestly) `RemoteEdges`, with per-instance coalition ceilings
+  defined in the wrapper (see § Findings → *13.48964 local lift — adversarial*):
+  `LocalByzHideCommit`, `LocalByzRelayHide`, `LocalByzFalseSilent`,
+  `LocalByzRefuseRelease`, `LocalByzNoConfirm`, `LocalByzTerminusDouble`,
+  `LocalColludePayeeW`, `LocalColludeUV`, `LocalColludePayerPayee`, `LocalByzCircular`.
+
   Each breadth config also defines `Probe*` operators: deliberately FALSE "invariants" whose
   violation trace, checked from a scratch `.cfg` in `-simulate` mode, *witnesses* that an
   outcome is really reachable (vacuity check — a config in which nothing settles would pass
@@ -4857,6 +4884,242 @@ modelled inventory. Deliberately not asked here: byzantine confirmation forgery 
 withholding, the confirmation-vs-equivocation ranking (`-adversarial`); a per-party cap
 on re-assertable exposure (priced in § 13.48953, not re-run); the L2a-vs-L2b **decision**
 (`-writeup` — this section is the comparison it will cite).
+
+### 13.48964 local lift — adversarial: ten attacks, nobody beats walk-away, and what proof each cheat leaves
+
+The attack study of the local-lift design (plan 13.4896, sub-ticket 4; mechanism in
+`Local.tla`'s adversarial layer — module-list entry above). The question, per attack:
+**who ends short, what does the cheat gain, who is hurt, and what proof remains?** The
+yardstick for "gain" is the **structural walk-away ceiling** `UnitRangeA`, checked in
+every config: on a one-unit lift every node has at most one receive-tally (+1 at best)
+and one give-tally (−1 at worst), so `BalA(n) ∈ −1..1` in **every reachable state** — no
+single cheat can net more than **+1, exactly one direct-partner default**, which is what
+simply walking away from a committed give already yields. The coalition extension is a
+two-line argument plus per-instance checked ceilings: a coalition's net is the sum over
+its **external** edges (internal edges cancel), bounded by its incoming external edges =
+the direct-partner defaults available to it — so no coalition beats walk-away in
+magnitude either (`CoalitionCeilingA`, pinned and checked in each `LocalCollude*`
+wrapper). Attack guards model only what the direct partner can verify on the shared
+record; every licence a partner *cannot* check is dropped from the byzantine action, and
+that unverifiability is itself the recurring C9 finding below.
+
+All runs TLC 2026.12.08, 4 workers, `-fpmem 0.5`, local-disk `-metadir` under
+`/var/tmp/tlc` (deleted after recording); "bounded" is a BFS chunk stopped on a 4-minute
+timer with the frontier depth noted, "sim" a `-simulate -depth 80` sweep stopped on a
+2-minute timer. **NO VIOLATION anywhere except the deliberate witnesses, each recorded as
+expected — every witness fired unsteered** (no steered module was needed in this leg).
+The holding sets are per-attack (each wrapper header + cfg states its own and names what
+is deliberately OFF it); the recurring members are the L1/L2 ledger-discipline pins, the
+`A`-form rest laws (`CarriedContainmentA` — containment over `BalA` with the honest
+carve-out `CarryRestA`, so a live byzantine giver that refuses to carry cannot make the
+conditioner vacuous exactly where it parks the harm), `UnitRangeA`, and
+`SettledNoHonestShortL`. One modelling error was found and fixed during the runs:
+`LocalByzRefuseRelease`'s committed `RemoteEdges` pin claimed `{{C,D}}`, but with the
+cheat at B the neighbourhood `{A,B,C}` leaves only the payee D outside — no edge is
+remote; the pin is now honestly `{}` (TLC rejected the false `ASSUME` on first run).
+
+| Config | Shape | Outcome | Run stats |
+|---|---|---|---|
+| `LocalByzHideCommit` | `⟨A,B,C,D⟩`, byzantine payee D hides its C (`ByzQuietVote`), L1 | **no violation** — L1 holding set (A-forms) + `UnitRangeA` | bounded (17.5 M gen / 3.86 M distinct, depth 13) + sim (1.44 M / 9.3 k traces) |
+| `scratch-LocalByzHiderForfeit` | `ProbeNoHiderForfeit`, deliberately FALSE | **VIOLATED** — the hider's forfeit ending: everything released, D's own receive late-ratified but value-dead, `BalA(D) = 0` (finding 2) | sim, 3.6 k / 26, <1 s |
+| `LocalByzRelayHide` | `⟨A,B,C,D,E⟩`, byzantine interior relay C, **no switches** (withholding = scheduling), L1 | **no violation** — L1 holding set (A-forms) + `UnitRangeA` | bounded (15.2 M / 3.33 M, depth 12) + sim (1.13 M / 4.6 k) |
+| `scratch-LocalByzRelayShort` | `ProbeNoRelayShort` (`BalA(B) ≥ 0`), FALSE | **VIOLATED** — honest B transiently short: released its receive pre-proof, give ratified when the commit came round the closing link; heals by carrying at rest (finding 3) | sim, 3.10 M / 12.7 k, 32 s |
+| `LocalByzFalseSilent` | `⟨A,B,C,D,E⟩`, byzantine interior C: `ByzFalseCarry` + `ByzEarlyRelease`, L1 | **no violation** — L1 set **minus `CarryOrderedChainL`** (the attack's fingerprint, off by design) + `CarriedContainmentA` (HOLDS — the laundering exploits the payee sink, it does not break containment) | bounded (15.5 M / 3.50 M, depth 12) + sim (1.16 M / 4.8 k) |
+| `scratch-LocalByzChitLands` | `ProbeNoByzChitA`, FALSE | **VIOLATED** — a byzantine-signed release chit lands on the record: form valid, licence absent | sim, 76 / 10, <1 s |
+| `scratch-LocalByzFalseCarryFires` | `CarryOrderedChainL`, FALSE here | **VIOLATED** — the ungrounded giver-signed chit with no released tally upstream: the C2 fingerprint a chain audit names (finding 4) | sim, 98 / 6, <1 s |
+| `scratch-LocalByzLaunder` | `ProbeNoLaunderA`, FALSE | **VIOLATED** — **the laundering**: the payee's receive carried-released by its honest giver while *no receiver-signed release exists anywhere* — nothing timed out (finding 4) | sim, 496 / 5, <1 s |
+| `LocalByzRefuseRelease` | `⟨A,B,C,D⟩`, byzantine B = the payer's receiver, **no switches**, L1 | **no violation** — L1 holding set (A-forms) + `UnitRangeA` (the refuser's ceiling = the honest windfall geometry) | bounded (19.2 M / 4.19 M, depth 13) + sim (1.99 M / 13.5 k) |
+| `scratch-LocalByzPayerStuck` | `ProbeNoStuckLiveRefuserA`, FALSE | **VIOLATED** — the payer stuck past grace on a pending give with a **live** partner: refusal = outage on the record (finding 3) | sim, 89 / 17, <1 s |
+| `LocalByzNoConfirm` | `⟨A,B,C,D⟩`, byzantine **payer** A, `ConfirmRace = "L2a"` armed-and-inert, **no switches** | **no violation** — L1 set (A-forms) + **`ConfInertL` positive** (`SignConfirm` is honest-gated: L2a degenerates to L1) + `NoReassertL` positive | bounded (17.8 M / 4.02 M, depth 13) + sim (1.45 M / 8.9 k) |
+| `scratch-LocalByzCleanUnshipped` | `ProbeNoCleanUnshippedA`, FALSE | **VIOLATED** — the clean all-committed ending with the confirmation never signed: the payee even and unshipped — **stuck, not short** (finding 6) | sim, 12.0 M / 73.0 k, 83 s |
+| `LocalByzTerminusDouble` | `⟨A,B,C,D,E⟩`, byzantine payee E double-signs (`AllowVoteEquiv`), **recovery armed** (equiv-any), L1 | **no violation** — set minus `Atomicity`/`EdgeAtomicity` (commit-wins transient splits, § 13.487) and `RecovInertL` (recovery live); `RecoveredEvenA` + `CarriedContainmentA` green | bounded (9.99 M / 2.54 M, depth 12) + sim (650 k / 2.2 k) |
+| `scratch-LocalByzBothFaces` | `ProbeNoBothFacesA`, FALSE | **VIOLATED** — some honest node holds E's C **and** NC: the C2 evidence, self-proving and attributable (finding 5) | sim, 265 / 10, <1 s |
+| `scratch-LocalByzFullRecov` | `ProbeNoFullRecovA`, FALSE | **VIOLATED** — the full-recovery rest is reachable: proof produced, every tally recovered (`RecoveredEvenA` non-vacuous) | sim, 3.9 k / 16, <1 s |
+| `LocalColludePayeeW` | `⟨A,B,C,D,E⟩`, **Byzantine = {D,E}**: payee + its witness, vote-equiv + `ByzQuietCommitOn`, recovery armed, L1 | **no violation** — `CoalitionCeilingA` (`BalA(D)+BalA(E) ≤ 1`), `CoalitionClawbackA` (≤ 0 at carried recovery-quiet rest once anything released), `CarriedContainmentA`, `RecoveredEvenA` | bounded (10.7 M / 2.79 M, depth 11) + sim (727 k / 2.1 k) |
+| `scratch-LocalColludePeak` | `ProbeNoCoalitionPeak`, FALSE | **VIOLATED** — the +1 peak is reached (and on the clean ending it is just the payee's intended payment: the transient peak is not by itself a cheat) | sim, 59.8 k / 175, 2 s |
+| `LocalColludeUV` | `⟨A,B,C,D,E,F⟩` (N6), **Byzantine = {C,D}**: two adjacent interior relays, `ByzFalseCarry` + `ByzEarlyRelease`, L1 | **no violation** — FalseSilent's set + `CoalitionCeilingA` (`BalA(C)+BalA(D) ≤ 1`): the second colluder buys **reach, not value** (finding 4) | bounded (13.0 M / 3.10 M, depth 11) + sim (918 k / 3.1 k) |
+| `scratch-LocalColludeLaunderUV` | `ProbeNoLaunderA` over UV, FALSE | **VIOLATED** — the two-hop laundering: payee F's receive released by honest E, the chain bottoming through TWO byzantine hops in an ungrounded chit; nothing timed out | sim, 2.3 k / 11, <1 s |
+| `LocalColludePayerPayee` | `⟨A,B,C,D⟩`, **Byzantine = {A,D}**: payer + payee, `ConfirmRace = "L2a"`, lift2 armed, `ByzQuietCommitOn` + `ByzBlindConfirmOn` + `ByzReassertOn` | **no violation** — L2a set minus `ConfirmNeedsGoodChit` (the blind confirmation IS the attack) and `ConfirmedChitStandsL`; **`OverliftShapeL` green**: the coalition can only TIME the known `BoundL + 1` overlift, not deepen it; `CoalitionCeilingA` (`BalA(A)+BalA(D) ≤ 1`), `ConfirmedEvenA`, `Atomicity` green (D single-faced) | bounded (16.7 M / 3.79 M, depth 12) + sim (1.38 M / 8.2 k) |
+| `scratch-LocalByzTimedOverlift` | `ProbeNoByzTimedOverliftA`, FALSE | **VIOLATED** — **the byz-timed overlift**: exposure past `BoundL` where the reassert that did it is byzantine-signed — the coalition chooses when, and against whom (honest C) (finding 7) | sim, 6.9 k / 45, <1 s |
+| `LocalByzCircular` | ring `⟨A,B,C,D,E⟩`, **byzantine originator A** = payer = payee = sole voter: vote-equiv + blind confirm + byz reassert, **recovery armed**, L2a | **no violation** — ring rest laws `RingCarriedEvenA` + `RecoveredEvenA` carry the self-harm verdict (finding 8); reassert form pins + `UnitRangeA` green; off: `Atomicity`/`EdgeAtomicity`, `ConfirmedChitStandsL` (ring), `ConfirmNeedsGoodChit`, `RecovInertL` | bounded (9.36 M / 2.39 M, depth 11) + sim (558 k / 2.1 k) |
+| `LocalDirectOff` (regression re-run, from the layer's build) | the L0 exhaustive leg over the edited `Local.tla` (switches all FALSE) | **no violation — EXHAUSTIVE, EXACT match to the established L0/L1/L2 numbers**: the shared definitions are byte-stable under the adversarial additions | exhaustive, 6,099,717 gen / 893,658 distinct / full depth 30, 46 s |
+
+**1. Nobody beats walk-away — the ceiling is structural, and coalitions don't stack
+(R30, H1, C2; run + argument).** `UnitRangeA` holds in all ten attack configs: every
+party, honest or byzantine, sits in `BalA ∈ −1..1` in every reachable state, so the best
+any cheat extracts is +1 — **one direct-partner default**, available all along by just
+walking away. Coalitions: internal edges cancel in the coalition sum, external edges
+bound it (the two-line argument), and the three checked instances pin it —
+`{D,E}` (payee+witness), `{C,D}` (two relays, N6), `{A,D}` (payer+payee): each
+`CoalitionCeilingA ≤ 1`. The strongest coalition result is `LocalColludePayeeW`'s
+**clawback**: at carried, recovery-quiet rest with anything released, the L1 wave has
+necessarily run to the coalition's incoming edge and the coalition holds ≤ 0 — the +1 is
+transient, and on the clean ending it is just the payment the payee was owed. **No
+`ColludeShare` action was needed anywhere**: adjacent colluders are peers, and the
+polyline closing link makes payer and payee peers — ordinary Push/PushConfL *is* the side
+channel (contrast `RecoveryCollude`, where the colluders were not adjacent).
+
+**2. Hide the commit — self-harm, and no proof (C9, C4/C5; run; L2a leg argued).** The
+byzantine payee that signs C quietly only rearranges its own loss: while the commit is
+hidden every honest receiver's window opens, the releases fire, the carried wave runs
+payer → payee, and the hider's own receive is carried-released by its honest giver — a
+late reveal ratifies edges but revives nothing (release outranks unconfirmed commit), so
+the hider forfeits its own payment (`BalA(D) = 0`, witnessed). Honest parties are
+contained (`CarriedContainmentA`). **Proof trail: none** — a withheld commit is
+indistinguishable from a voter that never voted plus an outage; the late-revealed C is
+attributable but proves only lateness, **which no record dates** (C9). The L2a leg is
+argued, not run: a surfaced commit + confirmation heals *honest* parties via `ReassertL`;
+the byzantine payee's own receive stays dead (honest reassert excludes byzantine
+signers).
+
+**3. Refusal IS outage — the C9 statement, three ways (C9, R26, C4/C5; run).** Three
+attacks are pure withholding with **no switch at all** — the byzantine node simply lacks
+its honesty-gated duties, and Push/Deliver being optional makes "never relays" just a
+schedule TLC explores. (a) **Refuse-release** (`LocalByzRefuseRelease`, the worst seat:
+the payer's receiver — the payer has no receive-tally, so no carried wave can ever free
+it): the payer sits stuck past grace on a pending give with a **live** partner — at the
+record layer a live refuser and a dark partner produce the same thing, nothing
+(witnessed). The refuser gains nothing beyond the honest windfall geometry; the harm is
+the payer's parked capacity, repaired by nothing but the refuser's own signature.
+(b) **Relay-hide** (`LocalByzRelayHide`): a single relay cannot hide the commit — the
+closing link routes the self-proving commit set around it (R26); honest B can be
+*transiently* short (witnessed) but frees itself by carrying at rest; the dead tally
+parks at the refuser's own edges. Total hiding would require cutting **every** path —
+exactly the `LocalDirectOff` geometry, already studied exhaustively; its stranding
+findings carry over, cited not re-run. (c) **Withheld confirmation** (finding 6). In all
+three: **containment holds, the cheat gains nothing on the record, and no proof exists**
+— because not signing produces no signature. The stuck party can document its asks only
+outside the record.
+
+**4. The false "he went silent" — laundering through the payee sink, and collusion buys
+reach, not value (C2 with a C9 caveat, C4/C5, R31; run).** The one attack that moves
+value without any timeout: byzantine C appends an **ungrounded** giver-signed release to
+its own give-tally ("my receive was released" — nothing behind it), which licenses the
+next *honest* carrier for real, and the wave runs to the payee — the payee pays though
+nothing timed out (witnessed: no receiver-signed release exists anywhere in the trace).
+Formally `CarriedContainmentA` **holds**: the loss lands on the payee, and the payee is
+*exempt by design* — the finding is that the attack **exploits the payee-sink design**,
+not that it breaks containment; wherever containment contains in this study, the
+payee-sink exemption is doing the containing. The cheat's gain is the ceiling +1
+(receive committed, give self-released), never more. **Proof**: the ungrounded chit is
+attributable C2 evidence — `CarryOrderedChainL`'s violation names a giver-signed release
+with no released tally upstream — **but only to a chain audit**: the direct partner sees
+a well-formed chit it cannot locally refute (its licence reads only "a release exists on
+my receive-tally") — the C9 caveat on an otherwise C2 proof. The two-colluder version
+(`LocalColludeUV`, N6) deepens the audit, not the theft: the chain now bottoms through
+two byzantine hops before the first honest carrier, the coalition still nets ≤ +1
+(`CoalitionCeilingA`), and honest A, B, E are never short at rest. `ByzEarlyRelease`
+alone is pure self-harm: the signer is the tally's receiver, forfeiting its own receipt.
+
+**5. The double-sign — the one attack that leaves self-proving evidence, and recovery
+answers it (C2, R22; run).** The byzantine payee that signs both C and NC
+(`LocalByzTerminusDouble`, recovery armed) hands every honest node that assembles both
+faces a **portable, attributable, self-proving** licence (`ProbeNoBothFacesA`
+witnessed): the recovery layer (§ 13.488) reverses every tally behind the offender's
+boundary — at the payee, that is *every* tally — and at the full-recovery rest every
+honest party is exactly even (`RecoveredEvenA`): the forfeited payment lands on the
+double-signer. Self-harm again, but **this** cheat is the only one that can be proven
+from the record alone — the C2/C9 divide of this whole study: *signing two things proves
+itself; signing nothing proves nothing.* This is also the first config pair to arm the
+release ledger and the recovery layer together, which forced the ranking question:
+`BalA` ranks a recovery chit above **everything** on its tally — above the orig, the
+release, even an L2a reassert (a proven-equivocation unwind cannot be re-taken by a
+confirmation). **Tested, reported, not decided** — the honest configs are untouched
+(`BalA = BalL` wherever recovery is quiet).
+
+**6. The withheld confirmation — the payer's only lever is hesitation (C9, C12, R31;
+run).** The byzantine payer under L2a with no switches simply never signs
+(`SignConfirm` is honest-gated), and the whole confirmation layer provably stays frozen
+(`ConfInertL` checked **positively**: L2a with a byzantine payer degenerates to L1, no
+reassert can ever be licensed). The clean all-committed ending is reachable with the
+confirmation never signed — the payee ends **even and unshipped: stuck, not short**
+(witnessed). On the record the withholder gains nothing (its give is committed:
+`BalA(A) = −1`, the intention it signed); what it buys is the payee's hesitation —
+priced outside the model as L2's finding 6 (signed-then-lost), cited not re-run. Proof:
+none — an unsigned confirmation is indistinguishable from a slow one (C9). Note the
+**schedule equivalence**: to the partner's held record, "byzantine withholds X" and
+"honest X is merely late" are the same prefix — which is why every withholding verdict
+here is also a statement about slow honest networks.
+
+**7. The payer+payee coalition under L2a — collusion buys timing, not depth (H1, R30,
+R5; run; L2b leg argued).** The sharp L2 attack (`LocalColludePayerPayee`): the payee
+quiet-commits, releases fire, lift2 reuses the freed capacity, the payer **blind-confirms**
+(no edge guard — `ConfirmNeedsGoodChit` is the deliberate violation of this config), the
+confirmation reaches the payee through the ordinary transport (the closing-link pair are
+peers — no side channel needed), and the payee's **byz-timed reassert** re-takes the
+released unit on a reused slot. Verdict, run-backed: **`OverliftShapeL` holds** — the
+only road past `BoundL` is still a reassert stacked on a reused slot, so the coalition
+cannot overlift *more* than the honest L2a clash already priced (`BoundL + 1`, § 13.48963
+finding 2); it can only choose **when**, and **against whom** (honest C — witnessed, the
+byzantine-signed reassert past `BoundL`). The reassert's *form* cannot be counterfeited
+(`ReassertNeedsConfirmL` / `ReassertByReceiverL` / `ReassertOnCommitL` all green under
+attack). **The carriage asymmetry** (design note at `ReassertL`, priced here): honest
+`ReassertL` does not carry the confirmation that licensed it; adversarial `ByzReassert`
+deliberately does (`cheld'[Giver(e)] = TRUE` — validation is delivery). With carriage,
+the honest giver handed the confirmation by the chit itself reasserts its **own** receive
+and heals the chain onward — the selective-reveal *value* gain collapses to 0, leaving
+timing as the coalition's only lever. An implementation where the reassert chit does
+*not* carry its licence re-opens the selective-reveal window (the honest partner sits at
+−1 until gossip catches up); carriage is therefore a **recommended design property**, not
+an optimisation. The L2b leg is argued, not run: under L2b the confirmation is
+value-inert — there is nothing to spring; suppressing it is just the walk-away unwind,
+already priced. One honest caveat: `Exposure1L`'s void branch (NOTE at its definition)
+warns that a void→re-commit flip could break `OverliftShapeL`'s *shape* without a
+reassert; it stays unreachable here because the sole voter signs one face ever
+(`ByzQuietVote` keeps `~HasVoteFace` as its guard), but a vote-equivocating voter with
+lift2 armed must re-examine that branch — no committed config arms both.
+
+**8. The circular originator — everything it does is self-dealing (R5, C11; run).** The
+ring collapses terminus-double and payer+payee into one node: `LocalByzCircular` arms
+*everything* at the originator (double-sign, blind confirm, byz reassert, recovery live)
+and nothing breaks that the polyline versions didn't already price. On a ring
+`Intended = 0` for everyone, and the ring rest laws carry the verdict: at carried
+recovery-quiet rests every honest party is even (`RingCarriedEvenA`), at the
+full-recovery rest likewise (`RecoveredEvenA`) — and since the per-edge contributions
+sum to zero over the ring and every honest term is zero, **`BalA(A) = 0` at those rests
+follows arithmetically**: the byzantine originator's give and receive cancel; whatever
+it extracts on one side it owes on the other. Its double-sign hands every honest partner
+the C2 licence to unwind everything (recovery outranking even its own reassert — the
+tested ranking again). The ring's only genuine casualty is already known from the honest
+study: `ConfirmedChitStandsL` fails on every ring by design (the wrap carry, § 13.48963
+finding 5).
+
+**9. Does a release free the giver for good? — the revive ladder (R22, R30; run,
+consolidated).** The study's cross-cutting answer, now complete: under **L0/L1 nothing
+revives a released tally** — not a late commit (`ReleaseFreesGiverL`, `NoReassertL`
+positive in every L0/L1 attack config), not a byzantine chit (form-valid byzantine
+releases only *kill* value, never move it to the cheat). Under **L2a exactly two things
+revive**: a seen confirmation licenses an honest reassert, and (new here) a byz-*timed*
+reassert — same form, same licence, chosen moment (finding 7). And **a recovery chit
+kills even a reassert**: the tested ranking places proven-equivocation recovery above
+the whole release ledger on its tally (finding 5). So the freed-capacity rule a giver
+may rely on is conditional by layer: unconditional under L0/L1/L2b; under L2a,
+conditional on no confirmation ever surfacing — which is exactly the overlift price
+already accepted for L2a, neither widened nor deepened by any byzantine schedule tested.
+
+**Honest scope.** Every attack verdict is **bounded BFS (depth 11–13, 4-minute timer) +
+sim (2-minute timer)**; **no exhaustive leg exists for any attack config** (the honest
+layers have one: `LocalDirectOff`), so these are breadth results, not proofs — the
+structural claims (`UnitRangeA`, the coalition sums) carry the argument weight, the runs
+the reachability and the rest-law weight. All ten configs reached their attack's
+**resting shape** in the witnessed traces (forfeit rest, stuck-past-grace, laundered
+rest, full-recovery rest, clean-unshipped rest, byz-timed overlift state); none of the
+scratch witnesses needed steering. The **byte-identity caveat** on the regression:
+`LocalDirectOff` checks `OffSpec`, whose `OffNext` does **not** contain the new byzantine
+disjuncts — the byte-identity of `LNext` itself rests on the five switches defaulting
+FALSE plus `Byzantine = {}` making the new disjuncts identically false in every honest
+config; the exhaustive re-run (exact-match numbers in the table) guards the **shared
+definitions** both specs use. `ByzEquivocate` (promise equivocation) is deliberately not
+switch-gated — it is every byzantine participant's only way to promise at all, and under
+commit-wins its NP face is near-inert; each attack cfg's header says so rather than
+fighting it. Goods stay outside the model throughout ("shipped" = `SeenConfL(Payee)`),
+and all signature facts are held-visibility, never god's-eye. Deliberately not asked
+here: non-adjacent coalitions over the release layer (the adjacency cases turned out to
+need no side channel; a remote coalition has *less* — it must gossip through honest
+nodes), byzantine referees (no referee exists in payee-decides), a vote-equivocating
+voter with lift2 armed (the `Exposure1L` void-branch caveat, finding 7), and the
+L2a-vs-L2b **decision** (`-writeup`; this section is the attack half of the comparison
+it will cite).
 
 ### 13.4895 silence — the side-by-side
 
