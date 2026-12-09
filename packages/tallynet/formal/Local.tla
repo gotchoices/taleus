@@ -158,6 +158,85 @@
 (*      receipt is already signed away, and the carried release outranks   *)
 (*      the proof by design (a holder of the full commit set may still     *)
 (*      carry: that is the reverse arm, not a modelling accident).         *)
+(*                                                                         *)
+(* ===== LAYER L2: THE CONFIRMATION (13.48963) =========================== *)
+(*                                                                         *)
+(* RULE 6: the ORIGINATOR (payer) signs a CONFIRMATION once its OWN        *)
+(* give-tally is orig-good and carries no release (SignConfirm's guard;    *)
+(* ConfirmNeedsGoodChit pins it).  The confirmation is what tells the      *)
+(* payee the lift is COMPLETE — the payee does not ship before it arrives  *)
+(* (goods are outside the model; "shipped" reads as SeenConfL(Payee)).     *)
+(* Like the L1 token it is a HELD fact, never god's-eye: the signer holds  *)
+(* it from the signing instant, everyone else only after delivery          *)
+(* (SeenConfL(n) = signed-by-n \/ cheld[n]; transport is cnet via          *)
+(* PushConfL/DeliverConfL, Push/Deliver's shape — one fact, so a message   *)
+(* is just its destination).  Switch ConfirmRace (overridable definition,  *)
+(* default "none" = L0/L1 byte-identical; the regression re-runs pin it):  *)
+(*                                                                         *)
+(*   "L2a" — CONFIRMATION WINS (re-assert; possible overlift).  A party    *)
+(*   that has SEEN the confirmation may append the ledger's third kind,    *)
+(*   "reassert", to the tally where it is RECEIVER, provided the tally is  *)
+(*   ratified (edge = "commit") and released: the released chit RE-        *)
+(*   ASSERTS — value moves after all.  The ranking becomes Silence's       *)
+(*   commit-outranks-timeout shape, licensed by the CONFIRMATION, not the  *)
+(*   bare commit: a release still beats an UNconfirmed commit              *)
+(*   (ReleasedDeadUnlessReassertL); the confirmation beats the release     *)
+(*   (RuleEffectL gains the \/ HasReassertL arm — vacuous in every        *)
+(*   earlier config, where no reassert exists).  PRICE: a giver that       *)
+(*   freed its reserved capacity on the release and reused it is now past  *)
+(*   its per-partner Bound — the H1 overlift, modelled exactly as          *)
+(*   SilenceOverlift.tla's capacity layer (derived Exposure/ReservedL vs   *)
+(*   BoundL; the abstract second lift lift2 behind AllowLift2L reuses the  *)
+(*   freed room; both promise arms carry the honest capacity-discipline    *)
+(*   guard, so the only road past Bound is the re-assertion —              *)
+(*   OverliftShapeL).                                                      *)
+(*                                                                         *)
+(*   "L2b" — RELEASE WINS (the reversal runs to the payee).  No reassert   *)
+(*   action exists (ReassertL is "L2a"-gated); the L0/L1 ranking stands    *)
+(*   unchanged, the confirmation is VALUE-INERT information, and a         *)
+(*   carried unwind runs to the payee even when the payee already holds    *)
+(*   the confirmation (ProbeNoShipLossL's violation = shipped-and-         *)
+(*   reversed).  The loss lands on the payee past the point it relied on   *)
+(*   the confirmation; L2b's value layer is pin-for-pin L1's               *)
+(*   (NoReassertL, ReleaseFreesGiverL, CarriedContainmentL,                *)
+(*   PayeeSinkEvenL all green in the L2b config) and it never overlifts    *)
+(*   (ProbeNoOverliftL positive with lift2 armed).                        *)
+(*                                                                         *)
+(* SAFE TO SHIP — the question L2 exists to answer.  Under L2a the         *)
+(* payee's own held confirmation suffices: the payee is its tally's        *)
+(* receiver, it can always self-produce the ratification (sole voter:      *)
+(* its own C classifies its held set commit), so a release on its          *)
+(* receive-tally is always re-assertable by its own hand — pinned at rest  *)
+(* by ConfirmedEvenA, witnessed by ProbeNoPayeeHealA.  Under L2b NO fact   *)
+(* the payee can hold suffices: the ship-loss witness has the payee        *)
+(* holding the confirmation AND the full commit proof and still reversed;  *)
+(* what would suffice is the GOD'S-EYE AllCommittedCleanL (no release      *)
+(* anywhere, everything ratified — permanent once true,                    *)
+(* CleanStaysCleanL, because the first release must be two-party and       *)
+(* SignRelease needs an unratified edge).  The payer's confirmation is     *)
+(* NOT that proof: it attests the payer's own tally only, and it coexists  *)
+(* with released chits elsewhere (ConfirmIsNotGlobalProof's violation is   *)
+(* the coexistence witness) — necessary, not sufficient.                   *)
+(*                                                                         *)
+(* THE CONFIRMED PAYER CHIT ON A POLYLINE IS UNASSAILABLE                  *)
+(* (ConfirmedChitStandsL): at sign time the payer's edge is committed      *)
+(* with no release, a two-party release needs an unratified edge, and a    *)
+(* carried release on it needs the PAYER itself to carry — which a         *)
+(* polyline payer (no receive-tally) never can under the ordered licence.  *)
+(* On a CYCLE the originator receives on the wrap edge, so it CAN carry    *)
+(* onto its own confirmed give: the invariant is polyline-only, violated   *)
+(* on the ring by design (scratch-LocalConfirmWrapRelease).                *)
+(*                                                                         *)
+(* DISCIPLINE, as before: every inherited action pins the four new         *)
+(* variables (conf, cheld, cnet, lift2 — the add-a-variable trap;          *)
+(* scratch-LocalConfirmPinned.cfg is the regression, and the               *)
+(* ConfirmRace = "none" twin re-runs are the byte-identity checks); the    *)
+(* reassert kind stays single (KindOnceL), receiver-signed                 *)
+(* (ReassertByReceiverL), confirmation-licensed (ReassertNeedsConfirmL)    *)
+(* and ratification-backed (ReassertOnCommitL).  TypeInvariantL's          *)
+(* Len <= 2 bound grows to <= 3 under L2a (orig + release + reassert on a  *)
+(* committed-then-carried-reversed-then-reasserted tally):                 *)
+(* TypeInvariantL2 is the L2 form; L0/L1 configs keep the tight one.       *)
 (***************************************************************************)
 
 EXTENDS Recovery, Integers, Sequences, FiniteSets, TLC
@@ -187,6 +266,17 @@ CarryOrdered   == TRUE   \* TRUE: carry licensed only by a seen release on
                          \* form); FALSE: any seen release licenses — the
                          \* no-wave-guard sweep leg (header decision 1)
 
+(* L2 switches (same precedent).  ConfirmRace: "none" keeps L0/L1
+   byte-identical (no confirmation layer at all); "L2a" arms SignConfirm +
+   the transport + ReassertL (confirmation wins); "L2b" arms SignConfirm +
+   the transport only (release wins — the confirmation is value-inert).
+   AllowLift2L arms the abstract capacity-reusing second lift (the H1
+   overlift probe layer, SilenceOverlift.tla's lift2 adapted); BoundL is
+   the per-partner credit limit it is measured against. *)
+ConfirmRace == "none"    \* \in {"none", "L2a", "L2b"}
+AllowLift2L == FALSE     \* TRUE enables Promise2L/Commit2L
+BoundL      == 1         \* per-partner credit limit, in lift units
+
 VARIABLES
     rel,    \* [TallyEdges -> Seq([kind: {"orig","release","reassert"},
             \*                     by: Nodes])], append-only.  The shared
@@ -194,11 +284,26 @@ VARIABLES
     rheld,  \* [Nodes -> SUBSET TallyEdges]: the release tokens DELIVERED
             \* to each node (L1; frozen at {} with CarriedRelease off).
             \* A node also holds every chit it signed itself — SeenRelsL.
-    rnet    \* in-flight token messages [to: Nodes, rels: SUBSET
+    rnet,   \* in-flight token messages [to: Nodes, rels: SUBSET
             \* TallyEdges], a SET (idempotent re-sends collapse); the
             \* release-layer mirror of net (L1; frozen at {} off).
+    conf,   \* BOOLEAN: the originator's confirmation has been signed
+            \* (rule 6; monotone, ConfStableL).  Held by the SIGNER only
+            \* until delivered — see SeenConfL (L2; frozen FALSE off).
+    cheld,  \* [Nodes -> BOOLEAN]: the confirmation has been DELIVERED to
+            \* this node (L2; frozen all-FALSE off).
+    cnet,   \* SUBSET Nodes: in-flight confirmation messages — one fact,
+            \* so a message is just its destination (L2; frozen {} off).
+    lift2   \* [TallyEdges -> {"none","pending","commit"}]: the abstract
+            \* second lift reusing freed capacity (SilenceOverlift.tla's
+            \* lift2 adapted; frozen all-"none" with AllowLift2L off).
 
-varsL == <<held, decision, net, now, down, edge, recov, rel, rheld, rnet>>
+varsL == <<held, decision, net, now, down, edge, recov, rel, rheld, rnet,
+           conf, cheld, cnet, lift2>>
+
+(* The L2 variable block, pinned as one tuple by every action that does
+   not touch it (the add-a-variable trap, third round). *)
+varsC == <<conf, cheld, cnet, lift2>>
 
 ChitL == [kind: {"orig", "release", "reassert"}, by: Nodes]
 
@@ -206,8 +311,9 @@ OrigIdxsL(e)     == { i \in DOMAIN rel[e] : rel[e][i].kind = "orig" }
 RelIdxsL(e)      == { i \in DOMAIN rel[e] : rel[e][i].kind = "release" }
 ReassertIdxsL(e) == { i \in DOMAIN rel[e] : rel[e][i].kind = "reassert" }
 
-HasOrigL(e)    == OrigIdxsL(e) # {}
-HasReleaseL(e) == RelIdxsL(e) # {}
+HasOrigL(e)     == OrigIdxsL(e) # {}
+HasReleaseL(e)  == RelIdxsL(e) # {}
+HasReassertL(e) == ReassertIdxsL(e) # {}
 
 (* A release chit whose signer is the tally's GIVER — only CarryRelease
    produces these (SignRelease signs as receiver), so this is "the tally
@@ -228,6 +334,17 @@ SeenRelsL(n)   == SignedRelsL(n) \cup rheld[n]
    every config's TallyEdges = route-edges pin). *)
 PayeeEdgeL == CHOOSE e \in TallyEdges : Receiver(e) = Payee
 
+(* The tally the PAYER gives on — the one its confirmation attests (unique:
+   every node gives on exactly one route edge; partial like PayeeEdgeL and
+   sound under the same per-config TallyEdges pin). *)
+PayerEdgeL == CHOOSE e \in TallyEdges : Giver(e) = Payer
+
+(* CONFIRMATION VISIBILITY (held, not god's-eye — the release-token
+   discipline again): the payer holds its own signature from the signing
+   instant; everyone else only once a message was delivered to it.  Every
+   confirmation-reading ACTION guard goes through SeenConfL. *)
+SeenConfL(n) == conf /\ (n = Payer \/ cheld[n])
+
 --------------------------------------------------------------------------------
 (* The ledger-derived value layer: release wins.                             *)
 --------------------------------------------------------------------------------
@@ -236,8 +353,13 @@ PayeeEdgeL == CHOOSE e \in TallyEdges : Receiver(e) = Payee
    turned good AND no release chit is present.  Because orig is appended
    only with no release present and a release never lands after a commit,
    the second conjunct is belt over brace (ReleaseCommitExclusiveL) — kept
-   so the ranking is stated where the value is computed. *)
-RuleEffectL(e) == HasOrigL(e) /\ ~HasReleaseL(e)
+   so the ranking is stated where the value is computed.  The L2a arm:
+   a re-assertion REVIVES a released tally (confirmation outranks release
+   outranks unconfirmed commit — header L2).  Only ReassertL produces the
+   kind, and only under ConfirmRace = "L2a", so the disjunct is vacuous in
+   every other configuration (NoReassertL stays a green invariant there)
+   and the L0/L1 value semantics are untouched. *)
+RuleEffectL(e) == (HasOrigL(e) /\ ~HasReleaseL(e)) \/ HasReassertL(e)
 
 ContributionL(n, e) ==
     IF RuleEffectL(e)
@@ -269,6 +391,36 @@ SumContribCP(n, S) ==
          IN ContributionCP(n, e) + SumContribCP(n, S \ {e})
 
 BalCP(n) == SumContribCP(n, { e \in TallyEdges : n \in e })
+
+--------------------------------------------------------------------------------
+(* The derived capacity layer (H1; SilenceOverlift.tla's shape on the local  *)
+(* ledger) — the L2a overlift probe.  Reservation is DERIVED: tally e        *)
+(* exposes its giver by one unit toward Receiver(e) while the lift's chit    *)
+(* on e is live — value-moving (orig-good or re-asserted: committed debt     *)
+(* occupies the credit it consumed) or pending-promised-with-no-release.     *)
+(* A release frees the unit (the whole point of rule 5); a re-assertion      *)
+(* RE-TAKES it — stacking on whatever reused the freed room.  lift2 is the   *)
+(* abstract reuser (route/consensus elided — the adversary-best case, a      *)
+(* worst-case witness generator, not a second protocol instance; it never    *)
+(* reverses).  recov is structurally dead here (RecovInertL) but excluded    *)
+(* from the pending arm anyway, for fidelity to the Silence original.        *)
+--------------------------------------------------------------------------------
+
+PromisedGiverL(e) == Sig(Giver(e), "P") \in held[Giver(e)]
+
+Exposure1L(e) ==
+    IF RuleEffectL(e) THEN 1
+    ELSE IF edge[e] = "void" THEN 0
+    ELSE IF HasReleaseL(e) THEN 0
+    ELSE IF PromisedGiverL(e) /\ ~recov[e] THEN 1
+    ELSE 0
+
+Exposure2L(e) == IF lift2[e] = "none" THEN 0 ELSE 1
+
+(* Total exposure the giver of e carries toward Receiver(e).  The overlift
+   is ReservedL(e) > BoundL at an HONEST giver — reachable only via the
+   re-assertion (OverliftShapeL; both promise arms are capacity-guarded). *)
+ReservedL(e) == Exposure1L(e) + Exposure2L(e)
 
 --------------------------------------------------------------------------------
 (* Actions: the two-party release, the orig-appending finalisation wrappers, *)
@@ -322,6 +474,7 @@ SignRelease(n) ==
          /\ rel' = [rel EXCEPT ![e] =
                        Append(@, [kind |-> "release", by |-> n])]
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, rnet>>
+    /\ UNCHANGED varsC
 
 (* RULE 5+, the CARRIED release (L1; dead with CarriedRelease = FALSE).
    An honest party that has SEEN a release on the tally where it is
@@ -349,6 +502,7 @@ CarryRelease(n) ==
                        Append(@, [kind |-> "release", by |-> n])]
          /\ rnet' = rnet \cup {[to |-> Receiver(e), rels |-> {e}]}
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld>>
+    /\ UNCHANGED varsC
 
 (* Token re-gossip ("W may SHOW the release to X"): a node re-offers
    everything it has seen to a peer that lacks some of it — Push's exact
@@ -365,6 +519,7 @@ PushReleaseL(n) ==
             /\ msg \notin rnet
             /\ rnet' = rnet \cup {msg}
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, rheld>>
+    /\ UNCHANGED varsC
 
 (* Token delivery, Deliver's shape: any in-flight token message, any
    order; a message to a down node waits forever (same as net).  Under
@@ -383,6 +538,99 @@ DeliverReleaseL ==
                          ~(m.rels \subseteq (SignedRelsL(m.to) \cup rheld'[m.to])) }
                 ELSE rest
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel>>
+    /\ UNCHANGED varsC
+
+(* RULE 6, the CONFIRMATION (L2; dead with ConfirmRace = "none").  The
+   PAYER signs once — and only once its OWN give-tally is orig-good with
+   no release attached (the enabling guard IS the licence; pinned by
+   ConfirmNeedsGoodChit, which is stable because orig is never removed).
+   Signing is local: nobody else sees the fact until a message reaches it
+   (PushConfL/DeliverConfL below). *)
+SignConfirm ==
+    /\ ConfirmRace # "none"
+    /\ ~conf
+    /\ Payer \in Honest
+    /\ Payer \notin down
+    /\ edge[PayerEdgeL] = "commit"
+    /\ ~HasReleaseL(PayerEdgeL)
+    /\ conf' = TRUE
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
+                   rel, rheld, rnet, cheld, cnet, lift2>>
+
+(* Confirmation re-gossip, Push's shape on a single fact: any holder
+   offers it to a peer that lacks it. *)
+PushConfL(n) ==
+    /\ ConfirmRace # "none"
+    /\ n \notin down
+    /\ SeenConfL(n)
+    /\ \E m \in Peers(n) :
+        /\ ~SeenConfL(m)
+        /\ m \notin cnet
+        /\ cnet' = cnet \cup {m}
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
+                   rel, rheld, rnet, conf, cheld, lift2>>
+
+(* Confirmation delivery, Deliver's shape: any in-flight message, any
+   order; a message to a down node waits forever. *)
+DeliverConfL ==
+    /\ ConfirmRace # "none"
+    /\ \E m \in cnet :
+        /\ m \notin down
+        /\ cheld' = [cheld EXCEPT ![m] = TRUE]
+        /\ cnet' = cnet \ {m}
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
+                   rel, rheld, rnet, conf, lift2>>
+
+(* THE L2a RESOLUTION: a party that has SEEN the confirmation re-asserts a
+   released-but-ratified tally where it is RECEIVER — the value the release
+   killed moves after all (RuleEffectL's reassert arm).  Receiver-signed:
+   the re-assertion claims the signer's own receipt back, licensed by the
+   held confirmation (never god's-eye — the licence reads SeenConfL).
+   edge = "commit" keeps every re-assertion ratification-backed
+   (ReassertOnCommitL): a released tally with no commit evidence stays
+   dead until the evidence lands (commit-wins Finalize/Refinalize stay
+   live, so "until" is real).  ~HasReassertL keeps the kind single. *)
+ReassertL(n) ==
+    /\ ConfirmRace = "L2a"
+    /\ n \in Honest
+    /\ n \notin down
+    /\ SeenConfL(n)
+    /\ \E e \in TallyEdges :
+         /\ n = Receiver(e)
+         /\ edge[e] = "commit"
+         /\ HasReleaseL(e)
+         /\ ~HasReassertL(e)
+         /\ rel' = [rel EXCEPT ![e] =
+                       Append(@, [kind |-> "reassert", by |-> n])]
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, rnet>>
+    /\ UNCHANGED varsC
+
+(* The abstract second lift (H1; SilenceOverlift.Promise2/Commit2 adapted):
+   the giver of e extends NEW credit on the same tally, under honest
+   capacity discipline — only while the primary lift's live exposure
+   leaves room under BoundL, i.e. only once a release (or void) freed the
+   reservation.  No per-party cap here: the cap study is Silence's
+   (§ 13.48953); this layer asks only whether the L2a re-assertion can
+   stack past BoundL, and by how much. *)
+Promise2L(n) ==
+    /\ AllowLift2L
+    /\ n \in Honest
+    /\ n \notin down
+    /\ \E e \in TallyEdges :
+         /\ n = Giver(e)
+         /\ lift2[e] = "none"
+         /\ Exposure1L(e) < BoundL
+         /\ lift2' = [lift2 EXCEPT ![e] = "pending"]
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
+                   rel, rheld, rnet, conf, cheld, cnet>>
+
+Commit2L ==
+    /\ AllowLift2L
+    /\ \E e \in TallyEdges :
+         /\ lift2[e] = "pending"
+         /\ lift2' = [lift2 EXCEPT ![e] = "commit"]
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
+                   rel, rheld, rnet, conf, cheld, cnet>>
 
 (* The edges this finalisation turns to commit get their "orig" entry IFF no
    release is present — a commit landing on a released tally appends nothing
@@ -401,43 +649,72 @@ FinalizeL(n) ==
     /\ UNCHANGED recov
     /\ rel' = RelAfterCommit(n)
     /\ UNCHANGED <<rheld, rnet>>
+    /\ UNCHANGED varsC
 
 RefinalizeL(n) ==
     /\ Refinalize(n)
     /\ UNCHANGED recov
     /\ rel' = RelAfterCommit(n)
     /\ UNCHANGED <<rheld, rnet>>
+    /\ UNCHANGED varsC
 
 (* Recovery's equivocation-licensed attach, rel-pinned — kept as a disjunct
    for structural fidelity to RNext, and STRUCTURALLY DEAD in every L0
    config (RecoveryEnabled = FALSE; RecovInertL pins it).  See the header
    NOTE on the undecided cross-licence ranking before ever arming it. *)
 AttachRecoveryL(n)    == AttachRecovery(n)    /\ UNCHANGED <<rel, rheld, rnet>>
+                                              /\ UNCHANGED varsC
 
-(* Every other inherited action pins rel AND the L1 token layer (the
-   add-a-variable trap: one missing conjunct and TLC flips rel/rheld/rnet
-   freely, silently voiding every property; scratch-LocalPinned.cfg and
-   scratch-LocalCarryPinned.cfg are the regressions).  The R-suffix
-   forms already pin recov. *)
-PromiseL(p)           == PromiseR(p)           /\ UNCHANGED <<rel, rheld, rnet>>
+(* Every other inherited action pins rel, the L1 token layer AND the L2
+   block varsC (the add-a-variable trap: one missing conjunct and TLC
+   flips the new variables freely, silently voiding every property;
+   scratch-LocalPinned.cfg, scratch-LocalCarryPinned.cfg and
+   scratch-LocalConfirmPinned.cfg are the regressions).  The R-suffix
+   forms already pin recov.  PromiseL alone gains a conjunct: the honest
+   capacity discipline (an honest party never promises past BoundL
+   against what it can see — SilenceOverlift.PromiseO's guard; with
+   lift2 frozen all-"none" it is identically TRUE, so every pre-L2
+   config is untouched).  Without it the overlift would be witnessable
+   by plain honest over-promising, which is not the finding. *)
+PromiseL(p) ==
+    /\ PromiseR(p)
+    /\ \A e \in TallyEdges : p = Giver(e) => Exposure2L(e) < BoundL
+    /\ UNCHANGED <<rel, rheld, rnet>>
+    /\ UNCHANGED varsC
 HonestRefuseL(p)      == HonestRefuseR(p)      /\ UNCHANGED <<rel, rheld, rnet>>
+                                               /\ UNCHANGED varsC
 VoteL(v)              == VoteR(v)              /\ UNCHANGED <<rel, rheld, rnet>>
+                                               /\ UNCHANGED varsC
 DeadlineVoteL(v)      == DeadlineVoteR(v)      /\ UNCHANGED <<rel, rheld, rnet>>
+                                               /\ UNCHANGED varsC
 RefuseVoteL(v)        == RefuseVoteR(v)        /\ UNCHANGED <<rel, rheld, rnet>>
+                                               /\ UNCHANGED varsC
 ByzEquivocateL(b)     == ByzEquivocateR(b)     /\ UNCHANGED <<rel, rheld, rnet>>
+                                               /\ UNCHANGED varsC
 ByzVoteEquivocateL(b) == ByzVoteEquivocateR(b) /\ UNCHANGED <<rel, rheld, rnet>>
+                                               /\ UNCHANGED varsC
 PushL(n)              == PushR(n)              /\ UNCHANGED <<rel, rheld, rnet>>
+                                               /\ UNCHANGED varsC
 RefinalizeVoidL(n)    == RefinalizeVoidR(n)    /\ UNCHANGED <<rel, rheld, rnet>>
+                                               /\ UNCHANGED varsC
 CrashL(n)             == CrashR(n)             /\ UNCHANGED <<rel, rheld, rnet>>
+                                               /\ UNCHANGED varsC
 DeliverL              == DeliverR              /\ UNCHANGED <<rel, rheld, rnet>>
+                                               /\ UNCHANGED varsC
 DropL                 == DropR                 /\ UNCHANGED <<rel, rheld, rnet>>
+                                               /\ UNCHANGED varsC
 TickL                 == TickR                 /\ UNCHANGED <<rel, rheld, rnet>>
+                                               /\ UNCHANGED varsC
 
 LInit ==
     /\ RInit
     /\ rel = [e \in TallyEdges |-> <<>>]
     /\ rheld = [n \in Nodes |-> {}]
     /\ rnet = {}
+    /\ conf = FALSE
+    /\ cheld = [n \in Nodes |-> FALSE]
+    /\ cnet = {}
+    /\ lift2 = [e \in TallyEdges |-> "none"]
 
 LNext ==
     \/ \E p \in Participants : PromiseL(p) \/ HonestRefuseL(p)
@@ -447,8 +724,12 @@ LNext ==
            PushL(n) \/ FinalizeL(n) \/ RefinalizeL(n) \/ RefinalizeVoidL(n)
            \/ CrashL(n) \/ AttachRecoveryL(n) \/ SignRelease(n)
            \/ CarryRelease(n) \/ PushReleaseL(n)
+           \/ PushConfL(n) \/ ReassertL(n) \/ Promise2L(n)
+    \/ SignConfirm
+    \/ Commit2L
     \/ DeliverL
     \/ DeliverReleaseL
+    \/ DeliverConfL
     \/ DropL
     \/ TickL
 
@@ -742,5 +1023,218 @@ ProbeNoLateCommitRevivesL ==
    ranking zeroes it. *)
 ProbeNoReverseCarryL ==
     ~(\E e \in TallyEdges : HasOrigL(e) /\ HasReleaseL(e))
+
+--------------------------------------------------------------------------------
+(* L2 (confirmation) properties — checked only by LocalConfirm* configs;    *)
+(* with ConfirmRace = "none" the layer is frozen (ConfInertL).              *)
+--------------------------------------------------------------------------------
+
+(* The L0/L1 regression pin: with the L2 switches off, the confirmation
+   and capacity layers never move (checked positively in the "none" twin
+   and pinned re-runs). *)
+ConfInertL ==
+    /\ ~conf
+    /\ cnet = {}
+    /\ \A n \in Nodes : ~cheld[n]
+    /\ \A e \in TallyEdges : lift2[e] = "none"
+
+(* TypeInvariantL with the rel bound grown to 3 (orig + release + reassert
+   can share a committed-then-carried-reversed-then-reasserted tally under
+   L2a) and the four L2 variables typed.  L0/L1 configs keep the tight
+   TypeInvariantL. *)
+TypeInvariantL2 ==
+    /\ TypeInvariantR
+    /\ DOMAIN rel = TallyEdges
+    /\ \A e \in TallyEdges :
+          /\ Len(rel[e]) <= 3
+          /\ \A i \in DOMAIN rel[e] : rel[e][i] \in ChitL
+    /\ rheld \in [Nodes -> SUBSET TallyEdges]
+    /\ \A m \in rnet :
+          /\ m \in [to: Nodes, rels: SUBSET TallyEdges]
+          /\ m.rels # {}
+    /\ conf \in BOOLEAN
+    /\ cheld \in [Nodes -> BOOLEAN]
+    /\ cnet \subseteq Nodes
+    /\ lift2 \in [TallyEdges -> {"none", "pending", "commit"}]
+
+(* RULE 6's licence, pinned: the confirmation only ever attests a payer
+   tally that really turned good.  Stable: at sign time the payer's edge
+   was committed with no release attached, so its orig entry exists
+   (releases are append-only — none now means none at the flip), and orig
+   is never removed. *)
+ConfirmNeedsGoodChit == conf => HasOrigL(PayerEdgeL)
+
+(* No counterfeit confirmation: nothing is delivered or in flight unless
+   the signature exists (the TokenGenuineL analogue). *)
+ConfGenuineL == ((\E n \in Nodes : cheld[n]) \/ cnet # {}) => conf
+
+(* The confirmation is monotone — signed once, never unsigned (the
+   append-only analogue for a one-bit fact). *)
+ConfStableL == [][conf => conf']_varsL
+
+(* Every re-assertion is confirmation-licensed, receiver-signed, and
+   ratification-backed (guards of ReassertL, checked rather than assumed —
+   together they say the third kind is exactly the L2a resolution chit,
+   nothing else). *)
+ReassertNeedsConfirmL == (\E e \in TallyEdges : HasReassertL(e)) => conf
+
+ReassertByReceiverL ==
+    \A e \in TallyEdges :
+        \A i \in ReassertIdxsL(e) : rel[e][i].by = Receiver(e)
+
+ReassertOnCommitL ==
+    \A e \in TallyEdges :
+        HasReassertL(e) => (edge[e] = "commit" /\ HasReleaseL(e))
+
+(* The L2a ranking, stated in full where the value is computed: a release
+   still kills an UNconfirmed commit (ReleaseFreesGiverL's successor —
+   that invariant itself holds only while no reassert exists), and only a
+   re-assertion revives it. *)
+ReleasedDeadUnlessReassertL ==
+    \A e \in TallyEdges :
+        (HasReleaseL(e) /\ ~HasReassertL(e)) => ~RuleEffectL(e)
+
+(* THE CONVERGENCE LAW under L2a (ConvergesL's successor): per-edge value
+   is a function of (edge status, release presence, reassert presence)
+   ALONE — the order the evidence landed in is irrelevant, so the L2a/L2b
+   verdict given the final held sets is order-independent (the ticket's
+   ordering pin; the append-only ledger is what carries it). *)
+ConvergesL2 ==
+    \A e \in TallyEdges :
+        RuleEffectL(e) <=>
+            (edge[e] = "commit" /\ (~HasReleaseL(e) \/ HasReassertL(e)))
+
+(* THE POLYLINE SHIELD: a confirmed payer chit is never released after the
+   fact.  Two-party releases need an unratified edge; a carried release on
+   PayerEdgeL needs the PAYER itself to carry, and a polyline payer has no
+   receive-tally to be licensed by (ordered licence).  Polyline-only: on a
+   cycle the originator receives on the wrap edge and CAN carry onto its
+   own confirmed give — scratch-LocalConfirmWrapRelease is the deliberate
+   violation. *)
+ConfirmedChitStandsL == conf => ~HasReleaseL(PayerEdgeL)
+
+(* THE L2a HEADLINE — the confirmation heals the route at rest: once every
+   tally is dealt with (AllDealtL) and the re-assertion wave has fully run
+   (every released tally re-ratified AND re-asserted), everyone — payee
+   included, no exemption — sits at EXACTLY its committed intention.
+   The strong antecedent is the resting conditioner (mid-gossip and
+   mid-reassert states are excluded the way CarryRestL excludes mid-wave);
+   its reachability is ProbeNoConfirmHealedRestL's violation. *)
+ReassertRestA ==
+    \A e \in TallyEdges :
+        HasReleaseL(e) => (edge[e] = "commit" /\ HasReassertL(e))
+
+ConfirmedEvenA ==
+    (conf /\ AllDealtL /\ ReassertRestA) =>
+        \A n \in Honest : BalL(n) = Intended(n)
+
+(* The no-confirmation restriction of the L1 rest laws: with conf unsigned
+   no reassert can exist (ReassertNeedsConfirmL), so L1's containment and
+   ring-evenness hold verbatim on that half of the state space.  (The
+   unrestricted CarriedContainmentL/RingCarriedEvenL break under L2a only
+   on MID-REASSERT states — a reasserted give beside a not-yet-reasserted
+   receive — which ReassertRestA above settles.) *)
+CarriedContainmentNoConfL ==
+    (AllDealtL /\ CarryRestL /\ ~conf) =>
+        \A n \in Honest :
+            (n \notin down /\ n # Payee) => BalL(n) >= Intended(n)
+
+RingCarriedNoConfEvenL ==
+    (AllDealtL /\ CarryRestL /\ ~conf) => \A n \in Honest : BalL(n) = 0
+
+(* SAFE-TO-SHIP's L2b ground: the clean ending is PERMANENT.  Once every
+   tally is committed with no release anywhere, no release can ever appear
+   (a first release must be two-party and SignRelease needs an unratified
+   edge; a carry needs an existing release) — so god's-eye
+   AllCommittedCleanL is a sufficient ship condition under BOTH variants.
+   The L2b finding is that nothing the PAYEE can hold implies it. *)
+CleanStaysCleanL == [][AllCommittedCleanL => AllCommittedCleanL']_varsL
+
+(* The capacity layer's pins (configs with AllowLift2L): lift2 only moves
+   forward, and the only road past BoundL is a re-assertion stacked on a
+   reused slot (both promise arms were signed within BoundL against the
+   then-visible exposure — the honest-discipline claim, SilenceOverlift's
+   OverliftShapeO). *)
+Lift2MonotoneL ==
+    [][\A e \in TallyEdges :
+          /\ lift2[e] = "commit"  => lift2'[e] = "commit"
+          /\ lift2[e] = "pending" => lift2'[e] \in {"pending", "commit"}]_varsL
+
+OverliftShapeL ==
+    \A e \in TallyEdges :
+        ReservedL(e) > BoundL => (HasReassertL(e) /\ lift2[e] # "none")
+
+(* L2 vacuity probes (deliberately FALSE where so marked, scratch cfgs,
+   -simulate; each violation is a reachability witness). *)
+
+(* No second lift ever starts — POSITIVE in every config with AllowLift2L
+   off (the lift2 add-a-variable pin); not used as a probe here (lift2 is
+   armed only where the overlift question is asked). *)
+ProbeNoLift2L == \A e \in TallyEdges : lift2[e] = "none"
+
+(* A confirmation really signs AND propagates (reaches somebody beyond its
+   signer). *)
+ProbeNoConfirmL == ~(\E n \in Nodes \ {Payer} : cheld[n])
+
+(* The clean confirmed ending is reachable: everything committed, no
+   release anywhere, and the payee holds the confirmation — the state the
+   payee ships in, and ConfirmedEvenA's clean face. *)
+ProbeNoConfirmPaidL == ~(AllCommittedCleanL /\ SeenConfL(Payee))
+
+(* A released chit really re-asserts (L2a; NoReassertL's deliberate
+   violation — the Silence ProbeNoReassert shape). *)
+ProbeNoReassertL == NoReassertL
+
+(* The healed rest is reachable WITH a genuine re-assertion in it —
+   ConfirmedEvenA's non-vacuity (its antecedent met other than by the
+   clean ending). *)
+ProbeNoConfirmHealedRestL ==
+    ~(/\ conf
+      /\ AllDealtL
+      /\ ReassertRestA
+      /\ \E e \in TallyEdges : HasReassertL(e))
+
+(* The shipped payee's own reversed chit comes back by its own hand (L2a):
+   payee holds the confirmation and its receive-tally carries a reassert. *)
+ProbeNoPayeeHealA ==
+    ~(SeenConfL(Payee) /\ HasReassertL(PayeeEdgeL))
+
+(* THE OVERLIFT (L2a + lift2): an honest giver past its per-partner limit.
+   Deliberately FALSE in scratch-LocalOverliftProbe (the witness trace
+   carries the worst in-model excess, BoundL + 1); POSITIVE (holds) in the
+   L2b config with lift2 armed — L2b never overlifts. *)
+ProbeNoOverliftL == \A e \in TallyEdges : ReservedL(e) <= BoundL
+
+(* THE SHIP LOSS (L2b): the payee relied on the confirmation and its
+   receive-tally was reversed anyway — currently released with no reassert
+   (under L2b: forever; under L2a the same state is reachable pre-heal,
+   which is the variants' shared race, not the loss). *)
+ProbeNoShipLossL ==
+    ~(/\ SeenConfL(Payee)
+      /\ HasReleaseL(PayeeEdgeL)
+      /\ ~HasReassertL(PayeeEdgeL))
+
+(* THE NOT-A-GLOBAL-PROOF COEXISTENCE (both variants): the payer's
+   confirmation stands while a released, un-reasserted chit sits elsewhere
+   on the route — the originator's good chit proves nothing about the
+   others.  Deliberately FALSE; the violation is the ticket's witness. *)
+ConfirmIsNotGlobalProof ==
+    ~(/\ conf
+      /\ \E e \in TallyEdges : HasReleaseL(e) /\ ~HasReassertL(e))
+
+(* A party relies on the confirmation while NOT holding the commit
+   evidence it attests: the two facts travel independently. *)
+ProbeNoBlindConfirmL ==
+    ~(\E n \in Nodes \ {Payer} :
+        SeenConfL(n) /\ Classify(held[n]) # "commit")
+
+(* The confirmation is signed and LOST: the payer crashed before any push,
+   so no live party can ever learn it (PushConfL needs a holder; the only
+   holder is down) — the payee never ships: stuck, not short. *)
+ProbeNoConfLostL ==
+    ~(/\ conf
+      /\ Payer \in down
+      /\ cnet = {}
+      /\ \A n \in Nodes : ~cheld[n])
 
 ================================================================================
