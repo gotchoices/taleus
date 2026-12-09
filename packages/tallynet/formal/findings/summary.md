@@ -102,10 +102,11 @@ verdict. Verdict column: *held* / *failed* / *bounded* (holds within a stated si
 
 | id | Meaning | Verdict | Evidence |
 |---|---|---|---|
-| A19/A20 | No design withstands every collusion; aim to make bad behaviour evident, documentable, consequential, painful, rare; and **attributable**. | held as framing | Every split the model finds is **attributable** — the splitting node holds both of the cheat's conflicting signatures (`CorrectedVoteEquiv`, `ContainN5Equiv`, argued from the trace, not checked as a property). The recovery/silence/local studies land the *consequence* on the cheat at the chit layer in every single-cheat case. |
+| A19/A20 | No design withstands every collusion (A19); the design aims to make bad behaviour evident, documentable, consequential, painful, and rare (A20). | held as framing | Every split the model finds is **attributable** — the splitting node holds both of the cheat's conflicting signatures (`CorrectedVoteEquiv`, `ContainN5Equiv`, argued from the trace, not checked as a property). The recovery/silence/local studies land the *consequence* on the cheat at the chit layer in every single-cheat case. |
 | A21 | Harm is repairable. | bounded (chit layer) | The recovery wave reverses a proven cheat's value back onto the cheat (`RecoveryVoteEquiv` and the position sweep, bounded + simulation); the independent audit's stronger test `NeverStuckShort` holds on 4–5 nodes (complete) but surfaces three repair preconditions — see **Code vs lift-model** and R27. |
 
-A20's "make bad behaviour evident/attributable" is the lens for **Four questions per failure** below.
+A20's "evident, documentable" aim — read here through **attributability** (can the cheat be pinned to its own
+signatures?) — is the lens for **Four questions per failure** below.
 
 ### Refusal and promise (R5, R18, R20, R21, R22, R23)
 
