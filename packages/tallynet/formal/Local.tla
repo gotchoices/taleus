@@ -408,6 +408,20 @@ BalCP(n) == SumContribCP(n, { e \in TallyEdges : n \in e })
 
 PromisedGiverL(e) == Sig(Giver(e), "P") \in held[Giver(e)]
 
+(* The primary lift's exposure on e against its giver: 1 while the chit is
+   live (orig-good / re-asserted, or pending-promised-unreleased), else 0.
+   NOTE: a VOID edge reads 0 here although commit-wins void is PROVISIONAL —
+   Refinalize can flip void->commit, which appends an orig (RelAfterCommit)
+   and re-takes the unit with NO reassert chit involved.  So if lift2 were
+   promised against a void edge (Exposure1L = 0, Promise2L enabled) and that
+   edge later re-committed, ReservedL would reach BoundL + 1 WITHOUT a
+   reassert, breaking OverliftShapeL's "only road past BoundL is a reassert"
+   shape (the magnitude ceiling ReservedL <= BoundL + 1 survives regardless).
+   Unreachable in the armed configs (RaceA/RaceB): the sole honest voter
+   signs one vote face ever, so held never classifies commit after a real
+   void and Refinalize never fires — the SilenceOverlift.Exposure1O NOTE,
+   verbatim.  A byzantine-voter / multi-voter / voidwins capacity study that
+   arms lift2 must re-examine this branch before trusting OverliftShapeL. *)
 Exposure1L(e) ==
     IF RuleEffectL(e) THEN 1
     ELSE IF edge[e] = "void" THEN 0
