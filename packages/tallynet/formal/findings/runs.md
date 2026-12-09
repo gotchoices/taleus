@@ -1,0 +1,366 @@
+# Run index
+
+One row per TLC configuration in this folder: what it checks, how it came out, and the findings file that
+explains it. "complete" = every reachable state explored; "bounded" = a breadth-first search stopped at a depth or
+time limit; "simulation" = random runs. Neither of the last two is a proof. "witness found" = a probe that exists
+to show something can happen, and it did. `(no .cfg)` = named in the findings but not kept in the tree.
+
+Configs that later studies re-ran as regression checks are listed once, under the study that introduced them.
+
+## [refusal-rule](refusal-rule.md)
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `SettlementRefusalSplit` | Current rule, promise double-signer: does any honest pair split? | fails — expected (Atomicity, depth 14) | bounded | [recovery](recovery.md) |
+| `CurrentHonestRefuse` | Current rule plus honest refusal: what trips? | fails — expected (VoidSafety depth 4; Atomicity depth 14) | bounded |  |
+| `CorrectedRefusalSplit` | Corrected rule on the splitting case: no split, no vote-less void | holds | complete | [voting-rules](voting-rules.md), [commit-wins](commit-wins.md) |
+| `CorrectedHonestRefuse` | Corrected rule plus honest refusal, promise double-signer | holds (exhaustive run deferred) | bounded |  |
+| `CorrectedSoleReferee` | Corrected rule, one off-route referee is the only voter | holds | bounded | [voting-rules](voting-rules.md) |
+| `CorrectedMixedVoters` | Corrected rule, one participant plus one referee vote; 1–1 stalls | holds | bounded | [voting-rules](voting-rules.md) |
+| `CorrectedThreeReferees` | Corrected rule, three referee voters, symmetry reduction | holds | bounded |  |
+| `(CorrectedThreeReferees, no-symmetry variant)` | Same model without SYMMETRY, to compare verdict and state counts | (no .cfg) | bounded |  |
+| `CorrectedN4` | Corrected rule on four-party ring, four voters | holds | bounded | [voting-rules](voting-rules.md) |
+| `CorrectedCrash` | Corrected rule, B may crash anytime, deadline voting live | holds | bounded |  |
+| `CorrectedLoss` | Corrected rule, any message may drop, deadline voting live | holds | bounded |  |
+| `(scratch: CorrectedLoss with Byzantine = {C})` | Message loss plus promise double-signer never flips a settled decision | (no .cfg) | simulation |  |
+| `(scratch Probe* cfgs for the six sweep configs)` | Commit, void, stall, crash states really reachable (vacuity checks) | (no .cfg) | simulation |  |
+
+## [voting-rules](voting-rules.md)
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `CorrectedVoteEquiv` | Strict majority 2-of-3, one voter double-signs its vote: split? | fails — expected (Atomicity) | simulation | [commit-wins](commit-wins.md), [recovery](recovery.md) |
+| `CorrectedAsymmetric` | Commit needs 3 of 3, void 2 of 3, one vote double-signer | holds; stalemate witness found | bounded + simulation |  |
+| `CorrectedSubMajority` | 2-of-4 for each side, no vote double-signing: split? | fails — expected (Atomicity, EdgeAtomicity) | simulation |  |
+| `CorrectedSoleRefereeEquiv` | Lone referee voter double-signs its vote: split? | fails — expected (Atomicity, EdgeAtomicity) | simulation |  |
+| `(scratch probes on CorrectedAsymmetric)` | Commit, void and stalemate states reachable | (no .cfg) | simulation |  |
+| `(scratch all-honest 3/2 variant, Voters = {A,B,R})` | Stalemate with every voter honest | (no .cfg) | simulation |  |
+
+## [containment](containment.md)
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `ContainN5Promise` | Five-ring, promise double-signer: harm stays with C and its partners | holds | bounded |  |
+| `ContainN5Equiv` | Five-ring, one vote double-signer, 3/3: split reaches remote parties? | fails — expected (Atomicity, Containment, EdgeContainment) | simulation | [commit-wins](commit-wins.md), [recovery](recovery.md) |
+| `ContainN5Tolerant` | Five-ring, one vote double-signer, hardened 4/3: containment restored? | holds; stalemate witness found | bounded |  |
+| `(scratch ContainN5Equiv, Containment only)` | Remote party A settles opposite to C's partner | (no .cfg) | simulation |  |
+| `(scratch ContainN5Equiv, EdgeContainment only)` | Remote tally E–A settles both ways | (no .cfg) | simulation |  |
+| `(scratch ProbeRemoteCommit / ProbeRemoteVoid, all three configs)` | Remote parties A and E really settle commit and void | (no .cfg) | simulation |  |
+| `(scratch ProbeStalemate on ContainN5Tolerant)` | Honest stalemate reachable under hardened rule | (no .cfg) | simulation |  |
+
+## [liveness](liveness.md)
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `LiveResolve` | Three-ring, all honest, 2-of-3, no deadline: everyone eventually settles | holds | complete | [commit-wins](commit-wins.md) |
+| `LiveResolveRace` | Two-ring, all honest, 2-commit/1-void, live deadline race: everyone settles | holds | complete |  |
+| `LiveBreakSilent` | Two-ring, unanimity, B silent voter: lift stuck forever (witness) | fails — expected (Resolves) | complete |  |
+| `LiveStalemate` | Two-ring, all honest, unanimity, live deadline: honest stalemate forever (witness) | fails — expected (Resolves) | complete |  |
+| `(scratch ProbeNoAllCommit on LiveResolve)` | All-commit outcome really reached | (no .cfg) | not stated |  |
+| `(probes ProbeNoVoteSplit / ProbeNoCommit / ProbeNoVoid on LiveResolveRace)` | Votes really split; commit and void both settle | (no .cfg) | not stated |  |
+
+## [delivery](delivery.md)
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `DeliverSilentNoHelp` | No help: silent `C` strands remote `D`, who stays pending; no split | holds | complete |  |
+| `DeliverSilentReferee` | Stranded `D` can pull the outcome from a referee; no split | holds | bounded + simulation |  |
+| `DeliverSilentContact` | Stranded `D` can pull the outcome from a contact point; no split | holds | bounded + simulation |  |
+
+## [linear-lifts](linear-lifts.md)
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `LinearBasic` | Payment route, double-signing payee, corrected rule: no split, six invariants | holds | bounded + simulation |  |
+| `LinearSilent` | Silent relay strands payer, who stays pending; no split | holds | complete |  |
+
+## [trusted-referees](trusted-referees.md)
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `RefereeTwoByz` | One honest referee, two double-signing participants, loss, live deadline: no split | holds | bounded + simulation |  |
+| `RefereeTwoByzN4` | One honest referee, two honest of four participants never split | holds | bounded + simulation |  |
+| `LinearReferee` | One honest referee on a payment route, double-signing payee: no split | holds | bounded + simulation |  |
+| `LiveReferee` | One honest referee, all honest: lift always finishes (commit) | holds | complete |  |
+| `LiveRefereeNoPromise` | Non-promising participant: honest one always finishes to void on referee's deadline vote | holds | complete |  |
+| `RefereeSilent` | Referee silent before voting stalls all forever; after voting, relay reaches all | holds | complete |  |
+| `TwoRefUnanimity` | Two referees (2,2), honest refusal race: no split, 1–1 stall reachable | holds | bounded + simulation |  |
+| `TwoRefWeakDeadline` | Two honest referees (1,1): deadline race splits honest participants | fails — expected | simulation |  |
+| `TwoRefAsymEquiv` | Two referees (2,1), one double-signs its vote: participants split | fails — expected | simulation |  |
+
+## [commit-wins](commit-wins.md)
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `CommitWinsConverge` | 2-party honest deadline race heals to commit; commit never reverses | holds | complete | [recovery](recovery.md) |
+| `CommitWinsVoteEquiv` | triangle, one double-signing voter: commit never reverses; late-reveal flip witnessed | holds (probes witness found) | bounded + simulation |  |
+| `CommitWinsContainN5` | 5-ring, one double-signing voter: commit never reverses; flip occurs | holds | bounded + simulation |  |
+| `VoidWinsConverge` | mirror rule: same race heals to void; void never reverses | holds | complete |  |
+| `CommitWinsCrashHeal` | 2-party, one crashed: living parties' disagreement always clears | holds | complete |  |
+| `CommitWinsHonestRefuse` | honest refusal blocks commit; voids have real vote behind them | holds | complete |  |
+| `CommitWinsN5Crash` | 5-ring, cheat plus one crash: commit stable; crashed party left short | holds (probes witness found) | bounded + simulation |  |
+| `CommitWinsTwoCuts` | 5-ring, two crashes strand honest segment C,D | holds (probes witness found) | bounded + simulation |  |
+| `CommitWinsTwoByzVoters` | dishonest voter majority forces either outcome, uniformly | holds (probes witness found) | bounded + simulation |  |
+| `CommitWinsSoleRefereeEquiv` | sole double-signing referee: its lone commit decides and heals split | holds (probes witness found) | bounded + simulation |  |
+| `CommitWinsMixedVoters` | no flip possible: no split, honest tie still stuck | holds | bounded + simulation |  |
+| `CommitWinsAsymmetric` | (3,2) no flip: no split; stalemate stays, equivocator stall heals | holds | bounded + simulation |  |
+| `CommitWinsStalemate` | honest unanimity race stalemate still never resolves | fails — expected | complete |  |
+| `CommitWinsBreakSilent` | silent voter under unanimity still never resolves | fails — expected | complete |  |
+| `CommitWinsLinear` | linear route relay: commit stable; relay's two tallies briefly disagree | holds (convergence argued) | bounded + simulation |  |
+
+## [recovery](recovery.md)
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `RecoveryVoteEquiv` | intermediary cheat: nobody honest short after wave; cheat bears −1 | holds | bounded + simulation |  |
+| `scratch-ProbeNoRecovery` | probe: a recovery chit attaches (RecoveryVoteEquiv) | witness found | simulation |  |
+| `scratch-ProbeNoWave` | probe: two tallies reversed, wave passed on (RecoveryVoteEquiv) | witness found | simulation |  |
+| `scratch-ProbeNoFullRecovery` | probe: full recovered state reached (RecoveryVoteEquiv) | witness found | simulation |  |
+| `scratch-RecoveryPinned` | recovery switched off: recovery chit never appears | holds | bounded + simulation |  |
+| `RecoveryPayer` | payer cheat: nothing reversible, payer pays what it owed | holds | bounded + simulation |  |
+| `RecoveryPayee` | payee cheat: full unwind, everyone even, payee forfeits | holds | bounded + simulation |  |
+| `scratch-RecoveryPayeeProbe` | probe: full unwind state reached | witness found | simulation |  |
+| `RecoveryCircular` | ring member cheat: arc reversed, no honest member short | holds | bounded + simulation |  |
+| `scratch-RecoveryCircularProbe` | probe: ring-member recovered state reached | witness found | simulation |  |
+| `RecoveryCircularOrig` | ring originator cheat: whole ring unwinds, all at 0 | holds | bounded + simulation |  |
+| `scratch-RecoveryCircularOrigProbe` | probe: all four ring tallies reversed | witness found | simulation |  |
+| `RecoveryContainN5` | 5-node ring: no honest party, remote included, left short | holds | simulation |  |
+| `scratch-RecoveryContainN5Probe` | probe: recovered state reached on 5-node ring | witness found | simulation |  |
+| `RecoveryTwoEquiv` | two cheats: payee-most bears; same final ledger either order | holds | bounded + simulation |  |
+| `scratch-RecoveryTwoFarProbe` | probe: farther cheat found first, first tally reversed | witness found | simulation |  |
+| `scratch-RecoveryTwoJumpProbe` | probe: boundary jumps payee-ward, old reversal kept | witness found | simulation |  |
+| `scratch-RecoveryTwoNearProbe` | probe: nearer cheat found first, full wave run | witness found | simulation |  |
+| `scratch-RecoveryTwoFullProbe` | probe: both cheats proven and wave fully run | witness found | simulation |  |
+| `RecoveryCollude` | payer+voter collusion nets no more than walk-away; honest B unharmed | holds | bounded + simulation |  |
+| `RecoveryColludeOff` | same collusion, recovery off: same coalition price | holds | bounded + simulation |  |
+| `scratch-RecoveryColludeOrderProbe` | probe: cheat reverses out of wave order | witness found | bounded |  |
+| `scratch-RecoveryColludeFullProbe` | probe: full collusion then recovery reached | witness found | simulation |  |
+| `RecoveryWithhold` | late reveal: cheat bears −1; remote payee never short | holds | bounded + simulation |  |
+| `scratch-RecoveryWithholdCommitProbe` | probe: lift looks committed, no honest party has proof | witness found | simulation |  |
+| `scratch-RecoveryWithholdRepairProbe` | probe: reversal lands after full commit | witness found | simulation |  |
+| `RecoveryDeadLift` | revived dead lift billed to cheat; value invariants (equiv-any) | holds | bounded + simulation |  |
+| `RecoveryDeadLiftSubmaj` | value invariants under equiv-submajority proof | holds | bounded + simulation |  |
+| `RecoveryDeadLiftVoidSet` | value invariants under void-set proof | holds | bounded + simulation |  |
+| `RecoveryDeadLiftMajority` | voided lift stays void at 3/3 counts | holds | bounded + simulation |  |
+| `scratch-RecoveryDeadLiftRevive` | voided lift stays void at 2/2 with one cheat | fails | simulation |  |
+| `scratch-RecoveryDeadLiftHonestRevive` | voided lift stays void at 2/2 with no cheat | fails | simulation |  |
+| `scratch-RecoveryDeadLiftFlipProbe` | probe: void-locked node about to re-lock commit | witness found | simulation |  |
+| `scratch-RecoveryDeadLiftRepairProbe` | probe: revived lift fully repaired | witness found | simulation |  |
+| `scratch-RecoveryDeadLiftStrandProbe` | equiv-submajority: proof withdrawn, wave stranded half-run | witness found | simulation |  |
+| `scratch-RecoveryDeadLiftMajorityDeadProbe` | probe: three honest no-commit votes reachable at 3/3 | witness found | simulation |  |
+| `RecoveryDoubleReverse` | double reversal and late commit change no balance | holds | bounded + simulation |  |
+| `scratch-RecoveryDoubleReverseTwoProbe` | probe: two holders reverse the same tally | witness found | simulation |  |
+| `scratch-RecoveryDoubleReverseLateOrigProbe` | probe: commit lands after reversal | witness found | simulation |  |
+| `scratch-RecoveryDoubleReverseParityProbe` | probe: "each reversal flips" semantics would diverge | witness found | simulation |  |
+| `scratch-RecoveryDoubleReverseLastWinsProbe` | probe: "newest chit wins" semantics would diverge | witness found | simulation |  |
+| `RecoveryReferee` | referee cheat: nominator bears −1, all others whole | holds | bounded + simulation |  |
+| `scratch-RecoveryRefereeShort` | referee cheat: no honest party short after recovery | fails — expected | simulation |  |
+| `scratch-RecoveryRefereeProbe` | probe: referee recovered state reached | witness found | simulation |  |
+| `scratch-RecoverySoundUndo` | equiv-any: one double vote licenses undoing an honestly-committed lift | witness found | simulation |  |
+
+## [payee-decides](payee-decides.md)
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `PayeeHonestCommit` | honest sole payee: no split, no no-commit vote, clock never fires | holds | bounded + simulation |  |
+| `scratch-PayeeHonestCommitProbe` | probe: a commit really locks | witness found | bounded |  |
+| `LivePayeeResolve` | 3-party: honest payee drives everyone to commit | holds | complete |  |
+| `PayeeHonestRefuse` | refusal stalls, never splits; payee may void | holds | bounded + simulation |  |
+| `scratch-PayeeHonestRefuseProbe` | probe: refusal branch really settles void | witness found | bounded |  |
+| `PayeeEquiv` | double-signing payee: full unwind, payee forfeits, no honest short | holds | bounded + simulation |  |
+| `scratch-PayeeEquivProbe` | probe: full-unwind state really reached | witness found | simulation |  |
+| `PayeeSilent` | silent payee: nothing ever locks | holds | bounded + simulation |  |
+| `LivePayeeSilent` | 3-party: silent payee, lift never resolves | fails — expected | complete |  |
+| `PayeeReferee` | honest timekeeper: receipt pays all, expired unwinds, only payee loses | holds | bounded + simulation | [silence](silence.md) |
+| `scratch-PayeeRefereeReceiptProbe` | probe: a receipt really gets signed | witness found | bounded |  |
+| `scratch-PayeeRefereeExpiredProbe` | probe: an expired really gets signed | witness found | bounded |  |
+| `scratch-PayeeRefereeReversalProbe` | probe: a reversal via expired really happens | witness found | bounded |  |
+| `scratch-PayeeRefereeFullUnwindProbe` | probe: full expired unwind reached | witness found | simulation |  |
+| `scratch-PayeeRefereeReceiptPaidProbe` | probe: receipt branch fully-paid end state reached | witness found | simulation |  |
+| `scratch-PayeeRefereePinned` | regression: base actions leave reversal and referee state untouched | holds | bounded | [silence](silence.md) |
+| `PayeeRefereeAbuse` | bogus expired: harm stays with payee, others untouched | holds | bounded + simulation | [silence](silence.md) |
+| `scratch-PayeeRefereeAttackProbe` | bogus expired strips payee of committed payment | fails — expected | simulation |  |
+| `scratch-PayeeRefereeEarlyForfeitProbe` | same attack before deadline, unreachable by honest referee | fails — expected | simulation |  |
+| `PayeeRefereeBoth` | referee signs receipt and expired at once: no reversal licensed | holds | bounded + simulation | [silence](silence.md) |
+| `scratch-PayeeRefereeBothProbe` | probe: both-signed state reachable | witness found | bounded |  |
+| `scratch-PayeeRefereeBothPaidProbe` | probe: double-signed lift still pays everyone | witness found | simulation |  |
+| `PayeeRefereeColludePayer` | referee+payer collusion ends at walk-away balances | holds | bounded + simulation | [silence](silence.md) |
+| `PayeeRefereeSilent` | byzantine-silent referee: no signatures, no value lost | holds | bounded + simulation | [silence](silence.md) |
+| `scratch-PayeeRefereeBothOrder` | expired then receipt: late receipt undoes no reversal | holds | bounded | [silence](silence.md) |
+| `scratch-PayeeRefereeLateReceiptProbe` | probe: receipt lands on part-reversed route | witness found | bounded |  |
+| `scratch-PayeeRefereeFrozenShortProbe` | frozen wave leaves honest relay short for good | fails | simulation |  |
+| `LivePayeeRefereeSilent` | 3-party: silent referee, lift still resolves | no violation in partial run; complete run deferred | bounded |  |
+
+## [silence](silence.md)
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `SilenceConverge` | timeout/late-commit order never changes tally values; payee-decides | holds | bounded |  |
+| `SilenceConvergeMajority` | same convergence checks under strict majority | holds | bounded |  |
+| `scratch-SilenceTimeoutProbe` | giver can time out with nobody else acting (progress witness) | witness found | bounded |  |
+| `scratch-SilenceWaveProbe` | timeout wave moves a hop with only the two givers acting | witness found | bounded |  |
+| `scratch-SilenceReassertProbe` | late commit lands on a timed-out tally, value moves | witness found | bounded |  |
+| `scratch-SilenceRankingProbe` | "timeout wins" would give a different value: ranking matters | witness found | simulation |  |
+| `scratch-SilenceMajorityReassertProbe` | re-assert reachable under strict majority (non-vacuity) | witness found | simulation |  |
+| `scratch-SilencePinned` | regression: added ledger leaves base actions unchanged | holds | bounded |  |
+| `SilenceStrand` | one permanent silence: one partner short one unit, transiently | holds | bounded |  |
+| `SilenceStrandMajority` | one permanent silence, strict majority: same who-is-short shape | holds | bounded |  |
+| `SilenceTwoCuts` | two silences: enclosed party short ≤1 unit, harm contained | holds | bounded |  |
+| `SilenceTwoCutsMajority` | two silences, strict majority: same who-is-short shape | holds | bounded |  |
+| `scratch-SilenceStrandShapeProbe` | stranded one-unit shape is reachable | witness found | simulation |  |
+| `scratch-SilenceStrandHealProbe` | short partner ratifies shared tally itself while silence is down | witness found | simulation |  |
+| `scratch-SilenceStrandReassertProbe` | timed-out tally re-asserts after its giver is gone for good | witness found | simulation |  |
+| `scratch-SilenceStrandMajorityProbe` | stranded shape reachable under strict majority | witness found | simulation |  |
+| `scratch-SilenceTwoCutsWitness` | enclosed honest party short one unit permanently | fails — expected | simulation |  |
+| `scratch-SilenceTwoCutsMajorityWitness` | same permanent short under strict majority | fails — expected | simulation |  |
+| `SilenceOverlift` | only re-assert on reused room exceeds Bound; max Bound+1 | holds | bounded |  |
+| `scratch-SilenceOverliftWitness` | withhold-then-reveal pushes honest giver past its credit limit | fails — expected | simulation |  |
+| `SilenceOverliftCap` | Cap 1 stops overlift; reused room and returnable chit never coexist | holds | bounded |  |
+| `scratch-SilenceOverliftCapLift2` | second lift still reachable under the cap (non-vacuity) | witness found | simulation |  |
+| `SilenceOverliftCutoff` | armed re-assertion cut-off: refusal is permanent, holding set carries | holds | bounded |  |
+| `scratch-SilenceOverliftCutoffStraddle` | cut-off leaves honest party short with full commit proof | fails — expected | simulation |  |
+| `scratch-SilenceOverliftPinned` | regression: added second lift leaves base actions unchanged | holds | bounded |  |
+| `PayeeRefereeFrozenFix` | double-sign pair lets honest parties finish frozen unwind; coalition nets 0 | holds | bounded |  |
+| `scratch-PayeeRefereeWaveCompletionProbe` | fix finishes a frozen wave under a standing receipt | witness found | bounded |  |
+| `scratch-PayeeRefereeFrozenFixShortProbe` | frozen-short state reachable with fix on (expected, not seen) | no violation in ~2.2 M traces | simulation |  |
+| `scratch-PayeeRefereeFrozenFixBothIntact` | pair without a started wave completes nothing | holds | bounded |  |
+| `scratch-PayeeRefereeFrozenFixHonest` | with honest referee the fix licence is dead code | holds | bounded |  |
+
+## [local-lift](local-lift.md)
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `LocalConverge` | L0 all-honest 4-node base: convergence, ledger discipline, release/commit race | holds | bounded + simulation |  |
+| `LocalEarlyVoid` | Probe: payee's early void really ends the lift (everyone even) | witness found | simulation |  |
+| `scratch-LocalReleaseProbe` | Probe: a two-party release really attaches | witness found | simulation |  |
+| `scratch-LocalReleaseWaveProbe` | Probe: releases reach two tallies, each an independent two-party act | witness found | simulation |  |
+| `scratch-LocalCommitProbe` | Probe: the lift can commit at all | witness found | simulation |  |
+| `scratch-LocalRaceProbe` | Probe: a tally released first, then ratified by a late commit | witness found | simulation |  |
+| `scratch-LocalDigestProbe` | Probe: release-blind balance differs from ledger balance (ranking matters) | witness found | simulation |  |
+| `scratch-LocalStrandProbe` | L0: honest relay short for good, all honest, no break | fails | simulation |  |
+| `scratch-LocalCleanEndProbe` | Probe: clean all-committed, no-release ending is reachable | witness found | simulation |  |
+| `scratch-LocalGrace1` | Race still reachable when release window opens at the last instant | witness found | simulation |  |
+| `scratch-LocalSeek` | SeekFirst ordering: L0 set holds, releases ordered payee→payer | holds | bounded |  |
+| `scratch-LocalSeekReleaseProbe` | Probe: releases still happen under SeekFirst | witness found | simulation |  |
+| `scratch-LocalPinned` | Regression: release layer off, every action pins new variable | holds | bounded |  |
+| `LocalBreakSilent` | L0 one break (5 nodes, D dark): full holding set | holds | bounded + simulation |  |
+| `scratch-LocalDirectShortBS` | L0: direct partner of silent node ends short | fails — expected | simulation |  |
+| `scratch-LocalRemoteShortBSW` | L0: party two seats from silence ends short (C5 broken) | fails — expected | simulation |  |
+| `LocalBreakSilentWitness` | Steered generator for the remote-short witness (module only) | (no .cfg) | simulation |  |
+| `scratch-LocalStuckGiveBS` | L0: receipt surrendered, own give locked behind dark receiver | fails | simulation |  |
+| `scratch-LocalSeekBS` | SeekFirst over one break: stuck-give state unreachable | holds | bounded |  |
+| `LocalTwoBreaks` | L0 two breaks (B, D dark), honest C isolated: full set | holds | bounded + simulation |  |
+| `scratch-LocalIsolatedShortTBW` | L0: isolated C short for good, both partners dark | fails — expected | simulation |  |
+| `LocalTwoBreaksWitness` | Steered generator for the isolated-short witness (module only) | (no .cfg) | simulation |  |
+| `scratch-LocalIsolatedStuckTB` | L0: isolated C even but its give locked forever | fails | simulation |  |
+| `LocalDropAfterRelease` | L0: party that signs and receives a release crashes | holds | bounded + simulation |  |
+| `scratch-LocalFreedThenDarkDR` | L0: B freed then dark leaves A's tally unreleasable forever | fails | simulation |  |
+| `scratch-LocalSignedThenDarkDR` | L0: B signed then dark; stranding repairable by live C | witness found | simulation |  |
+| `LocalCircular` | L0 ring with one crash: full holding set | holds | bounded + simulation |  |
+| `scratch-LocalCircularStrand` | L0 ring member short with receive released | fails | simulation |  |
+| `LocalDirectOff` | No payee→payer path, B dark: payer never learns commit or void | holds | complete |  |
+| `scratch-LocalPayerOutcomeOff` | Probe: with B relaying, payer does learn the outcome | witness found | simulation |  |
+| `scratch-LocalFreedStrandedOff` | Channel off: payer freed by release yet never learns outcome | witness found | simulation |  |
+| `scratch-LocalLockedStrandedOff` | Channel off: payer stuck on knowledge and credit, nobody can repair | witness found | simulation |  |
+| `LocalCarriedPayee` | L1 all-honest 4-node base: carried release holding set | holds | bounded + simulation |  |
+| `scratch-LocalCarryProbe` | Probe: a unilateral carried release really attaches | witness found | simulation |  |
+| `scratch-LocalCarryWaveProbe` | Probe: carried release moves a hop | witness found | simulation |  |
+| `scratch-LocalPayeeSinkProbe` | Probe: loss carried all the way to the payee | witness found | simulation |  |
+| `scratch-LocalLateCommitProbe` | Probe: late commit on carried-released tally moves nothing | witness found | simulation |  |
+| `scratch-LocalReverseCarryProbe` | Probe: carried release reverses an already-committed tally | witness found | simulation |  |
+| `scratch-LocalCarriedUnordered` | Unordered carry: holding set minus chain law still holds | holds | bounded + simulation |  |
+| `scratch-LocalCarriedUnorderedStart` | Unordered carry: remote token lets payer start an unwind | fails | simulation |  |
+| `LocalCarriedConverge` | L1 one break (D dark): containment holds | holds | bounded + simulation |  |
+| `scratch-LocalCarriedRepairedCC` | L1: L0's short party now rests even | witness found | simulation |  |
+| `scratch-LocalCarriedDarkSinkCC` | L1: loss parks on the dark party; +1 at payer | witness found | simulation |  |
+| `LocalCarriedTwoBreaks` | L1 two breaks: containment holds | holds | bounded + simulation |  |
+| `scratch-LocalCarriedIsolatedCT` | L1: isolated C frees itself with no live partner | witness found | simulation |  |
+| `scratch-LocalCarriedDarkShortCT` | L1: loss on dark D; +1 at dark B | witness found | simulation |  |
+| `LocalCarriedDropMid` | L1: carrier crashes mid-wave | holds | bounded + simulation |  |
+| `scratch-LocalCarriedLossAtDropCDW` | L1: loss ends at the dropout B | witness found | simulation |  |
+| `LocalCarriedDropMidWitness` | Steered generator for the loss-at-dropout witness (module only) | (no .cfg) | simulation |  |
+| `scratch-LocalCarriedHandoffCD` | L1: carried release survives its carrier crashing | witness found | simulation |  |
+| `LocalCarriedCircular` | L1 ring, no crash: everyone even at rest | holds | bounded + simulation |  |
+| `scratch-LocalCarriedFullUnwindCR` | L1 ring: full carried unwind reachable | witness found | simulation |  |
+| `scratch-LocalCarriedWrapCarryCR` | L1 ring: originator carries across the wrap | witness found | simulation |  |
+| `scratch-LocalCarryPinned` | Regression: token layer frozen with carry off | holds | bounded |  |
+| `LocalConfirmPaid` | L2a all-honest base: healed rest even, confirmation pins | holds | bounded + simulation |  |
+| `scratch-LocalConfirmProbe` | Probe: confirmation signs and spreads | witness found | simulation |  |
+| `scratch-LocalConfirmPaidProbe` | Probe: clean confirmed ending (payee ships) reachable | witness found | simulation |  |
+| `scratch-LocalReassertProbe` | Probe: a released tally really re-asserts under L2a | witness found | simulation |  |
+| `scratch-LocalConfirmHealedRest` | Probe: healed rest with a real re-assert reachable | witness found | simulation |  |
+| `scratch-LocalPayeeHealA` | Probe: shipped payee re-asserts its own receive | witness found | simulation |  |
+| `scratch-LocalShipLossRaceA` | Probe: pre-heal ship-loss state reachable under L2a (transient) | witness found | simulation |  |
+| `scratch-LocalConfirmGrace1` | Probe: last-instant release still outrun and re-asserted | witness found | simulation |  |
+| `LocalConfirmRaceA` | L2a with lift2: only a re-assert exceeds the credit limit | holds | bounded + simulation |  |
+| `scratch-LocalOverliftProbe` | L2a: honest giver at BoundL + 1 | fails — expected | simulation |  |
+| `LocalConfirmRaceB` | L2b with lift2: L1 value laws hold, never overlifts | holds | bounded + simulation |  |
+| `scratch-LocalShipLossProbe` | L2b: shipped payee reversed for good | fails — expected | simulation |  |
+| `LocalConfirmPartial` | L2a one break (D dark): holding set | holds | bounded + simulation |  |
+| `scratch-LocalConfirmNotProof` | Confirmation stands while a released chit sits elsewhere | fails | simulation |  |
+| `scratch-LocalBlindConfirm` | Unsteered: party holds confirmation without commit evidence | no hit (unsteered) | simulation |  |
+| `scratch-LocalBlindConfirmW` | Steered: confirmation held without the commit evidence it attests | witness found | simulation |  |
+| `LocalBlindConfirmWitness` | Steered generator for blind-confirm witness (module only) | (no .cfg) | simulation |  |
+| `scratch-LocalConfLostDark` | Unsteered: payer signs confirmation then crashes | no hit (unsteered) | simulation |  |
+| `scratch-LocalConfLostDarkW` | Steered: lost confirmation, payee stuck not short | witness found | simulation |  |
+| `LocalConfLostWitness` | Steered generator for lost-confirmation witness (module only) | (no .cfg) | simulation |  |
+| `LocalConfirmN5` | L2a five nodes all honest: holding set | holds | bounded + simulation |  |
+| `scratch-LocalConfirmRemoteN5` | Confirmation coexists with released middle tally | fails | simulation |  |
+| `LocalConfirmCircular` | L2a ring: rest laws hold (minus confirmed-chit-stands) | holds | bounded + simulation |  |
+| `scratch-LocalConfirmWrapRelease` | Ring: originator's confirmed give released via wrap carry | fails — expected | simulation |  |
+| `scratch-LocalConfirmNone` | Confirmation switch "none" reproduces L1 exactly | holds | bounded |  |
+| `scratch-LocalConfirmPinned` | Regression: L2 variables frozen with switches off | holds | bounded |  |
+| `LocalByzHideCommit` | Payee hides its commit: honest contained, within −1..+1 | holds | bounded + simulation |  |
+| `scratch-LocalByzHiderForfeit` | Probe: hiding payee forfeits its own payment | witness found | simulation |  |
+| `LocalByzRelayHide` | Interior relay withholds: honest contained, within −1..+1 | holds | bounded + simulation |  |
+| `scratch-LocalByzRelayShort` | Probe: honest B transiently short, heals at rest | witness found | simulation |  |
+| `LocalByzFalseSilent` | Relay fakes a carried release: containment still holds | holds | bounded + simulation |  |
+| `scratch-LocalByzChitLands` | Probe: byzantine release chit lands on the record | witness found | simulation |  |
+| `scratch-LocalByzFalseCarryFires` | Probe: ungrounded carried chit visible to a chain audit | witness found | simulation |  |
+| `scratch-LocalByzLaunder` | Payee pays though nothing timed out (laundering) | witness found | simulation |  |
+| `LocalByzRefuseRelease` | Payer's receiver refuses release: within −1..+1 | holds | bounded + simulation |  |
+| `scratch-LocalByzPayerStuck` | Probe: payer stuck past grace with a live refuser | witness found | simulation |  |
+| `LocalByzNoConfirm` | Payer withholds confirmation: L2a degenerates to L1 | holds | bounded + simulation |  |
+| `scratch-LocalByzCleanUnshipped` | Probe: clean commit, confirmation never signed, payee unshipped | witness found | simulation |  |
+| `LocalByzTerminusDouble` | Payee double-signs, recovery armed: honest even at recovery rest | holds | bounded + simulation |  |
+| `scratch-LocalByzBothFaces` | Probe: honest node holds both commit and void from payee | witness found | simulation |  |
+| `scratch-LocalByzFullRecov` | Probe: full-recovery rest reachable | witness found | simulation |  |
+| `LocalColludePayeeW` | Payee + its giver collude: coalition ≤ +1, clawback at rest | holds | bounded + simulation |  |
+| `scratch-LocalColludePeak` | Probe: coalition +1 peak reached (transient) | witness found | simulation |  |
+| `LocalColludeUV` | Two adjacent relays collude (6 nodes): coalition ≤ +1 | holds | bounded + simulation |  |
+| `scratch-LocalColludeLaunderUV` | Probe: two-hop laundering reaches payee | witness found | simulation |  |
+| `LocalColludePayerPayee` | Payer + payee under L2a: overlift no deeper than BoundL + 1 | holds | bounded + simulation |  |
+| `scratch-LocalByzTimedOverlift` | Probe: coalition times the overlift against honest C | witness found | simulation |  |
+| `scratch-LocalConfirmHealedPP` | Probe: healed rest reachable in payer+payee attack | witness found | simulation |  |
+| `LocalByzCircular` | Cheating ring originator, everything armed: honest even at rest | holds | bounded + simulation |  |
+| `scratch-LocalRemoteShortBS` | unsteered search for the matching steered witness (…W) | no hit (unsteered) | simulation |  |
+| `scratch-LocalIsolatedShortTB` | unsteered search for the matching steered witness (…W) | no hit (unsteered) | simulation |  |
+| `scratch-LocalCarriedLossAtDropCD` | unsteered search for the matching steered witness (…W) | no hit (unsteered) | simulation |  |
+
+## Independent audit ([recovery](recovery.md#independent-audit-2026-12-08))
+
+Configs in [`../audit/`](../audit/), written by `run.sh`. Results and states are in the recovery file.
+
+| Config | Result |
+|---|---|
+| `base4` | holds (complete) |
+| `collude4` | holds (complete) |
+| `nocarry4` | violated |
+| `paid4` | violated |
+| `payee4` | holds (complete) |
+| `payee5col` | holds (complete) |
+| `payeepaid5` | holds (complete) |
+| `payeering4` | holds (complete) |
+| `pivotal4` | violated |
+| `probe-base4` | violated |
+| `probe-collude4` | violated |
+| `probe-payee4` | violated |
+| `probe-payee5col` | violated |
+| `probe-ring4` | violated |
+| `probe-short4` | violated |
+| `probe-two5` | violated |
+| `ring4` | holds (complete) |
+| `ringorig4` | holds (complete) |
+| `two5` | holds (complete) |
+| `two5global` | holds (complete) |
+| `two6`, `two6global` | nothing found; stopped at 15 minutes |

@@ -30,18 +30,18 @@ Two tickets left this debt:
   ring), `CorrectedCrash` (crash fault, deadline live), `CorrectedLoss` (message loss, deadline
   live). Each is strictly larger than 13.21's 184.7 M-state `CorrectedRefusalSplit`, so all were
   reported bounded (≈8.5 min BFS chunk + ~3–4 min simulate per config, no violation). The
-  README § Findings → *13.22 breadth sweep* records exact per-config numbers and marks every row
+  `formal/findings/refusal-rule.md` § *13.22 breadth sweep* records exact per-config numbers and marks every row
   bounded.
 
 ## What to do
 
 Run each config to exhaustion, out-of-band (human or CI — not an agent turn), and record the
 final result (distinct/total states, depth, wall time, any violation) in
-`packages/tallynet/formal/README.md` § Findings, replacing each "bounded" caveat with the
+`packages/tallynet/formal/findings/refusal-rule.md` (and `findings/runs.md`), replacing each "bounded" caveat with the
 exhaustive outcome. For `CorrectedThreeReferees`, finish the exhaustive **with/without SYMMETRY
 same-verdict** comparison the 13.22 finding left deferred.
 
-The README § Findings already carries per-config fresh-run recipes. Key operational note (from
+`findings/refusal-rule.md` already carries per-config fresh-run recipes. Key operational note (from
 13.21): use a **local-disk** `-metadir` and `-fpmem 0.5` — TLC's disk-backed structures run
 ~10× slower on an NFS home directory, which is the difference between hours and days. Example:
 `java -XX:+UseParallelGC -Xmx5g -cp ~/bin/tla2tools.jar tlc2.TLC -workers 8 -deadlock

@@ -65,5 +65,5 @@ Same ground rules as the 13.x tickets: test and report, do not decide, no edits 
 
 ## Done when
 
-One comparison table in `packages/tallynet/formal/README.md`, with each cell citing a run or an argument, for the developer to
+One comparison table in `packages/tallynet/formal/findings/` (a new topic file, indexed from the README), with each cell citing a run or an argument, for the developer to
 choose which models (if any) become options a lift proposal can name.
