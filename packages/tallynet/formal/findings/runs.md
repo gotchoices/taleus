@@ -268,6 +268,56 @@ Configs that later studies re-ran as regression checks are listed once, under th
 | `scratch-LocalFallbackLateSeekProbe` | Probe: the seek arm fires before the deadline | witness found | simulation |  |
 | `scratch-LocalFallbackOff` | Off-mode pin: fallback off, a release exists only after the flat window opens | holds | simulation |  |
 | `scratch-LocalFallbackSeekIdentity` | Byte-identity: gate refactor a no-op on the `SeekFirst = TRUE` arm | holds | complete |  |
+| `LocalFallbackDelay` | Delivery bound armed (13.48971, Delay 1): full fallback holding set + `StampBackedL` | holds | bounded + simulation |  |
+| `scratch-LocalDelayInert` | Probe: the stamp layer really moves | witness found | simulation |  |
+| `scratch-LocalDelayDeliver` | Probe: a message really delivers under the bound | witness found | simulation |  |
+| `scratch-LocalDelayStall` | Probe: the bound really holds the clock for a pending live-destined message | witness found | simulation |  |
+| `scratch-LocalDelayOff` | Off-mode pin: bound off, stamp layer inert over the complete `LocalDirectOff` space | holds | complete |  |
+| `scratch-LocalFallbackStrand` | Fallback study (13.48972): deadline-arm strand on free schedules, Step 1 | fails | simulation |  |
+| `LocalFallbackWide` | Witness-carrier module, 4 nodes free schedules Step 2 (module only) | (no .cfg) | simulation |  |
+| `scratch-LocalFallbackWideStrand` | The same strand at Step 2: wider spacing does not close it | fails — expected | simulation |  |
+| `scratch-LocalFallbackSeekShort` | Committed-give seek short: timing-free, at `now = 0`, nothing late anywhere | fails | simulation |  |
+| `scratch-LocalFallbackDelayStrand` | The strand with the delivery bound armed | fails — expected | simulation |  |
+| `scratch-LocalFallbackDelaySeekShort` | The seek short with the bound armed | fails — expected | simulation |  |
+| `scratch-LocalFallbackWideFreedBlind` | Payer's give freed while the route is still undecided | witness found | simulation |  |
+| `LocalFallbackTimely` | Timely duty wrapper at Step 2 = Delay + 1: no honest strand (restricted schedules) | holds | bounded (time-cut) + simulation |  |
+| `scratch-LocalFallbackTimelyRace` | Step 1 = Delay: the same-tick race strands the racing seat | fails — expected | simulation |  |
+| `scratch-LocalFallbackTimelyRel` | Probe: a release still happens under the duties | witness found | simulation |  |
+| `scratch-LocalFallbackTimelyClean` | Probe: the clean all-committed ending still reachable under the duties | witness found | simulation |  |
+| `LocalFallbackSilent` | One dark relay, free schedules: full holding set | holds | bounded (time-cut) + simulation |  |
+| `scratch-LocalFallbackSilentDirect` | Direct-partner short under the fallback | fails — expected | simulation |  |
+| `scratch-LocalFallbackSilentRemote` | Remote short, unsteered | no hit in 56 M states (steered witness instead) | simulation |  |
+| `LocalFallbackSilentWitness` | Steered generator for the fallback remote short (module only) | (no .cfg) | simulation |  |
+| `scratch-LocalFallbackRemoteShortW` | Remote short under the fallback: C5 still broken on free schedules | fails — expected | simulation (steered) |  |
+| `scratch-LocalFallbackSilentStuck` | The stuck-give trap survives the fallback (no outcome in hand) | fails | simulation |  |
+| `scratch-LocalFallbackSilentTwo` | Two dark (B, D): full holding set | holds | bounded (time-cut) + simulation |  |
+| `scratch-LocalFallbackSilentTwoStuck` | Two dark: enclosed party even but locked forever | fails — expected | simulation |  |
+| `scratch-LocalFallbackSilentTwoShort` | Two dark short, unsteered | no hit in 31 M states (steered witness instead) | simulation |  |
+| `LocalFallbackTwoDarkWitness` | Steered generator for the two-dark short (module only) | (no .cfg) | simulation |  |
+| `scratch-LocalFallbackTwoDarkShortW` | Two dark: enclosed party short in a bad schedule | fails — expected | simulation (steered) |  |
+| `LocalFallbackSilentTimely` | One dark under the duties at the corrected threshold: containment restored, trap closed | holds | bounded (time-cut) + simulation |  |
+| `scratch-LocalFallbackSilentTimelyRace` | N5 intact race, unsteered | no hit in ~710 k traces (steered witness instead) | simulation |  |
+| `LocalFallbackSTRaceWitness` | Steered generator for the N5 intact race (module only) | (no .cfg) | simulation |  |
+| `scratch-LocalFallbackSTRaceW` | Step 1 = Delay: the payee-adjacent relay stranded on the delivery's tick | fails — expected | simulation (steered) |  |
+| `scratch-LocalFallbackSilentTimelyDetour` | Detour witness, unsteered | not run — superseded by the steered `scratch-LocalFallbackSTDetourW` | — |  |
+| `LocalFallbackSTDetourWitness` | Steered generator for the dark-relay detour strand (module only) | (no .cfg) | simulation |  |
+| `scratch-LocalFallbackSTDetourW` | Step 3 = Delay + 1 at Delay 2: the naive spacing fails past a dark relay | fails — expected | simulation (steered) |  |
+| `scratch-LocalFallbackSilentTimelyRel` | Probe: a release still happens under the duties + crash | witness found | simulation |  |
+| `scratch-LocalFallbackSilentTimelyClean` | Probe: the clean ending still reachable under the duties + crash | witness found | simulation |  |
+| `LocalFallbackLate` | Late payee under the four duties: harm contained to its direct partner | holds | bounded (time-cut) + simulation |  |
+| `scratch-LocalFallbackLateShort` | Late-payee C-short, unsteered | no hit in 600 k traces (steered witness instead) | simulation |  |
+| `LocalFallbackLateWitness` | Steered generator for the late-payee C-short (module only) | (no .cfg) | simulation |  |
+| `scratch-LocalFallbackLateShortW` | The late payee strands its payer-side direct partner under all four duties | fails — expected | simulation (steered) |  |
+| `scratch-LocalFallbackLateSlack` | Three-duty B-strand, unsteered | not run — superseded by the steered `scratch-LocalFallbackLateSlackW` | — |  |
+| `LocalFallbackLateSlackWitness` | Steered generator for the three-duty B-strand (module only) | (no .cfg) | simulation |  |
+| `scratch-LocalFallbackLateSlackW` | Without the apply duty the harm lands one seat further | fails — expected | simulation (steered) |  |
+| `scratch-LocalFallbackLateRel` | Probe: a release still happens under the late-payee duties | witness found | simulation |  |
+| `scratch-LocalFallbackLateClean` | Probe: the clean ending still reachable under the late-payee duties | witness found | simulation |  |
+| `LocalFallbackByz` | Byzantine withholding receiver: nobody beats walk-away (`UnitRangeA`) | holds | bounded (time-cut) + simulation |  |
+| `scratch-LocalFallbackByzGain` | The withholder nets exactly +1 off its direct partner | fails — expected | simulation |  |
+| `scratch-LocalFallbackByzRefuser` | A live refuser is observationally dead (C9) | fails — expected | simulation |  |
+| `scratch-LocalFallbackByzEarly` | Early release armed: holding set + `UnitRangeA` (self-harm only) | holds | bounded (time-cut) + simulation |  |
+| `scratch-LocalFallbackByzEarlyChit` | Probe: the early-release chit really lands | witness found | simulation |  |
 | `LocalCarriedPayee` | L1 all-honest 4-node base: carried release holding set | holds | bounded + simulation |  |
 | `scratch-LocalCarryProbe` | Probe: a unilateral carried release really attaches | witness found | simulation |  |
 | `scratch-LocalCarryWaveProbe` | Probe: carried release moves a hop | witness found | simulation |  |

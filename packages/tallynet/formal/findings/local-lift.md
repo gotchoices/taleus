@@ -52,6 +52,13 @@ release), L2b (release beats the confirmation). Then: what can a cheat or a coal
 | A double-signing payee leaves self-proving evidence; recovery puts the loss on it | witness found / holds | simulation / bounded | scratch-LocalByzBothFaces, LocalByzTerminusDouble |
 | Payer+payee under L2a can only time the known overlift, not deepen it | holds | bounded + simulation | LocalColludePayerPayee, scratch-LocalByzTimedOverlift |
 | L2a hide-commit leg; L2b attack leg | argued | — | — |
+| Seek-then-sign, free schedules: a shortfall exists at every deadline spacing, bound on or off (two mechanisms: deadline strand + committed-give seek short) | fails | simulation + argued | scratch-LocalFallbackStrand, scratch-LocalFallbackWideStrand, scratch-LocalFallbackSeekShort, scratch-LocalFallbackDelayStrand, scratch-LocalFallbackDelaySeekShort |
+| Seek-then-sign on duty-compliant timely schedules: nobody short at `Step >= Delay + 1` intact; the threshold bends to `Step >= (3·Delay + 1)/2` past a dark relay | holds (restricted schedules) / witnesses found | bounded (time-cut) + simulation (two steered) | LocalFallbackTimely, scratch-LocalFallbackTimelyRace, scratch-LocalFallbackSTRaceW, scratch-LocalFallbackSTDetourW |
+| Seek-then-sign, one dark: free schedules keep C5 broken and the stuck trap; timely schedules restore containment and close the trap | fails / holds (restricted) | simulation (one steered) / bounded + simulation | LocalFallbackSilent, scratch-LocalFallbackSilent*, scratch-LocalFallbackRemoteShortW, LocalFallbackSilentTimely |
+| Seek-then-sign, two dark: enclosed party even-but-locked; short only in bad schedules; timely argued whole | holds / witnesses found / argued | bounded + simulation (one steered) | scratch-LocalFallbackSilentTwo, scratch-LocalFallbackSilentTwoStuck, scratch-LocalFallbackTwoDarkShortW |
+| Seek-then-sign, late payee: harm contained to its direct partner under the four duties; one seat further without the apply duty | holds (restricted) / witnesses found | bounded + simulation (both steered) | LocalFallbackLate, scratch-LocalFallbackLateShortW, scratch-LocalFallbackLateSlackW |
+| Seek-then-sign wait: bounded by `Expire + Grace + Position·Step`; the payer can be freed while the route is undecided | witness found + arithmetic | simulation | scratch-LocalFallbackWideFreedBlind (+ scratch-LocalFallbackPrematureProbe, cited) |
+| Seek-then-sign abuse: a withholding receiver nets exactly walk-away off its direct partner; early release self-harms; a live refuser looks dead | holds + witnesses found | bounded + simulation | LocalFallbackByz, scratch-LocalFallbackByzGain, scratch-LocalFallbackByzRefuser, scratch-LocalFallbackByzEarly, scratch-LocalFallbackByzEarlyChit |
 
 **How it fails.**
 - *L0 strand, no break* (scratch-LocalStrandProbe): deadline passes with the payee's commit in flight. B asks C;
@@ -85,12 +92,17 @@ release), L2b (release beats the confirmation). Then: what can a cheat or a coal
 - H1 — the release frees credit; L2a re-takes it (`BoundL + 1`); reasoning where it touches goods.
 
 **Caveats.**
-- **Both L0 shortfalls (strand, remote short) need a receiver that signs a release while its own give is still
-  pending.** The developer's notes ask a receiver to first seek the same release toward the payee, and still not to
-  withhold it unreasonably. The runs cover only the two extremes: sign freely (short reachable) and `SeekFirst`,
-  never sign first (short unreachable, bounded; everyone payer-side of a dark party stuck instead). The notes' middle
-  rule (seek first, sign anyway after a longer wait for each step back toward the payer) was not modelled, and every
-  tally shares one deadline. So "L0 breaks C5" is not yet a result about the rule as written. (Audit note, 2026-12-08.)
+- **The notes' middle rule — seek first, sign anyway after a per-position deadline — is now modelled and run
+  (§ 13.48972).** The answer splits on the schedule set. On free schedules **no deadline spacing helps**: a
+  shortfall exists at every `Step`, delivery bound on or off, by two mechanisms — the deadline-arm strand (a vote is
+  never clock-gated, so no spacing outruns an unmade decision) and the **committed-give seek short**, a timing-free
+  hazard inside the rule's own seek arm (the "or committed" licence reads the shared record while the commit
+  evidence is still in flight; the fix — no release while your own give is ratified — is modelled in the timely
+  wrapper). So "L0 breaks C5" **stands for the rule as written** on free schedules. The shorts close only on
+  **duty-compliant timely schedules** (decide by Expire, answer by your deadline, forward promptly, + the seek-arm
+  fix, + the delivery bound) at `Step >= Delay + 1` intact — bent to `Step >= (3·Delay + 1)/2` past a dark relay —
+  and those greens are restricted-schedule, time-cut + simulation claims, never complete searches. `SeekFirst`'s
+  own "short unreachable" remains a bounded holding-set verdict, never probe-checked.
 - Only `LocalDirectOff` (3 nodes) is a complete search. All else is bounded (depth 11–17) + simulation.
 - Five deep witnesses needed steered generators (restriction-only). L1 containment and L2a "everyone even" are rest laws; rests where a dark receiver can't re-assert are read from traces.
 - No attack config ran on L0; all are L1 or L2a. The capstone's L0 column (walk-away ceiling, laundering) and
@@ -1249,6 +1261,245 @@ nodes), byzantine referees (no referee exists in payee-decides), a vote-equivoca
 voter with lift2 armed (the `Exposure1L` void-branch caveat, finding 7), and the
 L2a-vs-L2b **decision** (`-writeup`; this section is the attack half of the comparison
 it will cite).
+
+## 13.48972 local lift — the fallback studied: who ends short, stuck or whole under seek-then-sign
+
+The study of the rule **as the developer wrote it** (mechanism landed by 13.4897 — a
+receiver first *seeks* the same release toward the payee and may sign at once when its own
+gives are dealt with, but past the per-position deadline
+`ReleaseTimeL(e) = Expire + Grace + PositionL(e)·Step` it signs regardless — plus the
+13.48971 delivery bound: a signature message between two live parties arrives within
+`Delay` ticks of being *sent*). This section runs that model and answers six questions:
+who ends short, stuck or whole when parties go silent or messages run late, and at what
+cost; and it compares the answers with the two release behaviours already studied (sign
+freely; strict `SeekFirst` ordering) and with L1's carried release.
+
+**The two schedule regimes.** Every answer is tagged with the schedule set it is a claim
+about:
+
+- **Free schedules** — the raw model: `Vote` is never clock-gated, `Push`/`Finalize` are
+  optional, and the delivery bound stamps a message only once it is *sent*, so the payee's
+  decision time and every holder's forwarding time are unbounded even with the bound
+  armed. Greens here are claims about every schedule.
+- **Duty-compliant timely schedules** — a restriction-only wrapper (`TNext ⇒ LNext`, same
+  init, so every wrapper behaviour is a genuine behaviour of the raw spec and any witness
+  found is a real state; the technique is the steered witness generator inverted). Three
+  duties, each a conjunct on the clock action: **(1) decide by Expire** — the clock does
+  not pass `Expire` until the payee has voted; **(2) answer by your deadline** — the clock
+  does not pass `ReleaseTimeL(e)` while receiver-of-`e`'s duty is open (tally pending and
+  unreleased, no outcome in hand, own give not ratified) — discharged by signing the
+  release; **(3) forward promptly** — before each tick, everything a live node holds is at
+  each live peer or in flight to it. Plus the **seek-arm fix** (below). A fourth duty —
+  **apply what you hold** (a held outcome must be finalized before the clock moves) — is
+  examined *only* in the late-commit module (Q4); the threshold greens are deliberately
+  **three-duty claims**. `bin/tlc` runs `-deadlock` (check disabled), so a wedged
+  duty-blocked state would be silently dropped, not reported — the no-deadlock argument
+  lives in `LocalFallbackTimely.tla`'s header, and every timely cfg family carries
+  Rel/Clean/race non-vacuity probes as the tripwire against a silently-emptied space.
+
+**Run hygiene.** All runs TLC 2026-12-09, same jar/machine, 4 workers, `-fpmem`,
+`-metadir` under `/var/tmp/tlc` (deleted after recording). "bounded (time-cut)" is a BFS
+stopped on a 6-minute timer with the queue still growing — a snapshot, **never a complete
+search** (the run-index discovery in § 13.4897 applies: these counts are not
+reproducible); "sim" is a `-simulate -depth 80` sweep (`-depth 40` where noted — the
+timely witness spaces need wide-not-deep: bounded BFS explodes on them, 12 M distinct by
+depth 17 with no witness in reach, while `num=150000 -depth 40` found the N4 race in
+98 s; `-depth 60` for steered generators). Five witnesses defeated unsteered search and
+needed steered generators (restriction-only, soundness header in each module — the
+`LocalBreakSilentWitness` precedent); each unsteered miss is recorded in the table.
+
+| Config | Shape | Outcome | Run stats |
+|---|---|---|---|
+| `scratch-LocalFallbackStrand` | `ProbeNoStrandL` over `LocalFallback` (free, Step 1) | **VIOLATED** — the deadline-arm strand survives the fallback | sim, 140 k states, 3 s |
+| `scratch-LocalFallbackWideStrand` | same probe over `LocalFallbackWide` (free, Step 2, TL 5) | **VIOLATED** — wider spacing, same strand | sim, 970 k, 12 s |
+| `scratch-LocalFallbackSeekShort` | `ProbeNoSeekCommitShortL` (free, conditions on `now < Expire`) | **VIOLATED** — **the committed-give seek short**: timing-free, at `now = 0` | sim, 2.20 M, 13 s |
+| `scratch-LocalFallbackDelayStrand` | strand probe with the delivery bound armed (Delay 1) | **VIOLATED** — the bound alone stops neither mechanism | sim, 420 k, 6 s |
+| `scratch-LocalFallbackDelaySeekShort` | seek short with the bound armed | **VIOLATED** | sim, 8.47 M, 50 s |
+| `LocalFallbackTimely` | committed green: timely wrapper, N4, Step 2 = Delay + 1 — `LocalFallbackDelay` holding set + `StampBackedL` + **`ProbeNoStrandL` positive** | **no violation** — *on duty-compliant timely schedules* | bounded (time-cut: 23.7 M gen / 6.38 M distinct, depth 17) + sim (15.9 M / 125.6 k traces, time-cut) |
+| `scratch-LocalFallbackTimelyRace` | `ProbeNoStrandL` at Step 1 = Delay (threshold − 1) | **VIOLATED** — the same-tick race (trace below); doubles as the green's sharpest non-vacuity | sim 150 k/40, hit after 93.3 k traces / 8.94 M states, 98 s |
+| `scratch-LocalFallbackTimelyRel` / `...Clean` | `ProbeNoReleaseL` / `ProbeNoCleanEndL` under the green constants | both **VIOLATED** — the duty space is not silently empty | sim, <1 s / 2 s |
+| `LocalFallbackSilent` | committed green: free schedules, N5, payee E, `Crashed = {D}`, L0 holding set minus `SeekOrderedL` | **no violation** | bounded (time-cut: 31.3 M / 6.67 M, depth 15) + sim (8.05 M / 100 k traces, completed) |
+| `scratch-LocalFallbackSilentDirect` | `ProbeNoDirectShortFb` | **VIOLATED** — direct-partner short (C3/C4) | sim, 392 k, 5 s |
+| `scratch-LocalFallbackRemoteShortW` | `ProbeNoRemoteShortFbW` via steered `LocalFallbackSilentWitness` (unsteered `scratch-LocalFallbackSilentRemote`: no hit in 16.1 M states at 50 k/80 **and** 40.3 M at 150 k/40) | **VIOLATED** — **C5 still broken on free schedules** | steered sim, 1.7 k states, 1 s |
+| `scratch-LocalFallbackSilentStuck` | `ProbeNoStuckGiveFb` (sharpened: `Classify(held[C]) = "pending"` — genuinely no outcome in hand) | **VIOLATED** — the L0 stuck-give trap survives the fallback | sim, <1 s |
+| `scratch-LocalFallbackSilentTwo` | two-dark green: `Crashed = {B, D}`, holding set | **no violation** | bounded (time-cut: 31.5 M / 6.71 M, depth 14) + sim (3.86 M / 100 k traces, completed) |
+| `scratch-LocalFallbackSilentTwoStuck` | `ProbeNoTwoDarkStuckFb` | **VIOLATED** — enclosed C even but locked | sim, <1 s |
+| `scratch-LocalFallbackTwoDarkShortW` | `ProbeNoTwoDarkShortFbW` via steered `LocalFallbackTwoDarkWitness` (unsteered `scratch-LocalFallbackSilentTwoShort`: no hit, 7.7 M + 23.1 M states) | **VIOLATED** — enclosed C short in a bad schedule | steered sim, 3.1 k, 1 s |
+| `LocalFallbackSilentTimely` | committed green: timely wrapper + `CrashL`, N5, Step 2 / Delay 1 / TL 7 — holding set + `StampBackedL` + `ProbeNoStrandL` **and all three one-dark probes positive** | **no violation** — *on duty-compliant timely schedules* | bounded (time-cut: 19.3 M / 4.99 M, depth 15) + sim (11.6 M / 95.7 k traces, time-cut) |
+| `scratch-LocalFallbackSTRaceW` | `ProbeNoStrandL` at Step 1 = Delay via steered `LocalFallbackSTRaceWitness` (unsteered `scratch-LocalFallbackSilentTimelyRace`: no hit in ~710 k traces across two 150 k/40 sweeps) | **VIOLATED** — the N5 intact race; the strand lands at **D, payee-adjacent** | steered sim, 1.7 k states, <1 s |
+| `scratch-LocalFallbackSTDetourW` | `ProbeNoStrandL` at Step 3 = Delay + 1, Delay 2, via steered `LocalFallbackSTDetourWitness` (no unsteered attempt — deeper than the race, which already defeated 710 k traces) | **VIOLATED** — **the geometry finding**: naive Delay + 1 spacing fails past a dark relay; strand at C | steered sim, 165 k states, 5 s |
+| `scratch-LocalFallbackSilentTimelyRel` / `...Clean` | Rel/Clean non-vacuity under the green constants | both **VIOLATED** | sim, <1 s / 3 min 34 s (8.96 M states — the clean ending is rare in the crash space) |
+| `LocalFallbackLate` | committed green: late-payee wrapper (payee's duties dropped, everyone else dutiful, **four** duties), N4, Step 2 / Delay 1 / TL 5 — holding set + `StampBackedL` + `LateStrandContainedL` | **no violation** — *on schedules where everyone but the payee is duty-compliant* | bounded (time-cut: 25.4 M / 6.79 M, depth 16) + sim (12.7 M / 100 k traces, completed) |
+| `scratch-LocalFallbackLateShortW` | `ProbeNoStrandL` via steered `LocalFallbackLateWitness` (unsteered `scratch-LocalFallbackLateShort`: no hit in 600 k traces / 57.5 M states at 150 k/40) | **VIOLATED** — the late payee strands **C, its payer-side direct partner**, under all four duties | steered sim, 10.6 M states / 90.6 k traces, 2 min 7 s |
+| `scratch-LocalFallbackLateSlackW` | `LateStrandContainedW` via steered `LocalFallbackLateSlackWitness` (three duties — `ApplyDuty` off) | **VIOLATED at B** — without the apply duty the harm lands **one seat further** | steered sim, 52 k states, 2 s |
+| `scratch-LocalFallbackLateRel` / `...Clean` | Rel/Clean non-vacuity under the green constants | both **VIOLATED** | sim, <1 s / 4 s |
+| `scratch-LocalFallbackWideFreedBlind` | `ProbeNoPayerFreedBlindL` over `LocalFallbackWide` (free, Step 2) | **VIOLATED** — the payer's give freed while the route is still undecided | sim, 457 states, <1 s |
+| `LocalFallbackByz` | committed green: free schedules, N5, `Byzantine = {C}` (pure withholding — no switches), Step 1 / TL 4 — core holding set + `UnitRangeA` + `OneUnitFloorL` | **no violation** — **no cheat beats walk-away** | bounded (time-cut: 29.7 M / 6.31 M, depth 14) + sim (17.0 M / 81.3 k traces, time-cut) |
+| `scratch-LocalFallbackByzGain` | `ProbeNoByzGainFbL` | **VIOLATED** — the withholding receiver's gain: `BalA(C) = +1`, `BalA(B) = −1`, the victim its **direct partner** | sim (unsteered), 489 k states, 9 s |
+| `scratch-LocalFallbackByzRefuser` | `ProbeNoStuckLiveRefuserFbL` | **VIOLATED** — the live refuser is observationally dead (C9) | sim, <1 s |
+| `scratch-LocalFallbackByzEarly` | `ByzEarlyReleaseOn` green: holding set incl. `ReleaseByReceiverL` + `UnitRangeA` | **no violation** — early release is self-harm, bounded at walk-away | bounded (time-cut: 27.0 M / 5.67 M, depth 13) + sim (15.3 M / 73.0 k traces, time-cut) |
+| `scratch-LocalFallbackByzEarlyChit` | `ProbeNoByzChitA` | **VIOLATED** — the early-release chit really lands on the shared record | sim, <1 s |
+
+**Q1. All honest, no break — does anyone end short or stuck at rest?**
+
+*Unbounded delivery: yes, at **every** finite `Step`, by two independent mechanisms.* The
+threshold the rule hopes for does not exist over the raw model. (a) **The deadline-arm
+strand** — witnessed at Step 1 (`scratch-LocalFallbackStrand`) and Step 2
+(`scratch-LocalFallbackWideStrand`), and the generality is an argument, not a sweep:
+`Vote` is not clock-gated and stamps cover only *sent* messages, so no deadline spacing
+outruns a decision that has not happened. Plain words (the Step-1 trace): all four
+promise and the sets circulate; the payee D votes commit at `now = 1` and pushes, but the
+proof is never delivered to C; the clock walks to C's deadline; C, proof-less, signs the
+release on its receive `{B,C}`; D then finalizes — `{C,D}` ratifies — and C ends at −1
+with its receipt signed away, nobody dark, nobody malicious. (b) **The committed-give
+seek short** (`scratch-LocalFallbackSeekShort`) — *timing-free*: the whole trace sits at
+`now = 0`, before `Expire`, so no deadline is involved at all. The payee D votes and
+finalizes immediately; `{C,D}` now shows `commit` on the *shared two-party record*; the
+seek arm's `OwnGivesDoneL` reads that record and licenses C to release its receive
+`{B,C}` **while the commit evidence is still in flight to C** (the guard that would block
+it, `Classify(held[C]) ≠ "commit"`, reads C's *held* set). C ends −1 with nothing late
+anywhere. **Finding against the rule as modelled**: "my give is ratified" must mean
+*produce the commit and ratify your receive*, not *you may now sign your receipt away* —
+the timely wrapper's seek-arm fix (`SignReleaseT`: no release while your own give is
+ratified on the record) is exactly that repair, and with it the hazard is closed in every
+timely module.
+
+*Bounded delivery: the bound alone changes nothing* (`scratch-LocalFallbackDelayStrand`,
+`scratch-LocalFallbackDelaySeekShort` — both mechanisms survive `Delay = 1`, because the
+bound covers only messages already sent). *On duty-compliant timely schedules the
+threshold exists*: **`Step >= Delay + 1` on the intact route** — green at Step 2 /
+Delay 1 (`LocalFallbackTimely`: `ProbeNoStrandL` positive over the time-cut BFS and the
+sim sweep), witness one below (`scratch-LocalFallbackTimelyRace`, Step 1 = Delay,
+unsteered). The race trace is sharper than the arithmetic: all promises sync and the
+clock ticks to 1; D votes commit at Expire **without finalizing** and pushes (proof born
+1); the tick to 2 puts the delivery and C's deadline on the same tick; C
+deadline-releases `{B,C}` *before* the delivery — and C's release makes
+`OwnGivesDoneL(B)` true, so **B seek-releases `{A,B}` instantly, payer-ward, before any
+clock movement**; D finalizes, `{C,D}` ratifies: C = −1, B = 0, A freed, D = +1. Even in
+the race the harm lands only on the one racing seat; the cascade frees everyone
+payer-side. In discrete-clock terms the threshold is strict: at `Step = Delay` the sign
+can win the shared tick. **And the threshold is geometry-dependent** — deadlines count
+*tally positions* but the proof walks the *message ring*: with a dark relay the proof
+detours over the closing link (3 message hops against C's 2-position deadline), so the
+corrected bound is `Step >= (3·Delay + 1)/2` — at Delay 1 that coincides with Step 2, at
+Delay 2 the naive Delay + 1 (= Step 3) has a witness (`scratch-LocalFallbackSTDetourW`,
+under Q2's module). These are **three-duty claims** (vote-by-Expire, answer-by-deadline,
+forward-promptly, + the seek-arm fix); the fourth duty is Q4's subject.
+
+**Q2. One dark party.** On *free* schedules the fallback repairs nothing L0 broke: the
+direct-partner short (`scratch-LocalFallbackSilentDirect`), the **remote short — C5
+still broken** (`scratch-LocalFallbackRemoteShortW`, steered: D relays nothing, the
+deadlines force B's release of `{A,B}`, E's late vote then ratifies `{B,C}` — B = −1 two
+seats from the silence), and the **stuck-give trap**
+(`scratch-LocalFallbackSilentStuck`: C answered its giver while its own give `{C,D}`
+sits pending behind the dark D — the probe is sharpened with "no outcome in hand", since
+a C already holding the void outcome can settle its give by its own hand and is not
+stuck). Who stays stuck forever: **only the giver to the dark party, and only while the
+outcome is withheld**. On *duty-compliant timely* schedules at the detour-corrected
+threshold (`LocalFallbackSilentTimely`, Step 2 / Delay 1), **containment is restored and
+the trap closes**: all three one-dark probes hold *as positive invariants* — even the
+dark party's direct partner ends whole (either endpoint can settle the shared tally, and
+the forced outcome arrives before any deadline), and nobody is stuck past the outcome's
+arrival. One Step below, the race returns (`scratch-LocalFallbackSTRaceW`: the strand
+lands at D, the payee-adjacent seat, `{C,D}` released on the delivery's own tick,
+`{D,E}` then ratified).
+
+**Q3. Two dark parties.** Honest C between two silences (`Crashed = {B, D}`): the
+committed holding set holds (`scratch-LocalFallbackSilentTwo`), and the typical ending is
+**even but locked** (`scratch-LocalFallbackSilentTwoStuck`): C's receive self-released at
+its deadline, its give pending forever — informationally islanded, both its peers down,
+exactly L0's isolated-stuck shape with the deadline now forcing the receive side. The
+**short** ending is reachable in bad schedules (`scratch-LocalFallbackTwoDarkShortW`,
+steered: C's release forced before D's crash-straddling ratification of `{C,D}`). *Never
+short under timely schedules* — **argued, not run** (no timely two-dark config was
+built): the Q2 mechanics cover it — the forced outcome wave reaches C before C's
+deadline by the same detour arithmetic, and C's give settles by C's own finalize; the
+only two-dark novelty is that *both* of C's tallies lose their second signer, which
+affects the stuck shape (the lock), not the short.
+
+**Q4. Late commit — where does the harm land?** The late-payee wrapper
+(`LocalFallbackLate`: the payee's two duties dropped — it may withhold its vote past
+Expire and owes nothing on its own receive; everyone else keeps every duty; Step 2 =
+Delay + 1, so whatever appears is the late commit's doing, not spacing). **Adjacency is
+a theorem under the duties, and the trace ties it**: with all four duties (including
+*apply what you hold*) the green `LateStrandContainedL` holds — the strand shape is
+unreachable everywhere except C — and the witness
+(`scratch-LocalFallbackLateShortW`) shows the harm landing exactly there: D withholds to
+C's deadline 3; duty 2 forces C's release of `{B,C}` (B's seek-arm release of `{A,B}`
+cascades instantly); D then votes **and finalizes** — `{C,D}` ratifies, never released
+(D's seat is exempt and C is its *giver*, powerless to release it) — C = −1 with its
+receipt signed away. C is the payee's payer-side **direct partner**: the duty-forced
+release wave runs ahead of the late commit, so the only unreleasable tally is the
+withholder's own receive, and the orig lands there. **The fourth duty is load-bearing**:
+with `ApplyDuty` off (three duties), `scratch-LocalFallbackLateSlackW` lands the same
+strand **at B, one seat further** — D votes + finalizes *at* tick 3, the `{C,D}` orig
+closes C's duty without any release, the proof reaches C at 4 and C lawfully sits on it
+unapplied; at B's deadline 5 B is still proof-less and duty-releases `{A,B}`; the proof
+then lands and `{B,C}` ratifies: B = −1. (The C-short also remains reachable under three
+duties, so the slack cfg checks the containment invariant, which excludes C, to isolate
+the B-strand.) The threshold greens (Q1/Q2) deliberately stay three-duty — their race
+witnesses rely on vote-without-finalize, and under all four duties the intact threshold
+would shift (roughly to `Step >= Delay`); the apply duty is examined only here, as a
+strengthening.
+
+**Q5. The cost of the wait.** Arithmetic plus two witnesses. On timely schedules the
+duty makes the per-position deadline an *upper bound*: the giver of tally `e` waits at
+most `ReleaseTimeL(e) = Expire + Grace + PositionL(e)·Step` ticks for its capacity back
+— payer-side tallies wait longest (position rises toward the payer), and the seek arm
+can only shorten it (a payee-ward success releases at once, as the Q1 race's instant
+B-cascade shows). The deadline arm really fires exactly at the deadline with the give
+still pending (the 13.4897 gate witness `scratch-LocalFallbackPrematureProbe`, cited as
+recorded). And the wait buys a real exposure: **the payer can be freed while the route
+is still undecided** (`scratch-LocalFallbackWideFreedBlind`, 457 states: `{A,B}`
+released with the lift's outcome nowhere on the record) — capacity back, knowledge not,
+L0 finding 8's split reproduced by the deadline arm with nobody dark. Versus the strict
+ordering: under `SeekFirst` the giver behind a dark receiver waits **forever** (L0
+finding 9 — the lock spreads route-wide); the fallback trades that unbounded lock for a
+bounded wait plus the release-while-blind window.
+
+**Q6. Abuse.** Three legs, all over free schedules (`LocalFallbackByz`,
+`Byzantine = {C}`). (a) **The withholding receiver nets exactly walk-away, off its
+direct partner**: `scratch-LocalFallbackByzGain` (unsteered, 9 s) — byz C withholds its
+release on `{B,C}` while the honest deadlines free everyone else; E's outcome ratifies
+`{B,C}`: `BalA(C) = +1`, `BalA(B) = −1`, B the victim and C's direct partner. The
+committed green bounds it there: `UnitRangeA` (every party in −1..+1) holds over the
+time-cut BFS and the sim sweep — **no cheat beats walk-away**, so no fix ticket is
+spawned. (b) **Claiming to seek is byte-identical to silence**: "I am seeking" is cheap
+talk with no model action, so the refuser leg is (a) again — and the evidence finding is
+C9's: a live refuser and a dead node produce the same observable
+(`scratch-LocalFallbackByzRefuser`: A stuck behind a live C that simply never signs).
+What the rule *does* leave: every honest release is a by-attributed chit on the shared
+record (proof of cooperation); the refuser's silence leaves nothing to blame it with.
+(c) **Early release is self-harm**: `ByzEarlyRelease` signs away the cheat's own receipt
+(`scratch-LocalFallbackByzEarly` green: holding set + `UnitRangeA`, with the chit's
+reachability pinned by `scratch-LocalFallbackByzEarlyChit`).
+
+**The comparison** — the four release behaviours, one row per question (free-release and
+strict-ordering cells cite § 13.48961; L1 cells cite § 13.48962; seek-then-sign cells
+are this section):
+
+| Question | Free release (L0) | Strict ordering (`SeekFirst`) | Seek-then-sign (this study) | L1 carried |
+|---|---|---|---|---|
+| All honest, skew only | short, permanent (finding 3, `scratch-LocalStrandProbe`) | no short found (bounded holding set, `scratch-LocalSeek`; **never probe-checked** — cited as recorded) | free schedules: short at every `Step`, two mechanisms; timely + bound + `Step >= Delay + 1` (geometry-corrected): whole | no live honest party short at rest except the payee (its own mode choice) |
+| One dark: remote party (C5) | broken (finding 4) | not reached (bounded, as recorded) | free: still broken (`RemoteShortW`); timely at threshold: restored (`LocalFallbackSilentTimely` green) | holds at rest (payee exempt as sink) |
+| One dark: stuck give | trap held open (finding 4) | unreachable — but the lock spreads route-wide (finding 9) | free: trap survives (`SilentStuck`); timely: stuck only until the outcome arrives | carried release frees payer-side; loss parks on payee or dark |
+| Two dark: the enclosed party | short or locked (finding 5) | not studied | even-but-locked typical; short in bad schedules (steered); timely: argued whole | loss to payee or dark; enclosed shapes not re-run |
+| Late commit containment | strand lands anywhere (finding 3's shape) | not studied | contained to the payee's direct partner under four duties; one seat further under three (`LateShortW` / `LateSlackW`) | loss runs to the payee (its payment) |
+| Cost of the wait | release at `Expire + Grace`, immediate — and the race is the price (finding 2) | unbounded: stuck forever behind a dark receiver (finding 9) | bounded: `Expire + Grace + Position·Step` worst case; freed-while-blind window (`WideFreedBlind`) | wave frees payer-side once any release is seen |
+| Abuse ceiling | ≤ +1 walk-away (attack configs are L1/L2a — stretched onto L0, see Caveats) | not studied | ≤ +1, witnessed at exactly +1 off the direct partner (`ByzGain` + `UnitRangeA` green) | ≤ +1 (§ 13.48964) |
+
+**Scope and honesty notes.** Every timely green is a claim **about duty-compliant timely
+schedules only** and is **bounded (time-cut) + simulation, never complete** — the
+restriction is the finding (the rule's safety *needs* the duties; free schedules break
+any spacing). The 5-ring was not re-run: the ring finding (L0 finding 7 — the harm is
+route-shape-independent) covers the shapes by argument, and the detour geometry already
+shows the route/ring split where it matters; recorded as a deferral, not a result. The
+strict-ordering column's "short unreachable" is L0's bounded holding-set verdict, never
+probe-checked there — cited as recorded, not re-claimed. The two-dark timely answer is
+argued from Q2's mechanics, not run. Payee shortfall stays out of scope throughout: in
+L0 it is always self-signed (the payee's receive releases via the vacuous seek arm at
+`now = 0` — § 13.4897's recorded mode choice), reported as the mode choice, not counted
+against containment.
 
 ## 13.4896 local lift — the side-by-side
 
