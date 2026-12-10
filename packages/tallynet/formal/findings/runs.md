@@ -507,3 +507,21 @@ Configs in [`../audit/`](../audit/), written by `run.sh`. Results and states are
 | `scratch-SeqSignCrashStall` | The crash stall — identical record to the withhold (C9) | fails — expected (witness, 11 states) | witness found (BFS, 1 s) |  |
 | `scratch-SeqSignTKVoidRest` | B+A2 bounded wait: the all-void rest off the timekeeper's deadline NC | fails — expected (witness, 10 states) | witness found (BFS, 1 s) |  |
 | `scratch-SeqSignTKFlip` | B+A2 + ChainWins: the withheld chain surfaces after the void lock — the timed flip | fails — expected (witness, 14 states) | witness found (BFS, 10 s) |  |
+
+## [untested-ideas](untested-ideas.md) — Model C, optional "closed" step (13.632)
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `ClosedKernel` | Model C honest 2-party kernel: additivity + `ConvergesCommit` + `CommitStable` + `ClosedStable` | holds | **complete** (485,117 gen / 91,132 distinct / depth 24, ~30 s; `CLiveSpec`, `-lncheck final`) |  |
+| `ClosedFinal` | Closure-wins finality: a full closed set makes the void final vs a late commit proof (`ClosedStable`, `CommitStable`, safety set) | holds as far as searched | bounded (BFS clean through depth 16, 22,569,571 gen / 4,749,389 distinct; **sim leg + exhaustive deferred**) |  |
+| `ClosedFinalProofWins` | Proof-wins ranking: a double-signature proof flips a closed void (`ClosedStable`) | **fails — expected** (depth 12, 788,135 gen / 220,256 distinct) | witness found (BFS, 8 s) |  |
+| `ClosedByzClosed` | Ungrounded closed cannot manufacture finality (`NoUngroundedFinality`, `HonestClosedGrounded`, safety set) | holds | **complete** (425,873 gen / 68,798 distinct / depth 21, 6 s) |  |
+| `ClosedCheapDoubt` | Safety set under a crashed holdout (ring A-B, `Crashed = {B}`) | holds | **complete** (818,867 gen / 182,264 distinct / depth 25, 12 s) |  |
+| `scratch-ClosedKernelAllClosed` | The all-void race completes closure (`VoidFinal` reached) | fails — expected (witness, depth 8) | witness found (BFS, 1 s) |  |
+| `scratch-ClosedKernelHeal` | The honest-race heal fires (non-vacuity behind `ConvergesCommit`) | fails — expected (witness, depth 11) | witness found (BFS, 2 s) |  |
+| `scratch-ClosedFinalVoidFinal` | Closure completes with a genuine void basis on the finality carrier | fails — expected (witness, depth 9) | witness found (BFS, 1 s) |  |
+| `scratch-ClosedFinalBlocked` | The late commit proof arrives at a void-final node and is blocked | fails — expected (witness, depth 11) | witness found (BFS, 4 s) |  |
+| `scratch-ClosedFinalSplit` | The permanent honest split closure introduces (void-final vs doubt-window commit) | fails — expected (witness, depth 10) | witness found (BFS, 3 s) |  |
+| `scratch-ClosedProofFlip` | Proof-wins doubt window: a signed-closed party still ends commit | fails — expected (witness, depth 10) | witness found (BFS, 2 s) |  |
+| `scratch-ClosedCheapDoubt` | One withheld closed → void provisional forever (`AllSignedClosed` unreachable) | fails — expected (witness, depth 6) | witness found (BFS, 1 s) |  |
+| `scratch-ClosedByzClosed` | The byzantine ungrounded closed is really modelled | fails — expected (witness, depth 4) | witness found (BFS, 1 s) |  |

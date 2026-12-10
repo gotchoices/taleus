@@ -115,7 +115,7 @@ records follow. [`findings/runs.md`](findings/runs.md) lists every configuration
 | [Silence](findings/silence.md) | Timeout reversal with re-assertion converges; one silence costs its partner at most one unit; withhold-then-reveal overlifts by one unless capped. |
 | [Leading mix, R-final](findings/leading-mix.md) | The mix as one piece — payee decides, release as written, recovery armed; no honest party short under the kept assumptions; a late message alone makes a permanent one-unit short under the final ranking; the cheat's harm is repairable, the schedule's is not. |
 | [Local lift](findings/local-lift.md) | No voters or referees. Two-party release can leave a relay short when receivers release freely; carried release moves the loss to the payee or a dark party; the payer's confirmation gives a ship signal at one unit of overlift. |
-| [Untested ideas (A10)](findings/untested-ideas.md) | Model B (sequential chain signing): an honest successor blocks a mid-chain double, but the LAST signer can mint two conflicting commits or stall forever; adding a deadline referee bounds the wait at the price of a split (first-wins) or a timed flip (chain-wins). |
+| [Untested ideas (A10)](findings/untested-ideas.md) | Model B (sequential chain signing): an honest successor blocks a mid-chain double, but the LAST signer can mint two conflicting commits or stall forever; adding a deadline referee bounds the wait at the price of a split (first-wins) or a timed flip (chain-wins). Model C (optional "closed" step): a full closed set makes a void final, but one withheld signature keeps it provisional forever, and closure-wins can permanently split honest parties while proof-wins lets a double-signer undo the closure. |
 
 ## Notes for extension
 

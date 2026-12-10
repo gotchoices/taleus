@@ -178,6 +178,173 @@ linear (payment) lift close the loop?
 
 <!-- MODEL C SECTION (tallynet-formal-closed-step) appends below this line; do not edit Model B above. -->
 
+# Model C: an optional "closed" step
+
+**Question.** A10's second sketch: after a void, every participant may sign **"I accept this as closed"**, and a
+*full* set of closed signatures makes the void **final — even under commit-wins**, where a void is otherwise
+provisional (a later commit proof re-locks it, `Refinalize`). A10 calls this *finality by agreement* — the
+multi-party form of the two-partner timeout. The developer's hypotheses to confirm or refute: (1) refusing to sign
+leaves the void provisional, no worse than before; a party that has **not** signed can still rely on a commit, one
+that **has** signed is in **doubt** until it sees the full set; (2) how long can that doubt last, and can a bad
+actor cause it **cheaply**; (3) is it better than plain commit-wins; and A10's explicit **open design question** —
+does an agreed closure outrank a later **double-signature** proof, or stay below it? (The same open finality
+question as `lift-rules.md` § Open and the secession ticket. **Both rankings are tested and reported; neither is
+decided.**)
+
+**Setup.**
+- The model: `ClosedStep.tla` (EXTENDS `Settlement`, `RefusalRule = "commitwins"` in every config — the
+  void-provisional kernel: `ClassifyCommitWins`, `Refinalize`, `CommitStable`, `ConvergesCommit`). A `closed`
+  signature is a fact `[signer, face "CL"]` living inside the existing held sets and message bag — the Signature
+  shape with a face *outside* `{P,NP,C,NC}`, so Settlement's vote/promise counters never see it and `Push`/`Deliver`
+  carry it unchanged; **no new variable** (the `SeqSign.tla` link pattern). Model C **replaces** Settlement's raw
+  `Refinalize` in the next-state relation (`CNext`) with a closure-guarded `RefinalizeC`; every other Settlement
+  action is reused.
+- The licence `requires: lift outcome = void`, two-sided. An **honest** participant signs `closed` only while its
+  own held set classifies the lift void (`SignClosed`'s guard). A **validator** treats the void as final only on
+  `VoidFinal(H) == AllSignedClosed(H) /\ VoidBasis(H)`: every participant's `closed` signature **and** the void
+  BASIS — a deciding count of `NC` votes, counted over `NCset` the self-proving monotone way `VoidSafety` counts it,
+  so a later commit proof cannot retract it. Requiring the basis is what makes an honest validator **reject an
+  ungrounded `closed`**: a byzantine `closed` with no `NC` count behind it cannot manufacture finality.
+- A byzantine participant (`ByzSignClosed`) signs `closed` with **no** void-basis guard and injects it to peers —
+  the ungrounded-closed probe.
+- **The ranking switch** `ClosureOutranksDouble` (a constant, the `LateRanking` two-value treatment in `Local.tla`):
+  `TRUE` — closure is absolutely final, even a double-signature (fraud) proof is blocked; `FALSE` — closure
+  outranks an *ordinary* commit proof but stays **below** the double-signature proof, which still flips a closed
+  void. `FlipAllowed(n) == ~VoidFinal(held[n]) \/ (~ClosureOutranksDouble /\ HasDoubleSig(held[n]))`, so the switch
+  bites **only on the fraud proof** (an ordinary proof is blocked under both values — the reduction is structural).
+- Carriers: ring `A–B` honest voters `(1,1)` deadline live (`ClosedKernel`, exhaustive); ring `A–B` + an
+  equivocating referee voter `R` (`ClosedFinal` closure-wins / `ClosedFinalProofWins` proof-wins) — the smallest
+  carrier that holds **both** a void the participants close over (`R`'s `NC`) and a later commit proof (`R`'s
+  withheld `C`); ring `A–B` with `B` crashable (`ClosedCheapDoubt`); ring `A–B` with `A` byzantine, `Voters = {B}`
+  (`ClosedByzClosed`). `(1,1)` throughout; `CommitNeed = VoidNeed = 1`.
+- Discipline: **no `ExploreFrontier`** anywhere (README: unsound under commit-wins — a void-decided node keeps a
+  live `RefinalizeC`, and `closed` re-freezing the node is the same shape). `SignClosed` gets **no fairness** —
+  closure is optional, and forcing it would hide the cheap-doubt case. All runs TLC 2026-12-10.
+
+**Results.**
+
+| Claim tested (plain words) | Result | How searched | Configs |
+|---|---|---|---|
+| Model C is additive over commit-wins on the honest kernel: the honest-race void still heals to commit (`ConvergesCommit`), commit never reverses (`CommitStable`), and where closure *does* complete no commit proof exists to flip the void (`ClosedStable`) | holds | **complete** (485,117 gen / 91,132 distinct / depth 24, ~30 s; `CLiveSpec`, `-lncheck final`, no constraint) | ClosedKernel |
+| Closure and a commit proof are mutually exclusive on the honest kernel — the heal fires (non-final void, commit-classifying held) and the all-void race completes closure, but never both at once | witness ×2 | witness (BFS, 1–2 s) | scratch-ClosedKernelHeal (670 d, depth 8 / 4,594 d, depth 11), scratch-ClosedKernelAllClosed |
+| With a full closed set the void is **final against a later commit proof** (`ClosedStable`): a post-`AllClosed` commit proof does NOT flip it — **closure-wins ranking** | holds | **bounded** (BFS clean through depth 16, 22,569,571 gen / 4,749,389 distinct; sim leg deferred — see caveats) | ClosedFinal |
+| The late commit proof really arrives and is blocked (a void-final node whose held set classifies commit) | witness found (72,879 d, depth 11, 4 s) | witness (BFS) | scratch-ClosedFinalBlocked |
+| Closure completes with a genuine void basis on the finality carrier (`VoidFinal` reached) | witness found (4,798 d, depth 9, 1 s) | witness (BFS) | scratch-ClosedFinalVoidFinal |
+| **A10's open question, proof-wins ranking**: closure stays BELOW a double-signature proof — a fraud proof flips a closed void (`ClosedStable` must FAIL) | **fails — expected** (depth 12, 788,135 gen / 220,256 distinct, 8 s) | witness (BFS) | ClosedFinalProofWins |
+| Closure introduces a **permanent honest split** under closure-wins: one party void-final, another flipped to commit in its doubt window (the cost; `ConvergesCommit` no longer holds) | witness found (20,868 d, depth 10, 3 s) + argued | witness (BFS) + argued | scratch-ClosedFinalSplit |
+| The **doubt window**: a party that signed `closed` can still end commit (flipped after committing to accept the void) — under proof-wins even after `AllClosed` | witness found (19,546 d, depth 10, 2 s) | witness (BFS) | scratch-ClosedProofFlip |
+| **Cheap doubt**: one withheld `closed` (a crashed/silent participant) leaves the void provisional FOREVER — `AllSignedClosed` structurally unreachable | witness found (143 d, depth 6, 1 s) + safety set holds exhaustively (818,867 gen / 182,264 distinct / depth 25) | witness + complete | scratch-ClosedCheapDoubt, ClosedCheapDoubt |
+| An honest validator rejects an **ungrounded `closed`**: finality is never manufactured from closures without the `NC` basis (`NoUngroundedFinality`, `HonestClosedGrounded`) even with a byzantine ungrounded `closed` in play | holds | **complete** (425,873 gen / 68,798 distinct / depth 21, 6 s) | ClosedByzClosed |
+| The ungrounded `closed` is really modelled (a byzantine participant signs `closed` while its held set does not classify void) | witness found (8 d, depth 4, 1 s) | witness (BFS) | scratch-ClosedByzClosed |
+
+**How it fails (and why the "failures" are the measured behaviour).**
+
+- *The late commit proof is blocked (closure-wins, `ClosedFinal`, depth-11 witness).* `A`, `B` promise; the
+  equivocating referee `R` signs both `C` and `NC`, injecting each separately and withholding `C`. `R`'s `NC`
+  reaches `A` and `B` — both classify void, lock void, sign `closed`; the closed set completes and, with `R`'s `NC`
+  as the basis, both reach `VoidFinal`. `R`'s withheld `C` then surfaces: a held set with both promises and `R`'s
+  `C` classifies commit. Under closure-wins `RefinalizeC`'s `FlipAllowed` is **false** at a `VoidFinal` node — the
+  void is final, the proof is blocked. This is Model C's whole point, and `ClosedStable` holds (bounded) through it.
+- *The permanent split, the cost (closure-wins, `ClosedFinal`, depth-10 witness).* The block fires only *after* a
+  node's own view is `VoidFinal`. A node that receives `R`'s `C` in the **doubt window** — after signing `closed`
+  but before collecting the full closed set — flips (its view was not yet final, `RefinalizeC` fires normally). So
+  one participant can lock commit while the other, whose view *did* reach `VoidFinal`, stays void: a permanent
+  honest split, `A` void / `B` commit, no rule left to reconcile them. This is exactly the risk the developer's
+  hypothesis (1) names — the party that signed `closed` early is the one in doubt — made permanent by closure. It
+  is why `ConvergesCommit` no longer holds once closure wins (a `VoidFinal` node's `RefinalizeC` is permanently
+  disabled); stated and argued from this witness, **not** model-checked as liveness (a deadline-live 3-node
+  equivocation graph is past the 13.46 liveness wall).
+- *The fraud proof flips a closed void (proof-wins, `ClosedFinalProofWins`, depth-12 witness).* Same carrier,
+  `ClosureOutranksDouble = FALSE`. The commit proof on this carrier is `R`'s withheld `C`, and `R` also signed the
+  `NC` the parties closed over, so the proof **is** a double-signature proof (`Equiv = {R}`). `FlipAllowed` is
+  therefore true even at a `VoidFinal` node — the fraud evidence re-opens the closed void and `RefinalizeC` flips
+  it. `ClosedStable` is **violated**, as designed: this is the other ranking, where the attributable double can
+  always undo an agreed closure.
+- *Provisional forever on one withheld `closed` (`ClosedCheapDoubt`, depth-6 witness).* Both deadline-vote `NC`
+  and lock void; `A` signs `closed`; `B` crashes before signing. `AllSignedClosed` needs `CL_B`, which never comes.
+  `A`'s `closed` is a promise of a finality that never arrives — the void stays provisional for everyone who signed,
+  for the cost of **one** withheld signature (doing nothing). The safety set still holds exhaustively here.
+
+**The five comparison questions** (the cross-design section at the end of this file consumes these).
+
+1. *Can honest parties split, and permanently?* **Baseline (plain commit-wins):** no — a void heals to commit for
+   everyone the proof reaches (`ConvergesCommit`, exhaustive on the kernel; `commit-wins.md`), the only permanent
+   residue being parties the proof *cannot* reach (crashed / cut off). **Model C adds a new split.** Under
+   closure-wins, a party whose view reached `VoidFinal` holds its void against the proof while a party that flipped
+   in its doubt window holds commit — a **permanent honest split among parties the proof DID reach**
+   (`scratch-ClosedFinalSplit`, witness). This is strictly worse than plain commit-wins on this axis: closure buys
+   final voids at the price of a split commit-wins does not have. Under proof-wins there is no such split (the fraud
+   proof heals every closed void wherever it travels, like commit-wins), but then closure buys nothing against a
+   double-signer.
+2. *What can get stuck, and who can cause it?* The closed step is optional, so a **single** participant who never
+   signs — refusenik, silent, or crashed — holds the void provisional **forever** (`ClosedCheapDoubt`, witness):
+   `AllSignedClosed` is unreachable, so no view ever reaches `VoidFinal`. Doubt is therefore **maximally cheap**: one
+   withheld signature, by any one participant, costs nothing to withhold and cannot be told from an outage (C9, below).
+   This is the developer's hypothesis (2) answered: a bad actor causes unbounded doubt for free. Commit-wins has no
+   analogue — it needs no closing step, so nothing to withhold.
+3. *Which outcome can reverse, can a cheater time it, and when is a value final?* **Commit is final in every
+   variant** (`CommitStable` holds on the kernel exhaustively, bounded on the finality carrier). **The void's
+   finality is the whole subject.** Before `AllClosed`, a signed-closed party is still flippable by commit-wins —
+   the **doubt window** — and that window is **unbounded**: the commit proof is withheld by a byzantine voter with no
+   fairness, so the flip can land arbitrarily late (`scratch-ClosedProofFlip`, witness). After `AllClosed` the void
+   is final **against an ordinary proof under both rankings**; against a **double-signature** proof it is final under
+   closure-wins (`ClosedFinal`, bounded) and **not** final under proof-wins (`ClosedFinalProofWins`, `ClosedStable`
+   violated). **A10's open question, reported both ways and not decided:** *closure-wins* makes the agreed void
+   absolutely final — but a provable double-signer then escapes recovery, and the doubt-window split can be
+   permanent; *proof-wins* keeps the double-signer accountable (the fraud proof always re-opens the void, so every
+   closed void heals the commit-wins way) — but then closure never actually finalises anything a cheater cares about.
+   The shared finality-vs-proof decision (with secession) is exactly this trade.
+4. *Who must be online in the normal case, and who must be trusted for what?* Closure needs **every** participant
+   online to sign — a strictly stronger liveness demand than plain commit-wins, which needs no closing step and
+   finalises commit on the proof alone. No referee is required for closure itself (the honest `SignClosed` guard is
+   the only check), but the void basis it rests on still needs whatever voter set produced the deciding `NC` count.
+   The trust added over commit-wins is the agreement itself: a party that signs `closed` trusts that the others'
+   closures are grounded — which the model guarantees only for honest signers (`HonestClosedGrounded`) and which the
+   validator enforces by requiring the `NC` basis (so a byzantine ungrounded `closed` cannot manufacture finality,
+   `NoUngroundedFinality`, exhaustive on `ClosedByzClosed`).
+5. *When a party cheats or disappears, who bears the loss, and is there signed proof?* A withholder of `closed`
+   leaves **no attributable trace** — silence, refusal and a crash are indistinguishable (C9; the stuck
+   partial-closure record is identical whoever caused it), so the cost (indefinite doubt / locked liquidity) is
+   borne by everyone who signed, with no one to blame. A `closed` face that *is* signed is **attributable** (it bears
+   the signer's id); an honest one carries a void basis, a byzantine ungrounded one is detectable as such but is
+   inert (it cannot create finality). The double-signature proof is the attributable fraud face, and the ranking
+   decides whether it can still undo a closure (proof-wins) or not (closure-wins). `ClosedStep` carries no value/chit
+   layer, so "who is short by how much" when the doubt-window split lands is **not** measured here — the compare
+   study should borrow the leading-mix value layer if it needs that (noted as scope).
+
+**Model vs A10 as written.**
+- The `closed` fact and the `all(closed, participant) → void` rank are faithful to A10's form. `closed` is
+  expressible with existing terms (a signed face in the held set); A10's claim that it needs no new vocabulary is
+  **confirmed** — unlike Model B's `link`, no chained-fact machinery is required.
+- A10's licence `requires: lift outcome = void` is **two-sided** and the model makes both sides explicit: the signer
+  must classify void (honest `SignClosed` guard), and the validator must see the void basis before treating closure
+  as final. A10's one-line form states the signer side only; the validator side is what defends against an
+  ungrounded `closed` (A10's edge case), and the model shows it is load-bearing — without the `VoidBasis` conjunct a
+  byzantine `closed` could freeze a void with no `NC` behind it.
+- A10's rank comment "outranks a later commit proof" is confirmed for an **ordinary** commit proof under *both*
+  rankings. A10's **open question** — closure vs a **double-signature** proof — is exactly the `ClosureOutranksDouble`
+  switch, and the two settings have materially different behaviour (absolute finality + a possible permanent split,
+  vs. a double-signer who always escapes closure). The model reports both; the doc owners decide.
+- Finality here is the multi-party two-partner timeout A10 names, with one caveat A10 does not: because closure is a
+  *set* that completes incrementally and the void is provisional until it does, closure introduces a **doubt window**
+  (and, under closure-wins, a permanent split) that the two-partner timeout — a single bilateral act — does not have.
+
+**Caveats — read before citing a green.**
+- Only `ClosedKernel` (finality/convergence), `ClosedByzClosed` (ungrounded closed) and `ClosedCheapDoubt` (the
+  safety set under a crash) are **complete**. `ClosedFinal` (the closure-wins finality claim against a real late
+  commit proof) is a **bounded** BFS chunk, clean through depth 16 (4.75 M distinct) — which covers every
+  finality/split interleaving (the witnesses sit at depth ≤ 11) — but its **simulation leg was not captured before
+  the run's budget cut**; a `-simulate -depth 60` pass plus a checkpointed exhaustive attempt are **deferred** to the
+  reviewer (`./bin/tlc -simulate -depth 60 ClosedFinal.tla`). Treat `ClosedFinal`'s `ClosedStable`/`CommitStable`
+  greens as bounded-only until that leg lands.
+- `ConvergesCommit` **not holding** under closure-wins (the permanent split) is **argued** from the
+  `scratch-ClosedFinalSplit` safety witness, not model-checked as a liveness property (the 13.46 wall).
+- The finality carrier's commit proof is *always* a double-signature proof (the sole equivocating referee), so
+  "an **ordinary** proof is blocked under proof-wins too" is **argued** from the `FlipAllowed` formula, not
+  re-witnessed on a larger two-referee carrier.
+- No value/chit layer: the doubt-window split's monetary effect is not measured (scope, as in Model B).
+
+
 <!-- MODEL D SECTION (tallynet-formal-secession) appends below this line. -->
 
 <!-- CROSS-DESIGN COMPARISON (tallynet-formal-untested-compare) appends at the end. -->
