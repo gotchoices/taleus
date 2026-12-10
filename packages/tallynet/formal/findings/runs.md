@@ -485,3 +485,25 @@ Configs in [`../audit/`](../audit/), written by `run.sh`. Results and states are
 | `scratch-LocalMix3ReverseBeatsReassert` | One tally carrying reassert + recovery chit: the reverse outranks, `BalA` none | fails — expected (witness, 15 states) | witness found (BFS, 2 × 9 min) |  |
 | `scratch-LocalMix3NoRelFinal` / `scratch-LocalMix3NoRelRepair` | Ranking identity with no release reachable: byte-identical complete spaces | holds — exactly 45,566,435 / 4,977,717 / depth 33, BOTH halves | complete (~5 min each) |  |
 | `LocalDirectOff` (re-run) | 13.606 additions are definitions-only: byte-identical counts | holds — exactly 6,099,717 / 893,658 / depth 30 | complete | [local-lift](local-lift.md) |
+
+## [untested-ideas](untested-ideas.md) — Model B, sequential signing (13.631)
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `SeqSign3` | Model B, honest 3-ring: at most one complete chain (`NoTwoChains`) + holding set | holds | **complete** (12,698,611 / 1,410,574 / depth 38, ~70 s) |  |
+| `SeqSignLinear` | Model B, honest payment route `<<A,B,C>>` (no closing tally) | holds | **complete** (identical counts to SeqSign3 — see the findings caveat) |  |
+| `SeqSign4` | Model B, honest 4-ring | holds as far as searched | bounded (9 min checkpointed: depth 20, 86.5 M gen / 19.3 M distinct, queue growing — **exhaustive deferred**) + simulation (70.7 k traces) |  |
+| `SeqSign4LastEquiv` | LAST slot equivocates: holding set minus `NoTwoChains` (attributability, self-proving commit) | holds as far as searched | bounded (depth 26, 73.2 M / 12.1 M) + simulation (65.4 k traces) |  |
+| `SeqSign4MidEquiv` | NON-last slot equivocates: `NoTwoChains` POSITIVE — the honest successor is the firewall | holds as far as searched | bounded (depth 19, 78.3 M / 19.1 M) + simulation (65.7 k traces) |  |
+| `SeqSignStallCrash` | Honest 4-ring, last signer may crash (C9 carrier) | holds as far as searched | bounded (depth 19, 91.1 M / 21.2 M) + simulation (201.5 k traces) |  |
+| `SeqSignTimekeeper` | B+A2: chain commit + timekeeper deadline void, byzantine payee, ChainWins reconciliation | holds as far as searched | bounded (depth 18, 116.2 M / 22.5 M); sim leg cut before capture — rerun `./bin/tlc -simulate -depth 60 SeqSignTimekeeper.tla` |  |
+| `SeqSignTKFirstWins` | B+A2 with first-wins locks: deadline NC vs withheld chain | **fails — expected** (Atomicity, 16-state trace: permanent split) | witness found (BFS, ~66 s) |  |
+| `scratch-SeqSign3Chain` | A complete chain really forms and commits (non-vacuity) | fails — expected (witness, 11 states) | witness found (BFS, 1 s) |  |
+| `scratch-SeqSignLinearPayer` | The payer receives the complete chain over the closing message path | fails — expected (witness, 13 states) | witness found (BFS, 1 s) |  |
+| `scratch-SeqSign4Split` | Last-slot double: TWO distinct complete chains coexist | fails — expected (witness, 15 states) | witness found (BFS, 3 s) |  |
+| `scratch-SeqSign4Stall` | The last-signer withhold stall (slots 1..3 signed, no commit, forever) | fails — expected (witness, 11 states) | witness found (BFS, 1 s) |  |
+| `scratch-SeqSign4DoubleHonest` | The double proof assembles in honest hands by gossip | fails — expected (witness, 17 states) | witness found (BFS, 8 s) |  |
+| `scratch-SeqSign4MidDouble` | The mid-chain equivocator really signs both links (firewall non-vacuity) | fails — expected (witness, 7 states) | witness found (BFS, <1 s) |  |
+| `scratch-SeqSignCrashStall` | The crash stall — identical record to the withhold (C9) | fails — expected (witness, 11 states) | witness found (BFS, 1 s) |  |
+| `scratch-SeqSignTKVoidRest` | B+A2 bounded wait: the all-void rest off the timekeeper's deadline NC | fails — expected (witness, 10 states) | witness found (BFS, 1 s) |  |
+| `scratch-SeqSignTKFlip` | B+A2 + ChainWins: the withheld chain surfaces after the void lock — the timed flip | fails — expected (witness, 14 states) | witness found (BFS, 10 s) |  |
