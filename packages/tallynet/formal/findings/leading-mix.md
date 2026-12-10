@@ -42,8 +42,8 @@ see the marked section at the end.
 |---|---|---|---|
 | Assumptions kept (timely duties, honest, recovery armed): nobody short at any fallback rest; the full holding set incl. the rest-form stuck-short test and no-strand as POSITIVE invariants | holds | bounded (depth 16) + simulation | LocalMixTimely |
 | Arming recovery beside the release changes nothing when nobody can equivocate (recovery structurally dead) | holds | complete at 3 (model ticket) / bounded at 4 | LocalMix3Honest, LocalMix4Honest, LocalMixTimely |
-| The audit's ONE-STEP stuck-short test (`NeverStuckShortMixA`), restated over gossip-carried proof | **fails everywhere, timely included — by the in-flight transient, not only by the loss** (see How it fails) | witness found (BFS, minimal traces 10–13 states) | scratch-LocalMix3{Honest,}StuckShort, scratch-LocalMix4StuckShort, LocalMixTimely (first run) |
-| Free schedules, NO cheat, NO crash: an honest live relay ends short at the fallback rest, and no evidence that could ever fix it exists — **the loss is permanent under the final ranking** | **fails — the headline** | witness found (BFS, 11-state trace at 3 parties, 15 at 4) | scratch-LocalMix3HonestFbContain, scratch-LocalMix3HonestRestShort, scratch-LocalMix4HonestFbContain |
+| The audit's ONE-STEP stuck-short test (`NeverStuckShortMixA`), restated over gossip-carried proof | **fails everywhere, timely included — by the in-flight transient, not only by the loss** (see How it fails) *(amended by 13.6335: the transient is a gossip-only artifact — with `ChitCarriesProof` (the audit's Carry) armed it vanishes, and the one-step test becomes a usable POSITIVE invariant on the timely leg; see Audit re-check)* | witness found (BFS, minimal traces 10–13 states) | scratch-LocalMix3{Honest,}StuckShort, scratch-LocalMix4StuckShort, LocalMixTimely (first run) |
+| Free schedules, NO cheat, NO crash: an honest live relay ends short at the fallback rest, and no evidence that could ever fix it exists — **the loss is permanent under the final ranking** | **fails — the headline** *(amended by 13.6335: re-confirmed with both omitted design pieces armed — but via the DEADLINE arm, not the seek arm; 13-state trace at 3, 17 at 4 — see Audit re-check)* | witness found (BFS, 11-state trace at 3 parties, 15 at 4) | scratch-LocalMix3HonestFbContain, scratch-LocalMix3HonestRestShort, scratch-LocalMix4HonestFbContain |
 | Recovery repairs the late-message short | **no** — no double signature means no reverse licence; under R-final the held commit proof licenses nothing either (`NoReassertL`) | argued from the witnesses + licence guards | same as above |
 | The short party is ADJACENT to the broken assumption: its own receive-tally released, its own give-tally ratified (C3/C4) | holds in every witness | witness found | scratch-LocalMix3SilentShort, scratch-LocalMix4HonestFbContain |
 | A live withholder and a dark partner leave the payer the identical record — nothing (C9) | witness found (3-state trace) | witness found | scratch-LocalMix3Refuser |
@@ -226,6 +226,89 @@ see the marked section at the end.
   (in-flight transient).
 - `NeverStuckShortRestA` — the rest form; the kept-assumptions green and the honest headline witness.
 - `ProbeNoReverseOnReleasedL` — the cross-subsystem interleaving witness (deliberately false).
+
+### Audit re-check (13.6335) — the headline with the two omitted design pieces armed
+
+The R-final headline above was measured with the 13.6 model layer as it stood, which left out two pieces of
+the leading settlement candidate: **(a)** a receiver whose own give-tally is already committed-clean answers
+with the commit and never releases its receive (`../docs/lift-rules.md` § The leading candidate, "expects:
+not my give committed"); **(b)** a recorded or reversed chit shows its partner the signatures behind it — the
+audit's `Carry` (`audit/AuditRecovery.tla` `Record`/`Reverse` `Show`) — so a ratification delivers the
+deciding commit signatures to both tally endpoints in the SAME step, instead of only by later gossip.
+13.6335 arms both as overridable switches (`GiveCommittedBlocksRelease`, `ChitCarriesProof`, default FALSE;
+`Local.tla` § 13.6335) and re-takes the audit of the headline. Byte identity with both off is the regression,
+checked on two complete legs: `LocalDirectOff` (6,099,717 / 893,658 / depth 30, releases on) and
+`scratch-LocalMix3NoRelFinal` (45,566,435 / 4,977,717 / depth 33, over the mix module `LocalMix3.tla` with
+recovery armed) — both exact. The re-check runs over the HONEST and TIMELY carriers only; every
+byzantine-carrier verdict stays as the R-final study recorded it.
+
+**The headline is CONFIRMED, not withdrawn — but its mechanism is corrected.** The original 11-state witness
+released B's receive `{A,B}` through the SEEK arm (`OwnGivesDoneL` counts B's committed give `{B,C}` as
+"done" while B holds no commit proof). With `GiveCommittedBlocksRelease` armed that trace is GONE — B cannot
+release anything while its own give is committed-clean (`HasOrigL`). The permanent short SURVIVES both
+switches, now through the DEADLINE arm (3-party `scratch-LocalMix3HonestFbContainCarry` and `...RestShortCarry`,
+both VIOLATED, 13-state traces at depth 13; 4-party `scratch-LocalMix4HonestFbContainCarry`, VIOLATED,
+17-state trace at depth 17):
+
+- *The residual loss (13 states, honest 3-party carrier, free schedule).* Everyone promises; the promises
+  gossip. Payee C votes commit but its vote stays in the network. The clock reaches
+  `ReleaseTimeL({A,B}) = Expire + Grace + 1*Step = 2`; relay B, whose own give `{B,C}` is still PENDING (so
+  `GiveCommittedBlocksRelease` permits the release) and holding no commit proof, signs the release on its
+  receive `{A,B}` at that per-position deadline. ONLY THEN does C ratify `{B,C}` — and `ChitCarriesProof` now
+  hands B the deciding commit proof in that same step. But B's receive is already released, and under the
+  final ranking a held commit proof licenses nothing on a released tally (`NoReassertL`). B gave one unit,
+  received none: short, permanent. At 4 parties the same shape (17 states) shorts relay C — both relays
+  release at their per-position deadlines while their gives are pending, then payee D ratifies late.
+
+The assumption the residual breaks is **delivery timeliness toward the payer**: the payee's commit reaches
+the relay AFTER the relay's own per-position release deadline. The two omitted pieces did NOT create the
+headline — they masked WHICH arm fires (deadline, not seek) and added a spurious one-step transient (below).
+A late message alone still shorts an honest relay permanently under R-final, exactly the original claim ("one
+message slower than one signature"), on free schedules.
+
+**The in-flight transient was an artifact of gossip-only proof, and the carry abolishes it.** The R-final
+Caveats demote the one-step `NeverStuckShortMixA` as unusable "timely or not" because the instant the payee
+ratifies its receive the relay one step toward the payer is short with its commit proof one `DeliverL` away —
+the very state the audit model never shows (its `Carry` delivers the proof to the tally partner atomically at
+`Record`; the audit's own `nocarry4` run is violated for exactly this reason). With `ChitCarriesProof` this
+model carries the proof the audit's way: the relay holds the deciding commit the instant its give commits, so
+if its own receive is still pending it ratifies that itself (`CanFixAloneA` true) and is never
+short-without-recourse for even one step. `scratch-LocalMix3HonestStuckShortCarry` still VIOLATES
+`NeverStuckShortMixA`, but its shortest witness is now the depth-13 deadline-arm LOSS at a rest (`{A,B}`
+released, `{B,C}` committed) — the original transient witness was 10 states, so BFS (shortest-first) finding
+depth 13 means the ≤10-state transient is GONE. The one-step test and the rest test now COINCIDE on the
+honest free-schedule carrier (both land on the deadline-arm loss), reconciling this model with the audit's
+`Carry`.
+
+**On the timely leg the residual vanishes and the one-step test closes.** `scratch-LocalMixTimelyCarry`
+(three-duty wrapper, Delay 1 < Step 2, both switches) holds the whole R-final timely holding set
+(`FallbackContainmentA`, `NeverStuckShortRestA`) AND the one-step `NeverStuckShortMixA` as a POSITIVE
+invariant — bounded depth 17 (21.9 M gen / 5.85 M distinct) + simulation (21.3 k traces / 2.64 M states, no
+violation). Delivery beats every deadline, so no relay releases before the commit arrives, and the carry
+closes the transient that 13.603 could only demote. This is the stronger reading of the kept-assumptions
+green: with the two design pieces armed, the audit-shaped one-step stuck-short test — not only its rest form
+`NeverStuckShortRestA` — is a usable positive invariant under the duties.
+
+**Step 3 — the payee racing itself (R-repair, kept duties).** 13.606 found `NoReassertL` violated on the
+timely R-repair leg (`LocalMixTimelyRepair`): the payee releases its OWN receive early (duty-legal — a payee
+gives on no tally, so "own gives done" is vacuous), votes commit, finalizes, reasserts. The re-check confirms
+the two DESIGN pieces do NOT close that window — `scratch-LocalMixTimelyRepairCarry`
+(`GiveCommittedBlocksRelease` + `ChitCarriesProof`) still VIOLATES `NoReassertL` in 15 states by the same
+payee self-release (the give-block is vacuous for a payee, and the carry does not gate releases). Arming the
+third switch `PayeeNeverReleases` (the payee settles its own receive only by its vote, never by a release)
+CLOSES it: `scratch-LocalMixTimelyRepairPayee` (all three switches) holds the entire `LocalMixTimelyRepair`
+holding set — `NoReassertL`, `ProbeNoStrandL`, `FallbackContainmentA`, `NeverStuckShortRestA` — as far as
+searched (bounded depth 17, 21.4 M gen / 6.47 M distinct, past the depth-15 where 13.606's violation appears;
+simulation 38.1 k traces / 4.89 M states, no violation). So the payee's own release-then-vote is the whole of
+13.606's timely reassert window, and barring the payee from releasing its receive closes it. A candidate
+rule, reported, not decided — the developer owns the final-vs-repair choice (`../docs/lift-rules.md` § Open).
+
+**What the re-check changes, in one line each.** The headline loss is real and permanent under R-final (not an
+artifact of the omissions), but it fires through the deadline arm, not the seek arm. The one-step stuck-short
+test's "fires everywhere" verdict was a gossip-only artifact: the audit's `Carry`, armed here, closes it, and
+on the timely leg it becomes a usable positive invariant. Barring the payee's self-release closes 13.606's
+timely R-repair reassert window. Rows in `runs.md`; the two amended R-final rows above carry `(amended by
+13.6335)`.
 
 <!-- 13.606 R-REPAIR SECTION — the R-repair study appends here: the same questions under
      LateRanking = "repair", and the final-vs-repair comparison table. Do not write above this marker

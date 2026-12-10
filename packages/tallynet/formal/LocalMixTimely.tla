@@ -78,6 +78,17 @@ DelayValue      == 1
 StepValue      == 2
 TimeLimitValue == 5
 
+(* ----- 13.6335 leading-mix RE-CHECK switch overrides (Local.tla defaults
+   all FALSE; each armed only by its own scratch-*Carry cfg — definitions
+   only, the 13.603 byte-identity argument verbatim).  On the timely leg
+   GiveCommittedBlocksRelease is already implied by SignReleaseT's own
+   give-guard, so arming it here is a consistency belt-and-braces; the
+   proof-carry (ChitCarriesProof) and the payee-self-release block
+   (PayeeNeverReleases) are the pieces this leg actually re-measures. ----- *)
+GiveCommittedBlocksReleaseValue == TRUE
+ChitCarriesProofValue           == TRUE
+PayeeNeverReleasesValue         == TRUE
+
 (* Pin the linear-route shape: three tally edges, closing link <<D, A>> is
    message-only. *)
 ASSUME TallyEdges = {{A, B}, {B, C}, {C, D}}

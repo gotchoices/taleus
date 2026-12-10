@@ -486,6 +486,24 @@ Configs in [`../audit/`](../audit/), written by `run.sh`. Results and states are
 | `scratch-LocalMix3NoRelFinal` / `scratch-LocalMix3NoRelRepair` | Ranking identity with no release reachable: byte-identical complete spaces | holds — exactly 45,566,435 / 4,977,717 / depth 33, BOTH halves | complete (~5 min each) |  |
 | `LocalDirectOff` (re-run) | 13.606 additions are definitions-only: byte-identical counts | holds — exactly 6,099,717 / 893,658 / depth 30 | complete | [local-lift](local-lift.md) |
 
+## [leading-mix](leading-mix.md) — audit re-check (13.6335)
+
+Re-takes the R-final headline with the two omitted leading-candidate pieces armed as switches
+(`GiveCommittedBlocksRelease`, `ChitCarriesProof`; plus `PayeeNeverReleases` for step 3). Honest and timely
+carriers only; every byzantine-carrier verdict is unchanged from the R-final study.
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `LocalDirectOff` (re-run) | Switches-off byte identity, leg 1 (releases on; exercises Finalize/Refinalize/SignRelease) | holds — exactly 6,099,717 / 893,658 / depth 30 | complete (~50 s) | [local-lift](local-lift.md) |
+| `scratch-LocalMix3NoRelFinal` (re-run) | Switches-off byte identity, leg 2 (mix module `LocalMix3`, recovery armed) | holds — exactly 45,566,435 / 4,977,717 / depth 33 | complete (~4.5 min) |  |
+| `scratch-LocalMix3HonestFbContainCarry` | Headline re-check, 3-party, both design switches, `FallbackContainmentA` | **fails — the headline survives via the DEADLINE arm** (the seek-arm 11-state witness is gone) | witness found (BFS, 13-state trace, depth 13, 4 s) |  |
+| `scratch-LocalMix3HonestRestShortCarry` | Same loss through the rest form `NeverStuckShortRestA` | fails — the same deadline-arm loss at a rest | witness found (BFS, 13-state trace, 5 s) |  |
+| `scratch-LocalMix3HonestStuckShortCarry` | One-step `NeverStuckShortMixA` with the carry armed | **in-flight transient GONE**; surviving witness is the deadline-arm loss at a rest (depth 13, was 10) | witness found (BFS, 13-state trace, 5 s) |  |
+| `scratch-LocalMix4HonestFbContainCarry` | Headline re-check, 4-party, `FallbackContainmentA` | fails — deadline-arm loss one relay longer (short party = relay C) | witness found (BFS, 17-state trace, depth 17, 6 min 19 s; 62.3 M gen / 12.4 M distinct) |  |
+| `scratch-LocalMixTimelyCarry` | Timely leg, both switches: `FallbackContainmentA` + `NeverStuckShortRestA` + one-step `NeverStuckShortMixA` POSITIVE | holds — the residual vanishes and the carry CLOSES the one-step test | bounded (depth 17, 21.9 M / 5.85 M) + simulation (21.3 k traces / 2.64 M states) |  |
+| `scratch-LocalMixTimelyRepairCarry` | Step 3: timely R-repair, design switches only (no `PayeeNeverReleases`) | **fails — window still open**: `NoReassertL` violated by the payee self-release (the design switches do not touch it) | witness found (BFS, 15-state trace, depth 15, ~1.5 min) |  |
+| `scratch-LocalMixTimelyRepairPayee` | Step 3: all three switches (`PayeeNeverReleases` on) | holds — `NoReassertL` / `ProbeNoStrandL` / `FallbackContainmentA` / `NeverStuckShortRestA`; the payee self-release is the whole window | bounded (depth 17, 21.4 M / 6.47 M, past the depth-15 13.606 violation) + simulation (38.1 k traces / 4.89 M states) |  |
+
 ## [untested-ideas](untested-ideas.md) — Model B, sequential signing (13.631)
 
 | Config | Checks | Result | Search | Also used in |

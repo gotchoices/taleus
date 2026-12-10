@@ -79,6 +79,17 @@ SeekFallbackValue == TRUE
 (* The 13.6 ranking switch: the repair twin selects this value. *)
 LateRankingRepairValue == "repair"
 
+(* ----- 13.6335 leading-mix RE-CHECK switch overrides (Local.tla defaults
+   all FALSE; each armed only by its own scratch-*Carry cfg — no
+   pre-existing cfg names any of these, so every earlier config's state
+   space is untouched, definitions only, the 13.603 byte-identity argument
+   verbatim).  ON they arm the two leading-candidate pieces the 13.6 model
+   layer left out (the give-committed release block and the carried proof),
+   plus the payee-self-release block for the step-3 probe. ----- *)
+GiveCommittedBlocksReleaseValue == TRUE
+ChitCarriesProofValue           == TRUE
+PayeeNeverReleasesValue         == TRUE
+
 (* The capacity probe layer: armed only by scratch-LocalMix3Overlift.cfg. *)
 AllowLift2OnValue == TRUE
 
