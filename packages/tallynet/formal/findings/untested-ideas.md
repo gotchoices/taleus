@@ -524,3 +524,90 @@ it took.
 - `CompleteHeal` is atomic: everything about the healing lift's own execution is out of scope (the cross-lift gap).
 
 <!-- CROSS-DESIGN COMPARISON (tallynet-formal-untested-compare) appends at the end. -->
+
+# Compare: the three ideas beside the leading candidate
+
+This is **synthesis, not new modelling**: it places the three A10 ideas — **Model B** (sequential signing),
+**Model C** (the optional "closed" step) and **secession** — beside the **leading candidate** (payee decides +
+the release as written + recovery, under the final ranking) on the five questions the parent study asks. The
+leading-candidate column is a **restatement** of [`leading-mix.md`](leading-mix.md)'s R-final results (cited, not
+re-run); the three idea columns consume each section's own "five comparison questions" block above. Ground rule
+as throughout: **report, do not decide.** Every cell carries its **search strength** — *complete* / *bounded* /
+*simulation* / *argued*; bounded and simulation mean nothing was found within the search's limits, **not** a
+proof (as [`summary.md`](summary.md) § The candidate designs side by side states), and a sibling's "bounded" is
+never read as a clean green. The table is one row per design and one column per question, the same shape as
+`summary.md`'s "candidate designs side by side" table, so the two read together.
+
+Two scope facts shape the cells and must be read with them:
+- **Model A** of the developer's original list (referees keep time, do not vote) is **not** a separate row — it
+  is the payee + timekeeper design already studied in [`payee-decides.md`](payee-decides.md) (A5) and the
+  local-lift studies; it appears below only as the **A2/A5 reference** Model B's "B plus A2" variant leans on.
+- **Model B and Model C carry no value/chit layer** (they are signature/chain safety studies), so their
+  "who bears the loss" answers are about the chain split, the stall and the withhold — **not** `BalA` units.
+  The leading candidate and secession do model balances (`BalA` / the `Bal` arithmetic), so only their value
+  claims are measured rather than argued.
+
+| Design | Can honest parties split, and permanently? | What can get stuck, and who can cause it? | Which outcome can reverse, can a cheat time it, when is a value final? | Who must be online / trusted for what? | When a party cheats or disappears, who bears the loss — and is there signed proof? |
+|---|---|---|---|---|---|
+| **Leading candidate** (payee decides + release as written + recovery, R-final; `leading-mix.md`) | No **decision** split — the payee is the sole voter, nothing to split. But a **late message alone permanently shorts an honest relay** one unit under the final ranking (release outranks the late commit): the headline, witnessed (`scratch-LocalMix3HonestFbContain`, BFS; re-confirmed 13.6335 via the *deadline* arm with both design pieces armed, 13-state trace). A **cheat's** harm is repairable by the recovery wave; the **schedule's** harm is not. *(honest 3-party **complete**; byzantine carriers **bounded+sim**; headline a BFS witness)* | A **silent payee** stalls everyone (`LivePayeeSilent`, **complete** lasso — no clock can void, by the sole-voter design); a **dark relay** strands parties toward the payer beyond it (`LocalDirectOff`, **complete**). The stuck residue is locked credit, not a wrong lock. | A released `none` is **final immediately** under R-final; a ratified commit is final at ratification (`FinalValueStableL`, complete honest). That immediate finality is exactly **why the late short is permanent** — finality and repairability trade off (the A21 conflict). The release is **one-signed** by `receiver(e)`. The R-repair twin makes the release provisional and repairs the loss at the price of a one-unit overlift — the open final-vs-repair choice (`leading-mix.md` § 13.606; `lift-rules.md` § Open). | The **payee** must be online (sole decider). The safe regime needs timely duties + a known delivery bound (`LocalMixTimely`, bounded+sim). Recovery trusts that **every chit carries its proof** and **any** double vote counts (audit `nocarry4`/`pivotal4` **fail** without — complete at 4–5). | A cheat gains at most walk-away, taken from its **direct partner** (C3/C4; `UnitRangeA`/`CoalitionWalkAwayMixL`, bounded+sim). Releases are **receiver-signed and attributable**; a withholder leaves **nothing** (C9); the payee's double vote is attributable proof assembled in honest hands by gossip (`scratch-LocalMix3BothFaces`). Value layer modelled. |
+| **Model B** (sequential signing; `SeqSign.tla`, no value layer) | Pure B: commit-vs-void split is **impossible by construction** (no void decider). Two conflicting complete chains: **never** with zero equivocators (`SeqSign3`, **complete** at 3) or a **non-last** equivocator (the honest successor is the firewall, `SeqSign4MidEquiv`, bounded+sim); **always** available to a **last-slot** equivocator (`scratch-SeqSign4Split`, witness). B+A2 **first-wins**: a **permanent** split (`SeqSignTKFirstWins`, witness, Atomicity); B+A2 **ChainWins**: a split heals wherever the chain travels (`SeqSignTimekeeper`, bounded+sim; convergence **argued**). | Any **unsigned slot** stalls the lift forever (pure B) and exactly the slot's **own member** can cause each stall (`scratch-SeqSign4Stall`, witness). The **last** slot's member holds completion-and-withhold power over the whole commit — and is the only split-capable seat. The originator's choice of the base slot fixes who goes last. | A complete chain is a self-proving, monotone commit proof (`ChainCommitSafety`/`CommitStable`): **commit final** in every variant. "No commit" is **never** final in pure B — only an agreed timeout makes a stall final, and B+A2's deadline void **is** that timeout: first-wins void is final but splits a withheld chain; ChainWins void is provisional and the withholder **times the flip** (`scratch-SeqSignTKFlip`). | **Referee-free normal case works** — the chain alone commits, no voter (`SeqSign3`, complete) — **iff parties accept waiting indefinitely** on any silent slot. B+A2 (the payee+timekeeper of A5/`payee-decides.md`) restores a **bounded** wait at the cost of trusting the timekeeper's deadline NC and choosing a reconciliation hazard (split or flip). | A stall **moves no value** — every tally stays pending, nobody short; the loss is time and locked liquidity, borne by the whole route, and there is **no signed proof** of a withhold (C9; `scratch-SeqSignCrashStall` — crash ≡ withhold). A **double** is signed, attributable proof, assembled in honest hands by gossip (`scratch-SeqSign4DoubleHonest`). No `BalA` layer: "short by how much" is not measured. |
+| **Model C** (optional "closed" step; `ClosedStep.tla`, commit-wins base, no value layer) | Plain commit-wins: **no** permanent split among parties the proof reaches (`ConvergesCommit`). Model C **adds** one: under **closure-wins** a party whose view reached `VoidFinal` holds its void while a party flipped in its **doubt window** holds commit — a **permanent honest split** (`scratch-ClosedFinalSplit`, witness + argued). Under **proof-wins** no such split, but then closure buys nothing against a double-signer. | The closed step is **optional**, so a **single** withheld `closed` (refusenik / silent / crashed) keeps the void **provisional forever** (`ClosedCheapDoubt`, witness + **complete** safety set): doubt is **maximally cheap** — one signature, by any one participant, for free. Commit-wins has no analogue (no closing step to withhold). | Commit is **final** everywhere (`CommitStable`). The **void's** finality is the whole subject: before `AllClosed` a signed-closed party is still flippable — the **unbounded doubt window** (`scratch-ClosedProofFlip`); after `AllClosed` the void is final vs an **ordinary** proof under **both** rankings, and vs a **double-signature** proof final under closure-wins (`ClosedFinal`, bounded+sim) but **not** under proof-wins (`ClosedFinalProofWins`, `ClosedStable` violated). **A10's open question, reported both ways.** | Closure needs **every** participant online to sign — a strictly stronger liveness demand than commit-wins, which finalises on the proof alone. No referee for closure itself, but the void basis still needs whatever voter set produced the deciding `NC`. Trust added: that others' closures are **grounded** — guaranteed for honest signers only (`HonestClosedGrounded`) and enforced by the validator requiring the `NC` basis (`NoUngroundedFinality`, **complete** on `ClosedByzClosed`). | A withholder of `closed` leaves **no attributable trace** — silence, refusal and crash are identical (C9). A signed `closed` **is** attributable; an honest one carries a void basis, a byzantine ungrounded one is detectable but **inert**. The double-signature proof is the attributable fraud face; the ranking decides whether it can still undo a closure. No `BalA` layer: the doubt-window split's monetary effect not measured. |
+| **Secession** (`Secession.tla`, EXTENDS Recovery — value layer; N=5) | **No decision-layer split** (the sup/heal layer never writes `decision`/`edge`; each seceded internal edge's two partners signed the same agreement). On the **boundary**, a late commit settles both boundary edges with the old lift's one outcome (`EdgeAtomicity` green) — no split, but the arc's **two end nodes** are left holding the **equal-and-opposite one-unit imbalance owed between them** (`BalancePinN5`, checked both branches). Caveat: the sole voter signs one vote face, so `Atomicity` is near-trivial here — the no-split claim rests on the structural argument + `EdgeAtomicity`. | The **deadbeat** causes the original stall (silence ≡ crash ≡ withhold, C9). After secession the residue is the **two boundary edges** + the deadbeat's own, borne by the **two end nodes only** (`SupOnlyInternal`; `scratch-SecessionVoidLateSettle`). Secession itself is stalled by **any one** arc member (unanimity) — Model C's cheap-doubt shape, **but** a failed secession leaves the arc **no worse than before** (still stuck, nothing moved). | The mutual supersession is **final** — monotone, **two-signed**, with **no reassert licence at all** (`SupStable`); contrast the leading mix's **one-signed** receiver release, which a commit proof can re-assert under R-repair/L2a. The deadbeat **can** time its commit (flips which end is imbalanced), bounded at one unit each, equal-and-opposite. **Finality-vs-proof is shared with Model C and not decided:** these carriers have no equivocator, so supersession-vs-double-signature was not exercised. | The **whole arc including both end nodes** must be online and willing — stronger than any per-pair remedy; the end nodes absorb the boundary risk, so their signatures are load-bearing. No referee / voter for the secession. **Not carried:** the backlog's evidence-backed "deadbeat" requirement — "stuck past my limit" is each signer's **own** clock + pending view, so nothing bars a whim-secession of a merely-slow lift; the only guard is arc-unanimity + both-partners-signed. | **Containment confirmed on a non-vacuous carrier**: only the deadbeat's **two direct partners** carry the one-sided boundary movement (`RemoteSquare`/`InteriorSquare`/`BalancePin` at N=5, `RemoteParties={A,B}`). Mid-secession a party can be one unit short at its **own** edge, self-curable (`ShortSitsAtOwnEdge`). The secede set + supersessions are signed and attributable; the **stall leaves no signed proof** (C9); a late commit is self-proving. *(**no complete search anywhere** — both mains bounded+sim; witnesses mostly simulation; the commit-race strand probe open.)* |
+
+**Reading across the rows.**
+
+- **The finality-by-agreement thread (Model C and secession), and the one decision they share.** Model C's full
+  closed set and secession's mutual supersession are the **same move**: *finality by agreement* — the multi-party
+  generalisation of the two-partner timeout (and of the deadline void that B+A2 makes explicit). Both raise one
+  open design question, and it is the same question [`lift-rules.md`](../../docs/lift-rules.md) § Open and
+  [`summary.md`](summary.md) § Where we stand § Open already record: **does an agreed finality — an all-closed void, or an
+  agreed secession — outrank a later double-signature (fraud) proof, or stay below it?** `lift-rules.md` § Facts
+  states the general principle both rankings turn on: *"anything ranked below a double-signature proof is never
+  strictly final, because a double signature can always still appear."* So the two answers are, **both reported,
+  neither picked**:
+  - **Proof-wins** keeps that principle — a fraud proof always re-opens the agreement (Model C's
+    `ClosedFinalProofWins`, where the double-signature flips a closed void; and by consistency a fraud proof would
+    re-open a seceded edge too). Price: the agreement never finalises anything a cheater cares about, so closure
+    "buys nothing" against a double-signer.
+  - **Closure-wins** overrides it — the agreed void is absolutely final (Model C's `ClosedFinal`, bounded+sim).
+    Price: a provable double-signer escapes recovery, and — Model C only — the doubt-window split can be
+    **permanent**.
+
+  Secession's carriers carry **no equivocator**, so this was exercised only in Model C; the secession section
+  reports the question as inherited, not run. Because closure and supersession are the same kind of agreed fact,
+  **one answer should cover both** — the same open decision, not two.
+
+- **Where each idea's written A10 form and its model diverged.** Each one-line A10 sketch needed a qualifier the
+  model surfaced:
+  - **Model B** — A10's protection claim ("one honest signer who extends only one chain blocks two complete
+    chains") is **true of every slot with an honest successor and false of the last slot**, which can mint two
+    conflicting commits by itself. A10 named the last signer's *withhold* weakness but not its *double-commit*
+    power — they sit in the same seat. A10's "two links at one slot that do not fork (harmless re-sign)" case
+    does **not** exist with content-addressed facts (any two content-distinct links at one slot fork). And B+A2
+    needs a rank decision A10 leaves open (a deadline void vs a later complete chain: split or timed flip).
+  - **Model C** — A10's licence `requires: lift outcome = void` is **two-sided** in the model: the signer must
+    classify void *and* the validator must see the void basis, or a byzantine ungrounded `closed` could
+    manufacture finality. A10's "outranks a later commit proof" holds for an *ordinary* proof under both
+    rankings; the **double-signature** case is exactly the open question. Closure adds a **doubt window** (and,
+    under closure-wins, a permanent split) that the single-act two-partner timeout does not have.
+  - **Secession** — the `all(secede(arc)) ∧ internal(e) → none` rank and its equal-and-opposite consequence are
+    rendered faithfully and **confirmed** (checked at N=5, both branches). Its licence is likewise two-sided; the
+    **pending-view guard** means a commit proof arriving mid-round **strands** the secession (safe — the lift
+    just settles normally), making secession a race against a merely-slow deadbeat. The model does **not** carry
+    the backlog's evidence-backed "deadbeat" requirement.
+
+- **The vocabulary gaps the three models confirmed** (feeding `lift-rules.md` § Gaps found by the appendix /
+  "what the vocabulary lacks" — reported here, not edited into the developer-owned doc):
+  - **Model B** confirms **chained facts** (`link` naming its predecessor by hash, `chain(link) complete`) are
+    genuinely **new** vocabulary and **sufficient** for the decider; and that a linear (payment) lift's loop
+    closure is **delivery** — the payee→payer closing-message path carrying the complete chain back — i.e.
+    behaviour **outside** the rule-set language (gap 4: "delivery is behaviour"), which the vocabulary cannot and
+    need not express.
+  - **Model C** confirms the opposite for `closed`: it needs **no new vocabulary** — a signed face in the held
+    set, expressible with existing terms (unlike B's `link`).
+  - **Secession** confirms the two new terms **`arc(a, b)`** and **`internal(e, arc)`** are needed and
+    sufficient (contiguity, properness and route order are the load-bearing well-formedness conditions a
+    validator must pin; `internal` is plain both-endpoints membership). Its **cross-lift reference** gap is
+    **confirmed and not modelled**: the complete/healing branch could only be an atomic abstraction
+    (`CompleteHeal`), so the healing lift's own failure modes (stalling, splitting, finding no route) stay
+    unexamined.
