@@ -513,7 +513,7 @@ Configs in [`../audit/`](../audit/), written by `run.sh`. Results and states are
 | Config | Checks | Result | Search | Also used in |
 |---|---|---|---|---|
 | `ClosedKernel` | Model C honest 2-party kernel: additivity + `ConvergesCommit` + `CommitStable` + `ClosedStable` | holds | **complete** (485,117 gen / 91,132 distinct / depth 24, ~30 s; `CLiveSpec`, `-lncheck final`) |  |
-| `ClosedFinal` | Closure-wins finality: a full closed set makes the void final vs a late commit proof (`ClosedStable`, `CommitStable`, safety set) | holds as far as searched | bounded (BFS clean through depth 16, 22,569,571 gen / 4,749,389 distinct; **sim leg + exhaustive deferred**) |  |
+| `ClosedFinal` | Closure-wins finality: a full closed set makes the void final vs a late commit proof (`ClosedStable`, `CommitStable`, safety set) | holds as far as searched | bounded + sim (BFS clean through depth 16, 22,569,571 gen / 4,749,389 distinct; **plus depth-60 sim: 30 M+ states / 524 k+ traces, 0 violations — 13.632 review**; exhaustive finish deferred) |  |
 | `ClosedFinalProofWins` | Proof-wins ranking: a double-signature proof flips a closed void (`ClosedStable`) | **fails — expected** (depth 12, 788,135 gen / 220,256 distinct) | witness found (BFS, 8 s) |  |
 | `ClosedByzClosed` | Ungrounded closed cannot manufacture finality (`NoUngroundedFinality`, `HonestClosedGrounded`, safety set) | holds | **complete** (425,873 gen / 68,798 distinct / depth 21, 6 s) |  |
 | `ClosedCheapDoubt` | Safety set under a crashed holdout (ring A-B, `Crashed = {B}`) | holds | **complete** (818,867 gen / 182,264 distinct / depth 25, 12 s) |  |

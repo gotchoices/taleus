@@ -227,7 +227,7 @@ decided.**)
 |---|---|---|---|
 | Model C is additive over commit-wins on the honest kernel: the honest-race void still heals to commit (`ConvergesCommit`), commit never reverses (`CommitStable`), and where closure *does* complete no commit proof exists to flip the void (`ClosedStable`) | holds | **complete** (485,117 gen / 91,132 distinct / depth 24, ~30 s; `CLiveSpec`, `-lncheck final`, no constraint) | ClosedKernel |
 | Closure and a commit proof are mutually exclusive on the honest kernel — the heal fires (non-final void, commit-classifying held) and the all-void race completes closure, but never both at once | witness ×2 | witness (BFS, 1–2 s) | scratch-ClosedKernelHeal (670 d, depth 8 / 4,594 d, depth 11), scratch-ClosedKernelAllClosed |
-| With a full closed set the void is **final against a later commit proof** (`ClosedStable`): a post-`AllClosed` commit proof does NOT flip it — **closure-wins ranking** | holds | **bounded** (BFS clean through depth 16, 22,569,571 gen / 4,749,389 distinct; sim leg deferred — see caveats) | ClosedFinal |
+| With a full closed set the void is **final against a later commit proof** (`ClosedStable`): a post-`AllClosed` commit proof does NOT flip it — **closure-wins ranking** | holds | **bounded + sim** (BFS clean through depth 16, 22,569,571 gen / 4,749,389 distinct; plus a depth-60 simulation sweep, 30 M+ states / 524 k+ traces, 0 violations — 13.632 review; exhaustive finish deferred) | ClosedFinal |
 | The late commit proof really arrives and is blocked (a void-final node whose held set classifies commit) | witness found (72,879 d, depth 11, 4 s) | witness (BFS) | scratch-ClosedFinalBlocked |
 | Closure completes with a genuine void basis on the finality carrier (`VoidFinal` reached) | witness found (4,798 d, depth 9, 1 s) | witness (BFS) | scratch-ClosedFinalVoidFinal |
 | **A10's open question, proof-wins ranking**: closure stays BELOW a double-signature proof — a fraud proof flips a closed void (`ClosedStable` must FAIL) | **fails — expected** (depth 12, 788,135 gen / 220,256 distinct, 8 s) | witness (BFS) | ClosedFinalProofWins |
@@ -333,10 +333,12 @@ decided.**)
 - Only `ClosedKernel` (finality/convergence), `ClosedByzClosed` (ungrounded closed) and `ClosedCheapDoubt` (the
   safety set under a crash) are **complete**. `ClosedFinal` (the closure-wins finality claim against a real late
   commit proof) is a **bounded** BFS chunk, clean through depth 16 (4.75 M distinct) — which covers every
-  finality/split interleaving (the witnesses sit at depth ≤ 11) — but its **simulation leg was not captured before
-  the run's budget cut**; a `-simulate -depth 60` pass plus a checkpointed exhaustive attempt are **deferred** to the
-  reviewer (`./bin/tlc -simulate -depth 60 ClosedFinal.tla`). Treat `ClosedFinal`'s `ClosedStable`/`CommitStable`
-  greens as bounded-only until that leg lands.
+  finality/split interleaving (the witnesses sit at depth ≤ 11). Its **simulation leg landed at review** (13.632
+  review, TLC 2026-12-10): `./bin/tlc -simulate -depth 60 ClosedFinal.tla` ran 30 M+ states / 524 k+ traces
+  (mean trace length 16) with **no** violation of `ClosedStable`/`CommitStable`/the safety set, so the greens are
+  no longer bounded-only — bounded-BFS-through-depth-16 **plus** a depth-60 simulation sweep. The remaining gap is
+  only the **exhaustive finish** (the distinct-state count grows past 4.75 M), still **deferred** to a checkpointed
+  out-of-band batch (`-checkpoint 4 -metadir /var/tmp/tlc/cf -fpmem 0.5`), not an agent run.
 - `ConvergesCommit` **not holding** under closure-wins (the permanent split) is **argued** from the
   `scratch-ClosedFinalSplit` safety witness, not model-checked as a liveness property (the 13.46 wall).
 - The finality carrier's commit proof is *always* a double-signature proof (the sole equivocating referee), so

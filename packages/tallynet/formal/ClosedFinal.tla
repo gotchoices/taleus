@@ -39,6 +39,12 @@
 (* equivocation; try exhaustive first).  Run:                               *)
 (*   ./bin/tlc ClosedFinal.tla                     (safety, aim exhaustive) *)
 (*   ./bin/tlc -simulate -depth 60 ClosedFinal.tla (second leg)             *)
+(*                                                                         *)
+(* NOTE: the exhaustive finish on this carrier is state-heavy (distinct     *)
+(* states grow past 4.75 M; BFS is clean through depth 16 and a depth-60    *)
+(* simulation sweep is clean — 13.632 review).  If a future config needs    *)
+(* this run COMPLETE, budget a checkpointed out-of-band batch               *)
+(* (-checkpoint 4 -metadir /var/tmp/tlc/cf -fpmem 0.5), not an agent run.   *)
 (***************************************************************************)
 
 EXTENDS ClosedStep, Integers, TLC
