@@ -7,6 +7,87 @@ statement-ids cited in the wrong sense. This report reconciles them, states each
 and says what each implies for `docs/lift-model.md` and for the settlement code. **It reports; it does not
 decide** (the model's ground rule: test and report, do not decide).
 
+Sections: [ChipNet: what the model found](#chipnet-what-the-model-found-in-its-settlement-rule) (stands alone) ·
+[What to decide first](#what-to-decide-first) · [The candidate designs side by side](#the-candidate-designs-side-by-side) ·
+[Per-statement findings](#per-statement-findings).
+
+## ChipNet: what the model found in its settlement rule
+
+*Written for ChipNet's author. It stands alone, and each item names the run behind it so you can check or rebut it.*
+
+The model is a TLA+ description of the **settlement phase only**: promises, votes and who settles what. It leaves
+out discovery, amounts and cryptography. Its `current` rule is ChipNet's `getRecordState` as of commit `29fbc24`
+(`src/transaction/participant.ts:215-277`), plus ChipNet's "first release wins" lock (`setIsReleased`). TallyNet's port
+still voids on any refusal first; it has since fixed the even-count threshold and added timeout votes.
+
+A **split** below means two honest parties settle the same lift opposite ways, so the tally between them has
+two answers. A failure the model reports is a real sequence of steps, shown in full. A pass is weaker: it means
+none was found within the search's limits.
+
+**1. One participant can split a lift; no referee has to lie.**
+- *Code:* any `noPromise` returns `rejected` before commit votes are counted (`participant.ts:227-231`).
+- *Steps,* on a ring A–B–C with referees A, B, C:
+  1. A and B promise. C then signs a promise and sends it on toward A, and signs a `noPromise` and sends it
+     back toward B.
+  2. A now holds every promise and votes commit; C votes commit too. That is 2 of 3, so A releases as committed.
+  3. B holds C's `noPromise`, so it rejects and rolls back. A and B disagree on their shared tally.
+- *Why B never learns:* when A's record later reaches B, `mergeSignatures` throws on C's changed signature
+  (`:320-331`). B logs the record as invalid (`logInvalid`, `:65-68`) and keeps its own result; the conflicting
+  signature is never merged or forwarded, so nobody else learns of it from B.
+- *Run:* `SettlementRefusalSplit`, counterexample at depth 14. In the recorded trace B receives both of C's
+  signatures; the model keeps both, where ChipNet's code would refuse the second. The steps above are the ChipNet
+  form of the same mechanism.
+- *Your docs* discuss lying *referees* only.
+- *What fixed it in the model:* treat a refusal as grounds for referees to vote void, and settle only on a vote
+  majority. A complete search on the same ring found no split (`CorrectedRefusalSplit`, 184.7 M states).
+
+**2. With an even number of referees, honest referees can split a lift with nobody lying.**
+- *Code:* `isConsensus(n, total)` is `n >= ceil(total/2)` (`:285-287`). With 2 referees, one vote settles
+  either way; with 4, two do.
+- *How the referees disagree honestly:* a referee votes `noCommit` if the code has expired when it signs
+  (`:151-153`), so one referee signing just before expiry and one just after give opposite votes.
+- *Result:* a node holding only the commit vote releases as committed, while a node holding the void vote rolls
+  back.
+- *Your docs* say "some ratio above 50%" and "pre-existing rules for even-numbered ties"; the code implements
+  neither.
+- *Runs:* `TwoRefWeakDeadline` (2 referees, one vote each way settles, everyone honest, split found) and
+  `CorrectedSubMajority` (2 of 4, split found). Odd counts are unaffected, because `ceil(n/2)` is then a strict
+  majority.
+
+**3. One lying referee can split a lift, as your docs say. The model adds three things.**
+- *Who gets hurt:* the split is not confined to the liar's neighbours. On a 5-party ring, a party with no tally
+  to the liar ended on the wrong side (`ContainN5Equiv`).
+- *How exposed a strict majority is:* a voting rule survives `f` lying voters only if
+  `commit-votes-needed + void-votes-needed − voters > f`. A strict majority always gives exactly 1, so it
+  survives no liar whenever the honest referees are divided, for instance by the expiry race in item 2
+  (`voting-rules.md`, bounds checked by enumeration).
+- *The repair your docs propose depends on evidence the code throws away.* The docs say the lie "will be
+  discovered during Consensus" and handled by correcting or compensating lifts. But a node that receives the
+  conflicting vote logs it as invalid and stops (`mergeSignatures` throws); it is never merged or forwarded, so
+  it does not reach the partners who would need it to show what happened. In our later recovery study, keeping and forwarding both signatures is what made rule-based repair
+  work.
+
+**4. One silent party can lock everyone's resources forever.**
+- *Code:* referees may vote only once every participant has promised (`:239-243` refuses commits on an
+  un-promised record). Expiry is checked only when a node happens to sign, and nothing casts a vote when time
+  runs out (`:40`, a TODO).
+- *Result:* a participant that goes offline before promising, or referees that never receive the record, leave
+  every party that did promise holding locked resources with no way out.
+- *Your docs* cover a dead *majority* of referees and a "pre-promise void" that the stalled node itself would
+  have to sign.
+- *Run:* `LiveBreakSilent` (a silent voter blocks both outcomes forever; complete search). The
+  participant-never-promises case is from reading the code. TallyNet now casts timeout void votes even on an
+  incomplete promise set.
+
+**5. Worth knowing, not a bug:** on a payment route (not a ring), if one relay goes silent the payer never learns
+the outcome, unless it can reach the payee or a referee directly (`LinearSilent`, complete). ChipNet's push to
+members with a physical address covers this when those addresses are published.
+
+**Not examined here:** discovery, encoding and the code-level defects listed in `../../docs/chipnet-review.md`.
+To rerun any item: `./bin/tlc <Config>.tla` from `packages/tallynet/formal/`; the trace is printed in full.
+
+---
+
 ## What the model is (so the findings read right)
 
 The model works at the level of **signed faces only** — which of four signatures each node holds, and what
@@ -106,6 +187,38 @@ face, not one the report makes.
    *Decision:* whether to pursue this path with the duties and the tightening, and what delivery bound and spacing
    to promise. Free release (signing without seeking first) breaks C5 even when everyone is honest
    (`scratch-LocalRemoteShortBSW`).
+
+---
+
+## The candidate designs side by side
+
+One row per settlement design studied. Results for each design come from its topic file. "Bounded" and
+"simulation" mean nothing was found within the search's limits, not a proof. Value questions are answered only
+in the designs whose models track balances (recovery onward); for the voting rules they are reasoning.
+
+| Design | Can an honest party end short? | Most a cheater gains | Evidence left behind | What can stay stuck | Must be trusted / online |
+|---|---|---|---|---|---|
+| **ChipNet / today** (any refusal voids; majority settles) | Yes, for good: one double-promising participant, one lying referee, or honest referees split by an even count (counterexamples) | a split, for free | logged locally, never forwarded | a silent participant or referee locks everyone | a referee majority |
+| **Corrected majority** (refusal is grounds to vote void; settle on a vote count) | Not from a double-promising participant (complete, 3 parties). Yes from one double-voting voter at strict majority; harder counts (e.g. 4 to commit / 3 to void of 5) stop it but can stall | a split, with one lying voter | both of a liar's votes, if kept | ties, silent voters, honest deadline stalemates | a voter majority |
+| **Commit wins** (a proven commit stands; void is provisional) | Only parties the commit proof cannot reach; everyone reached heals to commit (complete on 2 parties) | the *timing* of a late flip: a lift treated as cancelled turns committed | the commit block proves itself | the same as corrected | a voter majority |
+| **Recovery** (commit wins, plus reversal back to a proven double voter) | No, once the reversals run (bounded; independent audit complete at 4–5 parties). Exception: whoever nominated a cheating referee bears its cost | no more than walking away (one unit) | the double vote, kept permanently | the same as commit wins | voter majority; chits must carry their proof, and any double vote must count |
+| **Payee decides** (payee is the only voter) | No; a cheating payee forfeits its own payment (bounded) | nothing beyond timing | the commit block only; a hung lift leaves no evidence | everything, if the payee goes silent | the payee, online |
+| **Payee + timekeeper referee** (referee signs "received" or "expired") | Only the payee, by design. Referee + payee could take one unit from an honest relay; the fix in 13.48954 closed that (bounded) | walking away, with the fix | the referee's dated "received" / "expired" | less: "expired" ends a hung lift; a silent referee falls back to payee decides | the payee and the referee |
+| **Silence** (a giver may time out a pending chit; a late commit re-asserts it) | One silence: its partner can be one unit short until it heals (healing witnessed; argued in general). Two silences: the honest party between can be one unit short for good (witness) | not measured beyond overlift: withhold-then-reveal pushes an honest giver one unit past its limit | a timeout proves nothing; only a signed void ends a lift | a timed-out lift is never known to be finished | the voters; credit can be overlent by one unit unless capped |
+| **Local lift, carried release (L1)** (payee decides; a timed-out tally is released, and the release passes along) | Only the payee (its payment) or a party behind a dark one (bounded) | walking away; a false release can run the loss to the payee | releases are signed and attributable; a refusal looks like an outage | a loss parked behind a dark party | the payee |
+| **L2a** (L1 plus the payer's confirmation, which wins over a release) | As L1, but the payee is made whole wherever the confirmation reaches | walking away; can time a one-unit overlift | the confirmation (not proof of the whole route) | a lost confirmation: the payee never ships | the payee, and the payer to confirm |
+| **Local lift, release as you wrote it** (seek toward the payee first; sign at a per-tally deadline) | No, if all four duties are kept and messages arrive within a known bound; otherwise yes, at any spacing (time-cut + simulation on restricted schedules) | walking away, taken from its direct partner | releases are attributable; a refuser looks dead | a giver to a dark party, until the outcome arrives; between two dark parties, locked (free schedules) | the payee, plus timely behaviour by everyone |
+
+**Reading across the rows.**
+- *Splits:* every rule with several voters can be split by one lying voter unless its counts are hardened, and
+  hardening brings stalls. The single-decider designs (payee decides, local lift) have no split to cause, but
+  their decider's silence stops everything.
+- *Timeouts:* rules that let a timeout free credit (silence, local lift) remove "stuck forever" and pay for it
+  with a short party when a commit arrives late, or with an overlift.
+- *Evidence:* in every design only a double signature proves itself. Silence and refusal leave nothing that
+  tells an outage from a cheat (C9).
+- *Gain:* outside ChipNet's rule and the referee + payee theft (since fixed), no tested cheat gained more than
+  walking away from one tally.
 
 ---
 
