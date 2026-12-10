@@ -1,6 +1,8 @@
 description: Make the app actually create, find, and keep up to date each user's private portfolio store when the app runs — the runtime plumbing around the portfolio, which can't be built until the app itself exists.
 files: docs/architecture.md, packages/taleus-core/schema/portfolio.qsql
 ----
+
+> **Audit (2026-12-09):** its blocker ("the app doesn't embed a CadreNode") no longer holds; this can be promoted.
 The portfolio schema (the single-party portfolio strand and its tables) is defined by `feat-portfolio-state`. This ticket is the **runtime wiring** the app needs to actually use it. The React Native app now exists (`packages/taleus-app/apps/mobile`, scaffolded via appeus) but does not yet embed a `CadreNode`; promote this once it does.
 
 What the app layer must do (design spec lives in `docs/architecture.md` § Portfolio, written by `feat-portfolio-state`):

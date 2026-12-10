@@ -1,6 +1,8 @@
 description: When a tally advertises how much a lift can move through it, two lifts running opposite ways cancel out in the figure, so it advertises more room than really exists. Advertise each direction's worst case instead.
 files: packages/taleus-core/schema/draft1.qsql
 ----
+
+> **Audit (2026-12-09):** the "parked because the lift is stubbed" reason is stale; the problem (netted figure overstates room) still stands.
 ## What this is
 
 `LiftLading` (`draft1.qsql:1320`) is the view a lift agent reads to size and price a lift through a

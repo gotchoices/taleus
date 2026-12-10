@@ -3,6 +3,11 @@ prereq:
 files: packages/tallynet/docs/design.md, packages/tallynet/src/discovery/, packages/tallynet/src/consensus/, packages/taleus-core/src/lift/, docs/architecture.md
 ----
 
+> **Re-scope (2026-12-09):** the simulator's hostile-actor experiment tickets were retired (they compared voter
+> majorities, which the formal model settled). Plan this around the rule-set evidence model instead
+> ([`lift-rules.md`](../../packages/tallynet/docs/lift-rules.md): signed facts, double-signature proof, agreed
+> timeouts; a refuser and a dead node look the same, C9).
+
 > **Reframed (2026-11-29):** "referee voting both ways" is done (equivocation rule, 7.15). Overlaps `debt-tallynet-query-economics` (flood limits) and the tallysim hostile tickets; plan them as one set after `feat-tallysim-taleus-tier`.
 
 

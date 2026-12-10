@@ -1,7 +1,14 @@
 description: When a majority of a lift's voters never votes, the participants' conditional chits stay pending and their lift capacity stays held. Accept this as the protocol's known limit, minimise it by voter choice, and record two remedies — a unilateral "unreserve" (a single-chit relaxation of a party's own trading variables) and the "repair lift" by which the innocent part of the route secedes. Low priority; promote when stuck lifts become a real problem.
-prereq: feat-schema-lift-chits, tallynet-lift-formal-model
+prereq: feat-schema-lift-chits, tallynet-formal-leading-mix
 files: packages/taleus-core/schema/draft1.qsql, packages/tallynet/docs/design.md, contracts/
 ----
+
+> **Premise outdated (2026-12-09).** This ticket assumes settlement by a voter majority and treats a silent
+> majority as an unfixable limit. The settlement redesign moved away from that: the leading candidate is "payee
+> decides + timeout releases agreed between tally partners + recovery from proven double signatures"
+> ([`formal/findings/summary.md`](../../packages/tallynet/formal/findings/summary.md) § Where we stand;
+> [`lift-rules.md`](../../packages/tallynet/docs/lift-rules.md)). Rewrite once the developer adopts a design;
+> secession moved to `tallynet-formal-untested-settlement-ideas`.
 
 ## The limit (accepted)
 

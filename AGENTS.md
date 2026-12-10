@@ -67,6 +67,22 @@ This project uses [tess](tess/) for AI-driven ticket management (unless an indiv
 Read and follow the ticket workflow rules in tess/agent-rules/tickets.md.
 Tickets are in the [tickets/](tickets/) directory.
 
+## Developer-owned files
+
+These state the developer's design or the developer's reading of results. Ticket agents **must not edit, move or
+delete** them, even when a ticket seems to call for it. Report a needed change in the ticket's output instead.
+
+- [`docs/lift-model.md`](docs/lift-model.md) — the lift model's assumptions, rules and claims (the spec under test)
+- [`packages/tallynet/docs/design.md`](packages/tallynet/docs/design.md) — while the settlement redesign is open
+- [`packages/tallynet/docs/lift-rules.md`](packages/tallynet/docs/lift-rules.md) — the lift rule-set language
+- [`packages/tallynet/formal/findings/summary.md`](packages/tallynet/formal/findings/summary.md) — the
+  reconciled findings, including the section written for ChipNet's author
+- [`packages/tallynet/formal/audit/`](packages/tallynet/formal/audit/) — the independent audit model
+- Backlog tickets marked **"Worked by the developer with the agent, not by the tess runner"**
+
+Formal-model tickets may **add** results to the topic files in `packages/tallynet/formal/findings/` and rows to
+`findings/runs.md`; they must not rewrite earlier sections.
+
 ## Code search (tess)
 
 **First tool** for any "where / how / why" question about this codebase: the local code-aware index wired to `mcp__code-search__*`. Reach for `grep`/`Glob` only when you already know the exact filename or literal string. Pick the right sub-tool — they are not interchangeable.

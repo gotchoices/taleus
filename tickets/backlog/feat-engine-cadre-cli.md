@@ -4,6 +4,8 @@ files: packages/taleus-sereus/, packages/taleus-model/src/engine/, packages/tale
 difficulty: hard
 ----
 
+> **Audit (2026-12-09):** late acceptance and offline reads are done. Leftover: the signed sApp (`sapp.ts`, "unsigned for now") and the half-commit decision.
+
 Split from `feat-engine-cadre-mode` (which keeps only the phone bring-up). The CLI app runs `taleus-core` the same way
 the phone does, with far less memory, and `cadre-core` can run nodes in memory, so none of this needs a phone.
 `cadreStoreProvider` already works on Node (see that ticket's Done list).

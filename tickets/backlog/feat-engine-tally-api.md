@@ -1,8 +1,10 @@
 description: Give the apps a way to carry a tally through its whole life — invite, respond, offer, accept, close, and read what's in force — without reaching into the database layers themselves.
-prereq: feat-offer-lifecycle, feat-schema-tally-state
+prereq: feat-offer-lifecycle
 files: packages/taleus-core/src/index.ts, packages/taleus-core/schema/draft1.qsql, packages/taleus-core/schema/portfolio.qsql, packages/taleus-app/design/specs/domain/interfaces.md, packages/taleus-app/design/stories/mobile/
 difficulty: hard
 ----
+
+> **Audit (2026-12-09):** largely built: `taleus-core/src/api/types.ts` (`Tally`, state, balances, history, watch) and `taleus-model/engine`. What remains waits on `feat-offer-lifecycle` (offer expiry, refusal). Close when that lands.
 ## Why this ticket exists
 
 The `taleus` library today exports crypto, transport, and the lift agent. There is no tally or

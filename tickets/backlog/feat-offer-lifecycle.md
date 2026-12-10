@@ -2,6 +2,8 @@ description: Work out how a tally offer lives and dies — how long it stays goo
 files: packages/taleus-core/schema/draft1.qsql, docs/architecture.md, packages/taleus-app/design/stories/mobile/03-negotiate-terms.md
 difficulty: medium
 ----
+
+> **Audit (2026-12-09):** still open. Doc drift: `docs/architecture.md:88` says proposals "carry an expiry"; `TallyContractProposal` has none.
 ## Why this ticket exists
 
 Negotiating a tally means going back and forth until both parties sign the same thing. The schema
@@ -63,3 +65,21 @@ Whatever is chosen, say so plainly in `docs/architecture.md`; the app-side rules
 `feat-schema-tally-state` proposes materializing lifecycle state as a view and anticipates a `Void`
 state possibly needing an explicit signal — that question and this one are the same question. Settle
 it here; let that ticket consume the answer.
+
+## Merged from `feat-schema-tally-state` (2026-12-09)
+
+The tally-state ticket said its question and this one are the same. State is now derived in TypeScript
+(`taleus-core/src/api/engine.ts` `state()`); what remains of it is whether to also expose it as a schema view:
+
+### What it wanted
+
+- A `TallyState` (or `LifecycleState`) **view** composing the above with the existing `CloseState`, so one
+  place answers "what state is this tally in" — including the one-side-signed offer distinction.
+- Decide the **enforcement split**: which transitions (if any) are guarded by schema constraints vs. left
+  to the app. MyCHIPs guarded them in-DB; Taleus may keep negotiation lighter and enforce only what
+  protects value. Preserve the counter-offer semantics (a new proposal/contract revision supersedes;
+  re-drafting after an offer conceptually clears the prior side's signature).
+
+Design context in [`docs/tally-lifecycle.md`](../docs/tally-lifecycle.md) (§ States, § The negotiation
+dance). No runner exists yet; capture the view + the enforcement decision.
+

@@ -3,6 +3,8 @@ prereq: tallynet-consensus
 files: packages/tallynet/docs/design.md, packages/tallynet/src/consensus/, packages/taleus-core/src/lift/, docs/architecture.md
 ----
 
+> **Audit (2026-12-09):** the referee assumptions (referees learn identities, need paths to every participant) are multi-voter framing; revisit after the settlement design is adopted.
+
 Default (decided): every member of a lift sees the whole route, including each member's stable lift-agent key and any published dial address. See `packages/tallynet/docs/design.md` § Member identity and disclosure.
 
 Two per-party settings to add, off by default:

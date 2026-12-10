@@ -3,6 +3,8 @@ prereq: feat-engine-tally-api
 files: packages/taleus-core/src/index.ts, packages/taleus-core/schema/portfolio.qsql, packages/taleus-app/design/stories/mobile/23-what-needs-my-attention.md, packages/taleus-app/design/stories/mobile/43-notifications.md
 difficulty: medium
 ----
+
+> **Audit (2026-12-09):** the attention list is built (`taleus-model/src/engine/derived.ts` `attentionModel`). Remaining: phone wake for the commit window and notification delivery; the commit window may change with the settlement redesign.
 ## Why this ticket exists
 
 A party may hold hundreds of tallies, nearly all of them dormant. What matters day to day is the

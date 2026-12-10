@@ -4,6 +4,8 @@ files: packages/taleus-model/src/engine/, packages/taleus-app/apps/mobile/src/da
 difficulty: hard
 ----
 
+> **Audit (2026-12-09):** the phone wiring is built (`apps/mobile/src/data/engine-cadre.ts`, `config.ts` `USE_CADRE = true`). Remaining: the two-emulator, then two-phone verification, if not yet done.
+
 ## Why blocked
 
 Mode C needs an embedded cadre node on the phone: identity in the secure store, durable node-local

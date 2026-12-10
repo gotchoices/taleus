@@ -46,17 +46,17 @@ TallyNet was developed and measured on its own first, with a simulator stand-in 
 - [ ] Real entity: `taleus-core` with shared in-memory tallies; deadbeats; tallies-recorded metric (`feat-tallysim-taleus-tier`)
 - [ ] Cross-check fast against real (`tallysim-entity-cross-check`)
 - [ ] Profiles, populations and trading; long run (brainstorm with the developer first) (`feat-tallysim-trading-model`)
-- [ ] Hostile actors on real entities: several voters, no-voters, consensus-method and equivocation-rule comparison, damage by hop distance, viewer markers (re-plan `tallysim-multivoter-and-vote-no`, `tallysim-hostile-experiment-and-findings`, `tallysim-viewer-hostile-markers`)
 - [ ] Viewer UX phases 4–7: populations and files, live stepping with faults at any step, long run, freeze and resume (tickets after the simulator pieces land; a short Fable pass first)
 - [ ] Multiple currencies in the simulator (`feat-tallysim-multi-denomination`); clearing discovery over the real protocol now runs in the sweep tier — remaining: a checked-in result set (`feat-tallysim-clearing-experiment`) and the trace/viewer/consensus wiring (`feat-tallysim-clearing-trace`)
 
 ### 5. Policy (brainstorm with the developer)
 - [ ] Reputation, evidence, dispute file and expelling bad peers, fed by the hostile-actor results (`feat-tallynet-hostile-peers`)
-- [ ] Releasing / repairing lifts stuck by a silent voter majority (`feat-lift-timeout-release`, after `tallynet-lift-formal-model`)
+- [ ] Settlement design: adopt a candidate from the formal results (`formal/findings/summary.md` § Where we stand), then rewrite `feat-lift-timeout-release` and change the settlement code
+- [ ] Lift rule sets: content-addressed, order-free rules a lift names by CID (`lift-rules.md`, `feat-tallynet-lift-rule-sets`)
 
 ### Deferred until a step needs them
 Protocol: `feat-tallynet-multi-path-lift`, `feat-tallynet-adaptive-budget`, `feat-tallynet-bidirectional-search`, `feat-tallynet-routing-hints`, `feat-tallynet-trust-query`, `feat-tallynet-lift-identity-options`, `feat-tallynet-identity-verification`, `feat-tallynet-discovery-caching`, `debt-tallynet-query-economics`.
-Simulator: `feat-tallysim-viewer-3d` (only if phase 3 falls short), `feat-trace-plan-found-path`, `feat-tallysim-false-capacity-advertising`, `feat-tallysim-hostile-query-flooding`, `debt-tallysim-native-double-sign-resource`.
+Simulator: `feat-tallysim-viewer-3d` (only if phase 3 falls short), `feat-trace-plan-found-path`, `feat-tallysim-false-capacity-advertising`, `feat-tallysim-hostile-query-flooding`.
 Cleanups: `debt-tallynet-macrotask-callback-drop`, `debt-tallysim-sweep-clone-extraction`, `debt-tallysim-viewer-headless-webgl-smoke`, `debt-tallysim-experiment-drift-guard`.
 
 ## Regression check against ChipNet

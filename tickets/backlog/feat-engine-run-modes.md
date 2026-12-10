@@ -3,6 +3,8 @@ prereq: feat-engine-tally-api
 files: packages/taleus-model/src/model.ts, packages/taleus-model/src/mock/index.ts, packages/taleus-app/apps/mobile/src/data/config.ts, packages/taleus-core/src/api/store-memory.ts, packages/taleus-app/design/specs/domain/interfaces.md
 difficulty: medium
 ----
+
+> **Audit (2026-12-09):** modes A/B/C exist. Leftover: `createLocalWorld`'s scripted counterparty only accepts invitations and offers; it never pays, asks or closes.
 ## Why this ticket exists
 
 The mobile app is being designed and generated screen by screen, and most of that work happens with

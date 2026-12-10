@@ -2,6 +2,8 @@ description: Build the taleus-node always-on trading service — the headless li
 prereq: tallynet-lift-e2e-scenarios-concurrent
 files: packages/taleus-node/src/index.ts, packages/taleus-node/src/cli.ts, packages/taleus-node/README.md, docs/architecture.md
 ----
+
+> **Audit (2026-12-09):** the "act as referee / dual signature" bullet assumes the multi-voter settlement now out of favour; restate it once a settlement design is adopted (`tallynet/formal/findings/summary.md` § Where we stand).
 `packages/taleus-node` exists today as a scaffolding stub (`createTaleusNode` throws, `cli.ts` errors out). This ticket implements it: the always-on process that runs a party's lift agent continuously and serves the ChipNet transport, playing the role MyCHIPs site servers played (design in `docs/architecture.md` § The Stack, § Lifts and ChipNet, § Portfolio).
 
 **Deployment stance (settled): a client of the cadre, not an embedded plugin.** For v1 the service connects to a running Sereus cadre node rather than being loaded into the cadre process. It reaches the party's tally strands and private portfolio strand through that cadre node, and opens `/taleus/chipnet/1.0.0` to counterparties itself. The alternative — a Sereus cadre plugin that folds the agent into the cadre process — is deferred (it needs a plugin runtime Sereus does not yet expose); see `feat-sereus-cadre-plugin-exploration`.
