@@ -95,7 +95,8 @@ side alone cannot outrank a fact both sides agreed, so a unilateral timeout stay
 ### Roles
 
 `payer`, `payee`, `participant`, `voter` (a member set named in the lift), `originator`, and per tally `e`:
-`giver(e)`, `receiver(e)`, `position(e)` (distance from the payee, payee's tally = 1).
+`giver(e)`, `receiver(e)`, `position(e)` (counted from 0: the payee's own tally is 0, rising by one per tally
+toward the payer).
 
 ### Facts
 
@@ -136,7 +137,7 @@ Integer arithmetic over parameters and roles: `+`, `−`, `×` by an integer, co
 
 ### Route terms
 
-`position(e)` (hops from the payee), `routeLength`. Everyone can compute these from the record; nobody can know
+`position(e)` (0 for the payee's own tally, +1 per tally toward the payer), `routeLength`. Everyone can compute these from the record; nobody can know
 how far they are from a break, so rules use position, e.g. "a timeout of `T × position(e)`".
 
 ## Validity: how a chit is proved
