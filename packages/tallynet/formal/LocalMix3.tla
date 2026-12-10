@@ -82,13 +82,46 @@ LateRankingRepairValue == "repair"
 (* The capacity probe layer: armed only by scratch-LocalMix3Overlift.cfg. *)
 AllowLift2OnValue == TRUE
 
+(* ----- 13.603 study selections (the fault legs; each used only by its own
+   new cfg — no pre-existing cfg names any of these, so the three carrier
+   configs above are untouched). ----- *)
+
+(* The silent partner: the relay B may crash at any time (LocalMix3Silent). *)
+CrashedRelayValue == {B}
+
+(* The withholding relay: B byzantine, NOT a voter — it can sit on
+   messages and refuse to answer, but no vote face of B exists, so no
+   equivocation proof can ever form and recovery stays structurally dead
+   (RecovInertL checked).  (LocalMix3RelayHide.) *)
+ByzRelayValue == {B}
+
+(* The collusion: payee + relay byzantine together (LocalMix3Collude);
+   their one external tally is {A, B}. *)
+ColludeValue == {B, C}
+
+(* The coalition walk-away ceiling (UnitRangeA's coalition form, pinned
+   for this instance): the {B, C} coalition's net is the sum over its
+   external edges — here only {A, B} — so it is bounded by one
+   direct-partner default. *)
+CoalitionWalkAwayMixL == BalA(B) + BalA(C) \in -1..1
+
+(* The withholding relay's gain really is walk-away-sized and real
+   (deliberately FALSE, scratch cfg): byz B nets exactly +1 — its receive
+   {A, B} value-live while its give {B, C} is dead. *)
+ProbeNoRelayGainMixL == ~(BalA(B) = 1)
+
 (* Pin the linear-route shape: two tally edges, closing link <<C, A>> is
    message-only. *)
 ASSUME TallyEdges = {{A, B}, {B, C}}
 
-(* Containment geometry, both Byzantine selections (the pins are
-   documentation; ByzNbhd/RemoteEdges are derived from Byzantine). *)
-ASSUME ByzNbhd    = (IF Byzantine = {} THEN {} ELSE {B, C})
+(* Containment geometry, all Byzantine selections (the pins are
+   documentation; ByzNbhd/RemoteEdges are derived from Byzantine — a
+   byzantine B neighbours both ends, so its neighbourhood is the whole
+   route).  The IF chain preserves the exact prior truth for the
+   pre-13.603 selections ({} and {C}). *)
+ASSUME ByzNbhd    = (IF Byzantine = {} THEN {}
+                     ELSE IF Byzantine = {C} THEN {B, C}
+                     ELSE {A, B, C})
 ASSUME RemoteEdges = (IF Byzantine = {} THEN {{A, B}, {B, C}} ELSE {})
 
 ================================================================================

@@ -1,0 +1,123 @@
+---------------------------- MODULE LocalMixTimely -----------------------------
+(***************************************************************************)
+(* 13.603: THE LEADING MIX UNDER THE KEPT ASSUMPTIONS — LocalFallbackTimely *)
+(* (the three-duty timely wrapper, seek-arm fix, delivery bound, Step =    *)
+(* Delay + 1) with the RECOVERY LAYER ARMED, everyone honest.  Payment     *)
+(* route <<A, B, C, D>> (payer A, payee D the sole voter), SeekFallback    *)
+(* TRUE / SeekFirst FALSE, DelayBound TRUE / Delay 1 / NetGC FALSE         *)
+(* (required under the bound), Step 2, TimeLimit 5 (payer-side deadline    *)
+(* 1 + 0 + 2*2).                                                           *)
+(*                                                                         *)
+(* THE QUESTION (study Q1): with the assumptions kept — the payee decides  *)
+(* by the expiry (duty 1), partners answer within their limits (duty 2),   *)
+(* facts are forwarded (duty 3), messages arrive within Delay (the bound)  *)
+(* — does ARMING recovery beside the release disturb anything, and does    *)
+(* any honest party end short?  Expected: NO —                             *)
+(*   - RecovInertL: with an honest sole voter no vote ever has two faces   *)
+(*     (Settlement's Sign guard), so Equivs = {} forever, HasProof never   *)
+(*     holds, and AttachRecoveryL is STRUCTURALLY DEAD — armed changes     *)
+(*     nothing.  (The raw-spec complete proof of this inertness at 3       *)
+(*     parties is LocalMix3Honest.cfg; here it is checked over the timely  *)
+(*     slice at 4.)                                                        *)
+(*   - FallbackContainmentA and NeverStuckShortMixA (Local.tla 13.603):    *)
+(*     the fallback-rest containment and the audit-shaped stuck-short      *)
+(*     test, both as POSITIVE invariants — on duty-compliant timely        *)
+(*     schedules nobody is ever short at all (ProbeNoStrandL positive,     *)
+(*     the 13.48972 threshold green, re-checked with recovery armed).      *)
+(*                                                                         *)
+(* SOUNDNESS (restriction-only, the LocalFallbackTimely argument           *)
+(* unchanged): every TNext disjunct implies an LNext disjunct — TNext is   *)
+(* copied verbatim from LocalFallbackTimely, and the one LNext disjunct    *)
+(* newly armed by RecoveryEnabled = TRUE (AttachRecoveryL) is structurally *)
+(* dead under these constants (no equivocation can exist), so dropping it  *)
+(* from TNext loses no enabled action.  Every TSpec behaviour is an LSpec  *)
+(* behaviour; greens are claims about duty-compliant timely schedules      *)
+(* ONLY.  NO SPURIOUS DEADLOCK: LocalFallbackTimely's discharge argument   *)
+(* applies verbatim.  Non-vacuity: scratch-LocalMixTimelyRel.cfg /         *)
+(* ...Clean.cfg (ProbeNoReleaseL / ProbeNoCleanEndL each VIOLATED).        *)
+(*                                                                         *)
+(* NO ExploreFrontier.  Run from packages/tallynet/formal/:                *)
+(*   ./bin/tlc -config LocalMixTimely.cfg -fpmem 0.5 \                     *)
+(*       -metadir /var/tmp/tlc/<run> LocalMixTimely.tla                    *)
+(***************************************************************************)
+
+EXTENDS Local, Integers, TLC
+
+CONSTANTS A, B, C, D
+
+CyclesValue    == {}
+PolylinesValue == { <<A, B, C, D>> }
+VotersValue    == {D}              \* the payee is the ONLY voter (rule 1)
+ByzantineValue == {}
+CrashedValue   == {}
+CommitNeedValue == 1
+VoidNeedValue   == 1
+ExpireValue    == 1
+AllowLossValue == FALSE
+AllowVoteEquivValue == FALSE
+RefusalRuleValue == "commitwins"
+AllowHonestRefuseValue == FALSE
+NetGCValue == FALSE                \* REQUIRED off under DelayBound
+RecoveryProofValue   == "equiv-any"
+RecoveryEnabledValue == TRUE       \* ARMED — and structurally dead (header)
+GraceValue        == 0
+ReleaseEnabledValue == TRUE
+SeekFirstValue    == FALSE         \* the modes are exclusive (Local ASSUME)
+SeekFallbackValue == TRUE
+DelayBoundValue == TRUE
+DelayValue      == 1
+
+(* The threshold green: Step = Delay + 1, TimeLimit covers the payer-side
+   deadline 1 + 0 + 2*2 = 5 (the clock horizon rule, ReleaseTimeL NOTE). *)
+StepValue      == 2
+TimeLimitValue == 5
+
+(* Pin the linear-route shape: three tally edges, closing link <<D, A>> is
+   message-only. *)
+ASSUME TallyEdges = {{A, B}, {B, C}, {C, D}}
+
+--------------------------------------------------------------------------------
+(* The timely duty wrapper — LocalFallbackTimely's, verbatim (restriction-  *)
+(* only; header SOUNDNESS).                                                 *)
+--------------------------------------------------------------------------------
+
+(* The seek-arm fix: no release while the signer's own give is ratified on
+   the record. *)
+SignReleaseT(n) ==
+    /\ SignRelease(n)
+    /\ ~\E f \in TallyEdges : Giver(f) = n /\ HasOrigL(f)
+
+(* Receiver(e)'s duty on e is OPEN: live, tally pending and unreleased, no
+   outcome in hand, own give not ratified on the record. *)
+DutyOpenT(e) ==
+    /\ Receiver(e) \notin down
+    /\ edge[e] = "pending"
+    /\ ~HasReleaseL(e)
+    /\ Classify(held[Receiver(e)]) = "pending"
+    /\ ~\E f \in TallyEdges : Giver(f) = Receiver(e) /\ HasOrigL(f)
+
+(* Forward promptly: before the clock moves, everything a live node holds
+   is at each live peer or covered by a message in flight to it. *)
+SyncedT ==
+    \A n \in Nodes \ down : \A m \in Peers(n) \ down :
+        \/ held[n] \subseteq held[m]
+        \/ \E msg \in BagToSet(net) : msg.to = m /\ held[n] \subseteq msg.sigs
+
+(* The clock moves only duty-clean (the three duties). *)
+TickT ==
+    /\ TickL
+    /\ (now >= Expire => HasVoteFace(Payee))
+    /\ \A e \in TallyEdges : DutyOpenT(e) => now < ReleaseTimeL(e)
+    /\ SyncedT
+
+TNext ==
+    \/ \E p \in Participants : PromiseL(p)
+    \/ \E v \in Voters : VoteL(v) \/ DeadlineVoteL(v)
+    \/ \E n \in Nodes :
+           PushL(n) \/ FinalizeL(n) \/ RefinalizeL(n) \/ SignReleaseT(n)
+    \/ DeliverL
+    \/ TickT
+
+TSpec == LInit /\ [][TNext]_varsL
+
+==============================================================================

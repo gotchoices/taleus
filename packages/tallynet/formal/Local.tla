@@ -2109,4 +2109,73 @@ ProbeNoCommitReassertL ==
 ProbeNoReverseBeatsReassertL ==
     ~(\E e \in TallyEdges : HasReassertL(e) /\ recov[e])
 
+--------------------------------------------------------------------------------
+(* 13.603 leading-mix study statements (R-final search) — DEFINITIONS ONLY:  *)
+(* no action or constant below, so no pre-existing config's state space      *)
+(* moves (byte-identity comparator: the complete LocalDirectOff re-run       *)
+(* recorded in findings/leading-mix.md).  Checked by the LocalMix* study     *)
+(* configs; no earlier cfg names any of these.                               *)
+--------------------------------------------------------------------------------
+
+(* THE FALLBACK-SHAPED CONTAINMENT (CarriedContainmentA's antecedent adapted
+   to the seek-then-sign release): under SeekFallback there is no carried
+   wave to wait out — the receiver's seek/deadline duty is per-tally and
+   leaves no mid-wave transient — so the fallback rest is AllDealtL itself
+   (every tally ratified or released), with the recovery wave quiet.  At
+   that rest no LIVE honest party except the PAYEE (the loss sink by mode
+   choice) ends short.  EXPECTED STATUS: VIOLATED over free schedules (the
+   13.48972 finding — free schedules short a relay at every Step; the mix
+   study re-witnesses it with recovery armed), HOLDS on duty-compliant
+   timely schedules (LocalMixTimely).  A violation whose short party sits
+   OUTSIDE ByzNbhd in a run where the schedule duties are KEPT would be a
+   remote-harm finding; over free schedules the short is schedule-caused
+   and its adjacency is measured to the late/withheld message, not to the
+   byzantine set. *)
+FallbackContainmentA ==
+    (AllDealtL /\ RecovQuietA) =>
+        \A n \in Honest :
+            (n \notin down /\ n # Payee) => BalA(n) >= Intended(n)
+
+(* THE AUDIT'S "FIXABLE ALONE" LEG (audit/AuditRecovery.tla CanFix, restated
+   over this model's machinery): n alone, now, with evidence it holds, can
+   improve its own balance —
+     - ratify a pending, unreleased receive-tally from the commit proof it
+       holds (FinalizeL's licence), or
+     - reverse a value-live give-tally with the double-sign proof it holds
+       (AttachRecoveryL's licence, all four guards: proof, reversible,
+       wave-reached). *)
+CanFixAloneA(n) ==
+    \/ \E e \in TallyEdges :
+         /\ n = Receiver(e) /\ edge[e] = "pending" /\ ~HasReleaseL(e)
+         /\ Classify(held[n]) = "commit"
+    \/ \E e \in TallyEdges :
+         /\ n = Giver(e) /\ PerEdgeValueL(e)
+         /\ HasProof(held[n]) /\ e \in ReversibleEdges /\ WaveReached(e)
+
+(* THE AUDIT-SHAPED STUCK-SHORT TEST (audit NeverStuckShort, cited): every
+   LIVE honest party except the payee is at or above its committed-lift
+   floor, OR can fix its own balance alone with evidence it holds.
+   EXPECTED STATUS under R-final: VIOLATED over free schedules — the
+   late-commit strand leaves its victim short holding NO double-sign proof
+   (an honest-shaped late commit leaves no equivocation evidence, so
+   recovery licenses nothing) and under LateRanking = "final" the commit
+   proof it does hold licenses nothing either.  The R-repair sibling adds
+   the commit-proof reassert exactly here.  HOLDS on timely schedules
+   (nobody gets short at all). *)
+NeverStuckShortMixA ==
+    \A n \in Honest :
+        (n \notin down /\ n # Payee) =>
+            (BalA(n) >= Intended(n) \/ CanFixAloneA(n))
+
+(* Cross-subsystem witness (deliberately FALSE, scratch cfg): a recovery
+   chit and a release chit share ONE tally — the recovery wave reached a
+   released tally (AttachRecovery never reads rel: reversing a value-dead
+   chit is legal and harmless) or a release landed beside an earlier
+   reverse (SignRelease never reads recov).  Both orders read none once
+   via BalA (ContributionA's ~recov conjunct on an already-release-dead
+   effect); UnitRangeA / OneUnitFloorL checked alongside pin no double
+   count. *)
+ProbeNoReverseOnReleasedL ==
+    ~(\E e \in TallyEdges : recov[e] /\ HasReleaseL(e))
+
 ================================================================================

@@ -1,0 +1,69 @@
+---------------------------- MODULE LocalRingMix4 -----------------------------
+(***************************************************************************)
+(* THE LEADING MIX ON A RING (13.603): cycle <<A, B, C, D>> — every        *)
+(* adjacency a tally including the wrap {D, A}; the originator A is both   *)
+(* payer and payee, the SOLE VOTER, BYZANTINE and double-signing (the      *)
+(* LocalByzCircular collapse: terminus-double and payer+payee collusion    *)
+(* are one node on a ring).  Armed together, as in LocalMix3/4/5: the      *)
+(* seek-then-sign fallback release (SeekFallback) and recovery from the    *)
+(* proven double signature (RecoveryEnabled, equiv-any).  No carried       *)
+(* release, no confirmation layer (both off — the mix as lift-rules.md     *)
+(* § The leading candidate writes it).                                     *)
+(*                                                                         *)
+(* THE RING QUESTIONS (R31): Intended(n) = 0 for everyone, so any          *)
+(* BalA(n) < 0 on an honest member is a real loss; with the originator     *)
+(* equivocating, the recovery boundary anchors at the payee = position     *)
+(* Len + 1, so EVERY tally is reversible once proof is produced —          *)
+(* RecoveredEvenA states the full-unwind rest; releases have NO wave       *)
+(* order (each is an independent two-party act at its own seek/deadline    *)
+(* gate), so releases and the payer-ward-starting recovery wave can be     *)
+(* active on the ring at once — the cross-subsystem interaction the study  *)
+(* witnesses (ProbeNoReverseOnReleasedL violated).                         *)
+(*                                                                         *)
+(* Bounded BFS + -simulate ONLY (by the study's own ground rules).         *)
+(*                                                                         *)
+(* CLOCK HORIZON: RIdx(wrap {D,A}) = 5, positions 0/1/2/3 for              *)
+(* {D,A}/{C,D}/{B,C}/{A,B}, deadlines 1/2/3/4 <= TimeLimit = 4.            *)
+(*                                                                         *)
+(* NO ExploreFrontier.  Run from packages/tallynet/formal/:                *)
+(*   ./bin/tlc -fpmem 0.5 -metadir /var/tmp/tlc/<run> -config LocalRingMix4.cfg LocalRingMix4.tla *)
+(***************************************************************************)
+
+EXTENDS Local, Integers, TLC
+
+CONSTANTS A, B, C, D
+
+CyclesValue    == { <<A, B, C, D>> }
+PolylinesValue == {}
+VotersValue    == {A}              \* originator = payer = payee = sole voter
+ByzantineValue == {A}              \* ... and it is the cheat
+CrashedValue   == {}
+CommitNeedValue == 1
+VoidNeedValue   == 1
+TimeLimitValue == 4                \* covers the payer-side deadline (header)
+ExpireValue    == 1
+AllowLossValue == FALSE
+AllowVoteEquivValue == TRUE        \* the double signature (ByzVoteEquivocate)
+RefusalRuleValue == "commitwins"
+AllowHonestRefuseValue == FALSE
+NetGCValue == TRUE
+RecoveryProofValue   == "equiv-any"
+RecoveryEnabledValue == TRUE       \* the double-sign licence, ARMED (the mix)
+GraceValue        == 0
+ReleaseEnabledValue == TRUE
+SeekFirstValue    == FALSE         \* the modes are exclusive (Local ASSUME)
+
+(* The 13.4897 fallback switches — the release as written, ARMED (the mix). *)
+StepValue         == 1
+SeekFallbackValue == TRUE
+
+(* Pin the ring shape: four tally edges including the wrap {D, A}. *)
+ASSUME TallyEdges = {{A, B}, {B, C}, {C, D}, {D, A}}
+
+(* Containment geometry (documentation pins; derived from Byzantine): the
+   byzantine originator neighbours B and D; C and the tallies {B,C}/{C,D}
+   are remote. *)
+ASSUME ByzNbhd    = {A, B, D}
+ASSUME RemoteEdges = {{B, C}, {C, D}}
+
+================================================================================
