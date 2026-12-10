@@ -85,6 +85,38 @@
 (* byzantine evidence and licenses honest parties to FINISH the frozen     *)
 (* wave — see the FinishFrozenWave section below and FrozenWaveHealed.     *)
 (*                                                                         *)
+(* 13.61: THE ORDER-FREE REVERSE VARIANT (additive, switch-gated).  A5 of  *)
+(* lift-rules.md writes this same design in an ORDER-FREE form — no rule   *)
+(* tests the ABSENCE of a fact.  Its reverse licence is keyed on "expired" *)
+(* ALONE (reverse(e): requires holds(giver(e), expired)), dropping the     *)
+(* ~receipt test TimekeeperReverses carries.  AttachExpiredOrderFree is    *)
+(* AttachExpired's exact shape with the licence OrderFreeReverses ==       *)
+(* rexpired (no ~receipt), switch-gated on OrderFreeReverseOn (FALSE by    *)
+(* default, so every existing cfg is byte-identical; no existing cfg names *)
+(* it).  NO wave-started guard: the order-free licence IS the unwind — it  *)
+(* may START the wave as well as continue it.  With the switch on, every   *)
+(* step of plain AttachExpired (rexpired /\ ~receipt) is a SUBSET of this  *)
+(* action's (rexpired), so leaving AttachExpired live adds no reachable    *)
+(* state (recov writes are idempotent) — the two never race.  The payoff:  *)
+(* a late receipt removes no guard, so an unwind can never FREEZE — the    *)
+(* § 13.4892 frozen-wave theft cannot persist (OrderFreeNeverStuck: once   *)
+(* expired is held, every unreversed in-boundary wave-reached tally has an *)
+(* enabled honest giver).  The frozen-SHORT state is still reachable as a  *)
+(* mid-wave TRANSIENT (ProbeNoFrozenShort still VIOLATED under order-free) *)
+(* but never a DEAD END — reachable transient + always an exit = no theft. *)
+(* Contrast the 13.48954 FinishFrozenWave fix: that keeps the ~receipt     *)
+(* licence, lets the wave freeze, and adds a SECOND action gated on the    *)
+(* double-sign proof and a started wave to escape; order-free uses ONE     *)
+(* licence that never freezes.  RecovOnlyByExpired breaks by design under  *)
+(* order-free (recov can move while a receipt stands); RecovOnlyByRExpired *)
+(* (recov => rexpired) is its universally-true replacement.  SCOPE: under  *)
+(* candidate 2 the payee IS its own nominator (it accepted this referee    *)
+(* before promising, C6/C7), so A5's "double => recovery against the       *)
+(* nominator" and "expired => the unwind" bill the SAME node; this         *)
+(* confirms the double-sign strands no innocent, but does not exercise a   *)
+(* nominator that differs from the payee (backlog                          *)
+(* feat-tallynet-formal-nominator-not-payee).                              *)
+(*                                                                         *)
 (* Checked (SPECIFICATION PRSpec): INVARIANTS TypeInvariantPR,             *)
 (* SettledNoHonestShortPR, FullUnwindEvenPR, ReceiptBranchPaid,            *)
 (* ReceiptNoReversal, RecoStaysExpiredReversible, RecovOnlyByExpired,      *)
@@ -353,6 +385,51 @@ FinishFrozenWave(n) ==
     /\ UNCHANGED <<held, decision, net, now, down, edge, receipt, rexpired>>
 
 --------------------------------------------------------------------------------
+(* 13.61: the order-free reverse variant (A5).  Switch-gated on              *)
+(* OrderFreeReverseOn (FALSE by default — no existing cfg names it, so the   *)
+(* switch-OFF next-state relation is textually unchanged: the first conjunct *)
+(* is a FALSE constant, so AttachExpiredOrderFree is identically FALSE /\ …  *)
+(* and contributes zero transitions).                                        *)
+--------------------------------------------------------------------------------
+
+(* A5's order-free reverse licence: the giver holds "expired".  NO ~receipt
+   test — unlike TimekeeperReverses (rexpired /\ ~receipt) — so a late receipt
+   never turns it FALSE and an unwind can never freeze. *)
+OrderFreeReverses == rexpired
+
+(* Per-config switch, FALSE by default like ByzRefBothOn / FinishFrozenWaveOn:
+   every existing cfg (honest and abuse) is byte-identical until a cfg turns it
+   on (the order-free cfgs override it with <- SwitchOn). *)
+OrderFreeReverseOn == FALSE
+
+(* AttachExpired's exact shape — honest endpoint, payee-fixed boundary
+   (ExpiredReversibleEdges), wave order (WaveReached), idempotent recov write,
+   all other variables pinned — with the licence swapped from TimekeeperReverses
+   to OrderFreeReverses (rexpired alone).  NO wave-started guard (unlike
+   FinishFrozenWave): the order-free licence IS the unwind — it may START the
+   wave as well as continue it (A5's reverse(e): requires holds(giver(e),
+   expired)).
+     When OrderFreeReverseOn is on, plain AttachExpired's steps
+   (rexpired /\ ~receipt) are a SUBSET of this action's (rexpired), so the
+   reachable state set is exactly the order-free semantics; leaving AttachExpired
+   live is harmless (recov writes are idempotent) — the two never race.  Do NOT
+   add a ~OrderFreeReverseOn guard to AttachExpired: leaving it untouched keeps
+   the switch-OFF state graph provably identical. *)
+AttachExpiredOrderFree(n) ==
+    /\ OrderFreeReverseOn
+    /\ RecoveryEnabled
+    /\ n \in Honest
+    /\ n \notin down
+    /\ OrderFreeReverses
+    /\ \E e \in TallyEdges :
+         /\ n \in e
+         /\ e \in ExpiredReversibleEdges
+         /\ ~recov[e]
+         /\ WaveReached(e)
+         /\ recov' = [recov EXCEPT ![e] = TRUE]
+    /\ UNCHANGED <<held, decision, net, now, down, edge, receipt, rexpired>>
+
+--------------------------------------------------------------------------------
 (* Recovery's actions wrapped to pin the two new booleans (the              *)
 (* add-a-variable trap, twice: one missing UNCHANGED and TLC flips          *)
 (* receipt/rexpired freely on that action, silently voiding every property; *)
@@ -396,7 +473,7 @@ PRNext ==
     \/ \E n \in Nodes :
            PushPR(n) \/ FinalizePR(n) \/ RefinalizePR(n) \/ RefinalizeVoidPR(n)
            \/ CrashPR(n) \/ AttachRecoveryPR(n) \/ AttachExpired(n)
-           \/ FinishFrozenWave(n)
+           \/ FinishFrozenWave(n) \/ AttachExpiredOrderFree(n)
     \/ SignReceipt
     \/ SignExpired
     \/ ByzRefBoth
@@ -509,6 +586,25 @@ FrozenShortHealed ==
      /\ \E n \in Honest \ {Payee} : Bal(n) < Intended(n))
     => \E m \in Nodes : ENABLED FinishFrozenWave(m)
 
+(* 13.61 — THE ORDER-FREE "WAVE NEVER FREEZES" HEADLINE (A5's prediction as a
+   formal statement).  FrozenWaveHealed's shape, but keyed on rexpired ALONE
+   (not the double-sign proof) and pointing at AttachExpiredOrderFree: whenever
+   expired is held and a started, in-boundary, wave-reached tally is still
+   unreversed, some honest party is licensed to take it one step further.  A
+   late receipt removes no guard (OrderFreeReverses omits ~receipt), so the
+   unwind is never a dead end — the § 13.4892 frozen-wave theft cannot persist.
+   OrderFreeReverseOn is in the antecedent so it holds VACUOUSLY in any
+   switch-off config and is safe in any invariant list.  (Every tally edge has
+   two honest endpoints here — R is a voter, not on any TallyEdge, and
+   down = {} — so the licensed giver always exists.)  Contrast plain
+   AttachExpired: "rexpired /\ … => ENABLED AttachExpired" would FAIL the
+   instant a receipt lands — which is the freeze. *)
+OrderFreeNeverStuck ==
+    (/\ OrderFreeReverseOn
+     /\ rexpired
+     /\ \E e \in ExpiredReversibleEdges : ~recov[e] /\ WaveReached(e))
+    => \E m \in Nodes : ENABLED AttachExpiredOrderFree(m)
+
 (* The receipt branch: a commit with a receipt stands permanently.  Once the
    receipt is signed and every chit is good, every party holds exactly its
    intended outcome — payer -1, payee +1, intermediaries and referee 0. *)
@@ -530,6 +626,16 @@ RecoStaysExpiredReversible ==
    TimekeeperReverses (stable once true), never via Recovery's equivocation
    licence — AttachRecovery is structurally dead here. *)
 RecovOnlyByExpired == (\E e \in TallyEdges : recov[e]) => TimekeeperReverses
+
+(* 13.61 — the order-free recovery-licence pin (additive; replaces nothing).
+   RecovOnlyByExpired (recov => TimekeeperReverses) breaks BY DESIGN under
+   order-free (recov can move while a receipt stands), exactly as it is already
+   excluded in PayeeRefereeFrozenFix.cfg.  This weaker, universally-true base
+   pin holds EVERYWHERE — plain AttachExpired's rexpired /\ ~receipt is a subset
+   of rexpired, FinishFrozenWave's DoubleSignProof (receipt /\ rexpired) is a
+   subset of rexpired, and AttachExpiredOrderFree = rexpired — so it is the
+   honest replacement for RecovOnlyByExpired in the order-free configs. *)
+RecovOnlyByRExpired == (\E e \in TallyEdges : recov[e]) => rexpired
 
 (* An honest referee that receipted never signs expired.  Holds in this
    honest module; the byzantine config (the abuse ticket) expects it to

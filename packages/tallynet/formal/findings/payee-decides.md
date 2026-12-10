@@ -593,3 +593,117 @@ paired with the commit timeline. **R24** — unchanged: no byzantine action adds
 answer: silence costs evidence (and H1 capacity — *reasoning*), never chit-layer value.
 **H1** — every capacity/goods claim above is *reasoning*; the chit layer stays clean in
 every recorded run.
+
+## 13.61 payee + timekeeper, order-free form — the frozen-wave theft by construction cannot persist
+
+The one theft the whole candidate-2 study found (§ 13.4892's ordering finding) is the **frozen wave**: a
+byzantine timekeeper signs *expired* early, the unwind reverses the first tallies, then a late *receipt*
+lands — and because today's reverse licence is `TimekeeperReverses == rexpired ∧ ¬receipt`, the late receipt
+turns the licence FALSE **forever**, the wave freezes before `{C,D}`, the lift commits, and an honest
+intermediary at the frozen front is short for good. § 13.48954 patched it by *adding* a second action
+(`FinishFrozenWave`) that recognises the receipt+expired pair as self-proving byzantine evidence and lets
+honest parties finish the frozen wave.
+
+**A5** of [`lift-rules.md`](../../docs/lift-rules.md) writes the same design in an **order-free** form — one
+where no rule tests the *absence* of a fact. Its reverse licence is keyed on *expired* **alone**
+(`reverse(e): { by: giver(e), requires: holds(giver(e), expired) }`), dropping the `¬receipt` test. A5
+predicted (marked *unconfirmed*) that "an unwind no longer depends on *not having seen* a receipt, so the
+frozen-wave theft should not arise in this form," and asked what the double-signature rank does to the
+referee's *nominator*. This section confirms both for candidate 2.
+
+**Mechanism** (additive to `PayeeReferee.tla`, switch-gated — the honest and abuse configs are byte-identical
+until a cfg turns the switch on; no existing cfg names it). One new switch `OrderFreeReverseOn` (FALSE by
+default), one new licence `OrderFreeReverses == rexpired` (no `¬receipt`), and one new action
+`AttachExpiredOrderFree(n)` — `AttachExpired`'s exact shape (honest endpoint, payee-fixed boundary
+`ExpiredReversibleEdges`, wave order `WaveReached`, idempotent `recov` write, every other variable pinned)
+with the licence swapped and **no wave-started guard**: the order-free licence *is* the unwind, so it may
+start the wave as well as continue it (unlike `FinishFrozenWave`, which only ever finishes one). When the
+switch is on, plain `AttachExpired`'s steps (`rexpired ∧ ¬receipt`) are a **subset** of
+`AttachExpiredOrderFree`'s (`rexpired`), so leaving `AttachExpired` live adds no reachable state (`recov`
+writes are idempotent) — the two never race; `AttachExpired` is left untouched precisely so the switch-off
+state graph is provably identical. Two new invariants: `OrderFreeNeverStuck` (A5's prediction as a theorem —
+whenever expired is held and a started, in-boundary, wave-reached tally is unreversed, some honest giver is
+licensed to take it one step further) and `RecovOnlyByRExpired` (`(∃ recov) ⇒ rexpired`, the universally-true
+replacement for `RecovOnlyByExpired`, which breaks by design under order-free).
+
+All runs TLC 2026.12.10, `-fpmem 0.5`, local-disk `-metadir` under `/var/tmp/tlc` (deleted after recording).
+Unlike the § 13.4891/13.4892 runs (4-worker, 8-minute BFS chunks), these bounded legs are **shorter ~100 s
+4-worker chunks** (the frontier depth is noted and is a snapshot, not a complete search — see
+[runs.md](runs.md)'s pre-existing note that bounded counts are timeout cuts); "sim" is a `-simulate -depth 80`
+sweep,
+also ~100 s. **NO VIOLATION anywhere except the two deliberate witnesses, each recorded below as expected.**
+
+| Config | Shape | Checked | Outcome | Run stats |
+|---|---|---|---|---|
+| `scratch-PayeeRefereeOrderFreeHonest` | order-free ON, honest referee (`Byzantine = {}`) | full honest holding set **incl. the four receipt invariants** + `OrderFreeNeverStuck`, `RecovOnlyByRExpired` | **all hold** — order-free is a no-op for honest operation (receipt/rexpired stay mutually exclusive, `SignExpired` keeps its own `¬receipt` guard) | bounded (9.4 M gen / 2.2 M distinct, depth 13) + sim (3.2 M states / 17.3 k traces) |
+| `PayeeRefereeOrderFree` | order-free ON, `Byzantine = {R}`, **both** byz switches on, `FinishFrozenWaveOn` **OFF** | `TypeInvariantPR`, `OrderFreeNeverStuck`, `SettledNoHonestShortPR`, `FullUnwindEvenPR`, `ColludePayerBal`, `RecovOnlyByRExpired`, `RecoStaysExpiredReversible`, `RefSignsNothing`, `GeometryInvPR`, `WaveOrderedPR`, `Atomicity`, `EdgeAtomicity`, `VoidSafety`; PROPERTIES `RecoveryStable`, `CommitStable`, `MonotonePR` | **no violation** — the order-free form stands **without** the 13.48954 fix; the wave is never a dead end | bounded (10.0 M / 2.1 M, depth 13) + sim (3.4 M / 17.9 k traces) |
+| `scratch-PayeeRefereeOrderFreeFrozenProbe` | `ProbeNoFrozenShort`, deliberately FALSE, order-free ON, both byz switches on | — | **VIOLATED** — the frozen-short *state* (receipt ∧ rexpired ∧ all committed ∧ honest non-payee short) is still reachable, now as a **mid-wave transient** (below) | `-simulate -depth 80` at 22.4 M states / 117 k traces |
+| `scratch-PayeeRefereeOrderFreeCompletionProbe` | `ProbeNoWaveCompletion`, deliberately FALSE, order-free ON, `FinishFrozenWaveOn` **OFF** | — | **VIOLATED** — `AttachExpiredOrderFree(C)` reverses the frozen front `{C,D}` **while a receipt stands** (5-state trace, below); the direct mirror of the 13.48954 witness, taken by a *different* action | BFS, 10.7 k gen / 3.5 k distinct, <1 s |
+| `PayeeRefereeOrderFreeColludePayer` | order-free ON, `Byzantine = {R}`, `ByzRefExpiredOnly`, coalition lens | `ColludePayerBal` + the holding set | **no violation** — the referee + payer coalition is pinned at walk-away (payer 0, payee 0) | bounded (9.7 M / 2.1 M, depth 13) + sim (3.2 M / 15.9 k traces) |
+
+**Switched-off = identical, shown.** The guarantee is *structural*: `AttachExpiredOrderFree`'s first conjunct
+is the FALSE constant `OrderFreeReverseOn`, so with the switch off it is identically `FALSE ∧ …` — zero
+transitions, the next-state relation textually unchanged — and no existing `.cfg` names the switch. Shown
+empirically on two fast, violation-terminated probes run **single-worker** (deterministic BFS) on the module
+at HEAD and on the edited module, switch off: `scratch-PayeeRefereeExpiredProbe` gave **40 gen / 30 distinct**
+on both, `scratch-PayeeRefereeReversalProbe` **231 gen / 132 distinct** on both — byte-identical to the
+violation. (These single-worker counts differ from the 4-worker numbers in § 13.4891's table, which were
+nondeterministic across workers; the identity here is HEAD-vs-edited at the *same* worker count, the sound
+comparison.) The add-a-variable regression `scratch-PayeeRefereePinned` re-ran clean on the edited module (no
+violation, depth 15, 7.7 M distinct and climbing on the recorded 26.7 M / depth-17 trajectory).
+
+**The still-reachable short state is now a transient, not a theft** (the 32-state `-simulate` witness from
+`scratch-PayeeRefereeOrderFreeFrozenProbe`). `ByzRefExpiredOnly` signs the bogus expired; `AttachExpiredOrderFree`
+reverses `{A,B}` then `{B,C}`; `ByzRefBoth` lands the late receipt; the lift finalises every edge commit. End
+of trace: `receipt = TRUE`, `rexpired = TRUE`, `recov = {A,B}↦TRUE, {B,C}↦TRUE, {C,D}↦FALSE`, every edge
+`"commit"` — so `Bal(C) = −1 < Intended(C) = 0`: the honest relay `C` is short. **The same state the no-fix
+model froze at.** The difference is the exit: under order-free `OrderFreeReverses == rexpired` is *still true*
+here (the receipt removed no guard), so `AttachExpiredOrderFree(C)` (or `(D)`) is enabled to reverse `{C,D}` —
+`OrderFreeNeverStuck` holds at this very state (checked HOLDING in `PayeeRefereeOrderFree`). The short state is
+a **reachable mid-wave transient**, and the exit is **always enabled**; a theft needs *permanence*, and
+permanence is exactly what order-free removes. That `AttachExpiredOrderFree` really takes the completing step
+under a standing receipt is witnessed separately by `scratch-PayeeRefereeOrderFreeCompletionProbe` (5 states:
+`ByzRefBoth` sets both facts, then `AttachExpiredOrderFree` reverses `{A,B}`, `{B,C}`, `{C,D}` in turn — the
+third is the `ProbeNoWaveCompletion`-violating step, `recov[{C,D}]` FALSE→TRUE with `receipt = TRUE`).
+
+**The four report questions, answered** (all confirmed by the runs above):
+
+- **Is the theft reachable?** The short *state* is reachable (`ProbeNoFrozenShort` VIOLATED) — a mid-wave
+  transient. The *theft* (a **permanent** stranding) is **not** reachable: `OrderFreeNeverStuck` holds, so
+  from every short state an honest giver is licensed to finish the unwind. A5's prediction is **confirmed**
+  for candidate 2.
+- **Does anyone honest end short?** At the completed unwind (`WaveDonePR`) no honest **non-payee** is short
+  (`SettledNoHonestShortPR`), and every party sits at `Bal = 0` (`FullUnwindEvenPR`). The payee forfeits its
+  payment — by its own choice of referee.
+- **Who bears the double signature — the nominator (C7)?** The loss lands on the **payee**, which under
+  candidate 2 **is** the nominator (it accepted the voter set before promising, **C6**/**C7**). A5's
+  top rank rule "`double(referee, timekeeping) → recovery against the nominator`" and its second rule
+  "`present(expired) → the unwind`" bill the **same node** here, because the payee-fixed unwind boundary
+  (`GeometryInvPR`) already routes recovery to the payee = the nominator. No honest relay bears it.
+- **Vs. the 13.48954 fix.** Same end state (full unwind, payee bears, no honest non-payee permanently short),
+  reached two different ways. 13.48954 keeps `reverse = rexpired ∧ ¬receipt`, lets the wave **freeze**, and
+  adds a **second** action (`FinishFrozenWave`, gated on the double-sign *proof* and a started wave) to escape.
+  Order-free uses **one** licence (`reverse = rexpired`) that **never freezes** — no proof detection, no
+  completion action, no wave-started guard. Order-free is also *more* robust: it completes even on a pure
+  bogus-expired where no receipt is ever produced (so the double-sign proof never exists), which
+  `FinishFrozenWave` would not act on. The trade — shared by *both* forms, not a distinguisher — is that a
+  receipt is not a permanent fence against a byzantine referee: `ReceiptNoReversal` breaks under both, by the
+  same rank rule (the double-sign / expired rank outranks the receipt's value).
+
+**Scope limit (argued, not checked).** Candidate 2 cannot *distinguish* A5's two top rank rules, because
+nominator = payee = the party at the unwind boundary, so "recovery against the nominator" and the payee-fixed
+unwind point at the same node. This section therefore confirms the double-sign **does not strand an innocent**
+(loss stays on payee/nominator); it does **not** exercise routing recovery to a nominator that is *not* the
+payee. That needs a voter set where the nominator and payee differ — a different route/nomination model,
+parked in the backlog ticket `feat-tallynet-formal-nominator-not-payee`. A both-switches-*and*-`FinishFrozenWave`-on
+config is redundant (the order-free form is designed to stand alone) and is argued, not run; `FinishFrozenWave`
+is dead code in every order-free cfg (`FinishFrozenWaveOn` FALSE).
+
+**Bearing, by id.** **A5** — its order-free reverse form is confirmed expressible and *correct* for
+candidate 2: the frozen-wave theft cannot persist, as predicted. **C2** (consequences fall on the party acting
+badly) — restored for the referee + payee coalition *by construction*, a second independent route to the same
+repair § 13.48954 reached by evidence ranking. **C4/C5** — containment holds: no honest non-payee is ever
+permanently short. **C6/C7** — the double signature bills the payee/nominator, the party that accepted the
+referee; priced at the same minimum as § 13.4891 (stall/undo, never commit). **C12** — the payee that skips
+the receipt and lets the deadline pass harms only itself, here under a byzantine referee and the order-free
+licence alike.

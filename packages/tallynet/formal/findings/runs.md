@@ -189,6 +189,11 @@ Configs that later studies re-ran as regression checks are listed once, under th
 | `scratch-PayeeRefereeBothOrder` | expired then receipt: late receipt undoes no reversal | holds | bounded | [silence](silence.md) |
 | `scratch-PayeeRefereeLateReceiptProbe` | probe: receipt lands on part-reversed route | witness found | bounded |  |
 | `scratch-PayeeRefereeFrozenShortProbe` | frozen wave leaves honest relay short for good | fails | simulation |  |
+| `scratch-PayeeRefereeOrderFreeHonest` | 13.61: order-free reverse is a no-op for an honest referee | holds | bounded + simulation |  |
+| `PayeeRefereeOrderFree` | 13.61: order-free unwind (reverse = expired alone) never freezes; coalition nets 0 | holds | bounded + simulation |  |
+| `scratch-PayeeRefereeOrderFreeFrozenProbe` | 13.61: frozen-short state still reachable, now a mid-wave transient | fails — expected | simulation |  |
+| `scratch-PayeeRefereeOrderFreeCompletionProbe` | 13.61: order-free unwind finishes the frozen front under a standing receipt | witness found | bounded |  |
+| `PayeeRefereeOrderFreeColludePayer` | 13.61: order-free referee+payer collusion ends at walk-away balances | holds | bounded + simulation |  |
 | `LivePayeeRefereeSilent` | 3-party: silent referee, lift still resolves | no violation in partial run; complete run deferred | bounded |  |
 
 ## [silence](silence.md)
