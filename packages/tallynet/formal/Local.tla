@@ -2142,30 +2142,62 @@ FallbackContainmentA ==
      - ratify a pending, unreleased receive-tally from the commit proof it
        holds (FinalizeL's licence), or
      - reverse a value-live give-tally with the double-sign proof it holds
-       (AttachRecoveryL's licence, all four guards: proof, reversible,
-       wave-reached). *)
+       (AttachRecoveryL's licence).  The audit's May has no wave order (its
+       Reverse fires on proof + boundary alone); AttachRecoveryL does, so
+       "alone" here means n can RUN the wave itself: every not-yet-reversed
+       tally before e in wave order is one n is an endpoint of — n attaches
+       those first (each is reversible, RIdx < RIdx(e) <= XStarPos; a
+       reversal of a void/released tally is legal and value-inert), and
+       the wave reaches e.  The strict one-step reading (WaveReached NOW)
+       is an artifact-maker: the 3-party victim holding the payee's double
+       signature fails it while two attaches on its OWN two tallies fix it
+       — measured 13.603, findings/leading-mix.md. *)
 CanFixAloneA(n) ==
     \/ \E e \in TallyEdges :
          /\ n = Receiver(e) /\ edge[e] = "pending" /\ ~HasReleaseL(e)
          /\ Classify(held[n]) = "commit"
     \/ \E e \in TallyEdges :
          /\ n = Giver(e) /\ PerEdgeValueL(e)
-         /\ HasProof(held[n]) /\ e \in ReversibleEdges /\ WaveReached(e)
+         /\ HasProof(held[n]) /\ e \in ReversibleEdges
+         /\ \A u \in TallyEdges :
+                (RIdx(u) < RIdx(e) /\ ~recov[u]) => n \in u
 
 (* THE AUDIT-SHAPED STUCK-SHORT TEST (audit NeverStuckShort, cited): every
    LIVE honest party except the payee is at or above its committed-lift
    floor, OR can fix its own balance alone with evidence it holds.
-   EXPECTED STATUS under R-final: VIOLATED over free schedules — the
-   late-commit strand leaves its victim short holding NO double-sign proof
-   (an honest-shaped late commit leaves no equivocation evidence, so
-   recovery licenses nothing) and under LateRanking = "final" the commit
-   proof it does hold licenses nothing either.  The R-repair sibling adds
-   the commit-proof reassert exactly here.  HOLDS on timely schedules
-   (nobody gets short at all). *)
+   MEASURED STATUS (13.603): VIOLATED on EVERY leg, including the timely
+   one — but by the IN-FLIGHT TRANSIENT, not only by the loss.  The audit
+   model shows the ratifying proof to the tally partner ATOMICALLY at
+   Record (its Carry switch; its own nocarry4 run is violated), while this
+   model carries proof by gossip (Push/Deliver) — so the instant the payee
+   ratifies its receive, the relay one step toward the payer is "short"
+   with its fixing evidence still in the network, and this one-step
+   statement fires on normal mid-flight progress (minimal traces: 13
+   states timely, 10 honest-free, 12 byz — findings/leading-mix.md).  The
+   statement that separates the transient from the permanent loss is the
+   REST form below (NeverStuckShortRestA).  The R-repair sibling adds the
+   commit-proof reassert at the loss, not at the transient. *)
 NeverStuckShortMixA ==
     \A n \in Honest :
         (n \notin down /\ n # Payee) =>
             (BalA(n) >= Intended(n) \/ CanFixAloneA(n))
+
+(* THE REST-STATE STUCK-SHORT TEST: FallbackContainmentA weakened by the
+   fix-alone disjunct — at the fallback rest (every tally ratified or
+   released, recovery quiet) a live honest non-payee is at its floor OR
+   still holds evidence that fixes it alone.  At that rest no receive is
+   pending, so the ratify leg is dead and only the double-sign reverse
+   licence can save a short party: on an honest carrier no proof can ever
+   exist and this is exactly FallbackContainmentA; on the byzantine
+   carrier it asks whether the at-rest victim holds the cheat's double
+   signature.  EXPECTED: VIOLATED over free schedules (the late-commit
+   victim holds no equivocation evidence — the loss is PERMANENT under
+   LateRanking = "final"), the kept-assumptions green on timely duties. *)
+NeverStuckShortRestA ==
+    (AllDealtL /\ RecovQuietA) =>
+        \A n \in Honest :
+            (n \notin down /\ n # Payee) =>
+                (BalA(n) >= Intended(n) \/ CanFixAloneA(n))
 
 (* Cross-subsystem witness (deliberately FALSE, scratch cfg): a recovery
    chit and a release chit share ONE tally — the recovery wave reached a

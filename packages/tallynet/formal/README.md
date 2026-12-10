@@ -113,6 +113,7 @@ records follow. [`findings/runs.md`](findings/runs.md) lists every configuration
 | [Recovery](findings/recovery.md) | A proven double vote lets payer-side tallies be reversed back to the cheat; no honest party short in any checked case, except a cheating referee's nominator. Independent audit included. |
 | [Payee decides](findings/payee-decides.md) | Payee as sole voter: no split, a cheating payee forfeits, a silent payee strands everyone. With a timekeeper referee, referee + payee can take one unit. |
 | [Silence](findings/silence.md) | Timeout reversal with re-assertion converges; one silence costs its partner at most one unit; withhold-then-reveal overlifts by one unless capped. |
+| [Leading mix, R-final](findings/leading-mix.md) | The mix as one piece — payee decides, release as written, recovery armed; no honest party short under the kept assumptions; a late message alone makes a permanent one-unit short under the final ranking; the cheat's harm is repairable, the schedule's is not. |
 | [Local lift](findings/local-lift.md) | No voters or referees. Two-party release can leave a relay short when receivers release freely; carried release moves the loss to the payee or a dark party; the payer's confirmation gives a ship signal at one unit of overlift. |
 
 ## Notes for extension

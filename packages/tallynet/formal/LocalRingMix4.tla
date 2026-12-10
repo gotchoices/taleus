@@ -61,9 +61,12 @@ SeekFallbackValue == TRUE
 ASSUME TallyEdges = {{A, B}, {B, C}, {C, D}, {D, A}}
 
 (* Containment geometry (documentation pins; derived from Byzantine): the
-   byzantine originator neighbours B and D; C and the tallies {B,C}/{C,D}
-   are remote. *)
+   byzantine originator neighbours B and D, so C is the one REMOTE PARTY —
+   but a RemoteEdge needs BOTH endpoints outside ByzNbhd, and every ring
+   tally touches {A, B, D}: the remote-edge set is empty.  C's remoteness
+   is measured per party (FallbackContainmentA / NeverStuckShortMixA read
+   parties, not edges). *)
 ASSUME ByzNbhd    = {A, B, D}
-ASSUME RemoteEdges = {{B, C}, {C, D}}
+ASSUME RemoteEdges = {}
 
 ================================================================================

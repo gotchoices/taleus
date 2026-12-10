@@ -420,3 +420,29 @@ Configs in [`../audit/`](../audit/), written by `run.sh`. Results and states are
 | `two5` | holds (complete) |
 | `two5global` | holds (complete) |
 | `two6`, `two6global` | nothing found; stopped at 15 minutes |
+
+## [leading-mix](leading-mix.md) — R-final study (13.6 model + 13.603)
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `LocalMix3` | The mix armed together, byzantine payee, 3 parties (R-final) | holds as far as searched (complete search measured intractable — model ticket) | bounded + simulation |  |
+| `LocalMix3Honest` | Same, honest payee: recovery armed yet inert; finality live | holds | **complete** (~45 min, model ticket) |  |
+| `LocalMix3Repair` | The R-repair twin carrier (studied by 13.606) | holds as far as searched (model ticket) | bounded + simulation |  |
+| `LocalMixTimely` | Kept assumptions (three duties, delivery bound), recovery armed: nobody short at any rest | holds (incl. `FallbackContainmentA`, `NeverStuckShortRestA`, `ProbeNoStrandL` positive) | bounded (depth 16) + simulation |  |
+| `LocalMix3Silent` | Honest carrier, relay may crash | holds | bounded + simulation |  |
+| `LocalMix3RelayHide` | Withholding byzantine relay (no vote face: recovery structurally dead) | holds | bounded + simulation |  |
+| `LocalMix3Collude` | Payee + relay colluding: coalition external sum within one unit | holds (`CoalitionWalkAwayMixL`) | bounded + simulation |  |
+| `LocalMix4` | Byzantine payee, 4 parties (remote relay exists) | holds as far as searched | bounded (2×9 min checkpointed; **exhaustive deferred**) + simulation |  |
+| `LocalMix4Honest` | Honest payee, 4 parties | holds as far as searched | bounded (2×9 min; **exhaustive deferred**) + simulation |  |
+| `LocalMix5` | Byzantine payee, 5 parties | holds | bounded + simulation (by design) |  |
+| `LocalRingMix4` | 4-ring, byzantine originator sole voter | holds (incl. `RecoveredEvenA`) | bounded + simulation (by design) |  |
+| `LocalDirectOff` (re-run) | 13.603 additions are definitions-only: byte-identical counts | holds — 6,099,717 / 893,658 / depth 30, twice | complete | [local-lift](local-lift.md) |
+| `scratch-LocalMix3HonestFbContain`, `scratch-LocalMix3HonestRestShort`, `scratch-LocalMix4HonestFbContain` | **The headline: permanent late-message short at the fallback rest, no cheat, no crash** | fails — expected (witness) | witness found (BFS) |  |
+| `scratch-LocalMix3{Honest,}StuckShort`, `scratch-LocalMix4StuckShort` | One-step stuck-short fires on the in-flight transient (gossip-carried proof) | fails — expected (witness) | witness found (BFS) |  |
+| `scratch-LocalMix3RestShort`, `scratch-LocalMix4RestShort` | Byzantine rest-short with the double not yet in honest hands; promise-double licenses nothing | fails — expected (witness) | witness (BFS / simulation) |  |
+| `scratch-LocalMix3FbContain` | Fallback containment violated over free schedules, byzantine carrier | fails — expected (witness) | witness found (BFS) |  |
+| `scratch-LocalMix3SilentShort`, `scratch-LocalMix3Race`, `scratch-LocalMix3Refuser` | Adjacent strand (C3/C4), the C11 released-then-ratified race, refusal = outage (C9) | fails — expected (witness) | witness found (BFS) |  |
+| `scratch-LocalMix3BothFaces`, `scratch-LocalMix3FullRecov`, `scratch-LocalRingMix4FullRecov` | Double vote in honest hands; full-recovery rest reachable (route and ring) | fails — expected (witness) | witness found (BFS) |  |
+| `scratch-LocalMix3RevOnReleased`, `scratch-LocalMix4RevAfterRel`, `scratch-LocalRingMix4RevOnReleased` | Reverse + release share one tally, both orders: value reads none once | fails — expected (witness) | witness found (BFS) |  |
+| `scratch-LocalMix3RelWave`, `scratch-LocalMix3RelayGain` | Two releases, no order; the withholding relay's walk-away-sized +1 | fails — expected (witness) | witness found (BFS) |  |
+| `scratch-Local{Mix3,Mix4,Mix5,RingMix4,MixTimely}Clean`, `scratch-LocalMixTimelyRel` | Clean ending reachable in every carrier; a release reachable in the duty space | fails — expected (witness) | BFS at 3 / simulation at 4+ |  |

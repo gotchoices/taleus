@@ -1,0 +1,232 @@
+# The leading mix: payee decides, release as written, recovery — under the final ranking
+
+**Question.** Arm the leading settlement candidate of `../docs/lift-rules.md` § The leading candidate as ONE
+piece — the payee is the sole voter, the seek-then-sign fallback release, recovery from a proven double
+signature, chits carrying their proof via held/gossip — and rank a release above a late commit **permanently**
+(`LateRanking = "final"`, the fixed rank order written at `lift-rules.md` § rank). Then: (1) with the
+assumptions kept, does any honest party end short — and can a short party always fix itself alone with evidence
+it holds (the audit's stuck-short standard)? (2) When an assumption breaks — a message past the bound, a silent
+partner, a late payee — who ends short, and how far from the cause? (3) Can a cheating payee, a withholding
+relay, or the two colluding gain more than walking away, and what evidence is left? (4) When does each party's
+value become final, and can an honest party act on a value that later changes? Plus the order-free check: is
+the value a function of the facts held, independent of arrival order?
+
+The R-repair twin (`LateRanking = "repair"`) and the final-vs-repair comparison are the follow-on study —
+see the marked section at the end.
+
+**Setup.**
+- The model: `Local.tla` with its 13.6 mix layer (`LateRanking`, `FinalValueL`, `ConvergesMixL`) and the
+  13.603 study statements (`FallbackContainmentA`, `CanFixAloneA`, `NeverStuckShortMixA`,
+  `NeverStuckShortRestA`, `ProbeNoReverseOnReleasedL`). All mix configs: sole payee voter
+  (`CommitNeed = VoidNeed = 1`, commit-wins), `SeekFallback`, `RecoveryEnabled` (`equiv-any`),
+  `ReleaseEnabled`, `LateRanking = "final"`, `TimeLimit` minimal for the payer-side deadline.
+- A tally's **value** here is `BalA`'s per-edge effect: value moved iff the original lift chit is on the tally
+  and no release chit is (or a reassert revives it — dead under R-final), and no recovery chit reverses it.
+- Shapes: payment routes `⟨A,B,C⟩` (payer A, relay B, payee C), `⟨A,B,C,D⟩` (payee D; relay B is REMOTE from
+  the byzantine payee's neighbourhood — containment is a real question at this size, vacuous at 3),
+  `⟨A,B,C,D,E⟩` (bounded only), and a 4-ring `⟨A,B,C,D⟩` with the byzantine originator as payer = payee =
+  sole voter. `LocalMixTimely` is the kept-assumptions leg: the three-duty timely wrapper (decide by expiry,
+  act by deadline, forward facts; delivery within `Delay`) over the honest 4-party route, recovery armed.
+- Fault legs over the 3-party carrier: `Crashed = {B}` (silent relay), `Byzantine = {B}` (withholding relay —
+  no vote face of B exists, so recovery is structurally dead there), `Byzantine = {B, C}` (payee + relay
+  colluding; their one external tally is `{A,B}`).
+- Search strength: the 3-party **honest** carrier is a complete search (45 min, recorded by the 13.6 model
+  ticket). Every **byzantine** carrier is bounded + simulation: the 3-party byzantine complete search was
+  measured intractable on 8-core/15 GB hardware by the model ticket's review, and this study corroborates at
+  4 parties (see Caveats — deferred exhaustive runs). Witness probes are plain-BFS counterexamples (minimal
+  traces) unless marked simulation.
+
+**Results.**
+
+| Claim tested (plain words) | Result | How searched | Configs |
+|---|---|---|---|
+| Assumptions kept (timely duties, honest, recovery armed): nobody short at any fallback rest; the full holding set incl. the rest-form stuck-short test and no-strand as POSITIVE invariants | holds | bounded (depth 16) + simulation | LocalMixTimely |
+| Arming recovery beside the release changes nothing when nobody can equivocate (recovery structurally dead) | holds | complete at 3 (model ticket) / bounded at 4 | LocalMix3Honest, LocalMix4Honest, LocalMixTimely |
+| The audit's ONE-STEP stuck-short test (`NeverStuckShortMixA`), restated over gossip-carried proof | **fails everywhere, timely included — by the in-flight transient, not only by the loss** (see How it fails) | witness found (BFS, minimal traces 10–13 states) | scratch-LocalMix3{Honest,}StuckShort, scratch-LocalMix4StuckShort, LocalMixTimely (first run) |
+| Free schedules, NO cheat, NO crash: an honest live relay ends short at the fallback rest, and no evidence that could ever fix it exists — **the loss is permanent under the final ranking** | **fails — the headline** | witness found (BFS, 11-state trace at 3 parties, 15 at 4) | scratch-LocalMix3HonestFbContain, scratch-LocalMix3HonestRestShort, scratch-LocalMix4HonestFbContain |
+| Recovery repairs the late-message short | **no** — no double signature means no reverse licence; under R-final the held commit proof licenses nothing either (`NoReassertL`) | argued from the witnesses + licence guards | same as above |
+| The short party is ADJACENT to the broken assumption: its own receive-tally released, its own give-tally ratified (C3/C4) | holds in every witness | witness found | scratch-LocalMix3SilentShort, scratch-LocalMix4HonestFbContain |
+| A live withholder and a dark partner leave the payer the identical record — nothing (C9) | witness found (3-state trace) | witness found | scratch-LocalMix3Refuser |
+| The C11 race: a tally released first and ratified after — the edge says commit, the value stays none | witness found (13-state trace) | witness found | scratch-LocalMix3Race |
+| Payee double-signs: an honest party holds the double vote (attributable evidence) | witness found | witness found | scratch-LocalMix3BothFaces |
+| Payee double-signs: the full unwind is reachable and at the recovered rest every honest party is even — the cheat forfeits | holds (`RecoveredEvenA`) + witness (`ProbeNoFullRecovA` violated) | bounded + simulation / witness | LocalMix3, LocalMix4, LocalMix5, LocalRingMix4; scratch-LocalMix3FullRecov, scratch-LocalRingMix4FullRecov |
+| But at a fallback rest the victim can sit short with the proof NOT yet in honest hands — the cheat showed each neighbour one face only; the double assembles only by gossip | witness found (13-state trace at 3, simulation at 4) | witness found | scratch-LocalMix3RestShort, scratch-LocalMix4RestShort |
+| A PROMISE double-face (P/NP) licenses no reversal — only VOTE equivocation enters the recovery proof | observed in the 4-party rest-short witness | witness found | scratch-LocalMix4RestShort |
+| No single cheat or coalition beats walking away: every balance in −1..1; the {payee, relay} coalition's external sum in −1..1 | holds (`UnitRangeA`, `CoalitionWalkAwayMixL`) | bounded + simulation | all mains; LocalMix3Collude |
+| The withholding relay's +1 (receive live, give dead) is reachable — but only stands against a payee that never ratifies; a live payee holds its own deciding vote and self-ratifies | witness found + argued | witness found | scratch-LocalMix3RelayGain |
+| A value, once final, never changes (`FinalValueStableL`); honest payee: committed-clean and released tallies become final mid-run; byzantine payee: nothing below a reverse is strictly final (A21) | holds | complete at 3 honest (model ticket) / bounded elsewhere | LocalMix3Honest, LocalMix4Honest, LocalMix3, LocalMix4 |
+| Order-free: the value is a function of the facts held, not arrival order (`ConvergesMixL`); the one first-wins lock is the node's decision/edge settle, and it does not reach the value path | holds | bounded + simulation everywhere; complete at 3 honest | every main config |
+| Reverse and release on ONE tally (either order) read none once — no double count | witness found + `OneUnitFloorL`/`UnitRangeA` green alongside | witness found | scratch-LocalMix3RevOnReleased, scratch-LocalMix4RevAfterRel, scratch-LocalRingMix4RevOnReleased |
+| Releases have no wave order: two tallies released independently | witness found (honest carrier; the byzantine carrier reaches at most ONE release — see Caveats) | witness found | scratch-LocalMix3RelWave |
+| The clean all-committed ending is reachable in every carrier (non-vacuity of the rest laws) | witness found | BFS at 3; simulation at 4/5/ring/timely | scratch-Local{Mix3,Mix4,Mix5,RingMix4,MixTimely}Clean |
+| Ring, byzantine originator: full unwind reachable; everyone even at the recovered rest; the one remote party C is never short in any checked state | holds + witness | bounded + simulation | LocalRingMix4, scratch-LocalRingMix4FullRecov |
+| Silent relay / withholding relay / collusion legs keep the whole holding set | holds | bounded + simulation | LocalMix3Silent, LocalMix3RelayHide, LocalMix3Collude |
+| Switched off, the pre-existing model is byte-identical | holds — exactly 6,099,717 / 893,658 / depth 30, twice this session (before and after the 13.603 definitions landed) | complete | LocalDirectOff |
+
+**How it fails.**
+
+- *The headline — a late message alone, permanent (11 states, honest 3-party carrier, free schedule).*
+  Everyone promises; the promises gossip. Payee C votes commit and ratifies its receive-tally `{B,C}` — the
+  original lift chit lands, C is paid. C's commit vote toward relay B is still in the network. B, whose own
+  give is now dealt with (`OwnGivesDoneL` — the seek-then-sign window's early arm) and who holds no commit
+  proof, signs the release on its receive-tally `{A,B}`. Rest: B gave one unit (ratified), receives none
+  (released). Under the final ranking the release can never be outranked by the commit proof when it arrives;
+  no equivocation exists anywhere, so the reverse licence can never form. **B is short one unit, forever.**
+  No party cheated, no party crashed; one message was slower than one signature. At 4 parties the same shape
+  shorts relay C (15 states): payee paid, both relays released their receives, C's give ratified. Both the
+  commit-then-release order (this trace) and the release-then-commit order (the C11 race trace) reach the
+  same rest.
+- *The in-flight transient that the one-step test cannot tell from the loss (10 states honest, 13 timely).*
+  The instant the payee ratifies its receive, the relay one step toward the payer is arithmetically short and
+  does NOT yet hold the commit proof — the proof is one `DeliverL` away. The audit model never shows this
+  state: its `Record` shows the proof to the tally partner atomically (`Carry`; the audit's own `nocarry4`
+  run is violated for exactly this reason). This model carries proof by gossip, so `NeverStuckShortMixA` —
+  quantified over EVERY reachable state — fires on normal progress even under the timely duties. The duties
+  bound the transient; they cannot abolish it. The statement that separates transient from loss is the rest
+  form `NeverStuckShortRestA` (every tally ratified or released, recovery quiet): green on the timely leg,
+  violated on free schedules by the permanent-loss witness above.
+- *The cheat's rest-short: evidence exists but not yet in honest hands (13 states, byzantine 3-party carrier).*
+  Byzantine payee C signs both vote faces but shows B only the favourable ones (commit + promise). B ratifies
+  its give from the genuine commit proof; B's receive releases at its window. At the rest B is short holding
+  C's commit vote and promise — but NOT the no-commit face, so `equiv-any` licenses nothing *in B's hands at
+  that state*. The double is held by the cheat and sits in flight toward A. Once gossip assembles any honest
+  copy of both faces, the reversal licence forms, the wave runs, and the recovered rest is even
+  (`RecoveredEvenA`, `ProbeNoFullRecovA` violated) — the cheat's harm is repairable; the schedule's harm
+  above is not. At 4 parties the same witness also shows the victim holding a PROMISE double (P/NP), which
+  licenses nothing: only vote equivocation enters the recovery proof.
+- *The C11 race (13 states).* Relay B's receive-tally releases at its deadline; the commit that was in flight
+  lands after and commit-wins flips the edge's word to "commit" — but no original lift chit can land beside a
+  release under the final ranking, so the value stays none. A party that reads the edge's WORD rather than the
+  VALUE would ship against money that never moved. The release keeps the money; the word and the value
+  disagree on purpose — this is where `BalL` and the release-blind digest diverge.
+- *Refusal = outage (3 states).* Two clock ticks past the payer's deadline, its give-tally pending and
+  unreleased, its receiver live. From the payer's chair a live refuser and a dark partner have produced the
+  identical record: nothing (C9).
+- *The withholding relay's +1 (11 states).* Byzantine relay B forwards the payee's commit vote toward payer A
+  and sits on its own give. A ratifies: A's give is live (+1 to B), B's give is dead. `BalA(B) = +1` — exactly
+  one direct-partner default, never more (`UnitRangeA`). It stands only while the payee has not ratified: a
+  live payee holds its OWN deciding vote and ratifies its receive without B's help; a crashed payee is the
+  one-unit outage loss its direct partner accepted (C4).
+
+**Finality (question 4, in plain words).**
+- Honest payee, clean run: each tally's value is final the moment it is ratified (committed clean — no release
+  can land on a ratified tally, no reverse can ever form). The payer's and each relay's money is certain at
+  their own tally's ratification; nobody waits on a wave.
+- Honest payee, fault runs: a released tally's none is equally final under R-final (no reassert licence
+  exists). So every rest value in the honest space is final — which is exactly why the late-message loss is
+  permanent: finality and repairability trade off directly (A21 conflict, re-confirmed with recovery armed).
+- Byzantine payee: nothing below a reverse is strictly final (A21) — `FinalValueL` grants finality only at
+  `recov[e]`. An honest party that ships against a committed-clean tally while its payee can still be proven
+  a double-signer is acting on a value a reverse may yet zero; the attributable double vote it will then hold
+  (`ProbeNoBothFacesA` witness) is its evidence, and the recovered rest makes it whole (`RecoveredEvenA`).
+  The hazard that remains even with an honest payee is the C11 word/value split above.
+
+**Lift-model statements this bears on** (ids as `docs/lift-model.md` defines them).
+- **A21 (harm repairable).** The final ranking breaks it for schedule-caused loss: the late-message short is
+  permanent, witnessed with recovery armed (the recovery layer repairs only PROVEN-equivocation harm). This
+  re-confirms, in the one-piece mix, the open decision `findings/summary.md` § Open records.
+- **C3/C4 (harm falls on direct partners, at accepted risk).** Held in every witness: the victim's own
+  receive-tally released, its own give ratified; one unit; adjacent to the late/withheld message or the dark
+  partner — measured to the broken assumption, not to the cheat.
+- **C5 (no propagation past a direct partner).** At 4 parties the remote relay B was never the victim in any
+  checked state of the byzantine carrier (bounded); on free schedules ANY relay can be the victim of its own
+  late message — the loss sits beside the late strand, not beside the cheat.
+- **C9 (silence indistinguishable from outage).** Witnessed under the fallback deadlines (3-state trace).
+- **C11 (clocks need not agree).** The release/commit race is reachable at any grace; witnessed; the value
+  stays none and the digests diverge by design.
+- **R31 (ring: circuit intact, everyone even).** Ring witnesses and rest laws green (bounded): full unwind
+  reachable, recovered rest even, the single remote party never short in any checked state.
+- **A20/attributability.** The double vote ends in honest hands (witness); a false release is receiver-signed
+  (`ReleaseByReceiverL` green everywhere); the withholder leaves nothing attributable (C9) — its gain is
+  walk-away-sized and collapses against a live payee.
+
+**Caveats — read before citing a green.**
+- **Complete searches exist only where stated.** This study's complete results: `LocalDirectOff` (byte
+  identity, twice) and the 3-party honest carrier (model ticket, 45 min). Every byzantine-carrier green is a
+  bounded time-cut + simulation; the bounded state counts are timeout snapshots, not proofs. **Deferred
+  exhaustive runs** (streamed, checkpointed, queue still growing linearly when cut): `LocalMix4.cfg` (18 min
+  over two `-recover` chunks: depth 13, 10.35 M distinct, queue 7.9 M, ~0.7 M distinct/min — strictly larger
+  than the 3-party byzantine frontier already measured intractable; corroborating single-invariant cut:
+  13 min to depth 14, 137 M generated / 33.4 M distinct), `LocalMix4Honest.cfg` (18 min over two chunks:
+  depth 16, 9.98 M distinct, queue 6.0 M), `LocalMix3.cfg` and `LocalMix3Repair.cfg` (model ticket). A bigger
+  box with `-checkpoint` is the stated path to upgrading these.
+- **`NeverStuckShortMixA` is not a usable positive invariant over this model**, timely or not — the in-flight
+  transient above. Treat its violations as what they are (two distinct shapes: transient and loss); the rest
+  form `NeverStuckShortRestA` is the meaningful test and is what `LocalMixTimely.cfg` holds. Its fix-alone
+  leg (`CanFixAloneA`) reads "can run the recovery wave itself over tallies it is an endpoint of"; the strict
+  one-step reading (wave already arrived) mislabels a 3-party victim that can save itself with two attaches
+  on its own two tallies.
+- **`CarriedContainmentA` is near-vacuous under the fallback release** — its carried-rest conditioner
+  (`CarryRestA`) is false at exactly the loss states (victim's receive released, give NOT released), which is
+  why the main holding sets stay green while `FallbackContainmentA` catches the loss. The mains' green on it
+  is a weak pass; cite `FallbackContainmentA` / `NeverStuckShortRestA` instead.
+- **The byzantine 3-party carrier reaches at most ONE release**: `SignRelease` is honest-only and the sole
+  honest receiver is B — so any probe needing two releases or a payee-signed release must run (and here ran)
+  over the honest carrier.
+- **`RingCarriedEvenA` / `RecoveredEvenA` conditioners**: `RecoveredEvenA`'s non-vacuity is witnessed
+  (`ProbeNoFullRecovA` violated on both route and ring); `RingCarriedEvenA`'s carried-rest conditioner shares
+  `CarryRestA`'s weakness above.
+- The simulation legs are random walks (depth 60, 4–5 min or 0.5 M-trace cap); "sim green" is absence of a
+  found violation, nothing more.
+
+---
+
+## Detailed records
+
+### Main configurations (every run: `./bin/tlc -fpmem 0.5 -metadir /var/tmp/tlc/<run> [-config <cfg>] <module>`, 4 workers, 3 GB heap)
+
+| Config | Constants that differ | Result | Strength |
+|---|---|---|---|
+| `LocalMixTimely.cfg` | honest ⟨A,B,C,D⟩, three-duty TSpec, `Delay 1`, `Step 2`, `TimeLimit 5` | holding set green incl. `FallbackContainmentA`, `NeverStuckShortRestA`, `ProbeNoStrandL` positive | bounded 300 s: depth 16, 10.65 M gen / 2.95 M distinct; sim 22.7 k traces / 2.87 M states |
+| `LocalMix3Silent.cfg` | honest, `Crashed = {B}` | holding set green | bounded 300 s: depth 18, 17.56 M / 3.31 M; sim 229.8 k traces |
+| `LocalMix3RelayHide.cfg` | `Byzantine = {B}` (non-voter: recovery structurally dead, `RecovInertL` green) | holding set green | bounded 300 s: depth 15, 19.47 M / 3.93 M; sim 103.5 k traces |
+| `LocalMix3Collude.cfg` | `Byzantine = {B, C}`, + `CoalitionWalkAwayMixL` | holding set green | bounded 300 s: depth 12, 15.23 M / 4.07 M; sim 34.6 k traces |
+| `LocalMix4.cfg` | byzantine payee D, ⟨A,B,C,D⟩, `TimeLimit 3` | holding set green as far as searched | **deferred exhaustive** — bounded 2 × 9 min (`-checkpoint 4`/`-recover`): depth 13, 10.35 M distinct, queue 7.9 M growing; sim 19.5 k traces / 3.6 M states |
+| `LocalMix4Honest.cfg` | honest ⟨A,B,C,D⟩ | holding set green as far as searched | **deferred exhaustive** — bounded 2 × 9 min: depth 16, 9.98 M distinct, queue 6.0 M growing; sim 48.3 k traces / 4.4 M states |
+| `LocalMix5.cfg` | byzantine payee E, ⟨A,B,C,D,E⟩, `TimeLimit 4` | holding set green | bounded 300 s: depth 12, 8.58 M / 2.26 M; sim 8.1 k traces (bounded-only by design) |
+| `LocalRingMix4.cfg` | ring ⟨A,B,C,D⟩, byzantine originator A sole voter, `TimeLimit 4` | holding set green incl. `RecoveredEvenA` | bounded 300 s: depth 12, 9.06 M / 2.47 M; sim 11.3 k traces (bounded-only by design) |
+| `LocalDirectOff.cfg` | byte-identity comparator (13.603 additions are definitions only) | **exactly 6,099,717 / 893,658 / depth 30, no error — twice** (after the resume-state defs; again after `NeverStuckShortRestA` + the `CanFixAloneA` refinement) | complete, 50–80 s |
+| `LocalMix3.cfg` / `LocalMix3Honest.cfg` / `LocalMix3Repair.cfg` | the three 13.6 carriers | as recorded by the model ticket: honest leg **complete** (~45 min) green; both byzantine/repair carriers bounded + sim green, complete search measured intractable | cited (tickets/complete/13.6-…-model.md) |
+
+### Witness and probe runs (scratch cfgs; "VIOLATED" is the intended outcome unless marked)
+
+| Scratch config | Shows | Outcome |
+|---|---|---|
+| `scratch-LocalMix3HonestFbContain` | **the permanent late-message short at the fallback rest, honest carrier** | VIOLATED, BFS 2 s (69 k gen / 20 k distinct), 11-state trace |
+| `scratch-LocalMix3HonestRestShort` | same loss through `NeverStuckShortRestA` (coincides with containment on the honest carrier) | VIOLATED, BFS 2 s, 89 k / 25 k |
+| `scratch-LocalMix4HonestFbContain` | the same permanent short one relay longer | VIOLATED, BFS ~1 min (10.46 M / 2.31 M), 15-state trace |
+| `scratch-LocalMix3HonestStuckShort` | the in-flight transient (one-step test, honest carrier) | VIOLATED, BFS 2 s, 10-state trace |
+| `scratch-LocalMix3StuckShort` | one-step test, byzantine carrier (victim holds proof, wave-order artifact) | VIOLATED, BFS ~35 s (3.32 M / 0.93 M), 12-state trace |
+| `scratch-LocalMix4StuckShort` | one-step test at 4 parties | VIOLATED, BFS ~2.5 min (22.37 M / 5.81 M), 13-state trace |
+| `scratch-LocalMix3RestShort` | byzantine rest-short with the double NOT yet in honest hands | VIOLATED, BFS ~70 s (12.4 M / 3.19 M), 13-state trace |
+| `scratch-LocalMix4RestShort` | same at 4 parties; also the promise-double-licenses-nothing observation | BFS cut 300 s (depth 13, 32.3 M / 8.36 M) then VIOLATED by simulation (1.4 k states), 37-state trace |
+| `scratch-LocalMix3FbContain` | fallback containment violated on the byzantine carrier, free schedules (short inside ByzNbhd) | VIOLATED, BFS 50 s (9.74 M / 2.62 M), 13-state trace |
+| `scratch-LocalMix3SilentShort` | who ends short around the (crashable) relay: receive released, give ratified — adjacent (C3/C4) | VIOLATED (`ProbeNoStrandL`), BFS 4 s, 11-state trace |
+| `scratch-LocalMix3Race` | the C11 race: released first, edge ratified after, value stays none | VIOLATED, BFS 56 s (10.78 M / 2.84 M), 13-state trace |
+| `scratch-LocalMix3Refuser` | C9: live refuser = outage at the fallback deadline | VIOLATED, BFS 1 s, 3-state trace |
+| `scratch-LocalMix3BothFaces` | an honest party holds the payee's double vote | VIOLATED, BFS 1 s |
+| `scratch-LocalMix3FullRecov` / `scratch-LocalRingMix4FullRecov` | the full recovery rest is reachable (route / ring) | VIOLATED, BFS 1 s / ~90 s (13.23 M / 3.51 M) |
+| `scratch-LocalMix3RevOnReleased` / `scratch-LocalMix4RevAfterRel` / `scratch-LocalRingMix4RevOnReleased` | reverse and release share one tally (both orders, route and ring) — value reads none once | VIOLATED, BFS 4 s / 8 s (0.75 M / 0.23 M) / ~70 s (8.31 M / 2.21 M) |
+| `scratch-LocalMix3RelWave` | two releases, no wave order (honest carrier) | VIOLATED, BFS 1 s, 3-state trace |
+| `scratch-LocalMix3RelayGain` | the withholding relay's +1 is real and walk-away-sized | VIOLATED, BFS 6 s (0.34 M / 95 k), 11-state trace |
+| `scratch-LocalMix3Clean` / `scratch-LocalMix4Clean` / `scratch-LocalMix5Clean` / `scratch-LocalRingMix4Clean` / `scratch-LocalMixTimelyClean` | the clean all-committed ending is reachable in every carrier | VIOLATED — BFS 2 s at 3 parties; simulation at 4 (45 k states; the BFS attempt is the intractability datum: 13 min, depth 14, 137 M gen / 33.4 M distinct, no hit), 5 (744 k states), ring (30 k states), timely (54 k states) |
+| `scratch-LocalMixTimelyRel` | a release is reachable inside the duty space (non-vacuity of the timely green) | VIOLATED, BFS 1 s |
+
+### Model statements added by this study (`Local.tla` § 13.603)
+
+- `FallbackContainmentA` — `CarriedContainmentA`'s claim re-conditioned on the fallback rest (`AllDealtL` +
+  recovery quiet, no carried-wave conditioner): no live honest party except the payee short at rest.
+  **Violated over free schedules (both carriers), green on the timely duties** — the regime split of the
+  release study (13.48972), re-measured with recovery armed.
+- `CanFixAloneA(n)` — the audit's fix-alone standard over this machinery: ratify a pending unreleased receive
+  from held commit proof, or reverse a value-live give with held double-sign proof where n can run the wave
+  itself (every unreversed wave-predecessor tally has n as an endpoint). The strict one-step wave reading was
+  measured artifact-prone (see Caveats).
+- `NeverStuckShortMixA` — the one-step audit shape; **kept as a statement, demoted from every holding set**
+  (in-flight transient).
+- `NeverStuckShortRestA` — the rest form; the kept-assumptions green and the honest headline witness.
+- `ProbeNoReverseOnReleasedL` — the cross-subsystem interleaving witness (deliberately false).
+
+<!-- 13.606 R-REPAIR SECTION — the R-repair study appends here: the same questions under
+     LateRanking = "repair", and the final-vs-repair comparison table. Do not write above this marker
+     from that ticket; do not edit the R-final sections above. -->
