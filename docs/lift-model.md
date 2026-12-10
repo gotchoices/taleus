@@ -1,7 +1,7 @@
 # Taleus Lift Model
 
 How tallies and lifts are meant to work, the incentives behind them, and what harm a misbehaving party can
-cause, stated informally. The lift formal model (TLA+, `tickets/backlog/tallynet-lift-formal-model.md`) checks
+cause, stated informally. The lift formal model (TLA+, [packages/tallynet/formal/](../packages/tallynet/formal/README.md)) checks
 the claims made here; how TallyNet implements them is in
 [tallynet design.md](../packages/tallynet/docs/design.md), and the lift fee inputs in
 [trading-variables.md](trading-variables.md).

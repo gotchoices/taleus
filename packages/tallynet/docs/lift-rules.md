@@ -461,6 +461,66 @@ This is the leading example in § Examples, with `limits` measured by `position(
 depend on arrival order, which the language excludes. The example in § Examples is its order-free cousin (any
 refusal voids, counted over the facts held). The order-dependence is exactly what the model found splits it.
 
+### A10. Untested ideas (written before modelling)
+
+These three ideas have not been modelled yet (`tallynet-formal-untested-settlement-ideas`). Writing them first
+shows what the vocabulary lacks.
+
+**Sequential signing around the circle.** Each participant signs over the signatures before it, so its vote has
+one slot. Every participant must sign.
+
+```yaml
+facts: […, link]                      # link(i): member at slot i signs over link(i−1)
+licences:
+  link(i): { by: slot(i), requires: present(link(i−1)), expects: I extend only one chain }
+deciders:
+  commit: chain(link) complete        # every slot filled, each extending the previous
+rank:
+  - if: double(slot(i), link), then: …recovery against that signer…
+  - …
+```
+
+- Needs **chained facts** **(new)**: a fact that names the fact it extends (by hash), and `chain(…) complete`.
+  Order-free still holds: the chain is a set of facts, each pointing at its predecessor.
+- Two links at one slot are a double signature, so one honest signer who extends only one chain blocks two
+  complete chains.
+- The last signer can withhold; that is absence, handled only by an agreed timeout.
+
+**An optional "closed" step.** After a void, each participant may sign "I accept this as closed". A full set makes
+the void final, even under commit-wins.
+
+```yaml
+facts: […, closed]
+licences:
+  closed: { by: participant, requires: lift outcome = void }
+rank:
+  - if: all(closed, participant), then: void       # outranks a later commit proof
+  - …commit wins below…
+```
+
+- Expressible with existing terms: it is **finality by agreement**, the multi-party form of the two-partner
+  timeout.
+- Open design question: does an agreed closure outrank a later double-signature proof, or stay below it?
+
+**Secession of an innocent arc.** The members of a contiguous stretch of the route, including its two end nodes,
+unanimously agree to leave a stuck lift. Their internal tallies then move no value.
+
+```yaml
+facts: […, secede]
+licences:
+  secede(arc): { by: every member of arc, expects: the lift is stuck past my limit }
+rank:
+  - if: and(all(secede(arc), arc), internal(e, arc)), then: none
+  - …
+```
+
+- Needs **arcs** **(new)**: `arc(a, b)` (the members from `a` to `b` along the route) and `internal(e, arc)`.
+- It generalises the two-partner timeout from a pair to a contiguous group. The agreement binds only the arc.
+- The alternative remedy, completing via a separate healing lift, links two lifts. A rule set governs one lift,
+  so this needs a **cross-lift reference** **(new)**: a lift that names the lift it heals.
+- If the original lift later commits, the arc's two end nodes hold equal and opposite imbalances. The model
+  should confirm that nobody else is affected.
+
 ## Gaps found by the appendix
 
 1. **Rules that depend on arrival order** ("first to settle stands", "first face seen") are excluded by design
@@ -480,6 +540,8 @@ refusal voids, counted over the facts held). The order-dependence is exactly wha
    - route and membership terms: `seat(member)`, `anchor(x)`, `nominator(member)`, `prev(e)`, `give(member)`,
      `receive(member)`, `either(e)`, `self`
    - facts and counting: `commit-proof` (shorthand for the lift's commit condition held in full)
+   - from A10: chained facts (`link` naming its predecessor, `chain(…) complete`), arcs (`arc(a, b)`,
+     `internal(e, arc)`), and a cross-lift reference for healing lifts
 
 **Verdict.** Every analysed design can be written with the additions in gap 6, ChipNet only in its order-free
 form. With arrival order excluded and absence replaced by agreed timeouts, every expressible rule set converges by
