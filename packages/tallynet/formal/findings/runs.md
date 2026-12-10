@@ -309,6 +309,13 @@ Configs that later studies re-ran as regression checks are listed once, under th
 | `scratch-LocalFallbackSTDetourW` | Step 3 = Delay + 1 at Delay 2: the naive spacing fails past a dark relay | fails — expected | simulation (steered) |  |
 | `scratch-LocalFallbackSilentTimelyRel` | Probe: a release still happens under the duties + crash | witness found | simulation |  |
 | `scratch-LocalFallbackSilentTimelyClean` | Probe: the clean ending still reachable under the duties + crash | witness found | simulation |  |
+| `LocalFallbackTimelyD2` | Release spacing (13.62): N4 intact green at Step 3 = Delay + 1, Delay 2 — the intact floor still holds when the detour penalty is nil | holds | bounded (time-cut) + simulation |  |
+| `scratch-LocalFallbackTimelyRaceD2` | N4 Delay-2 race at Step 2 = Delay, unsteered | no hit in 45.6 M states / 385 k traces (steered witness instead) | simulation |  |
+| `LocalFallbackTimelyRaceD2Witness` | Steered generator for the N4 Delay-2 race (module only) | (no .cfg) | simulation |  |
+| `scratch-LocalFallbackTimelyRaceD2W` | Step 2 = Delay at Delay 2: the payee-adjacent relay C stranded on the delivery's tick | fails — expected | simulation (steered) |  |
+| `scratch-LocalFallbackTimelyRelD2` / `...CleanD2` | Rel/Clean non-vacuity under the N4 D2 green constants | both witness found | simulation |  |
+| `LocalFallbackSilentTimelyD2` | Release spacing (13.62): N5 one-dark green at the detour-corrected Step 4 = ⌊(N−2)·Delay/2⌋+1, Delay 2 — containment restored where the naive Delay + 1 stranded | holds | bounded (time-cut) + simulation |  |
+| `scratch-LocalFallbackSilentTimelyRelD2` / `...CleanD2` | Rel/Clean non-vacuity under the N5 D2 green constants | both witness found | simulation |  |
 | `LocalFallbackLate` | Late payee under the four duties: harm contained to its direct partner | holds | bounded (time-cut) + simulation |  |
 | `scratch-LocalFallbackLateShort` | Late-payee C-short, unsteered | no hit in 600 k traces (steered witness instead) | simulation |  |
 | `LocalFallbackLateWitness` | Steered generator for the late-payee C-short (module only) | (no .cfg) | simulation |  |

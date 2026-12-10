@@ -1672,3 +1672,122 @@ for any carried, confirmation, or attack config** (the token/confirmation breadt
 4-node base past an agent-runnable exhaustive run — a human/CI batch could close that); and the L2a
 overlift ran the payment shape only. No run was invented for any cell: where a shape or a layer was
 not modelled, the cell says so.
+
+## 13.62 local lift — release spacing as a formula: the safe gap by position and route length
+
+§ 13.48972 (Q1 geometry) left the safe spacing stated "in one shape": past a dark relay the five-party
+route with the relay one seat from the payee needed `Step ≥ (3·Delay + 1)/2`, not the intact-route
+`Step ≥ Delay + 1`. This section turns that one shape into a general formula a party can compute from
+quantities it actually holds — its own position on the route and the route's length — and checks the
+formula in the model at four and five parties, Delay 1 and Delay 2.
+
+**What a party knows.** A party cannot know *where* a break is (silence and outage are
+indistinguishable — the recurring § 13.48964 C9 finding). It knows only its own position on the route
+and the route length, both readable from the signed record. So the spacing rule must be safe for *every*
+break placement at once, which means it must hold against the worst break the route admits.
+
+**The deadlines, restated.** Each tally releases at `ReleaseTimeL(e) = Expire + Grace + PositionL(e)·Step`
+(the model's `PositionL(e)` is 0-based — the payee's own receive-tally is position 0, rising toward the
+payer). The commit proof starts at the payee (who votes commit by `Expire`) and walks the message ring
+one hop per `Delay`. The message ring has **`N` edges for both route shapes** — on a payment route the
+`N − 1` tally edges plus the payee→payer closing link (a message channel, not a tally); on a ring the
+`N` tally edges already close the loop — so the message-hop geometry is the same `N`-node ring either
+way, which is why the formula does not depend on the shape. The receiver of the tally at position `p`
+sits `p` hops from the payee the short way (along the route) and `N − p` hops the other way (the detour
+over the closing link).
+
+**The derivation (Grace = 0, one dark party in the worst seat).** With one party dark and placed
+adversarially, the proof is forced onto whichever intact path is left — the longer one, *provided* that
+path has an interior node the adversary can kill:
+
+- `p = 1` (receiver adjacent to the payee): the short path is a single hop with **no interior node**, so
+  no detour can be forced. Worst arrival `1·Delay`, safe iff `Step > Delay`, i.e. **`Step ≥ Delay + 1`**.
+- `p ≥ 2`: the short path has an interior node, so the adversary can force the `N − p`-hop detour. The
+  receiver must get the proof *before* its deadline (strict — a same-tick arrival loses the race, below):
+
+  ```
+  Expire + (N − p)·Delay  <  Expire + Grace + p·Step      ⇒  (with Grace = 0)  p·Step > (N − p)·Delay
+  ```
+
+`(N − p)/p` falls as `p` grows, so among detour-able seats the **worst is `p = 2`**, and that one
+constraint implies every larger-`p` seat. The whole route is therefore safe iff the worst seat is:
+
+```
+WORST-SEAT CONSTRAINT  (participants N, delivery bound Delay, Grace 0):
+    2·Step > (N − 2)·Delay          # detour-corrected; dominates for N ≥ 4
+    Step   > Delay                   # intact floor;       dominates for N ≤ 3
+  ⇒ Step_min(N, Delay) = max( Delay + 1 ,  floor((N − 2)·Delay / 2) + 1 )
+```
+
+`Grace` only adds slack (it is `Grace + p·Step` on the right), so stating the bound at `Grace = 0` is the
+conservative form: a rule set with `Grace > 0` is strictly safer. For `N = 5` this reproduces § 13.48972's
+`(3·Delay + 1)/2` exactly (`(N − 2)/2 = 3/2`).
+
+**The four cases checked.** Each case is confirmed the same way as the § 13.48972 greens: a **green**
+config whose generic strand invariant `ProbeNoStrandL` holds as a positive invariant at `Step = Step_min`,
+and a **witness** config where `ProbeNoStrandL` is violated at `Step = Step_min − 1` (the strand lands on
+a real honest party). Two greens and two witnesses already existed (§ 13.48972); the Delay-2 greens and
+the N4/Delay-2 witness are new here. All runs TLC 2026-12-10, same jar/machine, 4 workers, `-fpmem 0.5`,
+`-metadir` under `/var/tmp/tlc` (deleted after recording). "bounded (time-cut)" is a BFS stopped on a
+6-minute timer with the queue still growing — a snapshot, **never a complete search** (the counts are not
+reproducible — the
+[`tallynet-formal-bounded-counts-are-time-cuts`](runs.md) convention); "sim" is `-simulate -depth 80`.
+
+| N | Delay | detour term `⌊(N−2)·Delay/2⌋+1` | intact floor `Delay+1` | **Step_min** | green at Step_min | witness at Step_min − 1 |
+|---|---|---|---|---|---|---|
+| 4 | 1 | `⌊2/2⌋+1 = 2` | 2 | **2** | `LocalFallbackTimely` ✓ (§ 13.48972) | `scratch-LocalFallbackTimelyRace`, Step 1 ✓ |
+| 4 | 2 | `⌊4/2⌋+1 = 3` | 3 | **3** | `LocalFallbackTimelyD2` ✓ **(new)** | `scratch-LocalFallbackTimelyRaceD2W`, Step 2 ✓ **(new, steered)** |
+| 5 | 1 | `⌊3/2⌋+1 = 2` | 2 | **2** | `LocalFallbackSilentTimely` ✓ (§ 13.48972) | `scratch-LocalFallbackSTRaceW`, Step 1 ✓ |
+| 5 | 2 | `⌊6/2⌋+1 = 4` | 3 | **4** | `LocalFallbackSilentTimelyD2` ✓ **(new)** | `scratch-LocalFallbackSTDetourW`, Step 3 ✓ (re-run) |
+
+Run stats for the new / re-run legs (greens are time-cut, never complete):
+
+| Config | Shape | Outcome | Run stats |
+|---|---|---|---|
+| `LocalFallbackTimelyD2` | N4 intact green, Step 3 = Delay + 1 at Delay 2, TL 7 — holding set + `StampBackedL` + **`ProbeNoStrandL` positive** | **no violation** — *on duty-compliant timely schedules* | bounded (time-cut: 21.85 M gen / 5.89 M distinct, depth 17, queue 3.54 M) + sim (3.40 M / 26.4 k traces, time-cut) |
+| `scratch-LocalFallbackTimelyRaceD2` | `ProbeNoStrandL` at Step 2 = Delay, **unsteered** | **no hit** in 45.6 M states / 385 k traces (num=400000 -depth 50) — unsteered search cannot reach the D2 race (the longer TL-4 timeline; the Delay-1 N4 race was unsteered-findable) | sim, 560 s, no witness |
+| `scratch-LocalFallbackTimelyRaceD2W` | `ProbeNoStrandL` at Step 2 = Delay via steered `LocalFallbackTimelyRaceD2Witness` | **VIOLATED** — the N4 Delay-2 same-tick race; strand at **C**, the payee-adjacent relay ({B,C} released, give {C,D} committed → C = −1) | steered sim, 1.5 k states / 13 traces, <1 s |
+| `scratch-LocalFallbackTimelyRelD2` / `...CleanD2` | `ProbeNoReleaseL` / `ProbeNoCleanEndL` under the D2 green constants | both **VIOLATED** — the duty space is not silently empty | sim, <1 s / 2 s (28.7 k states) |
+| `LocalFallbackSilentTimelyD2` | N5 one-dark green, Step 4 = `⌊(N−2)·Delay/2⌋+1` at Delay 2, TL 13 — holding set + `StampBackedL` + `ProbeNoStrandL` **and all three one-dark probes positive** | **no violation** — *on duty-compliant timely schedules*; **the detour-corrected spacing restores containment** | bounded (time-cut: 18.21 M gen / 4.76 M distinct, depth 15, queue 2.94 M) + sim (3.32 M / 19.5 k traces, mean trace len 48 — the TL-13 horizon is exercised, time-cut) |
+| `scratch-LocalFallbackSTDetourW` (re-run) | `ProbeNoStrandL` at Step 3 = Delay + 1, Delay 2, via steered `LocalFallbackSTDetourWitness` | **VIOLATED** — the naive `Delay + 1` spacing fails past a dark relay; strand at **C** | steered sim, 385 k states / 3.9 k traces, 11 s |
+| `scratch-LocalFallbackSilentTimelyRelD2` / `...CleanD2` | `ProbeNoReleaseL` / `ProbeNoCleanEndL` under the D2 green constants | both **VIOLATED** | sim, <1 s / 2 min 19 s (8.87 M states — the clean ending is rare in the TL-13 crash space) |
+
+**Four parties vs. five — where the detour penalty first bites.** At `N = 4` the detour-corrected worst
+seat `2·Step > (N − 2)·Delay = 2·Delay` is just `Step > Delay` — identical to the intact floor. The
+dark relay buys the adversary nothing there: the worst detour-able seat (`p = 2`) is the payer-side
+tally, whose detour is the same 2 hops as its short path, so `Step_min = Delay + 1` at both Delay 1
+(= 2) and Delay 2 (= 3). A separate one-dark N4 config is therefore **not** built: at `N = 4` a one-dark
+route reduces to the intact bound by this argument. The penalty first appears at `N = 5`: there
+`2·Step > 3·Delay`, so at Delay 2 `Step_min = 4` while the naive `Delay + 1 = 3` strands — the existing
+`scratch-LocalFallbackSTDetourW` witness (Step 3 / Delay 2), re-confirmed above. `LocalFallbackSilentTimelyD2`
+is the matching new positive result: containment restored at Step 4.
+
+**The same-tick boundary is load-bearing.** The discrete `>` (not `≥`) in the constraint is real: at
+`Step = Step_min − 1` the detoured (or short) proof arrives on the *same tick* as the deadline and the
+release wins the order — which is exactly what every `Step_min − 1` witness lands on. If a witness needed
+`Step ≤ Step_min − 2` to strand, `Step_min` would be wrong; none did.
+
+**Restated in route terms (for the rule-set language).** Taking `routeLength := N` (the number of
+participants) and `deliveryBound := Delay`, the per-tally form is `p·Step > (N − p)·Delay` for `p ≥ 2`
+and `Step > Delay` for `p ≤ 1`; the worst-seat collapse gives two constraints a rule set can state
+without referring to any one position:
+
+```yaml
+constraints:
+  - 2 * step > (routeLength - 2) * deliveryBound   # detour-corrected worst seat (participants = routeLength)
+  - step > deliveryBound                            # intact floor (formal: Step >= Delay + 1)
+```
+
+**Convention mismatch (reported, not edited).** The model's `PositionL(e)` is **0-based** — the payee's
+own receive-tally is position 0. The developer-owned `lift-rules.md` states `position(e)` as **1-based**
+("the payee's tally = 1"). The two differ by one. The worst-seat constraint above does **not** mention
+`position(e)`, so it is immune to the gap. The convention *does* matter for the per-hop *deadline*
+expression already in `lift-rules.md` (`expiry + grace + step × position(e)`): read with a 1-based
+`position(e)` that expression puts the payee's own tally one `Step` later than the model's 0-based
+`ReleaseTimeL` does. This is flagged for the developer to reconcile in `lift-rules.md` (a developer-owned
+file this ticket does not edit); the formal model and this finding use 0-based `PositionL` throughout.
+
+**Ring vs. route (argued, not re-run).** Both greens here are payment routes (polylines with the
+payee→payer closing-link message path). The ring is argued covered, not separately run: the message-hop
+geometry is the same `N`-node ring for both shapes (above), and L0 finding 7 established that the harm is
+route-shape-independent. This is a deferral, not a result — it matches § 13.48972's own ring deferral.

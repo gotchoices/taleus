@@ -116,6 +116,20 @@ TimeLimitGreenValue == 5
 StepShortValue      == 1
 TimeLimitShortValue == 3
 
+(* 13.62 Delay-2 arm.  At N4 the detour penalty vanishes — the detour and the
+   short path are both 2 hops (closing link <<D,A>> is one hop, so E->A... has
+   no analogue here; a one-dark N4 reduces to the intact bound, argued in the
+   finding, not a separate cfg), so the worst-seat Step_min is still the intact
+   floor Delay + 1 = 3.  Green at Step 3 (payer-side deadline 1 + 2*3 = 7); the
+   race witness one Step below at Step 2 = Delay (same-tick: {B,C} deadline
+   1 + 1*2 = 3 ties the 1-hop proof arrival 1 + 1*2 = 3, TimeLimit 4 reaches
+   both deadlines 3/5). *)
+StepD2Value          == 3
+DelayD2Value         == 2
+TimeLimitD2Value     == 7
+StepRaceD2Value      == 2
+TimeLimitRaceD2Value == 4
+
 (* Pin the linear-route shape: three tally edges, closing link <<D, A>> is
    message-only. *)
 ASSUME TallyEdges = {{A, B}, {B, C}, {C, D}}

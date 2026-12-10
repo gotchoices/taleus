@@ -102,6 +102,17 @@ StepDetourValue      == 3
 DelayDetourValue     == 2
 TimeLimitDetourValue == 7
 
+(* 13.62 Delay-2 arm — THE detour-penalty green.  At N5 the detour-corrected
+   worst seat Step_min = floor((N-2)*Delay/2) + 1 = floor(3*2/2) + 1 = 4 beats
+   the naive intact floor Delay + 1 = 3: the Step-3 witness is exactly the
+   existing scratch-LocalFallbackSilentTimelyDetour / ...STDetourW (Step 3 /
+   Delay 2, ProbeNoStrandL VIOLATED).  The green restores containment at
+   Step 4, payer-side deadline 1 + 3*4 = 13 (see the TimeLimit NOTE on the
+   cfg — TL 13 is a large space, so simulation is the primary evidence). *)
+StepD2Value          == 4
+DelayD2Value         == 2
+TimeLimitD2Value     == 13
+
 (* Pin the linear-route shape: four tally edges, closing link <<E, A>> is
    message-only. *)
 ASSUME TallyEdges = {{A, B}, {B, C}, {C, D}, {D, E}}
