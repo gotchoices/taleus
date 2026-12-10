@@ -52,8 +52,9 @@ of freedom the 13.41 voting-rules sweep uses to exhibit a rule that fails `Atomi
     vote. [recovery](findings/recovery.md), [payee decides](findings/payee-decides.md).
   - `Silence.tla` (`EXTENDS Recovery`), `SilenceOverlift.tla` (`EXTENDS Silence`) — timeout reversal, re-assertion, the credit-limit
     layer. [silence](findings/silence.md).
-  - `Local.tla` (`EXTENDS Recovery`) — the local lift: payee-only decider, two-party and carried release, confirmation.
-    [local lift](findings/local-lift.md).
+  - `Local.tla` (`EXTENDS Recovery`) — the local lift: payee-only decider, two-party and carried release, confirmation;
+    the 13.6 leading-mix layer (the `LateRanking` release-vs-late-commit switch, the commit-proof reassert, the
+    `FinalValueL` finality predicate — checked by the `LocalMix3*` configs). [local lift](findings/local-lift.md).
   - Each checked configuration is a companion `<Name>.tla` + `<Name>.cfg` (TLC configs cannot express tuples, so
     route constants are defined in the companion module). `scratch-*.cfg` files are probes. Every configuration,
     with its result, is listed in [`findings/runs.md`](findings/runs.md).

@@ -287,6 +287,56 @@
 (* with released chits elsewhere (ConfirmIsNotGlobalProof's violation is   *)
 (* the coexistence witness) — necessary, not sufficient.                   *)
 (*                                                                         *)
+(* ===== 13.6: THE LEADING-MIX LATE RANKING (LateRanking) ================ *)
+(*                                                                         *)
+(* The leading settlement candidate (lift-rules.md § The leading           *)
+(* candidate) is the MIX of pieces this module already carries: payee      *)
+(* decides (sole voter), the seek-then-sign fallback release               *)
+(* (SeekFallback), recovery licensed by a proven payee double signature    *)
+(* (RecoveryEnabled, equiv-any), chits carrying their proof via held/      *)
+(* gossip.  The cross-licence value ranking is BalA below: a recovery      *)
+(* (reverse) chit outranks everything on its tally.  One question the     *)
+(* rule-set draft leaves open (lift-rules.md § Open) is how a RELEASE      *)
+(* ranks against a LATE COMMIT:                                            *)
+(*                                                                         *)
+(*   R-FINAL  (LateRanking = "final", the default — today's semantics,     *)
+(*   byte-identical): a release outranks a late commit permanently.        *)
+(*   Rank: reverse -> none, release -> none, committed -> value.           *)
+(*                                                                         *)
+(*   R-REPAIR (LateRanking = "repair" — the silence rule's "a commit       *)
+(*   re-asserts a timed-out chit", with the release kept an agreed         *)
+(*   two-party fact): a commit PROOF arriving after a release re-asserts   *)
+(*   the chit — value moves after all.  Rank: reverse -> none,             *)
+(*   reassert -> value, release -> none, committed -> value.               *)
+(*                                                                         *)
+(* The value layer for R-repair already exists (RuleEffectL's reassert     *)
+(* arm; BalA keeps reverse above it).  The one new piece is the LICENCE:   *)
+(* ReassertCommitL — a reassert licensed by the holder HOLDING THE COMMIT  *)
+(* PROOF (Classify(held[n]) = "commit", the silence rule's                 *)
+(* holds(self, commit-proof)), with NO confirmation layer involved.  It    *)
+(* is ReassertL with the licence swapped; the two reassert licences are    *)
+(* mutually exclusive by their switches (the ASSUME below rejects          *)
+(* LateRanking = "repair" together with ConfirmRace = "L2a").              *)
+(*                                                                         *)
+(* FINALITY (lift-rules.md § Guarantees / § Finality): FinalValueL(e)      *)
+(* says no fact that outranks the tally's current value can still legally  *)
+(* be signed; FinalValueStableL checks a final value never changes.  The   *)
+(* predicate reads payee honesty: with the payee (the sole voter) in       *)
+(* Byzantine a double signature can always appear, so nothing ranked       *)
+(* below reverse is ever strictly final (A21); with an honest sole payee   *)
+(* no proof can ever exist and values are strictly final.  Under R-repair  *)
+(* a released none is NOT final while a commit proof can still arrive —    *)
+(* the key difference the R-repair study reports.                          *)
+(*                                                                         *)
+(* NO FIRST-WINS LOCK IN THE VALUE PATH (the order-free check): per-edge   *)
+(* value under the mix is BalA's effect, RuleEffectL(e) /\ ~recov[e] — a   *)
+(* function of (edge, rel, recov) alone, all append-only/monotone facts    *)
+(* (ConvergesMixL states it; edge is commit-wins-convergent under          *)
+(* Refinalize).  The decision/releaseOnce lock in Settlement.tla IS a      *)
+(* first-wins lock, but on the NODE'S DECISION (what a node once answered  *)
+(* its client), not on the VALUE — the value path never reads decision.    *)
+(* The study tickets can report that distinction plainly.                  *)
+(*                                                                         *)
 (* THE CONFIRMED PAYER CHIT ON A POLYLINE IS UNASSAILABLE                  *)
 (* (ConfirmedChitStandsL): at sign time the payer's edge is committed      *)
 (* with no release, a two-party release needs an unratified edge, and a    *)
@@ -372,6 +422,18 @@ ASSUME ~(DelayBound /\ NetGC)
 ConfirmRace == "none"    \* \in {"none", "L2a", "L2b"}
 AllowLift2L == FALSE     \* TRUE enables Promise2L/Commit2L
 BoundL      == 1         \* per-partner credit limit, in lift units
+
+(* 13.6 leading-mix switch (same overridable-definition precedent; header
+   13.6).  "final" keeps today's ranking — a release outranks a late commit
+   permanently — and is byte-identical to the pre-13.6 model (ReassertCommitL
+   dead).  "repair" arms ReassertCommitL: a commit proof arriving after a
+   release re-asserts the chit.  The two reassert licences (commit-proof
+   here, confirmation in L2a's ReassertL) are mutually exclusive: no config
+   arms both at once. *)
+LateRanking == "final"   \* \in {"final", "repair"}
+
+ASSUME LateRanking \in {"final", "repair"}
+ASSUME ~(LateRanking = "repair" /\ ConfirmRace = "L2a")
 
 VARIABLES
     rel,    \* [TallyEdges -> Seq([kind: {"orig","release","reassert"},
@@ -776,6 +838,40 @@ ReassertL(n) ==
                    msgs>>
     /\ UNCHANGED varsC
 
+(* THE R-REPAIR RESOLUTION (13.6; dead with LateRanking = "final"):
+   ReassertL with the licence swapped — the reassert is licensed by the
+   holder HOLDING THE COMMIT PROOF (Classify(held[n]) = "commit", the
+   silence rule's holds(self, commit-proof)), not by a confirmation; no
+   confirmation layer is involved (configs arming this keep ConfirmRace =
+   "none"; the ASSUME at the switch rejects arming both licences).  The
+   record-verifiable guards are ReassertL's verbatim: receiver-signed,
+   ratification-backed (edge = "commit"), on a released tally, single.
+   Reuses the existing "reassert" kind and the rel variable — no new
+   variable; varsC and every other variable pinned exactly as ReassertL.
+   NOTE (the Exposure1L void-recommit branch): with an HONEST sole payee
+   the lift2 road past BoundL without a reassert stays unreachable (one
+   vote face ever — the Exposure1L NOTE); under R-repair with a BYZANTINE
+   payee (both vote faces exist) a lift2 promised against a void edge that
+   later re-commits via Refinalize MAY reach BoundL + 1 with no reassert,
+   breaking OverliftShapeL's shape (its <= BoundL + 1 magnitude ceiling
+   survives).  If the R-repair study sees that, it is a finding to report,
+   not a model bug — probe it there. *)
+ReassertCommitL(n) ==
+    /\ LateRanking = "repair"
+    /\ n \in Honest
+    /\ n \notin down
+    /\ Classify(held[n]) = "commit"
+    /\ \E e \in TallyEdges :
+         /\ n = Receiver(e)
+         /\ edge[e] = "commit"
+         /\ HasReleaseL(e)
+         /\ ~HasReassertL(e)
+         /\ rel' = [rel EXCEPT ![e] =
+                       Append(@, [kind |-> "reassert", by |-> n])]
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, rnet,
+                   msgs>>
+    /\ UNCHANGED varsC
+
 (* The abstract second lift (H1; SilenceOverlift.Promise2/Commit2 adapted):
    the giver of e extends NEW credit on the same tally, under honest
    capacity discipline — only while the primary lift's live exposure
@@ -1122,7 +1218,8 @@ LNext ==
            PushL(n) \/ FinalizeL(n) \/ RefinalizeL(n) \/ RefinalizeVoidL(n)
            \/ CrashL(n) \/ AttachRecoveryL(n) \/ SignRelease(n)
            \/ CarryRelease(n) \/ PushReleaseL(n)
-           \/ PushConfL(n) \/ ReassertL(n) \/ Promise2L(n)
+           \/ PushConfL(n) \/ ReassertL(n) \/ ReassertCommitL(n)
+           \/ Promise2L(n)
     \/ SignConfirm
     \/ ByzBlindConfirm
     \/ Commit2L
@@ -1876,5 +1973,140 @@ ProbeNoByzTimedOverliftA ==
     ~(\E e \in TallyEdges :
         /\ ReservedL(e) > BoundL
         /\ \E i \in ReassertIdxsL(e) : rel[e][i].by \in Byzantine)
+
+--------------------------------------------------------------------------------
+(* 13.6 leading-mix properties (header 13.6) — the finality predicate, the   *)
+(* mix convergence law, the R-repair rest laws, and the probes.  Checked by  *)
+(* the LocalMix3* configs; every pre-13.6 config is untouched (LateRanking   *)
+(* defaults "final" and none of these names appears in their cfgs).          *)
+--------------------------------------------------------------------------------
+
+(* The per-edge value effect under the mix — BalA's effect, named once so
+   the finality and convergence statements read it verbatim. *)
+PerEdgeValueL(e) == RuleEffectL(e) /\ ~recov[e]
+
+(* THE MIX CONVERGENCE LAW (ConvergesL2 extended with the recov term):
+   per-edge value under the mix is a function of (edge status, release
+   presence, reassert presence, reverse presence) ALONE — edge is
+   commit-wins-convergent under Refinalize, rel is append-only, recov is
+   monotone, so there is no first-wins lock in the VALUE path (the
+   decision/releaseOnce lock is on the node's decision — header 13.6). *)
+ConvergesMixL ==
+    \A e \in TallyEdges :
+        PerEdgeValueL(e) <=>
+            (edge[e] = "commit" /\ (~HasReleaseL(e) \/ HasReassertL(e))
+                /\ ~recov[e])
+
+(* A reverse can still legally land on e: recovery armed, e not yet
+   reversed, and an equivocation proof exists or can still be produced.
+   Equivs reads VOTE faces (Cset \cap NCset), so with the mix's sole-voter
+   payee "can still be produced" is exactly "the payee is byzantine (and
+   vote equivocation is modelled)" — the payee-honesty read the finality
+   predicate needs (A21).  A byzantine non-voter never enters
+   ProducedEquivs, so the Voters intersection is the precise form. *)
+ReverseCanFormL(e) ==
+    /\ RecoveryEnabled
+    /\ ~recov[e]
+    /\ (ProducedEquivs # {} \/ (AllowVoteEquiv /\ Byzantine \cap Voters # {}))
+
+(* THE FINALITY PREDICATE (lift-rules.md § Finality): e's value is FINAL
+   when no fact that outranks its current value can still legally be
+   signed.  Sufficient (conservative) arms, from the rank + licences:
+     - recov[e]: reverse is the top rank and recov is monotone
+       (RecoveryStable) — none, forever.
+     - Otherwise a reverse must be impossible (~ReverseCanFormL — with a
+       byzantine payee nothing below reverse is ever strictly final, A21),
+       and then:
+       - committed clean: a first release needs an unratified edge
+         (SignRelease / ByzEarlyRelease guards; CleanStaysCleanL's shape),
+         so with the carried release off no release can ever land — value
+         is final.
+       - released, no reassert: none is final only while NO reassert
+         licence is armed (neither L2a's confirmation licence nor
+         R-repair's commit-proof licence).  Under R-repair a released none
+         is NOT final while a commit proof can still arrive — the key
+         R-repair difference.
+       - reasserted: value revived; the release slot is used
+         (~HasReleaseL guard blocks a second), orig cannot land on a
+         released tally — only a reverse could change it, excluded above. *)
+FinalValueL(e) ==
+    \/ recov[e]
+    \/ /\ ~ReverseCanFormL(e)
+       /\ \/ (edge[e] = "commit" /\ ~HasReleaseL(e) /\ ~CarriedRelease)
+          \/ (HasReleaseL(e) /\ ~HasReassertL(e)
+                /\ ConfirmRace # "L2a" /\ LateRanking # "repair")
+          \/ HasReassertL(e)
+
+(* A value, once final, never changes — the order-free "no first-wins lock
+   in the value path" check stated as a property over BalA's per-edge
+   effect. *)
+FinalValueStableL ==
+    [][\A e \in TallyEdges :
+          FinalValueL(e) => (PerEdgeValueL(e) <=> (PerEdgeValueL(e))')]_varsL
+
+(* The DELIBERATELY WRONG finality variant (non-vacuity of the check): it
+   marks every released, un-reasserted tally final regardless of the
+   ranking mode.  Under R-repair a later commit proof re-asserts the chit
+   and the "final" value changes — FinalValueNaiveStableL is VIOLATED
+   (scratch-LocalMix3NaiveFinal.cfg), proving FinalValueStableL is not
+   passing vacuously. *)
+FinalValueNaiveL(e) ==
+    FinalValueL(e) \/ (HasReleaseL(e) /\ ~HasReassertL(e))
+
+FinalValueNaiveStableL ==
+    [][\A e \in TallyEdges :
+          FinalValueNaiveL(e) =>
+              (PerEdgeValueL(e) <=> (PerEdgeValueL(e))')]_varsL
+
+(* ----- R-repair rest laws (the CarriedContainmentA / ConfirmedEvenA
+   shapes, re-conditioned for the commit-proof reassert).  The plain
+   CarriedContainmentA is deliberately NOT checked under R-repair: a
+   mid-repair state — a give-tally reasserted beside a receive-tally
+   released and not (yet) re-committed — sits inside its antecedent and
+   really is short, exactly the repair-in-progress transient.  The two
+   laws below split the space the way the L2a pair does. ----- *)
+
+(* No reassert anywhere — the R-final-shaped half of the R-repair space. *)
+NoReassertStateL == \A e \in TallyEdges : ~HasReassertL(e)
+
+(* On that half the L1 containment law holds verbatim. *)
+ContainmentNoReassertA ==
+    (AllDealtL /\ CarryRestA /\ RecovQuietA /\ NoReassertStateL) =>
+        \A n \in Honest :
+            (n \notin down /\ n # Payee) => BalA(n) >= Intended(n)
+
+(* THE HEALED REST: every released tally re-committed and re-asserted, the
+   recovery wave quiet — everyone sits at exactly its committed intention
+   (the repair repaid everyone; ConfirmedEvenA's shape with ReassertRestA
+   as the conditioner). *)
+MixHealedEvenA ==
+    (AllDealtL /\ ReassertRestA /\ RecovQuietA) =>
+        \A n \in Honest : BalA(n) = Intended(n)
+
+(* ----- 13.6 probes (deliberately FALSE where so marked; scratch cfgs —
+   complete searches at the LocalMix3 size, so a violation is a
+   reachability proof and a clean finish is a proof of absence). ----- *)
+
+(* A recovery chit fires while a release is present on the route — the two
+   armed-together licences really interleave (deliberately FALSE,
+   scratch-LocalMix3ReverseAfterRelease.cfg). *)
+ProbeNoReverseAfterReleaseL ==
+    ~(/\ \E e \in TallyEdges : recov[e]
+      /\ \E f \in TallyEdges : HasReleaseL(f))
+
+(* Under R-repair a commit really re-asserts a released tally
+   (deliberately FALSE, scratch-LocalMix3CommitReassert.cfg; positive —
+   vacuously — in every LateRanking = "final" config). *)
+ProbeNoCommitReassertL ==
+    ~(LateRanking = "repair" /\ \E e \in TallyEdges : HasReassertL(e))
+
+(* A reverse outranks a reassert: one tally carries BOTH a reassert chit
+   and a recovery chit — the holder legitimately held both the commit
+   proof (licensing the reassert) and the double-sign proof (licensing
+   the reverse); BalA gives none (ConvergesMixL, checked alongside, pins
+   the value).  Deliberately FALSE,
+   scratch-LocalMix3ReverseBeatsReassert.cfg. *)
+ProbeNoReverseBeatsReassertL ==
+    ~(\E e \in TallyEdges : HasReassertL(e) /\ recov[e])
 
 ================================================================================
