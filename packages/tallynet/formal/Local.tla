@@ -435,6 +435,38 @@ LateRanking == "final"   \* \in {"final", "repair"}
 ASSUME LateRanking \in {"final", "repair"}
 ASSUME ~(LateRanking = "repair" /\ ConfirmRace = "L2a")
 
+(* 13.6335 leading-mix RE-CHECK switches (same overridable-definition
+   precedent; the defaults keep every pre-existing config byte-identical —
+   the LocalDirectOff re-run is the regression).  These arm the two pieces
+   of the leading candidate the 13.6 model layer left out, so the audit of
+   13.6's headline can be re-taken with them ON.
+
+   GiveCommittedBlocksRelease — the TIGHTENING (lift-rules.md § The leading
+   candidate, "expects: not my give committed").  A receiver whose OWN
+   give-tally is already ratified on the shared record answers with the
+   commit and never releases its receive.  This is exactly the
+   LocalMixTimely.SignReleaseT give-guard
+   (~\E f : Giver(f) = n /\ HasOrigL(f)), lifted out of the timely wrapper
+   into the free-schedule SignRelease, so a FREE schedule honours it too.
+
+   ChitCarriesProof — CHITS CARRY THEIR PROOF (13.6 ticket: "a recorded or
+   reversed chit shows its partner the signatures behind it"; the audit's
+   Carry — AuditRecovery.tla Record/Reverse Show).  When a ratification
+   turns an edge to commit (FinalizeL / RefinalizeL) both of its endpoints
+   receive the deciding commit signatures in held IN THE SAME STEP; when a
+   recovery chit attaches (AttachRecoveryL) both endpoints receive the
+   double vote.  The audit shows the proof to the tally partner atomically
+   at Record; this model otherwise carries proof only by gossip
+   (Push/Deliver), which is the gap 13.6's headline trace exploits.
+
+   PayeeNeverReleases — the payee's own receive-tally is settled ONLY by
+   its own vote: it never signs a release on it (the R-repair "payee races
+   itself" probe, 13.606's timely surprise).  Default FALSE keeps the
+   payee's self-release reachable, as today. *)
+GiveCommittedBlocksRelease == FALSE
+ChitCarriesProof           == FALSE
+PayeeNeverReleases         == FALSE
+
 VARIABLES
     rel,    \* [TallyEdges -> Seq([kind: {"orig","release","reassert"},
             \*                     by: Nodes])], append-only.  The shared
@@ -686,6 +718,14 @@ SignRelease(n) ==
     /\ n \in Honest
     /\ n \notin down
     /\ Classify(held[n]) # "commit"
+    (* 13.6335 GiveCommittedBlocksRelease: a receiver whose own give is
+       ratified answers with the commit, never releases (SignReleaseT's
+       guard, lifted here so FREE schedules honour it).  Off => vacuous. *)
+    /\ (GiveCommittedBlocksRelease =>
+            ~\E f \in TallyEdges : Giver(f) = n /\ HasOrigL(f))
+    (* 13.6335 PayeeNeverReleases: the payee settles its own receive-tally
+       only by its vote — it never signs a release on it.  Off => vacuous. *)
+    /\ (PayeeNeverReleases => n # Payee)
     /\ \E e \in TallyEdges :
          /\ n = Receiver(e)
          /\ edge[e] # "commit"
@@ -1040,6 +1080,37 @@ ByzReassert(b) ==
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, rnet,
                    conf, cnet, lift2, msgs>>
 
+(* ----- 13.6335 ChitCarriesProof helpers (the audit's Carry — AuditRecovery
+   Record/Reverse Show).  Used only inside the carry actions below, where
+   the primed edge they read is already assigned; with ChitCarriesProof off
+   those actions are never taken and the inherited Finalize/Refinalize/
+   AttachRecovery pin held byte-identically. ----- *)
+
+(* The signatures BEHIND a ratification — the deciding commit evidence the
+   acting node holds: the participants' promises (PromiseComplete) and the
+   voters' commit faces (the quorum Classify read).  Delivering these to a
+   partner lets it Classify commit too (and so ratify, or be blocked from
+   releasing its own receive). *)
+CommitProofSigsL(n) ==
+    { s \in held[n] : s.face = "P" \/ (s.face = "C" /\ s.signer \in Voters) }
+
+(* The double vote behind a reversal — both faces of every equivocator the
+   attacher can prove (the audit's {<<x,"C">>, <<x,"NC">>}). *)
+RecovProofSigsL(n) ==
+    { Sig(x, f) : x \in Equivs(held[n]), f \in {"C", "NC"} }
+
+(* The endpoints of every edge n ratified to commit THIS step (read off the
+   primed edge): UNION of those 2-set edges = all their endpoints. *)
+CommitCarryEndsL(n) ==
+    UNION { f \in TallyEdges : n \in f /\ edge'[f] = "commit" }
+
+(* held after a carrying ratification: both endpoints of each just-committed
+   incident edge gain the commit proof; everyone else unchanged. *)
+CommitCarryHeldL(n) ==
+    [ m \in Nodes |->
+        IF m \in CommitCarryEndsL(n) THEN held[m] \cup CommitProofSigsL(n)
+        ELSE held[m] ]
+
 (* The edges this finalisation turns to commit get their "orig" entry IFF no
    release is present — a commit landing on a released tally appends nothing
    (the ledger's silence is the ranking; the edge variable still records the
@@ -1052,15 +1123,46 @@ RelAfterCommit(n) ==
         THEN Append(rel[e], [kind |-> "orig", by |-> n])
         ELSE rel[e]]
 
+(* 13.6335: the carrying forms of Finalize / Refinalize — Settlement's
+   commit branch (decision'/edge') with the carried held' (CommitCarryHeldL)
+   in place of its held pin.  They mirror Settlement.Finalize/Refinalize and
+   must track them; they fire only via FinalizeL/RefinalizeL under
+   ChitCarriesProof, and only when the node classifies commit (a void
+   finalize shows nothing — no proof exists). *)
+FinalizeCommitCarryL(n) ==
+    /\ n \in Honest
+    /\ n \notin down
+    /\ decision[n] = "pending"
+    /\ Classify(held[n]) = "commit"
+    /\ decision' = [decision EXCEPT ![n] = "commit"]
+    /\ edge' = [e \in TallyEdges |->
+                   IF n \in e /\ edge[e] = "pending" THEN "commit" ELSE edge[e]]
+    /\ held' = CommitCarryHeldL(n)
+    /\ UNCHANGED <<net, now, down>>
+
+RefinalizeCommitCarryL(n) ==
+    /\ RefusalRule = "commitwins"
+    /\ n \in Honest
+    /\ n \notin down
+    /\ decision[n] = "void"
+    /\ Classify(held[n]) = "commit"
+    /\ decision' = [decision EXCEPT ![n] = "commit"]
+    /\ edge' = [e \in TallyEdges |->
+                   IF n \in e /\ edge[e] # "commit" THEN "commit" ELSE edge[e]]
+    /\ held' = CommitCarryHeldL(n)
+    /\ UNCHANGED <<net, now, down>>
+
 FinalizeL(n) ==
-    /\ Finalize(n)
+    /\ IF ChitCarriesProof /\ Classify(held[n]) = "commit"
+       THEN FinalizeCommitCarryL(n)
+       ELSE Finalize(n)
     /\ UNCHANGED recov
     /\ rel' = RelAfterCommit(n)
     /\ UNCHANGED <<rheld, rnet, msgs>>
     /\ UNCHANGED varsC
 
 RefinalizeL(n) ==
-    /\ Refinalize(n)
+    /\ IF ChitCarriesProof THEN RefinalizeCommitCarryL(n) ELSE Refinalize(n)
     /\ UNCHANGED recov
     /\ rel' = RelAfterCommit(n)
     /\ UNCHANGED <<rheld, rnet, msgs>>
@@ -1070,9 +1172,31 @@ RefinalizeL(n) ==
    for structural fidelity to RNext, and STRUCTURALLY DEAD in every L0
    config (RecoveryEnabled = FALSE; RecovInertL pins it).  See the header
    NOTE on the undecided cross-licence ranking before ever arming it. *)
-AttachRecoveryL(n)    == AttachRecovery(n)    /\ UNCHANGED <<rel, rheld, rnet,
-                                                             msgs>>
-                                              /\ UNCHANGED varsC
+(* 13.6335: the carrying form of AttachRecovery — the recovery chit shows
+   its partner the double vote (both endpoints of the reversed edge gain the
+   equivocation proof, the audit's Reverse Show).  Mirrors Recovery.
+   AttachRecovery with the carried held' in place of its held pin; fires
+   only via AttachRecoveryL under ChitCarriesProof. *)
+AttachRecoveryCarryL(n) ==
+    /\ RecoveryEnabled
+    /\ n \in Honest
+    /\ n \notin down
+    /\ HasProof(held[n])
+    /\ \E e \in TallyEdges :
+         /\ n \in e
+         /\ e \in ReversibleEdges
+         /\ ~recov[e]
+         /\ WaveReached(e)
+         /\ recov' = [recov EXCEPT ![e] = TRUE]
+         /\ held' = [ m \in Nodes |->
+                        IF m \in e THEN held[m] \cup RecovProofSigsL(n)
+                        ELSE held[m] ]
+    /\ UNCHANGED <<decision, net, now, down, edge>>
+
+AttachRecoveryL(n)    == /\ IF ChitCarriesProof THEN AttachRecoveryCarryL(n)
+                                                ELSE AttachRecovery(n)
+                         /\ UNCHANGED <<rel, rheld, rnet, msgs>>
+                         /\ UNCHANGED varsC
 
 (* Every other inherited action pins rel, the L1 token layer AND the L2
    block varsC (the add-a-variable trap: one missing conjunct and TLC
