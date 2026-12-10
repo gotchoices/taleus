@@ -385,7 +385,16 @@ InteriorSquare ==
    (WinnerEnd gave to its deadbeat and is short one unit; LoserEnd
    received from its deadbeat and is ahead one unit).  Identical in both
    branches — the healing lift's leg cancels against the internal edges'
-   new-lift value, leaving the same boundary residue. *)
+   new-lift value, leaving the same boundary residue.
+   NOTE: the antecedent needs BOTH boundary edges committed, not one.  A
+   deadbeat that votes C, pushes the proof to ONE partner, then crashes
+   (no fairness here) leaves a reachable PARTIAL boundary: that one edge
+   commits, the other stays pending forever.  The one-unit residue then
+   sits between the DEADBEAT and that single end node (e.g. D=-1, E=+1,
+   C=0 on the N5 carrier) rather than between the two ends — still
+   contained (deadbeat + its direct partner) and unit-bounded (UnitRangeS,
+   RemoteSquare hold), which is why this invariant is correctly scoped to
+   the full-settle case and not asserted mid-boundary. *)
 EndsEqualOpposite ==
     (SecessionDone /\ BoundaryCommitted) =>
         (BalS(WinnerEnd) = -1 /\ BalS(LoserEnd) = 1)
