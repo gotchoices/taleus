@@ -7,9 +7,50 @@ statement-ids cited in the wrong sense. This report reconciles them, states each
 and says what each implies for `docs/lift-model.md` and for the settlement code. **It reports; it does not
 decide** (the model's ground rule: test and report, do not decide).
 
-Sections: [ChipNet: what the model found](#chipnet-what-the-model-found-in-its-settlement-rule) (stands alone) ·
+Sections: [Where we stand](#where-we-stand-2026-12-09) · [ChipNet: what the model found](#chipnet-what-the-model-found-in-its-settlement-rule) (stands alone) ·
 [What to decide first](#what-to-decide-first) · [The candidate designs side by side](#the-candidate-designs-side-by-side) ·
 [Per-statement findings](#per-statement-findings).
+
+## Where we stand (2026-12-09)
+
+**Coverage.** Every candidate has been examined on its own. What is left:
+- The most promising design is a mix (below) that has never been modelled as one piece.
+- Nearly every pass is bounded or simulated; complete searches exist only for 2–5 parties.
+- Some things are left out entirely: real clock skew, outages that end, later defaults, goods, many concurrent
+  lifts, fees and discovery.
+- No one has yet checked that the code matches a chosen model.
+
+**No single winner, but the field has narrowed.**
+- *Multi-voter rules are out:* ChipNet's, corrected majority, commit-wins, and recovery standing alone. One
+  lying voter splits a strict majority, and the harder thresholds that stop it bring stalls. Recovery repairs a
+  split only afterwards and still stalls on silent voters.
+- *The single-decider family leads.* With the payee as the only voter there is nothing to split, and a cheating
+  payee hurts only itself. Its weakness is a silent payee, which the local-lift timeout release addresses.
+- *The leading candidate is a mix:*
+  - the payee decides;
+  - the release rule as the developer wrote it: seek toward the payee first, sign at a per-tally deadline;
+  - a double signature stays proof and licenses recovery;
+  - every chit carries its proof.
+
+  The carried release (L1) and the payer's confirmation (L2a) are options on top of it.
+
+**Is anything safe, live and within the harm rules?** Conditionally, yes: the leading release rule, provided every
+party keeps its duties and messages arrive within a known bound. Under those conditions:
+- *Safe:* no honest party ended short.
+- *Live:* every party's credit comes back by its own deadline.
+- *Harm rules:* a cheat gains at most what walking away gains, and only at its direct partner's expense (C3/C4);
+  a late payee hurts only its direct partner; containment (C5) held with one dark party.
+
+**Open:**
+- A message delayed past the bound can leave an honest party short, even far from the cause. Because a release
+  outranks a late commit, that loss is permanent, which conflicts with A21 ("repairable"). The silence rule
+  repairs exactly this case but pays with a one-unit overlift. Choosing between final releases and repairable
+  ones is the main open design decision.
+- In every design, silence cannot be told apart from an outage (C9).
+- The evidence is bounded and time-cut. The next step is one model of the mix, with complete searches on small
+  routes, including deliveries that break the bound.
+
+---
 
 ## ChipNet: what the model found in its settlement rule
 
