@@ -1128,7 +1128,9 @@ RelAfterCommit(n) ==
    in place of its held pin.  They mirror Settlement.Finalize/Refinalize and
    must track them; they fire only via FinalizeL/RefinalizeL under
    ChitCarriesProof, and only when the node classifies commit (a void
-   finalize shows nothing — no proof exists). *)
+   finalize shows nothing — no proof exists).
+   NOTE: these duplicate Settlement.Finalize/Refinalize's commit branch
+   (decision'/edge'); if those originals ever change, update these to match. *)
 FinalizeCommitCarryL(n) ==
     /\ n \in Honest
     /\ n \notin down
