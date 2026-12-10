@@ -230,3 +230,154 @@ see the marked section at the end.
 <!-- 13.606 R-REPAIR SECTION — the R-repair study appends here: the same questions under
      LateRanking = "repair", and the final-vs-repair comparison table. Do not write above this marker
      from that ticket; do not edit the R-final sections above. -->
+
+# The leading mix under the repair ranking (13.606) — and final vs repair
+
+**Question.** The same armed mix, same carriers, same four questions — with the one rank flipped:
+`LateRanking = "repair"` lets a late commit proof outrank an earlier release (`ReassertCommitL`: the receiver of
+a released tally that later holds the deciding commit proof signs a *reassert* chit, reviving the original lift
+chit). Then compare against the R-final study above, question by question. The developer owns the
+final-vs-repair decision (`../docs/lift-rules.md` § Open); this section reports the measured tradeoff and picks
+nothing.
+
+**Setup deltas from R-final.** Same modules and carriers; every repair config swaps in
+`LateRanking <- "repair"`, `TypeInvariantL2`/`ConvergesL2` (reassert chits exist), the reassert laws
+(`ReassertByReceiverL`, `ReassertOnCommitL`, `ReleasedDeadUnlessReassertL`), and — where the plain antecedent
+contains the mid-repair transient — the split rest laws (`ContainmentNoReassertA` + `MixHealedEvenA`;
+`RingEvenNoReassertA` + `MixHealedEvenA` on the ring). The timely leg runs `TSpecR` (TNext + `ReassertCommitL`
+— leaving the action out would close the reassert window by construction). The 3-party honest repair carrier is
+this study's **complete search**: 45,082,221 distinct states, depth 35, no error (13 × 9-min checkpointed
+chunks, ~117 min — the R-final honest complete was ~45 min at 893 k × … — the repair space is an order larger
+because released tallies stay live). The `NoRel` identity pair and `LocalDirectOff` are also complete; every
+byzantine / 4-party / 5-party / ring / timely green is a bounded time-cut + simulation (see Caveats).
+
+**Results.**
+
+| Claim tested (plain words) | Result | How searched | Configs |
+|---|---|---|---|
+| The R-final headline loss is REPAIRED: the released-then-committed tally revives with no cheat and no crash — payee releases its receive before voting, votes commit, finalizes, reasserts | witness found (12 states, 3 s) | witness (BFS) | scratch-LocalMix3HonestReassert |
+| The healed rest (release + genuine reassert, everyone even) is reachable; `MixHealedEvenA` non-vacuous | witness found (depth 14) | witness (BFS) | scratch-LocalMix3HonestHealedRest |
+| Full repair holding set on the honest 3-party carrier (incl. `MixHealedEvenA`, `ContainmentNoReassertA`, `FinalValueStableL`, `ConvergesMixL`, `RecovInertL`) | holds | **complete** (45,082,221 distinct, depth 35) | LocalMix3HonestRepair |
+| The repair closes the PERMANENT loss, not the in-flight window: at a rest the victim can still be short with its fixing proof in transit (`CanFixAloneRepairL` false — proof not yet HELD) | **fails — expected** (11 states, 2 s, honest carrier) | witness (BFS) | scratch-LocalMix3HonestRepairRestShort |
+| The same unfixable rest-short on the BYZANTINE carrier (victim backed by no proof at all) | **witness NOT found as far as searched** — BFS to depth 14 (88.6 M gen / 21.2 M distinct, 2 × 9 min) + 315 k sim traces. Reading: the R-final byzantine rest-short victim ratified its give FROM the genuine commit proof, so under repair that very state is fixable; a repair-unfixable byzantine rest, if reachable, sits deeper | bounded + simulation (absence, not proof) | scratch-LocalMix3RepairRestShort |
+| Byzantine carrier, silent-relay, withholding-relay, collusion legs keep their repair holding sets | holds | bounded + simulation | LocalMix3Repair, LocalMix3SilentRepair, LocalMix3RelayHideRepair, LocalMix3ColludeRepair |
+| Collusion leg: the ranking is structurally INERT (no honest receiver → no release → no reassert), so final and repair coincide there | holds (`NoReassertL` POSITIVE) | bounded + simulation | LocalMix3ColludeRepair |
+| 4-party route (byzantine and honest), 5-party, ring: repair holding sets | holds as far as searched | bounded (4-party: 2 × 9 min checkpointed, **exhaustive deferred**) + simulation | LocalMix4Repair, LocalMix4HonestRepair, LocalMix5Repair, LocalRingMix4Repair |
+| **Kept duties (timely leg): the reassert window NEVER opens** — the build-phase expectation | **fails — the headline surprise.** `NoReassertL` violated in 15 states: the payee releases its receive EARLY (duty-legal — a payee has no gives, so the fallback lets it release immediately), then votes commit, finalizes, reasserts its own release. The duties close the *delivery* race, not the payee's own release-then-vote order (the C11 race shape, now value-flipping) | witness (BFS + sim) | LocalMixTimelyRepair |
+| Kept duties: the rest laws survive (as they did under R-final) | **fails** — the mid-repair chain reaches genuine duty-space RESTS: all receivers released early, one reassert fires, the giver of the reasserted tally sits short at an all-dealt rest with its own fixing proof still in flight (`FallbackContainmentA` sim 41 states; `NeverStuckShortRestA` sim 33 states; `ProbeNoStrandL` BFS 16 states — its "no proof can ever revive" premise is R-final prose; under repair it catches the transient) | witness (BFS / simulation) | LocalMixTimelyRepair → scratch-LocalMixTimelyRepairRest |
+| Kept duties: everything else (type/converge/unit-range/atomicity/ledger/exclusivity/reassert laws, `FinalValueStableL`) | holds | bounded (depth 16) + simulation | scratch-LocalMixTimelyRepairRest |
+| H1 overlift: depth `BoundL + 1` reachable with NO cheat — release frees the room, the giver's partner reuses it, the late commit reasserts and stacks | **fails — expected** (witness, honest carrier); bearer = the honest GIVER of the reasserted tally | witness (BFS) | scratch-LocalMix3OverliftHonest |
+| H1 ceiling: `ReservedL <= BoundL + 1` everywhere (byzantine carrier, lift2 armed) | holds | bounded + simulation | scratch-LocalMix3OverliftCeiling |
+| Honest carrier: the ONLY road past `BoundL` is the reassert (raw shape + ceiling) | holds | bounded (depth 18) + simulation | scratch-LocalMix3OverliftShapeHonest |
+| Byzantine carrier: a SECOND real road past `BoundL` exists with no reassert — the **void-recommit** (the `Exposure1L` NOTE's prediction): B finalizes VOID off the cheat's no-commit face, lift2 promises against the void edge (reads 0), the withheld commit face arrives, `RefinalizeL` flips void→commit and re-lands the orig | **fails — expected** (13 states, ~2 min; recov never set, so the recovery-weighted metric confirms it is REAL value) | witness (BFS) | scratch-LocalMix3OverliftRecov, scratch-LocalMix3OverliftShapeRecov |
+| Byzantine carrier, RAW reservation metric: a third break that is an ACCOUNTING ARTIFACT, not value — recovery attached (`recov` set), `Exposure1L`'s promised-giver branch reads 0 (`~recov`), lift2 reuses the room, the orig re-lands via the `RuleEffectL` branch which does NOT read `recov`; the re-landed orig is value-dead (`ContributionA`'s `~recov` zeroes it) | witness found (12 states) | witness (BFS) | scratch-LocalMix3Overlift |
+| Cross-licence rank: one tally carrying BOTH a reassert chit and a recovery chit — the reverse outranks, `BalA` gives none | witness found (15 states, 2 × 9 min) | witness (BFS) | scratch-LocalMix3ReverseBeatsReassert |
+| The cheat's timed revive (withhold the commit, let the release land, surface late) | witness (model ticket, ~7 min — cited, not re-run) | witness (BFS) | scratch-LocalMix3CommitReassert |
+| Ranking identity where no release exists: `ReleaseEnabled` off, final vs repair — byte-identical complete state spaces | holds — **exactly 45,566,435 generated / 4,977,717 distinct / depth 33, both halves** | complete (~5 min each) | scratch-LocalMix3NoRelFinal, scratch-LocalMix3NoRelRepair |
+| Switched off, the pre-existing model is byte-identical (session regression) | holds — exactly 6,099,717 / 893,658 / depth 30 | complete (~80 s) | LocalDirectOff |
+
+**How it heals — and what it costs (traces).**
+
+- *The repair of the headline (12 states, honest carrier, free schedule).* Payee C releases its receive `{B,C}`
+  before voting (the C11 race opening), later votes commit, `FinalizeL(C)` lands the deciding proof,
+  `ReassertCommitL(C)` revives the chit. The R-final permanent short cannot persist to any quiet ending:
+  `MixHealedEvenA` holds in the complete honest search, and the healed rest is witnessed. The silent partner's
+  C4 outage loss stays — a crashed receiver can never sign its own reassert (`LocalMix3SilentRepair` green is
+  containment, not repair, for the crashed).
+- *What the repair does NOT close (11 states, honest carrier).* C ratifies `{B,C}` (B's give live), B releases
+  its receive `{A,B}`, C's commit vote still in the network: B is short at a rest and `CanFixAloneRepairL(B)`
+  is FALSE — B does not yet HOLD the proof that will fix it. Under R-final the same rest held the victim with
+  proof IN HAND and still unfixable; under R-repair the rest is one delivery from self-repair. The repair
+  converts a permanent loss into an in-flight window — it does not abolish the window.
+- *The window opens inside the duty space (15 states, timely leg).* All four parties keep every duty. Payee D
+  signs the release on its own receive `{C,D}` at state 8 — before voting, which no duty forbids (a payee has
+  no gives, so "own gives done" is vacuously true and the fallback permits immediate release). D then votes
+  commit, finalizes, reasserts. `NoReassertL` is violated: the final-vs-repair choice is NOT invisible under
+  the kept assumptions. The duties bound the *delivery* race; they say nothing about the payee racing itself.
+- *The mid-repair chain reaches duty-space rests (41-state sim trace).* All three receivers release early
+  (duty-legal), D's reassert revives C's give — now C sits at an all-dealt rest, give live, receive released,
+  D's commit proof visibly in flight toward it. `FallbackContainmentA` and `NeverStuckShortRestA` both fire.
+  Each reassert hands the shortfall one tally up the route until the proof lands there too; in duty space every
+  delivery is deadline-forced, so the chain closes — but the per-state rest laws, the R-final study's "meaningful
+  test", do not survive the repair even under kept assumptions. The repair trades permanent-loss-freedom for
+  transient rest-shortness everywhere, duty space included.
+- *The overlift, who bears it, and the three roads.* (1) **Reassert stack** (honest, no cheat, 13 states):
+  `SignRelease(C)` frees `{B,C}`, `Promise2L(B)` reuses the room, C's late commit + reassert stacks —
+  `ReservedL = BoundL + 1`, borne by the honest GIVER of the reasserted tally (B — the party that trusted the
+  release and re-lent the freed capacity). (2) **Void-recommit** (byzantine payee only, 13 states): the cheat's
+  no-commit face voids the edge, lift2 promises against the void (reads 0), the withheld commit face arrives and
+  `RefinalizeL` flips void→commit, re-landing the orig with NO reassert chit — the recovery-weighted shape law
+  (`OverliftShapeRecovL`) confirms this is real value, exactly the `Exposure1L` NOTE's predicted second road,
+  now witnessed. (3) **The accounting artifact** (byzantine, 12 states): with recovery attached, the raw
+  `ReservedL` counts a value-dead re-landed orig (the `RuleEffectL` branch of `Exposure1L` does not read
+  `recov`, while `ContributionA` zeroes the chit) — the giver's VALUE exposure never left `BoundL`. This study
+  is the first to arm `lift2` beside the recovery layer, which is why the raw break surfaced only now. Do not
+  read raw `ReservedL` as value exposure around recovery; if it is ever used as a real capacity metric, the
+  committed-orig branch should discount reversed chits the way `ContributionA` does (one-line recommendation —
+  the metric is the developer's call, nothing in `Local.tla` was changed). The ceiling `BoundL + 1` holds on
+  every carrier checked, all roads included.
+
+**Finality under R-repair (question 4).**
+- A released tally's `none` is NOT final while a commit proof can still arrive: `FinalValueL`'s
+  `LateRanking # "repair"` arm withholds finality from exactly the released-then-committable tally.
+  `FinalValueStableL` is green in every repair main — including the complete honest search — so what the model
+  CALLS final still never changes; the price is paid in how late "final" arrives. The naive reading (released =
+  final) is refuted by the model ticket's `scratch-LocalMix3NaiveFinal` (violated at depth 14, 35.2 M gen /
+  8.86 M distinct — cited).
+- Quantifying the window: on the free-schedule carriers it is unbounded in `Step`s — delivery and voting are not
+  clock-gated, so a reassert can land arbitrarily after `TimeLimit`; the provisional period ends only at the
+  reassert or at a proof that no commit can exist (payee's no-commit face, or void settled by the payee's own
+  vote). Under the kept duties the window is bounded by the duty deadlines (decide by expiry + deliver within
+  `Delay`) — but it does OPEN (`NoReassertL` violated), contrary to the build-phase expectation; it is not
+  closed by assumption-keeping, only shortened.
+- Honest payee, clean run: unchanged from R-final — a ratified tally is final at ratification; nobody waits on
+  a wave. The difference is confined to released tallies.
+
+**Lift-model statements this bears on** (ids as `docs/lift-model.md` defines them).
+- **A21 (harm repairable).** R-repair restores it for schedule-caused loss — witnessed repair, healed rest
+  reachable, complete-search green on the honest carrier. The residue: the in-flight window (short at a rest,
+  fix in transit) and the C4 outage loss (a crashed receiver cannot reassert), both adjacent.
+- **C3/C4 (harm falls on direct partners).** Held in every repair witness: the overlift's bearer is the giver
+  of the reasserted tally itself; the mid-repair short party is the giver one tally upstream of its own released
+  receive. Measured to the broken assumption, as under R-final.
+- **C5 (no propagation past a direct partner).** The reassert is receiver-signed on the victim's OWN tally —
+  4-party and ring repair runs green (bounded); no remote victim in any checked state.
+- **C9 (withholding leaves nothing).** Unchanged — the timed revive leaves the receiver-signed reassert chit
+  backed by the commit proof (attributable, `ReassertByReceiverL`/`ReassertOnCommitL` green everywhere), but
+  the withholding itself still leaves nothing.
+- **C11 (clocks need not agree).** Under R-repair the race's ending flips: the word AND the value both read
+  commit once the reassert lands — the digest/value divergence of R-final becomes a late value change instead.
+  Pick the hazard: R-final's word/value split, or R-repair's provisional value.
+- **A20/attributability.** The reassert chit is signed evidence in honest hands; the cheat's gain stays within
+  walk-away (`UnitRangeA`, `CoalitionWalkAwayMixL` green in every repair leg).
+
+**Final vs repair (question 5) — one row per question.**
+
+| Question | R-final (`LateRanking = "final"`) | R-repair (`LateRanking = "repair"`) |
+|---|---|---|
+| **Harm (Q1)** | The late-message short is PERMANENT (witnessed, 11 states); recovery cannot touch it; the victim with proof in hand stays short forever | The loss is repaired (witnessed; complete honest search green); residue = the in-flight window (fix in transit at a rest) + the C4 outage loss. Price: the overlift — the giver whose freed capacity was re-lent carries `BoundL + 1` until the stack unwinds; ceiling checked |
+| **Finality (Q4)** | A released `none` is final immediately — every honest rest value is final (which is exactly WHY the loss is permanent) | A released `none` is provisional while a commit proof can exist; unbounded in `Step`s on free schedules, duty-bounded under kept assumptions — but the window opens even there (the payee's own release-then-vote) |
+| **Cheats (Q3)** | The withholder's +1 collapses against a live payee; no revive exists | The timed revive exists (withhold, let release land, surface late) — gain still within walk-away; it leaves attributable receiver-signed evidence, the withholding itself still leaves none (C9) |
+| **Assumptions broken / adjacency (Q2)** | Loss adjacent to the late/dark strand (C3/C4); kept duties keep every rest clean (timely holding set green incl. rest laws) | Loss (transient) still adjacent — the reassert is receiver-signed on the victim's own tally, no remote victim at 4/5/ring as far as searched; but kept duties NO LONGER keep rests clean — the mid-repair transient reaches duty-space rests |
+| **Order-free** | `ConvergesMixL` green everywhere | `ConvergesMixL` green everywhere incl. the complete honest search; the two rankings are byte-identical wherever no tally is both released and committed (`NoRel` pair: 45,566,435 / 4,977,717 / depth 33 both halves; collusion leg structurally inert, `NoReassertL` positive; `LocalDirectOff` exact) — they diverge on exactly the released-then-committed tally |
+
+**Caveats — read before citing a green.**
+- **Complete searches:** `LocalMix3HonestRepair` (45,082,221 distinct, depth 35), the `NoRel` pair
+  (4,977,717 distinct, depth 33, twice), `LocalDirectOff` (893,658, depth 30). Everything else is a bounded
+  time-cut + simulation; bounded counts are timeout snapshots, NOT comparable across configs. **Deferred
+  exhaustive:** `LocalMix4Repair` (2 × 9 min checkpointed: depth 13, 11.64 M distinct, queue 8.8 M growing),
+  `LocalMix4HonestRepair` (2 × 9 min: depth 17, 11.58 M distinct, queue 7.2 M growing).
+- **The byzantine repair rest-short witness was NOT found** (`scratch-LocalMix3RepairRestShort`, header expects
+  FALSE): BFS 2 × 9 min to depth 14 (21.2 M distinct) + 315 k sim traces, no violation. Treat the byzantine
+  unfixable-rest claim as OPEN — absence here is bounded, and the honest-carrier window witness is the citable
+  form of "repair closes the loss, not the window".
+- **`LocalMixTimelyRepair.cfg`'s own holding set is partly violated** (`NoReassertL`, `ProbeNoStrandL`,
+  `FallbackContainmentA`, `NeverStuckShortRestA` — all witnessed above). The timely greens cited here come from
+  `scratch-LocalMixTimelyRepairRest.cfg` (the set minus those four, plus the reassert laws): bounded depth 16
+  (10.99 M gen / 3.03 M distinct) + 27 k sim traces.
+- **`ProbeNoStrandL`'s comment is R-final prose** ("no late proof can ever revive it"): under repair it catches
+  the mid-repair transient, not a loss. Read its repair-leg violation accordingly.
+- **`TypeInvariantL2` (reassert-aware) is used by every repair config except the `NoRel` pair** — there the
+  tight `TypeInvariantL` holds (no release ⇒ no reassert possible), which is part of the identity argument.
+- The simulation legs are random walks (depth 60, ~3 min or cap); "sim green" is absence of a found violation,
+  nothing more.

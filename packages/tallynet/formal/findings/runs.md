@@ -446,3 +446,30 @@ Configs in [`../audit/`](../audit/), written by `run.sh`. Results and states are
 | `scratch-LocalMix3RevOnReleased`, `scratch-LocalMix4RevAfterRel`, `scratch-LocalRingMix4RevOnReleased` | Reverse + release share one tally, both orders: value reads none once | fails — expected (witness) | witness found (BFS) |  |
 | `scratch-LocalMix3RelWave`, `scratch-LocalMix3RelayGain` | Two releases, no order; the withholding relay's walk-away-sized +1 | fails — expected (witness) | witness found (BFS) |  |
 | `scratch-Local{Mix3,Mix4,Mix5,RingMix4,MixTimely}Clean`, `scratch-LocalMixTimelyRel` | Clean ending reachable in every carrier; a release reachable in the duty space | fails — expected (witness) | BFS at 3 / simulation at 4+ |  |
+
+## [leading-mix](leading-mix.md) — R-repair study (13.606)
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `LocalMix3HonestRepair` | Honest 3-party carrier, repair ranking: full repair holding set (incl. `MixHealedEvenA`, `FinalValueStableL`, `ConvergesMixL`) | holds | **complete** (45,082,221 distinct, depth 35; 13 × 9-min checkpointed chunks) |  |
+| `LocalMix3Repair` (re-run) | Byzantine payee, 3 parties, repair ranking | holds as far as searched | bounded + simulation |  |
+| `LocalMix3SilentRepair` | Honest repair carrier, relay may crash (the C4 outage loss stays — a crashed receiver cannot reassert) | holds | bounded + simulation |  |
+| `LocalMix3RelayHideRepair` | Withholding byzantine relay under repair | holds | bounded + simulation |  |
+| `LocalMix3ColludeRepair` | Payee + relay colluding: the ranking structurally inert (no honest receiver → no release → no reassert) | holds (`NoReassertL` POSITIVE) | bounded + simulation |  |
+| `LocalMix4Repair` / `LocalMix4HonestRepair` | 4-party route under repair (byzantine / honest payee) | holds as far as searched | bounded (2 × 9 min checkpointed; **exhaustive deferred**) + simulation |  |
+| `LocalMix5Repair` / `LocalRingMix4Repair` | 5-party route / 4-ring under repair (ring: split rest law `RingEvenNoReassertA` + `MixHealedEvenA`) | holds | bounded + simulation (by design) |  |
+| `LocalMixTimelyRepair` | Kept duties, repair ranking: does the reassert window ever open? | **fails — the headline surprise**: `NoReassertL` violated (15 states — the payee releases early, votes later, reasserts; duty-legal); `ProbeNoStrandL`, `FallbackContainmentA`, `NeverStuckShortRestA` also fire (mid-repair transient reaches duty-space rests) | witness (BFS + simulation) |  |
+| `scratch-LocalMixTimelyRepairRest` | The timely repair set MINUS the four violated statements, PLUS the reassert laws | holds | bounded (depth 16) + simulation |  |
+| `scratch-LocalMix3HonestReassert` | The R-final headline loss repaired: release revived by the late commit proof, no cheat, no crash | fails — expected (witness, 12 states) | witness found (BFS) |  |
+| `scratch-LocalMix3HonestHealedRest` | The healed rest (release + genuine reassert, everyone even) reachable; `MixHealedEvenA` non-vacuous | fails — expected (witness) | witness found (BFS) |  |
+| `scratch-LocalMix3HonestRepairRestShort` | Repair closes the PERMANENT loss, not the window: short at a rest with the fixing proof in transit | fails — expected (witness, 11 states) | witness found (BFS) |  |
+| `scratch-LocalMix3RepairRestShort` | The byzantine unfixable rest-short under repair | **witness NOT found as far as searched** (BFS 2 × 9 min, depth 14, 21.2 M distinct + 315 k sim traces) — claim OPEN | bounded + simulation (absence) |  |
+| `scratch-LocalMix3OverliftHonest` | H1: `ReservedL = BoundL + 1` with NO cheat; bearer = the honest giver of the reasserted tally | fails — expected (witness, 13 states) | witness found (BFS) |  |
+| `scratch-LocalMix3OverliftCeiling` | H1 ceiling `ReservedL <= BoundL + 1`, byzantine carrier, lift2 armed | holds | bounded + simulation |  |
+| `scratch-LocalMix3OverliftShapeHonest` | Honest carrier: the only road past `BoundL` is the reassert | holds | bounded (depth 18) + simulation |  |
+| `scratch-LocalMix3OverliftRecov` / `scratch-LocalMix3OverliftShapeRecov` | The recovery-weighted overlift: the **void-recommit** second road (the `Exposure1L` NOTE's prediction) is real — no reassert, no recovery, void flipped to commit by the withheld face | fails — expected (witness, 13 states) | witness found (BFS) |  |
+| `scratch-LocalMix3Overlift` | Raw reservation metric, byzantine + recovery: the ACCOUNTING-ARTIFACT road (value-dead re-landed orig counted as exposure) | fails — expected (witness, 12 states) | witness found (BFS) |  |
+| `scratch-LocalMix3OverliftShape` | Raw shape law, byzantine: broken by the artifact road | fails — expected (witness) | witness found (BFS) |  |
+| `scratch-LocalMix3ReverseBeatsReassert` | One tally carrying reassert + recovery chit: the reverse outranks, `BalA` none | fails — expected (witness, 15 states) | witness found (BFS, 2 × 9 min) |  |
+| `scratch-LocalMix3NoRelFinal` / `scratch-LocalMix3NoRelRepair` | Ranking identity with no release reachable: byte-identical complete spaces | holds — exactly 45,566,435 / 4,977,717 / depth 33, BOTH halves | complete (~5 min each) |  |
+| `LocalDirectOff` (re-run) | 13.606 additions are definitions-only: byte-identical counts | holds — exactly 6,099,717 / 893,658 / depth 30 | complete | [local-lift](local-lift.md) |
