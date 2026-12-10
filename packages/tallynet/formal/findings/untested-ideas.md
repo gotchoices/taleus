@@ -73,7 +73,7 @@ linear (payment) lift close the loop?
 | Linear route: the complete chain reaches the PAYER over the closing message path — the payment lift's "loop closure" is delivery, not a tally | holds + witness (13-state trace) | complete + witness | SeqSignLinear, scratch-SeqSignLinearPayer |
 | B+A2, the bounded wait is real: payee withholds, the timekeeper's deadline NC settles void, every honest participant locks it | witness found (10-state trace) | witness (BFS) | scratch-SeqSignTKVoidRest on SeqSignTimekeeper |
 | B+A2 + ChainWins: the cheat can TIME A FLIP — complete the chain, withhold past the deadline, let void lock, reveal late (`RefinalizeS` enabled) | witness found (14-state trace) | witness (BFS) | scratch-SeqSignTKFlip |
-| B+A2 + ChainWins holding set (commit self-proving, commit stable, attributable, no stray faces) | holds | bounded (depth 18, 116.2 M gen / 22.5 M distinct); its simulation leg was cut before its result was captured — rerun is one command (see runs.md) | SeqSignTimekeeper |
+| B+A2 + ChainWins holding set (commit self-proving, commit stable, attributable, no stray faces) | holds | bounded (depth 18, 116.2 M gen / 22.5 M distinct) + simulation (98.5 k traces, 13.5 M states, no violation — sim leg captured during 13.631 review) | SeqSignTimekeeper |
 | B+A2 first-wins (no reconciliation): the withheld chain and the deadline NC race to a PERMANENT split — payer locks void, relay locks commit | **fails — expected, the measured cost** (Atomicity violated, 16-state trace, ~66 s) | witness (BFS) | SeqSignTKFirstWins |
 
 **How it fails (traces).**
@@ -166,7 +166,7 @@ linear (payment) lift close the loop?
   two carriers' state graphs coincide because the ring's extra tally edge is a derived function of the two
   endpoints' decisions when commit is the only outcome). Every 4-party and byzantine verdict is a 9-min
   checkpointed BFS time-cut + a ~3-min simulation leg (65–200 k traces each; `SeqSignTimekeeper`'s sim leg was
-  cut before its result was captured and should be rerun); counts are snapshots; checkpoints were kept
+  captured during the 13.631 review — 98.5 k traces, 13.5 M states, no violation); counts are snapshots; checkpoints were kept
   (`-recover /var/tmp/tlc/<run>/...`) so the deferred exhaustive runs can resume.
 - The simulation legs are random walks (depth 60); "sim green" is absence of a found violation, nothing more.
 - `Atomicity`/`EdgeAtomicity`/`VoidSafety` greens on pure-B configs are TRIVIAL (void unreachable) — do not cite

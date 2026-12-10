@@ -496,7 +496,7 @@ Configs in [`../audit/`](../audit/), written by `run.sh`. Results and states are
 | `SeqSign4LastEquiv` | LAST slot equivocates: holding set minus `NoTwoChains` (attributability, self-proving commit) | holds as far as searched | bounded (depth 26, 73.2 M / 12.1 M) + simulation (65.4 k traces) |  |
 | `SeqSign4MidEquiv` | NON-last slot equivocates: `NoTwoChains` POSITIVE — the honest successor is the firewall | holds as far as searched | bounded (depth 19, 78.3 M / 19.1 M) + simulation (65.7 k traces) |  |
 | `SeqSignStallCrash` | Honest 4-ring, last signer may crash (C9 carrier) | holds as far as searched | bounded (depth 19, 91.1 M / 21.2 M) + simulation (201.5 k traces) |  |
-| `SeqSignTimekeeper` | B+A2: chain commit + timekeeper deadline void, byzantine payee, ChainWins reconciliation | holds as far as searched | bounded (depth 18, 116.2 M / 22.5 M); sim leg cut before capture — rerun `./bin/tlc -simulate -depth 60 SeqSignTimekeeper.tla` |  |
+| `SeqSignTimekeeper` | B+A2: chain commit + timekeeper deadline void, byzantine payee, ChainWins reconciliation | holds as far as searched | bounded (depth 18, 116.2 M / 22.5 M) + simulation (98.5 k traces, 13.5 M states, no violation — sim leg captured in review) |  |
 | `SeqSignTKFirstWins` | B+A2 with first-wins locks: deadline NC vs withheld chain | **fails — expected** (Atomicity, 16-state trace: permanent split) | witness found (BFS, ~66 s) |  |
 | `scratch-SeqSign3Chain` | A complete chain really forms and commits (non-vacuity) | fails — expected (witness, 11 states) | witness found (BFS, 1 s) |  |
 | `scratch-SeqSignLinearPayer` | The payer receives the complete chain over the closing message path | fails — expected (witness, 13 states) | witness found (BFS, 1 s) |  |
