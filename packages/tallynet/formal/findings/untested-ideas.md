@@ -349,4 +349,178 @@ decided.**)
 
 <!-- MODEL D SECTION (tallynet-formal-secession) appends below this line. -->
 
+# Model D: secession of an innocent arc
+
+**Question.** A10's third sketch (fuller prose: `tickets/backlog/feat-lift-timeout-release.md` § Remedy 2): a lift
+is stuck — a **deadbeat** (a party that won't or can't finish) stalls it — and a **contiguous arc** of innocent
+(reachable, willing) parties, **including its two end nodes**, unanimously signs `secede(arc)`. Having seceded, the
+arc either **voids** its internal edges by mutual supersession (both partners of each internal edge co-sign "the
+old chit is superseded"; the edges move no value) or **completes** via a healing linear lift from the arc's
+**winner** to its **loser** (a second lift — A10 flags this needs a **cross-lift reference** the vocabulary lacks).
+The developer's expectations to confirm: atomicity still holds for every edge the deadbeats can still affect (the
+two boundary edges keep their pending chits); **if the original lift later commits, exactly the arc's two end
+nodes hold equal-and-opposite one-sided imbalances, owed between them** (winner and loser swap roles on the
+boundary), and nobody else is affected; **no remote party** is ever worse off (containment, design.md principle
+5); and secession generalises the two-partner timeout from a pair to a contiguous group — the agreement binds only
+the arc.
+
+**Setup.**
+- The model: `Secession.tla` (EXTENDS `Recovery` for the value layer — `Giver`/`Receiver`, the `Contribution`/`Bal`
+  arithmetic shape — and the commit-wins base, so a withheld commit can surface late and `Refinalize` re-locks:
+  exactly the "deadbeats later commit" leg). The recovery layer itself is pinned OFF (`RecoveryEnabled = FALSE`,
+  no equivocator on these carriers; `ProbeNoRecovery` is checked as a HOLDS invariant). The per-edge old-lift
+  value reads one formula, `edge = "commit" /\ ~recov /\ ~sup`, so a reversed-and-superseded chit could only ever
+  count none ONCE (the `RevOnReleased` read-none-once shape) — **by construction, argued**: arming both layers at
+  once needs an equivocating-deadbeat carrier this study does not build.
+- `secede(arc)` is one signed fact per arc member (`[signer, face "SE"]` in the held sets, the Model B/C pattern;
+  gossiped by `Push`/`Deliver`; one arc per config, so the fact needs no arc argument). A10's NEW terms rendered:
+  `arc(a, b)` = the `Arc` constant (a contiguous route segment in route order, pinned by ASSUMEs);
+  `internal(e, arc)` = both endpoints arc members — for a contiguous proper arc exactly the arc's consecutive
+  edges, so "internal" needs no further subtlety.
+- The licence `expects: the lift is stuck past my limit` is rendered per signer: the agreed deadline has passed
+  (`now >= Expire`) and the signer's **own view still classifies the lift pending** — a member whose view already
+  classifies commit can never secede.
+- **Void branch**: `sup[e]` is a monotone per-tally supersession flag. The two-signer mutual supersession is
+  rendered as: either honest endpoint writes the shared record once its own held set carries the **full secede
+  set** — which contains both partners' own signatures, so both partners signed the agreement that licenses the
+  write (the `AttachRecovery` "either endpoint attaches, the proof licenses it" precedent). A modelling reduction
+  of "the partners co-sign each edge's supersession record", reported as such. The attach reads **no** edge
+  status: a late commit on a seceded edge is disregarded either way.
+- **Complete branch (abstract)**: `CompleteHeal` is one atomic step standing in for the whole healing lift —
+  supersedes every internal edge, moves each internal edge's unit giver→receiver **under the new lift**, and moves
+  one unit over the abstract repair leg WinnerEnd→LoserEnd. What the abstraction hides — the repair lift itself
+  stalling, splitting, or finding no route — is the **cross-lift gap, confirmed and not modelled**.
+- The carrier (`SecessionVoid` / `SecessionComplete`): N = 5 ring `A-B-C-D-E`, deadbeat **D = the sole voter**
+  (`CommitNeed = VoidNeed = 1`), honest, **no fairness** — silence past the deadline is the stuck lift ("a
+  majority of voters never votes", majority = 1); its late `C` is the old lift committing after secession; its
+  deadline `NC` is the clean protocol void; `Crashed = {D}` makes the permanent outage reachable. All legs live in
+  one state graph. Arc `<<E, A, B, C>>` (wrapping the originator): internal edges `{E,A},{A,B},{B,C}`; boundary
+  `{C,D},{D,E}`; WinnerEnd = C (gives to D), LoserEnd = E (receives from D); **RemoteParties = {A, B} — non-empty**
+  (the ContainN5 rule: N = 5 is the smallest ring carrying a party remote from one deadbeat; on N ≤ 4 the
+  containment invariant would pass vacuously; pinned by a startup ASSUME).
+- Discipline: no `ExploreFrontier` (commit-wins base), no fairness/liveness (the 13.46 wall). Cycle routes only
+  (`ASSUME IsCycle`). All runs TLC 2026-12-10.
+
+**Results.**
+
+| Claim tested (plain words) | Result | How searched | Configs |
+|---|---|---|---|
+| Void branch holding set: supersession only on internal edges, nothing without unanimity, interior square, **ends equal-and-opposite** under a late commit, whole arc square without one, **no remote party worse off**, one-unit floor for everyone, exact balance pins (A=B=D=0, C=−1, E=+1 late; all 0 clean), supersession final, commit stable, recovery pinned | holds as far as searched | **bounded** (9-min checkpointed BFS, clean through depth ~13, 41.9 M gen / 10.6 M distinct at the cut — a time snapshot, not comparable) + **simulation** (depth 60, 87.5 k traces / 8.7 M states, 0 violations) | SecessionVoid |
+| Complete branch, same holding set (the healing leg cancels against the internal edges' new-lift value — **the boundary residue is identical in both branches**) | holds as far as searched | bounded (depth ~13, 41.3 M gen / 10.3 M distinct) + simulation (depth 60, 127.8 k traces / 12.4 M states, 0 violations) | SecessionComplete |
+| The secession really lands (every internal edge superseded) | witness found (29 traces, <1 s) | witness (simulation) | scratch-SecessionVoidDone |
+| **The key leg**: the deadbeat commits late, the boundary settles AFTER the secession landed — the exact state `EndsEqualOpposite` conditions on (final state: all internal superseded, both boundary edges commit, D locked commit) | witness found (209 k traces / 21.0 M states, 104 s) | witness (simulation) | scratch-SecessionVoidLateSettle |
+| Partial agreement is reachable and does nothing (one member signed, another not; no supersession exists — `SecessionNeedsUnanimity` green through every search) | witness found (BFS depth 5, 342 states, 1 s) | witness (BFS) + the holds row above | scratch-SecessionVoidPartial |
+| A superseded internal edge really meets the old lift's commit — the "disregard a late commit" state; its value is none (`UnitRangeS`/`InteriorSquare` hold through it) | witness found (155.7 k traces, ~5 min) | witness (simulation) | scratch-SecessionVoidSupOnCommitted |
+| The clean leg: the deadbeat deadline-votes NC, every tally voids, a signed secede fact coexists — secession was never needed and costs nothing | witness found (84 traces, 1 s) | witness (simulation) | scratch-SecessionVoidCleanVoid |
+| Complete branch: the healing lift really commits; the boundary settles late after it | witness found ×2 (49 traces; 168.1 k traces) | witness (simulation) | scratch-SecessionCompleteHeal, scratch-SecessionCompleteLateSettle |
+| The late-commit RACE strands a partial secession (one member seceded, another's view classifies commit so it can never sign) | **not witnessed** (0 hits in ~660 k traces / 75 M states across two runs) — components each witnessed: a commit-classifying member that never seceded (`ProbeDiagA`, 230 k traces) and partial secede (depth 5); the mechanism is **structural**: the secede licence reads the signer's own pending view, so a member the proof reaches first is permanently unable to sign | argued + component witnesses | scratch-SecessionVoidCommitStrand (open), ProbeDiagA/ProbeDiagB (diagnostic, in Secession.tla) |
+
+**How the key leg plays out (the LateSettle witness, simulation, 104 s).** All five promise; the deadline passes
+with D silent; the four arc members sign `secede`; the set gossips and the three internal supersessions attach —
+the arc has left the lift (everyone square, `SecededArcSquare`). D then votes `C` late; the commit proof spreads;
+D (and whoever else finalises) writes the two boundary edges commit. The internal edges stay value-none (the
+partners both signed the supersession); the boundary edges deliver: C gave to D (−1), E received from D (+1).
+Final balances A=B=D=0, C=−1, E=+1 — **equal and opposite, exactly the two end nodes**, matching `BalancePinN5`.
+The same residue arises in the complete branch: the healing leg (C→E) cancels against the internal edges'
+new-lift value, so the boundary imbalance is a property of what the arc could not speak for, not of which branch
+it took.
+
+**The five comparison questions** (the cross-design section at the end of this file consumes these).
+
+1. *Can honest parties split, and permanently?* Secession adds **no decision-layer split**: the sup/heal layer
+   never writes `decision`/`edge`, and on every seceded internal edge the two partners signed the same agreement —
+   they agree by construction (no analogue of Model C's doubt-window split exists, because the supersession is not
+   an incrementally-completing set a proof can race per-party: each edge's record is licensed by the one complete
+   secede set). On the **boundary**, a late commit settles both boundary edges with the old lift's one outcome
+   (`EdgeAtomicity` green) — no split, but the two end nodes are left holding the equal-and-opposite one-unit
+   imbalance **owed between them** (their obligation to complete the healing lift; checked exactly, both
+   branches). Caveat on strength: the carrier's sole voter signs at most one vote face, so `Atomicity` is
+   near-trivially green here — the no-split claim rests on the structural argument plus `EdgeAtomicity`, not on a
+   hostile-voter search.
+2. *What can get stuck, and who can cause it?* The deadbeat causes the original stall (silence = crash = withhold:
+   C9, and `Crashed = {D}` puts the outage in the same graph). After secession, what stays stuck is exactly what
+   the arc could not speak for: the two boundary edges and the deadbeat arc's own edges keep their pending chits
+   (`SupOnlyInternal`; and they really still settle — the LateSettle witness). That residual stuck-ness is borne
+   by the **two end nodes only** — the deadbeat's direct partners, the accepted-risk seats. Secession itself can
+   be stalled by **any one arc member**: unanimity means one refusenik/silent/crashed member keeps the arc in the
+   stuck lift forever (partial agreement does nothing — witnessed + invariant). That is Model C's cheap-doubt
+   shape again, with one big difference: a failed secession leaves the arc **no worse than before** (still stuck,
+   nothing moved), whereas Model C's failed closure leaves signers in doubt about a void they committed to accept.
+   A late-commit race can also strand a started secession (argued + component witnesses): the original lift then
+   simply settles normally everywhere.
+3. *Which outcome can reverse, can a cheater time it, and when is a value final?* The mutual supersession is
+   **final**: monotone (`SupStable`), two-signed, with **no reassert licence at all** — nothing exists to re-open
+   it, unlike the leading mix's one-sided receiver release, which a commit proof can re-assert under L2a/R-repair.
+   A seceded edge's value is final at supersession time. The deadbeat **can** time its commit: surfacing `C` after
+   the secession flips who ends imbalanced (the ends swap winner/loser roles) — but the damage is bounded at one
+   unit each, equal-and-opposite, landing only on the two ends, who hold the healing obligation between them
+   (checked). The boundary edges' value becomes final only when the deadbeats act (or never). **The finality-vs-
+   proof question is shared with Model C and reported, not decided**: these carriers have no equivocator, so
+   whether an agreed supersession outranks a later double-signature proof was not exercised; if the Model C
+   decision lands on proof-wins (the attributable double always re-opens agreements), consistency would demand a
+   fraud proof can re-open a seceded edge too — the same open design decision, one answer should cover both.
+4. *Who must be online in the normal case, and who must be trusted for what?* The **whole arc including both end
+   nodes** must be online and willing — a strictly stronger demand than any per-pair remedy, and the end nodes
+   are being asked to absorb the boundary risk, so their signatures are the load-bearing ones. No referee and no
+   voter is needed for the secession itself; the secede facts and supersessions are ordinary signed, attributable
+   facts assembled by gossip (any member can organise — the model needs no distinguished organiser). What the
+   model does NOT carry: the backlog's requirement that "deadbeat" be a neighbour-observed, **evidence-backed**
+   fact — here "stuck past my limit" is each signer's own clock-plus-pending view, and nothing stops a whim-
+   secession of a healthy-but-slow lift; the protection is only that unanimity-of-the-arc plus both-partners-
+   signed makes every seceded edge consensual, and non-members are untouched. The trust story is therefore: trust
+   nobody outside the arc; inside the arc, trust that signers meant their signatures (they are attributable).
+5. *When a party cheats or disappears, who bears the loss, and is there signed proof?* **Containment confirmed on
+   a non-vacuous carrier**: `RemoteSquare` (remote parties exactly square once the secession lands),
+   `InteriorSquare`, and the exact `BalancePin` greens at N = 5 with `RemoteParties = {A,B}` pinned non-empty —
+   only the deadbeat's direct partners (the two ends) ever carry the one-sided boundary movement, equal and
+   opposite, owed between them. Mid-secession, a party can be transiently one unit short (`UnitRangeS` floor −1,
+   the mid-wave-transient analogue), and the shortfall always sits at the short party's **own** unsuperseded edge
+   (`ShortSitsAtOwnEdge`) — self-curable once the evidence reaches it, never stranded at a third party. Proof: the
+   secede set and supersessions are signed and attributable; the **stall itself leaves no signed proof** (C9 — the
+   withholder and the outage leave identical records), so "who was the deadbeat" is exactly as unattributable as
+   every other silence in this family; a late commit is self-proving as ever.
+
+**Model vs A10 / the backlog prose as written.**
+- A10's rank rule `if all(secede(arc), arc) ∧ internal(e, arc) then none` is rendered faithfully and its expected
+  consequence is **confirmed**: if the original lift later commits, exactly the arc's two end nodes hold equal and
+  opposite imbalances and nobody else is affected (checked at N = 5, both branches, bounded + simulation).
+- The two NEW terms are confirmed needed and sufficient: `arc(a, b)` (a contiguous route segment — contiguity,
+  properness and route order are the load-bearing well-formedness conditions the vocabulary must pin) and
+  `internal(e, arc)`, where plain both-endpoints-membership suffices — for a contiguous proper arc that is exactly
+  the arc's consecutive edges, no "strictly inside" subtlety needed.
+- The **cross-lift reference** gap is confirmed: the complete branch could only be modelled as one atomic effect
+  (`CompleteHeal`); the healing lift's own failure modes (stalling, splitting, finding no route — the backlog's
+  open question on repair-route capacity) are invisible to this model and remain unexamined.
+- "It generalises the two-partner timeout from a pair to a contiguous group" — supported: a two-member arc
+  degenerates to one internal edge between two partners who both signed (the two-partner case; argued from the
+  arc ASSUMEs, not run), and the agreement binds only the arc (`SupOnlyInternal`, `SecessionNeedsUnanimity`).
+  Unlike the two-partner timeout, though, the group form inherits a **unanimity liveness cost**: one member
+  withholds for free and unattributably (the Model C cheap-doubt parallel — though failing closed, see question 2).
+- Like Model C, A10's one-line licence is **two-sided** in the model: the signer side (`expects: stuck past my
+  limit` → deadline passed, own view pending) and a validator side A10 leaves implicit (a supersession is honoured
+  only against the full secede set). The backlog's "each internal edge's two partners co-sign the supersession" is
+  rendered as either-partner-writes-under-the-full-set (which carries both partners' signatures) — a modelling
+  reduction; the schema work should still require both partners' signatures on the supersession record itself, as
+  the backlog says.
+- One behaviour A10 does not name: the secede licence's pending-view guard means a commit proof arriving mid-round
+  **strands** the secession (a member that has seen the proof can never sign) — the safe outcome (the lift settles
+  normally), but it makes secession a race against a deadbeat who is merely slow rather than dead.
+
+**Caveats — read before citing a green.**
+- **No complete search anywhere in Model D.** Both main configs are 9-minute checkpointed BFS time-cuts (counts
+  are snapshots per the bounded-counts rule, clean through depth ~13) plus depth-60 simulation legs. Checkpoints
+  were kept for out-of-band exhaustive resumes: `-recover /var/tmp/tlc/secv-main/26-12-10-14-07-52.144` and
+  `-recover /var/tmp/tlc/secc-main/26-12-10-14-23-01.659`.
+- The commit-race strand probe (`scratch-SecessionVoidCommitStrand`) is **open**: not witnessed in ~660 k traces;
+  both components witnessed separately; the mechanism is structural (read off the `SignSecede` guard). A longer
+  seed sweep or a constraint-guided witness hunt would close it.
+- The sole-voter deadbeat is a **stand-in** for "a majority of voters never votes" (the pivotal silent voter);
+  `Atomicity` greens on these carriers are near-trivial (one vote face ever) and are not cited as findings.
+- Cycle routes only (`ASSUME IsCycle`); the linear-route variant is unmodelled. Multiple scattered deadbeat arcs
+  are argued only: each arc's machinery touches only its own internal edges and its own unanimity, so arcs are
+  independent; not run (the module carries one `Arc` constant).
+- The byzantine/recovery interplay (equivocating deadbeat with the recovery wave armed over seceded edges) is
+  unmodelled; read-none-once is by construction of the single value formula, argued.
+- `CompleteHeal` is atomic: everything about the healing lift's own execution is out of scope (the cross-lift gap).
+
 <!-- CROSS-DESIGN COMPARISON (tallynet-formal-untested-compare) appends at the end. -->

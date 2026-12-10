@@ -525,3 +525,18 @@ Configs in [`../audit/`](../audit/), written by `run.sh`. Results and states are
 | `scratch-ClosedProofFlip` | Proof-wins doubt window: a signed-closed party still ends commit | fails — expected (witness, depth 10) | witness found (BFS, 2 s) |  |
 | `scratch-ClosedCheapDoubt` | One withheld closed → void provisional forever (`AllSignedClosed` unreachable) | fails — expected (witness, depth 6) | witness found (BFS, 1 s) |  |
 | `scratch-ClosedByzClosed` | The byzantine ungrounded closed is really modelled | fails — expected (witness, depth 4) | witness found (BFS, 1 s) |  |
+
+## [untested-ideas](untested-ideas.md) — Model D, secession of an innocent arc (13.633)
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `SecessionVoid` | Model D void branch, N=5 ring, deadbeat sole voter D (may crash), arc `<<E,A,B,C>>`: supersession only internal, nothing without unanimity, interior square, ends equal-and-opposite under a late commit, remote parties square, unit floor, exact balance pins, supersession final | holds as far as searched | bounded (9-min checkpointed BFS: clean through depth ~13, 41.9 M gen / 10.6 M distinct at the cut — **exhaustive deferred**, checkpoint kept) + simulation (depth 60, 87.5 k traces / 8.7 M states) |  |
+| `SecessionComplete` | Model D complete branch (abstract healing lift), same carrier and holding set; identical boundary residue | holds as far as searched | bounded (depth ~13, 41.3 M gen / 10.3 M distinct — exhaustive deferred, checkpoint kept) + simulation (depth 60, 127.8 k traces / 12.4 M states) |  |
+| `scratch-SecessionVoidDone` | The secession really lands (all internal edges superseded) | fails — expected (witness) | witness found (simulation, 29 traces, <1 s) |  |
+| `scratch-SecessionVoidLateSettle` | The deadbeat commits late and the boundary settles AFTER secession — the EndsEqualOpposite antecedent | fails — expected (witness) | witness found (simulation, 209 k traces / 21.0 M states, 104 s) |  |
+| `scratch-SecessionVoidPartial` | Partial secession reachable (and does nothing — the holds row) | fails — expected (witness, depth 5) | witness found (BFS, 342 states, 1 s) |  |
+| `scratch-SecessionVoidSupOnCommitted` | A superseded edge meets the old commit (the "disregard a late commit" state) | fails — expected (witness) | witness found (simulation, 155.7 k traces) |  |
+| `scratch-SecessionVoidCleanVoid` | The clean leg: deadline NC, all-void, a secede fact coexists | fails — expected (witness) | witness found (simulation, 84 traces, 1 s) |  |
+| `scratch-SecessionVoidCommitStrand` | The late-commit race strands a partial secession | **open — not witnessed** (0 in ~660 k traces; components witnessed via ProbeDiagA + the Partial probe; mechanism structural from the SignSecede guard) | argued + component witnesses |  |
+| `scratch-SecessionCompleteHeal` | The abstract healing lift really commits | fails — expected (witness) | witness found (simulation, 49 traces, <1 s) |  |
+| `scratch-SecessionCompleteLateSettle` | The boundary settles late after the heal (complete-branch non-vacuity) | fails — expected (witness) | witness found (simulation, 168.1 k traces) |  |
