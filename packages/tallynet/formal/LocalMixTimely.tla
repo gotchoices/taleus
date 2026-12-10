@@ -126,4 +126,27 @@ TNext ==
 
 TSpec == LInit /\ [][TNext]_varsL
 
+--------------------------------------------------------------------------------
+(* 13.606: the R-repair duty wrapper.  TNext with ReassertCommitL added —   *)
+(* re-asserting is not a duty violation, and leaving the action OUT would   *)
+(* close the reassert window BY CONSTRUCTION, making the repair-timely      *)
+(* question vacuous.  Restriction-only soundness is preserved: every TNextR *)
+(* disjunct implies an LNext disjunct (ReassertCommitL is one, armed by     *)
+(* LateRanking = "repair").  The QUESTION the repair cfg asks: do the kept  *)
+(* duties ever OPEN the window at all?  ReassertCommitL needs a release and *)
+(* a commit on ONE tally; duty-kept delivery (Delay 1 < Step 2) lands the   *)
+(* deciding commit at every receiver before its per-position deadline, so   *)
+(* the expected answer is NO — NoReassertL POSITIVE in                      *)
+(* LocalMixTimelyRepair.cfg, meaning the final-vs-repair choice is          *)
+(* invisible while the assumptions hold.  A violation would be the finding  *)
+(* that the window opens even under the duties.  Used only by that cfg; no  *)
+(* pre-existing cfg names TNextR/TSpecR (definitions only).                 *)
+--------------------------------------------------------------------------------
+
+LateRankingRepairValue == "repair"
+
+TNextR == TNext \/ \E n \in Nodes : ReassertCommitL(n)
+
+TSpecR == LInit /\ [][TNextR]_varsL
+
 ==============================================================================

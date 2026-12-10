@@ -57,6 +57,22 @@ SeekFirstValue    == FALSE         \* the modes are exclusive (Local ASSUME)
 StepValue         == 1
 SeekFallbackValue == TRUE
 
+(* The 13.6 ranking switch (13.606): the repair twin LocalRingMix4Repair.cfg
+   selects this value; no pre-existing cfg names it (definitions only). *)
+LateRankingRepairValue == "repair"
+
+(* The ring rest law's R-repair split (13.606): RingCarriedEvenA's plain
+   antecedent contains the mid-repair transient (a reasserted give beside
+   a released, not-yet-reasserted receive — under R-repair ~conf no longer
+   keeps reassert states out, since the licence is the commit proof, not a
+   confirmation).  The split mirrors ContainmentNoReassertA /
+   MixHealedEvenA: on the reassert-free half the L1 ring law holds
+   verbatim; the healed half is MixHealedEvenA (Local.tla 13.6 — on a ring
+   every honest Intended is 0, so its equality is the ring evenness). *)
+RingEvenNoReassertA ==
+    (AllDealtL /\ CarryRestA /\ RecovQuietA /\ ~conf /\ NoReassertStateL) =>
+        \A n \in Honest : BalA(n) = 0
+
 (* Pin the ring shape: four tally edges including the wrap {D, A}. *)
 ASSUME TallyEdges = {{A, B}, {B, C}, {C, D}, {D, A}}
 

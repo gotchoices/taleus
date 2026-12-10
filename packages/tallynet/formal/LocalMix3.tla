@@ -110,6 +110,94 @@ CoalitionWalkAwayMixL == BalA(B) + BalA(C) \in -1..1
    {A, B} value-live while its give {B, C} is dead. *)
 ProbeNoRelayGainMixL == ~(BalA(B) = 1)
 
+(* ----- 13.606 R-repair study selections and statements (each used only by
+   the repair-leg cfgs of that ticket; no pre-existing cfg names any of
+   these, so every earlier config's state space is untouched — definitions
+   only, the 13.603 byte-identity argument verbatim). ----- *)
+
+(* The release switch off — the final/repair identity pair
+   (scratch-LocalMix3NoRel{Final,Repair}.cfg): with no release reachable,
+   ReassertCommitL's HasReleaseL guard can never be met, so the two
+   rankings must give byte-identical complete state counts.  This is the
+   mechanized half of "the ranking bites only on the released-then-
+   committed tally"; the collusion leg's identity is argued structurally
+   (no honest receiver exists there, so SignRelease is dead). *)
+NoReleaseValue == FALSE
+
+(* MixHealedEvenA's non-vacuity (deliberately FALSE under R-repair,
+   scratch-LocalMix3HonestHealedRest.cfg): the healed rest — every
+   released tally re-committed AND re-asserted, recovery quiet — is
+   reachable with a GENUINE reassert in it (the antecedent met other than
+   by the clean ending). *)
+ProbeNoMixHealedRestL ==
+    ~(/\ AllDealtL
+      /\ ReassertRestA
+      /\ RecovQuietA
+      /\ \E e \in TallyEdges : HasReassertL(e))
+
+(* CanFixAloneA plus the R-repair leg: n is the receiver of a released,
+   un-reasserted tally and HOLDS the deciding commit proof — ratifying
+   (Finalize; commit-wins Refinalize stays live on a released or void
+   edge) and then ReassertCommitL are n's OWN actions, no partner needed
+   (both licences read exactly Classify(held[n]) = "commit"). *)
+CanFixAloneRepairL(n) ==
+    \/ CanFixAloneA(n)
+    \/ /\ LateRanking = "repair"
+       /\ \E e \in TallyEdges :
+            /\ n = Receiver(e)
+            /\ HasReleaseL(e) /\ ~HasReassertL(e)
+            /\ Classify(held[n]) = "commit"
+
+(* NeverStuckShortRestA with the repair leg (the "R-repair sibling" the
+   13.603 one-step note names — added at the LOSS, not at the transient).
+   EXPECTED: still VIOLATED over free schedules — at a rest the victim's
+   fixing commit proof can be in the network (or never pushed), so the
+   victim is short holding nothing; R-repair narrows the permanent loss
+   to "the proof never arrives", it cannot abolish the in-flight window.
+   The repair-side delta vs R-final is in the trace: the same rest is one
+   delivery away from CanFixAloneRepairL, where R-final's victim stays
+   unfixable with the proof IN HAND. *)
+NeverStuckShortRestRepairA ==
+    (AllDealtL /\ RecovQuietA) =>
+        \A n \in Honest :
+            (n \notin down /\ n # Payee) =>
+                (BalA(n) >= Intended(n) \/ CanFixAloneRepairL(n))
+
+(* The overlift's magnitude ceiling, reported beside OverliftShapeL: on a
+   one-unit lift with one abstract second lift, the reservation never
+   exceeds BoundL + 1 whatever road it took (Exposure1L <= 1 and
+   Exposure2L <= 1 by construction). *)
+OverliftCeilingL == \A e \in TallyEdges : ReservedL(e) <= BoundL + 1
+
+(* ----- The recovery-aware exposure (13.606 finding).  This study is the
+   first to arm lift2 BESIDE the recovery layer, and Exposure1L's
+   RuleEffectL branch does not read recov: an orig landing on an
+   already-REVERSED edge counts as reserved although its value is none
+   (ContributionA's ~recov).  That opens a third road past BoundL with no
+   reassert — recovery frees the slot (line 612's ~recov), lift2 reuses
+   it, a late Finalize re-lands the orig — which breaks OverliftShapeL as
+   written while the giver's VALUE exposure never left BoundL.  The
+   recov-weighted forms below separate that accounting artifact from the
+   two real roads (the reassert stack, and the NOTE's void-recommit). *)
+Exposure1RecovL(e) == IF recov[e] THEN 0 ELSE Exposure1L(e)
+
+ReservedRecovL(e) == Exposure1RecovL(e) + Exposure2L(e)
+
+(* True (value-weighted) overlift: deliberately FALSE under R-repair with
+   lift2 armed — the reassert road carries real value past BoundL. *)
+ProbeNoOverliftRecovL ==
+    \A e \in TallyEdges : ReservedRecovL(e) <= BoundL
+
+(* The shape law over value exposure: the only roads past BoundL are a
+   reassert stacked on a reused slot — or, under a BYZANTINE payee, the
+   void-recommit road (the ReassertCommitL NOTE): lift2 promised against a
+   void edge that later re-commits via Refinalize, orig re-landed, NO
+   reassert.  Probed on both carriers; a violation on the byzantine one is
+   the NOTE's predicted finding. *)
+OverliftShapeRecovL ==
+    \A e \in TallyEdges :
+        ReservedRecovL(e) > BoundL => (HasReassertL(e) /\ lift2[e] # "none")
+
 (* Pin the linear-route shape: two tally edges, closing link <<C, A>> is
    message-only. *)
 ASSUME TallyEdges = {{A, B}, {B, C}}

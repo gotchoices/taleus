@@ -65,6 +65,11 @@ SeekFirstValue    == FALSE         \* the modes are exclusive (Local ASSUME)
 StepValue         == 1
 SeekFallbackValue == TRUE
 
+(* The 13.6 ranking switch (13.606): the repair twins LocalMix4Repair.cfg /
+   LocalMix4HonestRepair.cfg select this value; no pre-existing cfg names
+   it (definitions only — the 13.603 byte-identity argument verbatim). *)
+LateRankingRepairValue == "repair"
+
 (* Pin the linear-route shape: three tally edges, closing link <<D, A>> is
    message-only. *)
 ASSUME TallyEdges = {{A, B}, {B, C}, {C, D}}
