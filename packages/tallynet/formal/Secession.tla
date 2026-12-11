@@ -107,6 +107,22 @@
 (* 13.46 liveness wall stands.  Scope: CYCLE routes only (ASSUME IsCycle):  *)
 (* Intended = 0 for everyone, so "square" is absolute; the linear-route     *)
 (* variant is argued in the findings, not run.                              *)
+(*                                                                         *)
+(* THE RANKING SWITCH (13.66; A10's open finality-vs-proof question — the  *)
+(* twin of Model C's ClosureOutranksDouble, ClosedStep.tla).  Does an      *)
+(* agreed supersession outrank a later DOUBLE-SIGNATURE (fraud) proof — a  *)
+(* voter that signed both C and NC — or stay below it?  SupOutranksDouble  *)
+(* is a DEFAULT DEFINITION (TRUE), overridable per config (the Recovery    *)
+(* Nominator pattern), so every config that does not mention it keeps      *)
+(* today's rule: with the default, SupActive(e) = sup[e] and OldEdgeValue  *)
+(* is byte-identical to the pre-13.66 formula.  Under proof-wins (FALSE),  *)
+(* once a double signature exists anywhere (HasDoubleSig(AllHeld)), sup    *)
+(* stops zeroing the old chit: a late commit on a superseded edge          *)
+(* RE-ASSERTS its value — the fraud proof re-opens the agreement, the      *)
+(* ClosedFinalProofWins analogue.  The switch moves only the derived       *)
+(* VALUE layer: sup itself stays monotone (SupStable) and which edges get  *)
+(* superseded never changes.  Measured on the SecessionDouble carriers;    *)
+(* reported, not decided.                                                  *)
 (***************************************************************************)
 
 EXTENDS Recovery, Integers, Sequences, FiniteSets, TLC
@@ -292,10 +308,39 @@ SSpec == SInit /\ [][SNext]_varsS
 (* The value layer under secession.                                          *)
 --------------------------------------------------------------------------------
 
+(* THE RANKING SWITCH (13.66; see the header).  A default DEFINITION, not
+   a CONSTANT — the Recovery.tla Nominator pattern — so a config overrides
+   it with CONSTANT SupOutranksDouble <- ... and every config that does
+   not keeps today's rule: an agreed supersession is final, full stop. *)
+SupOutranksDouble == TRUE
+
+ASSUME SupOutranksDouble \in BOOLEAN
+
+(* The attributable double-signature (fraud) proof face: some voter signed
+   both C and NC (Settlement's Equiv — ClosedStep's HasDoubleSig twin). *)
+HasDoubleSig(H) == Equiv(H) # {}
+
+(* Whether e's supersession currently ZEROES the old chit.  Sup-wins
+   (default): always, once attached.  Proof-wins: only while no double-
+   signature proof exists anywhere — the fraud proof re-opens every
+   seceded edge's value at once.  HasDoubleSig(AllHeld) is monotone (faces
+   are never removed), so under proof-wins SupActive goes TRUE -> FALSE at
+   most once and a re-opened value stays re-opened; the sup FLAG itself
+   stays monotone (SupStable) under both rankings.
+   NOTE: the value layer is a god's-eye computation (BalS, like
+   Recovery.Bal), so the proof is read from AllHeld — global existence —
+   not from a per-node held set the way Model C's FlipAllowed reads it; a
+   per-node-view variant (each holder re-reads only the edges whose proof
+   has reached it) is untested. *)
+SupActive(e) == sup[e] /\ (SupOutranksDouble \/ ~HasDoubleSig(AllHeld))
+
 (* The OLD lift's chit still carries value on e: good (commit), not
-   reversed, not superseded.  ONE formula, so a chit that is both reversed
-   and superseded counts none ONCE (read-none-once by construction). *)
-OldEdgeValue(e) == edge[e] = "commit" /\ ~recov[e] /\ ~sup[e]
+   reversed, not superseded-and-active.  ONE formula, so a chit that is
+   both reversed and superseded counts none ONCE (read-none-once by
+   construction).  With the default SupOutranksDouble = TRUE, SupActive(e)
+   = sup[e] and this is exactly the pre-13.66
+   edge[e] = "commit" /\ ~recov[e] /\ ~sup[e]. *)
+OldEdgeValue(e) == edge[e] = "commit" /\ ~recov[e] /\ ~SupActive(e)
 
 (* The net value n takes from tally e: the old chit's unit while it
    stands, PLUS — complete branch, once the healing lift has committed —
@@ -443,6 +488,17 @@ SupStable  == [][\A e \in TallyEdges : sup[e] => sup'[e]]_varsS
 
 (* The healing lift's commit is final too (it is a lift commit). *)
 HealStable == [][heal => heal']_varsS
+
+(* The supersession's VALUE effect is stable: a seceded edge that reads
+   value-none keeps reading none (ClosedStep's ClosedStable, restated at
+   the value layer).  Expected to HOLD under sup-wins — sup and SupActive
+   are then the same monotone flag — and to be VIOLATED under proof-wins:
+   the double-signature proof re-opens a superseded committed edge, the
+   exact witness the ranking switch exists to surface (reported as the
+   measured behaviour, not a bug). *)
+SecessionValueStable ==
+    [][\A e \in InternalEdges :
+          (sup[e] /\ ~OldEdgeValue(e)) => ~(OldEdgeValue(e)')]_varsS
 
 --------------------------------------------------------------------------------
 (* Vacuity / reachability probes (deliberately FALSE "invariants", checked  *)
