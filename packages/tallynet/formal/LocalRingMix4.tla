@@ -120,6 +120,18 @@ ProbeNoRingStallL == ~(\E e \in TallyEdges : StalledL(e))
    witness. *)
 ProbeNoOvrCrossesWrapL == ~(ovr = "commit" /\ PerEdgeValueL({D, A}))
 
+(* ----- 13.675 formal-seal study selections (named only by the *Seal*
+   cfgs; no pre-existing cfg names any of these — definitions only, the
+   13.603 byte-identity argument verbatim).  RING GEOMETRY NOTES: on a
+   cycle Participants is EVERY node, so SealedL needs all four signatures
+   including the byzantine originator A (= payer = payee = sole voter),
+   which can only seal proof-backed via ByzSealProven — a vote-equivocating
+   A classifies commit under commitwins (its C face wins), so the guard is
+   satisfiable; the payee's ship gate SeenCompleteSealL(Payee) reads A, and
+   PayeeEdgeL is the wrap {D, A} (RIdx scores it at the flow's END). ----- *)
+FormalSealOnValue == TRUE
+NoReleaseValue == FALSE            \* base (i): no release at all
+
 (* Pin the ring shape: four tally edges including the wrap {D, A}. *)
 ASSUME TallyEdges = {{A, B}, {B, C}, {C, D}, {D, A}}
 

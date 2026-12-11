@@ -3445,4 +3445,31 @@ ProbeNoSealWinsL ==
 ProbeNoProofWinsSealL ==
     ~(SealedL /\ \E e \in TallyEdges : recov[e] /\ ~PerEdgeValueL(e))
 
+(* ----- 13.675 seal RUNS statements — DEFINITIONS ONLY (no action or
+   constant; the byte-identity comparator re-runs are the check).  Named
+   only by the 13.675 *Seal* study cfgs. ----- *)
+
+(* BASE (ii) — the release armed beside the seal: can a complete seal
+   coexist with a released (stranded) tally on its route?  SignSeal's
+   guard is "holds the full commit proof" ONLY (the documented decision at
+   the action — it does NOT exclude a node that released earlier), so a
+   receiver that released at its deadline can later receive the proof and
+   still seal.  EXPECTED therefore VIOLATED on the base-(ii) witness cfg
+   (the violation is the measurement): the ship gate alone does not
+   exclude stranded value below it.  Checked as a HOLDS invariant nowhere
+   — base (i) carriers have no release to exclude. *)
+SealExcludesReleaseL == SealedL => \A e \in TallyEdges : ~HasReleaseL(e)
+
+(* THE SEAL vs THE CONFIRMATION as ship signals (the 13.64 HEADLINE-2
+   contrast): a state where the payee HOLDS the payer's confirmation — it
+   would ship under the L2b gate — while a release sits on the route (the
+   exact seed of the 13.64 unwind wave; the wave itself is excluded beside
+   the seal by ASSUME) and the payee does NOT hold the complete seal: the
+   seal gate withholds the ship exactly where the confirmation fired.
+   Deliberately FALSE on its witness cfg (base (ii) + L2b, 4 parties). *)
+ProbeNoSealConfGapL ==
+    ~(/\ SeenConfL(Payee)
+      /\ ~SeenCompleteSealL(Payee)
+      /\ \E e \in TallyEdges : HasReleaseL(e))
+
 ================================================================================

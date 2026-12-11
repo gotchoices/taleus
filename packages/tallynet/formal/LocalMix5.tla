@@ -55,6 +55,13 @@ SelfHealOnValue   == TRUE
 OverrideAnyOneValue == "any-one"
 NoByzValue == {}
 
+(* ----- 13.675 formal-seal study selections (named only by the *Seal*
+   cfgs; no pre-existing cfg names any of these — definitions only, the
+   13.603 byte-identity argument verbatim).  Simulation-only carriers by
+   design (the 13.652 precedent at this size). ----- *)
+FormalSealOnValue == TRUE
+NoReleaseValue == FALSE            \* base (i): no release at all
+
 (* Pin the linear-route shape: four tally edges, closing link <<E, A>> is
    message-only. *)
 ASSUME TallyEdges = {{A, B}, {B, C}, {C, D}, {D, E}}

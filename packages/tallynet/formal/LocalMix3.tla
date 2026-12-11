@@ -448,6 +448,53 @@ FormalSealOnValue == TRUE
    reverse proof stays final above the seal). *)
 SealBeatsProofOnValue == TRUE
 
+(* ----- 13.675 seal RUNS selections and statements (each named only by
+   the 13.675 *Seal* cfgs; no pre-existing cfg names any of these, so
+   every earlier config's state space is untouched — definitions only,
+   the 13.603 byte-identity argument verbatim). ----- *)
+
+(* THE NEVER-SEALS LASSO (the 13.652 never-acts discipline, seal edition).
+   SealMachineNextL is every LNext disjunct EXCEPT the faults (CrashL;
+   DropL is dead with AllowLoss off) — the seal alone has NO human action,
+   so this is the machines, period.  The lasso cfg is base (i)
+   (ReleaseEnabled <- NoReleaseValue) with the 13.652 lasso shrink
+   (AllowVoteEquiv <- LassoVoteEquivValue, RecoveryEnabled <-
+   LassoRecoveryValue — pure space multipliers with no seal arm), so the
+   release / stall / recovery / confirmation actions are all structurally
+   dead and the next relation closes over exactly these disjuncts.
+   LIVENESS DISCIPLINE (LiveResolve.tla): model-checking mode only, NO
+   constraint; the liveness search cannot checkpoint-chain. *)
+SealMachineNextL ==
+    \/ \E p \in Participants : PromiseL(p)
+    \/ \E v \in Voters : VoteL(v) \/ DeadlineVoteL(v)
+    \/ \E n \in Nodes :
+           PushL(n) \/ FinalizeL(n) \/ RefinalizeL(n) \/ RefinalizeVoidL(n)
+           \/ SignSeal(n) \/ PushSealL(n)
+    \/ DeliverL \/ DeliverSealL \/ TickL
+
+(* The crash is ALLOWED (a choice, never forced — fairness stays on the
+   machines; the HSNoHumanCrashSpecL shape verbatim), so a participant can
+   go dark forever at any point. *)
+SealNoHumanCrashSpecL ==
+    LInit /\ [][SealMachineNextL \/ (\E n \in Nodes : CrashL(n))]_varsL
+          /\ WF_varsL(SealMachineNextL)
+
+(* THE LIVENESS CLAIM: once the record commits everywhere, the seal
+   eventually completes and stays complete.  CONDITIONED on the committed
+   record — a deliberate deviation from the bare <>[]SealedL sketch
+   (documented in findings/seal-phase.md): the bare form is violated by an
+   honest VOID (no commit proof ever exists, so no seal can form), which
+   is lift failure, not a seal pathology.  EXPECTED: VIOLATED on the
+   dark-party cfg (Crashed <- CrashedRelayValue): B crashes after
+   promising, A can still finalize {A,B} and C ratifies {B,C}, so the
+   record commits everywhere while B can never sign — every fair
+   machines-only behaviour leaves the seal incomplete FOREVER.  The lift
+   waits, holding committed-but-unsealed chits (value committed, nothing
+   final, not shippable) — the lasso the 13.68 escalation ladder's human
+   rungs answer; no rung is modelled or witnessed here. *)
+SealsCompleteL ==
+    <>[]((\A e \in TallyEdges : edge[e] = "commit") => SealedL)
+
 (* Pin the linear-route shape: two tally edges, closing link <<C, A>> is
    message-only. *)
 ASSUME TallyEdges = {{A, B}, {B, C}}

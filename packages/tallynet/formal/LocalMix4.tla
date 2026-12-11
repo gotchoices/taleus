@@ -144,6 +144,28 @@ ProbeNoVoidHealsSplitL ==
 ProbeNoLatentQuorumL ==
     ~(ovr = "none" /\ \E o \in OvrOutcomes : OvrQuorumOnL(o, ovrby[o]))
 
+(* ----- 13.67/13.675 formal-seal study selections (each named only by the
+   *Seal* cfgs of the seal tickets; no pre-existing cfg names any of
+   these, so every earlier config's state space is untouched — definitions
+   only, the 13.603 byte-identity argument verbatim). ----- *)
+
+(* The master switch, ARMED (Local.tla default FALSE): after the payee's
+   commit vote each participant signs a seal — "I hold the full commit
+   proof" — and the complete seal is the lift's finality fact and the
+   payee's ship signal.  Base (i) carriers pair it with ReleaseEnabled <-
+   NoReleaseValue (no release at all: the lift waits); the base-(ii) legs
+   keep ReleaseEnabled <- ReleaseEnabledValue (the release as written —
+   the seal-vs-release coexistence measurement). *)
+FormalSealOnValue == TRUE
+
+(* The fork's seal-wins face (Local.tla default FALSE = a double-signature
+   reverse proof stays final above the seal). *)
+SealBeatsProofOnValue == TRUE
+
+(* Base (i): no release at all (the LocalMix3 13.606 selection, new on
+   this module — no pre-existing cfg names it). *)
+NoReleaseValue == FALSE
+
 (* Pin the linear-route shape: three tally edges, closing link <<D, A>> is
    message-only. *)
 ASSUME TallyEdges = {{A, B}, {B, C}, {C, D}}
