@@ -812,3 +812,101 @@ equally unreachable. Argued, not re-built (as 13.633 argued the linear/multi-arc
 **Reported, not decided.** The weak guard is expressible-but-power-equivalent; the strong guard is not
 expressible. Either way the premature-secession cost is the same bounded ±1 at the two ends, because nothing
 the arc can check distinguishes slow from dead.
+
+<!-- gap 3 (tallynet-formal-secession-heal) below — final gap of the 13.66 set. -->
+
+**Gap 3: the healing lift as a lift of its own — stall, no-route, and the race with the original.** 13.633's
+complete branch modelled the whole repair lift as one atomic, always-successful step (`CompleteHeal`), so the
+repair lift's own failure modes — it stalls, it finds no route, it finishes out of step with the original —
+stayed unexamined. This gap gives the heal a result of its own and races it against the original lift's
+boundary outcome. The model: `SecessionHeal.tla` over `SecessionVoid`'s exact N=5 carrier (ring A-B-C-D-E,
+deadbeat D the honest sole voter, innocent arc `<<E, A, B, C>>`, void branch, recovery off, gap 1's ranking
+switch at its default), with the heal layered ON the seceded arc — secede first, then run the separate repair
+lift, the backlog's reading.
+
+**The abstraction, stated (the plan ticket's "two-lift abstraction", not a full second lift).** The heal is a
+lift with a **payee-decides** result (the sole-voter design of [payee-decides](payee-decides.md)): its payee
+is its only decider, so the heal can **commit** or **not commit** — a sole decider cannot leave two honest arc
+members disagreeing about the heal's outcome, so **"the heal splits" has no reachable state** (structurally
+excluded by the abstraction, not disproved; a heal run under a *voting* rule set could split — the backlog does
+not pin the heal's rule set, out of scope). The outcome is one god's-eye tristate `healState`
+(pending/committed/stuck): `HealCommit` = the committed-heal value of 13.633 (every internal edge superseded
+**in the same step** — the "superseded by lift X" co-signature is part of the repair lift's content — plus the
+new-lift unit on each internal edge and one unit WinnerEnd→LoserEnd on the abstract repair leg); `HealStuck` =
+the payee never decides / no route is found, **collapsed** (under payee-decides they are the same: the repair
+leg never commits), moving **no value** and touching nothing but `healState`; "stuck" is absorbing (a heal
+whose payee would decide later is the run that stays pending longer — the C9 not-yet/never identity, applied
+to the heal). The commit is **atomic, not per-edge**: a per-edge wave (a `HealReached` gate mirroring
+`Recovery.WaveReached`) would let the heal stall partway; that partial state is **argued** from the
+recovery-wave transient instead of searched — mid-wave an arc member holds the new-lift unit on one incident
+internal edge and not the other, a ±1 transient with the same one-unit floor as the recovery wave's
+(`UnitRangeS`'s −1) and the same self-curable shape (the unpaid leg is the member's own edge).
+
+**The race matrix** — (heal outcome) × (original lift's boundary outcome), balances per cell, checked by
+`HealMatrixPin` + `UnitRangeH` + `RemoteSquareH` over the whole search:
+
+| | original voids clean / never commits outside | original commits late (both boundary edges) | original partial boundary |
+|---|---|---|---|
+| **heal committed** | **everyone square** — the repair circuit closes on itself; no phantom imbalance (the no-double-spend probe, witnessed reachable) | **C = −1, E = +1**, all else 0 — identical to `SecessionComplete`'s `BalancePinN5C`: the residue is driven by the *original*, not the heal (the heal's leg cancels against the internal edges' new-lift value); witnessed reachable | ±1 between the deadbeat and the single settled end; unit-bounded and contained (`UnitRangeH`, `RemoteSquareH`); not cell-pinned |
+| **heal stuck** | **everyone square** (nothing moved anywhere; stuck∧landed witnessed reachable) | **the same C = −1, E = +1, unrepaired** — the gap-3 headline, see below | same bound |
+| **heal pending** (transient) | everyone square | C = −1, E = +1 — the void-branch residue, where a real system spends time while the repair lift is in flight | same bound |
+
+**The headline: a failed heal is no worse than the void branch — literally, by construction.** `HealStuck`
+changes only `healState`, and the heal-aware balance `BalH` is *definitionally identical* to the void-branch
+balance `BalS` in every non-committed heal state (the heal arm and the repair leg both read
+`healState = "committed"`). So the stuck and pending rows of the matrix ARE the 13.633 void-branch results —
+the ends keep the contained, equal-and-opposite one-unit boundary residue they already owed each other (the
+backlog's "responsible to each other"), nobody exceeds ±1, and no remote party moves off square. The old
+(void-layer) invariant set was checked alongside the new one on the full search and held.
+
+**The stacking hazard is structurally closed, and verified.** The real danger was the committed heal and a
+late original commit both moving value on one edge (an end at ±2), or a committed heal over a clean original
+minting a phantom ±1. Neither is reachable: `HealCommit` supersedes every internal edge in its own step
+(`HealCommitSupersedes`, held), so no edge ever carries the old chit's unit and the new lift's unit at once —
+and `UnitRangeH` (every balance in −1..1, every reachable state) plus `SecededArcSquareH` held over the full
+search. The no-double-spend probe (`scratch-SecessionHealCleanOverpay`) reaches committed-over-clean with
+`UnitRangeH` and `SecededArcSquareH` checked alongside: the probe trips, the squareness invariants do not.
+
+**The cross-lift reference vocabulary is confirmed needed** (reported here, NOT edited into
+`docs/lift-rules.md`): the heal lift must name the original lift and its winner/loser to target the residue —
+in the model that reference is implicit in the `Arc`/`WinnerEnd`/`LoserEnd` constants the two layers share,
+which is exactly the vocabulary the rule-set language lacks (A10's NEW mark, now exercised rather than only
+flagged). Whether a repair **route can usually be found** is the simulator's question, not TLC's: here "no
+route" *is* `HealStuck`, and its likelihood is explicitly out of scope (it lives in `tallysim`).
+
+**Search strength, per config** (bounded BFS + simulation — no complete search on this carrier; no
+byte-identity gate needed: `SecessionHeal.tla` is a new companion module and `Secession.tla`/
+`SecessionVoid`/`SecessionComplete` are untouched):
+
+- The main `SecessionHeal` cfg (full holding set: the heal-aware balance/matrix invariants, the inherited
+  void-layer set, structural + `HealNeedsUnanimity`/`HealCommitSupersedes`, and the four action properties
+  including `HealOutcomeStable`): clean checkpointed BFS through depth 13 (54.7 M gen / 13.7 M distinct,
+  queue 9.6 M — **exhaustive deferred**, checkpoint kept at `/var/tmp/tlc/sech/26-12-11-08-10-54.038` for
+  `-recover`) + clean simulation (depth 60, 137.2 k traces / 13.8 M states). **No violation.**
+- Witnesses found by simulation: stuck-after-landed (`scratch-SecessionHealStuck`, 21 traces, < 1 s,
+  40-state trace — D silent throughout); committed-over-clean (`scratch-SecessionHealCleanOverpay`, 16
+  traces, < 1 s, 31-state trace, squareness checked alongside); committed × late commit
+  (`scratch-SecessionHealLateSettle`, 682.4 k traces, 53-state trace: `healState = "committed"`, both
+  boundaries commit, all internal edges superseded).
+- **Two witnesses open — not witnessed directly** (the deep-and-narrow late-settle tail, as gap 2's
+  `WhimCost` precedent): stuck × late commit (`scratch-SecessionHealStuckLateCommit`, 0 in ~1.67 M traces
+  over depth-60 and depth-70 legs) and pending × late commit (`scratch-SecessionHealPendingLateSettle`, 0 in
+  ~0.83 M traces) — once the secede set lands, random simulation usually fires one of the two *absorbing*
+  heal actions before the boundary tail completes, so the stay-pending/stuck-then-settle paths are much rarer
+  here than `SecessionVoid`'s own 209 k-trace `LateSettle`. Reachability is established **compositionally**:
+  every `SecessionVoid` action is a `SecessionHeal` action that leaves `healState` untouched, so
+  `SecessionVoid`'s *witnessed* `LateSettle` trace is verbatim a `SecessionHeal` behavior ending in the
+  pending × late cell; inserting one `HealStuck` step at the first point where an arc member holds the full
+  secede set (such a point exists in that trace — its first `AttachSupersede`'s actor qualifies, and no later
+  action reads `healState`) yields the stuck × late cell. The cells' balances rest on the `BalH = BalS`
+  identity for non-committed states plus 13.633's non-vacuously-checked void pin, not on a single trace;
+  whether the depth-13 BFS reaches them in-search is undetermined. A longer simulation or a guided search is
+  a cheap follow-up if direct traces are wanted.
+
+**Reported, not decided.** The heal's own failure adds **no new harm class**: every cell of the matrix is
+unit-bounded, contained, and driven by the *original* lift's boundary outcome — the heal either squares the
+arc (committed) or leaves exactly the void-branch state (stuck/pending). What a failed heal costs is the
+*unrepaired* residue the ends already owed each other, i.e. the heal's value is in what it fixes, not in what
+its failure risks. The open questions this leaves are the cross-lift reference (vocabulary) and route
+likelihood (simulator), both named above; the heal-under-a-voting-rule-set split case is noted as out of
+scope, not disproved.
