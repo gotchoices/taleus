@@ -3017,6 +3017,13 @@ AllDealtHSL == \A e \in TallyEdges : edge[e] = "commit" \/ StalledL(e)
    resolution.  On the -model carriers recov never moved (RecovInertL
    green), so this conjunct is vacuously TRUE there — no -model verdict
    changes. *)
+(* NOTE (13.652 review): this exclusion (verbatim from RecoveredEvenA) also
+   makes the law vacuous in a STUCK wave — equivs produced but a holder
+   crashed before attaching recov on every ReversibleEdge, so the antecedent
+   never recloses.  A crashed holder is itself unprotected regardless
+   (n \notin down), and the 7-min byz-payee cut + depth-60 sim found no
+   live-honest-short stuck-wave rest; if a carrier ever makes one reachable,
+   this law will not catch it — add a stuck-wave containment law then. *)
 NoHonestShortStallRestA ==
     (/\ AllDealtHSL
      /\ ProducedEquivs # {} => \A e \in ReversibleEdges : recov[e]
