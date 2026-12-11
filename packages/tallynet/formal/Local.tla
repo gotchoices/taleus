@@ -496,6 +496,75 @@ ReleaseTriggeredReversal == FALSE
 ASSUME ~(ReleaseTriggeredReversal /\ LateRanking = "repair")
 ASSUME ~(ReleaseTriggeredReversal /\ CarriedRelease)
 
+(* 13.651 HUMAN-STALL switches (same overridable-definition precedent; the
+   defaults keep every pre-existing config byte-identical — the LocalDirectOff
+   and scratch-LocalMix3NoRelFinal complete re-runs are the regression, and
+   StallInertL is the off-mode pin on those legs).
+
+   HumanStall is the MASTER: at a tally's per-position deadline
+   (ReleaseTimeL, reused), instead of the receiver signing a one-sided
+   release, BOTH partners co-sign a `stall` — a TWO-SIGNED fact (vocabulary
+   0's facts are single-signer; the same gap the two-signed reverse hit in
+   13.64).  A stall SUSPENDS the lift on that tally (it moves no value) and
+   raises an alarm to a person; it does not decide the lift.  Arming it
+   DISABLES SignRelease (the ~HumanStall gate there): the stall is the
+   replacement for the release, not an addition.
+
+   SelfHeal: a stalled tally may still settle itself before any person
+   acts — a commit ratification on the shared record settles it COMMITTED
+   (value moves), the payee's void settles it VOID (none).  Off, a stalled
+   tally is locked until an override.
+
+   OverrideClass: who may sign an OVERRIDE — a fact signed with a distinct
+   HIGH key class (a separate key per party, which the routine-key
+   adversary does not hold) naming an outcome ("commit" | "void") that
+   outranks the automatic rank on the stalled lift.  The person's act is
+   UNTIMED: enabled from the stall onward, forever — or never, which is
+   the liveness point.  "none" = no override can ever be signed (measures
+   self-heal alone); "any-one" = a single high-key signer decides;
+   "payer-payee" = Payer and Payee must co-sign the same outcome;
+   "stalled-partners" = the two partners of a stalled tally must.
+   The rank: override › commit-proof / payee-void › stall.
+
+   OverrideBeatsProof: does an override outrank a double-signature reverse
+   proof (recov), or sit below it.  FALSE = the proof is final above the
+   override (the A21 shape keeps its top rank); TRUE = the override is the
+   absolute top.
+
+   VoidOverrideMode: how a VOID override zeroes the lift — "direct" (the
+   override alone reads none on every tally) or "wave" (the 13.64 recovery
+   machinery: holders of the seen override reverse tallies via recov, and
+   value zeroes as the wave runs).
+
+   HighCompromised: the parties whose HIGH key the adversary holds
+   (ByzOverride).  An overridable definition rather than a CONSTANT so
+   every pre-existing cfg stays untouched (the switch precedent); a
+   carrier overrides it like any switch.  The ordinary Byzantine set
+   models ROUTINE-key adversaries: they sign promise/vote/release faces
+   (the existing Byz* actions) but, unless also in HighCompromised,
+   cannot sign an override and cannot complete a two-signed stall alone
+   (KeySeparationL — by construction: SignStall is honest-only here, and
+   no action writes the partner's stall half). *)
+HumanStall         == FALSE   \* master: arm SignStall + the override layer, disable SignRelease
+SelfHeal           == FALSE   \* a stalled tally may still settle from the record
+OverrideClass      == "none"  \* \in {"none", "payer-payee", "stalled-partners", "any-one"}
+OverrideBeatsProof == FALSE   \* override vs double-signature reverse proof
+VoidOverrideMode   == "direct" \* \in {"direct", "wave"}
+HighCompromised    == {}      \* parties whose HIGH key is stolen (ByzOverride)
+
+ASSUME OverrideClass \in {"none", "payer-payee", "stalled-partners", "any-one"}
+ASSUME VoidOverrideMode \in {"direct", "wave"}
+ASSUME HighCompromised \subseteq Nodes
+(* The stall is the FINAL-ranking cure: pairing it with repair's reassert
+   is an undecided cross-rank (the 13.64 exclusion, verbatim), and so are
+   the carried release's reverse arm, the L2a confirmation reassert, and
+   the 13.64 release-triggered wave (no release can exist under the stall,
+   and the recov-triggered cascade is an unstudied pairing). *)
+ASSUME HumanStall => LateRanking = "final"
+ASSUME ~(HumanStall /\ CarriedRelease)
+ASSUME ~(HumanStall /\ ConfirmRace = "L2a")
+ASSUME ~(HumanStall /\ ReleaseTriggeredReversal)
+
 VARIABLES
     rel,    \* [TallyEdges -> Seq([kind: {"orig","release","reassert"},
             \*                     by: Nodes])], append-only.  The shared
@@ -516,20 +585,46 @@ VARIABLES
     lift2,  \* [TallyEdges -> {"none","pending","commit"}]: the abstract
             \* second lift reusing freed capacity (SilenceOverlift.tla's
             \* lift2 adapted; frozen all-"none" with AllowLift2L off).
-    msgs    \* SUBSET [to: Nodes, sigs: SUBSET Signature, born:
+    msgs,   \* SUBSET [to: Nodes, sigs: SUBSET Signature, born:
             \* 0..TimeLimit]: the delivery-bound stamp layer — net's live
             \* content with each message's birth tick (13.48971; frozen {}
             \* with DelayBound off).  Two in-flight duplicates sharing
             \* [to, sigs] are distinct entries by born, or coincide —
             \* either way each is delivered within its own bound.  See
             \* header DELIVERY BOUND.
+    stall,  \* [TallyEdges -> SUBSET Nodes]: who co-signed a stall half on
+            \* e (13.651; append-only, frozen all-{} with HumanStall off).
+            \* BOTH partners signed = StalledL(e); a half-stall suspends
+            \* nothing (HalfStallInertL).
+    ovrby,  \* [OvrOutcomes -> SUBSET Nodes]: who signed an override face
+            \* for each outcome with a HIGH key (13.651; append-only — the
+            \* per-outcome signer-set encoding, so a partial or MISMATCHED
+            \* set never decides).  Frozen all-{} off.
+    ovr,    \* {"none","commit","void"}: the DECIDED lift-level override —
+            \* set once, by the first signature completing a quorum
+            \* (OvrQuorumOnL per OverrideClass); monotone from then on
+            \* (later signatures accumulate in ovrby, never re-decide).
+            \* Frozen "none" off.
+    oheld,  \* [Nodes -> BOOLEAN]: the decided override has been DELIVERED
+            \* to this node (13.651; the SeenConfL discipline — a signer
+            \* of the deciding outcome holds it from the signing instant,
+            \* everyone else only after delivery).  Frozen all-FALSE off.
+    onet    \* SUBSET Nodes: in-flight override messages — one fact once
+            \* decided, so a message is just its destination (the cnet
+            \* shape).  Frozen {} off.
 
 varsL == <<held, decision, net, now, down, edge, recov, rel, rheld, rnet,
-           conf, cheld, cnet, lift2, msgs>>
+           conf, cheld, cnet, lift2, msgs, stall, ovrby, ovr, oheld, onet>>
 
 (* The L2 variable block, pinned as one tuple by every action that does
    not touch it (the add-a-variable trap, third round). *)
 varsC == <<conf, cheld, cnet, lift2>>
+
+(* The 13.651 human-stall variable block, pinned as one tuple by every
+   action that does not touch it (the add-a-variable trap, fifth round;
+   the off-mode pin is StallInertL, checked on the byte-identity
+   regression legs). *)
+varsH == <<stall, ovrby, ovr, oheld, onet>>
 
 ChitL == [kind: {"orig", "release", "reassert"}, by: Nodes]
 
