@@ -801,9 +801,9 @@ two separate. The vocabulary a real guard would need, reported here (NOT added t
   finalize) uses ONLY guard-independent actions — `SignBT`/`SignSecedeG` are the only actions the guard
   touches, and the tail uses neither — so it is exactly `SecessionVoid`'s **witnessed** `LateSettle`. The
   quiescent balances (C = −1, E = +1) are the `BalancePinN5` pin, held non-vacuously only once that state is
-  reached; within the depth-14 BFS it is reached vacuously-or-not is undetermined, so this pin's guard-on
-  non-vacuity rests on the composition, not a single trace. A longer simulation or a guided search is a cheap
-  follow-up if a direct trace is wanted.
+  reached; whether the depth-14 BFS actually reaches that state (and so checks the pin non-vacuously within the
+  search) is undetermined, so this pin's guard-on non-vacuity rests on the composition, not on a single trace.
+  A longer simulation or a guided search is a cheap follow-up if a direct trace is wanted.
 
 **The guard's verdict does not depend on topology.** The expressibility result is structural: the stuck party
 is unreachable on any route, so on a linear route or with several arcs the two-partner boundary timeout is
