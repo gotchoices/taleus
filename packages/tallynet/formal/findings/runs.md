@@ -504,6 +504,38 @@ carriers only; every byzantine-carrier verdict is unchanged from the R-final stu
 | `scratch-LocalMixTimelyRepairCarry` | Step 3: timely R-repair, design switches only (no `PayeeNeverReleases`) | **fails — window still open**: `NoReassertL` violated by the payee self-release (the design switches do not touch it) | witness found (BFS, 15-state trace, depth 15, ~1.5 min) |  |
 | `scratch-LocalMixTimelyRepairPayee` | Step 3: all three switches (`PayeeNeverReleases` on) | holds — `NoReassertL` / `ProbeNoStrandL` / `FallbackContainmentA` / `NeverStuckShortRestA`; the payee self-release is the whole window | bounded (depth 17, 21.4 M / 6.47 M, past the depth-15 13.606 violation) + simulation (38.1 k traces / 4.89 M states) |  |
 
+## [partition-unwind](partition-unwind.md) — release-triggered reversal (13.64)
+
+The leading mix, R-final, three 13.6335 switches on, plus `ReleaseTriggeredReversal` (and where stated the L2b
+confirmation as an information-only ship gate). Bounded generated/distinct counts are time-cut snapshots with
+run-to-run variance under `-workers 4`; verdicts and counterexample depths are exact.
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `LocalDirectOff` (re-run) | Switch-off byte identity, leg 1 | holds — exactly 6,099,717 / 893,658 / depth 30 | complete (~50 s) | [local-lift](local-lift.md) |
+| `scratch-LocalMix3NoRelFinal` (re-run ×2: after the model edits, and again as the carrier-runs integrity check) | Switch-off byte identity, leg 2 (mix module, recovery armed) | holds — exactly 45,566,435 / 4,977,717 / depth 33, both runs | complete (~4.5 min each) |  |
+| `LocalMix3HonestUnwind` | Honest 3-party, unwind armed: full holding set incl. `UnwindContainmentA`, `ProbeValueAllNoneA` (all-or-none), `NeverStuckShortUnwindRestA` (self-fix), the payer-side pins, `FinalValueStableL` | holds | **complete** (15,203,541 distinct, depth 35; 5 × 9-min checkpointed chunks, ~43 min) |  |
+| `scratch-LocalMix3HonestUnwindConf` | Same + the L2b conf layer: ship gate (`ConfShieldsPayeeEdgeL`, `ProbeNoShipReversalL`), `ConfirmIsNotGlobalProof` POSITIVE at 3, full conf safety set | holds | **complete** (11,503,613 distinct, depth 35; 2 chunks, ~16 min) |  |
+| `scratch-LocalMix3UnwindWave` | The pure release-triggered chain reaches the payee's receive, no double-vote proof anywhere (spiteful-relay witness) | fails — expected (witness, depth 7) | witness found (BFS, 1 s) |  |
+| `scratch-LocalMix3UnwindRevPending` | Reversing a still-pending tally is legal and value-inert | fails — expected (witness, depth 8) | witness found (BFS, 1 s) |  |
+| `scratch-LocalMix3UnwindCommitOnRev` | A late commit on a reversed tally stays value-dead | fails — expected (witness, depth 14) | witness found (BFS, 6 s) |  |
+| `scratch-LocalMix3UnwindFbContain` | `FallbackContainmentA` fires on the pre-wave transient (its `RecovQuietA` conditioner cannot survive the cure) — the reclassification record | fails — expected (witness, depth 13) | witness found (BFS, 4 s) |  |
+| `scratch-LocalMix3UnwindRevOnReleased` | A reverse and a release share one tally with BOTH waves armed — value reads none once (`UnitRangeA` / `OneUnitFloorL` alongside) | fails — expected (witness, depth 8) | witness found (BFS, 393 k gen / 125 k distinct, 5 s) |  |
+| `scratch-LocalMix3UnwindConfLost` | The payer signs the confirmation and crashes before any push — payee locked forever, nobody short (liveness row) | fails — expected (witness, depth 13) | witness found (BFS, 324 k / 95 k, 4 s) |  |
+| `scratch-LocalMix3UnwindShipOwnCommit` | Variant (c): ship on the payee's OWN commit — breaks already at 3 parties (contrast the conf gate's complete green) | fails — expected (witness, depth 14) | witness found (BFS, 563 k / 148 k, 5 s) |  |
+| `scratch-LocalMix3UnwindOverliftRaw` | Raw reservation metric: the 13.606 accounting artifact reachable with NO cheat (wave-reversed promised tally, lift2 reuse, late commit re-lands a value-dead orig) | fails — expected (witness, depth 15) | witness found (BFS, 1.75 M / 430 k, 14 s) |  |
+| `scratch-LocalMix3UnwindOverliftVal` | Value overlift zero under R-final + unwind: `ProbeNoOverliftRecovL` + `OverliftCeilingL`, lift2 armed | holds as far as searched | bounded (11.15 M distinct, depth 21) + simulation (14.27 M states / 415.5 k traces) |  |
+| `LocalMix4HonestUnwind` | 4-party honest frontier, unwind + conf both armed, full holding set incl. `SettledNoHonestShortL`, `VoidEndEvenL` | holds as far as searched | bounded (2 × 9 min: 9.78 M distinct, depth 17, queue 6.02 M) + simulation (4.02 M states / 42.2 k traces) |  |
+| `scratch-LocalMix4UnwindValueMoves` | **HEADLINE: the mid-route-release hole** — payer paid, neighbour keeps the unit, sale dead (`ProbeValueAllNoneA`; held complete at 3) | **fails — expected** | witness found (simulation, trace depth 27, 2 s; BFS cut depth 17 / 13.29 M without reaching it) |  |
+| `scratch-LocalMix4UnwindShipLoss` | **HEADLINE: shipped on the confirmation, then unwound** (`ProbeNoShipReversalL`; held complete at 3) | **fails — expected** | witness found (simulation, trace depth 36, 3 s) |  |
+| `scratch-LocalMix4UnwindConfNotProof` | `ConfirmIsNotGlobalProof` — positive at 3, violated at 4: what the confirmation buys | fails — expected | witness found (simulation, trace depth 44, 3 s; BFS cut depth 17 / 13.2 M) |  |
+| `LocalMix3Unwind` | Byzantine 3-party, BOTH waves live: `NeverStuckShortUnwindRestA` (13.603's byzantine rest-short self-fixable), payer-side pins, `RecoveredEvenA` | holds as far as searched | bounded (2 × 9 min: 14.70 M distinct, depth 14) + simulation (4.33 M states / 44.8 k traces) |  |
+| `LocalMix3SilentUnwind` | Dark relay: the wave never stalls past a dark giver; only the dark party itself can end short | holds as far as searched | bounded (5.21 M distinct, depth 20) + simulation (5.66 M states / 237.8 k traces) |  |
+| `scratch-LocalMixTimelyUnwind` | Kept duties over `TSpecU`: whole holding set incl. one-step `NeverStuckShortMixA` POSITIVE and the ship gate; 5 stability PROPERTIES (safety-checked, no fairness) | holds as far as searched | bounded (4.72 M distinct, depth 17) + simulation (3.00 M states / 24.0 k traces) |  |
+| `scratch-LocalMixTimelyUnwindWave` | The wave is NOT structurally dead in duty space (`RecovInertL`; finding 5) — fires over void/released tallies, value-dead | fails — expected (witness, depth 12) | witness found (BFS, 1.56 M / 512 k, 19 s) |  |
+| `LocalRingMix4Unwind` | 4-ring, byzantine originator: wrap edge changes no trigger geometry; `UnwindContainmentA` + `RecoveredEvenA` + the payer-side pin | holds as far as searched | bounded (2 × 9 min: 9.17 M distinct, depth 13) + simulation (2.43 M states / 13.5 k traces) |  |
+| `scratch-LocalRingMix4UnwindWrap` | The wave crosses the wrap edge with no double-vote proof (`ProbeNoWaveCrossesWrapL`) | fails — expected (witness, depth 5) | witness found (BFS, 1 s) |  |
+
 ## [untested-ideas](untested-ideas.md) — Model B, sequential signing (13.631)
 
 | Config | Checks | Result | Search | Also used in |
