@@ -2971,6 +2971,19 @@ StalledMovesNoneL ==
    is decided, the recorded signer set really satisfies the armed class's
    quorum, and (for a commit override, or a direct void) every tally not
    shielded by a superior recov proof reads exactly the override's face. *)
+(* NOTE: this states only "decided => quorum satisfied", not the converse
+   ("quorum satisfied => decided").  ovr is decided only inside a signing
+   step (SignOverride/ByzOverride).  At 3 parties the two never diverge —
+   under "stalled-partners" a signer must already be a partner of a stalled
+   tally, so the edge whose pair completes a quorum is itself already
+   stalled and the 2nd signature decides it in that step (hand-argued,
+   confirmed in review).  On routes >= 4 a "stalled-partners" quorum can
+   instead become satisfied by a LATER stall completing around
+   already-accumulated signatures, with no signing step left to decide ovr
+   — then value does not follow the latent quorum.  Re-derive, and expect
+   to decide ovr on stall completion (or restate this invariant), before
+   trusting OverrideDecidesL on the LocalMix4+ carriers (runs ticket
+   13.652). *)
 OverrideDecidesL ==
     ovr # "none" =>
         /\ OvrQuorumOnL(ovr, ovrby[ovr])
