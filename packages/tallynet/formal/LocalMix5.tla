@@ -59,8 +59,13 @@ NoByzValue == {}
    message-only. *)
 ASSUME TallyEdges = {{A, B}, {B, C}, {C, D}, {D, E}}
 
-(* Containment geometry (documentation pins; derived from Byzantine). *)
-ASSUME ByzNbhd    = {D, E}
-ASSUME RemoteEdges = {{A, B}, {B, C}}
+(* Containment geometry (documentation pins; derived from Byzantine — the
+   IF arm preserves the exact prior truth for the pre-existing selection
+   {E}; the honest 13.652 stall carrier selects {} and every edge is
+   remote). *)
+ASSUME ByzNbhd    = (IF Byzantine = {} THEN {} ELSE {D, E})
+ASSUME RemoteEdges = (IF Byzantine = {}
+                      THEN {{A, B}, {B, C}, {C, D}, {D, E}}
+                      ELSE {{A, B}, {B, C}})
 
 ================================================================================

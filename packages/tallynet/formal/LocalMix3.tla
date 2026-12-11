@@ -404,6 +404,34 @@ StallsResolveL ==
     <>[](\A e \in TallyEdges :
             StalledL(e) => (ovr # "none" \/ (SelfHeal /\ edge[e] # "pending")))
 
+(* 13.652 lasso-leg shrink (named only by the two LocalMix3StallLasso*
+   cfgs).  The full-carrier HSLiveSpecL legs do not close inside an
+   agent-runnable slot: every non-stutter action here is monotone (clock,
+   messages, append-only records), so the ONLY lassos are stutter cycles at
+   machine-quiescent states at maximal depth — and TLC's liveness search
+   cannot checkpoint-chain.  The never-acts question is about HONEST
+   machinery, so the lasso legs turn off the two pure space multipliers
+   (the voter's double signature and the double-sign recovery licence —
+   neither adds a resolution arm to StallRankValueL's stall branch) and
+   close the next relation over the machines alone: people never act AT
+   ALL.  A violation of StallsResolveL under these specs is the exact
+   "live iff a person acts" statement — every fair machines-only behavior
+   leaves a stalled tally undecided forever; that an override DOES resolve
+   it is the separately-witnessed scratch-LocalMix3StallOvr{Commit,Void}. *)
+LassoVoteEquivValue == FALSE
+LassoRecoveryValue  == FALSE
+
+(* SelfHeal OFF: no crash needed — any stall locks forever on its own. *)
+HSNoHumanSpecL ==
+    LInit /\ [][HSMachineNextL]_varsL /\ WF_varsL(HSMachineNextL)
+
+(* SelfHeal ON, dark payee: the crash is allowed (a choice, never forced —
+   fairness stays on the machines), so the payee can go dark before any
+   vote and no record decision ever exists for the heal to read. *)
+HSNoHumanCrashSpecL ==
+    LInit /\ [][HSMachineNextL \/ (\E n \in Nodes : CrashL(n))]_varsL
+          /\ WF_varsL(HSMachineNextL)
+
 (* Pin the linear-route shape: two tally edges, closing link <<C, A>> is
    message-only. *)
 ASSUME TallyEdges = {{A, B}, {B, C}}

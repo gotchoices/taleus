@@ -3009,9 +3009,17 @@ AllDealtHSL == \A e \in TallyEdges : edge[e] = "commit" \/ StalledL(e)
    for the stall): at the stall rest — everything dealt with, and the lift
    DECIDED (an override landed, a direct void zeroed it, a wave void fully
    ran, or no override exists and every stalled tally self-healed) — no
-   live honest non-payee is short. *)
+   live honest non-payee is short.  13.652 amendment: the EQUIVOCATION
+   recovery wave, if begun, must have finished (ProducedEquivs/
+   ReversibleEdges — RecoveredEvenA's mid-wave exclusion verbatim);
+   CarriedContainmentA conditions on RecovQuietA for the same reason, but
+   plain RecovQuietA would contradict the wave-void arm, where recov IS the
+   resolution.  On the -model carriers recov never moved (RecovInertL
+   green), so this conjunct is vacuously TRUE there — no -model verdict
+   changes. *)
 NoHonestShortStallRestA ==
     (/\ AllDealtHSL
+     /\ ProducedEquivs # {} => \A e \in ReversibleEdges : recov[e]
      /\ \/ ovr = "commit"
         \/ ovr = "void" /\ VoidOverrideMode = "direct"
         \/ ovr = "void" /\ VoidOverrideMode = "wave"
