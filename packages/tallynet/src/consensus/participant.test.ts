@@ -602,18 +602,20 @@ describe('TrxParticipant — promise phase', () => {
 	})
 
 	it('a declined gate (shouldPromise=false) signs NP and holds nothing, then voids', async () => {
+		// alice is the sole voter ([P,V]): her refusal (NP) drives her own NC, a sole-voter void majority
+		// settles, and the lift voids via the count path (not an instant any-refusal short-circuit).
 		const alice = makeParty()
 		const bob = makeParty()
 		const resource = makeResource({ shouldPromise: false })
 		const { participant, events } = harness({ self: alice, resource: resource.resource })
-		const record = makeRecord([member(alice, [MemberTypes.participant]), member(bob, [MemberTypes.participant, MemberTypes.voter])], {
+		const record = makeRecord([member(alice, [MemberTypes.participant, MemberTypes.voter]), member(bob, [MemberTypes.participant])], {
 			n1: link(alice, bob),
 		})
 		await participant.update(record)
 		expect(resource.shouldPromiseCtxs).toHaveLength(1)
 		expect(resource.promiseCtxs).toEqual([]) // gate declined → the hold is never attempted
 		expect(eventsOfType(events, 'promise-signed').map((e) => e.signatureType)).toEqual(['NP'])
-		expect(resource.releaseSuccesses).toEqual([false]) // any NP voids the lift
+		expect(resource.releaseSuccesses).toEqual([false]) // sole voter NC → void majority
 	})
 
 	it('a throwing hold (promise throws after the gate passed) signs NP, logs, and voids', async () => {
@@ -621,13 +623,13 @@ describe('TrxParticipant — promise phase', () => {
 		const bob = makeParty()
 		const resource = makeResource({ promiseThrows: true })
 		const { participant, events, logs } = harness({ self: alice, resource: resource.resource })
-		const record = makeRecord([member(alice, [MemberTypes.participant]), member(bob, [MemberTypes.participant, MemberTypes.voter])], {
+		const record = makeRecord([member(alice, [MemberTypes.participant, MemberTypes.voter]), member(bob, [MemberTypes.participant])], {
 			n1: link(alice, bob),
 		})
 		await participant.update(record)
 		expect(resource.promiseCtxs).toHaveLength(1) // the hold was attempted (gate defaulted true)
 		expect(eventsOfType(events, 'promise-signed').map((e) => e.signatureType)).toEqual(['NP'])
-		expect(resource.releaseSuccesses).toEqual([false])
+		expect(resource.releaseSuccesses).toEqual([false]) // sole voter NC → void majority
 		expect(logs.length).toBeGreaterThan(0)
 	})
 
@@ -636,7 +638,7 @@ describe('TrxParticipant — promise phase', () => {
 		const bob = makeParty()
 		const clock = makeClock(NOW)
 		const store = new MemoryTrxStore<TTerms, TPayload>()
-		const record = makeRecord([member(alice, [MemberTypes.participant]), member(bob, [MemberTypes.participant, MemberTypes.voter])], {
+		const record = makeRecord([member(alice, [MemberTypes.participant, MemberTypes.voter]), member(bob, [MemberTypes.participant])], {
 			n1: link(alice, bob),
 		})
 		// Seed the record by first sight (via a relay) while the codes are still valid.
@@ -648,7 +650,7 @@ describe('TrxParticipant — promise phase', () => {
 		await participant.update(record)
 		expect(resource.promiseCtxs).toEqual([]) // expiry refuses before any gate/hold
 		expect(eventsOfType(events, 'promise-signed').map((e) => e.signatureType)).toEqual(['NP'])
-		expect(resource.releaseSuccesses).toEqual([false])
+		expect(resource.releaseSuccesses).toEqual([false]) // sole voter NC (expired code) → void majority
 	})
 
 	it('a refused proposal (acceptsProposal=false) signs NP before shouldPromise is even consulted, and voids', async () => {
@@ -657,7 +659,7 @@ describe('TrxParticipant — promise phase', () => {
 		// shouldPromise is present AND would pass — the test proves acceptsProposal runs first and short-circuits it.
 		const resource = makeResource({ acceptsProposal: false, shouldPromise: true })
 		const { participant, events } = harness({ self: alice, resource: resource.resource })
-		const record = makeRecord([member(alice, [MemberTypes.participant]), member(bob, [MemberTypes.participant, MemberTypes.voter])], {
+		const record = makeRecord([member(alice, [MemberTypes.participant, MemberTypes.voter]), member(bob, [MemberTypes.participant])], {
 			n1: link(alice, bob),
 		})
 		await participant.update(record)
@@ -665,7 +667,7 @@ describe('TrxParticipant — promise phase', () => {
 		expect(resource.shouldPromiseCtxs).toEqual([]) // …and short-circuited the terms gate (ordering: proposal → terms)
 		expect(resource.promiseCtxs).toEqual([]) // nothing was ever held
 		expect(eventsOfType(events, 'promise-signed').map((e) => e.signatureType)).toEqual(['NP'])
-		expect(resource.releaseSuccesses).toEqual([false]) // any NP voids the lift
+		expect(resource.releaseSuccesses).toEqual([false]) // sole voter NC → void majority
 	})
 
 	it('a throwing proposal gate (acceptsProposal throws) signs NP, logs, and voids', async () => {
@@ -673,7 +675,7 @@ describe('TrxParticipant — promise phase', () => {
 		const bob = makeParty()
 		const resource = makeResource({ proposalThrows: true, shouldPromise: true })
 		const { participant, events, logs } = harness({ self: alice, resource: resource.resource })
-		const record = makeRecord([member(alice, [MemberTypes.participant]), member(bob, [MemberTypes.participant, MemberTypes.voter])], {
+		const record = makeRecord([member(alice, [MemberTypes.participant, MemberTypes.voter]), member(bob, [MemberTypes.participant])], {
 			n1: link(alice, bob),
 		})
 		await participant.update(record)
@@ -681,7 +683,7 @@ describe('TrxParticipant — promise phase', () => {
 		expect(resource.shouldPromiseCtxs).toEqual([]) // a gate throw short-circuits just like a false
 		expect(resource.promiseCtxs).toEqual([]) // nothing held
 		expect(eventsOfType(events, 'promise-signed').map((e) => e.signatureType)).toEqual(['NP'])
-		expect(resource.releaseSuccesses).toEqual([false])
+		expect(resource.releaseSuccesses).toEqual([false]) // sole voter NC → void majority
 		expect(logs.length).toBeGreaterThan(0) // the throw is logged, never swallowed silently
 	})
 
@@ -1594,10 +1596,12 @@ describe('TrxParticipant — deadline timer', () => {
 		await h1.participant.update(makeRecord([member(solo, [P, V])], { n1: link(solo, solo) }))
 		expect(c1.liveTimers()).toBe(0)
 
-		// An abort that voids leaves nothing armed.
+		// An abort that voids leaves nothing armed. alice is the sole voter ([P,V]), so her abort NP drives her
+		// own NC and a sole-voter void majority settles in the one `abort`→`update` pass (a pure-participant
+		// abort would instead stay pending until a voter votes, leaving a timer armed — hence the [P,V] self).
 		const alice = makeParty()
 		const bob = makeParty()
-		const base = makeRecord([member(alice, [P]), member(bob, [P, V])], { n1: link(alice, bob) })
+		const base = makeRecord([member(alice, [P, V]), member(bob, [P])], { n1: link(alice, bob) })
 		const store = new MemoryTrxStore<TTerms, TPayload>()
 		await store.saveRecord(base) // seeded without our promise, so abort may sign NP and void
 		const c2 = makeClock(NOW)
@@ -1636,8 +1640,9 @@ describe('TrxParticipant — deadline timer', () => {
 	it('(g) the promise pre-gate signs NP when too little of the lift window remains', async () => {
 		const alice = makeParty()
 		const bob = makeParty()
+		// alice is the sole voter ([P,V]), so her pre-gate NP drives her own NC and voids via the count path.
 		// A transaction code whose whole remaining window is under the promise margin, but still unexpired + valid.
-		const record = makeRecord([member(alice, [P]), member(bob, [P, V])], { n1: link(alice, bob) }, {
+		const record = makeRecord([member(alice, [P, V]), member(bob, [P])], { n1: link(alice, bob) }, {
 			transactionCode: generate(MIN_PROMISE_MARGIN_MS - 1000, { now: NOW }),
 		})
 		const resource = makeResource({ shouldPromise: true }) // would gladly promise — the pre-gate refuses first
@@ -1647,7 +1652,7 @@ describe('TrxParticipant — deadline timer', () => {
 		expect(eventsOfType(events, 'promise-signed').map((e) => e.signatureType)).toEqual(['NP'])
 		expect(resource.shouldPromiseCtxs).toEqual([]) // the pre-gate short-circuits before the terms gate
 		expect(resource.promiseCtxs).toEqual([]) // nothing was ever held
-		expect(await participant.outcome(record.transactionCode)).toBe('void') // the NP voids the lift
+		expect(await participant.outcome(record.transactionCode)).toBe('void') // sole voter NC → void majority
 	})
 
 	it('(h) a per-node skewGraceMs override sets the armed delay (config is threaded, not hard-coded)', async () => {
@@ -1668,7 +1673,8 @@ describe('TrxParticipant — deadline timer', () => {
 		const build = (marginMs: number, ttlMs: number) => {
 			const alice = makeParty()
 			const bob = makeParty()
-			const record = makeRecord([member(alice, [P]), member(bob, [P, V])], { n1: link(alice, bob) }, {
+			// alice is the sole voter ([P,V]): a pre-gate NP drives her own NC and voids via the count path.
+			const record = makeRecord([member(alice, [P, V]), member(bob, [P])], { n1: link(alice, bob) }, {
 				transactionCode: generate(ttlMs, { now: NOW }),
 			})
 			const resource = makeResource({ shouldPromise: true })
@@ -1719,10 +1725,11 @@ describe('TrxParticipant — deadline void on an INCOMPLETE promise set (promise
 		expect(resource.releaseSuccesses).toEqual([false]) // released once, as a void
 	})
 
-	it('a P+V member that never promised signs NP at its deadline (promise branch wins over the voter-NC branch)', async () => {
+	it('a P+V member that never promised signs NP first, then votes NC at its deadline (ordering guard holds)', async () => {
 		// The ordering guard: alice is P+V and has signed NEITHER a promise nor a vote. The participant-promise
-		// branch must fire before the voter-NC branch, so alice signs `NP` (not a voter `NC`) — a cleaner void
-		// that every node applies via the any-refusal rule, rather than a lone deadline void.
+		// branch fires FIRST, so alice signs `NP` as a participant; THEN, on the next classify, the voter branch
+		// votes `NC` on that refusal (both the expired code and the verified refusal trigger it). The faces appear
+		// in a fixed order; the ordering no longer means "the voter branch never runs" — it just orders the two.
 		const alice = makeParty()
 		const bob = makeParty()
 		const members = [member(alice, [P, V]), member(bob, [P])]
@@ -1738,11 +1745,56 @@ describe('TrxParticipant — deadline void on an INCOMPLETE promise set (promise
 		await participant.onDeadline(base.transactionCode)
 
 		const settled = await store.getRecord(base.transactionCode)
-		expect(settled!.promises.map((s) => s.type)).toEqual(['NP']) // the participant branch wins → NP, not a voter NC
+		expect(settled!.promises.map((s) => s.type)).toEqual(['NP']) // participant branch first → NP
 		expect(settled!.promises[0].address).toBe(alice.key)
-		expect(settled!.commits).toEqual([]) // never reached the voter-NC branch
-		expect(await participant.outcome(base.transactionCode)).toBe('void') // any NP voids the lift
+		expect(settled!.commits.map((s) => s.type)).toEqual(['NC']) // then the voter branch votes NC on the refusal
+		expect(settled!.commits[0].address).toBe(alice.key)
+		expect(await participant.outcome(base.transactionCode)).toBe('void') // sole voter NC → void majority
 		expect(resource.releaseSuccesses).toEqual([false])
+	})
+})
+
+describe('TrxParticipant — a participant refusal routes through the voters (any-refusal split fix)', () => {
+	const P = MemberTypes.participant
+	const V = MemberTypes.voter
+
+	it('a voter votes NC on a verified refusal, even before any code expires', async () => {
+		// The new classifier branch, isolated from expiry: a sole voter (v) that holds alice's verified NP on an
+		// incomplete promise set votes NC straight away — the promise set can never complete honestly — and that
+		// sole-voter void majority settles the lift. No short-circuit: the void is the counted NC, not the NP.
+		const alice = makeParty()
+		const v = makeParty()
+		const members = [member(alice, [P]), member(v, [V])]
+		const base = makeRecord(members, { n1: link(alice, v) })
+		const aliceNP = await sign(alice, 'NP', base)
+		const resource = makeResource()
+		const { participant } = harness({ self: v, resource: resource.resource }) // codes valid at NOW → not expired
+
+		await participant.update({ ...base, promises: [aliceNP] })
+
+		const settled = await participant.serveRecord(base.transactionCode)
+		expect(settled!.commits.map((s) => s.type)).toEqual(['NC']) // the refusal alone drove the voter's NC
+		expect(settled!.commits[0].address).toBe(v.key)
+		expect(await participant.outcome(base.transactionCode)).toBe('void') // sole voter NC → void majority
+		expect(resource.releaseSuccesses).toEqual([false])
+	})
+
+	it('a pure participant that refuses waits for the voters and does not settle on its own', async () => {
+		// alice is participant-only; the sole voter (v) is a different node, not driven here. alice signs NP but,
+		// holding no vote of her own, cannot settle — she stays pending until a voter votes NC. (Under the old
+		// rule any NP voided instantly at every node, which is exactly the split this ticket removes.)
+		const alice = makeParty()
+		const v = makeParty()
+		const members = [member(alice, [P]), member(v, [V])]
+		const record = makeRecord(members, { n1: link(alice, v) })
+		const resource = makeResource({ shouldPromise: false })
+		const { participant, events } = harness({ self: alice, resource: resource.resource })
+
+		await participant.update(record)
+
+		expect(eventsOfType(events, 'promise-signed').map((e) => e.signatureType)).toEqual(['NP']) // alice refused
+		expect(resource.releaseSuccesses).toEqual([]) // a pure participant never settles on its own
+		expect(await participant.outcome(record.transactionCode)).toBe('pending') // the voter decides, not alice
 	})
 })
 
@@ -1942,7 +1994,7 @@ describe('TrxParticipant — equivocation settlement converges across nodes (nei
 		const members = [member(alice, [MemberTypes.participant]), member(bob, [MemberTypes.participant]), ...voters.map((v) => member(v, [MemberTypes.voter]))]
 		const base = makeRecord(members, { n1: link(alice, bob) }, method ? { method } : {})
 		const complete: TrxRecord<TTerms, TPayload> = { ...base, promises: [await sign(alice, 'P', base), await sign(bob, 'P', base)] }
-		return { base, complete, voters }
+		return { base, complete, voters, alice, bob }
 	}
 	async function observe(complete: TrxRecord<TTerms, TPayload>, tx: string, faces: Signature[]) {
 		const { participant } = harness({ self: makeParty() }) // a relay: merges + classifies, never votes
@@ -1994,6 +2046,10 @@ describe('TrxParticipant — equivocation settlement converges across nodes (nei
 		expect(await observe(complete, base.transactionCode, faces)).toBe('pending') // 1 C of W=3, not 1 of 1
 	})
 	it('promise-phase equivocation (P and NP) voids identically regardless of arrival order (neither)', async () => {
+		// alice equivocates on her promise face (both P and NP kept under 'neither'). The refusal does not void
+		// on its own; it reaches settlement through the voter's NC (the vote the refusal causes). So the collected
+		// evidence carries ref's NC, and both relay observers — fed the P/NP faces in opposite orders — settle
+		// void on the same vote count. The point stands: settlement is a function of evidence, not arrival order.
 		const alice = makeParty()
 		const bob = makeParty()
 		const ref = makeParty()
@@ -2001,11 +2057,35 @@ describe('TrxParticipant — equivocation settlement converges across nodes (nei
 		const base = makeRecord(members, { n1: link(alice, bob) })
 		const aliceP = await sign(alice, 'P', base)
 		const aliceNP = await sign(alice, 'NP', base)
+		const refNC = await sign(ref, 'NC', base) // the vote a voter casts once it holds alice's refusal
 		const obsP = harness({ self: makeParty() })
-		await obsP.participant.update({ ...base, promises: [aliceP, aliceNP] })
+		await obsP.participant.update({ ...base, promises: [aliceP, aliceNP], commits: [refNC] })
 		const obsNP = harness({ self: makeParty() })
-		await obsNP.participant.update({ ...base, promises: [aliceNP, aliceP] })
-		expect(await obsP.participant.outcome(base.transactionCode)).toBe('void')
+		await obsNP.participant.update({ ...base, promises: [aliceNP, aliceP], commits: [refNC] })
+		expect(await obsP.participant.outcome(base.transactionCode)).toBe('void') // sole voter NC → void majority
 		expect(await obsNP.participant.outcome(base.transactionCode)).toBe('void')
+	})
+
+	it('the reproduced refusal split converges: both faces + the same votes settle identically at every node', async () => {
+		// The atomicity break this ticket fixes: a participant (alice) double-signs P and NP and delivers them to
+		// different neighbours, so under the OLD rule a node that saw the P committed while a node that saw the NP
+		// short-circuited to void — same lift, opposite outcomes. Under the corrected rule the NP is inert at
+		// classification: settlement follows the counted votes. So two relay observers fed the SAME fully-collected
+		// evidence (both faces + the same votes) in opposite orders agree on the outcome the vote count dictates.
+		// (A voter that HOLDS the NP votes NC — the separate "a voter votes NC on a verified refusal" test; here the
+		// relays never vote, isolating the classifier's convergence on shared evidence.)
+		const { base, complete, voters, alice } = await voterLift(3)
+		const [v1, v2] = voters
+		const aliceNP = await sign(alice, 'NP', base) // alice equivocates: P (already in `complete`) and NP
+		const promises = [...complete.promises, aliceNP] // the full promise evidence: aliceP, bobP, aliceNP
+		const votes = [await sign(v1, 'C', complete), await sign(v2, 'C', complete)] // 2 of 3 voters commit
+		const obsA = harness({ self: makeParty() })
+		await obsA.participant.update({ ...complete, promises, commits: votes })
+		const obsB = harness({ self: makeParty() })
+		await obsB.participant.update({ ...complete, promises: [...promises].reverse(), commits: [...votes].reverse() })
+		const a = await obsA.participant.outcome(base.transactionCode)
+		const b = await obsB.participant.outcome(base.transactionCode)
+		expect(a).toBe('commit') // 2 C of 3 is a strict majority; the NP no longer forces void
+		expect(b).toBe(a) // same evidence, opposite arrival order → same outcome (the split is gone)
 	})
 })

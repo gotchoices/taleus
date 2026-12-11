@@ -347,6 +347,38 @@ describe('consensus end to end — a refusal voids the whole route', () => {
 		expect(net.clock.pendingTimers).toBe(0)
 		expect(net.deliveryErrors).toEqual([])
 	})
+
+	it('a participant refusal routes through MANY real voter nodes: each votes NC and the route voids everywhere', async () => {
+		// The full-network convergence behind the any-refusal fix (13.665): a participant (B) refuses and signs
+		// NP; three INDEPENDENT voter-only nodes each receive that NP, vote NC on it (the promise set can never
+		// complete honestly), and the resulting void majority settles the lift to void at EVERY node — no node
+		// commits, none splits. A refusal reaches settlement only by making voters vote NC, and those votes
+		// propagate and are counted everywhere. This drives the new voter-votes-NC-on-a-refusal path across a
+		// whole graph, where `consensus/participant.test.ts` drives it one node at a time. (A true P-to-one /
+		// NP-to-other equivocation needs a node that signs both faces, which this harness cannot produce; the
+		// classifier-level convergence of that exact split is the unit regression "the reproduced refusal split
+		// converges".)
+		const nodes = ['A', 'B', 'R1', 'R2', 'R3']
+		const members: LiftMemberSpec[] = [
+			{ name: 'A', roles: [PART], physical: true },
+			{ name: 'B', roles: [PART], physical: true },
+			{ name: 'R1', roles: [VOTER], physical: true },
+			{ name: 'R2', roles: [VOTER], physical: true },
+			{ name: 'R3', roles: [VOTER], physical: true },
+		]
+		const graph = makeGraph(nodes, [['ab', 'A', 'B']]) // voters reached via their physical contact points
+		const { net, doubles, traces } = makeNet({ graph, resourceSpecs: { B: { shouldPromise: false } } })
+		const tx = await runLift(net, { members, route: ['A', 'B'], payload: PAYLOAD })
+
+		expect(await outcomes(net, nodes, tx)).toEqual(nodes.map(() => 'void')) // void everywhere, atomically
+		for (const name of nodes) {
+			expect(doubles.get(name)!.releaseSuccesses).toEqual([false]) // each released exactly once, as a void
+		}
+		expect(doubles.get('B')!.promiseCtxs).toEqual([]) // the refuser's gate declined → nothing was ever held
+		expect(rejectReasons(traces)).toEqual([]) // an NP is a valid signature, not a rejected one
+		expect(net.clock.pendingTimers).toBe(0)
+		expect(net.deliveryErrors).toEqual([])
+	})
 })
 
 describe('consensus end to end — circular lift', () => {

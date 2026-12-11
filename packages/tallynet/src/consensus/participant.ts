@@ -338,11 +338,10 @@ export class TrxParticipant<TTerms, TPayload> {
 		if (ours !== 'commit' && ours !== 'void') {
 			return
 		}
-		// NOTE: recordOutcome(received) reads the RAW incoming record. Its commit/void-by-majority signal is
-		// verified (verifiedVoters re-verifies each commit), but its promise-phase void signal (an NP in
-		// received.promises) is NOT verified here — a hostile peer could set this flag spuriously with a forged
-		// NP. This is observational only (settlement is untouched; the flag's consumer is the future
-		// feat-tallynet-hostile-peers); if that ticket ever acts on the flag, verify received's NP first.
+		// recordOutcome(received) reads the RAW incoming record. Both of its terminal signals are verified:
+		// commit AND void settle only on a voter majority, and `verifiedVoters` re-verifies each counted vote.
+		// (A bare `NP` no longer voids — the refusal reaches settlement only through voters' verified `NC`
+		// votes — so there is no unverified promise-phase void signal a forged `NP` could spuriously trip.)
 		const theirs = await this.recordOutcome(received)
 		const contradicts = (ours === 'commit' && theirs === 'void') || (ours === 'void' && theirs === 'commit')
 		if (!contradicts || (await this.store.hasContradiction(merged.transactionCode))) {
@@ -391,9 +390,10 @@ export class TrxParticipant<TTerms, TPayload> {
 
 	/**
 	 * Originator action: void a lift we seeded but have **not yet promised on**. We sign our own `NP` —
-	 * the sole promise-phase face we contribute — so it voids cleanly everywhere (any `NP` → `rejected`,
-	 * applied the same by every node and relay), then run the record through {@link update} so we release
-	 * our own (empty) hold as a failure and diffuse the void, exactly as a refusing participant does.
+	 * the sole promise-phase face we contribute — so it propagates to the voters, each of which votes `NC`
+	 * on the refusal ({@link getRecordState}, {@link castCommit}) and the lift voids on that `NC` majority,
+	 * the same at every node. We then run the record through {@link update} so we release our own (empty) hold
+	 * as a failure and diffuse the refusal, exactly as a refusing participant does.
 	 *
 	 * A no-op in four cases, each logged: an unknown transaction, one already released (settled), one we
 	 * are not a participant in, and one whose **promise phase is already complete** (principle 3 — no
@@ -506,7 +506,8 @@ export class TrxParticipant<TTerms, TPayload> {
 	 * same face is `changed` (the first face stands). A second, *opposite* face (P&NP — equivocation) depends
 	 * on the record's `equivocation` rule ({@link equivocationRule}): under `'first-vote'` (legacy) the first
 	 * face stands and the opposite is rejected `equivocation`; under `'neither'` (default) BOTH faces are kept
-	 * in the authoritative set (so every member converges — any `NP` voids the lift the same everywhere). Its
+	 * in the authoritative set, so the refusal (`NP`) propagates to every voter — each voter that holds it votes
+	 * `NC` ({@link getRecordState}, {@link castCommit}), and those votes converge the lift to void everywhere. Its
 	 * proof is retained under both rules; a *forged* opposite face is never kept and is always rejected.
 	 *
 	 * **Commit phase.** Commits route through {@link promoteCommit}, which verifies FIRST and only then runs the
@@ -545,7 +546,7 @@ export class TrxParticipant<TTerms, TPayload> {
 			// it kept it. A forged opposite face is never kept, and the first face stands regardless of the rule.
 			const kept = await this.retainEquivocationProof(merged, opposite, signature)
 			if (kept && equivocationRule(merged.method) === 'neither') {
-				merged.promises = [...merged.promises, signature] // keep both faces; any NP still voids at settlement
+				merged.promises = [...merged.promises, signature] // keep both faces so the NP propagates; voters that hold it vote NC
 				return
 			}
 			return this.rejectSignature(merged, 'equivocation') // 'first-vote', OR a forged opposite face → first face stands
@@ -653,10 +654,13 @@ export class TrxParticipant<TTerms, TPayload> {
 	 * § Protocol design (Consensus)).
 	 */
 	private async getRecordState(record: TrxRecord<TTerms, TPayload>): Promise<RecordState> {
-		// ── Any refusal voids immediately (checked first, before any phase gate) ──
-		if (record.promises.some((signature) => signature.type === 'NP')) {
-			return 'rejected' // any refusal voids the lift — it can never form
-		}
+		// A participant's refusal (`NP`) is NOT an instant void. It is grounds for a voter to vote `NC`: a
+		// voter that holds a verified refusal votes `NC` (see the voter-void branch below and {@link castCommit}),
+		// and the lift voids only on a deciding `NC` count — exactly the count path below. Short-circuiting to
+		// void on a bare `NP` was an atomicity break: a participant could sign both `P` and `NP` and deliver them
+		// to different neighbours, so a node that saw the `P` committed while a node that saw the `NP` voided
+		// WITHOUT counting a vote (docs/design.md principle 3; formal counterexample SettlementRefusalSplit).
+		// Both honest nodes now reach their outcome by counting the collected votes, which converge everywhere.
 
 		// ── Void settles regardless of promise-set completeness ──
 		// A void (`NC`) binds only the immutable core (see digest.ts), so it verifies standalone — a voter
@@ -693,16 +697,22 @@ export class TrxParticipant<TTerms, TPayload> {
 		// ── Promise phase incomplete ──
 		if (!this.promisePhaseComplete(record)) {
 			// Participant-promise branch FIRST (order is load-bearing): a `P`+`V` member that never promised
-			// must sign its `NP` here before it can vote `NC` below, so its refusal voids the lift as an `NP`
-			// (any-refusal rule, applied the same by every node) rather than as a lone deadline void.
+			// signs its own promise face here before it can vote `NC` below. If it refuses, it signs `NP` as a
+			// participant and THEN (on the next classify) votes `NC` as a voter via the branch below — the two
+			// faces appear in a fixed order. The ordering no longer means "the voter branch never runs": it only
+			// guarantees the member contributes its promise face before its vote.
 			if (this.weAre(MemberTypes.participant, record) && !this.weHaveSigned(record.promises)) {
 				return 'ourPromiseNeeded'
 			}
-			// Then the voter-void branch: an un-voted voter whose code has EXPIRED votes `NC` at its deadline
-			// even on an incomplete promise set (castCommit's expired path casts `NC`). Raw expiry
-			// (anyCodeExpired), not expiry+skewGrace: the skew grace governs only when the recovery timer
-			// FIRES, never how a delivery past expiry classifies — matching the complete-set deadline-NC path.
-			if (this.weAre(MemberTypes.voter, record) && !this.weHaveSigned(record.commits) && this.anyCodeExpired(record)) {
+			// Then the voter-void branch: an un-voted voter votes `NC` at its deadline (code EXPIRED) OR when it
+			// holds a verified participant refusal (`NP`) — either way the promise set can never complete
+			// honestly, so {@link castCommit} casts `NC`. Expiry uses raw `anyCodeExpired`, not expiry+skewGrace:
+			// the skew grace governs only when the recovery timer FIRES, never how a delivery classifies —
+			// matching the complete-set deadline-NC path. The refusal arm is what converges the old any-refusal
+			// split: a refusal reaches settlement only by making voters vote `NC`, and those votes propagate and
+			// are counted at every node (see the removed short-circuit note at the top of this method).
+			if (this.weAre(MemberTypes.voter, record) && !this.weHaveSigned(record.commits)
+				&& (this.anyCodeExpired(record) || await this.hasVerifiedRefusal(record))) {
 				return 'ourCommitNeeded'
 			}
 			// A pure participant (not a voter) never voids on its own on an incomplete set — it waits for and
@@ -768,6 +778,32 @@ export class TrxParticipant<TTerms, TPayload> {
 			}
 		}
 		return counted
+	}
+
+	/**
+	 * Whether a verified participant refusal (`NP`) is on the record — grounds for a voter to vote `NC`
+	 * ({@link getRecordState}'s voter-void branch and {@link castCommit}). An `NP`'s preimage binds only the
+	 * immutable core (`digest.ts`), so it verifies standalone, independent of the promise set. The merge
+	 * already gates an `NP` to the participant role and verifies it on admission ({@link checkMemberAndRole},
+	 * {@link mergeSignature}); this re-verification is DEFENSIVE, matching {@link verifiedVoters} — a signature
+	 * that somehow fails to verify simply does not count as a refusal.
+	 *
+	 * NOTE: re-verifies the participant refusals on each classify/vote pass, and is called from both the
+	 * classifier branch and `castCommit`. Fine at lift scale (a handful of participants); if member sets ever
+	 * grow large, fold it into the same per-(record core, signature) verification cache the {@link verifiedVoters}
+	 * NOTE proposes (the core-bound half of that cache covers both `NC` votes and `NP` refusals).
+	 */
+	private async hasVerifiedRefusal(record: TrxRecord<TTerms, TPayload>): Promise<boolean> {
+		const participantKeys = new Set(this.membersWithRole(record.topology, MemberTypes.participant).map((member) => member.address.key))
+		for (const signature of record.promises) {
+			if (signature.type !== 'NP' || !participantKeys.has(signature.address)) {
+				continue
+			}
+			if (await verifySignature(this.verifier, signature, record)) {
+				return true
+			}
+		}
+		return false
 	}
 
 	/* ── act ──────────────────────────────────────────────────────────────────────────── */
@@ -858,13 +894,15 @@ export class TrxParticipant<TTerms, TPayload> {
 	}
 
 	/**
-	 * Cast our voter vote. Expiry votes `NC` first (never approve). Else the host's `shouldCommit`
-	 * gate (default true): true → `C`, false → `NC`. The host's opaque per-edge attachment rides along.
+	 * Cast our voter vote. An expired code OR a verified participant refusal (`NP` on the record) votes `NC`
+	 * first — the promise set can never complete honestly, so we never approve, and this takes precedence over
+	 * the host's gate exactly as expiry does. Else the host's `shouldCommit` gate (default true): true → `C`,
+	 * false → `NC`. The host's opaque per-edge attachment rides along.
 	 */
 	private async castCommit(record: TrxRecord<TTerms, TPayload>): Promise<void> {
 		const context = this.resourceContext(record)
 		let decision: 'C' | 'NC'
-		if (this.anyCodeExpired(record)) {
+		if (this.anyCodeExpired(record) || await this.hasVerifiedRefusal(record)) {
 			decision = 'NC'
 		} else {
 			decision = (await (this.resource.shouldCommit?.(context) ?? true)) ? 'C' : 'NC'
