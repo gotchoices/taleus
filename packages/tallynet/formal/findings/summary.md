@@ -49,18 +49,22 @@ keeps its duties and messages arrive within a known bound. Under those condition
 - *Harm rules:* a cheating payee is unwound by recovery and gains no more than walking away, at its direct
   partner's expense (C3/C4); containment (C5) held with one dark party.
 
-**Open decisions:**
-- *Final or repairable releases (A21).* A commit that reaches a relay after that relay's own release deadline
-  leaves it short, even far from the cause. Under the final ranking the loss is permanent (confirmed with every
-  piece of the mix in place). Under the repairable ranking it heals, at the cost of a one-unit overlift borne by
-  the giver who re-lent and later finality; with the payee barred from releasing its own tally, the repairable
-  ranking held under the kept duties (bounded).
-- *Agreed finality vs a later fraud proof.* Does an agreement (all participants closed, or an arc seceded)
-  outrank a double-signature proof that appears later? Below keeps fraud always recoverable but lets the
-  agreement finalise nothing a cheater cares about; above lets a proven double signer escape and, for "closed",
-  can split honest parties for good. Matters only if secession (or "closed") is adopted.
-- *Whether to adopt secession* as an optional remedy. Unmodelled: a guard against seceding from a lift that is
-  merely slow, and the healing lift's own failures.
+**Choices between rule sets, measured and unmeasured.** These are not decisions to make once: each answer is a
+different rule set (its own CID), and rule sets can coexist. The work is to measure every option so its risks are
+known.
+- *What a late commit costs* (A21). A commit that reaches a relay after that relay's own release deadline:
+  - *Final release:* the relay is one unit short, permanently (measured, with every piece of the mix in place).
+  - *Repairable release:* healed, at a one-unit overlift borne by the giver who re-lent, and later finality;
+    held under the kept duties once the payee is barred from releasing its own tally (bounded).
+  - *Partition unwind* (release final toward the payer, a reversal wave toward the payee, shipping on the
+    payer's confirmation) and *human stall* (the two partners sign a stall; a person resolves it with a
+    higher-security key): unmeasured, tickets 13.64 and 13.65.
+- *Agreed finality vs a later fraud proof.* Measured both ways for the "closed" step (below the proof: closure
+  finalises nothing a cheater cares about; above it: a proven double signer escapes and honest parties can split
+  for good). Unmeasured for secession (no double signer in its runs) and for the human override (13.65).
+- *Secession as an optional remedy.* Measured: harm stays with the stuck party's two partners (bounded, N=5).
+  Unmeasured: a double signer, a guard against seceding from a lift that is merely slow, and the healing lift's own
+  failures (ticket 13.66).
 - In every design, silence cannot be told apart from an outage (C9).
 
 ---

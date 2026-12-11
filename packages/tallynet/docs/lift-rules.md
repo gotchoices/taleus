@@ -312,15 +312,15 @@ re-check (13.6335).
 - Whether the vocabulary is a fixed set of building blocks (as above) or a small predicate language in the style
   of Miniscript / Crypto-Conditions. The draft is the former with a predicate flavour; the expressiveness test
   decides.
-- Fixed or circumstance-dependent ranking between a release and a late commit (final vs repairable, A21). The
-  guarded `rank` form expresses both, e.g. the silence rule's "a commit re-asserts a timed-out chit" and L2a's
-  "confirmation › release › unconfirmed commit"; the choice is a design decision, not a language one. With the
-  payee barred from releasing its own tally, the repairable ranking holds under the kept assumptions (bounded);
-  it costs a one-unit overlift borne by the giver who re-lent, and later finality.
-- Whether an agreed finality (a full `closed` set, an agreed secession) outranks a later double-signature proof
-  or stays below it. Below keeps "nothing below a double-signature proof is strictly final" but lets the
-  agreement finalise nothing a cheater cares about; above lets a proven double signer escape recovery and, for
-  `closed`, can leave honest parties split for good. One answer should cover both (A10).
+- Choices between rule sets are not decided once: each answer is its own rule set, and the formal model
+  measures them side by side (`formal/findings/summary.md` § Where we stand). Still being measured:
+  - what a late commit costs: a final release (the relay short), a repairable one (an overlift; the payee barred
+    from releasing its own tally), a partition unwind (a reversal wave toward the payee, shipping on the payer's
+    confirmation), or a human stall (an override signed with a higher-security key). The guarded `rank` form
+    expresses all of them; the last needs **key classes** **(new)**.
+  - whether an agreed finality (a full `closed` set, a secession, a human override) outranks a later
+    double-signature proof. Below keeps "nothing below a double-signature proof is strictly final"; above lets a
+    proven double signer escape recovery and, for `closed`, can leave honest parties split for good.
 - Which existing fields this replaces: `ConsensusMethod` and `liftContract` on the record and `UniQuery`.
 
 ## Appendix: the analysed designs in vocabulary 0
