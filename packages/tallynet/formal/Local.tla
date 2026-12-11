@@ -2208,7 +2208,15 @@ ConvergesMixL ==
    transitivity is load-bearing: a committed-clean prev whose OWN prev is
    released can still be reversed, then trigger e — the immediate-prev-only
    form is UNSOUND.  A too-loose arm only withholds finality (the safe
-   direction). *)
+   direction).
+   NOTE: tightness of this second arm is MODEL-CHECKED by FinalValueStableL
+   (a too-tight arm would declare finality before a reachable recov flip and
+   FinalValueStableL would fail), and non-vacuously so — the UnwindWave
+   witness proves recov flips are reachable here.  The belt-and-braces
+   cross-check the implementer deferred (a FinalValueNaive-style variant
+   built on the UNSOUND immediate-prev-only form, asserted VIOLATED) is NOT
+   built; add it only if a later ranking mode makes the hand argument above
+   harder to trust.  Tracked in 13.64 study ticket. *)
 ReverseCanFormL(e) ==
     \/ /\ RecoveryEnabled
        /\ ~recov[e]
