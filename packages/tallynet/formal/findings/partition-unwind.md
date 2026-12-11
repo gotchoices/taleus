@@ -262,6 +262,12 @@ reported here, nothing developer-owned was edited).
   means no stability trip up to the cut, not eventual liveness (the standing 13.46 wall).
 - **Argued, not run**: conf value-inertness under L2b (from `ConvergesMixL`); variants (a) and (b) entirely;
   the two-signed finality precedent is Model D's, measured on its own carrier, not on this one.
+- **The profile's "what a cheat can do" unwind cell reads a cheat into a reachable honest state.** The
+  mid-route release that lands the payer's unit in the releaser's partner (payer −1, partner +1, releaser 0)
+  is the HEADLINE 1 witness, reachable with NO byzantine step; that a spiteful relay may *choose* to trigger
+  it follows from `ReleaseByReceiverL` (a receiver releases its own receive on its own clock). No coalition
+  invariant was run — the "one unit, direct-partner" bound is the containment results (C3/C4/C5,
+  `UnwindContainmentA`), not a measured collusion ceiling.
 - The belt-and-braces non-vacuity cross-check for the finality arm (a deliberately-unsound immediate-prev-only
   variant asserted VIOLATED) is still not built — parked as a `NOTE:` at the `ReverseCanFormL` definition;
   build it only if a later ranking mode makes the hand argument harder to trust.
