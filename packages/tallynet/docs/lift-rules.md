@@ -316,10 +316,11 @@ re-check (13.6335).
   measures them side by side (`formal/findings/summary.md` § Where we stand). Still being measured:
   - what a late commit costs: a final release (the relay short), a repairable one (an overlift; the payee barred
     from releasing its own tally), a partition unwind (a reversal wave toward the payee, shipping on the payer's
-    confirmation), or a human stall (an override signed with a higher-security key). The guarded `rank` form
-    expresses all of them; the last needs **key classes** **(new)**.
+    confirmation), or a human stall (an override signed with a higher-security key). All four are now measured
+    (`formal/findings/summary.md` § Where we stand). The guarded `rank` form expresses all of them; the last two
+    need multi-signed facts and **key classes** **(new)**.
   - whether an agreed finality (a full `closed` set, a secession, a human override) outranks a later
-    double-signature proof. Below keeps "nothing below a double-signature proof is strictly final"; above lets a
+    double-signature proof (measured both ways for all three). Below keeps "nothing below a double-signature proof is strictly final"; above lets a
     proven double signer escape recovery and, for `closed`, can leave honest parties split for good.
 - Which existing fields this replaces: `ConsensusMethod` and `liftContract` on the record and `UniQuery`.
 
@@ -572,6 +573,17 @@ rank:
      `internal(e, arc)`), and a cross-lift reference for healing lifts. The models confirmed chained facts and
      arcs are needed and sufficient (an arc must be contiguous, proper and in route order); `closed` needs
      nothing new; the cross-lift reference was not modelled.
+   - from the late-commit studies (`formal/findings/partition-unwind.md`, `human-stall.md`, `untested-ideas.md`
+     § 13.66): a tally-state term over a neighbour (`state(prev(e))`); **multi-signed facts** — a two-signed
+     `reverse`, a two-signed `stall`, a joint `override` — where vocabulary 0 facts are single-signer;
+     **key classes** (`signed(override, high)`: a fact valid only under a named key level); a payer-signed
+     `release-request` referenced from `release(e)`; a `names-stuck-party` reference on `secede` (it names, it
+     proves nothing); and one **ranking tag** for agreed finality (closure, secession, override) vs a later
+     double-signature proof, shared rather than per design.
+   - confirmed **not expressible**: an evidence-backed "deadbeat" check (it needs the stuck party's own
+     signature, which by definition never comes), and a quorum whose meaning depends on which facts existed
+     when each half was signed (an any-one override's winner, a stalled-partners quorum at 4+ parties). Both
+     depend on order, which § Facts form a set excludes.
 
 **Verdict.** Every analysed design can be written with the additions in gap 6, ChipNet only in its order-free
 form. With arrival order excluded and absence replaced by agreed timeouts, every expressible rule set converges by
