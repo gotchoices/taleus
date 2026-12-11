@@ -160,4 +160,36 @@ TNextR == TNext \/ \E n \in Nodes : ReassertCommitL(n)
 
 TSpecR == LInit /\ [][TNextR]_varsL
 
+--------------------------------------------------------------------------------
+(* 13.64: the partition-unwind duty wrapper.  TNext with the L2b             *)
+(* confirmation layer (SignConfirm / PushConfL / DeliverConfL, armed by      *)
+(* ConfirmRace = "L2b") and the release-triggered reversal                   *)
+(* (ReverseOnRelease, armed by ReleaseTriggeredReversal) added.             *)
+(* Restriction-only soundness is preserved (the TNextR precedent above):     *)
+(* every TNextU disjunct implies an LNext disjunct, so every TSpecU          *)
+(* behaviour is an LSpec behaviour; greens are claims about duty-compliant   *)
+(* timely schedules ONLY.  The wave is NOT structurally dead on this leg —   *)
+(* a receiver may release a VOID tally past its deadline inside the duty     *)
+(* space (no duty holds the clock for a voided edge;                         *)
+(* scratch-LocalMixTimelyRel witnesses duty-space releases), so leaving      *)
+(* ReverseOnRelease out would deaden the wave BY CONSTRUCTION and make the   *)
+(* timely question vacuous.  The EXPECTED verdict is still all green: under  *)
+(* the duties commits beat every release deadline, so no VALUE-LIVE release  *)
+(* exists — the wave runs only over void/released tallies and moves no       *)
+(* value (ContributionA is already none there), and the payee ships on the   *)
+(* confirmation.  Used only by scratch-LocalMixTimelyUnwind*.cfg; no         *)
+(* pre-existing cfg names any of these (definitions only).                   *)
+--------------------------------------------------------------------------------
+
+ReleaseTriggeredReversalValue == TRUE
+
+ConfirmRaceL2bValue == "L2b"
+
+TNextU == TNext
+          \/ SignConfirm
+          \/ DeliverConfL
+          \/ \E n \in Nodes : PushConfL(n) \/ ReverseOnRelease(n)
+
+TSpecU == LInit /\ [][TNextU]_varsL
+
 ==============================================================================

@@ -224,6 +224,14 @@ ConfirmRaceL2bValue == "L2b"
 (* The crashed payer, for the study ticket's confirmation-lost probe. *)
 CrashedPayerValue == {A}
 
+(* Variant (c) of the 13.64 study — ship on the payee's OWN commit decision
+   instead of the payer's confirmation (scratch-LocalMix3UnwindShipOwnCommit).
+   EXPECTED: VIOLATED at 3 parties, where the conf gate (ProbeNoShipReversalL)
+   held COMPLETE — the payee's own vote proves nothing about the payer's give,
+   so B's deadline release on {A,B} can seed the wave after the payee decided.
+   The delta between the two probes is exactly what the confirmation buys. *)
+ProbeNoShipOwnCommitL == ~(decision[Payee] = "commit" /\ recov[PayeeEdgeL])
+
 (* Pin the linear-route shape: two tally edges, closing link <<C, A>> is
    message-only. *)
 ASSUME TallyEdges = {{A, B}, {B, C}}

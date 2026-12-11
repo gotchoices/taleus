@@ -73,6 +73,31 @@ RingEvenNoReassertA ==
     (AllDealtL /\ CarryRestA /\ RecovQuietA /\ ~conf /\ NoReassertStateL) =>
         \A n \in Honest : BalA(n) = 0
 
+(* ----- 13.64 partition-unwind study selections (named only by the
+   LocalRingMix4Unwind / scratch-LocalRingMix4Unwind* cfgs; no pre-existing
+   cfg names any of these — definitions only, the 13.603 byte-identity
+   argument verbatim).  The three 13.6335 switches were never defined on
+   the ring carrier before; they arm here exactly as on the route.  The
+   geometry pin PayerGiveNeverTriggeredL still holds on the ring: RIdx runs
+   1..5 ({A,B} lowest, the wrap {D,A} = 5 at the flow's END), so the
+   payer's give {A,B} has no RIdx-1 predecessor. ----- *)
+
+GiveCommittedBlocksReleaseValue == TRUE
+ChitCarriesProofValue           == TRUE
+PayeeNeverReleasesValue         == TRUE
+ReleaseTriggeredReversalValue   == TRUE
+
+(* Witness probe (deliberately FALSE, scratch cfg): the release-triggered
+   wave reaches the WRAP tally {D,A} with no double-vote proof anywhere —
+   the pure trigger chain traverses the ring's closing edge exactly as it
+   traverses a route edge (the wrap sits at the flow's END, so it is the
+   last tally the wave can reach, never a short-cut around the payer's
+   give). *)
+ProbeNoWaveCrossesWrapL ==
+    ~(/\ recov[{D, A}]
+      /\ \E e \in TallyEdges : HasReleaseL(e)
+      /\ ProducedEquivs = {})
+
 (* Pin the ring shape: four tally edges including the wrap {D, A}. *)
 ASSUME TallyEdges = {{A, B}, {B, C}, {C, D}, {D, A}}
 

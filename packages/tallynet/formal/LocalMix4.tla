@@ -77,6 +77,28 @@ GiveCommittedBlocksReleaseValue == TRUE
 ChitCarriesProofValue           == TRUE
 PayeeNeverReleasesValue         == TRUE
 
+(* ----- 13.64 partition-unwind study selections (each named only by the
+   *Unwind* cfgs of that ticket; no pre-existing cfg names any of these, so
+   every earlier config's state space is untouched — definitions only, the
+   13.603 byte-identity argument verbatim). ----- *)
+
+(* The release-triggered reversal, ARMED (Local.tla default FALSE). *)
+ReleaseTriggeredReversalValue == TRUE
+
+(* The confirmation as an L2b information-only ship gate (the unwind study
+   reads it, never reasserts from it). *)
+ConfirmRaceL2bValue == "L2b"
+
+(* Variant (c) of the 13.64 study — ship on the payee's OWN commit decision
+   instead of the payer's confirmation.  EXPECTED: VIOLATED wherever the
+   wave is armed (the payee's own vote proves nothing about the payer-side
+   tallies, so a deadline release below can seed the wave after the payee
+   decided) — the conf-gate contrast is what the confirmation buys: at 3
+   parties it buys everything (ProbeNoShipReversalL held COMPLETE while
+   this breaks); at 4 parties neither gate holds (the mid-route-release
+   hole outflanks both). *)
+ProbeNoShipOwnCommitL == ~(decision[Payee] = "commit" /\ recov[PayeeEdgeL])
+
 (* Pin the linear-route shape: three tally edges, closing link <<D, A>> is
    message-only. *)
 ASSUME TallyEdges = {{A, B}, {B, C}, {C, D}}
