@@ -154,7 +154,8 @@ export interface ProceedArgs<TTerms, TPayload> {
  *   - `ourCommitNeeded` / `propagating` — commit phase: we (a voter) owe a vote, or we are waiting on
  *     other voters / on a tie that cannot settle in-band (see the timeout seam below).
  *   - `consensus` — a strict commit majority: commit and release.
- *   - `rejected` — a refusal (any `NP`) or a strict void majority: void and release.
+ *   - `rejected` — a strict void majority (a settling voter `NC` count): void and release. A participant's
+ *     refusal (`NP`) reaches this only by making voters vote `NC`; a bare `NP` never classifies as `rejected`.
  */
 type RecordState = 'ourPromiseNeeded' | 'promising' | 'ourCommitNeeded' | 'propagating' | 'consensus' | 'rejected'
 
@@ -392,8 +393,11 @@ export class TrxParticipant<TTerms, TPayload> {
 	 * Originator action: void a lift we seeded but have **not yet promised on**. We sign our own `NP` —
 	 * the sole promise-phase face we contribute — so it propagates to the voters, each of which votes `NC`
 	 * on the refusal ({@link getRecordState}, {@link castCommit}) and the lift voids on that `NC` majority,
-	 * the same at every node. We then run the record through {@link update} so we release our own (empty) hold
-	 * as a failure and diffuse the refusal, exactly as a refusing participant does.
+	 * the same at every node. We then run the record through {@link update} to diffuse the refusal, exactly as
+	 * a refusing participant does — and, once the `NC` majority forms, release our own (empty) hold as a
+	 * failure. If we are also a voter, our own `NC` can carry that majority in the same pass; a pure-participant
+	 * originator instead stays pending until the voters' `NC` returns (it holds nothing, so there is no value at
+	 * risk while it waits).
 	 *
 	 * A no-op in four cases, each logged: an unknown transaction, one already released (settled), one we
 	 * are not a participant in, and one whose **promise phase is already complete** (principle 3 — no

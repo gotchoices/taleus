@@ -55,7 +55,8 @@ export interface TrxParticipantResource<TTerms, TPayload> {
 	 * Proposal gate — the **first** policy check at promise time (only an expired code refuses ahead of
 	 * it), before {@link shouldPromise}. Accept the record's **proposal parameters for OUR
 	 * participation**: its voter set, its consensus method, and its lift contract, weighed together.
-	 * `false` → we sign `NP` (no-promise) and nothing is held; any `NP` voids the lift. Default when
+	 * `false` → we sign `NP` (no-promise) and nothing is held; a voter that holds that refusal votes `NC`,
+	 * and the lift voids on the deciding `NC` count (never on the refusal alone). Default when
 	 * omitted: `true` (accept — today's behaviour). A thrown error is treated exactly as `false` (`NP`,
 	 * logged).
 	 *
