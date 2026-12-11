@@ -910,3 +910,50 @@ arc (committed) or leaves exactly the void-branch state (stuck/pending). What a 
 its failure risks. The open questions this leaves are the cross-lift reference (vocabulary) and route
 likelihood (simulator), both named above; the heal-under-a-voting-rule-set split case is noted as out of
 scope, not disproved.
+
+<!-- synthesis (tallynet-formal-secession-profile, 13.663) — final entry of the 13.66 set. -->
+
+**Synthesis: the secession profile delta.** The three gaps above measured exactly what 13.633 left open. This
+reads 13.633's secession row in the compare table (`# Compare: the three ideas beside the leading candidate`,
+above) against the three new results and reports what changed, one row per comparison question. **Split stays
+as 13.633 left it** — none of the three gaps add a decision-layer split. Every cell below is bounded +
+simulation (no complete search anywhere in Model D); a sibling gap's bounded green is never read as a clean
+proof.
+
+| Question | 13.633's answer | The delta after the three 13.66 gaps | Strength |
+|---|---|---|---|
+| Can honest parties split, and permanently? | No decision-layer split; the arc's two end nodes hold the equal-and-opposite one-unit boundary imbalance, owed between them. | **Unchanged.** Sup-wins (gap 1, `SupOutranksDouble = TRUE`) reproduces this exactly — byte-identical to 13.633 by construction. Proof-wins un-finalises the agreement rather than splitting honest parties against each other: it either erases the residue (every balance back to 0, with no recovery wave) or settles D at −1 against one honest party at +1 (wave armed) — neither is a new *split*. Gaps 2 and 3 don't touch this question. | bounded + simulation (gap 1 mains); exact-by-construction (byte-identity gate) |
+| What can get stuck, and who can cause it? | The deadbeat causes the stall; after secession the two boundary edges plus the deadbeat's own edges stay stuck, borne by the two end nodes only; secession itself is stalled by any one arc member (no worse than before). | Gap 3: a **failed heal** (the repair lift meant to un-stick the arc) adds **no new stuck class** — `BalH = BalS` identically whenever `healState ≠ "committed"`, so a stuck or still-pending heal is definitionally the same residue 13.633 already measured, just left unrepaired. Gap 2: seceding from a merely-**slow** (not actually stuck) lift is reachable and costs the same — the model (like the protocol) cannot tell "stuck" from "slow" at secession time, so this question's answer does not change with the lift's true state. | bounded + simulation (gap 3: main + witnesses, two legs argued/compositional); bounded + simulation (gap 2) |
+| Which outcome can reverse, can a cheat time it, when is a value final? | Finality-vs-proof shared with Model C and **not exercised** — 13.633's carriers had no equivocator. | Gap 1 exercises it on secession's own carrier, reported **both ways, neither decided** — the **same open ranking as Model C** (`ClosedFinal` / `ClosedFinalProofWins`); one decision should cover both. **Sup-wins:** the supersession stays final even against the stuck party's fraud proof; 13.633's residue stands unchanged, and with the recovery wave armed the boundary loss moves onto the cheat itself. **Proof-wins:** the fraud proof re-opens every seceded edge — a remote, interior party is left transiently short with **no edge left to attach** (`ShortSitsAtOwnEdge` fails), the end-node residue un-pins (every balance returns to 0 — the secession's *effect* is erased, not its safety), still unit-bounded throughout, and with the wave armed nobody honest ends short while the cheat bears the loss (same as sup-wins there). | bounded + simulation, no complete search; sup-wins' no-wave leg is byte-identical to 13.633 by construction |
+| Who must be online in the normal case, and who must be trusted for what? | The whole arc including both end nodes must be online and willing; nothing stops a **whim secession** of a merely-slow lift; trust nobody outside the arc, trust signatures inside it. | Gap 2 quantifies the whim and answers the backlog's guard question. **The whim's cost is quantified**: walking early costs the **same bounded ±1** as walking from a genuinely-dead lift — identical whether the lift was dead or slow, because nothing the arc can check tells the two apart. **The weak guard** (an end-node-only boundary-timeout attestation, `BT`) is **expressible but power-equivalent** to bare unanimity — it certifies nothing `SignSecede` didn't already, so it blocks no whim; its one real effect is adding both ends' `BT` to the unanimity set. **The strong guard** the backlog asks for — both partners of each boundary tally co-signing the timeout — is **not expressible**: the stuck party is, by definition, the partner who never signs, so that check is structurally unreachable on any topology (`ProbeNoTwoPartnerBoundaryTimeout` holds). | bounded + simulation; the "not expressible" result holds as a HOLDS invariant on the full search |
+| When a party cheats or disappears, who bears the loss, and is there signed proof? | Containment confirmed on a non-vacuous carrier (N=5): only the deadbeat's two direct partners ever carry the boundary movement; the stall itself leaves no signed proof (C9); a late commit is self-proving. | Gap 1: under sup-wins the fraud proof changes no balance (same two partners bear it; with the wave armed the loss moves onto the cheat, D at −1, nobody honest short). Under proof-wins a remote, interior honest party can be transiently short with **no edge left to attach** — still unit-bounded, and the loss again ends on the cheat once the wave is armed. Gap 3: the repair lift's own failure moves **no additional loss** onto anyone — a stuck or pending heal just leaves the already-contained ±1 unrepaired, never adds to it. The secede set, supersessions, and (gap 2's) boundary-timeout attestations remain signed and attributable throughout. | bounded + simulation throughout; no complete search anywhere in Model D |
+
+This delta table sits beside [`human-stall.md`](human-stall.md)'s § Side-by-side profile (13.65) and 13.633's
+own secession row in the compare table above — together they are what `summary.md`'s "candidate designs side
+by side" table draws from for secession and the human stall. The two profile tables use different question
+sets (this one restates the parent study's five ChipNet-remedy questions; 13.65's is organised around what a
+late commit costs) and are not merged; `summary.md` § Where we stand has a secession-specific line that is now
+stale given the three 13.66 measurements — reported below, not edited (`summary.md` is developer-owned).
+
+**The vocabulary gaps, consolidated** (feeding `lift-rules.md` § Gaps — reported here, **not** edited into the
+developer-owned doc):
+
+- **A shared ranking tag**, not two independent switches. Gap 1's `SupOutranksDouble` and Model C's
+  `ClosureOutranksDouble` are the same open decision — does an agreed finality (an all-closed void, or an
+  agreed secession) outrank a later double-signature proof, or stay below it? One tag on a secede/supersession
+  *or* an all-closed agreement should carry this, not a per-design constant; the two models confirmed it is
+  the same question with the same two-sided trade (closure/sup-wins: absolute finality, a provable double
+  signer escapes; proof-wins: the double signer stays accountable, the agreement never finalises anything a
+  cheater cares about).
+- **A `names-stuck-party` reference** on a secede fact (gap 2) — cheap, attributable, worth having, but it
+  names a party, it does not prove anything: naming is not an evidence check.
+- **A boundary-timeout attestation fact** (gap 2's `BT` face) — expressible, but confirmed power-equivalent to
+  the bare secede licence, since only the arc's own side of a boundary can ever sign it.
+- **The evidence-backed "deadbeat" predicate the backlog asks for is confirmed NOT expressible** as a
+  validator check (gap 2): it would need the stuck party's own cooperation, which by definition never comes.
+  Any guard reduces to "the arc's own members agree it's stuck" — exactly what unanimity already is.
+- **The cross-lift reference** (the healing lift naming the original lift and its winner/loser) — already on
+  13.633's list as confirmed-needed-but-unmodelled; gap 3 now **measures** it rather than only flagging it: the
+  reference is exercised (implicitly, via the shared `Arc`/`WinnerEnd`/`LoserEnd` constants) throughout the
+  race-matrix study, and the healing lift's own failure (stuck, pending) costs nothing beyond the
+  already-contained residue the reference lets the matrix pin.
