@@ -565,6 +565,41 @@ ASSUME ~(HumanStall /\ CarriedRelease)
 ASSUME ~(HumanStall /\ ConfirmRace = "L2a")
 ASSUME ~(HumanStall /\ ReleaseTriggeredReversal)
 
+(* 13.67 FORMAL-SEAL switches (same overridable-definition precedent; the
+   defaults keep every pre-existing config byte-identical — the LocalDirectOff
+   and scratch-LocalMix3NoRelFinal complete re-runs are the regression, and
+   SealInertL is the off-mode pin on those legs).
+
+   FormalSeal is the MASTER: a THIRD signed phase after the payee's commit
+   vote — each participant signs a SEAL, "I hold the full commit proof"
+   (all promises + the deciding commit vote: Classify(held) = "commit"
+   under commitwins), and the COMPLETE seal (every participant signed) is
+   the lift's finality fact and the payee's ship signal.  Structurally
+   three-phase commit: promise (prepare) -> payee vote (pre-commit) ->
+   seal (commit).  The seal is DOWNSTREAM of commit, so under the default
+   fork it moves no value — its job is finality and the ship gate.
+
+   SealBeatsProof: the agreed-finality-vs-fraud-proof fork (the 13.651
+   OverrideBeatsProof analog).  FALSE = a double-signature reverse proof
+   (recov) is final ABOVE the seal — proven fraud always stands (the A21
+   top rank); TRUE = a complete seal is absolute: nothing reverses a
+   sealed lift, not even a proof.  Quantified, not decided — both readings
+   are measured (ProbeNoSealWinsL / ProbeNoProofWinsSealL). *)
+FormalSeal     == FALSE  \* master: arm SignSeal/ByzSealProven + the seal delivery layer
+SealBeatsProof == FALSE  \* seal vs double-signature reverse proof
+
+(* The seal is the FINAL-ranking cure: pairing it with repair's reassert,
+   the carried release's reverse arm, the L2a confirmation reassert, the
+   13.64 release-triggered wave, or the human stall are all undecided
+   cross-ranks (the 13.651 exclusion block, in spirit verbatim).  L2b is
+   allowed: the seal-vs-confirmation comparison in the runs ticket reads
+   an L2b conf. *)
+ASSUME FormalSeal => LateRanking = "final"
+ASSUME ~(FormalSeal /\ CarriedRelease)
+ASSUME ~(FormalSeal /\ ConfirmRace = "L2a")
+ASSUME ~(FormalSeal /\ ReleaseTriggeredReversal)
+ASSUME ~(FormalSeal /\ HumanStall)
+
 VARIABLES
     rel,    \* [TallyEdges -> Seq([kind: {"orig","release","reassert"},
             \*                     by: Nodes])], append-only.  The shared
@@ -609,12 +644,30 @@ VARIABLES
             \* to this node (13.651; the SeenConfL discipline — a signer
             \* of the deciding outcome holds it from the signing instant,
             \* everyone else only after delivery).  Frozen all-FALSE off.
-    onet    \* SUBSET Nodes: in-flight override messages — one fact once
+    onet,   \* SUBSET Nodes: in-flight override messages — one fact once
             \* decided, so a message is just its destination (the cnet
             \* shape).  Frozen {} off.
+    seal,   \* SUBSET Nodes (append-only): participants that have signed
+            \* their seal (13.67).  A signer holds its own seal from the
+            \* signing instant (SealsHeldByL).  Frozen {} with FormalSeal
+            \* off.
+    sheld,  \* [Nodes -> SUBSET Nodes]: for each node, which participants'
+            \* seal signatures have been DELIVERED to it (13.67; the
+            \* rheld discipline — held, not god's-eye: the ship gate reads
+            \* SeenCompleteSealL, never the global seal).  Frozen all-{}
+            \* off.
+            \* NOTE: per-node seal matrix is O(N^2) in participants; at the
+            \* LocalMix3 size it is fine, but it is the state multiplier
+            \* that may push the complete search past tractable at 4-5
+            \* parties — the runs ticket uses bounded + simulation by
+            \* design.
+    snet    \* SUBSET [to: Nodes, sigs: SUBSET Nodes]: in-flight seal-
+            \* signature messages (the rnet shape, idempotent re-sends
+            \* collapse).  Frozen {} off.
 
 varsL == <<held, decision, net, now, down, edge, recov, rel, rheld, rnet,
-           conf, cheld, cnet, lift2, msgs, stall, ovrby, ovr, oheld, onet>>
+           conf, cheld, cnet, lift2, msgs, stall, ovrby, ovr, oheld, onet,
+           seal, sheld, snet>>
 
 (* The L2 variable block, pinned as one tuple by every action that does
    not touch it (the add-a-variable trap, third round). *)
@@ -625,6 +678,12 @@ varsC == <<conf, cheld, cnet, lift2>>
    the off-mode pin is StallInertL, checked on the byte-identity
    regression legs). *)
 varsH == <<stall, ovrby, ovr, oheld, onet>>
+
+(* The 13.67 formal-seal variable block, pinned as one tuple by every
+   action that does not touch it (the add-a-variable trap, sixth round;
+   the off-mode pin is SealInertL, checked on the byte-identity
+   regression legs). *)
+varsSe == <<seal, sheld, snet>>
 
 ChitL == [kind: {"orig", "release", "reassert"}, by: Nodes]
 
@@ -714,6 +773,33 @@ OvrQuorumOnL(o, S) ==
    coordination is out-of-band human action (the conf precedent). *)
 SeenOverrideL(n) == ovr # "none" /\ (n \in ovrby[ovr] \/ oheld[n])
 
+(* ----- 13.67 formal-seal derived predicates (all frozen/vacuous with
+   FormalSeal off — no pre-existing config reads them). ----- *)
+
+(* "n holds the FULL commit proof."  Under RefusalRule = "commitwins",
+   Classify = "commit" already entails PromiseComplete(held[n]) (every
+   participant's promise signature) AND the deciding commit vote
+   (Settlement.ClassifyCommitWins), so this one conjunct IS "all promises
+   + the payee's commit vote".  The "never alongside a void vote" guard
+   falls out: an honest payee that voted void never holds its own commit
+   vote, so Classify is never "commit" for it. *)
+HoldsFullCommitProofL(n) == Classify(held[n]) = "commit"
+
+(* Seal visibility (the SeenRelsL/SeenConfL discipline — held, not
+   god's-eye): a signer holds its own seal from the signing instant;
+   everyone else's halves only once delivered (sheld). *)
+SealsHeldByL(n) == (IF n \in seal THEN {n} ELSE {}) \cup sheld[n]
+
+(* n HOLDS the complete seal — the SHIP read: the payee ships on
+   SeenCompleteSealL(Payee), a node policy over what the payee actually
+   holds, never the global fact. *)
+SeenCompleteSealL(n) == Participants \subseteq SealsHeldByL(n)
+
+(* The complete seal EXISTS (god's-eye) — the VALUE read: value is a pure
+   function of the fact set, so the rank reads this, never who-has-seen
+   (the ovr-vs-SeenOverrideL split, verbatim). *)
+SealedL == Participants \subseteq seal
+
 --------------------------------------------------------------------------------
 (* The ledger-derived value layer: release wins.                             *)
 --------------------------------------------------------------------------------
@@ -776,8 +862,20 @@ BalCP(n) == SumContribCP(n, { e \in TallyEdges : n \in e })
    and locked both read none — the stall suspends).  RuleEffectL, BalL,
    BalCP and Exposure1L stay untouched: the ledger digest and the raw
    capacity metric keep their meaning. ----- *)
+(* 13.67: the SEAL value rank.  The seal is DOWNSTREAM of commit, so it
+   moves no value under the default fork — the proof-wins arm is the
+   pre-seal base arm VERBATIM (the seal is value-inert under proof-wins, a
+   measured result); under SealBeatsProof a complete seal SHIELDS a
+   committed tally from a late double-vote reversal (ignore recov).  Reads
+   god's-eye SealedL: value is a pure function of the fact set. *)
+SealRankValueL(e) ==
+    IF SealedL /\ SealBeatsProof THEN RuleEffectL(e)  \* seal shields: ignore recov
+    ELSE RuleEffectL(e) /\ ~recov[e]                  \* proof wins (default) = the base arm
+
 StallRankValueL(e) ==
-    IF ~HumanStall THEN RuleEffectL(e) /\ ~recov[e]   \* byte-identity arm
+    IF ~HumanStall /\ ~FormalSeal
+        THEN RuleEffectL(e) /\ ~recov[e]   \* byte-identity arm (guarded on BOTH masters)
+    ELSE IF FormalSeal THEN SealRankValueL(e)
     ELSE IF ovr = "commit" /\ (OverrideBeatsProof \/ ~recov[e]) THEN TRUE
     ELSE IF ovr = "void" /\ VoidOverrideMode = "direct" THEN FALSE
     ELSE IF recov[e] THEN FALSE
@@ -914,7 +1012,7 @@ SignRelease(n) ==
                        Append(@, [kind |-> "release", by |-> n])]
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, rnet,
                    msgs>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
 
 (* RULE 5+, the CARRIED release (L1; dead with CarriedRelease = FALSE).
    An honest party that has SEEN a release on the tally where it is
@@ -942,7 +1040,7 @@ CarryRelease(n) ==
                        Append(@, [kind |-> "release", by |-> n])]
          /\ rnet' = rnet \cup {[to |-> Receiver(e), rels |-> {e}]}
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, msgs>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
 
 (* Token re-gossip ("W may SHOW the release to X"): a node re-offers
    everything it has seen to a peer that lacks some of it — Push's exact
@@ -960,7 +1058,7 @@ PushReleaseL(n) ==
             /\ rnet' = rnet \cup {msg}
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, rheld,
                    msgs>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
 
 (* Token delivery, Deliver's shape: any in-flight token message, any
    order; a message to a down node waits forever (same as net).  Under
@@ -979,7 +1077,7 @@ DeliverReleaseL ==
                          ~(m.rels \subseteq (SignedRelsL(m.to) \cup rheld'[m.to])) }
                 ELSE rest
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, msgs>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
 
 (* RULE 6, the CONFIRMATION (L2; dead with ConfirmRace = "none").  The
    PAYER signs once — and only once its OWN give-tally is orig-good with
@@ -997,7 +1095,7 @@ SignConfirm ==
     /\ conf' = TRUE
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
                    rel, rheld, rnet, cheld, cnet, lift2, msgs>>
-    /\ UNCHANGED varsH
+    /\ UNCHANGED varsH /\ UNCHANGED varsSe
 
 (* Confirmation re-gossip, Push's shape on a single fact: any holder
    offers it to a peer that lacks it. *)
@@ -1011,7 +1109,7 @@ PushConfL(n) ==
         /\ cnet' = cnet \cup {m}
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
                    rel, rheld, rnet, conf, cheld, lift2, msgs>>
-    /\ UNCHANGED varsH
+    /\ UNCHANGED varsH /\ UNCHANGED varsSe
 
 (* Confirmation delivery, Deliver's shape: any in-flight message, any
    order; a message to a down node waits forever. *)
@@ -1023,7 +1121,7 @@ DeliverConfL ==
         /\ cnet' = cnet \ {m}
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
                    rel, rheld, rnet, conf, lift2, msgs>>
-    /\ UNCHANGED varsH
+    /\ UNCHANGED varsH /\ UNCHANGED varsSe
 
 (* THE L2a RESOLUTION: a party that has SEEN the confirmation re-asserts a
    released-but-ratified tally where it is RECEIVER — the value the release
@@ -1058,7 +1156,7 @@ ReassertL(n) ==
                        Append(@, [kind |-> "reassert", by |-> n])]
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, rnet,
                    msgs>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
 
 (* THE R-REPAIR RESOLUTION (13.6; dead with LateRanking = "final"):
    ReassertL with the licence swapped — the reassert is licensed by the
@@ -1092,7 +1190,7 @@ ReassertCommitL(n) ==
                        Append(@, [kind |-> "reassert", by |-> n])]
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, rnet,
                    msgs>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
 
 (* The abstract second lift (H1; SilenceOverlift.Promise2/Commit2 adapted):
    the giver of e extends NEW credit on the same tally, under honest
@@ -1112,7 +1210,7 @@ Promise2L(n) ==
          /\ lift2' = [lift2 EXCEPT ![e] = "pending"]
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
                    rel, rheld, rnet, conf, cheld, cnet, msgs>>
-    /\ UNCHANGED varsH
+    /\ UNCHANGED varsH /\ UNCHANGED varsSe
 
 Commit2L ==
     /\ AllowLift2L
@@ -1121,7 +1219,7 @@ Commit2L ==
          /\ lift2' = [lift2 EXCEPT ![e] = "commit"]
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
                    rel, rheld, rnet, conf, cheld, cnet, msgs>>
-    /\ UNCHANGED varsH
+    /\ UNCHANGED varsH /\ UNCHANGED varsSe
 
 (* ===== 13.48964: THE ADVERSARIAL LAYER ================================== *)
 (* Switch-gated byzantine actions (PayeeReferee's ByzRef* precedent): each  *)
@@ -1179,7 +1277,7 @@ ByzQuietVote(b) ==
     /\ held' = [held EXCEPT ![b] = @ \cup {Sig(b, "C")}]
     /\ UNCHANGED <<decision, net, now, down, edge, recov, rel, rheld, rnet,
                    msgs>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
 
 (* ATTACK 2 — THE FALSE TIMEOUT.  A byzantine RECEIVER signs the release
    chit with the clock, the Classify produce-the-commit duty and the
@@ -1200,7 +1298,7 @@ ByzEarlyRelease(b) ==
                        Append(@, [kind |-> "release", by |-> b])]
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, rnet,
                    msgs>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
 
 (* ATTACK 3 — THE FALSE CARRY (needs CarriedRelease: in an L0 world a
    giver-signed release is facially invalid and the partner rejects it on
@@ -1224,7 +1322,7 @@ ByzFalseCarry(b) ==
                        Append(@, [kind |-> "release", by |-> b])]
          /\ rnet' = rnet \cup {[to |-> Receiver(e), rels |-> {e}]}
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, msgs>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
 
 (* ATTACK 4 — THE BLIND CONFIRMATION.  A byzantine PAYER signs the rule-6
    confirmation with NO edge guard: nothing says its own give-tally turned
@@ -1241,7 +1339,7 @@ ByzBlindConfirm ==
     /\ conf' = TRUE
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
                    rel, rheld, rnet, cheld, cnet, lift2, msgs>>
-    /\ UNCHANGED varsH
+    /\ UNCHANGED varsH /\ UNCHANGED varsSe
 
 (* ATTACK 5 — THE BYZ-TIMED REASSERT (L2a only).  ReassertL minus honesty,
    PLUS the carriage discipline: the chit CARRIES the confirmation that
@@ -1270,7 +1368,7 @@ ByzReassert(b) ==
          /\ cheld' = [cheld EXCEPT ![Giver(e)] = TRUE]
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, rnet,
                    conf, cnet, lift2, msgs>>
-    /\ UNCHANGED varsH
+    /\ UNCHANGED varsH /\ UNCHANGED varsSe
 
 (* ----- 13.6335 ChitCarriesProof helpers (the audit's Carry — AuditRecovery
    Record/Reverse Show).  Used only inside the carry actions below, where
@@ -1353,14 +1451,14 @@ FinalizeL(n) ==
     /\ UNCHANGED recov
     /\ rel' = RelAfterCommit(n)
     /\ UNCHANGED <<rheld, rnet, msgs>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
 
 RefinalizeL(n) ==
     /\ IF ChitCarriesProof THEN RefinalizeCommitCarryL(n) ELSE Refinalize(n)
     /\ UNCHANGED recov
     /\ rel' = RelAfterCommit(n)
     /\ UNCHANGED <<rheld, rnet, msgs>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
 
 (* Recovery's equivocation-licensed attach, rel-pinned — kept as a disjunct
    for structural fidelity to RNext, and STRUCTURALLY DEAD in every L0
@@ -1390,7 +1488,7 @@ AttachRecoveryCarryL(n) ==
 AttachRecoveryL(n)    == /\ IF ChitCarriesProof THEN AttachRecoveryCarryL(n)
                                                 ELSE AttachRecovery(n)
                          /\ UNCHANGED <<rel, rheld, rnet, msgs>>
-                         /\ UNCHANGED varsC /\ UNCHANGED varsH
+                         /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
 
 (* ----- 13.64 PARTITION-UNWIND: the release-triggered reversal (dead with
    ReleaseTriggeredReversal = FALSE).  prev(e) toward the payer is the tally
@@ -1426,7 +1524,7 @@ ReverseOnRelease(n) ==
          /\ recov' = [recov EXCEPT ![e] = TRUE]
     /\ UNCHANGED <<held, decision, net, now, down, edge, rel, rheld, rnet,
                    msgs>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
 
 (* ----- 13.651 HUMAN-STALL actions (all dead with HumanStall = FALSE). ----- *)
 
@@ -1456,6 +1554,7 @@ SignStall(n) ==
                    rnet, msgs>>
     /\ UNCHANGED varsC
     /\ UNCHANGED <<ovrby, ovr, oheld, onet>>
+    /\ UNCHANGED varsSe
 
 (* THE OVERRIDE SIGNATURE: an honest person signs ONE outcome face with its
    HIGH key, UNTIMED — enabled from the first stall onward, forever (no
@@ -1491,6 +1590,7 @@ SignOverride(n) ==
                    rnet, msgs>>
     /\ UNCHANGED varsC
     /\ UNCHANGED <<stall, oheld, onet>>
+    /\ UNCHANGED varsSe
 
 (* THE STOLEN HIGH KEY (the 13.651 adversarial lever): a party in
    HighCompromised signs override faces with NO honesty, liveness,
@@ -1515,6 +1615,7 @@ ByzOverride(b) ==
                    rnet, msgs>>
     /\ UNCHANGED varsC
     /\ UNCHANGED <<stall, oheld, onet>>
+    /\ UNCHANGED varsSe
 
 (* Override re-gossip, PushConfL's exact shape over onet/oheld: any holder
    of the DECIDED override offers it to a peer that lacks it.  Only the
@@ -1532,6 +1633,7 @@ PushOverrideL(n) ==
                    rnet, msgs>>
     /\ UNCHANGED varsC
     /\ UNCHANGED <<stall, ovrby, ovr, oheld>>
+    /\ UNCHANGED varsSe
 
 (* Override delivery, DeliverConfL's shape: any in-flight message, any
    order; a message to a down node waits forever. *)
@@ -1545,6 +1647,7 @@ DeliverOverrideL ==
                    rnet, msgs>>
     /\ UNCHANGED varsC
     /\ UNCHANGED <<stall, ovrby, ovr>>
+    /\ UNCHANGED varsSe
 
 (* THE WAVE-MODE VOID: under VoidOverrideMode = "wave" a holder of the seen
    VOID override reverses its own tallies via recov — the 13.64
@@ -1564,7 +1667,99 @@ OverrideReverseL(n) ==
          /\ recov' = [recov EXCEPT ![e] = TRUE]
     /\ UNCHANGED <<held, decision, net, now, down, edge, rel, rheld, rnet,
                    msgs>>
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+
+(* ----- 13.67 FORMAL-SEAL actions (all dead with FormalSeal = FALSE). ----- *)
+
+(* THE SEAL SIGNATURE: an honest live participant holding the full commit
+   proof, not yet sealed, signs its seal — "I hold the full commit proof".
+   Honest-only (the SignStall precedent): the byzantine seal WITH the
+   proof is ByzSealProven below; the UNGROUNDED byzantine seal (no proof
+   held) is the runs ticket's adversarial lever, deliberately unmodelled
+   here (SealGroundedL's \cap Honest carve-out is written for it).
+   DECISION (documented tradeoff): the guard is "holds the full commit
+   proof" ONLY — it does NOT additionally exclude a node that released one
+   of its own tallies.  Under base (i) no release exists so it is moot;
+   the release-coexistence question (can a seal land on a route that
+   already stranded a tally?) is a MEASURED question in the runs ticket's
+   base-(ii) leg, not guarded away here.  Touches seal only. *)
+SignSeal(n) ==
+    /\ FormalSeal
+    /\ n \in Honest
+    /\ n \notin down
+    /\ n \in Participants
+    /\ n \notin seal
+    /\ HoldsFullCommitProofL(n)
+    /\ seal' = seal \cup {n}
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, rheld,
+                   rnet, msgs>>
     /\ UNCHANGED varsC /\ UNCHANGED varsH
+    /\ UNCHANGED <<sheld, snet>>
+
+(* THE PROOF-BACKED BYZANTINE SEAL: a byzantine participant with the SAME
+   record-verifiable guards (participant, not yet sealed, holds the full
+   commit proof), honesty dropped — the 13.48964 discipline: the
+   proof-backed seal's FORM is partner-verifiable, so it is kept; what the
+   byzantine signer controls is pairing it with its OTHER face (the
+   double vote via ByzVoteEquivocate — a byz payee that vote-equivocated
+   DOES classify commit under commitwins: its C face wins).  Without this
+   action SealedL is unreachable on the byzantine-payee carrier (the
+   payee must seal and nothing else writes seal), which would kill the
+   fork witnesses and make SealProofExclusiveL vacuous.  Dead in every
+   pre-existing config (FormalSeal) and on honest carriers
+   (Byzantine = {}). *)
+ByzSealProven(b) ==
+    /\ FormalSeal
+    /\ b \in Byzantine
+    /\ b \notin down
+    /\ b \in Participants
+    /\ b \notin seal
+    /\ HoldsFullCommitProofL(b)
+    /\ seal' = seal \cup {b}
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, rheld,
+                   rnet, msgs>>
+    /\ UNCHANGED varsC /\ UNCHANGED varsH
+    /\ UNCHANGED <<sheld, snet>>
+
+(* Seal re-gossip, PushReleaseL's exact shape over sheld/snet: any holder
+   of some seal signatures offers everything it holds to a peer lacking
+   some of it (subset + in-flight dedup). *)
+PushSealL(n) ==
+    /\ FormalSeal
+    /\ n \notin down
+    /\ SealsHeldByL(n) # {}
+    /\ \E m \in Peers(n) :
+        LET msg == [to |-> m, sigs |-> SealsHeldByL(n)] IN
+            /\ ~(SealsHeldByL(n) \subseteq SealsHeldByL(m))
+            /\ msg \notin snet
+            /\ snet' = snet \cup {msg}
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, rheld,
+                   rnet, msgs>>
+    /\ UNCHANGED varsC /\ UNCHANGED varsH
+    /\ UNCHANGED <<seal, sheld>>
+
+(* Seal delivery, DeliverReleaseL's shape: any in-flight message, any
+   order; a message to a down node waits forever.  Under NetGC the
+   redundant leftovers are collapsed (the GCed soundness argument
+   verbatim: delivering a subset of what the target already holds is a
+   no-op under union-merge; seal is unchanged in this action, so reading
+   it unprimed in the keep-filter is exact). *)
+DeliverSealL ==
+    /\ FormalSeal
+    /\ \E msg \in snet :
+        /\ msg.to \notin down
+        /\ sheld' = [sheld EXCEPT ![msg.to] = @ \cup msg.sigs]
+        /\ LET rest == snet \ {msg}
+           IN snet' =
+                IF NetGC
+                THEN { m \in rest :
+                         ~(m.sigs \subseteq ((IF m.to \in seal THEN {m.to} ELSE {})
+                                                 \cup sheld'[m.to])) }
+                ELSE rest
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, rheld,
+                   rnet, msgs>>
+    /\ UNCHANGED varsC /\ UNCHANGED varsH
+    /\ UNCHANGED seal
 
 (* Every other inherited action pins rel, the L1 token layer AND the L2
    block varsC (the add-a-variable trap: one missing conjunct and TLC
@@ -1581,7 +1776,7 @@ PromiseL(p) ==
     /\ PromiseR(p)
     /\ \A e \in TallyEdges : p = Giver(e) => Exposure2L(e) < BoundL
     /\ UNCHANGED <<rel, rheld, rnet, msgs>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
 (* NOTE (13.48971 limitation, header DELIVERY BOUND): ByzEquivocateL and
    ByzVoteEquivocateL broadcast into net but pin msgs — their messages are
    NOT stamped, i.e. unbounded under DelayBound.  Superset-safe (only
@@ -1589,28 +1784,28 @@ PromiseL(p) ==
    them first. *)
 HonestRefuseL(p)      == HonestRefuseR(p)      /\ UNCHANGED <<rel, rheld,
                                                               rnet, msgs>>
-                                               /\ UNCHANGED varsC /\ UNCHANGED varsH
+                                               /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
 VoteL(v)              == VoteR(v)              /\ UNCHANGED <<rel, rheld,
                                                               rnet, msgs>>
-                                               /\ UNCHANGED varsC /\ UNCHANGED varsH
+                                               /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
 DeadlineVoteL(v)      == DeadlineVoteR(v)      /\ UNCHANGED <<rel, rheld,
                                                               rnet, msgs>>
-                                               /\ UNCHANGED varsC /\ UNCHANGED varsH
+                                               /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
 RefuseVoteL(v)        == RefuseVoteR(v)        /\ UNCHANGED <<rel, rheld,
                                                               rnet, msgs>>
-                                               /\ UNCHANGED varsC /\ UNCHANGED varsH
+                                               /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
 ByzEquivocateL(b)     == ByzEquivocateR(b)     /\ UNCHANGED <<rel, rheld,
                                                               rnet, msgs>>
-                                               /\ UNCHANGED varsC /\ UNCHANGED varsH
+                                               /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
 ByzVoteEquivocateL(b) == ByzVoteEquivocateR(b) /\ UNCHANGED <<rel, rheld,
                                                               rnet, msgs>>
-                                               /\ UNCHANGED varsC /\ UNCHANGED varsH
+                                               /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
 RefinalizeVoidL(n)    == RefinalizeVoidR(n)    /\ UNCHANGED <<rel, rheld,
                                                               rnet, msgs>>
-                                               /\ UNCHANGED varsC /\ UNCHANGED varsH
+                                               /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
 CrashL(n)             == CrashR(n)             /\ UNCHANGED <<rel, rheld,
                                                               rnet, msgs>>
-                                               /\ UNCHANGED varsC /\ UNCHANGED varsH
+                                               /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
 
 (* ----- 13.48971: the three net-touching wrappers maintain the stamp
    layer; every other action pins it (the add-a-variable trap, fourth
@@ -1658,19 +1853,19 @@ PushL(n) ==
                           m \in NewInNet }
                ELSE {}
     /\ UNCHANGED <<rel, rheld, rnet>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
 
 DeliverL ==
     /\ DeliverR
     /\ msgs' = IF DelayBound THEN MsgsLessRemoved ELSE {}
     /\ UNCHANGED <<rel, rheld, rnet>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
 
 DropL ==
     /\ DropR
     /\ msgs' = IF DelayBound THEN MsgsLessRemoved ELSE {}
     /\ UNCHANGED <<rel, rheld, rnet>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
 
 (* THE CLOCK GUARD (13.48971): a tick that would carry now past
    born + Delay for a live-destined pending message is blocked; DeliverL
@@ -1686,7 +1881,7 @@ TickL ==
     /\ (DelayBound => \A m \in msgs : m.to \in down \/ now < m.born + Delay)
     /\ msgs' = msgs
     /\ UNCHANGED <<rel, rheld, rnet>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
 
 LInit ==
     /\ RInit
@@ -1703,6 +1898,9 @@ LInit ==
     /\ ovr = "none"
     /\ oheld = [n \in Nodes |-> FALSE]
     /\ onet = {}
+    /\ seal = {}
+    /\ sheld = [n \in Nodes |-> {}]
+    /\ snet = {}
 
 LNext ==
     \/ \E p \in Participants : PromiseL(p) \/ HonestRefuseL(p)
@@ -1711,6 +1909,7 @@ LNext ==
            ByzEquivocateL(b) \/ ByzVoteEquivocateL(b)
            \/ ByzQuietVote(b) \/ ByzEarlyRelease(b)
            \/ ByzFalseCarry(b) \/ ByzReassert(b)
+           \/ ByzSealProven(b)
     \/ \E n \in Nodes :
            PushL(n) \/ FinalizeL(n) \/ RefinalizeL(n) \/ RefinalizeVoidL(n)
            \/ CrashL(n) \/ AttachRecoveryL(n) \/ SignRelease(n)
@@ -1719,6 +1918,7 @@ LNext ==
            \/ Promise2L(n) \/ ReverseOnRelease(n)
            \/ SignStall(n) \/ SignOverride(n) \/ ByzOverride(n)
            \/ PushOverrideL(n) \/ OverrideReverseL(n)
+           \/ SignSeal(n) \/ PushSealL(n)
     \/ SignConfirm
     \/ ByzBlindConfirm
     \/ Commit2L
@@ -1726,6 +1926,7 @@ LNext ==
     \/ DeliverReleaseL
     \/ DeliverConfL
     \/ DeliverOverrideL
+    \/ DeliverSealL
     \/ DropL
     \/ TickL
 
@@ -1758,6 +1959,11 @@ TypeInvariantL ==
     /\ ovr \in {"none", "commit", "void"}
     /\ oheld \in [Nodes -> BOOLEAN]
     /\ onet \subseteq Nodes
+    /\ seal \subseteq Nodes
+    /\ sheld \in [Nodes -> SUBSET Nodes]
+    /\ \A m \in snet :
+          /\ m \in [to: Nodes, sigs: SUBSET Nodes]
+          /\ m.sigs # {}
 
 (* Each chit kind at most once per tally. *)
 KindOnceL ==
@@ -2173,6 +2379,11 @@ TypeInvariantL2 ==
     /\ ovr \in {"none", "commit", "void"}
     /\ oheld \in [Nodes -> BOOLEAN]
     /\ onet \subseteq Nodes
+    /\ seal \subseteq Nodes
+    /\ sheld \in [Nodes -> SUBSET Nodes]
+    /\ \A m \in snet :
+          /\ m \in [to: Nodes, sigs: SUBSET Nodes]
+          /\ m.sigs # {}
 
 (* RULE 6's licence, pinned: the confirmation only ever attests a payer
    tally that really turned good.  Stable: at sign time the payer's edge
@@ -2583,6 +2794,37 @@ FinalValueHSL(e) ==
              /\ \/ StalledL(e) /\ (~SelfHeal \/ edge[e] = "commit")
                 \/ ~StalledL(e) /\ edge[e] = "commit" /\ ~HasReleaseL(e)
 
+(* ----- 13.67 formal-seal finality. ----- *)
+
+(* FinalValueL's formal-seal form.  Stability of each arm (hand-checked):
+     - recov /\ ~SealBeatsProof: the proof is the top rank and recov is
+       monotone (RecoveryStable) — none, forever (A21).
+     - sealed AND record-ratified (SealedL /\ RuleEffectL): SealedL is
+       monotone (seal append-only); RuleEffectL here is orig-good (the
+       reassert arm is dead: L2a and repair are excluded by the ASSUMEs),
+       orig is monotone and no release can land on a ratified edge
+       (SignRelease/ByzEarlyRelease need edge # "commit"; CarriedRelease
+       excluded) — so the committed value stands.  Under seal-wins the
+       seal alone settles it (recov is ignored by SealRankValueL's shield
+       arm); under proof-wins it also needs ~ReverseCanFormL (no proof can
+       still form — with a byzantine payee that can still double-vote,
+       nothing below the proof is ever strictly final: the fork's cost).
+     - below the seal: the base R-final committed-clean arm verbatim.  A
+       sealed tally whose edge is still PENDING is NOT final (all three
+       participants can hold the proof and seal before any optional
+       FinalizeL flips the edge — the ratification can still land and move
+       value); a reversed-but-unsealed tally is NOT final under seal-wins
+       (a completing seal would shield it and flip the value), and under
+       proof-wins it is arm 1; a released tally below the seal is
+       conservatively not final (costless under base (i): no release
+       exists there). *)
+FinalValueSL(e) ==
+    \/ recov[e] /\ ~SealBeatsProof
+    \/ /\ SealedL /\ RuleEffectL(e)
+       /\ (SealBeatsProof \/ ~ReverseCanFormL(e))
+    \/ /\ ~recov[e] /\ ~ReverseCanFormL(e)
+       /\ edge[e] = "commit" /\ ~HasReleaseL(e) /\ ~CarriedRelease
+
 (* THE FINALITY PREDICATE (lift-rules.md § Finality): e's value is FINAL
    when no fact that outranks its current value can still legally be
    signed.  13.651: under HumanStall the rank is the stall-aware one and
@@ -2608,6 +2850,7 @@ FinalValueHSL(e) ==
          released tally — only a reverse could change it, excluded above. *)
 FinalValueL(e) ==
     IF HumanStall THEN FinalValueHSL(e)
+    ELSE IF FormalSeal THEN FinalValueSL(e)
     ELSE \/ recov[e]
          \/ /\ ~ReverseCanFormL(e)
             /\ \/ (edge[e] = "commit" /\ ~HasReleaseL(e) /\ ~CarriedRelease)
@@ -3102,5 +3345,104 @@ ProbeNoOverrideWaveL ==
     ~(/\ ovr = "void"
       /\ ProducedEquivs = {}
       /\ \E e \in TallyEdges : recov[e])
+
+--------------------------------------------------------------------------------
+(* 13.67 formal-seal study statements — DEFINITIONS ONLY: no action or        *)
+(* constant below, so no pre-existing config's state space moves              *)
+(* (byte-identity comparator: the complete LocalDirectOff and                 *)
+(* scratch-LocalMix3NoRelFinal re-runs, which now also check SealInertL).     *)
+(* Checked by the *Seal* study configs; no earlier cfg names any of these.    *)
+--------------------------------------------------------------------------------
+
+(* The off-mode pin, checked on the byte-identity regression legs: with
+   FormalSeal off the whole seal layer never moves. *)
+SealInertL ==
+    /\ seal = {}
+    /\ \A n \in Nodes : sheld[n] = {}
+    /\ snet = {}
+
+(* A seal half only ever comes from a participant (SignSeal/ByzSealProven's
+   n \in Participants, checked rather than assumed — the StallByPartnersL
+   precedent). *)
+SealByParticipantsL == seal \subseteq Participants
+
+(* Every HONEST sealer holds a real commit proof — sound because held is
+   append-only and Classify is monotone-to-commit under commitwins.  The
+   \cap Honest carve-out is forward-compatibility with the runs ticket's
+   UNGROUNDED byzantine seal (here ByzSealProven is proof-guarded, so the
+   unrestricted form over all of seal also holds today). *)
+SealGroundedL == \A n \in (seal \cap Honest) : Classify(held[n]) = "commit"
+
+(* SHIP SAFETY: once the payee HOLDS the complete seal, its receive is
+   never reversed.  EXPECTED HOLDS at 3 parties on the HONEST carrier only
+   — on the byzantine-payee carrier it is reachable-violated by the
+   payee's OWN fraud (it seals via ByzSealProven, double-votes, and the
+   wave reverses its own receive: self-harm, attributable — that IS the
+   exclusivity finding, SealProofExclusiveL).  Do not put it in a byz cfg. *)
+ShipSafeSealL == SeenCompleteSealL(Payee) => ~recov[PayeeEdgeL]
+
+(* EXCLUSIVITY: a sealed lift coexists with a reversal only alongside a
+   self-proving double-signer (the sole-voter payee equivocating: its C
+   face let it seal proof-backed, its NC face licensed the reverse).  It
+   is the ATTRIBUTABILITY, not an absence, that this claim asserts. *)
+SealProofExclusiveL ==
+    (SealedL /\ \E e \in TallyEdges : recov[e]) => ProducedEquivs # {}
+
+(* VALUE WHILE UNSEALED — the committed, not-yet-sealed rest law: at base
+   (i)'s rest (all committed; no release exists) no live honest non-payee
+   is short.  The recovery carve-out is NoHonestShortStallRestA's wave-done
+   exclusion verbatim (vacuously TRUE on the honest carrier, where recov
+   never moves). *)
+NoHonestShortSealRestA ==
+    (/\ AllDealtL
+     /\ ProducedEquivs # {} => \A e \in ReversibleEdges : recov[e])
+        => \A n \in Honest : (n \notin down /\ n # Payee) => BalA(n) >= Intended(n)
+
+(* THE SEAL-MODE CONVERGENCE LAW: per-edge value is a function of (edge
+   status, release presence, reassert presence, reverse presence, the
+   complete seal) ALONE — all append-only/monotone facts.  Under the
+   default fork it coincides with ConvergesMixL (which may therefore ALSO
+   be checked on default-fork seal carriers); under seal-wins check only
+   this (ConvergesMixL masks the shielded value — the 13.651 caveat,
+   verbatim). *)
+ConvergesSealL ==
+    \A e \in TallyEdges :
+        PerEdgeValueL(e) <=>
+            (/\ edge[e] = "commit" /\ (~HasReleaseL(e) \/ HasReassertL(e))
+             /\ ((SealedL /\ SealBeatsProof) \/ ~recov[e]))
+
+(* ----- 13.67 witness probes (deliberately FALSE on their scratch cfgs;
+   complete searches at the LocalMix3 size, so each violation is a
+   reachability proof). ----- *)
+
+(* A seal really forms. *)
+ProbeNoSealFormsL == seal = {}
+
+(* A complete seal really forms. *)
+ProbeNoCompleteSealL == ~SealedL
+
+(* The payee really HOLDS the complete seal — the ship state is reachable. *)
+ProbeNoShipL == ~SeenCompleteSealL(Payee)
+
+(* THE LIVENESS SEED: an absent participant blocks the complete seal at
+   the committed-but-unsealed rest — value committed, nothing final,
+   nobody short, credit reserved.  Run with Crashed <- CrashedRelayValue
+   ({B}; reachable — only C votes, and A can finalize {A,B} after B
+   crashes).  The lasso the runs ticket closes with a liveness spec. *)
+ProbeNoSealBlockedByDarkL ==
+    ~(/\ \E n \in Participants : n \in down
+      /\ ~SealedL
+      /\ \A e \in TallyEdges : edge[e] = "commit")
+
+(* The fork, seal-wins face: a sealed tally carrying a recov reads
+   COMMITTED value (the seal shields).  Byzantine-payee carrier,
+   SealBeatsProof <- TRUE. *)
+ProbeNoSealWinsL ==
+    ~(SealedL /\ \E e \in TallyEdges : recov[e] /\ PerEdgeValueL(e))
+
+(* The fork, proof-wins face: the same clash and the PROOF wins (value
+   none on the reversed tally).  Byzantine-payee carrier, default fork. *)
+ProbeNoProofWinsSealL ==
+    ~(SealedL /\ \E e \in TallyEdges : recov[e] /\ ~PerEdgeValueL(e))
 
 ================================================================================

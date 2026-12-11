@@ -432,6 +432,22 @@ HSNoHumanCrashSpecL ==
     LInit /\ [][HSMachineNextL \/ (\E n \in Nodes : CrashL(n))]_varsL
           /\ WF_varsL(HSMachineNextL)
 
+(* ----- 13.67 formal-seal study selections (each named only by the *Seal*
+   cfgs of that ticket; no pre-existing cfg names any of these, so every
+   earlier config's state space is untouched — definitions only, the
+   13.603 byte-identity argument verbatim). ----- *)
+
+(* The master switch, ARMED (Local.tla default FALSE): after the payee's
+   commit vote each participant signs a seal — "I hold the full commit
+   proof" — and the complete seal is the lift's finality fact and the
+   payee's ship signal.  Base (i) carriers pair it with ReleaseEnabled <-
+   NoReleaseValue (no release at all: the lift waits). *)
+FormalSealOnValue == TRUE
+
+(* The fork's seal-wins face (Local.tla default FALSE = a double-signature
+   reverse proof stays final above the seal). *)
+SealBeatsProofOnValue == TRUE
+
 (* Pin the linear-route shape: two tally edges, closing link <<C, A>> is
    message-only. *)
 ASSUME TallyEdges = {{A, B}, {B, C}}
