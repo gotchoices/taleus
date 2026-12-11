@@ -209,6 +209,21 @@ OverliftShapeRecovL ==
     \A e \in TallyEdges :
         ReservedRecovL(e) > BoundL => (HasReassertL(e) /\ lift2[e] # "none")
 
+(* ----- 13.64 partition-unwind study selections (each used only by the
+   *Unwind* cfgs of that ticket; no pre-existing cfg names any of these, so
+   every earlier config's state space is untouched — definitions only, the
+   13.603 byte-identity argument verbatim). ----- *)
+
+(* The release-triggered reversal, ARMED (Local.tla default FALSE). *)
+ReleaseTriggeredReversalValue == TRUE
+
+(* The confirmation as an L2b information-only ship gate (the unwind study
+   reads it, never reasserts from it). *)
+ConfirmRaceL2bValue == "L2b"
+
+(* The crashed payer, for the study ticket's confirmation-lost probe. *)
+CrashedPayerValue == {A}
+
 (* Pin the linear-route shape: two tally edges, closing link <<C, A>> is
    message-only. *)
 ASSUME TallyEdges = {{A, B}, {B, C}}

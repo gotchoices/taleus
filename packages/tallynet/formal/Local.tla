@@ -1229,6 +1229,42 @@ AttachRecoveryL(n)    == /\ IF ChitCarriesProof THEN AttachRecoveryCarryL(n)
                          /\ UNCHANGED <<rel, rheld, rnet, msgs>>
                          /\ UNCHANGED varsC
 
+(* ----- 13.64 PARTITION-UNWIND: the release-triggered reversal (dead with
+   ReleaseTriggeredReversal = FALSE).  prev(e) toward the payer is the tally
+   one RIdx lower; the reversal of e is licensed when prev(e) is released or
+   already reversed — the rule-set form
+       reverse(e).requires: or(holds(giver(e), double(payee, vote)),
+                               state(prev(e)) in {released, reversed})
+   with the two disjuncts modelled as the two disjoint actions on recov
+   (AttachRecoveryL above carries the double-vote arm).  Like AttachRecovery,
+   the trigger does NOT read e's own settlement status: reversing a pending,
+   released or void tally is legal and value-inert (ContributionA is 0
+   there), which keeps value a pure function of the fact set.  No XStarPos
+   bound is needed — the predecessor condition IS the bound, and the payer's
+   give (no RIdx-1 tally) is never triggered. *)
+ReverseTriggerL(e) ==
+    \E u \in TallyEdges :
+        /\ RIdx(u) = RIdx(e) - 1
+        /\ (HasReleaseL(u) \/ recov[u])
+
+(* Either honest endpoint may attach (the AttachRecovery precedent: the
+   giver is the party made whole, but a dark giver must not stall the wave,
+   so the receiver may attach against its own balance).  One signature —
+   the original ticket's variant (a) AUTOMATIC; the two-signed variant is
+   argued in the findings, not built.  Touches recov ONLY. *)
+ReverseOnRelease(n) ==
+    /\ ReleaseTriggeredReversal
+    /\ n \in Honest
+    /\ n \notin down
+    /\ \E e \in TallyEdges :
+         /\ n \in e
+         /\ ~recov[e]
+         /\ ReverseTriggerL(e)
+         /\ recov' = [recov EXCEPT ![e] = TRUE]
+    /\ UNCHANGED <<held, decision, net, now, down, edge, rel, rheld, rnet,
+                   msgs>>
+    /\ UNCHANGED varsC
+
 (* Every other inherited action pins rel, the L1 token layer AND the L2
    block varsC (the add-a-variable trap: one missing conjunct and TLC
    flips the new variables freely, silently voiding every property;
@@ -1374,7 +1410,7 @@ LNext ==
            \/ CrashL(n) \/ AttachRecoveryL(n) \/ SignRelease(n)
            \/ CarryRelease(n) \/ PushReleaseL(n)
            \/ PushConfL(n) \/ ReassertL(n) \/ ReassertCommitL(n)
-           \/ Promise2L(n)
+           \/ Promise2L(n) \/ ReverseOnRelease(n)
     \/ SignConfirm
     \/ ByzBlindConfirm
     \/ Commit2L
@@ -2152,17 +2188,36 @@ ConvergesMixL ==
             (edge[e] = "commit" /\ (~HasReleaseL(e) \/ HasReassertL(e))
                 /\ ~recov[e])
 
-(* A reverse can still legally land on e: recovery armed, e not yet
-   reversed, and an equivocation proof exists or can still be produced.
-   Equivs reads VOTE faces (Cset \cap NCset), so with the mix's sole-voter
-   payee "can still be produced" is exactly "the payee is byzantine (and
-   vote equivocation is modelled)" — the payee-honesty read the finality
-   predicate needs (A21).  A byzantine non-voter never enters
-   ProducedEquivs, so the Voters intersection is the precise form. *)
+(* A reverse can still legally land on e — two arms, one per licence.
+   FIRST (double-vote): recovery armed, e not yet reversed, and an
+   equivocation proof exists or can still be produced.  Equivs reads VOTE
+   faces (Cset \cap NCset), so with the mix's sole-voter payee "can still
+   be produced" is exactly "the payee is byzantine (and vote equivocation
+   is modelled)" — the payee-honesty read the finality predicate needs
+   (A21).  A byzantine non-voter never enters ProducedEquivs, so the
+   Voters intersection is the precise form.
+   SECOND (13.64 release-trigger): some payer-side tally (ANY RIdx(u) <
+   RIdx(e), not just the immediate prev) is released, reversed, or still
+   un-committed ("could still be released").  SOUNDNESS of the negation:
+   if every payer-side tally is committed-clean, none can ever be released
+   (SignRelease / ByzEarlyRelease need an unratified edge, commits are
+   permanent, CarriedRelease is excluded by the ASSUME) and none can be
+   reversed by THIS wave (induction on RIdx: each trigger needs a released
+   or reversed predecessor); a double-vote reversal of a payer-side tally
+   is covered by the FIRST arm whenever such proof can form.  The
+   transitivity is load-bearing: a committed-clean prev whose OWN prev is
+   released can still be reversed, then trigger e — the immediate-prev-only
+   form is UNSOUND.  A too-loose arm only withholds finality (the safe
+   direction). *)
 ReverseCanFormL(e) ==
-    /\ RecoveryEnabled
-    /\ ~recov[e]
-    /\ (ProducedEquivs # {} \/ (AllowVoteEquiv /\ Byzantine \cap Voters # {}))
+    \/ /\ RecoveryEnabled
+       /\ ~recov[e]
+       /\ (ProducedEquivs # {} \/ (AllowVoteEquiv /\ Byzantine \cap Voters # {}))
+    \/ /\ ReleaseTriggeredReversal
+       /\ ~recov[e]
+       /\ \E u \in TallyEdges :
+            /\ RIdx(u) < RIdx(e)
+            /\ (HasReleaseL(u) \/ recov[u] \/ edge[u] # "commit")
 
 (* THE FINALITY PREDICATE (lift-rules.md § Finality): e's value is FINAL
    when no fact that outranks its current value can still legally be
@@ -2364,5 +2419,136 @@ NeverStuckShortRestA ==
    count. *)
 ProbeNoReverseOnReleasedL ==
     ~(\E e \in TallyEdges : recov[e] /\ HasReleaseL(e))
+
+--------------------------------------------------------------------------------
+(* 13.64 partition-unwind study statements — DEFINITIONS ONLY: no action or  *)
+(* constant below, so no pre-existing config's state space moves             *)
+(* (byte-identity comparator: the complete LocalDirectOff and                *)
+(* scratch-LocalMix3NoRelFinal re-runs).  Checked by the *Unwind* study      *)
+(* configs; no earlier cfg names any of these.                               *)
+--------------------------------------------------------------------------------
+
+(* THE WAVE AT REST: every triggered, not-yet-reversed tally with a live
+   honest endpoint has been reversed.  The unwind's rest conditioner — the
+   release-triggered wave is optional scheduling (ReverseOnRelease is a
+   plain disjunct), so a "loss" state with the wave not yet fired is a
+   TRANSIENT, and the laws below condition on the wave having run. *)
+UnwindRestA ==
+    \A e \in TallyEdges :
+        (/\ ReverseTriggerL(e)
+         /\ \E n \in e : n \in Honest /\ n \notin down)
+            => recov[e]
+
+(* THE UNWIND CONTAINMENT (the FallbackContainmentA shape re-conditioned on
+   the wave's rest).  FallbackContainmentA itself CANNOT hold under the
+   unwind — its RecovQuietA antecedent is FALSE at every cured state (the
+   cure IS a recov chit) and TRUE at the pre-wave transient, so it keeps
+   firing on the R-final loss state with the wave not yet fired
+   (scratch-LocalMix3UnwindFbContain.cfg, deliberately VIOLATED).  This
+   form claims the flip: at AllDealtL with the wave at rest, no live honest
+   non-payee is short.  EXPECTED: HOLDS at 3 parties. *)
+UnwindContainmentA ==
+    (AllDealtL /\ UnwindRestA) =>
+        \A n \in Honest :
+            (n \notin down /\ n # Payee) => BalA(n) >= Intended(n)
+
+(* ALL-OR-NONE VALUE: once any release exists, the wave at rest leaves NO
+   tally value-live — the whole payment is unwound, a late message costs a
+   FAILED SALE, not a lost unit.  EXPECTED: HOLDS at 3 parties (the payee
+   never releases under the armed PayeeNeverReleases, so the payer's give
+   is the only releasable tally and every trigger chain starts there).
+   EXPECTED VIOLATED at >= 4 parties (the mid-route-release hole: a relay
+   releases its receive at deadline while the payer-side tally is already
+   committed-clean — the chain runs only payee-ward of the break, the
+   committed payer-side tally is unreachable, the payer has paid and its
+   neighbour keeps the unit).  The 4-party witness is the study ticket's. *)
+ProbeValueAllNoneA ==
+    (/\ AllDealtL
+     /\ UnwindRestA
+     /\ \E e \in TallyEdges : HasReleaseL(e))
+        => \A e \in TallyEdges : ~PerEdgeValueL(e)
+
+(* CanFixAloneA extended with the release-trigger licence: n is the giver
+   of a value-live, un-reversed, TRIGGERED tally — one signature of n's own
+   (ReverseOnRelease) zeroes its give and fixes its balance.  No held-proof
+   read: the trigger is on the shared record. *)
+CanFixAloneUnwindL(n) ==
+    \/ CanFixAloneA(n)
+    \/ \E e \in TallyEdges :
+         /\ n = Giver(e)
+         /\ PerEdgeValueL(e)
+         /\ ~recov[e]
+         /\ ReverseTriggerL(e)
+
+(* THE UNWIND STUCK-SHORT TEST (NeverStuckShortRestA re-based): at
+   AllDealtL — WITHOUT waiting for the wave — every live honest non-payee
+   is at its floor or can fix itself alone.  The pre-wave short IS
+   self-fixable: the R-final victim is the GIVER of the triggered tally
+   and reverses it with its own one signature (CanFixAloneUnwindL).
+   EXPECTED: HOLDS at 3 parties, honest AND byzantine carriers (13.603's
+   permanent byzantine rest-short becomes self-fixable: the victim's
+   receive is released, so its give is triggered).  The reclassification of
+   R-final's permanent loss into a self-fixable transient is the headline. *)
+NeverStuckShortUnwindRestA ==
+    AllDealtL =>
+        \A n \in Honest :
+            (n \notin down /\ n # Payee) =>
+                (BalA(n) >= Intended(n) \/ CanFixAloneUnwindL(n))
+
+(* GEOMETRY PIN: the payer's give has no RIdx-1 predecessor on either route
+   shape, so it is never reverse-triggered — a payer-side release stays
+   final (R-final on the payer's side).  EXPECTED: HOLDS. *)
+PayerGiveNeverTriggeredL == ~ReverseTriggerL(PayerEdgeL)
+
+(* ...and the only reversal that can land on it is the double-vote arm. *)
+PayerGiveReverseOnlyByProofL == recov[PayerEdgeL] => ProducedEquivs # {}
+
+(* THE SHIP GATE (confirmation as an L2b information-only gate): once the
+   originator's confirmation is signed, the payee's receive is never
+   reversed.  EXPECTED: HOLDS at 3 parties — the 3-party argument is a
+   proof: the payee never releases (armed PayeeNeverReleases), the relay's
+   only release target is the payer's give, which SignConfirm's
+   all-committed-clean guard proves committed-clean, commits are permanent,
+   and released-then-committed is blocked by SignConfirm's ~HasReleaseL
+   read.  EXPECTED VIOLATED at >= 4 parties (the same mid-route-release
+   hole: a release below the confirmed give seeds the chain AFTER the
+   confirmation arrived — shipped, then unwound; the key counter-finding
+   against the payer-confirmation ship gate on longer routes). *)
+ConfShieldsPayeeEdgeL == conf => ~recov[PayeeEdgeL]
+
+(* The same gate read at the payee's chair (goods move on SeenConfL(Payee),
+   never on god's-eye conf).  Under the armed PayeeNeverReleases the
+   payee-side loss shape is a REVERSAL, not a release — ProbeNoShipLossL is
+   vacuously positive in every unwind config; THIS is the live form.
+   EXPECTED: HOLDS at 3 parties, VIOLATED at >= 4. *)
+ProbeNoShipReversalL == ~(SeenConfL(Payee) /\ recov[PayeeEdgeL])
+
+(* Witness probes (deliberately FALSE; scratch cfgs — complete searches at
+   the LocalMix3 size, so a violation is a reachability proof). *)
+
+(* The wave really reaches the payee's receive with no double-vote proof
+   anywhere — the pure release-triggered chain runs end to end
+   (scratch-LocalMix3UnwindWave.cfg; the trace doubles as the
+   spiteful-relay witness: the relay releases though it could have
+   committed, the sale dies, the relay ends even). *)
+ProbeNoReleaseWaveToPayeeL ==
+    ~(/\ recov[PayeeEdgeL]
+      /\ \E e \in TallyEdges : HasReleaseL(e)
+      /\ ProducedEquivs = {})
+
+(* A triggered reversal lands on a still-PENDING tally with no proof
+   anywhere — reversing ahead of ratification is legal and value-inert
+   (scratch-LocalMix3UnwindRevPending.cfg). *)
+ProbeNoReverseOnPendingL ==
+    ~(\E e \in TallyEdges :
+        recov[e] /\ edge[e] = "pending" /\ ProducedEquivs = {})
+
+(* A late commit lands an orig on an already-triggered-and-reversed tally
+   with no proof anywhere — RelAfterCommit never reads recov; BalA still
+   reads none (ContributionA's ~recov conjunct)
+   (scratch-LocalMix3UnwindCommitOnRev.cfg). *)
+ProbeNoCommitOnReversedL ==
+    ~(\E e \in TallyEdges :
+        recov[e] /\ HasOrigL(e) /\ ProducedEquivs = {})
 
 ================================================================================
