@@ -611,3 +611,110 @@ Two scope facts shape the cells and must be read with them:
     **confirmed and not modelled**: the complete/healing branch could only be an atomic abstraction
     (`CompleteHeal`), so the healing lift's own failure modes (stalling, splitting, finding no route) stay
     unexamined.
+
+<!-- gap 1 (tallynet-formal-secession-double) below; gaps 2/3 append after. -->
+
+# Model D, the gaps 13.633 left (13.66)
+
+**Gap 1: the stuck party double-signs.** 13.633's carriers had no equivocator, so secession's
+finality-vs-fraud-proof question was inherited from Model C, never run. This gap runs it: the same N=5 ring
+and arc as `SecessionVoid` (ring A-B-C-D-E, flow A → B → C → D → E → A, innocent arc `<<E, A, B, C>>`, void
+branch), but the stuck party **D is now byzantine** — its only vote action is the double vote (both commit
+and no-commit faces at once), so D can look stuck past the deadline, let the arc secede, and then surface
+its two conflicting votes. D is the sole voter, so **every commit proof on this carrier is a fraud proof**
+(all-commit implies D equivocated — argued from the action set, the way Model C argued its `ClosedFinal`
+carrier from `FlipAllowed`; an ordinary-proof commit leg does not exist here). The model: `SecessionDouble.tla`
+over an additive `Secession.tla` switch, **`SupOutranksDouble`** — TRUE means an agreed supersession stays
+value-none even against the fraud proof ("sup-wins", the default, byte-identical semantics on every old
+config); FALSE means the proof re-opens every seceded edge's value ("proof-wins"). Crossed with the 13.488
+recovery wave on/off: four main configs. With D the positioned equivocator the wave reaches `{A,B}`, `{B,C}`
+and the boundary edge `{C,D}`; `{D,E}` and the wrap `{E,A}` stay beyond it.
+
+**The balance matrix, in plain words.** Start from the landed secession (all three internal edges
+superseded) with D's double vote surfaced and every chit standing (all five edges commit — reachable, and on
+this carrier automatically fraud-proven):
+
+- **Sup-wins, no wave:** 13.633's verdicts verbatim — the supersessions hold their edges at value-none, the
+  two boundary edges settle, and the arc's two end nodes hold the equal-and-opposite one-unit residue
+  (C = −1, E = +1, owed between them; `BalancePinSDNoRec` is 13.633's `BalancePinN5` unchanged,
+  `EndsEqualOpposite` included). The fraud proof changes **no balance**.
+- **Sup-wins, wave armed:** the proof arms recovery instead of re-opening values. While the wave has not
+  reached the boundary, the 13.633 residue stands; once `recov` attaches to `{C,D}` the boundary loss
+  **moves to the cheat**: A = B = C = 0, **D = −1**, E = +1 (`BalancePinSD`, the exact pin, held). At wave
+  done nobody honest is short and D bears the amount (`SettledNoHonestShortSD`, `XBearsAmountSD`).
+- **Proof-wins, wave armed:** the re-opened values and the wave compose. The checked facts: at wave done no
+  honest party is short and **D still bears the −1** (`SettledNoHonestShortSD` + `XBearsAmountSD`, held on
+  the full search). With every balance unit-bounded that forces exactly one honest node to end +1 ahead;
+  **which one differs from sup-wins** — the derived identification (from the wrap `{E,A}` sitting beyond the
+  wave, so its re-opened value stands) is the **originator A**, not E. The invariants pin "one honest +1,
+  D −1"; the A-vs-E split is derived geometry, not a separate checked pin.
+- **Proof-wins, no wave — the rawest case:** the fraud proof re-opens seceded values and nothing cleans up.
+  The 13.633 holding set breaks, concretely (witness traces, balances read from the final states):
+  - `SecessionValueStable` (action property): a superseded, voided edge `{B,C}` **re-finalizes to commit**
+    once its holder carries D's two faces — a value-none seceded edge reads value again in one step
+    (the direct analogue of Model C's `ClosedStable` falling under proof-wins).
+  - `InteriorSquare` = `RemoteSquare` (on this carrier `ArcInterior = RemoteParties = {A, B}`, so they fail
+    in the same states; one witness covers both): secession landed, then the re-asserted commits on `{A,B}`
+    and the wrap `{E,A}` leave **B = +1 and E = −1** with A square — an interior = remote member off square.
+  - `ShortSitsAtOwnEdge`: **B sits short (−1, with D = +1)** while **both** of B's edges already carry
+    supersessions — nothing left for B to attach; the 13.633 "self-curable" claim does not survive
+    proof-wins.
+  - `EndsEqualOpposite`: with the full ring re-opened and committed, **every balance is 0** — the pinned
+    end-node residue (C = −1, E = +1) vanishes because the voided lift has, in effect, fully settled over
+    the arc's objection. No one is short in *this* state; what breaks is the secession's **meaning** — the
+    landed secession moved nothing off the lift's original outcome.
+
+  The quantified trade, side by side: **sup-wins** keeps every 13.633 verdict and (with the wave) hands the
+  boundary loss to the cheat, at the price of letting a provable double-signer's agreed-upon void stand
+  (the proof never re-opens the seceded edges; recovery, where armed, is the only teeth). **Proof-wins**
+  keeps the fraud proof supreme, at the price of un-finalising the agreement: transient honest shorts with
+  no attachable edge (B above), the end-node residue un-pinned, and — without the wave — a seceded arc
+  whose secession changed nothing. Both rankings keep the unit bound and, with the wave armed, both end at
+  "nobody honest short, D bears the amount".
+
+**Search strength, per config** (all bounded or simulation — **no complete search anywhere on this
+carrier**; checkpoints kept for a deferred exhaustive finish, 13.633-style):
+
+- Byte-identity gate first: the `Secession.tla` edit adds the switch with a TRUE default that
+  short-circuits (`SupActive(e) = sup[e]` verbatim) and touches no action, variable or `Init`/`Next`, so the
+  state graph of every existing config is **identical by construction**; the gate re-ran the unchanged
+  `SecessionVoid` and `SecessionComplete` configs and confirmed at verdict level (clean 8-min checkpointed
+  BFS legs, both through depth 14 — 72.3 M / 17.9 M distinct and 73.4 M / 18.2 M distinct — plus clean
+  depth-60 simulation legs, 133.9 k and 117.3 k traces). Verdict-level, not a state-count comparison: the
+  13.633 runs cut at different depths, so counts are not comparable across cuts.
+- The four mains, each an ~8.5-min checkpointed BFS (clean through depth 12: sup-wins 32.0 M / 8.2 M
+  distinct; proof-wins 33.2 M / 8.5 M; sup-wins-no-wave 34.2 M / 8.7 M; proof-wins-no-wave 36.6 M / 9.3 M)
+  plus a depth-60 simulation leg each (10.4 k / 10.8 k / 13.7 k / 14.4 k traces): **no violation in any
+  main**. The expected proof-wins failures are quarantined in their own witness configs so the mains'
+  holding sets get the full search.
+- Seven witnesses, all found by simulation in ≤ 1 s (every expected failure fell): the double vote
+  surfacing while the arc is seceded; a proof-wins superseded edge reading value again (state probe) and
+  re-finalizing (action step); the wave attaching to a superseded internal edge (harmless under sup-wins —
+  value-none both ways, the overlap pinned as tested); and the three proof-wins balance breaks above.
+
+**Checked structurally or argued, not searched:**
+
+- `UnitRangeS` holds on this ring in the void branch **structurally** (each node has one give edge and one
+  receive edge and `heal` stays FALSE, so every balance is a sum of at most one +1 and one −1) — reported
+  green at that strength, not as a search result.
+- On the no-wave configs `WaveDone` is unreachable once a double exists (three reversible edges, none ever
+  reversed), so the wave-done pair (`SettledNoHonestShortSD`, `XBearsAmountSD`) would be vacuous there and
+  is not checked there.
+- **The payee-equivocates variant** (the double-signer at the originator boundary rather than mid-arc) is
+  **argued, not run**: the geometry is `Recovery.BoundaryPos`'s originator-boundary case, and D's position
+  enters this model only through the wave's reach — a different equivocator position moves which edges are
+  reversible, not whether the ranking question arises.
+- **The complete branch** is argued, not run: the ranking bites on `sup`, which both branches set
+  identically; the healing lift adds value on top but does not change what the fraud proof re-opens.
+- **The per-node-view variant** is an explicit tripwire, not run: `SupActive` reads the proof from global
+  existence (`AllHeld`, a god's-eye computation like the value layer itself); a per-holder re-read is noted
+  at the definition site in `Secession.tla`.
+- `Atomicity`/`EdgeAtomicity` are **deliberately not checked** on this carrier: commit-wins plus an
+  equivocating voter admits the transient commit/void split (the `CommitWinsVoteEquiv` convention,
+  refusal-rule study) — known behaviour, not this gap's subject.
+
+**Reported, not decided.** This is the same open ranking Model C surfaced (`ClosedFinal` vs
+`ClosedFinalProofWins`), now quantified on secession's own carrier: sup-wins = closure-wins, proof-wins =
+proof-wins, same shape, same trade. Because an all-closed void and an agreed secession are the same kind of
+agreed fact, **one ranking answer should cover both Model C and secession** — one decision, not two; this
+study adds the secession-side numbers and picks nothing.
