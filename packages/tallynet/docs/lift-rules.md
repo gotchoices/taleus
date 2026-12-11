@@ -265,6 +265,7 @@ deciders:
 licences:
   release(e):
     by: receiver(e)
+    requires: position(e) > 0                     # the payee's own tally settles only by its vote
     expects: and(not my give committed,           # answer with the commit instead
                  or(my give released or void, after(expiry + grace + step × position(e))))
   reverse(e):
@@ -289,9 +290,12 @@ checked: [<formal findings CID>]
 ```
 
 Findings: no honest party short under the assumptions (the payee decides by the expiry, partners answer
-within their limits, facts are forwarded, messages arrive within `deliveryBound`); a late
-message can leave an honest party short permanently (release outranks commit). See `findings/local-lift.md`
-§ 13.48972.
+within their limits, facts are forwarded, messages arrive within `deliveryBound`). A commit that reaches a relay
+after that relay's own release deadline leaves it short permanently (release outranks commit). This needs both
+"not my give committed" and the chit carrying its proof; without them the loss has a second, spurious path.
+Barring the payee from releasing its own tally closes the payee's race against itself, which the repairable
+ranking otherwise allows. See `findings/local-lift.md` § 13.48972 and `findings/leading-mix.md` § Audit
+re-check (13.6335).
 
 ## Guarantees proved once for the language
 
@@ -310,7 +314,13 @@ message can leave an honest party short permanently (release outranks commit). S
   decides.
 - Fixed or circumstance-dependent ranking between a release and a late commit (final vs repairable, A21). The
   guarded `rank` form expresses both, e.g. the silence rule's "a commit re-asserts a timed-out chit" and L2a's
-  "confirmation › release › unconfirmed commit"; the choice is a design decision, not a language one.
+  "confirmation › release › unconfirmed commit"; the choice is a design decision, not a language one. With the
+  payee barred from releasing its own tally, the repairable ranking holds under the kept assumptions (bounded);
+  it costs a one-unit overlift borne by the giver who re-lent, and later finality.
+- Whether an agreed finality (a full `closed` set, an agreed secession) outranks a later double-signature proof
+  or stays below it. Below keeps "nothing below a double-signature proof is strictly final" but lets the
+  agreement finalise nothing a cheater cares about; above lets a proven double signer escape recovery and, for
+  `closed`, can leave honest parties split for good. One answer should cover both (A10).
 - Which existing fields this replaces: `ConsensusMethod` and `liftContract` on the record and `UniQuery`.
 
 ## Appendix: the analysed designs in vocabulary 0
@@ -464,8 +474,8 @@ refusal voids, counted over the facts held). The order-dependence is exactly wha
 
 ### A10. Untested ideas (written before modelling)
 
-These three ideas have not been modelled yet (`tallynet-formal-untested-settlement-ideas`). Writing them first
-shows what the vocabulary lacks.
+These three ideas were written before modelling, to show what the vocabulary lacks. They have since been
+modelled (`findings/untested-ideas.md`); each ends with what the model found.
 
 **Sequential signing around the circle.** Each participant signs over the signatures before it, so its vote has
 one slot. Every participant must sign.
@@ -486,6 +496,12 @@ rank:
 - Two links at one slot are a double signature, so one honest signer who extends only one chain blocks two
   complete chains.
 - The last signer can withhold; that is absence, handled only by an agreed timeout.
+- *Modelled:* true of every slot with an honest successor (complete at 3), **false of the last slot**: it has no
+  successor to filter it, so it alone can complete two conflicting chains as well as withhold. Any two distinct
+  links at one slot fork; there is no harmless re-sign. With no timeout any silent slot stalls the lift forever.
+  Adding the timekeeper's deadline void (A5) bounds the wait but needs a rank between that void and a later
+  complete chain: void first splits honest parties for good; chain first lets the withholder time a flip. A
+  payment lift closes its loop by delivering the chain back to the payer, which is behaviour (gap 4).
 
 **An optional "closed" step.** After a void, each participant may sign "I accept this as closed". A full set makes
 the void final, even under commit-wins.
@@ -502,6 +518,12 @@ rank:
 - Expressible with existing terms: it is **finality by agreement**, the multi-party form of the two-partner
   timeout.
 - Open design question: does an agreed closure outrank a later double-signature proof, or stay below it?
+- *Modelled:* the licence is two-sided — the signer must see a void, **and** validators must find the void's
+  deciding facts present, or one byzantine `closed` could manufacture finality. Because the step is optional, any
+  one participant keeps the void provisional forever by not signing, and closure needs everyone online. Until the
+  set is full a signer is still flippable. A full set is final against an ordinary commit proof under either
+  answer to the open question; against a double-signature proof only if closure outranks it, and then a party
+  flipped before the set filled can stay split from one that saw it filled.
 
 **Secession of an innocent arc.** The members of a contiguous stretch of the route, including its two end nodes,
 unanimously agree to leave a stuck lift. Their internal tallies then move no value.
@@ -521,6 +543,11 @@ rank:
   so this needs a **cross-lift reference** **(new)**: a lift that names the lift it heals.
 - If the original lift later commits, the arc's two end nodes hold equal and opposite imbalances. The model
   should confirm that nobody else is affected.
+- *Modelled* (N=5, bounded): confirmed — only the stuck party's two direct partners carry the boundary movement;
+  the supersession, signed by both partners of each internal tally, is final. Any one arc member can block the
+  secession, but a failed one leaves the arc no worse off. A commit arriving mid-round strands the secession
+  safely. "Stuck past my limit" is each signer's own clock, so nothing stops seceding from a lift that is merely
+  slow. Not exercised: a double signer (the open question above) and the healing lift's own failures.
 
 ## Gaps found by the appendix
 
@@ -542,7 +569,9 @@ rank:
      `receive(member)`, `either(e)`, `self`
    - facts and counting: `commit-proof` (shorthand for the lift's commit condition held in full)
    - from A10: chained facts (`link` naming its predecessor, `chain(…) complete`), arcs (`arc(a, b)`,
-     `internal(e, arc)`), and a cross-lift reference for healing lifts
+     `internal(e, arc)`), and a cross-lift reference for healing lifts. The models confirmed chained facts and
+     arcs are needed and sufficient (an arc must be contiguous, proper and in route order); `closed` needs
+     nothing new; the cross-lift reference was not modelled.
 
 **Verdict.** Every analysed design can be written with the additions in gap 6, ChipNet only in its order-free
 form. With arrival order excluded and absence replaced by agreed timeouts, every expressible rule set converges by

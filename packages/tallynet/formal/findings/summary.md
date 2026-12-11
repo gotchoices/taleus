@@ -1,21 +1,22 @@
 # The settlement model, read for the developer: what held, what broke, what was only sampled
 
 **Start here.** This one report gathers everything the TLA+ settlement model found, for a developer who
-has **not** run the model checker (TLC). The twelve topic files beside this one are written for someone who
+has **not** run the model checker (TLC). The topic files beside this one are written for someone who
 ran each study; they are dense, per-run, and — by their own Caveats — carry a handful of overclaims and a few
 statement-ids cited in the wrong sense. This report reconciles them, states each result at its true strength,
 and says what each implies for `docs/lift-model.md` and for the settlement code. **It reports; it does not
 decide** (the model's ground rule: test and report, do not decide).
 
-Sections: [Where we stand](#where-we-stand-2026-12-09) · [ChipNet: what the model found](#chipnet-what-the-model-found-in-its-settlement-rule) (stands alone) ·
+Sections: [Where we stand](#where-we-stand-2026-12-10) · [ChipNet: what the model found](#chipnet-what-the-model-found-in-its-settlement-rule) (stands alone) ·
 [What to decide first](#what-to-decide-first) · [The candidate designs side by side](#the-candidate-designs-side-by-side) ·
 [Per-statement findings](#per-statement-findings).
 
-## Where we stand (2026-12-09)
+## Where we stand (2026-12-10)
 
-**Coverage.** Every candidate has been examined on its own. What is left:
-- The most promising design is a mix (below) that has never been modelled as one piece.
-- Nearly every pass is bounded or simulated; complete searches exist only for 2–5 parties.
+**Coverage.** Every candidate has been examined on its own, the leading mix has been modelled as one piece
+([leading-mix.md](leading-mix.md)), and the three untested ideas (sequential signing, a "closed" step,
+secession) have been modelled and compared ([untested-ideas.md](untested-ideas.md)). What is left:
+- Most passes are bounded or simulated; complete searches exist only for 2–5 parties.
 - Some things are left out entirely: real clock skew, outages that end, later defaults, goods, many concurrent
   lifts, fees and discovery.
 - No one has yet checked that the code matches a chosen model.
@@ -24,31 +25,43 @@ Sections: [Where we stand](#where-we-stand-2026-12-09) · [ChipNet: what the mod
 - *Multi-voter rules are out:* ChipNet's, corrected majority, commit-wins, and recovery standing alone. One
   lying voter splits a strict majority, and the harder thresholds that stop it bring stalls. Recovery repairs a
   split only afterwards and still stalls on silent voters.
+- *The untested ideas do not displace the leader.* Sequential signing lets the last signer complete two
+  conflicting chains or stall the lift forever. The optional "closed" step lets any one participant keep a void
+  open forever, and needs everyone online. Secession is sound as an exit from a stuck lift (harm stays with the
+  stuck party's two partners) but is a remedy, not a settlement design.
 - *The single-decider family leads.* With the payee as the only voter there is nothing to split, and a cheating
-  payee hurts only itself. Its weakness is a silent payee, which the local-lift timeout release addresses.
+  payee hurts only itself. Its weakness is a silent payee, which the timeout release addresses.
 - *The leading candidate is a mix:*
   - the payee decides;
   - the release rule as the developer wrote it: seek toward the payee first, sign at a per-tally deadline;
+  - a party whose own give is committed answers with the commit, never a release;
+  - the payee's own tally settles only by its vote, never by a release;
   - a double signature stays proof and licenses recovery;
   - every chit carries its proof.
 
   The carried release (L1) and the payer's confirmation (L2a) are options on top of it.
 
-**Is anything safe, live and within the harm rules?** Conditionally, yes: the leading release rule, provided every
-party keeps its duties and messages arrive within a known bound. Under those conditions:
-- *Safe:* no honest party ended short.
+**Is anything safe, live and within the harm rules?** Conditionally, yes: the leading mix, provided every party
+keeps its duties and messages arrive within a known bound. Under those conditions:
+- *Safe:* no honest party ended short (complete for 3 honest parties; bounded otherwise). Order of arrival does
+  not change the outcome (complete, 3 parties).
 - *Live:* every party's credit comes back by its own deadline.
-- *Harm rules:* a cheat gains at most what walking away gains, and only at its direct partner's expense (C3/C4);
-  a late payee hurts only its direct partner; containment (C5) held with one dark party.
+- *Harm rules:* a cheating payee is unwound by recovery and gains no more than walking away, at its direct
+  partner's expense (C3/C4); containment (C5) held with one dark party.
 
-**Open:**
-- A message delayed past the bound can leave an honest party short, even far from the cause. Because a release
-  outranks a late commit, that loss is permanent, which conflicts with A21 ("repairable"). The silence rule
-  repairs exactly this case but pays with a one-unit overlift. Choosing between final releases and repairable
-  ones is the main open design decision.
+**Open decisions:**
+- *Final or repairable releases (A21).* A commit that reaches a relay after that relay's own release deadline
+  leaves it short, even far from the cause. Under the final ranking the loss is permanent (confirmed with every
+  piece of the mix in place). Under the repairable ranking it heals, at the cost of a one-unit overlift borne by
+  the giver who re-lent and later finality; with the payee barred from releasing its own tally, the repairable
+  ranking held under the kept duties (bounded).
+- *Agreed finality vs a later fraud proof.* Does an agreement (all participants closed, or an arc seceded)
+  outrank a double-signature proof that appears later? Below keeps fraud always recoverable but lets the
+  agreement finalise nothing a cheater cares about; above lets a proven double signer escape and, for "closed",
+  can split honest parties for good. Matters only if secession (or "closed") is adopted.
+- *Whether to adopt secession* as an optional remedy. Unmodelled: a guard against seceding from a lift that is
+  merely slow, and the healing lift's own failures.
 - In every design, silence cannot be told apart from an outage (C9).
-- The evidence is bounded and time-cut. The next step is one model of the mix, with complete searches on small
-  routes, including deliveries that break the bound.
 
 ---
 
@@ -249,6 +262,10 @@ in the designs whose models track balances (recovery onward); for the voting rul
 | **Local lift, carried release (L1)** (payee decides; a timed-out tally is released, and the release passes along) | Only the payee (its payment) or a party behind a dark one (bounded) | walking away; a false release can run the loss to the payee | releases are signed and attributable; a refusal looks like an outage | a loss parked behind a dark party | the payee |
 | **L2a** (L1 plus the payer's confirmation, which wins over a release) | As L1, but the payee is made whole wherever the confirmation reaches | walking away; can time a one-unit overlift | the confirmation (not proof of the whole route) | a lost confirmation: the payee never ships | the payee, and the payer to confirm |
 | **Local lift, release as you wrote it** (seek toward the payee first; sign at a per-tally deadline) | No, if all four duties are kept and messages arrive within a known bound; otherwise yes, at any spacing (time-cut + simulation on restricted schedules) | walking away, taken from its direct partner | releases are attributable; a refuser looks dead | a giver to a dark party, until the outcome arrives; between two dark parties, locked (free schedules) | the payee, plus timely behaviour by everyone |
+| **Leading mix** (release as written + committed give answers with commit + payee settles only by vote + recovery + chits carry proof) | No, under the duties and a delivery bound (complete at 3 honest; bounded otherwise). A commit later than a relay's deadline shorts it: for good under the final ranking, repaired under the repairable one | walking away, taken from its direct partner; a cheating payee is unwound | releases attributable; the payee's double vote is proof | a silent payee stalls everyone; a dark relay strands parties toward the payer beyond it | the payee, plus timely behaviour by everyone |
+| **Sequential signing** (each participant signs over the one before; commit = chain complete) | No value layer modelled. Two conflicting chains: never with an honest last signer (complete at 3); always available to a lying last signer | the last signer can mint two commits or stall | a double link is proof; a withhold leaves none | any unsigned slot, forever, unless a timeout is added (which then splits or lets the withholder time a flip) | nobody for the normal case, if waiting forever is acceptable |
+| **"Closed" step** (after a void, all sign "closed" to make it final) | No value layer modelled. Adds a permanent honest split if closure outranks fraud proof | one participant keeps a void open forever, for free | a signed "closed" is attributable; withholding is not | the void's finality, until every participant signs | every participant, online |
+| **Secession** (an arc unanimously leaves a stuck lift) — a remedy, not a design | Only the stuck party's two direct partners carry the boundary imbalance (bounded, N=5) | timing which end node is imbalanced, one unit | the secede set and supersessions are signed | a secession blocked by any one arc member (no worse than before) | the whole arc, online and willing |
 
 **Reading across the rows.**
 - *Splits:* every rule with several voters can be split by one lying voter unless its counts are hardened, and
