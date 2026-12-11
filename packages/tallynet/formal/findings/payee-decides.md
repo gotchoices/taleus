@@ -695,7 +695,7 @@ nominator = payee = the party at the unwind boundary, so "recovery against the n
 unwind point at the same node. This section therefore confirms the double-sign **does not strand an innocent**
 (loss stays on payee/nominator); it does **not** exercise routing recovery to a nominator that is *not* the
 payee. That needs a voter set where the nominator and payee differ — a different route/nomination model,
-parked in the backlog ticket `feat-tallynet-formal-nominator-not-payee`. A both-switches-*and*-`FinishFrozenWave`-on
+parked in the backlog ticket `feat-tallynet-formal-nominator-not-payee` (deleted 2026-12-11: referee designs ruled out). A both-switches-*and*-`FinishFrozenWave`-on
 config is redundant (the order-free form is designed to stand alone) and is argued, not run; `FinishFrozenWave`
 is dead code in every order-free cfg (`FinishFrozenWaveOn` FALSE).
 

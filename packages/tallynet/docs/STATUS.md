@@ -51,7 +51,7 @@ TallyNet was developed and measured on its own first, with a simulator stand-in 
 
 ### 5. Policy (brainstorm with the developer)
 - [ ] Reputation, evidence, dispute file and expelling bad peers, fed by the hostile-actor results (`feat-tallynet-hostile-peers`)
-- [ ] Settlement design: adopt a candidate from the formal results (`formal/findings/summary.md` § Where we stand), then rewrite `feat-lift-timeout-release` and change the settlement code
+- [ ] Settlement code: implement the measured candidates as selectable rule sets (`feat-lift-timeout-release`, rewritten 2026-12-11); interim fix for the any-refusal split (`13.665-bug-tallynet-refusal-voids-lift`)
 - [ ] Lift rule sets: content-addressed, order-free rules a lift names by CID (`lift-rules.md`, `feat-tallynet-lift-rule-sets`)
 
 ### Deferred until a step needs them
