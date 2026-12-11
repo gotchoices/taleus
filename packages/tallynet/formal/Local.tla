@@ -467,6 +467,35 @@ GiveCommittedBlocksRelease == FALSE
 ChitCarriesProof           == FALSE
 PayeeNeverReleases         == FALSE
 
+(* 13.64 PARTITION-UNWIND switch (same overridable-definition precedent; the
+   default keeps every pre-existing config byte-identical — the LocalDirectOff
+   and scratch-LocalMix3NoRelFinal complete re-runs are the regression).
+   TRUE arms ReverseOnRelease: a RELEASE-TRIGGERED recovery chit — when the
+   tally one step toward the payer is released (or already reversed), this
+   tally may be reversed too, unwinding the half-done payment back toward
+   the payee.  The giver of each reversed tally is made whole; a late
+   message then costs a FAILED SALE, not a lost unit.  The wave writes the
+   SAME recov variable as the double-vote recovery (AttachRecovery) but is
+   a SEPARATE action with a SEPARATE licence: the two waves compose
+   idempotently on ~recov[e] and nothing reads which one set the bit.
+   Geometry: the payer's give (RIdx 2) has no RIdx-1 predecessor on either
+   route shape, so it is never reverse-triggered — a payer-side release
+   stays final (R-final on the payer's side); the chain stops at the tally
+   with the highest RIdx (the payee's receive on a polyline, the wrap edge
+   on a ring).  Studied with LateRanking = "final" and the confirmation as
+   an L2b ship-gate (information only): pairing the wave with repair's
+   reassert is out of scope (the wave is the final-ranking cure — a
+   reassert would revive what the wave unwinds, an undecided cross-rank),
+   and the L1 carried release is a DIFFERENT unwind of the same break (a
+   release chit per tally instead of a recovery chit).  Both pairings are
+   excluded below; the CarriedRelease exclusion also keeps FinalValueL's
+   new release-trigger arm sound — it relies on "no release ever lands on a
+   committed tally", which CarriedRelease's reverse arm breaks. *)
+ReleaseTriggeredReversal == FALSE
+
+ASSUME ~(ReleaseTriggeredReversal /\ LateRanking = "repair")
+ASSUME ~(ReleaseTriggeredReversal /\ CarriedRelease)
+
 VARIABLES
     rel,    \* [TallyEdges -> Seq([kind: {"orig","release","reassert"},
             \*                     by: Nodes])], append-only.  The shared
