@@ -47,6 +47,14 @@ SeekFallbackValue == TRUE
    selects this value; no pre-existing cfg names it (definitions only). *)
 LateRankingRepairValue == "repair"
 
+(* ----- 13.652 human-stall study selections (named only by
+   LocalMix5HumanStall.cfg; no pre-existing cfg names any of these —
+   definitions only, the 13.603 byte-identity argument verbatim). ----- *)
+HumanStallOnValue == TRUE
+SelfHealOnValue   == TRUE
+OverrideAnyOneValue == "any-one"
+NoByzValue == {}
+
 (* Pin the linear-route shape: four tally edges, closing link <<E, A>> is
    message-only. *)
 ASSUME TallyEdges = {{A, B}, {B, C}, {C, D}, {D, E}}

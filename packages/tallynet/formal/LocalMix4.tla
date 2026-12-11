@@ -99,6 +99,51 @@ ConfirmRaceL2bValue == "L2b"
    hole outflanks both). *)
 ProbeNoShipOwnCommitL == ~(decision[Payee] = "commit" /\ recov[PayeeEdgeL])
 
+(* ----- 13.652 human-stall study selections (each named only by the 13.652
+   *Stall* cfgs; no pre-existing cfg names any of these, so every earlier
+   config's state space is untouched — definitions only, the 13.603
+   byte-identity argument verbatim). ----- *)
+
+(* The master switch, self-heal, and the carrier's override class (the
+   LocalMix3 13.651 selections, verbatim). *)
+HumanStallOnValue == TRUE
+SelfHealOnValue   == TRUE
+OverrideAnyOneValue == "any-one"
+
+(* The stalled-partners class, for the latent-quorum probe. *)
+OverrideStalledPartnersValue == "stalled-partners"
+
+(* THE MID-ROUTE QUESTION (the 13.64 HEADLINE-1 shape under the stall): a
+   mid-route tally is stalled while the payer-side tally is already
+   committed-clean — the payer has paid, its neighbour holds the unit, and
+   the sale hangs.  Under the stall this state is LOCKED-UNDECIDED, not a
+   rest: an override (either face) or a self-heal ends it all-or-none.
+   EXPECTED: VIOLATED (the shape is reachable — the witness). *)
+ProbeNoMidStallSplitL ==
+    ~(/\ StalledL({B, C})
+      /\ edge[{A, B}] = "commit"
+      /\ PerEdgeValueL({A, B})
+      /\ ~PerEdgeValueL({B, C})
+      /\ ovr = "none")
+
+(* ...and the void override CLOSES the split from the payer's side: the
+   committed-clean payer-side tally is clawed back (value none), so no
+   "payer paid, sale failed" rest survives a decided void.  EXPECTED:
+   VIOLATED (the closing state is reachable — the witness). *)
+ProbeNoVoidHealsSplitL ==
+    ~(ovr = "void" /\ edge[{A, B}] = "commit" /\ ~PerEdgeValueL({A, B}))
+
+(* THE LATENT QUORUM (the -model OverrideDecidesL caveat, measured): under
+   "stalled-partners" at >= 4 parties a quorum can become satisfied by a
+   LATER stall completing around already-given signatures — B signs while
+   {A,B} is stalled, C signs while {C,D} is stalled, then {B,C} itself
+   stalls: StalledL({B,C}) /\ {B,C} \subseteq ovrby[o] with no signing step
+   left to decide ovr.  The lift stays UNDECIDED although the armed class's
+   quorum sits complete on the record.  EXPECTED: VIOLATED (the witness —
+   unreachable at 3 parties, where NoLatentQuorumL is checked green). *)
+ProbeNoLatentQuorumL ==
+    ~(ovr = "none" /\ \E o \in OvrOutcomes : OvrQuorumOnL(o, ovrby[o]))
+
 (* Pin the linear-route shape: three tally edges, closing link <<D, A>> is
    message-only. *)
 ASSUME TallyEdges = {{A, B}, {B, C}, {C, D}}

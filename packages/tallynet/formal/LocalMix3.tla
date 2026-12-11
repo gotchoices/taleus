@@ -252,6 +252,158 @@ OverrideAnyOneValue == "any-one"
 (* The wave-mode void override (scratch-LocalMix3StallWaveVoid only). *)
 VoidOverrideWaveValue == "wave"
 
+(* ----- 13.652 human-stall RUNS selections and statements (each named only
+   by the 13.652 *Stall* cfgs; no pre-existing cfg names any of these, so
+   every earlier config's state space is untouched — definitions only, the
+   13.603 byte-identity argument verbatim). ----- *)
+
+(* Variant (a): the joint override classes. *)
+OverridePayerPayeeValue      == "payer-payee"
+OverrideStalledPartnersValue == "stalled-partners"
+
+(* Variant (b): the override outranks even a double-signature reverse
+   proof (Local.tla default FALSE = the proof stays final above it). *)
+OverrideBeatsProofOnValue == TRUE
+
+(* The stolen HIGH key: the payee's override key is in the adversary's
+   hands (ByzOverride armed for C). *)
+HighCompPayeeValue == {C}
+
+(* The dark payee, for the needs-a-person liveness leg: C may crash before
+   ever voting, so no record decision can exist and a stalled tally can
+   never self-heal. *)
+CrashedPayeeValue == {C}
+
+(* A decided override was completed by at least one UNCOMPROMISED key.
+   EXPECTED: green under the joint classes even with a stolen key (the
+   quorum needs an honest co-signer — the joint classes' safety payoff);
+   VIOLATED under "any-one" with a stolen key (one key decides the whole
+   lift — the blast-radius witness, scratch-LocalMix3StallAnyOneStolen). *)
+OvrNeedsSoundKeyL == ovr # "none" => (ovrby[ovr] \ HighCompromised) # {}
+
+(* No LATENT quorum: whenever some outcome's signer set satisfies the armed
+   class's quorum, the lift is decided.  At 3 parties this is the -model
+   ticket's hand argument (every signer is a partner of the first stalled
+   tally, so the completing signature decides in its own step) — checked
+   here rather than assumed.  At >= 4 parties under "stalled-partners" it
+   is EXPECTED VIOLATED (LocalMix4's ProbeNoLatentQuorumL): a later stall
+   can complete a quorum around already-given signatures with no signing
+   step left to decide. *)
+NoLatentQuorumL ==
+    ~(ovr = "none" /\ \E o \in OvrOutcomes : OvrQuorumOnL(o, ovrby[o]))
+
+(* Under a JOINT class, two conflicting complete quorums need a key on both
+   faces (an attributable high-key equivocation): honest signers sign one
+   face ever, and both quorums contain the same role pair.  Checked on the
+   payer-payee carriers; meaningless under "any-one" (disjoint singletons
+   conflict freely — the ProbeNoOvrConflictL witness). *)
+PPConflictNeedsEquivL ==
+    (OvrQuorumOnL("commit", ovrby["commit"])
+        /\ OvrQuorumOnL("void", ovrby["void"]))
+            => (ovrby["commit"] \cap ovrby["void"] # {})
+
+(* ----- 13.652 witness probes (deliberately FALSE on their scratch cfgs;
+   each violation is a reachability proof at this size). ----- *)
+
+(* Two conflicting override faces coexist as signed facts (any-one: two
+   honest people may disagree; the first to complete a quorum decides). *)
+ProbeNoOvrConflictL == ~(ovrby["commit"] # {} /\ ovrby["void"] # {})
+
+(* One key on BOTH faces — the self-proving high-key equivocation (A20);
+   only a stolen key can produce it (SignOverride signs once ever). *)
+ProbeNoHighEquivL ==
+    ~(\E n \in Nodes : n \in ovrby["commit"] /\ n \in ovrby["void"])
+
+(* A stolen key decides the lift with NO stall anywhere — the override
+   licence's stall precondition binds only honest signers (ByzOverride has
+   no stall guard; under "any-one" its lone signature is a quorum). *)
+ProbeNoPreStallOvrL ==
+    ~(ovr # "none" /\ \A e \in TallyEdges : stall[e] = {})
+
+(* The pre-promise override: a commit override moves value on a tally whose
+   giver never promised (the -model caveat measured — the lift-level
+   deciding record pays every route tally into existence). *)
+ProbeNoPrePromiseOvrL ==
+    ~(ovr = "commit"
+      /\ \E e \in TallyEdges :
+            PerEdgeValueL(e) /\ ~HasOrigL(e) /\ ~PromisedGiverL(e))
+
+(* THE REFUSAL LOCK (the force-stall cheat, byz relay): at the clock's end
+   a half-stall sits on a pending tally whose byzantine partner refuses to
+   co-sign; NOTHING is stalled anywhere, so the override licence
+   (requires a stall) is dead — the honest partner can neither stall nor
+   release nor summon a person, and its promised capacity stays locked. *)
+ProbeNoRefusalLockL ==
+    ~(/\ now = TimeLimit
+      /\ \E e \in TallyEdges : stall[e] # {} /\ ~StalledL(e)
+                                  /\ edge[e] = "pending"
+      /\ \A e \in TallyEdges : ~StalledL(e)
+      /\ ovr = "none")
+
+(* The who-has-seen split: the lift is decided while a live honest party
+   has not received the override — it still computes the stall-locked
+   value (a delivery split, not a value split: ConvergesHSL reads the
+   decided fact, SeenOverrideL is the per-party view). *)
+ProbeNoUnseenOvrL ==
+    ~(ovr # "none" /\ \E n \in Honest : n \notin down /\ ~SeenOverrideL(n))
+
+(* payer-payee honest disagreement: the two class members half-sign
+   OPPOSITE faces — each honest key signs once ever, so no quorum can ever
+   complete: the override is bricked and the stall is permanent unless the
+   record self-heals. *)
+ProbeNoPPDisagreeL ==
+    ~(Payer \in ovrby["commit"] /\ Payee \in ovrby["void"] /\ ovr = "none")
+
+(* Variant (b), default rank: a double-signature reverse proof and a commit
+   override share a tally and the PROOF wins (value none on that tally). *)
+ProbeNoProofShieldL ==
+    ~(ovr = "commit" /\ \E e \in TallyEdges : recov[e] /\ ~PerEdgeValueL(e))
+
+(* Variant (b), OverrideBeatsProof: the same clash and the OVERRIDE wins
+   (value moves on the reversed tally). *)
+ProbeNoOvrBeatsProofL ==
+    ~(ovr = "commit" /\ \E e \in TallyEdges : recov[e] /\ PerEdgeValueL(e))
+
+(* Variant (c), direct mode: a void override claws back a tally ALREADY
+   COMMITTED toward the payee — value none with no per-tally fact on the
+   tally itself (the decided lift-level record alone). *)
+ProbeNoVoidClawbackDirectL ==
+    ~(ovr = "void"
+      /\ \E e \in TallyEdges :
+            edge[e] = "commit" /\ ~PerEdgeValueL(e) /\ ~recov[e])
+
+(* Variant (c), wave mode: the same clawback runs through recov — a
+   reversal chit lands on the committed tally with no equivocation proof
+   anywhere (the 13.64 machinery reused by the human void). *)
+ProbeNoVoidClawbackWaveL ==
+    ~(ovr = "void" /\ ProducedEquivs = {}
+      /\ \E e \in TallyEdges : edge[e] = "commit" /\ recov[e])
+
+(* ----- 13.652 never-acts liveness: the machines are all fair, the people
+   never act.  HSMachineNextL is every LNext disjunct EXCEPT the override
+   signatures (SignOverride / ByzOverride) and the faults (CrashL; DropL is
+   dead with AllowLoss off) — weak fairness on it says the protocol never
+   simply forgets to run; what it cannot force is a human signature.
+   StallsResolveL is the liveness claim measured: eventually every stalled
+   tally is decided (an override landed, or the record self-healed it).
+   EXPECTED: VIOLATED on both lasso cfgs — the stalled parties are locked
+   FOREVER unless a person signs (SelfHeal off: any stall; SelfHeal on with
+   a dark payee: no record decision can ever exist).  LIVENESS DISCIPLINE
+   (LiveResolve.tla): model-checking mode only, NO constraint. ----- *)
+HSMachineNextL ==
+    \/ \E p \in Participants : PromiseL(p)
+    \/ \E v \in Voters : VoteL(v) \/ DeadlineVoteL(v)
+    \/ \E n \in Nodes :
+           PushL(n) \/ FinalizeL(n) \/ RefinalizeL(n) \/ RefinalizeVoidL(n)
+           \/ SignStall(n) \/ PushOverrideL(n) \/ OverrideReverseL(n)
+    \/ DeliverL \/ DeliverOverrideL \/ TickL
+
+HSLiveSpecL == LInit /\ [][LNext]_varsL /\ WF_varsL(HSMachineNextL)
+
+StallsResolveL ==
+    <>[](\A e \in TallyEdges :
+            StalledL(e) => (ovr # "none" \/ (SelfHeal /\ edge[e] # "pending")))
+
 (* Pin the linear-route shape: two tally edges, closing link <<C, A>> is
    message-only. *)
 ASSUME TallyEdges = {{A, B}, {B, C}}

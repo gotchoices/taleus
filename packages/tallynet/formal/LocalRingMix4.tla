@@ -98,6 +98,28 @@ ProbeNoWaveCrossesWrapL ==
       /\ \E e \in TallyEdges : HasReleaseL(e)
       /\ ProducedEquivs = {})
 
+(* ----- 13.652 human-stall study selections (named only by the 13.652
+   *Stall* cfgs; no pre-existing cfg names any of these — definitions only,
+   the 13.603 byte-identity argument verbatim).  On THIS carrier the
+   byzantine originator A is a partner of BOTH its tallies ({A,B} and the
+   wrap {D,A}), and SignStall is honest-only — so neither can ever stall
+   (KeySeparationL's stall half: stall[e] \subseteq e \cap Honest): the
+   ring's wrap-edge behaviour under the stall is the force-stall refusal
+   writ structural.  Only {B,C} and {C,D} are stallable. ----- *)
+HumanStallOnValue == TRUE
+SelfHealOnValue   == TRUE
+OverrideAnyOneValue == "any-one"
+
+(* A stall really forms on the ring (on an honest-pair tally).  EXPECTED:
+   VIOLATED — the witness. *)
+ProbeNoRingStallL == ~(\E e \in TallyEdges : StalledL(e))
+
+(* A decided override's value crosses the WRAP edge exactly as a route edge
+   (the lift-level record reads the same everywhere): the wrap tally is
+   value-live under a decided commit override.  EXPECTED: VIOLATED — the
+   witness. *)
+ProbeNoOvrCrossesWrapL == ~(ovr = "commit" /\ PerEdgeValueL({D, A}))
+
 (* Pin the ring shape: four tally edges including the wrap {D, A}. *)
 ASSUME TallyEdges = {{A, B}, {B, C}, {C, D}, {D, A}}
 
