@@ -684,6 +684,36 @@ ReleaseTimeL(e) == Expire + Grace + PositionL(e) * Step
    confirmation-reading ACTION guard goes through SeenConfL. *)
 SeenConfL(n) == conf /\ (n = Payer \/ cheld[n])
 
+(* ----- 13.651 human-stall derived predicates (all frozen/vacuous with
+   HumanStall off — no pre-existing config reads them). ----- *)
+
+OvrOutcomes == {"commit", "void"}
+
+(* BOTH partners co-signed the stall on e — only then is the tally stalled
+   (a half-stall suspends nothing: HalfStallInertL). *)
+StalledL(e) == {Giver(e), Receiver(e)} \subseteq stall[e]
+
+(* Who can produce a HIGH-key signature: an honest party (its own key) or a
+   party whose high key the adversary stole (ByzOverride).  The routine-key
+   Byzantine set cannot (KeySeparationL — by construction). *)
+HighKeyOK(n) == n \in Honest \/ n \in HighCompromised
+
+(* The override QUORUM on outcome o given signer set S — per OverrideClass.
+   Form-verifiable on the signed facts alone; the stalled-partners read is
+   stable because stall is append-only (a satisfied quorum stays satisfied). *)
+OvrQuorumOnL(o, S) ==
+    CASE OverrideClass = "any-one"          -> S # {}
+      [] OverrideClass = "payer-payee"      -> {Payer, Payee} \subseteq S
+      [] OverrideClass = "stalled-partners" ->
+             \E e \in TallyEdges : StalledL(e) /\ e \subseteq S
+      [] OTHER                              -> FALSE
+
+(* Override visibility (the SeenConfL discipline): only the DECIDED override
+   travels — a signer of the deciding outcome holds it from the signing
+   instant, everyone else only after delivery (oheld/onet).  Half-sign
+   coordination is out-of-band human action (the conf precedent). *)
+SeenOverrideL(n) == ovr # "none" /\ (n \in ovrby[ovr] \/ oheld[n])
+
 --------------------------------------------------------------------------------
 (* The ledger-derived value layer: release wins.                             *)
 --------------------------------------------------------------------------------
@@ -730,6 +760,29 @@ SumContribCP(n, S) ==
          IN ContributionCP(n, e) + SumContribCP(n, S \ {e})
 
 BalCP(n) == SumContribCP(n, { e \in TallyEdges : n \in e })
+
+(* ----- 13.651: THE STALL-AWARE VALUE RANK, defined once and routed through
+   BOTH ContributionA and PerEdgeValueL, so every existing BalA-based study
+   statement becomes stall-aware exactly on human-stall carriers and is
+   bit-identical elsewhere (the first arm is the pre-13.651 effect
+   verbatim).  The rank: override › commit-proof / payee-void › stall —
+   with the recov proof final ABOVE a commit override unless
+   OverrideBeatsProof.  A commit override moves value on EVERY route tally,
+   even a never-promised one: the override is the deciding record for the
+   LIFT (the referee shape), not a per-tally chit.  A VOID override zeroes
+   directly ("direct") or through the 13.64 recov wave ("wave" — value
+   zeroes as OverrideReverseL runs, via the recov[e] arm).  A stalled tally
+   with no override moves value only by SELF-HEAL to commit (heal-to-void
+   and locked both read none — the stall suspends).  RuleEffectL, BalL,
+   BalCP and Exposure1L stay untouched: the ledger digest and the raw
+   capacity metric keep their meaning. ----- *)
+StallRankValueL(e) ==
+    IF ~HumanStall THEN RuleEffectL(e) /\ ~recov[e]   \* byte-identity arm
+    ELSE IF ovr = "commit" /\ (OverrideBeatsProof \/ ~recov[e]) THEN TRUE
+    ELSE IF ovr = "void" /\ VoidOverrideMode = "direct" THEN FALSE
+    ELSE IF recov[e] THEN FALSE
+    ELSE IF StalledL(e) THEN SelfHeal /\ edge[e] = "commit"
+    ELSE RuleEffectL(e)
 
 --------------------------------------------------------------------------------
 (* The derived capacity layer (H1; SilenceOverlift.tla's shape on the local  *)
@@ -839,6 +892,8 @@ ReleaseWindowOK(n, e) ==
      - ~HasReleaseL(e): the release is single (KindOnceL). *)
 SignRelease(n) ==
     /\ ReleaseEnabled
+    /\ ~HumanStall  \* 13.651: the stall REPLACES the release — at the same
+                    \* deadline the partners co-sign a stall instead
     /\ n \in Honest
     /\ n \notin down
     /\ Classify(held[n]) # "commit"
@@ -859,7 +914,7 @@ SignRelease(n) ==
                        Append(@, [kind |-> "release", by |-> n])]
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, rnet,
                    msgs>>
-    /\ UNCHANGED varsC
+    /\ UNCHANGED varsC /\ UNCHANGED varsH
 
 (* RULE 5+, the CARRIED release (L1; dead with CarriedRelease = FALSE).
    An honest party that has SEEN a release on the tally where it is
@@ -887,7 +942,7 @@ CarryRelease(n) ==
                        Append(@, [kind |-> "release", by |-> n])]
          /\ rnet' = rnet \cup {[to |-> Receiver(e), rels |-> {e}]}
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, msgs>>
-    /\ UNCHANGED varsC
+    /\ UNCHANGED varsC /\ UNCHANGED varsH
 
 (* Token re-gossip ("W may SHOW the release to X"): a node re-offers
    everything it has seen to a peer that lacks some of it — Push's exact
@@ -905,7 +960,7 @@ PushReleaseL(n) ==
             /\ rnet' = rnet \cup {msg}
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, rheld,
                    msgs>>
-    /\ UNCHANGED varsC
+    /\ UNCHANGED varsC /\ UNCHANGED varsH
 
 (* Token delivery, Deliver's shape: any in-flight token message, any
    order; a message to a down node waits forever (same as net).  Under
@@ -924,7 +979,7 @@ DeliverReleaseL ==
                          ~(m.rels \subseteq (SignedRelsL(m.to) \cup rheld'[m.to])) }
                 ELSE rest
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, msgs>>
-    /\ UNCHANGED varsC
+    /\ UNCHANGED varsC /\ UNCHANGED varsH
 
 (* RULE 6, the CONFIRMATION (L2; dead with ConfirmRace = "none").  The
    PAYER signs once — and only once its OWN give-tally is orig-good with
@@ -942,6 +997,7 @@ SignConfirm ==
     /\ conf' = TRUE
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
                    rel, rheld, rnet, cheld, cnet, lift2, msgs>>
+    /\ UNCHANGED varsH
 
 (* Confirmation re-gossip, Push's shape on a single fact: any holder
    offers it to a peer that lacks it. *)
@@ -955,6 +1011,7 @@ PushConfL(n) ==
         /\ cnet' = cnet \cup {m}
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
                    rel, rheld, rnet, conf, cheld, lift2, msgs>>
+    /\ UNCHANGED varsH
 
 (* Confirmation delivery, Deliver's shape: any in-flight message, any
    order; a message to a down node waits forever. *)
@@ -966,6 +1023,7 @@ DeliverConfL ==
         /\ cnet' = cnet \ {m}
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
                    rel, rheld, rnet, conf, lift2, msgs>>
+    /\ UNCHANGED varsH
 
 (* THE L2a RESOLUTION: a party that has SEEN the confirmation re-asserts a
    released-but-ratified tally where it is RECEIVER — the value the release
@@ -1000,7 +1058,7 @@ ReassertL(n) ==
                        Append(@, [kind |-> "reassert", by |-> n])]
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, rnet,
                    msgs>>
-    /\ UNCHANGED varsC
+    /\ UNCHANGED varsC /\ UNCHANGED varsH
 
 (* THE R-REPAIR RESOLUTION (13.6; dead with LateRanking = "final"):
    ReassertL with the licence swapped — the reassert is licensed by the
@@ -1034,7 +1092,7 @@ ReassertCommitL(n) ==
                        Append(@, [kind |-> "reassert", by |-> n])]
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, rnet,
                    msgs>>
-    /\ UNCHANGED varsC
+    /\ UNCHANGED varsC /\ UNCHANGED varsH
 
 (* The abstract second lift (H1; SilenceOverlift.Promise2/Commit2 adapted):
    the giver of e extends NEW credit on the same tally, under honest
@@ -1054,6 +1112,7 @@ Promise2L(n) ==
          /\ lift2' = [lift2 EXCEPT ![e] = "pending"]
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
                    rel, rheld, rnet, conf, cheld, cnet, msgs>>
+    /\ UNCHANGED varsH
 
 Commit2L ==
     /\ AllowLift2L
@@ -1062,6 +1121,7 @@ Commit2L ==
          /\ lift2' = [lift2 EXCEPT ![e] = "commit"]
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
                    rel, rheld, rnet, conf, cheld, cnet, msgs>>
+    /\ UNCHANGED varsH
 
 (* ===== 13.48964: THE ADVERSARIAL LAYER ================================== *)
 (* Switch-gated byzantine actions (PayeeReferee's ByzRef* precedent): each  *)
@@ -1098,6 +1158,12 @@ ByzFalseCarryOn   == FALSE  \* arms ByzFalseCarry   (ungrounded carried release)
 ByzBlindConfirmOn == FALSE  \* arms ByzBlindConfirm (confirmation w/o the chit)
 ByzReassertOn     == FALSE  \* arms ByzReassert     (byz-timed re-assertion)
 
+(* 13.651: no residual release path under the stall — SignRelease is gated
+   ~HumanStall, and the byzantine false-timeout release must be excluded
+   too or the stall would not be the release's replacement.  (Placed here
+   because the byz switches above are defined only at this point.) *)
+ASSUME ~(HumanStall /\ ByzEarlyReleaseOn)
+
 (* ATTACK 1 — HIDE THE COMMIT.  A byzantine VOTER signs its C into its own
    held set and broadcasts nothing: Vote minus honesty minus the Classify
    guard (honest Vote never broadcasts either — what the cheat buys is the
@@ -1113,7 +1179,7 @@ ByzQuietVote(b) ==
     /\ held' = [held EXCEPT ![b] = @ \cup {Sig(b, "C")}]
     /\ UNCHANGED <<decision, net, now, down, edge, recov, rel, rheld, rnet,
                    msgs>>
-    /\ UNCHANGED varsC
+    /\ UNCHANGED varsC /\ UNCHANGED varsH
 
 (* ATTACK 2 — THE FALSE TIMEOUT.  A byzantine RECEIVER signs the release
    chit with the clock, the Classify produce-the-commit duty and the
@@ -1134,7 +1200,7 @@ ByzEarlyRelease(b) ==
                        Append(@, [kind |-> "release", by |-> b])]
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, rnet,
                    msgs>>
-    /\ UNCHANGED varsC
+    /\ UNCHANGED varsC /\ UNCHANGED varsH
 
 (* ATTACK 3 — THE FALSE CARRY (needs CarriedRelease: in an L0 world a
    giver-signed release is facially invalid and the partner rejects it on
@@ -1158,7 +1224,7 @@ ByzFalseCarry(b) ==
                        Append(@, [kind |-> "release", by |-> b])]
          /\ rnet' = rnet \cup {[to |-> Receiver(e), rels |-> {e}]}
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, msgs>>
-    /\ UNCHANGED varsC
+    /\ UNCHANGED varsC /\ UNCHANGED varsH
 
 (* ATTACK 4 — THE BLIND CONFIRMATION.  A byzantine PAYER signs the rule-6
    confirmation with NO edge guard: nothing says its own give-tally turned
@@ -1175,6 +1241,7 @@ ByzBlindConfirm ==
     /\ conf' = TRUE
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
                    rel, rheld, rnet, cheld, cnet, lift2, msgs>>
+    /\ UNCHANGED varsH
 
 (* ATTACK 5 — THE BYZ-TIMED REASSERT (L2a only).  ReassertL minus honesty,
    PLUS the carriage discipline: the chit CARRIES the confirmation that
@@ -1203,6 +1270,7 @@ ByzReassert(b) ==
          /\ cheld' = [cheld EXCEPT ![Giver(e)] = TRUE]
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, rnet,
                    conf, cnet, lift2, msgs>>
+    /\ UNCHANGED varsH
 
 (* ----- 13.6335 ChitCarriesProof helpers (the audit's Carry — AuditRecovery
    Record/Reverse Show).  Used only inside the carry actions below, where
@@ -1285,14 +1353,14 @@ FinalizeL(n) ==
     /\ UNCHANGED recov
     /\ rel' = RelAfterCommit(n)
     /\ UNCHANGED <<rheld, rnet, msgs>>
-    /\ UNCHANGED varsC
+    /\ UNCHANGED varsC /\ UNCHANGED varsH
 
 RefinalizeL(n) ==
     /\ IF ChitCarriesProof THEN RefinalizeCommitCarryL(n) ELSE Refinalize(n)
     /\ UNCHANGED recov
     /\ rel' = RelAfterCommit(n)
     /\ UNCHANGED <<rheld, rnet, msgs>>
-    /\ UNCHANGED varsC
+    /\ UNCHANGED varsC /\ UNCHANGED varsH
 
 (* Recovery's equivocation-licensed attach, rel-pinned — kept as a disjunct
    for structural fidelity to RNext, and STRUCTURALLY DEAD in every L0
@@ -1322,7 +1390,7 @@ AttachRecoveryCarryL(n) ==
 AttachRecoveryL(n)    == /\ IF ChitCarriesProof THEN AttachRecoveryCarryL(n)
                                                 ELSE AttachRecovery(n)
                          /\ UNCHANGED <<rel, rheld, rnet, msgs>>
-                         /\ UNCHANGED varsC
+                         /\ UNCHANGED varsC /\ UNCHANGED varsH
 
 (* ----- 13.64 PARTITION-UNWIND: the release-triggered reversal (dead with
    ReleaseTriggeredReversal = FALSE).  prev(e) toward the payer is the tally
@@ -1358,7 +1426,145 @@ ReverseOnRelease(n) ==
          /\ recov' = [recov EXCEPT ![e] = TRUE]
     /\ UNCHANGED <<held, decision, net, now, down, edge, rel, rheld, rnet,
                    msgs>>
+    /\ UNCHANGED varsC /\ UNCHANGED varsH
+
+(* ----- 13.651 HUMAN-STALL actions (all dead with HumanStall = FALSE). ----- *)
+
+(* THE STALL HALF: at a tally's per-position deadline (ReleaseTimeL,
+   reused), an honest live partner of a not-yet-committed tally signs its
+   half of the two-signed stall.  Honest-only — a byzantine stall-half is
+   future work (findings gap list); no Classify produce-the-commit guard
+   (the ticket specifies none: the stall is the deadline answer whatever n
+   holds); gated ovr = "none" — the deadline duty is discharged once the
+   lift is decided (a state-space cut, not a semantic claim).  NO payee
+   carve-out: the payee may co-sign a stall on its receive (its vote
+   remains its settle — a stalled receive self-heals from the vote under
+   SelfHeal); without this the relay's give-tally would be unstallable,
+   which is not the design.  Touches stall only. *)
+SignStall(n) ==
+    /\ HumanStall
+    /\ n \in Honest
+    /\ n \notin down
+    /\ ovr = "none"
+    /\ \E e \in TallyEdges :
+         /\ n \in e
+         /\ edge[e] # "commit"
+         /\ n \notin stall[e]
+         /\ now >= ReleaseTimeL(e)
+         /\ stall' = [stall EXCEPT ![e] = @ \cup {n}]
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, rheld,
+                   rnet, msgs>>
     /\ UNCHANGED varsC
+    /\ UNCHANGED <<ovrby, ovr, oheld, onet>>
+
+(* THE OVERRIDE SIGNATURE: an honest person signs ONE outcome face with its
+   HIGH key, UNTIMED — enabled from the first stall onward, forever (no
+   clock guard: the person acts whenever, or never — the liveness point).
+   One signature per honest party EVER (signing both faces is equivocation
+   and belongs to ByzOverride): the \A o guard also caps the state space.
+   The class role guard is the form check a verifier makes on the signature
+   itself; the QUORUM (OvrQuorumOnL) is the decision rule.  ovr is decided
+   ONCE, by the first signature completing a quorum, and is monotone
+   thereafter — later signatures (honest or byz) accumulate in ovrby but
+   never re-decide, so conflicting overrides under "any-one" are
+   REPRESENTABLE (both ovrby outcomes non-empty) while the effective
+   outcome is the first decision (the conflict state is what -runs
+   measures). *)
+SignOverride(n) ==
+    /\ HumanStall
+    /\ OverrideClass # "none"
+    /\ n \in Honest
+    /\ n \notin down
+    /\ HighKeyOK(n)
+    /\ \E e \in TallyEdges : StalledL(e)
+    /\ CASE OverrideClass = "any-one"          -> TRUE
+         [] OverrideClass = "payer-payee"      -> n \in {Payer, Payee}
+         [] OverrideClass = "stalled-partners" ->
+                \E e \in TallyEdges : StalledL(e) /\ n \in e
+         [] OTHER                              -> FALSE
+    /\ \A o \in OvrOutcomes : n \notin ovrby[o]
+    /\ \E o \in OvrOutcomes :
+         /\ ovrby' = [ovrby EXCEPT ![o] = @ \cup {n}]
+         /\ ovr' = IF ovr = "none" /\ OvrQuorumOnL(o, ovrby[o] \cup {n})
+                   THEN o ELSE ovr
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, rheld,
+                   rnet, msgs>>
+    /\ UNCHANGED varsC
+    /\ UNCHANGED <<stall, oheld, onet>>
+
+(* THE STOLEN HIGH KEY (the 13.651 adversarial lever): a party in
+   HighCompromised signs override faces with NO honesty, liveness,
+   stall-exists or one-signature guard — it may sign BOTH faces
+   (equivocation), at any time, stall or no stall.  The class ROLE guard is
+   deliberately absent too: a facially off-role signature accumulates in
+   ovrby but can never complete a quorum (OvrQuorumOnL is the
+   form-verifiable decision rule) — under "any-one" every high key decides,
+   which is exactly the exposure -runs measures.  The per-face dedup
+   (b \notin ovrby[o]) is modelling economy: re-signing the same face adds
+   nothing. *)
+ByzOverride(b) ==
+    /\ HumanStall
+    /\ OverrideClass # "none"
+    /\ b \in HighCompromised
+    /\ \E o \in OvrOutcomes :
+         /\ b \notin ovrby[o]
+         /\ ovrby' = [ovrby EXCEPT ![o] = @ \cup {b}]
+         /\ ovr' = IF ovr = "none" /\ OvrQuorumOnL(o, ovrby[o] \cup {b})
+                   THEN o ELSE ovr
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, rheld,
+                   rnet, msgs>>
+    /\ UNCHANGED varsC
+    /\ UNCHANGED <<stall, oheld, onet>>
+
+(* Override re-gossip, PushConfL's exact shape over onet/oheld: any holder
+   of the DECIDED override offers it to a peer that lacks it.  Only the
+   decided fact travels (SeenOverrideL — half-sign coordination is
+   out-of-band human action, the conf precedent). *)
+PushOverrideL(n) ==
+    /\ HumanStall
+    /\ n \notin down
+    /\ SeenOverrideL(n)
+    /\ \E m \in Peers(n) :
+        /\ ~SeenOverrideL(m)
+        /\ m \notin onet
+        /\ onet' = onet \cup {m}
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, rheld,
+                   rnet, msgs>>
+    /\ UNCHANGED varsC
+    /\ UNCHANGED <<stall, ovrby, ovr, oheld>>
+
+(* Override delivery, DeliverConfL's shape: any in-flight message, any
+   order; a message to a down node waits forever. *)
+DeliverOverrideL ==
+    /\ HumanStall
+    /\ \E m \in onet :
+        /\ m \notin down
+        /\ oheld' = [oheld EXCEPT ![m] = TRUE]
+        /\ onet' = onet \ {m}
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, rheld,
+                   rnet, msgs>>
+    /\ UNCHANGED varsC
+    /\ UNCHANGED <<stall, ovrby, ovr>>
+
+(* THE WAVE-MODE VOID: under VoidOverrideMode = "wave" a holder of the seen
+   VOID override reverses its own tallies via recov — the 13.64
+   one-signature / either-endpoint precedent, idempotent on ~recov.  No
+   wave order: the decided override is a LIFT-level fact, every holder may
+   reverse any of its tallies directly.  Touches recov only. *)
+OverrideReverseL(n) ==
+    /\ HumanStall
+    /\ VoidOverrideMode = "wave"
+    /\ ovr = "void"
+    /\ n \in Honest
+    /\ n \notin down
+    /\ SeenOverrideL(n)
+    /\ \E e \in TallyEdges :
+         /\ n \in e
+         /\ ~recov[e]
+         /\ recov' = [recov EXCEPT ![e] = TRUE]
+    /\ UNCHANGED <<held, decision, net, now, down, edge, rel, rheld, rnet,
+                   msgs>>
+    /\ UNCHANGED varsC /\ UNCHANGED varsH
 
 (* Every other inherited action pins rel, the L1 token layer AND the L2
    block varsC (the add-a-variable trap: one missing conjunct and TLC
@@ -1375,7 +1581,7 @@ PromiseL(p) ==
     /\ PromiseR(p)
     /\ \A e \in TallyEdges : p = Giver(e) => Exposure2L(e) < BoundL
     /\ UNCHANGED <<rel, rheld, rnet, msgs>>
-    /\ UNCHANGED varsC
+    /\ UNCHANGED varsC /\ UNCHANGED varsH
 (* NOTE (13.48971 limitation, header DELIVERY BOUND): ByzEquivocateL and
    ByzVoteEquivocateL broadcast into net but pin msgs — their messages are
    NOT stamped, i.e. unbounded under DelayBound.  Superset-safe (only
@@ -1383,28 +1589,28 @@ PromiseL(p) ==
    them first. *)
 HonestRefuseL(p)      == HonestRefuseR(p)      /\ UNCHANGED <<rel, rheld,
                                                               rnet, msgs>>
-                                               /\ UNCHANGED varsC
+                                               /\ UNCHANGED varsC /\ UNCHANGED varsH
 VoteL(v)              == VoteR(v)              /\ UNCHANGED <<rel, rheld,
                                                               rnet, msgs>>
-                                               /\ UNCHANGED varsC
+                                               /\ UNCHANGED varsC /\ UNCHANGED varsH
 DeadlineVoteL(v)      == DeadlineVoteR(v)      /\ UNCHANGED <<rel, rheld,
                                                               rnet, msgs>>
-                                               /\ UNCHANGED varsC
+                                               /\ UNCHANGED varsC /\ UNCHANGED varsH
 RefuseVoteL(v)        == RefuseVoteR(v)        /\ UNCHANGED <<rel, rheld,
                                                               rnet, msgs>>
-                                               /\ UNCHANGED varsC
+                                               /\ UNCHANGED varsC /\ UNCHANGED varsH
 ByzEquivocateL(b)     == ByzEquivocateR(b)     /\ UNCHANGED <<rel, rheld,
                                                               rnet, msgs>>
-                                               /\ UNCHANGED varsC
+                                               /\ UNCHANGED varsC /\ UNCHANGED varsH
 ByzVoteEquivocateL(b) == ByzVoteEquivocateR(b) /\ UNCHANGED <<rel, rheld,
                                                               rnet, msgs>>
-                                               /\ UNCHANGED varsC
+                                               /\ UNCHANGED varsC /\ UNCHANGED varsH
 RefinalizeVoidL(n)    == RefinalizeVoidR(n)    /\ UNCHANGED <<rel, rheld,
                                                               rnet, msgs>>
-                                               /\ UNCHANGED varsC
+                                               /\ UNCHANGED varsC /\ UNCHANGED varsH
 CrashL(n)             == CrashR(n)             /\ UNCHANGED <<rel, rheld,
                                                               rnet, msgs>>
-                                               /\ UNCHANGED varsC
+                                               /\ UNCHANGED varsC /\ UNCHANGED varsH
 
 (* ----- 13.48971: the three net-touching wrappers maintain the stamp
    layer; every other action pins it (the add-a-variable trap, fourth
@@ -1452,19 +1658,19 @@ PushL(n) ==
                           m \in NewInNet }
                ELSE {}
     /\ UNCHANGED <<rel, rheld, rnet>>
-    /\ UNCHANGED varsC
+    /\ UNCHANGED varsC /\ UNCHANGED varsH
 
 DeliverL ==
     /\ DeliverR
     /\ msgs' = IF DelayBound THEN MsgsLessRemoved ELSE {}
     /\ UNCHANGED <<rel, rheld, rnet>>
-    /\ UNCHANGED varsC
+    /\ UNCHANGED varsC /\ UNCHANGED varsH
 
 DropL ==
     /\ DropR
     /\ msgs' = IF DelayBound THEN MsgsLessRemoved ELSE {}
     /\ UNCHANGED <<rel, rheld, rnet>>
-    /\ UNCHANGED varsC
+    /\ UNCHANGED varsC /\ UNCHANGED varsH
 
 (* THE CLOCK GUARD (13.48971): a tick that would carry now past
    born + Delay for a live-destined pending message is blocked; DeliverL
@@ -1480,7 +1686,7 @@ TickL ==
     /\ (DelayBound => \A m \in msgs : m.to \in down \/ now < m.born + Delay)
     /\ msgs' = msgs
     /\ UNCHANGED <<rel, rheld, rnet>>
-    /\ UNCHANGED varsC
+    /\ UNCHANGED varsC /\ UNCHANGED varsH
 
 LInit ==
     /\ RInit
@@ -1492,6 +1698,11 @@ LInit ==
     /\ cnet = {}
     /\ lift2 = [e \in TallyEdges |-> "none"]
     /\ msgs = {}
+    /\ stall = [e \in TallyEdges |-> {}]
+    /\ ovrby = [o \in OvrOutcomes |-> {}]
+    /\ ovr = "none"
+    /\ oheld = [n \in Nodes |-> FALSE]
+    /\ onet = {}
 
 LNext ==
     \/ \E p \in Participants : PromiseL(p) \/ HonestRefuseL(p)
@@ -1506,12 +1717,15 @@ LNext ==
            \/ CarryRelease(n) \/ PushReleaseL(n)
            \/ PushConfL(n) \/ ReassertL(n) \/ ReassertCommitL(n)
            \/ Promise2L(n) \/ ReverseOnRelease(n)
+           \/ SignStall(n) \/ SignOverride(n) \/ ByzOverride(n)
+           \/ PushOverrideL(n) \/ OverrideReverseL(n)
     \/ SignConfirm
     \/ ByzBlindConfirm
     \/ Commit2L
     \/ DeliverL
     \/ DeliverReleaseL
     \/ DeliverConfL
+    \/ DeliverOverrideL
     \/ DropL
     \/ TickL
 
@@ -1539,6 +1753,11 @@ TypeInvariantL ==
           /\ m.rels # {}
     /\ \A m \in msgs :
           m \in [to: Nodes, sigs: SUBSET Signature, born: 0..TimeLimit]
+    /\ stall \in [TallyEdges -> SUBSET Nodes]
+    /\ ovrby \in [OvrOutcomes -> SUBSET Nodes]
+    /\ ovr \in {"none", "commit", "void"}
+    /\ oheld \in [Nodes -> BOOLEAN]
+    /\ onet \subseteq Nodes
 
 (* Each chit kind at most once per tally. *)
 KindOnceL ==
@@ -1949,6 +2168,11 @@ TypeInvariantL2 ==
     /\ cheld \in [Nodes -> BOOLEAN]
     /\ cnet \subseteq Nodes
     /\ lift2 \in [TallyEdges -> {"none", "pending", "commit"}]
+    /\ stall \in [TallyEdges -> SUBSET Nodes]
+    /\ ovrby \in [OvrOutcomes -> SUBSET Nodes]
+    /\ ovr \in {"none", "commit", "void"}
+    /\ oheld \in [Nodes -> BOOLEAN]
+    /\ onet \subseteq Nodes
 
 (* RULE 6's licence, pinned: the confirmation only ever attests a payer
    tally that really turned good.  Stable: at sign time the payer's edge
@@ -2142,7 +2366,8 @@ ProbeNoConfLostL ==
    its tally — the reassert included; the release-ledger ranking is
    otherwise RuleEffectL unchanged. *)
 ContributionA(n, e) ==
-    IF RuleEffectL(e) /\ ~recov[e]
+    IF StallRankValueL(e)   \* 13.651 re-route: = RuleEffectL(e) /\ ~recov[e]
+                            \* verbatim with HumanStall off (the first arm)
     THEN (IF n = Receiver(e) THEN 1 ELSE IF n = Giver(e) THEN -1 ELSE 0)
     ELSE 0
 
@@ -2268,8 +2493,12 @@ ProbeNoByzTimedOverliftA ==
 --------------------------------------------------------------------------------
 
 (* The per-edge value effect under the mix — BalA's effect, named once so
-   the finality and convergence statements read it verbatim. *)
-PerEdgeValueL(e) == RuleEffectL(e) /\ ~recov[e]
+   the finality and convergence statements read it verbatim.  13.651
+   re-route: StallRankValueL's first arm is RuleEffectL(e) /\ ~recov[e]
+   verbatim with HumanStall off, so every pre-13.651 config is untouched;
+   on human-stall carriers this is where the stall/override rank enters
+   every study statement at once. *)
+PerEdgeValueL(e) == StallRankValueL(e)
 
 (* THE MIX CONVERGENCE LAW (ConvergesL2 extended with the recov term):
    per-edge value under the mix is a function of (edge status, release
@@ -2322,9 +2551,44 @@ ReverseCanFormL(e) ==
             /\ RIdx(u) < RIdx(e)
             /\ (HasReleaseL(u) \/ recov[u] \/ edge[u] # "commit")
 
+(* ----- 13.651 human-stall finality. ----- *)
+
+(* An override can STILL be signed: the class is armed and nothing has
+   decided.  CONSERVATIVE: the signers are untimed humans, so while the
+   class is armed and nothing has decided, an override is treated as always
+   still possible — the safe direction (a too-loose arm only withholds
+   finality).  The measurable headline: while an override can still be
+   signed, NOTHING below it is strictly final — the A21 shape keyed to the
+   override instead of the byzantine payee. *)
+OverrideCanFormL == HumanStall /\ OverrideClass # "none" /\ ovr = "none"
+
+(* FinalValueL's human-stall form.  Stability of each arm (hand-checked):
+   ovr is monotone once decided; the wave-mode recov only fires under
+   ovr = "void", where value is already none or gated by the recov[e]
+   conjunct; ~ReverseCanFormL is stable by the existing 13.6 argument; a
+   committed edge never gains new stall halves (SignStall's edge # "commit"
+   guard), so a half-stall on a committed tally stays inert-final; no
+   release can ever land under the stall (the ~HumanStall gate on
+   SignRelease + the ByzEarlyRelease/CarriedRelease ASSUMEs).  A stalled
+   SelfHeal VOID edge is deliberately NOT final (commit-wins Refinalize
+   could flip it to commit and the heal would move value) — conservative. *)
+FinalValueHSL(e) ==
+    \/ recov[e] /\ ~OverrideBeatsProof   \* the double-sig reverse is final
+                                         \* above the override
+    \/ ovr = "commit" /\ (OverrideBeatsProof \/ ~ReverseCanFormL(e))
+    \/ ovr = "void" /\ (VoidOverrideMode = "direct" \/ recov[e])
+    \/ /\ ~OverrideCanFormL /\ ovr = "none"
+       /\ \/ recov[e]
+          \/ /\ ~ReverseCanFormL(e)
+             /\ \/ StalledL(e) /\ (~SelfHeal \/ edge[e] = "commit")
+                \/ ~StalledL(e) /\ edge[e] = "commit" /\ ~HasReleaseL(e)
+
 (* THE FINALITY PREDICATE (lift-rules.md § Finality): e's value is FINAL
    when no fact that outranks its current value can still legally be
-   signed.  Sufficient (conservative) arms, from the rank + licences:
+   signed.  13.651: under HumanStall the rank is the stall-aware one and
+   the predicate is FinalValueHSL above; otherwise the pre-13.651 body,
+   byte-identical.  Sufficient (conservative) arms, from the rank +
+   licences:
      - recov[e]: reverse is the top rank and recov is monotone
        (RecoveryStable) — none, forever.
      - Otherwise a reverse must be impossible (~ReverseCanFormL — with a
@@ -2343,12 +2607,13 @@ ReverseCanFormL(e) ==
          (~HasReleaseL guard blocks a second), orig cannot land on a
          released tally — only a reverse could change it, excluded above. *)
 FinalValueL(e) ==
-    \/ recov[e]
-    \/ /\ ~ReverseCanFormL(e)
-       /\ \/ (edge[e] = "commit" /\ ~HasReleaseL(e) /\ ~CarriedRelease)
-          \/ (HasReleaseL(e) /\ ~HasReassertL(e)
-                /\ ConfirmRace # "L2a" /\ LateRanking # "repair")
-          \/ HasReassertL(e)
+    IF HumanStall THEN FinalValueHSL(e)
+    ELSE \/ recov[e]
+         \/ /\ ~ReverseCanFormL(e)
+            /\ \/ (edge[e] = "commit" /\ ~HasReleaseL(e) /\ ~CarriedRelease)
+               \/ (HasReleaseL(e) /\ ~HasReassertL(e)
+                     /\ ConfirmRace # "L2a" /\ LateRanking # "repair")
+               \/ HasReassertL(e)
 
 (* A value, once final, never changes — the order-free "no first-wins lock
    in the value path" check stated as a property over BalA's per-edge
@@ -2653,5 +2918,161 @@ ProbeNoReverseOnPendingL ==
 ProbeNoCommitOnReversedL ==
     ~(\E e \in TallyEdges :
         recov[e] /\ HasOrigL(e) /\ ProducedEquivs = {})
+
+--------------------------------------------------------------------------------
+(* 13.651 human-stall study statements — DEFINITIONS ONLY: no action or       *)
+(* constant below, so no pre-existing config's state space moves              *)
+(* (byte-identity comparator: the complete LocalDirectOff and                 *)
+(* scratch-LocalMix3NoRelFinal re-runs, which now also check StallInertL).    *)
+(* Checked by the *HumanStall*/*Stall* study configs; no earlier cfg names    *)
+(* any of these.                                                              *)
+--------------------------------------------------------------------------------
+
+(* The off-mode pin, checked on the byte-identity regression legs: with
+   HumanStall off the whole stall/override layer never moves. *)
+StallInertL ==
+    /\ \A e \in TallyEdges : stall[e] = {}
+    /\ ovr = "none"
+    /\ \A o \in OvrOutcomes : ovrby[o] = {}
+    /\ \A n \in Nodes : ~oheld[n]
+    /\ onet = {}
+
+(* A stall half only ever comes from the tally's own partners (SignStall's
+   n \in e, checked rather than assumed). *)
+StallByPartnersL == \A e \in TallyEdges : stall[e] \subseteq e
+
+(* The rank with the stall arm REMOVED — HalfStallInertL's comparator: what
+   the tally's value would be if the stall said nothing.  Mirrors
+   StallRankValueL minus the StalledL arm. *)
+NoStallValueHSL(e) ==
+    IF ~HumanStall THEN RuleEffectL(e) /\ ~recov[e]
+    ELSE IF ovr = "commit" /\ (OverrideBeatsProof \/ ~recov[e]) THEN TRUE
+    ELSE IF ovr = "void" /\ VoidOverrideMode = "direct" THEN FALSE
+    ELSE IF recov[e] THEN FALSE
+    ELSE RuleEffectL(e)
+
+(* TWO-SIGNEDNESS: a half-stall suspends NOTHING — on a tally with one
+   signature but not both, the value is exactly what it would be with no
+   stall at all.  The routine-key adversary cannot complete a stall alone
+   (KeySeparationL), so it cannot suspend anything either. *)
+HalfStallInertL ==
+    \A e \in TallyEdges :
+        (stall[e] # {} /\ ~StalledL(e)) =>
+            (PerEdgeValueL(e) <=> NoStallValueHSL(e))
+
+(* THE SUSPENSION: a stalled tally moves NO value until an override or a
+   self-heal commit — the stall suspends, it does not decide. *)
+StalledMovesNoneL ==
+    \A e \in TallyEdges :
+        (StalledL(e) /\ ovr = "none" /\ ~(SelfHeal /\ edge[e] = "commit"))
+            => ~PerEdgeValueL(e)
+
+(* A decided override carries its quorum and drives the value: whenever ovr
+   is decided, the recorded signer set really satisfies the armed class's
+   quorum, and (for a commit override, or a direct void) every tally not
+   shielded by a superior recov proof reads exactly the override's face. *)
+OverrideDecidesL ==
+    ovr # "none" =>
+        /\ OvrQuorumOnL(ovr, ovrby[ovr])
+        /\ (ovr = "commit" \/ VoidOverrideMode = "direct") =>
+               \A e \in TallyEdges :
+                   (OverrideBeatsProof \/ ~recov[e]) =>
+                       (PerEdgeValueL(e) <=> (ovr = "commit"))
+
+(* KEY SEPARATION, checked rather than assumed: no routine-key adversary
+   ever shows up on an override face or inside a stall half (override faces
+   come only from honest high keys or stolen ones; stall halves only from
+   honest partners). *)
+KeySeparationL ==
+    /\ \A o \in OvrOutcomes : ovrby[o] \subseteq (Honest \cup HighCompromised)
+    /\ \A e \in TallyEdges : stall[e] \subseteq (e \cap Honest)
+
+(* The human-stall rest conditioner (AllDealtL's stall-world form): every
+   tally is ratified or stalled — the deadline duty was answered everywhere
+   (by the record or by the alarm). *)
+AllDealtHSL == \A e \in TallyEdges : edge[e] = "commit" \/ StalledL(e)
+
+(* THE STALL-WORLD CONTAINMENT (the CarriedContainmentA shape re-conditioned
+   for the stall): at the stall rest — everything dealt with, and the lift
+   DECIDED (an override landed, a direct void zeroed it, a wave void fully
+   ran, or no override exists and every stalled tally self-healed) — no
+   live honest non-payee is short. *)
+NoHonestShortStallRestA ==
+    (/\ AllDealtHSL
+     /\ \/ ovr = "commit"
+        \/ ovr = "void" /\ VoidOverrideMode = "direct"
+        \/ ovr = "void" /\ VoidOverrideMode = "wave"
+              /\ \A e \in TallyEdges : recov[e]
+        \/ ovr = "none" /\ \A e \in TallyEdges :
+              StalledL(e) => (SelfHeal /\ edge[e] # "pending"))
+        => \A n \in Honest : (n \notin down /\ n # Payee) => BalA(n) >= Intended(n)
+
+(* THE STALL-MODE CONVERGENCE LAW (ConvergesMixL's successor on human-stall
+   carriers — ConvergesMixL itself is deliberately FALSE there: the stall
+   rank masks a committed edge's value, which is the point): per-edge value
+   is a function of (ovr, recov, stall, edge, release) ALONE — all
+   append-only/monotone facts, so reconnecting parties compute the same
+   nets whatever order the evidence landed in. *)
+ConvergesHSL ==
+    \A e \in TallyEdges :
+        PerEdgeValueL(e) <=>
+            (IF ovr = "commit" /\ (OverrideBeatsProof \/ ~recov[e]) THEN TRUE
+             ELSE IF ovr = "void" /\ VoidOverrideMode = "direct" THEN FALSE
+             ELSE IF recov[e] THEN FALSE
+             ELSE IF StalledL(e) THEN SelfHeal /\ edge[e] = "commit"
+             ELSE edge[e] = "commit" /\ ~HasReleaseL(e))
+
+(* ----- 13.651 witness probes (deliberately FALSE on their scratch cfgs;
+   complete searches at the LocalMix3 size, so each violation is a
+   reachability proof). ----- *)
+
+(* A two-signed stall really forms. *)
+ProbeNoStallL == ~(\E e \in TallyEdges : StalledL(e))
+
+(* A stalled tally really self-heals COMMITTED (the late proof settles it,
+   no person involved). *)
+ProbeNoSelfHealCommitL ==
+    ~(/\ SelfHeal
+      /\ ovr = "none"
+      /\ \E e \in TallyEdges : StalledL(e) /\ edge[e] = "commit")
+
+(* ...and really self-heals VOID (the payee's NC settles it). *)
+ProbeNoSelfHealVoidL ==
+    ~(/\ SelfHeal
+      /\ ovr = "none"
+      /\ \E e \in TallyEdges : StalledL(e) /\ edge[e] = "void")
+
+(* A commit override really decides. *)
+ProbeNoOverrideCommitL == ~(ovr = "commit")
+
+(* A void override really decides. *)
+ProbeNoOverrideVoidL == ~(ovr = "void")
+
+(* The self-heal vs override COEXISTENCE: an override is decided while some
+   stalled tally has already settled itself — the sign is untimed, so the
+   after-heal order is reachable; the rank (override on top) resolves it. *)
+ProbeNoOverrideAfterHealL ==
+    ~(/\ SelfHeal
+      /\ ovr # "none"
+      /\ \E e \in TallyEdges : StalledL(e) /\ edge[e] # "pending")
+
+(* THE DARK PARTNER BLOCKS THE STALL — the central cost vs the one-signed
+   release: a half-stall sits on a pending tally whose other partner is
+   down, so the tally can neither release (no such action exists under the
+   stall) nor stall — stuck until the partner returns or the lift decides
+   elsewhere.  Run with Crashed <- CrashedRelayValue. *)
+ProbeNoDarkHalfStallL ==
+    ~(\E e \in TallyEdges :
+        /\ stall[e] # {}
+        /\ ~StalledL(e)
+        /\ \E n \in e : n \in down
+        /\ edge[e] = "pending")
+
+(* The WAVE variant really fires: a void override zeroes through recov with
+   no equivocation proof anywhere (VoidOverrideMode <- "wave"). *)
+ProbeNoOverrideWaveL ==
+    ~(/\ ovr = "void"
+      /\ ProducedEquivs = {}
+      /\ \E e \in TallyEdges : recov[e])
 
 ================================================================================

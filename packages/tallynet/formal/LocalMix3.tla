@@ -232,6 +232,26 @@ CrashedPayerValue == {A}
    The delta between the two probes is exactly what the confirmation buys. *)
 ProbeNoShipOwnCommitL == ~(decision[Payee] = "commit" /\ recov[PayeeEdgeL])
 
+(* ----- 13.651 human-stall study selections (each used only by the
+   *HumanStall*/*Stall* cfgs of that ticket; no pre-existing cfg names any
+   of these, so every earlier config's state space is untouched —
+   definitions only, the 13.603 byte-identity argument verbatim). ----- *)
+
+(* The master switch, ARMED (Local.tla default FALSE): at the per-position
+   deadline the partners co-sign a stall instead of the receiver signing a
+   release. *)
+HumanStallOnValue == TRUE
+
+(* Self-heal, ARMED: a stalled tally may still settle itself from the
+   record (late commit proof => committed; payee void => void). *)
+SelfHealOnValue == TRUE
+
+(* The override class for the carrier: a single high-key signer decides. *)
+OverrideAnyOneValue == "any-one"
+
+(* The wave-mode void override (scratch-LocalMix3StallWaveVoid only). *)
+VoidOverrideWaveValue == "wave"
+
 (* Pin the linear-route shape: two tally edges, closing link <<C, A>> is
    message-only. *)
 ASSUME TallyEdges = {{A, B}, {B, C}}

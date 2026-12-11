@@ -590,3 +590,19 @@ run-to-run variance under `-workers 4`; verdicts and counterexample depths are e
 | `scratch-SecessionVoidCommitStrand` | The late-commit race strands a partial secession | **open — not witnessed** (0 in ~660 k traces; components witnessed via ProbeDiagA + the Partial probe; mechanism structural from the SignSecede guard) | argued + component witnesses |  |
 | `scratch-SecessionCompleteHeal` | The abstract healing lift really commits | fails — expected (witness) | witness found (simulation, 49 traces, <1 s) |  |
 | `scratch-SecessionCompleteLateSettle` | The boundary settles late after the heal (complete-branch non-vacuity) | fails — expected (witness) | witness found (simulation, 168.1 k traces) |  |
+
+## [human-stall](human-stall.md) — stall to humans, model ticket (13.651)
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `LocalDirectOff` (re-run after the 13.651 model edits, `StallInertL` added) | Switch-off byte identity, leg 1 + the stall layer's off-mode pin | holds — exactly 6,099,717 / 893,658 / depth 30 | complete (~50 s) |  |
+| `scratch-LocalMix3NoRelFinal` (re-run after the 13.651 model edits, `StallInertL` added) | Switch-off byte identity, leg 2 (mix module, recovery armed) + the off-mode pin | holds — exactly 45,566,435 / 4,977,717 / depth 33 | complete (~4.5 min) |  |
+| `LocalMix3HumanStall` | Honest 3-party stall carrier (`HumanStall` + `SelfHeal` + any-one override, direct void): `HalfStallInertL`, `StalledMovesNoneL`, `OverrideDecidesL`, `KeySeparationL`, `ConvergesHSL`, `NoHonestShortStallRestA`, `StallByPartnersL`, `FinalValueStableL`, full inherited safety set | holds as far as searched | bounded (10 × 9-min checkpointed BFS: clean through depth ~18, 124.5 M gen / 94.9 M distinct, queue 59.8 M — **exhaustive deferred, checkpoint kept** at `/var/tmp/tlc/hs-carrier/26-12-10-23-01-18.073`) + simulation (16.3 M states / 284.7 k traces, 0 violations) |  |
+| `scratch-LocalMix3StallForms` | A two-signed stall really forms at the deadline | fails — expected (witness, depth 4) | witness found (BFS, 1 s) |  |
+| `scratch-LocalMix3StallHealCommit` | A stalled tally self-heals COMMITTED from the late proof | fails — expected (witness, depth 13) | witness found (BFS, 7 s) |  |
+| `scratch-LocalMix3StallHealVoid` | A stalled tally self-heals VOID from the payee's NC | fails — expected (witness, depth 6) | witness found (BFS, 1 s) |  |
+| `scratch-LocalMix3StallOvrCommit` | A commit override really decides (any-one quorum) | fails — expected (witness, depth 5) | witness found (BFS, 1 s) |  |
+| `scratch-LocalMix3StallOvrVoid` | A void override really decides (direct mode) | fails — expected (witness, depth 5) | witness found (BFS, 1 s) |  |
+| `scratch-LocalMix3StallOvrAfterHeal` | The untimed override lands after a self-heal (coexistence; the rank resolves it) | fails — expected (witness, depth 7) | witness found (BFS, 1 s) |  |
+| `scratch-LocalMix3StallDarkPartner` | **The central cost**: a dark partner blocks the stall — half-stall on a pending tally, neither release nor stall possible (`Crashed = {B}`) | fails — expected (witness, depth 4) | witness found (BFS, 1 s) |  |
+| `scratch-LocalMix3StallWaveVoid` | The WAVE void fires: a void override zeroes through `recov`, no equivocation proof anywhere (`VoidOverrideMode = "wave"`) | fails — expected (witness, depth 6) | witness found (BFS, 1 s) |  |
