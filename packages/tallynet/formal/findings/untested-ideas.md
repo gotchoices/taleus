@@ -718,3 +718,97 @@ carrier**; checkpoints kept for a deferred exhaustive finish, 13.633-style):
 proof-wins, same shape, same trade. Because an all-closed void and an agreed secession are the same kind of
 agreed fact, **one ranking answer should cover both Model C and secession** — one decision, not two; this
 study adds the secession-side numbers and picks nothing.
+
+<!-- gap 2 (tallynet-formal-secession-guard) below; gap 3 appends after. -->
+
+**Gap 2: seceding from a merely-slow lift, and whether a validator-checkable guard exists.** 13.633's
+`SignSecede` licenses a secede signature on `now >= Expire /\ Classify(held[m]) = "pending"` — each signer's
+OWN clock and OWN view. Silence is indistinguishable from a crash from a slow-but-honest voter (the C9
+withhold/outage identity), so nothing bars a WHIM SECESSION: the arc walks away from a lift that was merely
+slow and would have committed. This gap (a) prices that premature secession and (b) asks whether any
+validator-checkable guard can tell a genuinely-stuck lift from a slow one before licensing the walk. The
+model: `SecessionGuard.tla` over `SecessionVoid`'s exact N=5 carrier (ring A-B-C-D-E, deadbeat D the honest
+sole voter, innocent arc `<<E, A, B, C>>`, void branch, `Byzantine = {}`, recovery OFF — the guard question
+is about the LICENCE, not fraud or the wave, so gap 1's `SupOutranksDouble` stays at its default). It adds a
+**boundary-timeout attestation** `BT`: an end node (C = WinnerEnd, E = LoserEnd) signs `BT` when its own view
+of its boundary tally with D is pending past the deadline — the strongest thing an end node can honestly
+attest ON ITS OWN. A two-value switch `StuckGuard` (default FALSE): FALSE reduces `SignSecedeG` to 13.633's
+`SignSecede` and disables `SignBT` (byte-identical to `SecessionVoid`); TRUE additionally requires, in the
+signer's own view, that BOTH end nodes have signed `BT` (the evidence the secession carries).
+
+**The premature cost is the same whether the lift was dead or merely slow.** Run to the quiescent
+`SecessionDone /\ BoundaryCommitted` state (secession landed, deadbeat commits late, both boundaries settle)
+and the end-node residue is exactly **C = −1, E = +1** — a one-unit-each boundary imbalance, borne only by
+the two ends (the deadbeat's direct partners), owed between them (`BalancePinN5` / `EndsEqualOpposite`, held
+through the main search under BOTH switch values). This is the price the arc pays for walking early, and it
+is the SAME number whether the lift was genuinely dead or merely slow — because the model (like the protocol)
+cannot tell the two apart at secession time. Unit-bounded and contained: no remote party ever moves off
+square (`RemoteSquare`, `UnitRangeS`).
+
+**The weak guard is expressible but POWER-EQUIVALENT to the bare licence.** With `StuckGuard = TRUE`:
+
+- Secession is STILL reachable when D is stuck — the end nodes sign `BT` on their own clock, every arc member
+  then signs the guarded secede, all three internal edges supersede (`SecessionDone` reached;
+  `scratch-SecessionGuardStillSecedes`, `ProbeNoSecessionDone` violated, 32 traces, < 1 s — D signs nothing
+  the whole time; the final state carries both `BTSig(C)` and `BTSig(E)`).
+- The premature / late-commit leg STILL reaches with the guard on, and the ends still hold ±1
+  (`scratch-SecessionGuardWhimCost` — see Search strength: reachable, but too deep/narrow for random
+  simulation to catch in a practical trace budget; its reachability is established compositionally).
+
+Because `BT` uses the SAME own-clock-plus-pending condition as `SignSecede`, it certifies nothing
+`SignSecede` did not already — the guard blocks no whim (a whim is, by construction, a secession of a lift
+whose end nodes' own views still read pending, which is exactly when `BT` is signable). Its ONE real effect:
+it adds the two ends' `BT` to the unanimity set, so a partial `BT` (one end only) blocks secession
+(`GuardNeedsBothBT`, held under the guard — the cheap-doubt shape, one missing signer stalls it). The guard
+costs two extra signed facts and narrows nothing.
+
+**The strong guard the backlog literally proposes is NOT expressible — the headline.** Remedy 2 asks for a
+"two-partner agreed timeout at each boundary tally": BOTH partners of each boundary tally co-sign the
+timeout. But one partner of every boundary edge is the stuck party D, and D by definition does not sign.
+`ProbeNoTwoPartnerBoundaryTimeout` (some boundary edge carrying a `BT` from BOTH its partners) is checked as
+a HOLDS invariant and holds on the full search: no boundary edge ever carries both partners' attestation. The
+arc's own side of each boundary (C, E) DOES sign `BT` (witnessed above) — only the deadbeat side never does.
+**A validator check that needs the stuck party's cooperation can never fire against the stuck party.** Any
+guard reduces to "the arc's own members agree it's stuck", which is exactly what unanimity already is.
+
+**Naming the stuck party is cheap and worth having, but it is not an evidence check.** Naming D on the secede
+fact is free and attributable (per principle 5), but proves nothing about whether D is dead or slow; keep the
+two separate. The vocabulary a real guard would need, reported here (NOT added to `docs/lift-rules.md`):
+
+- a **`names-stuck-party`** reference carried on the secede fact — attributability, cheap, worth having;
+- a **boundary-timeout attestation** fact (the `BT` face modelled here) — expressible, but power-equivalent
+  to the bare licence, since only the arc's own side can sign it.
+
+**Search strength, per config** (bounded BFS + simulation — no complete search on this carrier):
+
+- Byte-identity gate: `SecessionGuardBaseline` (`StuckGuard = FALSE`) reproduces `SecessionVoid`'s verdicts —
+  `SignSecedeG` collapses to `SignSecede`, `SignBT` is disabled, no `BT` fact is ever created, so the
+  reachable graph is identical by construction. Clean checkpointed BFS through depth 14 (37.3 M gen / 9.4 M
+  distinct) + clean simulation (depth 60, 33.1 k traces / 3.3 M states).
+- The main `SecessionGuard` cfg (`StuckGuard = TRUE`): the full 13.633 holding set + `GuardNeedsBothBT` + the
+  headline `ProbeNoTwoPartnerBoundaryTimeout` (HOLDS) — clean checkpointed BFS through depth 14 (29.1 M gen /
+  7.4 M distinct, exhaustive deferred, checkpoint kept) + clean simulation (depth 60, 24.7 k traces / 2.6 M
+  states). `Atomicity`/`EdgeAtomicity` near-trivial here (sole voter, one vote face) — green at that strength.
+- `UnitRangeS` holds structurally on this ring (each node one give + one receive edge, `heal` FALSE).
+- Witness `StillSecedes` found by simulation in 32 traces (< 1 s). Witness `WhimCost` (the full
+  double-boundary late-settle) is **open — not witnessed directly** (0 in ~2.4 M simulation traces across
+  depth-60 and depth-70 legs): under the guard, BOTH end-node `BT` facts must propagate the full length of the
+  arc (3 hops each) AND the secede set must then propagate, ALL before D's late commit flips any arc member's
+  view — the critical path roughly doubles over `SecessionVoid`'s (whose own late-settle took 209 k traces),
+  putting the state beyond random-simulation reach at this budget. Its **reachability is established
+  compositionally**: (1) `StillSecedes` witnesses a reachable guard-state with `SecessionDone` and D silent;
+  (2) from any seceded state the boundary-commit tail (D votes C late → proof delivers to C and E → both
+  finalize) uses ONLY guard-independent actions — `SignBT`/`SignSecedeG` are the only actions the guard
+  touches, and the tail uses neither — so it is exactly `SecessionVoid`'s **witnessed** `LateSettle`. The
+  quiescent balances (C = −1, E = +1) are the `BalancePinN5` pin, held non-vacuously only once that state is
+  reached; within the depth-14 BFS it is reached vacuously-or-not is undetermined, so this pin's guard-on
+  non-vacuity rests on the composition, not a single trace. A longer simulation or a guided search is a cheap
+  follow-up if a direct trace is wanted.
+
+**The guard's verdict does not depend on topology.** The expressibility result is structural: the stuck party
+is unreachable on any route, so on a linear route or with several arcs the two-partner boundary timeout is
+equally unreachable. Argued, not re-built (as 13.633 argued the linear/multi-arc cases).
+
+**Reported, not decided.** The weak guard is expressible-but-power-equivalent; the strong guard is not
+expressible. Either way the premature-secession cost is the same bounded ±1 at the two ends, because nothing
+the arc can check distinguishes slow from dead.
