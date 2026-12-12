@@ -244,3 +244,118 @@ rank:                                          # order-free over monotone facts
   already did not close in an agent slot, and the ladder only adds actions). The liveness content carried:
   the rungs are untimed human licences — the machines never force them, and the model only proves they are
   AVAILABLE (the witnesses) and SAFE (the holding sets), not that anyone acts.
+
+## The ladder measured (13.681)
+
+The scale-and-cost pass over the model above: the same design run at 4 and 5 parties and on a ring, priced.
+**No new mechanism** — only per-module carrier selections, witness probes (`Local.tla` § 13.681, definitions
+only), and one witness-only search aid (below). The -model sections above are unchanged.
+
+**Search honesty, stated once.** Only the byte-identity legs are complete and exact (re-run after these
+edits: identical to the digit). Every carrier row is a bounded checkpointed BFS **time-cut** plus a depth-60
+simulation pass — timeout snapshots, not proofs, and counts are **not comparable across configs** (the two
+4-party legs ran concurrently, two of the eight cores' worth slower each; same for the ring pair). 5-party
+is simulation-only by design. Witness "fails" are the intended reachability proofs; a simulation-found
+witness is **not minimal** and is flagged per row.
+
+**Setup at scale.** `LocalMix4Ladder` / `LocalMix4LadderByzPayee` (route `<<A,B,C,D>>`, `VoidNeedL = 3`),
+`LocalMix5Ladder` (`<<A,B,C,D,E>>`, `VoidNeedL = 3`), `LocalRingMix4Ladder` (cycle `<<A,B,C,D>>`, byzantine
+originator A, `VoidNeedL = 3` over all four — A holds no stolen HIGH key, so the quorum must be exactly the
+honest `{B,C,D}`). All base (i), default fork. The strict-majority ASSUME holds at every size
+(3 > 4÷2, 3 > 5÷2). On ladder carriers `ConvergesMixL`/`ConvergesSealL`/`NoHonestShortSealRestA` are
+excluded and replaced by their ladder successors, exactly as at 3 parties (the caveat pattern above).
+
+**Results.**
+
+| Claim tested (plain words) | Result | How searched | Configs |
+|---|---|---|---|
+| Byte identity after the 13.681 edits (all definitions, no action or constant) | holds — exactly 6,099,717 / 893,658 / depth 30 and exactly 45,566,435 / 4,977,717 / depth 33 | **complete** (~1.7 / ~5.9 min) | LocalDirectOff, scratch-LocalMix3NoRelFinal |
+| The honest 4-party carrier: the full 3-party ladder holding set one relay longer — `SealVoidExclusiveL` now counting ≥ 3 double-signers, `NoHonestShortLadderRestA` with an honest party outside any 3-vote quorum, `ConvergesLadderL`, `CatchUpL`, decided-once both ways, finality stability, full inherited seal/ledger set | holds as far as searched | bounded (~9-min checkpointed BFS, shared box: clean through depth ~11, 17.4 M gen / 3.30 M distinct, queue 2.26 M — checkpoint kept at `/var/tmp/tlc/run681-m4ladder/26-12-11-19-45-44.727`) + simulation (depth 60, 3.7 M states / 35.3 k traces, 0 violations) | LocalMix4Ladder |
+| **Byzantine payee beside the rungs**: `recov` LIVE on the 4-party ladder carrier — the seal-vs-recov fork and the void-vs-recov value agreement with a real reversal reachable; `NoHonestShortLadderRestA` held **unamended** (its built-in wave-done recovery carve-out — the 13.652 `RecoveredEvenA` shape — absorbed the mid-recovery transient; no law-conditioning amendment was needed at scale) | holds as far as searched | bounded (clean through depth ~10, 16.1 M gen / 3.81 M distinct, queue 2.97 M — checkpoint `/var/tmp/tlc/run681-m4byz/26-12-11-19-45-44.736`) + simulation (2.5 M / 14.0 k, 0 violations) | LocalMix4LadderByzPayee |
+| 5-party honest: no ladder verdict flips with a second remote relay, no new short appears | holds as far as searched | **simulation only, by design** (depth 60, 4.5 M states / 36.1 k traces, 0 violations) | LocalMix5Ladder |
+| The ladder on the ring (wrap geometry, byzantine originator): full ladder set with the quorum forced onto the honest three | holds as far as searched | bounded (clean through depth ~10, 13.8 M gen / 3.23 M distinct, queue 2.54 M — checkpoint `/var/tmp/tlc/run681-ringladder/26-12-11-20-02-07.479`) + simulation (2.2 M / 12.4 k, 0 violations) | LocalRingMix4Ladder |
+| Rung 2's void arm at 4: 3-of-4 HIGH-key votes decide | fails — expected (exact BFS, depth 7, 1 s) | witness (BFS) | scratch-LocalMix4LadderMajVoid |
+| **Rung 2 survives one dark party**: the void decides with relay C down — the fixed count needs any `VoidNeedL` participants, no specific one | fails — expected (exact BFS, depth 8, 2 s; `vvoid = {A,B,D}`, `down = {C}`) | witness (BFS) | scratch-LocalMix4LadderVoidOneDark |
+| **Rung 2 dies at two dark** (the fixed count's break-even): B and C down, roll call convened, live participants {A,D} = 2 < 3 and no vote cast — no continuation can decide a void or complete the seal (action-set argument at the probe: every ladder writer requires `n \notin down`, `down` is monotone, no stolen key exists) | fails — expected (exact BFS, depth 6, 1 s) | witness (BFS; the reachability is proved, the *forever* is the argument) | scratch-LocalMix4LadderRung2Dead |
+| **Rung 3 dies at a dark partner**: B's half on {B,C} beside crashed C — the half frees nothing and the completing half can never come | fails — expected (exact BFS, depth 6, 1 s) | witness (BFS) | scratch-LocalMix4LadderRung3DarkPartner |
+| **Rung 2's commit arm at 4** (the gossip-reach question): the roll call convened by the MIDDLE relay B (`repair = {B}` first) and the machine seal then completed to all four — route-constrained gossip (Peers is the cycle A–B–C–D–A) carried the proof with no human commit fact | fails — expected (47-state trace, **simulation — not minimal**, 2 s, under `NoVoidSignedConstraintL`; see the self-poisoning note below) | witness (constrained simulation) | scratch-LocalMix4LadderRepairSeal |
+| **The mid-route split** (the 13.64 HEADLINE-1 shape under the ladder): payer paid ({A,B} committed, value live), sale hanging ({B,C} pending), nothing decided | fails — expected (33-state trace, simulation — not minimal; BFS cut clean at depth ~13, 51.0 M gen / 9.1 M distinct, ~8 min, without the shape) | witness (simulation, 8 s) | scratch-LocalMix4LadderMidSplit |
+| ...and the majority void **closes it from the payer's side**: {A,B} committed then read none under the decided void — the payer refunded in-protocol (the completing seal is the other resolution, the RepairSeal row) | fails — expected (39-state trace, simulation — not minimal) | witness (simulation, 2 s) | scratch-LocalMix4LadderVoidRefund |
+| **The void clawback** (the 13.652 `VoidClawbackDirect` shape): the payee-side tally {C,D} record-committed, then read none under the decided void — everyone square at the rest (`NoHonestShortLadderRestA` green on the carrier), but a per-tally auditor sees a committed tally voided by a lift-level record | fails — expected (51-state trace, simulation — not minimal; BFS cut clean at depth ~13, 52.3 M gen / 9.2 M distinct, without the shape) | witness (simulation, 1 s) | scratch-LocalMix4LadderVoidClawback |
+| **Catch-up witnessed** (`CatchUpL` is the law, this is the state): A did NOT vote, holds the DELIVERED decided void (`lvheld[A]`, `vvoid = {B,C,D}`) beside its own record-committed unsealed tally {A,B} — recomputes none, overturns nothing | fails — expected (38-state trace, simulation — not minimal) | witness (simulation, 8 s) | scratch-LocalMix4LadderCatchUp |
+| **The secession rest at 4** (the 13.651 open shape, measured): {B,C} bilaterally voided (both partners signed) beside committed-but-unsealed neighbours — the balance shape is IN the probe, so the violation proves who carries it: B long +1, C short −1, **equal and opposite at the killed tally's seat; A and D exactly even** | fails — expected (32-state trace, simulation — not minimal, 2.5 min / 19.3 M sim states) | witness (simulation) | scratch-LocalMix4LadderSecessionRest |
+| **The decided void crosses the wrap**: ring tally {D,A} record-committed, then read none under the honest-three void — the lift-level record reads the same on the closing edge as on any route edge (the 13.675 wrap precedent, ladder edition) | fails — expected (53-state trace, simulation — not minimal) | witness (simulation, 1 s) | scratch-LocalRingMix4LadderVoidWrap |
+| **Liveness** (`LadderResolvesL` under `LadderNoHumanCrashSpecL`: machines fair, crash and every rung allowed but never forced): once the record commits everywhere, eventually sealed / majority-voided / bilaterally voided — EXPECTED VIOLATED (the dark party with the rungs idle) | **DEFERRED — no verdict**: cut at 9.7 M gen / 2.03 M distinct / depth ~13, ~9 min, periodic temporal checks passed without finding the lasso; TLC liveness cannot checkpoint-chain, so the leg is not agent-runnable at this size (the 13.675 precedent exactly) — **kept for an out-of-band run**. The finding is carried by the Rung2Dead witness + the action-set argument | liveness model-check, cut without verdict | LocalMix3LadderLassoDark |
+
+**No honest party short — the secession shape at scale.** `NoHonestShortLadderRestA` held on every carrier
+cut and simulation at 4, 5 and ring sizes — including the shape 13.651 left open: a bilateral void beside
+committed-but-unsealed neighbours. Who carries it, in route terms (the SecessionRest witness, balance
+conjuncts checked by TLC): **the two partners of the killed tally, equal and opposite** — the partner who
+RECEIVED over a committed neighbour keeps a unit it no longer owes onward (+1); the partner who GAVE over
+its committed neighbour is out the unit (−1). Both are **signers** of the void that made it so (the
+consenter carve-out, unchanged), and every remote party is exactly even — the 13.633 secession finding
+reproduced under seal + ladder at the first size with genuinely remote parties. The witness state is
+stronger than required: the killed tally itself was record-committed, and inert half-signs sat on both
+neighbour tallies without moving value (`HalfBilatVoidInertL` green throughout).
+
+**Catch-up at scale.** `ConvergesLadderL` and `CatchUpL` green on every carrier cut + simulation at 4, 5 and
+ring — all parties that hold the facts agree, whatever order they landed; a who-has-seen delivery split is
+never a value split. The witnessed catch-up state: the non-voter receives the decided void late, beside its
+own unsealed commit proof, and recomputes none — the only road over a decided void remains completing the
+seal, which needs the void-voters to double-sign (the exclusivity bound, now ≥ 3 double-signers at N = 4/5).
+
+**Failure of each rung — what the fixed count costs, and the two residue sets.**
+
+- **Rung 2 dies exactly when dark-count > N − VoidNeedL.** Dark tolerance is `N − VoidNeedL`: at
+  `VoidNeedL` = strict majority it is ⌈N/2⌉ − 1 — N=3/VoidNeedL=2 tolerates 1 dark, N=4/VoidNeedL=3
+  tolerates 1, N=5/VoidNeedL=3 tolerates 2, ring N=4/VoidNeedL=3 tolerates 1 (minus any byzantine member:
+  on the ring the byzantine originator cannot vote, so ONE dark honest member already leaves exactly 3 —
+  the quorum has zero slack there). Witnessed both sides at 4: one dark, void decides; two dark, the dead
+  state is reached and nothing can ever decide. At `VoidNeedL = N` the void inherits the seal's all-N
+  hole (the VoidNeedAll boundary above) — the knob buys exclusivity-bound margin (more double-signers for
+  a sealed-and-voided coexistence) at the price of dark tolerance, one for one.
+- **Rung 2 has only its void arm when anyone is dark.** The commit arm completes a seal, and a seal needs
+  all N signatures — a dark participant makes it unreachable by definition, not by gossip geometry. So the
+  gossip-reach question (can the proof reach a starved MIDDLE relay at ≥ 4 parties?) only matters with
+  everyone live, and there the answer is YES by machine gossip alone: Peers at 4 is the route plus the
+  closing link (a cycle), and the RepairSeal witness completes the seal after the starved middle relay
+  itself convened. The roll call's human-assisted sharing is a redundancy, not a necessity, at this size
+  and geometry. (Simulation self-poisons here — honest signers that touch a void fact can never seal, so
+  random walks almost never finish; the witness ran under a **reachability-sound pruning constraint**,
+  `NoVoidSignedConstraintL`: a state constraint only prunes successors, so the found trace is a genuine
+  full-space path. ~100 M unconstrained simulation states across three seeds found nothing first.)
+- **The needs-a-person set** (resolvable in-protocol, but only if people act): every stuck lift with
+  dark-count ≤ N − VoidNeedL. Any one participant convenes alone; then either people route the original
+  signatures and the machine seal completes (everyone live), or any `VoidNeedL` live participants vote
+  void (some dark). No specific person is ever needed — any majority serves. The cost is attention, not
+  permission.
+- **The needs-a-court set** (no rung resolves it — rung 4, the tally contract, out of protocol): (a) a
+  lift with dark-count > N − VoidNeedL — the Rung2Dead state: no void quorum can form, no seal can
+  complete, and each tally with a dark partner cannot even be bilaterally voided (the Rung3DarkPartner
+  witness: a half-void frees nothing, ever); live partner pairs can still secede their own tallies, so the
+  court residue is exactly **the tallies with a dark partner**. (b) A single tally whose partner is dark
+  when its mate wants out — same residue at any dark-count. In both cases the court's subject is per-tally
+  and the counterparty is identified: the dark partner.
+
+**Liveness.** `LadderResolvesL` (eventually every stuck lift is decided) is the ladder's "live iff enough
+people act" claim, and its EXPECTED violation (people never act, the rungs idle beside the seal's dark
+hostage) did not get a machine verdict: the lasso leg cut without closing, exactly as the 13.675 seal lasso
+(TLC liveness cannot checkpoint-chain; the spec and cfg — `LadderNoHumanCrashSpecL`,
+`LocalMix3LadderLassoDark.cfg` — are kept for an out-of-band run). The content is carried without it: the
+rungs are untimed human licences (nothing forces an action), the HIGH-key facts are append-only, and every
+honest writer requires `n \notin down` — so a behaviour where the dark party stays dark and no person acts
+is a fair machines-only behaviour in which nothing ever decides (the Rung2Dead witness is a reachable
+prefix of it). Do not cite a liveness green here; there is none.
+
+**Deferred (named, not half-built).**
+- **The 3-party carrier exhaustion** (`LocalMix3Ladder`): not resumed — at its prior cut the queue held
+  7.5 M states and was still growing, so a second slot's BFS would move the cut, not close the space. The
+  checkpoint remains at `/var/tmp/tlc/ladder-carrier/26-12-11-18-03-42.031` (resume with `-recover`).
+- **The kept-duties (timely) leg**: `LocalMixTimely`'s `TNextU` restriction wrappers still exclude the
+  ladder actions (the 13.651/13.675 standing deferral). Extending them is model work that did not fit this
+  slot — **deferred to the attacks ticket** (13.682), which should report how often rung 2 is reached at
+  all with duties kept and delivery bounded (expected: only with a dark party).
+- **The stolen HIGH key at ≥ 4 parties** (`VoidNeedsSoundKeyL` at the size where quorums have slack) and
+  the colluding coexistence at 4: the attacks ticket's ground.
+- **The side-by-side settlement profile row** is NOT written here — it needs the attack-surface numbers
+  too; it is the attacks ticket's closing deliverable.

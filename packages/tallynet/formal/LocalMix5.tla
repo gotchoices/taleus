@@ -68,6 +68,16 @@ GiveCommittedBlocksReleaseValue == TRUE
 ChitCarriesProofValue           == TRUE
 PayeeNeverReleasesValue         == TRUE
 
+(* ----- 13.681 escalation-ladder RUNS selections (named only by
+   LocalMix5Ladder.cfg; no pre-existing cfg names any of these — definitions
+   only, the 13.603 byte-identity argument verbatim).  Simulation-only
+   carrier by design (the 13.652/13.675 precedent at this size): the size
+   exists to check no ladder verdict flips with a second remote relay.
+   VoidNeedL = 3 is the 5-party strict majority (3 > 5 \div 2); rung 2's
+   break-even moves to THREE dark (dark-count > N - VoidNeedL = 2). *)
+LadderOnValue  == TRUE
+VoidNeed3Value == 3
+
 (* Pin the linear-route shape: four tally edges, closing link <<E, A>> is
    message-only. *)
 ASSUME TallyEdges = {{A, B}, {B, C}, {C, D}, {D, E}}

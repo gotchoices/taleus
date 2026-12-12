@@ -4034,4 +4034,56 @@ ProbeNoSealConfGapL ==
       /\ ~SeenCompleteSealL(Payee)
       /\ \E e \in TallyEdges : HasReleaseL(e))
 
+--------------------------------------------------------------------------------
+(* 13.681 escalation-ladder RUNS statements — DEFINITIONS ONLY (no action or  *)
+(* constant; the byte-identity comparator re-runs are the check).  Named only *)
+(* by the 13.681 *Ladder* runs cfgs; no earlier cfg names any of these.       *)
+
+(* RUNG 2 SURVIVES A DARK PARTY (the fixed count's tolerance, witnessed): a
+   majority void DECIDES while a participant is down — the quorum needs any
+   VoidNeedL participants, no specific one (contrast the seal's all-N).
+   Deliberately FALSE on its witness cfg (one crashed participant). *)
+ProbeNoVoidPastDarkL == ~(lvoid /\ down # {})
+
+(* RUNG 2's DEATH SHAPE (what the fixed count costs when many are dark):
+   the lift is stuck (unsealed), the roll call has convened, and the set of
+   parties that could ever complete the void quorum — the live participants
+   plus the participant votes already cast — is BELOW VoidNeedL.  From this
+   state no continuation decides a void: SignVoteVoid requires n \notin
+   down and down is monotone (crash is permanent); ByzVoidVote requires a
+   stolen HIGH key (none on the witness cfg).  Nor can the seal complete
+   (SignSeal requires n \notin down for the dark parties).  Rung 2 is DEAD
+   at dark-count > N - VoidNeedL; the residue is rung 3 among live
+   partners, else rung 4.  Deliberately FALSE on its witness cfg (two
+   crashed participants at N = 4, VoidNeedL = 3) — the violation is the
+   reachability proof; the forever is the action-set argument above. *)
+ProbeNoRung2DeadL ==
+    ~(/\ ~lvoid /\ ~SealedL /\ repair # {}
+      /\ Cardinality((Participants \ down) \cup (vvoid \cap Participants))
+             < VoidNeedL)
+
+(* RUNG 3's DEATH SHAPE (a dark partner blocks the bilateral void): one
+   partner's half is signed, the other partner is down without having
+   signed — the half frees nothing (HalfBilatVoidInertL) and the completing
+   half can never come (SignBilateralVoid requires n \notin down; down is
+   monotone; ByzBilatVoid needs a stolen key).  The residue is rung 4, the
+   tally contract.  Deliberately FALSE on its witness cfg. *)
+ProbeNoRung3DarkPartnerL ==
+    ~(\E e \in TallyEdges :
+        /\ ~BilatVoidedL(e)
+        /\ \E n \in e : n \in bvoid[e]
+        /\ \E m \in e : m \in down /\ m \notin bvoid[e])
+
+(* CATCH-UP WITNESSED (CatchUpL is the law; this is the state): a party
+   that did NOT vote holds the DELIVERED decided void beside its own
+   record-committed, still-unsealed tally — it recomputes that tally to
+   none (majority-void › unsealed-commit) and overturns nothing.
+   Deliberately FALSE on its witness cfg. *)
+ProbeNoCatchUpL ==
+    ~(/\ lvoid /\ ~SealedL
+      /\ \E n \in Nodes :
+           /\ lvheld[n] /\ n \notin vvoid
+           /\ \E e \in TallyEdges :
+                n \in e /\ edge[e] = "commit" /\ ~PerEdgeValueL(e))
+
 ================================================================================

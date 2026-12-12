@@ -166,6 +166,83 @@ SealBeatsProofOnValue == TRUE
    this module — no pre-existing cfg names it). *)
 NoReleaseValue == FALSE
 
+(* ----- 13.681 escalation-ladder RUNS selections and statements (named only
+   by the 13.681 *Ladder* runs cfgs; no pre-existing cfg names any of these —
+   definitions only, the 13.603 byte-identity argument verbatim). ----- *)
+
+(* The ladder master switch and the 4-party strict majority (3 of 4):
+   VoidNeedL = 3 > 4 \div 2 — the ASSUME's floor at this size.  A sealed-
+   and-voided lift here carries >= 3 double-signers (SealVoidExclusiveL
+   scaled). *)
+LadderOnValue  == TRUE
+VoidNeed3Value == 3
+
+(* Dark-party selections for the rung-death witnesses.  ONE dark middle
+   relay (rung 2 survives: any 3 of the remaining participants quorate;
+   rung 3 on a C-tally dies: the partner is dark).  TWO dark middle relays
+   (rung 2 dies: live participants {A, D} = 2 < VoidNeedL = 3 — dark-count
+   2 > N - VoidNeedL = 1, the fixed count's break-even). *)
+CrashedOneValue == {C}
+CrashedTwoValue == {B, C}
+
+(* WITNESS-ONLY PRUNING CONSTRAINT (reachability-sound: a state constraint
+   only prunes successors, so any trace found inside the constrained region
+   is a genuine full-space path — it proves reachability; it could only
+   hide a SHORTER witness that leaves the region, which this one cannot:
+   the target state itself satisfies the constraint).  Used by the
+   RepairSeal witness: random simulation almost never completes a seal
+   with the ladder armed, because any honest signer that touches a void
+   fact is barred from sealing forever (the one-signature discipline) —
+   most random walks self-poison.  Pruning the void-signed region leaves
+   exactly the sub-space where the commit arm lives. *)
+NoVoidSignedConstraintL ==
+    vvoid = {} /\ \A e \in TallyEdges : bvoid[e] = {}
+
+(* THE MID-ROUTE SPLIT under the ladder (the 13.64 HEADLINE-1 / 13.652
+   MidStallSplit shape): the payer-side tally is committed-clean and
+   value-live while a mid-route tally is still PENDING, nothing decided —
+   {payer paid, sale hanging}.  Under the ladder this is LOCKED-UNDECIDED,
+   never a rest: the exits are the completing seal (ProbeNoRepairSealL's
+   witness) or the majority void (ProbeNoVoidRefundsPayerL's witness).
+   EXPECTED: VIOLATED (the split state is reachable — the witness). *)
+ProbeNoLadderMidSplitL ==
+    ~(/\ edge[{A, B}] = "commit" /\ PerEdgeValueL({A, B})
+      /\ edge[{B, C}] = "pending"
+      /\ ~SealedL /\ ~lvoid)
+
+(* ...and the majority void CLOSES the split from the payer's side: the
+   committed payer-side tally reads none under the decided void — the payer
+   is refunded in-protocol, no stranded rest.  EXPECTED: VIOLATED (the
+   closing state is reachable — the witness). *)
+ProbeNoVoidRefundsPayerL ==
+    ~(lvoid /\ edge[{A, B}] = "commit" /\ ~PerEdgeValueL({A, B}))
+
+(* THE VOID CLAWBACK (the 13.652 VoidClawbackDirect shape under the
+   ladder): the decided majority void reads NONE on the payee-side tally
+   that already record-committed — everyone square at that rest, but a
+   per-tally auditor sees a committed tally voided by a lift-level record.
+   EXPECTED: VIOLATED (the witness). *)
+ProbeNoVoidClawbackPayeeL ==
+    ~(lvoid /\ edge[{C, D}] = "commit" /\ ~PerEdgeValueL({C, D}))
+
+(* THE SECESSION REST at 4 parties (the 13.633 secession shape under the
+   seal + ladder, the 13.651 open shape closed): the mid-route tally {B,C}
+   bilaterally voided beside committed-but-unsealed neighbours — the
+   imbalance sits at the voided tally's seat, its two partners carry the
+   boundary EQUAL AND OPPOSITE (B holds the unit it received, +1; C is out
+   the unit it gave, -1 — both SIGNERS of the void that made it so), and
+   NOBODY REMOTE is affected (A and D exactly even).  EXPECTED: VIOLATED
+   (the witness; the shape conjuncts make the violation prove who carries
+   the boundary). *)
+ProbeNoSecessionRest4L ==
+    ~(/\ BilatVoidedL({B, C})
+      /\ edge[{A, B}] = "commit" /\ edge[{C, D}] = "commit"
+      /\ ~SealedL /\ ~lvoid
+      /\ BalA(B) = Intended(B) + 1
+      /\ BalA(C) = Intended(C) - 1
+      /\ BalA(A) = Intended(A)
+      /\ BalA(D) = Intended(D))
+
 (* Pin the linear-route shape: three tally edges, closing link <<D, A>> is
    message-only. *)
 ASSUME TallyEdges = {{A, B}, {B, C}, {C, D}}

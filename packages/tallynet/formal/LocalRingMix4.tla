@@ -132,6 +132,24 @@ ProbeNoOvrCrossesWrapL == ~(ovr = "commit" /\ PerEdgeValueL({D, A}))
 FormalSealOnValue == TRUE
 NoReleaseValue == FALSE            \* base (i): no release at all
 
+(* ----- 13.681 escalation-ladder RUNS selections and statements (named only
+   by the 13.681 *Ladder* runs cfgs; no pre-existing cfg names any of these —
+   definitions only, the 13.603 byte-identity argument verbatim).  RING
+   GEOMETRY: Participants is EVERY node, so VoidNeedL = 3 is the strict
+   majority over all four — and the byzantine originator A cannot sign any
+   ladder fact (honest-only actions, HighCompromised empty), so the quorum
+   must be exactly the three honest members {B, C, D}. ----- *)
+LadderOnValue  == TRUE
+VoidNeed3Value == 3
+
+(* The decided majority void's value crosses the WRAP edge exactly as a
+   route edge (the ProbeNoOvrCrossesWrapL precedent, ladder edition): the
+   wrap tally {D, A} record-committed, then read NONE under the decided
+   void — the lift-level record reads the same everywhere on the cycle.
+   EXPECTED: VIOLATED — the witness. *)
+ProbeNoVoidCrossesWrapL ==
+    ~(lvoid /\ edge[{D, A}] = "commit" /\ ~PerEdgeValueL({D, A}))
+
 (* Pin the ring shape: four tally edges including the wrap {D, A}. *)
 ASSUME TallyEdges = {{A, B}, {B, C}, {C, D}, {D, A}}
 

@@ -520,6 +520,38 @@ VoidNeedOneValue == 1
    double-signers the exclusivity bound counts. *)
 HighCompBothValue == {B, C}
 
+(* ----- 13.681 escalation-ladder RUNS selections and statements (named only
+   by the 13.681 *Ladder* runs cfgs; no pre-existing cfg names any of these —
+   definitions only, the 13.603 byte-identity argument verbatim). ----- *)
+
+(* THE NEVER-RESOLVES LASSO, ladder edition (SealsCompleteL's successor —
+   the 13.652/13.675 never-acts discipline): the machine next relation is
+   SealMachineNextL verbatim; the crash AND every ladder rung are ALLOWED
+   but never FAIR (a choice, never forced — the rungs are untimed human
+   licences and nothing makes a person act).  LIVENESS DISCIPLINE
+   (LiveResolve.tla): model-checking mode only, NO constraint; the liveness
+   search cannot checkpoint-chain. *)
+LadderNoHumanCrashSpecL ==
+    LInit /\ [][SealMachineNextL
+                \/ (\E n \in Nodes : CrashL(n))
+                \/ (\E n \in Nodes : SignRepair(n) \/ SignVoteVoid(n)
+                                     \/ SignBilateralVoid(n) \/ PushVoidL(n))
+                \/ DeliverVoidL]_varsL
+          /\ WF_varsL(SealMachineNextL)
+
+(* THE LIVENESS CLAIM: eventually every stuck lift is DECIDED — sealed,
+   majority-voided, or bilaterally voided on every tally.  CONDITIONED on
+   the committed record exactly as SealsCompleteL (the bare form is
+   violated by an honest machine void, which is lift failure, not a ladder
+   pathology).  EXPECTED: VIOLATED on the dark-party cfg (Crashed <-
+   CrashedRelayValue): B crashes after promising, the record commits
+   everywhere, B can never sign the seal — and no rung ever fires because
+   no one is forced to act.  "Live iff enough people act" is the ladder's
+   liveness, and the violation IS that finding. *)
+LadderResolvesL ==
+    <>[]((\A e \in TallyEdges : edge[e] = "commit") =>
+            (SealedL \/ lvoid \/ (\A e \in TallyEdges : BilatVoidedL(e))))
+
 (* Pin the linear-route shape: two tally edges, closing link <<C, A>> is
    message-only. *)
 ASSUME TallyEdges = {{A, B}, {B, C}}
