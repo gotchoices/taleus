@@ -130,13 +130,15 @@ describe('catalog entry cross-check — front matter CID/short-name equals the f
 		}
 	})
 
-	it('catches a drifted front-matter CID (a wrong value fails the equality)', () => {
+	it('catches a drifted front-matter CID (a wrong value fails the cross-check)', () => {
 		const findings = knownFindings()
 		const entry = parseEntry(readFileSync(join(CATALOG_DIR, 'payee-decides.md'), 'utf8'), 'payee-decides.md', findings)
-		// The real entry agrees …
-		expect(entry.cid).toBe(cidOf(payeeDecidesRuleSet))
-		// … and a deliberately-wrong clone (another fixture's CID) does not.
-		const tampered = { ...entry, cid: cidOf(correctedMajorityRuleSet) }
-		expect(tampered.cid).not.toBe(cidOf(payeeDecidesRuleSet))
+		// The exact predicate the cross-check above applies: the entry's front-matter CID must equal
+		// the fixture's computed CID. It holds for the real file …
+		const agrees = (cid: string | undefined): boolean => cid === cidOf(payeeDecidesRuleSet)
+		expect(agrees(entry.cid)).toBe(true)
+		// … and the same check rejects a drifted value (here, another fixture's CID), so a stale
+		// front-matter CID would fail the loop above rather than slip through.
+		expect(agrees(cidOf(correctedMajorityRuleSet))).toBe(false)
 	})
 })

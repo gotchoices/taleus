@@ -229,6 +229,8 @@ export function parseEntries(
 
 /** Escape the one Markdown-table metacharacter so a `|` in prose cannot break a cell. */
 function cell(text: string): string {
+	// NOTE: only `|` is escaped. Profile fragments are one-liners by design; if an entry ever carries
+	// a literal newline (a YAML block scalar), it would break the table row — escape `\n` here then.
 	return text.replace(/\|/g, '\\|')
 }
 
@@ -239,14 +241,23 @@ function profileCell(profile: CatalogProfile): string {
 	)
 }
 
+/**
+ * Compare by UTF-16 code point — NOT `localeCompare`, whose collation depends on the host's ICU
+ * locale data, so two machines could order the same names differently and the "byte-identical"
+ * guarantee below would not hold (the currency test would then fail in CI but not on the dev box).
+ */
+function byCodePoint(a: string, b: string): number {
+	return a < b ? -1 : a > b ? 1 : 0
+}
+
 /** Deterministic order: by status (shortlist, explored, unexplored), then name, then slug (stable). */
 function compareEntries(a: CatalogEntryMeta, b: CatalogEntryMeta): number {
 	const byStatus = STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status)
 	if (byStatus !== 0) {
 		return byStatus
 	}
-	const byName = a.name.localeCompare(b.name)
-	return byName !== 0 ? byName : a.slug.localeCompare(b.slug)
+	const byName = byCodePoint(a.name, b.name)
+	return byName !== 0 ? byName : byCodePoint(a.slug, b.slug)
 }
 
 /**
