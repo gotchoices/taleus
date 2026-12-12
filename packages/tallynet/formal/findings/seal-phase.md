@@ -284,9 +284,9 @@ fails, no seal should form) — lift failure, not a seal pathology; the conditio
 ### Overhead — what the third phase costs
 
 The extra round is one `SignSeal` per participant plus gossip of the signatures to the payee. Measured on
-exact minimal BFS traces at 3 parties: payee's commit vote at state 10 → complete seal at state 14
-(**+4 steps**: three `SignSeal` + one interleaved `FinalizeL`) → payee holds the complete seal at state 18
-(**+8 steps** from the vote: the pushes and deliveries on top). At 4 parties the minimal shape is deeper
+exact minimal BFS traces at 3 parties: payee's commit vote at state 9 → complete seal at state 14
+(**+5 steps**: three `SignSeal` + two interleaved `FinalizeL`) → payee holds the complete seal at state 18
+(**+9 steps** from the vote: the pushes and deliveries on top). At 4 parties the minimal shape is deeper
 than a slot's BFS reaches (cut clean through depth ~17 without the complete seal, vs depth 14 minimal at
 3 parties — consistent with roughly +1 promise, +1 signature, +1 delivery per added party); the simulation
 traces (not minimal) assemble the payee's seal set out of order and land the same shapes.
