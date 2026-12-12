@@ -1,0 +1,36 @@
+---
+name: Two-way unwind
+slug: two-way-unwind
+status: unexplored
+base: partition-unwind
+evidence: argued
+profile:
+  honest-short: "not modelled"
+  stays-locked: "not modelled"
+  needs-person: "not modelled"
+  known-flaw: "not modelled — the cost to measure is the payer side losing finality at the release"
+missing-terms:
+  - "A neighbour's tally state toward the payee — state(next(e)), the payer-ward mirror of partition-unwind's state(prev(e))"
+findings:
+  - file: partition-unwind.md
+    section: "The two expensive variants — argued, not built"
+  - file: summary.md
+    section: "Where we stand (2026-12-11)"
+---
+
+# Two-way unwind
+
+**Unexplored — an idea named but never modelled.** [Partition unwind](partition-unwind.md) runs its reversal
+wave only toward the payee, which leaves the **4+ mid-route hole**: a relay releases while the payer-side tally
+is already committed, so the payer pays for a dead sale. A **two-way unwind** would run the wave toward the
+**payer as well**, licensed by the tally one step toward the *payee* being released or reversed
+(`state(next(e)) ∈ {released, reversed}`), refunding the payer.
+
+**What studying it would need.** All-or-none at 4–5 parties with the two-way wave; who is short in transit and
+whether one own signature cures it; the cost — the payer side would **no longer be final at the release**, so
+when *is* it final; the ship signal (the confirmation already fails at 4+); and the attack surface the
+payer-ward licence adds. No fixture, no measured profile.
+
+**Where the gap is tracked.** `backlog/feat-tallynet-formal-two-way-unwind.md` — parked because the
+[seal](seal-with-release.md) and [escalation ladder](escalation-ladder.md) cover the same hole with less
+automatic attack surface. Cross-reference [partition unwind](partition-unwind.md).
