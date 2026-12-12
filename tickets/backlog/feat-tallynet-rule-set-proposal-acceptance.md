@@ -19,5 +19,12 @@ and schema must carry.
   attestations against a CID) as an input.
 - Schema checks: the tally schema evaluates `requires` conditions over the facts present (the single general
   evaluator `lift-rules.md` places in the tally schema).
+- Human actions an app can show without knowing the rule set: from a rule set, its values and the facts a member
+  holds, list the licences that member could sign now (the `requires` that already hold), marked as needing a
+  person or the stronger key, with the effect of each one (which tallies' values change and how) and a pointer
+  into the prose contract for its wording. Plus, per member: whether the lift can still finish by itself, and
+  whether its own values are final. Engine-side counterpart of app story
+  `packages/taleus-app/design/stories/mobile/32-a-lift-needs-me.md`; must work for every candidate, including a
+  rule set that offers no human step.
 - Proving the once-for-the-language guarantees (convergence, computable finality, decidability) is the separate
   general-model follow-up in `feat-tallynet-lift-rule-sets`.
