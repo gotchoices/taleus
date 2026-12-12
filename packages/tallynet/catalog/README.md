@@ -37,9 +37,12 @@ catalog of thousands, but it is **display only**: with enough compute an attacke
 different rule set with the same short name, so it is meaningful **only inside a catalog you already
 trust**. Everything the protocol actually trusts — the lift record, a node's acceptance policy, the
 tally schema — uses the full CID, never the short name. The mechanism is in
-[`../src/ruleset/short-name.ts`](../src/ruleset/short-name.ts). An entry has a short name and CID only
-when it has a vocabulary-0 fixture (a design expressible in today's rule language); vocabulary-1
-designs, which need language terms that do not exist yet, show `—` and list the terms they need.
+[`../src/ruleset/short-name.ts`](../src/ruleset/short-name.ts). An entry shows a short name and CID
+only when its design has been **pinned as a vocabulary-0 fixture** (a rule set expressible in today's
+language, hashed to a stable name). Every other entry shows `—`, for one of two reasons the entry body
+spells out: a **vocabulary-1** design needs language terms that do not exist yet (it lists them), or a
+**vocabulary-0** design simply has no standalone fixture pinned — a family overview, or a rule studied
+only as part of a larger mix. So a `—` is not by itself a claim that the design needs new language.
 
 ## The designs
 

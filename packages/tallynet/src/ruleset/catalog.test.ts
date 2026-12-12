@@ -142,3 +142,18 @@ describe('catalog entry cross-check — front matter CID/short-name equals the f
 		expect(agrees(cidOf(correctedMajorityRuleSet))).toBe(false)
 	})
 })
+
+describe('catalog entry base links', () => {
+	it('every base resolves to another entry slug (no dangling base links)', () => {
+		const findings = knownFindings()
+		const entryFiles = readdirSync(CATALOG_DIR).filter((name) => name.endsWith('.md') && name !== 'README.md')
+		const entries = entryFiles.map((filename) =>
+			parseEntry(readFileSync(join(CATALOG_DIR, filename), 'utf8'), filename, findings),
+		)
+		const slugs = new Set(entries.map((entry) => entry.slug))
+		const dangling = entries
+			.filter((entry) => entry.base !== undefined && !slugs.has(entry.base))
+			.map((entry) => `${entry.slug} -> ${entry.base}`)
+		expect(dangling).toEqual([])
+	})
+})

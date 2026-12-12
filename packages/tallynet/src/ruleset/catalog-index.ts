@@ -153,6 +153,10 @@ function parseFindings(value: unknown, filename: string, knownFindings: Readonly
 		if (!knownFindings.has(file)) {
 			fail(filename, `findings[${i}].file '${file}' does not exist in formal/findings/`)
 		}
+		// NOTE: 'section' is a human-readable anchor copied from a finding's `##` header; it is only
+		// checked for presence, NOT matched against the file's real headers (they carry em-dashes and
+		// prose, so a strict match would be brittle). A findings-file restructure can leave a stale
+		// anchor here uncaught — re-verify entry section anchors by hand when findings headers change.
 		return { file, section }
 	})
 }
