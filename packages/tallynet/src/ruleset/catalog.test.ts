@@ -76,7 +76,7 @@ describe('catalog fixtures — pinned names', () => {
 	})
 
 	it('re-exports the two worked examples by reference (their pins live in encode/short-name tests)', () => {
-		expect(catalogFixtures.chipnet).toBe(chipnetRuleSet)
+		expect(catalogFixtures['chipnet-today']).toBe(chipnetRuleSet)
 		expect(catalogFixtures['leading-mix-final']).toBe(leadingCandidateRuleSet)
 	})
 
@@ -87,7 +87,7 @@ describe('catalog fixtures — pinned names', () => {
 
 	it('pins every new fixture (the registry minus the two re-exports)', () => {
 		const pinned = new Set(Object.keys(PINS))
-		const reExports = new Set(['chipnet', 'leading-mix-final'])
+		const reExports = new Set(['chipnet-today', 'leading-mix-final'])
 		for (const slug of Object.keys(catalogFixtures)) {
 			if (!reExports.has(slug)) {
 				expect(pinned.has(slug)).toBe(true)

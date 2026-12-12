@@ -301,7 +301,7 @@ export const repairableReleaseRuleSet: RuleSet = {
  * and must not diverge). This is the one place the whole fixture set is reachable from.
  */
 export const catalogFixtures: Record<string, RuleSet> = {
-	chipnet: chipnetRuleSet, // ChipNet order-free (A9 / § Examples)
+	'chipnet-today': chipnetRuleSet, // ChipNet order-free (A9 / § Examples) — the rule that ships today
 	'leading-mix-final': leadingCandidateRuleSet, // leading mix, final ranking (A8 / § Examples)
 	'corrected-majority': correctedMajorityRuleSet,
 	'commit-wins': commitWinsRuleSet,
