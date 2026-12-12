@@ -149,6 +149,10 @@ export function matchShortName(short: string, cids: Iterable<string>): ShortName
 		return { kind: 'none' }
 	}
 	const matches = new Set<string>()
+	// NOTE: digestTail throws on a malformed catalog CID (not sha2-256, or < 5-byte digest) rather
+	// than skipping it — fine while every catalog is a trusted, well-formed set of rule-set CIDs.
+	// If a caller ever resolves against an untrusted or mixed CID list, validate the list first, or
+	// change this loop to skip entries that throw.
 	for (const cid of cids) {
 		if (digestTail(cid) === tail) {
 			matches.add(cid)
