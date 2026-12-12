@@ -25,7 +25,7 @@ import { parseEntry } from './catalog-index.js'
  * either a fixture was edited on purpose (update the pin and the matching `catalog/<slug>.md` front
  * matter, and run `yarn catalog:index`) or the canonical encoder changed (far more serious).
  *
- * The two worked examples (`chipnet`, `leading-mix-final`) are re-exported from `examples.ts` and
+ * The two worked examples (`chipnet-today`, `leading-mix-final`) are re-exported from `examples.ts` and
  * their CIDs are already pinned in `encode.test.ts` / `short-name.test.ts`; they are NOT re-pinned
  * here (asserted below to be the very same objects) so the two pins cannot diverge.
  */
