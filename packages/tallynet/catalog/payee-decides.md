@@ -8,7 +8,7 @@ evidence: bounded
 profile:
   honest-short: "No; a cheating payee forfeits its own payment"
   stays-locked: "everything, if the payee goes silent"
-  needs-person: "no"
+  needs-person: "no step in the protocol; a silent payee leaves only an off-protocol remedy (a court)"
   known-flaw: "a silent payee stalls everyone"
 missing-terms: []
 findings:

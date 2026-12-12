@@ -2,7 +2,7 @@
 name: Human stall
 slug: human-stall
 status: explored
-base: seal-with-release
+base: release-as-written
 evidence: bounded
 profile:
   honest-short: "No at any decided outcome"
@@ -45,8 +45,9 @@ A **vocabulary-1** design — it needs language terms that do not exist yet, so 
 
 ## The common base
 
-Shares the **no-release (base i)** stance of [seal with release](seal-with-release.md): nothing below the
-decision is final, and no release leaves anyone short. Where the seal reaches finality through an
+Builds on [release as written](release-as-written.md) (payee decides, per-position deadlines), but at the
+deadline the two partners sign a **stall** instead of a release, so no release leaves anyone short. It has no
+seal. Where the seal reaches finality through an
 **all-participants** signature, the human stall replaces that with a **two-partner** suspension at each tally
 plus a **human override** when the record cannot heal the tally itself. It is the measured form of "suspend to a
 person" rather than "release and eat the short."

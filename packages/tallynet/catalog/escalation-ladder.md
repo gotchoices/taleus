@@ -2,7 +2,7 @@
 name: Escalation ladder
 slug: escalation-ladder
 status: shortlist
-base: seal-with-release
+base: payee-decides
 evidence: bounded
 profile:
   honest-short: "No at any rest for anyone who did not sign a void; the one short is the secession boundary — the two partners of a bilaterally voided tally, ±1 and opposite, both signers of that void"
@@ -39,8 +39,10 @@ for a person to use.
 This is the shortlist's **candidate B**, built in two stages on top of simpler designs:
 
 - **Candidate A** is [payee decides](payee-decides.md): the payee is the only voter and settles the loop.
-- **+ seal** is [seal with release](seal-with-release.md): a third signed phase closes the commit and gives the
-  payee a safe moment to ship.
+- **+ seal** is the seal with **no release below it** (base (i) in
+  [`../formal/findings/seal-phase.md`](../formal/findings/seal-phase.md)): a third signed phase closes the commit
+  and gives the payee a safe moment to ship. It has no entry of its own: alone it only waits. Do not confuse it
+  with [seal with release](seal-with-release.md) (base (ii)), which is ruled out.
 - **+ rungs** is **this design**: the human ladder above the sealed lift, so a stuck lift has a way out that
   does not wait forever on a silent participant.
 
