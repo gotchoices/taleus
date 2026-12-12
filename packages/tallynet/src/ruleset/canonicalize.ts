@@ -13,6 +13,10 @@
  * `canonicalize` validates its input first (it always calls {@link validateStructure}; callers
  * never need to) and is idempotent: `canonicalize(canonicalize(rs))` deep-equals
  * `canonicalize(rs)`.
+ *
+ * `validateStructure` also rejects a rule set that is internally inconsistent — a `param` node
+ * naming a parameter the rule set never declares, or a `deciders.order` entry naming no declared
+ * outcome — since `canonicalize` feeds `cidOf`/`encodeRuleSet`: every CID computation gates on it.
  */
 
 import { CID } from 'multiformats/cid'
@@ -44,17 +48,76 @@ export function isPlainObject(value: unknown): value is Record<string, unknown> 
 }
 
 /**
- * Throw, with a path to the offender, if `rs` is not a structurally valid rule set. Checks shape
- * only — parameter *values* against their declarations is the value-validation ticket's job.
+ * Throw, with a path to the offender, if `rs` is not a structurally valid rule set, or if it is
+ * internally inconsistent. Parameter *values* against their declarations is the value-validation
+ * ticket's job — this checks only the rule set's own shape and self-references.
  *
  * Beyond the shapes of `model.ts`, this enforces what the encoding demands: every number is a
  * plain integer (floats are forbidden — fractions use `ratio`; `bigint` is rejected so two models
  * that should be equal cannot differ by numeric type), every `ratio` has a non-zero denominator,
  * no outcome is named `order` (reserved by the wire shape of `deciders`), and every CID string
  * (`prose`, `supersedes`, `checked`) parses.
+ *
+ * Once that shape check passes, a second pass checks internal consistency: every `param` node
+ * (in `deciders.conditions`, `licences.*.by`/`requires`/`expects`, `rank[i].if`, `constraints`,
+ * and `limits`) must name a key of `params`, and every `deciders.order` entry must name a key of
+ * `deciders.conditions`. A rule set that fails either never acquires a CID.
  */
 export function validateStructure(rs: RuleSet): void {
 	validateRoot(rs, '$')
+	validateReferences(rs, '$')
+}
+
+/**
+ * Second pass, run only after {@link validateRoot} has confirmed `rs`'s shape: every `param`
+ * reference names a declared parameter, and every tie-break outcome in `deciders.order` names a
+ * declared outcome. `sym` nodes are opaque (roles, fact kinds, outcome names, …) and deliberately
+ * not checked here — only `param` nodes reference `params`.
+ */
+function validateReferences(rs: RuleSet, path: string): void {
+	const declared = new Set(Object.keys(rs.params))
+	for (const [outcome, condition] of Object.entries(rs.deciders.conditions)) {
+		checkParamRefs(condition, `${path}.deciders.conditions.${outcome}`, declared)
+	}
+	if (rs.licences) {
+		for (const [name, licence] of Object.entries(rs.licences)) {
+			checkParamRefs(licence.by, `${path}.licences.${name}.by`, declared)
+			if (licence.requires !== undefined) {
+				checkParamRefs(licence.requires, `${path}.licences.${name}.requires`, declared)
+			}
+			if (licence.expects !== undefined) {
+				checkParamRefs(licence.expects, `${path}.licences.${name}.expects`, declared)
+			}
+		}
+	}
+	rs.rank.forEach((rule, i) => {
+		if ('if' in rule) {
+			checkParamRefs(rule.if, `${path}.rank[${i}].if`, declared)
+		}
+	})
+	;(rs.constraints ?? []).forEach((constraint, i) => checkParamRefs(constraint, `${path}.constraints[${i}]`, declared))
+	if (rs.limits) {
+		for (const [name, expr] of Object.entries(rs.limits)) {
+			checkParamRefs(expr, `${path}.limits.${name}`, declared)
+		}
+	}
+	const outcomes = new Set(Object.keys(rs.deciders.conditions))
+	rs.deciders.order?.forEach((name, i) => {
+		if (!outcomes.has(name)) {
+			fail(`${path}.deciders.order[${i}]`, `tie-break outcome '${name}' is not a declared outcome`)
+		}
+	})
+}
+
+/** Walk one expression, failing at the first `param` node naming a parameter not in `declared`. */
+function checkParamRefs(expr: Expr, path: string, declared: Set<string>): void {
+	if (expr.k === 'param') {
+		if (!declared.has(expr.v)) {
+			fail(path, `references undeclared parameter '${expr.v}'`)
+		}
+	} else if (expr.k === 'app') {
+		expr.args.forEach((arg, i) => checkParamRefs(arg, `${path}.args[${i}]`, declared))
+	}
 }
 
 function validateRoot(value: unknown, path: string): void {

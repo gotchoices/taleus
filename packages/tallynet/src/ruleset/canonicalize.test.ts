@@ -1,7 +1,8 @@
 import { base58btc } from 'multiformats/bases/base58'
 import { CID } from 'multiformats/cid'
 import { canonicalize, validateStructure } from './canonicalize.js'
-import { app, boolLit, param, ratioLit, sym, type Expr } from './expr.js'
+import { cidOf } from './encode.js'
+import { app, boolLit, intLit, param, ratioLit, sym, type Expr } from './expr.js'
 import type { RuleSet } from './model.js'
 import { chipnetRuleSet, leadingCandidateRuleSet } from './examples.js'
 
@@ -49,6 +50,9 @@ describe('canonicalize', () => {
 		const c1: Expr = app('>', param('step'), param('deliveryBound'))
 		const c2: Expr = app('<', param('grace'), param('expiry'))
 		const rs = base()
+		rs.params.step = { type: 'duration', scope: 'lift', from: 'originator' }
+		rs.params.deliveryBound = { type: 'duration', scope: 'lift', from: 'originator' }
+		rs.params.grace = { type: 'duration', scope: 'node', from: 'each', default: 5000 }
 		rs.constraints = [c1, c2, c1]
 		const forward = canonicalize(rs)
 		rs.constraints = [c2, c1]
@@ -172,5 +176,88 @@ describe('validateStructure rejections', () => {
 
 	it('sym and param are distinct node kinds (a param reference is not an opaque symbol)', () => {
 		expect(sym('voter')).not.toEqual(param('voter'))
+	})
+})
+
+describe('validateStructure internal-consistency rejections', () => {
+	it('rejects a dangling param ref in deciders.conditions', () => {
+		const rs = base()
+		rs.deciders.conditions.commit = app('>', param('nope'), intLit(0))
+		expect(() => validateStructure(rs)).toThrow(/undeclared parameter 'nope'.*\$\.deciders\.conditions\.commit/)
+	})
+
+	it('rejects a dangling param ref in licences.by, .requires and .expects', () => {
+		const byBad = base()
+		byBad.licences = { 'release(e)': { by: param('nope') } }
+		expect(() => validateStructure(byBad)).toThrow(/undeclared parameter 'nope'.*\$\.licences\.release\(e\)\.by/)
+		const requiresBad = base()
+		requiresBad.licences = { 'release(e)': { by: boolLit(true), requires: param('nope') } }
+		expect(() => validateStructure(requiresBad)).toThrow(/undeclared parameter 'nope'.*\$\.licences\.release\(e\)\.requires/)
+		const expectsBad = base()
+		expectsBad.licences = { 'release(e)': { by: boolLit(true), expects: param('nope') } }
+		expect(() => validateStructure(expectsBad)).toThrow(/undeclared parameter 'nope'.*\$\.licences\.release\(e\)\.expects/)
+	})
+
+	it('rejects a dangling param ref in rank[i].if', () => {
+		const rs = base()
+		rs.rank = [{ if: app('>', param('nope'), intLit(0)), then: 'value' }]
+		expect(() => validateStructure(rs)).toThrow(/undeclared parameter 'nope'.*\$\.rank\[0\]\.if/)
+	})
+
+	it('rejects a dangling param ref in constraints[i]', () => {
+		const rs = base()
+		rs.constraints = [app('>', param('nope'), intLit(0))]
+		expect(() => validateStructure(rs)).toThrow(/undeclared parameter 'nope'.*\$\.constraints\[0\]/)
+	})
+
+	it('rejects a dangling param ref in limits[*]', () => {
+		const rs = base()
+		rs.limits = { 'answer(e)': param('nope') }
+		expect(() => validateStructure(rs)).toThrow(/undeclared parameter 'nope'.*\$\.limits\.answer\(e\)/)
+	})
+
+	it('finds a param ref nested inside app args, descending the path', () => {
+		const rs = base()
+		rs.constraints = [app('>', app('+', intLit(1), param('nope')), intLit(0))]
+		expect(() => validateStructure(rs)).toThrow(/undeclared parameter 'nope'.*\$\.constraints\[0\]\.args\[0\]\.args\[1\]/)
+	})
+
+	it('rejects a deciders.order entry naming no declared outcome', () => {
+		const rs = base()
+		rs.deciders.order = ['void', 'commit', 'nope']
+		expect(() => validateStructure(rs)).toThrow(/tie-break outcome 'nope' is not a declared outcome.*\$\.deciders\.order\[2\]/)
+	})
+
+	it('accepts a declared order of all-declared outcomes, and an absent/empty order', () => {
+		const rs = base()
+		rs.deciders.order = ['commit', 'void']
+		expect(() => validateStructure(rs)).not.toThrow()
+		const noOrder = base()
+		delete noOrder.deciders.order
+		expect(() => validateStructure(noOrder)).not.toThrow()
+		const emptyOrder = base()
+		emptyOrder.deciders.order = []
+		expect(() => validateStructure(emptyOrder)).not.toThrow()
+	})
+
+	it('does not reject an empty params map when there is no param ref anywhere', () => {
+		const rs = base()
+		rs.params = {}
+		rs.deciders = { conditions: { commit: boolLit(true) } }
+		rs.constraints = []
+		expect(() => validateStructure(rs)).not.toThrow()
+	})
+
+	it('rejects a param ref anywhere when params is empty', () => {
+		const rs = base()
+		rs.params = {}
+		expect(() => validateStructure(rs)).toThrow(/undeclared parameter/)
+	})
+
+	it('still computes a CID for both worked examples (this pass only throws, never transforms — ' +
+		'encode.test.ts pins the exact CID, confirming it is unchanged)', () => {
+		for (const rs of [chipnetRuleSet, leadingCandidateRuleSet]) {
+			expect(() => cidOf(rs)).not.toThrow()
+		}
 	})
 })
