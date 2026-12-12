@@ -10,5 +10,15 @@ export * from './model.js'
 export { canonicalize, canonicalizeExpr, validateStructure } from './canonicalize.js'
 export { encodeRuleSet, decodeRuleSet, cidOf } from './encode.js'
 export { chipnetRuleSet, leadingCandidateRuleSet } from './examples.js'
+export {
+	catalogFixtures,
+	correctedMajorityRuleSet,
+	commitWinsRuleSet,
+	voidWinsRuleSet,
+	payeeDecidesRuleSet,
+	localLiftL0RuleSet,
+	localLiftL0SeekFirstRuleSet,
+	repairableReleaseRuleSet,
+} from './catalog.js'
 export { validateValues, type ParameterValues, type Violation } from './values.js'
 export { shortName, shortNameOf, matchShortName, type ShortNameMatch } from './short-name.js'

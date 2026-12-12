@@ -15,8 +15,11 @@ import { nobleHasher } from '../crypto.js'
 import { app, intLit, param, sym, type Expr } from './expr.js'
 import type { RuleSet } from './model.js'
 
-/** A valid, stable placeholder CID: the CID of the small marker document `{ placeholder: marker }`. */
-function placeholderCid(marker: string): string {
+/**
+ * A valid, stable placeholder CID: the CID of the small marker document `{ placeholder: marker }`.
+ * Shared with `catalog.ts`, whose fixtures stand in the same place (no real Stroc contract yet).
+ */
+export function placeholderCid(marker: string): string {
 	const hash = nobleHasher.sha256(canonicalEncode({ placeholder: marker }))
 	return CID.create(1, dagCborCode, createMultihashDigest(0x12, hash)).toString()
 }

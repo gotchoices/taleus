@@ -25,13 +25,15 @@
 	"scripts": {
 		"build": "tsc -p tsconfig.build.json",
 		"test": "cross-env NODE_OPTIONS=--experimental-vm-modules jest",
-		"lint": "eslint ./src"
+		"lint": "eslint ./src",
+		"catalog:index": "tsx scripts/generate-catalog-index.ts"
 	},
 	"dependencies": {
 		"@ipld/dag-cbor": "^11.0.0",
 		"@noble/hashes": "^2.2.0",
 		"@optimystic/quereus-plugin-crypto": "^1.29.1",
-		"multiformats": "^14.0.5"
+		"multiformats": "^14.0.5",
+		"yaml": "^2.9.1"
 	},
 	"devDependencies": {
 		"@eslint/js": "10.0.1",
@@ -43,6 +45,7 @@
 		"globals": "17.7.0",
 		"jest": "30.4.2",
 		"ts-jest": "29.4.11",
+		"tsx": "^4.20.6",
 		"typescript": "6.0.3",
 		"typescript-eslint": "8.63.0"
 	}
