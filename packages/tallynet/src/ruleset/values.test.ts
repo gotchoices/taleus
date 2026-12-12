@@ -297,3 +297,87 @@ describe('validateValues — hop-scoped values', () => {
 		expect(out[0].reason).toMatch(/position 1: expected duration/)
 	})
 })
+
+/* ── hop-scoped ratio and member-set per position (the array-shaped scalars) ───────────── */
+
+describe('validateValues — hop per-position for array-shaped scalar types', () => {
+	// `ratio` and `member-set` are themselves arrays, so a per-position value is an array-of-arrays.
+	// isPerPositionArray keys on whether the first element is itself an array — probe that seam.
+	const ratioRs = makeRuleSet({
+		share: { type: 'ratio', scope: 'hop', from: 'originator', range: [[0, 1], [1, 2]] },
+	})
+	const setRs = makeRuleSet({ voter: { type: 'member-set', scope: 'hop', from: 'originator' } })
+
+	it('treats a single ratio pair as a scalar that applies to every position', () => {
+		expect(validateValues(ratioRs, vals(ratioRs, { share: [1, 3] }), { routeLength: 3 })).toEqual([])
+	})
+
+	it('accepts an array of ratio pairs, one per position, when the length matches the route', () => {
+		expect(validateValues(ratioRs, vals(ratioRs, { share: [[1, 3], [1, 4], [2, 5]] }), { routeLength: 3 })).toEqual([])
+	})
+
+	it('range-checks each per-position ratio and names the offending position', () => {
+		// [2, 3] = 2/3 > 1/2, out of range at position 2.
+		const out = validateValues(ratioRs, vals(ratioRs, { share: [[1, 3], [1, 4], [2, 3]] }), { routeLength: 3 })
+		expect(out).toHaveLength(1)
+		expect(out[0].reason).toMatch(/position 2: value 2\/3 is outside the allowed range \[0\/1, 1\/2\]/)
+	})
+
+	it('reports a malformed per-position ratio pair by position (not a silent scalar reading)', () => {
+		const out = validateValues(ratioRs, vals(ratioRs, { share: [[1, 3], [1]] }), { routeLength: 2 })
+		expect(out).toHaveLength(1)
+		expect(out[0].reason).toMatch(/position 1: expected a ratio/)
+	})
+
+	it('treats a single member-set as a scalar that applies to every position', () => {
+		expect(validateValues(setRs, vals(setRs, { voter: ['a', 'b'] }), { routeLength: 3 })).toEqual([])
+	})
+
+	it('accepts an array of member-sets, one per position', () => {
+		expect(validateValues(setRs, vals(setRs, { voter: [['a', 'b'], ['c'], ['d', 'e']] }), { routeLength: 3 })).toEqual([])
+	})
+
+	it('reports an empty member-set at a single position by position', () => {
+		const out = validateValues(setRs, vals(setRs, { voter: [['a', 'b'], []] }), { routeLength: 2 })
+		expect(out).toHaveLength(1)
+		expect(out[0].reason).toMatch(/position 1: member-set must not be empty/)
+	})
+
+	it('reports a per-position hop member-set referenced by a constraint with no position context', () => {
+		// card(voter) does not iterate positions, so a per-position hop value cannot be read there.
+		const carded = makeRuleSet(
+			{ voter: { type: 'member-set', scope: 'hop', from: 'originator' } },
+			[app('>=', app('card', param('voter')), intLit(1))],
+		)
+		const out = validateValues(carded, vals(carded, { voter: [['a'], ['b']] }), { routeLength: 2 })
+		expect(reasons(out)).toEqual([expect.stringMatching(/per-position hop parameter 'voter' without a position context/)])
+	})
+})
+
+/* ── bool and enum parameter types ────────────────────────────────────────────────────── */
+
+describe('validateValues — bool and enum parameters', () => {
+	it('accepts a boolean value and rejects a non-boolean for a bool parameter', () => {
+		const rs = makeRuleSet({ flag: { type: 'bool', scope: 'lift', from: 'originator' } })
+		expect(validateValues(rs, vals(rs, { flag: true }))).toEqual([])
+		expect(validateValues(rs, vals(rs, { flag: false }))).toEqual([])
+		const out = validateValues(rs, vals(rs, { flag: 1 }))
+		expect(reasons(out)).toEqual([expect.stringMatching(/expected a boolean/)])
+	})
+
+	it('accepts a declared enum symbol and rejects an undeclared one', () => {
+		const rs = makeRuleSet({ mode: { type: { enum: ['fast', 'slow'] }, scope: 'lift', from: 'originator' } })
+		expect(validateValues(rs, vals(rs, { mode: 'fast' }))).toEqual([])
+		const out = validateValues(rs, vals(rs, { mode: 'medium' }))
+		expect(reasons(out)).toEqual([expect.stringMatching(/'medium' is not one of the declared enum symbols/)])
+	})
+
+	it('reports (does not crash on) an enum parameter referenced inside a constraint', () => {
+		const rs = makeRuleSet(
+			{ mode: { type: { enum: ['fast', 'slow'] }, scope: 'lift', from: 'originator' } },
+			[app('=', param('mode'), intLit(0))],
+		)
+		const out = validateValues(rs, vals(rs, { mode: 'fast' }))
+		expect(reasons(out)).toEqual([expect.stringMatching(/enum parameter 'mode', which the validator cannot evaluate/)])
+	})
+})
