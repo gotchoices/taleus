@@ -39,6 +39,12 @@ describe('canonicalize', () => {
 		expect(canonicalize(rs).params.mode.type).toEqual({ enum: ['a', 'b'] })
 	})
 
+	it('sorts and de-dupes a member-set default as a set (same default, same CID)', () => {
+		const rs = base()
+		rs.params.cohort = { type: 'member-set', scope: 'lift', from: 'originator', default: ['b', 'a', 'b'] }
+		expect(canonicalize(rs).params.cohort.default).toEqual(['a', 'b'])
+	})
+
 	it('sorts constraints by canonical bytes and de-dupes, leaving rank and deciders.order alone', () => {
 		const c1: Expr = app('>', param('step'), param('deliveryBound'))
 		const c2: Expr = app('<', param('grace'), param('expiry'))

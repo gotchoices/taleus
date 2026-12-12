@@ -52,7 +52,7 @@ TallyNet was developed and measured on its own first, with a simulator stand-in 
 ### 5. Policy (brainstorm with the developer)
 - [ ] Reputation, evidence, dispute file and expelling bad peers, fed by the hostile-actor results (`feat-tallynet-hostile-peers`)
 - [ ] Settlement code: implement the measured candidates as selectable rule sets (`feat-lift-timeout-release`, rewritten 2026-12-11). Interim fix for the any-refusal split **landed** (`13.665-bug-tallynet-refusal-voids-lift`): a participant's `NP` no longer instant-voids; a voter that holds a verified refusal votes `NC`, and the lift voids on the deciding `NC` count — so two honest nodes can no longer split on the same lift. The settlement-code rule sets remain the follow-on.
-- [ ] Lift rule sets: content-addressed, order-free rules a lift names by CID (`lift-rules.md`, `feat-tallynet-lift-rule-sets`)
+- [ ] Lift rule sets: content-addressed, order-free rules a lift names by CID (`lift-rules.md`, `feat-tallynet-lift-rule-sets`). Encoding half **landed** (`tallynet-rule-set-encoding`): the typed model, canonical DAG-CBOR encoding and the CID that names a rule set, in `src/ruleset/` (the two worked examples included as fixtures). Remaining: parameter-value validation and the condition evaluator (`tallynet-rule-set-value-validation`).
 
 ### Deferred until a step needs them
 Protocol: `feat-tallynet-multi-path-lift`, `feat-tallynet-adaptive-budget`, `feat-tallynet-bidirectional-search`, `feat-tallynet-routing-hints`, `feat-tallynet-trust-query`, `feat-tallynet-lift-identity-options`, `feat-tallynet-identity-verification`, `feat-tallynet-discovery-caching`, `debt-tallynet-query-economics`.

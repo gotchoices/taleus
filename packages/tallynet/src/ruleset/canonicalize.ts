@@ -322,6 +322,10 @@ function expectInt(value: unknown, path: string): number {
 	if (typeof value !== 'number' || !Number.isInteger(value)) {
 		fail(path, 'a non-integer number is forbidden (fractions use ratio)')
 	}
+	// NOTE: accepts integers above 2^53, where a JS double is no longer exact. Harmless today —
+	// durations and counts stay small, and any rounding is identical for everyone, so the CID is
+	// still stable. If a rule set ever needs integers that large, tighten this to Number.isSafeInteger
+	// so the loss is rejected loudly rather than encoded silently.
 	if (Object.is(value, -0)) {
 		fail(path, 'negative zero is not a canonical integer')
 	}
@@ -423,9 +427,11 @@ function canonicalizeDefault(value: ParamValue): ParamValue {
 	if (!Array.isArray(value)) {
 		return value
 	}
-	// A pair of numbers is a ratio default; a string list is a member-set default (ORDERED — a
-	// member set's default is not one of the sorted set-like lists, so it is copied untouched).
-	return typeof value[0] === 'number' ? reduceRatio(value as [number, number]) : [...(value as string[])]
+	// A pair of numbers is a ratio default; a string list is a member-set default. A member set is
+	// a set by definition (and its values are canonicalised as a set in the value-validation
+	// ticket), so its default is sorted + de-duped too — otherwise the same default written in two
+	// orders would name two different rule sets.
+	return typeof value[0] === 'number' ? reduceRatio(value as [number, number]) : sortedStringSet(value as string[])
 }
 
 /** Recursively reduce every ratio literal; everything else is copied as-is. */
