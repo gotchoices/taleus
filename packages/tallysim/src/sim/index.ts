@@ -22,6 +22,7 @@
  * - `trace-writer.ts` — `makeTraceWriter`: stream a header + network + per-event lines to a `LineSink`.
  * - `protocol-metrics.ts` — pure measurement: trace + outcome + oracle verdict → per-query / per-run metrics.
  * - `consensus-metrics.ts` — pure measurement: consensus trace + lift result → per-lift / per-run commit metrics.
+ * - `late-commit.ts` — pure measurement: a committed lift's trace → per-seat commit-delivery timing, late/dark rates.
  * - `sim-runner.ts` — the discovery sweep runner (mirrors `runner.ts`): one record per (cell × seed).
  * - `consensus-runner.ts` — the sequential consensus sweep runner: one commit-metrics record per (cell × seed).
  * - `trading-run.ts` — the period-stepped trading driver: a population earns, budgets and pays over periods.
@@ -43,6 +44,7 @@ export * from './plan-select.js'
 export * from './route.js'
 export * from './consensus-harness.js'
 export * from './consensus-metrics.js'
+export * from './late-commit.js'
 export * from './trace-format.js'
 export * from './trace-writer.js'
 export * from './protocol-metrics.js'

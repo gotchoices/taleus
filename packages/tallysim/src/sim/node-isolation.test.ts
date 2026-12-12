@@ -92,6 +92,7 @@ const OBSERVER_SETUP: Record<string, string> = {
 	'trace-writer.ts': 'observer: streams a header + network snapshot + per-event trace lines',
 	'protocol-metrics.ts': 'observer: summarises a whole discovery run (trace + outcome + oracle verdict)',
 	'consensus-metrics.ts': 'observer: summarises a whole consensus run (trace + lift result)',
+	'late-commit.ts': 'observer: extracts a committed lift\'s commit-delivery timing from its trace and classifies late/dark seats (pure, no graph read)',
 	'trading-run.ts': 'the period-stepped trading driver (manager): reads the whole profiled network + per-entity property table and sequences every payment lift through the persistent context — observer/setup',
 	'trading-metrics.ts': "observer: aggregates a trading period's classified payment attempts + the store's balances into period metrics",
 	'index.ts': 'the barrel re-exporting the whole tier',
