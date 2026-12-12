@@ -61,6 +61,12 @@ NoByzValue == {}
    design (the 13.652 precedent at this size). ----- *)
 FormalSealOnValue == TRUE
 NoReleaseValue == FALSE            \* base (i): no release at all
+(* The 13.6335 leading-mix switches (the seal study runs on the leading
+   mix): LocalMix4.tla's values verbatim — this module predates 13.6335
+   and never carried them; named only by the *Seal* cfgs. *)
+GiveCommittedBlocksReleaseValue == TRUE
+ChitCarriesProofValue           == TRUE
+PayeeNeverReleasesValue         == TRUE
 
 (* Pin the linear-route shape: four tally edges, closing link <<E, A>> is
    message-only. *)
