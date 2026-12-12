@@ -13,7 +13,7 @@ missing-terms:
   - "A neighbour's tally state toward the payee — state(next(e)), the payer-ward mirror of partition-unwind's state(prev(e))"
 findings:
   - file: partition-unwind.md
-    section: "The two expensive variants — argued, not built"
+    section: "The partition unwind: a release-triggered reversal under the final ranking (13.64)"
   - file: summary.md
     section: "Where we stand (2026-12-11)"
 ---

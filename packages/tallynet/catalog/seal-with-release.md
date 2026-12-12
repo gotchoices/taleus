@@ -18,8 +18,8 @@ findings:
     section: "The seal measured (13.675)"
   - file: seal-phase.md
     section: "Base (ii): the release coexists with the complete seal — measured, real"
-  - file: summary.md
-    section: "The candidate designs side by side"
+  - file: seal-phase.md
+    section: "Side-by-side profile — the seal beside the earlier candidates"
 ---
 
 # Seal with release
