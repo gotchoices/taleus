@@ -580,6 +580,20 @@ rank:
      `release-request` referenced from `release(e)`; a `names-stuck-party` reference on `secede` (it names, it
      proves nothing); and one **ranking tag** for agreed finality (closure, secession, override) vs a later
      double-signature proof, shared rather than per design.
+   - from the seal and escalation-ladder studies (`formal/findings/seal-phase.md`, `escalation-ladder.md`):
+     - **key classes in licences**: a licence names the key level its fact must be signed under; vocabulary 0's
+       licence has only `by`.
+     - **stronger keys bound into the lift**: to check a remote participant's high-key signature, the tally
+       schema needs that key from the record, so each participant names its high public key in its `promise`.
+     - **declared conflicting pairs**: `double(role, phase)` covers the two faces of one phase; the ladder needs
+       a seal and a void vote by the same signer to count as equivocation, so a rule set declares which fact
+       pairs conflict.
+     - **a participant count**: a strict majority with no division is a parameter `VoidNeed` with the
+       constraint `2 × VoidNeed > count(participant)`, which needs the count as a term.
+     - **a human-action marker on licences**: which licences an app should offer to a person, separate from key
+       class (not every human step needs the stronger key).
+     - none of these depends on order; the roll call's answer window is app and prose, not a rule (absence is
+       never tested), which is why the ladder decides on a fixed count.
    - confirmed **not expressible**: an evidence-backed "deadbeat" check (it needs the stuck party's own
      signature, which by definition never comes), and a quorum whose meaning depends on which facts existed
      when each half was signed (an any-one override's winner, a stalled-partners quorum at 4+ parties). Both
