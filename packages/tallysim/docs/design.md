@@ -1818,6 +1818,45 @@ loop ran); see the voter-model subsection for what those knobs mean. The timeout
 NaN** when no lift ran) — how often a lift ties credit up and never resolves. `queryCount` and the
 `StructuralMetrics` carry through from the runner unchanged.
 
+### Late-commit timing
+
+`sim/late-commit.ts` is a third pure measurement sibling (no network / clock / filesystem, testable from
+hand-built `TraceEvent`s), but it asks a question orthogonal to *whether* a lift committed: **once a lift's
+commit decision is made, when does the commit proof reach each participant, and how often is that too late — or
+never?** This is a property of **message delivery**, not of the settlement rule, so it depends on no settlement
+rule. It feeds the formal settlement study (`packages/tallynet/formal/findings/`): under realistic
+latency/drops, how long does a commit take to reach each seat versus a per-position release deadline.
+
+The deadline model (from `packages/tallynet/formal/findings/local-lift.md` §13.62): a participant at **0-based**
+position `p` (the payee's receive-tally is position 0, rising +1 per tally toward the payer) releases at
+`Expire + Grace + p·Step`. Because the decision and the position-0 deadline share the `Expire` origin, `Expire`
+cancels — late/dark classification depends only on the *propagation delay* `recvMs − decisionMs` versus
+`Grace + Step·p`. A seat is **late** when `delay >= Grace + Step·p` (strict same-tick boundary — a proof
+arriving on the deadline tick loses, the release already happened). A **dark** seat never received the commit at
+all (`recvMs === null`); dark takes precedence over late. The conservative form the experiment uses sets
+`Grace = 0`. (Note: `packages/tallynet/docs/lift-rules.md` states `position(e)` 1-based; this module uses the
+formal model's 0-based convention. Reconciling that developer-owned doc is the developer's, not this module's.)
+
+The one reconciliation to know: at `Grace = 0`, position 0 has threshold 0, and the self-voting decider's own
+receipt is at `decisionMs` (it emits `voter-vote{C}` and `settled{commit}` on the same VirtualClock tick), so
+the raw `>=` would mislabel the decider "late". But the decider is the **source** of the commit — it holds the
+proof at the decision tick and has no interval in which it could have released short — so a seat whose delay is
+0 is categorically **not late** (`late = delay > 0 && delay >= threshold`). A genuinely-waiting seat is ≥ one
+hop away, so `delay > 0`, and this exemption only ever clears the source, never a late downstream seat.
+
+Three functions. `analyzeLiftTiming(events, transactionCode, routeMemberKeys)` reduces one lift's trace to a
+`LiftTiming`: `decisionMs` = earliest `voter-vote{decision:'C'}` time; `recvMs(i)` = earliest
+`settled{decision:'commit'}` whose `nodeId === routeMemberKeys[i]` (index === position, the caller builds this
+0-based payee-first ordering); `committed = decisionMs !== null`; a seat with no commit settle is dark. It
+filters `events` by `transactionCode` internally, exactly like `analyzeLift`. `classifyLateCommit(timing,
+setting)` applies one `{step, grace}` deadline schedule, returning each seat's `latePositions` / `darkPositions`
+(a non-committed lift classifies empty). `summarizeLateCommit(timings, settings)` aggregates **committed lifts
+only** across a grid of settings into per-setting `lateLiftFraction` / `lateParticipantFraction` plus a
+per-position breakdown (`lateByPosition[p]` = committed lifts that *reach* position `p`, and how many are late
+there), with dark rates computed once (darkness is independent of the step). Every fraction is **0, never NaN**
+over an empty denominator, matching the consensus-metrics convention. The sibling late-commit experiment runner
+drives real lifts across a latency/drop sweep and feeds each trace here.
+
 ### The sequential consensus sweep runner
 
 `sim/consensus-runner.ts` is the consensus counterpart to `sim-runner.ts`: `runConsensusSweep(spec)` turns a
