@@ -33,8 +33,8 @@ ticket names (numbered when queued).
    `feat-tallynet-trust-query`, `feat-tallynet-multi-path-lift`, `feat-lift-lading-directional-advertise`;
    identity `feat-tallynet-identity-verification`, `-lift-identity-options`; currencies
    `feat-tallynet-multi-denomination`, `feat-tallysim-multi-denomination`.
-7. **G. Lift remedies — after the settlement design is adopted.** `feat-lift-timeout-release` (premise outdated;
-   rewrite then). Secession moved to `tallynet-formal-untested-settlement-ideas`.
+7. **G. Settlement into code and the app (plan 2026-12-12).** Catalog → language v1 → evaluator → drivers →
+   app API → app wiring; order and owners in `packages/tallynet/docs/STATUS.md` § 6.
 8. **H. Taleus app, engine, Sereus — off the tallynet branch's focus.** `feat-engine-tally-api` chain
    (run modes, attention, devices, disclosure, position), formation/invoice/offer/portfolio lifecycles,
    `feat-schema-rich-credit-terms`, `debt-tally-close-no-reopen`, cadre (`feat-engine-cadre-cli`,

@@ -52,7 +52,37 @@ TallyNet was developed and measured on its own first, with a simulator stand-in 
 ### 5. Policy (brainstorm with the developer)
 - [ ] Reputation, evidence, dispute file and expelling bad peers, fed by the hostile-actor results (`feat-tallynet-hostile-peers`)
 - [ ] Settlement code: implement the measured candidates as selectable rule sets (`feat-lift-timeout-release`, rewritten 2026-12-11). Interim fix for the any-refusal split **landed** (`13.665-bug-tallynet-refusal-voids-lift`): a participant's `NP` no longer instant-voids; a voter that holds a verified refusal votes `NC`, and the lift voids on the deciding `NC` count — so two honest nodes can no longer split on the same lift. The settlement-code rule sets remain the follow-on.
-- [ ] Lift rule sets: content-addressed, order-free rules a lift names by CID (`lift-rules.md`, `feat-tallynet-lift-rule-sets`). Encoding half **landed** (`tallynet-rule-set-encoding`): the typed model, canonical DAG-CBOR encoding and the CID that names a rule set, in `src/ruleset/` (the two worked examples included as fixtures). Remaining: parameter-value validation and the condition evaluator (`tallynet-rule-set-value-validation`).
+- [ ] Lift rule sets: content-addressed, order-free rules a lift names by CID (`lift-rules.md`, `feat-tallynet-lift-rule-sets`). Encoding half **landed** (`tallynet-rule-set-encoding`): the typed model, canonical DAG-CBOR encoding and the CID that names a rule set, in `src/ruleset/` (the two worked examples included as fixtures). Parameter-value validation **landed** (`tallynet-rule-set-value-validation`). Remaining: see § 6.
+
+### 6. Settlement: from measured algorithms to the app (plan, 2026-12-12)
+
+Strategy: no algorithm is perfect, so none is "the" rule. Catalogue every algorithm with a stable name (CID +
+short name) and its measured profile; support a developer-chosen **shortlist** in code; make the engine
+rule-set driven (one general evaluator for values/validity/finality, one small behaviour driver per rule set);
+give the app a generic lift-status and human-action API so it never needs algorithm-specific screens. Formal
+modelling pauses after the out-of-band runs; the independent audit runs beside the code work. Measure, do not
+decide.
+
+Order (R = tess runner, A = interactive agent, D = developer):
+1. [ ] A: out-of-band TLC — resume the time-cut seal/ladder carrier searches from their checkpoints
+   (`/var/tmp/tlc/run675-*`, `ladder-*`) and the two liveness lassos; results as `findings/runs.md` rows.
+2. [ ] R: late-commit rate under a latency tail (`13.71-tallysim-late-commit-latency-tail`).
+3. [ ] D: choose the shortlist (written into `13.74`).
+4. [ ] R: rule-set internal consistency (`13.72`), short names (`13.73`), the catalog with vocabulary-0
+   entries (`13.74`, `packages/tallynet/catalog/`).
+5. [ ] D + A: language v1 syntax (`lift-rules.md`); settlement section of `design.md` refreshed (incl. the
+   13.665 wording); `findings/summary.md` § Where we stand and § What to decide first refreshed.
+6. [ ] R: language v1 + vocabulary-1 catalog entries (`feat-tallynet-rule-set-language-v1`).
+7. [ ] R: general evaluator (`feat-tallynet-rule-set-evaluator`). In parallel, D + A: independent audit of the
+   shortlist (`feat-tallynet-formal-shortlist-audit`).
+8. [ ] R: proposal/acceptance + schema evaluator (`feat-tallynet-rule-set-proposal-acceptance`); shortlist
+   drivers, retiring the interim classifier (`feat-lift-timeout-release`).
+9. [ ] R: app-facing status API + `docs/integration.md` (`feat-tallynet-app-integration`).
+10. [ ] R: algorithms head to head in tallysim (`feat-tallysim-settlement-comparison`); app wiring for
+    stories 23/32 (`feat-lift-attention-wiring`, needs `feat-attention-signals`).
+
+Parked: `feat-tallynet-formal-two-way-unwind`, `debt-tallynet-formal-ladder-timely-leg` (catalogued as
+unexplored/open).
 
 ### Deferred until a step needs them
 Protocol: `feat-tallynet-multi-path-lift`, `feat-tallynet-adaptive-budget`, `feat-tallynet-bidirectional-search`, `feat-tallynet-routing-hints`, `feat-tallynet-trust-query`, `feat-tallynet-lift-identity-options`, `feat-tallynet-identity-verification`, `feat-tallynet-discovery-caching`, `debt-tallynet-query-economics`.

@@ -1,5 +1,5 @@
 description: Carry a lift's rule set in its proposal (rule-set CID + parameter values), let each node decide by its own policy whether it accepts that rule set and those values, and have the tally schema check the facts on its chits against the rule set — the plumbing that lets several settlement algorithms run side by side on a live network.
-prereq: tallynet-rule-set-encoding, tallynet-formal-escalation-ladder
+prereq: feat-tallynet-rule-set-evaluator
 files: packages/tallynet/src, packages/tallynet/docs/lift-rules.md, packages/taleus-core/schema/draft1.qsql
 ----
 
