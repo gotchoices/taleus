@@ -165,6 +165,9 @@ function evalSym(name: string, ctx: EvalCtx): EvalResult {
 function evalParam(name: string, ctx: EvalCtx): EvalResult {
 	const decl = ctx.params[name]
 	if (!decl) {
+		// Backstop only: validateStructure (via cidOf, run before any constraint check in values.ts)
+		// already rejects an undeclared param ref. This still guards a caller that builds a
+		// ConstraintEnv by hand and calls checkConstraint without going through cidOf — don't remove it.
 		return fail(`constraint references undeclared parameter '${name}'`)
 	}
 	if (!Object.prototype.hasOwnProperty.call(ctx.resolved, name)) {
