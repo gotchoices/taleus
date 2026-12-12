@@ -308,4 +308,43 @@ describe('runLateCommitSweep — reference latencies and the reference deadline 
 		expect(m.references.max).toBe(LATE)
 		expect(m.references.p95).toBeGreaterThan(m.references.median)
 	})
+
+	it('dropped links are EXCLUDED from the reference population (not counted as latency 0)', async () => {
+		// A line(6) has 5 links; dropFraction 0.8 ⇒ round(4.0) = 4 dropped, exactly one left at the base latency.
+		// A dropped link never delivers, so it has no observable delay and is excluded. Were it instead counted as
+		// 0 (a latency it does not have), the population would be [0,0,0,0,100] and the median would collapse to 0;
+		// excluding the drops leaves [100], so every reference stays at the base latency. This pins the exclusion.
+		const droppedBase: SimScenario = {
+			network: { materialized: line(6) },
+			workload: { kind: 'payment', queries: 6, amount: { dist: 'constant', params: { value: 5 } }, depth: 6, seed: 200 },
+			conditions: { latency: { kind: 'constant', value: LATENCY }, dropFraction: 0.8 },
+			conditionsSeed: 0,
+			consensus: { voterNomination: 'self' },
+			consensusSeed: 0,
+		}
+		const m = (await runLateCommitSweepToArray(specFor(droppedBase, 1)))[0].metrics
+		expect(m.references).toEqual({ max: LATENCY, median: LATENCY, p95: LATENCY })
+	})
+
+	it('every link dropped ⇒ an empty population ⇒ all references 0, every step collapses to 0 (guarded, no NaN)', async () => {
+		// dropFraction 1 drops all 5 links ⇒ no delivering link ⇒ the empty-population guard returns 0 for every
+		// reference (never NaN), and the reference grid's every `step = multiple · 0` is 0 — the degenerate cell the
+		// committed specs never hit, kept from crashing.
+		const allDropped: SimScenario = {
+			network: { materialized: line(6) },
+			workload: { kind: 'payment', queries: 6, amount: { dist: 'constant', params: { value: 5 } }, depth: 6, seed: 200 },
+			conditions: { latency: { kind: 'constant', value: LATENCY }, dropFraction: 1 },
+			conditionsSeed: 0,
+			consensus: { voterNomination: 'self' },
+			consensusSeed: 0,
+		}
+		const m = (await runLateCommitSweepToArray(specFor(allDropped, 1)))[0].metrics
+		expect(m.references).toEqual({ max: 0, median: 0, p95: 0 })
+		expect(m.deliveryBound).toBe(0)
+		for (const row of m.referenceGrid) {
+			expect(row.referenceMs).toBe(0)
+			expect(row.step).toBe(0)
+			expect(Number.isNaN(row.step)).toBe(false)
+		}
+	})
 })
