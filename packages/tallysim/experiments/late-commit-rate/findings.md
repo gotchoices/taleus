@@ -91,7 +91,7 @@ seeded shuffle, so seeds differ).
 
 Unlike a dropped link, a **non-relayer promises normally** (phase 1 still propagates, so the promise set completes
 and the originator commits — `committedLiftCount` stays 50) and then **drops only the commit-phase forward it
-would relay.** The seats **downstream** of it never receive the commit → they go **dark**. `darkParticipantFraction`
+would relay.** The seats **beyond it, toward the payer,** never receive the commit → they go **dark**. `darkParticipantFraction`
 rises with `nonRelayerFraction` (to ≈ 0.18 of all participants at 0.2), and up to a third of committed lifts carry
 at least one dark seat (`darkLiftFraction` 0.30–0.34 at 0.2).
 
@@ -148,7 +148,7 @@ question; this experiment supplies the rates.
   route **after** the commit decision.
 - **Two such faults exist, and only two:** an interior **non-relayer** on a committed route (→ **dark**, §3), and
   a **contact-point pull** recovering such a seat (→ **late**, §4). Both require the lift to have *committed* (the
-  promise set completed) yet the commit delivery to fail downstream — which a dropped link or sleeping node cannot
+  promise set completed) yet the commit delivery to fail past an interior seat — which a dropped link or sleeping node cannot
   produce, because they kill the promise phase too and the lift simply voids (§2).
 - **Rates to cite** (`N = 100`, scale-free, 50 queries): dark participants up to ≈ 0.18 at 20 % interior
   non-relayers with no recovery; contact points cut that to ≈ 0.11 while introducing ≈ 0.05–0.11 late
