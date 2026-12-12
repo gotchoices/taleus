@@ -30,14 +30,14 @@
  *     validation throw (`:65`); see `validateAndMerge`'s catch around `newRecordRules.runAndCheck`.
  *
  * Mirrors the discovery participant's shape (`../discovery/participant.ts`): a class built from
- * injected ports, a {@link RuleSet} for explainable new-record validation, all time through the
+ * injected ports, a {@link RuleEngine} for explainable new-record validation, all time through the
  * injected {@link Clock}, all events through a wrapped {@link TraceSink}.
  */
 
 import { bytesToBase64url } from '../base64url.js'
 import type { Clock, TimerHandle } from '../clock.js'
 import type { RandomSource, Signer, Verifier } from '../crypto.js'
-import { Rule, RuleSet, type RuleResponse } from '../rule.js'
+import { Rule, RuleEngine, type RuleResponse } from '../rule.js'
 import { DEFAULT_MAX_TTL_MS, expiresAt, generate, isExpired, isValid } from '../session-code.js'
 import { noopTraceSink, safeTraceSink, type TraceBase, type TraceSink } from '../trace.js'
 import type { SessionCodeValidators } from '../discovery/participant.js'
@@ -159,7 +159,7 @@ export interface ProceedArgs<TTerms, TPayload> {
  */
 type RecordState = 'ourPromiseNeeded' | 'promising' | 'ourCommitNeeded' | 'propagating' | 'consensus' | 'rejected'
 
-/** The shared signature of every new-record validation rule, so one {@link RuleSet} types them all. */
+/** The shared signature of every new-record validation rule, so one {@link RuleEngine} types them all. */
 type TrxRuleTest<TTerms, TPayload> = (record: TrxRecord<TTerms, TPayload>) => Promise<RuleResponse>
 
 export class TrxParticipant<TTerms, TPayload> {
@@ -176,7 +176,7 @@ export class TrxParticipant<TTerms, TPayload> {
 	private readonly traceSink: TraceSink
 	private readonly log: Logger
 	private readonly sessionCodes: SessionCodeValidators
-	private readonly newRecordRules: RuleSet<TrxRuleTest<TTerms, TPayload>>
+	private readonly newRecordRules: RuleEngine<TrxRuleTest<TTerms, TPayload>>
 	private readonly minPromiseMarginMs: number
 	private readonly skewGraceMs: number
 	private readonly recoveryBaseMs: number
@@ -442,7 +442,7 @@ export class TrxParticipant<TTerms, TPayload> {
 	/* ── validate + merge ─────────────────────────────────────────────────────────────── */
 
 	/**
-	 * First sight: run the new-record {@link RuleSet} and adopt the record's immutable core with empty
+	 * First sight: run the new-record {@link RuleEngine} and adopt the record's immutable core with empty
 	 * signature sets. Prior copy: assert the immutable core is unchanged (else `core-mismatch`, throw),
 	 * then keep it. Either way, union every incoming signature with the per-signer phase rules, persist,
 	 * and emit `record-received`.
@@ -1315,9 +1315,9 @@ export class TrxParticipant<TTerms, TPayload> {
 
 	/* ── validation rules ─────────────────────────────────────────────────────────────── */
 
-	private buildNewRecordRules(): RuleSet<TrxRuleTest<TTerms, TPayload>> {
+	private buildNewRecordRules(): RuleEngine<TrxRuleTest<TTerms, TPayload>> {
 		type Test = TrxRuleTest<TTerms, TPayload>
-		return new RuleSet<Test>([
+		return new RuleEngine<Test>([
 			new Rule<Test>('TransactionCode', (record) =>
 				// The ceiling is this node's own maxTtlMs — the same value proceed clamps to — so a code this node
 				// could mint is a code this node accepts (per-node, principle 0; a peer with a lower ceiling may reject).

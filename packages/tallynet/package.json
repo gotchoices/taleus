@@ -30,7 +30,8 @@
 	"dependencies": {
 		"@ipld/dag-cbor": "^11.0.0",
 		"@noble/hashes": "^2.2.0",
-		"@optimystic/quereus-plugin-crypto": "^1.29.1"
+		"@optimystic/quereus-plugin-crypto": "^1.29.1",
+		"multiformats": "^14.0.5"
 	},
 	"devDependencies": {
 		"@eslint/js": "10.0.1",

@@ -8193,6 +8193,7 @@ __metadata:
     eslint: "npm:10.7.0"
     globals: "npm:17.7.0"
     jest: "npm:30.4.2"
+    multiformats: "npm:^14.0.5"
     ts-jest: "npm:29.4.11"
     typescript: "npm:6.0.3"
     typescript-eslint: "npm:8.63.0"

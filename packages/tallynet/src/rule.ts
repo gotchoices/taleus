@@ -37,7 +37,7 @@ export class Rule<TF extends RuleTest> {
 	) {}
 }
 
-export class RuleSet<TF extends RuleTest> {
+export class RuleEngine<TF extends RuleTest> {
 	constructor(public readonly rules: Rule<TF>[]) {}
 
 	private async evaluateRule(
@@ -61,7 +61,7 @@ export class RuleSet<TF extends RuleTest> {
 					}
 				} else if (!results.get(depName)) {
 					// NOTE: faithful to ChipNet, order-dependent and quirky — preserved as-is; the
-					// discovery/consensus tickets that build real RuleSets may choose to normalise it.
+					// discovery/consensus tickets that build real RuleEngines may choose to normalise it.
 					// (1) A dependency found already-skipped in the memo skips this rule, but one freshly
 					//     evaluated to skipped (above) does not. (2) Dependency-*failure* only propagates
 					//     ("Dependency failed") when the dependency is evaluated lazily here; a dependency

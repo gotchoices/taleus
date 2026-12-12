@@ -132,5 +132,5 @@ export type SignatureRejectReason =
 	| 'changed'       // the signer already contributed a different value for this phase
 	| 'equivocation'  // the signer contributed both faces of a phase (P&NP, or C&NC)
 	| 'core-mismatch' // the record's immutable core differs from the stored copy
-	| 'invalid-record' // a brand-new record failed the new-record RuleSet (see `validateAndMerge`)
+	| 'invalid-record' // a brand-new record failed the new-record RuleEngine (see `validateAndMerge`)
 	| 'expired'       // transaction or session code expired

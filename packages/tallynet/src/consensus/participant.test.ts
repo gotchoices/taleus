@@ -348,7 +348,7 @@ describe('TrxParticipant — construction', () => {
 	})
 })
 
-describe('TrxParticipant — first-sight validation (new-record RuleSet)', () => {
+describe('TrxParticipant — first-sight validation (new-record RuleEngine)', () => {
 	const relay = makeParty()
 	const alice = makeParty()
 	const bob = makeParty()
@@ -643,7 +643,7 @@ describe('TrxParticipant — promise phase', () => {
 		})
 		// Seed the record by first sight (via a relay) while the codes are still valid.
 		await harness({ self: makeParty(), store, clock }).participant.update(record)
-		// Now advance the clock past the codes' expiry; this is no longer first sight, so no RuleSet re-run.
+		// Now advance the clock past the codes' expiry; this is no longer first sight, so no RuleEngine re-run.
 		clock.set(NOW + LONG_TTL + 1)
 		const resource = makeResource()
 		const { participant, events } = harness({ self: alice, store, clock, resource: resource.resource })

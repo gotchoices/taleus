@@ -27,7 +27,7 @@
 import type { Clock } from '../clock.js'
 import type { Hasher, RandomSource } from '../crypto.js'
 import { makeNonce } from '../nonce.js'
-import { Rule, RuleSet, type RuleResponse } from '../rule.js'
+import { Rule, RuleEngine, type RuleResponse } from '../rule.js'
 import { Pending, budgetedStep } from '../sequencing.js'
 import { expiresAt, isExpired, isValid } from '../session-code.js'
 import { noopTraceSink, safeTraceSink, type TraceBase, type TraceSink } from '../trace.js'
@@ -53,7 +53,7 @@ import {
 	type UniQuery,
 } from './types.js'
 
-/** The shared signature of every query-validation rule, so one {@link RuleSet} types them all. */
+/** The shared signature of every query-validation rule, so one {@link RuleEngine} types them all. */
 type QueryRuleTest<TTerms, TPayload> = (
 	plan: Plan<TTerms, TPayload>,
 	query: UniQuery<TTerms>,
@@ -161,7 +161,7 @@ export class Participant<TTerms, TPayload> {
 	 */
 	private readonly inFlight = new Map<string, Pending<QueryResponse<TTerms, TPayload>>>()
 
-	private readonly queryRules: RuleSet<QueryRuleTest<TTerms, TPayload>>
+	private readonly queryRules: RuleEngine<QueryRuleTest<TTerms, TPayload>>
 
 	constructor(config: ParticipantConfig<TTerms, TPayload>) {
 		this.options = { ...defaultParticipantOptions, ...config.options }
@@ -591,9 +591,9 @@ export class Participant<TTerms, TPayload> {
 
 	/* ── validation ─────────────────────────────────────────────────────────────────── */
 
-	private buildQueryRules(): RuleSet<QueryRuleTest<TTerms, TPayload>> {
+	private buildQueryRules(): RuleEngine<QueryRuleTest<TTerms, TPayload>> {
 		type Test = QueryRuleTest<TTerms, TPayload>
-		return new RuleSet<Test>([
+		return new RuleEngine<Test>([
 			new Rule<Test>('SessionCode', (_plan, query) =>
 				Promise.resolve({
 					passed: this.sessionCodes.isValid(query.sessionCode, this.clock.now()),
