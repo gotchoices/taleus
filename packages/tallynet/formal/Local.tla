@@ -4086,4 +4086,23 @@ ProbeNoCatchUpL ==
            /\ \E e \in TallyEdges :
                 n \in e /\ edge[e] = "commit" /\ ~PerEdgeValueL(e))
 
+--------------------------------------------------------------------------------
+(* 13.682 escalation-ladder ATTACK statements — DEFINITIONS ONLY (no action or *)
+(* constant; the byte-identity comparator re-runs are the check).  Named only  *)
+(* by the 13.682 *Ladder* attack cfgs; no earlier cfg names any of these.      *)
+
+(* THE STOLEN KEY NEVER DECIDES ALONE (the 13.651 any-one cap, stated
+   directly): a decided majority void whose PARTICIPANT votes are all
+   stolen keys is unreachable whenever VoidNeedL exceeds the stolen
+   participant count — with one stolen key and VoidNeedL > 1 this is
+   exactly "one stolen key casts ONE vote and decides nothing alone".
+   EXPECTED GREEN (holds) — checked as an invariant on the stolen-key
+   carriers, NOT a deliberately-violated witness, despite the Probe name
+   (kept for the contrast with scratch-LocalMix3StallAnyOneStolen, where
+   the same question VIOLATED under 13.651's "any-one": one key WAS the
+   lift).  Strictly implied by VoidNeedsSoundKeyL; stated separately so
+   the any-one answer is one named line. *)
+ProbeNoStolenKeyAloneL ==
+    ~(lvoid /\ (vvoid \cap Participants) \subseteq HighCompromised)
+
 ================================================================================

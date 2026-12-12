@@ -243,6 +243,115 @@ ProbeNoSecessionRest4L ==
       /\ BalA(A) = Intended(A)
       /\ BalA(D) = Intended(D))
 
+(* ----- 13.682 escalation-ladder ATTACK selections and statements (named
+   only by the 13.682 *Ladder* attack cfgs; no pre-existing cfg names any of
+   these — definitions only, the 13.603 byte-identity argument verbatim). ----- *)
+
+(* The stolen HIGH key at 4 parties — the first size where the void quorum
+   has SLACK (VoidNeedL = 3 of 4: one seat short still leaves a quorum):
+   relay C's HIGH key in the thief's hands, the NODE honest, Byzantine
+   stays {}. *)
+HighCompOneValue == {C}
+
+(* THE PADDED ROUTE (one owner, several participant seats): read the two
+   middle relays B and C as sybil seats of ONE owner.  The model cannot
+   distinguish a padded seat from a genuine one — its key is distinct and
+   valid and its behaviour protocol-conformant — WHICH IS THE FINDING (the
+   identity gap: a padded majority is not record-distinguishable from a
+   genuine one).  The probe pins the decided void whose participant votes
+   are exactly the two padded seats plus ONE genuine participant (payer A):
+   a "majority of 4" reached by TWO real people — at a state where every
+   balance is ZERO (no value moved anywhere: the pad's realized gain is
+   nil — void is the null outcome; nothing had shipped without a seal.
+   NOT BalA = Intended, which would be the COMPLETED payment).
+   EXPECTED: VIOLATED (the witness). *)
+ProbeNoPaddedVoidL ==
+    ~(/\ lvoid
+      /\ (vvoid \cap Participants) = {A, B, C}
+      /\ \A n \in Nodes : BalA(n) = 0)
+
+(* STOLEN KEY + PADDING TOGETHER (the worst combined case): relay C's key
+   stolen (HighCompOneValue) AND relay B a sybil seat of the payee D's
+   owner — the deciding quorum {B, C, D} then carries ONE voluntary real
+   person (the B/D owner) plus the thief.  The honest-cooperation FLOOR
+   this measures (the ladder's analogue of 13.651's OvrNeedsSoundKeyL): the
+   record always shows VoidNeedL distinct participant keys of which >=
+   VoidNeedL - Cardinality(HighCompromised) are sound (VoidNeedsSoundKeyL
+   green on the carrier), but sound keys need not be distinct PEOPLE — the
+   people floor is an identity/reputation assumption outside the record.
+   Gain still zero (every balance ZERO in the probe — the null outcome).
+   EXPECTED: VIOLATED (the witness). *)
+ProbeNoStolenPaddedVoidL ==
+    ~(/\ lvoid
+      /\ (vvoid \cap Participants) = {B, C, D}
+      /\ \A n \in Nodes : BalA(n) = 0)
+
+(* THE COLLUDING MINORITY REFUSES TO VOTE — and rung 3 is the honest
+   pair's exit: A and D cast NO ladder fact at all (no repair, no vote, no
+   half — refusal is never acting, which the model never forces), so the
+   vote count sits at <= 2 < VoidNeedL = 3 and rung 2 can never decide
+   while they hold out (the action-set argument: SignVoteVoid is untimed
+   and unforced).  The honest partners B and C still exit THEIR tally:
+   the bilateral void of {B, C} completes without any refuser's key.
+   EXPECTED: VIOLATED (the witness — rung 3 frees the honest pair past a
+   refusing minority).  The residue this does NOT cure: an honest party
+   whose OWN partner is the refuser (rung 3 on {A, B} needs A) — the
+   needs-a-court set, exactly the 13.681 dark-partner residue with
+   "refusing" in place of "dark". *)
+ProbeNoMinorityRefuseRung3L ==
+    ~(/\ BilatVoidedL({B, C})
+      /\ ~lvoid /\ ~SealedL
+      /\ vvoid \cap {A, D} = {}
+      /\ repair \cap {A, D} = {}
+      /\ A \notin bvoid[{A, B}] /\ D \notin bvoid[{C, D}])
+
+(* THE STOLEN HALF IMPOSED ON THE VICTIM (rung 3's worst stolen-key case —
+   the one place a stolen HIGH key reaches VALUE, and it reaches the THEFT
+   VICTIM's value): the record committed everywhere and relay C SEALED
+   (honest, proof in hand) — so C's bilateral half on {B, C} can only be
+   the THIEF's (honest SignBilateralVoid is barred by n \notin seal;
+   ByzBilatVoid has no seal guard — the state pins the provenance).  B,
+   wanting out, completes the void with its own genuine half.  The killed
+   receive beside C's committed give leaves C at -1 — the secession
+   boundary imposed on a party that signed NOTHING but its seal.  Two
+   stings in one state: (a) the victim bears the -1 the boundary normally
+   reserves for a CONSENTER (NoHonestShortLadderRestA's carve-out reads
+   bvoid membership, which theft forges); (b) the record shows C
+   seal-AND-void double-signed — the self-proving equivocation evidence
+   now points at the VICTIM.  Blast radius still one unit, per-tally,
+   direct-partner scale (UnitRangeA), and it needs B's genuine co-signature.
+   EXPECTED: VIOLATED — NOT YET WITNESSED (the full-proof-then-seal prefix
+   is deeper than an agent slot; see the cfg header for the searches that
+   missed it and the guard-subset argument that carries the claim —
+   scratch-LocalMix4LadderSecessionRest's state is thief-replayable). *)
+ProbeNoStolenBilatShortL ==
+    ~(/\ BilatVoidedL({B, C})
+      /\ C \in seal
+      /\ edge[{C, D}] = "commit" /\ PerEdgeValueL({C, D})
+      /\ BalA(C) = -1)
+
+(* WITNESS-ONLY PRUNING CONSTRAINT for the StolenBilatShort witness (the
+   NoVoidSignedConstraintL discipline — reachability-sound: a state
+   constraint only prunes successors, so a trace found inside the region is
+   a genuine full-space path; the target state itself satisfies it).  Plain
+   simulation self-poisons here too — the shape needs the full record
+   committed, C's proof delivered and C sealed BEFORE the two halves land,
+   while B never seals — so prune every ladder fact the target does not
+   carry (votes, off-tally halves) and every seal but C's. *)
+StolenBilatConstraintL ==
+    /\ vvoid = {}
+    /\ bvoid[{A, B}] = {} /\ bvoid[{C, D}] = {}
+    /\ B \notin seal
+
+(* THE REFUSAL LOCK STAYS GONE AT 4 (the 3-party RefusalGone witness one
+   relay longer): relay C never cooperates — signs nothing — while relay B
+   convenes the roll call ALONE and {A, B, D} vote-void to a DECISION.
+   EXPECTED: VIOLATED (the witness). *)
+ProbeNoRefusalGone4L ==
+    ~(/\ lvoid
+      /\ repair = {B}
+      /\ C \notin vvoid)
+
 (* Pin the linear-route shape: three tally edges, closing link <<D, A>> is
    message-only. *)
 ASSUME TallyEdges = {{A, B}, {B, C}, {C, D}}

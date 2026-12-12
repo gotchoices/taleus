@@ -359,3 +359,187 @@ prefix of it). Do not cite a liveness green here; there is none.
   the colluding coexistence at 4: the attacks ticket's ground.
 - **The side-by-side settlement profile row** is NOT written here — it needs the attack-surface numbers
   too; it is the attacks ticket's closing deliverable.
+
+## The ladder attacked (13.682)
+
+The adversarial pass over the model and runs above: the attack surface (padding, minority refusal, the
+stolen HIGH key per rung, the combined cases), the byzantine stall-half 13.651 left unmodelled, and the
+closing side-by-side profile. **Appends only** — the -model and runs sections above are unchanged. No new
+action or constant anywhere: `Local.tla` § 13.682 and `LocalMix4.tla`'s 13.682 block are definitions only
+(probes + one witness pruning constraint), and `LocalMix3LadderByzRelay` reuses selections already in
+`LocalMix3.tla`. Ground rule unchanged: quantify, do not decide.
+
+**Search honesty, stated once.** The byte-identity legs are complete and exact, re-run after the
+`Local.tla` edit (the `LocalMix4.tla` additions are definitions only and sit outside both legs' import
+chains). Both new carriers are bounded checkpointed BFS **time-cuts** plus a depth-60 simulation pass —
+snapshots, not proofs, counts not comparable across configs. All found witnesses are exact minimal BFS
+counterexamples this time (depths 5–6); the ONE unfound witness (StolenBilatShort) is reported as exactly
+that, with the argument that carries its claim.
+
+**Setup.** `LocalMix3LadderByzRelay` — the routine-key cheat: `LocalMix3Ladder` + `Byzantine = {B}` (the
+middle relay), NO stolen key. `LocalMix4LadderHighComp` — the stolen key at 4 parties:
+`LocalMix4Ladder` + `HighCompromised = {C}` (relay C's HIGH key stolen, node honest) — the first size
+where the void quorum has SLACK (3 of 4: the thief's vote leaves room to matter; at 3 parties any 2
+decide). **Padding is an interpretation, not a mechanism**: a padded seat (one owner running several route
+identities) holds a distinct, valid key and behaves protocol-conformantly, so the model — like the record —
+cannot represent "same owner"; the padded witnesses pin the STATES (a void decided by fewer real people
+than its key count) and the indistinguishability is itself the finding.
+
+**Results.** 4-party rows on route `<<A, B, C, D>>`, `VoidNeedL = 3`, base (i), default fork.
+
+| Claim tested (plain words) | Result | How searched | Configs |
+|---|---|---|---|
+| Byte identity after the 13.682 edits (definitions only) | holds — exactly 6,099,717 / 893,658 / depth 30 and exactly 45,566,435 / 4,977,717 / depth 33 | **complete** (~54 s / ~5.2 min) | LocalDirectOff, scratch-LocalMix3NoRelFinal |
+| **The routine-key cheat beside the rungs** (`Byzantine = {B}`, every tally B's): `LadderKeySeparationL` carrier-grade — B appears on NO repair / vote-void / bilateral half, ever — plus the full ladder holding set including `Atomicity`/`EdgeAtomicity`/`RecovInertL` (the RelayHide precedent: a non-voter byzantine has no vote face to equivocate) | holds as far as searched | bounded (~9-min checkpointed BFS: clean through depth ~14, 39.2 M gen / 8.13 M distinct, queue 5.19 M — checkpoint kept at `/var/tmp/tlc/run682-byzrelay/26-12-11-21-08-17.561`) + simulation (depth 60, 5.9 M states / 82.1 k traces, 0 violations) | LocalMix3LadderByzRelay |
+| **The stolen HIGH key at 4** (quorum slack): `VoidNeedsSoundKeyL`, `BilatNeedsSoundKeyL`, and `ProbeNoStolenKeyAloneL` (a decided void whose participant votes are ALL stolen is unreachable — the any-one answer as one named invariant, green) + the full carrier holding set | holds as far as searched | bounded (~9-min checkpointed BFS: clean through depth ~11, 37.4 M gen / 5.22 M distinct, queue 3.48 M — checkpoint kept at `/var/tmp/tlc/run682-m4highcomp/26-12-11-21-20-56.289`) + simulation (depth 60, 3.9 M states / 36.9 k traces, 0 violations) | LocalMix4LadderHighComp |
+| **The padded majority voids at gain ZERO**: `lvoid` with participant votes exactly {A, B, C} — read B, C as one owner's sybil seats: a "majority of 4" by TWO real people — and every balance 0 (nothing moved; void is the null outcome) | fails — expected (exact BFS, 6-state trace: promise, repair by A, three `SignVoteVoid`) | witness (BFS, 1 s) | scratch-LocalMix4LadderPadded |
+| **Stolen key + padding, the worst combined case**: `lvoid` by {B, C, D} with C's vote the thief's and B, D one owner — ONE voluntary real person plus the thief decide; balances all 0 | fails — expected (exact BFS, 6-state trace) | witness (BFS, 1 s) | scratch-LocalMix4LadderStolenPadded |
+| **A refusing minority cannot stop rung 3**: A and D cast NO ladder fact (no repair, vote, or half), the void count is stuck at 2 < 3 — and the honest pair B, C still completes the bilateral void of ITS OWN tally | fails — expected (exact BFS, 5-state trace: promise, repair by B, two halves) | witness (BFS, 1 s) | scratch-LocalMix4LadderMinorityRefuse |
+| **The refusal lock stays gone at 4**: relay C never cooperates — B convenes ALONE, {A, B, D} vote-void to a DECISION | fails — expected (exact BFS, 6-state trace) | witness (BFS, 1 s) | scratch-LocalMix4LadderRefusalGone |
+| **The stolen half imposed on the theft victim** (rung 3's worst stolen-key case): record committed, C SEALED, the thief signs C's bilateral half on {B, C} (only the thief can — honest signing is barred by `n \notin seal`), B completes it genuinely — C at −1 having signed nothing but its seal, and the record shows C seal-and-void "equivocating" | **expected VIOLATED — NOT witnessed**: 2 × ~25 M simulation states (plain + constrained) and a ~7-min constrained BFS (clean through depth ~16, 76.5 M gen / 8.5 M distinct) missed the shape — the full-proof-then-seal prefix exceeds an agent slot. **Kept for an out-of-band run.** The claim is carried: the SecessionRest witness state (B +1 / C −1, both halves signed) is thief-replayable verbatim — `ByzBilatVoid(C)` has strictly FEWER guards than `SignBilateralVoid(C)` | searched, not found (probe + pruning constraint kept in the cfg) | scratch-LocalMix4LadderStolenBilatShort |
+
+**The padded majority (the plan's load-bearing claim, measured).** A majority void IS cheap to assemble —
+the witness needs six states and two real people where the count says three — and the design survives that
+cheapness because the void **moves nothing**: at the witness state every balance is zero, and at any later
+rest the carrier laws hold (`NoHonestShortLadderRestA`, `ConvergesLadderL`, `CatchUpL` green on every
+carrier cut and simulation). A padded or colluding majority can only *fail a sale* — the payee has not
+shipped without a complete seal, the payer is refunded by the same decided fact that killed the sale
+(the VoidRefund row above). This is why a vote-majority is tenable here when multi-voter settlement was
+ruled out elsewhere: there a quorum DECIDED COMMIT and moved value; the ladder's only human-majority
+outcome is the null one, and commit stays an all-N machine fact. Padding against the seal gains nothing
+either: padded seats are distinct keys, so `VoidNeedL` padded voters inside a complete seal are `VoidNeedL`
+self-proving double-signers — `SealVoidExclusiveL`'s count is interpretation-blind (it counts keys, and the
+pad cannot reduce the keys). What padding DOES buy is named under Gaps below: the record cannot tell a
+padded majority from a genuine one.
+
+**The refusing minority.** Refusal is simply never acting, and nothing in the model (or the design — the
+rungs are untimed human licences) forces a vote: while a blocking minority holds out, the count sits below
+`VoidNeedL` forever and rung 2 cannot be overcome — the action-set argument, the same one as Rung2Dead with
+"will not" in place of "cannot". The measured answer is rung 3: the MinorityRefuse witness completes a
+bilateral void of the honest pair's own tally with the refusers contributing nothing — the per-tally exit
+needs no one but the two partners. The residue is exactly the one the runs pass named for dark partners,
+with "refusing" substituted: **an honest party whose own partner is the refuser** has no rung left (rung 3
+on that tally needs the refuser's key) — the needs-a-court set gains the refusing partner alongside the
+dark one, and the two are identical on the record (C9's sharpening, a third time). At 3 parties the
+ByzRelay carrier makes this concrete: the byzantine relay is a partner of EVERY tally, so rung 3 is dead
+route-wide and the only exit is rung 2's void with the zero-slack quorum {A, C}.
+
+**The stolen HIGH key, per rung (the 13.651 any-one study, against the fixed count).**
+- **Rung 2, void arm: one vote.** `ProbeNoStolenKeyAloneL` green as a checked invariant on the 4-party
+  stolen carrier (with `VoidNeedsSoundKeyL` / `BilatNeedsSoundKeyL`, now at the size where the quorum has
+  slack): a decided void carries at least one uncompromised participant key, and a void by stolen keys
+  alone is unreachable at `VoidNeedL` > the stolen count. Contrast 13.651's `"any-one"`, where ONE stolen
+  key decided the WHOLE lift on EITHER face — including commit, which moved value. The fixed count caps the
+  single stolen key at one vote toward the null outcome.
+- **Rung 2, commit arm: nothing to steal.** Commit is never a human decision — the seal is per-participant
+  routine-key signatures over a held proof (`SealGroundedL`), and no HIGH key appears anywhere in
+  `SignSeal`/`ByzSealProven`. The thief can at most help deliver the real proof, which only completes the
+  lift correctly.
+- **Rung 3: one half — and this is where theft reaches value.** A completed bilateral void needs the honest
+  partner's genuine co-signature (`BilatNeedsSoundKeyL`), so the thief alone kills nothing
+  (`HalfBilatVoidInertL`). But the thief's half is indistinguishable from the victim's consent: the
+  completed void then imposes the secession boundary's −1 **on the theft victim** — one unit, at the
+  victim's own tally, with every remote party even (the SecessionRest shape, thief-replayable by the
+  guard-subset argument) — and if the victim had already sealed, the record now shows it seal-and-void
+  double-signed: **the forged half turns the self-proving-equivocation evidence against the victim**. This
+  is the ladder's sharpest stolen-key residue; its blast radius is still one unit per victim tally,
+  direct-partner scale (`UnitRangeA`), needing a genuine counterparty signature per tally.
+- **Blast radius and denial.** The value ceiling of key theft is `VoidNeedL` stolen keys ⇒ a decided void —
+  still the null outcome. Below that, one stolen key retains two denial levers: convene roll calls at will
+  (harmless — a roll call decides nothing, it only opens the void licences), and block the VICTIM's seal
+  forever (any void fact under the victim's key trips `SignSeal`'s one-signature guard — `SealBlockedL`;
+  the lift's exit is then rung 2's void). Attribution limit, unchanged from 13.651: the record shows WHICH
+  key signed, never whether its owner did — a thief's vote and an owner's vote are the same state.
+
+**Stolen key + padding together (the honest-cooperation floor).** The combined witness decides a void with
+the thief plus ONE voluntary real person (B and D one owner, C's vote stolen). The floor the record
+guarantees is in KEYS: every decided void carries `VoidNeedL` distinct participant keys, of which at least
+`VoidNeedL − |HighCompromised|` are sound (`VoidNeedsSoundKeyL`, green) — the ladder's analogue of 13.651's
+`OvrNeedsSoundKeyL`. The floor in PEOPLE is not a record fact at all: sound keys need not be distinct
+owners. Both floors bound a NULL outcome, so the combined attacker still nets zero (balances zero in the
+witness); what the combination actually buys is the same identity gap, deeper.
+
+**A forced seal-vs-void conflict (record-derivability restored).** To make a sealed lift also carry a
+decided void, an attacker needs `VoidNeedL` keys signing BOTH facts — self-proving equivocation counted by
+`SealVoidExclusiveL`, witnessed at its exact price in the -model pass (two stolen keys + two byzantine
+identities at 3 parties). Contrast the finding that sank `"any-one"`: there the WINNER of a commit/void
+conflict was temporal — not derivable from the record — so a trusted order was load-bearing. Under the
+fixed count every conflict is decided by counting signatures on the record, and every way to force one
+manufactures its own evidence. (The one attribution twist: a forged bilateral half can point that evidence
+at a theft victim — the rung-3 residue above.)
+
+**The byzantine stall-half (the 13.651 gap, closed for the ladder).** 13.651 left `SignStall` honest-only;
+the ladder's answer is measured on `LocalMix3LadderByzRelay`:
+- A routine-key cheat **cannot sign any ladder fact** — `LadderKeySeparationL` holds by construction
+  (`HighKeyOK` excludes a byzantine non-compromised identity) and is now re-confirmed carrier-grade with
+  the byzantine party sitting on every tally of the route. The model ticket deliberately gave routine-key
+  byzantines NO bilateral-void action — a byz `bvoid` half exists only via a stolen HIGH key — so "can a
+  byzantine void-half strand an honest neighbour" collapses into the stolen-key rung-3 case: contained to
+  the killed tally's two seats, remote parties exactly even (the SecessionRest balance conjuncts), no
+  neighbour stranded.
+- Its whole arsenal is **silence**: refuse to seal (the lift hostage — rung 2 exits past it: the
+  RefusalGone witnesses at 3 and now 4), and refuse its bilateral half (kills rung 3 at its own tallies —
+  the needs-a-court residue, identical on the record to an outage). Silence moves no value on any carrier
+  cut or simulation; a cheat that co-signs its own tally's void kills a tally it is party to — self-harm,
+  two-signed, attributable.
+
+**Kept-duties (timely) leg — deferred again, explicitly, with the argument.** Extending `LocalMixTimely`'s
+`TNextU` wrappers with the ladder actions turned out to be more than wrapper plumbing, and it was not
+half-built: (a) `LocalMixTimely` is a base-(ii) release-armed module with no seal — a duties-kept ladder
+leg needs it re-based to base (i) with `FormalSeal`/`Ladder` armed; (b) the duty set has no SEAL duty —
+seal signatures travel `snet`, which `SyncedT` (held/net forwarding) never covers, so "a duty-kept lift
+seals by the horizon" is not even expressible without designing a new duty, which is model design, not an
+attack-ticket errand. The argument carried instead: under the kept duties the record commits before any
+deadline (the 13.603 greens) and gossip delivers the full proof to every live participant, so `SignSeal` is
+enabled everywhere and rung 1 completes the lift — rung 2 is never NEEDED absent a dark party. It is
+however always AVAILABLE: `SignRepair` gates only on holding an unsealed own chit (the 4-state repair
+witness fires mid-flight on a perfectly healthy lift), i.e. the design has no "something is wrong" gate on
+convening — harmless, since a roll call decides nothing and the void still needs `VoidNeedL` live signers.
+Filed as `backlog/debt-tallynet-formal-ladder-timely-leg`.
+
+**Rule-set gaps surfaced by the attack study** (additions to the 13.68 list above; `docs/lift-rules.md` is
+developer-owned and was not edited):
+- **The identity gap (padding)**: `count(vote-void, participants) >= VoidNeedL` counts SEATS (keys), not
+  people. A padded majority is byte-identical on the record to a genuine one — catch-up converges to the
+  same null outcome either way (`ConvergesLadderL`), and an offline verifier cannot tell them apart. Any
+  people-floor behind the count is an identity/reputation assumption that lives OUTSIDE the lift record —
+  in route formation and tally-partner vetting. The rule language has no way to say it.
+- **The stolen-key attribution gap**: the record shows which key signed, never whether its owner did; there
+  is no revocation/compromise fact, so a forged void fact permanently blocks the victim's seal and a forged
+  bilateral half reads as the victim's consent (and, past its seal, as the victim's equivocation).
+
+**Caveats — read before citing a green.**
+- **Neither new carrier search is complete**; both cuts are time-boxed snapshots with growing queues, kept
+  resumable (`-recover`, checkpoint paths in Results). Every invariant was checked on every state searched;
+  the simulations found nothing — design + search, not proof.
+- **Padding greens are honest-carrier greens.** The model cannot represent "same owner", so the padded
+  carriers ARE `LocalMix4Ladder`'s space under an interpretation; the witnesses add reachability of the
+  named states, nothing more. The indistinguishability is the finding, not a modelling shortcut.
+- **StolenBilatShort is an argued claim, not a machine witness** — the only expected-violated probe of the
+  ladder study without a trace. The probe, its reachability-sound pruning constraint and the cfg are kept;
+  the guard-subset replay of the SecessionRest witness carries it meanwhile.
+- **`Atomicity`/`EdgeAtomicity`/`RecovInertL` were KEPT on the byz-relay carrier** (the RelayHide
+  precedent — a non-voter byzantine has no vote face) and held as far as searched; they are dropped only on
+  byz-PAYEE/voter carriers.
+- **"Gain zero" is measured at the witness states and at carrier rests**, not as a game-theoretic theorem:
+  the claim is that every attack ending in a void ends with no value moved and no honest non-consenter
+  short, as far as searched.
+
+### Side-by-side profile — seal + ladder beside the earlier candidates
+
+The closing deliverable: one column, same questions as `human-stall.md` § Side-by-side profile (R-final /
+R-repair / partition-unwind / human-stall columns there; the seal-alone column is `seal-phase.md` § its
+profile). Strengths: nothing here is complete except byte identity and the 3-/4-party witnesses; carriers
+are bounded + simulation; 5-party is simulation-only. Report, do not decide.
+
+| Question | Seal + escalation ladder, base (i) (`VoidNeedL` strict-majority fixed count) |
+|---|---|
+| **Who bears a late commit — honest short** | Nobody, at any rest, who did not sign a void (`NoHonestShortLadderRestA` green on every carrier at 3/4/5/ring, byz payee and stolen key included): a late commit self-heals (rung 1 — the seal completes on late facts, witnessed) or the lift voids to the null outcome. The one short shape is the secession boundary — the two partners of a bilaterally voided tally, ±1 equal and opposite, both SIGNERS of that void; remote parties exactly even. Stolen-key residue: that −1 can be imposed on the theft victim via a forged half (argued; witness kept out-of-band). |
+| **Overlift** | None, argued: base (i) has no release and no reassert — nothing frees room, nothing re-takes it (action-set; lift2 not armed). |
+| **Failed sale** | Voids/refunds in-protocol: the decided majority void reads none on EVERY tally, refunding the payer and clawing back committed route legs (VoidRefund / VoidClawback witnesses) — or the sale completes late via the seal (RepairSeal witnesses, human-assisted proof routing at worst). The mid-route split is locked-undecided, never a rest. |
+| **What stays locked, and how long** | One unit per unsealed route tally, pinned at its giver, until a rung fires: rung 1/2a (seal completes), rung 2b (majority void), rung 3 (that tally's bilateral void). FOREVER if dark-count > N − `VoidNeedL` and the dark tallies' partners (Rung2Dead) — or if nobody acts: the rungs are untimed human licences, live iff enough people act (liveness deliberately unforced; lasso deferred out-of-band). Dark tolerance is N − `VoidNeedL`, one-for-one against exclusivity margin. |
+| **What needs a person, what needs a court** | A person: every stuck lift with dark/refusing-count ≤ N − `VoidNeedL` — any ONE participant convenes alone (refusal lock gone, witnessed at 3 and 4), then any `VoidNeedL` live participants decide; no specific person is ever needed — attention, not permission. A court (rung 4, the tally contract): exactly the tallies whose PARTNER is dark or refusing — a refusing partner and a dark one are identical on the record. |
+| **What a routine-key cheat can do** | **Silence only** (`LadderKeySeparationL` carrier-grade, byz relay on every tally of the route): it can sign no repair, no vote, no half — it can refuse to seal (hostage; rung 2 exits past it) and refuse its bilateral half (kills rung 3 at its own tallies — the court residue). Moves no value; voiding its own tally is two-signed self-harm, attributable. |
+| **What a STOLEN HIGH key can do** | **One void vote** — the fixed count caps 13.651's any-one (one key = the whole lift, either face) at one vote toward the NULL outcome (`VoidNeedsSoundKeyL` / `ProbeNoStolenKeyAloneL` green at 3 and 4). Plus denial: convene roll calls at will (harmless) and block the VICTIM's seal forever (`SealBlockedL`). Value reach only at rung 3, one unit at the victim's own tally, needing a genuine counterparty half — and the forged half frames the victim as consenter/equivocator (the attribution gap). Blast radius `VoidNeedL` keys ⇒ a void, still null. |
+| **When are values final** | Nothing below `recov` (proof-wins), a complete seal (ratified — final per seal rules), or a decided void under a STABLY blocked seal (`FinalValueLadderL`, stability model-checked). An undecided ladder keeps everything below provisional forever — the untimed-licence stance, the price of "people are the judges of liveness". |
+| **Consistency / attributability of the resolution** | Record-derivable and order-free throughout (`ConvergesLadderL`, `CatchUpL` green everywhere searched): every rung outcome is a count of signatures over monotone facts, delivery splits are never value splits, and every forced conflict manufactures ≥ `VoidNeedL` self-proving double-signers (`SealVoidExclusiveL` — the fixed count restores the record-derivability any-one's temporal tiebreak lost). Two record-blind spots, named: a padded majority is indistinguishable from a genuine one (seats, not people), and a stolen key's signature is indistinguishable from its owner's. |
