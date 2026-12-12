@@ -600,6 +600,79 @@ ASSUME ~(FormalSeal /\ ConfirmRace = "L2a")
 ASSUME ~(FormalSeal /\ ReleaseTriggeredReversal)
 ASSUME ~(FormalSeal /\ HumanStall)
 
+(* 13.68 ESCALATION-LADDER switches (same overridable-definition precedent;
+   the defaults keep every pre-existing config byte-identical — the
+   LocalDirectOff and scratch-LocalMix3NoRelFinal complete re-runs are the
+   regression, and LadderInertL is the off-mode pin on those legs).
+
+   Ladder is the MASTER: a ladder of human rungs ON TOP OF the seal (it
+   ASSUMEs FormalSeal — rung 0 IS the seal), built for the seal's one
+   failure mode: a participant that never seals leaves the lift a permanent
+   hostage (seal-phase.md § Liveness).  Rung 1 is NOT a new action — it is
+   the existing seal completing once gossip delivers the proof (SignSeal
+   fires the moment HoldsFullCommitProofL holds).  The new rungs:
+
+   RUNG 2 — the roll call.  Any ONE participant holding an unsealed chit
+   signs a `repair` proposal with its HIGH key — NO partner's cooperation
+   (the 13.651 refusal-lock fix: ProbeNoRefusalLockL showed the two-signed
+   stall left an honest party unable even to summon a person; the repair is
+   single-signer by design).  The roll call's two outcomes: (a) the humans
+   route the ORIGINAL lift signatures to a live-but-starved participant and
+   the machine seal completes — rung 1's outcome, human-assisted, NO human
+   commit fact exists (the 13.651 any-one stolen-key hole is closed by
+   construction: commit is never a human decision); or (b) participants
+   sign HIGH-key `vote-void` faces, and at the FIXED count VoidNeedL the
+   lift is DECIDED void on every tally (the 13.651 decided-override shape:
+   votes accumulate in a signer set, the decision is monotone once taken,
+   the decided fact travels held-not-god's-eye via lvheld/lvnet).
+
+   RUNG 3 — the bilateral void.  The two partners of one tally both sign a
+   HIGH-key void half for THAT tally alone (the 13.651 two-signed stall
+   shape, re-purposed): both halves => that chit reads none, the rest of
+   the lift untouched (the secession-style per-tally remedy).  A HALF
+   suspends nothing (HalfBilatVoidInertL); a dark partner therefore blocks
+   rung 3 — the needs-off-protocol residue is rung 4, the tally contract,
+   deliberately not modelled.
+
+   VoidNeedL is a FIXED count over the lift's Participants — never "a
+   majority of those who answered" (time-dependent, not
+   validator-checkable).  The ASSUME pins the strict majority
+   VoidNeedL > Cardinality(Participants) \div 2, which buys the
+   EXCLUSIVITY BOUND: a seal needs ALL N participants, a majority void
+   needs VoidNeedL of them, so a lift both sealed AND majority-voided
+   carries >= VoidNeedL participants whose seal ("I hold the full commit
+   proof") and void vote both exist — more than half the lift self-proving
+   equivocation (SealVoidExclusiveL; the SealProofExclusiveL economics
+   scaled from ONE double-signer to VoidNeedL).  NOTE the name: the
+   inherited CONSTANT VoidNeed is the payee-vote NC threshold
+   (Settlement); VoidNeedL is the ladder's human-void quorum — distinct
+   facts, distinct knobs.
+
+   HIGH keys: `repair`, `vote-void` and the bilateral halves are all
+   HIGH-key facts — HighKeyOK / HighCompromised (13.651) are REUSED, so the
+   routine-key Byzantine set cannot sign any of them (LadderKeySeparationL,
+   by construction), and the stolen-key adversary is the 13.651 lever
+   verbatim (ByzRepairSign / ByzVoidVote / ByzBilatVoid below).
+
+   The ONE-SIGNATURE DISCIPLINE (the 13.651 SignOverride precedent): an
+   honest participant signs its seal OR a void face, never both — the seal
+   attests "I hold the full commit proof", a void vote repudiates it.
+   SignSeal gains the (Ladder-vacuous) ~voted guard; SignVoteVoid /
+   SignBilateralVoid carry n \notin seal.  Only byzantine/stolen signers
+   can double-sign, which is exactly what the exclusivity bound counts. *)
+Ladder    == FALSE  \* master: arm repair / vote-void / bilateral-void over the seal
+VoidNeedL == 0      \* the fixed majority-void count over Participants (per-cfg)
+
+(* The ladder is a SEAL design: rung 0 is the seal, and the old standalone
+   human stall is a DIFFERENT design (its commit face is a human decision;
+   the ladder's commit is only ever the machine seal completing) — the two
+   stay mutually exclusive. *)
+ASSUME Ladder => FormalSeal
+ASSUME ~(Ladder /\ HumanStall)
+ASSUME Ladder => (VoidNeedL \in Nat
+                    /\ VoidNeedL > Cardinality(Participants) \div 2
+                    /\ VoidNeedL <= Cardinality(Participants))
+
 VARIABLES
     rel,    \* [TallyEdges -> Seq([kind: {"orig","release","reassert"},
             \*                     by: Nodes])], append-only.  The shared
@@ -661,13 +734,40 @@ VARIABLES
             \* that may push the complete search past tractable at 4-5
             \* parties — the runs ticket uses bounded + simulation by
             \* design.
-    snet    \* SUBSET [to: Nodes, sigs: SUBSET Nodes]: in-flight seal-
+    snet,   \* SUBSET [to: Nodes, sigs: SUBSET Nodes]: in-flight seal-
             \* signature messages (the rnet shape, idempotent re-sends
             \* collapse).  Frozen {} off.
+    repair, \* SUBSET Nodes (append-only): who signed a HIGH-key `repair`
+            \* roll-call proposal (13.68; rung 2's trigger — SINGLE-signer,
+            \* no partner: the refusal-lock fix).  Frozen {} with Ladder
+            \* off.  Read god's-eye by the honest void licences (the
+            \* roll call is out-of-band human coordination — the 13.651
+            \* SignOverride stall-exists precedent, verbatim).
+    vvoid,  \* SUBSET Nodes (append-only): who signed a HIGH-key vote-void
+            \* face (13.68).  The quorum counts vvoid \cap Participants
+            \* against VoidNeedL (an off-role signature accumulates but
+            \* never decides — the ByzOverride discipline).  Frozen {} off.
+    lvoid,  \* BOOLEAN: the DECIDED lift-level majority void — set by the
+            \* first signature completing the VoidNeedL count, monotone
+            \* from then on (later votes accumulate in vvoid, never
+            \* re-decide; one outcome only, so the 13.651 ovr decided-value
+            \* shape collapses to a boolean).  Frozen FALSE off.
+    lvheld, \* [Nodes -> BOOLEAN]: the decided majority void has been
+            \* DELIVERED to this node (13.68; the oheld discipline — a
+            \* void-voter holds the decided fact from its signing instant,
+            \* everyone else only after delivery).  Frozen all-FALSE off.
+    lvnet,  \* SUBSET Nodes: in-flight decided-void messages — one fact
+            \* once decided, so a message is just its destination (the
+            \* onet shape).  Frozen {} off.
+    bvoid   \* [TallyEdges -> SUBSET Nodes]: who signed a HIGH-key
+            \* bilateral-void half on e (13.68; append-only — the 13.651
+            \* two-signed stall shape).  BOTH partners signed = that one
+            \* tally reads none (BilatVoidedL); a half suspends nothing
+            \* (HalfBilatVoidInertL).  Frozen all-{} off.
 
 varsL == <<held, decision, net, now, down, edge, recov, rel, rheld, rnet,
            conf, cheld, cnet, lift2, msgs, stall, ovrby, ovr, oheld, onet,
-           seal, sheld, snet>>
+           seal, sheld, snet, repair, vvoid, lvoid, lvheld, lvnet, bvoid>>
 
 (* The L2 variable block, pinned as one tuple by every action that does
    not touch it (the add-a-variable trap, third round). *)
@@ -684,6 +784,12 @@ varsH == <<stall, ovrby, ovr, oheld, onet>>
    the off-mode pin is SealInertL, checked on the byte-identity
    regression legs). *)
 varsSe == <<seal, sheld, snet>>
+
+(* The 13.68 escalation-ladder variable block, pinned as one tuple by every
+   action that does not touch it (the add-a-variable trap, seventh round;
+   the off-mode pin is LadderInertL, checked on the byte-identity
+   regression legs). *)
+varsLadder == <<repair, vvoid, lvoid, lvheld, lvnet, bvoid>>
 
 ChitL == [kind: {"orig", "release", "reassert"}, by: Nodes]
 
@@ -800,6 +906,38 @@ SeenCompleteSealL(n) == Participants \subseteq SealsHeldByL(n)
    (the ovr-vs-SeenOverrideL split, verbatim). *)
 SealedL == Participants \subseteq seal
 
+(* ----- 13.68 escalation-ladder derived predicates (all frozen/vacuous with
+   Ladder off — no pre-existing config reads them). ----- *)
+
+(* BOTH partners signed the bilateral void on e — only then does that one
+   tally read none (a half suspends nothing: HalfBilatVoidInertL; the
+   StalledL shape verbatim). *)
+BilatVoidedL(e) == {Giver(e), Receiver(e)} \subseteq bvoid[e]
+
+(* The majority-void QUORUM on signer set S: a FIXED count over the lift's
+   Participants (never "a majority of those who answered" — that is
+   time-dependent and not validator-checkable).  Off-role signatures (a
+   stolen non-participant key) accumulate in vvoid but never count — the
+   OvrQuorumOnL form-check discipline. *)
+VoidQuorumL(S) == Cardinality(S \cap Participants) >= VoidNeedL
+
+(* Decided-void visibility (the SeenOverrideL discipline): only the DECIDED
+   majority void travels — a void-voter holds it from its signing instant,
+   everyone else only after delivery.  Roll-call/half-sign coordination is
+   out-of-band human action (the conf precedent). *)
+SeenVoidL(n) == lvoid /\ (n \in vvoid \/ lvheld[n])
+
+(* "n holds an unsealed chit" — the repair-proposal licence (rung 2's
+   trigger), node-local and form-verifiable: n holds SOME chit of its own
+   tallies (the giver's promise signature in n's held — the chit's birth on
+   the record as n sees it) and n does NOT hold the complete seal.  The
+   boundary pinned: a participant already holding the complete seal cannot
+   convene a roll call (the lift is final for it — there is nothing to
+   repair). *)
+HoldsUnsealedChitL(n) ==
+    /\ ~SeenCompleteSealL(n)
+    /\ \E e \in TallyEdges : n \in e /\ Sig(Giver(e), "P") \in held[n]
+
 --------------------------------------------------------------------------------
 (* The ledger-derived value layer: release wins.                             *)
 --------------------------------------------------------------------------------
@@ -872,10 +1010,32 @@ SealRankValueL(e) ==
     IF SealedL /\ SealBeatsProof THEN RuleEffectL(e)  \* seal shields: ignore recov
     ELSE RuleEffectL(e) /\ ~recov[e]                  \* proof wins (default) = the base arm
 
+(* 13.68: THE LADDER VALUE RANK, order-free over monotone facts alone —
+     recov (unless SealBeatsProof) › sealed › majority-void ›
+     bilateral-void(e) › unsealed-commit › pending.
+   Reads god's-eye (SealedL, the decided lvoid, both bvoid halves): value
+   stays a pure function of the fact set; node POLICY (the ship gate) reads
+   what the node holds — the seal/override split, verbatim.  The seal
+   OUTRANKS both voids: a complete seal carries VoidNeedL double-signers
+   past any majority void (SealVoidExclusiveL), so the all-N fact wins and
+   a late-completing seal settles the lift committed.  recov keeps its A21
+   top rank unless SealBeatsProof (inherited unchanged — NO VoidBeatsProof
+   fork exists: a void and a reverse both read none, so they never disagree
+   in value and there is nothing to fork over).  Consulted only under
+   Ladder (StallRankValueL's branch keeps the plain SealRankValueL
+   expression verbatim when Ladder is off — the byte-identity arm). *)
+LadderRankValueL(e) ==
+    IF recov[e] /\ ~(SealedL /\ SealBeatsProof) THEN FALSE
+    ELSE IF SealedL THEN RuleEffectL(e)
+    ELSE IF lvoid THEN FALSE
+    ELSE IF BilatVoidedL(e) THEN FALSE
+    ELSE RuleEffectL(e)
+
 StallRankValueL(e) ==
     IF ~HumanStall /\ ~FormalSeal
         THEN RuleEffectL(e) /\ ~recov[e]   \* byte-identity arm (guarded on BOTH masters)
-    ELSE IF FormalSeal THEN SealRankValueL(e)
+    ELSE IF FormalSeal THEN
+        (IF Ladder THEN LadderRankValueL(e) ELSE SealRankValueL(e))
     ELSE IF ovr = "commit" /\ (OverrideBeatsProof \/ ~recov[e]) THEN TRUE
     ELSE IF ovr = "void" /\ VoidOverrideMode = "direct" THEN FALSE
     ELSE IF recov[e] THEN FALSE
@@ -1012,7 +1172,7 @@ SignRelease(n) ==
                        Append(@, [kind |-> "release", by |-> n])]
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, rnet,
                    msgs>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 (* RULE 5+, the CARRIED release (L1; dead with CarriedRelease = FALSE).
    An honest party that has SEEN a release on the tally where it is
@@ -1040,7 +1200,7 @@ CarryRelease(n) ==
                        Append(@, [kind |-> "release", by |-> n])]
          /\ rnet' = rnet \cup {[to |-> Receiver(e), rels |-> {e}]}
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, msgs>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 (* Token re-gossip ("W may SHOW the release to X"): a node re-offers
    everything it has seen to a peer that lacks some of it — Push's exact
@@ -1058,7 +1218,7 @@ PushReleaseL(n) ==
             /\ rnet' = rnet \cup {msg}
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, rheld,
                    msgs>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 (* Token delivery, Deliver's shape: any in-flight token message, any
    order; a message to a down node waits forever (same as net).  Under
@@ -1077,7 +1237,7 @@ DeliverReleaseL ==
                          ~(m.rels \subseteq (SignedRelsL(m.to) \cup rheld'[m.to])) }
                 ELSE rest
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, msgs>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 (* RULE 6, the CONFIRMATION (L2; dead with ConfirmRace = "none").  The
    PAYER signs once — and only once its OWN give-tally is orig-good with
@@ -1095,7 +1255,7 @@ SignConfirm ==
     /\ conf' = TRUE
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
                    rel, rheld, rnet, cheld, cnet, lift2, msgs>>
-    /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 (* Confirmation re-gossip, Push's shape on a single fact: any holder
    offers it to a peer that lacks it. *)
@@ -1109,7 +1269,7 @@ PushConfL(n) ==
         /\ cnet' = cnet \cup {m}
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
                    rel, rheld, rnet, conf, cheld, lift2, msgs>>
-    /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 (* Confirmation delivery, Deliver's shape: any in-flight message, any
    order; a message to a down node waits forever. *)
@@ -1121,7 +1281,7 @@ DeliverConfL ==
         /\ cnet' = cnet \ {m}
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
                    rel, rheld, rnet, conf, lift2, msgs>>
-    /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 (* THE L2a RESOLUTION: a party that has SEEN the confirmation re-asserts a
    released-but-ratified tally where it is RECEIVER — the value the release
@@ -1156,7 +1316,7 @@ ReassertL(n) ==
                        Append(@, [kind |-> "reassert", by |-> n])]
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, rnet,
                    msgs>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 (* THE R-REPAIR RESOLUTION (13.6; dead with LateRanking = "final"):
    ReassertL with the licence swapped — the reassert is licensed by the
@@ -1190,7 +1350,7 @@ ReassertCommitL(n) ==
                        Append(@, [kind |-> "reassert", by |-> n])]
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, rnet,
                    msgs>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 (* The abstract second lift (H1; SilenceOverlift.Promise2/Commit2 adapted):
    the giver of e extends NEW credit on the same tally, under honest
@@ -1210,7 +1370,7 @@ Promise2L(n) ==
          /\ lift2' = [lift2 EXCEPT ![e] = "pending"]
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
                    rel, rheld, rnet, conf, cheld, cnet, msgs>>
-    /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 Commit2L ==
     /\ AllowLift2L
@@ -1219,7 +1379,7 @@ Commit2L ==
          /\ lift2' = [lift2 EXCEPT ![e] = "commit"]
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
                    rel, rheld, rnet, conf, cheld, cnet, msgs>>
-    /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 (* ===== 13.48964: THE ADVERSARIAL LAYER ================================== *)
 (* Switch-gated byzantine actions (PayeeReferee's ByzRef* precedent): each  *)
@@ -1277,7 +1437,7 @@ ByzQuietVote(b) ==
     /\ held' = [held EXCEPT ![b] = @ \cup {Sig(b, "C")}]
     /\ UNCHANGED <<decision, net, now, down, edge, recov, rel, rheld, rnet,
                    msgs>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 (* ATTACK 2 — THE FALSE TIMEOUT.  A byzantine RECEIVER signs the release
    chit with the clock, the Classify produce-the-commit duty and the
@@ -1298,7 +1458,7 @@ ByzEarlyRelease(b) ==
                        Append(@, [kind |-> "release", by |-> b])]
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, rnet,
                    msgs>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 (* ATTACK 3 — THE FALSE CARRY (needs CarriedRelease: in an L0 world a
    giver-signed release is facially invalid and the partner rejects it on
@@ -1322,7 +1482,7 @@ ByzFalseCarry(b) ==
                        Append(@, [kind |-> "release", by |-> b])]
          /\ rnet' = rnet \cup {[to |-> Receiver(e), rels |-> {e}]}
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, msgs>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 (* ATTACK 4 — THE BLIND CONFIRMATION.  A byzantine PAYER signs the rule-6
    confirmation with NO edge guard: nothing says its own give-tally turned
@@ -1339,7 +1499,7 @@ ByzBlindConfirm ==
     /\ conf' = TRUE
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov,
                    rel, rheld, rnet, cheld, cnet, lift2, msgs>>
-    /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 (* ATTACK 5 — THE BYZ-TIMED REASSERT (L2a only).  ReassertL minus honesty,
    PLUS the carriage discipline: the chit CARRIES the confirmation that
@@ -1368,7 +1528,7 @@ ByzReassert(b) ==
          /\ cheld' = [cheld EXCEPT ![Giver(e)] = TRUE]
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rheld, rnet,
                    conf, cnet, lift2, msgs>>
-    /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 (* ----- 13.6335 ChitCarriesProof helpers (the audit's Carry — AuditRecovery
    Record/Reverse Show).  Used only inside the carry actions below, where
@@ -1451,14 +1611,14 @@ FinalizeL(n) ==
     /\ UNCHANGED recov
     /\ rel' = RelAfterCommit(n)
     /\ UNCHANGED <<rheld, rnet, msgs>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 RefinalizeL(n) ==
     /\ IF ChitCarriesProof THEN RefinalizeCommitCarryL(n) ELSE Refinalize(n)
     /\ UNCHANGED recov
     /\ rel' = RelAfterCommit(n)
     /\ UNCHANGED <<rheld, rnet, msgs>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 (* Recovery's equivocation-licensed attach, rel-pinned — kept as a disjunct
    for structural fidelity to RNext, and STRUCTURALLY DEAD in every L0
@@ -1488,7 +1648,7 @@ AttachRecoveryCarryL(n) ==
 AttachRecoveryL(n)    == /\ IF ChitCarriesProof THEN AttachRecoveryCarryL(n)
                                                 ELSE AttachRecovery(n)
                          /\ UNCHANGED <<rel, rheld, rnet, msgs>>
-                         /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+                         /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 (* ----- 13.64 PARTITION-UNWIND: the release-triggered reversal (dead with
    ReleaseTriggeredReversal = FALSE).  prev(e) toward the payer is the tally
@@ -1524,7 +1684,7 @@ ReverseOnRelease(n) ==
          /\ recov' = [recov EXCEPT ![e] = TRUE]
     /\ UNCHANGED <<held, decision, net, now, down, edge, rel, rheld, rnet,
                    msgs>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 (* ----- 13.651 HUMAN-STALL actions (all dead with HumanStall = FALSE). ----- *)
 
@@ -1554,7 +1714,7 @@ SignStall(n) ==
                    rnet, msgs>>
     /\ UNCHANGED varsC
     /\ UNCHANGED <<ovrby, ovr, oheld, onet>>
-    /\ UNCHANGED varsSe
+    /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 (* THE OVERRIDE SIGNATURE: an honest person signs ONE outcome face with its
    HIGH key, UNTIMED — enabled from the first stall onward, forever (no
@@ -1590,7 +1750,7 @@ SignOverride(n) ==
                    rnet, msgs>>
     /\ UNCHANGED varsC
     /\ UNCHANGED <<stall, oheld, onet>>
-    /\ UNCHANGED varsSe
+    /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 (* THE STOLEN HIGH KEY (the 13.651 adversarial lever): a party in
    HighCompromised signs override faces with NO honesty, liveness,
@@ -1615,7 +1775,7 @@ ByzOverride(b) ==
                    rnet, msgs>>
     /\ UNCHANGED varsC
     /\ UNCHANGED <<stall, oheld, onet>>
-    /\ UNCHANGED varsSe
+    /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 (* Override re-gossip, PushConfL's exact shape over onet/oheld: any holder
    of the DECIDED override offers it to a peer that lacks it.  Only the
@@ -1633,7 +1793,7 @@ PushOverrideL(n) ==
                    rnet, msgs>>
     /\ UNCHANGED varsC
     /\ UNCHANGED <<stall, ovrby, ovr, oheld>>
-    /\ UNCHANGED varsSe
+    /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 (* Override delivery, DeliverConfL's shape: any in-flight message, any
    order; a message to a down node waits forever. *)
@@ -1647,7 +1807,7 @@ DeliverOverrideL ==
                    rnet, msgs>>
     /\ UNCHANGED varsC
     /\ UNCHANGED <<stall, ovrby, ovr>>
-    /\ UNCHANGED varsSe
+    /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 (* THE WAVE-MODE VOID: under VoidOverrideMode = "wave" a holder of the seen
    VOID override reverses its own tallies via recov — the 13.64
@@ -1667,7 +1827,7 @@ OverrideReverseL(n) ==
          /\ recov' = [recov EXCEPT ![e] = TRUE]
     /\ UNCHANGED <<held, decision, net, now, down, edge, rel, rheld, rnet,
                    msgs>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 (* ----- 13.67 FORMAL-SEAL actions (all dead with FormalSeal = FALSE). ----- *)
 
@@ -1694,7 +1854,7 @@ SignSeal(n) ==
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, rheld,
                    rnet, msgs>>
     /\ UNCHANGED varsC /\ UNCHANGED varsH
-    /\ UNCHANGED <<sheld, snet>>
+    /\ UNCHANGED <<sheld, snet>> /\ UNCHANGED varsLadder
 
 (* THE PROOF-BACKED BYZANTINE SEAL: a byzantine participant with the SAME
    record-verifiable guards (participant, not yet sealed, holds the full
@@ -1719,7 +1879,7 @@ ByzSealProven(b) ==
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, rheld,
                    rnet, msgs>>
     /\ UNCHANGED varsC /\ UNCHANGED varsH
-    /\ UNCHANGED <<sheld, snet>>
+    /\ UNCHANGED <<sheld, snet>> /\ UNCHANGED varsLadder
 
 (* Seal re-gossip, PushReleaseL's exact shape over sheld/snet: any holder
    of some seal signatures offers everything it holds to a peer lacking
@@ -1736,7 +1896,7 @@ PushSealL(n) ==
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, rheld,
                    rnet, msgs>>
     /\ UNCHANGED varsC /\ UNCHANGED varsH
-    /\ UNCHANGED <<seal, sheld>>
+    /\ UNCHANGED <<seal, sheld>> /\ UNCHANGED varsLadder
 
 (* Seal delivery, DeliverReleaseL's shape: any in-flight message, any
    order; a message to a down node waits forever.  Under NetGC the
@@ -1759,7 +1919,7 @@ DeliverSealL ==
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, rheld,
                    rnet, msgs>>
     /\ UNCHANGED varsC /\ UNCHANGED varsH
-    /\ UNCHANGED seal
+    /\ UNCHANGED seal /\ UNCHANGED varsLadder
 
 (* Every other inherited action pins rel, the L1 token layer AND the L2
    block varsC (the add-a-variable trap: one missing conjunct and TLC
@@ -1776,7 +1936,7 @@ PromiseL(p) ==
     /\ PromiseR(p)
     /\ \A e \in TallyEdges : p = Giver(e) => Exposure2L(e) < BoundL
     /\ UNCHANGED <<rel, rheld, rnet, msgs>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 (* NOTE (13.48971 limitation, header DELIVERY BOUND): ByzEquivocateL and
    ByzVoteEquivocateL broadcast into net but pin msgs — their messages are
    NOT stamped, i.e. unbounded under DelayBound.  Superset-safe (only
@@ -1784,28 +1944,28 @@ PromiseL(p) ==
    them first. *)
 HonestRefuseL(p)      == HonestRefuseR(p)      /\ UNCHANGED <<rel, rheld,
                                                               rnet, msgs>>
-                                               /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+                                               /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 VoteL(v)              == VoteR(v)              /\ UNCHANGED <<rel, rheld,
                                                               rnet, msgs>>
-                                               /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+                                               /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 DeadlineVoteL(v)      == DeadlineVoteR(v)      /\ UNCHANGED <<rel, rheld,
                                                               rnet, msgs>>
-                                               /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+                                               /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 RefuseVoteL(v)        == RefuseVoteR(v)        /\ UNCHANGED <<rel, rheld,
                                                               rnet, msgs>>
-                                               /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+                                               /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 ByzEquivocateL(b)     == ByzEquivocateR(b)     /\ UNCHANGED <<rel, rheld,
                                                               rnet, msgs>>
-                                               /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+                                               /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 ByzVoteEquivocateL(b) == ByzVoteEquivocateR(b) /\ UNCHANGED <<rel, rheld,
                                                               rnet, msgs>>
-                                               /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+                                               /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 RefinalizeVoidL(n)    == RefinalizeVoidR(n)    /\ UNCHANGED <<rel, rheld,
                                                               rnet, msgs>>
-                                               /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+                                               /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 CrashL(n)             == CrashR(n)             /\ UNCHANGED <<rel, rheld,
                                                               rnet, msgs>>
-                                               /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+                                               /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 (* ----- 13.48971: the three net-touching wrappers maintain the stamp
    layer; every other action pins it (the add-a-variable trap, fourth
@@ -1853,19 +2013,19 @@ PushL(n) ==
                           m \in NewInNet }
                ELSE {}
     /\ UNCHANGED <<rel, rheld, rnet>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 DeliverL ==
     /\ DeliverR
     /\ msgs' = IF DelayBound THEN MsgsLessRemoved ELSE {}
     /\ UNCHANGED <<rel, rheld, rnet>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 DropL ==
     /\ DropR
     /\ msgs' = IF DelayBound THEN MsgsLessRemoved ELSE {}
     /\ UNCHANGED <<rel, rheld, rnet>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 (* THE CLOCK GUARD (13.48971): a tick that would carry now past
    born + Delay for a live-destined pending message is blocked; DeliverL
@@ -1881,7 +2041,7 @@ TickL ==
     /\ (DelayBound => \A m \in msgs : m.to \in down \/ now < m.born + Delay)
     /\ msgs' = msgs
     /\ UNCHANGED <<rel, rheld, rnet>>
-    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe /\ UNCHANGED varsLadder
 
 LInit ==
     /\ RInit
@@ -1901,6 +2061,12 @@ LInit ==
     /\ seal = {}
     /\ sheld = [n \in Nodes |-> {}]
     /\ snet = {}
+    /\ repair = {}
+    /\ vvoid = {}
+    /\ lvoid = FALSE
+    /\ lvheld = [n \in Nodes |-> FALSE]
+    /\ lvnet = {}
+    /\ bvoid = [e \in TallyEdges |-> {}]
 
 LNext ==
     \/ \E p \in Participants : PromiseL(p) \/ HonestRefuseL(p)
@@ -1964,6 +2130,12 @@ TypeInvariantL ==
     /\ \A m \in snet :
           /\ m \in [to: Nodes, sigs: SUBSET Nodes]
           /\ m.sigs # {}
+    /\ repair \subseteq Nodes
+    /\ vvoid \subseteq Nodes
+    /\ lvoid \in BOOLEAN
+    /\ lvheld \in [Nodes -> BOOLEAN]
+    /\ lvnet \subseteq Nodes
+    /\ bvoid \in [TallyEdges -> SUBSET Nodes]
 
 (* Each chit kind at most once per tally. *)
 KindOnceL ==
@@ -3444,6 +3616,28 @@ ProbeNoSealWinsL ==
    none on the reversed tally).  Byzantine-payee carrier, default fork. *)
 ProbeNoProofWinsSealL ==
     ~(SealedL /\ \E e \in TallyEdges : recov[e] /\ ~PerEdgeValueL(e))
+
+--------------------------------------------------------------------------------
+(* 13.68 escalation-ladder study statements — DEFINITIONS ONLY (no action or  *)
+(* constant below; the byte-identity comparator re-runs are the check).       *)
+(* Named only by the 13.68 *Ladder* study cfgs; no earlier cfg names any of   *)
+(* these.  NOTE (resume point): the ladder layer is SCAFFOLDING-ONLY so far — *)
+(* variables declared, initialized, pinned in every action, rank + predicates *)
+(* defined, but the ladder ACTIONS (SignRepair / SignVoteVoid /               *)
+(* SignBilateralVoid / Byz* / PushVoidL / DeliverVoidL), the finality branch  *)
+(* (FinalValueLadderL) and the remaining study statements are NOT yet built — *)
+(* see tickets/implement/13.68-tallynet-formal-ladder-actions.md.  With       *)
+(* Ladder = FALSE everywhere (no cfg arms it yet) the layer is inert.         *)
+
+(* The off-mode pin, checked on the byte-identity regression legs: with
+   Ladder off the whole repair/vote-void/bilateral-void layer never moves. *)
+LadderInertL ==
+    /\ repair = {}
+    /\ vvoid = {}
+    /\ ~lvoid
+    /\ \A n \in Nodes : ~lvheld[n]
+    /\ lvnet = {}
+    /\ \A e \in TallyEdges : bvoid[e] = {}
 
 (* ----- 13.675 seal RUNS statements — DEFINITIONS ONLY (no action or
    constant; the byte-identity comparator re-runs are the check).  Named
