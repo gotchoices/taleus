@@ -1,0 +1,17 @@
+{
+	"_note": "Late-commit-rate TAIL-NONRELAYER sweep (the combined cell: a heavy latency spread AND an interior non-relayer fault): scale-free edgesPerNode=3 (mean degree ~6), UNLIMITED capacity, 50 queries, N=100, depth D=6, REAL entity (consensus.nonRelayerFraction is a bad-actors knob the fast entity's capability gate refuses), self-voting originator. conditions.latency = uniform {min:50, max:500} is the common heavy spread - it MATCHES latency-uniform's max=500 cell, for an apples-to-apples read. consensus.nonRelayerFraction is fixed at the single value 0.2 (ONE cell, the cheapest - see the README cost ceiling), NO contact points. A non-relayer sitting interior to a committed route promises normally (so the lift commits) but drops the commit forward, leaving the seats behind it DARK - while the committed lifts' surviving seats are late purely from the latency TAIL. Question (read against latency-uniform's max=500 cell at the same reference-step multiple, and against tail-contact): do the tail's LATE seats and the non-relayer's DARK seats STACK (independent, on different routes) or OVERLAP (coincide on the same long routes)? Reports: references (median/p95/max), the late rates from referenceGrid across {1, 1.5, 2, 3, 5, 10}, and the reference-independent dark rates. MEASURE, do not decide. Delivery timing only, rule-independent. Per-link latency drawn ONCE per cell (per-message jitter is future work, backlog feat-tallysim-late-commit-per-message-jitter). max=500 is well under the 600000ms code TTL. See ../README.md, ../findings.md and packages/tallysim/docs/design.md.",
+	"base": {
+		"network": { "generator": "scale-free", "params": { "entityCount": 100, "edgesPerNode": 3 }, "capacity": { "kind": "unlimited" }, "seed": 1000 },
+		"workload": { "kind": "payment", "queries": 50, "amount": { "dist": "constant", "params": { "value": 10 } }, "depth": 6, "seed": 2000 },
+		"conditions": { "latency": { "kind": "uniform", "min": 50, "max": 500 } },
+		"budget": { "initialBudgetMs": 10000, "perHopBudgetMs": 10000 },
+		"conditionsSeed": 3000,
+		"consensus": { "voterNomination": "self", "nonRelayerFraction": 0.2 },
+		"consensusSeed": 4000,
+		"entity": "real"
+	},
+	"vary": [
+		{ "path": "consensus.nonRelayerFraction", "values": [0.2] }
+	],
+	"seeds": [1, 2]
+}

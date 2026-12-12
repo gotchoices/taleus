@@ -1,0 +1,17 @@
+{
+	"_note": "Late-commit-rate TAIL-CONTACT sweep (the combined cell WITH contact points): identical to tail-nonrelayer.json (REAL entity, scale-free edgesPerNode=3, UNLIMITED capacity, 50 queries, N=100, depth D=6, self-voting originator, conditions.latency = uniform {min:50, max:500}, consensus.nonRelayerFraction fixed at 0.2, ONE cell) EXCEPT consensus.contactPoints is TRUE. A contact point lets a seat the forward push missed PULL the settled record from a reachable record-holder, so a would-be-dark seat arrives LATE instead of never - on top of the lateness the latency TAIL already imposes on the surviving seats. Question (read against tail-nonrelayer.json at the same cell, and against latency-uniform's max=500): with both a heavy tail AND contact-point recovery in play, how much does dark drop, and how much of that converts to lateness that STACKS on the tail's own lateness (vs the pure-tail latency-uniform cell and the pure-dark tail-nonrelayer cell)? Reports: references (median/p95/max), the late rates from referenceGrid across {1, 1.5, 2, 3, 5, 10}, and the reference-independent dark rates. MEASURE, do not decide. Delivery timing only, rule-independent. Per-link latency drawn ONCE per cell (per-message jitter is future work, backlog feat-tallysim-late-commit-per-message-jitter). max=500 is well under the 600000ms code TTL. See ../README.md, ../findings.md and packages/tallysim/docs/design.md.",
+	"base": {
+		"network": { "generator": "scale-free", "params": { "entityCount": 100, "edgesPerNode": 3 }, "capacity": { "kind": "unlimited" }, "seed": 1000 },
+		"workload": { "kind": "payment", "queries": 50, "amount": { "dist": "constant", "params": { "value": 10 } }, "depth": 6, "seed": 2000 },
+		"conditions": { "latency": { "kind": "uniform", "min": 50, "max": 500 } },
+		"budget": { "initialBudgetMs": 10000, "perHopBudgetMs": 10000 },
+		"conditionsSeed": 3000,
+		"consensus": { "voterNomination": "self", "nonRelayerFraction": 0.2, "contactPoints": true },
+		"consensusSeed": 4000,
+		"entity": "real"
+	},
+	"vary": [
+		{ "path": "consensus.nonRelayerFraction", "values": [0.2] }
+	],
+	"seeds": [1, 2]
+}

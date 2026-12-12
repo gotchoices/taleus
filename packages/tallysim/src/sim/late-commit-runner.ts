@@ -20,13 +20,17 @@
  * header for the deadline formula, the strict same-tick boundary, and why `Expire` cancels.
  *
  * ── The deadline-schedule grid (after-the-fact, cheap) ────────────────────────────────────────────────────
- * `deliveryBound` for a cell is the per-hop commit-push delivery bound. We use a **constant** per-link latency
- * per cell, so `deliveryBound` is exactly that latency (see {@link cellDeliveryBound}). The deadline spacing
- * `step` is swept as multiples of it — {@link DEADLINE_STEP_MULTIPLES} `× deliveryBound` — plus the strict
- * formal floor `step = deliveryBound + 1` (one tick above the bound, the smallest integer `step` satisfying
- * the formal `step > deliveryBound`). `grace = 0` throughout (the conservative formal form). Because the
- * classifier works off `recvMs − decisionMs`, one driven run yields every `step` setting without re-running —
- * and the raw `timings` list rides on the record so the findings can slice by **route length**
+ * The deadline spacing `step` is keyed to a **reference latency** chosen from what a deployment could observe:
+ * the per-link latency's `max`, `median` or 95th-percentile (`p95`) across the cell's delivering links (see
+ * {@link cellReferences}). The `max` view is the classic `deliveryBound` — for a **constant** per-link latency
+ * all three references coincide, so it is byte-identical to the pre-reference behaviour. The grid is
+ * {@link DEADLINE_STEP_MULTIPLES} `× deliveryBound` (the `max` grid) plus the strict formal floor
+ * `step = deliveryBound + 1` (one tick above the bound, the smallest integer `step` satisfying the formal
+ * `step > deliveryBound`), then — appended after so the existing `bySetting` indices stay fixed —
+ * {@link REFERENCE_STEP_MULTIPLES} `× {median, p95}` (the reference grid, surfaced as
+ * {@link LateCommitRunMetrics.referenceGrid}). `grace = 0` throughout (the conservative formal form). Because
+ * the classifier works off `recvMs − decisionMs`, one driven run yields every `step` setting without
+ * re-running — and the raw `timings` list rides on the record so the findings can slice by **route length**
  * (`LiftTiming.routeLength`) and by **position** (`bySetting[*].lateByPosition`) with no second sweep.
  *
  * ── Booking is skipped (timing does not depend on capacity) ───────────────────────────────────────────────
@@ -66,7 +70,7 @@ import {
 	type LateCommitSummary,
 	type LiftTiming,
 } from './late-commit.js'
-import { entityName } from './naming.js'
+import { entityName, linkIdForTally } from './naming.js'
 import { applyVary, validateSweepSpec } from './sweep-clone.js'
 
 /**
@@ -80,6 +84,20 @@ export const DEADLINE_STEP_MULTIPLES: readonly number[] = [0.5, 1.0, 1.5, 2.0, 3
 
 /** The `DEADLINE_STEP_MULTIPLES` index whose step equals `deliveryBound` (the sub-floor named CSV setting). */
 const SUB_FLOOR_MULTIPLE_INDEX = DEADLINE_STEP_MULTIPLES.indexOf(1.0)
+
+/**
+ * The reference-latency `step` multiples, applied to each of the `{median, p95}` references (not to `max`, which
+ * keeps the {@link DEADLINE_STEP_MULTIPLES} grid). A deployment sets `step` from a *typical* delay it can observe
+ * (the median or p95 link latency), not the worst link — and the late rate then falls out of the tail beyond
+ * that typical value. Fixed order ⇒ the appended `bySetting` rows are byte-stable.
+ */
+export const REFERENCE_STEP_MULTIPLES: readonly number[] = [1, 1.5, 2, 3, 5, 10]
+
+/** The two observable references the {@link REFERENCE_STEP_MULTIPLES} grid is keyed to, in fixed order. */
+const REFERENCE_NAMES = ['median', 'p95'] as const
+
+/** Which observable per-link-latency reference a reference-grid setting is keyed to. */
+export type ReferenceName = (typeof REFERENCE_NAMES)[number]
 
 /**
  * One cell's convenience view of a single `step` setting's late rates, so the CSV can carry it as `object.key`
@@ -96,10 +114,31 @@ export interface NamedStepRates {
 }
 
 /**
+ * One row of {@link LateCommitRunMetrics.referenceGrid}: the late rates at a `step` keyed to a `{median, p95}`
+ * reference latency and one {@link REFERENCE_STEP_MULTIPLES} multiple. Darkness is reference-independent (it is
+ * in {@link LateCommitSummary.darkParticipantFraction}), so only the late rates ride here.
+ */
+export interface ReferenceGridRow {
+	/** Which observable per-link-latency reference `step` is keyed to. */
+	reference: ReferenceName
+	/** The reference latency (ms) itself (the cell's median or p95 per-link latency). */
+	referenceMs: number
+	/** The {@link REFERENCE_STEP_MULTIPLES} multiple: `step = multiple · referenceMs`. */
+	multiple: number
+	/** The absolute deadline spacing `step` (ms) for this row. */
+	step: number
+	/** Committed lifts with ≥1 late participant / committed lifts, at this `step`. */
+	lateLiftFraction: number
+	/** Late participants / total participants, at this `step`. */
+	lateParticipantFraction: number
+}
+
+/**
  * The late-commit metrics for one run: the full {@link LateCommitSummary} (nested, carried verbatim in the
- * JSON-lines artifact) plus a few flat scalars and two named-`step` convenience views the CSV flattens. The
- * CSV's generic flattener emits the top-level numbers and the one-level-deep `atFloor.*` / `subFloor.*`
- * objects; it skips the nested `bySetting` array (JSON-lines only), exactly as intended.
+ * JSON-lines artifact) plus a few flat scalars, two named-`step` convenience views and the reference latencies
+ * the CSV flattens. The CSV's generic flattener emits the top-level numbers and the one-level-deep `atFloor.*`
+ * / `subFloor.*` / `references.*` objects; it skips the nested `bySetting` and `referenceGrid` arrays (JSON-lines
+ * only), exactly as intended.
  */
 export interface LateCommitRunMetrics extends LateCommitSummary {
 	/** Queries drawn this run (the sampling base before discovery/commit shrinks it). */
@@ -108,7 +147,7 @@ export interface LateCommitRunMetrics extends LateCommitSummary {
 	meanDegree: number
 	/** Largest-connected-component fraction of the network (one per run). */
 	largestComponentFraction: number
-	/** The per-hop commit-push delivery bound (ms) — this cell's constant per-link latency. */
+	/** The per-hop commit-push delivery bound (ms) — the observed MAX per-link latency (=== `references.max`). */
 	deliveryBound: number
 	/** Lifts that found a route and attempted settlement (committed ∪ non-committed); the shrinking sample. */
 	attemptedLiftCount: number
@@ -116,6 +155,14 @@ export interface LateCommitRunMetrics extends LateCommitSummary {
 	atFloor: NamedStepRates
 	/** Late rates at the sub-floor `step = deliveryBound` (the strict same-tick boundary that fails). */
 	subFloor: NamedStepRates
+	/** The three reference latencies (ms) this cell's step grid is keyed to. `max` === `deliveryBound`. */
+	references: { max: number; median: number; p95: number }
+	/**
+	 * One row per (reference × {@link REFERENCE_STEP_MULTIPLES}) — the late rate when each hop's deadline
+	 * allowance is set from a *typical* delay ({@link REFERENCE_NAMES} order, multiples ascending). Dark is
+	 * reference-independent (in {@link LateCommitSummary.darkParticipantFraction}), so only late rates ride here.
+	 */
+	referenceGrid: ReferenceGridRow[]
 }
 
 /** One late-commit run's result: resolved sweep coordinates, the run seed, provenance labels, metrics, timings. */
@@ -171,16 +218,17 @@ async function runOne(scenario: SimScenario, coords: Record<string, number>, run
 	const network = cloneNetwork(materializeNetwork(scenario.network, runSeed))
 	const structural = structuralMetrics(network)
 	const conditionsSeed = (scenario.conditionsSeed ?? 0) + runSeed
-	const deliveryBound = cellDeliveryBound(network, scenario.conditions, conditionsSeed)
+	const references = cellReferences(network, scenario.conditions, conditionsSeed)
+	const grid = deadlineGrid(references)
 	const provenance = { ...networkSourceLabels(scenario.network, network), params: coords, seed: runSeed }
 	const queryCount = scenario.workload.queries
 
 	if (network.entityCount < 2) {
 		// Degenerate (no distinct payment pair ⇒ no query, no lift): an all-zero summary over no timings.
-		const metrics = buildMetrics(summarizeLateCommit([], deadlineGrid(deliveryBound).settings), {
+		const metrics = buildMetrics(summarizeLateCommit([], grid.settings), grid, {
 			queryCount: 0,
 			structural,
-			deliveryBound,
+			references,
 			attemptedLiftCount: 0,
 		})
 		return { ...provenance, metrics, timings: [] }
@@ -189,12 +237,11 @@ async function runOne(scenario: SimScenario, coords: Record<string, number>, run
 	const workloadRng = new SeededRandom(scenario.workload.seed + runSeed)
 	const queries = drawPaymentQueries(scenario.workload, network.entityCount, workloadRng)
 	const timings = await runLateCommitQueries(network, scenario, queries, runSeed)
-	const grid = deadlineGrid(deliveryBound)
 	const summary = summarizeLateCommit(timings, grid.settings)
-	const metrics = buildMetrics(summary, {
+	const metrics = buildMetrics(summary, grid, {
 		queryCount,
 		structural,
-		deliveryBound,
+		references,
 		attemptedLiftCount: timings.length,
 	})
 	return { ...provenance, metrics, timings }
@@ -243,28 +290,52 @@ function routeMemberKeysOf(sim: SimNetwork, route: readonly number[]): string[] 
 	return route.map((id) => sim.net.memberKey(entityName(id)))
 }
 
-/** The deadline-schedule grid for a `deliveryBound`, plus the `bySetting` indices of the two named CSV settings. */
+/** A reference-grid setting's placement: its `bySetting` index and the labels {@link buildMetrics} rides onto it. */
+interface ReferenceGridLayoutRow {
+	/** Index into `settings` / `bySetting` of this reference setting. */
+	index: number
+	reference: ReferenceName
+	referenceMs: number
+	multiple: number
+	step: number
+}
+
+/** The deadline-schedule grid for a cell, plus the `bySetting` indices of the named CSV settings and ref rows. */
 interface DeadlineGrid {
 	settings: LateCommitSetting[]
 	/** Index into `settings` / `bySetting` of the sub-floor setting `step = deliveryBound` (the boundary). */
 	subFloorIndex: number
 	/** Index into `settings` / `bySetting` of the strict formal floor `step = deliveryBound + 1`. */
 	atFloorIndex: number
+	/** The appended reference settings, {@link REFERENCE_NAMES} order then ascending multiple (fixed row order). */
+	referenceRows: ReferenceGridLayoutRow[]
 }
 
 /**
- * Build the deadline-schedule grid: {@link DEADLINE_STEP_MULTIPLES} `× deliveryBound` (all `grace = 0`), then
- * the strict formal floor `step = deliveryBound + 1` appended last. The multiples are halves of an integer
- * `deliveryBound`, so every `step` is exactly representable (byte-stable JSON). `deliveryBound = 0` (instant
- * delivery) collapses the multiples to `step = 0` — a degenerate the committed specs never use (all set a
- * positive constant latency), but guarded (no crash; every seat has delay 0 ⇒ never late).
+ * Build the deadline-schedule grid: {@link DEADLINE_STEP_MULTIPLES} `× deliveryBound` (= `references.max`, all
+ * `grace = 0`), then the strict formal floor `step = deliveryBound + 1`, then — appended last so the existing
+ * indices (`subFloorIndex` / `atFloorIndex`) stay byte-stable — {@link REFERENCE_STEP_MULTIPLES} `× {median,
+ * p95}` (median block first, multiples ascending). The `max` multiples are halves of an integer `deliveryBound`,
+ * so every `step` is exactly representable (byte-stable JSON). An all-zero reference set (`max = median = p95 =
+ * 0` — every link dropped; the degenerate cell the committed specs never use) collapses every `step` to 0, but
+ * is guarded (no crash, no NaN; every seat has delay 0 ⇒ never late).
  */
-function deadlineGrid(deliveryBound: number): DeadlineGrid {
+function deadlineGrid(references: CellReferences): DeadlineGrid {
+	const deliveryBound = references.max
 	const settings: LateCommitSetting[] = DEADLINE_STEP_MULTIPLES.map((multiple) => ({ step: multiple * deliveryBound, grace: 0 }))
 	const subFloorIndex = SUB_FLOOR_MULTIPLE_INDEX
 	settings.push({ step: deliveryBound + 1, grace: 0 })
 	const atFloorIndex = settings.length - 1
-	return { settings, subFloorIndex, atFloorIndex }
+	const referenceRows: ReferenceGridLayoutRow[] = []
+	for (const reference of REFERENCE_NAMES) {
+		const referenceMs = references[reference]
+		for (const multiple of REFERENCE_STEP_MULTIPLES) {
+			const step = multiple * referenceMs
+			settings.push({ step, grace: 0 })
+			referenceRows.push({ index: settings.length - 1, reference, referenceMs, multiple, step })
+		}
+	}
+	return { settings, subFloorIndex, atFloorIndex, referenceRows }
 }
 
 /** The {@link NamedStepRates} for one `bySetting` row index (0s when the index is out of range / no lifts). */
@@ -276,50 +347,107 @@ function namedRatesAt(summary: LateCommitSummary, index: number): NamedStepRates
 	return { step: row.setting.step, lateLiftFraction: row.lateLiftFraction, lateParticipantFraction: row.lateParticipantFraction }
 }
 
-/** Assemble the run's {@link LateCommitRunMetrics} from the summary plus the per-run scalars. */
+/** Assemble the run's {@link LateCommitRunMetrics} from the summary, the deadline grid and the per-run scalars. */
 function buildMetrics(
 	summary: LateCommitSummary,
-	extra: { queryCount: number; structural: StructuralMetrics; deliveryBound: number; attemptedLiftCount: number },
+	grid: DeadlineGrid,
+	extra: { queryCount: number; structural: StructuralMetrics; references: CellReferences; attemptedLiftCount: number },
 ): LateCommitRunMetrics {
-	const grid = deadlineGrid(extra.deliveryBound)
+	const { references } = extra
 	return {
 		...summary,
 		queryCount: extra.queryCount,
 		meanDegree: extra.structural.meanDegree,
 		largestComponentFraction: extra.structural.largestComponentFraction,
-		deliveryBound: extra.deliveryBound,
+		deliveryBound: references.max,
 		attemptedLiftCount: extra.attemptedLiftCount,
 		atFloor: namedRatesAt(summary, grid.atFloorIndex),
 		subFloor: namedRatesAt(summary, grid.subFloorIndex),
+		references: { max: references.max, median: references.median, p95: references.p95 },
+		referenceGrid: grid.referenceRows.map((row) => {
+			const bySettingRow = summary.bySetting[row.index]
+			return {
+				reference: row.reference,
+				referenceMs: row.referenceMs,
+				multiple: row.multiple,
+				step: row.step,
+				lateLiftFraction: bySettingRow?.lateLiftFraction ?? 0,
+				lateParticipantFraction: bySettingRow?.lateParticipantFraction ?? 0,
+			}
+		}),
+	}
+}
+
+/** The three reference latencies (ms) a cell's deadline grid is keyed to: observed `max` / `median` / `p95`. */
+interface CellReferences {
+	/** The observed worst (maximum) per-link latency (ms) — the classic `deliveryBound`. */
+	max: number
+	/** The 50th-percentile per-link latency (ms), nearest-rank over the delivering links. */
+	median: number
+	/** The 95th-percentile per-link latency (ms), nearest-rank over the delivering links. */
+	p95: number
+}
+
+/**
+ * This cell's reference latencies (ms) — the deadline grid is keyed to a *typical* observable delay, not the
+ * worst link. Compiles the cell's conditions **once** and computes `max` / `median` / `p95` by nearest-rank
+ * (see {@link percentileNearestRank}) over the **delivering-link population**:
+ *   - every link whose compiled `latencyMs` is defined (base-latency links AND late-node links carrying
+ *     `lateLatencyMs` — the heavy tail is in the population **by design**, so it lifts `p95`),
+ *   - plus any link with no condition entry, counted as latency `0` (it delivers instantly),
+ *   - **excluding** `drop: true` links (sleeping / dropped — they never deliver, so they have no observable
+ *     delay; counting them as "infinite" would break the percentile).
+ * In the committed spread specs there are no entry-less links, so in practice the population is the
+ * finite-`latencyMs` set; the `0` rule is for robustness. For a **constant** latency every link shares that
+ * value, so `max = median = p95 = value` and `max` equals the pre-reference `deliveryBound` (byte-identical).
+ * An **empty** population (every link dropped — the degenerate cell the committed specs never hit) yields `0`
+ * for every reference (guarded like the old `deliveryBound = 0` branch: every step collapses to 0, never NaN).
+ */
+function cellReferences(network: Network, conditions: ConditionsSpec | undefined, conditionsSeed: number): CellReferences {
+	const population = deliveringLinkLatencies(network, conditions, conditionsSeed)
+	return {
+		max: percentileNearestRank(population, 1),
+		median: percentileNearestRank(population, 0.5),
+		p95: percentileNearestRank(population, 0.95),
 	}
 }
 
 /**
- * This cell's `deliveryBound` (ms): the per-hop commit-push delivery bound. For the **constant** latency the
- * primary grid uses, it is exactly that value — the clean, exact case every committed spec takes.
- *
- * NOTE: a latency *distribution* makes `deliveryBound` ill-defined. The convention is **observed max per-link
- * latency** (never a silent average) — so for a non-constant distribution this compiles the cell's conditions
- * and takes the maximum `latencyMs` across links. No committed spec exercises this path (all use constant
- * latency); it is defensive. If a distribution-latency late-commit spec is ever added, state the convention in
- * its findings and re-check that the `step` grid still bounds the deepest seat's delay.
+ * The per-link latencies (ms) of the cell's **delivering** links: the finite-`latencyMs` links and the
+ * entry-less links (counted `0`); `drop: true` links (sleeping / dropped) are excluded, as they never deliver.
+ * Compiles the conditions once from the dedicated conditions seed (local and independent — it perturbs no run
+ * stream). See {@link cellReferences} for why each membership rule holds.
  */
-function cellDeliveryBound(network: Network, conditions: ConditionsSpec | undefined, conditionsSeed: number): number {
-	const latency = conditions?.latency
-	if (!latency) {
-		return 0 // instant delivery
-	}
-	if (latency.kind === 'constant') {
-		return Math.max(0, Math.round(latency.value))
-	}
+function deliveringLinkLatencies(network: Network, conditions: ConditionsSpec | undefined, conditionsSeed: number): number[] {
 	const compiled = compileConditions(network, conditions ?? {}, conditionsSeed)
-	let maxLatency = 0
-	for (const condition of Object.values(compiled.conditions)) {
-		if (condition.latencyMs !== undefined && condition.latencyMs > maxLatency) {
-			maxLatency = condition.latencyMs
+	const latencies: number[] = []
+	for (let i = 0; i < network.tallies.length; i++) {
+		const condition = compiled.conditions[linkIdForTally(i)]
+		if (condition === undefined) {
+			latencies.push(0) // no entry ⇒ instant, reliable delivery
+		} else if (condition.drop === true) {
+			continue // dropped / sleeping ⇒ never delivers ⇒ no observable delay (excluded)
+		} else {
+			latencies.push(condition.latencyMs ?? 0)
 		}
 	}
-	return maxLatency
+	return latencies
+}
+
+/**
+ * Nearest-rank percentile (no interpolation ⇒ integers in, integer out ⇒ byte-stable). Sorts `values` ascending
+ * and returns the value at `index = clamp(ceil(p · n) − 1, 0, n − 1)`. `p = 1` is the maximum, `p = 0.5` the
+ * median, `p = 0.95` the 95th percentile. An empty population returns `0`; with `n = 1` every `p` returns the
+ * one value (so `median = p95 = max`). Worked: `[10,20,30,40]` → median `sorted[ceil(2)−1]=20`,
+ * p95 `sorted[ceil(3.8)−1]=40`, max `40`. Exported for the runner's unit tests.
+ */
+export function percentileNearestRank(values: readonly number[], p: number): number {
+	if (values.length === 0) {
+		return 0
+	}
+	const sorted = [...values].sort((a, b) => a - b)
+	const index = Math.min(Math.max(Math.ceil(p * sorted.length) - 1, 0), sorted.length - 1)
+	return sorted[index]
 }
 
 /** Structural metrics (one per network): actual mean degree and largest-component fraction. */

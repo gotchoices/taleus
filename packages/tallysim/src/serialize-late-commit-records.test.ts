@@ -48,6 +48,13 @@ const metrics: LateCommitRunMetrics = {
 	// subFloor mirrors bySetting[0] (step = deliveryBound), atFloor mirrors bySetting[last] (step = deliveryBound + 1).
 	subFloor: { step: 100, lateLiftFraction: 6 / 8, lateParticipantFraction: 10 / 24 },
 	atFloor: { step: 101, lateLiftFraction: 0, lateParticipantFraction: 0 },
+	// The three reference latencies the step grid is keyed to (distinct so the CSV mapping is testable); max is
+	// deliveryBound. referenceGrid is an array (JSON-lines only), two rows (one per reference) to prove it round-trips.
+	references: { max: 100, median: 60, p95: 90 },
+	referenceGrid: [
+		{ reference: 'median', referenceMs: 60, multiple: 2, step: 120, lateLiftFraction: 4 / 8, lateParticipantFraction: 7 / 24 },
+		{ reference: 'p95', referenceMs: 90, multiple: 2, step: 180, lateLiftFraction: 2 / 8, lateParticipantFraction: 3 / 24 },
+	],
 }
 
 /** Two raw per-lift timings: one committed (with a dark seat at position 2) and one non-committed void. */
@@ -110,9 +117,11 @@ describe('JSON-lines', () => {
 	it('round-trips a finite record exactly, including the raw timings list', () => {
 		const parsed = parseLateCommitJsonLine(lateCommitRecordToJsonLine(record))
 		expect(parsed).toEqual(record)
-		// The whole nested metrics (bySetting) AND the raw timings ride on the line and come back untouched.
+		// The whole nested metrics (bySetting), the referenceGrid AND the raw timings ride on the line untouched.
 		expect(parsed.timings).toEqual(timings)
 		expect(parsed.metrics.bySetting).toHaveLength(2)
+		expect(parsed.metrics.referenceGrid).toEqual(metrics.referenceGrid)
+		expect(parsed.metrics.references).toEqual({ max: 100, median: 60, p95: 90 })
 	})
 
 	it('joins records newline-separated with no trailing newline', () => {
@@ -172,18 +181,24 @@ describe('CSV summary', () => {
 			expect(header).toContain(`subFloor.${suffix}`)
 			expect(header).toContain(`atFloor.${suffix}`)
 		}
+		// The three reference latencies are one-level-deep numeric objects, so they flatten to scalar columns.
+		for (const suffix of ['max', 'median', 'p95']) {
+			expect(header).toContain(`references.${suffix}`)
+		}
 		// Canonical order: the dark scalars, then the sub-floor named rates (step = deliveryBound), then the
-		// formal-floor named rates (step = deliveryBound + 1) last.
+		// formal-floor named rates (step = deliveryBound + 1), then the reference latencies last.
 		expect(header.indexOf('darkLiftFraction')).toBeLessThan(header.indexOf('subFloor.step'))
 		expect(header.indexOf('subFloor.lateParticipantFraction')).toBeLessThan(header.indexOf('atFloor.step'))
+		expect(header.indexOf('atFloor.lateParticipantFraction')).toBeLessThan(header.indexOf('references.max'))
 	})
 
-	it('does NOT expand the nested bySetting grid or the raw timings into columns', () => {
+	it('does NOT expand the nested bySetting / referenceGrid grids or the raw timings into columns', () => {
 		const { header } = parseCsv(lateCommitRecordsToCsv([record]))
-		// The flattener descends exactly one level and skips arrays, so neither the per-setting deadline grid nor
-		// the per-lift timings leak into the CSV — they are JSON-lines-only. No column should mention either.
+		// The flattener descends exactly one level and skips arrays, so neither the per-setting deadline grid, the
+		// reference late-rate grid, nor the per-lift timings leak into the CSV — all three are JSON-lines-only.
 		for (const column of header) {
 			expect(column.startsWith('bySetting')).toBe(false)
+			expect(column.startsWith('referenceGrid')).toBe(false)
 			expect(column.startsWith('timings')).toBe(false)
 		}
 	})
@@ -196,6 +211,9 @@ describe('CSV summary', () => {
 		expect(rows[0]['darkParticipantFraction']).toBe(String(3 / 24))
 		expect(rows[0]['subFloor.lateLiftFraction']).toBe(String(6 / 8))
 		expect(rows[0]['atFloor.lateParticipantFraction']).toBe('0')
+		expect(rows[0]['references.max']).toBe('100')
+		expect(rows[0]['references.median']).toBe('60')
+		expect(rows[0]['references.p95']).toBe('90')
 	})
 
 	it('writes an empty cell for a non-finite metric', () => {

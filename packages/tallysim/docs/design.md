@@ -1977,13 +1977,18 @@ sweep and drops the real entity's finalize cost), and **circular routes are refu
 the origin sits at both ends; linear routes only). Per lift it inverts `result.route` to the positional member
 keys (index === position, `route[0]` = the deciding self-voting originator) and calls `analyzeLiftTiming`; at run
 end `summarizeLateCommit` classifies over a **deadline grid** of `step` = `{0.5, 1, 1.5, 2, 3} × deliveryBound`
-(all `grace = 0`) plus the strict formal floor `step = deliveryBound + 1`, where **`deliveryBound`** is the cell's
-per-hop commit-push bound (its constant per-link latency). The record carries the full nested `summary` plus flat
-run scalars and two named-`step` views — **`subFloor`** (`step = deliveryBound`, the strict same-tick boundary)
-and **`atFloor`** (`step = deliveryBound + 1`, the smallest integer `step` satisfying the formal `step >
-deliveryBound`) — and the raw per-lift `timings` for route-length / position slicing. (`NOTE`: a latency
-*distribution* makes `deliveryBound` ill-defined; the runner's convention is the observed **max** per-link
-latency, marked by a tripwire at `cellDeliveryBound` — no committed spec exercises it, all use constant latency.)
+(all `grace = 0`) plus the strict formal floor `step = deliveryBound + 1`. The `step` grid is keyed to a
+**reference latency** — the `max` / `median` / `p95` per-link latency across the cell's *delivering* links
+(nearest-rank, `drop`/sleeping links excluded, late-node links included; see `cellReferences`). **`deliveryBound`**
+is the `max` view, kept for comparison; for a **constant** per-link latency all three references coincide, so that
+view is byte-identical to the pre-reference runner. On top of the `max` grid the runner appends
+`REFERENCE_STEP_MULTIPLES = {1, 1.5, 2, 3, 5, 10} × {median, p95}` (the reference grid, surfaced as
+`metrics.referenceGrid`) so a deployment's typical-delay-keyed late rate is read off directly. The record carries
+the full nested `summary`, flat run scalars, the `references` latencies, two named-`step` views — **`subFloor`**
+(`step = deliveryBound`, the strict same-tick boundary) and **`atFloor`** (`step = deliveryBound + 1`, the
+smallest integer `step` satisfying the formal `step > deliveryBound`) — and the raw per-lift `timings` for
+route-length / position slicing. Per-link latency is drawn **once** per cell (per-message jitter is future work —
+backlog `feat-tallysim-late-commit-per-message-jitter`).
 
 The capability gate decides the entity per spec: latency / drop / sleeping are `network-conditions` (fast entity);
 the dark-party sweep's `consensus.nonRelayerFraction` is a `bad-actors` knob the fast entity refuses, so those
@@ -2011,6 +2016,16 @@ specs set `entity: "real"`.
   (≈ 0.18 → ≈ 0.11 at 20 %) and `atFloor` late becomes **non-zero** (up to ≈ 0.11 of participants) — the pulled
   commits arrive, just late. That is the design trade-off in delivery terms: a contact point swaps a permanent
   shortfall (dark) for a recoverable-but-late one.
+- **On a network with a *spread* of link speeds, the late rate depends on which observable the deadline is keyed
+  to** (the `latency-uniform` / `latency-lognormal` / `latency-latenode` and combined `tail-*` specs). Keyed to
+  the **median**, a payment is late on ≈ ⅓ of its waiting participants at `step = median` (roughly independent of
+  spread width), and a median-keyed step is **blind to a heavy tail** (a lognormal `sigma = 1` keeps ≈ 0.02 late
+  even at `median ×10`; a 10 % slow-node tail keeps ≈ 0.2–0.3 at every median multiple, and at 20 % the median is
+  seed-unstable). Keyed to the **p95**, the same spreads are late on ≈ 0.02–0.03 at `p95 ×1` and ~0 by `×1.5`. A
+  post-commit fault adds a reference-independent cost: at `uniform(50,500)` with 20 % non-relayers, dark ≈ 0.20,
+  and `contactPoints` cuts dark to ≈ 0.12 while adding a **pull-detour late floor** (≈ 0.04–0.12) that persists at
+  every step multiple (set by the detour length, not per-hop latency). Full tables in `findings.md` § *A network
+  with a slow tail*.
 
 These rates are **rule-independent** — read from message-delivery timing, not from any settlement rule — so the
 formal settlement studies can cite them whatever rule they assume.

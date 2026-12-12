@@ -1,0 +1,7 @@
+generator,capacity,conditions.latency.sigma,seed,queryCount,meanDegree,largestComponentFraction,deliveryBound,attemptedLiftCount,committedLiftCount,totalParticipants,darkParticipantFraction,darkLiftFraction,subFloor.step,subFloor.lateLiftFraction,subFloor.lateParticipantFraction,atFloor.step,atFloor.lateLiftFraction,atFloor.lateParticipantFraction,references.max,references.median,references.p95
+scale-free,unlimited,0.25,1,50,5.82,1,202,50,50,169,0,0,202,0,0,203,0,0,202,102,153
+scale-free,unlimited,0.25,2,50,5.82,1,241,50,50,181,0,0,241,0,0,242,0,0,241,100,140
+scale-free,unlimited,0.5,1,50,5.82,1,408,50,50,169,0,0,408,0,0,409,0,0,408,104,235
+scale-free,unlimited,0.5,2,50,5.82,1,581,50,50,181,0,0,581,0,0,582,0,0,581,100,195
+scale-free,unlimited,1,1,50,5.82,1,1664,50,50,169,0,0,1664,0,0,1665,0,0,1664,108,550
+scale-free,unlimited,1,2,50,5.82,1,3372,50,50,181,0,0,3372,0.02,0.0055248618784530384,3373,0,0,3372,100,382

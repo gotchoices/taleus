@@ -155,3 +155,162 @@ question; this experiment supplies the rates.
   participants at the formal floor. Dark/late risk rises with route length (≈ 0.27 dark at length 4 vs 0 at length
   2). At the sub-floor (`step = deliveryBound`) every waiting seat is late on a clean network — the strict
   same-tick boundary is not a viable deadline spacing.
+
+---
+
+# A network with a slow tail: keying the deadline to a *typical* delay (§13.71)
+
+Sections 1–4 keyed every deadline to a **constant** per-link latency, so `deliveryBound` (the observed max per-link
+latency) *was* the one link speed and every seat's delay was exactly `position · deliveryBound`. A real network
+has a **spread** of link speeds with a slow tail, and nobody knows the maximum in advance. A deployment must set
+the per-hop deadline allowance `step` from what it can *observe* — a **typical** delay — and the late rate then
+falls out of the tail beyond that typical value. This section measures that rate. Still **delivery timing only,
+rule-independent** (read from *when* the decider committed and *when* each seat received it). Still the same
+ground rule as §1–4: **measure, do not decide — no recommended `step`.**
+
+**The reference latencies.** Each cell now reports three *observable* per-link latencies, computed by nearest-rank
+over the links that deliver (`drop`/sleeping links excluded; the heavy-tail late-node links are **in** the
+population by design): **`median`** (50th percentile), **`p95`** (95th percentile) and **`max`** (= the old
+`deliveryBound`). The deadline grid is keyed to each of `median` / `p95` across the multiples `step / reference ∈
+{1, 1.5, 2, 3, 5, 10}` (the `max` grid of §1–4 is unchanged and still reported). A seat is late under `step =
+multiple · reference` when its realised cumulative delay (the sum of the *actual* per-link latencies from the
+decider to that seat) `≥ multiple · reference · position`. Position is 0 at the deciding payee, rising +1 per
+tally **toward the payer**; the decider (position 0) is never late.
+
+**Per-link, drawn once.** Each link's latency is drawn once per cell and held fixed for the whole run; the spread
+is **between** links, not **within** a link over time. **Per-message jitter — redrawing a link's delay on every
+delivery — is future work** (backlog `feat-tallysim-late-commit-per-message-jitter`): it is not a small additive
+field (it needs the harness's per-delivery condition *function* and a dedicated jitter stream, and it muddies the
+base-vs-realised reference definition), so it is deliberately out of scope here.
+
+## 5. A widening uniform spread — `latency-uniform`
+
+Fast entity, no faults; each link draws `uniform(50, max)` ms; `max` swept `{100, 200, 500}` (min/max ratio ≈ 2,
+4, 10). Every query commits (`committed = 50`), nothing is dark. Late **participant** fraction, averaged over
+seeds:
+
+| `max` | median | p95 | late/part @ median ×{1, 1.5, 2} | late/part @ p95 ×{1, 1.5} |
+|---|---|---|---|---|
+| 100 | 76  | 98  | 0.36 / 0.00 / 0.00 | 0.03 / 0.00 |
+| 200 | 126 | 193 | 0.34 / 0.02 / 0.00 | 0.02 / 0.00 |
+| 500 | 278 | 477 | 0.33 / 0.08 / 0.00 | 0.02 / 0.00 |
+
+- **Keying to the median leaves ≈ ⅓ of participants late at `×1`** — and that ≈ 0.33–0.36 is roughly *invariant*
+  to how wide the spread is, because a seat's cumulative delay (a sum of `position` independent draws) concentrates
+  near `position · mean ≈ position · median`, so about half the *waiting* seats land above the median-keyed
+  deadline. The **width** of the spread shows up one notch higher: at `median ×1.5` the residual grows `0.00 → 0.02
+  → 0.08` as the ratio widens to 10×. By `median ×2` it is 0 at every width.
+- **Keying to p95 nearly erases it even at `×1`** (≈ 0.02–0.03 late/part), and to 0 by `×1.5` — p95 already sits
+  near the top of a bounded uniform, so one p95's allowance per hop covers almost every realised hop.
+
+Committed route lengths (uniform `max = 500`, both seeds pooled): `len2:5 len3:48 len4:39 len5:8` — mostly 3–4, as
+on the clean anchor.
+
+## 6. A fixed median, a heavier tail — `latency-lognormal`
+
+Fast entity, no faults; each link draws `lognormal(mu = 4.60517, sigma)` ms, so the **median is pinned at ≈ 100**
+(`exp(mu)`) while `sigma` sweeps `{0.25, 0.5, 1.0}` — a heavier and heavier tail. Every query commits, nothing is
+dark. Late **participant** fraction, averaged over seeds:
+
+| `sigma` | median | p95 | max | late/part @ median ×{1, 1.5, 2, 3, 5, 10} | late/part @ p95 ×{1, 1.5} |
+|---|---|---|---|---|---|
+| 0.25 | 101 | 147 | 222  | 0.37 / 0.02 / 0.00 / 0.00 / 0.00 / 0.00 | 0.02 / 0.00 |
+| 0.5  | 102 | 215 | 495  | 0.39 / 0.11 / 0.02 / 0.00 / 0.00 / 0.00 | 0.02 / 0.00 |
+| 1.0  | 104 | 466 | 2518 | 0.40 / 0.28 / 0.17 / 0.08 / 0.04 / 0.02 | 0.03 / 0.02 |
+
+This is the clearest statement of the reference question. The **median is ≈ 100 at every `sigma`**, so a
+median-keyed deadline is *blind to the tail*: at `sigma = 1` it still leaves ≈ 0.28 late/part at `×1.5` and ≈ 0.02
+even at `×10` — a median-keyed `step`, however generous the multiple, never covers a long enough tail, because the
+tail's realised delays have no finite ratio to the median. A **p95-keyed** deadline *tracks* the tail: ≤ 0.034
+late/part at `×1` and ~0 by `×1.5` at every `sigma`. (`max` is wildly unstable — 222 → 2518 — which is exactly
+why a deployment cannot key to it.)
+
+## 7. A slow-node tail — `latency-latenode`
+
+Fast entity (a late node is a `network-conditions` knob, not a bad actor); base link latency constant 100 ms, a
+`lateFraction` of **nodes** made slow so both their incident links carry 1000 ms (a 10× tail); `lateFraction` swept
+`{0, 0.1, 0.2}`. Every query commits, nothing is dark. Per seed (the median straddles a boundary — see below):
+
+| `lateFraction` | median (s1 / s2) | p95 | late/part @ median ×2 (s1 / s2) | late/part @ p95 ×1 (s1 / s2) |
+|---|---|---|---|---|
+| 0.0 | 100 / 100   | 100  | 0.00 / 0.00 | 0.70 / 0.72 |
+| 0.1 | 100 / 100   | 1000 | 0.30 / 0.20 | 0.17 / 0.07 |
+| 0.2 | 1000 / 100  | 1000 | 0.00 / 0.29 | 0.33 / 0.11 |
+
+- At `lateFraction = 0` the three references coincide at 100 (the constant anchor): `median ×1` = `p95 ×1` =
+  0.70–0.72 late/part (the same strict same-tick boundary as §1), `×2` = 0.
+- At `lateFraction = 0.1` the tail is < half the links, so the **median stays at 100** while **p95 jumps to 1000**.
+  A median-keyed step can never cover the slow-node seats — ≈ 0.20–0.30 late/part *persists at `median ×2`* (and at
+  every higher multiple). A p95-keyed step (1000 ms of allowance per hop) covers them: ≈ 0.07–0.17 at `×1`, 0 by
+  `×1.5`.
+- At `lateFraction = 0.2` the slow links straddle the 50 % mark, so **the median itself becomes seed-unstable** —
+  1000 ms at seed 1, 100 ms at seed 2 — and a median-keyed deadline swings wildly with it. This is the sharpest
+  argument in the whole section for reading a heavy-tailed network at **p95, not the median**: a percentile below
+  the tail's mass is not just lossy, it is unstable.
+
+Dark is 0 at every route length here (no fault); late concentrates away from position 0, e.g. at `lateFraction =
+0.2`, `median ×1` late-by-position (both seeds pooled, `late/total`): `pos0 0/100, pos1 79/100, pos2 72/95, pos3
+30/47, pos4 6/8` — the decider never late, lateness among the waiting seats toward the payer.
+
+## 8. The combined cells — does the tail stack with a fault? `tail-nonrelayer` / `tail-contact`
+
+Real entity (`nonRelayerFraction` is a bad-actor knob the fast entity refuses); the **common heavy spread**
+`uniform(50, 500)` (identical references to §5's `max = 500` cell — `median` 262–294, `p95` 475–479 — so this reads
+apples-to-apples against it); `nonRelayerFraction = 0.2`; one cell, two seeds; without then with contact points.
+All lifts commit (`committed = 50`).
+
+| spec | dark/part (s1 / s2) | dark/lift (s1 / s2) | late/part @ median ×1 (s1 / s2) | late/part @ p95 ×1 (s1 / s2) | late floor @ ×2…×10 |
+|---|---|---|---|---|---|
+| `tail-nonrelayer` | 0.20 / 0.22 | 0.32 / 0.36 | 0.23 / 0.19 | 0.01 / 0.02 | → 0 (vanishes) |
+| `tail-contact`    | 0.12 / 0.12 | 0.16 / 0.18 | 0.30 / 0.33 | 0.05 / 0.15 | ≈ 0.04 / 0.12 (persists) |
+
+Dark-seat fraction by route length (both seeds pooled):
+
+| route length | `tail-nonrelayer` dark | `tail-contact` dark |
+|---|---|---|
+| 2 | 0.00 | 0.00 |
+| 3 | 0.09 | 0.08 |
+| 4 | 0.29 | 0.17 |
+| 5 | 0.38 | 0.10 |
+
+**The tail and the fault act on *different* seats, so they add rather than overlap.** On `tail-nonrelayer`, the
+dark seats are those downstream of (toward the payer from) an interior non-relayer — concentrated in longer routes,
+exactly as on the constant-latency §3 — while the late seats are those the commit *did* reach, late purely from
+the latency tail. Keyed to p95 the tail late is ≈ 0.01–0.02 and the dark is ≈ 0.20; the two sit side by side on the
+route, not on top of each other.
+
+**Contact points convert dark into a late *floor* that the spread cannot wash out.** Turning on `contactPoints`
+halves dark (≈ 0.20 → ≈ 0.12) and, unlike the pure-tail lateness of §5–7 (which vanishes by `×1.5`–`×2`), the
+converted seats re-appear as a late rate that **does not fall with the step multiple**: ≈ 0.04 (seed 1) / 0.12
+(seed 2) late/part at *every* multiple from `×2` to `×10`, at both references. A pull travels extra hops to reach
+its contact point, so its arrival is late by an amount set by the *detour length*, not by one hop's latency — no
+per-hop allowance, however large, covers a multi-hop detour. The pull-detour lateness concentrates at the deeper
+positions toward the payer (`tail-contact`, `p95 ×1` late-by-position pooled: `pos1 6/100, pos2 12/95, pos3 14/47,
+pos4 3/8`). This is the design trade-off of §4 restated on a spread network: **a contact point swaps a permanent
+shortfall (dark) for a recoverable-but-late one (late) — and that lateness is a floor independent of the deadline
+spacing, stacking on top of whatever the latency tail already costs.**
+
+## For the formal settlement studies (§13.71)
+
+Delivery timing only, rule-independent. On a network with a slow tail, the late rate a settlement rule's costs
+multiply against depends entirely on **which observable the deadline `step` is keyed to**:
+
+- **Keyed to the median per-link latency**, a payment on a *spread* network is late on ≈ ⅓ of its waiting
+  participants at `step = median` (`median ×1`), roughly regardless of spread width (uniform 50→100/200/500:
+  0.36 / 0.34 / 0.33 late/part; lognormal median ≈ 100: 0.37–0.40). Widening the spread pushes the residual up one
+  multiple (uniform `median ×1.5`: 0.00 / 0.02 / 0.08). A median-keyed step is **blind to a heavy tail**: a
+  lognormal `sigma = 1` (p95 ≈ 466, max ≈ 2518) keeps ≈ 0.02 late/part even at `median ×10`, and a 10 %
+  slow-node tail keeps ≈ 0.20–0.30 at every median multiple.
+- **Keyed to the 95th-percentile**, the same spreads are late on only ≈ 0.02–0.03 of participants at `p95 ×1`,
+  reaching 0 by `p95 ×1.5` for the uniform and lognormal spreads; the slow-node tail is ≈ 0.07–0.33 at `p95 ×1` and
+  0 by `p95 ×1.5`. Where the median straddles the tail's mass (20 % slow nodes) the median reference is itself
+  seed-unstable (100 vs 1000 ms), while p95 is not.
+- **A fault on top of the spread adds a reference-independent cost.** At `uniform(50, 500)` with 20 % interior
+  non-relayers, dark participants are ≈ 0.20 (unchanged by any `step`); contact points cut dark to ≈ 0.12 but add
+  a **pull-detour late floor** of ≈ 0.04–0.12 participants that **persists at every step multiple** (it is set by
+  the detour length, not the per-hop latency), stacking on the tail's own lateness.
+
+These are the rates the formal candidates' per-event costs (a short, an overlift, a failed sale, a stall, a roll
+call) multiply against on a network with a slow tail. **No `step` or reference is recommended here** — the choice
+is a settlement-rule question, and this experiment supplies only the delivery-timing numbers each choice would
+incur.

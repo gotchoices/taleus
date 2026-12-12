@@ -1,0 +1,16 @@
+{
+	"_note": "Late-commit-rate LATENCY-LOGNORMAL sweep (a heavy-tailed spread of link speeds): scale-free edgesPerNode=3 (mean degree ~6), UNLIMITED capacity, 50 queries, N=100, depth D=6, FAST entity, self-voting originator, NO drops / sleeping / bad actors. Each link draws its latency from a LOGNORMAL distribution conditions.latency = {mu:4.60517, sigma:S}. Fixed mu => fixed median = exp(mu) ~= 100 ms (latencies round to integers, so median ~= 100). Sweeps conditions.latency.sigma over {0.25, 0.5, 1.0}: larger sigma is a HEAVIER tail (the median stays ~100 but p95 and max climb steeply). The deadline-step grid is keyed to a REFERENCE latency a deployment could observe - the median and 95th-percentile per-link latency (nearest-rank over delivering links) - not the slowest link. Question: as the tail gets heavier (sigma 0.25 -> 1.0) while the median holds at ~100, how does the late rate (per lift, per participant) grow when step is set from the median vs from p95, across the reference-step multiples {1, 1.5, 2, 3, 5, 10}? MEASURE, do not decide. Delivery timing only, rule-independent. Per-link latency drawn ONCE per cell (per-message jitter is future work, backlog feat-tallysim-late-commit-per-message-jitter). Byte-stability: lognormal uses Math.exp, bit-identical WITHIN Node (all verify.sh requires); the integer round absorbs drift (see packages/tallysim/src/distributions.ts NOTE). Keep the tail under the 600000ms code TTL (see ../README.md). See ../README.md, ../findings.md and packages/tallysim/docs/design.md.",
+	"base": {
+		"network": { "generator": "scale-free", "params": { "entityCount": 100, "edgesPerNode": 3 }, "capacity": { "kind": "unlimited" }, "seed": 1000 },
+		"workload": { "kind": "payment", "queries": 50, "amount": { "dist": "constant", "params": { "value": 10 } }, "depth": 6, "seed": 2000 },
+		"conditions": { "latency": { "kind": "lognormal", "mu": 4.60517, "sigma": 0.5 } },
+		"budget": { "initialBudgetMs": 10000, "perHopBudgetMs": 10000 },
+		"conditionsSeed": 3000,
+		"consensus": { "voterNomination": "self" },
+		"consensusSeed": 4000
+	},
+	"vary": [
+		{ "path": "conditions.latency.sigma", "values": [0.25, 0.5, 1.0] }
+	],
+	"seeds": [1, 2]
+}

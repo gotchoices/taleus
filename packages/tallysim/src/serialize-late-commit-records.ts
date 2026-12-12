@@ -11,10 +11,12 @@
  *   slice by route length / position without re-running the sweep. `metricsRecordToJsonLine` stringifies the
  *   whole record, so `timings` rides along even though it is not part of the generic `MetricsRecord` shape.
  * - **CSV summary** — a convenience: the headline scalars (`committedLiftCount`, `darkParticipantFraction`,
- *   `darkLiftFraction`, plus run context) and the two named-`step` late rates (`subFloor.*` = the strict
- *   same-tick boundary `step = deliveryBound`; `atFloor.*` = the formal floor `step = deliveryBound + 1`),
- *   which the generic flattener emits as `object.key` columns. The nested `bySetting` array and the `timings`
- *   list are NOT in the CSV (the flattener descends one level and skips arrays) — read the JSON-lines for those.
+ *   `darkLiftFraction`, plus run context), the two named-`step` late rates (`subFloor.*` = the strict same-tick
+ *   boundary `step = deliveryBound`; `atFloor.*` = the formal floor `step = deliveryBound + 1`) and the three
+ *   reference latencies (`references.max` = `deliveryBound`, `references.median`, `references.p95` — the typical
+ *   delays the reference `step` grid is keyed to), which the generic flattener emits as `object.key` columns.
+ *   The nested `bySetting` array, the `referenceGrid` array and the per-lift `timings` list are NOT in the CSV
+ *   (the flattener descends one level and skips arrays) — read the JSON-lines for those.
  *
  * Non-finite numbers serialise as JSON `null` / an empty CSV cell (the package `Infinity ↔ null` convention);
  * finite records round-trip through JSON-lines exactly.
@@ -49,6 +51,11 @@ const LATE_COMMIT_METRIC_COLUMNS: readonly string[] = [
 	'atFloor.step',
 	'atFloor.lateLiftFraction',
 	'atFloor.lateParticipantFraction',
+	// The reference latencies the `step` grid is keyed to (nearest-rank per-link latency): max (=== deliveryBound),
+	// median and p95. The reference late-rate grid itself (referenceGrid) is an array → JSON-lines only, skipped here.
+	'references.max',
+	'references.median',
+	'references.p95',
 ]
 
 /** One {@link LateCommitRunRecord} as a single JSON line (no trailing newline); carries `metrics` + `timings`. */

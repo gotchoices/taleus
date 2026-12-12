@@ -16,7 +16,12 @@
 
 import { FORMAT_VERSION, type Network, type Tally } from '../model.js'
 import type { SimScenario, SimSweepSpec } from '../scenario.js'
-import { DEADLINE_STEP_MULTIPLES, runLateCommitSweepToArray } from './late-commit-runner.js'
+import {
+	DEADLINE_STEP_MULTIPLES,
+	REFERENCE_STEP_MULTIPLES,
+	percentileNearestRank,
+	runLateCommitSweepToArray,
+} from './late-commit-runner.js'
 import { registerRealEntity } from './register-real.js'
 
 /** A line `0 - 1 - … - (n-1)`, one tally per consecutive pair, with finite symmetric credit limits. */
@@ -71,8 +76,9 @@ describe('runLateCommitSweep — the clean latency anchor pins position directio
 		expect(m.atFloor.step).toBe(LATENCY + 1)
 		expect(m.atFloor.lateLiftFraction).toBe(0)
 		expect(m.atFloor.lateParticipantFraction).toBe(0)
-		// The formal floor is the last bySetting row; every position's late count is 0.
-		const atFloorRow = m.bySetting[m.bySetting.length - 1]
+		// The formal floor is the bySetting row right after the DEADLINE_STEP_MULTIPLES block (the reference grid is
+		// appended AFTER it, so it is no longer the last row); every position's late count is 0.
+		const atFloorRow = m.bySetting[DEADLINE_STEP_MULTIPLES.length]
 		expect(atFloorRow.setting.step).toBe(LATENCY + 1)
 		for (const pos of atFloorRow.lateByPosition) {
 			expect(pos.late).toBe(0)
@@ -202,5 +208,104 @@ describe('runLateCommitSweep — real-entity dark parties (interior non-relayer 
 		// Darkness therefore drops sharply (though a residual can remain where even the pull path is cut), and the
 		// converted seats re-appear as lateness at/above the sub-floor. A strict reduction, not full elimination.
 		expect(withContact.darkParticipantFraction).toBeLessThan(withoutContact.darkParticipantFraction)
+	})
+})
+
+describe('percentileNearestRank (the reference-latency percentile helper)', () => {
+	it('is nearest-rank with no interpolation (the worked example)', () => {
+		const values = [10, 20, 30, 40]
+		expect(percentileNearestRank(values, 0.5)).toBe(20) // ceil(2)-1 = 1 → sorted[1]
+		expect(percentileNearestRank(values, 0.95)).toBe(40) // ceil(3.8)-1 = 3 → sorted[3]
+		expect(percentileNearestRank(values, 1)).toBe(40) // p = 1 is the maximum
+	})
+
+	it('does NOT average the middle two on an even population (nearest-rank, not linear)', () => {
+		expect(percentileNearestRank([10, 20, 30, 40], 0.5)).toBe(20) // not 25
+	})
+
+	it('handles an odd population', () => {
+		expect(percentileNearestRank([5, 15, 25], 0.5)).toBe(15) // ceil(1.5)-1 = 1 → sorted[1]
+		expect(percentileNearestRank([5, 15, 25], 0.95)).toBe(25)
+	})
+
+	it('sorts before selecting (input order does not matter)', () => {
+		expect(percentileNearestRank([40, 10, 30, 20], 0.5)).toBe(20)
+	})
+
+	it('returns the one value for every p when n = 1 (median = p95 = max)', () => {
+		expect(percentileNearestRank([42], 0.5)).toBe(42)
+		expect(percentileNearestRank([42], 0.95)).toBe(42)
+		expect(percentileNearestRank([42], 1)).toBe(42)
+	})
+
+	it('returns 0 for an empty population (guarded, never NaN)', () => {
+		expect(percentileNearestRank([], 0.5)).toBe(0)
+		expect(percentileNearestRank([], 0.95)).toBe(0)
+		expect(percentileNearestRank([], 1)).toBe(0)
+	})
+})
+
+describe('runLateCommitSweep — reference latencies and the reference deadline grid', () => {
+	const constantBase: SimScenario = {
+		network: { materialized: line(6) },
+		workload: { kind: 'payment', queries: 12, amount: { dist: 'constant', params: { value: 5 } }, depth: 6, seed: 200 },
+		conditions: { latency: { kind: 'constant', value: LATENCY } },
+		conditionsSeed: 0,
+		consensus: { voterNomination: 'self' },
+		consensusSeed: 0,
+	}
+
+	it('a constant latency makes all three references coincide at that value (max === deliveryBound)', async () => {
+		const m = (await runLateCommitSweepToArray(specFor(constantBase, 1)))[0].metrics
+		expect(m.references).toEqual({ max: LATENCY, median: LATENCY, p95: LATENCY })
+		expect(m.references.max).toBe(m.deliveryBound) // max view IS the classic deliveryBound
+	})
+
+	it('builds one referenceGrid row per (reference × multiple), step = multiple · referenceMs', async () => {
+		const m = (await runLateCommitSweepToArray(specFor(constantBase, 1)))[0].metrics
+		// Two references (median, p95) × the multiples, median block first, multiples ascending.
+		expect(m.referenceGrid).toHaveLength(2 * REFERENCE_STEP_MULTIPLES.length)
+		const medianRows = m.referenceGrid.filter((r) => r.reference === 'median')
+		const p95Rows = m.referenceGrid.filter((r) => r.reference === 'p95')
+		expect(medianRows.map((r) => r.multiple)).toEqual([...REFERENCE_STEP_MULTIPLES])
+		expect(p95Rows.map((r) => r.multiple)).toEqual([...REFERENCE_STEP_MULTIPLES])
+		// The median block comes first (fixed row order), then p95.
+		expect(m.referenceGrid.slice(0, REFERENCE_STEP_MULTIPLES.length).every((r) => r.reference === 'median')).toBe(true)
+		for (const row of m.referenceGrid) {
+			expect(row.step).toBe(row.multiple * row.referenceMs)
+			expect(row.referenceMs).toBe(LATENCY) // constant latency ⇒ every reference is the latency
+		}
+	})
+
+	it('a hand-built spread is late at multiple 1 (strict same-tick) and on-time at a larger multiple', async () => {
+		// On a clean constant-latency line, seat i's delay is exactly i·latency and the median reference is the
+		// latency. So at multiple 1 the deadline (i·latency) exactly meets the delay — strict `>=` ⇒ every waiting
+		// seat late; at multiple 1.5 the deadline (1.5·i·latency) strictly exceeds it ⇒ nobody late.
+		const m = (await runLateCommitSweepToArray(specFor(constantBase, 1)))[0].metrics
+		const atMultiple = (reference: 'median' | 'p95', multiple: number) =>
+			m.referenceGrid.find((r) => r.reference === reference && r.multiple === multiple)
+		expect(atMultiple('median', 1)?.lateLiftFraction).toBe(1) // every committed lift has a waiting seat → late
+		expect(atMultiple('median', 1.5)?.lateLiftFraction).toBe(0) // one-and-a-half hops of slack → nobody late
+		expect(atMultiple('p95', 1.5)?.lateLiftFraction).toBe(0)
+	})
+
+	it('a heavy-tail (late-node) spread pulls p95 above the median, with max at the late latency', async () => {
+		// A late node's incident links carry lateLatencyMs; the base links stay at the constant latency. With one
+		// late entity out of six on a line, at most two of five links are slow, so the median stays at the base
+		// latency while p95 (and max) ride up to the late latency — the heavy tail the reference grid exists to show.
+		const LATE = 1000
+		const spreadBase: SimScenario = {
+			network: { materialized: line(6) },
+			workload: { kind: 'payment', queries: 6, amount: { dist: 'constant', params: { value: 5 } }, depth: 6, seed: 200 },
+			conditions: { latency: { kind: 'constant', value: LATENCY }, lateFraction: 1 / 6, lateLatencyMs: LATE },
+			conditionsSeed: 0,
+			consensus: { voterNomination: 'self' },
+			consensusSeed: 0,
+		}
+		const m = (await runLateCommitSweepToArray(specFor(spreadBase, 1)))[0].metrics
+		expect(m.references.median).toBe(LATENCY) // ≤ 2 of 5 links slow ⇒ the median stays at the base latency
+		expect(m.references.p95).toBe(LATE) // the slow tail lifts p95 to the late latency
+		expect(m.references.max).toBe(LATE)
+		expect(m.references.p95).toBeGreaterThan(m.references.median)
 	})
 })

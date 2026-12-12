@@ -35,12 +35,31 @@ The two headline deadline settings each record carries flat (the full grid rides
   is a commit that took **more than one hop's worth of delivery** to arrive (a contact-point pull), and any
   shortfall here is **dark**.
 
+## The reference latency the deadline grid is keyed to
+
+The deadline spacing `step` is expressed as a multiple of a **reference latency** — a per-link delay a deployment
+could actually *observe* and set its deadlines from. Each record reports three, computed by **nearest-rank** over
+the cell's **delivering** links (`drop`/sleeping links excluded; late-node links carrying `lateLatencyMs` are
+**in** the population — they are the heavy tail the experiment wants to see):
+
+- **`max`** — the observed worst link, = the classic **`deliveryBound`** (the §1–4 `step` grid of
+  `DEADLINE_STEP_MULTIPLES × deliveryBound` + the floor `deliveryBound + 1` is unchanged, for comparison);
+- **`median`** — the 50th-percentile per-link latency;
+- **`p95`** — the 95th-percentile per-link latency.
+
+For a **constant** latency all three coincide, so the `max` views are byte-identical to before. The reference grid
+applies `REFERENCE_STEP_MULTIPLES = {1, 1.5, 2, 3, 5, 10}` to each of `{median, p95}` and rides on each record as
+`references` (the three latencies) and `referenceGrid` (one late-rate row per `reference × multiple`; darkness is
+reference-independent, so only the late rates ride there). Per-link latency is drawn **once** per cell (per-message
+jitter is future work — backlog `feat-tallysim-late-commit-per-message-jitter`).
+
 ## Specs (`specs/*.json`)
 
-Five committed late-commit-sweep specs over one **fixed mid-degree topology** — `scale-free` (Barabási–Albert),
+Ten committed late-commit-sweep specs over one **fixed mid-degree topology** — `scale-free` (Barabási–Albert),
 `edgesPerNode = 3` (mean degree ≈ 5.8), **unlimited** capacity, 50 queries, `N = 100`, depth `D = 6`, a generous
-discovery budget so route-finding never binds, `voterNomination: 'self'`, linear routes, seeds `[1, 2]` — each
-one-dimensional, isolating a single axis:
+discovery budget so route-finding never binds, `voterNomination: 'self'`, linear routes, seeds `[1, 2]`. The first
+five (the **constant-latency** anchor and faults) are each one-dimensional; the next three add a **spread** of link
+speeds (§13.71), and the last two combine the common heavy spread with a post-commit fault:
 
 | spec | entity | varies | what it isolates |
 |---|---|---|---|
@@ -49,6 +68,11 @@ one-dimensional, isolating a single axis:
 | `sleeping` | fast | `conditions.sleepingFraction ∈ {0,.1,.2}` | offline nodes → **route loss / voids**, not a late-commit mechanism |
 | `dark-party` | **real** | `consensus.nonRelayerFraction ∈ {0,.1,.2}` | interior non-relayers → **dark parties** (commit never forwarded past them) |
 | `dark-party-contact` | **real** | `consensus.nonRelayerFraction ∈ {0,.1,.2}`, `contactPoints: true` | contact points **convert dark → late** (a stranded seat pulls the record) |
+| `latency-uniform` | fast | `conditions.latency.max ∈ {100,200,500}` at `min=50` | **a widening uniform spread** — late rate vs `step/median` and `step/p95` as the ratio grows 2→10× |
+| `latency-lognormal` | fast | `conditions.latency.sigma ∈ {.25,.5,1}` at `mu=4.60517` | **a heavier tail at fixed median (≈ 100)** — a median-keyed step is blind to the tail; p95 tracks it |
+| `latency-latenode` | fast | `conditions.lateFraction ∈ {0,.1,.2}` (base 100 ms, `lateLatencyMs = 1000`) | **a 10× slow-node tail** — median pinned at ≈ 100 can't cover it; at 20 % the median is seed-unstable |
+| `tail-nonrelayer` | **real** | `consensus.nonRelayerFraction = 0.2`, `uniform(50,500)` | **spread + interior non-relayer** — does the tail's late stack with the fault's dark, or overlap? |
+| `tail-contact` | **real** | as above, `contactPoints: true` | **spread + non-relayer + recovery** — the pull-detour late *floor* that no step multiple washes out |
 
 **Why two entities.** `nonRelayerFraction` is a `bad-actors` knob. The **fast** entity does not declare the
 `bad-actors` capability, so the capability gate *refuses* a dark-party spec on it up front — the two dark-party
