@@ -495,6 +495,31 @@ SealNoHumanCrashSpecL ==
 SealsCompleteL ==
     <>[]((\A e \in TallyEdges : edge[e] = "commit") => SealedL)
 
+(* ----- 13.68 escalation-ladder study selections (each named only by the
+   *Ladder* cfgs of that ticket; no pre-existing cfg names any of these, so
+   every earlier config's state space is untouched — definitions only, the
+   13.603 byte-identity argument verbatim). ----- *)
+
+(* The master switch, ARMED (Local.tla default FALSE): the human rungs over
+   the seal — the single-signer repair roll call, the VoidNeedL-count
+   majority void, the per-tally bilateral void. *)
+LadderOnValue == TRUE
+
+(* The 3-party strict majority (2 of 3) — the carrier value. *)
+VoidNeed2Value == 2
+
+(* The boundary values: all-N (collapses toward the seal's all-N quorum)
+   and 1 (the strict-majority ASSUME must REJECT it at startup — the
+   rejection is the result). *)
+VoidNeedAllValue == 3
+VoidNeedOneValue == 1
+
+(* BOTH remaining HIGH keys stolen (the seal-void coexistence carrier,
+   with Byzantine <- ColludeValue): the thief votes void with both stolen
+   keys while B and C seal proof-backed via ByzSealProven — the VoidNeedL
+   double-signers the exclusivity bound counts. *)
+HighCompBothValue == {B, C}
+
 (* Pin the linear-route shape: two tally edges, closing link <<C, A>> is
    message-only. *)
 ASSUME TallyEdges = {{A, B}, {B, C}}

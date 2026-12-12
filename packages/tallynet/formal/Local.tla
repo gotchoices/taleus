@@ -1850,6 +1850,12 @@ SignSeal(n) ==
     /\ n \in Participants
     /\ n \notin seal
     /\ HoldsFullCommitProofL(n)
+    \* 13.68 one-signature discipline (Ladder-vacuous: byte-identical with
+    \* Ladder off): an honest participant whose HIGH key is on a void fact
+    \* never seals — seal and void are mutually repudiating attestations.
+    \* ByzSealProven gains NO such guard: byz/stolen double-signing is
+    \* exactly what the exclusivity bound (SealVoidExclusiveL) counts.
+    /\ (~Ladder \/ (n \notin vvoid /\ \A e \in TallyEdges : n \notin bvoid[e]))
     /\ seal' = seal \cup {n}
     /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, rheld,
                    rnet, msgs>>
@@ -1920,6 +1926,158 @@ DeliverSealL ==
                    rnet, msgs>>
     /\ UNCHANGED varsC /\ UNCHANGED varsH
     /\ UNCHANGED seal /\ UNCHANGED varsLadder
+
+(* ----- 13.68 ESCALATION-LADDER actions (all dead with Ladder = FALSE).
+   The honest void licences gate on repair # {} — the roll call convened —
+   read GOD'S-EYE (the 13.651 SignOverride stall-exists precedent: human
+   coordination is out-of-band).  The bilateral void shares the gate
+   DELIBERATELY: rungs 2 and 3 are both outcomes of the one roll call; a
+   two-party kill with no roll call anywhere is rung 4, the tally
+   contract, out of protocol (documented tradeoff — the per-tally remedy
+   is not a free-floating licence).  The byz actions carry NO such gate
+   (the ByzOverride precedent: no stall/liveness/honesty guard, per-face
+   dedup only). ----- *)
+
+(* THE ROLL-CALL PROPOSAL (rung 2's trigger): any ONE participant holding
+   an unsealed chit signs `repair` with its HIGH key — NO partner's
+   cooperation (the 13.651 refusal-lock fix: ProbeNoRefusalLockL showed
+   the two-signed stall left an honest party unable even to summon a
+   person).  The guard HoldsUnsealedChitL is node-local and
+   form-verifiable; a participant already holding the complete seal
+   cannot convene (nothing to repair).  Touches repair only. *)
+SignRepair(n) ==
+    /\ Ladder
+    /\ n \in Honest
+    /\ n \notin down
+    /\ HighKeyOK(n)
+    /\ n \in Participants
+    /\ n \notin repair
+    /\ HoldsUnsealedChitL(n)
+    /\ repair' = repair \cup {n}
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, rheld,
+                   rnet, msgs>>
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED <<vvoid, lvoid, lvheld, lvnet, bvoid>>
+
+(* THE VOTE-VOID FACE (rung 2's void arm): an honest live participant,
+   roll call convened, signs its HIGH-key vote-void — and the SAME step
+   re-checks the quorum, so the decision can never sit latent (the 13.651
+   latent-quorum hole is closed by construction at any size:
+   NoLatentVoidQuorumL).  ONE-SIGNATURE DISCIPLINE: n \notin seal — an
+   honest participant signs its seal OR a void fact, never both (the seal
+   attests "I hold the full commit proof"; a void repudiates it).  lvoid
+   is decided ONCE and monotone (the boolean absorbs later quorums). *)
+SignVoteVoid(n) ==
+    /\ Ladder
+    /\ n \in Honest
+    /\ n \notin down
+    /\ HighKeyOK(n)
+    /\ n \in Participants
+    /\ n \notin vvoid
+    /\ n \notin seal
+    /\ repair # {}
+    /\ vvoid' = vvoid \cup {n}
+    /\ lvoid' = (lvoid \/ VoidQuorumL(vvoid \cup {n}))
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, rheld,
+                   rnet, msgs>>
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED <<repair, lvheld, lvnet, bvoid>>
+
+(* THE BILATERAL-VOID HALF (rung 3): an honest live partner of e, roll
+   call convened, signs its HIGH-key half for THAT tally alone (the
+   13.651 two-signed stall shape re-purposed).  Both halves => that one
+   chit reads none (BilatVoidedL); a half suspends nothing
+   (HalfBilatVoidInertL).  Same one-signature discipline (n \notin seal).
+   No participant-role guard beyond n \in e: the licence is the tally
+   partnership itself. *)
+SignBilateralVoid(n) ==
+    /\ Ladder
+    /\ n \in Honest
+    /\ n \notin down
+    /\ HighKeyOK(n)
+    /\ n \notin seal
+    /\ repair # {}
+    /\ \E e \in TallyEdges :
+         /\ n \in e
+         /\ n \notin bvoid[e]
+         /\ bvoid' = [bvoid EXCEPT ![e] = @ \cup {n}]
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, rheld,
+                   rnet, msgs>>
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED <<repair, vvoid, lvoid, lvheld, lvnet>>
+
+(* THE STOLEN HIGH KEY on the ladder (the ByzOverride precedent,
+   verbatim): a party in HighCompromised signs ladder facts with NO
+   honesty, liveness, roll-call or seal guard — it may double-sign
+   (seal + void), at any time, roll call or none.  Per-face dedup only
+   (modelling economy: re-signing adds nothing).  An off-role vvoid
+   signature accumulates but never counts (VoidQuorumL's \cap
+   Participants — the OvrQuorumOnL discipline). *)
+ByzRepairSign(b) ==
+    /\ Ladder
+    /\ b \in HighCompromised
+    /\ b \notin repair
+    /\ repair' = repair \cup {b}
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, rheld,
+                   rnet, msgs>>
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED <<vvoid, lvoid, lvheld, lvnet, bvoid>>
+
+ByzVoidVote(b) ==
+    /\ Ladder
+    /\ b \in HighCompromised
+    /\ b \notin vvoid
+    /\ vvoid' = vvoid \cup {b}
+    /\ lvoid' = (lvoid \/ VoidQuorumL(vvoid \cup {b}))
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, rheld,
+                   rnet, msgs>>
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED <<repair, lvheld, lvnet, bvoid>>
+
+(* Restricted to the thief's OWN tallies (b \in e) — an off-role bilateral
+   half decides nothing (BilatVoidedL reads the two partners) and only
+   multiplies state (modelling economy, documented). *)
+ByzBilatVoid(b) ==
+    /\ Ladder
+    /\ b \in HighCompromised
+    /\ \E e \in TallyEdges :
+         /\ b \in e
+         /\ b \notin bvoid[e]
+         /\ bvoid' = [bvoid EXCEPT ![e] = @ \cup {b}]
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, rheld,
+                   rnet, msgs>>
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED <<repair, vvoid, lvoid, lvheld, lvnet>>
+
+(* Decided-void re-gossip, PushOverrideL's exact shape over lvnet/lvheld:
+   any holder of the DECIDED majority void offers it to a peer that lacks
+   it.  Only the decided fact travels (SeenVoidL — roll-call/half-sign
+   coordination is out-of-band human action, the conf precedent). *)
+PushVoidL(n) ==
+    /\ Ladder
+    /\ n \notin down
+    /\ SeenVoidL(n)
+    /\ \E m \in Peers(n) :
+        /\ ~SeenVoidL(m)
+        /\ m \notin lvnet
+        /\ lvnet' = lvnet \cup {m}
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, rheld,
+                   rnet, msgs>>
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED <<repair, vvoid, lvoid, lvheld, bvoid>>
+
+(* Decided-void delivery, DeliverOverrideL's shape: any in-flight message,
+   any order; a message to a down node waits forever. *)
+DeliverVoidL ==
+    /\ Ladder
+    /\ \E m \in lvnet :
+        /\ m \notin down
+        /\ lvheld' = [lvheld EXCEPT ![m] = TRUE]
+        /\ lvnet' = lvnet \ {m}
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rel, rheld,
+                   rnet, msgs>>
+    /\ UNCHANGED varsC /\ UNCHANGED varsH /\ UNCHANGED varsSe
+    /\ UNCHANGED <<repair, vvoid, lvoid, bvoid>>
 
 (* Every other inherited action pins rel, the L1 token layer AND the L2
    block varsC (the add-a-variable trap: one missing conjunct and TLC
@@ -2085,6 +2243,9 @@ LNext ==
            \/ SignStall(n) \/ SignOverride(n) \/ ByzOverride(n)
            \/ PushOverrideL(n) \/ OverrideReverseL(n)
            \/ SignSeal(n) \/ PushSealL(n)
+           \/ SignRepair(n) \/ SignVoteVoid(n) \/ SignBilateralVoid(n)
+           \/ ByzRepairSign(n) \/ ByzVoidVote(n) \/ ByzBilatVoid(n)
+           \/ PushVoidL(n)
     \/ SignConfirm
     \/ ByzBlindConfirm
     \/ Commit2L
@@ -2093,6 +2254,7 @@ LNext ==
     \/ DeliverConfL
     \/ DeliverOverrideL
     \/ DeliverSealL
+    \/ DeliverVoidL
     \/ DropL
     \/ TickL
 
@@ -2997,6 +3159,51 @@ FinalValueSL(e) ==
     \/ /\ ~recov[e] /\ ~ReverseCanFormL(e)
        /\ edge[e] = "commit" /\ ~HasReleaseL(e) /\ ~CarriedRelease
 
+(* ----- 13.68 escalation-ladder finality. ----- *)
+
+(* THE SEAL IS BLOCKED, STABLY: some participant is outside the seal and
+   can never enter it — it is down (crash is permanent), or it is a
+   non-byzantine node whose HIGH key is on a void fact (SignSeal's 13.68
+   one-signature guard refuses it forever — vvoid/bvoid are append-only —
+   and ByzSealProven needs b \in Byzantine).  The predicate is STABLE:
+   down/vvoid/bvoid only grow, and the blocked witness can never enter
+   seal, so ~SealedL is stable alongside it.  This is what lets a decided
+   void (or a bilateral void) be called FINAL below an incomplete seal —
+   without it a late-completing seal would outrank the void
+   (LadderRankValueL: sealed › majority-void). *)
+SealBlockedL ==
+    \E n \in Participants :
+        /\ n \notin seal
+        /\ \/ n \in down
+           \/ /\ n \notin Byzantine
+              /\ (n \in vvoid \/ \E e \in TallyEdges : n \in bvoid[e])
+
+(* FinalValueL's escalation-ladder form.  Stability of each arm
+   (hand-checked, and model-checked via FinalValueStableL):
+     - recov /\ ~SealBeatsProof: the proof is the top rank and recov is
+       monotone — none, forever (A21; inherited verbatim).
+     - sealed AND record-ratified: FinalValueSL's sealed arm VERBATIM —
+       the seal outranks BOTH voids (a complete seal past a majority void
+       carries >= VoidNeedL double-signers, SealVoidExclusiveL), so no
+       void conjunct is needed: the committed value stands.
+     - decided majority void below a STABLY blocked seal: final none on
+       every tally (lvoid is monotone; SealBlockedL keeps the seal — the
+       only fact that outranks the void — out forever; recov also reads
+       none, so a late proof changes nothing).
+     - bilateral void below a stably blocked seal: final none for THAT
+       tally, same argument per-tally.
+   NO arm covers an unsealed commit below an UNDECIDED ladder: the
+   HIGH-key voids are untimed people-action (the SignOverride liveness
+   stance), so while a void can still be signed and the seal can still
+   complete, nothing below a decided void / a complete seal / recov is
+   strictly final — the conservative stance, stated in the findings. *)
+FinalValueLadderL(e) ==
+    \/ recov[e] /\ ~SealBeatsProof
+    \/ /\ SealedL /\ RuleEffectL(e)
+       /\ (SealBeatsProof \/ ~ReverseCanFormL(e))
+    \/ lvoid /\ ~SealedL /\ SealBlockedL
+    \/ BilatVoidedL(e) /\ ~SealedL /\ SealBlockedL
+
 (* THE FINALITY PREDICATE (lift-rules.md § Finality): e's value is FINAL
    when no fact that outranks its current value can still legally be
    signed.  13.651: under HumanStall the rank is the stall-aware one and
@@ -3022,7 +3229,8 @@ FinalValueSL(e) ==
          released tally — only a reverse could change it, excluded above. *)
 FinalValueL(e) ==
     IF HumanStall THEN FinalValueHSL(e)
-    ELSE IF FormalSeal THEN FinalValueSL(e)
+    ELSE IF FormalSeal THEN
+        (IF Ladder THEN FinalValueLadderL(e) ELSE FinalValueSL(e))
     ELSE \/ recov[e]
          \/ /\ ~ReverseCanFormL(e)
             /\ \/ (edge[e] = "commit" /\ ~HasReleaseL(e) /\ ~CarriedRelease)
@@ -3621,13 +3829,7 @@ ProbeNoProofWinsSealL ==
 (* 13.68 escalation-ladder study statements — DEFINITIONS ONLY (no action or  *)
 (* constant below; the byte-identity comparator re-runs are the check).       *)
 (* Named only by the 13.68 *Ladder* study cfgs; no earlier cfg names any of   *)
-(* these.  NOTE (resume point): the ladder layer is SCAFFOLDING-ONLY so far — *)
-(* variables declared, initialized, pinned in every action, rank + predicates *)
-(* defined, but the ladder ACTIONS (SignRepair / SignVoteVoid /               *)
-(* SignBilateralVoid / Byz* / PushVoidL / DeliverVoidL), the finality branch  *)
-(* (FinalValueLadderL) and the remaining study statements are NOT yet built — *)
-(* see tickets/implement/13.68-tallynet-formal-ladder-actions.md.  With       *)
-(* Ladder = FALSE everywhere (no cfg arms it yet) the layer is inert.         *)
+(* these.                                                                      *)
 
 (* The off-mode pin, checked on the byte-identity regression legs: with
    Ladder off the whole repair/vote-void/bilateral-void layer never moves. *)
@@ -3638,6 +3840,172 @@ LadderInertL ==
     /\ \A n \in Nodes : ~lvheld[n]
     /\ lvnet = {}
     /\ \A e \in TallyEdges : bvoid[e] = {}
+
+(* THE EXCLUSIVITY BOUND (the headline safety property): a seal needs ALL
+   N participants, a majority void needs VoidNeedL of them, so a lift both
+   sealed AND majority-voided carries >= VoidNeedL participants whose seal
+   ("I hold the full commit proof") and void vote BOTH exist — more than
+   half the lift self-proving equivocation (SealProofExclusiveL's ONE
+   double-signer scaled to VoidNeedL).  CHECKED, not assumed; on the
+   honest carrier the antecedent is UNREACHABLE (the one-signature
+   discipline — like SealProofExclusiveL on the honest seal carrier), so
+   the non-vacuity witness is the colluding stolen-key carrier
+   (scratch-...LadderSealVoidCoexist). *)
+SealVoidExclusiveL ==
+    (SealedL /\ lvoid) =>
+        Cardinality(seal \cap vvoid \cap Participants) >= VoidNeedL
+
+(* Rung 3 vs the seal, same shape: a bilateral void on a sealed lift needs
+   BOTH of that tally's partners as seal-and-void double-signers. *)
+BilatSealExclusiveL ==
+    \A e \in TallyEdges :
+        (SealedL /\ BilatVoidedL(e)) => e \subseteq (seal \cap bvoid[e])
+
+(* The ladder rank with the bilateral branch REMOVED — HalfBilatVoidInertL's
+   comparator (the NoStallValueHSL shape): what the tally's value would be
+   if the bilateral void said nothing. *)
+NoBilatValueLadderL(e) ==
+    IF recov[e] /\ ~(SealedL /\ SealBeatsProof) THEN FALSE
+    ELSE IF SealedL THEN RuleEffectL(e)
+    ELSE IF lvoid THEN FALSE
+    ELSE RuleEffectL(e)
+
+(* TWO-SIGNEDNESS: a HALF bilateral void suspends NOTHING — on a tally
+   with one half but not both, the value is exactly what it would be with
+   no bilateral void at all.  A dark partner therefore blocks rung 3 (the
+   needs-off-protocol residue — rung 4, the tally contract, deliberately
+   unmodelled). *)
+HalfBilatVoidInertL ==
+    \A e \in TallyEdges :
+        (bvoid[e] # {} /\ ~BilatVoidedL(e)) =>
+            (PerEdgeValueL(e) <=> NoBilatValueLadderL(e))
+
+(* n CONSENTED to a void rung: its HIGH key is on the vote-void face or on
+   some bilateral half.  The rest law below carves these out — THE
+   SECESSION BOUNDARY FALLS ON A CONSENTER: whoever ends short at a ladder
+   rest signed the void that made it so (measured by
+   ProbeNoBilatVoidShortL). *)
+LadderConsentedL(n) == n \in vvoid \/ \E e \in TallyEdges : n \in bvoid[e]
+
+(* The ladder rest conditioner: every tally is ratified or killed — by the
+   record (commit), by its partners (bilateral void), or by the lift-level
+   majority void. *)
+AllDealtLadderL ==
+    \A e \in TallyEdges : edge[e] = "commit" \/ BilatVoidedL(e) \/ lvoid
+
+(* THE LADDER REST LAW (NoHonestShortSealRestA's successor on ladder
+   carriers — the plain seal form is deliberately EXCLUDED there: a
+   bilateral void of one tally beside a committed neighbour leaves the
+   honest signer of that void at -1 while AllDealtL holds, which is the
+   secession boundary working as designed, not a loss imposed on a
+   bystander).  At the ladder rest no live honest non-payee who signed NO
+   void fact is short.  The recovery carve-out is the wave-done exclusion
+   verbatim (vacuous on carriers where recov never moves). *)
+NoHonestShortLadderRestA ==
+    (/\ AllDealtLadderL
+     /\ ProducedEquivs # {} => \A e \in ReversibleEdges : recov[e])
+        => \A n \in Honest :
+             (n \notin down /\ n # Payee /\ ~LadderConsentedL(n)) =>
+                 BalA(n) >= Intended(n)
+
+(* THE LADDER CONVERGENCE LAW (ConvergesSealL's successor on ladder
+   carriers — ConvergesMixL and ConvergesSealL are both deliberately FALSE
+   there: a decided void masks a committed edge's value, which is the
+   point — the 13.651 caveat pattern): per-edge value is a function of
+   (edge status, release/reassert presence, reverse presence, the complete
+   seal, the decided void, both bilateral halves) ALONE — all
+   append-only/monotone facts, so reconnecting parties compute the same
+   nets whatever order the evidence landed in. *)
+ConvergesLadderL ==
+    \A e \in TallyEdges :
+        PerEdgeValueL(e) <=>
+            (/\ edge[e] = "commit" /\ (~HasReleaseL(e) \/ HasReassertL(e))
+             /\ ((SealedL /\ SealBeatsProof) \/ ~recov[e])
+             /\ (SealedL \/ (~lvoid /\ ~BilatVoidedL(e))))
+
+(* CATCH-UP, the adversarial leg: no late unsealed commit proof overturns
+   a decided majority void — a reconnecting party holding one finds
+   majority-void › unsealed-commit, so the void stands on EVERY tally.
+   The only road over a decided void is COMPLETING the seal, which needs
+   the void-voters to double-sign (the exclusivity bound again —
+   self-proving). *)
+CatchUpL ==
+    (lvoid /\ ~SealedL) => \A e \in TallyEdges : ~PerEdgeValueL(e)
+
+(* KEY SEPARATION, checked rather than assumed (the KeySeparationL shape):
+   no routine-key adversary ever shows up on a ladder fact — repair and
+   vote-void faces come only from honest HIGH keys or stolen ones, and a
+   bilateral half additionally only from the tally's own partners (or a
+   stolen key). *)
+LadderKeySeparationL ==
+    /\ repair \subseteq (Honest \cup HighCompromised)
+    /\ vvoid \subseteq (Honest \cup HighCompromised)
+    /\ \A e \in TallyEdges :
+           bvoid[e] \subseteq ((e \cap Honest) \cup HighCompromised)
+
+(* DECIDED-ONCE SOUNDNESS, both directions.  The decision carries its
+   quorum... *)
+VoidDecidedSoundL == lvoid => VoidQuorumL(vvoid)
+
+(* ...and no quorum ever sits LATENT (the 13.651 latent-quorum hole closed
+   by construction: EVERY vvoid writer re-checks the quorum in its own
+   step, so at ANY route size the completing signature decides in that
+   step — contrast OverrideDecidesL's >= 4-party caveat). *)
+NoLatentVoidQuorumL == VoidQuorumL(vvoid) => lvoid
+
+(* THE STOLEN-KEY HEADLINE (the 13.651 any-one fix, measured): a decided
+   majority void was completed by at least one UNCOMPROMISED participant
+   key — one stolen key decides nothing alone (contrast
+   scratch-LocalMix3StallAnyOneStolen, where one stolen key decided the
+   whole lift).  Checked on the HighCompromised = {C} carrier. *)
+VoidNeedsSoundKeyL ==
+    lvoid => ((vvoid \cap Participants) \ HighCompromised) # {}
+
+(* ...and a completed bilateral void needs at least one uncompromised
+   half: one stolen key cannot kill even a single tally alone. *)
+BilatNeedsSoundKeyL ==
+    \A e \in TallyEdges :
+        BilatVoidedL(e) => (bvoid[e] \ HighCompromised) # {}
+
+(* ----- 13.68 witness probes (deliberately FALSE on their scratch cfgs;
+   each violation is a reachability proof — exact BFS where feasible). ----- *)
+
+(* A repair roll call really convenes (one signer, no partner). *)
+ProbeNoRepairL == repair = {}
+
+(* RUNG 2's COMMIT ARM: a roll call convened and the seal then COMPLETED —
+   "humans route the original proof to a starved participant" is witnessed
+   as repair-then-sealed; gossip (Push/Deliver + the seal layer) is
+   already free, so NO new action exists for it (rung 1 is the seal
+   completing, period). *)
+ProbeNoRepairSealL == ~(repair # {} /\ SealedL)
+
+(* RUNG 2's VOID ARM: VoidNeedL HIGH-key votes really DECIDE. *)
+ProbeNoMajorityVoidL == ~lvoid
+
+(* RUNG 3: a bilateral void really completes (both partners signed). *)
+ProbeNoBilateralVoidL == ~(\E e \in TallyEdges : BilatVoidedL(e))
+
+(* The exclusivity antecedent is REACHABLE (so SealVoidExclusiveL is
+   non-vacuous): sealed-and-majority-voided coexist — needs VoidNeedL
+   double-signers (byz seal via ByzSealProven, stolen-key votes via
+   ByzVoidVote). *)
+ProbeNoSealVoidCoexistL == ~(SealedL /\ lvoid)
+
+(* THE SECESSION BOUNDARY MEASURED: a completed bilateral void leaves an
+   honest partner short — and that partner is a SIGNER of the void
+   (expected violated; the short party consented — the boundary falls on a
+   consenter, never a bystander: NoHonestShortLadderRestA's carve-out is
+   exactly this witness). *)
+ProbeNoBilatVoidShortL ==
+    ~(\E e \in TallyEdges :
+        BilatVoidedL(e) /\ \E n \in (e \cap Honest) : BalA(n) < Intended(n))
+
+(* THE REFUSAL LOCK IS GONE (the direct answer to ProbeNoRefusalLockL): a
+   single participant convenes the roll call ALONE — no partner's
+   cooperation — and the lift reaches a DECISION (here the majority void)
+   with the byzantine refuser never cooperating. *)
+ProbeNoSoloRepairDecideL == ~(repair # {} /\ lvoid)
 
 (* ----- 13.675 seal RUNS statements — DEFINITIONS ONLY (no action or
    constant; the byte-identity comparator re-runs are the check).  Named
