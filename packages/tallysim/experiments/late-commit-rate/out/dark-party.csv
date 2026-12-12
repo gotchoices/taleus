@@ -1,0 +1,7 @@
+generator,capacity,consensus.nonRelayerFraction,seed,queryCount,meanDegree,largestComponentFraction,deliveryBound,attemptedLiftCount,committedLiftCount,totalParticipants,darkParticipantFraction,darkLiftFraction,subFloor.step,subFloor.lateLiftFraction,subFloor.lateParticipantFraction,atFloor.step,atFloor.lateLiftFraction,atFloor.lateParticipantFraction
+scale-free,unlimited,0,1,50,5.82,1,100,50,50,169,0,0,100,1,0.7041420118343196,101,0,0
+scale-free,unlimited,0,2,50,5.82,1,100,50,50,181,0,0,100,1,0.7237569060773481,101,0,0
+scale-free,unlimited,0.1,1,50,5.82,1,100,50,50,169,0.08284023668639054,0.12,100,0.92,0.621301775147929,101,0,0
+scale-free,unlimited,0.1,2,50,5.82,1,100,50,50,181,0.16022099447513813,0.34,100,0.94,0.56353591160221,101,0,0
+scale-free,unlimited,0.2,1,50,5.82,1,100,50,50,169,0.17751479289940827,0.3,100,0.86,0.5266272189349113,101,0,0
+scale-free,unlimited,0.2,2,50,5.82,1,100,50,50,181,0.1878453038674033,0.34,100,0.86,0.5359116022099447,101,0,0

@@ -546,12 +546,22 @@ machinery, supplying only its column order (`pCommitGivenFound` and the commit/v
 completion scalars `cooperatingMemberTotal` / `cooperatingCommittedTotal` / `cooperatingCompletion` /
 `recoveredTotal`, the `pullMessagesPerLift` distribution, the plan-refusal scalars, and finally the
 `creditHeldMsPerLift` distribution and the `permanentlyPendingCount` / `permanentlyPendingFraction` scalars).
+`serialize-late-commit-records.ts` adds the **late-commit-sweep** counterpart (`lateCommitRecordToJsonLine`,
+`createLateCommitCsvAccumulator`, …) the same way — reusing the generic machinery, supplying only its column
+order (the run scalars `deliveryBound` / `attemptedLiftCount`, `committedLiftCount` / `totalParticipants`, the
+`darkParticipantFraction` / `darkLiftFraction` scalars, then the two named-`step` late-rate views `subFloor.*`
+and `atFloor.*`). Its one departure from the shared provenance shape: each record also carries a raw per-lift
+`timings` list, which rides on the JSON-lines (so a downstream analysis can slice by route length / position
+without re-running the sweep) but is **not** flattened into the CSV — the flattener descends one level and skips
+arrays, so the nested `bySetting` deadline grid and the `timings` list are JSON-lines-only.
 
 The **CLIs** (`src/cli/`) are the **only Node-specific files** in the package — they do file I/O, so they live
 outside the neutral core, are excluded from the `no-node-globals` guard and the neutral `tsconfig.build.json`,
 and are compiled with node types by `tsconfig.cli.json`. `cli/sweep.ts` drives the oracle sweep; `cli/simulate.ts`
 drives the discovery sweep (iterating the **`async`** `runSimSweep` with `for await`); `cli/consensus.ts` drives
-the consensus sweep (iterating `runConsensusSweep`); `cli/trade.ts` drives the trading run — a time **series** of
+the consensus sweep (iterating `runConsensusSweep`); `cli/late-commit.ts` drives the late-commit sweep (iterating
+`runLateCommitSweep` — see § *Late-commit rate*; like `consensus`, it registers the real entity so a dark-party
+spec resolves `entity: "real"`); `cli/trade.ts` drives the trading run — a time **series** of
 one run, not a sweep, so it reads a single `SimScenario` (not a sweep spec) and takes a `--seed` (see
 § *Measuring*). Each CLI reads its spec (or scenario) JSON file, **streams** the JSON-lines
 records to stdout (or `--jsonl <path>`) as each is produced, and writes the CSV summary to `--csv <path>`:
@@ -561,6 +571,7 @@ yarn workspace tallysim sweep <spec.json> [--jsonl <out.jsonl>] [--csv <out.csv>
 yarn workspace tallysim simulate <spec.json> [--jsonl <out.jsonl>] [--csv <out.csv>] [--concurrent] \
     [--trace <trace.ndjson> [--query <i> ...] [--seed <n>]]
 yarn workspace tallysim consensus <spec.json> [--jsonl <out.jsonl>] [--csv <out.csv>]
+yarn workspace tallysim late-commit <spec.json> [--jsonl <out.jsonl>] [--csv <out.csv>]
 yarn workspace tallysim trade <scenario.json> [--jsonl <out.jsonl>] [--csv <out.csv>] [--seed <n>]
 ```
 
@@ -1855,7 +1866,8 @@ only** across a grid of settings into per-setting `lateLiftFraction` / `latePart
 per-position breakdown (`lateByPosition[p]` = committed lifts that *reach* position `p`, and how many are late
 there), with dark rates computed once (darkness is independent of the step). Every fraction is **0, never NaN**
 over an empty denominator, matching the consensus-metrics convention. The sibling late-commit experiment runner
-drives real lifts across a latency/drop sweep and feeds each trace here.
+drives real lifts across a sweep of network conditions and feeds each trace here — see § *Late-commit rate — the
+delivery-timing experiment*.
 
 ### The sequential consensus sweep runner
 
@@ -1951,6 +1963,57 @@ still improve the dropped-edge outcome is self-*re-routing* around the dark link
 deadline-voiding — the deferred `tallynet-evidence-rerouting` work. The hostile counterpart — refusing nodes
 that abandon a lift cleanly and promptly (`refused-promise`) — runs on the real entity instead, per the refuser
 sweep above.
+
+### Late-commit rate — the delivery-timing experiment
+
+`experiments/late-commit-rate/` drives the § *Late-commit timing* measurement across a sweep of network
+conditions. Its runner, `sim/late-commit-runner.ts` (`runLateCommitSweep(spec)` → one `LateCommitRunRecord` per
+`cell × seed`), is a sibling of the consensus runner that **reuses its drive machinery verbatim**
+(`buildPersistentLiftContext`, `runLiftForOutcome`, the `sweep-clone` / `sweep-vary` plumbing), so the seed
+streams are byte-identical and it cannot drift on how a payment discovers and settles. Two deliberate departures:
+**booking is skipped** (late/dark timing is read from the trace produced *inside* `runLiftForOutcome`, before any
+booking, and the sweeps are unlimited-capacity so nothing depletes — which makes it cheaper than the consensus
+sweep and drops the real entity's finalize cost), and **circular routes are refused** (position is ambiguous when
+the origin sits at both ends; linear routes only). Per lift it inverts `result.route` to the positional member
+keys (index === position, `route[0]` = the deciding self-voting originator) and calls `analyzeLiftTiming`; at run
+end `summarizeLateCommit` classifies over a **deadline grid** of `step` = `{0.5, 1, 1.5, 2, 3} × deliveryBound`
+(all `grace = 0`) plus the strict formal floor `step = deliveryBound + 1`, where **`deliveryBound`** is the cell's
+per-hop commit-push bound (its constant per-link latency). The record carries the full nested `summary` plus flat
+run scalars and two named-`step` views — **`subFloor`** (`step = deliveryBound`, the strict same-tick boundary)
+and **`atFloor`** (`step = deliveryBound + 1`, the smallest integer `step` satisfying the formal `step >
+deliveryBound`) — and the raw per-lift `timings` for route-length / position slicing. (`NOTE`: a latency
+*distribution* makes `deliveryBound` ill-defined; the runner's convention is the observed **max** per-link
+latency, marked by a tripwire at `cellDeliveryBound` — no committed spec exercises it, all use constant latency.)
+
+The capability gate decides the entity per spec: latency / drop / sleeping are `network-conditions` (fast entity);
+the dark-party sweep's `consensus.nonRelayerFraction` is a `bad-actors` knob the fast entity refuses, so those
+specs set `entity: "real"`.
+
+**What the data shows** (`N = 100`, scale-free, 50 queries, seeds `[1, 2]` — full tables in
+[`experiments/late-commit-rate/findings.md`](../experiments/late-commit-rate/findings.md)):
+
+- **On a reliable network every commit lands on time above the per-hop floor, at any absolute latency.** At
+  `atFloor` (`step = deliveryBound + 1`) the late and dark rates are **0** across the whole latency / drop /
+  sleeping surface. The sub-floor late-participant fraction (≈ 0.71) is **byte-identical at latency 50 / 100 /
+  200** — the rate depends only on the ratio `step/deliveryBound`, never on the absolute latency (and, because
+  `Expire` cancels, never on the absolute expiry). The strict same-tick boundary `step = deliveryBound` makes
+  *every* waiting seat late (`subFloor.lateLiftFraction = 1`), so it is not a viable spacing.
+- **Dropped links and offline nodes do not cause late/dark commits — they shrink the committed sample.** A
+  dropped link (or sleeping node) kills *both* protocol phases, so a route that crosses one never completes its
+  promise set and the lift **voids** rather than committing; the lifts that do commit had every link deliver, so
+  `darkParticipantFraction` and `atFloor` late stay 0 while `committedLiftCount` falls (drops: 50 → 34.5;
+  sleeping: 50 → 29.5).
+- **An interior non-relayer is the dark-party generator; a contact-point pull converts dark → late.** A
+  non-relayer promises (so the lift commits, `committedLiftCount` stays 50) but drops the commit forward, so the
+  seats behind it go **dark** — `darkParticipantFraction` rises to ≈ 0.18 at 20 % non-relayers, concentrated in
+  longer routes (≈ 0.27 dark at route length 4 vs 0 at length 2), with `atFloor` late still 0 (the harm above the
+  floor is purely dark). Turning on `contactPoints` lets a stranded seat **pull** the settled record: dark drops
+  (≈ 0.18 → ≈ 0.11 at 20 %) and `atFloor` late becomes **non-zero** (up to ≈ 0.11 of participants) — the pulled
+  commits arrive, just late. That is the design trade-off in delivery terms: a contact point swaps a permanent
+  shortfall (dark) for a recoverable-but-late one.
+
+These rates are **rule-independent** — read from message-delivery timing, not from any settlement rule — so the
+formal settlement studies can cite them whatever rule they assume.
 
 ## Trading run
 

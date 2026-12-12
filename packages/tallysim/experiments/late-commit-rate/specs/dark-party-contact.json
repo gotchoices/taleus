@@ -1,0 +1,17 @@
+{
+	"_note": "Late-commit-rate DARK-PARTY-WITH-CONTACT-POINTS sweep: identical to dark-party.json (REAL entity, scale-free edgesPerNode=3, UNLIMITED capacity, 50 queries, N=100, depth D=6, self-voting originator, fixed latency 100ms, sweeps consensus.nonRelayerFraction in {0,.1,.2}) EXCEPT consensus.contactPoints is TRUE. A contact point is a dial address published on the originator and every voter, so a seat the forward push could not reach (because a non-relayer sits upstream of it) can PULL the settled record from a reachable record-holder instead of staying dark. The pulled arrival lands LATE (after extra round-trips), not never - so contact points CONVERT dark parties into late commits. Question (read against dark-party.json at the same cells): does darkParticipantFraction drop sharply versus the no-contact sweep, with the converted seats re-appearing as lateness at/above the sub-floor? A residual dark fraction can remain where even the pull path is cut (a non-relayer astride the only route to a contact point), so the conversion is a sharp reduction, not full elimination. This is the design knob that trades a permanent shortfall (dark) for a recoverable-but-late one. See ../README.md, ../findings.md and packages/tallysim/docs/design.md.",
+	"base": {
+		"network": { "generator": "scale-free", "params": { "entityCount": 100, "edgesPerNode": 3 }, "capacity": { "kind": "unlimited" }, "seed": 1000 },
+		"workload": { "kind": "payment", "queries": 50, "amount": { "dist": "constant", "params": { "value": 10 } }, "depth": 6, "seed": 2000 },
+		"conditions": { "latency": { "kind": "constant", "value": 100 } },
+		"budget": { "initialBudgetMs": 10000, "perHopBudgetMs": 10000 },
+		"conditionsSeed": 3000,
+		"consensus": { "voterNomination": "self", "nonRelayerFraction": 0, "contactPoints": true },
+		"consensusSeed": 4000,
+		"entity": "real"
+	},
+	"vary": [
+		{ "path": "consensus.nonRelayerFraction", "values": [0, 0.1, 0.2] }
+	],
+	"seeds": [1, 2]
+}

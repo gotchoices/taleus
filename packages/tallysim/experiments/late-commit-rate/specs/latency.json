@@ -1,0 +1,16 @@
+{
+	"_note": "Late-commit-rate LATENCY sweep (the clean anchor): scale-free edgesPerNode=3 (mean degree ~6), UNLIMITED capacity, 50 queries, N=100, depth D=6, FAST entity, self-voting originator, NO drops / sleeping / bad actors. Sweeps conditions.latency.value - the constant per-link delivery latency, which IS this cell's deliveryBound (the per-hop commit-push bound). The budget (10000ms + 10000ms/round) comfortably exceeds the deepest round-trip even at 200ms latency, so discovery finds every route and P(found) stays pinned - this sweep isolates DELIVERY TIMING, not route loss. The measurement is rule-INDEPENDENT: it reads only when the self-voting decider cast its commit and when each route seat first received the commit (delay = seat-position * latency on this clean line of a route). Question: at the strict formal floor step = deliveryBound + 1 is the late rate ~0 at every latency (the correctness anchor), and does it jump to ~1 for every waiting seat at the sub-floor step = deliveryBound (the strict same-tick boundary that fails)? And is that pattern INVARIANT to the absolute latency (50/100/200), i.e. does only the ratio step/deliveryBound matter, never the absolute expiry? See ../README.md, ../findings.md and packages/tallysim/docs/design.md.",
+	"base": {
+		"network": { "generator": "scale-free", "params": { "entityCount": 100, "edgesPerNode": 3 }, "capacity": { "kind": "unlimited" }, "seed": 1000 },
+		"workload": { "kind": "payment", "queries": 50, "amount": { "dist": "constant", "params": { "value": 10 } }, "depth": 6, "seed": 2000 },
+		"conditions": { "latency": { "kind": "constant", "value": 100 } },
+		"budget": { "initialBudgetMs": 10000, "perHopBudgetMs": 10000 },
+		"conditionsSeed": 3000,
+		"consensus": { "voterNomination": "self" },
+		"consensusSeed": 4000
+	},
+	"vary": [
+		{ "path": "conditions.latency.value", "values": [50, 100, 200] }
+	],
+	"seeds": [1, 2]
+}

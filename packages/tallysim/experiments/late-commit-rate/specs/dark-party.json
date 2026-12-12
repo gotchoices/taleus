@@ -1,0 +1,17 @@
+{
+	"_note": "Late-commit-rate DARK-PARTY sweep: scale-free edgesPerNode=3 (mean degree ~6), UNLIMITED capacity, 50 queries, N=100, depth D=6, REAL entity (nonRelayerFraction is a bad-actors knob the fast entity refuses - the capability gate throws if entity is not 'real'), self-voting originator, fixed per-link latency 100ms (deliveryBound = 100), NO contact points. Sweeps consensus.nonRelayerFraction - the fraction of entities that promise normally but then DROP every commit-phase record they would forward and serve no pulls. A non-relayer sitting INTERIOR to a committed route (not the payee, not the originator) is the canonical dark-party generator: the commit decision is still made (the originator self-votes and is reachable), but the seats DOWNSTREAM of the non-relayer never receive the commit forward and, with no contact point to pull from, stay DARK. Question: as nonRelayerFraction rises, how does darkParticipantFraction / darkLiftFraction rise, while the above-floor LATE rate stays ~0 (the seats that DID receive the forward got it on-time; the cut-off seats are dark, not late)? This is the headline: under the release-as-written rule a dark party has already released its credit and is left short when the commit never lands. See ../README.md, ../findings.md and packages/tallysim/docs/design.md.",
+	"base": {
+		"network": { "generator": "scale-free", "params": { "entityCount": 100, "edgesPerNode": 3 }, "capacity": { "kind": "unlimited" }, "seed": 1000 },
+		"workload": { "kind": "payment", "queries": 50, "amount": { "dist": "constant", "params": { "value": 10 } }, "depth": 6, "seed": 2000 },
+		"conditions": { "latency": { "kind": "constant", "value": 100 } },
+		"budget": { "initialBudgetMs": 10000, "perHopBudgetMs": 10000 },
+		"conditionsSeed": 3000,
+		"consensus": { "voterNomination": "self", "nonRelayerFraction": 0 },
+		"consensusSeed": 4000,
+		"entity": "real"
+	},
+	"vary": [
+		{ "path": "consensus.nonRelayerFraction", "values": [0, 0.1, 0.2] }
+	],
+	"seeds": [1, 2]
+}

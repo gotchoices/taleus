@@ -1,0 +1,6 @@
+{
+	"cli": "late-commit",
+	"specs": ["latency", "drop", "sleeping", "dark-party", "dark-party-contact"],
+	"combined": "late-commit-rate.jsonl",
+	"byteStable": true
+}

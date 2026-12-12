@@ -85,6 +85,7 @@ const OBSERVER_SETUP: Record<string, string> = {
 	'route.ts': 'the TWO labelled god-view stand-ins — buildCircularOutcome (clearing-discovery stand-in) and reconstructRoute (nonce→route inversion) — both read the whole Network',
 	'consensus-harness.ts': 'observer/driver: reconstructs the concrete route (reconstructRoute) and drives one found plan through the real lift, then books the money move',
 	'consensus-runner.ts': 'the sequential consensus sweep runner (manager): builds outcomes via buildCircularOutcome and sweeps cells × seeds',
+	'late-commit-runner.ts': 'the sequential late-commit sweep runner (manager): reuses the consensus runner\'s drive machinery (buildPersistentLiftContext / runLiftForOutcome), feeds each lift\'s trace to late-commit.ts, and sweeps cells × seeds — observer/setup',
 	'sim-runner.ts': 'the discovery sweep runner (manager): reads the oracle for ground truth and sweeps cells × seeds',
 	'sweep-clone.ts': 'shared sweep plumbing for the two SimScenario sweep runners (manager): clones a base scenario per swept cell and validates the sweep spec — plain scenario-data transforms, no node-runtime decision, no graph read',
 	'hostile-records.ts': 'hostile-actor test tooling: god-mints forged/equivocating records from the sim-held keys to attack a real node (a manager concern, not node runtime)',
