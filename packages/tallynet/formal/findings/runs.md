@@ -763,3 +763,16 @@ run-to-run variance under `-workers 4`; verdicts and counterexample depths are e
 | `scratch-LocalMix4LadderMinorityRefuse` | A refusing minority (A, D cast no ladder fact) cannot stop rung 3: the honest pair's bilateral void of {B,C} completes without them, while rung 2 stays stuck below the count | fails — expected (exact BFS, 5-state trace) | witness found (BFS, 1 s) |  |
 | `scratch-LocalMix4LadderRefusalGone` | The refusal lock stays gone at 4: C never cooperates, B convenes ALONE, {A,B,D} vote-void to a decision | fails — expected (exact BFS, 6-state trace) | witness found (BFS, 1 s) |  |
 | `scratch-LocalMix4LadderStolenBilatShort` | The stolen half imposed on the theft victim: sealed C at −1 under a thief-forged bilateral half completed by B — the equivocation evidence pointing at the victim | **expected VIOLATED — NOT witnessed**: 2 × ~25 M simulation states (plain + under `StolenBilatConstraintL`) and ~7-min constrained BFS (clean through depth ~16, 76.5 M gen / 8.5 M distinct) missed the shape; carried by the two-part guard-subset argument (verbatim replay of `scratch-LocalMix4LadderSecessionRest` for the −1 boundary; the missing `n \notin seal` guard on `ByzBilatVoid` for the `C \in seal` equivocation, which SecessionRest's honest C-half does not reach) — **kept for an out-of-band run** | searched, not found |  |
+
+## [escalation-ladder](escalation-ladder.md) — out-of-band long runs (2026-12-13)
+
+Fresh starts (the 2026-12-11 checkpoints predate later `Local.tla` edits). Each run time-capped, 5 workers, `-checkpoint 30`; none finished, none found a violation. Numbers are the last progress line before the cap.
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `LocalMix3Ladder` (long run) | Same holding set as the 13.68 row | holds as far as searched | bounded (10 h BFS: clean through depth 20, 3.16 G gen / 405.8 M distinct, queue 179.4 M — checkpoint at `/var/tmp/tlc/oob-ladder3/`) |  |
+| `LocalMix3LadderStolen` (long run) | Same holding set as the 13.68 row | holds as far as searched | bounded (5 h BFS: clean through depth 18, 1.84 G gen / 211.8 M distinct, queue 103.9 M — checkpoint at `/var/tmp/tlc/oob-ladder3-stolen/`) |  |
+| `LocalMix3LadderByzRelay` (long run) | Same holding set as the 13.682 row | holds as far as searched | bounded (5 h BFS: clean through depth 18, 1.60 G gen / 246.8 M distinct, queue 131.2 M — checkpoint at `/var/tmp/tlc/oob-ladder3-byzrelay/`) |  |
+| `LocalMix4Ladder` (long run) | Same holding set as the 13.681 row | holds as far as searched | bounded (6 h BFS: clean through depth 15, 1.58 G gen / 238.3 M distinct, queue 148.4 M — checkpoint at `/var/tmp/tlc/oob-ladder4/`) |  |
+
+The queues still grow (none has peaked), so a complete search of any of these is out of reach on this box at these sizes.
