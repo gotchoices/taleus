@@ -10,7 +10,7 @@ profile:
   needs-person: "no in-protocol cure for a never-sealing participant — the gap the escalation ladder is built to fill"
   known-flaw: "under a complete seal the releaser can still end short: the seal makes the payee's ship signal safe, not the releaser"
 missing-terms:
-  - "A signed seal phase — a third phase each participant signs over the proof it holds (a multi-signed fact; vocabulary-0 facts are single-signer)"
+  - "A signed seal phase — a third phase each participant signs over the proof it holds (a multi-signed fact; today's facts are single-signer)"
   - "An all-participants quorum — every participant has sealed (the finality fact and the ship trigger)"
   - "A ship-gate node policy — what a node reads before acting on the outside world (node policy, not a rank rule)"
 findings:
@@ -36,17 +36,17 @@ each tally's value; the seal adds a record fact the payee's app reads before rel
 
 ## Expressibility
 
-This is a **vocabulary-1** design: it needs language terms that do not exist yet, so it has **no short name or
+This is a design the draft language **cannot yet express**: it needs language terms that do not exist yet, so it has **no short name or
 CID** here (the "—" in the index) and is not a pinned fixture. The terms it needs, reported in
 [`../formal/findings/seal-phase.md`](../formal/findings/seal-phase.md) § Vocabulary gaps and gathered in
 [`../docs/lift-rules.md`](../docs/lift-rules.md) § Gaps found by the appendix, item 6:
 
 - **A signed seal phase** — a third phase each participant signs over the proof it holds; an accumulating,
-  multi-signed record fact, where vocabulary-0 facts are single-signer.
+  multi-signed record fact, where today's facts are single-signer.
 - **An all-participants quorum** — "every participant has sealed" is both the finality fact and the ship
-  trigger; vocabulary 0 has no all-N quorum term (only the single decider or a role).
+  trigger; the draft language has no all-N quorum term (only the single decider or a role).
 - **A ship-gate node policy** — "ship on `holds(payee, complete-seal)`" is a per-node action gate, not a rank
-  rule; vocabulary 0 has no place to state what a node reads before it acts on the outside world.
+  rule; the draft language has no place to state what a node reads before it acts on the outside world.
 
 ## The common base
 

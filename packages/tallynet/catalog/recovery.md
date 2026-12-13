@@ -39,7 +39,7 @@ left short**.
 
 ## Expressibility
 
-A **vocabulary-1** design. It needs route and membership terms that do not exist in today's rule language, so
+A design the draft language **cannot yet express**. It needs route and membership terms that do not exist in today's rule language, so
 it shows **no short name or CID** (the `—` in the index) and is not a pinned fixture. The terms, reported in
 [`../docs/lift-rules.md`](../docs/lift-rules.md) § A3 and gathered in § Gaps found by the appendix, item 6:
 

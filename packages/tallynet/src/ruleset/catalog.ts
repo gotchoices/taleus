@@ -1,5 +1,5 @@
 /**
- * The vocabulary-0 settlement rule sets of the lift-algorithm catalog, transcribed faithfully from
+ * The expressible settlement rule sets of the lift-algorithm catalog, transcribed faithfully from
  * `docs/lift-rules.md` § Appendix (A1–A10) and § Examples, in the same style as `examples.ts`.
  *
  * Each fixture is one *rendering* of a design. A rule set's CID is the hash of exactly these bytes,
@@ -223,7 +223,7 @@ export const localLiftL0RuleSet: RuleSet = {
  * A7 L0 + SeekFirst (`docs/lift-rules.md` § Appendix A7): L0 plus the extra `expects` clause "my own
  * give is released or committed" — the receiver seeks a resolution toward the payee before releasing.
  * Only the `release(e).expects` differs from `localLiftL0RuleSet`; `give`/`self`/`state` are the
- * accessor terms the shipped `leadingCandidateRuleSet` already relies on (so, in vocabulary 0 here).
+ * accessor terms the shipped `leadingCandidateRuleSet` already relies on (so, in today's draft language here).
  */
 export const localLiftL0SeekFirstRuleSet: RuleSet = {
 	...localLiftL0RuleSet,
@@ -253,7 +253,7 @@ export const localLiftL0SeekFirstRuleSet: RuleSet = {
  * `reassert` licence needs is `commit-proof` (gap §6, "shorthand for the lift's commit condition held
  * in full"). We expand it inline as the deciders' own commit condition
  * (`and(all(promise, participant), any(vote.commit, payee))`), exactly as the ticket authorises — so
- * the design *is* expressible in vocabulary 0 and gets a fixture. The licence shape follows A6's
+ * the design *is* expressible in today's draft language and gets a fixture. The licence shape follows A6's
  * `reassert(e): { by: …, requires: and(present(<released>), holds(self, commit-proof)) }`, with A6's
  * `either(e)` replaced by A7/A8's `receiver(e)` and `timeout(e)` by `release(e)`.
  *

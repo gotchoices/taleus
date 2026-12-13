@@ -25,7 +25,7 @@ There is no re-assertion; the confirmation changes no value. L2a and L2b are stu
 to price the one clash — a confirmation meeting a release — so the tradeoff between them can be read off
 directly.
 
-## Vocabulary 1
+## Missing terms
 
 This design is **not yet expressible** in today's rule language:
 

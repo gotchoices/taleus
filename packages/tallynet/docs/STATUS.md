@@ -64,15 +64,18 @@ modelling pauses after the out-of-band runs; the independent audit runs beside t
 decide.
 
 Order (R = tess runner, A = interactive agent, D = developer):
-1. [ ] A: out-of-band TLC — resume the time-cut seal/ladder carrier searches from their checkpoints
-   (`/var/tmp/tlc/run675-*`, `ladder-*`) and the two liveness lassos; results as `findings/runs.md` rows.
-2. [ ] R: late-commit rate under a latency tail (`13.71-tallysim-late-commit-latency-tail`).
-3. [ ] D: choose the shortlist (written into `13.74`).
-4. [ ] R: rule-set internal consistency (`13.72`), short names (`13.73`), the catalog with vocabulary-0
-   entries (`13.74`, `packages/tallynet/catalog/`).
-5. [ ] D + A: language v1 syntax (`lift-rules.md`); settlement section of `design.md` refreshed (incl. the
+1. [ ] A: out-of-band TLC — fresh long searches of the ladder carriers (3-party honest, stolen key, byzantine
+   relay; 4-party honest; the old checkpoints predate later model edits), running; results as
+   `findings/runs.md` rows. The two liveness lassos were dropped (both expected to fail; argued instead).
+2. [x] R: late-commit rate under a latency tail (`13.71-tallysim-late-commit-latency-tail`).
+3. [x] D: choose the shortlist (written into `13.74`).
+4. [x] R: rule-set internal consistency (`13.72`), short names (`13.73`), the catalog (`13.74`–`13.77`,
+   `packages/tallynet/catalog/`).
+5. [ ] D + A: syntax for the missing terms (`lift-rules.md`; one draft language, released later as
+   `tallynet.rules/1`); settlement section of `design.md` refreshed (incl. the
    13.665 wording); `findings/summary.md` § Where we stand and § What to decide first refreshed.
-6. [ ] R: language v1 + vocabulary-1 catalog entries (`feat-tallynet-rule-set-language-v1`).
+6. [ ] R: complete the draft vocabulary + fixtures for the remaining catalog entries
+   (`feat-tallynet-rule-set-vocabulary-complete`).
 7. [ ] R: general evaluator (`feat-tallynet-rule-set-evaluator`). In parallel, D + A: independent audit of the
    shortlist (`feat-tallynet-formal-shortlist-audit`).
 8. [ ] R: proposal/acceptance + schema evaluator (`feat-tallynet-rule-set-proposal-acceptance`); shortlist

@@ -31,7 +31,7 @@ trust, but if it joins, those referees decide.
 ## Not a new rule set — parameter variants of corrected majority
 
 A one-referee or two-referee lift **is** [corrected majority](corrected-majority.md) at a particular voter set
-and count, so it needs **no fixture of its own** — it shows `—` in the index for that reason (a vocabulary-0
+and count, so it needs **no fixture of its own** — it shows `—` in the index for that reason (an expressible
 design with no standalone fixture pinned), and the cases are listed here as parameter variants:
 
 - **One referee** — `voter = {R}`, `commitNeed = voidNeed = 1`. Exactly corrected majority at a one-voter

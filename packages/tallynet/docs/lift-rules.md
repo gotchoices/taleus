@@ -65,6 +65,13 @@ A map with these keys (`?` = optional). Shown as YAML for reading; the bytes are
 - CIDv1, codec `dag-cbor`, multihash `sha2-256`.
 - A rule set never contains parameter **values**, only their declarations, so one CID serves every lift that
   uses it.
+- **Language version.** There is one language, and it is a **draft** until its first stable release. While a
+  draft, the `language` field reads `tallynet.rules/0` and every term, encoding rule and therefore every CID may
+  change; nothing outside this repository may rely on a draft CID, and the catalog regenerates them. The first
+  stable release is `tallynet.rules/1`, the first version consumer apps and nodes may depend on. Every later
+  change that a node must understand is a new version, so a node can tell from the `language` field alone
+  whether it can evaluate a rule set (and refuse one it cannot). Short-name prefixes follow the version
+  (`tr0:` for the draft, `tr1:` after release).
 - **Open:** whether to fix key spellings and order inside lists (e.g. `requires`), e.g. sorted, so two people who
   write the "same" rule set get the same CID.
 
@@ -90,7 +97,7 @@ fact ("we agree time is up"), or a delegate they all accepted in advance signs i
 signed agreement is what rules act on, and it binds only those who signed it or delegated it. A fact signed by one
 side alone cannot outrank a fact both sides agreed, so a unilateral timeout stays overridable.
 
-## Vocabulary (version 0)
+## Vocabulary
 
 ### Roles
 
@@ -324,7 +331,7 @@ re-check (13.6335).
     proven double signer escape recovery and, for `closed`, can leave honest parties split for good.
 - Which existing fields this replaces: `ConsensusMethod` and `liftContract` on the record and `UniQuery`.
 
-## Appendix: the analysed designs in vocabulary 0
+## Appendix: the analysed designs in the draft language
 
 The expressiveness test: every settlement design the formal model studied
 ([`formal/findings/summary.md`](../formal/findings/summary.md)), written as a rule set. Only the parts that differ
@@ -575,13 +582,13 @@ rank:
      nothing new; the cross-lift reference was not modelled.
    - from the late-commit studies (`formal/findings/partition-unwind.md`, `human-stall.md`, `untested-ideas.md`
      § 13.66): a tally-state term over a neighbour (`state(prev(e))`); **multi-signed facts** — a two-signed
-     `reverse`, a two-signed `stall`, a joint `override` — where vocabulary 0 facts are single-signer;
+     `reverse`, a two-signed `stall`, a joint `override` — where today's facts are single-signer;
      **key classes** (`signed(override, high)`: a fact valid only under a named key level); a payer-signed
      `release-request` referenced from `release(e)`; a `names-stuck-party` reference on `secede` (it names, it
      proves nothing); and one **ranking tag** for agreed finality (closure, secession, override) vs a later
      double-signature proof, shared rather than per design.
    - from the seal and escalation-ladder studies (`formal/findings/seal-phase.md`, `escalation-ladder.md`):
-     - **key classes in licences**: a licence names the key level its fact must be signed under; vocabulary 0's
+     - **key classes in licences**: a licence names the key level its fact must be signed under; the current
        licence has only `by`.
      - **stronger keys bound into the lift**: to check a remote participant's high-key signature, the tally
        schema needs that key from the record, so each participant names its high public key in its `promise`.

@@ -10,7 +10,7 @@ profile:
   needs-person: "a dark payee; a dark or refusing partner"
   known-flaw: "the refusal lock — a partner that won't co-sign leaves no stall, so no override is allowed"
 missing-terms:
-  - "A two-signed stall — a fact carrying both partners' signatures on one record (vocabulary-0 facts are single-signer)"
+  - "A two-signed stall — a fact carrying both partners' signatures on one record (today's facts are single-signer)"
   - "A joint override — a payer + payee fact that ends a stuck tally"
   - "Key classes — the override is valid only under a named high (higher-security) key"
 findings:
@@ -32,15 +32,15 @@ locked capacity and in finality, not in value.
 
 ## Expressibility
 
-A **vocabulary-1** design — it needs language terms that do not exist yet, so it shows **no short name or CID**
+A design the draft language **cannot yet express** — it needs language terms that do not exist yet, so it shows **no short name or CID**
 (the "—" in the index) and is not a pinned fixture. The terms, reported in
 [`../formal/findings/human-stall.md`](../formal/findings/human-stall.md) and gathered in
 [`../docs/lift-rules.md`](../docs/lift-rules.md) § Gaps found by the appendix, item 6:
 
-- **A two-signed `stall`** — a fact carrying both partners' signatures on one record; vocabulary-0 facts are
+- **A two-signed `stall`** — a fact carrying both partners' signatures on one record; today's facts are
   single-signer.
 - **A joint `override`** — a payer + payee fact (the two ends of the lift) that ends a stuck tally.
-- **Key classes** — the override is valid only under a named **high** (higher-security) key; vocabulary 0 has no
+- **Key classes** — the override is valid only under a named **high** (higher-security) key; the draft language has no
   key level on a fact or a licence.
 
 ## The common base

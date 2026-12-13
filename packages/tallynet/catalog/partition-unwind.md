@@ -32,7 +32,7 @@ not a rank rule).
 
 ## Expressibility
 
-A **vocabulary-1** design — it needs language terms that do not exist yet, so it shows **no short name or CID**
+A design the draft language **cannot yet express** — it needs language terms that do not exist yet, so it shows **no short name or CID**
 (the "—" in the index) and is not a pinned fixture. The terms, reported in
 [`../formal/findings/partition-unwind.md`](../formal/findings/partition-unwind.md) § Missing vocabulary and
 gathered in [`../docs/lift-rules.md`](../docs/lift-rules.md) § Gaps found by the appendix, item 6:

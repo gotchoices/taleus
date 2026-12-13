@@ -29,7 +29,7 @@ This is the repair for what [free release (L0)](local-lift-l0.md) left broken: i
 value layer, at the cost of concentrating the loss on the payee (or on a dark party), rather than stranding a
 remote one.
 
-## Vocabulary 1
+## Missing terms
 
 This design is **not yet expressible** in today's rule language. The carried release reaches from the tally
 where a party **receives** to the tally where it **gives**, which needs:

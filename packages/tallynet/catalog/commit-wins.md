@@ -29,7 +29,7 @@ promise set plus a deciding count of commit votes) — the one un-freeze in the 
 the rule language this is the corrected rule's conditions plus `order: [commit, void]`, "commit outranks void".
 
 Short name **`tr0:d5qa-2spd`** · CID `bafyreigcldsz33adrhq7rabzrya4cy5llbxaoqcvge4ow5phoruw5ilgzu`. This is
-vocabulary 0; the typed rule set is `commitWinsRuleSet` in
+expressible today; the typed rule set is `commitWinsRuleSet` in
 [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts).
 
 ## Why it is parked

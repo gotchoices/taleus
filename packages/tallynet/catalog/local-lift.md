@@ -30,9 +30,9 @@ This page is the family's overview. Each way of handling the release is a separa
 changes the rules:
 
 - **[Free release (L0)](local-lift-l0.md)** — the base: the receiver signs a release once the deadline has
-  passed. Vocabulary 0 (expressible today); fixture-backed.
+  passed. Expressible today; fixture-backed.
 - **[Seek-first release (L0+SF)](local-lift-l0-seek-first.md)** — L0, but the receiver first seeks the same
-  release toward the payee before signing. Vocabulary 0; fixture-backed.
+  release toward the payee before signing. Expressible today; fixture-backed.
 - **[Carried release (L1)](local-lift-l1.md)** — once a party has seen a release on the tally where it
   receives, it may release the tally where it gives, passing the loss down the route to the payee.
 - **[Payer confirmation (L2a)](local-lift-l2a.md)** — L1, plus the payer signs a confirmation that **wins**
@@ -49,7 +49,7 @@ first and signs at a per-tally deadline that grows toward the payer; it is the b
 Builds on [payee decides](payee-decides.md): one voter (the payee), and a cheating payee only hurts itself.
 The family adds the `release` fact and the two-party release licence on top. The base variant (L0) needs no
 new language terms and is pinned as a fixture; the carried and confirmation variants (L1, L2a, L2b) are
-vocabulary 1 — see their entries.
+not yet expressible — see their entries.
 
 ## What was measured
 

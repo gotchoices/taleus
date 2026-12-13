@@ -25,7 +25,7 @@ that one honest signer, extending only one chain, can never let two conflicting 
 
 ## Expressibility
 
-A **vocabulary-1** design. It needs **chained facts** — a fact that names (by hash) the fact it extends, plus a
+A design the draft language **cannot yet express**. It needs **chained facts** — a fact that names (by hash) the fact it extends, plus a
 "`chain(…) complete`" test — which today's rule language does not have, so it shows **no short name or CID**
 (the `—` in the index) and is not a pinned fixture. The order-free property still holds: the chain is a set of
 facts, each pointing at its predecessor, so arrival order is never read. (Reported in

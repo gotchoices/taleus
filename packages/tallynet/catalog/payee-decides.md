@@ -26,7 +26,7 @@ node votes, and **no clock cancels the lift** — the payee may still commit eve
 expiry, because the payee is the one party that wants the payment.
 
 Short name **`tr0:psad-kbea`** · CID `bafyreidm3mwbzkilu2zkcut34yqagenfoncddr2asvxspauj3g3fjwnnzi`.
-This is vocabulary 0 (expressible in today's rule language); the typed rule set is
+Expressible in today's draft language; the typed rule set is
 `payeeDecidesRuleSet` in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts).
 
 ## The common base

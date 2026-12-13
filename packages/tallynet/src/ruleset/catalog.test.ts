@@ -120,7 +120,7 @@ describe('catalog entry cross-check — front matter CID/short-name equals the f
 			const entry = parseEntry(readFileSync(join(CATALOG_DIR, filename), 'utf8'), filename, findings)
 			const fixture = catalogFixtures[entry.slug]
 			if (fixture === undefined) {
-				// A vocabulary-1 entry (no fixture) must not claim a CID/short name.
+				// A not-yet-expressible entry (no fixture) must not claim a CID/short name.
 				expect(entry.cid).toBeUndefined()
 				expect(entry.shortName).toBeUndefined()
 				continue

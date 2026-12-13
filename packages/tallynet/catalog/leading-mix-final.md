@@ -39,7 +39,7 @@ never outrank it. (The alternative, where a late commit revives a released tally
 [repairable release](repairable-release.md).)
 
 Short name **`tr0:49f5-3p9s`** · CID `bafyreiady6yqgcbgq5gojrjd7gytgkyxm3cfizuaqrtwefqqr4rf4uozhe`.
-This is vocabulary 0 (expressible in today's rule language); the typed rule set is the shipped
+Expressible in today's draft language; the typed rule set is the shipped
 `leadingCandidateRuleSet`, re-exported as `leading-mix-final` in
 [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts). Its CID and short name are pinned by
 `encode.test.ts` / `short-name.test.ts`.

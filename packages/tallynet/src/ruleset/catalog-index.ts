@@ -42,15 +42,15 @@ export interface CatalogEntryMeta {
 	name: string
 	slug: string
 	status: CatalogStatus
-	/** Present iff the entry has a vocabulary-0 fixture; always paired with {@link cid}. */
+	/** Present iff the entry has a fixture; always paired with {@link cid}. */
 	shortName?: string
-	/** Present iff the entry has a vocabulary-0 fixture; always paired with {@link shortName}. */
+	/** Present iff the entry has a fixture; always paired with {@link shortName}. */
 	cid?: string
 	/** Slug of the base design this builds on; absent on a base itself. */
 	base?: string
 	evidence: EvidenceStrength
 	profile: CatalogProfile
-	/** The (new) vocabulary-1 terms this design needs; `[]` for a vocabulary-0 entry. */
+	/** The missing language terms this design needs; `[]` for an expressible entry. */
 	missingTerms: string[]
 	/** At least one; each cites a real file in `formal/findings/`. */
 	findings: CatalogFinding[]
@@ -129,7 +129,7 @@ function parseProfile(value: unknown, filename: string): CatalogProfile {
 
 function parseMissingTerms(value: unknown, filename: string): string[] {
 	if (!Array.isArray(value)) {
-		fail(filename, "field 'missing-terms' is required (use [] for a vocabulary-0 entry)")
+		fail(filename, "field 'missing-terms' is required (use [] for an expressible entry)")
 	}
 	return value.map((term, i) => {
 		if (typeof term !== 'string' || term === '') {
@@ -203,7 +203,7 @@ export function parseEntry(markdown: string, filename: string, knownFindings: Re
 	const shortName = optionalString(data, 'short-name', filename)
 	const cid = optionalString(data, 'cid', filename)
 	if ((cid === undefined) !== (shortName === undefined)) {
-		fail(filename, "'cid' and 'short-name' must be given together (omit both if the entry has no vocabulary-0 fixture)")
+		fail(filename, "'cid' and 'short-name' must be given together (omit both if the entry has no fixture)")
 	}
 	const base = optionalString(data, 'base', filename)
 

@@ -82,7 +82,7 @@ describe('parseEntry — the happy path', () => {
 		expect(entry.findings[0]).toEqual({ file: 'payee-decides.md', section: '13.489 payee decides' })
 	})
 
-	it('accepts a vocabulary-1 entry with no cid/short-name and a missing-terms list', () => {
+	it('accepts a not-yet-expressible entry with no cid/short-name and a missing-terms list', () => {
 		const entry = parseEntry(
 			entryDoc((fm) => {
 				fm.name = 'Escalation ladder'

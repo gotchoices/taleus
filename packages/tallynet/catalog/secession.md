@@ -35,7 +35,7 @@ route to walk away from a lift the deadbeat has frozen, without touching how the
 
 ## Expressibility
 
-A **vocabulary-1** add-on — it needs language terms that do not exist yet, so it shows **no short name or CID**
+An add-on the draft language **cannot yet express** — it needs language terms that do not exist yet, so it shows **no short name or CID**
 (the "—" in the index) and is not a pinned fixture. The terms, reported in
 [`../formal/findings/untested-ideas.md`](../formal/findings/untested-ideas.md) Model D and gathered in
 [`../docs/lift-rules.md`](../docs/lift-rules.md) § Gaps found by the appendix, item 6:

@@ -32,13 +32,13 @@ the giver who re-lent the credit a release had freed can be pushed **one unit ov
 original tally reasserts.
 
 Short name **`tr0:9a42-852b`** · CID `bafyreieew532wj3gmqrd62erajtsc3jt2wmatn4nav5nk3rgi5fiqjaujm`.
-This is vocabulary 0 (expressible in today's rule language); the typed rule set is `repairableReleaseRuleSet`
+Expressible in today's draft language; the typed rule set is `repairableReleaseRuleSet`
 in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts), with its CID and short name pinned by
 `catalog.test.ts`.
 
 The commit condition the reassert licence depends on is written out **in full** in the rule set (the lift's
 own "all promised, the payee voted commit"), rather than referring to a not-yet-existing `commit-proof`
-shorthand. That is what lets this design be a vocabulary-0 fixture at all; the shorthand itself is still a
+shorthand. That is what lets this design be a fixture at all; the shorthand itself is still a
 listed gap.
 
 ## The common base

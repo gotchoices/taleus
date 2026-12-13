@@ -51,13 +51,13 @@ as rival designs.
 
 ## Expressibility
 
-A **vocabulary-1** design — it needs language terms that do not exist yet, so it shows **no short name or CID**
+A design the draft language **cannot yet express** — it needs language terms that do not exist yet, so it shows **no short name or CID**
 (the "—" in the index) and is not a pinned fixture. The terms, reported in
 [`../formal/findings/escalation-ladder.md`](../formal/findings/escalation-ladder.md) § Vocabulary gaps and
 gathered in [`../docs/lift-rules.md`](../docs/lift-rules.md) § Gaps found by the appendix, item 6:
 
 - **Key classes in licences** — a licence names the key level (a stronger "high" key) its fact must carry;
-  vocabulary 0's licence has only `by`.
+  today's licence has only `by`.
 - **Stronger keys bound into the lift** — to check a remote participant's high-key signature, each participant
   names its high public key in its `promise`.
 - **Declared conflicting pairs** — a seal and a void vote by the same signer must count as equivocation; a rule

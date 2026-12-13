@@ -15,7 +15,7 @@
 
 import type { Expr } from './expr.js'
 
-/** The scalar parameter types of vocabulary 0 (`docs/lift-rules.md` § Parameters). */
+/** The scalar parameter types of the draft language (`docs/lift-rules.md` § Parameters). */
 export type ScalarType = 'int' | 'ratio' | 'duration' | 'member-set' | 'bool'
 
 /** A parameter's type: a scalar, or an enumeration listing its allowed symbols (a set). */

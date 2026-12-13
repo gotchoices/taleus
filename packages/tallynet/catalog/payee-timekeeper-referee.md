@@ -40,7 +40,7 @@ This fixes payee decides' worst problem — a silent payee that leaves everyone 
 referee's **expired** ends a hung lift. If the referee itself goes silent, the design falls back exactly to
 payee decides: no receipt and no expired, so nothing the referee would have added happens.
 
-## Vocabulary 1
+## Missing terms
 
 This design is **not yet expressible** in today's rule language. Its recovery step — when a referee is caught
 signing **both** a receipt and an expired (a provable double signature), the lift reverses against the party
@@ -99,7 +99,7 @@ it is stated here exactly as the findings state it and is not strengthened.
 ## Open questions
 
 - What the double-signature recovery step does to the referee's **nominator** is the design's open piece;
-  it is the reason this design is vocabulary 1 (it needs `nominator(member)` above). § 13.61 confirms the
+  it is the reason this design is not yet expressible (it needs `nominator(member)` above). § 13.61 confirms the
   order-free reversal behaves, but the charge-back to whoever vouched for a bad referee is not yet
   expressed.
 - Whether to adopt the order-free form (closes the theft by construction) or the explicit `FinishFrozenWave`

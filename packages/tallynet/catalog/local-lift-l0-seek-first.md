@@ -27,7 +27,7 @@ is itself released or committed. Only then does it sign away its receipt. This i
 the containment break free release exhibits.
 
 Short name **`tr0:r0zf-tbeb`** · CID `bafyreicer6pjf2zvogka7f4c4df3hcl22wo2zrk66sawxqhdptad57jnzm`.
-This is vocabulary 0 (expressible in today's rule language); the typed rule set is
+Expressible in today's draft language; the typed rule set is
 `localLiftL0SeekFirstRuleSet` in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts). The only
 difference from [L0](local-lift-l0.md) is the added `expects` clause on the release — a single clause changes
 the rule set's content hash, which is why it is a separate entry with its own name.

@@ -30,7 +30,7 @@ The release is strictly **two-party**: only the receiver's signature releases, s
 no release, ever**.
 
 Short name **`tr0:ndk4-jd5z`** · CID `bafyreicykcp3esh24faazug7fpyw57acyvq6ep4cve5d5nozigvwmsjux4`.
-This is vocabulary 0 (expressible in today's rule language); the typed rule set is `localLiftL0RuleSet` in
+Expressible in today's draft language; the typed rule set is `localLiftL0RuleSet` in
 [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts). Its release deadline is a single flat
 `expiry + grace`, with no per-position step (unlike [release as written](release-as-written.md) and the
 [leading mix](leading-mix-final.md)).

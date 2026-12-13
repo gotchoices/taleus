@@ -28,7 +28,7 @@ exists so the model can confirm that the asymmetry in commit wins is the *rule's
 model.
 
 Short name **`tr0:9mp1-x8f2`** · CID `bafyreif4sj6njfztwg2cpcqrs4ig7mrlsnfhgqd7hbgaddkd6zgsyhvb4i`. This is
-vocabulary 0; the typed rule set is `voidWinsRuleSet` in
+expressible today; the typed rule set is `voidWinsRuleSet` in
 [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts) — a trivial order flip of `commitWinsRuleSet`, cheap
 to pin.
 

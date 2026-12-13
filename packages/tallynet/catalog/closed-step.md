@@ -26,7 +26,7 @@ multi-party form of the two-partner timeout.
 
 ## Expressibility
 
-A **vocabulary-1** design. The `closed` signature itself needs nothing new (it is an ordinary signed fact), but
+A design the draft language **cannot yet express**. The `closed` signature itself needs nothing new (it is an ordinary signed fact), but
 the design turns on the **open ranking question** below, and answering it needs **one shared ranking tag** —
 a single marker for *agreed finality* (a full closed set) versus a later *double-signature fraud proof* — meant
 to be shared across the finality designs ([closure](closed-step.md), [secession](secession.md), the human

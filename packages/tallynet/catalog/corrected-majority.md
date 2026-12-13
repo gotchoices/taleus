@@ -32,7 +32,7 @@ of void votes voids. Two whole-number thresholds set the design: `commitNeed` (v
 (votes to void), over a voter set of size `|voter|`.
 
 Short name **`tr0:vpc7-t0qj`** · CID `bafyreie7v6suyeplkocc46piy6mnxnisv5haq4fc4bxqktokihozq7ic6i`. This is
-vocabulary 0; the typed rule set is `correctedMajorityRuleSet` in
+expressible today; the typed rule set is `correctedMajorityRuleSet` in
 [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts). It is **order-free**: it declares no `order`, because
 its two thresholds already guarantee no single consistent view can support both outcomes at once.
 
@@ -45,7 +45,7 @@ the split also admits a stalemate among honest voters.* You cannot have all thre
 holds both outcomes), zero honest stalemate, and tolerance of even one vote-equivocating voter. The entries
 that inherit this base — [commit wins](commit-wins.md), [void wins](void-wins.md), [recovery](recovery.md),
 [trusted referees](trusted-referees.md) — each add something on top of it, but none removes it; and the
-vocabulary-1 ideas [sequential signing](sequential-signing.md) and [closed step](closed-step.md) run into the
+not-yet-expressible ideas [sequential signing](sequential-signing.md) and [closed step](closed-step.md) run into the
 same wall from a different direction. The single-decider family ([payee decides](payee-decides.md) and the
 local lifts) exists precisely because it has *no* voter split to cause.
 

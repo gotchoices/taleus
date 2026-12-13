@@ -10,7 +10,7 @@ profile:
   needs-person: "not modelled"
   known-flaw: "not modelled (argued): both endpoints co-signing each reversal makes it liveness-hostage to a partner — a dark or refusing partner leaves the other short with no cure"
 missing-terms:
-  - "A two-signed reverse — a fact carrying both endpoints' signatures on one record (vocabulary-0 facts are single-signer)"
+  - "A two-signed reverse — a fact carrying both endpoints' signatures on one record (today's facts are single-signer)"
 findings:
   - file: partition-unwind.md
     section: "The two expensive variants — argued, not built"

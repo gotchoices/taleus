@@ -30,7 +30,7 @@ confirmation › release › unconfirmed commit.
 The point is to make the **payee whole**: wherever the payer's confirmation reaches, a release that would
 otherwise have cost the payee its payment is undone.
 
-## Vocabulary 1
+## Missing terms
 
 This design is **not yet expressible** in today's rule language:
 

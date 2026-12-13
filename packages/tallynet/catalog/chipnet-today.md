@@ -33,7 +33,7 @@ order signatures arrive in, which the language excludes by design
 exactly what the model found splits the rule.
 
 Short name **`tr0:w7et-9vmm`** · CID `bafyreidsqeb57kdj2r5i7f2laon5k6gmnemnyp4sbdvbz3oozlq53jhosq`. This is
-vocabulary 0 (expressible in today's rule language); the typed rule set is `chipnetRuleSet`, re-exported into
+expressible in today's draft language; the typed rule set is `chipnetRuleSet`, re-exported into
 the catalog registry as `chipnet-today`, in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts).
 
 ## Why it is parked

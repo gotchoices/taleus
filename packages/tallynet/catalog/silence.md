@@ -34,7 +34,7 @@ commit always un-does a premature timeout.
 A timeout is signed by the **giver alone**, so it is only ever provisional — the agreed commit overrides it.
 That is deliberate: a unilateral timeout must never be able to cancel a lift the others still intend.
 
-## Vocabulary 1
+## Missing terms
 
 This design is **not yet expressible** in today's rule language. Its two gaps:
 

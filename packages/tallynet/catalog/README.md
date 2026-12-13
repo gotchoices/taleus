@@ -31,17 +31,19 @@ hash (its CID) is its only name. The rule-set language is defined in
 ## Short names
 
 Each row shows a **short name** like `tr0:psad-kbea` — a display-only handle, the lift-rule analogue
-of a git short hash. The prefix (`tr0`) comes from the rule-set language; the tail is the last 40
+of a git short hash. The prefix (`tr0`) comes from the rule-set language version — `0` is the unreleased **draft**, so every
+CID and short name here may change until the language is released as `tallynet.rules/1` (`../docs/lift-rules.md`
+§ Encoding and CID); the tail is the last 40
 bits of the rule set's content hash. It is short enough to say out loud and unique enough across a
 catalog of thousands, but it is **display only**: with enough compute an attacker could craft a
 different rule set with the same short name, so it is meaningful **only inside a catalog you already
 trust**. Everything the protocol actually trusts — the lift record, a node's acceptance policy, the
 tally schema — uses the full CID, never the short name. The mechanism is in
 [`../src/ruleset/short-name.ts`](../src/ruleset/short-name.ts). An entry shows a short name and CID
-only when its design has been **pinned as a vocabulary-0 fixture** (a rule set expressible in today's
+only when its design has been **pinned as a fixture** (a rule set expressible in today's
 language, hashed to a stable name). Every other entry shows `—`, for one of two reasons the entry body
-spells out: a **vocabulary-1** design needs language terms that do not exist yet (it lists them), or a
-**vocabulary-0** design simply has no standalone fixture pinned — a family overview, or a rule studied
+spells out: a design the draft language **cannot yet express** needs language terms that do not exist yet (it lists them), or a
+**expressible** design simply has no standalone fixture pinned — a family overview, or a rule studied
 only as part of a larger mix. So a `—` is not by itself a claim that the design needs new language.
 
 ## The designs

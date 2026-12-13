@@ -1,5 +1,5 @@
 description: One general evaluator that, given a rule set and the set of signed facts a node holds, computes the lift outcome, each tally's value, whether a fact may be signed, whether each value is final, and which actions each member could take now — the same code for every rule set, used by the engine, the tally schema's checks and the app.
-prereq: feat-tallynet-rule-set-language-v1
+prereq: feat-tallynet-rule-set-vocabulary-complete
 files: packages/tallynet/src/ruleset, packages/tallynet/docs/lift-rules.md
 ----
 
