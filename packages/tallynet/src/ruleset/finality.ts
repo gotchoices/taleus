@@ -311,6 +311,12 @@ export function tallyFinality(ctx: LiftContext, e: string): Finality {
 				if (visited.size > STATE_CAP) {
 					return 'provisional' // truncated: the weakest claim is the only safe one
 				}
+				// NOTE: ANY `reverse` signing taints the path — faithful to rule 18, where reverse is
+				// the double-signature remedy (`restsOnDoubleSignature` also classes a `present(reverse…)`
+				// landing as double-backed). The partition-unwind family (catalog.ts) re-licenses reverse
+				// on a neighbour's tally state with no double signature, so its honest unwind grades
+				// `final-unless-double` rather than `provisional`. If a design ever needs an honest reverse
+				// to read `provisional`, revisit this clause AND the `landsOnDouble` test below together.
 				const tainted = state.tainted || move.byz || move.doubleLicensed || move.fact.kind === 'reverse'
 				const after = tallyValue({ ...ctx, facts: childFacts }, e)
 				if (after.effect !== base.effect) {
