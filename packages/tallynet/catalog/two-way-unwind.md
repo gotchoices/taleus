@@ -27,8 +27,8 @@ is already committed, so the payer pays for a dead sale. A **two-way unwind** wo
 **payer as well**, licensed by the tally one step toward the *payee* being released or reversed
 (`state(next(e)) ∈ {released, reversed}`), refunding the payer.
 
-**Expressible.** Short name **`tr0:6vm7-p1rh`** · CID
-`bafyreidulmhhu5qbjqqleml2pa3ivngxmzd6aomgmxqsgd65pq3oq6yhce`. The typed rule set is
+**Expressible.** Short name **`tr0:m84d-r7km`** · CID
+`bafyreihrvh6gecgp27eav7w2xwdjyvh6hozj7sgc3dlenvwmucrarxa6oq`. The typed rule set is
 `twoWayUnwindRuleSet` in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts) — the payer-ward
 mirror `state(next(e))` landed with the vocabulary encoding, so the `reverse(e)` licence simply gains
 the two `next(e)` disjuncts. A fixture is a *name*, not a profile: the design stays **unexplored** and

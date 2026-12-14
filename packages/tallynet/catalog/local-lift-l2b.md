@@ -27,7 +27,7 @@ directly.
 
 ## Expressible
 
-Short name **`tr0:2dn7-810z`** · CID `bafyreicow43ijpcs3yxcvjzuzt4vqmhz5ac4nnw2bd5a4txeaijwu5aed4`.
+Short name **`tr0:kzag-a0nv`** · CID `bafyreieaxg6cjrmkidorxgvydzohavlolqiovrwyadwbndfq2sp5kbicxm`.
 Expressible in today's draft language; the typed rule set is
 `localLiftL2bRuleSet` in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts). The terms this entry
 used to wait for landed with the vocabulary encoding: `receive(member)` (inherited from

@@ -32,7 +32,7 @@ otherwise have cost the payee its payment is undone.
 
 ## Expressible
 
-Short name **`tr0:yb1w-6hdm`** · CID `bafyreibdzgtdpq4p7rpun36bypiielxjyn5sdhl3llhdk2kcvlzmhq2fwq`.
+Short name **`tr0:taeb-rqgv`** · CID `bafyreih32hksnm7qx57qtnvayqaryoceayv7qicwnftukkbmf3jjzpc6dm`.
 Expressible in today's draft language; the typed rule set is
 `localLiftL2aRuleSet` in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts). The terms this entry
 used to wait for landed with the vocabulary encoding: `receive(member)` (inherited from

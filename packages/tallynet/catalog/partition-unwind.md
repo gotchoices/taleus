@@ -32,7 +32,7 @@ not a rank rule).
 
 ## Expressible
 
-Short name **`tr0:d7y2-x4zs`** · CID `bafyreicbyflnzyegiwnan3ea7lm65x3zo5djaz4gz3rhni4gvzu7ylut7e`.
+Short name **`tr0:bvep-kbw0`** · CID `bafyreid3hwpntvapz7iiuxjezayhdjo3uptjewcgtdgxlbzlt5pn22npqa`.
 Expressible in today's draft language; the typed rule set is
 `partitionUnwindRuleSet` in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts). The terms this
 entry used to wait for landed with the vocabulary encoding: the neighbour's tally state —

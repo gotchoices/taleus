@@ -25,8 +25,8 @@ the payer's give. This generalises the 3-party geometry that made the complete s
 is the only releasable tally, so every chain starts at the bottom" — to any route length, which would close both
 the 4+ mid-route hole and the ship-gate break by construction.
 
-**Expressible.** Short name **`tr0:ejb5-2q7k`** · CID
-`bafyreigfwsfiwoj75wr5csxc2dp6dtpzcroaup4dopbpmrkph52jmuk46m`. The typed rule set is
+**Expressible.** Short name **`tr0:kv1p-ccf5`** · CID
+`bafyreid2mizg6o6oxbxvldyf2ulcfrfztv43iebonsw3bw67ccpmgzrr4u`. The typed rule set is
 `payerReleaseRequestRuleSet` in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts) — the
 payer-signed, lift-scoped `release-request` fact landed with the vocabulary encoding, and every
 `release(e)` licence now also requires it to be present. A fixture is a *name*, not a profile: the

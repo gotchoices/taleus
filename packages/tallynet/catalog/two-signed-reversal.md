@@ -24,8 +24,8 @@ reversal is **co-signed by both endpoints** of each tally, rather than written b
 becomes **finality by agreement** — robust against any future ranking change, since both parties signed the
 outcome — the secession supersession shape applied to the unwind.
 
-**Expressible.** Short name **`tr0:22ea-zxht`** · CID
-`bafyreiegnez7edmpbfgz6o7av3zluiajzutxlvzyl7p3r6xjpuijzl7whi`. The typed rule set is
+**Expressible.** Short name **`tr0:djbr-cs9n`** · CID
+`bafyreihpu2ugk3emkbzzp7gltgmp4xyaxwjoplftwa7oylxks5wjpbtfgu`. The typed rule set is
 `twoSignedReversalRuleSet` in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts) — no new
 two-signed fact kind was needed: each partner signs its own `reverse(e)` (licence
 `by: partners(e)`), and the rank keys on `all(reverse(e), partners(e))`, i.e. the reversal counts only

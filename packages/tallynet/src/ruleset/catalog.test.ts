@@ -194,6 +194,11 @@ describe('catalog fixtures — pinned names', () => {
 	})
 })
 
+// NOTE: this cross-check validates only the front-matter cid:/short-name: fields. Most entry files
+// ALSO restate the short name + CID in their body prose (an "Expressible" line); nothing checks that
+// copy, so a future repin can silently leave it naming the old rule set. On any repin, grep the
+// renamed slugs' .md bodies for the old names too. (If this drifts often, make this test parse the
+// body line and assert it matches the front matter — deferred: the body phrasing is free-form.)
 describe('catalog entry cross-check — front matter CID/short-name equals the fixture', () => {
 	it('every entry file with a registered fixture agrees on its CID and short name', () => {
 		const findings = knownFindings()
