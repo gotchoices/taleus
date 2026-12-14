@@ -19,7 +19,8 @@ A lift is a loop of IOUs that either all commit together or all cancel together.
 design** is the rule that decides which — who votes, what outranks what, and how a lift that has gone
 quiet ends. Each design is written as a **rule set**: a small machine-readable document whose content
 hash (its CID) is its only name. The rule-set language is defined in
-[`../docs/lift-rules.md`](../docs/lift-rules.md).
+[`../docs/lift-rules.md`](../docs/lift-rules.md); its term-by-term normative reference (keys, conditions,
+encodings) is [`../docs/rule-language.md`](../docs/rule-language.md).
 
 ## The three statuses
 

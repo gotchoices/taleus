@@ -36,6 +36,10 @@ system) and flags its own open questions.
 - **[../packages/tallynet/docs/design.md](../packages/tallynet/docs/design.md)** — TallyNet, the in-repo port
   of ChipNet that runs lift discovery and commit; its boundary with `taleus-core` and the multi-denomination
   extension. Upstream assessment: [chipnet-review.md](../packages/tallynet/docs/chipnet-review.md). Status and development sequence: [STATUS.md](../packages/tallynet/docs/STATUS.md).
+- **[../packages/tallynet/docs/lift-rules.md](../packages/tallynet/docs/lift-rules.md)** — the lift rule-set
+  language (the per-lift settlement rules): design rationale, examples and the analysed designs. Its normative
+  reference — every key, term, condition and encoding — is
+  [rule-language.md](../packages/tallynet/docs/rule-language.md).
 - **[../packages/tallysim/docs/spec.md](../packages/tallysim/docs/spec.md)** — TallySim functional spec: what the simulator does from the user's side (real taleus-core + tallynet, simulated world; profiles and populations; long-run and single-payment modes).
 - **[../packages/tallysim/docs/design.md](../packages/tallysim/docs/design.md)** — TallySim, the platform-neutral
   tally-network simulator: seeded network generators, a whole-graph oracle (the routing ground truth), and an

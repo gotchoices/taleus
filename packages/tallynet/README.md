@@ -6,6 +6,8 @@ Lift protocol library for Taleus: route discovery across the tally graph and ato
 
 - [docs/design.md](docs/design.md): what TallyNet is, its boundaries with `taleus-core`, the changes from ChipNet, the multi-denomination extension, and the testing approach.
 - [docs/chipnet-review.md](docs/chipnet-review.md): the upstream ChipNet (and ChipCrypt, ChipCryptBase, ChipCode) assessment: architecture, data model, verified defects, unbuilt features.
+- [docs/lift-rules.md](docs/lift-rules.md): the lift rule-set language — the design rationale, examples and analysed designs.
+- [docs/rule-language.md](docs/rule-language.md): the normative reference for that language (`tallynet.rules/0`, draft): every document key, term, condition, licence field and rank form, with its types and DAG-CBOR encoding.
 
 ## Work queue (tess)
 

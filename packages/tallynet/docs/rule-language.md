@@ -1,0 +1,523 @@
+# Lift rule-set language reference (`tallynet.rules/0`, draft)
+
+A **lift rule set** is a small machine-readable document that tells each party's lift engine how to conduct
+and judge one lift: which signed facts the lift uses, who may sign each and when, which facts decide the lift's
+outcome, what a tally's value is, and the maximum times the parties sign up to. Its content hash (a CID) is its
+only name; there is no registry. [`lift-rules.md`](lift-rules.md) is the **design rationale** — why the language
+is shaped this way, with examples and the analysed designs. This file is the **reference**: one exact entry per
+document key, term, condition, licence field and rank form, with its arity, argument and result types, where it
+may appear, what it means, and how it is encoded as DAG-CBOR. Where the two disagree, `lift-rules.md` is the
+source of record for intent; this file notes the disagreement under [§ 6 Open](#6-open).
+
+**Version rule.** There is one language and it is a **draft** until its first stable release. While a draft, the
+`language` field reads `tallynet.rules/0` and every term, encoding rule — and therefore every CID — may change;
+nothing outside this repository may rely on a draft CID, and the catalog regenerates them. The first stable
+release is `tallynet.rules/1`, the first a node may depend on. A node tells from the `language` field alone
+whether it can evaluate a rule set, and refuses one it cannot. Short-name prefixes follow the version (`tr0:`
+for the draft, `tr1:` after release). See `lift-rules.md` § Encoding and CID.
+
+**Encoding at a glance** (`lift-rules.md` § Encoding and CID; `src/ruleset/`):
+
+- Bytes are **canonical DAG-CBOR**, the same encoder the signed records use (`src/digest.ts` `canonicalEncode`);
+  the CID is CIDv1, codec `dag-cbor` (`0x71`), multihash `sha2-256` (`0x12`), rendered base32 lowercase.
+- All numbers are **plain integers**; there are no floats. Fractions are `[numerator, denominator]` ratio pairs
+  in lowest terms with a positive denominator. Durations are integer milliseconds.
+- No `undefined`, no `bigint`, no non-plain objects (`Date`, `Map`, class instances). An absent optional field
+  and an empty one encode identically (empty is dropped), so presence-as-empty can never change a CID.
+- A rule set contains parameter **declarations** only, never parameter **values**, so one CID serves every lift
+  that uses it.
+- The model, canonical encoder and validator live in `src/ruleset/{model,expr,encode,canonicalize}.ts`; the
+  parameter-value checker in `src/ruleset/{values,eval}.ts`.
+
+---
+
+## 1. Document keys
+
+The rule set is a DAG-CBOR map. `req` = required; `opt` = optional. "Encoded as" names the carried shape.
+
+| Key | Encoded as | Req | Meaning |
+|---|---|---|---|
+| `language` | string | req | Language version, e.g. `"tallynet.rules/0"`. |
+| `requires` | string set | req | Building blocks a node must implement to take part; refuse the lift if any is unknown. |
+| `optional` | string set | opt | Building blocks a node may ignore if unknown. |
+| `facts` | string set | req | The kinds of signed fact the lift uses ([§ 3 Facts](#facts)). |
+| `deciders` | map (see below) | req | Who decides the lift outcome, and by what counts. |
+| `licences` | map `fact → licence` | opt | Who may sign each fact, under which key, and when ([§ 3 Licence fields](#licence-fields)). |
+| `conflicts` | list of pairs | opt | Pairs of facts no one may sign both of; a signer holding both is a proven double signer. *(No settled encoding yet — [§ 6](#6-open).)* |
+| `rank` | ordered list of rules | req | Ordered "if condition, then value" rules deciding a tally's value; first match wins ([§ 3 Rank rule form](#rank-rule-form)). |
+| `params` | map `name → declaration` | req | Declared parameters: type, scope, source, range, default ([§ 3 Parameters](#parameters-and-constraints)). |
+| `constraints` | expression set | opt | Conditions the parameter values must satisfy together. |
+| `limits` | map `name → expression` | opt | Declared maximum times (parameterized), so parties know up front what they sign up to. |
+| `ship` | expression | opt | The condition a node waits for before acting on the outside world (shipping goods, freeing held credit); advice to engines and apps, never checked by a validator. *(No settled encoding yet — [§ 6](#6-open).)* |
+| `prose` | CID string | req | CID of the Stroc lift contract (`lift-rules.md` § Two documents). |
+| `checked` | CID-string set | opt | CIDs of formal specs/findings this rule set was checked against. |
+| `supersedes` | CID string | opt | CID of the rule set this one revises (lineage, not authority). |
+| `label` | string | opt | A human hint; **not** a name, carries no authority. |
+
+Notes:
+
+- **`deciders`** is modelled as `{ conditions: { <outcome>: <condition>, … }, order?: [<outcome>, …] }`. On the
+  wire it is the **flat** `outcome → condition` map with the optional `order` key spliced in, so **`order` is a
+  reserved outcome name** and a rule set declaring an outcome called `order` is rejected. `order` is the ORDERED
+  tie-break list: when several outcome conditions hold, the first listed wins. Omitting `order` means the
+  conditions are expected to be mutually exclusive over any one view (the order-free form). Outcome names are
+  opaque `sym` strings; by convention `commit` and `void`.
+- **Set** fields (`requires`, `optional`, `facts`, `checked`, each enum type's value list, and `constraints`)
+  are sorted and de-duplicated at canonicalisation. **Ordered** fields (`rank`, `deciders.order`) keep their
+  order — order is semantic there. Map keys are sorted by DAG-CBOR at encode time. This resolves the Open item
+  in `lift-rules.md` § Encoding and CID ("whether to fix order inside lists"): yes — see
+  [§ 6](#6-open) and `src/ruleset/canonicalize.ts`.
+- CID strings (`prose`, `supersedes`, `checked[]`) are carried as **CBOR text**, not DAG-CBOR CID links (tag 42),
+  and are normalised to their canonical text form. Switching them to CID links would change every rule-set CID
+  (`src/ruleset/encode.ts`).
+
+---
+
+## 2. Expression encoding
+
+Conditions and arithmetic are carried as **structured DAG-CBOR nodes, not strings** (`src/ruleset/expr.ts`), so
+byte stability comes for free from DAG-CBOR's map ordering — there is no whitespace to normalise, and no text
+parser (AGENTS.md forbids half-baked parsers). The docs write expressions in a YAML-like notation
+(`and(all(promise, participant), …)`); each maps to one of five node kinds:
+
+| Kind | Node | Carries |
+|---|---|---|
+| `int` | `{ k: 'int', v: <number> }` | Integer literal. Durations (integer ms) use this kind too. |
+| `ratio` | `{ k: 'ratio', v: [<num>, <den>] }` | Exact rational, lowest terms, `den > 0`. |
+| `bool` | `{ k: 'bool', v: <boolean> }` | Boolean literal. |
+| `sym` | `{ k: 'sym', v: <string> }` | A bare symbol: a role (`participant`, `payee`), a fact kind (`vote.void`), the tally variable `e`, an outcome (`commit`), a phase (`vote`), a state or then-value (`committed`, `value`), a route constant (`routeLength`), an enum symbol. **Opaque** — never looked up in `params`. |
+| `param` | `{ k: 'param', v: <string> }` | A reference to a declared parameter; its value is looked up at evaluation time. Must name a key of `params`. |
+| `app` | `{ k: 'app', op: <string>, args: [<Expr>, …] }` | Operator application. The `op` is a **bare string** — the node shape is fixed (five kinds) but the operator vocabulary is open, so a new operator needs no new node kind. |
+
+Worked mappings (from `src/ruleset/{examples,catalog}.ts`):
+
+| Notation | Node |
+|---|---|
+| `position(e)` | `app('position', sym('e'))` |
+| `|voter|` | `app('card', param('voter'))` |
+| `ceil(|voter| / 2)` | `app('ceil', app('/', app('card', param('voter')), int(2)))` |
+| `all(promise, participant)` | `app('all', sym('promise'), sym('participant'))` |
+| `count(vote.void, voter) >= voidNeed` | `app('>=', app('count', sym('vote.void'), param('voter')), param('voidNeed'))` |
+| `any(vote.commit, payee)` | `app('any', sym('vote.commit'), sym('payee'))` |
+| `state(e) = committed` | `app('=', app('state', sym('e')), sym('committed'))` |
+| `present(release(e))` | `app('present', app('release', sym('e')))` |
+| `holds(giver(e), double(payee, vote))` | `app('holds', app('giver', sym('e')), app('double', sym('payee'), sym('vote')))` |
+| `expiry + grace + step × position(e)` | `app('+', app('+', param('expiry'), param('grace')), app('×', param('step'), app('position', sym('e'))))` (left-associated) |
+| `not <state(give(self)) = committed>` | `app('not', app('=', app('state', app('give', sym('self'))), sym('committed')))` |
+
+**Role argument encoding — over a role vs over a member set** (the one place the encoding forks):
+
+- A **fixed role** (`participant`, `payee`, `payer`) is a `sym`: `count(vote.void, participant)` →
+  `app('count', sym('vote.void'), sym('participant'))`; `all(promise, participant)`,
+  `any(vote.commit, payee)` likewise. `size(participant)` would be the count of a fixed role.
+- A **parameterised member set** (`voter`, declared `type: member-set`) is a `param`:
+  `count(vote.void, voter)` → `app('count', sym('vote.void'), param('voter'))`; its cardinality `|voter|` →
+  `app('card', param('voter'))`.
+
+**Facts with a tally argument** (`release(e)`, `abandon(e)`, `reverse(e)`, `timeout(e)`, …) are an `app` whose
+`op` is the fact kind and whose single arg is the tally variable: `release(e)` → `app('release', sym('e'))`,
+used inside `present(...)` / `holds(...)`. The `facts` list still carries the plain kind string (`"release"`,
+`"abandon"`); the `(e)` appears in licence keys (`"release(e)"`) and conditions. `secede(arc)` →
+`app('secede', sym('arc'))`; `link(i)` → `app('link', sym('i'))`.
+
+**Not yet settled encodings** — the following appear in `lift-rules.md` notation but have **no** carried shape
+in the current model, which rejects them as unknown keys/fields; the vocabulary ticket implements them (all
+listed in [§ 6](#6-open)):
+
+- The **map form of a `facts` entry** (`release(e): { extends: … }` / `secede(arc): { names: member }`):
+  `facts` is a plain string list today, so a fact that needs `extends` (chained facts, `complete(chain(link))`)
+  or `names` (an information-only member name) has no home. Until then, chained/named facts cannot be pinned as
+  a fixture.
+- The licence `key` and `human` fields, the rank-rule `agreed` tag, and the `conflicts` and `ship` document
+  keys (see their rows above and [§ 6](#6-open)).
+
+**Integers over 2^53.** The validator accepts them (durations and counts stay small, and any rounding is
+identical for everyone, so the CID is stable). If a rule set ever needs integers that large, the check tightens
+to reject the precision loss loudly — see the `NOTE` in `src/ruleset/canonicalize.ts`.
+
+---
+
+## 3. Terms
+
+Legend for the **Where** column — the slots a term may appear in: **D** `deciders`, **Lr** licence `requires`,
+**Le** licence `expects`, **R** `rank`, **C** `constraints`, **L** `limits`, **S** `ship`. Slots are drawn from
+`lift-rules.md`; where it does not pin a term's placement, the natural slot is given and any doubt is flagged in
+[§ 6](#6-open). Result types: **member**, **member-set**, **tally**, **int** (durations are int ms), **ratio**,
+**bool**, **fact**, **state** (one of `pending | committed | released | reversed | void`).
+
+### Roles and members (`lift-rules.md` § Roles)
+
+| Term | Arity / args | Result | Where | Meaning |
+|---|---|---|---|---|
+| `payer` | — | member | D Lr R | The paying party. Has no `receive`. |
+| `payee` | — | member | D Lr R | The paid party. Has no `give`; owns position-0 tally. |
+| `participant` | — | member-set | D Lr R | Every party that promises the lift. |
+| `voter` | — (a `member-set` parameter) | member-set | D Lr R C | The member set named in the lift that may vote; a declared parameter, carried as `param('voter')`. |
+| `originator` | — | member | — | The party that proposes `lift`-scoped parameter values (`from: originator`); a role in the record. |
+| `referee` | — | member-set | D Lr R | A delegate everyone accepted when they promised (e.g. a timekeeper), signing `receipt`/`expired`. Used throughout `lift-rules.md` (§ Facts, § Lift references, A5) but **not** formally enumerated in its § Roles — [§ 6](#6-open). |
+| `giver(e)` | `e: tally` | member | D Lr R | The partner who gives value on tally `e`. |
+| `receiver(e)` | `e: tally` | member | D Lr R | The partner who receives value on tally `e`. |
+| `partners(e)` | `e: tally` | member-set | Lr R | Both partners of `e`; as a licence `by`, one signature per partner. |
+| `size(role)` | `role` | int | C | Number of members in a role, fixed when the lift forms (e.g. `size(participant)`). Op spelling vs `card` unsettled — [§ 6](#6-open). |
+| `self` | — | member | Lr Le | In a licence, the member signing the fact being checked. |
+| `nominator(x)` | `x: member (referee)` | member | Lr R | The participant that proposed referee `x`; named beside the referee in the record, signed by every promise. |
+| `slot(i)` | `i: int` | member | Lr | The member at position `i` of a signing order the rule set fixes (route order, payee first). |
+
+### Route terms and arcs (`lift-rules.md` § Route terms)
+
+| Term | Arity / args | Result | Where | Meaning |
+|---|---|---|---|---|
+| `position(e)` | `e: tally` | int | D Lr R C L | Tally position: 0 for the payee's own tally, +1 per tally toward the payer. |
+| `routeLength` | — (a `sym` constant) | int | C | Number of tallies on the route. |
+| `seat(m)` | `m: member` | int | Lr R | A member's hops from the payee: `seat(payee) = 0`, `seat(giver(e)) = position(e) + 1`. Referees have no seat. |
+| `anchor(x)` | `x: member` | int | Lr R | Where a double voter's harm is bounded: `seat(x)` for a participant, `seat(nominator(x))` for a referee. |
+| `give(m)` | `m: member` | tally | Lr Le R | The tally where `m` gives value. The payee has no `give`. |
+| `receive(m)` | `m: member` | tally | Lr Le R | The tally where `m` receives value. The payer has no `receive`. |
+| `prev(e)` | `e: tally` | tally | D Lr Le R | The tally one step toward the payer. |
+| `next(e)` | `e: tally` | tally | D Lr Le R | The tally one step toward the payee. |
+| `arc(a, b)` | `a, b: member` | member-set | Lr R | The members from `a` to `b` along the route, both included; `a` is nearer the payee. Contiguous by construction, and must not be the whole route. |
+| `internal(e, arc)` | `e: tally`, `arc` | bool | Lr R | Both partners of `e` are in the arc. |
+
+**Non-existent terms are false.** A condition on a term that does not exist evaluates to **false**
+(`lift-rules.md` § Route terms): e.g. the payer's `receive(payer)`, `prev(e)` of the payer's own tally, the
+payee's `give(payee)`, `next(e)` of the payee's own tally. State this for every such reference rather than
+treating it as an error.
+
+### Facts (`lift-rules.md` § Facts)
+
+A fact is signed by one member over the lift's immutable core. A step needing several people is **one fact per
+signer, counted** — there is no multi-signature fact shape (`all(abandon(e), partners(e))` for "both partners
+agreed"; `count(abandon, participant) >= abandonNeed` for "a majority agreed"). Each kind listed in `facts` is a
+building block. The **Signer** column is the licence `by` role (the actual `by` is fixed per rule set; the
+column gives the role the vocabulary intends). `(e)` = carries a tally argument; `(arc)` an arc; `(i)` a slot.
+
+| Fact | Phase | Signer | Meaning |
+|---|---|---|---|
+| `promise` | lift | participant | A participant joins the lift; also names the signer's high key when any licence uses `key: high`. |
+| `refuse` | lift | participant | A participant declines to join. |
+| `vote.commit` | lift | voter | A voter decides to commit. One face of the vote pair. |
+| `vote.void` | lift | voter | A voter decides to void. The other face of the vote pair. |
+| `seal` | lift | participant | "I hold the full commit proof"; all participants' seals together are the lift's ship signal. |
+| `convene` | lift | participant | A participant asks the others to settle a stuck lift by hand (the roll call). |
+| `abandon` | lift | participant | A participant votes to end the whole lift at the null outcome. |
+| `abandon(e)` | tally | partner of `e` | One partner agrees to end just this tally at the null outcome. |
+| `release(e)` | tally | receiver(e) (varies) | The tally moves no value (timeout). |
+| `reverse(e)` | tally | giver(e) | A committed tally's value is undone (recovery). |
+| `reassert(e)` | tally | partner / receiver(e) | A released or reversed tally moves value again. |
+| `confirm` | lift | payer | The payer confirms its own give is good. |
+| `receipt` | lift | referee (timekeeper) | A timekeeper's dated statement that a commit was seen in time. |
+| `expired` | lift | referee (timekeeper) | A timekeeper's dated statement that the deadline passed with no receipt. |
+| `release-request` | lift | payer | The payer asks the route to release; signed once. `release(e)` licences may require it. |
+| `timeout(e)` | tally | giver(e) | The giver times out a pending tally. |
+| `stall(e)` | tally | partners(e) | Partners freeze a stuck tally; people settle it by hand. |
+| `override(e)` | tally | partners(e) | Partners override a stalled tally (people's settlement). |
+| `closed` | lift | participant | A participant accepts a void as closed. |
+| `secede(arc)` | arc | member of arc | A member of a stretch of the route agrees to leave a stuck lift. |
+| `link(i)` | lift | slot(i) | The slot-`i` signature in a sequential signing order. |
+
+**Fact-entry fields** (`lift-rules.md` § Facts — **not yet encoded**, [§ 6](#6-open)):
+
+- `extends: <fact>` — the fact carries the hash of the fact it extends, e.g. `link(i): { extends: link(i−1) }`;
+  `complete(chain(link))` holds when every slot is filled and each link extends the one actually present at the
+  slot before it. The facts still form a set; each points at its predecessor.
+- `names: member` — the fact names a member (e.g. `secede(arc): { names: member }` for the party the signer
+  believes is stuck). It proves nothing: **no condition may read it**; apps show it to people.
+
+### Conditions (`lift-rules.md` § Conditions)
+
+Used in `deciders`, `licences` and `rank`. Every condition is about facts **present** in a set; there is no
+negation over others' facts. Arity/args and the `app` `op` are given.
+
+| Condition | `op` | Arity / args | Result | Meaning |
+|---|---|---|---|---|
+| `all(fact, role)` | `all` | fact: sym, role | bool | Every member of the role signed `fact`. |
+| `any(fact, role)` | `any` | fact: sym, role | bool | Some member of the role signed `fact`. |
+| `count(fact, role)` | `count` | fact: sym, role | int | Number of distinct members of the role that signed `fact` (used as `count(...) >= expr`). |
+| `countx(fact, role)` | `countx` | fact: sym, role | int | Like `count`, but **excludes** any signer who signed both faces of a conflicting pair (TallyNet's `neither` rule). |
+| `present(fact)` | `present` | fact | bool | The fact is present in the set held. |
+| `holds(member, fact)` | `holds` | member, fact | bool | That member has the fact in hand (never "exists somewhere"). `fact` may be a condition (e.g. `holds(self, decided(commit))`). |
+| `double(role)` | `double` | role | bool | A member of the role holds both facts of a conflicting pair (proof of equivocation). |
+| `double(role, phase)` | `double` | role, phase: sym | bool | Narrows `double` to the two faces of one phase (`vote`, `timekeeping`, `link`, …). |
+| `decided(outcome)` | `decided` | outcome: sym | bool | The `deciders` condition for that outcome holds over the facts present (`decided(commit)` is the full commit proof). |
+| `state(e)` | `state` | e: tally | state | The tally's derived state, used as `state(e) = <value>`; values `pending`, `committed`, `released`, `reversed`, `void`. |
+| `exists x in set: body` | — | binding var, set, body | bool | Bounded quantifier over a member set (e.g. `exists x in voter: …`). No settled encoding yet — [§ 6](#6-open). |
+| `and(a, b, …)` | `and` | n-ary bool | bool | Conjunction. |
+| `or(a, b, …)` | `or` | n-ary bool | bool | Disjunction. |
+| `not(a)` | `not` | bool | bool | Negation — permitted in `expects` only, over the signer's own state (e.g. `not <my give committed>`); never as negation over others' facts ([§ 6](#6-open)). |
+
+Clock predicates `after(t)` / `before(t)` are **`expects`-only** — see Licence fields.
+
+### Arithmetic and time (`lift-rules.md` § Time and parameter expressions)
+
+Integer arithmetic over parameters and route terms. Example: `expiry + grace + step × position(e)`.
+
+| Op | `op` | Arity | Result | Notes |
+|---|---|---|---|---|
+| plus | `+` | 2 | int/ratio | |
+| minus | `−` | 2 | int/ratio | Minus sign is U+2212 `−` as written in the docs. |
+| times | `×` | 2 | int/ratio | "× by an integer": the constraint evaluator requires at least one **constant** integer factor (a literal or route term, never a parameter). `*` is accepted as a synonym. |
+| divide | `/` | 2 | ratio | Used in `ceil(|voter| / 2)`. Not in the constraint evaluator's subset (used only in `deciders`). |
+| ceiling | `ceil` | 1 | int | Round up (vote thresholds). Not in the constraint evaluator's subset. |
+| cardinality | `card` | 1 | int | `|set|` — distinct members of a member set, e.g. `card(voter)`. |
+| compare | `<` `<=` `>` `>=` `=` `!=` | 2 | bool | Exact comparison (ratios compared exactly, no float drift). |
+
+Two evaluators read these ops, and they cover different subsets (see [§ 5](#5-evaluation-outputs)): the
+**constraint evaluator** (`src/ruleset/eval.ts`, built) evaluates only
+`+ − × * < <= > >= = != and or card position routeLength` and reports anything else as a reason rather than
+silently passing it; the **lift evaluator** (behind `deciders`/`licences`/`rank`, the evaluator ticket) reads the
+full condition vocabulary (`count`, `all`, `holds`, `state`, `decided`, `ceil`, `/`, …). `lift-rules.md` § Time
+and parameter expressions lists only `+ − × comparisons`; `ceil` and `/` are in use (ChipNet) and belong to the
+lift evaluator — [§ 6](#6-open).
+
+### Licence fields (`lift-rules.md` § Licences)
+
+A licence says who may sign a fact, with which key, and when. `licences` maps a fact name (its licence key, e.g.
+`"release(e)"`) to a licence object. `by` is required; the rest optional.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `by` | expression → role/member | Who may sign: one signature per member of the role (`payee`, `participant`, `receiver(e)`, `partners(e)`, …). |
+| `key` | `routine` \| `high` | `routine` (default: the node's everyday signing key) or `high` (a key the person keeps apart from the always-on node). **Not yet encoded** — [§ 6](#6-open). |
+| `human` | bool | `true` if the step is a person's choice: the engine never signs it on its own; an app offers it to the person. **Not yet encoded** — [§ 6](#6-open). |
+| `requires` | expression → bool | Checked by **every** validator (including the tally schema): signed facts present in the set. |
+| `expects` | expression → bool | Checked **only by the signer** before it signs, on its own knowledge: its clock (`after(t)`, `before(t)`), the absence of something, its own risk, its own tally state (`my give …`). Validators **never** evaluate these; with no master clock they could not. |
+
+**Checking a high key.** When any licence says `key: high`, every participant's `promise` names its high public
+key, and a `high` fact is valid only under the key its signer's promise named. A promise without a high key is
+malformed for that rule set. `key` and `human` are separate: a step can be a person's choice under the routine
+key, and a high key can guard a step software takes on the person's prior instruction.
+
+### Rank rule form (`lift-rules.md` § Facts form a set; § Conflicts and alarms)
+
+`rank` is an ORDERED list of "if condition, then value" rules; the **first match wins**, and the list is never
+reordered. A rule is one of:
+
+- `{ if: <condition>, then: <value> }` — if the condition holds over the facts present, the tally takes `<value>`.
+- `{ else: true, then: <value> }` — the catch-all; must be the form of the last rule. `lift-rules.md`'s bare
+  `rank: [lift-outcome]` is the single catch-all `{ else: true, then: 'lift-outcome' }`.
+
+`then` is a value `sym`: `value` (the tally moves its chit value), `none` (moves nothing), `lift-outcome` (take
+the lift's own outcome), `void`. A rule has **either** `if` **or** `else`, not both and not neither.
+
+- **`agreed` tag.** `lift-rules.md` tags a rank rule `agreed` to mark an outcome the parties signed to together
+  (a full set of seals, a decided `abandon`, both halves of an `abandon(e)`): a later proof then raises an alarm
+  for people instead of changing the value. **Not yet encoded** — the current `RankRule` admits only `if`/`then`
+  or `else`/`then` and rejects an `agreed` key ([§ 6](#6-open)).
+
+### Conflicts and the alarm (`lift-rules.md` § Conflicts and alarms)
+
+- **`conflicts`** lists pairs of facts that contradict each other (e.g. `[seal, abandon]`). An engine never signs
+  a fact that conflicts with one it has signed; a member holding both is a proven double signer, and
+  `double(role)` counts it. The two faces of a vote (`vote.commit`, `vote.void`) are **always** a pair.
+- **No first-come rule.** When both facts of a contradiction are present, the `rank` order picks the value, the
+  same for everyone — there is no "the first one stands".
+- **`agreed` outcomes stay put.** No rank rule whose condition rests on a double signature (a `reverse`, a
+  `double(…)`) may stand **above** an `agreed` rule. A proof arriving after an agreed outcome changes nothing
+  automatically; it raises an alarm.
+- **Alarm.** When the fact set holds a contradiction (a double signer, or two `agreed` outcomes both present),
+  the evaluator reports an **alarm** alongside the value, naming the signers. The alarm moves no value; it is
+  what an app shows a person, and the signed facts are the evidence for the tally contract's remedy.
+
+### Parameters and constraints (`lift-rules.md` § Parameters, § Constraints)
+
+Each parameter is declared inside the hash; its **value** comes from outside the hash and rides the
+promise-signed record core bound to the rule set CID (except `node` scope, which is each member's own and never
+signed). A declaration is a map:
+
+| Declaration field | Type | Meaning |
+|---|---|---|
+| `type` | scalar or `{ enum: [sym, …] }` | `int`, `ratio`, `duration`, `member-set`, `bool`, or an enumeration of symbols. |
+| `scope` | `lift` \| `hop` \| `node` | `lift`: one value per lift. `hop`: one per tally (e.g. a per-position deadline). `node`: each member chooses its own within the declared maximum; not signed into the record. |
+| `from` | `originator` \| `each` | `originator` proposes; `each` member supplies its own. |
+| `range` | `[low, high]` | Inclusive bounds a proposer may choose within. Not supported for `bool`, `member-set` or enum types. A node may accept a narrower range for itself. |
+| `default` | a value of `type` | The value a missing optional parameter falls back to. |
+
+A parameter is **required** when `from: originator` and it has no `default`; otherwise it is optional (falls back
+to `default`, or is supplied per member later for `node`/`each`).
+
+**Constraints** are conditions on the parameter values (sorted set of expressions). They may use route terms
+(`position(e)`, `routeLength`) and role sizes, known once the route is found and before anyone promises. A
+constraint using `position(e)` must hold for **every** position `0 .. routeLength − 1`. Examples:
+`step > deliveryBound`; `grace < expiry`; `2 × abandonNeed > size(participant)` (a strict majority).
+
+**What may not be a parameter.** Anything that changes the safety class — who decides, what outranks what, what
+counts as proof — lives inside the hash, not as a parameter (`lift-rules.md` § Parameters). A knob like "commit
+wins or void wins" would let one CID cover designs with different safety. Proof-strength variants
+(`equiv-any`, `equiv-submajority`, `void-set`) are therefore distinct rule sets, not an enum parameter
+(`lift-rules.md` Gaps 5).
+
+### Lift references (`lift-rules.md` § Lift references)
+
+A lift that heals another (completing a stuck lift by a separate payment) names it in its own **record** (not in
+the rule set map), signed with the rest of the record by every `promise`:
+
+```
+heals: { lift: <lift id>, winner: member, loser: member }
+```
+
+A rule set governs one lift, so the reference is read only by the healing lift's own rules and by people; the
+healed lift's facts do not change. `winner` and `loser` are members of the healing lift. **Not yet encoded** —
+`heals` has no field in the model (`lift-rules.md` Gaps 6 lists the cross-lift reference as a new term, its
+effect unmodelled); see [§ 6](#6-open).
+
+---
+
+## 4. Well-formedness rules
+
+Static rules a validator of a rule-set **document** applies (not the per-lift evaluation, [§ 5](#5-evaluation-outputs);
+not the parameter-value check, which runs against a proposer's values). Each cites its source. Rules whose source
+is the code resolve an Open item in `lift-rules.md` and are noted as such.
+
+1. **`language` present and understood.** The `language` string names a version the node can evaluate; a node
+   refuses one it cannot (`lift-rules.md` § Encoding and CID).
+2. **Key set.** The required keys `language`, `requires`, `facts`, `deciders`, `rank`, `params`, `prose` are
+   present; unknown top-level keys are rejected (`lift-rules.md` § The rule set document; `src/ruleset/canonicalize.ts`).
+3. **Integers and ratios.** Every number is a plain integer (no floats — fractions use `ratio`; no `bigint`);
+   every `ratio` has a non-zero denominator and reduces to lowest terms; durations are integer ms; negative zero
+   is rejected (`lift-rules.md` § Encoding and CID; `src/ruleset/canonicalize.ts`).
+4. **CID strings parse.** `prose`, `supersedes` and each `checked` entry parse as a CID
+   (`lift-rules.md` § The rule set document; `src/ruleset/canonicalize.ts`).
+5. **`order` reserved.** No declared outcome is named `order` (the wire shape of `deciders` splices `order` into
+   the flat outcome map); every `deciders.order` entry names a declared outcome
+   (`lift-rules.md` § The rule set document; `src/ruleset/{model,canonicalize}.ts`).
+6. **Parameter references resolve.** Every `param` node — in `deciders.conditions`, `licences.*.by`/`requires`/
+   `expects`, `rank[i].if`, `constraints`, `limits` — names a key of `params`
+   (`lift-rules.md` § Parameters; `src/ruleset/canonicalize.ts`).
+7. **Rank shape.** Each rank rule has either `if` or `else` (not both, not neither); a catch-all's `else` is
+   literally `true` (`lift-rules.md` § Facts form a set; `src/ruleset/{model,canonicalize}.ts`).
+8. **Ranges only where meaningful.** A `range` is rejected on `bool`, `member-set` and enum types; an enum type
+   lists at least one symbol (`lift-rules.md` § Parameters; `src/ruleset/canonicalize.ts`).
+9. **Set vs ordered lists.** Set-like lists (`requires`, `optional`, `facts`, `checked`, each enum's values,
+   `constraints`) are sorted and de-duped; `rank` and `deciders.order` keep their order. This resolves the Open
+   item in `lift-rules.md` § Encoding and CID ("whether to fix order inside lists") — decided in
+   `src/ruleset/canonicalize.ts`.
+10. **Values never in the document.** A rule set contains parameter declarations only, never parameter values, so
+    one CID serves every lift (`lift-rules.md` § Encoding and CID, § Parameters).
+11. **Nothing that changes the safety class is a parameter.** Who decides, what outranks what, and what counts as
+    proof are inside the hash, not knobs (`lift-rules.md` § Parameters).
+12. **No arrival-order condition.** No condition depends on arrival order ("first to settle stands", "first face
+    seen") — facts form a set and order is never recorded (`lift-rules.md` § Facts form a set, Gaps 1).
+13. **No absence-testing condition.** No validator-checked condition tests the absence of a fact; absence is
+    replaced by agreed timeouts and signer-only `expects` (`lift-rules.md` § Facts form a set, Gaps 2).
+14. **`expects`-only terms stay in `expects`.** Clock predicates (`after`, `before`), absence tests, and
+    "my …" self-state conditions never appear in `requires`, `rank` or `deciders` — only in `expects`, which no
+    validator evaluates (`lift-rules.md` § Licences).
+15. **`names` is never read.** No condition reads a fact's `names` field; it proves nothing and is shown only to
+    people (`lift-rules.md` § Facts). *(Enforceable once the facts map-form is encoded — [§ 6](#6-open).)*
+16. **High-key integrity.** If any licence uses `key: high`, every participant's `promise` names a high public
+    key, and a `high` fact is valid only under the key its signer's promise named; a promise without one is
+    malformed for that rule set (`lift-rules.md` § Licences). *(Enforceable once `key` is encoded —
+    [§ 6](#6-open).)*
+17. **The vote pair conflicts.** `vote.commit` and `vote.void` are always a conflicting pair, whether or not
+    `conflicts` lists them (`lift-rules.md` § Conflicts and alarms). *(Enforceable once `conflicts` is encoded —
+    [§ 6](#6-open).)*
+18. **No double-signature rank above an `agreed` rule.** No rank rule whose condition rests on a double signature
+    (a `reverse`, a `double(…)`) may stand above a rule tagged `agreed` (`lift-rules.md` § Conflicts and alarms).
+    *(Enforceable once `agreed` is encoded — [§ 6](#6-open).)*
+
+---
+
+## 5. Evaluation outputs
+
+What an evaluator reports from a rule set plus a fact set. Definitions only — the lift evaluator is the
+evaluator ticket's to build; the constraint evaluator (which checks a proposer's parameter values against
+`constraints`) is already in `src/ruleset/{eval,values}.ts` and is a **separate** concern.
+
+| Output | From | Definition |
+|---|---|---|
+| **Lift outcome** | `deciders` | The outcome whose condition holds over the facts present; when several hold, `deciders.order` breaks the tie (first listed wins). With no `order`, the conditions are expected to be mutually exclusive in any one view. |
+| **Per-tally value** | `rank` | The `then` value of the first rank rule whose `if` holds (or the catch-all): `value`, `none`, `lift-outcome` (take the lift outcome), or `void`. |
+| **Licence validity** | `licences`, § Validity | For a signed fact carrying its proof, whether its licence `requires` holds over the facts present. `expects` is never checked by a validator. A partner cannot append a chit the evaluator rejects, so carrying the proof is enforced. |
+| **Finality class** | § Facts form a set (Finality) | Whether any fact that outranks the current value can still legally be signed by anyone. Acting on a value (releasing credit, shipping) is safe only once it is final. Nothing ranked below a double-signature proof is strictly final (a double signature can always still appear); an `agreed` outcome stays put. |
+| **Alarm** | § Conflicts and alarms | Raised when the set holds a contradiction (a double signer, or two `agreed` outcomes both present), naming the signers. Moves no value; it is the people-facing escalation and the evidence for the tally contract's remedy. |
+
+**Guarantees proved once for the language** (`lift-rules.md` § Guarantees): **convergence** (values are a
+function of the fact set and the rank always picks one winner, so nodes holding the same facts compute the same
+values); **finality is computable** (from the licences and rank, an evaluator can tell whether any outranking
+fact can still be signed); **decidability** (every condition and constraint is checkable in bounded time, inside
+the tally schema's checks).
+
+---
+
+## 6. Open
+
+Ambiguities and contradictions found in `lift-rules.md` (which is developer-owned and unchanged) while writing
+this reference, each with the reading this reference adopts. These are repeated verbatim in the review handoff
+for the developer.
+
+1. **Document keys and fields present in `lift-rules.md` but not yet in the model.** The following appear in
+   `lift-rules.md` (its § The rule set document, § Licences, § Conflicts and alarms, § Facts, and the worked
+   examples) but have **no carried shape** in `src/ruleset/{model,canonicalize}.ts`, which rejects each as an
+   unknown key/field. **Reading:** documented here per `lift-rules.md`; the vocabulary ticket implements the
+   encoding.
+   - `conflicts` (document key).
+   - `ship` (document key).
+   - Licence `key` (`routine` \| `high`) and `human` (bool).
+   - The rank-rule `agreed` tag.
+   - The **map form of a `facts` entry** (`extends`, `names`); `facts` is a plain string list today, so chained
+     facts (`link(i): { extends: link(i−1) }`, `complete(chain(link))`) and information-only named facts
+     (`secede(arc): { names: member }`) cannot yet be pinned as a fixture. Well-formedness rules 15–18 depend on
+     these encodings and are stated here but not yet mechanically enforceable.
+   - The `heals: { lift, winner, loser }` **record** reference (§ Lift references); `RuleSet` has no `heals`
+     field and the lift record is out of this model's scope.
+
+2. **`size(role)` op spelling and role-size in constraints.** `|voter|` (cardinality of a `member-set`
+   parameter) is encoded `card(param('voter'))` (the fixtures do this). `size(participant)` — the size of a
+   **fixed role** — appears in a constraint (`2 × abandonNeed > size(participant)`), but the constraint
+   evaluator has no route member-count input and implements only `card` over a member-set parameter value, so a
+   fixed role's size is not constraint-evaluable today, and whether its operator is `size` or `card` is
+   unsettled. **Reading:** use `card` over a member-set parameter; treat `size(role)` as an unspecified
+   encoding until the vocabulary ticket settles it.
+
+3. **`exists x in set: body`** (bounded quantifier, used in A3's `reverse` licence) has no concrete encoding in
+   the model — no fixture uses it. **Reading:** unspecified; the likely shape is an `app` carrying a binding
+   symbol, the set and the body, to be fixed by the vocabulary ticket.
+
+4. **`ceil` and `/`** are used in ChipNet's deciders (`ceil(|voter| / 2)`) but are absent from `lift-rules.md`
+   § Time and parameter expressions (which lists only `+ − × comparisons`). **Reading:** both are `app`
+   operators belonging to the lift evaluator (`deciders`/`licences`/`rank`), not the constraint evaluator; the
+   § Time list understates the full condition vocabulary.
+
+5. **`not`.** `lift-rules.md` § Conditions does not list `not`, yet its § Licences `expects` examples use "not my
+   give committed" and the shipped fixtures encode `app('not', …)`. **Reading:** `not` is permitted in `expects`
+   only, over the signer's own state; never as negation over others' facts (§ Facts form a set: "no negation
+   over others' facts").
+
+6. **Terms used in examples/appendix but not defined in § Vocabulary.** **Reading** for each:
+   - `lift outcome = void` (A10 `closed` licence `requires`) → `decided(void)` (the void decider condition over
+     the facts present).
+   - `commit-proof` / "the lift's commit condition held in full" (A6 `reassert`, Gaps 6) → `decided(commit)`, or
+     expanded inline as the deciders' own commit condition (the `repairable-release` fixture expands it inline:
+     `holds(self, and(all(promise, participant), any(vote.commit, payee)))`).
+   - `my tally still pending` (A6 `timeout` `expects`) → a self-state condition in `expects`, e.g.
+     `state(give(self)) = pending`; the exact tally binding (`e` vs `give(self)`) is unspecified and `expects`-only.
+   - `no receipt signed` (A5), `no release on my give` (A7 L2a `confirm`), `I extend only one chain` (A10 `link`),
+     `the lift is stuck past my limit` (A10 `secede`) → all `expects`-only prose over the signer's own knowledge
+     or the absence of something; never validator-evaluated, so no checkable encoding is required. Their encoded
+     form (opaque marker vs structured self-state) is unspecified.
+   - `state(give(payer))` (A7 L2a) uses `give` + `state`, both defined — not undefined.
+   - `vote.commit by payee` (A5 `receipt` `requires: holds(referee, vote.commit by payee)`) is the "fact signed
+     by a named member" notation. No settled encoding; the natural reading is a `holds`/qualified-fact form to
+     be fixed by the vocabulary ticket.
+   - `referee` is used as a role in the YAML (A5 `by: referee`, `double(referee, timekeeping)`) but is not
+     enumerated in `lift-rules.md` § Roles. **Reading:** treated as a role (the timekeeper/delegate), listed in
+     the Roles and members table; its formal § Roles entry is the developer's to add.
+
+7. **Non-existent terms are false.** A condition on a term that does not exist — the payer's `receive(payer)`,
+   `prev(e)` of the payer's own tally, the payee's `give(payee)`, `next(e)` of the payee's own tally — is
+   **false** (`lift-rules.md` § Route terms). Adopted as stated; no term here is invented.
+
+8. **`order` tie-break vs A1's exclusivity constraint.** The `commit-wins` / `void-wins` fixtures add
+   `deciders.order` to A1's conditions, but A1's constraint `commitNeed + voidNeed > |voter|` makes the order
+   inert within any single view (it breaks ties only across views that hold different facts). The summary
+   table's "a proven commit flips a provisional void" reading would instead drop that first constraint.
+   **Reading** (from `src/ruleset/catalog.ts`, "report, do not decide"): keep the literal appendix form and
+   record the tension rather than resolving it.
+
+9. **`lift-rules.md` § Encoding Open item is resolved in code.** "Whether to fix order inside lists … so two
+   people who write the same rule set get the same CID" is decided: set-like lists sorted + de-duped, ordered
+   lists untouched (`src/ruleset/canonicalize.ts`). The doc still shows it Open; it is developer-owned, so this
+   reference records the resolution without editing it.
+
+10. **Where left silent, "unspecified".** No semantics are invented here. Any placement or encoding
+    `lift-rules.md` does not pin is marked unspecified above rather than guessed.
