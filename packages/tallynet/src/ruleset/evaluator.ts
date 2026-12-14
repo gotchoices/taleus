@@ -980,6 +980,8 @@ interface DoubleSignerInfo {
  * (`vote.commit`, `vote.void`) pair. When both faces are tally-bound, the two signings must bind
  * the SAME tally to convict; otherwise each face matches by its binding shape alone.
  */
+// NOTE: rescans the whole fact set on every call (each countx, double(role) and alarms read); fine
+// at lift scale (facts are tens, not thousands) — if it ever profiles hot, memoise per context.
 function doubleSignerInfo(ctx: LiftContext): DoubleSignerInfo {
 	const declared = ctx.ruleSet.conflicts ?? []
 	const pairs: [string, string][] = [...declared]
@@ -1033,7 +1035,7 @@ export function liftOutcome(ctx: LiftContext): string | null {
 export function liftOutcomeDetail(ctx: LiftContext): { outcome: string | null; held: readonly string[]; tie: boolean } {
 	const held: string[] = []
 	for (const [outcome, cond] of Object.entries(ctx.ruleSet.deciders.conditions)) {
-		let holds = false
+		let holds: boolean
 		try {
 			holds = evalQuantifiedBool(cond, rootEnv(ctx))
 		} catch {

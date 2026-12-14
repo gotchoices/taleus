@@ -459,6 +459,26 @@ values); **finality is computable** (from the licences and rank, an evaluator ca
 fact can still be signed); **decidability** (every condition and constraint is checkable in bounded time, inside
 the tally schema's checks).
 
+### State derivation
+
+`lift-rules.md` § Conditions names `state(e)` (a tally's lift-state: `pending`, `committed`, `void`,
+`released`, `reversed`) but leaves how an evaluator derives that state from the fact set to the evaluator.
+This is the one semantics `lift-rules.md` delegated; the evaluator (`src/ruleset/evaluator.ts`) derives it per
+tally `e` with a fixed precedence — the first clause that holds wins:
+
+1. **`reversed`** — a `reverse` fact bound to `e` is in the set.
+2. **`released`** — a `release` fact bound to `e` is in the set.
+3. **`committed`** — the lift's commit condition holds (`decided(commit)` over the facts present) **and** both
+   of `e`'s partners signed `promise` — the "carries its commit chit" test: the tally itself participated, not
+   merely the lift around it.
+4. **`void`** — `decided(void)` holds over the facts present.
+5. **`pending`** — otherwise.
+
+The precedence makes later per-tally facts (reverse, release) shadow the lift-wide outcome, so a repaired or
+released tally reads correctly even while the lift-level facts still say `committed`. Like every evaluator
+output, the derivation is a pure function of the fact set — two nodes holding the same facts derive the same
+state.
+
 ---
 
 ## 6. Open
@@ -570,3 +590,60 @@ same bytes and therefore the same CID.
   `app('set', sym('payer'), sym('payee'))`, used as a licence `by` and as the role argument of `all(...)`.
   This is the least grounded convention here — `lift-rules.md` writes the joint signer only in prose — and
   should be sanity-checked against the fixtures ticket's rendering of the human-stall design.
+
+---
+
+## 8. Porting the validity check into the tally schema
+
+Specification notes for `feat-tallynet-rule-set-proposal-acceptance`: what the Quereus tally schema
+(`packages/taleus-core/schema/`) must reimplement so that a partner **cannot append a chit the evaluator
+rejects** (§ 5 Licence validity — "carrying the proof is enforced" is enforced *here*, at chit-append time).
+
+**Scope: the validity subset only.** The schema checks one thing: is this signed fact validly signed? That is
+licence matching (`by` + key class) plus the licence's `requires` condition. It never evaluates:
+
+- `expects` — honesty expectations are never validator-checked (§ 3 Licence fields);
+- clocks / time terms — validity must be re-derivable forever from the record alone, so no licence `requires`
+  in the catalog reads a clock (deadlines live in `expects` and in deciders evaluated at lift time);
+- absence — "no X signed" is never a validity condition (no negation over others' facts).
+
+**Operator subset.** Across the whole catalog (`src/ruleset/catalog.ts`), licence `by`/`requires` expressions
+use only these operators:
+
+`and or not > >= = + - position holds present double decided state all any count countx card ceil / exists
+seat anchor by giver receiver partners give receive prev next slot arc set`
+
+plus fact-kind symbols (`promise`, `vote.commit`, `release`, …) and the **opaque** `pivotal` (A3's
+recovery-equivalent submajority) — opaque means the evaluator returns `none` for it and it never authorises;
+the schema may treat it the same way. Everything else in the language (`param` beyond resolved values, clock
+terms, `complete`/`chain` in deciders) is outside the validity subset.
+
+**Inputs.** Everything the check reads is already in the record or carried by the chit:
+
+- the rule set itself (by CID, resolved parameters inlined);
+- the lift context: route (ordered tally refs with giver/receiver/position), participants, member-set
+  parameter values;
+- the fact set: the chit's carried proof — the signed facts the signer presents as satisfying `requires`
+  (§ 5: a fact carries its proof; the validator evaluates `requires` over exactly that presented set plus the
+  record's own facts).
+
+No clock, no node-local state, no network reads: the check is a pure function, replayable by any auditor.
+
+**Exact arithmetic must match bit-for-bit.** Need thresholds use exact rationals (`ceil(card(voter) / 2)`),
+and a schema that rounds differently from the evaluator forks validity. `src/ruleset/rational.ts` is the
+shared module — the schema side must reproduce its semantics exactly (integer-pair rationals, exact `ceil`,
+division by zero is no-value), not approximate them in floating point.
+
+**Quereus feasibility (settled by spikes).** Ticket 9.15's spike proved a Quereus CHECK can recompute a voter
+majority with `set_verify` once the digest is a plugin-framed digest + `set_commit` (not DAG-CBOR); and
+`draft1.qsql` already settles lifts on a recomputed voter majority (`json_each` + `verify` + `set_verify`,
+ticket 9.1521) rather than a referee signature. So the counting core (`all`/`any`/`count`/`card` over signer
+sets) has a proven SQL expression.
+
+**Known risks — flagged, not solved here:**
+
+- **`exists`** (bounded quantifier with a binding variable, A3's reverse licence) has no obvious SQL CHECK
+  shape; correlated-subquery encodings exist but none is spiked.
+- **`complete(chain)`** (A10) walks a linked structure to confirm a full chain — recursive in shape, and SQL
+  CHECK constraints do not recurse. If sequential-signing designs are to be schema-enforced, this needs its
+  own spike.
