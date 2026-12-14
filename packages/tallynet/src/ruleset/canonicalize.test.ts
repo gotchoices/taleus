@@ -444,6 +444,13 @@ describe("validateStructure rejections — well-formedness rules 14, 15 and 18 (
 		expect(() => validateStructure(rs)).toThrow(/'names' field is information-only.*\$\.rank\[0\]\.if/)
 	})
 
+	it("rule 15: an op spelled 'names' inside 'expects' and 'ship' is accepted (never validator-evaluated)", () => {
+		const rs = base()
+		rs.licences = { promise: { by: sym('participant'), expects: app('names', sym('secede(arc)')) } }
+		rs.ship = app('names', sym('secede(arc)'))
+		expect(() => validateStructure(rs)).not.toThrow()
+	})
+
 	it("rule 18: a double(…) rank rule above an 'agreed' rule is rejected, naming the agreed index", () => {
 		const rs = base()
 		rs.rank = [
