@@ -48,11 +48,13 @@ A map with these keys (`?` = optional). Shown as YAML for reading; the bytes are
 | `optional?` | building blocks a node may ignore if unknown |
 | `facts` | the kinds of signed fact the lift uses (§ Vocabulary) |
 | `deciders` | who decides the lift outcome, and by what counts |
-| `licences` | who may sign each tally-level fact, and when |
+| `licences` | who may sign each fact, under which key, and when (§ Licences) |
+| `conflicts?` | pairs of facts no one may sign both of; a signer holding both is a proven double signer (§ Conflicts and alarms) |
 | `rank` | ordered "if condition, then value" rules deciding a tally's value; the first match wins |
 | `params` | declared parameters: name, type, scope, source, range, default |
 | `constraints?` | conditions the parameter values must satisfy together |
 | `limits` | declared maximum times (parameterized), so parties know up front what they sign up to |
+| `ship?` | the condition a node waits for before acting on the outside world (shipping goods, freeing held credit); advice to engines and apps, never checked by validators |
 | `prose` | CID of the Stroc lift contract |
 | `checked?` | CIDs of formal specs/findings this rule set was checked against |
 | `supersedes?` | CID of the rule set this one revises (lineage, not authority) |
@@ -89,7 +91,9 @@ The language is order-free, in the style of a CRDT:
 fact that outranks it can still legally be signed by anyone. Acting on a value (releasing held credit, shipping
 goods) is safe only once it is final. Finality is derived from the rule set's own licences and rank, so the
 language can report it. Anything ranked below a double-signature proof is never strictly final, because a double
-signature can always still appear; that is A21's repairability, visible in the rules.
+signature can always still appear; that is A21's repairability, visible in the rules. A rule set that wants an
+outcome to stay put once the parties have agreed it tags that rank rule `agreed`; a later proof then raises an
+alarm for people instead of changing the value (§ Conflicts and alarms).
 
 **Absence is agreed, never tested.** With no master clock, nobody can prove that something failed to arrive in
 time. A rule never acts on "X did not happen". Instead, the parties who would bear the consequence sign a positive
@@ -102,22 +106,48 @@ side alone cannot outrank a fact both sides agreed, so a unilateral timeout stay
 ### Roles
 
 `payer`, `payee`, `participant`, `voter` (a member set named in the lift), `originator`, and per tally `e`:
-`giver(e)`, `receiver(e)`, `position(e)` (counted from 0: the payee's own tally is 0, rising by one per tally
-toward the payer).
+`giver(e)`, `receiver(e)`, `partners(e)` (both of them), `position(e)` (counted from 0: the payee's own tally is
+0, rising by one per tally toward the payer). `size(role)` is the number of members in a role, fixed when the lift
+forms (e.g. `size(participant)`).
+
+- `self` — in a licence, the member signing the fact being checked.
+- `nominator(x)` — for a referee `x`, the participant that proposed it; the lift record names it beside the
+  referee, so every promise signs it.
+- `slot(i)` — the member at position `i` of a signing order the rule set fixes (e.g. route order, payee first).
 
 ### Facts
 
-Each fact kind is a building block. A fact is signed by one member over the lift's immutable core.
+Each fact kind is a building block. A fact is signed by one member over the lift's immutable core. A step that
+needs several people is one fact per signer, counted: "both partners agreed" is `all(abandon(e), partners(e))`,
+"a majority agreed" is `count(abandon, participant) >= abandonNeed`. There is no multi-signature fact shape.
 
 | Fact | Phase | Notes |
 |---|---|---|
-| `promise`, `refuse` | lift | a participant joins or declines |
+| `promise`, `refuse` | lift | a participant joins or declines; a promise also names the signer's high key (§ Licences) |
 | `vote.commit`, `vote.void` | lift | a voter's decision |
+| `seal` | lift | "I hold the full commit proof"; all participants' seals together are the lift's ship signal |
+| `convene` | lift | a participant asks the others to settle a stuck lift by hand (the roll call) |
+| `abandon` | lift | a participant votes to end the whole lift at the null outcome |
+| `abandon(e)` | tally | one partner agrees to end just this tally at the null outcome |
 | `release(e)` | tally | the tally moves no value (timeout) |
 | `reverse(e)` | tally | a committed tally's value is undone (recovery) |
 | `reassert(e)` | tally | a released/reversed tally moves value again |
 | `confirm` | lift | the payer confirms its own give is good |
 | `receipt`, `expired` | lift | a timekeeper's dated statements |
+| `release-request` | lift | the payer asks the route to release (signed once; `release(e)` licences may require it) |
+| `timeout(e)` | tally | the giver times out a pending tally |
+| `stall(e)`, `override(e)` | tally | partners freeze a stuck tally; people settle it by hand |
+| `closed` | lift | a participant accepts a void as closed |
+| `secede(arc)` | arc | a member of a stretch of the route agrees to leave a stuck lift |
+| `link(i)` | lift | the slot-`i` signature in a sequential signing order |
+
+A rule set lists each fact kind it uses in `facts`. An entry may be a map that adds one of two fields to the
+fact:
+- **`extends: <fact>`** — the fact carries the hash of the fact it extends, e.g. `link(i): { extends: link(i−1) }`.
+  The facts still form a set; each points at its predecessor. `complete(chain(link))` holds when every slot is
+  filled and each link extends the link actually present at the slot before it.
+- **`names: member`** — the fact names a member, e.g. `secede(arc): { names: member }` for the party the signer
+  believes is stuck. It proves nothing: no condition may read it; apps show it to people.
 
 ### Conditions
 
@@ -126,16 +156,49 @@ Used in `deciders`, `licences` and `rank`. Deliberately small and decidable. Eve
 
 - `all(fact, role)`, `any(fact, role)`, `count(fact, role) >= expr`, `countx(…)` (excluding double signers)
 - `present(fact)`, `holds(member, fact)` — what a member has in hand (never "exists somewhere")
-- `double(role, phase)` — a signer has signed both faces of a phase (proof of equivocation)
+- `double(role)` — a member of the role holds both facts of a conflicting pair (proof of equivocation);
+  `double(role, phase)` narrows it to the two faces of one phase
+- `decided(commit)`, `decided(void)` — the `deciders` condition for that outcome holds over the facts present
+  (the full commit proof is `decided(commit)`)
 - `state(e) = pending | committed | released | reversed | void` — itself derived from the facts present
 - `exists x in set:` — bounded quantifier over a member set
 - `and`, `or`
 
-A licence has two kinds of condition:
-- **`requires`** — checked by every validator, including the tally schema: signed facts present in the set.
-- **`expects`** — checked only by the signer before it signs, on its own knowledge: its clock (`after(t)`,
-  `before(t)`), the absence of something, its own risk. Validators never evaluate these; with no master clock
-  they couldn't.
+### Licences
+
+A licence says who may sign a fact, with which key, and when:
+
+| Field | Meaning |
+|---|---|
+| `by` | the role that may sign: one signature per member of it (`payee`, `participant`, `receiver(e)`, `partners(e)`, …) |
+| `key?` | `routine` (default: the node's everyday signing key) or `high` (a key the person keeps apart from the always-on node) |
+| `human?` | `true` if the step is a person's choice: the engine never signs it on its own; an app offers it to the person |
+| `requires?` | checked by every validator, including the tally schema: signed facts present in the set |
+| `expects?` | checked only by the signer before it signs, on its own knowledge: its clock (`after(t)`, `before(t)`), the absence of something, its own risk. Validators never evaluate these; with no master clock they couldn't |
+
+- **Checking a high key.** A validator can only check a signature against a key it has, so when any licence in
+  the rule set says `key: high`, every participant's `promise` names its high public key, and a `high` fact is
+  valid only under the key its signer's promise named. A promise without one is malformed for that rule set.
+- **`key` and `human` are separate.** A step can be a person's choice under the routine key (a two-party
+  agreement on a small tally), and a high key can guard a step software takes on the person's prior instruction.
+
+### Conflicts and alarms
+
+- **Declared pairs.** `conflicts` lists pairs of facts that contradict each other, e.g. `[seal, abandon]`: "I hold
+  the full commit proof" against "end this lift". The two faces of a vote (`vote.commit`, `vote.void`) are always a
+  pair. An engine never signs a fact that conflicts with one it has signed; a member holding both is a proven
+  double signer, and `double(role)` counts it.
+- **No first-come rule.** Two nodes can receive the same two facts in opposite orders, so "the first one stands"
+  would leave them disagreeing for good. When both facts of a contradiction are present, the `rank` order picks
+  the value, the same for everyone.
+- **`agreed` outcomes stay put.** A rank rule tagged `agreed` marks an outcome the parties signed to together (a
+  full set of seals, a decided `abandon`, both halves of an `abandon(e)`). No rank rule whose condition rests on
+  a double signature (a `reverse`, a `double(…)`) may stand above an `agreed` rule. A proof that arrives after an
+  agreed outcome changes nothing automatically; it raises an alarm.
+- **Alarm.** Whenever the fact set holds a contradiction (a double signer, or two `agreed` outcomes both present),
+  the evaluator reports an **alarm** alongside the value, naming the signers. The alarm moves no value; it is
+  what an app shows a person (escalation), and the signed facts are the evidence for the tally contract's
+  remedy.
 
 ### Time and parameter expressions
 
@@ -144,8 +207,30 @@ Integer arithmetic over parameters and roles: `+`, `−`, `×` by an integer, co
 
 ### Route terms
 
-`position(e)` (0 for the payee's own tally, +1 per tally toward the payer), `routeLength`. Everyone can compute these from the record; nobody can know
-how far they are from a break, so rules use position, e.g. "a timeout of `T × position(e)`".
+`position(e)` (0 for the payee's own tally, +1 per tally toward the payer), `routeLength`. Everyone can compute
+these from the record; nobody can know how far they are from a break, so rules use position, e.g. "a timeout of
+`T × position(e)`".
+
+- `seat(m)` — a member's hops from the payee: `seat(payee) = 0`, `seat(giver(e)) = position(e) + 1`. Referees
+  have no seat.
+- `anchor(x)` — where a double voter's harm is bounded: `seat(x)` for a participant, `seat(nominator(x))` for a
+  referee.
+- `give(m)`, `receive(m)` — the tally where member `m` gives or receives value (the payer has no receive, the
+  payee no give).
+- `prev(e)`, `next(e)` — the tally one step toward the payer, and one step toward the payee. Used inside other
+  terms, e.g. `state(prev(e)) = released`.
+- `arc(a, b)` — the members from `a` to `b` along the route, both included; `a` is the member nearer the payee.
+  An arc is contiguous by construction and must not be the whole route. `internal(e, arc)` — both partners of
+  `e` are in the arc. `all(secede(arc), arc)` — every member of the arc signed.
+
+A condition on a term that does not exist (the payer's `receive`, `prev` of the payer's own tally) is false.
+
+### Lift references
+
+A lift that heals another (completing a stuck lift by a separate payment) names it in its own record:
+`heals: { lift: <lift id>, winner: member, loser: member }`, signed with the rest of the record by every promise.
+A rule set governs one lift, so the reference is read only by the healing lift's own rules and by people; the
+healed lift's facts do not change.
 
 ## Validity: how a chit is proved
 
@@ -205,7 +290,8 @@ constraints:
   - grace < expiry
 ```
 
-Constraints may use route terms (`position(e)`, `routeLength`). The model found the needed spacing grows when the
+Constraints may use route terms (`position(e)`, `routeLength`) and role sizes (`size(participant)`), which are
+known once the route is found and before anyone promises. The model found the needed spacing grows when the
 outcome must detour around a dark relay (`Step >= (3·Delay + 1)/2` in one shape). The model should restate that
 finding in route terms, so a rule set can state it as a constraint.
 
@@ -304,6 +390,72 @@ Barring the payee from releasing its own tally closes the payee's race against i
 ranking otherwise allows. See `findings/local-lift.md` § 13.48972 and `findings/leading-mix.md` § Audit
 re-check (13.6335).
 
+### Payee decides, sealed, with the escalation ladder
+
+```yaml
+language: tallynet.rules/0
+label: seal-ladder
+requires: [payee-decides, seal, ladder]
+facts: [promise, refuse, vote.commit, vote.void, seal, convene, abandon, abandon(e)]
+deciders:
+  commit: and(all(promise, participant), any(vote.commit, payee))
+  void:   any(vote.void, payee)
+  order:  [commit, void]                 # a payee that signs both: the commit stands; the alarm names the payee
+licences:
+  seal:
+    by: participant
+    requires: decided(commit)            # "I hold the full commit proof"
+  convene:                               # the roll call: any one participant, alone
+    by: participant
+    key: high
+    human: true
+    requires: all(promise, participant)
+    expects: not all(seal, participant)  # nothing to settle once sealed
+  abandon:                               # end the whole lift at the null outcome
+    by: participant
+    key: high
+    human: true
+    requires: present(convene)
+  abandon(e):                            # end one tally, both partners agreeing
+    by: partners(e)
+    key: high
+    human: true
+    requires: present(convene)
+conflicts:
+  - [seal, abandon]
+  - [seal, abandon(e)]
+rank:
+  - if: and(all(seal, participant), state(e) = committed), then: value, agreed: true
+  - if: count(abandon, participant) >= abandonNeed,        then: none,  agreed: true
+  - if: all(abandon(e), partners(e)),                      then: none,  agreed: true
+  - if: state(e) = committed,                              then: value   # provisional until sealed
+  - else: none
+params:
+  abandonNeed: { type: int, scope: lift, from: originator }
+constraints:
+  - 2 × abandonNeed > size(participant)  # a strict majority: one stolen key never decides
+  - abandonNeed <= size(participant)
+limits: {}                               # no clock: the human steps wait for people
+ship: all(seal, participant)
+prose: <CID>
+checked: [<formal findings CID>]
+```
+
+The payee ships on holding every participant's seal (`ship`, advice, not a rank rule). Nothing below the
+seals is final, so nobody should act on a provisional value. A full set of seals and a decided `abandon` can
+both be present only if more than half the participants signed both facts of a pair. The seals then stand,
+because every participant signed one and the payee may already have shipped, and the alarm names the double
+signers. The design has no `reverse`: a payee that signs both votes leaves the lift committed (everyone sealed
+it) and raises an alarm instead of starting a reversal.
+
+Findings: no honest party short at any rest unless it signed an `abandon(e)` (the two partners of an abandoned
+tally end ±1, both signers); one stolen high key casts one vote and decides nothing; a routine-key cheat can
+only stay silent; one unit per unsealed tally stays locked until people act. See
+`formal/findings/escalation-ladder.md` (where `convene`, `abandon`, `abandon(e)` and `abandonNeed` are named
+`repair`, `vote-void`, `bilateral-void` and `VoidNeedL`) and `formal/findings/seal-phase.md`. The carriers
+there were searched with a payee that votes once; the agreed-seal ranking against a payee that signs both
+votes (the model's `SealBeatsProof`) was witnessed at 3 parties only.
+
 ## Guarantees proved once for the language
 
 - **Convergence.** Values are a function of the fact set and the rank always picks one winner, so every node that
@@ -324,18 +476,20 @@ re-check (13.6335).
   - what a late commit costs: a final release (the relay short), a repairable one (an overlift; the payee barred
     from releasing its own tally), a partition unwind (a reversal wave toward the payee, shipping on the payer's
     confirmation), or a human stall (an override signed with a higher-security key). All four are now measured
-    (`formal/findings/summary.md` § Where we stand). The guarded `rank` form expresses all of them; the last two
-    need multi-signed facts and **key classes** **(new)**.
-  - whether an agreed finality (a full `closed` set, a secession, a human override) outranks a later
-    double-signature proof (measured both ways for all three). Below keeps "nothing below a double-signature proof is strictly final"; above lets a
-    proven double signer escape recovery and, for `closed`, can leave honest parties split for good.
+    (`formal/findings/summary.md` § Where we stand). The guarded `rank` form expresses all of them, the last two
+    with per-signer counted facts and key classes (§ Licences).
+  - which outcomes a rule set tags `agreed` (§ Conflicts and alarms). Leaving a proof on top keeps "nothing
+    below a double-signature proof is strictly final" and lets recovery reverse value automatically; tagging the
+    agreed outcome stops automatic reversal and leaves the proven double signer to the alarm and the tally
+    contract. For `closed`, the agreed tag can leave honest parties split for good (measured), which is one
+    reason it is ruled out.
 - Which existing fields this replaces: `ConsensusMethod` and `liftContract` on the record and `UniQuery`.
 
 ## Appendix: the analysed designs in the draft language
 
 The expressiveness test: every settlement design the formal model studied
 ([`formal/findings/summary.md`](../formal/findings/summary.md)), written as a rule set. Only the parts that differ
-from earlier entries are shown. Terms marked **(new)** are not yet in the vocabulary; they are listed with the
+from earlier entries are shown. Terms marked **(new)** were missing when the entry was written and are now in the vocabulary; they are listed with the
 other gaps at the end.
 
 ### A1. Corrected majority (a refusal is grounds to vote void; settle on a count)
@@ -429,7 +583,7 @@ rank:
 facts: […, timeout, reassert]
 licences:
   timeout(e):  { by: giver(e), expects: and(after(expiry + grace), my tally still pending) }
-  reassert(e): { by: either(e), requires: and(present(timeout(e)), holds(self, commit-proof)) }
+  reassert(e): { by: partners(e), requires: and(present(timeout(e)), holds(self, decided(commit))) }
 rank:
   - if: present(reassert(e)), then: value     # commit outranks timeout
   - if: present(timeout(e)),  then: none
@@ -437,7 +591,7 @@ rank:
   - else: none
 ```
 
-- Expressible, given `either(e)` **(new)** (either partner) and `self`. The timeout is signed by the giver alone,
+- Expressible: `by: partners(e)` lets either partner sign, and `self` is the signer. The timeout is signed by the giver alone,
   so it ranks below the agreed commit: a unilateral timeout stays overridable, as the language requires.
 - The per-party **cap** on still-returnable reversed chits counts across tallies and lifts. It can't live in one
   lift's rule set. Gap 3.
@@ -572,35 +726,23 @@ rank:
 5. **Proof-strength variants** (`equiv-any`, `equiv-submajority`, `void-set`) change the safety class
    (submajority can strand a half-run unwind). By the rule in § Parameters they belong inside the hash as
    distinct conditions, not an enum parameter. A3 should be split into three rule sets.
-6. **New terms needed:**
-   - route and membership terms: `seat(member)`, `anchor(x)`, `nominator(member)`, `prev(e)`, `give(member)`,
-     `receive(member)`, `either(e)`, `self`
-   - facts and counting: `commit-proof` (shorthand for the lift's commit condition held in full)
-   - from A10: chained facts (`link` naming its predecessor, `chain(…) complete`), arcs (`arc(a, b)`,
-     `internal(e, arc)`), and a cross-lift reference for healing lifts. The models confirmed chained facts and
-     arcs are needed and sufficient (an arc must be contiguous, proper and in route order); `closed` needs
-     nothing new; the cross-lift reference was not modelled.
-   - from the late-commit studies (`formal/findings/partition-unwind.md`, `human-stall.md`, `untested-ideas.md`
-     § 13.66): a tally-state term over a neighbour (`state(prev(e))`); **multi-signed facts** — a two-signed
-     `reverse`, a two-signed `stall`, a joint `override` — where today's facts are single-signer;
-     **key classes** (`signed(override, high)`: a fact valid only under a named key level); a payer-signed
-     `release-request` referenced from `release(e)`; a `names-stuck-party` reference on `secede` (it names, it
-     proves nothing); and one **ranking tag** for agreed finality (closure, secession, override) vs a later
-     double-signature proof, shared rather than per design.
-   - from the seal and escalation-ladder studies (`formal/findings/seal-phase.md`, `escalation-ladder.md`):
-     - **key classes in licences**: a licence names the key level its fact must be signed under; the current
-       licence has only `by`.
-     - **stronger keys bound into the lift**: to check a remote participant's high-key signature, the tally
-       schema needs that key from the record, so each participant names its high public key in its `promise`.
-     - **declared conflicting pairs**: `double(role, phase)` covers the two faces of one phase; the ladder needs
-       a seal and a void vote by the same signer to count as equivocation, so a rule set declares which fact
-       pairs conflict.
-     - **a participant count**: a strict majority with no division is a parameter `VoidNeed` with the
-       constraint `2 × VoidNeed > count(participant)`, which needs the count as a term.
-     - **a human-action marker on licences**: which licences an app should offer to a person, separate from key
-       class (not every human step needs the stronger key).
-     - none of these depends on order; the roll call's answer window is app and prose, not a rule (absence is
-       never tested), which is why the ladder decides on a fixed count.
+6. **New terms needed, now in the vocabulary.** The formal studies (A3, A6, A7, A10, and
+   `formal/findings/partition-unwind.md`, `human-stall.md`, `untested-ideas.md`, `seal-phase.md`,
+   `escalation-ladder.md`) needed terms the first draft lacked. All are now in § Vocabulary:
+   - route and membership: `seat`, `anchor`, `nominator`, `give`, `receive`, `prev`, `next`, `self`, `slot(i)`,
+     arcs (`arc(a, b)`, `internal(e, arc)`) (§ Roles, § Route terms); `either(e)` is `by: partners(e)`;
+   - facts: `seal`, `convene`, `abandon`, `abandon(e)`, `release-request`, `timeout(e)`, `stall(e)`,
+     `override(e)`, `closed`, `secede(arc)`, `link(i)`; chained facts (`extends`, `complete(chain(…))`) and the
+     information-only `names` field (§ Facts); per-signer counted facts in place of multi-signed ones (a
+     two-signed `reverse` or `stall`, a joint `override`, the ladder's halves);
+   - counting: `size(role)` for a fixed strict majority; `decided(outcome)` for the full commit proof
+     (§ Conditions);
+   - licences: key classes, high keys named in `promise`, the human-action marker (§ Licences);
+   - ranking: declared conflicting pairs, the shared `agreed` tag and the alarm (§ Conflicts and alarms);
+   - the `ship` condition (§ The rule set document) and the healing lift's `heals` reference (§ Lift
+     references; its effect was not modelled).
+   None depends on order. The roll call's answer window is app and prose, not a rule (absence is never tested),
+   which is why the ladder decides on a fixed count.
    - confirmed **not expressible**: an evidence-backed "deadbeat" check (it needs the stuck party's own
      signature, which by definition never comes), and a quorum whose meaning depends on which facts existed
      when each half was signed (an any-one override's winner, a stalled-partners quorum at 4+ parties). Both
