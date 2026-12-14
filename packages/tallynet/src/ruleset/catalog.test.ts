@@ -55,13 +55,20 @@ const PINS: Record<string, { cid: string; short: string }> = {
 		cid: 'bafyreicykcp3esh24faazug7fpyw57acyvq6ep4cve5d5nozigvwmsjux4',
 		short: 'tr0:ndk4-jd5z',
 	},
+	// Repinned this ticket (13.84): state(e) is the lift's decision only — every fixture whose bytes
+	// held a `state(x) = released`/`reversed` comparison (directly or via a spread base) was rewritten
+	// to `present(release(x))`/`present(reverse(x))`, so its bytes — and hence its name — changed on
+	// purpose. The changers: local-lift-l0-seek-first, repairable-release (spreads the leading
+	// candidate), partition-unwind + its family (two-way-unwind, payer-release-request,
+	// two-signed-reversal), seal-with-release (spreads the leading candidate), and
+	// payee-timekeeper-referee (which instead gained the declared (receipt, expired) conflicts pair).
 	'local-lift-l0-seek-first': {
-		cid: 'bafyreicer6pjf2zvogka7f4c4df3hcl22wo2zrk66sawxqhdptad57jnzm',
-		short: 'tr0:r0zf-tbeb',
+		cid: 'bafyreid6qfpxuasseg4bofzd3pntftubwecjf6myl5ju7quapzvo3ztzge',
+		short: 'tr0:dbpy-cy9h',
 	},
 	'repairable-release': {
-		cid: 'bafyreieew532wj3gmqrd62erajtsc3jt2wmatn4nav5nk3rgi5fiqjaujm',
-		short: 'tr0:9a42-852b',
+		cid: 'bafyreic3sb5fiumfirw24nx6ivmzucvfscjfdbfvuqfhqw4qgo4bbshela',
+		short: 'tr0:q08c-hs2r',
 	},
 	'local-lift-l1': {
 		cid: 'bafyreigof4gkffbtnqyipcgfn6q2kgwflqmt6db3cq2gsb4w4inefm3gdq',
@@ -79,20 +86,20 @@ const PINS: Record<string, { cid: string; short: string }> = {
 		short: 'tr0:kzag-a0nv',
 	},
 	'partition-unwind': {
-		cid: 'bafyreid3hwpntvapz7iiuxjezayhdjo3uptjewcgtdgxlbzlt5pn22npqa',
-		short: 'tr0:bvep-kbw0',
+		cid: 'bafyreia5y5753z56b7z5kkogmekzvpgvl4mqxao3qhbgngwzjmxsnb4soq',
+		short: 'tr0:5wk8-f4km',
 	},
 	'two-way-unwind': {
-		cid: 'bafyreihrvh6gecgp27eav7w2xwdjyvh6hozj7sgc3dlenvwmucrarxa6oq',
-		short: 'tr0:m84d-r7km',
+		cid: 'bafyreigz5sbiercaqcynwslpyfrispojryv6wsrhpopnvrtep2l2mxoi4y',
+		short: 'tr0:jyk5-vj76',
 	},
 	'payer-release-request': {
-		cid: 'bafyreid2mizg6o6oxbxvldyf2ulcfrfztv43iebonsw3bw67ccpmgzrr4u',
-		short: 'tr0:kv1p-ccf5',
+		cid: 'bafyreih37q2nziextc6jy3tnqavgumxsapnntfup2t5mprtkh2u2svipmq',
+		short: 'tr0:n6mn-a3v4',
 	},
 	'two-signed-reversal': {
-		cid: 'bafyreihpu2ugk3emkbzzp7gltgmp4xyaxwjoplftwa7oylxks5wjpbtfgu',
-		short: 'tr0:djbr-cs9n',
+		cid: 'bafyreih433miu4ew6tvrtnjhhabxqpyznm66gwznbh56siiazxtrrjwdka',
+		short: 'tr0:wwca-dgtg',
 	},
 	silence: {
 		cid: 'bafyreig5fktozr7rb52xw7gszvqsxnjmmvqugjgw3e3sf3vwkdtas5ck4q',
@@ -111,12 +118,12 @@ const PINS: Record<string, { cid: string; short: string }> = {
 		short: 'tr0:myp9-5xdh',
 	},
 	'payee-timekeeper-referee': {
-		cid: 'bafyreicclpqn2cgmfmaju5sqxtqvhf6mnr6onhlprnlefwowlepmjfldye',
-		short: 'tr0:3v29-ary1',
+		cid: 'bafyreidgrknmyek2h3ndw72l7zbeua7yt2sfawzanxbt4363uhqtwo56qi',
+		short: 'tr0:w4xk-qfm2',
 	},
 	'seal-with-release': {
-		cid: 'bafyreihney6oh6dbi7u7bjs3rjk6nuejgxqypwzzswpeexzvp3ivjrckem',
-		short: 'tr0:t5ac-8jh3',
+		cid: 'bafyreiab7fhw5bsm424phw672sw5c6x46hdxjedxks2urgct7iangx555m',
+		short: 'tr0:039n-zffb',
 	},
 	'escalation-ladder': {
 		cid: 'bafyreicu47ivjl7tez64nzsi3jfzx3vt7ewbcwfxgtxpa2eblj3c5grd5y',

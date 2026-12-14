@@ -3,8 +3,8 @@ name: Leading mix (final release)
 slug: leading-mix-final
 status: explored
 base: release-as-written
-short-name: tr0:49f5-3p9s
-cid: bafyreiady6yqgcbgq5gojrjd7gytgkyxm3cfizuaqrtwefqqr4rf4uozhe
+short-name: tr0:a1pj-e0x8
+cid: bafyreigi7spdqgm7yuwcipvccowr3235jaivs27vmkhbtzn7rjig2jydva
 evidence: bounded
 profile:
   honest-short: "No under the duties and a delivery bound (complete at 3 honest, bounded otherwise); a late commit shorts a released relay, for good"
@@ -38,7 +38,7 @@ The leading settlement candidate, armed as one piece under the **final** ranking
 never outrank it. (The alternative, where a late commit revives a released tally, is
 [repairable release](repairable-release.md).)
 
-Short name **`tr0:49f5-3p9s`** · CID `bafyreiady6yqgcbgq5gojrjd7gytgkyxm3cfizuaqrtwefqqr4rf4uozhe`.
+Short name **`tr0:a1pj-e0x8`** · CID `bafyreigi7spdqgm7yuwcipvccowr3235jaivs27vmkhbtzn7rjig2jydva`.
 Expressible in today's draft language; the typed rule set is the shipped
 `leadingCandidateRuleSet`, re-exported as `leading-mix-final` in
 [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts). Its CID and short name are pinned by

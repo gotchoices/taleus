@@ -12,7 +12,7 @@ import { chipnetRuleSet, leadingCandidateRuleSet } from './examples.js'
  * changed, which renames **every** rule set in the wild — never an accident to wave through.
  */
 const CHIPNET_CID = 'bafyreidsqeb57kdj2r5i7f2laon5k6gmnemnyp4sbdvbz3oozlq53jhosq'
-const LEADING_CID = 'bafyreiady6yqgcbgq5gojrjd7gytgkyxm3cfizuaqrtwefqqr4rf4uozhe'
+const LEADING_CID = 'bafyreigi7spdqgm7yuwcipvccowr3235jaivs27vmkhbtzn7rjig2jydva'
 
 // JSON clone, not `structuredClone`: under jest the latter returns objects from another realm,
 // which the encoder's plain-prototype check (shared with `digest.ts`) correctly refuses.

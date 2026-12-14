@@ -148,6 +148,26 @@ function collectConsistency(rs: RuleSet, path: string, report: Report): void {
 		})
 	})
 
+	// state(…) takes only the three lift-decision values (`pending | committed | void` — lift-rules.md
+	// § Conditions). Comparing it to 'released'/'reversed' is a category error (tally facts never change
+	// state; test them with `present(…)`), so any `=`/`!=` between a `state(…)` app and one of those two
+	// symbols is rejected in every validator-read slot (same slots as rule 14's clock-predicate check).
+	forEachExprSlot(rs, path, { expects: false, ship: false }, (expr, exprPath) => {
+		walkExpr(expr, exprPath, (node, nodePath) => {
+			if (node.k !== 'app' || (node.op !== '=' && node.op !== '!=')) {
+				return
+			}
+			const hasState = node.args.some((a) => a.k === 'app' && a.op === 'state')
+			const badSym = node.args.find((a) => a.k === 'sym' && (a.v === 'released' || a.v === 'reversed'))
+			if (hasState && badSym !== undefined && badSym.k === 'sym') {
+				report(
+					nodePath,
+					`state(…) is the lift's decision only (pending | committed | void); '${badSym.v}' is not a state — test the tally fact with present(…)`,
+				)
+			}
+		})
+	})
+
 	// Rule 15: a fact's `names` field is information-only; no condition reads it. Conservative: the
 	// only mechanical way to read it is an app op spelled `names`, which is banned from every
 	// validator-read slot (ship is advice and expects is signer-only, so both are exempt).

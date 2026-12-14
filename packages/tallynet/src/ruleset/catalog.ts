@@ -248,10 +248,10 @@ export const localLiftL0SeekFirstRuleSet: RuleSet = {
 	licences: {
 		'release(e)': {
 			by: app('receiver', sym('e')),
-			// and(after(expiry + grace), or(my give released, my give committed))
+			// and(after(expiry + grace), or(my give carries a release, my give committed))
 			expects: and(
 				app('after', flatReleaseDeadline()),
-				or(stateIs(app('give', sym('self')), 'released'), stateIs(app('give', sym('self')), 'committed')),
+				or(app('present', app('release', app('give', sym('self')))), stateIs(app('give', sym('self')), 'committed')),
 			),
 		},
 	},
@@ -430,9 +430,9 @@ export const localLiftL2bRuleSet: RuleSet = {
 
 /* ── the partition-unwind family (base: release as written = leadingCandidateRuleSet) ────── */
 
-/** `or(state(<tally>) = released, state(<tally>) = reversed)` — the unwind trigger on a neighbour tally. */
+/** `or(present(release(<tally>)), present(reverse(<tally>)))` — the unwind trigger on a neighbour tally. */
 function releasedOrReversed(tally: Expr): Expr {
-	return or(stateIs(tally, 'released'), stateIs(tally, 'reversed'))
+	return or(app('present', app('release', tally)), app('present', app('reverse', tally)))
 }
 
 /**
@@ -457,7 +457,7 @@ export const partitionUnwindRuleSet: RuleSet = {
 		...confirmLicence(), // info-only: no rank rule reads it; the payee's app reads it (node policy)
 		'reverse(e)': {
 			by: giverE(),
-			// or(state(prev(e)) = released, state(prev(e)) = reversed) — the wave runs payee-ward only.
+			// or(present(release(prev(e))), present(reverse(prev(e)))) — the wave runs payee-ward only.
 			requires: releasedOrReversed(app('prev', sym('e'))),
 		},
 	},
@@ -468,9 +468,11 @@ export const partitionUnwindRuleSet: RuleSet = {
 /**
  * Two-way unwind (catalog `two-way-unwind`; unexplored — argued, never modelled, and this fixture
  * says so): the partition unwind with the payer-ward arm added. `reverse(e).requires` becomes a
- * 3-ary `or` whose first argument is the whole prev-arm expression, exactly as the design ticket
- * writes it — or(<prev arm>, state(next(e)) = released, state(next(e)) = reversed). Everything else
- * is inherited from the partition unwind unchanged.
+ * 3-ary `or` whose first argument is the whole prev-arm expression —
+ * or(<prev arm>, present(release(next(e))), present(reverse(next(e)))). (The design ticket wrote the
+ * arms as state comparisons; `state(…)` is now the lift's decision only, so the tally facts are
+ * tested with `present(…)` — same meaning.) Everything else is inherited from the partition unwind
+ * unchanged.
  */
 export const twoWayUnwindRuleSet: RuleSet = {
 	...partitionUnwindRuleSet,
@@ -482,8 +484,8 @@ export const twoWayUnwindRuleSet: RuleSet = {
 			requires: app(
 				'or',
 				releasedOrReversed(app('prev', sym('e'))),
-				stateIs(app('next', sym('e')), 'released'),
-				stateIs(app('next', sym('e')), 'reversed'),
+				app('present', app('release', app('next', sym('e')))),
+				app('present', app('reverse', app('next', sym('e')))),
 			),
 		},
 	},
@@ -731,6 +733,9 @@ export const payeeTimekeeperRefereeRuleSet: RuleSet = {
 		{ if: stateIs(sym('e'), 'committed'), then: 'value' },
 		{ else: true, then: 'none' },
 	],
+	// receipt/expired is the timekeeping pair: a referee signing both is a double signer (the rank's
+	// recovery rule reads it via double(x, timekeeping); declaring the pair makes alarms() name it).
+	conflicts: [['receipt', 'expired']],
 	params: { expiry: { type: 'duration', scope: 'lift', from: 'originator' } },
 	prose: placeholderCid('payee-timekeeper-referee prose contract'),
 }

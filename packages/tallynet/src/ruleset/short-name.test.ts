@@ -12,7 +12,7 @@ import type { RuleSet } from './model.js'
  * intended, not a bug: a change here renames every rule set in the wild.
  */
 const CHIPNET_SHORT = 'tr0:w7et-9vmm'
-const LEADING_SHORT = 'tr0:49f5-3p9s'
+const LEADING_SHORT = 'tr0:a1pj-e0x8'
 
 // JSON clone, not `structuredClone` — see `encode.test.ts`.
 function clone(rs: RuleSet): RuleSet {

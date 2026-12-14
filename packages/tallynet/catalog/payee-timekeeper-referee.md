@@ -3,8 +3,8 @@ name: Payee + timekeeper referee
 slug: payee-timekeeper-referee
 status: explored
 base: payee-decides
-short-name: tr0:3v29-ary1
-cid: bafyreicclpqn2cgmfmaju5sqxtqvhf6mnr6onhlprnlefwowlepmjfldye
+short-name: tr0:w4xk-qfm2
+cid: bafyreidgrknmyek2h3ndw72l7zbeua7yt2sfawzanxbt4363uhqtwo56qi
 evidence: bounded
 profile:
   honest-short: "Only the payee, by design; a referee + payee coalition could take one unit, closed by the fix"
@@ -42,7 +42,7 @@ payee decides: no receipt and no expired, so nothing the referee would have adde
 
 ## Expressible
 
-Short name **`tr0:3v29-ary1`** · CID `bafyreicclpqn2cgmfmaju5sqxtqvhf6mnr6onhlprnlefwowlepmjfldye`.
+Short name **`tr0:w4xk-qfm2`** · CID `bafyreidgrknmyek2h3ndw72l7zbeua7yt2sfawzanxbt4363uhqtwo56qi`.
 Expressible in today's draft language; the typed rule set is
 `payeeTimekeeperRefereeRuleSet` in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts). The terms
 this entry used to wait for — `nominator(member)`, `seat(member)`, `anchor(x)` — landed with the

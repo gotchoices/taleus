@@ -850,32 +850,33 @@ function decidedHolds(outcome: string, env: Env): boolean {
 }
 
 /**
- * The derived state of tally `e`, in fixed precedence (NOT the rank order — the rank reads states,
- * it does not define them): `reversed` (a `reverse` fact bound to e) › `released` (a `release`
- * bound to e) › `committed` › `void` (`decided(void)`) › `pending`.
+ * The derived state of tally `e`: the lift's decision as it applies to `e`, and nothing else —
+ * `pending | committed | void`. Tally facts (`release(e)`, `reverse(e)`, `reassert(e)`, …) never
+ * change it; a rule tests them with `present(…)`, and the `rank` decides what they mean
+ * (`docs/lift-rules.md` § Conditions).
  *
  * **The committed test** is `decided(commit)` holding AND both of e's partners having signed
  * `promise` — the "carries its commit chit" reading: a tally is committed only when the lift's
  * commit condition holds over the facts held AND this tally's own two parties are in the lift.
- * This derivation is the one piece of semantics `docs/lift-rules.md` § Conditions leaves to the
- * evaluator; it is recorded in `docs/rule-language.md` § 5 "State derivation".
+ * **void** is `decided(void)`. When both outcomes are decided over one fact set, `deciders.order`
+ * breaks the tie (no order ⇒ commit wins, matching the lift outcome's alphabetical `held[0]`).
+ * Recorded in `docs/rule-language.md` § 5 "State derivation".
  */
 function deriveState(tallyId: string, env: Env): string {
 	const facts = env.ctx.facts
-	const boundTo = (kind: string): boolean => facts.some((f) => f.kind === kind && f.tally === tallyId)
-	if (boundTo('reverse')) {
-		return 'reversed'
-	}
-	if (boundTo('release')) {
-		return 'released'
-	}
 	const ref = tallyById(env.ctx, tallyId)
 	const promised = (m: string): boolean =>
 		facts.some((f) => f.kind === 'promise' && f.signer === m && f.tally === undefined && f.arc === undefined && f.slot === undefined)
-	if (ref && promised(ref.giver) && promised(ref.receiver) && decidedHolds('commit', env)) {
+	const committed = ref !== undefined && promised(ref.giver) && promised(ref.receiver) && decidedHolds('commit', env)
+	const voided = decidedHolds('void', env)
+	if (committed && voided) {
+		const winner = env.ctx.ruleSet.deciders.order?.find((o) => o === 'commit' || o === 'void')
+		return winner === 'void' ? 'void' : 'committed'
+	}
+	if (committed) {
 		return 'committed'
 	}
-	if (decidedHolds('void', env)) {
+	if (voided) {
 		return 'void'
 	}
 	return 'pending'

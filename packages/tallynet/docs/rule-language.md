@@ -147,7 +147,7 @@ Legend for the **Where** column — the slots a term may appear in: **D** `decid
 **Le** licence `expects`, **R** `rank`, **C** `constraints`, **L** `limits`, **S** `ship`. Slots are drawn from
 `lift-rules.md`; where it does not pin a term's placement, the natural slot is given and any doubt is flagged in
 [§ 6](#6-open). Result types: **member**, **member-set**, **tally**, **int** (durations are int ms), **ratio**,
-**bool**, **fact**, **state** (one of `pending | committed | released | reversed | void`).
+**bool**, **fact**, **state** (one of `pending | committed | void`).
 
 ### Roles and members (`lift-rules.md` § Roles)
 
@@ -249,7 +249,7 @@ negation over others' facts. Arity/args and the `app` `op` are given.
 | `double(role)` | `double` | role | bool | A member of the role holds both facts of a conflicting pair (proof of equivocation). |
 | `double(role, phase)` | `double` | role, phase: sym | bool | Narrows `double` to the two faces of one phase (`vote`, `timekeeping`, `link`, …). |
 | `decided(outcome)` | `decided` | outcome: sym | bool | The `deciders` condition for that outcome holds over the facts present (`decided(commit)` is the full commit proof). |
-| `state(e)` | `state` | e: tally | state | The tally's derived state, used as `state(e) = <value>`; values `pending`, `committed`, `released`, `reversed`, `void`. |
+| `state(e)` | `state` | e: tally | state | The lift's decision as it applies to the tally, used as `state(e) = <value>`; values `pending`, `committed`, `void` only. Tally facts (release, reverse, …) never change it — test them with `present(…)`. |
 | `exists x in set: body` | `exists` | binding var: sym, set, body | bool | Bounded quantifier over a member set (e.g. `exists x in voter: …`). Encoded `app('exists', sym('x'), <set>, <body>)` — binding symbol first ([§ 7](#7-settled-encodings)). |
 | `and(a, b, …)` | `and` | n-ary bool | bool | Conjunction. |
 | `or(a, b, …)` | `or` | n-ary bool | bool | Disjunction. |
@@ -436,6 +436,11 @@ is the code resolve an Open item in `lift-rules.md` and are noted as such.
     *Enforced* (`src/ruleset/canonicalize.ts`): above the last `agreed` rule, any non-agreed `if` rule whose
     condition tree contains a `double(…)` or a `present(reverse…)` anywhere is rejected, naming the agreed
     rule's index.
+19. **`state(…)` takes only the lift-decision values.** `state(e)` is `pending | committed | void`
+    (`lift-rules.md` § Conditions; [§ 5 State derivation](#state-derivation)); `released` and `reversed` are
+    fact names, not states. *Enforced* (`src/ruleset/canonicalize.ts`): an `=`/`!=` comparing a `state(…)` app
+    to the symbol `released` or `reversed` is rejected in every validator-read slot (`expects` and `ship`
+    exempt, as in rule 14) — the rewrite is `present(release(…))` / `present(reverse(…))`.
 
 ---
 
@@ -494,23 +499,24 @@ choice left to the consumer.
 
 ### State derivation
 
-`lift-rules.md` § Conditions names `state(e)` (a tally's lift-state: `pending`, `committed`, `void`,
-`released`, `reversed`) but leaves how an evaluator derives that state from the fact set to the evaluator.
-This is the one semantics `lift-rules.md` delegated; the evaluator (`src/ruleset/evaluator.ts`) derives it per
-tally `e` with a fixed precedence — the first clause that holds wins:
+`state(e)` is the **lift's decision as it applies to tally `e`**, and nothing else — one of `pending`,
+`committed`, `void` (`lift-rules.md` § Conditions pins this). The evaluator (`src/ruleset/evaluator.ts`)
+derives it per tally `e`:
 
-1. **`reversed`** — a `reverse` fact bound to `e` is in the set.
-2. **`released`** — a `release` fact bound to `e` is in the set.
-3. **`committed`** — the lift's commit condition holds (`decided(commit)` over the facts present) **and** both
-   of `e`'s partners signed `promise` — the "carries its commit chit" test: the tally itself participated, not
-   merely the lift around it.
-4. **`void`** — `decided(void)` holds over the facts present.
-5. **`pending`** — otherwise.
+- **`committed`** — the lift's commit condition holds (`decided(commit)` over the facts present) **and** both
+  of `e`'s partners signed `promise` — the "carries its commit chit" test: the tally itself participated, not
+  merely the lift around it.
+- **`void`** — `decided(void)` holds over the facts present.
+- **`pending`** — otherwise.
 
-The precedence makes later per-tally facts (reverse, release) shadow the lift-wide outcome, so a repaired or
-released tally reads correctly even while the lift-level facts still say `committed`. Like every evaluator
-output, the derivation is a pure function of the fact set — two nodes holding the same facts derive the same
-state.
+When both outcomes are decided over one fact set, `deciders.order` breaks the tie (no order declared ⇒ commit
+wins, matching the lift outcome's alphabetical `held[0]`).
+
+Tally facts (`release(e)`, `reverse(e)`, `reassert(e)`, …) **never change the state**: a rule tests them with
+`present(…)`, and the `rank` decides what they mean. A `state(x) = released` or `state(x) = reversed`
+comparison is a well-formedness error (those are fact names, not states) — the validator rejects it in every
+slot it evaluates. Like every evaluator output, the derivation is a pure function of the fact set — two nodes
+holding the same facts derive the same state.
 
 ---
 

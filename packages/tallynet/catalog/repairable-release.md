@@ -3,8 +3,8 @@ name: Repairable release
 slug: repairable-release
 status: shortlist
 base: leading-mix-final
-short-name: tr0:9a42-852b
-cid: bafyreieew532wj3gmqrd62erajtsc3jt2wmatn4nav5nk3rgi5fiqjaujm
+short-name: tr0:q08c-hs2r
+cid: bafyreic3sb5fiumfirw24nx6ivmzucvfscjfdbfvuqfhqw4qgo4bbshela
 evidence: bounded
 profile:
   honest-short: "No: a commit proof re-asserts a released tally, so nobody is left short"
@@ -31,7 +31,7 @@ The cost is twofold: a released tally is **never strictly final** (a late commit
 the giver who re-lent the credit a release had freed can be pushed **one unit over** its limit when the
 original tally reasserts.
 
-Short name **`tr0:9a42-852b`** · CID `bafyreieew532wj3gmqrd62erajtsc3jt2wmatn4nav5nk3rgi5fiqjaujm`.
+Short name **`tr0:q08c-hs2r`** · CID `bafyreic3sb5fiumfirw24nx6ivmzucvfscjfdbfvuqfhqw4qgo4bbshela`.
 Expressible in today's draft language; the typed rule set is `repairableReleaseRuleSet`
 in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts), with its CID and short name pinned by
 `catalog.test.ts`.

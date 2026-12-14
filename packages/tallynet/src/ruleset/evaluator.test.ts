@@ -467,14 +467,13 @@ describe('local-lift-l2a', () => {
 		expect(licenceValid(ctx(localLiftL2aRuleSet, committed), fact('confirm', 'B'))).toBe(false)
 	})
 
-	it('the reassert licence is unsatisfiable as transcribed: present(release(e)) forces state(e) = released', () => {
-		// Every conjunct the design intends is in the set, yet `state(e) = committed` can never hold
-		// alongside `present(release(e))` — a release on e makes state(e) read 'released' under the
-		// evaluator's state-derivation precedence. Documented behaviour (a transcription/design
-		// tension reported in the review handoff), asserted here so a silent fix is noticed.
+	it('the reassert licence is satisfiable: a release never shadows the committed state', () => {
+		// All three conjuncts hold together: the receiver holds the payer's confirm, state(e) stays
+		// 'committed' alongside the release (state is the lift's decision only — a tally fact never
+		// changes it), and the release is present. L2a's repair path is live.
 		const intended = [...committed, fact('release', 'B', { tally: 't1' }), fact('confirm', 'A')]
-		expect(licenceValid(ctx(localLiftL2aRuleSet, intended), fact('reassert', 'B', { tally: 't1' }))).toBe(false)
-		// And without the release, present(release(e)) fails instead: no fact set satisfies both.
+		expect(licenceValid(ctx(localLiftL2aRuleSet, intended), fact('reassert', 'B', { tally: 't1' }))).toBe(true)
+		// Without the release, present(release(e)) fails: there is nothing to repair.
 		expect(licenceValid(ctx(localLiftL2aRuleSet, [...committed, fact('confirm', 'A')]), fact('reassert', 'B', { tally: 't1' }))).toBe(false)
 	})
 
@@ -528,14 +527,14 @@ describe('two-signed-reversal', () => {
 		expect(licenceValid(c, fact('reverse', 'E', { tally: 't1' }))).toBe(false)
 	})
 
-	it('the complete pair is final by agreement; a lone signature falls through the rank', () => {
+	it('the complete pair is final by agreement; a lone signature leaves the tally moving', () => {
 		const both = [...committed, fact('reverse', 'A', { tally: 't1' }), fact('reverse', 'B', { tally: 't1' })]
 		expect(tallyValue(ctx(twoSignedReversalRuleSet, both), 't1')).toEqual({ then: 'none', effect: 'none', ruleIndex: 0 })
-		// One signature: the agreement rule fails and evaluation falls to the release/committed rules —
-		// but the lone reverse already makes state(t1) read 'reversed', so the committed rule cannot
-		// hold either and the catch-all fires (a unilateral reverse thus already zeroes the tally).
+		// One signature: the agreement rule fails, and the lone reverse does not change state(t1) —
+		// state is the lift's decision only, so the committed rule still fires and a unilateral
+		// reverse cannot zero the tally. Both partners' signatures are needed, as the design intends.
 		const one = [...committed, fact('reverse', 'A', { tally: 't1' })]
-		expect(tallyValue(ctx(twoSignedReversalRuleSet, one), 't1')).toEqual({ then: 'none', effect: 'none', ruleIndex: 3 })
+		expect(tallyValue(ctx(twoSignedReversalRuleSet, one), 't1')).toEqual({ then: 'value', effect: 'moves', ruleIndex: 2 })
 		expect(tallyValue(ctx(twoSignedReversalRuleSet, one), 't0')).toEqual({ then: 'value', effect: 'moves', ruleIndex: 2 })
 	})
 })
@@ -621,10 +620,9 @@ describe('payee-timekeeper-referee', () => {
 		const doubled = rCtx([...committed, fact('receipt', 'R'), fact('expired', 'R')])
 		expect(tallyValue(doubled, 't1')).toEqual({ then: 'none', effect: 'none', ruleIndex: 0 }) // seat(A) = 2 > anchor(R) = 1
 		expect(tallyValue(doubled, 't0')).toEqual({ then: 'none', effect: 'none', ruleIndex: 1 }) // seat(B) = 1 ≯ 1: the expired rule instead
-		// The double shows only in the rank, never as an alarm: (receipt, expired) is not a declared
-		// `conflicts` pair, so `alarms()` stays silent about R. Documented behaviour (review handoff
-		// finding 3 — declaring the pair would rename the fixture's CID), pinned so a silent change shows.
-		expect(alarms(doubled)).toEqual([])
+		// (receipt, expired) is a declared `conflicts` pair: the double-signing referee raises the
+		// alarm naming it, so an app can show the person the evidence.
+		expect(alarms(doubled)).toEqual([{ kind: 'double-signer', signers: ['R'], detail: "R signed both 'receipt' and 'expired'" }])
 	})
 })
 
@@ -909,9 +907,9 @@ describe('holds over the merged set', () => {
 	})
 })
 
-/* ── state(e) precedence (probed through a rank whose rules name each state) ─────────────── */
+/* ── state(e) derivation (probed through a rank whose rules name each state) ─────────────── */
 
-describe('state(e) precedence', () => {
+describe('state(e) derivation', () => {
 	function probeState(value: string): Expr {
 		return app('=', app('state', sym('e')), sym(value))
 	}
@@ -929,8 +927,6 @@ describe('state(e) precedence', () => {
 			order: ['commit', 'void'],
 		},
 		rank: [
-			{ if: probeState('reversed'), then: 'was-reversed' },
-			{ if: probeState('released'), then: 'was-released' },
 			{ if: probeState('committed'), then: 'was-committed' },
 			{ if: probeState('void'), then: 'was-void' },
 			{ else: true, then: 'was-pending' },
@@ -939,13 +935,13 @@ describe('state(e) precedence', () => {
 		prose: chipnetRuleSet.prose,
 	}
 
-	const stateOf = (facts: FactSet, e: string): string => tallyValue(ctx(stateProbe, facts), e).then
+	const stateOf = (facts: FactSet, e: string, rs: RuleSet = stateProbe): string => tallyValue(ctx(rs, facts), e).then
 
-	it('reversed beats released beats committed', () => {
+	it('tally facts never change state: a release or reverse leaves a committed tally committed', () => {
 		const committed = [...promises, fact('vote.commit', 'E')]
-		expect(stateOf([...committed, fact('release', 'E', { tally: 't0' }), fact('reverse', 'B', { tally: 't0' })], 't0')).toBe('was-reversed')
-		expect(stateOf([...committed, fact('release', 'E', { tally: 't0' })], 't0')).toBe('was-released')
 		expect(stateOf(committed, 't0')).toBe('was-committed')
+		expect(stateOf([...committed, fact('release', 'E', { tally: 't0' })], 't0')).toBe('was-committed')
+		expect(stateOf([...committed, fact('release', 'E', { tally: 't0' }), fact('reverse', 'B', { tally: 't0' })], 't0')).toBe('was-committed')
 	})
 
 	it('committed requires both partners promised: a promise-less partner reads pending', () => {
@@ -955,7 +951,14 @@ describe('state(e) precedence', () => {
 		expect(stateOf(facts, 't1')).toBe('was-committed') // t1's partners A and B both promised
 	})
 
-	it('a decided void reads void below the signed states', () => {
+	it('a decided void reads void', () => {
 		expect(stateOf([fact('vote.void', 'E')], 't0')).toBe('was-void')
+	})
+
+	it('both outcomes decided over one fact set: deciders.order breaks the tie', () => {
+		const both = [...promises, fact('vote.commit', 'E'), fact('vote.void', 'E')]
+		expect(stateOf(both, 't0')).toBe('was-committed') // order: ['commit', 'void']
+		const voidFirst: RuleSet = { ...stateProbe, deciders: { ...stateProbe.deciders, order: ['void', 'commit'] } }
+		expect(stateOf(both, 't0', voidFirst)).toBe('was-void')
 	})
 })

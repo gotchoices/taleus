@@ -3,8 +3,8 @@ name: Seal with release
 slug: seal-with-release
 status: explored
 base: release-as-written
-short-name: tr0:t5ac-8jh3
-cid: bafyreihney6oh6dbi7u7bjs3rjk6nuejgxqypwzzswpeexzvp3ivjrckem
+short-name: tr0:039n-zffb
+cid: bafyreiab7fhw5bsm424phw672sw5c6x46hdxjedxks2urgct7iangx555m
 evidence: bounded
 profile:
   honest-short: "No under the seal alone, at any rest; but with the release left active below it, the deadline releaser is short one unit even under a complete seal"
@@ -35,7 +35,7 @@ each tally's value; the seal adds a record fact the payee's app reads before rel
 
 ## Expressible
 
-Short name **`tr0:t5ac-8jh3`** · CID `bafyreihney6oh6dbi7u7bjs3rjk6nuejgxqypwzzswpeexzvp3ivjrckem`.
+Short name **`tr0:039n-zffb`** · CID `bafyreiab7fhw5bsm424phw672sw5c6x46hdxjedxks2urgct7iangx555m`.
 Expressible in today's draft language; the typed rule set is
 `sealWithReleaseRuleSet` in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts). The terms this
 entry used to wait for landed with the vocabulary encoding:

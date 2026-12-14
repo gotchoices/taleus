@@ -3,8 +3,8 @@ name: Local lift, seek-first release (L0+SF)
 slug: local-lift-l0-seek-first
 status: explored
 base: local-lift-l0
-short-name: tr0:r0zf-tbeb
-cid: bafyreicer6pjf2zvogka7f4c4df3hcl22wo2zrk66sawxqhdptad57jnzm
+short-name: tr0:dbpy-cy9h
+cid: bafyreid6qfpxuasseg4bofzd3pntftubwecjf6myl5ju7quapzvo3ztzge
 evidence: bounded
 profile:
   honest-short: "No once the release is sought toward the payee first and schedules are timely (containment restored)"
@@ -26,7 +26,7 @@ release on its own tally, it first **seeks the same release toward the payee** �
 is itself released or committed. Only then does it sign away its receipt. This is the tightening that repairs
 the containment break free release exhibits.
 
-Short name **`tr0:r0zf-tbeb`** · CID `bafyreicer6pjf2zvogka7f4c4df3hcl22wo2zrk66sawxqhdptad57jnzm`.
+Short name **`tr0:dbpy-cy9h`** · CID `bafyreid6qfpxuasseg4bofzd3pntftubwecjf6myl5ju7quapzvo3ztzge`.
 Expressible in today's draft language; the typed rule set is
 `localLiftL0SeekFirstRuleSet` in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts). The only
 difference from [L0](local-lift-l0.md) is the added `expects` clause on the release — a single clause changes

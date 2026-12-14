@@ -438,6 +438,19 @@ describe("validateStructure rejections — well-formedness rules 14, 15 and 18 (
 		expect(() => validateStructure(rs)).not.toThrow()
 	})
 
+	it("state(…) compared to 'released' or 'reversed' is rejected: those are not states", () => {
+		const rs = base()
+		rs.rank = [{ if: app('=', app('state', sym('e')), sym('released')), then: 'none' }, { else: true, then: 'lift-outcome' }]
+		expect(() => validateStructure(rs)).toThrow(/'released' is not a state.*present.*\$\.rank\[0\]\.if/)
+		const ne = base()
+		ne.deciders.conditions.commit = app('!=', sym('reversed'), app('state', sym('e')))
+		expect(() => validateStructure(ne)).toThrow(/'reversed' is not a state.*\$\.deciders\.conditions\.commit/)
+		// The three lift-decision values stay accepted.
+		const ok = base()
+		ok.rank = [{ if: app('=', app('state', sym('e')), sym('committed')), then: 'value' }, { else: true, then: 'lift-outcome' }]
+		expect(() => validateStructure(ok)).not.toThrow()
+	})
+
 	it("rule 15: an op spelled 'names' in a validator-read slot is rejected", () => {
 		const rs = base()
 		rs.rank = [{ if: app('names', sym('secede(arc)')), then: 'none' }, { else: true, then: 'lift-outcome' }]

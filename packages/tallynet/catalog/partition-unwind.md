@@ -3,8 +3,8 @@ name: Partition unwind
 slug: partition-unwind
 status: explored
 base: release-as-written
-short-name: tr0:bvep-kbw0
-cid: bafyreid3hwpntvapz7iiuxjezayhdjo3uptjewcgtdgxlbzlt5pn22npqa
+short-name: tr0:5wk8-f4km
+cid: bafyreia5y5753z56b7z5kkogmekzvpgvl4mqxao3qhbgngwzjmxsnb4soq
 evidence: simulation
 profile:
   honest-short: "At 3 parties no — a failed sale, every giver made whole (complete); at 4+ the payer pays for a failed sale, paid −1 while its neighbour keeps +1"
@@ -32,11 +32,12 @@ not a rank rule).
 
 ## Expressible
 
-Short name **`tr0:bvep-kbw0`** · CID `bafyreid3hwpntvapz7iiuxjezayhdjo3uptjewcgtdgxlbzlt5pn22npqa`.
+Short name **`tr0:5wk8-f4km`** · CID `bafyreia5y5753z56b7z5kkogmekzvpgvl4mqxao3qhbgngwzjmxsnb4soq`.
 Expressible in today's draft language; the typed rule set is
 `partitionUnwindRuleSet` in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts). The terms this
 entry used to wait for landed with the vocabulary encoding: the neighbour's tally state —
-`reverse(e)` requires `state(prev(e))` to be released or reversed — and the payer's information-only
+`reverse(e)` requires a release or reverse fact on `prev(e)` (`present(release(prev(e)))` or
+`present(reverse(prev(e)))`) — and the payer's information-only
 `confirm` fact (licensed by the payer's own give being committed; no rank rule reads it). Because the
 reversal is licensed by a neighbour's state rather than by a double signature, the base's
 `recovery.double-sign` requires-tag is replaced with `unwind.neighbour-state` — a construction choice,

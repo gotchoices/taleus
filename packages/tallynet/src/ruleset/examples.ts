@@ -104,13 +104,13 @@ export const leadingCandidateRuleSet: RuleSet = {
 			by: app('receiver', sym('e')),
 			// The payee's own tally settles only by its vote.
 			requires: app('>', app('position', sym('e')), intLit(0)),
-			// Signer-only: and(not my give committed, or(my give released or void, after(deadline)))
+			// Signer-only: and(not my give committed, or(my give carries a release or is void, after(deadline)))
 			expects: app(
 				'and',
 				app('not', stateIs(app('give', sym('self')), 'committed')),
 				app(
 					'or',
-					app('or', stateIs(app('give', sym('self')), 'released'), stateIs(app('give', sym('self')), 'void')),
+					app('or', app('present', app('release', app('give', sym('self')))), stateIs(app('give', sym('self')), 'void')),
 					app('after', releaseDeadline()),
 				),
 			),
