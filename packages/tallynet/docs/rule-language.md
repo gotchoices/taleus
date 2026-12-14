@@ -40,12 +40,12 @@ The rule set is a DAG-CBOR map. `req` = required; `opt` = optional. "Encoded as"
 | `language` | string | req | Language version, e.g. `"tallynet.rules/0"`. |
 | `requires` | string set | req | Building blocks a node must implement to take part; refuse the lift if any is unknown. |
 | `optional` | string set | opt | Building blocks a node may ignore if unknown. |
-| `facts` | string set | req | The kinds of signed fact the lift uses ([§ 3 Facts](#facts)). |
+| `facts` | string set | req | The kinds of signed fact the lift uses ([§ 3 Facts](#facts-lift-rulesmd--facts)). |
 | `deciders` | map (see below) | req | Who decides the lift outcome, and by what counts. |
-| `licences` | map `fact → licence` | opt | Who may sign each fact, under which key, and when ([§ 3 Licence fields](#licence-fields)). |
+| `licences` | map `fact → licence` | opt | Who may sign each fact, under which key, and when ([§ 3 Licence fields](#licence-fields-lift-rulesmd--licences)). |
 | `conflicts` | list of pairs | opt | Pairs of facts no one may sign both of; a signer holding both is a proven double signer. *(No settled encoding yet — [§ 6](#6-open).)* |
-| `rank` | ordered list of rules | req | Ordered "if condition, then value" rules deciding a tally's value; first match wins ([§ 3 Rank rule form](#rank-rule-form)). |
-| `params` | map `name → declaration` | req | Declared parameters: type, scope, source, range, default ([§ 3 Parameters](#parameters-and-constraints)). |
+| `rank` | ordered list of rules | req | Ordered "if condition, then value" rules deciding a tally's value; first match wins ([§ 3 Rank rule form](#rank-rule-form-lift-rulesmd--facts-form-a-set--conflicts-and-alarms)). |
+| `params` | map `name → declaration` | req | Declared parameters: type, scope, source, range, default ([§ 3 Parameters](#parameters-and-constraints-lift-rulesmd--parameters--constraints)). |
 | `constraints` | expression set | opt | Conditions the parameter values must satisfy together. |
 | `limits` | map `name → expression` | opt | Declared maximum times (parameterized), so parties know up front what they sign up to. |
 | `ship` | expression | opt | The condition a node waits for before acting on the outside world (shipping goods, freeing held credit); advice to engines and apps, never checked by a validator. *(No settled encoding yet — [§ 6](#6-open).)* |
@@ -157,7 +157,7 @@ Legend for the **Where** column — the slots a term may appear in: **D** `decid
 | `referee` | — | member-set | D Lr R | A delegate everyone accepted when they promised (e.g. a timekeeper), signing `receipt`/`expired`. Used throughout `lift-rules.md` (§ Facts, § Lift references, A5) but **not** formally enumerated in its § Roles — [§ 6](#6-open). |
 | `giver(e)` | `e: tally` | member | D Lr R | The partner who gives value on tally `e`. |
 | `receiver(e)` | `e: tally` | member | D Lr R | The partner who receives value on tally `e`. |
-| `partners(e)` | `e: tally` | member-set | Lr R | Both partners of `e`; as a licence `by`, one signature per partner. |
+| `partners(e)` | `e: tally` | member-set | Lr R | Both partners of `e`; as a licence `by`, one signature per partner. `lift-rules.md` (Gaps 6) also writes this `either(e)` in a licence `by`. |
 | `size(role)` | `role` | int | C | Number of members in a role, fixed when the lift forms (e.g. `size(participant)`). Op spelling vs `card` unsettled — [§ 6](#6-open). |
 | `self` | — | member | Lr Le | In a licence, the member signing the fact being checked. |
 | `nominator(x)` | `x: member (referee)` | member | Lr R | The participant that proposed referee `x`; named beside the referee in the record, signed by every promise. |
@@ -254,7 +254,7 @@ Integer arithmetic over parameters and route terms. Example: `expiry + grace + s
 | Op | `op` | Arity | Result | Notes |
 |---|---|---|---|---|
 | plus | `+` | 2 | int/ratio | |
-| minus | `−` | 2 | int/ratio | Minus sign is U+2212 `−` as written in the docs. |
+| minus | `-` | 2 | int/ratio | Encoded op is ASCII `-` (U+002D), which `eval.ts` accepts; `lift-rules.md` writes minus typographically as `−` (U+2212). No fixture encodes a subtraction — [§ 6](#6-open). |
 | times | `×` | 2 | int/ratio | "× by an integer": the constraint evaluator requires at least one **constant** integer factor (a literal or route term, never a parameter). `*` is accepted as a synonym. |
 | divide | `/` | 2 | ratio | Used in `ceil(|voter| / 2)`. Not in the constraint evaluator's subset (used only in `deciders`). |
 | ceiling | `ceil` | 1 | int | Round up (vote thresholds). Not in the constraint evaluator's subset. |
@@ -263,7 +263,7 @@ Integer arithmetic over parameters and route terms. Example: `expiry + grace + s
 
 Two evaluators read these ops, and they cover different subsets (see [§ 5](#5-evaluation-outputs)): the
 **constraint evaluator** (`src/ruleset/eval.ts`, built) evaluates only
-`+ − × * < <= > >= = != and or card position routeLength` and reports anything else as a reason rather than
+`+ - × * < <= > >= = != and or card position routeLength` and reports anything else as a reason rather than
 silently passing it; the **lift evaluator** (behind `deciders`/`licences`/`rank`, the evaluator ticket) reads the
 full condition vocabulary (`count`, `all`, `holds`, `state`, `decided`, `ceil`, `/`, …). `lift-rules.md` § Time
 and parameter expressions lists only `+ − × comparisons`; `ceil` and `/` are in use (ChipNet) and belong to the
@@ -476,7 +476,12 @@ for the developer.
 4. **`ceil` and `/`** are used in ChipNet's deciders (`ceil(|voter| / 2)`) but are absent from `lift-rules.md`
    § Time and parameter expressions (which lists only `+ − × comparisons`). **Reading:** both are `app`
    operators belonging to the lift evaluator (`deciders`/`licences`/`rank`), not the constraint evaluator; the
-   § Time list understates the full condition vocabulary.
+   § Time list understates the full condition vocabulary. The subtraction op's glyph also differs between the
+   prose and the code: `lift-rules.md` writes minus as `−` (U+2212), but the shipped constraint evaluator
+   (`src/ruleset/eval.ts` `ARITH_OPS`) accepts ASCII `-` (U+002D), while multiplication is the typographic
+   `×` (U+00D7) in both the code and the fixtures. No fixture encodes a subtraction, so the spelling is
+   untested. **Reading:** the encoded minus op is ASCII `-` (the only executable decision, matching `eval.ts`);
+   the `×`/`-` glyph asymmetry is the developer's to settle.
 
 5. **`not`.** `lift-rules.md` § Conditions does not list `not`, yet its § Licences `expects` examples use "not my
    give committed" and the shipped fixtures encode `app('not', …)`. **Reading:** `not` is permitted in `expects`

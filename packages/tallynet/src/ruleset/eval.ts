@@ -131,6 +131,10 @@ type EvalCtx = ConstraintEnv & { position?: number }
 
 /* ── per-expression evaluation ──────────────────────────────────────────────────────── */
 
+// NOTE: minus is ASCII '-' (U+002D), but times is the typographic '×' (U+00D7) (with '*' as a
+// synonym). docs/lift-rules.md writes minus as '−' (U+2212); an expression encoding minus with
+// U+2212 is reported as unsupported, not evaluated. No rule set subtracts yet, so this is untested —
+// if one does, settle on one minus glyph here and in docs/rule-language.md § Arithmetic and time.
 const ARITH_OPS = new Set(['+', '-', '*', '×'])
 const COMPARE_OPS = new Set(['<', '<=', '>', '>=', '=', '!='])
 
