@@ -459,6 +459,39 @@ values); **finality is computable** (from the licences and rank, an evaluator ca
 fact can still be signed); **decidability** (every condition and constraint is checkable in bounded time, inside
 the tally schema's checks).
 
+### Finality and the ship test
+
+The forward-looking layer (`src/ruleset/finality.ts`) grades each tally value by whether a not-yet-present
+fact could still change it. Three classes: **`final`** (no signable fact outranks it; safe to act on),
+**`final-unless-double`** (only a path through a double signature could change it — always possible in
+principle, so this is the ceiling for any value a `reverse` rule can outrank, per rule A21), and
+**`provisional`** (an ordinary honest signing, or a short sequence of them, could still outrank it).
+
+- **The frontier is `expects`-free and clock-free.** A candidate fact is *signable* when some licence's
+  `requires` holds over the current set and the signer has not already signed it or a conflicting face.
+  `expects` is the signer's own clock and risk — the record cannot judge ripeness, so a deadline-gated step
+  reads *possible* the moment its `requires` holds. Finality never leans on "the deadline hasn't passed".
+- **An `agreed` value short-circuits to `final`.** A value set by a rank rule tagged `agreed` stays put;
+  a double-signature proof arriving later raises an alarm instead of moving the value (§ Conflicts and
+  alarms of `lift-rules.md`).
+- **Double-backed changes are detected by rule 18's walker.** A change is graded `final-unless-double`
+  rather than `provisional` when the path to it passes through a byzantine (self-conflicting) signing, a
+  licence whose `requires` rests on `double(…)`, or a `reverse` fact — or when the rank rule it lands on
+  itself rests on a double signature.
+- **The search is bounded.** The grading explores fact-set extensions a few signings deep (depth 3: the
+  longest honest outranking path in the catalog — a convene, then both partners' per-tally abandons). A
+  value whose cheapest outranking coalition needs more signings than the bound would read too final; the
+  bound is a named constant to raise if a catalog design ever needs it.
+
+The **ship test** is the declared `ship` condition evaluated engine-side (advice only — no validator checks
+it; clock terms read false). The payee's three states (the lift view's Alternative Path G,
+`packages/taleus-app/design/stories/mobile/32-a-lift-needs-me.md`) compose from these outputs: **safe to
+ship** = outcome decided `commit` and the ship test holds; **not yet** = outcome undecided or the ship test
+not yet met; **failed, do not ship** = outcome decided `void` (the tally value moves nothing). A rule set
+that declares no `ship` makes the test `null`; the consumer's fallback is then the committed value's
+finality — and under any double-repair design that grade tops out at `final-unless-double`, a presentation
+choice left to the consumer.
+
 ### State derivation
 
 `lift-rules.md` § Conditions names `state(e)` (a tally's lift-state: `pending`, `committed`, `void`,

@@ -47,9 +47,22 @@ export {
 	liftOutcomeDetail,
 	tallyValue,
 	licenceValid,
+	authorisations,
 	alarms,
 	type Alarm,
+	type Authorisation,
 	type EffectiveValue,
 	type LiftContext,
 	type TallyRef,
 } from './evaluator.js'
+export {
+	signableNow,
+	tallyFinality,
+	affordances,
+	shipReady,
+	canFinishByItself,
+	type Affordance,
+	type Finality,
+	type Signable,
+	type TallyEffect,
+} from './finality.js'
