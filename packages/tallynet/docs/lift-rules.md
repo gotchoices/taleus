@@ -160,7 +160,11 @@ Used in `deciders`, `licences` and `rank`. Deliberately small and decidable. Eve
   `double(role, phase)` narrows it to the two faces of one phase
 - `decided(commit)`, `decided(void)` — the `deciders` condition for that outcome holds over the facts present
   (the full commit proof is `decided(commit)`)
-- `state(e) = pending | committed | released | reversed | void` — itself derived from the facts present
+- `state(e) = pending | committed | void` — the lift's decision as it applies to tally `e`: `committed` once
+  `decided(commit)` holds and both partners of `e` promised, `void` once `decided(void)` holds, else `pending`.
+  Tally facts (`release(e)`, `reverse(e)`, `reassert(e)`, …) never change it; a rule tests them with
+  `present(…)`, and the `rank` decides what they mean, so one partner's fact cannot override a rule that needs
+  both
 - `exists x in set:` — bounded quantifier over a member set
 - `and`, `or`
 
@@ -218,7 +222,7 @@ these from the record; nobody can know how far they are from a break, so rules u
 - `give(m)`, `receive(m)` — the tally where member `m` gives or receives value (the payer has no receive, the
   payee no give).
 - `prev(e)`, `next(e)` — the tally one step toward the payer, and one step toward the payee. Used inside other
-  terms, e.g. `state(prev(e)) = released`.
+  terms, e.g. `present(release(prev(e)))` or `state(prev(e)) = committed`.
 - `arc(a, b)` — the members from `a` to `b` along the route, both included; `a` is the member nearer the payee.
   An arc is contiguous by construction and must not be the whole route. `internal(e, arc)` — both partners of
   `e` are in the arc. `all(secede(arc), arc)` — every member of the arc signed.
