@@ -34,7 +34,7 @@ import { InMemoryNetwork, SeededRandom, VirtualClock, type LinkCondition, type L
 
 import { generateKeyPair, sign, verify } from '../crypto/index.js'
 import { applyResolution, buildPledgeRow, encodeWirePledge, type OwnedEdge, type RecordEdge, type WirePledge } from './commit.js'
-import { defaultLiftContractPolicy } from './contract-policy.js'
+import { defaultLiftRuleSetPolicy } from './contract-policy.js'
 import { type TrxPayload } from './consensus-adapter.js'
 import { encodeQueryTerms, type WireTerms } from './lift-wire-terms.js'
 import { identity, InMemoryTally } from './test-harness.js'
@@ -44,7 +44,7 @@ const EXPIRY = '2026-07-20'
 const PART = MemberTypes.participant
 const VOTER = MemberTypes.voter
 const noop = (): void => {}
-const POLICY = defaultLiftContractPolicy()
+const POLICY = defaultLiftRuleSetPolicy()
 
 /** The L-intent wire terms every graph edge carries (consensus never reads them). */
 const WIRE: WireTerms = encodeQueryTerms('CHIP', 1, 100n)

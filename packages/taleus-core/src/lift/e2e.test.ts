@@ -32,7 +32,7 @@ import { InMemoryNetwork, SeededRandom, VirtualClock, type NetworkGraph } from '
 
 import { LiftCommit, LiftParticipant, pledgeEdge, type LiftRecord, type OwnedEdge } from './commit.js'
 import { TallynetConsensusAdapter, type TrxPayload } from './consensus-adapter.js'
-import { defaultLiftContractPolicy } from './contract-policy.js'
+import { defaultLiftRuleSetPolicy } from './contract-policy.js'
 import { LiftAgent, LiftJournalOriginatorState } from './agent.js'
 import type { LiftQuery } from './discovery.js'
 import { TallynetDiscoveryAdapter } from './discovery-adapter.js'
@@ -177,7 +177,7 @@ describe('lift e2e — a real multi-party credit payment O → B → C', () => {
 			engine: consensusAdapter,
 			state: new LiftJournalOriginatorState(new InMemoryLiftJournalStore(), clockFn()),
 			signer: identity().signer, // signs the ORIGINATOR's pledge; independent of the consensus voting keys
-			policy: defaultLiftContractPolicy(),
+			policy: defaultLiftRuleSetPolicy(),
 		})
 		const result = await commit.commit(outcome.plan, liftRecord, [ownedOB])
 

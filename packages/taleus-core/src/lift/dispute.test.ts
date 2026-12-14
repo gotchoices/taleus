@@ -30,7 +30,7 @@ import {
 	type RecordEdge,
 	type VoterEvidence,
 } from './commit.js'
-import { defaultLiftContractPolicy } from './contract-policy.js'
+import { defaultLiftRuleSetPolicy } from './contract-policy.js'
 import { fromText, toText } from './digest.js'
 import {
 	buildDisputeEvidence,
@@ -58,7 +58,7 @@ const SESSION = 's1'
 const TX = 'tx-dispute'
 const ANCHOR = 'anchor-key'
 const noop = (): void => {}
-const POLICY = defaultLiftContractPolicy()
+const POLICY = defaultLiftRuleSetPolicy()
 
 /** One fixed owned edge, shared by the unit + wiring tests. */
 const EDGE: EdgeInput = { liftId: 'L1', linkId: 'lk-1', issuer: 'F', units: 300n, date: DATE, expiry: EXPIRY }

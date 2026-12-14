@@ -1,4 +1,4 @@
-import { makeNonce, recordDigest, type ConsensusMethod } from 'tallynet'
+import { cidOf, makeNonce, payeeDecidesRuleSet, recordDigest, type ConsensusMethod, type ParamValue } from 'tallynet'
 
 import { verify } from '../crypto/index.js'
 import { LiftJournalOriginatorState } from './agent.js'
@@ -19,7 +19,7 @@ import {
 	type RecordEdge,
 	type VoterEvidence,
 } from './commit.js'
-import { DEFAULT_LIFT_CONTRACT_CID, defaultLiftContractPolicy, LiftContractPolicy } from './contract-policy.js'
+import { defaultLiftRuleSetPolicy, LiftRuleSetPolicy } from './contract-policy.js'
 import { fromText } from './digest.js'
 import {
 	buildVoterEvidence,
@@ -40,8 +40,8 @@ const TX = 'tx1'
 /** The settlement-anchor key a pledge binds (no longer a voting referee). The strand never checks it. */
 const ANCHOR = 'anchor-key'
 const noop = (): void => {}
-/** The reference host policy: accepts the default lift contract and a lift that names none. */
-const POLICY = defaultLiftContractPolicy()
+/** The reference host policy: accepts the three published shortlist rule sets (incl. the fixture default). */
+const POLICY = defaultLiftRuleSetPolicy()
 
 /** A monotonic string clock for deterministic journal `Updated` timestamps. */
 function clock(): () => string {
@@ -79,7 +79,12 @@ function buildRoute(specs: EdgeSpec[], opts: { voters?: Voter[]; signer?: EdgeSi
 }
 
 /** A settled record: all `voters` sign the same face over the route's edges. */
-function unanimous(edgeInputs: EdgeInput[], voters: Voter[], face: 'C' | 'NC', opts: { method?: ConsensusMethod; liftContract?: string } = {}): VoterEvidence {
+function unanimous(
+	edgeInputs: EdgeInput[],
+	voters: Voter[],
+	face: 'C' | 'NC',
+	opts: { method?: ConsensusMethod; ruleSet?: string; ruleSetValues?: Record<string, ParamValue | ParamValue[]> } = {},
+): VoterEvidence {
 	return buildVoterEvidence({
 		sessionCode: SESSION,
 		transactionCode: TX,
@@ -428,33 +433,44 @@ describe('voter-majority settlement', () => {
 	})
 })
 
-describe('lift-contract host policy (check c)', () => {
-	it('refuses an absent CID when the policy requires one (skipped-contract)', async () => {
+describe('lift rule-set host policy (check c)', () => {
+	it('refuses a rule set outside the node\'s accepted set (skipped-rule-set), cleanly, never a throw', async () => {
 		const voters = [voter()]
 		const { signer, strands, owned, record, edgeInputs } = buildRoute([{ liftId: 'L1', linkId: 'lk-1', cid: 'cid-1', issuer: 'F', units: 300n }], { voters })
 		await pledgeAll(owned, signer)
-		const ev = unanimous(edgeInputs, voters, 'C') // no liftContract on the record
-		const strict = new LiftContractPolicy({ acceptAbsent: false })
+		const ev = unanimous(edgeInputs, voters, 'C') // the fixture default rule set…
+		const strict = new LiftRuleSetPolicy({ accepted: [] }) // …which a nothing-accepting node refuses
 		const result = await applyResolution({ ...record, decision: 'commit', evidence: ev }, owned, new Map(), strict, noop)
-		expect(result.edges[0].applied).toBe('skipped-contract')
+		expect(result.edges[0].applied).toBe('skipped-rule-set')
 		expect(strands.get('L1')!.settledBalance()).toBe(0n)
 	})
 
-	it('refuses an unknown CID the policy does not list (skipped-contract)', async () => {
+	it('refuses an unknown CID the reference policy does not list (skipped-rule-set)', async () => {
 		const voters = [voter()]
 		const { signer, strands, owned, record, edgeInputs } = buildRoute([{ liftId: 'L1', linkId: 'lk-1', cid: 'cid-1', issuer: 'F', units: 300n }], { voters })
 		await pledgeAll(owned, signer)
-		const ev = unanimous(edgeInputs, voters, 'C', { liftContract: 'some-other-cid' })
+		const ev = unanimous(edgeInputs, voters, 'C', { ruleSet: 'some-other-cid' })
 		const result = await applyResolution({ ...record, decision: 'commit', evidence: ev }, owned, new Map(), POLICY, noop)
-		expect(result.edges[0].applied).toBe('skipped-contract')
+		expect(result.edges[0].applied).toBe('skipped-rule-set')
 		expect(strands.get('L1')!.settledBalance()).toBe(0n)
 	})
 
-	it('accepts the default contract CID the reference policy lists (finalizes)', async () => {
+	it('refuses illegal values for an accepted rule set (skipped-rule-set)', async () => {
 		const voters = [voter()]
 		const { signer, strands, owned, record, edgeInputs } = buildRoute([{ liftId: 'L1', linkId: 'lk-1', cid: 'cid-1', issuer: 'F', units: 300n }], { voters })
 		await pledgeAll(owned, signer)
-		const ev = unanimous(edgeInputs, voters, 'C', { liftContract: DEFAULT_LIFT_CONTRACT_CID })
+		// payee-decides declares no params, so any entry is an unknown parameter → values illegal.
+		const ev = unanimous(edgeInputs, voters, 'C', { ruleSet: cidOf(payeeDecidesRuleSet), ruleSetValues: { bogus: 1 } })
+		const result = await applyResolution({ ...record, decision: 'commit', evidence: ev }, owned, new Map(), POLICY, noop)
+		expect(result.edges[0].applied).toBe('skipped-rule-set')
+		expect(strands.get('L1')!.settledBalance()).toBe(0n)
+	})
+
+	it('accepts a shortlist rule-set CID with legal values (finalizes)', async () => {
+		const voters = [voter()]
+		const { signer, strands, owned, record, edgeInputs } = buildRoute([{ liftId: 'L1', linkId: 'lk-1', cid: 'cid-1', issuer: 'F', units: 300n }], { voters })
+		await pledgeAll(owned, signer)
+		const ev = unanimous(edgeInputs, voters, 'C', { ruleSet: cidOf(payeeDecidesRuleSet), ruleSetValues: {} })
 		const result = await applyResolution({ ...record, decision: 'commit', evidence: ev }, owned, new Map(), POLICY, noop)
 		expect(result.edges[0].applied).toBe('finalized')
 		expect(strands.get('L1')!.settledBalance()).toBe(300n)

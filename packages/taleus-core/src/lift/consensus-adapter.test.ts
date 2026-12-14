@@ -34,7 +34,7 @@ import { InMemoryNetwork, SeededRandom, VirtualClock, type NetworkGraph } from '
 
 import { generateKeyPair, sign, verify } from '../crypto/index.js'
 import { applyResolution, pledgeEdge, type LiftRecord, type OwnedEdge, type RecordEdge } from './commit.js'
-import { defaultLiftContractPolicy } from './contract-policy.js'
+import { defaultLiftRuleSetPolicy } from './contract-policy.js'
 import { TallynetConsensusAdapter, type TrxPayload } from './consensus-adapter.js'
 import type { CandidateRoute } from './discovery.js'
 import type { StashedDiscovery } from './discovery-adapter.js'
@@ -48,7 +48,7 @@ const PART = MemberTypes.participant
 const VOTER = MemberTypes.voter
 const ANCHOR = 'anchor-key'
 const noop = (): void => {}
-const POLICY = defaultLiftContractPolicy()
+const POLICY = defaultLiftRuleSetPolicy()
 
 /** The L-intent wire terms every graph edge / plan link / query carries (consensus never reads them). */
 const WIRE: WireTerms = encodeQueryTerms('CHIP', 1, 100n)

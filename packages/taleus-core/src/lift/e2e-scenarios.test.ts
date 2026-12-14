@@ -60,7 +60,7 @@ import {
 	type WirePledge,
 } from './commit.js'
 import { TallynetConsensusAdapter, type TrxPayload } from './consensus-adapter.js'
-import { defaultLiftContractPolicy } from './contract-policy.js'
+import { defaultLiftRuleSetPolicy } from './contract-policy.js'
 import type { LiftQuery } from './discovery.js'
 import { TallynetDiscoveryAdapter } from './discovery-adapter.js'
 import { encodeQueryTerms, type WireTerms } from './lift-wire-terms.js'
@@ -278,7 +278,7 @@ async function runCommit(t: KeyedTriangle, plan: LiftPlan, record: LiftRecord, o
 		engine: consensusAdapter,
 		state: new LiftJournalOriginatorState(new InMemoryLiftJournalStore(), clockFn()),
 		signer: identity().signer, // signs the ORIGINATOR's pledge; independent of the consensus voting keys
-		policy: defaultLiftContractPolicy(),
+		policy: defaultLiftRuleSetPolicy(),
 	})
 	const result = await commit.commit(plan, record, owned)
 	return { result, tx: getTx() }

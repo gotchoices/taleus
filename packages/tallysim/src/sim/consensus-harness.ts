@@ -57,7 +57,7 @@
  *   protocol's own `record-pulled` / `recovery-tick` trace events instead.
  */
 
-import { DEFAULT_CONSENSUS_METHOD, MemberTypes, type ConsensusMethod, type DependentMember, type MemberType, type Plan, type UniQuery } from 'tallynet'
+import { DEFAULT_CONSENSUS_METHOD, defaultOriginatorOptions, MemberTypes, type ConsensusMethod, type DependentMember, type MemberType, type Plan, type UniQuery } from 'tallynet'
 import { applyLiftToBalance } from '../capacity.js'
 import type { Network } from '../model.js'
 import type { QueryOutcome, QuerySpec, SimNetwork } from './harness.js'
@@ -182,8 +182,8 @@ export async function runLiftForOutcome(
 		members: plan.members.map((member) => stampContact(member, originName, voterNames, originContact, contactPoints)),
 	}
 
-	// Reconstruct the originator's query: `net.proceed`/`mintRecord` read only `sessionCode`, `method` (and the
-	// optional `liftContract`) off it; the target/intents/maxDepth round-trip the discovery shape for realism.
+	// Reconstruct the originator's query: `net.proceed`/`mintRecord` read only `sessionCode`, `method` and
+	// `ruleSet`/`ruleSetValues` off it; the target/intents/maxDepth round-trip the discovery shape for realism.
 	const query: UniQuery<LiftTerms> = {
 		target: { address: { key: entityName(q.to) } },
 		sessionCode: outcome.sessionCode,
@@ -191,6 +191,9 @@ export async function runLiftForOutcome(
 		maxDepth: q.depth,
 		// Omitted ⇒ DEFAULT_CONSENSUS_METHOD (1/2); a raised threshold can leave a split voter set pending.
 		method: options?.consensusMethod ?? DEFAULT_CONSENSUS_METHOD,
+		// The zero-config rule-set pair (payee-decides, {}): the sim proposes no rule-set variation yet.
+		ruleSet: defaultOriginatorOptions.ruleSet,
+		ruleSetValues: defaultOriginatorOptions.ruleSetValues,
 	}
 
 	// The originator NODE mints + signs its own record (self-expiring code off its own clock+random) and pushes.

@@ -1,11 +1,14 @@
 import {
 	canonicalEdgeLeaf,
+	cidOf,
 	equivocationRule,
 	linksRoot,
 	makeNonce,
 	MemberTypes,
+	payeeDecidesRuleSet,
 	recordDigest,
 	settlesUnder,
+	valuesRoot,
 	votersRoot,
 	type ConsensusMethod,
 	type DependentMember,
@@ -116,6 +119,8 @@ async function setup(): Promise<Fixture> {
 		sessionCode: SC,
 		topology: { members: membersOf(voterKeys), links: {} },
 		method: METHOD,
+		ruleSet: cidOf(payeeDecidesRuleSet),
+		ruleSetValues: {},
 		linksRoot: linksRoot(links),
 	}
 
@@ -150,7 +155,8 @@ async function setup(): Promise<Fixture> {
 		ThresholdNum: METHOD.thresholdNum,
 		ThresholdDen: METHOD.thresholdDen,
 		Equivocation: equivocationRule(METHOD),
-		LiftContract: '', // absent contract is '' (NOT null): KindColumnsConsistent + digest coalesce
+		RuleSet: record.ruleSet, // the CID the voters signed; KindColumnsConsistent forces NOT NULL on a lift row
+		ValuesRoot: valuesRoot(record.ruleSetValues), // disclosed root (empty map = a real root, no '' sentinel)
 		VotersRoot: votersRoot(voterKeys),
 		VoterLeaves: JSON.stringify(voterKeys.map(k => [k, k, k])),
 		LinksRoot: linksRoot(links),

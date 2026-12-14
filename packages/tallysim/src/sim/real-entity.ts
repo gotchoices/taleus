@@ -34,11 +34,11 @@ import { ed25519 } from '@noble/curves/ed25519.js'
 import {
 	applyResolution,
 	buildPledgeRow,
-	defaultLiftContractPolicy,
+	defaultLiftRuleSetPolicy,
 	encodeWirePledge,
 	publicKeyText,
 	type EdgeSigner,
-	type LiftContractPolicy,
+	type LiftRuleSetPolicy,
 	type OwnedEdge,
 	type RecordEdge,
 	type VoterEvidence,
@@ -74,8 +74,8 @@ const LIFT_CODE = 'L'
 const EDGE_DATE = '2026-01-01'
 const EDGE_EXPIRY = '2099-01-01'
 
-/** The host lift-contract policy the finalize path checks (check (c)); the default accepts the default contract CID. */
-const POLICY: LiftContractPolicy = defaultLiftContractPolicy()
+/** The host lift rule-set policy the finalize path checks (check (c)); the default accepts the shortlist rule sets. */
+const POLICY: LiftRuleSetPolicy = defaultLiftRuleSetPolicy()
 
 /** `applyResolution`'s structured logger — silent in the sim; a rejected strand write still surfaces as skipped-error. */
 const silentLog = (): void => {}

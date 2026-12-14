@@ -11,13 +11,16 @@
  */
 
 import {
+	cidOf,
 	DEFAULT_CONSENSUS_METHOD,
 	defaultScorePlan,
 	generate,
 	MemberTypes,
 	MemoryParticipantStore,
 	nobleHasher,
+	payeeDecidesRuleSet,
 	type DependentMember,
+	type ParamValue,
 	type FindAddressFunc,
 	type FindResult,
 	type Plan,
@@ -32,7 +35,7 @@ import {
 import { InMemoryNetwork, SeededRandom, VirtualClock, type NetworkGraph } from 'tallynet/testing'
 
 import { generateKeyPair, sign, verify } from '../crypto/index.js'
-import { DEFAULT_LIFT_CONTRACT_CID, LiftContractPolicy } from './contract-policy.js'
+import { LiftRuleSetPolicy } from './contract-policy.js'
 import { makeNegotiateCallbacks, type LiftQuery } from './discovery.js'
 import { TallynetDiscoveryAdapter } from './discovery-adapter.js'
 import { encodeLiftTerms, encodeQueryTerms, type WireLiftTerms, type WireTerms } from './lift-wire-terms.js'
@@ -47,37 +50,53 @@ function member(types: Array<'P' | 'V'>, key: string): DependentMember {
 	return { types, address: { key } }
 }
 
-/** A minimal `TrxRecord` carrying only what the policy reads: `topology.members` and `liftContract`. */
-function record(members: DependentMember[], liftContract?: string): TrxRecord<WireTerms, unknown> {
+/** The rule-set pair the default policy accepts (tallynet's zero-config originator default). */
+const DEFAULT_RULE_SET = cidOf(payeeDecidesRuleSet)
+
+/** A minimal `TrxRecord` carrying only what the policy reads: `topology.members` and the rule-set pair. */
+function record(
+	members: DependentMember[],
+	ruleSet: string = DEFAULT_RULE_SET,
+	ruleSetValues: Record<string, ParamValue | ParamValue[]> = {},
+): TrxRecord<WireTerms, unknown> {
 	return {
 		transactionCode: 'tx',
 		sessionCode: 's',
 		payload: undefined,
 		topology: { members, links: {} },
 		method: DEFAULT_CONSENSUS_METHOD,
-		...(liftContract !== undefined ? { liftContract } : {}),
+		ruleSet,
+		ruleSetValues,
 		linksRoot: '', // no Taleus settlement payload at this layer (the signed-core sentinel)
 		promises: [],
 		commits: [],
 	}
 }
 
-function ctx(members: DependentMember[], liftContract?: string): ResourceContext<WireTerms, unknown> {
-	return { member: members[0], inLinks: [], outLinks: [], record: record(members, liftContract) }
+function ctx(
+	members: DependentMember[],
+	ruleSet?: string,
+	ruleSetValues?: Record<string, ParamValue | ParamValue[]>,
+): ResourceContext<WireTerms, unknown> {
+	return { member: members[0], inLinks: [], outLinks: [], record: record(members, ruleSet, ruleSetValues) }
 }
 
 function plan(members: DependentMember[]): Plan<WireTerms, unknown> {
 	return { members, path: [] }
 }
 
-function query(liftContract?: string): UniQuery<WireTerms> {
+function query(
+	ruleSet: string = DEFAULT_RULE_SET,
+	ruleSetValues: Record<string, ParamValue | ParamValue[]> = {},
+): UniQuery<WireTerms> {
 	return {
 		target: { address: { key: 'T' } },
 		sessionCode: 's',
 		intents: {},
 		maxDepth: 8,
 		method: DEFAULT_CONSENSUS_METHOD,
-		...(liftContract !== undefined ? { liftContract } : {}),
+		ruleSet,
+		ruleSetValues,
 	}
 }
 
@@ -119,19 +138,20 @@ describe('VoterPolicy.refusesVoterSet', () => {
 })
 
 describe('VoterPolicy seams (pure)', () => {
-	it('acceptsProposal: accepts a normal set, refuses a stacked one, refuses an unrecognised contract', () => {
+	it('acceptsProposal: accepts a normal set, refuses a stacked one, refuses an unrecognised rule set or illegal values', () => {
 		const policy = defaultVoterPolicy()
-		expect(policy.acceptsProposal(ctx(NORMAL))).toBe(true)
+		expect(policy.acceptsProposal(ctx(NORMAL))).toBe(true) // default rule set + empty values
 		expect(policy.acceptsProposal(ctx(STACKED))).toBe(false)
 		expect(policy.acceptsProposal(ctx(NORMAL, 'some-unknown-cid'))).toBe(false)
-		expect(policy.acceptsProposal(ctx(NORMAL, DEFAULT_LIFT_CONTRACT_CID))).toBe(true)
+		// Illegal values for an accepted rule set refuse too (payee-decides declares no params).
+		expect(policy.acceptsProposal(ctx(NORMAL, DEFAULT_RULE_SET, { bogus: 1 }))).toBe(false)
 	})
 
-	it('acceptsQuery: accepts the default/absent contract, refuses one it does not recognise', () => {
+	it('acceptsQuery: accepts the default rule set, refuses one it does not recognise or illegal values', () => {
 		const policy = defaultVoterPolicy()
-		expect(policy.acceptsQuery(query())).toBe(true) // absent, acceptAbsent default
-		expect(policy.acceptsQuery(query(DEFAULT_LIFT_CONTRACT_CID))).toBe(true)
+		expect(policy.acceptsQuery(query())).toBe(true)
 		expect(policy.acceptsQuery(query('some-unknown-cid'))).toBe(false)
+		expect(policy.acceptsQuery(query(DEFAULT_RULE_SET, { bogus: 1 }))).toBe(false)
 	})
 
 	it('shouldCommit defaults to true', () => {
@@ -259,8 +279,8 @@ describe('VoterPolicy wired into TallynetDiscoveryAdapter', () => {
 	})
 
 	it('acceptsQuery refusal drops every route through the node (no candidates)', async () => {
-		// A policy whose contract rejects an absent contract refuses the query up front at O.
-		const refusing = new VoterPolicy({ contract: new LiftContractPolicy({ accepted: [], acceptAbsent: false }) })
+		// A policy accepting NO rule set refuses every query up front at O.
+		const refusing = new VoterPolicy({ ruleSets: new LiftRuleSetPolicy({ accepted: [] }) })
 		const { adapter, clock } = buildAdapter({ acceptsQuery: (q) => refusing.acceptsQuery(q) })
 		await expect(runDiscover(adapter, clock, liftQuery({ liftId: 'L-aq' }))).resolves.toEqual([])
 	})

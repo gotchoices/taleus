@@ -63,7 +63,7 @@ import { InMemoryNetwork, SeededRandom, VirtualClock, type NetworkGraph } from '
 import { LiftAgent, LiftJournalOriginatorState } from './agent.js'
 import { LiftCommit, type CommitOutcome, type LiftRecord, type OwnedEdge } from './commit.js'
 import { TallynetConsensusAdapter, type TrxPayload } from './consensus-adapter.js'
-import { defaultLiftContractPolicy } from './contract-policy.js'
+import { defaultLiftRuleSetPolicy } from './contract-policy.js'
 import type { LiftQuery } from './discovery.js'
 import { TallynetDiscoveryAdapter } from './discovery-adapter.js'
 import type { WireTerms } from './lift-wire-terms.js'
@@ -222,7 +222,7 @@ async function runCommit(t: TwoRouteNet, plan: LiftPlan, record: LiftRecord, own
 		engine: consensusAdapter,
 		state: new LiftJournalOriginatorState(new InMemoryLiftJournalStore(), clockFn()),
 		signer: identity().signer, // signs the ORIGINATOR's pledge; independent of the consensus voting keys
-		policy: defaultLiftContractPolicy(),
+		policy: defaultLiftRuleSetPolicy(),
 	})
 	const result = await commit.commit(plan, record, owned)
 	return { result, tx: getTx() }

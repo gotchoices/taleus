@@ -7,12 +7,14 @@ import {
 	MemberTypes,
 	recordDigest,
 	RECORD_DIGEST_DOMAIN,
+	valuesRoot as valuesRootOf,
 	votersRoot,
 	linksRoot as linksRootOf,
 	type ConsensusMethod,
 	type DependentMember,
 	type EdgeLeafTerms,
 	type LinkLeaf,
+	type ParamValue,
 	type SignatureType,
 } from 'tallynet'
 
@@ -22,10 +24,10 @@ import { registerCrypto, row } from '../store/strand.js'
 
 /**
  * The load-bearing guarantee the whole settlement chain rests on: the bytes TallyNet computes
- * OFF-database (`votersRoot` / `linksRoot` / `recordDigest`) are byte-for-byte what a real Quereus
- * database rebuilds with its own crypto plugin (`set_commit(...)` / `digest(...)`). If they differ by
- * one byte, the tally schema (`9.152-schema-voter-set-settlement`) and the lift's voters sign different
- * values and every finalize silently fails. This is the gate `9.152` relies on.
+ * OFF-database (`votersRoot` / `valuesRoot` / `linksRoot` / `recordDigest`) are byte-for-byte what a
+ * real Quereus database rebuilds with its own crypto plugin (`set_commit(...)` / `digest(...)`). If
+ * they differ by one byte, the tally schema (`9.152-schema-voter-set-settlement`) and the lift's
+ * voters sign different values and every finalize silently fails. This is the gate `9.152` relies on.
  *
  * It lives in `taleus-core` because this package already runs a real Quereus DB (`registerCrypto` + the
  * `@optimystic/quereus-plugin-crypto` scalars; see `src/store/functions.test.ts`). `tallynet` has no DB
@@ -41,7 +43,7 @@ import { registerCrypto, row } from '../store/strand.js'
  * before calling `set_commit`; the SQL shapes below are the exact ones it can copy.
  */
 
-/* ── sample inputs (vary voter count, leg count, contract, and face) ──────────────────────────────── */
+/* ── sample inputs (vary voter count, leg count, rule-set values, and face) ────────────────────────── */
 
 interface Sample {
 	label: string
@@ -52,7 +54,10 @@ interface Sample {
 	/** The route legs whose settlement terms `linksRoot` commits to; empty → a record with `linksRoot` = ''. */
 	links: LinkLeaf[]
 	method: ConsensusMethod
-	liftContract?: string
+	/** The lift rule set's CID (any CID-shaped literal — parity binds the text, not the document). */
+	ruleSet: string
+	/** The proposer's parameter values `valuesRoot` commits to (every `ParamValue` wire shape is sampled). */
+	ruleSetValues: Record<string, ParamValue | ParamValue[]>
 	transactionCode: string
 	sessionCode: string
 }
@@ -73,39 +78,46 @@ function buildSamples(): Sample[] {
 
 	return [
 		{
-			label: '1 voter, 1 leg, no contract',
+			label: '1 voter, 1 leg, empty value map',
 			voterKeys: [v1],
 			links: [linkLeaf('sc-aaaa', 'link-1', terms('F', '1500'), 1)],
 			method: DEFAULT_METHOD,
+			ruleSet: 'bafkreigh2akiscaildcdqe4v0ns3cgqj6tjqf3hqgbpqjq2v7c4qk3q7xa',
+			ruleSetValues: {},
 			transactionCode: 'tx-aaaa',
 			sessionCode: 'sc-aaaa',
 		},
 		{
-			label: '3 voters, 2 legs, with contract',
+			label: '3 voters, 2 legs, integer + ratio values',
 			voterKeys: [v1, v2, v3],
 			links: [
 				linkLeaf('sc-bbbb', 'link-1', terms('F', '1500'), 2),
 				linkLeaf('sc-bbbb', 'link-2', terms('S', '900'), 3),
 			],
 			method: TWO_THIRDS,
-			liftContract: 'bafkreigh2akiscaildcdqe4v0ns3cgqj6tjqf3hqgbpqjq2v7c4qk3q7xa',
+			ruleSet: 'bafkreibsamplebsamplebsamplebsamplebsamplebsamplebsample0001',
+			ruleSetValues: { expiry: 60000, step: 2000, feeRatio: [1, 2] },
 			transactionCode: 'tx-bbbb',
 			sessionCode: 'sc-bbbb',
 		},
 		{
-			label: '1 voter + 1 participant-only member, 1 leg (voter filter)',
+			label: '1 voter + 1 participant-only member, 1 leg (voter filter), member-set value',
 			voterKeys: [v2],
 			extraParticipantKey: p1,
 			links: [linkLeaf('sc-cccc', 'link-1', terms('S', '42'), 4)],
 			method: DEFAULT_METHOD,
+			ruleSet: 'bafkreicsampleccsampleccsampleccsampleccsampleccsamplecc0002',
+			ruleSetValues: { voter: ['a', 'b'] },
 			transactionCode: 'tx-cccc',
 			sessionCode: 'sc-cccc',
 		},
 		{
-			label: '3 voters, no legs (linksRoot empty), explicit neither equivocation',
+			label: '3 voters, no legs (linksRoot empty), explicit neither equivocation, hop per-position values',
 			voterKeys: [v1, v2, v3],
 			links: [],
 			method: { weighting: 'distinct-voter', thresholdNum: 1, thresholdDen: 2, equivocation: 'neither' },
+			ruleSet: 'bafkreidsampleddsampleddsampleddsampleddsampleddsampledd0003',
+			ruleSetValues: { hopFee: [10, 20, 30], enabled: true, label: 'x' },
 			transactionCode: 'tx-dddd',
 			sessionCode: 'sc-dddd',
 		},
@@ -132,9 +144,22 @@ const voterLeaves = (voterKeys: readonly string[]): Leaf[] => voterKeys.map((key
 const linkLeaves = (links: readonly LinkLeaf[]): Leaf[] => links.map((l) => ({ name: l.nonce, value: canonicalEdgeLeaf(l.terms), salt: l.salt }))
 
 /**
+ * The value leaves `valuesRoot` commits to: one per parameter, `value` = `JSON.stringify` of the wire
+ * value, `salt` = base64url(utf8(name)) — NOT the raw name: `set_commit` base64url-DECODES a string
+ * salt, and an arbitrary parameter name is not canonical base64url (tallynet commitments.ts).
+ */
+const valueLeaves = (values: Record<string, ParamValue | ParamValue[]>): Leaf[] =>
+	Object.entries(values).map(([name, value]) => ({
+		name,
+		value: JSON.stringify(value),
+		salt: toText(new TextEncoder().encode(name)),
+	}))
+
+/**
  * The database root over `leaves`, built the way `9.152`'s schema will: a `json_object` per leaf inside a
  * `json_array`, CAST to TEXT (the plugin rejects a native JSON value), then `set_commit`. `set_commit`
- * sorts leaf digests internally, so the array order is irrelevant.
+ * sorts leaf digests internally, so the array order is irrelevant. An EMPTY leaf set is a bare
+ * `json_array()` — a real root over zero leaves, the empty-value-map case.
  */
 async function dbSetCommit(db: Database, leaves: readonly Leaf[]): Promise<string> {
 	const objects = leaves.map(() => "json_object('name', ?, 'value', ?, 'salt', ?)").join(', ')
@@ -165,10 +190,11 @@ async function dbDigest(db: Database, fields: readonly (string | number | null)[
 }
 
 /**
- * The 11-field record preimage, in the one canonical order `recordDigest` uses. `thresholdNum` /
- * `thresholdDen` stay JS `number`s so Quereus gives them INTEGER affinity; every other field is TEXT.
+ * The 12-field record preimage, in the one canonical order `recordDigest` uses. `thresholdNum` /
+ * `thresholdDen` (indexes 5/6) stay JS `number`s so Quereus gives them INTEGER affinity; every other
+ * field is TEXT. `ruleSet` + `valuesRoot` sit between `equivocation` and `votersRoot`.
  */
-function preimageFields(sample: Sample, kind: SignatureType, votersRootText: string, linksRootText: string): (string | number)[] {
+function preimageFields(sample: Sample, kind: SignatureType, valuesRootText: string, votersRootText: string, linksRootText: string): (string | number)[] {
 	return [
 		RECORD_DIGEST_DOMAIN,
 		kind,
@@ -178,10 +204,24 @@ function preimageFields(sample: Sample, kind: SignatureType, votersRootText: str
 		sample.method.thresholdNum,
 		sample.method.thresholdDen,
 		equivocationRule(sample.method),
-		sample.liftContract ?? '',
+		sample.ruleSet,
+		valuesRootText,
 		votersRootText,
 		linksRootText,
 	]
+}
+
+/** The digest-covered record core for a sample (what `recordDigest` reads). */
+function recordOf(sample: Sample, linksRootText: string) {
+	return {
+		transactionCode: sample.transactionCode,
+		sessionCode: sample.sessionCode,
+		topology: { members: membersOf(sample), links: {} },
+		method: sample.method,
+		ruleSet: sample.ruleSet,
+		ruleSetValues: sample.ruleSetValues,
+		linksRoot: linksRootText,
+	}
 }
 
 /* ── the gate ─────────────────────────────────────────────────────────────────────────────────────── */
@@ -196,6 +236,7 @@ describe('digest parity: TallyNet off-database bytes equal the tally database', 
 
 	describe.each(SAMPLES)('$label', (sample) => {
 		const tsVotersRoot = votersRoot(sample.voterKeys)
+		const tsValuesRoot = valuesRootOf(sample.ruleSetValues)
 		const tsLinksRoot = sample.links.length > 0 ? linksRootOf(sample.links) : ''
 
 		it('votersRoot equals the database set_commit over the voter leaves', async () => {
@@ -207,23 +248,20 @@ describe('digest parity: TallyNet off-database bytes equal the tally database', 
 			await expect(dbVotersRootFromColumn(db, sample.voterKeys)).resolves.toBe(tsVotersRoot)
 		})
 
+		it('valuesRoot equals the database set_commit over the value leaves (incl. the empty map)', async () => {
+			// The empty map is a real root over json_array() with zero leaves, never a '' sentinel.
+			await expect(dbSetCommit(db, valueLeaves(sample.ruleSetValues))).resolves.toBe(tsValuesRoot)
+		})
+
 		if (sample.links.length > 0) {
 			it('linksRoot equals the database set_commit over the link leaves', async () => {
 				await expect(dbSetCommit(db, linkLeaves(sample.links))).resolves.toBe(tsLinksRoot)
 			})
 		}
 
-		it.each(FACES)('recordDigest(%s) equals the database digest over the 11 preimage fields', async (kind) => {
-			const record = {
-				transactionCode: sample.transactionCode,
-				sessionCode: sample.sessionCode,
-				topology: { members: membersOf(sample), links: {} },
-				method: sample.method,
-				...(sample.liftContract !== undefined ? { liftContract: sample.liftContract } : {}),
-				linksRoot: tsLinksRoot,
-			}
-			const tsDigest = toText(recordDigest(kind, record))
-			const dbD = await dbDigest(db, preimageFields(sample, kind, tsVotersRoot, tsLinksRoot))
+		it.each(FACES)('recordDigest(%s) equals the database digest over the 12 preimage fields', async (kind) => {
+			const tsDigest = toText(recordDigest(kind, recordOf(sample, tsLinksRoot)))
+			const dbD = await dbDigest(db, preimageFields(sample, kind, tsValuesRoot, tsVotersRoot, tsLinksRoot))
 			expect(dbD).toBe(tsDigest)
 		})
 	})
@@ -235,50 +273,19 @@ describe('digest parity: TallyNet off-database bytes equal the tally database', 
 		// them as text they would frame as TAG_TEXT and every signature would silently fail to verify.
 		const sample = SAMPLES[1]
 		const kind: SignatureType = 'C'
-		const correct = preimageFields(sample, kind, votersRoot(sample.voterKeys), linksRootOf(sample.links))
+		const linksRootText = linksRootOf(sample.links)
+		const correct = preimageFields(sample, kind, valuesRootOf(sample.ruleSetValues), votersRoot(sample.voterKeys), linksRootText)
 		const drifted = correct.map((f, i) => (i === 5 || i === 6 ? String(f) : f)) // thresholds → text
 		const [correctDigest, driftedDigest] = await Promise.all([dbDigest(db, correct), dbDigest(db, drifted)])
-		expect(correctDigest).toBe(toText(recordDigest(kind, {
-			transactionCode: sample.transactionCode,
-			sessionCode: sample.sessionCode,
-			topology: { members: membersOf(sample), links: {} },
-			method: sample.method,
-			liftContract: sample.liftContract,
-			linksRoot: linksRootOf(sample.links),
-		})))
+		expect(correctDigest).toBe(toText(recordDigest(kind, recordOf(sample, linksRootText))))
 		expect(driftedDigest).not.toBe(correctDigest)
-	})
-
-	it('an absent liftContract bound as SQL NULL yields a different digest than the empty-string sentinel (the schema must coalesce absent contracts to \'\')', async () => {
-		// recordDigest binds `liftContract ?? ''` (field 8), so an absent contract frames as TAG_TEXT('').
-		// liftContract is the ONE nullable preimage field; if 9.152's schema stores it nullable and passes
-		// the column straight into digest(...), an absent contract frames as TAG_NULL instead and every
-		// signature over such a record silently fails to verify. Pin that NULL != '' so 9.152 coalesces.
-		const sample = SAMPLES[0] // no liftContract → preimage field 8 is ''
-		const withEmpty = preimageFields(sample, 'C', votersRoot(sample.voterKeys), linksRootOf(sample.links))
-		const withNull = withEmpty.map((f, i) => (i === 8 ? null : f))
-		const [emptyDigest, nullDigest] = await Promise.all([dbDigest(db, withEmpty), dbDigest(db, withNull)])
-		expect(emptyDigest).toBe(toText(recordDigest('C', {
-			transactionCode: sample.transactionCode,
-			sessionCode: sample.sessionCode,
-			topology: { members: membersOf(sample), links: {} },
-			method: sample.method,
-			linksRoot: linksRootOf(sample.links),
-		})))
-		expect(nullDigest).not.toBe(emptyDigest)
 	})
 
 	it('each face signs distinct bytes (the kind is bound into the preimage)', () => {
 		// Not parity per se, but the type-substitution defence the parity must preserve: a P relabelled NP,
 		// or a C relabelled NC, must not collide.
 		const sample = SAMPLES[0]
-		const record = {
-			transactionCode: sample.transactionCode,
-			sessionCode: sample.sessionCode,
-			topology: { members: membersOf(sample), links: {} },
-			method: sample.method,
-			linksRoot: linksRootOf(sample.links),
-		}
+		const record = recordOf(sample, linksRootOf(sample.links))
 		const digests = FACES.map((face) => toText(recordDigest(face, record)))
 		expect(new Set(digests).size).toBe(FACES.length)
 	})
