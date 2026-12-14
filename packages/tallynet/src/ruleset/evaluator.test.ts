@@ -371,11 +371,17 @@ describe('leading-mix-final (the leading candidate)', () => {
 describe('corrected-majority (beyond the smoke suite)', () => {
 	it('CorrectedVoteEquiv: the equivocator is struck from both counts and nothing decides', () => {
 		const facts = [...promises, fact('vote.commit', 'E'), fact('vote.void', 'E'), fact('vote.commit', 'B'), fact('vote.void', 'A')]
-		expect(liftOutcomeDetail(ctx(correctedMajorityRuleSet, facts, NEEDS22))).toEqual({
+		const c = ctx(correctedMajorityRuleSet, facts, NEEDS22)
+		expect(liftOutcomeDetail(c)).toEqual({
 			outcome: null,
 			held: [],
 			tie: false,
 		})
+		// The equivocator is not merely dropped from the counts — it is visibly convicted: the implicit
+		// vote pair raises one double-signer alarm naming E (the evidence a remedy acts on).
+		expect(alarms(c)).toEqual([
+			{ kind: 'double-signer', signers: ['E'], detail: "E signed both 'vote.commit' and 'vote.void'" },
+		])
 	})
 
 	it('CorrectedRefusalSplit contrapositive: two one-sided views each decide their own way', () => {
@@ -615,6 +621,10 @@ describe('payee-timekeeper-referee', () => {
 		const doubled = rCtx([...committed, fact('receipt', 'R'), fact('expired', 'R')])
 		expect(tallyValue(doubled, 't1')).toEqual({ then: 'none', effect: 'none', ruleIndex: 0 }) // seat(A) = 2 > anchor(R) = 1
 		expect(tallyValue(doubled, 't0')).toEqual({ then: 'none', effect: 'none', ruleIndex: 1 }) // seat(B) = 1 ≯ 1: the expired rule instead
+		// The double shows only in the rank, never as an alarm: (receipt, expired) is not a declared
+		// `conflicts` pair, so `alarms()` stays silent about R. Documented behaviour (review handoff
+		// finding 3 — declaring the pair would rename the fixture's CID), pinned so a silent change shows.
+		expect(alarms(doubled)).toEqual([])
 	})
 })
 
