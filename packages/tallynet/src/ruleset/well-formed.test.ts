@@ -32,6 +32,15 @@ describe('validateWellFormed', () => {
 		}
 	})
 
+	it('rejects a malformed op in the ship slot (not just constraints — every walked slot is checked)', () => {
+		const rs = base()
+		rs.ship = app('+', intLit(1)) // wrong arity, in the advice slot
+		const violations = validateWellFormed(rs)
+		expect(violations.length).toBeGreaterThan(0)
+		expect(violations[0].message).toContain("'+' expects 2")
+		expect(violations[0].path).toContain('ship')
+	})
+
 	it('rejects a known op used with the wrong arity', () => {
 		const violations = validateWellFormed(withConstraint(app('+', intLit(1))))
 		expect(violations.length).toBeGreaterThan(0)

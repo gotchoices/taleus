@@ -95,4 +95,20 @@ describe('defaultAcceptancePolicy', () => {
 		expect(result.accepted).toBe(false)
 		expect(result.reason).toContain('cannot resolve its document')
 	})
+
+	it('refuses — without throwing — a resolver that returns a structurally broken document', () => {
+		// A resolver may be supplied by a later engine binding and fetch documents it did not re-validate.
+		// A doc that passes the language check (step 3) but is not shape-valid must be refused at the
+		// structural step, never crash validateWellFormed (which assumes shape validity).
+		const brokenCid = 'bafy-broken-shape'
+		const broken = { language: 'tallynet.rules/0' } as unknown as RuleSet // no deciders/rank/params
+		const resolver: RuleSetResolver = { resolve: (c) => (c === brokenCid ? broken : undefined) }
+		const policy = defaultAcceptancePolicy({ knownCids: [brokenCid], resolver })
+		let result: ReturnType<typeof policy.accepts> | undefined
+		expect(() => {
+			result = policy.accepts(brokenCid, { cid: brokenCid, values: {} })
+		}).not.toThrow()
+		expect(result?.accepted).toBe(false)
+		expect(result?.reason).toContain('CID could not be computed')
+	})
 })

@@ -92,7 +92,19 @@ export function defaultAcceptancePolicy(config: DefaultAcceptanceConfig): Accept
 					ruleSet,
 				}
 			}
-			// 4. Well-formed — the evaluator can never throw a structural error on it.
+			// 4. Structurally sound — compute the canonical CID up front. cidOf runs the structural
+			// validator (encode → canonicalize → validateStructure), so a document that passes it is
+			// shape-valid; the well-formedness pass below (which assumes shape validity, via
+			// forEachExprSlot) can then never throw on it. A resolver that hands back a structurally
+			// broken document is refused here, not crashed on — this is what keeps the "never throws"
+			// contract true for an untrusted resolver.
+			let expectedCid: string
+			try {
+				expectedCid = cidOf(ruleSet)
+			} catch (error) {
+				return { accepted: false, reason: `rule set \`${cid}\`'s CID could not be computed: ${messageOf(error)}`, ruleSet }
+			}
+			// 5. Well-formed — the evaluator can never throw a structural error on it.
 			const wellFormed = validateWellFormed(ruleSet)
 			if (wellFormed.length > 0) {
 				return {
@@ -101,14 +113,9 @@ export function defaultAcceptancePolicy(config: DefaultAcceptanceConfig): Accept
 					ruleSet,
 				}
 			}
-			// 5. Values legal. validateValues throws when values.cid !== cidOf(ruleSet); guard both that and
-			// any other defensive failure so `accepts` honours "never throws".
-			let expectedCid: string
-			try {
-				expectedCid = cidOf(ruleSet)
-			} catch (error) {
-				return { accepted: false, reason: `rule set \`${cid}\`'s CID could not be computed: ${messageOf(error)}`, ruleSet }
-			}
+			// 6. Values legal. validateValues re-derives cidOf(ruleSet) internally and throws when
+			// values.cid mismatches; we pre-check that mismatch against `expectedCid` and guard any other
+			// defensive failure so `accepts` honours "never throws".
 			if (values.cid !== expectedCid) {
 				return {
 					accepted: false,
