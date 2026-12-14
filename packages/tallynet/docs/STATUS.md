@@ -64,19 +64,19 @@ modelling pauses after the out-of-band runs; the independent audit runs beside t
 decide.
 
 Order (R = tess runner, A = interactive agent, D = developer):
-1. [ ] A: out-of-band TLC — fresh long searches of the ladder carriers (3-party honest, stolen key, byzantine
-   relay; 4-party honest; the old checkpoints predate later model edits), running; results as
-   `findings/runs.md` rows. The two liveness lassos were dropped (both expected to fail; argued instead).
+1. [x] A: out-of-band TLC — fresh long searches of the ladder carriers (3-party honest, stolen key, byzantine
+   relay; 4-party honest): no violation, none complete (`findings/runs.md` § out-of-band long runs). The two
+   liveness lassos were dropped (both expected to fail; argued instead).
 2. [x] R: late-commit rate under a latency tail (`13.71-tallysim-late-commit-latency-tail`).
 3. [x] D: choose the shortlist (written into `13.74`).
 4. [x] R: rule-set internal consistency (`13.72`), short names (`13.73`), the catalog (`13.74`–`13.77`,
    `packages/tallynet/catalog/`).
-5. [ ] D + A: syntax for the missing terms (`lift-rules.md`; one draft language, released later as
-   `tallynet.rules/1`); settlement section of `design.md` refreshed (incl. the
-   13.665 wording); `findings/summary.md` § Where we stand and § What to decide first refreshed.
-6. [ ] R: complete the draft vocabulary + fixtures for the remaining catalog entries
-   (`feat-tallynet-rule-set-vocabulary-complete`).
-7. [ ] R: general evaluator (`feat-tallynet-rule-set-evaluator`). In parallel, D + A: independent audit of the
+5. [x] D + A: syntax for the missing terms (`lift-rules.md`; one draft language, released later as
+   `tallynet.rules/1`; `agreed` outcomes + alarm; shortlist A keeps its automatic unwind). Deferred, not
+   blocking: settlement section of `design.md` (incl. the 13.665 wording); `findings/summary.md` refresh.
+6. [ ] R: language reference `docs/rule-language.md` (`13.81-tallynet-rule-language-reference`); complete the
+   draft vocabulary + fixtures for the remaining catalog entries (`13.82-tallynet-rule-set-vocabulary-complete`).
+7. [ ] R: general evaluator (`13.83-tallynet-rule-set-evaluator`). In parallel, D + A: independent audit of the
    shortlist (`feat-tallynet-formal-shortlist-audit`).
 8. [ ] R: proposal/acceptance + schema evaluator (`feat-tallynet-rule-set-proposal-acceptance`); shortlist
    drivers, retiring the interim classifier (`feat-lift-timeout-release`).

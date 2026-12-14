@@ -1,5 +1,5 @@
 description: Implement the settlement candidates in code so a stuck lift's held pledges are resolved the way its rule set says — starting with the simplest measured candidates (final release; human stall / seal + escalation ladder) as selectable rule sets — replacing today's voter-majority classifier. Waits for the escalation-ladder results and the rule-set plumbing.
-prereq: feat-tallynet-rule-set-evaluator, feat-tallynet-rule-set-proposal-acceptance
+prereq: tallynet-rule-set-evaluator, feat-tallynet-rule-set-proposal-acceptance
 files: packages/tallynet/src/consensus, packages/taleus-core/schema/draft1.qsql, packages/tallynet/docs/design.md, contracts/
 ----
 
@@ -21,7 +21,7 @@ What remains is to make those rule sets real in code, so people can experiment w
 ## Scope (to be planned when promoted)
 
 - The settlement classifier becomes rule-set driven: values, validity and finality come from the general
-  evaluator (`feat-tallynet-rule-set-evaluator`); what is algorithm-specific is **behaviour** — when to sign,
+  evaluator (`tallynet-rule-set-evaluator`); what is algorithm-specific is **behaviour** — when to sign,
   timers, `expects` checks, gossip/delivery — in one small **driver module per catalogued rule set**, keyed by
   CID. Adding an algorithm = a document + a driver.
 - First drivers: the catalog's shortlist (`packages/tallynet/catalog`), simplest first — each layer a working
