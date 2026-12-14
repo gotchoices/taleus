@@ -365,6 +365,12 @@ function confirmLicence(): RuleSet['licences'] {
 			by: sym('payer'),
 			// state(give(payer)) = committed — the payer attests only its own give.
 			requires: stateIs(app('give', sym('payer')), 'committed'),
+			// "no release on my give" (`docs/lift-rules.md` § Appendix A7 L2a: confirm.expects). The
+			// partition-unwind findings doc folds this same condition into `requires`
+			// (and(state(give(payer)) = committed, no release on give(payer))), but it is placed in
+			// `expects` here for both families: the language tests absence only in `expects`, never in
+			// a validated `requires` slot.
+			expects: app('not', app('present', app('release', app('give', sym('payer'))))),
 		},
 	}
 }

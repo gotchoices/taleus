@@ -3,8 +3,8 @@ name: Local lift, confirm as information (L2b)
 slug: local-lift-l2b
 status: explored
 base: local-lift-l1
-short-name: tr0:2dn7-810z
-cid: bafyreicow43ijpcs3yxcvjzuzt4vqmhz5ac4nnw2bd5a4txeaijwu5aed4
+short-name: tr0:kzag-a0nv
+cid: bafyreieaxg6cjrmkidorxgvydzohavlolqiovrwyadwbndfq2sp5kbicxm
 evidence: bounded
 profile:
   honest-short: "As L1; the confirmation carries no weight in the outcome"

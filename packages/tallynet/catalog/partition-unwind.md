@@ -3,8 +3,8 @@ name: Partition unwind
 slug: partition-unwind
 status: explored
 base: release-as-written
-short-name: tr0:d7y2-x4zs
-cid: bafyreicbyflnzyegiwnan3ea7lm65x3zo5djaz4gz3rhni4gvzu7ylut7e
+short-name: tr0:bvep-kbw0
+cid: bafyreid3hwpntvapz7iiuxjezayhdjo3uptjewcgtdgxlbzlt5pn22npqa
 evidence: simulation
 profile:
   honest-short: "At 3 parties no — a failed sale, every giver made whole (complete); at 4+ the payer pays for a failed sale, paid −1 while its neighbour keeps +1"

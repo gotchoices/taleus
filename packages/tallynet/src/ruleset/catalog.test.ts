@@ -67,29 +67,32 @@ const PINS: Record<string, { cid: string; short: string }> = {
 		cid: 'bafyreigof4gkffbtnqyipcgfn6q2kgwflqmt6db3cq2gsb4w4inefm3gdq',
 		short: 'tr0:391b-6sgw',
 	},
+	// Repinned this ticket: the shared confirmLicence() gained its "no release on my give" expects
+	// clause (docs/lift-rules.md § Appendix A7 L2a), so the bytes — and hence the name — of every
+	// fixture that carries confirm (L2a/L2b and the whole partition-unwind family) changed on purpose.
 	'local-lift-l2a': {
-		cid: 'bafyreibdzgtdpq4p7rpun36bypiielxjyn5sdhl3llhdk2kcvlzmhq2fwq',
-		short: 'tr0:yb1w-6hdm',
+		cid: 'bafyreih32hksnm7qx57qtnvayqaryoceayv7qicwnftukkbmf3jjzpc6dm',
+		short: 'tr0:taeb-rqgv',
 	},
 	'local-lift-l2b': {
-		cid: 'bafyreicow43ijpcs3yxcvjzuzt4vqmhz5ac4nnw2bd5a4txeaijwu5aed4',
-		short: 'tr0:2dn7-810z',
+		cid: 'bafyreieaxg6cjrmkidorxgvydzohavlolqiovrwyadwbndfq2sp5kbicxm',
+		short: 'tr0:kzag-a0nv',
 	},
 	'partition-unwind': {
-		cid: 'bafyreicbyflnzyegiwnan3ea7lm65x3zo5djaz4gz3rhni4gvzu7ylut7e',
-		short: 'tr0:d7y2-x4zs',
+		cid: 'bafyreid3hwpntvapz7iiuxjezayhdjo3uptjewcgtdgxlbzlt5pn22npqa',
+		short: 'tr0:bvep-kbw0',
 	},
 	'two-way-unwind': {
-		cid: 'bafyreidulmhhu5qbjqqleml2pa3ivngxmzd6aomgmxqsgd65pq3oq6yhce',
-		short: 'tr0:6vm7-p1rh',
+		cid: 'bafyreihrvh6gecgp27eav7w2xwdjyvh6hozj7sgc3dlenvwmucrarxa6oq',
+		short: 'tr0:m84d-r7km',
 	},
 	'payer-release-request': {
-		cid: 'bafyreigfwsfiwoj75wr5csxc2dp6dtpzcroaup4dopbpmrkph52jmuk46m',
-		short: 'tr0:ejb5-2q7k',
+		cid: 'bafyreid2mizg6o6oxbxvldyf2ulcfrfztv43iebonsw3bw67ccpmgzrr4u',
+		short: 'tr0:kv1p-ccf5',
 	},
 	'two-signed-reversal': {
-		cid: 'bafyreiegnez7edmpbfgz6o7av3zluiajzutxlvzyl7p3r6xjpuijzl7whi',
-		short: 'tr0:22ea-zxht',
+		cid: 'bafyreihpu2ugk3emkbzzp7gltgmp4xyaxwjoplftwa7oylxks5wjpbtfgu',
+		short: 'tr0:djbr-cs9n',
 	},
 	silence: {
 		cid: 'bafyreig5fktozr7rb52xw7gszvqsxnjmmvqugjgw3e3sf3vwkdtas5ck4q',

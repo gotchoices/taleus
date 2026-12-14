@@ -3,8 +3,8 @@ name: Payer-signed release request
 slug: payer-release-request
 status: unexplored
 base: partition-unwind
-short-name: tr0:ejb5-2q7k
-cid: bafyreigfwsfiwoj75wr5csxc2dp6dtpzcroaup4dopbpmrkph52jmuk46m
+short-name: tr0:kv1p-ccf5
+cid: bafyreid2mizg6o6oxbxvldyf2ulcfrfztv43iebonsw3bw67ccpmgzrr4u
 evidence: argued
 profile:
   honest-short: "not modelled"

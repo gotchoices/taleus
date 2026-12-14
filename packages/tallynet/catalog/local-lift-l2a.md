@@ -3,8 +3,8 @@ name: Local lift, payer confirmation (L2a)
 slug: local-lift-l2a
 status: explored
 base: local-lift-l1
-short-name: tr0:yb1w-6hdm
-cid: bafyreibdzgtdpq4p7rpun36bypiielxjyn5sdhl3llhdk2kcvlzmhq2fwq
+short-name: tr0:taeb-rqgv
+cid: bafyreih32hksnm7qx57qtnvayqaryoceayv7qicwnftukkbmf3jjzpc6dm
 evidence: bounded
 profile:
   honest-short: "As L1, but the payee is made whole wherever the confirmation reaches"

@@ -3,8 +3,8 @@ name: Two-signed reversal
 slug: two-signed-reversal
 status: unexplored
 base: partition-unwind
-short-name: tr0:22ea-zxht
-cid: bafyreiegnez7edmpbfgz6o7av3zluiajzutxlvzyl7p3r6xjpuijzl7whi
+short-name: tr0:djbr-cs9n
+cid: bafyreihpu2ugk3emkbzzp7gltgmp4xyaxwjoplftwa7oylxks5wjpbtfgu
 evidence: argued
 profile:
   honest-short: "not modelled"
