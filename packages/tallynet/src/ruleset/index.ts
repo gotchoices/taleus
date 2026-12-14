@@ -7,7 +7,7 @@
 
 export * from './expr.js'
 export * from './model.js'
-export { canonicalize, canonicalizeExpr, validateStructure } from './canonicalize.js'
+export { canonicalize, canonicalizeExpr, validateStructure, validateRuleSet, type RuleSetViolation } from './canonicalize.js'
 export { encodeRuleSet, decodeRuleSet, cidOf } from './encode.js'
 export { chipnetRuleSet, leadingCandidateRuleSet } from './examples.js'
 export {

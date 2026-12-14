@@ -4,39 +4,56 @@
  *
  * This resolves the **Open** item in `docs/lift-rules.md` § Encoding and CID (whether to fix order
  * inside lists): **yes — set-like lists are sorted and de-duped; ordered lists are left alone.**
- * Set-like: `requires`, `optional`, `facts`, `checked`, each enum type's value list (sorted by
- * UTF-8 bytes), and `constraints` (sorted by each element's canonical DAG-CBOR bytes). Ordered
- * (semantic, never touched): `rank` and `deciders.order`. Map keys need no handling here —
- * DAG-CBOR sorts them at encode time. Decided in code; the doc's Open bullet can be updated to
- * match (the doc is developer-owned, so it is not edited here).
+ * Set-like: `requires`, `optional`, `facts` (by fact key), `checked`, `conflicts` (within each pair
+ * and across pairs), each enum type's value list (sorted by UTF-8 bytes), `constraints` and each
+ * fact's licence list (sorted by canonical DAG-CBOR bytes). Ordered (semantic, never touched):
+ * `rank` and `deciders.order`. Map keys need no handling here — DAG-CBOR sorts them at encode time.
+ * Decided in code; `docs/rule-language.md` § 1 records the resolution (`lift-rules.md` is
+ * developer-owned, so it is not edited here).
  *
  * `canonicalize` validates its input first (it always calls {@link validateStructure}; callers
  * never need to) and is idempotent: `canonicalize(canonicalize(rs))` deep-equals
  * `canonicalize(rs)`.
  *
- * `validateStructure` also rejects a rule set that is internally inconsistent — a `param` node
- * naming a parameter the rule set never declares, or a `deciders.order` entry naming no declared
- * outcome — since `canonicalize` feeds `cidOf`/`encodeRuleSet`: every CID computation gates on it.
+ * Validation has two faces over one engine: {@link validateRuleSet} returns **every** violation it
+ * finds (each with a path), and {@link validateStructure} throws one error listing them all — it
+ * feeds `cidOf`/`encodeRuleSet`, so every CID computation still gates on a fully valid rule set.
+ * The violations cover the document's own shape, its self-references (a `param` node naming a
+ * parameter the rule set never declares, a `deciders.order` entry naming no declared outcome, a
+ * `conflicts` member naming no listed fact), and the statically decidable well-formedness rules of
+ * `docs/rule-language.md` § 4 (clock predicates outside `expects`, a condition reading a fact's
+ * `names` field, a double-signature rank rule above an `agreed` one).
  */
 
 import { CID } from 'multiformats/cid'
 import { canonicalEncode } from '../digest.js'
 import type { Expr } from './expr.js'
-import type { Deciders, Licence, ParamDecl, ParamType, RangeBound, ParamValue, RankRule, RuleSet } from './model.js'
+import type {
+	Deciders, FactEntry, FactExtras, Licence, ParamDecl, ParamType, RangeBound, ParamValue, RankRule, RuleSet,
+} from './model.js'
 
 /* ── structural validation ────────────────────────────────────────────────────────── */
 
 const REQUIRED_KEYS = ['language', 'requires', 'facts', 'deciders', 'rank', 'params', 'prose'] as const
 const ALL_KEYS = new Set([
 	...REQUIRED_KEYS,
-	'optional', 'licences', 'constraints', 'limits', 'checked', 'supersedes', 'label',
+	'optional', 'licences', 'conflicts', 'constraints', 'limits', 'ship', 'checked', 'supersedes', 'label',
 ])
 const SCALAR_TYPES = new Set(['int', 'ratio', 'duration', 'member-set', 'bool'])
 const EXPR_KINDS = new Set(['int', 'ratio', 'bool', 'sym', 'param', 'app'])
 
-function fail(path: string, message: string): never {
-	throw new Error(`rule set: ${message} at ${path}`)
+/**
+ * One reason a rule-set **document** is not well formed: where (`path`, e.g. `$.rank[2].if`) and
+ * what. Distinct from `values.ts`'s `Violation`, which reports a bad parameter *value* for a valid
+ * rule set — this one reports a bad rule set.
+ */
+export interface RuleSetViolation {
+	path: string
+	message: string
 }
+
+/** The collector every check reports into; checks never throw. */
+type Report = (path: string, message: string) => void
 
 /** Plain-prototype object check (a `CID` instance or `Map` is not a rule-set map). */
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -48,367 +65,671 @@ export function isPlainObject(value: unknown): value is Record<string, unknown> 
 }
 
 /**
- * Throw, with a path to the offender, if `rs` is not a structurally valid rule set, or if it is
- * internally inconsistent. Parameter *values* against their declarations is the value-validation
- * ticket's job — this checks only the rule set's own shape and self-references.
+ * Return **every** violation that makes `rs` an invalid rule-set document, not just the first;
+ * empty means valid. Never throws, whatever `rs` is (a non-map input is one violation at `$`).
  *
- * Beyond the shapes of `model.ts`, this enforces what the encoding demands: every number is a
- * plain integer (floats are forbidden — fractions use `ratio`; `bigint` is rejected so two models
- * that should be equal cannot differ by numeric type), every `ratio` has a non-zero denominator,
- * no outcome is named `order` (reserved by the wire shape of `deciders`), and every CID string
- * (`prose`, `supersedes`, `checked`) parses.
- *
- * Once that shape check passes, a second pass checks internal consistency: every `param` node
- * (in `deciders.conditions`, `licences.*.by`/`requires`/`expects`, `rank[i].if`, `constraints`,
- * and `limits`) must name a key of `params`, and every `deciders.order` entry must name a key of
- * `deciders.conditions`. A rule set that fails either never acquires a CID.
+ * Two passes share the list: the **shape** pass checks the document against the model (keys,
+ * types, integers-only, parseable CIDs, licence/rank/param forms), collecting everything it can.
+ * Only when the shape is fully clean does the **consistency** pass run — its checks walk the typed
+ * structure, so they need the shape to hold: every `param` node names a declared parameter, every
+ * `deciders.order` entry and `conflicts` member resolves, and the statically decidable
+ * well-formedness rules of `docs/rule-language.md` § 4 hold (see {@link collectConsistency}).
  */
-export function validateStructure(rs: RuleSet): void {
-	validateRoot(rs, '$')
-	validateReferences(rs, '$')
+export function validateRuleSet(rs: unknown): RuleSetViolation[] {
+	const violations: RuleSetViolation[] = []
+	const report: Report = (path, message) => violations.push({ path, message })
+	collectRoot(rs, '$', report)
+	if (violations.length === 0) {
+		collectConsistency(rs as RuleSet, '$', report)
+	}
+	return violations
 }
 
 /**
- * Second pass, run only after {@link validateRoot} has confirmed `rs`'s shape: every `param`
- * reference names a declared parameter, and every tie-break outcome in `deciders.order` names a
- * declared outcome. `sym` nodes are opaque (roles, fact kinds, outcome names, …) and deliberately
- * not checked here — only `param` nodes reference `params`.
+ * The throwing gate `cidOf`/`encodeRuleSet`/`canonicalize` rely on: run {@link validateRuleSet}
+ * and, if anything is wrong, throw one `Error` listing **every** violation (one per line, each
+ * `rule set: <message> at <path>`). A rule set that fails never acquires a CID.
  */
-function validateReferences(rs: RuleSet, path: string): void {
+export function validateStructure(rs: RuleSet): void {
+	const violations = validateRuleSet(rs)
+	if (violations.length > 0) {
+		throw new Error(violations.map((v) => `rule set: ${v.message} at ${v.path}`).join('\n'))
+	}
+}
+
+/* ── the consistency pass (runs on a shape-valid document) ────────────────────────── */
+
+/**
+ * Self-references and the statically decidable well-formedness rules (`docs/rule-language.md` § 4).
+ *
+ * NOTE: rules the document alone cannot decide are NOT checked here: rule 16 (high-key integrity)
+ * needs the lift record's promises; rules 12/13 (no arrival-order, no absence-testing condition)
+ * are semantic properties of an open operator vocabulary, not detectable node shapes; rule 11
+ * (nothing safety-class-bearing as a parameter) is a design judgement; rule 1's "understood" half
+ * is node policy. Only their decidable parts are here: rule 14's clock predicates (`after`/`before`
+ * outside a licence `expects`), rule 15 (`names` never read), rule 17's shape, and rule 18.
+ */
+function collectConsistency(rs: RuleSet, path: string, report: Report): void {
+	// Every `param` node names a declared parameter (expects included: it is carried in the hash).
 	const declared = new Set(Object.keys(rs.params))
+	forEachExprSlot(rs, path, { expects: true, ship: true }, (expr, exprPath) => {
+		checkParamRefs(expr, exprPath, declared, report)
+	})
+
+	// Every tie-break outcome names a declared outcome.
+	const outcomes = new Set(Object.keys(rs.deciders.conditions))
+	rs.deciders.order?.forEach((name, i) => {
+		if (!outcomes.has(name)) {
+			report(`${path}.deciders.order[${i}]`, `tie-break outcome '${name}' is not a declared outcome`)
+		}
+	})
+
+	// Every conflict member names a listed fact (rule 17's checkable shape). The vote pair
+	// (vote.commit, vote.void) is ALWAYS implicitly conflicting when both are listed; the pair
+	// format has no negation, so a rule set cannot deny it — there is nothing further to check,
+	// and listing the pair explicitly is accepted (it canonicalises like any other pair).
+	const factKeys = new Set(rs.facts.map(factKeyOf))
+	rs.conflicts?.forEach((pair, i) => {
+		pair.forEach((member, j) => {
+			if (!factKeys.has(member)) {
+				report(`${path}.conflicts[${i}][${j}]`, `conflict names '${member}', which is not a listed fact`)
+			}
+		})
+	})
+
+	// Rule 14 (decidable part): clock predicates are signer-only. `expects` and `ship` are the two
+	// slots no validator ever evaluates, so they are exempt; everywhere else `after`/`before` is an
+	// error. The rest of rule 14 (absence tests, "my …" self-state) has no detectable node shape.
+	forEachExprSlot(rs, path, { expects: false, ship: false }, (expr, exprPath) => {
+		walkExpr(expr, exprPath, (node, nodePath) => {
+			if (node.k === 'app' && (node.op === 'after' || node.op === 'before')) {
+				report(nodePath, `clock predicate '${node.op}' is signer-only and may appear only in a licence 'expects'`)
+			}
+		})
+	})
+
+	// Rule 15: a fact's `names` field is information-only; no condition reads it. Conservative: the
+	// only mechanical way to read it is an app op spelled `names`, which is banned from every
+	// validator-read slot (ship is advice and expects is signer-only, so both are exempt).
+	forEachExprSlot(rs, path, { expects: false, ship: false }, (expr, exprPath) => {
+		walkExpr(expr, exprPath, (node, nodePath) => {
+			if (node.k === 'app' && node.op === 'names') {
+				report(nodePath, "a fact's 'names' field is information-only; no condition may read it")
+			}
+		})
+	})
+
+	// Rule 18: no rank rule resting on a double signature stands above an `agreed` rule. The
+	// condition tree is walked in full, so a `double(…)` or `present(reverse(…))` nested under
+	// and/or/holds is found. Agreed rules themselves are the protected outcomes and are not scanned.
+	const agreedIndexes = rs.rank
+		.map((rule, i) => ('if' in rule && rule.agreed === true ? i : -1))
+		.filter((i) => i >= 0)
+	if (agreedIndexes.length > 0) {
+		const lastAgreed = agreedIndexes[agreedIndexes.length - 1]
+		rs.rank.forEach((rule, i) => {
+			if (i < lastAgreed && 'if' in rule && rule.agreed !== true && restsOnDoubleSignature(rule.if)) {
+				const above = agreedIndexes.find((a) => a > i)
+				report(
+					`${path}.rank[${i}].if`,
+					`a rank rule resting on a double signature may not stand above the 'agreed' rule at rank[${above}]`,
+				)
+			}
+		})
+	}
+}
+
+/** Does this condition rest on a double signature: a `double(…)` or a `present(reverse…)`, anywhere in the tree? */
+function restsOnDoubleSignature(expr: Expr): boolean {
+	if (expr.k !== 'app') {
+		return false
+	}
+	if (expr.op === 'double') {
+		return true
+	}
+	if (expr.op === 'present') {
+		const [arg] = expr.args
+		if (arg !== undefined && ((arg.k === 'app' && arg.op === 'reverse') || (arg.k === 'sym' && arg.v === 'reverse'))) {
+			return true
+		}
+	}
+	return expr.args.some(restsOnDoubleSignature)
+}
+
+/**
+ * Visit every expression slot of a shape-valid rule set with its path. `expects` (signer-only) and
+ * `ship` (advice) are included or skipped per `include` — the two slots no validator evaluates.
+ */
+function forEachExprSlot(
+	rs: RuleSet,
+	path: string,
+	include: { expects: boolean; ship: boolean },
+	visit: (expr: Expr, path: string) => void,
+): void {
 	for (const [outcome, condition] of Object.entries(rs.deciders.conditions)) {
-		checkParamRefs(condition, `${path}.deciders.conditions.${outcome}`, declared)
+		visit(condition, `${path}.deciders.conditions.${outcome}`)
 	}
 	if (rs.licences) {
-		for (const [name, licence] of Object.entries(rs.licences)) {
-			checkParamRefs(licence.by, `${path}.licences.${name}.by`, declared)
-			if (licence.requires !== undefined) {
-				checkParamRefs(licence.requires, `${path}.licences.${name}.requires`, declared)
-			}
-			if (licence.expects !== undefined) {
-				checkParamRefs(licence.expects, `${path}.licences.${name}.expects`, declared)
-			}
+		for (const [name, entry] of Object.entries(rs.licences)) {
+			const list = Array.isArray(entry) ? entry : [entry]
+			list.forEach((licence, i) => {
+				const base = Array.isArray(entry) ? `${path}.licences.${name}[${i}]` : `${path}.licences.${name}`
+				visit(licence.by, `${base}.by`)
+				if (licence.requires !== undefined) {
+					visit(licence.requires, `${base}.requires`)
+				}
+				if (include.expects && licence.expects !== undefined) {
+					visit(licence.expects, `${base}.expects`)
+				}
+			})
 		}
 	}
 	rs.rank.forEach((rule, i) => {
 		if ('if' in rule) {
-			checkParamRefs(rule.if, `${path}.rank[${i}].if`, declared)
+			visit(rule.if, `${path}.rank[${i}].if`)
 		}
 	})
-	;(rs.constraints ?? []).forEach((constraint, i) => checkParamRefs(constraint, `${path}.constraints[${i}]`, declared))
+	;(rs.constraints ?? []).forEach((constraint, i) => visit(constraint, `${path}.constraints[${i}]`))
 	if (rs.limits) {
 		for (const [name, expr] of Object.entries(rs.limits)) {
-			checkParamRefs(expr, `${path}.limits.${name}`, declared)
+			visit(expr, `${path}.limits.${name}`)
 		}
 	}
-	const outcomes = new Set(Object.keys(rs.deciders.conditions))
-	rs.deciders.order?.forEach((name, i) => {
-		if (!outcomes.has(name)) {
-			fail(`${path}.deciders.order[${i}]`, `tie-break outcome '${name}' is not a declared outcome`)
+	if (include.ship && rs.ship !== undefined) {
+		visit(rs.ship, `${path}.ship`)
+	}
+}
+
+/** Visit every node of one expression with its path. */
+function walkExpr(expr: Expr, path: string, visit: (node: Expr, path: string) => void): void {
+	visit(expr, path)
+	if (expr.k === 'app') {
+		expr.args.forEach((arg, i) => walkExpr(arg, `${path}.args[${i}]`, visit))
+	}
+}
+
+/** Walk one expression, reporting **every** `param` node naming a parameter not in `declared`. */
+function checkParamRefs(expr: Expr, path: string, declared: Set<string>, report: Report): void {
+	walkExpr(expr, path, (node, nodePath) => {
+		if (node.k === 'param' && !declared.has(node.v)) {
+			report(nodePath, `references undeclared parameter '${node.v}'`)
 		}
 	})
 }
 
-/** Walk one expression, failing at the first `param` node naming a parameter not in `declared`. */
-function checkParamRefs(expr: Expr, path: string, declared: Set<string>): void {
-	if (expr.k === 'param') {
-		if (!declared.has(expr.v)) {
-			fail(path, `references undeclared parameter '${expr.v}'`)
-		}
-	} else if (expr.k === 'app') {
-		expr.args.forEach((arg, i) => checkParamRefs(arg, `${path}.args[${i}]`, declared))
-	}
-}
+/* ── the shape pass ───────────────────────────────────────────────────────────────── */
 
-function validateRoot(value: unknown, path: string): void {
+function collectRoot(value: unknown, path: string, report: Report): void {
 	if (!isPlainObject(value)) {
-		fail(path, 'a rule set must be a plain map')
+		report(path, 'a rule set must be a plain map')
+		return
 	}
 	for (const key of Object.keys(value)) {
 		if (!ALL_KEYS.has(key)) {
-			fail(`${path}.${key}`, `unknown key '${key}'`)
+			report(`${path}.${key}`, `unknown key '${key}'`)
 		}
 	}
 	for (const key of REQUIRED_KEYS) {
 		if (!(key in value)) {
-			fail(path, `missing required key '${key}'`)
+			report(path, `missing required key '${key}'`)
 		}
 	}
-	expectString(value.language, `${path}.language`)
-	expectStringArray(value.requires, `${path}.requires`)
+	if ('language' in value) {
+		expectString(value.language, `${path}.language`, report)
+	}
+	if ('requires' in value) {
+		expectStringArray(value.requires, `${path}.requires`, report)
+	}
 	if (value.optional !== undefined) {
-		expectStringArray(value.optional, `${path}.optional`)
+		expectStringArray(value.optional, `${path}.optional`, report)
 	}
-	expectStringArray(value.facts, `${path}.facts`)
-	validateDeciders(value.deciders, `${path}.deciders`)
+	if ('facts' in value) {
+		validateFacts(value.facts, `${path}.facts`, report)
+	}
+	if ('deciders' in value) {
+		validateDeciders(value.deciders, `${path}.deciders`, report)
+	}
 	if (value.licences !== undefined) {
-		const licences = expectPlainObject(value.licences, `${path}.licences`)
-		for (const [name, licence] of Object.entries(licences)) {
-			validateLicence(licence, `${path}.licences.${name}`)
+		const licences = expectPlainObject(value.licences, `${path}.licences`, report)
+		if (licences) {
+			for (const [name, entry] of Object.entries(licences)) {
+				if (Array.isArray(entry)) {
+					if (entry.length === 0) {
+						report(`${path}.licences.${name}`, 'a licence list needs at least one licence')
+					}
+					entry.forEach((licence, i) => validateLicence(licence, `${path}.licences.${name}[${i}]`, report))
+				} else {
+					validateLicence(entry, `${path}.licences.${name}`, report)
+				}
+			}
 		}
 	}
-	validateRank(value.rank, `${path}.rank`)
-	const params = expectPlainObject(value.params, `${path}.params`)
-	for (const [name, decl] of Object.entries(params)) {
-		validateParamDecl(decl, `${path}.params.${name}`)
+	if (value.conflicts !== undefined) {
+		validateConflicts(value.conflicts, `${path}.conflicts`, report)
+	}
+	if ('rank' in value) {
+		validateRank(value.rank, `${path}.rank`, report)
+	}
+	if ('params' in value) {
+		const params = expectPlainObject(value.params, `${path}.params`, report)
+		if (params) {
+			for (const [name, decl] of Object.entries(params)) {
+				validateParamDecl(decl, `${path}.params.${name}`, report)
+			}
+		}
 	}
 	if (value.constraints !== undefined) {
-		const constraints = expectArray(value.constraints, `${path}.constraints`)
-		constraints.forEach((c, i) => validateExpr(c, `${path}.constraints[${i}]`))
+		const constraints = expectArray(value.constraints, `${path}.constraints`, report)
+		constraints?.forEach((c, i) => validateExpr(c, `${path}.constraints[${i}]`, report))
 	}
 	if (value.limits !== undefined) {
-		const limits = expectPlainObject(value.limits, `${path}.limits`)
-		for (const [name, expr] of Object.entries(limits)) {
-			validateExpr(expr, `${path}.limits.${name}`)
+		const limits = expectPlainObject(value.limits, `${path}.limits`, report)
+		if (limits) {
+			for (const [name, expr] of Object.entries(limits)) {
+				validateExpr(expr, `${path}.limits.${name}`, report)
+			}
 		}
 	}
-	expectCidString(value.prose, `${path}.prose`)
+	if (value.ship !== undefined) {
+		validateExpr(value.ship, `${path}.ship`, report)
+	}
+	if ('prose' in value) {
+		expectCidString(value.prose, `${path}.prose`, report)
+	}
 	if (value.checked !== undefined) {
-		const checked = expectArray(value.checked, `${path}.checked`)
-		checked.forEach((c, i) => expectCidString(c, `${path}.checked[${i}]`))
+		const checked = expectArray(value.checked, `${path}.checked`, report)
+		checked?.forEach((c, i) => expectCidString(c, `${path}.checked[${i}]`, report))
 	}
 	if (value.supersedes !== undefined) {
-		expectCidString(value.supersedes, `${path}.supersedes`)
+		expectCidString(value.supersedes, `${path}.supersedes`, report)
 	}
 	if (value.label !== undefined) {
-		expectString(value.label, `${path}.label`)
+		expectString(value.label, `${path}.label`, report)
 	}
 }
 
-function validateDeciders(value: unknown, path: string): void {
-	const deciders = expectPlainObject(value, path)
-	expectOnlyKeys(deciders, ['conditions', 'order'], path)
-	if (!('conditions' in deciders)) {
-		fail(path, "missing required key 'conditions'")
+/**
+ * `facts` is a list of bare fact-name strings and single-key maps. Two entries naming the same fact
+ * must be identical once a no-extras map collapses to the bare string — a duplicate key carrying
+ * different extras would make de-duplication silently drop meaning, so it is rejected instead.
+ */
+function validateFacts(value: unknown, path: string, report: Report): void {
+	const facts = expectArray(value, path, report)
+	if (!facts) {
+		return
 	}
-	const conditions = expectPlainObject(deciders.conditions, `${path}.conditions`)
-	for (const [outcome, condition] of Object.entries(conditions)) {
-		if (outcome === 'order') {
-			// On the wire, `deciders` is the flat outcome→condition map plus an `order` key.
-			fail(`${path}.conditions.order`, "'order' is a reserved outcome name")
+	const seen = new Map<string, string>() // fact key → hex of its collapsed canonical bytes
+	facts.forEach((entryValue, i) => {
+		const entryPath = `${path}[${i}]`
+		const key = validateFactEntry(entryValue, entryPath, report)
+		if (key === undefined) {
+			return
 		}
-		validateExpr(condition, `${path}.conditions.${outcome}`)
-	}
-	if (deciders.order !== undefined) {
-		expectStringArray(deciders.order, `${path}.order`)
-	}
+		const bytes = toHex(canonicalEncode(collapseFactEntry(entryValue as FactEntry) as never))
+		const prior = seen.get(key)
+		if (prior !== undefined && prior !== bytes) {
+			report(entryPath, `fact '${key}' is listed twice with different extras`)
+		}
+		seen.set(key, prior ?? bytes)
+	})
 }
 
-function validateLicence(value: unknown, path: string): void {
-	const licence = expectPlainObject(value, path)
-	expectOnlyKeys(licence, ['by', 'requires', 'expects'], path)
-	if (!('by' in licence)) {
-		fail(path, "missing required key 'by'")
+/** Validate one `facts` entry, returning its fact key when the entry's shape is valid. */
+function validateFactEntry(value: unknown, path: string, report: Report): string | undefined {
+	if (typeof value === 'string') {
+		return value
 	}
-	validateExpr(licence.by, `${path}.by`)
-	if (licence.requires !== undefined) {
-		validateExpr(licence.requires, `${path}.requires`)
+	const map = expectPlainObject(value, path, report)
+	if (!map) {
+		return undefined
 	}
-	if (licence.expects !== undefined) {
-		validateExpr(licence.expects, `${path}.expects`)
+	const keys = Object.keys(map)
+	if (keys.length !== 1) {
+		report(path, 'a fact map entry has exactly one key, the fact name')
+		return undefined
 	}
+	const [key] = keys
+	const extrasPath = `${path}.${key}`
+	const extras = expectPlainObject(map[key], extrasPath, report)
+	if (!extras) {
+		return undefined
+	}
+	expectOnlyKeys(extras, ['extends', 'names'], extrasPath, report)
+	let ok = true
+	if (extras.extends !== undefined && (typeof extras.extends !== 'string' || extras.extends.length === 0)) {
+		report(`${extrasPath}.extends`, "'extends' must be a non-empty fact-name string")
+		ok = false
+	}
+	if (extras.names !== undefined && extras.names !== 'member') {
+		report(`${extrasPath}.names`, "'names' must be literally the string 'member'")
+		ok = false
+	}
+	return ok ? key : undefined
 }
 
-function validateRank(value: unknown, path: string): void {
-	const rank = expectArray(value, path)
-	rank.forEach((ruleValue, i) => {
-		const rulePath = `${path}[${i}]`
-		const rule = expectPlainObject(ruleValue, rulePath)
-		expectString(rule.then, `${rulePath}.then`)
-		if ('if' in rule && !('else' in rule)) {
-			expectOnlyKeys(rule, ['if', 'then'], rulePath)
-			validateExpr(rule.if, `${rulePath}.if`)
-		} else if ('else' in rule && !('if' in rule)) {
-			expectOnlyKeys(rule, ['else', 'then'], rulePath)
-			if (rule.else !== true) {
-				fail(`${rulePath}.else`, "a catch-all rank rule's 'else' must be literally true")
-			}
-		} else {
-			fail(rulePath, "a rank rule has either 'if' or 'else', not both and not neither")
+/** `conflicts` is a list of unordered 2-element fact-name pairs; a fact never conflicts with itself. */
+function validateConflicts(value: unknown, path: string, report: Report): void {
+	const conflicts = expectArray(value, path, report)
+	conflicts?.forEach((pairValue, i) => {
+		const pairPath = `${path}[${i}]`
+		const pair = expectArray(pairValue, pairPath, report)
+		if (!pair) {
+			return
+		}
+		if (pair.length !== 2) {
+			report(pairPath, 'a conflict entry is a pair of two fact names')
+			return
+		}
+		const a = expectString(pair[0], `${pairPath}[0]`, report)
+		const b = expectString(pair[1], `${pairPath}[1]`, report)
+		if (a !== undefined && b !== undefined && a === b) {
+			report(pairPath, 'a fact cannot conflict with itself')
 		}
 	})
 }
 
-function validateParamDecl(value: unknown, path: string): void {
-	const decl = expectPlainObject(value, path)
-	expectOnlyKeys(decl, ['type', 'scope', 'from', 'range', 'default'], path)
-	const type = validateParamType(decl.type, `${path}.type`)
-	if (decl.scope !== 'lift' && decl.scope !== 'hop' && decl.scope !== 'node') {
-		fail(`${path}.scope`, "scope must be 'lift', 'hop' or 'node'")
+function validateDeciders(value: unknown, path: string, report: Report): void {
+	const deciders = expectPlainObject(value, path, report)
+	if (!deciders) {
+		return
 	}
-	if (decl.from !== 'originator' && decl.from !== 'each') {
-		fail(`${path}.from`, "from must be 'originator' or 'each'")
+	expectOnlyKeys(deciders, ['conditions', 'order'], path, report)
+	if (!('conditions' in deciders)) {
+		report(path, "missing required key 'conditions'")
+		return
 	}
-	if (decl.range !== undefined) {
-		if (typeof type !== 'string' || type === 'bool' || type === 'member-set') {
-			fail(`${path}.range`, `a range is not supported for type ${JSON.stringify(type)}`)
+	const conditions = expectPlainObject(deciders.conditions, `${path}.conditions`, report)
+	if (conditions) {
+		for (const [outcome, condition] of Object.entries(conditions)) {
+			if (outcome === 'order') {
+				// On the wire, `deciders` is the flat outcome→condition map plus an `order` key.
+				report(`${path}.conditions.order`, "'order' is a reserved outcome name")
+				continue
+			}
+			validateExpr(condition, `${path}.conditions.${outcome}`, report)
 		}
-		const range = expectArray(decl.range, `${path}.range`)
-		if (range.length !== 2) {
-			fail(`${path}.range`, 'a range is an inclusive [low, high] pair')
-		}
-		validateBound(type, range[0], `${path}.range[0]`)
-		validateBound(type, range[1], `${path}.range[1]`)
 	}
-	if (decl.default !== undefined) {
-		validateDefault(type, decl.default, `${path}.default`)
+	if (deciders.order !== undefined) {
+		expectStringArray(deciders.order, `${path}.order`, report)
 	}
 }
 
-function validateParamType(value: unknown, path: string): ParamType {
+function validateLicence(value: unknown, path: string, report: Report): void {
+	const licence = expectPlainObject(value, path, report)
+	if (!licence) {
+		return
+	}
+	expectOnlyKeys(licence, ['by', 'key', 'human', 'requires', 'expects'], path, report)
+	if (!('by' in licence)) {
+		report(path, "missing required key 'by'")
+	} else {
+		validateExpr(licence.by, `${path}.by`, report)
+	}
+	if (licence.key !== undefined && licence.key !== 'routine' && licence.key !== 'high') {
+		report(`${path}.key`, "a licence 'key' is 'routine' or 'high'")
+	}
+	if (licence.human !== undefined && typeof licence.human !== 'boolean') {
+		report(`${path}.human`, "a licence 'human' must be a boolean")
+	}
+	if (licence.requires !== undefined) {
+		validateExpr(licence.requires, `${path}.requires`, report)
+	}
+	if (licence.expects !== undefined) {
+		validateExpr(licence.expects, `${path}.expects`, report)
+	}
+}
+
+function validateRank(value: unknown, path: string, report: Report): void {
+	const rank = expectArray(value, path, report)
+	rank?.forEach((ruleValue, i) => {
+		const rulePath = `${path}[${i}]`
+		const rule = expectPlainObject(ruleValue, rulePath, report)
+		if (!rule) {
+			return
+		}
+		expectString(rule.then, `${rulePath}.then`, report)
+		if ('if' in rule && !('else' in rule)) {
+			expectOnlyKeys(rule, ['if', 'then', 'agreed'], rulePath, report)
+			validateExpr(rule.if, `${rulePath}.if`, report)
+			if (rule.agreed !== undefined && typeof rule.agreed !== 'boolean') {
+				report(`${rulePath}.agreed`, "'agreed' must be a boolean")
+			}
+		} else if ('else' in rule && !('if' in rule)) {
+			if ('agreed' in rule) {
+				report(`${rulePath}.agreed`, "'agreed' belongs on an 'if' rule — an agreed outcome always has a condition")
+			}
+			expectOnlyKeys(rule, ['else', 'then', 'agreed'], rulePath, report)
+			if (rule.else !== true) {
+				report(`${rulePath}.else`, "a catch-all rank rule's 'else' must be literally true")
+			}
+		} else {
+			report(rulePath, "a rank rule has either 'if' or 'else', not both and not neither")
+		}
+	})
+}
+
+function validateParamDecl(value: unknown, path: string, report: Report): void {
+	const decl = expectPlainObject(value, path, report)
+	if (!decl) {
+		return
+	}
+	expectOnlyKeys(decl, ['type', 'scope', 'from', 'range', 'default'], path, report)
+	const type = validateParamType(decl.type, `${path}.type`, report)
+	if (decl.scope !== 'lift' && decl.scope !== 'hop' && decl.scope !== 'node') {
+		report(`${path}.scope`, "scope must be 'lift', 'hop' or 'node'")
+	}
+	if (decl.from !== 'originator' && decl.from !== 'each') {
+		report(`${path}.from`, "from must be 'originator' or 'each'")
+	}
+	if (type === undefined) {
+		return // the range/default checks need a valid type to check against
+	}
+	if (decl.range !== undefined) {
+		if (typeof type !== 'string' || type === 'bool' || type === 'member-set') {
+			report(`${path}.range`, `a range is not supported for type ${JSON.stringify(type)}`)
+		} else {
+			const range = expectArray(decl.range, `${path}.range`, report)
+			if (range && range.length !== 2) {
+				report(`${path}.range`, 'a range is an inclusive [low, high] pair')
+			} else if (range) {
+				validateBound(type, range[0], `${path}.range[0]`, report)
+				validateBound(type, range[1], `${path}.range[1]`, report)
+			}
+		}
+	}
+	if (decl.default !== undefined) {
+		validateDefault(type, decl.default, `${path}.default`, report)
+	}
+}
+
+function validateParamType(value: unknown, path: string, report: Report): ParamType | undefined {
 	if (typeof value === 'string') {
 		if (!SCALAR_TYPES.has(value)) {
-			fail(path, `unknown scalar type '${value}'`)
+			report(path, `unknown scalar type '${value}'`)
+			return undefined
 		}
 		return value as ParamType
 	}
-	const enumType = expectPlainObject(value, path)
-	expectOnlyKeys(enumType, ['enum'], path)
-	const values = expectStringArray(enumType.enum, `${path}.enum`)
+	const enumType = expectPlainObject(value, path, report)
+	if (!enumType) {
+		return undefined
+	}
+	expectOnlyKeys(enumType, ['enum'], path, report)
+	const values = expectStringArray(enumType.enum, `${path}.enum`, report)
+	if (!values) {
+		return undefined
+	}
 	if (values.length === 0) {
-		fail(`${path}.enum`, 'an enum type needs at least one value')
+		report(`${path}.enum`, 'an enum type needs at least one value')
+		return undefined
 	}
 	return { enum: values }
 }
 
 /** `int`/`duration` bounds are integers; `ratio` bounds are `[num, den]` pairs. */
-function validateBound(type: 'int' | 'duration' | 'ratio', value: unknown, path: string): void {
+function validateBound(type: 'int' | 'duration' | 'ratio', value: unknown, path: string, report: Report): void {
 	if (type === 'ratio') {
-		validateRatioPair(value, path)
+		validateRatioPair(value, path, report)
 	} else {
-		expectInt(value, path)
+		expectInt(value, path, report)
 	}
 }
 
-function validateDefault(type: ParamType, value: unknown, path: string): void {
+function validateDefault(type: ParamType, value: unknown, path: string, report: Report): void {
 	if (typeof type !== 'string') {
-		expectString(value, path) // enum default: one of its symbols (membership is value validation)
+		expectString(value, path, report) // enum default: one of its symbols (membership is value validation)
 		return
 	}
 	switch (type) {
 		case 'int':
 		case 'duration':
-			expectInt(value, path)
+			expectInt(value, path, report)
 			return
 		case 'ratio':
-			validateRatioPair(value, path)
+			validateRatioPair(value, path, report)
 			return
 		case 'bool':
 			if (typeof value !== 'boolean') {
-				fail(path, 'a bool default must be a boolean')
+				report(path, 'a bool default must be a boolean')
 			}
 			return
 		case 'member-set':
-			expectStringArray(value, path)
+			expectStringArray(value, path, report)
 			return
 	}
 }
 
-function validateExpr(value: unknown, path: string): void {
-	const node = expectPlainObject(value, path)
-	const kind = node.k
-	if (typeof kind !== 'string' || !EXPR_KINDS.has(kind)) {
-		fail(path, `unknown expression kind ${JSON.stringify(kind)}`)
-	}
-	if (kind === 'app') {
-		expectOnlyKeys(node, ['k', 'op', 'args'], path)
-		expectString(node.op, `${path}.op`)
-		const args = expectArray(node.args, `${path}.args`)
-		args.forEach((arg, i) => validateExpr(arg, `${path}.args[${i}]`))
+function validateExpr(value: unknown, path: string, report: Report): void {
+	const node = expectPlainObject(value, path, report)
+	if (!node) {
 		return
 	}
-	expectOnlyKeys(node, ['k', 'v'], path)
+	const kind = node.k
+	if (typeof kind !== 'string' || !EXPR_KINDS.has(kind)) {
+		report(path, `unknown expression kind ${JSON.stringify(kind)}`)
+		return
+	}
+	if (kind === 'app') {
+		expectOnlyKeys(node, ['k', 'op', 'args'], path, report)
+		expectString(node.op, `${path}.op`, report)
+		const args = expectArray(node.args, `${path}.args`, report)
+		args?.forEach((arg, i) => validateExpr(arg, `${path}.args[${i}]`, report))
+		return
+	}
+	expectOnlyKeys(node, ['k', 'v'], path, report)
 	switch (kind) {
 		case 'int':
-			expectInt(node.v, `${path}.v`)
+			expectInt(node.v, `${path}.v`, report)
 			return
 		case 'ratio':
-			validateRatioPair(node.v, `${path}.v`)
+			validateRatioPair(node.v, `${path}.v`, report)
 			return
 		case 'bool':
 			if (typeof node.v !== 'boolean') {
-				fail(`${path}.v`, 'a bool literal must carry a boolean')
+				report(`${path}.v`, 'a bool literal must carry a boolean')
 			}
 			return
 		case 'sym':
 		case 'param':
-			expectString(node.v, `${path}.v`)
+			expectString(node.v, `${path}.v`, report)
 			return
 	}
 }
 
-function validateRatioPair(value: unknown, path: string): void {
-	const pair = expectArray(value, path)
-	if (pair.length !== 2) {
-		fail(path, 'a ratio is a [numerator, denominator] pair')
+function validateRatioPair(value: unknown, path: string, report: Report): void {
+	const pair = expectArray(value, path, report)
+	if (!pair) {
+		return
 	}
-	expectInt(pair[0], `${path}[0]`)
-	expectInt(pair[1], `${path}[1]`)
+	if (pair.length !== 2) {
+		report(path, 'a ratio is a [numerator, denominator] pair')
+		return
+	}
+	expectInt(pair[0], `${path}[0]`, report)
+	expectInt(pair[1], `${path}[1]`, report)
 	if (pair[1] === 0) {
-		fail(`${path}[1]`, 'a ratio denominator must not be zero')
+		report(`${path}[1]`, 'a ratio denominator must not be zero')
 	}
 }
 
-/* ── low-level expectations ───────────────────────────────────────────────────────── */
+/* ── low-level expectations (collecting: report and return undefined on a miss) ───── */
 
-function expectPlainObject(value: unknown, path: string): Record<string, unknown> {
+function expectPlainObject(value: unknown, path: string, report: Report): Record<string, unknown> | undefined {
 	if (!isPlainObject(value)) {
-		fail(path, 'expected a plain map')
+		report(path, 'expected a plain map')
+		return undefined
 	}
 	return value
 }
 
-function expectArray(value: unknown, path: string): readonly unknown[] {
+function expectArray(value: unknown, path: string, report: Report): readonly unknown[] | undefined {
 	if (!Array.isArray(value)) {
-		fail(path, 'expected a list')
+		report(path, 'expected a list')
+		return undefined
 	}
 	return value as readonly unknown[]
 }
 
-function expectString(value: unknown, path: string): string {
+function expectString(value: unknown, path: string, report: Report): string | undefined {
 	if (typeof value !== 'string') {
-		fail(path, 'expected a string')
+		report(path, 'expected a string')
+		return undefined
 	}
 	return value
 }
 
-function expectStringArray(value: unknown, path: string): string[] {
-	const list = expectArray(value, path)
-	list.forEach((entry, i) => expectString(entry, `${path}[${i}]`))
-	return list as string[]
+function expectStringArray(value: unknown, path: string, report: Report): string[] | undefined {
+	const list = expectArray(value, path, report)
+	if (!list) {
+		return undefined
+	}
+	let ok = true
+	list.forEach((entry, i) => {
+		if (expectString(entry, `${path}[${i}]`, report) === undefined) {
+			ok = false
+		}
+	})
+	return ok ? (list as string[]) : undefined
 }
 
-function expectInt(value: unknown, path: string): number {
+function expectInt(value: unknown, path: string, report: Report): number | undefined {
 	if (typeof value === 'bigint') {
-		fail(path, 'bigint is not allowed in a rule set; use a plain integer number')
+		report(path, 'bigint is not allowed in a rule set; use a plain integer number')
+		return undefined
 	}
 	if (typeof value !== 'number' || !Number.isInteger(value)) {
-		fail(path, 'a non-integer number is forbidden (fractions use ratio)')
+		report(path, 'a non-integer number is forbidden (fractions use ratio)')
+		return undefined
 	}
 	// NOTE: accepts integers above 2^53, where a JS double is no longer exact. Harmless today —
 	// durations and counts stay small, and any rounding is identical for everyone, so the CID is
 	// still stable. If a rule set ever needs integers that large, tighten this to Number.isSafeInteger
 	// so the loss is rejected loudly rather than encoded silently.
 	if (Object.is(value, -0)) {
-		fail(path, 'negative zero is not a canonical integer')
+		report(path, 'negative zero is not a canonical integer')
+		return undefined
 	}
 	return value
 }
 
-function expectCidString(value: unknown, path: string): string {
-	const text = expectString(value, path)
+function expectCidString(value: unknown, path: string, report: Report): string | undefined {
+	const text = expectString(value, path, report)
+	if (text === undefined) {
+		return undefined
+	}
 	try {
 		CID.parse(text)
 	} catch (error) {
-		fail(path, `not a parseable CID string (${error instanceof Error ? error.message : String(error)})`)
+		report(path, `not a parseable CID string (${error instanceof Error ? error.message : String(error)})`)
+		return undefined
 	}
 	return text
 }
 
-function expectOnlyKeys(value: Record<string, unknown>, allowed: string[], path: string): void {
+function expectOnlyKeys(value: Record<string, unknown>, allowed: string[], path: string, report: Report): void {
 	for (const key of Object.keys(value)) {
 		if (!allowed.includes(key)) {
-			fail(`${path}.${key}`, `unknown key '${key}'`)
+			report(`${path}.${key}`, `unknown key '${key}'`)
 		}
 	}
 }
@@ -418,14 +739,17 @@ function expectOnlyKeys(value: Record<string, unknown>, allowed: string[], path:
 /**
  * Return `rs` in its one canonical form (validating it first — see module doc): set-like lists
  * sorted and de-duped, CID strings normalised to their canonical text form, ratios in lowest terms
- * with a positive denominator, and empty/absent optional fields omitted entirely (so
- * presence-as-empty vs absence cannot change the CID). `rank` and `deciders.order` keep their
- * order — order is semantic there. Idempotent.
+ * with a positive denominator, defaults and empty/absent optional fields omitted entirely (so
+ * presence-as-empty or presence-as-default vs absence cannot change the CID: a `key: 'routine'`,
+ * `human: false`, `agreed: false`, a no-extras fact map and a one-element licence list all collapse
+ * to their plain forms). `rank` and `deciders.order` keep their order — order is semantic there.
+ * Idempotent.
  */
 export function canonicalize(rs: RuleSet): RuleSet {
 	validateStructure(rs)
 	const optional = canonicalStringSet(rs.optional)
-	const licences = canonicalRecord(rs.licences, canonicalizeLicence)
+	const licences = canonicalRecord(rs.licences, canonicalizeLicenceEntry)
+	const conflicts = canonicalConflicts(rs.conflicts)
 	const constraints = canonicalConstraints(rs.constraints)
 	const limits = canonicalRecord(rs.limits, canonicalizeExpr)
 	const checked = canonicalStringSet(rs.checked?.map(normalizeCid))
@@ -433,13 +757,15 @@ export function canonicalize(rs: RuleSet): RuleSet {
 		language: rs.language,
 		requires: sortedStringSet(rs.requires),
 		...(optional ? { optional } : {}),
-		facts: sortedStringSet(rs.facts),
+		facts: canonicalFacts(rs.facts),
 		deciders: canonicalizeDeciders(rs.deciders),
 		...(licences ? { licences } : {}),
+		...(conflicts ? { conflicts } : {}),
 		rank: rs.rank.map(canonicalizeRankRule),
 		params: mapRecord(rs.params, canonicalizeParamDecl),
 		...(constraints ? { constraints } : {}),
 		...(limits ? { limits } : {}),
+		...(rs.ship !== undefined ? { ship: canonicalizeExpr(rs.ship) } : {}),
 		prose: normalizeCid(rs.prose),
 		...(checked ? { checked } : {}),
 		...(rs.supersedes !== undefined ? { supersedes: normalizeCid(rs.supersedes) } : {}),
@@ -454,9 +780,27 @@ function canonicalizeDeciders(deciders: Deciders): Deciders {
 		: { conditions }
 }
 
+/** A licence list is a SET: sorted by canonical bytes, de-duped, and a one-element list collapses. */
+function canonicalizeLicenceEntry(entry: Licence | Licence[]): Licence | Licence[] {
+	if (!Array.isArray(entry)) {
+		return canonicalizeLicence(entry)
+	}
+	const keyed = entry
+		.map(canonicalizeLicence)
+		.map((licence) => ({ licence, bytes: canonicalEncode(licence as never) }))
+		.sort((a, b) => compareBytes(a.bytes, b.bytes))
+	const deduped = keyed
+		.filter((e, i) => i === 0 || compareBytes(e.bytes, keyed[i - 1].bytes) !== 0)
+		.map((e) => e.licence)
+	return deduped.length === 1 ? deduped[0] : deduped
+}
+
 function canonicalizeLicence(licence: Licence): Licence {
 	return {
 		by: canonicalizeExpr(licence.by),
+		// The defaults are omitted so that default and absent cannot name two different rule sets.
+		...(licence.key !== undefined && licence.key !== 'routine' ? { key: licence.key } : {}),
+		...(licence.human === true ? { human: true } : {}),
 		...(licence.requires !== undefined ? { requires: canonicalizeExpr(licence.requires) } : {}),
 		...(licence.expects !== undefined ? { expects: canonicalizeExpr(licence.expects) } : {}),
 	}
@@ -464,7 +808,7 @@ function canonicalizeLicence(licence: Licence): Licence {
 
 function canonicalizeRankRule(rule: RankRule): RankRule {
 	return 'if' in rule
-		? { if: canonicalizeExpr(rule.if), then: rule.then }
+		? { if: canonicalizeExpr(rule.if), then: rule.then, ...(rule.agreed === true ? { agreed: true } : {}) }
 		: { else: true, then: rule.then }
 }
 
@@ -534,6 +878,54 @@ function normalizeCid(text: string): string {
 
 /* ── set/collection helpers ───────────────────────────────────────────────────────── */
 
+/** The fact name a `facts` entry declares: the string itself, or the map's single key. */
+function factKeyOf(entry: FactEntry): string {
+	return typeof entry === 'string' ? entry : Object.keys(entry)[0]
+}
+
+/** A map-form entry with no extras IS the bare string; validation guarantees the single key. */
+function collapseFactEntry(entry: FactEntry): FactEntry {
+	if (typeof entry === 'string') {
+		return entry
+	}
+	const key = factKeyOf(entry)
+	const extras = entry[key]
+	const kept: FactExtras = {
+		...(extras.extends !== undefined ? { extends: extras.extends } : {}),
+		...(extras.names !== undefined ? { names: extras.names } : {}),
+	}
+	return Object.keys(kept).length === 0 ? key : { [key]: kept }
+}
+
+/** `facts` is a SET keyed by fact name: collapse, sort by key (UTF-8 bytes), de-dup by key. */
+function canonicalFacts(facts: FactEntry[]): FactEntry[] {
+	const keyed = facts
+		.map(collapseFactEntry)
+		.map((entry) => ({ entry, key: factKeyOf(entry) }))
+		.sort((a, b) => compareUtf8(a.key, b.key))
+	// Validation already rejected one key carrying two different extras, so dropping a duplicate
+	// key here only ever drops an identical entry.
+	return keyed.filter((e, i) => i === 0 || e.key !== keyed[i - 1].key).map((e) => e.entry)
+}
+
+/**
+ * `conflicts` is a SET of unordered pairs: sort the two members within each pair (UTF-8 bytes),
+ * then sort the pairs by their canonical DAG-CBOR bytes and de-dup; absent when empty. So
+ * `[vote.void, vote.commit]` and `[vote.commit, vote.void]` canonicalise identically.
+ */
+function canonicalConflicts(conflicts: [string, string][] | undefined): [string, string][] | undefined {
+	if (conflicts === undefined || conflicts.length === 0) {
+		return undefined
+	}
+	const keyed = conflicts
+		.map(([a, b]): [string, string] => (compareUtf8(a, b) <= 0 ? [a, b] : [b, a]))
+		.map((pair) => ({ pair, bytes: canonicalEncode(pair) }))
+		.sort((a, b) => compareBytes(a.bytes, b.bytes))
+	return keyed
+		.filter((e, i) => i === 0 || compareBytes(e.bytes, keyed[i - 1].bytes) !== 0)
+		.map((e) => e.pair)
+}
+
 function mapRecord<T, U>(record: Record<string, T>, fn: (value: T) => U): Record<string, U> {
 	const out: Record<string, U> = {}
 	for (const [key, value] of Object.entries(record)) {
@@ -575,6 +967,14 @@ function compareBytes(a: Uint8Array, b: Uint8Array): number {
 		}
 	}
 	return a.length - b.length
+}
+
+function toHex(bytes: Uint8Array): string {
+	let out = ''
+	for (const b of bytes) {
+		out += b.toString(16).padStart(2, '0')
+	}
+	return out
 }
 
 /** Canonicalise each constraint, then sort by canonical DAG-CBOR bytes and de-dup; absent when empty. */

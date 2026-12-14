@@ -55,6 +55,10 @@ export interface Deciders {
 export interface Licence {
 	/** Who may sign, e.g. `receiver(e)`. */
 	by: Expr
+	/** Which key class signs: the node's everyday key, or a key the person keeps apart. Default `'routine'` (omitted when canonical). */
+	key?: 'routine' | 'high'
+	/** `true` if the step is a person's choice: the engine never signs it on its own. Default `false` (omitted when canonical). */
+	human?: boolean
 	/** Validator-checked: signed facts that must be present in the set. */
 	requires?: Expr
 	/** Signer-only conditions (own clock, own risk). Carried in the hash but NEVER evaluated by a validator. */
@@ -62,13 +66,40 @@ export interface Licence {
 }
 
 /**
+ * The optional extras a map-form `facts` entry adds to one fact kind (`docs/lift-rules.md` § Facts):
+ * `extends` chains the fact to its predecessor (e.g. `link(i)` extends `link(i-1)`), `names` marks
+ * an information-only member name that no condition may read.
+ */
+export interface FactExtras {
+	/** The fact this one extends (carries its hash), e.g. `"link(i-1)"`. */
+	extends?: string
+	/** The fact names a member; shown to people, never read by any condition. */
+	names?: 'member'
+}
+
+/** The map form of a `facts` entry: exactly one key — the fact name — mapping to its extras. */
+export type FactMap = Record<string, FactExtras>
+
+/**
+ * One `facts` entry: the bare fact-name string, or the single-key map form when the fact carries
+ * `extends`/`names` (e.g. `{ "link(i)": { extends: "link(i-1)" } }`). A map entry with no extras
+ * canonicalises back to the bare string, so the wire form of a plain fact never changes.
+ */
+export type FactEntry = string | FactMap
+
+/**
  * One "if condition, then value" rule of the `rank` list; the first match wins, so the list is
  * ORDERED and never reordered. `then` is a value symbol: `value`, `none`, `void`, `lift-outcome`, …
  * The catch-all is `{ else: true, then }` (the doc's bare `rank: [lift-outcome]` is modelled as a
  * single catch-all `{ else: true, then: 'lift-outcome' }`).
+ *
+ * `agreed: true` tags an outcome the parties signed to together (`docs/lift-rules.md` § Conflicts
+ * and alarms): a later double-signature proof raises an alarm instead of changing the value. Only
+ * an `if` rule carries it (an agreed outcome always has a condition); absent/false are the same
+ * (omitted when canonical).
  */
 export type RankRule =
-	| { if: Expr; then: string }
+	| { if: Expr; then: string; agreed?: boolean }
 	| { else: true; then: string }
 
 /** A lift rule set (`docs/lift-rules.md` § The rule set document). Its CID is its name. */
@@ -79,11 +110,21 @@ export interface RuleSet {
 	requires: string[]
 	/** Building blocks a node may ignore if unknown. SET. */
 	optional?: string[]
-	/** The kinds of signed fact the lift uses. SET. */
-	facts: string[]
+	/** The kinds of signed fact the lift uses; keyed by fact name. SET (sorted/de-duped by fact key). */
+	facts: FactEntry[]
 	deciders: Deciders
-	/** Fact name → who may sign it and when. */
-	licences?: Record<string, Licence>
+	/**
+	 * Fact name → who may sign it and when. A list means **any one** of its licences authorises the
+	 * fact (the "also:" shape of `docs/lift-rules.md` A7 L1). The list is a SET (sorted by canonical
+	 * bytes, de-duped); a one-element list canonicalises to the bare licence.
+	 */
+	licences?: Record<string, Licence | Licence[]>
+	/**
+	 * Unordered pairs of fact names no one may sign both of (`docs/lift-rules.md` § Conflicts and
+	 * alarms). SET of SETs: each pair sorted within itself, the list sorted by canonical bytes and
+	 * de-duped. The vote pair (`vote.commit`, `vote.void`) is always implicitly a pair.
+	 */
+	conflicts?: [string, string][]
 	/** Ordered "if condition, then value" rules; first match wins. ORDERED — never reordered. */
 	rank: RankRule[]
 	params: Record<string, ParamDecl>
@@ -91,6 +132,11 @@ export interface RuleSet {
 	constraints?: Expr[]
 	/** Declared maximum times (parameterized), e.g. `{ 'answer(e)': expiry + grace + … }`. */
 	limits?: Record<string, Expr>
+	/**
+	 * The condition a node waits for before acting on the outside world (shipping goods, freeing
+	 * held credit). Advice to engines and apps — no validator ever evaluates it.
+	 */
+	ship?: Expr
 	/** CID string of the Stroc lift contract. Normalised. */
 	prose: string
 	/** CID strings of formal specs/findings this rule set was checked against. SET. */
