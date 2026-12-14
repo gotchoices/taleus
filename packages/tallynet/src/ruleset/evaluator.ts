@@ -192,6 +192,11 @@ function resolveFactTerm(expr: Expr, env: Env): FactRef {
 	throw new Error(`not a fact term: ${render(expr)}`)
 }
 
+// NOTE: matching here is order-insensitive, but `factId` (facts.ts) serialises `arc` order-
+// sensitively, so two signings of one arc in different member orders are distinct set members that
+// both match the same term. Harmless while every producer emits arc members in canonical route
+// order (the SignedFact contract); if a non-canonical arc ever appears, canonicalise arc order in
+// factId so merge and match agree.
 /** Arc equality is by membership (route order carries no extra meaning for matching). */
 function sameArc(a: readonly string[], b: readonly string[]): boolean {
 	if (a.length !== b.length) {

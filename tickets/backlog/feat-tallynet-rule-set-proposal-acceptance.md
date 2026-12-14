@@ -28,3 +28,16 @@ and schema must carry.
   rule set that offers no human step.
 - Proving the once-for-the-language guarantees (convergence, computable finality, decidability) is the separate
   general-model follow-up in `feat-tallynet-lift-rule-sets`.
+
+## Known gap to cover (found reviewing the evaluator core, 13.831)
+
+- **Expression well-formedness is not yet checked anywhere.** `validateStructure`
+  (`src/ruleset/canonicalize.ts`) validates only an expression node's *shape* (a known `k`, a string
+  `op`, an array of `args`) — never operator arity or operand types. So a rule set can hash to a valid
+  CID while carrying a malformed condition (e.g. `+` with one argument, `and` over a non-boolean). The
+  lift evaluator (`src/ruleset/evaluator.ts`) throws on such a condition from `tallyValue`,
+  `licenceValid` and `alarms` by design (only `liftOutcome` swallows, to stay a total convergence
+  read-out). A node that accepted such a rule set would therefore crash on those read-outs. Today the
+  default "unknown CID refused" policy gates this, but accepting a reviewed-yet-malformed CID would hit
+  it. Acceptance should run a well-formedness pass (per-operator arity + operand kinds) and refuse a
+  rule set that fails it, so no accepted rule set can throw at evaluation.

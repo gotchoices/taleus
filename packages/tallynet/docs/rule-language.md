@@ -264,7 +264,7 @@ Integer arithmetic over parameters and route terms. Example: `expiry + grace + s
 | Op | `op` | Arity | Result | Notes |
 |---|---|---|---|---|
 | plus | `+` | 2 | int/ratio | |
-| minus | `-` | 2 | int/ratio | Encoded op is ASCII `-` (U+002D), which `eval.ts` accepts; `lift-rules.md` writes minus typographically as `−` (U+2212). No fixture encodes a subtraction — [§ 6](#6-open). |
+| minus | `-` | 2 | int/ratio | Encoded op is ASCII `-` (U+002D), which both evaluators accept (`eval.ts`, `evaluator.ts`); `lift-rules.md` writes minus typographically as `−` (U+2212). The `sequential-signing` fixture encodes one (`link(i − 1)`), executed by the lift evaluator — [§ 6](#6-open). |
 | times | `×` | 2 | int/ratio | "× by an integer": the constraint evaluator requires at least one **constant** integer factor (a literal or route term, never a parameter). `*` is accepted as a synonym. |
 | divide | `/` | 2 | ratio | Used in `ceil(|voter| / 2)`. Not in the constraint evaluator's subset (used only in `deciders`). |
 | ceiling | `ceil` | 1 | int | Round up (vote thresholds). Not in the constraint evaluator's subset. |
@@ -514,9 +514,11 @@ for the developer.
    § Time list understates the full condition vocabulary. The subtraction op's glyph also differs between the
    prose and the code: `lift-rules.md` writes minus as `−` (U+2212), but the shipped constraint evaluator
    (`src/ruleset/eval.ts` `ARITH_OPS`) accepts ASCII `-` (U+002D), while multiplication is the typographic
-   `×` (U+00D7) in both the code and the fixtures. No fixture encodes a subtraction, so the spelling is
-   untested. **Reading:** the encoded minus op is ASCII `-` (the only executable decision, matching `eval.ts`);
-   the `×`/`-` glyph asymmetry is the developer's to settle.
+   `×` (U+00D7) in both the code and the fixtures. The `sequential-signing` fixture encodes a subtraction
+   (`link(i − 1)`), which the lift evaluator executes via `rational.ts` (`ratSub`); no current test drives that
+   fixture end-to-end — the `tallynet-rule-set-evaluator-tests` matrix ticket does. **Reading:** the encoded
+   minus op is ASCII `-` (the only executable decision, matching `eval.ts`/`evaluator.ts`); the `×`/`-` glyph
+   asymmetry is the developer's to settle.
 
 5. **`not`.** `lift-rules.md` § Conditions does not list `not`, yet its § Licences `expects` examples use "not my
    give committed" and the shipped fixtures encode `app('not', …)`. **Reading:** `not` is permitted in `expects`
