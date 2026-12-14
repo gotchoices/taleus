@@ -40,15 +40,15 @@ The rule set is a DAG-CBOR map. `req` = required; `opt` = optional. "Encoded as"
 | `language` | string | req | Language version, e.g. `"tallynet.rules/0"`. |
 | `requires` | string set | req | Building blocks a node must implement to take part; refuse the lift if any is unknown. |
 | `optional` | string set | opt | Building blocks a node may ignore if unknown. |
-| `facts` | string set | req | The kinds of signed fact the lift uses ([§ 3 Facts](#facts-lift-rulesmd--facts)). |
+| `facts` | entry set | req | The kinds of signed fact the lift uses. Each entry is a bare fact-name string or a single-key map carrying `extends`/`names` ([§ 3 Facts](#facts-lift-rulesmd--facts)). Keyed by fact name (a SET by key). |
 | `deciders` | map (see below) | req | Who decides the lift outcome, and by what counts. |
-| `licences` | map `fact → licence` | opt | Who may sign each fact, under which key, and when ([§ 3 Licence fields](#licence-fields-lift-rulesmd--licences)). |
-| `conflicts` | list of pairs | opt | Pairs of facts no one may sign both of; a signer holding both is a proven double signer. *(No settled encoding yet — [§ 6](#6-open).)* |
+| `licences` | map `fact → licence \| licence list` | opt | Who may sign each fact, under which key, and when ([§ 3 Licence fields](#licence-fields-lift-rulesmd--licences)). A list means **any one** of its licences authorises the fact (the "also:" shape of `lift-rules.md` A7 L1); the list is a SET and a one-element list collapses to the bare licence. |
+| `conflicts` | set of pairs | opt | Unordered 2-element fact-name pairs no one may sign both of; a signer holding both is a proven double signer. Each member must name a listed fact; a fact never conflicts with itself. Each pair is sorted within itself, the pair list sorted by canonical bytes and de-duped, absent when empty. |
 | `rank` | ordered list of rules | req | Ordered "if condition, then value" rules deciding a tally's value; first match wins ([§ 3 Rank rule form](#rank-rule-form-lift-rulesmd--facts-form-a-set--conflicts-and-alarms)). |
 | `params` | map `name → declaration` | req | Declared parameters: type, scope, source, range, default ([§ 3 Parameters](#parameters-and-constraints-lift-rulesmd--parameters--constraints)). |
 | `constraints` | expression set | opt | Conditions the parameter values must satisfy together. |
 | `limits` | map `name → expression` | opt | Declared maximum times (parameterized), so parties know up front what they sign up to. |
-| `ship` | expression | opt | The condition a node waits for before acting on the outside world (shipping goods, freeing held credit); advice to engines and apps, never checked by a validator. *(No settled encoding yet — [§ 6](#6-open).)* |
+| `ship` | expression | opt | The condition a node waits for before acting on the outside world (shipping goods, freeing held credit); advice to engines and apps, never checked by a validator. The document validator only checks it is a well-formed expression; because no validator evaluates it, clock predicates are permitted inside it (like a licence `expects`). |
 | `prose` | CID string | req | CID of the Stroc lift contract (`lift-rules.md` § Two documents). |
 | `checked` | CID-string set | opt | CIDs of formal specs/findings this rule set was checked against. |
 | `supersedes` | CID string | opt | CID of the rule set this one revises (lineage, not authority). |
@@ -62,11 +62,20 @@ Notes:
   tie-break list: when several outcome conditions hold, the first listed wins. Omitting `order` means the
   conditions are expected to be mutually exclusive over any one view (the order-free form). Outcome names are
   opaque `sym` strings; by convention `commit` and `void`.
-- **Set** fields (`requires`, `optional`, `facts`, `checked`, each enum type's value list, and `constraints`)
-  are sorted and de-duplicated at canonicalisation. **Ordered** fields (`rank`, `deciders.order`) keep their
-  order — order is semantic there. Map keys are sorted by DAG-CBOR at encode time. This resolves the Open item
-  in `lift-rules.md` § Encoding and CID ("whether to fix order inside lists"): yes — see
+- **Set** fields (`requires`, `optional`, `facts` (by fact key), `checked`, `conflicts` (within each pair and
+  across pairs), each enum type's value list, `constraints`, and each fact's licence list) are sorted and
+  de-duplicated at canonicalisation. **Ordered** fields (`rank`, `deciders.order`) keep their order — order is
+  semantic there. Map keys are sorted by DAG-CBOR at encode time. This resolves the Open item in
+  `lift-rules.md` § Encoding and CID ("whether to fix order inside lists"): yes — see
   [§ 6](#6-open) and `src/ruleset/canonicalize.ts`.
+- **Defaults are omitted.** A written-out default and an absent field must not name two different rule sets, so
+  canonicalisation drops a licence's `key: 'routine'` and `human: false`, a rank rule's `agreed: false`, a
+  no-extras fact map (`{ "promise": {} }` collapses to `"promise"`), and a one-element licence list (`[L]`
+  collapses to `L`).
+- **The document validator collects.** `validateRuleSet(rs)` returns **every** violation (each with a `$`-rooted
+  path), never throwing, whatever `rs` is; `validateStructure` (the gate `cidOf`/`encodeRuleSet` use) throws one
+  error listing them all, one per line. The self-reference and well-formedness checks ([§ 4](#4-well-formedness-rules))
+  run only once the document's shape is clean, so a shape-faulted document reports its shape faults first.
 - CID strings (`prose`, `supersedes`, `checked[]`) are carried as **CBOR text**, not DAG-CBOR CID links (tag 42),
   and are normalised to their canonical text form. Switching them to CID links would change every rule-set CID
   (`src/ruleset/encode.ts`).
@@ -120,16 +129,11 @@ used inside `present(...)` / `holds(...)`. The `facts` list still carries the pl
 `"abandon"`); the `(e)` appears in licence keys (`"release(e)"`) and conditions. `secede(arc)` →
 `app('secede', sym('arc'))`; `link(i)` → `app('link', sym('i'))`.
 
-**Not yet settled encodings** — the following appear in `lift-rules.md` notation but have **no** carried shape
-in the current model, which rejects them as unknown keys/fields; the vocabulary ticket implements them (all
-listed in [§ 6](#6-open)):
-
-- The **map form of a `facts` entry** (`release(e): { extends: … }` / `secede(arc): { names: member }`):
-  `facts` is a plain string list today, so a fact that needs `extends` (chained facts, `complete(chain(link))`)
-  or `names` (an information-only member name) has no home. Until then, chained/named facts cannot be pinned as
-  a fixture.
-- The licence `key` and `human` fields, the rank-rule `agreed` tag, and the `conflicts` and `ship` document
-  keys (see their rows above and [§ 6](#6-open)).
+**Settled by the vocabulary ticket** — the map form of a `facts` entry (`extends`/`names`), the licence `key`
+and `human` fields, the rank-rule `agreed` tag, and the `conflicts` and `ship` document keys are all carried by
+the model now (see their rows above), and the expression conventions that had no settled shape are fixed in
+[§ 7 Settled encodings](#7-settled-encodings). The one `lift-rules.md` notation still without a carried shape is
+the `heals` **record** reference ([§ 6](#6-open) item 1).
 
 **Integers over 2^53.** The validator accepts them (durations and counts stay small, and any rounding is
 identical for everyone, so the CID is stable). If a rule set ever needs integers that large, the check tightens
@@ -158,7 +162,7 @@ Legend for the **Where** column — the slots a term may appear in: **D** `decid
 | `giver(e)` | `e: tally` | member | D Lr R | The partner who gives value on tally `e`. |
 | `receiver(e)` | `e: tally` | member | D Lr R | The partner who receives value on tally `e`. |
 | `partners(e)` | `e: tally` | member-set | Lr R | Both partners of `e`; as a licence `by`, one signature per partner. `lift-rules.md` (Gaps 6) also writes this `either(e)` in a licence `by`. |
-| `size(role)` | `role` | int | C | Number of members in a role, fixed when the lift forms (e.g. `size(participant)`). Op spelling vs `card` unsettled — [§ 6](#6-open). |
+| `size(role)` | `role` | int | C | Number of members in a role, fixed when the lift forms. Encoded `app('size', sym('participant'))` — `size` over a **fixed role**'s `sym`, while `card` stays for a **member-set parameter**'s cardinality ([§ 7](#7-settled-encodings)). The constraint evaluator does not yet take a route member-count input, so a fixed role's size is encodable but not constraint-evaluable today ([§ 6](#6-open) item 2). |
 | `self` | — | member | Lr Le | In a licence, the member signing the fact being checked. |
 | `nominator(x)` | `x: member (referee)` | member | Lr R | The participant that proposed referee `x`; named beside the referee in the record, signed by every promise. |
 | `slot(i)` | `i: int` | member | Lr | The member at position `i` of a signing order the rule set fixes (route order, payee first). |
@@ -215,13 +219,19 @@ column gives the role the vocabulary intends). `(e)` = carries a tally argument;
 | `secede(arc)` | arc | member of arc | A member of a stretch of the route agrees to leave a stuck lift. |
 | `link(i)` | lift | slot(i) | The slot-`i` signature in a sequential signing order. |
 
-**Fact-entry fields** (`lift-rules.md` § Facts — **not yet encoded**, [§ 6](#6-open)):
+**Fact-entry fields** (`lift-rules.md` § Facts). A `facts` entry that carries them is a **single-key map** —
+the key is the fact name, the value the extras: `{ "link(i)": { extends: "link(i-1)" } }`,
+`{ "secede(arc)": { names: "member" } }`. A map entry with no extras canonicalises back to the bare string, so
+the wire form of a plain fact never changes. The list is a set by fact key; the **same fact key listed twice
+with different extras is rejected** (de-duplication must never silently drop meaning).
 
-- `extends: <fact>` — the fact carries the hash of the fact it extends, e.g. `link(i): { extends: link(i−1) }`;
-  `complete(chain(link))` holds when every slot is filled and each link extends the one actually present at the
-  slot before it. The facts still form a set; each points at its predecessor.
-- `names: member` — the fact names a member (e.g. `secede(arc): { names: member }` for the party the signer
-  believes is stuck). It proves nothing: **no condition may read it**; apps show it to people.
+- `extends: <fact>` — a non-empty fact-name string: the fact carries the hash of the fact it extends, e.g.
+  `link(i): { extends: link(i−1) }`; `complete(chain(link))` holds when every slot is filled and each link
+  extends the one actually present at the slot before it. The facts still form a set; each points at its
+  predecessor.
+- `names: member` — literally the string `member`: the fact names a member (e.g. `secede(arc): { names: member }`
+  for the party the signer believes is stuck). It proves nothing: **no condition may read it** (rule 15); apps
+  show it to people.
 
 ### Conditions (`lift-rules.md` § Conditions)
 
@@ -240,7 +250,7 @@ negation over others' facts. Arity/args and the `app` `op` are given.
 | `double(role, phase)` | `double` | role, phase: sym | bool | Narrows `double` to the two faces of one phase (`vote`, `timekeeping`, `link`, …). |
 | `decided(outcome)` | `decided` | outcome: sym | bool | The `deciders` condition for that outcome holds over the facts present (`decided(commit)` is the full commit proof). |
 | `state(e)` | `state` | e: tally | state | The tally's derived state, used as `state(e) = <value>`; values `pending`, `committed`, `released`, `reversed`, `void`. |
-| `exists x in set: body` | — | binding var, set, body | bool | Bounded quantifier over a member set (e.g. `exists x in voter: …`). No settled encoding yet — [§ 6](#6-open). |
+| `exists x in set: body` | `exists` | binding var: sym, set, body | bool | Bounded quantifier over a member set (e.g. `exists x in voter: …`). Encoded `app('exists', sym('x'), <set>, <body>)` — binding symbol first ([§ 7](#7-settled-encodings)). |
 | `and(a, b, …)` | `and` | n-ary bool | bool | Conjunction. |
 | `or(a, b, …)` | `or` | n-ary bool | bool | Disjunction. |
 | `not(a)` | `not` | bool | bool | Negation — permitted in `expects` only, over the signer's own state (e.g. `not <my give committed>`); never as negation over others' facts ([§ 6](#6-open)). |
@@ -277,8 +287,8 @@ A licence says who may sign a fact, with which key, and when. `licences` maps a 
 | Field | Type | Meaning |
 |---|---|---|
 | `by` | expression → role/member | Who may sign: one signature per member of the role (`payee`, `participant`, `receiver(e)`, `partners(e)`, …). |
-| `key` | `routine` \| `high` | `routine` (default: the node's everyday signing key) or `high` (a key the person keeps apart from the always-on node). **Not yet encoded** — [§ 6](#6-open). |
-| `human` | bool | `true` if the step is a person's choice: the engine never signs it on its own; an app offers it to the person. **Not yet encoded** — [§ 6](#6-open). |
+| `key` | `routine` \| `high` | `routine` (default: the node's everyday signing key) or `high` (a key the person keeps apart from the always-on node). The default is omitted at canonicalisation. |
+| `human` | bool | `true` if the step is a person's choice: the engine never signs it on its own; an app offers it to the person. Default `false`, omitted at canonicalisation. |
 | `requires` | expression → bool | Checked by **every** validator (including the tally schema): signed facts present in the set. |
 | `expects` | expression → bool | Checked **only by the signer** before it signs, on its own knowledge: its clock (`after(t)`, `before(t)`), the absence of something, its own risk, its own tally state (`my give …`). Validators **never** evaluate these; with no master clock they could not. |
 
@@ -301,8 +311,10 @@ the lift's own outcome), `void`. A rule has **either** `if` **or** `else`, not b
 
 - **`agreed` tag.** `lift-rules.md` tags a rank rule `agreed` to mark an outcome the parties signed to together
   (a full set of seals, a decided `abandon`, both halves of an `abandon(e)`): a later proof then raises an alarm
-  for people instead of changing the value. **Not yet encoded** — the current `RankRule` admits only `if`/`then`
-  or `else`/`then` and rejects an `agreed` key ([§ 6](#6-open)).
+  for people instead of changing the value. Encoded as `agreed: true` on an **`if` rule only** — an agreed
+  outcome always has a condition, so `agreed` on an `else` rule is rejected with a targeted message. Absent and
+  `false` are the same rule set (`false` is omitted at canonicalisation). Rule 18 ([§ 4](#4-well-formedness-rules))
+  is enforced against it.
 
 ### Conflicts and the alarm (`lift-rules.md` § Conflicts and alarms)
 
@@ -401,19 +413,29 @@ is the code resolve an Open item in `lift-rules.md` and are noted as such.
     replaced by agreed timeouts and signer-only `expects` (`lift-rules.md` § Facts form a set, Gaps 2).
 14. **`expects`-only terms stay in `expects`.** Clock predicates (`after`, `before`), absence tests, and
     "my …" self-state conditions never appear in `requires`, `rank` or `deciders` — only in `expects`, which no
-    validator evaluates (`lift-rules.md` § Licences).
+    validator evaluates (`lift-rules.md` § Licences). *Decidable part enforced* (`src/ruleset/canonicalize.ts`):
+    an `after`/`before` op is rejected in **every** expression slot except a licence `expects` and `ship` — the
+    two slots no validator ever evaluates. Absence tests and self-state conditions have no detectable node shape
+    (the operator vocabulary is open), so the rest of the rule stays a design obligation.
 15. **`names` is never read.** No condition reads a fact's `names` field; it proves nothing and is shown only to
-    people (`lift-rules.md` § Facts). *(Enforceable once the facts map-form is encoded — [§ 6](#6-open).)*
+    people (`lift-rules.md` § Facts). *Enforced conservatively* (`src/ruleset/canonicalize.ts`): the only
+    mechanical way to read it would be an `app` op spelled `names`, which is rejected in every validator-read
+    slot (`expects` and `ship` exempt, as in rule 14).
 16. **High-key integrity.** If any licence uses `key: high`, every participant's `promise` names a high public
     key, and a `high` fact is valid only under the key its signer's promise named; a promise without one is
-    malformed for that rule set (`lift-rules.md` § Licences). *(Enforceable once `key` is encoded —
-    [§ 6](#6-open).)*
+    malformed for that rule set (`lift-rules.md` § Licences). *Not a document check:* `key` is encoded now, but
+    this rule reads the lift record's promises, so it belongs to record validation (the evaluator ticket), not
+    to the rule-set document validator.
 17. **The vote pair conflicts.** `vote.commit` and `vote.void` are always a conflicting pair, whether or not
-    `conflicts` lists them (`lift-rules.md` § Conflicts and alarms). *(Enforceable once `conflicts` is encoded —
-    [§ 6](#6-open).)*
+    `conflicts` lists them (`lift-rules.md` § Conflicts and alarms). *Enforced shape*
+    (`src/ruleset/canonicalize.ts`): every `conflicts` member names a listed fact, no self-pairs, exact pair
+    arity. The pair format has no negation, so a rule set **cannot deny** the implicit vote pair — listing it
+    explicitly is accepted and canonicalises like any pair; there is nothing further to check statically.
 18. **No double-signature rank above an `agreed` rule.** No rank rule whose condition rests on a double signature
     (a `reverse`, a `double(…)`) may stand above a rule tagged `agreed` (`lift-rules.md` § Conflicts and alarms).
-    *(Enforceable once `agreed` is encoded — [§ 6](#6-open).)*
+    *Enforced* (`src/ruleset/canonicalize.ts`): above the last `agreed` rule, any non-agreed `if` rule whose
+    condition tree contains a `double(…)` or a `present(reverse…)` anywhere is rejected, naming the agreed
+    rule's index.
 
 ---
 
@@ -445,33 +467,26 @@ Ambiguities and contradictions found in `lift-rules.md` (which is developer-owne
 this reference, each with the reading this reference adopts. These are repeated verbatim in the review handoff
 for the developer.
 
-1. **Document keys and fields present in `lift-rules.md` but not yet in the model.** The following appear in
-   `lift-rules.md` (its § The rule set document, § Licences, § Conflicts and alarms, § Facts, and the worked
-   examples) but have **no carried shape** in `src/ruleset/{model,canonicalize}.ts`, which rejects each as an
-   unknown key/field. **Reading:** documented here per `lift-rules.md`; the vocabulary ticket implements the
-   encoding.
-   - `conflicts` (document key).
-   - `ship` (document key).
-   - Licence `key` (`routine` \| `high`) and `human` (bool).
-   - The rank-rule `agreed` tag.
-   - The **map form of a `facts` entry** (`extends`, `names`); `facts` is a plain string list today, so chained
-     facts (`link(i): { extends: link(i−1) }`, `complete(chain(link))`) and information-only named facts
-     (`secede(arc): { names: member }`) cannot yet be pinned as a fixture. Well-formedness rules 15–18 depend on
-     these encodings and are stated here but not yet mechanically enforceable.
-   - The `heals: { lift, winner, loser }` **record** reference (§ Lift references); `RuleSet` has no `heals`
-     field and the lift record is out of this model's scope.
+1. **Document keys and fields present in `lift-rules.md` but not yet in the model.** **Closed by the vocabulary
+   ticket** for every rule-set key and field: `conflicts`, `ship`, licence `key`/`human` (and the licence-list
+   any-of form), the rank-rule `agreed` tag, and the map form of a `facts` entry (`extends`, `names`) are all
+   carried by `src/ruleset/{model,canonicalize}.ts` now — see their entries in [§ 1](#1-document-keys) and
+   [§ 3](#3-terms); well-formedness rules 15, 17 and 18 (and the decidable part of 14) are mechanically
+   enforced ([§ 4](#4-well-formedness-rules)). **Still open:** the `heals: { lift, winner, loser }` **record**
+   reference (§ Lift references); `RuleSet` has no `heals` field and the lift record is out of this model's
+   scope.
 
 2. **`size(role)` op spelling and role-size in constraints.** `|voter|` (cardinality of a `member-set`
    parameter) is encoded `card(param('voter'))` (the fixtures do this). `size(participant)` — the size of a
    **fixed role** — appears in a constraint (`2 × abandonNeed > size(participant)`), but the constraint
    evaluator has no route member-count input and implements only `card` over a member-set parameter value, so a
-   fixed role's size is not constraint-evaluable today, and whether its operator is `size` or `card` is
-   unsettled. **Reading:** use `card` over a member-set parameter; treat `size(role)` as an unspecified
-   encoding until the vocabulary ticket settles it.
+   fixed role's size is not constraint-evaluable today. **Settled** ([§ 7](#7-settled-encodings)): the op
+   spelling is `size` over a fixed role's `sym` (`app('size', sym('participant'))`), while `card` stays for a
+   member-set **parameter**'s cardinality. Still open: giving the constraint evaluator a route member-count
+   input so a fixed role's size becomes constraint-evaluable.
 
-3. **`exists x in set: body`** (bounded quantifier, used in A3's `reverse` licence) has no concrete encoding in
-   the model — no fixture uses it. **Reading:** unspecified; the likely shape is an `app` carrying a binding
-   symbol, the set and the body, to be fixed by the vocabulary ticket.
+3. **`exists x in set: body`** (bounded quantifier, used in A3's `reverse` licence). **Settled**
+   ([§ 7](#7-settled-encodings)): `app('exists', sym('<var>'), <set Expr>, <body Expr>)`, binding symbol first.
 
 4. **`ceil` and `/`** are used in ChipNet's deciders (`ceil(|voter| / 2)`) but are absent from `lift-rules.md`
    § Time and parameter expressions (which lists only `+ − × comparisons`). **Reading:** both are `app`
@@ -502,8 +517,8 @@ for the developer.
      form (opaque marker vs structured self-state) is unspecified.
    - `state(give(payer))` (A7 L2a) uses `give` + `state`, both defined — not undefined.
    - `vote.commit by payee` (A5 `receipt` `requires: holds(referee, vote.commit by payee)`) is the "fact signed
-     by a named member" notation. No settled encoding; the natural reading is a `holds`/qualified-fact form to
-     be fixed by the vocabulary ticket.
+     by a named member" notation. **Settled** ([§ 7](#7-settled-encodings)):
+     `app('by', sym('vote.commit'), <member Expr>)`, used inside `holds(...)`.
    - `referee` is used as a role in the YAML (A5 `by: referee`, `double(referee, timekeeping)`) but is not
      enumerated in `lift-rules.md` § Roles. **Reading:** treated as a role (the timekeeper/delegate), listed in
      the Roles and members table; its formal § Roles entry is the developer's to add.
@@ -526,3 +541,32 @@ for the developer.
 
 10. **Where left silent, "unspecified".** No semantics are invented here. Any placement or encoding
     `lift-rules.md` does not pin is marked unspecified above rather than guessed.
+
+---
+
+## 7. Settled encodings
+
+Expression conventions the vocabulary ticket fixed, closing the [§ 6](#6-open) items noted at each. These are
+conventions over the open `app` operator vocabulary — the validator does not special-case them (beyond the ops
+rules 14/15 ban from validator-read slots); they exist so two people writing the same studied design produce the
+same bytes and therefore the same CID.
+
+- **Bounded quantifier** `exists x in set: body` → `app('exists', sym('<var>'), <set Expr>, <body Expr>)` —
+  the binding symbol comes first. Closes § 6 item 3.
+- **Fact qualified by its signer** (`vote.commit by payee`, `lift-rules.md` A5) →
+  `app('by', sym('vote.commit'), <member Expr>)`, used inside `holds(...)`:
+  `holds(referee, vote.commit by payee)` → `app('holds', sym('referee'), app('by', sym('vote.commit'), sym('payee')))`.
+  Closes § 6 item 6's qualified-fact bullet.
+- **Fixed-role cardinality** `size(role)` → `app('size', sym('participant'))`. `card` stays for a member-set
+  **parameter**'s cardinality: `|voter|` → `app('card', param('voter'))`. Closes § 6 item 2's spelling question
+  (constraint-evaluability of a fixed role's size stays open there).
+- **Decided outcome** `decided(commit)` / `decided(void)` → `app('decided', sym('commit'))` /
+  `app('decided', sym('void'))` (the outcome is a `sym`, per the `decided` row in [§ 3 Conditions](#conditions-lift-rulesmd--conditions)).
+- **Chain completion** `complete(chain(link))` → `app('complete', app('chain', sym('link')))`; the slot member
+  `slot(i)` → `app('slot', sym('i'))` (a literal slot index is `app('slot', int(i))`).
+- **Arcs** `arc(a, b)` → `app('arc', sym('a'), sym('b'))`; `internal(e, arc)` →
+  `app('internal', sym('e'), sym('arc'))`.
+- **Two-role joint signer set** (the human-stall joint override's payer+payee signer) →
+  `app('set', sym('payer'), sym('payee'))`, used as a licence `by` and as the role argument of `all(...)`.
+  This is the least grounded convention here — `lift-rules.md` writes the joint signer only in prose — and
+  should be sanity-checked against the fixtures ticket's rendering of the human-stall design.

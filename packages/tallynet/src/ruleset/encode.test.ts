@@ -4,7 +4,7 @@ import { CID } from 'multiformats/cid'
 import { canonicalize } from './canonicalize.js'
 import { cidOf, decodeRuleSet, encodeRuleSet } from './encode.js'
 import { app, intLit, param, sym } from './expr.js'
-import type { RuleSet } from './model.js'
+import type { Licence, RuleSet } from './model.js'
 import { chipnetRuleSet, leadingCandidateRuleSet } from './examples.js'
 
 /**
@@ -158,5 +158,98 @@ describe('CID sensitivity — any semantic change renames the rule set', () => {
 		const rs = clone(chipnetRuleSet)
 		rs.deciders.order = ['commit', 'void']
 		expect(cidOf(rs)).not.toBe(CHIPNET_CID)
+	})
+})
+
+/**
+ * The ChipNet fixture extended with every key the vocabulary ticket added: map-form facts
+ * (`extends`, `names`), `conflicts`, a licence list (any-of), licence `key`/`human`, a licence
+ * `expects` carrying a clock predicate, a rank rule tagged `agreed`, and `ship`.
+ */
+function richRuleSet(): RuleSet {
+	const rs = clone(chipnetRuleSet)
+	rs.facts = [...rs.facts, 'seal', { 'link(i)': { extends: 'link(i-1)' } }, { 'secede(arc)': { names: 'member' } }]
+	rs.conflicts = [
+		['vote.void', 'vote.commit'],
+		['seal', 'secede(arc)'],
+	]
+	rs.licences = {
+		seal: [
+			{ by: sym('participant'), key: 'high', human: true },
+			{ by: app('slot', intLit(0)) },
+		],
+		'link(i)': { by: app('slot', sym('i')), expects: app('after', param('expiry')) },
+	}
+	rs.rank = [
+		{ if: app('all', sym('seal'), sym('participant')), then: 'value', agreed: true },
+		{ else: true, then: 'lift-outcome' },
+	]
+	rs.ship = app('all', sym('seal'), sym('participant'))
+	return rs
+}
+
+describe('new vocabulary — round trip and CID invariance', () => {
+	it('a rule set exercising every new key round-trips to identical bytes, CID and canonical model', () => {
+		const rs = richRuleSet()
+		const bytes = encodeRuleSet(rs)
+		const decoded = decodeRuleSet(bytes)
+		expect(toHex(encodeRuleSet(decoded))).toBe(toHex(bytes))
+		expect(cidOf(decoded)).toBe(cidOf(rs))
+		expect(decoded).toEqual(canonicalize(rs))
+	})
+
+	it('an empty conflicts list has the same CID as an absent one', () => {
+		const rs = clone(chipnetRuleSet)
+		rs.conflicts = []
+		expect(cidOf(rs)).toBe(CHIPNET_CID)
+	})
+
+	it("a licence written with its defaults (key: 'routine', human: false) names the same rule set", () => {
+		const lhs = richRuleSet()
+		const rhs = richRuleSet()
+		rhs.licences!['link(i)'] = { ...(rhs.licences!['link(i)'] as Licence), key: 'routine', human: false }
+		expect(cidOf(rhs)).toBe(cidOf(lhs))
+	})
+
+	it("a rank rule written with agreed: false names the same rule set as one without it", () => {
+		const lhs = richRuleSet()
+		const rhs = richRuleSet()
+		lhs.rank = [{ if: app('any', sym('refuse'), sym('participant')), then: 'none' }, ...lhs.rank]
+		rhs.rank = [{ if: app('any', sym('refuse'), sym('participant')), then: 'none', agreed: false }, ...rhs.rank]
+		expect(cidOf(rhs)).toBe(cidOf(lhs))
+	})
+
+	it('a one-licence list and a duplicated list both collapse to the bare licence (same CID)', () => {
+		const bare = richRuleSet()
+		const singleton = richRuleSet()
+		singleton.licences!['link(i)'] = [singleton.licences!['link(i)'] as Licence]
+		expect(cidOf(singleton)).toBe(cidOf(bare))
+		const duplicated = richRuleSet()
+		const licence = duplicated.licences!['link(i)'] as Licence
+		duplicated.licences!['link(i)'] = [licence, JSON.parse(JSON.stringify(licence)) as Licence]
+		expect(cidOf(duplicated)).toBe(cidOf(bare))
+	})
+
+	it('licence-list order never changes the CID (the list is a set)', () => {
+		const forward = richRuleSet()
+		const backward = richRuleSet()
+		backward.licences!.seal = [...(backward.licences!.seal as Licence[])].reverse()
+		expect(cidOf(backward)).toBe(cidOf(forward))
+	})
+
+	it('facts order (map entries included) and conflicts member/pair order never change the CID', () => {
+		const lhs = richRuleSet()
+		const rhs = richRuleSet()
+		rhs.facts = [...rhs.facts].reverse()
+		rhs.conflicts = [
+			['secede(arc)', 'seal'],
+			['vote.commit', 'vote.void'],
+		]
+		expect(cidOf(rhs)).toBe(cidOf(lhs))
+	})
+
+	it('the pinned fixture CIDs are untouched by the new vocabulary (no new key present, no drift)', () => {
+		expect(cidOf(chipnetRuleSet)).toBe(CHIPNET_CID)
+		expect(cidOf(leadingCandidateRuleSet)).toBe(LEADING_CID)
 	})
 })
