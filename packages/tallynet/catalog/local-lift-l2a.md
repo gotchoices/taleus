@@ -3,15 +3,15 @@ name: Local lift, payer confirmation (L2a)
 slug: local-lift-l2a
 status: explored
 base: local-lift-l1
+short-name: tr0:yb1w-6hdm
+cid: bafyreibdzgtdpq4p7rpun36bypiielxjyn5sdhl3llhdk2kcvlzmhq2fwq
 evidence: bounded
 profile:
   honest-short: "As L1, but the payee is made whole wherever the confirmation reaches"
   stays-locked: "a lost confirmation: the payee never ships"
   needs-person: "no"
   known-flaw: "can time a one-unit overlift; a lost confirmation strands the payee's goods"
-missing-terms:
-  - "receive(member) — the tally where a member receives value (inherited from the carried release, L1)"
-  - "a confirm fact (payer-signed) and the confirm→reassert chaining it licenses"
+missing-terms: []
 findings:
   - file: local-lift.md
     section: "13.48963 local lift — L2 (confirmation; L2a vs L2b): the payer's sign-off, safe-to-ship, and the clash priced both ways"
@@ -30,17 +30,17 @@ confirmation › release › unconfirmed commit.
 The point is to make the **payee whole**: wherever the payer's confirmation reaches, a release that would
 otherwise have cost the payee its payment is undone.
 
-## Missing terms
+## Expressible
 
-This design is **not yet expressible** in today's rule language:
-
-- **`receive(member)`** — inherited from the [carried release (L1)](local-lift-l1.md) it builds on.
-- **A `confirm` fact and the confirm→reassert chaining.** The payer signs a `confirm`, and a receiver's
-  `reassert` is licensed only by a *seen* confirmation on a ratified, released tally. Expressing that one
-  fact can only act when another specific fact is held — the chaining — is the piece this variant adds.
-
-Listed in [`../docs/lift-rules.md`](../docs/lift-rules.md) § Gaps found by the appendix (item 6). The design
-is written as the `L2a` block of [`../docs/lift-rules.md`](../docs/lift-rules.md) § Appendix A7.
+Short name **`tr0:yb1w-6hdm`** · CID `bafyreibdzgtdpq4p7rpun36bypiielxjyn5sdhl3llhdk2kcvlzmhq2fwq`.
+Expressible in today's draft language; the typed rule set is
+`localLiftL2aRuleSet` in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts). The terms this entry
+used to wait for landed with the vocabulary encoding: `receive(member)` (inherited from
+[L1](local-lift-l1.md)), the payer-signed `confirm` fact, and the confirm→reassert chaining — the
+`reassert(e)` licence requires the receiver to **hold** the confirmation (`holds(receiver(e), confirm)`)
+on a committed, released tally, and the rank puts the reassert above the release
+(confirmation › release › commit). The design is the `L2a` block of
+[`../docs/lift-rules.md`](../docs/lift-rules.md) § Appendix A7.
 
 ## The common base
 

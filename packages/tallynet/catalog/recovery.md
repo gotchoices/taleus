@@ -9,10 +9,7 @@ profile:
   stays-locked: "the same as commit wins"
   needs-person: "no"
   known-flaw: "the proof-strength choice is three different designs, not one knob: equiv-any repairs the most but lets one voter undo a sound lift; equiv-submajority can strand a half-run unwind; void-set leaves plain withheld-vote cheats un-repaired"
-missing-terms:
-  - "seat(member) — a member's hops from the payee, so 'the payer side of the offender x' is seat(giver) > seat(x)"
-  - "anchor(x) — the boundary a double voter x sets: seat(x) for a participant, seat(nominator(x)) for a referee"
-  - "nominator(member) — the member that proposed a referee (so a cheating referee's cost can be attributed to its nominator)"
+missing-terms: []
 findings:
   - file: recovery.md
     section: "13.488 recovery — the offender's position decides"
@@ -37,59 +34,28 @@ This is the layer that answers commit wins' residue: where commit wins leaves sh
 commit proof could not reach, recovery runs value back so that — once the wave completes — **no honest party is
 left short**.
 
-## Expressibility
-
-A design the draft language **cannot yet express**. It needs route and membership terms that do not exist in today's rule language, so
-it shows **no short name or CID** (the `—` in the index) and is not a pinned fixture. The terms, reported in
-[`../docs/lift-rules.md`](../docs/lift-rules.md) § A3 and gathered in § Gaps found by the appendix, item 6:
-
-- **`seat(member)`** — a member's hops from the payee, so "the payer side of the offender `x`" is
-  `seat(giver) > seat(x)`.
-- **`anchor(x)`** — the boundary a double voter `x` sets: `seat(x)` for a participant, `seat(nominator(x))` for
-  a referee.
-- **`nominator(member)`** — the member that proposed a referee, so a cheating referee's cost can be attributed
-  to the party that chose to trust it.
-
-## A3 is three rule sets, not one knob
+## A3 is three rule sets, not one knob — this entry is their umbrella
 
 The reversal needs a rule for **what evidence licenses it**, and the choice is **not** a single enum parameter:
 the three options give designs with **different safety classes**, so by the rule that a rule set's content hash
 must name one design ([`../docs/lift-rules.md`](../docs/lift-rules.md) § Gaps, item 5), recovery is **three
-distinct rule sets**. They are written below as three clearly-separated sub-entries; a reader choosing recovery
-is choosing one of them, not turning a dial. (When these are given fixtures, each is its own rule set with its
-own hash — never one hash covering all three.) The findings sweep all three and report; they do **not** pick
-one ([`../formal/findings/recovery.md`](../formal/findings/recovery.md) § 13.4883 proof strength).
+distinct rule sets**, each its own catalog entry with its own fixture and hash:
 
-### Variant: `equiv-any`
-
-Any **one** double vote — by a participant or by a nominated referee — enables the reversal. This **maximises
-repair**: the licence is monotone (once the wave starts it always finishes) and one proof repairs everything on
-the payer side. Its cost is a **sound-undo licence**: a late double vote can license a reversal even of a lift
-whose commit quorum stood on honest votes alone. That is *self-punishing* when the offender is a **participant**
-(the unwind re-lands the amount on the cheater), but **honest-nominator-punishing** when it is a **referee** —
-the party that nominated the cheating referee eats the amount of an otherwise-sound lift. `equiv-any` with
-exclusive vote counts is the only combination in which every checked attack lands its bill on the cheat —
-except the referee, whose bill the anchoring rule hands to its nominator under every variant.
-
-### Variant: `equiv-submajority`
-
-The double vote licenses a reversal only if it was **pivotal in the attacher's own view** (removing it would
-undo the holder's commit count). This **blocks the sound-undo exactly** — a view that holds an honest-only
-commit quorum carries no licence, by a closed-form argument. But the licence is **view-local and
-non-monotone**: a late honest commit vote can retract everyone's licence mid-wave and **strand a half-run
-unwind** — some tallies reversed, others not, nobody holding the proof — a new stall shape recovery otherwise
-does not have.
-
-### Variant: `void-set`
-
-The reversal needs a positioned double voter (the boundary) **plus** a deciding count of void votes (the
-licence) — and the licence alone, with no positioned equivocator, reverses nothing. This is **monotone** and
-**blocks the sound-undo at exclusive counts** (closed-form). But it is the **weakest repair**: it licenses
-nothing without both a positioned equivocator and a deciding void count, so the plain withheld-vote cheats —
-where no honest void quorum ever forms — go **un-repaired** under it.
+- **[Recovery, equiv-any](recovery-equiv-any.md)** — any one double vote licenses the reversal: maximal
+  repair, monotone; its cost is the sound-undo licence.
+- **[Recovery, equiv-submajority](recovery-equiv-submajority.md)** — the double vote licenses a reversal only
+  if it was pivotal in the attacher's own view: blocks the sound-undo exactly; view-local and non-monotone,
+  so it can strand a half-run unwind.
+- **[Recovery, void-set](recovery-void-set.md)** — the positioned double voter plus a deciding void count:
+  monotone and sound-undo-safe at exclusive counts; the weakest repair.
 
 **No variant dominates.** Each fixes one hazard and pays for it somewhere else; the catalog records the three
-and leaves the choice to the developer.
+and leaves the choice to the developer. The findings sweep all three and report; they do **not** pick one
+([`../formal/findings/recovery.md`](../formal/findings/recovery.md) § 13.4883 proof strength).
+
+This umbrella entry carries **no CID or short name of its own** — a hash names one design, and "recovery" is
+three. The route and membership terms the family used to wait for (`seat(member)`, `anchor(x)`,
+`nominator(member)`) landed with the vocabulary encoding; each variant file points at its fixture.
 
 ## What was measured
 

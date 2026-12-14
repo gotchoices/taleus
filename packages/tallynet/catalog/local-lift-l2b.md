@@ -3,15 +3,15 @@ name: Local lift, confirm as information (L2b)
 slug: local-lift-l2b
 status: explored
 base: local-lift-l1
+short-name: tr0:2dn7-810z
+cid: bafyreicow43ijpcs3yxcvjzuzt4vqmhz5ac4nnw2bd5a4txeaijwu5aed4
 evidence: bounded
 profile:
   honest-short: "As L1; the confirmation carries no weight in the outcome"
   stays-locked: "a carried unwind runs to the payee even after it has shipped"
   needs-person: "no"
   known-flaw: "the release still wins, so a late unwind can strand a payee that already shipped"
-missing-terms:
-  - "receive(member) — the tally where a member receives value (inherited from the carried release, L1)"
-  - "a confirm fact (payer-signed), carried as information only (it licenses no reassert)"
+missing-terms: []
 findings:
   - file: local-lift.md
     section: "13.48963 local lift — L2 (confirmation; L2a vs L2b): the payer's sign-off, safe-to-ship, and the clash priced both ways"
@@ -25,17 +25,16 @@ There is no re-assertion; the confirmation changes no value. L2a and L2b are stu
 to price the one clash — a confirmation meeting a release — so the tradeoff between them can be read off
 directly.
 
-## Missing terms
+## Expressible
 
-This design is **not yet expressible** in today's rule language:
-
-- **`receive(member)`** — inherited from the [carried release (L1)](local-lift-l1.md) it builds on.
-- **A `confirm` fact, carried as information only.** Unlike [L2a](local-lift-l2a.md), the confirm licenses no
-  reassert; it is a signed fact the record carries but the ranking ignores.
-
-Listed in [`../docs/lift-rules.md`](../docs/lift-rules.md) § Gaps found by the appendix (item 6). The design
-is written as the `L2b` block of [`../docs/lift-rules.md`](../docs/lift-rules.md) § Appendix A7 ("confirm is
-information only; no reassert licence, L0/L1 rank unchanged").
+Short name **`tr0:2dn7-810z`** · CID `bafyreicow43ijpcs3yxcvjzuzt4vqmhz5ac4nnw2bd5a4txeaijwu5aed4`.
+Expressible in today's draft language; the typed rule set is
+`localLiftL2bRuleSet` in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts). The terms this entry
+used to wait for landed with the vocabulary encoding: `receive(member)` (inherited from
+[L1](local-lift-l1.md)) and the payer-signed `confirm` fact, here carried as **information only** — the
+licence is the same as [L2a](local-lift-l2a.md)'s but no rank rule reads it, and there is no reassert;
+L1's ranking is unchanged, so the release wins. The design is the `L2b` block of
+[`../docs/lift-rules.md`](../docs/lift-rules.md) § Appendix A7.
 
 ## The common base
 

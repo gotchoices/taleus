@@ -2,15 +2,15 @@
 name: Silence
 slug: silence
 status: explored
+short-name: tr0:wr4q-8jq4
+cid: bafyreig5fktozr7rb52xw7gszvqsxnjmmvqugjgw3e3sf3vwkdtas5ck4q
 evidence: bounded
 profile:
   honest-short: "One silence heals; two silences can short the honest party between them, for good"
   stays-locked: "a timed-out lift is never known to be finished"
   needs-person: "no"
   known-flaw: "two silences short the party between them permanently; credit can overlift by one unit unless capped"
-missing-terms:
-  - "either(e) — either partner of a tally (today's language names only the giver or the receiver)"
-  - "a per-party overlift cap (gap 3): cross-tally/cross-lift credit state a lift rule set can only declare, e.g. requires: [capacity.cap]"
+missing-terms: []
 findings:
   - file: silence.md
     section: "13.48951 silence — timeout-and-recover: convergence and progress"
@@ -34,20 +34,20 @@ commit always un-does a premature timeout.
 A timeout is signed by the **giver alone**, so it is only ever provisional — the agreed commit overrides it.
 That is deliberate: a unilateral timeout must never be able to cancel a lift the others still intend.
 
-## Missing terms
+## Expressible
 
-This design is **not yet expressible** in today's rule language. Its two gaps:
+Short name **`tr0:wr4q-8jq4`** · CID `bafyreig5fktozr7rb52xw7gszvqsxnjmmvqugjgw3e3sf3vwkdtas5ck4q`.
+Expressible in today's draft language; the typed rule set is
+`silenceRuleSet` in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts). Its two former gaps:
 
-- **`either(e)`** — the reassert may be signed by **either** partner of the tally, but the language can
-  currently name only the `giver` or the `receiver` of a tally, not "either one".
-- **A per-party overlift cap (gap 3).** The one-unit overlift below is bounded by a party's credit limit,
-  which is **state that spans tallies and lifts** — it lives in the tally's trading variables and the node's
-  policy, not in any single lift's rule set. A rule set can only **declare** that it relies on such a cap
-  (for example `requires: [capacity.cap]`); it cannot enforce one itself.
+- **`either(e)`** cleared — "either partner of a tally" **is** `partners(e)` (the vocabulary's
+  partner-role term), so the reassert licence is simply `by: partners(e)`.
+- **The per-party overlift cap (gap 3) is declared, not encoded.** The cap is state that spans tallies
+  and lifts (trading variables / node policy), so the rule set can only declare it relies on one:
+  `requires: ['payee-decides', 'capacity.cap']`. The one-unit overlift below is bounded only where the
+  implementation honours that declaration.
 
-Both are listed in [`../docs/lift-rules.md`](../docs/lift-rules.md) § Gaps found by the appendix (item 6 for
-`either(e)`, item 3 for the cap). The design is written in
-[`../docs/lift-rules.md`](../docs/lift-rules.md) § Appendix A6.
+The design is written in [`../docs/lift-rules.md`](../docs/lift-rules.md) § Appendix A6.
 
 ## The common base
 

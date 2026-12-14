@@ -12,6 +12,9 @@ import {
 	localLiftL0RuleSet,
 	localLiftL0SeekFirstRuleSet,
 	payeeDecidesRuleSet,
+	recoveryEquivAnyRuleSet,
+	recoveryEquivSubmajorityRuleSet,
+	recoveryVoidSetRuleSet,
 	repairableReleaseRuleSet,
 	voidWinsRuleSet,
 } from './catalog.js'
@@ -42,9 +45,11 @@ const PINS: Record<string, { cid: string; short: string }> = {
 		cid: 'bafyreif4sj6njfztwg2cpcqrs4ig7mrlsnfhgqd7hbgaddkd6zgsyhvb4i',
 		short: 'tr0:9mp1-x8f2',
 	},
+	// Repinned this ticket: shortlist A gained its measured unwind (reverse fact + licence + rank
+	// rule), so the bytes — and hence the name — changed on purpose.
 	'payee-decides': {
-		cid: 'bafyreidm3mwbzkilu2zkcut34yqagenfoncddr2asvxspauj3g3fjwnnzi',
-		short: 'tr0:psad-kbea',
+		cid: 'bafyreidscrm4fydkkdkcm54viqqupjt2gx2taallo3p5mgoiwrtdnvsvdy',
+		short: 'tr0:crvd-cn8y',
 	},
 	'local-lift-l0': {
 		cid: 'bafyreicykcp3esh24faazug7fpyw57acyvq6ep4cve5d5nozigvwmsjux4',
@@ -57,6 +62,78 @@ const PINS: Record<string, { cid: string; short: string }> = {
 	'repairable-release': {
 		cid: 'bafyreieew532wj3gmqrd62erajtsc3jt2wmatn4nav5nk3rgi5fiqjaujm',
 		short: 'tr0:9a42-852b',
+	},
+	'local-lift-l1': {
+		cid: 'bafyreigof4gkffbtnqyipcgfn6q2kgwflqmt6db3cq2gsb4w4inefm3gdq',
+		short: 'tr0:391b-6sgw',
+	},
+	'local-lift-l2a': {
+		cid: 'bafyreibdzgtdpq4p7rpun36bypiielxjyn5sdhl3llhdk2kcvlzmhq2fwq',
+		short: 'tr0:yb1w-6hdm',
+	},
+	'local-lift-l2b': {
+		cid: 'bafyreicow43ijpcs3yxcvjzuzt4vqmhz5ac4nnw2bd5a4txeaijwu5aed4',
+		short: 'tr0:2dn7-810z',
+	},
+	'partition-unwind': {
+		cid: 'bafyreicbyflnzyegiwnan3ea7lm65x3zo5djaz4gz3rhni4gvzu7ylut7e',
+		short: 'tr0:d7y2-x4zs',
+	},
+	'two-way-unwind': {
+		cid: 'bafyreidulmhhu5qbjqqleml2pa3ivngxmzd6aomgmxqsgd65pq3oq6yhce',
+		short: 'tr0:6vm7-p1rh',
+	},
+	'payer-release-request': {
+		cid: 'bafyreigfwsfiwoj75wr5csxc2dp6dtpzcroaup4dopbpmrkph52jmuk46m',
+		short: 'tr0:ejb5-2q7k',
+	},
+	'two-signed-reversal': {
+		cid: 'bafyreiegnez7edmpbfgz6o7av3zluiajzutxlvzyl7p3r6xjpuijzl7whi',
+		short: 'tr0:22ea-zxht',
+	},
+	silence: {
+		cid: 'bafyreig5fktozr7rb52xw7gszvqsxnjmmvqugjgw3e3sf3vwkdtas5ck4q',
+		short: 'tr0:wr4q-8jq4',
+	},
+	'recovery-equiv-any': {
+		cid: 'bafyreigw2st7vw5qavbi4caayg6dvke7vvzbjz2vgqamjbjvfdemoml27y',
+		short: 'tr0:s33k-2yqy',
+	},
+	'recovery-equiv-submajority': {
+		cid: 'bafyreidzttmjex6rilnw4ilcjzjywd2trdukx5zwoogisl7734gfegmcdm',
+		short: 'tr0:1h91-k0gv',
+	},
+	'recovery-void-set': {
+		cid: 'bafyreifi5oxtelkeqdwmn5626pfbinoogqmhbd3cfuila6vcxkt2zexvwe',
+		short: 'tr0:myp9-5xdh',
+	},
+	'payee-timekeeper-referee': {
+		cid: 'bafyreicclpqn2cgmfmaju5sqxtqvhf6mnr6onhlprnlefwowlepmjfldye',
+		short: 'tr0:3v29-ary1',
+	},
+	'seal-with-release': {
+		cid: 'bafyreihney6oh6dbi7u7bjs3rjk6nuejgxqypwzzswpeexzvp3ivjrckem',
+		short: 'tr0:t5ac-8jh3',
+	},
+	'escalation-ladder': {
+		cid: 'bafyreicu47ivjl7tez64nzsi3jfzx3vt7ewbcwfxgtxpa2eblj3c5grd5y',
+		short: 'tr0:erq9-m8ze',
+	},
+	'closed-step': {
+		cid: 'bafyreibce4hzm6ajufnstxg7v4lvkdnmrhoe7vxskmov62x7zdcq52io7a',
+		short: 'tr0:rm7e-j3qr',
+	},
+	'sequential-signing': {
+		cid: 'bafyreiawnlkcszywvhal6uq54jfzc2hoh4wacjiw4uu7ytgyotoovdxvb4',
+		short: 'tr0:vkn8-xx8f',
+	},
+	secession: {
+		cid: 'bafyreiesx3efkhna235vdetxwbc54imu2es67ll5xk4z3njnpjnjdjzdou',
+		short: 'tr0:ba8t-e8vn',
+	},
+	'human-stall': {
+		cid: 'bafyreiaghlh6a6kavhsjhwp6rikkqbwa3x7ecf3ndorvhz7wnkq4ihvgzu',
+		short: 'tr0:m721-x9pd',
 	},
 }
 
@@ -106,6 +183,11 @@ describe('catalog fixtures — pinned names', () => {
 
 	it('the repair ranking renames the leading mix', () => {
 		expect(cidOf(repairableReleaseRuleSet)).not.toBe(cidOf(leadingCandidateRuleSet))
+	})
+
+	it('the reverse-licence proof strength alone separates the recovery trio', () => {
+		const cids = [recoveryEquivAnyRuleSet, recoveryEquivSubmajorityRuleSet, recoveryVoidSetRuleSet].map(cidOf)
+		expect(new Set(cids).size).toBe(3)
 	})
 })
 

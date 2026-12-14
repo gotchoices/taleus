@@ -3,19 +3,15 @@ name: Escalation ladder
 slug: escalation-ladder
 status: shortlist
 base: payee-decides
+short-name: tr0:erq9-m8ze
+cid: bafyreicu47ivjl7tez64nzsi3jfzx3vt7ewbcwfxgtxpa2eblj3c5grd5y
 evidence: bounded
 profile:
   honest-short: "No at any rest for anyone who did not sign a void; the one short is the secession boundary — the two partners of a bilaterally voided tally, ±1 and opposite, both signers of that void"
   stays-locked: "one unit per unsealed tally at its giver until a rung fires; forever if the dark-or-refusing count exceeds N − VoidNeed, or until someone acts"
   needs-person: "attention, not permission: any one participant convenes, then any strict majority of live participants decides; a court only for a tally whose own partner is dark or refusing"
   known-flaw: "a stolen high key can block the victim's own seal forever and, via a forged bilateral-void half, impose the one-unit short on the theft victim (argued; witness kept out-of-band)"
-missing-terms:
-  - "Key classes in licences — a licence names the key level (high) its fact must be signed under"
-  - "Stronger keys bound into the lift — each participant names its high public key in its promise"
-  - "Declared conflicting pairs — a seal and a void vote by the same signer must count as equivocation"
-  - "A participant-count term — VoidNeed, a fixed strict majority over participants (2 × VoidNeed > count(participant))"
-  - "A human-action marker on licences — which steps an app offers a person"
-  - "A shared ranking tag — agreed finality (a decided void) versus a later double-signature proof"
+missing-terms: []
 findings:
   - file: escalation-ladder.md
     section: "The ladder measured (13.681)"
@@ -49,29 +45,26 @@ This is the shortlist's **candidate B**, built in two stages on top of simpler d
 So **B is A plus the seal plus the human rungs.** Read A and B as two points on one build, simplest first, not
 as rival designs.
 
-## Expressibility
+## Expressible
 
-A design the draft language **cannot yet express** — it needs language terms that do not exist yet, so it shows **no short name or CID**
-(the "—" in the index) and is not a pinned fixture. The terms, reported in
-[`../formal/findings/escalation-ladder.md`](../formal/findings/escalation-ladder.md) § Vocabulary gaps and
-gathered in [`../docs/lift-rules.md`](../docs/lift-rules.md) § Gaps found by the appendix, item 6:
+Short name **`tr0:erq9-m8ze`** · CID `bafyreicu47ivjl7tez64nzsi3jfzx3vt7ewbcwfxgtxpa2eblj3c5grd5y`.
+Expressible in today's draft language; the typed rule set is
+`escalationLadderRuleSet` in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts) — a verbatim
+transcription of the `seal-ladder` example in [`../docs/lift-rules.md`](../docs/lift-rules.md)
+§ Examples. The terms this entry used to wait for all landed with the vocabulary encoding:
 
-- **Key classes in licences** — a licence names the key level (a stronger "high" key) its fact must carry;
-  today's licence has only `by`.
-- **Stronger keys bound into the lift** — to check a remote participant's high-key signature, each participant
-  names its high public key in its `promise`.
-- **Declared conflicting pairs** — a seal and a void vote by the same signer must count as equivocation; a rule
-  set declares which fact pairs conflict.
-- **A participant-count term** — **`VoidNeed`**, a fixed strict-majority count over the lift's participants,
-  with the constraint `2 × VoidNeed > count(participant)`; it needs the count as a term and the domain pinned to
-  participants only (off-role signatures must not count).
-- **A human-action marker on licences** — which licences an app should offer a person, separate from the key
-  class (not every human step needs the stronger key).
-- **A shared ranking tag** — agreed finality (a decided void) versus a later double-signature proof: one tag,
-  not a per-design switch.
+- **Key classes**: the rung licences carry `key: high`.
+- **Stronger keys bound into the lift**: the `key` field's contract (the high public key rides the
+  `promise`) is part of the vocabulary, not a per-design term.
+- **Declared conflicting pairs**: `conflicts: [[seal, abandon], [seal, abandon(e)]]`.
+- **The participant-count term**: the `abandonNeed` parameter (the doc's `VoidNeed`) with constraints
+  `2 × abandonNeed > size(participant)` and `abandonNeed <= size(participant)`.
+- **The human-action marker**: the rung licences carry `human: true`.
+- **The shared ranking tag**: the rank's `agreed: true` marker on its three agreed-finality rules.
 
-The ladder also inherits the seal's **all-participants quorum** and adds **high-key multi-signed facts** (the
-void and bilateral-void halves) and a **cross-lift reference** from the void licences to the roll call.
+The seal's all-participants quorum is `all(seal, participant)` (also the `ship` gate); the void and
+bilateral-void "halves" are each participant's own signed `abandon` / `abandon(e)` facts, counted by the
+rank.
 
 ## The common base
 

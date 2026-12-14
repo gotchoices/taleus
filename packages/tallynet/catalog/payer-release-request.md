@@ -3,14 +3,15 @@ name: Payer-signed release request
 slug: payer-release-request
 status: unexplored
 base: partition-unwind
+short-name: tr0:ejb5-2q7k
+cid: bafyreigfwsfiwoj75wr5csxc2dp6dtpzcroaup4dopbpmrkph52jmuk46m
 evidence: argued
 profile:
   honest-short: "not modelled"
   stays-locked: "not modelled"
   needs-person: "not modelled"
   known-flaw: "not modelled (argued): gating every release on the payer's signature means a silent payer leaves every relay locked past its deadline, with nothing attributable (the stall returns)"
-missing-terms:
-  - "A payer-signed release-request fact (lift-scoped), referenced from each release(e) licence"
+missing-terms: []
 findings:
   - file: partition-unwind.md
     section: "The two expensive variants — argued, not built"
@@ -23,6 +24,13 @@ honours a release **only when backed by a `release-request` fact signed by the p
 the payer's give. This generalises the 3-party geometry that made the complete searches hold — "the payer's give
 is the only releasable tally, so every chain starts at the bottom" — to any route length, which would close both
 the 4+ mid-route hole and the ship-gate break by construction.
+
+**Expressible.** Short name **`tr0:ejb5-2q7k`** · CID
+`bafyreigfwsfiwoj75wr5csxc2dp6dtpzcroaup4dopbpmrkph52jmuk46m`. The typed rule set is
+`payerReleaseRequestRuleSet` in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts) — the
+payer-signed, lift-scoped `release-request` fact landed with the vocabulary encoding, and every
+`release(e)` licence now also requires it to be present. A fixture is a *name*, not a profile: the
+design stays **unexplored** and the profile above stays "not modelled".
 
 **What studying it would need.** The argued cost: a relay can **no longer shed its exposure on its own clock** —
 a silent payer leaves every relay locked past its deadline, with nothing attributable (a dark payer and a

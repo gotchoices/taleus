@@ -3,15 +3,15 @@ name: Payee + timekeeper referee
 slug: payee-timekeeper-referee
 status: explored
 base: payee-decides
+short-name: tr0:3v29-ary1
+cid: bafyreicclpqn2cgmfmaju5sqxtqvhf6mnr6onhlprnlefwowlepmjfldye
 evidence: bounded
 profile:
   honest-short: "Only the payee, by design; a referee + payee coalition could take one unit, closed by the fix"
   stays-locked: "less than payee decides: an 'expired' ends a hung lift; a silent referee falls back to payee decides"
   needs-person: "no"
   known-flaw: "a referee + payee coalition's frozen-wave theft (found, since fixed)"
-missing-terms:
-  - "nominator(member) — the member who proposed a referee (the design's double-signature recovery reverses against it)"
-  - "seat(member) and anchor(x) — the route distance that recovery boundary rides on"
+missing-terms: []
 findings:
   - file: payee-decides.md
     section: "13.4891 payee decides + referee timekeeper — the referee can end a hanging lift, never decide one"
@@ -40,20 +40,18 @@ This fixes payee decides' worst problem — a silent payee that leaves everyone 
 referee's **expired** ends a hung lift. If the referee itself goes silent, the design falls back exactly to
 payee decides: no receipt and no expired, so nothing the referee would have added happens.
 
-## Missing terms
+## Expressible
 
-This design is **not yet expressible** in today's rule language. Its recovery step — when a referee is caught
-signing **both** a receipt and an expired (a provable double signature), the lift reverses against the party
-that **nominated** that referee — needs terms the language does not have:
-
-- **`nominator(member)`** — the member that proposed a referee, so the cost of a bad referee can be charged
-  to whoever vouched for it.
-- **`seat(member)`** and **`anchor(x)`** — a member's distance along the route, which fixes where that
-  reversal stops.
-
-These are listed with the other outstanding terms in
-[`../docs/lift-rules.md`](../docs/lift-rules.md) § Gaps found by the appendix (item 6). The design itself is
-written in [`../docs/lift-rules.md`](../docs/lift-rules.md) § Appendix A5.
+Short name **`tr0:3v29-ary1`** · CID `bafyreicclpqn2cgmfmaju5sqxtqvhf6mnr6onhlprnlefwowlepmjfldye`.
+Expressible in today's draft language; the typed rule set is
+`payeeTimekeeperRefereeRuleSet` in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts). The terms
+this entry used to wait for — `nominator(member)`, `seat(member)`, `anchor(x)` — landed with the
+vocabulary encoding, so the double-signature recovery against the referee's nominator is now a rank
+rule (a caught receipt-and-expired pair reverses the tallies payer-ward of the nominator's seat). The
+fixture encodes the **order-free form** (§ 13.61): the reversal licence keys on `expired` alone, never
+testing a receipt's absence — the measured, theft-closing shape. Note the charge-back's *effect* on the
+nominator is encoded but was never modelled (see Open questions). The design is written in
+[`../docs/lift-rules.md`](../docs/lift-rules.md) § Appendix A5.
 
 ## The common base
 
@@ -98,9 +96,8 @@ it is stated here exactly as the findings state it and is not strengthened.
 
 ## Open questions
 
-- What the double-signature recovery step does to the referee's **nominator** is the design's open piece;
-  it is the reason this design is not yet expressible (it needs `nominator(member)` above). § 13.61 confirms the
-  order-free reversal behaves, but the charge-back to whoever vouched for a bad referee is not yet
-  expressed.
+- What the double-signature recovery step does to the referee's **nominator** is the design's open piece.
+  The charge-back is now *expressed* (the fixture's first rank rule), but its effect was never modelled —
+  § 13.61 confirms the order-free reversal behaves; the nominator charge-back's consequences are unmeasured.
 - Whether to adopt the order-free form (closes the theft by construction) or the explicit `FinishFrozenWave`
   patch is a design choice the findings report but do not make.

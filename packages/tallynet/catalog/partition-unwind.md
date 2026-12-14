@@ -3,15 +3,15 @@ name: Partition unwind
 slug: partition-unwind
 status: explored
 base: release-as-written
+short-name: tr0:d7y2-x4zs
+cid: bafyreicbyflnzyegiwnan3ea7lm65x3zo5djaz4gz3rhni4gvzu7ylut7e
 evidence: simulation
 profile:
   honest-short: "At 3 parties no — a failed sale, every giver made whole (complete); at 4+ the payer pays for a failed sale, paid −1 while its neighbour keeps +1"
   stays-locked: "until the reversal wave finishes; a lost confirmation strands the payee's goods"
   needs-person: "the 4+ failed sale (out-of-band refund); the 4+ ship loss; a lost confirmation"
   known-flaw: "at 4+ a mid-route release leaves the payer paying for a dead sale, and the payer's confirmation is not a safe ship signal"
-missing-terms:
-  - "A neighbour's tally state — state(prev(e)), reading whether the tally one step toward the payer is released or reversed"
-  - "A confirm fact — the payer's information-only ship signal, whose licence reads the payer's own give state"
+missing-terms: []
 findings:
   - file: partition-unwind.md
     section: "The partition unwind: a release-triggered reversal under the final ranking (13.64)"
@@ -30,17 +30,17 @@ costs a **failed sale**, never a lost unit. The payee **ships on the payer's `co
 the payer's own give committed cleanly — which the payee's app reads before releasing goods (a **node policy**,
 not a rank rule).
 
-## Expressibility
+## Expressible
 
-A design the draft language **cannot yet express** — it needs language terms that do not exist yet, so it shows **no short name or CID**
-(the "—" in the index) and is not a pinned fixture. The terms, reported in
-[`../formal/findings/partition-unwind.md`](../formal/findings/partition-unwind.md) § Missing vocabulary and
-gathered in [`../docs/lift-rules.md`](../docs/lift-rules.md) § Gaps found by the appendix, item 6:
-
-- **A neighbour's tally state** — `state(prev(e))`, reading whether the tally one step toward the payer is
-  released or reversed; a tally-state term over the shared record (the base `prev(e)` is already listed).
-- **A `confirm` fact** — the payer's information-only ship signal, whose licence reads the payer's own give
-  state (`state(give(payer)) = committed`, and no release on it).
+Short name **`tr0:d7y2-x4zs`** · CID `bafyreicbyflnzyegiwnan3ea7lm65x3zo5djaz4gz3rhni4gvzu7ylut7e`.
+Expressible in today's draft language; the typed rule set is
+`partitionUnwindRuleSet` in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts). The terms this
+entry used to wait for landed with the vocabulary encoding: the neighbour's tally state —
+`reverse(e)` requires `state(prev(e))` to be released or reversed — and the payer's information-only
+`confirm` fact (licensed by the payer's own give being committed; no rank rule reads it). Because the
+reversal is licensed by a neighbour's state rather than by a double signature, the base's
+`recovery.double-sign` requires-tag is replaced with `unwind.neighbour-state` — a construction choice,
+not in the source.
 
 ## The common base
 

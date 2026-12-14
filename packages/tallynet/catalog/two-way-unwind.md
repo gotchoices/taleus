@@ -3,14 +3,15 @@ name: Two-way unwind
 slug: two-way-unwind
 status: unexplored
 base: partition-unwind
+short-name: tr0:6vm7-p1rh
+cid: bafyreidulmhhu5qbjqqleml2pa3ivngxmzd6aomgmxqsgd65pq3oq6yhce
 evidence: argued
 profile:
   honest-short: "not modelled"
   stays-locked: "not modelled"
   needs-person: "not modelled"
   known-flaw: "not modelled — the cost to measure is the payer side losing finality at the release"
-missing-terms:
-  - "A neighbour's tally state toward the payee — state(next(e)), the payer-ward mirror of partition-unwind's state(prev(e))"
+missing-terms: []
 findings:
   - file: partition-unwind.md
     section: "The partition unwind: a release-triggered reversal under the final ranking (13.64)"
@@ -25,6 +26,13 @@ wave only toward the payee, which leaves the **4+ mid-route hole**: a relay rele
 is already committed, so the payer pays for a dead sale. A **two-way unwind** would run the wave toward the
 **payer as well**, licensed by the tally one step toward the *payee* being released or reversed
 (`state(next(e)) ∈ {released, reversed}`), refunding the payer.
+
+**Expressible.** Short name **`tr0:6vm7-p1rh`** · CID
+`bafyreidulmhhu5qbjqqleml2pa3ivngxmzd6aomgmxqsgd65pq3oq6yhce`. The typed rule set is
+`twoWayUnwindRuleSet` in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts) — the payer-ward
+mirror `state(next(e))` landed with the vocabulary encoding, so the `reverse(e)` licence simply gains
+the two `next(e)` disjuncts. A fixture is a *name*, not a profile: the design stays **unexplored** and
+the profile above stays "not modelled".
 
 **What studying it would need.** All-or-none at 4–5 parties with the two-way wave; who is short in transit and
 whether one own signature cures it; the cost — the payer side would **no longer be final at the release**, so

@@ -2,16 +2,15 @@
 name: Secession
 slug: secession
 status: explored
+short-name: tr0:ba8t-e8vn
+cid: bafyreiesx3efkhna235vdetxwbc54imu2es67ll5xk4z3njnpjnjdjzdou
 evidence: bounded
 profile:
   honest-short: "Only the stuck party's two direct partners carry the boundary imbalance, ±1 and opposite, owed between them (bounded, N=5); no remote party is ever worse off"
   stays-locked: "the seceded arc's internal tallies move no value; a secession any one member blocks is simply not taken — no worse than before"
   needs-person: "no — the arc acts for itself; but nothing bars seceding from a merely-slow lift"
   known-flaw: "'stuck past my limit' is each signer's own clock, so a whim secession (leaving a lift that was only slow) costs the same ±1 and no validator can tell stuck from slow"
-missing-terms:
-  - "Arcs — arc(a, b), a contiguous route segment, and internal(e, arc), a tally whose both endpoints are arc members"
-  - "A names-stuck-party reference carried on the secede fact (it names, it proves nothing)"
-  - "A cross-lift reference — a healing lift naming the lift it heals (the healing-lift alternative only)"
+missing-terms: []
 findings:
   - file: untested-ideas.md
     section: "Model D: secession of an innocent arc"
@@ -33,20 +32,25 @@ pair to a contiguous group; the agreement binds only the arc.
 Any single-decider design in this catalog can carry it: it adds a way for a reachable, willing stretch of the
 route to walk away from a lift the deadbeat has frozen, without touching how the lift itself votes or ranks.
 
-## Expressibility
+## Expressible
 
-An add-on the draft language **cannot yet express** — it needs language terms that do not exist yet, so it shows **no short name or CID**
-(the "—" in the index) and is not a pinned fixture. The terms, reported in
-[`../formal/findings/untested-ideas.md`](../formal/findings/untested-ideas.md) Model D and gathered in
-[`../docs/lift-rules.md`](../docs/lift-rules.md) § Gaps found by the appendix, item 6:
+Short name **`tr0:ba8t-e8vn`** · CID `bafyreiesx3efkhna235vdetxwbc54imu2es67ll5xk4z3njnpjnjdjzdou`.
+Expressible in today's draft language — **the void (supersession) branch only**; the typed rule set is
+`secessionRuleSet` in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts). The terms this entry
+used to wait for:
 
-- **Arcs** — `arc(a, b)`, a contiguous route segment in route order (contiguity and route order are what a
-  validator must pin), and `internal(e, arc)`, a tally whose both endpoints are arc members. The model confirmed
-  these two are **needed and sufficient**.
-- **A `names-stuck-party` reference** carried on the secede fact — cheap and attributable, but it only **names**
-  the stuck party; it proves nothing about whether that party is dead or slow.
-- **A cross-lift reference** — for the **healing-lift alternative** only: a lift that names the lift it heals (and
-  its winner and loser). Confirmed needed; the healing lift's own execution was **not modelled**.
+- **Arcs** landed with the vocabulary encoding: the licence is `secede(arc): { by: arc(a, b) }`, and the
+  rank rule keys on `and(all(secede(arc), arc), internal(e, arc))` — the whole arc signed and the tally
+  is internal, taking it to none.
+- **The names-stuck-party reference** is the fact's map-form declaration `{ "secede(arc)": { names:
+  "member" } }` — attributable information only; no condition reads it.
+- **The cross-lift reference** (the healing-lift alternative) is **still missing** — it is a *lift-record*
+  field, not a rule-set term, and stays [cross-lift heal](cross-lift-heal.md)'s concern. This fixture
+  encodes only the supersession branch.
+
+One deliberate omission: the appendix's `expects: "the lift is stuck past my limit"` is signer-judgement
+prose with no encodable content, so it is not carried — which states, rather than hides, the whim-secession
+flaw below. The fixture is standalone on the bare single-decider base (it declares no `base:`).
 
 ## The common base
 

@@ -2,14 +2,15 @@
 name: Closed step
 slug: closed-step
 status: explored
+short-name: tr0:rm7e-j3qr
+cid: bafyreibce4hzm6ajufnstxg7v4lvkdnmrhoe7vxskmov62x7zdcq52io7a
 evidence: complete
 profile:
   honest-short: "No value layer modelled; adds a permanent honest split if an agreed closure is ranked above a later fraud proof"
   stays-locked: "the void's finality — until every participant has signed 'closed'"
   needs-person: "no"
   known-flaw: "any one participant keeps the void open forever by not signing (closure needs everyone online); and if closure outranks a double-signature proof, honest parties can split for good"
-missing-terms:
-  - "A shared ranking tag — one marker for agreed finality (a full 'closed' set) versus a later double-signature fraud proof, shared across the finality designs (closure, secession, human override) rather than written per design"
+missing-terms: []
 findings:
   - file: untested-ideas.md
     section: 'Model C: an optional "closed" step'
@@ -24,15 +25,17 @@ closed"**, and a **full set** of closed signatures makes the void **final** — 
 void is otherwise provisional (a later commit proof would re-lock it). It is **finality by agreement**: the
 multi-party form of the two-partner timeout.
 
-## Expressibility
+## Expressible
 
-A design the draft language **cannot yet express**. The `closed` signature itself needs nothing new (it is an ordinary signed fact), but
-the design turns on the **open ranking question** below, and answering it needs **one shared ranking tag** —
-a single marker for *agreed finality* (a full closed set) versus a later *double-signature fraud proof* — meant
-to be shared across the finality designs ([closure](closed-step.md), [secession](secession.md), the human
-override) rather than written separately into each. That tag does not exist in today's language, so this entry
-shows **no short name or CID** (the `—` in the index). (Reported in
-[`../docs/lift-rules.md`](../docs/lift-rules.md) § A10 and gathered in § Gaps found by the appendix, item 6.)
+Short name **`tr0:rm7e-j3qr`** · CID `bafyreibce4hzm6ajufnstxg7v4lvkdnmrhoe7vxskmov62x7zdcq52io7a`.
+Expressible in today's draft language; the typed rule set is
+`closedStepRuleSet` in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts), built on
+[commit wins](commit-wins.md). The term this entry used to wait for — the **shared ranking tag** —
+landed as the rank's `agreed: true` marker: the rule `all(closed, participant) → void` is tagged
+agreed-finality, one vocabulary-level marker shared across the finality designs rather than a
+per-design switch. Note the fixture takes the **closure-wins** face by the rank's literal order (the
+agreed rule above the commit catch-all); the closure-wins vs proof-wins question stays open and both
+faces remain reported, not decided (see Known flaws).
 
 ## Why it is parked
 

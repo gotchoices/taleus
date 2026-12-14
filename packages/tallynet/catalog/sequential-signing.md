@@ -2,14 +2,15 @@
 name: Sequential signing
 slug: sequential-signing
 status: explored
+short-name: tr0:vkn8-xx8f
+cid: bafyreiawnlkcszywvhal6uq54jfzc2hoh4wacjiw4uu7ytgyotoovdxvb4
 evidence: complete
 profile:
   honest-short: "No value layer modelled; two conflicting chains never form with an honest last signer (complete at 3), but are always available to a lying last signer"
   stays-locked: "any unsigned slot hangs the lift forever, unless a timeout is added — and the timeout then splits honest parties or lets the withholder time a flip"
   needs-person: "no"
   known-flaw: "the last signer can mint two conflicting commits or stall the lift forever — it has no successor to filter it, and with no timeout any silent slot hangs the lift"
-missing-terms:
-  - "Chained facts — a fact that names the fact it extends by hash (link at slot i signed over the link at slot i−1), and 'chain(…) complete' (every slot filled, each extending the previous)"
+missing-terms: []
 findings:
   - file: untested-ideas.md
     section: "Model B: sequential signing around the circle"
@@ -23,13 +24,19 @@ Each participant signs **over the signatures before it**, so its vote has one sl
 **commits exactly when the chain is complete** — every slot filled, each extending the previous. The idea is
 that one honest signer, extending only one chain, can never let two conflicting complete chains exist.
 
-## Expressibility
+## Expressible
 
-A design the draft language **cannot yet express**. It needs **chained facts** — a fact that names (by hash) the fact it extends, plus a
-"`chain(…) complete`" test — which today's rule language does not have, so it shows **no short name or CID**
-(the `—` in the index) and is not a pinned fixture. The order-free property still holds: the chain is a set of
-facts, each pointing at its predecessor, so arrival order is never read. (Reported in
-[`../docs/lift-rules.md`](../docs/lift-rules.md) § A10 and gathered in § Gaps found by the appendix, item 6.)
+Short name **`tr0:vkn8-xx8f`** · CID `bafyreiawnlkcszywvhal6uq54jfzc2hoh4wacjiw4uu7ytgyotoovdxvb4`.
+Expressible in today's draft language; the typed rule set is
+`sequentialSigningRuleSet` in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts). The chained
+facts landed with the vocabulary encoding's map-form fact declaration — `{ "link(i)": { extends:
+"link(i-1)" } }` — and the commit decider is `complete(chain(link))` (every slot filled, each
+extending the previous). The order-free property holds: the chain is a set of facts, each pointing at
+its predecessor, so arrival order is never read. Two encoding notes: the slot index arithmetic
+`link(i-1)` is the language's first encoded subtraction, and the signer-only "I extend only one
+chain" promise is carried as the opaque `one-chain(self)` marker in the licence's `expects` (there is
+nothing a validator could check). The appendix shows no void decider — pure sequential signing has no
+void path — so none is encoded; that *is* the permanent-stall flaw below.
 
 ## Why it is parked
 

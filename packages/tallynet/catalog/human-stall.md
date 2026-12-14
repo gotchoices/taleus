@@ -3,16 +3,15 @@ name: Human stall
 slug: human-stall
 status: explored
 base: release-as-written
+short-name: tr0:m721-x9pd
+cid: bafyreiaghlh6a6kavhsjhwp6rikkqbwa3x7ecf3ndorvhz7wnkq4ihvgzu
 evidence: bounded
 profile:
   honest-short: "No at any decided outcome"
   stays-locked: "one unit per stalled tally, until healed or a person acts, possibly forever"
   needs-person: "a dark payee; a dark or refusing partner"
   known-flaw: "the refusal lock — a partner that won't co-sign leaves no stall, so no override is allowed"
-missing-terms:
-  - "A two-signed stall — a fact carrying both partners' signatures on one record (today's facts are single-signer)"
-  - "A joint override — a payer + payee fact that ends a stuck tally"
-  - "Key classes — the override is valid only under a named high (higher-security) key"
+missing-terms: []
 findings:
   - file: human-stall.md
     section: "The human stall measured (13.652)"
@@ -30,18 +29,27 @@ decides, no person involved). If nothing heals it, a **person overrides** with a
 either commit or void for the stuck tally. Nobody is ever short at a decided outcome; the price is paid in
 locked capacity and in finality, not in value.
 
-## Expressibility
+## Expressible
 
-A design the draft language **cannot yet express** — it needs language terms that do not exist yet, so it shows **no short name or CID**
-(the "—" in the index) and is not a pinned fixture. The terms, reported in
-[`../formal/findings/human-stall.md`](../formal/findings/human-stall.md) and gathered in
-[`../docs/lift-rules.md`](../docs/lift-rules.md) § Gaps found by the appendix, item 6:
+Short name **`tr0:m721-x9pd`** · CID `bafyreiaghlh6a6kavhsjhwp6rikkqbwa3x7ecf3ndorvhz7wnkq4ihvgzu`.
+Expressible in today's draft language — the **joint-override** variant only (any-one is ruled out,
+below); the typed rule set is `humanStallRuleSet` in
+[`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts). The terms this entry used to wait for:
 
-- **A two-signed `stall`** — a fact carrying both partners' signatures on one record; today's facts are
-  single-signer.
-- **A joint `override`** — a payer + payee fact (the two ends of the lift) that ends a stuck tally.
-- **Key classes** — the override is valid only under a named **high** (higher-security) key; the draft language has no
-  key level on a fact or a licence.
+- **The two-signed `stall`** needs no multi-signed fact kind: each partner signs its own `stall(e)`
+  (licence `by: partners(e)`), and the freeze rule keys on `all(stall(e), partners(e))` — both halves.
+- **The joint `override`** uses the fixed two-member signer set `set(payer, payee)`; the override
+  counts only when both ends signed (`all(override(e), set(payer, payee))`).
+- **Key classes** landed as the licence's `key: high` (with `human: true`, the person-action marker).
+
+Two construction choices to know about (also flagged at the fixture): the measured model's override is
+**per-outcome** (a commit-face and a void-face), which a single `override(e)` fact cannot carry — this
+literal transcription ranks a complete joint override as `value` and documents the two-fact
+alternative (`override.commit`/`override.void`, a conflicts pair). And the base's recovery `reverse`
+rule stays **on top** (proof-wins, the base's literal order); whether an override should outrank a
+fraud proof (`OverrideBeatsProof`) stays reported, not decided (see Open questions). The release is
+dropped entirely — no release exists in this mode — and a late commit heals a stall by itself (the
+freeze rule sits below the commit rule).
 
 ## The common base
 

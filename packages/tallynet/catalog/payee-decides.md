@@ -2,8 +2,8 @@
 name: Payee decides
 slug: payee-decides
 status: shortlist
-short-name: tr0:psad-kbea
-cid: bafyreidm3mwbzkilu2zkcut34yqagenfoncddr2asvxspauj3g3fjwnnzi
+short-name: tr0:crvd-cn8y
+cid: bafyreidscrm4fydkkdkcm54viqqupjt2gx2taallo3p5mgoiwrtdnvsvdy
 evidence: bounded
 profile:
   honest-short: "No; a cheating payee forfeits its own payment"
@@ -25,7 +25,7 @@ the payee's single signature settles the whole loop: commit or cancel, and nothi
 node votes, and **no clock cancels the lift** — the payee may still commit even after the agreed
 expiry, because the payee is the one party that wants the payment.
 
-Short name **`tr0:psad-kbea`** · CID `bafyreidm3mwbzkilu2zkcut34yqagenfoncddr2asvxspauj3g3fjwnnzi`.
+Short name **`tr0:crvd-cn8y`** · CID `bafyreidscrm4fydkkdkcm54viqqupjt2gx2taallo3p5mgoiwrtdnvsvdy`.
 Expressible in today's draft language; the typed rule set is
 `payeeDecidesRuleSet` in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts).
 
@@ -33,9 +33,14 @@ Expressible in today's draft language; the typed rule set is
 
 This is the **base design the single-decider family builds on**, so it names no base of its own.
 Everything else in the shortlist — the local lifts, repairable release — adds a way for a lift that
-has gone quiet to end (a release, a reassert, a human override) on top of "the payee decides". The
-rule set here is that base with nothing added: deciders only, no tally-level release or reversal, no
-timekeeper, no clock.
+has gone quiet to end (a release, a reassert, a human override) on top of "the payee decides".
+
+The rule set here is the deciders **plus the recovery unwind** — the tally-level `reverse` a giver may
+sign when it holds proof the payee double-signed (both commit and cancel), which outranks the commit.
+That is the design as measured: the findings' `PayeeEquiv` configuration (the equivocating payee who
+forfeits its own payment, "What was measured" below) runs *through* this unwind, so a fixture without
+it would carry a profile it never earned. What this rule set still does **not** add: no timekeeper, no
+clock, no release — a silent payee stalls everyone, exactly as the known flaw states.
 
 ## What was measured
 

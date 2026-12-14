@@ -3,14 +3,15 @@ name: Local lift, carried release (L1)
 slug: local-lift-l1
 status: explored
 base: local-lift-l0
+short-name: tr0:391b-6sgw
+cid: bafyreigof4gkffbtnqyipcgfn6q2kgwflqmt6db3cq2gsb4w4inefm3gdq
 evidence: bounded
 profile:
   honest-short: "Only the payee (its payment), or a party behind a dark one (bounded)"
   stays-locked: "a loss parked behind a dark party"
   needs-person: "no"
   known-flaw: "a false release can run the loss all the way to the payee"
-missing-terms:
-  - "receive(member) — the tally where a member receives value (the carried release reaches across from a party's receive to its give)"
+missing-terms: []
 findings:
   - file: local-lift.md
     section: "13.48962 local lift — L1 (carried release): containment repaired, the loss runs to the payee or parks on the dark"
@@ -29,17 +30,15 @@ This is the repair for what [free release (L0)](local-lift-l0.md) left broken: i
 value layer, at the cost of concentrating the loss on the payee (or on a dark party), rather than stranding a
 remote one.
 
-## Missing terms
+## Expressible
 
-This design is **not yet expressible** in today's rule language. The carried release reaches from the tally
-where a party **receives** to the tally where it **gives**, which needs:
-
-- **`receive(member)`** — the tally where a member receives value. Today's language can refer to a tally's
-  `giver` and `receiver`, but not to "the tally where *this* member receives", which the carry rule needs to
-  connect a party's receive-side release to its give-side one.
-
-Listed in [`../docs/lift-rules.md`](../docs/lift-rules.md) § Gaps found by the appendix (item 6). The design
-is written as the `L1` block of [`../docs/lift-rules.md`](../docs/lift-rules.md) § Appendix A7.
+Short name **`tr0:391b-6sgw`** · CID `bafyreigof4gkffbtnqyipcgfn6q2kgwflqmt6db3cq2gsb4w4inefm3gdq`.
+Expressible in today's draft language; the typed rule set is
+`localLiftL1RuleSet` in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts). The term this entry
+used to wait for — **`receive(member)`**, the tally where a member receives value — landed with the
+vocabulary encoding: the carry is a second `release(e)` licence, giver-signed, requiring the giver to
+hold a release on `receive(giver(e))`. The design is the `L1` block of
+[`../docs/lift-rules.md`](../docs/lift-rules.md) § Appendix A7.
 
 ## The common base
 
