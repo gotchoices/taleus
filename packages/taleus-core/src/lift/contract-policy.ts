@@ -25,7 +25,6 @@
  */
 
 import {
-	catalogResolver,
 	chipnetRuleSet,
 	cidOf,
 	defaultAcceptancePolicy,
@@ -45,7 +44,7 @@ export interface LiftRuleSetPolicyOptions {
 	 * set — e.g. a prior published version alongside the current one.
 	 */
 	accepted?: Iterable<string>
-	/** How to resolve a CID to its document; default tallynet's {@link catalogResolver}. */
+	/** How to resolve a CID to its document; default tallynet's `catalogResolver`. */
 	resolver?: DefaultAcceptanceConfig['resolver']
 	/** Optional review-trust source — accept CIDs on the strength of a trusted reviewer; default none. */
 	reviews?: DefaultAcceptanceConfig['reviews']

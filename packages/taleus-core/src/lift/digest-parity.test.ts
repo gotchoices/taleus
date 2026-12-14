@@ -156,6 +156,23 @@ const valueLeaves = (values: Record<string, ParamValue | ParamValue[]>): Leaf[] 
 	}))
 
 /**
+ * The database `valuesRoot` recompute. UNLIKE voters/links, the value leaves must NOT be built with the
+ * `json_object('value', ?)` convention `dbSetCommit` uses: Quereus coerces a numeric/boolean/JSON-looking
+ * TEXT argument back to a native JSON value (`'60000'` → integer 60000, `'[1,2]'` → array `[1,2]`,
+ * `'true'` → boolean), so `set_commit` would frame the leaf value as TAG_INT / TAG_JSON / TAG_BOOL — but
+ * production `valuesRoot` commits `JSON.stringify(value)` VERBATIM as text (TAG_TEXT). To reproduce
+ * production byte-for-byte the leaves array is built in JS — each value already a quoted JSON string —
+ * and handed to `set_commit` as one TEXT argument. (NOTE: this is the shape any FUTURE SQL disclosure
+ * path that re-derives `valuesRoot` must use; the schema today stores `valuesRoot` as a disclosed column
+ * and never re-derives it, so no production SQL site recomputes it yet — see tallynet commitments.ts.)
+ * The empty map is `set_commit('[]')` — a real root over zero leaves, no `''` sentinel.
+ */
+async function dbValuesRoot(db: Database, values: Record<string, ParamValue | ParamValue[]>): Promise<string> {
+	const r = await row<{ root: string }>(db, `select set_commit(?) as root`, [JSON.stringify(valueLeaves(values))])
+	return r!.root
+}
+
+/**
  * The database root over `leaves`, built the way `9.152`'s schema will: a `json_object` per leaf inside a
  * `json_array`, CAST to TEXT (the plugin rejects a native JSON value), then `set_commit`. `set_commit`
  * sorts leaf digests internally, so the array order is irrelevant. An EMPTY leaf set is a bare
@@ -249,8 +266,9 @@ describe('digest parity: TallyNet off-database bytes equal the tally database', 
 		})
 
 		it('valuesRoot equals the database set_commit over the value leaves (incl. the empty map)', async () => {
-			// The empty map is a real root over json_array() with zero leaves, never a '' sentinel.
-			await expect(dbSetCommit(db, valueLeaves(sample.ruleSetValues))).resolves.toBe(tsValuesRoot)
+			// The empty map is a real root over zero leaves, never a '' sentinel. Values go through
+			// dbValuesRoot (NOT dbSetCommit) because Quereus json_object coerces numeric/bool/JSON TEXT.
+			await expect(dbValuesRoot(db, sample.ruleSetValues)).resolves.toBe(tsValuesRoot)
 		})
 
 		if (sample.links.length > 0) {

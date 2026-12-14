@@ -18,10 +18,12 @@
  */
 
 import {
+	cidOf,
 	DEFAULT_CONSENSUS_METHOD,
 	generate,
 	makeNonce,
 	MemberTypes,
+	payeeDecidesRuleSet,
 	type DependentMember,
 	type Link,
 	type Plan,
@@ -121,6 +123,9 @@ function buildTallynetStash(net: InMemoryNetwork<WireTerms, TrxPayload>, session
 		intents: { L: WIRE },
 		maxDepth: 8,
 		method: DEFAULT_CONSENSUS_METHOD,
+		// The zero-config default rule set (payee-decides, params {}), accepted by defaultLiftRuleSetPolicy.
+		ruleSet: cidOf(payeeDecidesRuleSet),
+		ruleSetValues: {},
 	}
 	// `candidate` is only read by `tallynetPlanForSelected` (reference match), which the adapter never calls.
 	const stash: StashedDiscovery<TrxPayload> = { sessionCode, query, candidates: [{ candidate: {} as unknown as CandidateRoute, plan }] }
