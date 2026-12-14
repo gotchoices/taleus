@@ -133,7 +133,7 @@ export interface TrxParticipantConfig<TTerms, TPayload> {
 export interface ProceedArgs<TTerms, TPayload> {
 	/** The ONE chosen plan. The caller picks it — `discover` returns plans best-first, so this is usually `plans[0]`. */
 	plan: Plan<TTerms, TPayload>
-	/** The originator's query: supplies `method`, optional `liftContract`, and the `sessionCode` to **reuse**. */
+	/** The originator's query: supplies `method`, `ruleSet`, `ruleSetValues`, and the `sessionCode` to **reuse**. */
 	query: UniQuery<TTerms>
 	/** The opaque Taleus value stamped into the record once and carried to every node (NOT covered by the digest). */
 	payload: TPayload
@@ -878,7 +878,7 @@ export class TrxParticipant<TTerms, TPayload> {
 		}
 		try {
 			if (!(await (this.resource.acceptsProposal?.(context) ?? true))) {
-				this.log('tallynet consensus: proposal refused (voter set / method / contract) on transaction %s', record.transactionCode)
+				this.log('tallynet consensus: proposal refused (voter set / method / rule set) on transaction %s', record.transactionCode)
 				return SignatureTypesLocal.noPromise
 			}
 			if (!(await (this.resource.shouldPromise?.(context) ?? true))) {
@@ -1303,13 +1303,13 @@ export class TrxParticipant<TTerms, TPayload> {
 		}
 	}
 
-	/** Whether two records share the same immutable, signed core (codes, method, voter set, contract, linksRoot). */
+	/** Whether two records share the same immutable, signed core (codes, method, voter set, rule set + values, linksRoot). */
 	private coreEqual(a: TrxRecord<TTerms, TPayload>, b: TrxRecord<TTerms, TPayload>): boolean {
 		// recordDigest over kind 'P' covers exactly the immutable signed core (never the signature sets, never
 		// `payload`), so equal cores hash equal. Post record-digest-cutover the bound core is narrower: a change
-		// to the VOTER set (votersRoot), a code, the method, the contract, or `linksRoot` is a core mismatch; a
-		// change to member `dependsOn`/`physical` or to a link's `intents` is NOT (those are discovery metadata,
-		// never settled on and never signed).
+		// to the VOTER set (votersRoot), a code, the method, the rule set, its values (valuesRoot), or
+		// `linksRoot` is a core mismatch; a change to member `dependsOn`/`physical` or to a link's `intents` is
+		// NOT (those are discovery metadata, never settled on and never signed).
 		return bytesEqual(recordDigest('P', a), recordDigest('P', b))
 	}
 
@@ -1342,10 +1342,18 @@ export class TrxParticipant<TTerms, TPayload> {
 				const error = consensusMethodError(record.method)
 				return Promise.resolve({ passed: error === undefined, message: error ?? 'Consensus method is valid' })
 			}),
-			new Rule<Test>('LiftContract', (record) =>
+			new Rule<Test>('RuleSet', (record) =>
 				Promise.resolve({
-					passed: record.liftContract === undefined || (typeof record.liftContract === 'string' && record.liftContract.length > 0),
-					message: 'liftContract, when present, must be a non-empty Stroc CID string',
+					passed: typeof record.ruleSet === 'string' && record.ruleSet.length > 0,
+					message: 'ruleSet must be a non-empty rule-set CID string',
+				}),
+			),
+			new Rule<Test>('RuleSetValues', (record) =>
+				// Shape only: a plain (non-array) object. JSON.stringify-safety of each value is covered by
+				// CoreEncodable, whose recordDigest call runs valuesRoot over the map.
+				Promise.resolve({
+					passed: typeof record.ruleSetValues === 'object' && record.ruleSetValues !== null && !Array.isArray(record.ruleSetValues),
+					message: 'ruleSetValues must be a plain object mapping parameter names to values',
 				}),
 			),
 			new Rule<Test>('SelfConsistent', (record) =>

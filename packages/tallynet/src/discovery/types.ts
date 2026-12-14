@@ -18,6 +18,8 @@
  * (SQL) store can persist it. See `store.ts` for the durable/in-flight split.
  */
 
+import type { ParamValue } from '../ruleset/model.js'
+
 /** A party authorised at a link: whoever holds the private key registered there. */
 export interface Address {
 	/** base64url-encoded public key. (ChipNet's optional `cuid` narrowing is dropped.) */
@@ -195,8 +197,14 @@ export interface UniQuery<TTerms> {
 	maxDepth: number
 	/** The consensus method the eventual lift will settle under, so a node can refuse one it dislikes during the search. */
 	method: ConsensusMethod
-	/** Optional reference (a Stroc CID) to the lift's written contract. Omit when absent — never set `undefined`. */
-	liftContract?: string
+	/** The CID of the lift rule set the eventual lift runs under, so a node can refuse one it does not accept during the search. */
+	ruleSet: string
+	/**
+	 * The proposer's lift- and hop-scoped parameter values for `ruleSet` (`node`-scoped values are
+	 * never carried — each node supplies its own locally). Empty map for a rule set with no lift/hop
+	 * parameters. Carried onto the minted record and bound into its signed core (see `consensus/digest.ts`).
+	 */
+	ruleSetValues: Record<string, ParamValue | ParamValue[]>
 	/**
 	 * Optional lift-window hint (ms): the transaction-code lifetime the originator intends. A node may
 	 * refuse a too-short window via `acceptsQuery` (host policy). `proceed` mints the code from it.

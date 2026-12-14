@@ -18,6 +18,7 @@
  */
 
 import type { ConsensusMethod, DependentMember } from '../discovery/types.js'
+import type { ParamValue } from '../ruleset/model.js'
 
 /**
  * The kind of a signature. A **promise** (`P`) / **no-promise** (`NP`) is cast by a participant; a
@@ -87,11 +88,11 @@ export interface TrxTopology<TTerms> {
  * - `payload` is the opaque Taleus value. It is NO LONGER bound by the record digest (its settlement
  *   terms ride `linksRoot`), but it must still canonically encode so the durable store can persist it —
  *   the participant's `CoreEncodable` rule checks this via `canonicalEncode` (see {@link recordDigest}).
- * - `method`, the optional `liftContract`, the voter set (via `votersRoot`) and `linksRoot` are the
- *   immutable, signed core: every signature binds them (see {@link recordDigest}), so a peer cannot
- *   alter the win condition, the referenced contract, the voter set, or the settlement terms. `method`
- *   carries the vote weighting and threshold settlement reads; omit `liftContract` when absent (never set
- *   it to `undefined` — DAG-CBOR rejects it).
+ * - `method`, `ruleSet`, `ruleSetValues` (via `valuesRoot`), the voter set (via `votersRoot`) and
+ *   `linksRoot` are the immutable, signed core: every signature binds them (see {@link recordDigest}),
+ *   so a peer cannot alter the win condition, the rule set or its parameter values, the voter set, or
+ *   the settlement terms. `method` carries the vote weighting and threshold settlement reads (kept as a
+ *   transition field until the drivers ticket makes the rule set's `deciders` the settlement engine).
  * - `linksRoot` is the Taleus-computed `set_commit` over the route legs' settlement terms, bound
  *   OPAQUELY by `recordDigest` (Approach A): TallyNet never recomputes it. A record with no Taleus
  *   payload uses `''`.
@@ -108,8 +109,19 @@ export interface TrxRecord<TTerms, TPayload> {
 	topology: TrxTopology<TTerms>
 	/** The vote weighting + threshold the lift settles under (part of the immutable, signed core). */
 	method: ConsensusMethod
-	/** Optional reference (a Stroc CID) to the lift's written contract. Omit when absent — never `undefined`. */
-	liftContract?: string
+	/**
+	 * The CID of the lift rule set this lift runs under (`docs/lift-rules.md`). Required — every lift
+	 * runs under a rule set — and part of the immutable, signed core. The rule set's own `prose` field
+	 * names the written lift contract, so no separate contract CID rides the record.
+	 */
+	ruleSet: string
+	/**
+	 * The proposer's lift- and hop-scoped parameter values for `ruleSet` (`node`-scoped values are each
+	 * node's own, supplied locally, NEVER signed into the record). A hop value may be a scalar or
+	 * one-per-position array. Bound into the signed core via `valuesRoot` (see {@link recordDigest}).
+	 * Empty map for a rule set with no lift/hop parameters.
+	 */
+	ruleSetValues: Record<string, ParamValue | ParamValue[]>
 	/**
 	 * The Taleus-computed `set_commit` (base64url) over the route legs' settlement terms, bound opaquely by
 	 * {@link recordDigest} (Approach A); TallyNet never recomputes it — the Taleus layer computes it from

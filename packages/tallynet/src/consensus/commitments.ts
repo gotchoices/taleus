@@ -70,6 +70,31 @@ export function votersRoot(voterKeys: readonly string[]): string {
 }
 
 /**
+ * `valuesRoot` = `setCommit` over one leaf per rule-set parameter value: `{ name: paramName, value:
+ * JSON.stringify(value), salt: paramName }`. Bound opaquely into the record digest beside `ruleSet`
+ * (see `digest.ts`), so a peer cannot alter the proposer's parameter values without every signature
+ * failing. Like `votersRoot`, the values are public — always fully disclosed — so key-as-salt is for
+ * primitive uniformity, not privacy; the schema recomputes the identical root from a disclosed
+ * `ValuesRoot` column (Approach A, like `linksRoot`) and never re-derives the map.
+ *
+ * The leaf VALUE is `JSON.stringify` of the wire value, verbatim. A typed rendering (decimal /
+ * `num/den` / sorted member list / enum symbol) is NOT injective without the rule set's declarations,
+ * which this function deliberately does not take: ratio `[1,2]` would collide with string `"1/2"`,
+ * member-set `["a","b"]` with string `"a,b"`. `JSON.stringify` over the DAG-CBOR-safe `ParamValue`
+ * shapes (number | [num,den] | boolean | string | string[] | per-position arrays) is deterministic and
+ * injective over the wire shape, and each signature binds the exact bytes sent (no re-sorting of
+ * member-sets). An empty map commits to `setCommit([])` — a real root, no `''` sentinel.
+ */
+export function valuesRoot(values: Record<string, unknown>): string {
+	const leaves: SaltedLeaf[] = Object.entries(values).map(([name, value]) => ({
+		name,
+		value: JSON.stringify(value),
+		salt: name,
+	}))
+	return setCommit(leaves) as string
+}
+
+/**
  * `linksRoot` = `setCommit` over one leaf per route link: `{ name: nonce, value:
  * canonicalEdgeLeaf(terms), salt }`. The per-link salt rides each `payload.edges[i]` so the owning strand
  * can later disclose its own leaf against this root. Order-independent (`setCommit` sorts).

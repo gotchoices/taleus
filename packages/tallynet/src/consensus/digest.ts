@@ -28,7 +28,7 @@
  *
  *     [ RECORD_DIGEST_DOMAIN, kind, transactionCode, sessionCode,
  *       method.weighting, method.thresholdNum, method.thresholdDen, equivocationRule(method),
- *       liftContract ?? '', votersRoot(voterKeys), linksRoot ]
+ *       ruleSet, valuesRoot(ruleSetValues), votersRoot(voterKeys), linksRoot ]
  *
  *   - **`RECORD_DIGEST_DOMAIN` first** — a version/domain tag. Bumping it re-keys every signature in one
  *     move (the schema side bumps the same literal).
@@ -40,8 +40,13 @@
  *   - **`method` (weighting + threshold) and `equivocationRule(method)`** bind the win condition, so a peer
  *     cannot alter how the lift settles. `equivocationRule` resolves an absent key to its default `'neither'`,
  *     so an omitted and an explicit `'neither'` hash identically (the schema reads the same resolved value).
- *   - **`liftContract ?? ''`** binds the referenced contract. The `''` sentinel stands in for an absent CID
- *     (a real Stroc CID is never `''`), so the field is always a string the framing can take.
+ *   - **`ruleSet`** binds the lift rule set's CID (required — every lift runs under a rule set; its
+ *     `prose` field names the written contract, so no separate contract CID is bound).
+ *   - **`valuesRoot(ruleSetValues)`** = a `set_commit` over the proposer's lift/hop parameter values
+ *     (one leaf per `(name, JSON.stringify(value))` entry, key-as-salt — see `commitments.ts`),
+ *     computed here from `record.ruleSetValues` exactly as `votersRoot` is computed from the topology.
+ *     The schema takes the root as a disclosed `ValuesRoot` column (Approach A, like `linksRoot`) and
+ *     never re-derives the map. An empty map binds `setCommit([])`.
  *   - **`votersRoot`** = a `set_commit` over one leaf per voter key (the `V` members of the topology),
  *     computed here from `topology.members`. The schema recomputes the identical root from its `VoterKeys`
  *     column, which is why this is a set commitment and not the raw member array.
@@ -66,7 +71,7 @@
 
 import { digest as framedDigest } from '@optimystic/quereus-plugin-crypto'
 import { equivocationRule, MemberTypes } from '../discovery/types.js'
-import { votersRoot } from './commitments.js'
+import { valuesRoot, votersRoot } from './commitments.js'
 import type { SignatureType, TrxRecord } from './types.js'
 
 /** The version/domain tag bound first into every record preimage (bump to re-key all signatures). */
@@ -86,11 +91,12 @@ export const RECORD_DIGEST_DOMAIN = 'taleus/lift-record/v1'
  *
  * @param kind   the signature kind, bound into the bytes (the type-substitution defence).
  * @param record the immutable, digest-covered core: `transactionCode`, `sessionCode`, `topology` (for the
- *               voter set), `method`, the optional `liftContract`, and the Taleus-computed `linksRoot`.
+ *               voter set), `method`, `ruleSet`, `ruleSetValues` (via `valuesRoot`), and the
+ *               Taleus-computed `linksRoot`.
  */
 export function recordDigest<TTerms, TPayload>(
 	kind: SignatureType,
-	record: Pick<TrxRecord<TTerms, TPayload>, 'transactionCode' | 'sessionCode' | 'topology' | 'method' | 'liftContract' | 'linksRoot'>,
+	record: Pick<TrxRecord<TTerms, TPayload>, 'transactionCode' | 'sessionCode' | 'topology' | 'method' | 'ruleSet' | 'ruleSetValues' | 'linksRoot'>,
 ): Uint8Array {
 	const voterKeys = record.topology.members
 		.filter((member) => member.types.includes(MemberTypes.voter))
@@ -104,7 +110,8 @@ export function recordDigest<TTerms, TPayload>(
 		record.method.thresholdNum,
 		record.method.thresholdDen,
 		equivocationRule(record.method),
-		record.liftContract ?? '',
+		record.ruleSet,
+		valuesRoot(record.ruleSetValues),
 		votersRoot(voterKeys),
 		record.linksRoot,
 	]

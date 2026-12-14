@@ -26,7 +26,7 @@ import type { TrxLink, TrxRecord } from './types.js'
 export interface MintRecordArgs<TTerms, TPayload> {
 	/** The single chosen plan whose folded members + path become the record's topology. */
 	plan: Plan<TTerms, TPayload>
-	/** The originator's query: supplies `method`, optional `liftContract`, `intents`, `maxDepth`, and the `sessionCode` to **reuse**. */
+	/** The originator's query: supplies `method`, `ruleSet`, `ruleSetValues`, `intents`, `maxDepth`, and the `sessionCode` to **reuse**. */
 	query: UniQuery<TTerms>
 	/** The opaque Taleus value the originator sets once; carried end to end (not covered by the digest). */
 	payload: TPayload
@@ -49,9 +49,9 @@ export interface MintRecordArgs<TTerms, TPayload> {
  * link count fits neither a linear (`participants − 1`) nor a circular (`participants`) route.
  *
  * The result is primed for `update`'s new-record rules: a non-duplicate member set (already folded),
- * links whose every endpoint is a member, a valid `method`, `liftContract` omitted when absent, and
- * empty `promises`/`commits` — all signing flows through the verified `update`/`sign` path, so mint
- * introduces no unverified-input path.
+ * links whose every endpoint is a member, a valid `method`, the query's `ruleSet`/`ruleSetValues`
+ * carried verbatim, and empty `promises`/`commits` — all signing flows through the verified
+ * `update`/`sign` path, so mint introduces no unverified-input path.
  */
 export function mintRecord<TTerms, TPayload>(args: MintRecordArgs<TTerms, TPayload>): TrxRecord<TTerms, TPayload> {
 	const { plan, query, payload, transactionCode } = args
@@ -73,8 +73,12 @@ export function mintRecord<TTerms, TPayload>(args: MintRecordArgs<TTerms, TPaylo
 		// immutable); deep-clone here if a caller ever starts mutating plan members after minting.
 		topology: { members: [...plan.members], links: buildLinks(plan.path, participants) },
 		method: query.method,
-		// Omit `liftContract` when absent — DAG-CBOR rejects an `undefined`-valued key.
-		...(query.liftContract !== undefined ? { liftContract: query.liftContract } : {}),
+		// NOTE: `method` and `ruleSet` are proposed independently until the drivers ticket (13.86) makes
+		// the rule set's `deciders` the settlement engine; a proposer naming a rule set whose deciders
+		// disagree with its `method` harms only itself and its direct partners (lift containment,
+		// docs/design.md principle 5) — every node still settles convergently on the signed `method`.
+		ruleSet: query.ruleSet,
+		ruleSetValues: query.ruleSetValues,
 		// The Taleus layer (consensus-adapter.ts) computes the real root over the payload's settlement terms
 		// and passes it in; a generic TallyNet originator with no Taleus payload carries the `''` sentinel.
 		linksRoot: args.linksRoot ?? '',
