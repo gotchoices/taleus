@@ -220,8 +220,11 @@ export function restsOnDoubleSignature(expr: Expr): boolean {
 /**
  * Visit every expression slot of a shape-valid rule set with its path. `expects` (signer-only) and
  * `ship` (advice) are included or skipped per `include` — the two slots no validator evaluates.
+ *
+ * Exported so the well-formedness pass (`evaluator.ts` `validateWellFormed`) enumerates exactly the
+ * same slots this module does: a single slot walker, so the two cannot drift apart.
  */
-function forEachExprSlot(
+export function forEachExprSlot(
 	rs: RuleSet,
 	path: string,
 	include: { expects: boolean; ship: boolean },
@@ -261,8 +264,8 @@ function forEachExprSlot(
 	}
 }
 
-/** Visit every node of one expression with its path. */
-function walkExpr(expr: Expr, path: string, visit: (node: Expr, path: string) => void): void {
+/** Visit every node of one expression with its path. Exported for `evaluator.ts` `validateWellFormed`. */
+export function walkExpr(expr: Expr, path: string, visit: (node: Expr, path: string) => void): void {
 	visit(expr, path)
 	if (expr.k === 'app') {
 		expr.args.forEach((arg, i) => walkExpr(arg, `${path}.args[${i}]`, visit))
