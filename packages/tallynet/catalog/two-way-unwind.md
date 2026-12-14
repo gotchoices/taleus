@@ -30,8 +30,8 @@ is already committed, so the payer pays for a dead sale. A **two-way unwind** wo
 **Expressible.** Short name **`tr0:jyk5-vj76`** · CID
 `bafyreigz5sbiercaqcynwslpyfrispojryv6wsrhpopnvrtep2l2mxoi4y`. The typed rule set is
 `twoWayUnwindRuleSet` in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts) — the payer-ward
-mirror `state(next(e))` landed with the vocabulary encoding, so the `reverse(e)` licence simply gains
-the two `next(e)` disjuncts. A fixture is a *name*, not a profile: the design stays **unexplored** and
+mirror (a `present(release/reverse(next(e)))` test) landed with the vocabulary encoding, so the
+`reverse(e)` licence simply gains the two `next(e)` disjuncts. A fixture is a *name*, not a profile: the design stays **unexplored** and
 the profile above stays "not modelled".
 
 **What studying it would need.** All-or-none at 4–5 parties with the two-way wave; who is short in transit and

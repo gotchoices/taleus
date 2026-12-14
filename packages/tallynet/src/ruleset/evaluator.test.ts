@@ -961,4 +961,11 @@ describe('state(e) derivation', () => {
 		const voidFirst: RuleSet = { ...stateProbe, deciders: { ...stateProbe.deciders, order: ['void', 'commit'] } }
 		expect(stateOf(both, 't0', voidFirst)).toBe('was-void')
 	})
+
+	it('both decided with no deciders.order: commit wins by default', () => {
+		// The no-order branch of the tie-break (matching liftOutcomeDetail's alphabetical held[0]).
+		const noOrder: RuleSet = { ...stateProbe, deciders: { conditions: stateProbe.deciders.conditions } }
+		const both = [...promises, fact('vote.commit', 'E'), fact('vote.void', 'E')]
+		expect(stateOf(both, 't0', noOrder)).toBe('was-committed')
+	})
 })
