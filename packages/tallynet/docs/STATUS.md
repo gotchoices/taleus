@@ -74,9 +74,9 @@ Order (R = tess runner, A = interactive agent, D = developer):
 5. [x] D + A: syntax for the missing terms (`lift-rules.md`; one draft language, released later as
    `tallynet.rules/1`; `agreed` outcomes + alarm; shortlist A keeps its automatic unwind). Deferred, not
    blocking: settlement section of `design.md` (incl. the 13.665 wording); `findings/summary.md` refresh.
-6. [ ] R: language reference `docs/rule-language.md` (`13.81-tallynet-rule-language-reference`); complete the
+6. [x] R: language reference `docs/rule-language.md` (`13.81-tallynet-rule-language-reference`); complete the
    draft vocabulary + fixtures for the remaining catalog entries (`13.82-tallynet-rule-set-vocabulary-complete`).
-7. [ ] R: general evaluator (`13.83-tallynet-rule-set-evaluator`). In parallel, D + A: independent audit of the
+7. [x] R: general evaluator (`13.83-tallynet-rule-set-evaluator`; `state(e)` from the decision only, `13.84`). In parallel, D + A: independent audit of the
    shortlist (`feat-tallynet-formal-shortlist-audit`).
 8. [ ] R: proposal/acceptance + schema evaluator (`feat-tallynet-rule-set-proposal-acceptance`); shortlist
    drivers, retiring the interim classifier (`feat-lift-timeout-release`).
