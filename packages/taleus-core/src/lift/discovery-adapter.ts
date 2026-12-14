@@ -45,13 +45,17 @@
  */
 
 import {
+	catalogResolver,
 	DEFAULT_CONSENSUS_METHOD,
 	DiscoveryNode,
 	defaultHooks,
 	defaultOriginatorOptions,
 	nobleHasher,
+	signedParameterValues,
 	type Clock,
 	type ConsensusMethod,
+	type ParamValue,
+	type RuleSetResolver,
 	type DiscoveryHooks,
 	type FindAddressFunc,
 	type Hasher,
@@ -110,8 +114,8 @@ export interface TallynetDiscoveryAdapterDeps<TPayload> {
 	 */
 	scorePlan?: ScorePlan<WireTerms, TPayload>
 	/**
-	 * Discovery-time proposal gate (host policy): refuse a search whose `method`/`liftContract` this node
-	 * will not honour, up front, rather than relay one it will later decline at promise time. `false` ⇒
+	 * Discovery-time proposal gate (host policy): refuse a search whose `method`/`ruleSet`/`ruleSetValues`
+	 * this node will not honour, up front, rather than relay one it will later decline at promise time. `false` ⇒
 	 * this node answers no-plans/no-reentrance. A node's voter policy passes its `acceptsQuery` here.
 	 * Default (omitted): accept every query ({@link defaultHooks}).
 	 */
@@ -124,9 +128,19 @@ export interface TallynetDiscoveryAdapterDeps<TPayload> {
 	negotiatePlan?: (plan: Plan<WireTerms, TPayload>) => Plan<WireTerms, TPayload> | undefined
 	/**
 	 * Tuning merged over TallyNet's originator/participant defaults. If it carries a non-default
-	 * `method` or `maxDepth`, pass it so the stashed {@link UniQuery} mirrors the node's effective query.
+	 * `method`, `maxDepth`, `ruleSet` or `ruleSetValues`, pass it so the stashed {@link UniQuery}
+	 * mirrors the node's effective query. `ruleSetValues` may be the host's FULL value map — the
+	 * adapter strips `node`-scoped and undeclared entries (tallynet's `signedParameterValues`) before
+	 * they reach the wire query, so a node's local knobs never leak into a search or a signed record.
 	 */
 	options?: Partial<OriginatorOptions & ParticipantOptions>
+	/**
+	 * How the adapter resolves `options.ruleSet` to its document, needed only to scope-filter
+	 * `options.ruleSetValues`. Default: tallynet's bundled `catalogResolver`. An UNRESOLVABLE CID
+	 * passes the values through unfiltered — a proposer naming a rule set it cannot itself resolve is
+	 * a configuration error every downstream acceptor refuses anyway (unknown CID ⇒ no plans).
+	 */
+	ruleSetResolver?: RuleSetResolver
 	trace?: TraceSink
 	sessionCodes?: SessionCodeValidators
 }
@@ -158,6 +172,10 @@ export class TallynetDiscoveryAdapter<TPayload = unknown> implements DiscoveryEn
 	private readonly selfKey: string
 	private readonly quotes?: TermSource
 	private readonly method: ConsensusMethod
+	/** The lift rule set's CID this originator proposes (stamped onto every query it mints). */
+	private readonly ruleSet: string
+	/** The proposer's lift/hop-scoped values for {@link ruleSet}, already scope-filtered for the wire. */
+	private readonly ruleSetValues: Record<string, ParamValue | ParamValue[]>
 	private readonly optionsMaxDepth?: number
 	private readonly stash = new Map<string, StashedDiscovery<TPayload>>()
 	/**
@@ -173,6 +191,12 @@ export class TallynetDiscoveryAdapter<TPayload = unknown> implements DiscoveryEn
 		this.selfKey = deps.selfKey
 		this.quotes = deps.quotes
 		this.method = deps.options?.method ?? DEFAULT_CONSENSUS_METHOD
+		this.ruleSet = deps.options?.ruleSet ?? defaultOriginatorOptions.ruleSet
+		// Strip node-scoped and undeclared entries BEFORE the values become originator options — this is
+		// the one seam where a host's full value map enters the wire path (query stamp + record core).
+		const hostValues = deps.options?.ruleSetValues ?? defaultOriginatorOptions.ruleSetValues
+		const ruleSetDoc = (deps.ruleSetResolver ?? catalogResolver()).resolve(this.ruleSet)
+		this.ruleSetValues = ruleSetDoc ? signedParameterValues(ruleSetDoc, hostValues) : hostValues
 		this.optionsMaxDepth = deps.options?.maxDepth
 		const hooks: DiscoveryHooks<WireTerms, TPayload> = {
 			...defaultHooks<WireTerms, TPayload>(),
@@ -190,7 +214,9 @@ export class TallynetDiscoveryAdapter<TPayload = unknown> implements DiscoveryEn
 			hooks,
 			queryPeer: deps.queryPeer,
 			...(deps.scorePlan ? { scorePlan: deps.scorePlan } : {}),
-			...(deps.options ? { options: deps.options } : {}),
+			// Always pass options: the sanitized rule-set pair must override whatever the host put in
+			// `deps.options.ruleSetValues` (the unfiltered map must never reach the node's originator).
+			options: { ...deps.options, ruleSet: this.ruleSet, ruleSetValues: this.ruleSetValues },
 			...(deps.trace ? { trace: deps.trace } : {}),
 			...(deps.sessionCodes ? { sessionCodes: deps.sessionCodes } : {}),
 		})
@@ -268,6 +294,8 @@ export class TallynetDiscoveryAdapter<TPayload = unknown> implements DiscoveryEn
 			intents,
 			maxDepth: queryMaxDepth ?? this.optionsMaxDepth ?? defaultOriginatorOptions.maxDepth,
 			method: this.method,
+			ruleSet: this.ruleSet,
+			ruleSetValues: this.ruleSetValues,
 		}
 	}
 

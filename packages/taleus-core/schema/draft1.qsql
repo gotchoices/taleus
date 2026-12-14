@@ -619,7 +619,8 @@ table Ledger (
     ThresholdNum integer null,   -- ConsensusMethod.thresholdNum (INTEGER affinity -- see digest-parity.test.ts)
     ThresholdDen integer null,   -- ConsensusMethod.thresholdDen (INTEGER affinity)
     Equivocation text null,      -- equivocationRule(method): 'neither' (default) or 'first-vote'
-    LiftContract text null,      -- liftContract CID, or '' when absent (NOT null -- see digest-parity.test.ts)
+    RuleSet text null,           -- the lift rule set's CID (required on the record; bound into the signed digest)
+    ValuesRoot text null,        -- set_commit over the proposer's rule-set parameter values (disclosed value)
     VotersRoot text null,        -- set_commit over the voter set (bound into the signed digest, disclosed value)
     VoterLeaves text null,       -- JSON [[key,key,key],...]: the full disclosed voter set (reconstructs VotersRoot)
     LinksRoot text null,         -- set_commit over the route legs' settlement terms (bound into the signed digest)
@@ -717,7 +718,7 @@ table Ledger (
     --       `Count*2 > Total and Count*ThresholdDen >= ThresholdNum*Total`, byte-for-byte tallynet's
     --       discovery/types.ts settlesUnder) signed a verifying `C` commit over the record digest
     --       `digest('taleus/lift-record/v1','C', TransactionCode, SessionCode, Weighting, ThresholdNum,
-    --       ThresholdDen, Equivocation, LiftContract-or-'', VotersRoot, LinksRoot)`. Under the 'neither'
+    --       ThresholdDen, Equivocation, RuleSet, ValuesRoot, VotersRoot, LinksRoot)`. Under the 'neither'
     --       equivocation rule a voter that ALSO cast a verifying `NC` is excluded from Count (its weight
     --       stays in Total) -- the exact mirror of src/lift/commit.ts verifyVoterMajority. TransactionCode +
     --       SessionCode bind the record to this transaction, so a signature for another lift cannot be replayed.
@@ -758,7 +759,7 @@ table Ledger (
                               and (Sig.value ->> '$.a') in (select L.value ->> '$[0]' from json_each(New.VoterLeaves) L)
                               and verify(
                                   digest('taleus/lift-record/v1', 'C', New.TransactionCode, New.SessionCode, New.Weighting,
-                                         New.ThresholdNum, New.ThresholdDen, New.Equivocation, coalesce(New.LiftContract, ''),
+                                         New.ThresholdNum, New.ThresholdDen, New.Equivocation, New.RuleSet, New.ValuesRoot,
                                          New.VotersRoot, New.LinksRoot),
                                   Sig.value ->> '$.s', Sig.value ->> '$.a', 'ed25519')
                               and (New.Equivocation <> 'neither' or not exists (
@@ -768,7 +769,7 @@ table Ledger (
                                     and (Opp.value ->> '$.a') in (select L2.value ->> '$[0]' from json_each(New.VoterLeaves) L2)
                                     and verify(
                                         digest('taleus/lift-record/v1', 'NC', New.TransactionCode, New.SessionCode, New.Weighting,
-                                               New.ThresholdNum, New.ThresholdDen, New.Equivocation, coalesce(New.LiftContract, ''),
+                                               New.ThresholdNum, New.ThresholdDen, New.Equivocation, New.RuleSet, New.ValuesRoot,
                                                New.VotersRoot, New.LinksRoot),
                                         Opp.value ->> '$.s', Opp.value ->> '$.a', 'ed25519')))
                         ) else 0 end as Cnt,
@@ -792,15 +793,17 @@ table Ledger (
     -- Every lift evidence column is forced NOT NULL for a lift row (and NULL for a direct one). NOT NULL is
     -- load-bearing: a NULL column makes its arm FALSE (definite reject), so the json_each / digest / set_verify
     -- expressions in LiftFinalize never meet a NULL where they would otherwise yield NULL and risk a NULL
-    -- accept. LiftContract is forced NOT NULL too -- an absent contract is stored as '' (NULL != '' in the
-    -- digest; see digest-parity.test.ts). `At` is left unconstrained for a lift (a finalize carries no instant).
+    -- accept. RuleSet and ValuesRoot are forced NOT NULL too -- every lift record carries both (an empty
+    -- value map is set_commit([]), never NULL; see digest-parity.test.ts). `At` is left unconstrained for a
+    -- lift (a finalize carries no instant).
     constraint KindColumnsConsistent check on insert (
         (New.Kind = 'direct'
             and New.LiftId is null
             and New.SignerKey is not null and New.Signature is not null and New.At is not null
             and New.TransactionCode is null and New.SessionCode is null and New.Weighting is null
             and New.ThresholdNum is null and New.ThresholdDen is null and New.Equivocation is null
-            and New.LiftContract is null and New.VotersRoot is null and New.VoterLeaves is null
+            and New.RuleSet is null and New.ValuesRoot is null
+            and New.VotersRoot is null and New.VoterLeaves is null
             and New.LinksRoot is null and New.LinkLeaf is null and New.HiddenLinks is null
             and New.Signatures is null)
         or (New.Kind = 'lift'
@@ -808,7 +811,8 @@ table Ledger (
             and New.SignerKey is null and New.Signature is null and New.InvoiceId is null
             and New.TransactionCode is not null and New.SessionCode is not null and New.Weighting is not null
             and New.ThresholdNum is not null and New.ThresholdDen is not null and New.Equivocation is not null
-            and New.LiftContract is not null and New.VotersRoot is not null and New.VoterLeaves is not null
+            and New.RuleSet is not null and New.ValuesRoot is not null
+            and New.VotersRoot is not null and New.VoterLeaves is not null
             and New.LinksRoot is not null and New.LinkLeaf is not null and New.HiddenLinks is not null
             and New.Signatures is not null)
     ),
@@ -936,7 +940,8 @@ table LiftVoid (
     ThresholdNum integer,
     ThresholdDen integer,
     Equivocation text,
-    LiftContract text,       -- '' when absent (NOT null -- NULL != '' in the digest; see digest-parity.test.ts)
+    RuleSet text,            -- the lift rule set's CID (required on the record; bound into the signed digest)
+    ValuesRoot text,         -- set_commit over the proposer's rule-set parameter values (disclosed value)
     VotersRoot text,
     VoterLeaves text,        -- JSON [[key,key,key],...]
     LinksRoot text,
@@ -969,7 +974,7 @@ table LiftVoid (
                           and (Sig.value ->> '$.a') in (select L.value ->> '$[0]' from json_each(New.VoterLeaves) L)
                           and verify(
                               digest('taleus/lift-record/v1', 'NC', New.TransactionCode, New.SessionCode, New.Weighting,
-                                     New.ThresholdNum, New.ThresholdDen, New.Equivocation, coalesce(New.LiftContract, ''),
+                                     New.ThresholdNum, New.ThresholdDen, New.Equivocation, New.RuleSet, New.ValuesRoot,
                                      New.VotersRoot, New.LinksRoot),
                               Sig.value ->> '$.s', Sig.value ->> '$.a', 'ed25519')
                           and (New.Equivocation <> 'neither' or not exists (
@@ -979,7 +984,7 @@ table LiftVoid (
                                 and (Opp.value ->> '$.a') in (select L2.value ->> '$[0]' from json_each(New.VoterLeaves) L2)
                                 and verify(
                                     digest('taleus/lift-record/v1', 'C', New.TransactionCode, New.SessionCode, New.Weighting,
-                                           New.ThresholdNum, New.ThresholdDen, New.Equivocation, coalesce(New.LiftContract, ''),
+                                           New.ThresholdNum, New.ThresholdDen, New.Equivocation, New.RuleSet, New.ValuesRoot,
                                            New.VotersRoot, New.LinksRoot),
                                     Opp.value ->> '$.s', Opp.value ->> '$.a', 'ed25519')))
                     ) else 0 end as Cnt,

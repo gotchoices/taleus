@@ -14,14 +14,17 @@
  */
 
 import {
+	cidOf,
 	DEFAULT_CONSENSUS_METHOD,
 	linksRoot,
 	makeNonce,
 	MemberTypes,
 	nobleHasher,
+	payeeDecidesRuleSet,
 	recordDigest,
 	type ConsensusMethod,
 	type DependentMember,
+	type ParamValue,
 	type Signature,
 	type Signer,
 	type TrxLink,
@@ -35,7 +38,7 @@ import type {
 	LiftJournalRow,
 	LiftJournalStore,
 } from './agent.js'
-import { defaultLiftContractPolicy } from './contract-policy.js'
+import { defaultLiftRuleSetPolicy } from './contract-policy.js'
 import type { TrxPayload } from './consensus-adapter.js'
 import type { CandidateEdge, CandidateRoute, LiftQuery, NegotiateCallbacks, RouteMathEdge } from './discovery.js'
 import { publicKeyText, toText } from './digest.js'
@@ -61,7 +64,7 @@ export const EXPIRY = '2026-07-20'
 /** The settlement-anchor key a pledge binds (not a voting referee). The strand never checks it. */
 export const ANCHOR = 'anchor-key'
 export const noop = (): void => {}
-export const POLICY = defaultLiftContractPolicy()
+export const POLICY = defaultLiftRuleSetPolicy()
 
 /** A real ed25519 verifier over taleus-core's crypto (a malformed input is `false`, never a throw). */
 export const VERIFIER: Verifier = {
@@ -305,7 +308,10 @@ export function buildVoterEvidence(o: {
 	voters: Voter[]
 	votes: { voter: Voter; face: 'C' | 'NC' }[]
 	method?: ConsensusMethod
-	liftContract?: string
+	/** The lift rule set's CID; default the zero-config `payeeDecidesRuleSet` (so the default node policy accepts it). */
+	ruleSet?: string
+	/** The proposer's lift/hop parameter values for `ruleSet`; default `{}` (legal for payee-decides, which declares no params). */
+	ruleSetValues?: Record<string, ParamValue | ParamValue[]>
 	/**
 	 * Promise-phase faces carrying their opaque `attachment` (e.g. Taleus's per-edge pledge the deadbeat-finalise
 	 * path reads via `pledgeFromEvidence`). Each entry becomes one `P` signature. The simplest way to script a
@@ -335,6 +341,10 @@ export function buildVoterEvidence(o: {
 		payload: { edges },
 		topology: { members, links },
 		method: o.method ?? DEFAULT_CONSENSUS_METHOD,
+		// Required record fields, stamped unconditionally. The REAL payee-decides CID (not a fake), so the
+		// default acceptance policy accepts these fixtures and e2e lifts settle instead of voiding.
+		ruleSet: o.ruleSet ?? cidOf(payeeDecidesRuleSet),
+		ruleSetValues: o.ruleSetValues ?? {},
 		linksRoot: root,
 		// The pledge-carrying promises ride the record for the deadbeat-finalise path (`pledgeFromEvidence`),
 		// but post record-digest-cutover they are NOT in the signed preimage — every face binds the same core
@@ -343,7 +353,6 @@ export function buildVoterEvidence(o: {
 			({ key, attachment }): Signature => ({ type: 'P', address: key, value: `promise:${key}`, attachment }),
 		),
 		commits: [] as Signature[],
-		...(o.liftContract !== undefined ? { liftContract: o.liftContract } : {}),
 	}
 	// Every face binds the same immutable core (votersRoot + linksRoot + codes/method), differing only by
 	// `kind`; `commits` are not in the preimage, so signing over `core` with empty `commits` is correct.

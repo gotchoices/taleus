@@ -21,7 +21,8 @@
  *     TallyNet's record digest (`recordDigest`, the canonical framed preimage); {@link verifyVoterMajority};
  *   - **(b)** the record's `topology.links[nonce]` contains this edge (the strand recomputes its own
  *     nonce from `sessionCode` + its `linkId`) with matching settlement terms; {@link edgeInRecord};
- *   - **(c)** host policy accepts the record's `liftContract` CID (`LiftContractPolicy.accepts`).
+ *   - **(c)** host policy accepts the record's `ruleSet` CID with its `ruleSetValues`
+ *     (`LiftRuleSetPolicy.accepts`).
  *
  * ── Per-edge LiftId ───────────────────────────────────────────────────────────────────────────
  * NOTE: each route edge carries its OWN `LiftId` (the strand's `PendingLift.LiftId` PK). The whole
@@ -46,6 +47,7 @@ import {
 	recordDigest,
 	setDisclose,
 	settlesUnder,
+	valuesRoot,
 	votersRoot,
 	type DependentMember,
 	type LinkLeaf,
@@ -55,7 +57,7 @@ import {
 
 import { fromText, liftTermsDigest, toText, type LiftEdgeTerms } from './digest.js'
 import type { JournalEdge, OriginatorState } from './agent.js'
-import { defaultLiftContractPolicy, type LiftContractPolicy } from './contract-policy.js'
+import { defaultLiftRuleSetPolicy, type LiftRuleSetPolicy } from './contract-policy.js'
 import { recordDisputeSafely, type DisputeRecorder } from './dispute.js'
 import type { LiftPlan } from './terms.js'
 
@@ -139,7 +141,7 @@ export interface RecordEdge {
 /**
  * The settled TallyNet voter record a strand verifies to finalize/void its edge (checks (a)+(b)). It is
  * the real tallynet {@link TrxRecord} carrying the Taleus edge payload — the voter `C`/`NC` signatures in
- * `commits`, the promise set, the topology, the method, and the optional lift-contract CID. Aliased
+ * `commits`, the promise set, the topology, the method, and the rule set CID + parameter values. Aliased
  * structurally (not re-imported from the consensus adapter) so `commit.ts` stays dependency-light; the
  * adapter's `TrxRecord<WireTerms, TrxPayload>` widens to it for free.
  */
@@ -405,7 +407,8 @@ export function buildEvidenceRow(ev: VoterEvidence, edge: { linkId: string }): R
 		ThresholdNum: ev.method.thresholdNum,
 		ThresholdDen: ev.method.thresholdDen,
 		Equivocation: equivocationRule(ev.method),
-		LiftContract: ev.liftContract ?? '',
+		RuleSet: ev.ruleSet,
+		ValuesRoot: valuesRoot(ev.ruleSetValues),
 		VotersRoot: votersRoot(voterKeys),
 		VoterLeaves: JSON.stringify(voterKeys.map((k) => [k, k, k])),
 		LinksRoot: ev.linksRoot,
@@ -423,7 +426,7 @@ export type EdgeApplied =
 	| 'voided'
 	| 'skipped-idempotent' // already finalized/voided the same way — a re-delivered record no-ops
 	| 'skipped-unverified' // the record's voter majority did not verify — never acted on (the real safety boundary)
-	| 'skipped-contract' // host policy refused the record's liftContract CID (check (c))
+	| 'skipped-rule-set' // host policy refused the record's ruleSet CID / ruleSetValues (check (c))
 	| 'skipped-no-edge' // this edge is not in the voter-signed route, or its settlement terms mismatch (check (b))
 	| 'skipped-contradiction' // a verified commit+void contradiction was already seen for this LiftId (voter equivocation across deliveries)
 	| 'skipped-error' // the strand rejected the settle write (e.g. a racing resolution) — see `error`
@@ -453,7 +456,7 @@ export async function applyResolution(
 	record: LiftRecord,
 	owned: OwnedEdge[],
 	seenDecisions: Map<string, 'commit' | 'void'>,
-	policy: LiftContractPolicy,
+	policy: LiftRuleSetPolicy,
 	log: Logger,
 ): Promise<SettleResult> {
 	if (record.decision === undefined || record.evidence === undefined) {
@@ -463,10 +466,10 @@ export async function applyResolution(
 	const ev = record.evidence
 	// (a) voter majority and (c) host policy are record-level — compute each once, not per edge.
 	const majorityOk = verifyVoterMajority(ev, decision, log)
-	const contractOk = policy.accepts(ev.liftContract)
+	const ruleSetOk = policy.accepts(ev.ruleSet, ev.ruleSetValues).accepted
 	const edges: EdgeOutcome[] = []
 	for (const edge of owned) {
-		edges.push(await applyToEdge(ev, decision, majorityOk, contractOk, edge, seenDecisions, log))
+		edges.push(await applyToEdge(ev, decision, majorityOk, ruleSetOk, edge, seenDecisions, log))
 	}
 	return { decision, edges }
 }
@@ -476,7 +479,7 @@ async function applyToEdge(
 	ev: VoterEvidence,
 	decision: 'commit' | 'void',
 	majorityOk: boolean,
-	contractOk: boolean,
+	ruleSetOk: boolean,
 	edge: OwnedEdge,
 	seenDecisions: Map<string, 'commit' | 'void'>,
 	log: Logger,
@@ -486,10 +489,10 @@ async function applyToEdge(
 		log('rejected record %s: voter %s majority did not verify — never settling LiftId %s', ev.transactionCode, decision, edge.liftId)
 		return { liftId: edge.liftId, applied: 'skipped-unverified' }
 	}
-	// (c) Host policy must accept the lift-contract CID (covers both the absent-CID and unknown-CID cases).
-	if (!contractOk) {
-		log('rejected record %s: host policy refuses lift contract %s — not settling LiftId %s', ev.transactionCode, String(ev.liftContract), edge.liftId)
-		return { liftId: edge.liftId, applied: 'skipped-contract' }
+	// (c) Host policy must accept the rule-set CID + values (an unknown CID or illegal values both refuse).
+	if (!ruleSetOk) {
+		log('rejected record %s: host policy refuses rule set %s — not settling LiftId %s', ev.transactionCode, ev.ruleSet, edge.liftId)
+		return { liftId: edge.liftId, applied: 'skipped-rule-set' }
 	}
 
 	// (b) This edge must be in the voter-signed route with matching settlement terms. Checked BEFORE the
@@ -500,8 +503,8 @@ async function applyToEdge(
 		return { liftId: edge.liftId, applied: 'skipped-no-edge' }
 	}
 
-	// Voter-equivocation guard across deliveries: only a VERIFIED, contract-ok decision for an edge genuinely
-	// in this record becomes the baseline, so a forged or contract-refused opposite record can never be
+	// Voter-equivocation guard across deliveries: only a VERIFIED, rule-set-ok decision for an edge genuinely
+	// in this record becomes the baseline, so a forged or rule-set-refused opposite record can never be
 	// mistaken for a contradiction. Within-record equivocation is already excluded in verifyVoterMajority
 	// (→ one decision or no majority); a cross-delivery commit-then-void for one LiftId (possible only when
 	// voters equivocated) is caught here.
@@ -560,8 +563,8 @@ async function applyToEdge(
  * Whether this resolution is a genuine, settled outcome for an owned edge worth freezing as a dispute
  * file. A `skipped-unverified` edge is the forged / `C`-relayed case whose voter majority did NOT verify
  * (the real safety boundary in {@link applyToEdge}) — it must NEVER be kept, because the dispute store is
- * keyed by `transactionCode` and an unverifiable record would clobber a genuine one. `skipped-contract`
- * (we refused the contract) and `skipped-no-edge` (the verified record does not carry our edge) did not
+ * keyed by `transactionCode` and an unverifiable record would clobber a genuine one. `skipped-rule-set`
+ * (we refused the rule set) and `skipped-no-edge` (the verified record does not carry our edge) did not
  * settle for us. What remains is kept: a fresh `finalized`/`voided`, an already-settled `skipped-idempotent`
  * (e.g. a partner finalised the shared strand first), and a verified cross-delivery `skipped-contradiction`
  * — the equivocation case the dispute file most exists to capture.
@@ -588,11 +591,11 @@ export class LiftParticipant {
 	private readonly owned = new Map<string, OwnedEdge>()
 	private readonly seenDecisions = new Map<string, 'commit' | 'void'>()
 	private readonly log: Logger
-	private readonly policy: LiftContractPolicy
+	private readonly policy: LiftRuleSetPolicy
 	/** Optional dispute-file recorder (principle 5). When wired, keeps a per-lift dispute file at resolve time. */
 	private readonly dispute?: DisputeRecorder
 
-	constructor(log: Logger = () => {}, policy: LiftContractPolicy = defaultLiftContractPolicy(), dispute?: DisputeRecorder) {
+	constructor(log: Logger = () => {}, policy: LiftRuleSetPolicy = defaultLiftRuleSetPolicy(), dispute?: DisputeRecorder) {
 		this.log = log
 		this.policy = policy
 		this.dispute = dispute
@@ -656,8 +659,8 @@ export interface LiftCommitDeps {
 	state: OriginatorState
 	signer: EdgeSigner
 	log?: Logger
-	/** Host lift-contract acceptance policy (check (c)). Default: the reference node's accept-default policy. */
-	policy?: LiftContractPolicy
+	/** Host lift rule-set acceptance policy (check (c)). Default: the reference node's shortlist-accepting policy. */
+	policy?: LiftRuleSetPolicy
 	/** Whether the consensus returned a plain void vs a timeout void (for the journal state). */
 	timedOut?: (record: LiftRecord) => boolean
 	/** Optional dispute-file recorder (principle 5). When wired, keeps a per-lift dispute file at resolve time. */
@@ -673,7 +676,7 @@ export class LiftCommit {
 	private readonly state: OriginatorState
 	private readonly signer: EdgeSigner
 	private readonly log: Logger
-	private readonly policy: LiftContractPolicy
+	private readonly policy: LiftRuleSetPolicy
 	private readonly timedOut: (record: LiftRecord) => boolean
 	private readonly dispute?: DisputeRecorder
 	private readonly seenDecisions = new Map<string, 'commit' | 'void'>()
@@ -683,7 +686,7 @@ export class LiftCommit {
 		this.state = deps.state
 		this.signer = deps.signer
 		this.log = deps.log ?? ((): void => {})
-		this.policy = deps.policy ?? defaultLiftContractPolicy()
+		this.policy = deps.policy ?? defaultLiftRuleSetPolicy()
 		this.timedOut = deps.timedOut ?? ((): boolean => false)
 		this.dispute = deps.dispute
 	}
