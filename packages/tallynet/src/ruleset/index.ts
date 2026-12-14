@@ -40,3 +40,16 @@ export {
 } from './catalog.js'
 export { validateValues, type ParameterValues, type Violation } from './values.js'
 export { shortName, shortNameOf, matchShortName, type ShortNameMatch } from './short-name.js'
+export { rational, ratCompare, ratAdd, ratSub, ratMul, ratDiv, ratCeil, isInteger, type Rational } from './rational.js'
+export { factId, mergeFacts, type FactSet, type KeyClass, type SignedFact } from './facts.js'
+export {
+	liftOutcome,
+	liftOutcomeDetail,
+	tallyValue,
+	licenceValid,
+	alarms,
+	type Alarm,
+	type EffectiveValue,
+	type LiftContext,
+	type TallyRef,
+} from './evaluator.js'

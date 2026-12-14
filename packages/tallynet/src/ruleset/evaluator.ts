@@ -1,0 +1,1228 @@
+/**
+ * The lift evaluator — the convergence core. One general evaluator reads a rule set
+ * (`model.ts` {@link RuleSet}) plus the signed facts a node holds and answers the questions every
+ * rule set answers the same way: the lift's outcome ({@link liftOutcome}), each tally's value
+ * ({@link tallyValue}), whether a signed fact was validly signed ({@link licenceValid}), and whether
+ * the set holds a contradiction ({@link alarms}). The same code serves the lift engine, the tally
+ * schema's checks and the app — a new settlement design is a new rule-set document, not an engine
+ * change (`docs/lift-rules.md` § Validity, § Guarantees; `docs/rule-language.md` § 5).
+ *
+ * Design rules this module lives by:
+ *
+ * - **Everything is a function of the fact set.** No clock, no node-local state, no arrival order.
+ *   Two nodes holding the same facts compute the same outputs, bit for bit (exact rationals from
+ *   `rational.ts`, shared with the constraint evaluator).
+ * - **Non-existent terms are false, loud errors are thrown.** A term that does not exist — the
+ *   payer's `receive`, `prev(e)` at the route's end, a missing parameter value, a fact bound to an
+ *   unknown tally — evaluates to the internal `none` value: false in boolean context, falsifying any
+ *   enclosing comparison (`=` AND `!=`), propagating through arithmetic
+ *   (`docs/rule-language.md` § 3 "Non-existent terms are false"). An **unknown operator** likewise
+ *   yields `none` — the vocabulary is open, so an op this evaluator does not know (`pivotal`,
+ *   `one-chain`) must degrade to "cannot be shown", never crash. Thrown errors are reserved for
+ *   genuinely malformed expressions: wrong arity, `and`/`or` over a non-boolean non-none operand,
+ *   an ordering comparison over non-numerics, and a `decided` cycle.
+ * - **The evaluator never checks `params.cid`.** Whether the values are legal for the rule set is
+ *   `validateValues`'s job (`values.ts`); this module just reads them.
+ */
+
+import type { Expr } from './expr.js'
+import type { Licence, ParamValue, RankRule, RuleSet } from './model.js'
+import type { ParameterValues } from './values.js'
+import { isPerPositionArray, isRatioPair, isStringArray, render } from './eval.js'
+import { isInteger, ratAdd, ratCeil, ratCompare, ratDiv, ratMul, ratSub, rational, type Rational } from './rational.js'
+import { factId, type FactSet, type SignedFact } from './facts.js'
+
+/* ── the context a lift is evaluated in ───────────────────────────────────────────────── */
+
+/** One tally on the route: who gives, who receives, and its position (0 = the payee's own tally). */
+export interface TallyRef {
+	id: string
+	giver: string
+	receiver: string
+	position: number
+}
+
+/** Everything an evaluation reads: the rule set, the facts held, and the lift's immutable core. */
+export interface LiftContext {
+	ruleSet: RuleSet
+	facts: FactSet
+	tallies: readonly TallyRef[]
+	payer: string
+	payee: string
+	/** Signing order: the participants payee-first (so index = the `slot(i)` signing slot). */
+	participants: readonly string[]
+	/** The accepted delegates (timekeepers); `referee` resolves to `none` when absent. */
+	referees?: readonly string[]
+	/** referee → the participant that nominated it (`nominator(x)`, `anchor(x)` for a referee). */
+	nominator?: Record<string, string>
+	/** The resolved parameter values. `cid` is NOT checked here — see the module doc. */
+	params: ParameterValues
+}
+
+/* ── the internal typed value ─────────────────────────────────────────────────────────── */
+
+/**
+ * `none` is the "no such term" value: false in boolean context, falsifying any enclosing
+ * comparison, propagating through arithmetic. See the module doc.
+ */
+type Value =
+	| { t: 'bool'; v: boolean }
+	| { t: 'rat'; v: Rational }
+	| { t: 'member'; v: string }
+	| { t: 'members'; v: readonly string[] }
+	| { t: 'tally'; v: string }
+	| { t: 'state'; v: string }
+	| { t: 'sym'; v: string }
+	| { t: 'none' }
+
+const NONE: Value = { t: 'none' }
+function bool(v: boolean): Value {
+	return { t: 'bool', v }
+}
+function rat(v: Rational): Value {
+	return { t: 'rat', v }
+}
+function intVal(v: number): Value {
+	return rat(rational(v, 1))
+}
+function member(v: string): Value {
+	return { t: 'member', v }
+}
+function members(v: readonly string[]): Value {
+	return { t: 'members', v }
+}
+function tallyVal(v: string): Value {
+	return { t: 'tally', v }
+}
+
+/* ── the evaluation environment ───────────────────────────────────────────────────────── */
+
+/** The bound variables of the current evaluation site. */
+interface Bindings {
+	/** The tally under evaluation (a rank rule's `e`, or a tally-bound fact's own tally). */
+	e?: string
+	/** In a licence, the member signing the fact being checked. */
+	self?: string
+	/** The arc binding (a rank rule's quantified `arc`, or an arc-bound fact's own arc). */
+	arc?: readonly string[]
+	/** The slot binding (a quantified `i`, or a slot-bound fact's own slot). */
+	i?: number
+	/** `exists`-bound variables: name → member. */
+	vars: Record<string, string>
+}
+
+interface Env {
+	ctx: LiftContext
+	bind: Bindings
+	/** Outcomes whose `decided(...)` is currently being expanded — the cycle guard. */
+	deciding: ReadonlySet<string>
+}
+
+function rootEnv(ctx: LiftContext, bind?: Partial<Omit<Bindings, 'vars'>>): Env {
+	return { ctx, bind: { vars: {}, ...bind }, deciding: new Set() }
+}
+
+/* ── condition vs fact-term vocabulary ────────────────────────────────────────────────── */
+
+/**
+ * The ops that make an `app` a **condition** rather than a fact term. Used where the grammar forks
+ * (the second argument of `holds`): `holds(m, decided(commit))` evaluates a condition,
+ * `holds(m, release(e))` resolves a fact term.
+ */
+const CONDITION_OPS = new Set([
+	'and', 'or', 'not',
+	'all', 'any', 'count', 'countx',
+	'present', 'holds', 'double', 'decided', 'state', 'exists', 'complete', 'internal',
+	'=', '!=', '<', '<=', '>', '>=',
+])
+
+/* ── fact terms ───────────────────────────────────────────────────────────────────────── */
+
+/**
+ * A resolved fact term: which facts of the set it matches. `impossible` marks a term whose binding
+ * resolved to `none` (or stayed an unresolved symbol) — it matches nothing, per the non-existent-
+ * terms-are-false rule.
+ */
+interface FactRef {
+	kind: string
+	tally?: string
+	arc?: readonly string[]
+	slot?: number
+	signer?: string
+	impossible?: boolean
+}
+
+/**
+ * Resolve a fact term: the first argument of `all`/`any`/`count`/`countx`, the argument of
+ * `present`, the non-condition second argument of `holds`.
+ *
+ * - A bare `sym('seal')` is the kind, **unbound**: it matches only facts with NO binding, so
+ *   `count(abandon, participant)` never counts `abandon(e)` facts.
+ * - `app('release', <tally expr>)` binds the kind to the evaluated tally (`app('release',
+ *   app('receive', giver(e)))` binds a computed tally); likewise `secede(<arc>)` / `link(<int>)`.
+ * - `app('by', <fact term>, <member>)` adds the signer qualifier (`docs/rule-language.md` § 7).
+ */
+function resolveFactTerm(expr: Expr, env: Env): FactRef {
+	if (expr.k === 'sym') {
+		return { kind: expr.v }
+	}
+	if (expr.k === 'app') {
+		if (expr.op === 'by') {
+			requireArity(expr, 2)
+			const ref = resolveFactTerm(expr.args[0], env)
+			const signer = evalExpr(expr.args[1], env)
+			return signer.t === 'member' ? { ...ref, signer: signer.v } : { ...ref, impossible: true }
+		}
+		if (expr.args.length === 1 && !CONDITION_OPS.has(expr.op)) {
+			const kind = expr.op
+			const binding = evalExpr(expr.args[0], env)
+			switch (binding.t) {
+				case 'tally':
+					return { kind, tally: binding.v }
+				case 'members':
+					return { kind, arc: binding.v }
+				case 'rat':
+					return isInteger(binding.v) ? { kind, slot: binding.v.n } : { kind, impossible: true }
+				default:
+					// `none`, or an unresolved symbol: the binding does not exist, so nothing matches.
+					return { kind, impossible: true }
+			}
+		}
+	}
+	throw new Error(`not a fact term: ${render(expr)}`)
+}
+
+/** Arc equality is by membership (route order carries no extra meaning for matching). */
+function sameArc(a: readonly string[], b: readonly string[]): boolean {
+	if (a.length !== b.length) {
+		return false
+	}
+	const key = (arc: readonly string[]): string => [...arc].sort().join('\u0000')
+	return key(a) === key(b)
+}
+
+function matchesFact(f: SignedFact, ref: FactRef): boolean {
+	if (ref.impossible || f.kind !== ref.kind) {
+		return false
+	}
+	if (ref.signer !== undefined && f.signer !== ref.signer) {
+		return false
+	}
+	if (ref.tally !== undefined) {
+		return f.tally === ref.tally
+	}
+	if (ref.arc !== undefined) {
+		return f.arc !== undefined && sameArc(f.arc, ref.arc)
+	}
+	if (ref.slot !== undefined) {
+		return f.slot === ref.slot
+	}
+	// An unbound term matches only unbound facts (the bare/`(e)` kind split — see facts.ts).
+	return f.tally === undefined && f.arc === undefined && f.slot === undefined
+}
+
+function anyFactMatches(env: Env, ref: FactRef): boolean {
+	return env.ctx.facts.some((f) => matchesFact(f, ref))
+}
+
+function memberSigned(env: Env, ref: FactRef, m: string): boolean {
+	return env.ctx.facts.some((f) => f.signer === m && matchesFact(f, ref))
+}
+
+/* ── route and member accessors ───────────────────────────────────────────────────────── */
+
+function tallyById(ctx: LiftContext, id: string): TallyRef | undefined {
+	return ctx.tallies.find((t) => t.id === id)
+}
+
+function tallyAt(ctx: LiftContext, position: number): TallyRef | undefined {
+	return ctx.tallies.find((t) => t.position === position)
+}
+
+/**
+ * A member's hops from the payee: `seat(payee) = 0`, the receiver of tally `p` sits at `p`, its
+ * giver at `p + 1` (consistent: the giver of `p` is the receiver of `p + 1` when both exist).
+ * A referee or off-route member has no seat.
+ */
+function seatOf(ctx: LiftContext, m: string): number | undefined {
+	if (m === ctx.payee) {
+		return 0
+	}
+	const receives = ctx.tallies.find((t) => t.receiver === m)
+	if (receives) {
+		return receives.position
+	}
+	const gives = ctx.tallies.find((t) => t.giver === m)
+	return gives ? gives.position + 1 : undefined
+}
+
+/* ── the expression evaluator ─────────────────────────────────────────────────────────── */
+
+function requireArity(expr: Expr & { k: 'app' }, n: number): void {
+	if (expr.args.length !== n) {
+		throw new Error(`'${expr.op}' expects ${n} argument(s), got ${expr.args.length}: ${render(expr)}`)
+	}
+}
+
+/** A value's boolean reading: `none` is false; anything non-boolean is a malformed condition. */
+function asBool(v: Value, at: Expr): boolean {
+	if (v.t === 'bool') {
+		return v.v
+	}
+	if (v.t === 'none') {
+		return false
+	}
+	throw new Error(`expected a boolean but got a ${v.t} in ${render(at)}`)
+}
+
+function evalBool(expr: Expr, env: Env): boolean {
+	return asBool(evalExpr(expr, env), expr)
+}
+
+function evalExpr(expr: Expr, env: Env): Value {
+	switch (expr.k) {
+		case 'int':
+			return intVal(expr.v)
+		case 'ratio':
+			return rat(rational(expr.v[0], expr.v[1]))
+		case 'bool':
+			return bool(expr.v)
+		case 'sym':
+			return evalSym(expr.v, env)
+		case 'param':
+			return evalParam(expr.v, env)
+		case 'app':
+			return evalApp(expr, env)
+	}
+}
+
+/**
+ * Bare-symbol resolution order: an `exists`-bound variable, then the site bindings (`e`, `self`,
+ * `arc`, `i`), then the fixed roles, then `routeLength`, else an **opaque** symbol value (for
+ * state/outcome/then-value comparisons like `state(e) = committed`).
+ */
+function evalSym(name: string, env: Env): Value {
+	const { ctx, bind } = env
+	if (Object.prototype.hasOwnProperty.call(bind.vars, name)) {
+		return member(bind.vars[name])
+	}
+	if (name === 'e' && bind.e !== undefined) {
+		return tallyVal(bind.e)
+	}
+	if (name === 'self' && bind.self !== undefined) {
+		return member(bind.self)
+	}
+	if (name === 'arc' && bind.arc !== undefined) {
+		return members(bind.arc)
+	}
+	if (name === 'i' && bind.i !== undefined) {
+		return intVal(bind.i)
+	}
+	switch (name) {
+		case 'payer':
+			return member(ctx.payer)
+		case 'payee':
+			return member(ctx.payee)
+		case 'participant':
+			return members(ctx.participants)
+		case 'referee':
+			return ctx.referees ? members(ctx.referees) : NONE
+		case 'routeLength':
+			return intVal(ctx.tallies.length)
+		default:
+			return { t: 'sym', v: name }
+	}
+}
+
+/**
+ * A parameter reference resolves through its declaration's type: int/duration/ratio → rational,
+ * bool → bool, member-set → members, enum → sym. A missing value falls back to the declared
+ * default, else `none`. A hop-scoped per-position array picks the position of the bound `e`;
+ * with no bound tally (or a mis-shaped value) it is `none` — value legality is `validateValues`'s
+ * job, never this evaluator's.
+ */
+function evalParam(name: string, env: Env): Value {
+	const decl = env.ctx.ruleSet.params[name]
+	if (!decl) {
+		return NONE
+	}
+	let raw: ParamValue | ParamValue[] | undefined = env.ctx.params.values[name] ?? decl.default
+	if (raw === undefined) {
+		return NONE
+	}
+	if (decl.scope === 'hop' && isPerPositionArray(decl.type, raw)) {
+		const e = env.bind.e !== undefined ? tallyById(env.ctx, env.bind.e) : undefined
+		if (!e) {
+			return NONE
+		}
+		raw = (raw as ParamValue[])[e.position]
+		if (raw === undefined) {
+			return NONE
+		}
+	}
+	const value = raw as ParamValue
+	if (typeof decl.type !== 'string') {
+		return typeof value === 'string' ? { t: 'sym', v: value } : NONE
+	}
+	switch (decl.type) {
+		case 'int':
+		case 'duration':
+			return typeof value === 'number' ? intVal(value) : NONE
+		case 'ratio':
+			return isRatioPair(value) ? rat(rational(value[0], value[1])) : NONE
+		case 'member-set':
+			return isStringArray(value) ? members(value) : NONE
+		case 'bool':
+			return typeof value === 'boolean' ? bool(value) : NONE
+	}
+}
+
+function evalApp(expr: Expr & { k: 'app' }, env: Env): Value {
+	const { op, args } = expr
+	switch (op) {
+		case 'and':
+		case 'or': {
+			// n-ary; a `none` operand reads false; every operand is evaluated (no short-circuit) so a
+			// malformed one surfaces deterministically whatever the others hold.
+			let acc = op === 'and'
+			for (const arg of args) {
+				const v = asBool(evalExpr(arg, env), arg)
+				acc = op === 'and' ? acc && v : acc || v
+			}
+			return bool(acc)
+		}
+		case 'not': {
+			requireArity(expr, 1)
+			return bool(!asBool(evalExpr(args[0], env), args[0]))
+		}
+		case '+':
+		case '-':
+		case '×':
+		case '*':
+		case '/':
+			return evalArith(expr, env)
+		case 'ceil': {
+			requireArity(expr, 1)
+			const v = evalExpr(args[0], env)
+			if (v.t === 'none') {
+				return NONE
+			}
+			if (v.t !== 'rat') {
+				throw new Error(`'ceil' needs a numeric operand, got a ${v.t}: ${render(expr)}`)
+			}
+			return rat(ratCeil(v.v))
+		}
+		case '<':
+		case '<=':
+		case '>':
+		case '>=':
+		case '=':
+		case '!=':
+			return evalCompare(expr, env)
+		case 'all':
+		case 'any':
+			return evalAllAny(expr, env)
+		case 'count':
+		case 'countx':
+			return evalCount(expr, env)
+		case 'present': {
+			requireArity(expr, 1)
+			return bool(anyFactMatches(env, resolveFactTerm(args[0], env)))
+		}
+		case 'holds':
+			return evalHolds(expr, env)
+		case 'double':
+			return evalDouble(expr, env)
+		case 'decided': {
+			requireArity(expr, 1)
+			const arg = args[0]
+			if (arg.k !== 'sym') {
+				throw new Error(`'decided' expects an outcome symbol: ${render(expr)}`)
+			}
+			if (!Object.prototype.hasOwnProperty.call(env.ctx.ruleSet.deciders.conditions, arg.v)) {
+				return NONE // an unknown outcome is a non-existent term
+			}
+			return bool(decidedHolds(arg.v, env))
+		}
+		case 'state': {
+			requireArity(expr, 1)
+			const e = evalExpr(args[0], env)
+			return e.t === 'tally' ? { t: 'state', v: deriveState(e.v, env) } : NONE
+		}
+		case 'exists':
+			return evalExists(expr, env)
+		case 'complete':
+			return evalComplete(expr, env)
+		case 'internal': {
+			requireArity(expr, 2)
+			const e = evalExpr(args[0], env)
+			const arc = evalExpr(args[1], env)
+			if (e.t !== 'tally' || arc.t !== 'members') {
+				return bool(false)
+			}
+			const ref = tallyById(env.ctx, e.v)
+			return bool(ref !== undefined && arc.v.includes(ref.giver) && arc.v.includes(ref.receiver))
+		}
+		case 'card':
+		case 'size': {
+			requireArity(expr, 1)
+			const set = evalExpr(args[0], env)
+			if (set.t === 'members') {
+				return intVal(new Set(set.v).size)
+			}
+			if (set.t === 'member') {
+				return intVal(1)
+			}
+			return NONE
+		}
+		case 'giver':
+		case 'receiver':
+		case 'partners':
+		case 'position': {
+			requireArity(expr, 1)
+			const e = evalExpr(args[0], env)
+			const ref = e.t === 'tally' ? tallyById(env.ctx, e.v) : undefined
+			if (!ref) {
+				return NONE
+			}
+			switch (op) {
+				case 'giver':
+					return member(ref.giver)
+				case 'receiver':
+					return member(ref.receiver)
+				case 'partners':
+					return members([ref.giver, ref.receiver])
+				default:
+					return intVal(ref.position)
+			}
+		}
+		case 'prev':
+		case 'next': {
+			requireArity(expr, 1)
+			const e = evalExpr(args[0], env)
+			const ref = e.t === 'tally' ? tallyById(env.ctx, e.v) : undefined
+			if (!ref) {
+				return NONE
+			}
+			// prev = one step toward the payer (position + 1); next = toward the payee. Ends → none.
+			const neighbour = tallyAt(env.ctx, op === 'prev' ? ref.position + 1 : ref.position - 1)
+			return neighbour ? tallyVal(neighbour.id) : NONE
+		}
+		case 'seat': {
+			requireArity(expr, 1)
+			const m = evalExpr(args[0], env)
+			const seat = m.t === 'member' ? seatOf(env.ctx, m.v) : undefined
+			return seat === undefined ? NONE : intVal(seat)
+		}
+		case 'anchor': {
+			requireArity(expr, 1)
+			const m = evalExpr(args[0], env)
+			if (m.t !== 'member') {
+				return NONE
+			}
+			// A referee's anchor is its nominator's seat; a participant's its own.
+			const anchored = env.ctx.referees?.includes(m.v) ? env.ctx.nominator?.[m.v] : m.v
+			const seat = anchored === undefined ? undefined : seatOf(env.ctx, anchored)
+			return seat === undefined ? NONE : intVal(seat)
+		}
+		case 'nominator': {
+			requireArity(expr, 1)
+			const m = evalExpr(args[0], env)
+			const nom = m.t === 'member' ? env.ctx.nominator?.[m.v] : undefined
+			return nom === undefined ? NONE : member(nom)
+		}
+		case 'give':
+		case 'receive': {
+			requireArity(expr, 1)
+			const m = evalExpr(args[0], env)
+			if (m.t !== 'member') {
+				return NONE
+			}
+			// The payee has no give, the payer no receive — those lookups simply find no tally.
+			const ref = env.ctx.tallies.find((t) => (op === 'give' ? t.giver === m.v : t.receiver === m.v))
+			return ref ? tallyVal(ref.id) : NONE
+		}
+		case 'slot': {
+			requireArity(expr, 1)
+			const i = evalExpr(args[0], env)
+			if (i.t !== 'rat' || !isInteger(i.v)) {
+				return NONE
+			}
+			const m = env.ctx.participants[i.v.n]
+			return m === undefined ? NONE : member(m)
+		}
+		case 'arc':
+			return evalArc(expr, env)
+		case 'set': {
+			const union: string[] = []
+			for (const arg of args) {
+				const v = evalExpr(arg, env)
+				if (v.t === 'member') {
+					union.push(v.v)
+				} else if (v.t === 'members') {
+					union.push(...v.v)
+				} else {
+					return NONE
+				}
+			}
+			return members([...new Set(union)])
+		}
+		default:
+			// The operator vocabulary is open: an op this evaluator does not know (`pivotal`,
+			// `one-chain`, a future building block) is a term it cannot show, so it is `none` —
+			// false in any condition — never a crash.
+			return NONE
+	}
+}
+
+function evalArith(expr: Expr & { k: 'app' }, env: Env): Value {
+	requireArity(expr, 2)
+	const a = evalExpr(expr.args[0], env)
+	const b = evalExpr(expr.args[1], env)
+	if (a.t === 'none' || b.t === 'none') {
+		return NONE
+	}
+	if (a.t !== 'rat' || b.t !== 'rat') {
+		throw new Error(`'${expr.op}' needs numeric operands: ${render(expr)}`)
+	}
+	switch (expr.op) {
+		case '+':
+			return rat(ratAdd(a.v, b.v))
+		case '-':
+			return rat(ratSub(a.v, b.v))
+		case '×':
+		case '*':
+			// Unrestricted here — the "× by an integer" linearity guard is the constraint evaluator's.
+			return rat(ratMul(a.v, b.v))
+		default:
+			// '/': division by zero is a non-existent value, not a crash.
+			return b.v.n === 0 ? NONE : rat(ratDiv(a.v, b.v))
+	}
+}
+
+/** The name a string-like value compares by (`state(e) = committed` compares state to sym). */
+function nameOf(v: Value): string | null {
+	return v.t === 'sym' || v.t === 'state' || v.t === 'member' || v.t === 'tally' ? v.v : null
+}
+
+function evalCompare(expr: Expr & { k: 'app' }, env: Env): Value {
+	requireArity(expr, 2)
+	const op = expr.op
+	const a = evalExpr(expr.args[0], env)
+	const b = evalExpr(expr.args[1], env)
+	// A `none` operand falsifies the comparison — `=` AND `!=` both (the non-existent-term rule).
+	if (a.t === 'none' || b.t === 'none') {
+		return bool(false)
+	}
+	if (a.t === 'rat' && b.t === 'rat') {
+		const c = ratCompare(a.v, b.v)
+		switch (op) {
+			case '<':
+				return bool(c < 0)
+			case '<=':
+				return bool(c <= 0)
+			case '>':
+				return bool(c > 0)
+			case '>=':
+				return bool(c >= 0)
+			case '=':
+				return bool(c === 0)
+			default:
+				return bool(c !== 0)
+		}
+	}
+	if (op === '=' || op === '!=') {
+		const an = nameOf(a)
+		const bn = nameOf(b)
+		if (an !== null && bn !== null) {
+			return bool(op === '=' ? an === bn : an !== bn)
+		}
+		if (a.t === 'bool' && b.t === 'bool') {
+			return bool(op === '=' ? a.v === b.v : a.v !== b.v)
+		}
+		// Mixed kinds (a number against a name) are never equal.
+		return bool(op === '!=')
+	}
+	throw new Error(`'${op}' needs numeric operands: ${render(expr)}`)
+}
+
+/** The role argument of `all`/`any`/`count`/`countx`/`double` as a member list, or null for `none`. */
+function roleMembers(expr: Expr, env: Env): readonly string[] | null {
+	const v = evalExpr(expr, env)
+	if (v.t === 'members') {
+		return v.v
+	}
+	if (v.t === 'member') {
+		return [v.v]
+	}
+	return null
+}
+
+function evalAllAny(expr: Expr & { k: 'app' }, env: Env): Value {
+	requireArity(expr, 2)
+	const ref = resolveFactTerm(expr.args[0], env)
+	const role = roleMembers(expr.args[1], env)
+	if (role === null) {
+		return bool(false) // a non-existent role satisfies nothing
+	}
+	// `all` over an EMPTY role is vacuously true — an empty signer set has nothing left to sign.
+	return bool(expr.op === 'all' ? role.every((m) => memberSigned(env, ref, m)) : role.some((m) => memberSigned(env, ref, m)))
+}
+
+function evalCount(expr: Expr & { k: 'app' }, env: Env): Value {
+	requireArity(expr, 2)
+	const ref = resolveFactTerm(expr.args[0], env)
+	const role = roleMembers(expr.args[1], env)
+	if (role === null) {
+		return NONE
+	}
+	const excluded = expr.op === 'countx' ? doubleSignerInfo(env.ctx).set : undefined
+	const signers = new Set(role.filter((m) => !excluded?.has(m) && memberSigned(env, ref, m)))
+	return intVal(signers.size)
+}
+
+/**
+ * `holds(member, X)`. When `X` is a condition (its op is in the condition vocabulary) it is
+ * evaluated as a boolean; when it is a fact term, this is a present-in-set check with `by`'s signer
+ * qualifier applied.
+ *
+ * **Pinned reading:** the evaluator runs over ONE merged fact set, so `holds(m, F)` means "the
+ * facts witnessing F are present in the set held". The member argument restricts signer-sensitive
+ * sub-terms (`by`) and is otherwise documentary — *carrying* the proof is enforced where a chit is
+ * appended (`docs/lift-rules.md` § Validity: a proof is never "exists somewhere"), not re-derived
+ * per member here.
+ */
+function evalHolds(expr: Expr & { k: 'app' }, env: Env): Value {
+	requireArity(expr, 2)
+	evalExpr(expr.args[0], env) // the member argument: evaluated (so malformedness surfaces), documentary
+	const x = expr.args[1]
+	if (x.k === 'app' && CONDITION_OPS.has(x.op)) {
+		return bool(evalBool(x, env))
+	}
+	return bool(anyFactMatches(env, resolveFactTerm(x, env)))
+}
+
+/**
+ * `double(role)` — some member of the role is a proven double signer (both faces of a declared
+ * `conflicts` pair, or of the always-implicit vote pair). `double(role, phase)` narrows: `vote` →
+ * the vote pair, `timekeeping` → (`receipt`, `expired`), any other phase name is read as a
+ * chained/slotted fact kind — two DISTINCT facts (different {@link factId} or key) of that kind by
+ * the member at the same slot (this is how `double(slot(i), link)` catches a double link).
+ */
+function evalDouble(expr: Expr & { k: 'app' }, env: Env): Value {
+	if (expr.args.length !== 1 && expr.args.length !== 2) {
+		throw new Error(`'double' expects 1 or 2 arguments, got ${expr.args.length}: ${render(expr)}`)
+	}
+	const role = roleMembers(expr.args[0], env)
+	if (role === null) {
+		return bool(false)
+	}
+	if (expr.args.length === 1) {
+		const { set } = doubleSignerInfo(env.ctx)
+		return bool(role.some((m) => set.has(m)))
+	}
+	const phaseArg = expr.args[1]
+	if (phaseArg.k !== 'sym') {
+		throw new Error(`'double' expects a phase symbol: ${render(expr)}`)
+	}
+	const phase = phaseArg.v
+	if (phase === 'vote' || phase === 'timekeeping') {
+		const [f1, f2] = phase === 'vote' ? ['vote.commit', 'vote.void'] : ['receipt', 'expired']
+		const signedUnbound = (m: string, kind: string): boolean =>
+			env.ctx.facts.some((f) => f.signer === m && f.kind === kind && f.tally === undefined && f.arc === undefined && f.slot === undefined)
+		return bool(role.some((m) => signedUnbound(m, f1) && signedUnbound(m, f2)))
+	}
+	return bool(role.some((m) => doubleAtSomeSlot(env.ctx.facts, m, phase)))
+}
+
+/** Two distinct facts (different id or key) of a chained kind by one member at the same slot. */
+function doubleAtSomeSlot(facts: FactSet, m: string, kind: string): boolean {
+	const bySlot = new Map<number, Set<string>>()
+	for (const f of facts) {
+		if (f.signer !== m || f.kind !== kind || f.slot === undefined) {
+			continue
+		}
+		const distinct = bySlot.get(f.slot) ?? new Set<string>()
+		distinct.add(`${factId(f)}|${f.key}`)
+		bySlot.set(f.slot, distinct)
+		if (distinct.size >= 2) {
+			return true
+		}
+	}
+	return false
+}
+
+/** `exists x in set: body` — `app('exists', sym(x), <set>, <body>)`, binding symbol first. */
+function evalExists(expr: Expr & { k: 'app' }, env: Env): Value {
+	requireArity(expr, 3)
+	const varNode = expr.args[0]
+	if (varNode.k !== 'sym') {
+		throw new Error(`'exists' expects a binding symbol first: ${render(expr)}`)
+	}
+	const set = evalExpr(expr.args[1], env)
+	if (set.t !== 'members') {
+		return bool(false)
+	}
+	for (const m of set.v) {
+		const sub: Env = { ...env, bind: { ...env.bind, vars: { ...env.bind.vars, [varNode.v]: m } } }
+		if (evalBool(expr.args[2], sub)) {
+			return bool(true)
+		}
+	}
+	return bool(false)
+}
+
+/**
+ * `complete(chain(k))` — every signing slot `0 .. participants.length - 1` holds a fact of kind
+ * `k`, slot 0 with no `extends`, each later slot extending (by {@link factId}) a fact actually
+ * present at the slot before it.
+ */
+function evalComplete(expr: Expr & { k: 'app' }, env: Env): Value {
+	requireArity(expr, 1)
+	const chain = expr.args[0]
+	if (chain.k !== 'app' || chain.op !== 'chain' || chain.args.length !== 1 || chain.args[0].k !== 'sym') {
+		throw new Error(`'complete' expects chain(<fact kind>): ${render(expr)}`)
+	}
+	const kind = chain.args[0].v
+	const n = env.ctx.participants.length
+	if (n === 0) {
+		return bool(false)
+	}
+	let prevIds = new Set(
+		env.ctx.facts.filter((f) => f.kind === kind && f.slot === 0 && f.extends === undefined).map(factId),
+	)
+	for (let s = 1; s < n && prevIds.size > 0; s++) {
+		prevIds = new Set(
+			env.ctx.facts
+				.filter((f) => f.kind === kind && f.slot === s && f.extends !== undefined && prevIds.has(f.extends))
+				.map(factId),
+		)
+	}
+	return bool(prevIds.size > 0)
+}
+
+/**
+ * `arc(a, b)` — the members from `a` to `b` along the route, both included, `a` nearer the payee.
+ * When BOTH arguments are unresolved symbols and an `arc` binding is in scope, the binding itself
+ * is returned — a licence `by: arc(a, b)` then means "the fact's own arc" (the secede licence).
+ * A reversed or unresolvable span is `none`.
+ */
+function evalArc(expr: Expr & { k: 'app' }, env: Env): Value {
+	requireArity(expr, 2)
+	const a = evalExpr(expr.args[0], env)
+	const b = evalExpr(expr.args[1], env)
+	if (a.t === 'sym' && b.t === 'sym' && env.bind.arc !== undefined) {
+		return members(env.bind.arc)
+	}
+	if (a.t !== 'member' || b.t !== 'member') {
+		return NONE
+	}
+	const seatA = seatOf(env.ctx, a.v)
+	const seatB = seatOf(env.ctx, b.v)
+	if (seatA === undefined || seatB === undefined || seatA > seatB) {
+		return NONE
+	}
+	const span = env.ctx.participants
+		.map((m) => ({ m, seat: seatOf(env.ctx, m) }))
+		.filter((p): p is { m: string; seat: number } => p.seat !== undefined && p.seat >= seatA && p.seat <= seatB)
+		.sort((x, y) => x.seat - y.seat)
+	return members(span.map((p) => p.m))
+}
+
+/* ── decided(...) and state(e) ────────────────────────────────────────────────────────── */
+
+/** Evaluate one deciders condition (with the free-variable wrapper), guarding against cycles. */
+function decidedHolds(outcome: string, env: Env): boolean {
+	const cond = env.ctx.ruleSet.deciders.conditions[outcome]
+	if (cond === undefined) {
+		return false
+	}
+	if (env.deciding.has(outcome)) {
+		throw new Error(`decided('${outcome}') is cyclic: a deciders condition depends on itself`)
+	}
+	const sub: Env = { ...env, deciding: new Set([...env.deciding, outcome]) }
+	return evalQuantifiedBool(cond, sub)
+}
+
+/**
+ * The derived state of tally `e`, in fixed precedence (NOT the rank order — the rank reads states,
+ * it does not define them): `reversed` (a `reverse` fact bound to e) › `released` (a `release`
+ * bound to e) › `committed` › `void` (`decided(void)`) › `pending`.
+ *
+ * **The committed test** is `decided(commit)` holding AND both of e's partners having signed
+ * `promise` — the "carries its commit chit" reading: a tally is committed only when the lift's
+ * commit condition holds over the facts held AND this tally's own two parties are in the lift.
+ * This derivation is the one piece of semantics `docs/lift-rules.md` § Conditions leaves to the
+ * evaluator; it is recorded in `docs/rule-language.md` § 5 "State derivation".
+ */
+function deriveState(tallyId: string, env: Env): string {
+	const facts = env.ctx.facts
+	const boundTo = (kind: string): boolean => facts.some((f) => f.kind === kind && f.tally === tallyId)
+	if (boundTo('reverse')) {
+		return 'reversed'
+	}
+	if (boundTo('release')) {
+		return 'released'
+	}
+	const ref = tallyById(env.ctx, tallyId)
+	const promised = (m: string): boolean =>
+		facts.some((f) => f.kind === 'promise' && f.signer === m && f.tally === undefined && f.arc === undefined && f.slot === undefined)
+	if (ref && promised(ref.giver) && promised(ref.receiver) && decidedHolds('commit', env)) {
+		return 'committed'
+	}
+	if (decidedHolds('void', env)) {
+		return 'void'
+	}
+	return 'pending'
+}
+
+/* ── free-variable quantification (rank and decider conditions) ───────────────────────── */
+
+function usesSym(expr: Expr, name: string): boolean {
+	switch (expr.k) {
+		case 'sym':
+			return expr.v === name
+		case 'app':
+			return expr.args.some((a) => usesSym(a, name))
+		default:
+			return false
+	}
+}
+
+/** The distinct arcs the fact set actually carries (what a free `arc` quantifies over). */
+function distinctArcs(facts: FactSet): readonly (readonly string[])[] {
+	const seen = new Map<string, readonly string[]>()
+	for (const f of facts) {
+		if (f.arc !== undefined) {
+			seen.set(f.arc.join('\u0000'), f.arc)
+		}
+	}
+	return [...seen.values()]
+}
+
+/**
+ * Rank and decider conditions are evaluated through this wrapper: a free `sym('arc')` is
+ * quantified existentially over the distinct arc bindings present in the fact set, a free
+ * `sym('i')` over the slot indices `0 .. participants.length - 1`. `all(secede(arc), arc) ∧
+ * internal(e, arc)` thus means "some signed arc covers e", and `double(slot(i), link)` "some
+ * slot's member double-linked". Licence `by`/`requires` are NOT wrapped — there `e`/`i`/`arc`/
+ * `self` come from the fact being checked, and an unbound variable is an ordinary non-existent
+ * term (false).
+ */
+function evalQuantifiedBool(expr: Expr, env: Env): boolean {
+	const freeArc = env.bind.arc === undefined && usesSym(expr, 'arc')
+	const freeI = env.bind.i === undefined && usesSym(expr, 'i')
+	if (!freeArc && !freeI) {
+		return evalBool(expr, env)
+	}
+	const arcs: readonly (readonly string[] | undefined)[] = freeArc ? distinctArcs(env.ctx.facts) : [undefined]
+	const slots: readonly (number | undefined)[] = freeI
+		? Array.from({ length: env.ctx.participants.length }, (_, s) => s)
+		: [undefined]
+	for (const arc of arcs) {
+		for (const i of slots) {
+			const bind: Bindings = { ...env.bind }
+			if (arc !== undefined) {
+				bind.arc = arc
+			}
+			if (i !== undefined) {
+				bind.i = i
+			}
+			if (evalBool(expr, { ...env, bind })) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+/* ── the double-signer scan (shared by countx, double(role) and alarms) ───────────────── */
+
+/** One face of a conflicts pair, parsed from its declared name (`'abandon(e)'` vs `'abandon'`). */
+interface Face {
+	kind: string
+	binding: 'none' | 'tally' | 'arc' | 'slot'
+}
+
+function parseFace(name: string): Face {
+	const m = /^(.*)\((e|arc|i)\)$/.exec(name)
+	if (!m) {
+		return { kind: name, binding: 'none' }
+	}
+	return { kind: m[1], binding: m[2] === 'e' ? 'tally' : m[2] === 'arc' ? 'arc' : 'slot' }
+}
+
+function matchesFace(f: SignedFact, face: Face): boolean {
+	if (f.kind !== face.kind) {
+		return false
+	}
+	switch (face.binding) {
+		case 'none':
+			return f.tally === undefined && f.arc === undefined && f.slot === undefined
+		case 'tally':
+			return f.tally !== undefined
+		case 'arc':
+			return f.arc !== undefined
+		case 'slot':
+			return f.slot !== undefined
+	}
+}
+
+interface DoubleSignerInfo {
+	/** Every member holding both faces of some pair. */
+	set: ReadonlySet<string>
+	/** member → the `[face1, face2]` name pairs it double-signed (for the alarms' detail). */
+	detail: ReadonlyMap<string, readonly [string, string][]>
+}
+
+/**
+ * The shared double-signer scan (rule 17): the declared `conflicts` pairs plus the always-implicit
+ * (`vote.commit`, `vote.void`) pair. When both faces are tally-bound, the two signings must bind
+ * the SAME tally to convict; otherwise each face matches by its binding shape alone.
+ */
+function doubleSignerInfo(ctx: LiftContext): DoubleSignerInfo {
+	const declared = ctx.ruleSet.conflicts ?? []
+	const pairs: [string, string][] = [...declared]
+	if (!declared.some(([a, b]) => (a === 'vote.commit' && b === 'vote.void') || (a === 'vote.void' && b === 'vote.commit'))) {
+		pairs.push(['vote.commit', 'vote.void'])
+	}
+	const set = new Set<string>()
+	const detail = new Map<string, [string, string][]>()
+	const signers = [...new Set(ctx.facts.map((f) => f.signer))].sort()
+	for (const m of signers) {
+		const mine = ctx.facts.filter((f) => f.signer === m)
+		for (const [n1, n2] of pairs) {
+			const f1 = parseFace(n1)
+			const f2 = parseFace(n2)
+			let guilty: boolean
+			if (f1.binding === 'tally' && f2.binding === 'tally') {
+				const tallies1 = new Set(mine.filter((f) => matchesFace(f, f1)).map((f) => f.tally))
+				guilty = mine.some((f) => matchesFace(f, f2) && tallies1.has(f.tally))
+			} else {
+				guilty = mine.some((f) => matchesFace(f, f1)) && mine.some((f) => matchesFace(f, f2))
+			}
+			if (guilty) {
+				set.add(m)
+				const entry = detail.get(m) ?? []
+				entry.push([n1, n2])
+				detail.set(m, entry)
+			}
+		}
+	}
+	return { set, detail }
+}
+
+/* ── read-outs: lift outcome ──────────────────────────────────────────────────────────── */
+
+/** The lift's outcome, or `null` when no deciders condition holds. See {@link liftOutcomeDetail}. */
+export function liftOutcome(ctx: LiftContext): string | null {
+	return liftOutcomeDetail(ctx).outcome
+}
+
+/**
+ * The lift outcome with its working: `held` is every outcome whose condition holds over the facts
+ * (sorted); `outcome` the first `deciders.order` entry held, else the first held by name, else
+ * `null`; `tie` flags several held outcomes that `order` did not resolve — the alarm-adjacent
+ * signal the finality machinery reads.
+ *
+ * **Never throws.** This is the convergence read-out: a condition that cannot be evaluated (a
+ * malformed expression, a cycle) can never be shown to hold, so it reads as not held rather than
+ * taking the whole outcome down. (Context gaps — a missing parameter, no route — already read as
+ * `none`/false without throwing.)
+ */
+export function liftOutcomeDetail(ctx: LiftContext): { outcome: string | null; held: readonly string[]; tie: boolean } {
+	const held: string[] = []
+	for (const [outcome, cond] of Object.entries(ctx.ruleSet.deciders.conditions)) {
+		let holds = false
+		try {
+			holds = evalQuantifiedBool(cond, rootEnv(ctx))
+		} catch {
+			holds = false // deliberate: see the doc comment — unevaluable is "not shown", not a crash
+		}
+		if (holds) {
+			held.push(outcome)
+		}
+	}
+	held.sort()
+	const fromOrder = ctx.ruleSet.deciders.order?.find((o) => held.includes(o))
+	const outcome = fromOrder ?? held[0] ?? null
+	const tie = fromOrder === undefined && held.length > 1
+	return { outcome, held, tie }
+}
+
+/* ── read-outs: per-tally value ───────────────────────────────────────────────────────── */
+
+/** What a tally's `then` value does to its chit: moves value, moves nothing, voids, or waits. */
+export type EffectiveValue = 'moves' | 'none' | 'void' | 'pending'
+
+/**
+ * The first rank rule whose `if` holds for tally `e` (free variables quantified, `e` bound), else
+ * the catch-all; no matching rule at all → `{ then: 'none', effect: 'none', ruleIndex: -1 }`.
+ *
+ * The effect reading: `value` → moves, `none` → none, `void` → void, `lift-outcome` → the lift's
+ * own outcome (commit → moves, void → none, undecided (`null`) → pending, any other outcome name →
+ * none), and an unknown `then` symbol → none (a value symbol this evaluator cannot read must never
+ * quietly move value).
+ */
+export function tallyValue(ctx: LiftContext, e: string): { then: string; effect: EffectiveValue; ruleIndex: number } {
+	const result = (then: string, ruleIndex: number): { then: string; effect: EffectiveValue; ruleIndex: number } => ({
+		then,
+		effect: effectOf(then, ctx),
+		ruleIndex,
+	})
+	for (let i = 0; i < ctx.ruleSet.rank.length; i++) {
+		const rule: RankRule = ctx.ruleSet.rank[i]
+		if ('else' in rule) {
+			return result(rule.then, i)
+		}
+		if (evalQuantifiedBool(rule.if, rootEnv(ctx, { e }))) {
+			return result(rule.then, i)
+		}
+	}
+	return { then: 'none', effect: 'none', ruleIndex: -1 }
+}
+
+function effectOf(then: string, ctx: LiftContext): EffectiveValue {
+	switch (then) {
+		case 'value':
+			return 'moves'
+		case 'none':
+			return 'none'
+		case 'void':
+			return 'void'
+		case 'lift-outcome': {
+			const outcome = liftOutcome(ctx)
+			if (outcome === 'commit') {
+				return 'moves'
+			}
+			if (outcome === null) {
+				return 'pending'
+			}
+			return 'none' // void, and any unconventional outcome name: nothing moves
+		}
+		default:
+			return 'none'
+	}
+}
+
+/* ── read-outs: licence validity ──────────────────────────────────────────────────────── */
+
+/** The licence key a fact looks up: its kind suffixed by its binding shape. */
+function licenceKey(fact: SignedFact): string {
+	if (fact.tally !== undefined) {
+		return `${fact.kind}(e)`
+	}
+	if (fact.arc !== undefined) {
+		return `${fact.kind}(arc)`
+	}
+	if (fact.slot !== undefined) {
+		return `${fact.kind}(i)`
+	}
+	return fact.kind
+}
+
+/** Is the fact's base kind declared by the rule set's `facts` list (bare or suffixed form)? */
+function factDeclared(rs: RuleSet, fact: SignedFact): boolean {
+	for (const entry of rs.facts) {
+		const keys = typeof entry === 'string' ? [entry] : Object.keys(entry)
+		if (keys.some((k) => parseFace(k).kind === fact.kind)) {
+			return true
+		}
+	}
+	return false
+}
+
+/**
+ * Whether `fact` is validly signed under the rule set's licences, over the facts held.
+ *
+ * - The licence entry is looked up by the fact's binding shape (`release(e)`, `secede(arc)`,
+ *   `link(i)`, bare). A list entry is the any-of shape: ANY one licence passing its key class,
+ *   `by` and `requires` authorises the fact. `expects` is NEVER evaluated — it is the signer's
+ *   own business, and no validator has the signer's clock or knowledge.
+ * - Key class: a licence demanding `high` rejects a routine-signed fact; a `routine` (or default)
+ *   licence accepts either — a stronger key is never weaker proof.
+ * - `by`/`requires` are evaluated with `e`/`arc`/`i` bound from the fact itself and `self` bound
+ *   to its signer (no free-variable quantification: an unbound variable there is an ordinary
+ *   non-existent term, false).
+ * - With no licence entry at all, the fact is valid iff its base kind is declared in `facts`
+ *   (the any-signer, no-requires default); an undeclared kind is never valid.
+ */
+export function licenceValid(ctx: LiftContext, fact: SignedFact): boolean {
+	const entry = ctx.ruleSet.licences?.[licenceKey(fact)]
+	if (entry === undefined) {
+		return factDeclared(ctx.ruleSet, fact)
+	}
+	const list: readonly Licence[] = Array.isArray(entry) ? entry : [entry]
+	return list.some((licence) => singleLicenceValid(ctx, fact, licence))
+}
+
+function singleLicenceValid(ctx: LiftContext, fact: SignedFact, licence: Licence): boolean {
+	if (licence.key === 'high' && fact.key !== 'high') {
+		return false
+	}
+	const env = rootEnv(ctx, { e: fact.tally, self: fact.signer, arc: fact.arc, i: fact.slot })
+	const by = evalExpr(licence.by, env)
+	const allowed = by.t === 'member' ? [by.v] : by.t === 'members' ? by.v : null
+	if (allowed === null || !allowed.includes(fact.signer)) {
+		return false
+	}
+	return licence.requires === undefined || evalBool(licence.requires, env)
+}
+
+/* ── read-outs: alarms ────────────────────────────────────────────────────────────────── */
+
+/** A contradiction in the fact set: a proven double signer, or two agreed outcomes both present. */
+export interface Alarm {
+	kind: 'double-signer' | 'two-agreed'
+	signers: string[]
+	detail: string
+}
+
+/**
+ * Every alarm the fact set raises (`docs/lift-rules.md` § Conflicts and alarms;
+ * `docs/rule-language.md` § 5). An alarm moves no value — it is what an app shows a person, and
+ * the signed facts are the evidence for the tally contract's remedy.
+ *
+ * - One `double-signer` alarm per (member, conflicting pair), naming the member.
+ * - One `two-agreed` alarm per pair of `agreed`-tagged rank rules whose conditions hold at once on
+ *   some tally (identical rule-index pairs are de-duped across tallies; the detail names the rules
+ *   and every tally they clash on). Its `signers` are the double-signer set — the members whose
+ *   contradictory signatures are how two agreed outcomes can coexist at all.
+ */
+export function alarms(ctx: LiftContext): readonly Alarm[] {
+	const out: Alarm[] = []
+	const info = doubleSignerInfo(ctx)
+	for (const [m, pairs] of info.detail) {
+		for (const [a, b] of pairs) {
+			out.push({ kind: 'double-signer', signers: [m], detail: `${m} signed both '${a}' and '${b}'` })
+		}
+	}
+	const agreedIndexes = ctx.ruleSet.rank
+		.map((rule, i) => ('if' in rule && rule.agreed === true ? i : -1))
+		.filter((i) => i >= 0)
+	if (agreedIndexes.length >= 2) {
+		const clashes = new Map<string, { i: number; j: number; tallies: string[] }>()
+		for (const tally of ctx.tallies) {
+			const holding = agreedIndexes.filter((i) =>
+				evalQuantifiedBool((ctx.ruleSet.rank[i] as { if: Expr }).if, rootEnv(ctx, { e: tally.id })),
+			)
+			for (let a = 0; a < holding.length; a++) {
+				for (let b = a + 1; b < holding.length; b++) {
+					const key = `${holding[a]}|${holding[b]}`
+					const entry = clashes.get(key) ?? { i: holding[a], j: holding[b], tallies: [] }
+					entry.tallies.push(tally.id)
+					clashes.set(key, entry)
+				}
+			}
+		}
+		const doubles = [...info.set].sort()
+		for (const { i, j, tallies } of clashes.values()) {
+			out.push({
+				kind: 'two-agreed',
+				signers: doubles,
+				detail: `agreed rank rules ${i} and ${j} both hold (tallies: ${tallies.join(', ')})`,
+			})
+		}
+	}
+	return out
+}
