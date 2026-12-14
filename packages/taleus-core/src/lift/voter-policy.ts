@@ -10,12 +10,12 @@
  * and produces the five host-policy seams TallyNet exposes, all wired default-accept until filled here:
  *
  *   - {@link VoterPolicy.acceptsProposal} — the promise-time gate ({@link TrxParticipantResource.acceptsProposal}):
- *     reads the record's voter set + contract and refuses a set the node dislikes by returning `false`,
+ *     reads the record's voter set + rule set and refuses a set the node dislikes by returning `false`,
  *     which signs `NP` and voids the lift. Never throws.
  *   - {@link VoterPolicy.shouldCommit} — the voter's own vote gate ({@link TrxParticipantResource.shouldCommit}):
  *     default accept; a hook point for future per-edge checks.
  *   - {@link VoterPolicy.acceptsQuery} — the discovery-time mirror ({@link DiscoveryHooks.acceptsQuery}):
- *     a node that will later refuse a contract declines the search up front rather than relay one it
+ *     a node that will later refuse a rule set declines the search up front rather than relay one it
  *     will not honour.
  *   - {@link VoterPolicy.negotiatePlan} — the return-trip hook ({@link DiscoveryHooks.negotiatePlan}):
  *     either folds in the `V`-only voters this node nominates, or drops a plan whose partial voter set
@@ -24,7 +24,7 @@
  *     scores `-Infinity` (dropped); otherwise it defers to TallyNet's {@link defaultScorePlan} (fewer
  *     voters, then shorter path).
  *
- * The contract half is delegated to {@link LiftContractPolicy} (`contract-policy.ts`); the voter-set
+ * The rule-set half is delegated to {@link LiftRuleSetPolicy} (`contract-policy.ts`); the voter-set
  * half ({@link VoterPolicy.refusesVoterSet}) mirrors the simulator's proven `StackedVoterPolicy`
  * (`packages/tallysim/src/sim/consensus-resource.ts`).
  *
@@ -47,16 +47,16 @@ import {
 	type UniQuery,
 } from 'tallynet'
 
-import { defaultLiftContractPolicy, type LiftContractPolicy } from './contract-policy.js'
+import { defaultLiftRuleSetPolicy, type LiftRuleSetPolicy } from './contract-policy.js'
 
 /** How a node's voter-set policy is configured. Every field optional; the omitted defaults are the reference node's. */
 export interface VoterPolicyOptions {
 	/**
-	 * The lift-contract acceptance policy (the contract half of {@link VoterPolicy.acceptsProposal} and
-	 * {@link VoterPolicy.acceptsQuery}). Default: {@link defaultLiftContractPolicy} (accept the default
-	 * contract and a lift that names none).
+	 * The lift rule-set acceptance policy (the rule-set half of {@link VoterPolicy.acceptsProposal} and
+	 * {@link VoterPolicy.acceptsQuery}). Default: {@link defaultLiftRuleSetPolicy} (accept the three
+	 * published shortlist rule sets, resolved from the catalog).
 	 */
-	contract?: LiftContractPolicy
+	ruleSets?: LiftRuleSetPolicy
 	/**
 	 * The member keys this node recognises as trusted voters. A `V`-only referee (a voter off the money
 	 * path) whose key is NOT here is "obscure"; too many obscure referees make a set "stacked" (see
@@ -100,14 +100,14 @@ function voterCount(members: DependentMember[]): number {
  * node (per context — see the module doc's keying note); the seams never throw.
  */
 export class VoterPolicy {
-	private readonly contract: LiftContractPolicy
+	private readonly ruleSets: LiftRuleSetPolicy
 	private readonly recognizedVoters: ReadonlySet<string>
 	private readonly obscureTolerance: number
 	private readonly minVoters: number
 	private readonly nominate: readonly DependentMember[]
 
 	constructor(options: VoterPolicyOptions = {}) {
-		this.contract = options.contract ?? defaultLiftContractPolicy()
+		this.ruleSets = options.ruleSets ?? defaultLiftRuleSetPolicy()
 		this.recognizedVoters = new Set(options.recognizedVoters ?? [])
 		this.obscureTolerance = options.obscureTolerance ?? 0
 		this.minVoters = options.minVoters ?? 1
@@ -136,12 +136,16 @@ export class VoterPolicy {
 
 	/**
 	 * Promise-time proposal gate: accept this record's proposal parameters for OUR participation — its
-	 * lift contract AND its voter set, weighed together. `false` ⇒ the caller signs `NP` and the lift
-	 * voids. Reads `ctx.record.liftContract` (the contract half) and `ctx.record.topology.members` (the
-	 * voter-set half). Never throws.
+	 * rule set + values AND its voter set, weighed together. `false` ⇒ the caller signs `NP` and the
+	 * lift voids. Reads `ctx.record.ruleSet`/`ruleSetValues` (the rule-set half) and
+	 * `ctx.record.topology.members` (the voter-set half). Never throws.
 	 */
 	acceptsProposal<TTerms, TPayload>(ctx: ResourceContext<TTerms, TPayload>): boolean {
-		return this.contract.accepts(ctx.record.liftContract) && !this.refusesVoterSet(ctx.record.topology.members)
+		// NOTE: `method` and `ruleSet` are proposed independently until ticket 13.86 folds settlement
+		// under the rule set — a proposer can today pair any method with any rule set, and this gate
+		// judges each on its own. Harmless under lift containment (a node that dislikes the pairing
+		// refuses and only its own lift voids), but revisit when 13.86 lands.
+		return this.ruleSets.accepts(ctx.record.ruleSet, ctx.record.ruleSetValues).accepted && !this.refusesVoterSet(ctx.record.topology.members)
 	}
 
 	/**
@@ -155,12 +159,14 @@ export class VoterPolicy {
 
 	/**
 	 * Discovery-time mirror of {@link acceptsProposal}: accept this search's proposal parameters before
-	 * joining it. Reads `query.liftContract`. `false` ⇒ the node answers no-plans/no-reentrance and the
-	 * route through it dies. The voter set is not final at query time, so only the contract is gated here
-	 * — the voter-set refusal lands on the return trip ({@link negotiatePlan}) and at promise time.
+	 * joining it. Reads `query.ruleSet`/`ruleSetValues` and runs the same pure `accepts(cid, values)` as
+	 * the promise-time gate, so the two verdicts agree. `false` ⇒ the node answers
+	 * no-plans/no-reentrance and the route through it dies. The voter set is not final at query time, so
+	 * only the rule set is gated here — the voter-set refusal lands on the return trip
+	 * ({@link negotiatePlan}) and at promise time.
 	 */
 	acceptsQuery<TTerms>(query: UniQuery<TTerms>): boolean {
-		return this.contract.accepts(query.liftContract)
+		return this.ruleSets.accepts(query.ruleSet, query.ruleSetValues).accepted
 	}
 
 	/**

@@ -61,6 +61,26 @@ export function validateValues(ruleSet: RuleSet, values: ParameterValues, route?
 	return violations
 }
 
+/**
+ * The subset of `values` that belongs on the wire — only entries for parameters `ruleSet` declares
+ * with `lift` or `hop` scope. `node`-scoped values are each node's own local business: they must
+ * never ride a query or be bound into a record's signed core (a proposer cannot dictate another
+ * node's local knobs). Entries for parameters the rule set does not declare are also dropped — they
+ * could carry nothing legal (see {@link validateValues}'s unknown-parameter rule). Call this where a
+ * host's full value map (which may legitimately mix in node-scoped entries) becomes originator
+ * options or query values.
+ */
+export function signedParameterValues(ruleSet: RuleSet, values: ParameterValues['values']): ParameterValues['values'] {
+	const signed: ParameterValues['values'] = {}
+	for (const [name, value] of Object.entries(values)) {
+		const decl = Object.prototype.hasOwnProperty.call(ruleSet.params, name) ? ruleSet.params[name] : undefined
+		if (decl && (decl.scope === 'lift' || decl.scope === 'hop')) {
+			signed[name] = value
+		}
+	}
+	return signed
+}
+
 /** A value present for a parameter the rule set does not declare is rejected, not ignored. */
 function reportUnknownParams(ruleSet: RuleSet, values: ParameterValues, violations: Violation[]): void {
 	for (const name of Object.keys(values.values)) {

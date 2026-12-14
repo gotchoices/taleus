@@ -3,7 +3,7 @@ import { app, boolLit, intLit, param, sym } from './expr.js'
 import type { Expr } from './expr.js'
 import type { ParamDecl, RuleSet } from './model.js'
 import { chipnetRuleSet, leadingCandidateRuleSet } from './examples.js'
-import { validateValues, type ParameterValues, type Violation } from './values.js'
+import { signedParameterValues, validateValues, type ParameterValues, type Violation } from './values.js'
 
 /* ── small builders ─────────────────────────────────────────────────────────────────── */
 
@@ -379,5 +379,29 @@ describe('validateValues — bool and enum parameters', () => {
 		)
 		const out = validateValues(rs, vals(rs, { mode: 'fast' }))
 		expect(reasons(out)).toEqual([expect.stringMatching(/enum parameter 'mode', which the validator cannot evaluate/)])
+	})
+})
+
+/* ── signedParameterValues: the node-scope filter at the wire boundary ────────────────── */
+
+describe('signedParameterValues — only lift/hop-scoped values go on the wire', () => {
+	const rs = makeRuleSet({
+		expiry: { type: 'duration', scope: 'lift', from: 'originator' },
+		deliveryBound: { type: 'duration', scope: 'hop', from: 'originator' },
+		localPatience: { type: 'duration', scope: 'node', from: 'originator' },
+	})
+
+	it('keeps lift- and hop-scoped entries and drops a node-scoped one', () => {
+		const out = signedParameterValues(rs, { expiry: 30_000, deliveryBound: [1_000, 2_000], localPatience: 5_000 })
+		expect(out).toEqual({ expiry: 30_000, deliveryBound: [1_000, 2_000] })
+	})
+
+	it('drops an entry for a parameter the rule set does not declare', () => {
+		const out = signedParameterValues(rs, { expiry: 30_000, bogus: 1 })
+		expect(out).toEqual({ expiry: 30_000 })
+	})
+
+	it('maps an empty value set to an empty map', () => {
+		expect(signedParameterValues(rs, {})).toEqual({})
 	})
 })

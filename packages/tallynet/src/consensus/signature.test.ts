@@ -47,6 +47,8 @@ function sampleRecord(overrides: Partial<TrxRecord<TTerms, TPayload>> = {}): Trx
 			links: { nonce1: { source: ALICE, target: BOB, intents: { lift: 'termsAB' } } },
 		},
 		method: DEFAULT_CONSENSUS_METHOD,
+		ruleSet: 'bafyRuleSetCID',
+		ruleSetValues: {},
 		linksRoot: '',
 		promises: [],
 		commits: [],

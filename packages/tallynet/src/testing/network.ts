@@ -58,6 +58,7 @@ import { defaultHooks, type DiscoveryHooks } from '../discovery/hooks.js'
 import type { DiscoveryResult, OriginatorOptions, ScorePlan } from '../discovery/originator.js'
 import type { ParticipantOptions, SessionCodeValidators } from '../discovery/participant.js'
 import { MemoryParticipantStore } from '../discovery/store.js'
+import { cidOf, payeeDecidesRuleSet, type ParamValue } from '../ruleset/index.js'
 import {
 	DEFAULT_CONSENSUS_METHOD,
 	MemberTypes,
@@ -257,8 +258,10 @@ export interface LiftSpec<TPayload> {
 	payload: TPayload
 	/** The consensus method the lift settles under. Default: {@link DEFAULT_CONSENSUS_METHOD} (plain strict majority). */
 	method?: ConsensusMethod
-	/** Optional reference (a Stroc CID) to the lift's written contract. Stamped onto the record when set. */
-	liftContract?: string
+	/** The lift rule set's CID. Default: `cidOf(payeeDecidesRuleSet)` (the zero-config catalog default). */
+	ruleSet?: string
+	/** The proposer's lift/hop-scoped values for `ruleSet`. Default: `{}` (legal for the default rule set). */
+	ruleSetValues?: Record<string, ParamValue | ParamValue[]>
 	/** Override the minted session code. */
 	sessionCode?: string
 	/** Override the minted transaction code. */
@@ -565,7 +568,8 @@ export class InMemoryNetwork<TTerms, TPayload> {
 			payload: spec.payload,
 			topology: { members, links },
 			method: spec.method ?? DEFAULT_CONSENSUS_METHOD,
-			...(spec.liftContract !== undefined ? { liftContract: spec.liftContract } : {}),
+			ruleSet: spec.ruleSet ?? cidOf(payeeDecidesRuleSet),
+			ruleSetValues: spec.ruleSetValues ?? {},
 			// tallynet's own harness carries no Taleus settlement payload, so `''` ("no links committed at this
 			// layer") is correct — stamped once and carried, so sign/verify stay consistent.
 			linksRoot: '',

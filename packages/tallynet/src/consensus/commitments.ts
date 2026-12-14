@@ -18,6 +18,7 @@
  */
 
 import { setCommit, type SaltedLeaf } from '@optimystic/quereus-plugin-crypto'
+import { bytesToBase64url } from '../base64url.js'
 
 // Re-export the plugin's salted-leaf disclosure primitives so the Taleus lift agent can build and verify
 // `linksRoot`/`votersRoot` disclosures (e.g. `buildEvidenceRow`) through tallynet, without reaching into
@@ -71,11 +72,17 @@ export function votersRoot(voterKeys: readonly string[]): string {
 
 /**
  * `valuesRoot` = `setCommit` over one leaf per rule-set parameter value: `{ name: paramName, value:
- * JSON.stringify(value), salt: paramName }`. Bound opaquely into the record digest beside `ruleSet`
- * (see `digest.ts`), so a peer cannot alter the proposer's parameter values without every signature
- * failing. Like `votersRoot`, the values are public — always fully disclosed — so key-as-salt is for
- * primitive uniformity, not privacy; the schema recomputes the identical root from a disclosed
- * `ValuesRoot` column (Approach A, like `linksRoot`) and never re-derives the map.
+ * JSON.stringify(value), salt: base64url(utf8(paramName)) }`. Bound opaquely into the record digest
+ * beside `ruleSet` (see `digest.ts`), so a peer cannot alter the proposer's parameter values without
+ * every signature failing. Like `votersRoot`, the values are public — always fully disclosed — so a
+ * name-derived salt is for primitive uniformity, not privacy; the schema stores the root as a
+ * disclosed `ValuesRoot` column (Approach A, like `linksRoot`) and never re-derives the map.
+ *
+ * The salt is the base64url ENCODING of the name's UTF-8 bytes, not the name itself: `setCommit`
+ * base64url-DECODES a string salt to bytes, and an arbitrary parameter name (`expiry`) is not
+ * canonical base64url — the raw-name salt `votersRoot` uses works only because member keys already
+ * ARE base64url. The salt bytes committed are therefore exactly `utf8(paramName)`, reproducible by
+ * anyone from the disclosed map with no stored salt.
  *
  * The leaf VALUE is `JSON.stringify` of the wire value, verbatim. A typed rendering (decimal /
  * `num/den` / sorted member list / enum symbol) is NOT injective without the rule set's declarations,
@@ -89,7 +96,7 @@ export function valuesRoot(values: Record<string, unknown>): string {
 	const leaves: SaltedLeaf[] = Object.entries(values).map(([name, value]) => ({
 		name,
 		value: JSON.stringify(value),
-		salt: name,
+		salt: bytesToBase64url(new TextEncoder().encode(name)),
 	}))
 	return setCommit(leaves) as string
 }

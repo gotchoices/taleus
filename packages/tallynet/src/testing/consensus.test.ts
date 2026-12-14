@@ -60,6 +60,8 @@ const PART: MemberType = MemberTypes.participant
 const VOTER: MemberType = MemberTypes.voter
 /** The opaque Taleus value every lift in this file carries. Only needs to round-trip the digest. */
 const PAYLOAD: Payload = { amount: '100' }
+/** Any non-empty CID-shaped string satisfies the participant's RuleSet rule for hand-built queries. */
+const RULE_SET = 'bafyTestRuleSetCID'
 /** A latency that spans the whole run yet stays far under the 600_000 ms default code lifetime. */
 const SLOW_MS = 50_000
 
@@ -256,6 +258,8 @@ function handPlan(net: InMemoryNetwork<Terms, Payload>, randomSeed: number): { p
 		intents: { L: { balance: 100 } },
 		maxDepth: 8,
 		method: DEFAULT_CONSENSUS_METHOD,
+		ruleSet: RULE_SET,
+		ruleSetValues: {},
 	}
 	return { plan: { members, path }, query }
 }
@@ -1042,6 +1046,8 @@ describe('consensus end to end — a discovered referee reaches the vote count (
 			intents: INTENTS,
 			maxDepth: 7,
 			method: DEFAULT_CONSENSUS_METHOD,
+			ruleSet: RULE_SET,
+			ruleSetValues: {},
 		}
 		return { plan: result.plans[0], query }
 	}
@@ -1431,6 +1437,8 @@ describe('consensus end to end — a discovered referee reaches the vote count (
 			intents: INTENTS,
 			maxDepth: 8,
 			method: DEFAULT_CONSENSUS_METHOD,
+			ruleSet: RULE_SET,
+			ruleSetValues: {},
 		}
 		const { record, transactionCode: tx } = net.mintFromPlan('O', query, plan, PAYLOAD)
 		expect(Object.keys(record.topology.links)).toHaveLength(2) // ring: O→X (ox1) and X→O (ox2)

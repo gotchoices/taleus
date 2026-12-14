@@ -45,6 +45,8 @@ function sampleRecord(overrides: Partial<TrxRecord<TTerms, TPayload>> = {}): Trx
 			},
 		},
 		method: DEFAULT_CONSENSUS_METHOD,
+		ruleSet: 'bafyRuleSetCID',
+		ruleSetValues: {},
 		linksRoot: '',
 		promises: [],
 		commits: [],
@@ -157,23 +159,38 @@ describe('recordDigest — binds the voter set (votersRoot) and linksRoot, not a
 	})
 })
 
-describe('recordDigest — binds the consensus method and lift contract (proposal params)', () => {
+describe('recordDigest — binds the consensus method and rule set (proposal params)', () => {
 	it('a record differing only in method yields different bytes', () => {
 		const a = sampleRecord({ method: { weighting: 'distinct-voter', thresholdNum: 1, thresholdDen: 2 } })
 		const b = sampleRecord({ method: { weighting: 'distinct-voter', thresholdNum: 2, thresholdDen: 3 } })
 		expect(toHex(recordDigest('P', a))).not.toBe(toHex(recordDigest('P', b)))
 	})
 
-	it('adding a lift contract changes the bytes; the same contract is stable', () => {
-		const without = sampleRecord()
-		const withContract = sampleRecord({ liftContract: 'bafyLiftContractCID' })
-		expect(toHex(recordDigest('P', withContract))).not.toBe(toHex(recordDigest('P', without)))
-		expect(toHex(recordDigest('P', withContract))).toBe(toHex(recordDigest('P', sampleRecord({ liftContract: 'bafyLiftContractCID' }))))
+	it('a record differing only in rule set CID yields different bytes; the same CID is stable', () => {
+		const a = sampleRecord({ ruleSet: 'bafyA' })
+		const b = sampleRecord({ ruleSet: 'bafyB' })
+		expect(toHex(recordDigest('P', a))).not.toBe(toHex(recordDigest('P', b)))
+		expect(toHex(recordDigest('P', a))).toBe(toHex(recordDigest('P', sampleRecord({ ruleSet: 'bafyA' }))))
 	})
 
-	it('a record differing only in lift contract yields different bytes', () => {
-		const a = sampleRecord({ liftContract: 'bafyA' })
-		const b = sampleRecord({ liftContract: 'bafyB' })
+	it('a record differing only in ruleSetValues yields different bytes (valuesRoot is signed)', () => {
+		const a = sampleRecord({ ruleSetValues: { expiry: 30_000 } })
+		const b = sampleRecord({ ruleSetValues: { expiry: 31_000 } })
 		expect(toHex(recordDigest('P', a))).not.toBe(toHex(recordDigest('P', b)))
+	})
+
+	it('adding a value to an empty map changes the bytes; the same map is stable', () => {
+		const empty = sampleRecord({ ruleSetValues: {} })
+		const populated = sampleRecord({ ruleSetValues: { voter: ['vic'], deliveryBound: [1_000, 2_000] } })
+		expect(toHex(recordDigest('P', populated))).not.toBe(toHex(recordDigest('P', empty)))
+		expect(toHex(recordDigest('P', populated))).toBe(
+			toHex(recordDigest('P', sampleRecord({ ruleSetValues: { voter: ['vic'], deliveryBound: [1_000, 2_000] } }))),
+		)
+	})
+
+	it('value-map insertion order does NOT matter (valuesRoot is a set commitment over named leaves)', () => {
+		const a = sampleRecord({ ruleSetValues: { expiry: 30_000, step: 5 } })
+		const b = sampleRecord({ ruleSetValues: { step: 5, expiry: 30_000 } })
+		expect(toHex(recordDigest('P', a))).toBe(toHex(recordDigest('P', b)))
 	})
 })

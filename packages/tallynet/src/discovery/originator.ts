@@ -29,6 +29,7 @@
 
 import type { Clock } from '../clock.js'
 import type { RandomSource } from '../crypto.js'
+import { cidOf, payeeDecidesRuleSet, type ParamValue } from '../ruleset/index.js'
 import { generate } from '../session-code.js'
 import { noopTraceSink, safeTraceSink, type TraceBase, type TraceSink } from '../trace.js'
 import type { DiscoveryHooks } from './hooks.js'
@@ -51,8 +52,13 @@ export interface OriginatorOptions {
 	sessionTtlMs: number
 	/** The consensus method the eventual lift settles under; stamped onto the query. Default: a plain strict majority. */
 	method: ConsensusMethod
-	/** Optional reference (a Stroc CID) to the lift's written contract; stamped onto the query when set. */
-	liftContract?: string
+	/** The CID of the lift rule set the eventual lift runs under; stamped onto the query. */
+	ruleSet: string
+	/**
+	 * The proposer's lift- and hop-scoped parameter values for `ruleSet` (node-scoped values never
+	 * ride a query — each node supplies its own). Empty map for a rule set with no lift/hop params.
+	 */
+	ruleSetValues: Record<string, ParamValue | ParamValue[]>
 }
 
 export const defaultOriginatorOptions: OriginatorOptions = {
@@ -61,6 +67,10 @@ export const defaultOriginatorOptions: OriginatorOptions = {
 	perHopBudgetMs: 1_500,
 	sessionTtlMs: 600_000,
 	method: DEFAULT_CONSENSUS_METHOD,
+	// The one shortlist rule set with no required parameters, so {} is a legal value map — the only
+	// candidate for a zero-config default. A real deployment overrides both fields deliberately.
+	ruleSet: cidOf(payeeDecidesRuleSet),
+	ruleSetValues: {},
 }
 
 /** The result of a search: the minted session code and the satisfying plans found (possibly empty). */
@@ -163,7 +173,8 @@ export class UniOriginator<TTerms, TPayload> {
 			intents,
 			maxDepth: opts.maxDepth,
 			method: opts.method,
-			...(opts.liftContract !== undefined ? { liftContract: opts.liftContract } : {}),
+			ruleSet: opts.ruleSet,
+			ruleSetValues: opts.ruleSetValues,
 		}
 
 		// Round 0 is the entrance (the local participant enumerates its own links; it ignores the

@@ -88,6 +88,8 @@ function makeRecord(
 		payload: { amount: '100' },
 		topology: { members, links },
 		method: DEFAULT_CONSENSUS_METHOD,
+		ruleSet: 'bafyRuleSetCID',
+		ruleSetValues: {},
 		linksRoot: '',
 		promises: [],
 		commits: [],
@@ -580,6 +582,44 @@ describe('TrxParticipant — signature merge rejection reasons', () => {
 		const stored = await store.getRecord(record.transactionCode)
 		expect(stored?.linksRoot).toEqual('') // the stored copy is unharmed
 	})
+
+	it('drops a promise delivered on a record whose ruleSet was altered after signing (forged)', async () => {
+		const alice = makeParty()
+		const bob = makeParty()
+		const members = [member(alice, [MemberTypes.participant]), member(bob, [MemberTypes.participant, MemberTypes.voter])]
+		const record = makeRecord(members, { n1: link(alice, bob) })
+		const genuine = await sign(alice, 'P', record) // signed over the original rule set
+		const { participant, events } = relayOver()
+		const altered: TrxRecord<TTerms, TPayload> = { ...record, ruleSet: 'bafySwappedRuleSetCID', promises: [genuine] }
+		const merged = await participant.update(altered)
+		expect(merged.promises).toEqual([]) // the digest binds ruleSet, so the signature no longer verifies
+		expect(rejectReasons(events)).toContain('forged')
+	})
+
+	it('drops a promise delivered on a record whose ruleSetValues were altered after signing (forged)', async () => {
+		const alice = makeParty()
+		const bob = makeParty()
+		const members = [member(alice, [MemberTypes.participant]), member(bob, [MemberTypes.participant, MemberTypes.voter])]
+		const record = makeRecord(members, { n1: link(alice, bob) }, { ruleSetValues: { expiry: 30_000 } })
+		const genuine = await sign(alice, 'P', record)
+		const { participant, events } = relayOver()
+		const altered: TrxRecord<TTerms, TPayload> = { ...record, ruleSetValues: { expiry: 60_000 }, promises: [genuine] }
+		const merged = await participant.update(altered)
+		expect(merged.promises).toEqual([]) // valuesRoot rides the digest, so a changed map breaks every signature
+		expect(rejectReasons(events)).toContain('forged')
+	})
+
+	it('refuses an update whose ruleSet or ruleSetValues differ from the stored copy (core-mismatch)', async () => {
+		const alice = makeParty()
+		const bob = makeParty()
+		const members = [member(alice, [MemberTypes.participant]), member(bob, [MemberTypes.participant, MemberTypes.voter])]
+		const record = makeRecord(members, { n1: link(alice, bob) })
+		const { participant, events } = harness({ self: makeParty() })
+		await participant.update(record) // first sight, stored
+		await expect(participant.update({ ...record, ruleSet: 'bafySwappedRuleSetCID' })).rejects.toThrow()
+		await expect(participant.update({ ...record, ruleSetValues: { expiry: 1 } })).rejects.toThrow()
+		expect(rejectReasons(events).filter((r) => r === 'core-mismatch')).toHaveLength(2)
+	})
 })
 
 describe('TrxParticipant — promise phase', () => {
@@ -956,12 +996,23 @@ describe('TrxParticipant — consensus-method validation', () => {
 		await expect(harness({ self: makeParty() }).participant.update(record)).resolves.toBeDefined()
 	})
 
-	it('rejects an empty-string lift contract but accepts a present, non-empty one (LiftContract)', async () => {
+	it('rejects an empty-string rule set but accepts a present, non-empty CID (RuleSet)', async () => {
 		const members = [member(alice, [MemberTypes.participant]), member(bob, [MemberTypes.participant, MemberTypes.voter])]
-		const empty = makeRecord(members, { n1: link(alice, bob) }, { liftContract: '' })
-		await expect(harness({ self: makeParty() }).participant.update(empty)).rejects.toThrow(/liftContract/)
-		const present = makeRecord(members, { n1: link(alice, bob) }, { liftContract: 'bafyLiftContractCID' })
+		const empty = makeRecord(members, { n1: link(alice, bob) }, { ruleSet: '' })
+		await expect(harness({ self: makeParty() }).participant.update(empty)).rejects.toThrow(/ruleSet/)
+		const present = makeRecord(members, { n1: link(alice, bob) }, { ruleSet: 'bafyRuleSetCID' })
 		await expect(harness({ self: makeParty() }).participant.update(present)).resolves.toBeDefined()
+	})
+
+	it('rejects a non-object ruleSetValues but accepts an empty and a populated map (RuleSetValues)', async () => {
+		const members = [member(alice, [MemberTypes.participant]), member(bob, [MemberTypes.participant, MemberTypes.voter])]
+		type Values = TrxRecord<TTerms, TPayload>['ruleSetValues']
+		const asArray = makeRecord(members, { n1: link(alice, bob) }, { ruleSetValues: [1, 2] as unknown as Values })
+		await expect(harness({ self: makeParty() }).participant.update(asArray)).rejects.toThrow(/ruleSetValues/)
+		const missing = makeRecord(members, { n1: link(alice, bob) }, { ruleSetValues: null as unknown as Values })
+		await expect(harness({ self: makeParty() }).participant.update(missing)).rejects.toThrow(/ruleSetValues/)
+		const populated = makeRecord(members, { n1: link(alice, bob) }, { ruleSetValues: { expiry: 30_000 } })
+		await expect(harness({ self: makeParty() }).participant.update(populated)).resolves.toBeDefined()
 	})
 })
 

@@ -26,7 +26,7 @@ type TPayload = { amount: string }
 
 const SESSION = 'session-code-reused-from-query'
 const TX = 'transaction-code-minted-by-caller'
-const LIFT_CONTRACT = 'bafyLiftContractCID'
+const RULE_SET = 'bafyRuleSetCID'
 
 /* ── hand-built plan pieces ──────────────────────────────────────────────────────────── */
 
@@ -46,6 +46,8 @@ function makeQuery(overrides: Partial<UniQuery<TTerms>> = {}): UniQuery<TTerms> 
 		intents: { lift: 'want' },
 		maxDepth: 7,
 		method: DEFAULT_CONSENSUS_METHOD,
+		ruleSet: RULE_SET,
+		ruleSetValues: {},
 		...overrides,
 	}
 }
@@ -109,14 +111,17 @@ describe('mintRecord — linear route', () => {
 		expect(record.commits).toEqual([])
 	})
 
-	it('stamps liftContract when the query carries one', () => {
-		const record = mint(linearPlan(), { liftContract: LIFT_CONTRACT })
-		expect(record.liftContract).toBe(LIFT_CONTRACT)
+	it('stamps the rule set CID and parameter values verbatim from the query', () => {
+		const values = { expiry: 30_000, deliveryBound: [1_000, 2_000] }
+		const record = mint(linearPlan(), { ruleSet: RULE_SET, ruleSetValues: values })
+		expect(record.ruleSet).toBe(RULE_SET)
+		expect(record.ruleSetValues).toEqual(values)
 	})
 
-	it('omits liftContract entirely (never undefined) when the query has none', () => {
+	it('carries an empty ruleSetValues map through as an empty map (no sentinel, no omission)', () => {
 		const record = mint(linearPlan())
-		expect(record).not.toHaveProperty('liftContract')
+		expect(record.ruleSet).toBe(RULE_SET)
+		expect(record.ruleSetValues).toEqual({})
 	})
 
 	it('reuses the query session code so every link key is a real path nonce (nonceToLinkId resolves)', () => {
@@ -241,15 +246,15 @@ describe('mintRecord — rejects an unsettleable plan', () => {
 
 describe('mintRecord — the minted record is digest-safe', () => {
 	// The record is the signed preimage: it must canonically encode (DAG-CBOR), which rejects any
-	// `undefined`-valued key. Proves the `liftContract` omit-don't-undefine invariant end to end —
-	// a regression that always stamped `liftContract` would throw here when the query carries none.
-	it('canonically encodes when the query carries no liftContract (key omitted, not undefined)', () => {
+	// `undefined`-valued key — so the required ruleSet/ruleSetValues fields must always be stamped
+	// with real values, never left undefined.
+	it('canonically encodes with an empty ruleSetValues map', () => {
 		const record = mint(linearPlan())
 		expect(() => canonicalEncode(record as unknown as DigestValue)).not.toThrow()
 	})
 
-	it('canonically encodes when the query carries a liftContract', () => {
-		const record = mint(linearPlan(), { liftContract: LIFT_CONTRACT })
+	it('canonically encodes with populated ruleSetValues (scalars and per-position arrays)', () => {
+		const record = mint(linearPlan(), { ruleSetValues: { expiry: 30_000, deliveryBound: [1_000, 2_000], voter: ['vic'] } })
 		expect(() => canonicalEncode(record as unknown as DigestValue)).not.toThrow()
 	})
 })

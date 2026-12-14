@@ -71,7 +71,8 @@ export interface TrxParticipantResource<TTerms, TPayload> {
 	 *     is a `'V'` that is not also `'P'`);
 	 *   - the **consensus method + threshold** — `ctx.record.method` (`{ weighting, thresholdNum, thresholdDen }`);
 	 *   - the **deadline** — `expiresAt(ctx.record.transactionCode)`;
-	 *   - the **lift contract CID** — `ctx.record.liftContract` (absent when none);
+	 *   - the **lift rule set + values** — `ctx.record.ruleSet` (the rule set's CID) and
+	 *     `ctx.record.ruleSetValues` (the proposer's lift/hop-scoped values for it);
 	 *   - our **own edge terms** — the negotiated per-intent terms on `ctx.inLinks` / `ctx.outLinks`.
 	 */
 	acceptsProposal?(ctx: ResourceContext<TTerms, TPayload>): boolean | Promise<boolean>
@@ -81,8 +82,8 @@ export interface TrxParticipantResource<TTerms, TPayload> {
 	 * `NP` (no-promise) and nothing is held. Default when omitted: `true`. This is the host's
 	 * promise-time terms check (does the record's edge terms match our current quote/trading
 	 * variables?). See {@link acceptsProposal} for the full list of what the shared
-	 * {@link ResourceContext} exposes (voter set, method + threshold, deadline, contract CID, per-link
-	 * terms). A thrown error is treated exactly as `false` (`NP`, logged).
+	 * {@link ResourceContext} exposes (voter set, method + threshold, deadline, rule set + values,
+	 * per-link terms). A thrown error is treated exactly as `false` (`NP`, logged).
 	 */
 	shouldPromise?(ctx: ResourceContext<TTerms, TPayload>): boolean | Promise<boolean>
 

@@ -1,83 +1,97 @@
 /**
- * Lift-contract acceptance policy — the per-node rule for which written lift contract (named by its
- * Stroc content identifier, a CID) this node will take part in a lift under.
+ * Lift rule-set acceptance policy — the per-node rule for which lift rule set (named by its content
+ * CID) this node will take part in a lift under, with which parameter values.
  *
- * TallyNet carries only a lift contract's CID, on the settled record (`TrxRecord.liftContract`) and on
- * the route query (`UniQuery.liftContract`); it never fetches or parses the document itself
- * (`packages/tallynet/docs/design.md` § Lift proposal and settlement — "Lift contract CID"). Whether to
- * take part under a given contract is pure host policy — principle 0, "no global rules; each node
- * decides" — so this module expresses that decision as a set of accepted CIDs plus a rule for the
- * no-contract case. Nothing here is a protocol constant: a node may accept several contracts, or refuse
- * one another node accepts.
+ * TallyNet carries a rule set's CID plus the proposer's lift/hop-scoped parameter values, on the
+ * settled record (`TrxRecord.ruleSet`/`ruleSetValues`) and on the route query
+ * (`UniQuery.ruleSet`/`ruleSetValues`); the written contract is named by the rule set's own `prose`
+ * CID inside the document. Whether to take part under a given rule set is pure host policy —
+ * principle 0, "no global rules; each node decides" — so this module binds TallyNet's generic
+ * {@link AcceptancePolicy} (`ruleset/accept.ts`) as the engine's node policy: an accepted-CID set
+ * (plus optional review trust), a resolver, and the full legality check of the proposed values.
  *
- * Consumed by (filled in `tallynet-agent-voter-settlement`, wired default-accept in
- * `tallynet-bind-engines`):
- *   - the promise-time gate `TrxParticipantResource.acceptsProposal` (reads `ctx.record.liftContract`)
- *     and its discovery-time mirror `DiscoveryHooks.acceptsQuery` (reads `query.liftContract`);
- *   - tally-settlement check (c), "the strand's host policy accepts the record's lift-contract CID"
+ * Consumed by:
+ *   - the promise-time gate `TrxParticipantResource.acceptsProposal` (reads `ctx.record.ruleSet` +
+ *     `ruleSetValues`) and its discovery-time mirror `DiscoveryHooks.acceptsQuery` (reads the
+ *     query's) — both through {@link VoterPolicy} (`voter-policy.ts`), both calling the same pure
+ *     `accepts(cid, values)` so discovery and promise verdicts agree;
+ *   - tally-settlement check (c), "the strand's host policy accepts the record's rule set"
  *     (design.md § Tally settlement verification — voters sign the record once).
  *
- * A refused CID must let the node decline **cleanly** — the gate returns `false`, the caller signs `NP`
- * and the lift voids — never throw. `accepts` is therefore a plain boolean predicate that never throws.
+ * A refused rule set must let the node decline **cleanly** — the gate returns `false`, the caller
+ * signs `NP` and the lift voids — never throw. `defaultAcceptancePolicy.accepts` upholds that: any
+ * ill-formed input (an unknown CID, an unresolvable document, illegal values) becomes a refusal with
+ * a reason, never an exception.
  */
 
-/**
- * The default lift contract sereus.org publishes (`contracts/Lift_Contract.yaml`), by Stroc CID.
- *
- * PINNED to the committed document's computed CID. An edit to `Lift_Contract.yaml`'s own bytes moves
- * this CID directly; an edit to a clause it includes (`Lift_Settlement.yaml`, `Lift_Equivocation.yaml`)
- * moves the top CID only once the document is relinked to the clause's new CID, since the contract
- * embeds each clause by CID, not by content. The CID-parity test (`contract-policy.cid.test.ts`) covers
- * both: it recomputes the document CID and asserts it equals this constant, AND recomputes each clause
- * file's CID and asserts it matches the one the contract embeds — so either kind of drift (a moved top
- * CID, or a clause edited without a relink) fails the suite loudly rather than the node silently
- * rejecting every lift or publishing a stale include. To recompute by hand: `./draft.sh cid
- * Lift_Contract.yaml` from `contracts/`.
- */
-export const DEFAULT_LIFT_CONTRACT_CID = 'baguqeerabogfgjptqivtths6vodssbwozfwdgtgznabbde57b3bsbqchiusa'
+import {
+	catalogResolver,
+	chipnetRuleSet,
+	cidOf,
+	defaultAcceptancePolicy,
+	leadingCandidateRuleSet,
+	payeeDecidesRuleSet,
+	type AcceptancePolicy,
+	type AcceptanceResult,
+	type DefaultAcceptanceConfig,
+	type ParameterValues,
+} from 'tallynet'
 
-/** How a node's lift-contract policy is configured. Both fields optional; the omitted defaults are the reference node's. */
-export interface LiftContractPolicyOptions {
+/** How a node's lift rule-set policy is configured; the omitted defaults are the reference node's. */
+export interface LiftRuleSetPolicyOptions {
 	/**
-	 * The CIDs this node will take part in a lift under. Defaults to `[DEFAULT_LIFT_CONTRACT_CID]`. A
-	 * node may list several — e.g. a prior published version alongside the current one — or a different
-	 * set entirely.
+	 * The rule-set CIDs this node will take part in a lift under. Defaults to
+	 * {@link defaultAcceptedRuleSetCids} (the three published shortlist rule sets). A node may list any
+	 * set — e.g. a prior published version alongside the current one.
 	 */
 	accepted?: Iterable<string>
-	/**
-	 * Whether a lift that carries NO contract CID is accepted. Default `true`: accept, matching the
-	 * protocol's current behaviour (`liftContract` is optional on both the record and the query, and a
-	 * lift settles with or without one). Set `false` for a node that insists every lift it joins names a
-	 * contract it recognises.
-	 */
-	acceptAbsent?: boolean
+	/** How to resolve a CID to its document; default tallynet's {@link catalogResolver}. */
+	resolver?: DefaultAcceptanceConfig['resolver']
+	/** Optional review-trust source — accept CIDs on the strength of a trusted reviewer; default none. */
+	reviews?: DefaultAcceptanceConfig['reviews']
 }
 
 /**
- * A node's lift-contract acceptance policy: an accepted-CID set plus the no-contract decision.
- * `accepts(cid)` is the single gate both `acceptsProposal`/`acceptsQuery` and settlement check (c)
- * call. It never throws — an unrecognised CID returns `false`, so the caller declines cleanly (`NP`).
+ * The reference node's accepted rule sets: the three published shortlist fixtures, by their computed
+ * CIDs (never hardcoded — an edit to a fixture moves its CID with it). `payeeDecidesRuleSet` is also
+ * tallynet's zero-config originator default (`defaultOriginatorOptions.ruleSet`), so the default
+ * acceptor and the default originator stay mutually compatible out of the box.
  */
-export class LiftContractPolicy {
-	private readonly accepted: ReadonlySet<string>
-	private readonly acceptAbsent: boolean
+export function defaultAcceptedRuleSetCids(): string[] {
+	return [cidOf(chipnetRuleSet), cidOf(leadingCandidateRuleSet), cidOf(payeeDecidesRuleSet)]
+}
 
-	constructor(options: LiftContractPolicyOptions = {}) {
-		this.accepted = new Set(options.accepted ?? [DEFAULT_LIFT_CONTRACT_CID])
-		this.acceptAbsent = options.acceptAbsent ?? true
+/**
+ * A node's lift rule-set acceptance policy: tallynet's {@link AcceptancePolicy} configured with this
+ * node's accepted set, resolver and review trust. `accepts(cid, values)` is the single gate both
+ * `acceptsProposal`/`acceptsQuery` and settlement check (c) call. It never throws — an unknown CID,
+ * an unresolvable document, or illegal values each return a refusal with a reason, so the caller
+ * declines cleanly (`NP`).
+ */
+export class LiftRuleSetPolicy {
+	private readonly policy: AcceptancePolicy
+	private readonly accepted: ReadonlySet<string>
+
+	constructor(options: LiftRuleSetPolicyOptions = {}) {
+		const accepted = new Set(options.accepted ?? defaultAcceptedRuleSetCids())
+		this.accepted = accepted
+		this.policy = defaultAcceptancePolicy({
+			knownCids: accepted,
+			...(options.resolver ? { resolver: options.resolver } : {}),
+			...(options.reviews ? { reviews: options.reviews } : {}),
+		})
 	}
 
 	/**
-	 * Whether this node takes part in a lift under `cid`. `undefined` means the lift named no contract
-	 * (the field is omitted, never set to `undefined`, on the wire — DAG-CBOR rejects `undefined`); that
-	 * case is decided by `acceptAbsent`. Any other value must be in the accepted set. Returns a plain
-	 * boolean and never throws.
+	 * Whether this node takes part in a lift under rule set `cid` with the proposer's value map
+	 * `values` (the record's or query's `ruleSetValues`, already bound to `cid`). Never throws; a
+	 * refusal carries a human-readable `reason`.
+	 *
+	 * No route is passed to validation here: route-dependent constraints (`position(e)`,
+	 * `routeLength`) stay deferred to a later binding (backlog `debt-acceptance-route-constraints`).
 	 */
-	accepts(cid: string | undefined): boolean {
-		if (cid === undefined) {
-			return this.acceptAbsent
-		}
-		return this.accepted.has(cid)
+	accepts(cid: string, values: ParameterValues['values']): AcceptanceResult {
+		return this.policy.accepts(cid, { cid, values })
 	}
 
 	/** The accepted-CID set as a fresh array (for logging or display); mutating it does not affect the policy. */
@@ -86,7 +100,7 @@ export class LiftContractPolicy {
 	}
 }
 
-/** The reference node policy: accept the default lift contract, and accept a lift that names none. */
-export function defaultLiftContractPolicy(): LiftContractPolicy {
-	return new LiftContractPolicy()
+/** The reference node policy: accept the three published shortlist rule sets, resolved from the catalog. */
+export function defaultLiftRuleSetPolicy(): LiftRuleSetPolicy {
+	return new LiftRuleSetPolicy()
 }

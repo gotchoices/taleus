@@ -15,8 +15,8 @@ import type { Match, Plan, UniQuery } from './types.js'
 export interface DiscoveryHooks<TTerms, TPayload> {
 	/**
 	 * Proposal gate at discovery time: accept this search's proposal parameters (`query.method`, the
-	 * consensus method/threshold, and `query.liftContract`, the written-contract CID) before this node
-	 * joins the search. `false` → we drop the search at this node: we answer with **no plans and no
+	 * consensus method/threshold, plus `query.ruleSet`, the lift rule set's CID, and
+	 * `query.ruleSetValues`, the proposer's values for it) before this node joins the search. `false` → we drop the search at this node: we answer with **no plans and no
 	 * reentrance** (never a throw), and the upstream node prunes us `no-reentrance`. This is the
 	 * discovery-time mirror of the promise-time {@link TrxParticipantResource.acceptsProposal} — a node
 	 * that will later refuse the proposal can decline it up front rather than relay a search it will not
