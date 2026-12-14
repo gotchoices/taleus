@@ -1,0 +1,98 @@
+/**
+ * Tests for the generic acceptance policy (`accept.ts`): the default policy's five-step sequence
+ * (known → resolvable → evaluable language → well-formed → legal values) and its "never throws"
+ * contract. Each refusal carries a distinct, named reason.
+ */
+
+import { defaultAcceptancePolicy, type RuleSetResolver } from './index.js'
+import { cidOf } from './encode.js'
+import { chipnetRuleSet, leadingCandidateRuleSet } from './examples.js'
+import type { ParameterValues } from './values.js'
+import type { RuleSet } from './model.js'
+
+const CHIPNET_CID = cidOf(chipnetRuleSet)
+const LEADING_CID = cidOf(leadingCandidateRuleSet)
+
+/** Legal values for the ChipNet rule set (both required params supplied, in range). */
+function chipnetValues(cid: string = CHIPNET_CID): ParameterValues {
+	return { cid, values: { voter: ['E', 'B', 'A'], expiry: 60000 } }
+}
+
+describe('defaultAcceptancePolicy', () => {
+	it('refuses an unknown CID (not in the accepted set), without resolving', () => {
+		const policy = defaultAcceptancePolicy({ knownCids: [] })
+		const result = policy.accepts(CHIPNET_CID, chipnetValues())
+		expect(result.accepted).toBe(false)
+		expect(result.reason).toContain('unknown rule set')
+		expect(result.ruleSet).toBeUndefined()
+	})
+
+	it('accepts a known, resolvable, well-formed CID with legal values, returning the rule set', () => {
+		const policy = defaultAcceptancePolicy({ knownCids: [CHIPNET_CID] })
+		const result = policy.accepts(CHIPNET_CID, chipnetValues())
+		expect(result.accepted).toBe(true)
+		expect(result.reason).toBeUndefined()
+		expect(result.ruleSet?.language).toBe('tallynet.rules/0')
+	})
+
+	it('refuses a known-but-unresolvable CID with a distinct reason', () => {
+		const orphanCid = cidOf({ ...chipnetRuleSet, label: 'orphan-not-in-the-catalog' })
+		const policy = defaultAcceptancePolicy({ knownCids: [orphanCid] })
+		const result = policy.accepts(orphanCid, { cid: orphanCid, values: {} })
+		expect(result.accepted).toBe(false)
+		expect(result.reason).toContain('cannot resolve its document')
+		expect(result.ruleSet).toBeUndefined()
+	})
+
+	it('refuses a known CID whose language this node cannot evaluate', () => {
+		const badLang: RuleSet = { ...chipnetRuleSet, language: 'tallynet.rules/99' }
+		const badCid = 'bafy-future-language'
+		const resolver: RuleSetResolver = { resolve: (c) => (c === badCid ? badLang : undefined) }
+		const policy = defaultAcceptancePolicy({ knownCids: [badCid], resolver })
+		const result = policy.accepts(badCid, { cid: badCid, values: {} })
+		expect(result.accepted).toBe(false)
+		expect(result.reason).toContain('tallynet.rules/99')
+		expect(result.reason).toContain('cannot evaluate')
+		expect(result.ruleSet).toBeDefined()
+	})
+
+	it('refuses well-formed rule set with illegal values (a value failure, not well-formedness)', () => {
+		const policy = defaultAcceptancePolicy({ knownCids: [CHIPNET_CID] })
+		// Missing the required 'expiry' parameter.
+		const result = policy.accepts(CHIPNET_CID, { cid: CHIPNET_CID, values: { voter: ['E', 'B'] } })
+		expect(result.accepted).toBe(false)
+		expect(result.reason).toContain('parameter values are not legal')
+		expect(result.reason).toContain('expiry')
+		expect(result.ruleSet).toBeDefined()
+	})
+
+	it('refuses — without throwing — values bound to a different rule set', () => {
+		const policy = defaultAcceptancePolicy({ knownCids: [CHIPNET_CID] })
+		// Values bound to the leading-candidate CID handed to the ChipNet rule set.
+		const result = policy.accepts(CHIPNET_CID, chipnetValues(LEADING_CID))
+		expect(result.accepted).toBe(false)
+		expect(result.reason).toContain('bound to a different rule set')
+		expect(result.ruleSet).toBeDefined()
+	})
+
+	it('accepts a CID via a trusted review even when it is not on the allowlist', () => {
+		const policy = defaultAcceptancePolicy({
+			knownCids: [],
+			reviews: { acceptedByReview: (c) => c === CHIPNET_CID },
+		})
+		const result = policy.accepts(CHIPNET_CID, chipnetValues())
+		expect(result.accepted).toBe(true)
+		expect(result.ruleSet?.language).toBe('tallynet.rules/0')
+	})
+
+	it('still refuses a review-trusted CID that fails a later check (review only clears step 1)', () => {
+		const orphanCid = cidOf({ ...chipnetRuleSet, label: 'reviewed-but-unresolvable' })
+		const policy = defaultAcceptancePolicy({
+			knownCids: [],
+			reviews: { acceptedByReview: () => true },
+		})
+		const result = policy.accepts(orphanCid, { cid: orphanCid, values: {} })
+		expect(result.accepted).toBe(false)
+		expect(result.reason).toContain('cannot resolve its document')
+	})
+})

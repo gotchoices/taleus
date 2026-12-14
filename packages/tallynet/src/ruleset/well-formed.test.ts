@@ -1,0 +1,127 @@
+/**
+ * Tests for the expression well-formedness pass (`validateWellFormed` in `evaluator.ts`) and the
+ * single-sourcing drift guard (`WELL_FORMED_OPS` vs the ops `evalApp` actually switches on).
+ *
+ * The pass mirrors `evalApp`'s **structural** throw sites (arity/shape) plus the `decided(...)` cycle
+ * guard, and NOTHING else: an unknown op and a `decided(undeclaredOutcome)` are accepted (the
+ * operator vocabulary is open; see `accept.ts` for the settled decision on operand-kind mismatches).
+ */
+
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { app, boolLit, intLit, sym, type Expr } from './expr.js'
+import type { RuleSet } from './model.js'
+import { validateWellFormed, WELL_FORMED_OPS } from './evaluator.js'
+import { catalogFixtures } from './catalog.js'
+import { chipnetRuleSet } from './examples.js'
+
+/** A fresh, well-formed rule set to mutate per test (JSON clone of the ChipNet fixture). */
+function base(): RuleSet {
+	return JSON.parse(JSON.stringify(chipnetRuleSet)) as RuleSet
+}
+
+/** The base rule set with one expression spliced into `constraints` (a slot the pass walks). */
+function withConstraint(expr: Expr): RuleSet {
+	return { ...base(), constraints: [expr] }
+}
+
+describe('validateWellFormed', () => {
+	it('accepts every catalog fixture (no violations)', () => {
+		for (const [slug, rs] of Object.entries(catalogFixtures)) {
+			expect({ slug, violations: validateWellFormed(rs) }).toEqual({ slug, violations: [] })
+		}
+	})
+
+	it('rejects a known op used with the wrong arity', () => {
+		const violations = validateWellFormed(withConstraint(app('+', intLit(1))))
+		expect(violations.length).toBeGreaterThan(0)
+		expect(violations[0].message).toContain("'+' expects 2")
+		expect(violations[0].path).toContain('constraints[0]')
+	})
+
+	it("rejects decided with a non-symbol argument", () => {
+		const violations = validateWellFormed(withConstraint(app('decided', intLit(1))))
+		expect(violations.map((v) => v.message).join(' ')).toContain("'decided' expects an outcome symbol")
+	})
+
+	it('rejects exists without a leading binding symbol', () => {
+		const violations = validateWellFormed(withConstraint(app('exists', intLit(1), sym('participant'), boolLit(true))))
+		expect(violations.map((v) => v.message).join(' ')).toContain("'exists' expects a binding symbol first")
+	})
+
+	it('rejects complete not wrapping chain(<fact kind>)', () => {
+		const violations = validateWellFormed(withConstraint(app('complete', sym('x'))))
+		expect(violations.map((v) => v.message).join(' ')).toContain("'complete' expects chain(<fact kind>)")
+	})
+
+	it('rejects double with a non-symbol phase', () => {
+		const violations = validateWellFormed(withConstraint(app('double', sym('payee'), intLit(1))))
+		expect(violations.map((v) => v.message).join(' ')).toContain("'double' expects a phase symbol")
+	})
+
+	it('rejects a decided(...) cycle between declared outcomes', () => {
+		const rs = base()
+		rs.deciders = { conditions: { commit: app('decided', sym('void')), void: app('decided', sym('commit')) } }
+		const violations = validateWellFormed(rs)
+		expect(violations.length).toBeGreaterThan(0)
+		expect(violations[0].message).toContain('decided(...) cycle')
+	})
+
+	it('rejects a decided(...) self-loop', () => {
+		const rs = base()
+		rs.deciders = { conditions: { commit: app('decided', sym('commit')), void: boolLit(false) } }
+		const violations = validateWellFormed(rs)
+		expect(violations.map((v) => v.message).join(' ')).toContain('decided(...) cycle')
+	})
+
+	it('accepts an unknown operator (open vocabulary)', () => {
+		expect(validateWellFormed(withConstraint(app('pivotal', sym('e'))))).toEqual([])
+		expect(validateWellFormed(withConstraint(app('one-chain', sym('self'))))).toEqual([])
+	})
+
+	it('accepts a decided(...) naming an undeclared outcome (no edge, no cycle)', () => {
+		const rs = base()
+		rs.deciders = { conditions: { commit: app('decided', sym('no-such-outcome')), void: boolLit(false) } }
+		expect(validateWellFormed(rs)).toEqual([])
+	})
+
+	it('accepts the fact-term-grammar ops by/chain used standalone (not checked)', () => {
+		expect(validateWellFormed(withConstraint(app('by', sym('promise'), sym('payee'))))).toEqual([])
+		expect(validateWellFormed(withConstraint(app('chain', sym('seal'))))).toEqual([])
+	})
+
+	it('never throws, even on a decided cycle (it is run by the acceptance policy)', () => {
+		const rs = base()
+		rs.deciders = { conditions: { a: app('decided', sym('b')), b: app('decided', sym('a')) } }
+		expect(() => validateWellFormed(rs)).not.toThrow()
+	})
+})
+
+/**
+ * The drift guard: the ops `evalApp` handles directly (its `case '<op>':` labels, which the fixture
+ * author must keep in sync with `WELL_FORMED_OPS`). Reading the source is a test-only `node:fs` read
+ * — test files are exempt from the platform-neutrality scan.
+ */
+function evalAppCaseOps(): Set<string> {
+	const source = readFileSync(join(process.cwd(), 'src', 'ruleset', 'evaluator.ts'), 'utf8')
+	const start = source.indexOf('function evalApp(')
+	const end = source.indexOf('\nfunction evalArith(', start)
+	expect(start).toBeGreaterThanOrEqual(0)
+	expect(end).toBeGreaterThan(start)
+	const body = source.slice(start, end)
+	const ops = new Set<string>()
+	for (const match of body.matchAll(/case '([^']+)':/g)) {
+		ops.add(match[1])
+	}
+	return ops
+}
+
+describe('WELL_FORMED_OPS single-sourcing', () => {
+	it('covers exactly the ops evalApp switches on (no drift)', () => {
+		expect([...evalAppCaseOps()].sort()).toEqual(Object.keys(WELL_FORMED_OPS).sort())
+	})
+
+	it('names the expected 43 ops', () => {
+		expect(Object.keys(WELL_FORMED_OPS).length).toBe(43)
+	})
+})

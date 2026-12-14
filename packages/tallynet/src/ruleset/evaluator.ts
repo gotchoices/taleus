@@ -31,6 +31,7 @@ import type { ParameterValues } from './values.js'
 import { isPerPositionArray, isRatioPair, isStringArray, render } from './eval.js'
 import { isInteger, ratAdd, ratCeil, ratCompare, ratDiv, ratMul, ratSub, rational, type Rational } from './rational.js'
 import { factId, type FactSet, type KeyClass, type SignedFact } from './facts.js'
+import { forEachExprSlot, walkExpr, type RuleSetViolation } from './canonicalize.js'
 
 /* ── the context a lift is evaluated in ───────────────────────────────────────────────── */
 
@@ -277,6 +278,9 @@ function asBool(v: Value, at: Expr): boolean {
 	if (v.t === 'none') {
 		return false
 	}
+	// NOTE: binding-dependent operand-kind mismatch; not caught by validateWellFormed (cannot be
+	// decided soundly statically — see accept.ts). Reaches here only for an opted-in experimenter
+	// rule set; throws loud and local, never remote.
 	throw new Error(`expected a boolean but got a ${v.t} in ${render(at)}`)
 }
 
@@ -382,6 +386,210 @@ function evalParam(name: string, env: Env): Value {
 	}
 }
 
+/* ── expression well-formedness (the never-throwing mirror of evalApp's throw sites) ─────── */
+
+/**
+ * The arity/shape each operator `evalApp` handles directly requires. Co-located with `evalApp` so
+ * the two are read and changed together; a drift test (`evaluator.test.ts`) asserts this table's op
+ * set equals the set of ops `evalApp` switches on, so adding an op to the evaluator without a rule
+ * here fails loudly.
+ *
+ * An op absent from this table is **not** checked — the operator vocabulary is open, so `pivotal`,
+ * `one-chain`, a future building block, and the fact-term-grammar ops `by`/`chain` all degrade to
+ * `none` in `evalApp` rather than throwing, and must never be reported as malformed.
+ */
+type OpShape =
+	| { arity: number }
+	| { variadic: true }
+	| { custom: 'decided' | 'exists' | 'complete' | 'double' }
+
+export const WELL_FORMED_OPS: Record<string, OpShape> = {
+	// arity 1 — one operand
+	not: { arity: 1 },
+	ceil: { arity: 1 },
+	present: { arity: 1 },
+	state: { arity: 1 },
+	card: { arity: 1 },
+	size: { arity: 1 },
+	giver: { arity: 1 },
+	receiver: { arity: 1 },
+	partners: { arity: 1 },
+	position: { arity: 1 },
+	prev: { arity: 1 },
+	next: { arity: 1 },
+	seat: { arity: 1 },
+	anchor: { arity: 1 },
+	nominator: { arity: 1 },
+	give: { arity: 1 },
+	receive: { arity: 1 },
+	slot: { arity: 1 },
+	// arity 2 — two operands
+	holds: { arity: 2 },
+	internal: { arity: 2 },
+	arc: { arity: 2 },
+	all: { arity: 2 },
+	any: { arity: 2 },
+	count: { arity: 2 },
+	countx: { arity: 2 },
+	'+': { arity: 2 },
+	'-': { arity: 2 },
+	'×': { arity: 2 },
+	'*': { arity: 2 },
+	'/': { arity: 2 },
+	'<': { arity: 2 },
+	'<=': { arity: 2 },
+	'>': { arity: 2 },
+	'>=': { arity: 2 },
+	'=': { arity: 2 },
+	'!=': { arity: 2 },
+	// variadic — any number of operands (evalApp never throws on their arity)
+	and: { variadic: true },
+	or: { variadic: true },
+	set: { variadic: true },
+	// custom shape rules (mirroring evalDouble/evalExists/evalComplete and the decided guard)
+	decided: { custom: 'decided' },
+	exists: { custom: 'exists' },
+	complete: { custom: 'complete' },
+	double: { custom: 'double' },
+}
+
+/** Where a well-formedness check reports to; mirror of canonicalize.ts's collector, never throws. */
+type WellFormedReport = (path: string, message: string) => void
+
+/** Check one `app` node's arity/shape; an unknown op is accepted (the vocabulary is open). */
+function checkAppWellFormed(node: Expr & { k: 'app' }, path: string, report: WellFormedReport): void {
+	const shape = WELL_FORMED_OPS[node.op]
+	if (shape === undefined) {
+		return
+	}
+	if ('arity' in shape) {
+		if (node.args.length !== shape.arity) {
+			report(path, `'${node.op}' expects ${shape.arity} argument(s), got ${node.args.length}`)
+		}
+		return
+	}
+	if ('variadic' in shape) {
+		return
+	}
+	switch (shape.custom) {
+		case 'decided':
+			if (node.args.length !== 1) {
+				report(path, `'decided' expects 1 argument, got ${node.args.length}`)
+			} else if (node.args[0].k !== 'sym') {
+				report(`${path}.args[0]`, "'decided' expects an outcome symbol")
+			}
+			return
+		case 'exists':
+			if (node.args.length !== 3) {
+				report(path, `'exists' expects 3 arguments, got ${node.args.length}`)
+			} else if (node.args[0].k !== 'sym') {
+				report(`${path}.args[0]`, "'exists' expects a binding symbol first")
+			}
+			return
+		case 'complete': {
+			if (node.args.length !== 1) {
+				report(path, `'complete' expects 1 argument, got ${node.args.length}`)
+				return
+			}
+			const chain = node.args[0]
+			if (chain.k !== 'app' || chain.op !== 'chain' || chain.args.length !== 1 || chain.args[0].k !== 'sym') {
+				report(`${path}.args[0]`, "'complete' expects chain(<fact kind>)")
+			}
+			return
+		}
+		case 'double':
+			if (node.args.length !== 1 && node.args.length !== 2) {
+				report(path, `'double' expects 1 or 2 arguments, got ${node.args.length}`)
+			} else if (node.args.length === 2 && node.args[1].k !== 'sym') {
+				report(`${path}.args[1]`, "'double' expects a phase symbol")
+			}
+			return
+	}
+}
+
+/**
+ * Report a `decided(...)` dependency cycle among declared outcomes (a self-loop counts). This mirrors
+ * `decidedHolds`'s runtime `env.deciding` guard, which throws — and that throw is reachable
+ * un-swallowed through `tallyValue` (via `state(e)`), so a cycle is a genuine crash surface, not a
+ * read-out that swallows. An edge O → X exists when `decided(X)` appears in outcome O's condition and
+ * X is itself a declared outcome; `decided(undeclaredOutcome)` adds no edge (evalApp returns `none`).
+ */
+function checkDecidedCycles(rs: RuleSet, report: WellFormedReport): void {
+	const outcomes = Object.keys(rs.deciders.conditions)
+	const outcomeSet = new Set(outcomes)
+	const deps = new Map<string, string[]>()
+	for (const [outcome, cond] of Object.entries(rs.deciders.conditions)) {
+		const found = new Set<string>()
+		walkExpr(cond, '', (node) => {
+			if (
+				node.k === 'app' && node.op === 'decided' && node.args.length === 1 &&
+				node.args[0].k === 'sym' && outcomeSet.has(node.args[0].v)
+			) {
+				found.add(node.args[0].v)
+			}
+		})
+		deps.set(outcome, [...found])
+	}
+	const WHITE = 0
+	const GREY = 1
+	const BLACK = 2
+	const colour = new Map<string, number>(outcomes.map((o) => [o, WHITE]))
+	const stack: string[] = []
+	const reported = new Set<string>()
+	const visit = (o: string): void => {
+		colour.set(o, GREY)
+		stack.push(o)
+		for (const target of deps.get(o) ?? []) {
+			if (colour.get(target) === GREY) {
+				const cycle = [...stack.slice(stack.indexOf(target)), target]
+				const key = [...cycle].sort().join('|')
+				if (!reported.has(key)) {
+					reported.add(key)
+					report(
+						`$.deciders.conditions.${target}`,
+						`deciders conditions form a decided(...) cycle: ${cycle.join(' → ')}`,
+					)
+				}
+			} else if (colour.get(target) === WHITE) {
+				visit(target)
+			}
+		}
+		stack.pop()
+		colour.set(o, BLACK)
+	}
+	for (const o of outcomes) {
+		if (colour.get(o) === WHITE) {
+			visit(o)
+		}
+	}
+}
+
+/**
+ * Return every way `rs` is NOT well formed for evaluation — empty means the evaluator can never throw
+ * a **structural** error on it (`docs/lift-rules.md` § How a node decides to take part). Never throws
+ * itself (the acceptance policy runs it). It walks the same expression slots as `canonicalize.ts`
+ * (`expects` and `ship` included — a malformed op there would still be reachable through an engine
+ * that evaluates them) and checks each known op's arity/shape against {@link WELL_FORMED_OPS}, plus
+ * the `decided(...)` cycle check.
+ *
+ * It does NOT catch binding-dependent operand-*kind* mismatches (`and(card(voter), x)` throwing only
+ * where `voter` is present): those cannot be decided soundly statically — see `accept.ts` and the
+ * NOTE-tagged throw sites in `evalApp`/`evalArith`/`evalCompare`/`asBool`.
+ */
+export function validateWellFormed(rs: RuleSet): RuleSetViolation[] {
+	const violations: RuleSetViolation[] = []
+	const report: WellFormedReport = (path, message) => violations.push({ path, message })
+	forEachExprSlot(rs, '$', { expects: true, ship: true }, (expr, exprPath) => {
+		walkExpr(expr, exprPath, (node, nodePath) => {
+			if (node.k === 'app') {
+				checkAppWellFormed(node, nodePath, report)
+			}
+		})
+	})
+	checkDecidedCycles(rs, report)
+	return violations
+}
+
 function evalApp(expr: Expr & { k: 'app' }, env: Env): Value {
 	const { op, args } = expr
 	switch (op) {
@@ -413,6 +621,9 @@ function evalApp(expr: Expr & { k: 'app' }, env: Env): Value {
 				return NONE
 			}
 			if (v.t !== 'rat') {
+				// NOTE: binding-dependent operand-kind mismatch; not caught by validateWellFormed (cannot be
+				// decided soundly statically — see accept.ts). Reaches here only for an opted-in experimenter
+				// rule set; throws loud and local, never remote.
 				throw new Error(`'ceil' needs a numeric operand, got a ${v.t}: ${render(expr)}`)
 			}
 			return rat(ratCeil(v.v))
@@ -588,6 +799,9 @@ function evalArith(expr: Expr & { k: 'app' }, env: Env): Value {
 		return NONE
 	}
 	if (a.t !== 'rat' || b.t !== 'rat') {
+		// NOTE: binding-dependent operand-kind mismatch; not caught by validateWellFormed (cannot be
+		// decided soundly statically — see accept.ts). Reaches here only for an opted-in experimenter
+		// rule set; throws loud and local, never remote.
 		throw new Error(`'${expr.op}' needs numeric operands: ${render(expr)}`)
 	}
 	switch (expr.op) {
@@ -648,6 +862,9 @@ function evalCompare(expr: Expr & { k: 'app' }, env: Env): Value {
 		// Mixed kinds (a number against a name) are never equal.
 		return bool(op === '!=')
 	}
+	// NOTE: binding-dependent operand-kind mismatch; not caught by validateWellFormed (cannot be
+	// decided soundly statically — see accept.ts). Reaches here only for an opted-in experimenter
+	// rule set; throws loud and local, never remote.
 	throw new Error(`'${op}' needs numeric operands: ${render(expr)}`)
 }
 

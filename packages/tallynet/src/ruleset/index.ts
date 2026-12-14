@@ -49,6 +49,7 @@ export {
 	licenceValid,
 	authorisations,
 	alarms,
+	validateWellFormed,
 	type Alarm,
 	type Authorisation,
 	type EffectiveValue,
@@ -66,3 +67,11 @@ export {
 	type Signable,
 	type TallyEffect,
 } from './finality.js'
+export { catalogResolver, type RuleSetResolver } from './resolver.js'
+export {
+	defaultAcceptancePolicy,
+	type AcceptancePolicy,
+	type AcceptanceResult,
+	type ReviewsSource,
+	type DefaultAcceptanceConfig,
+} from './accept.js'
