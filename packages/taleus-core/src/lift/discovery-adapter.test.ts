@@ -12,10 +12,14 @@
  */
 
 import {
+	cidOf,
+	localLiftL0RuleSet,
 	MemoryParticipantStore,
 	nobleHasher,
 	type FindAddressFunc,
 	type FindResult,
+	type OriginatorOptions,
+	type ParticipantOptions,
 	type QueryPeerFunc,
 } from 'tallynet'
 import { InMemoryNetwork, SeededRandom, VirtualClock } from 'tallynet/testing'
@@ -83,7 +87,14 @@ function baseQuery(overrides: Partial<LiftQuery> = {}): LiftQuery {
  * omitted means no resolver. Returns the adapter + the clock to drive.
  */
 function buildAdapter(
-	opts: { omFree?: bigint; mpFree?: bigint; omDenom?: string; mpDenom?: string; quotes?: TermSource } = {},
+	opts: {
+		omFree?: bigint
+		mpFree?: bigint
+		omDenom?: string
+		mpDenom?: string
+		quotes?: TermSource
+		options?: Partial<OriginatorOptions & ParticipantOptions>
+	} = {},
 ): { adapter: TallynetDiscoveryAdapter; clock: VirtualClock } {
 	const omFree = opts.omFree ?? 10_000n
 	const mpFree = opts.mpFree ?? 10_000n
@@ -123,6 +134,7 @@ function buildAdapter(
 		queryPeer,
 		selfKey: 'O',
 		...(opts.quotes ? { quotes: opts.quotes } : {}),
+		...(opts.options ? { options: opts.options } : {}),
 	})
 	return { adapter, clock }
 }
@@ -273,6 +285,27 @@ describe('TallynetDiscoveryAdapter.discover', () => {
 		const { adapter } = buildAdapter()
 		const { payeeKey: _omit, ...noKey } = baseQuery()
 		await expect(adapter.discover(noKey as LiftQuery, makeNegotiateCallbacks())).rejects.toThrow(/requires payeeKey/)
+	})
+
+	it('strips node-scoped (and undeclared) rule-set values before they reach the wire query', async () => {
+		// The local-lift-L0 catalog rule set declares `expiry` (scope lift) and `grace` (scope node). A host
+		// may legitimately set its own `grace`; the adapter must drop it (and any undeclared entry) so a
+		// node's local knobs never ride the query or the signed record — only the lift-scoped `expiry` stays.
+		const { adapter, clock } = buildAdapter({
+			options: {
+				ruleSet: cidOf(localLiftL0RuleSet),
+				ruleSetValues: { expiry: 60_000, grace: 9_999, bogus: 1 },
+			},
+		})
+		const resultP = adapter.discover(baseQuery({ liftId: 'L-scope' }), makeNegotiateCallbacks())
+		await clock.runUntilIdle()
+		await resultP
+
+		const stash = adapter.tallynetPlanFor('L-scope')
+		expect(stash).toBeDefined()
+		// grace (node-scoped) and bogus (undeclared) dropped; expiry (lift-scoped) kept.
+		expect(stash?.query.ruleSetValues).toEqual({ expiry: 60_000 })
+		expect(stash?.query.ruleSet).toBe(cidOf(localLiftL0RuleSet))
 	})
 })
 
