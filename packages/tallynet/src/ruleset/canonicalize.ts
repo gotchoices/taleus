@@ -179,8 +179,9 @@ function collectConsistency(rs: RuleSet, path: string, report: Report): void {
 	}
 }
 
-/** Does this condition rest on a double signature: a `double(…)` or a `present(reverse…)`, anywhere in the tree? */
-function restsOnDoubleSignature(expr: Expr): boolean {
+/** Does this condition rest on a double signature: a `double(…)` or a `present(reverse…)`, anywhere in
+ *  the tree? Rule 18's walker; also the finality layer's double-backed-change detector (`finality.ts`). */
+export function restsOnDoubleSignature(expr: Expr): boolean {
 	if (expr.k !== 'app') {
 		return false
 	}

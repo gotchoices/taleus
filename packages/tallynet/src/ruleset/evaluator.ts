@@ -30,7 +30,7 @@ import type { Licence, ParamValue, RankRule, RuleSet } from './model.js'
 import type { ParameterValues } from './values.js'
 import { isPerPositionArray, isRatioPair, isStringArray, render } from './eval.js'
 import { isInteger, ratAdd, ratCeil, ratCompare, ratDiv, ratMul, ratSub, rational, type Rational } from './rational.js'
-import { factId, type FactSet, type SignedFact } from './facts.js'
+import { factId, type FactSet, type KeyClass, type SignedFact } from './facts.js'
 
 /* ── the context a lift is evaluated in ───────────────────────────────────────────────── */
 
@@ -944,12 +944,12 @@ function evalQuantifiedBool(expr: Expr, env: Env): boolean {
 /* ── the double-signer scan (shared by countx, double(role) and alarms) ───────────────── */
 
 /** One face of a conflicts pair, parsed from its declared name (`'abandon(e)'` vs `'abandon'`). */
-interface Face {
+export interface Face {
 	kind: string
 	binding: 'none' | 'tally' | 'arc' | 'slot'
 }
 
-function parseFace(name: string): Face {
+export function parseFace(name: string): Face {
 	const m = /^(.*)\((e|arc|i)\)$/.exec(name)
 	if (!m) {
 		return { kind: name, binding: 'none' }
@@ -957,7 +957,7 @@ function parseFace(name: string): Face {
 	return { kind: m[1], binding: m[2] === 'e' ? 'tally' : m[2] === 'arc' ? 'arc' : 'slot' }
 }
 
-function matchesFace(f: SignedFact, face: Face): boolean {
+export function matchesFace(f: SignedFact, face: Face): boolean {
 	if (f.kind !== face.kind) {
 		return false
 	}
@@ -985,14 +985,20 @@ interface DoubleSignerInfo {
  * (`vote.commit`, `vote.void`) pair. When both faces are tally-bound, the two signings must bind
  * the SAME tally to convict; otherwise each face matches by its binding shape alone.
  */
-// NOTE: rescans the whole fact set on every call (each countx, double(role) and alarms read); fine
-// at lift scale (facts are tens, not thousands) — if it ever profiles hot, memoise per context.
-function doubleSignerInfo(ctx: LiftContext): DoubleSignerInfo {
-	const declared = ctx.ruleSet.conflicts ?? []
+/** The rule set's conflict pairs: the declared ones plus the always-implicit vote pair. */
+export function conflictPairs(rs: RuleSet): readonly [string, string][] {
+	const declared = rs.conflicts ?? []
 	const pairs: [string, string][] = [...declared]
 	if (!declared.some(([a, b]) => (a === 'vote.commit' && b === 'vote.void') || (a === 'vote.void' && b === 'vote.commit'))) {
 		pairs.push(['vote.commit', 'vote.void'])
 	}
+	return pairs
+}
+
+// NOTE: rescans the whole fact set on every call (each countx, double(role) and alarms read); fine
+// at lift scale (facts are tens, not thousands) — if it ever profiles hot, memoise per context.
+function doubleSignerInfo(ctx: LiftContext): DoubleSignerInfo {
+	const pairs = conflictPairs(ctx.ruleSet)
 	const set = new Set<string>()
 	const detail = new Map<string, [string, string][]>()
 	const signers = [...new Set(ctx.facts.map((f) => f.signer))].sort()
@@ -1155,12 +1161,47 @@ function factDeclared(rs: RuleSet, fact: SignedFact): boolean {
  *   (the any-signer, no-requires default); an undeclared kind is never valid.
  */
 export function licenceValid(ctx: LiftContext, fact: SignedFact): boolean {
+	return authorisations(ctx, fact).length > 0
+}
+
+/** One way a fact is authorised: the key class and human marker it carries, and (when it came from an
+ *  explicit licence rather than the declared any-signer default) the licence itself. */
+export interface Authorisation {
+	key: KeyClass
+	human: boolean
+	licence?: Licence
+}
+
+/**
+ * Every authorisation of `fact` over the facts held: each licence of its entry that individually
+ * passes ({@link licenceValid}'s any-of reading, itemised), or the implicit any-signer/routine/
+ * non-human default when the kind is declared with no licence entry. Empty when nothing authorises
+ * it. This is the frontier machinery's window into *which* licence lets a hypothetical fact in —
+ * `licenceValid` alone cannot reveal the authorising licence's `key`/`human`/`requires`.
+ */
+export function authorisations(ctx: LiftContext, fact: SignedFact): readonly Authorisation[] {
 	const entry = ctx.ruleSet.licences?.[licenceKey(fact)]
 	if (entry === undefined) {
-		return factDeclared(ctx.ruleSet, fact)
+		return factDeclared(ctx.ruleSet, fact) ? [{ key: 'routine', human: false }] : []
 	}
 	const list: readonly Licence[] = Array.isArray(entry) ? entry : [entry]
-	return list.some((licence) => singleLicenceValid(ctx, fact, licence))
+	return list
+		.filter((licence) => singleLicenceValid(ctx, fact, licence))
+		.map((licence) => ({ key: licence.key ?? 'routine', human: licence.human ?? false, licence }))
+}
+
+/**
+ * Evaluate one boolean condition over the context, with the same free-variable quantification as
+ * rank/decider conditions and optional site bindings (`e`, `self`). **Never throws**: an unevaluable
+ * condition (malformed, unknown op — including the clock ops `after`/`before`, which read `none` here)
+ * can never be shown to hold, so it reads false. This is how `ship` is evaluated engine-side.
+ */
+export function evalConditionBool(ctx: LiftContext, expr: Expr, bind?: { e?: string; self?: string }): boolean {
+	try {
+		return evalQuantifiedBool(expr, rootEnv(ctx, bind))
+	} catch {
+		return false
+	}
 }
 
 function singleLicenceValid(ctx: LiftContext, fact: SignedFact, licence: Licence): boolean {
