@@ -1,13 +1,14 @@
 /**
- * Smoke tests for the lift evaluator (`evaluator.ts`) and the fact-set model (`facts.ts`): one
- * route, a handful of rule sets from the catalog, the headline behaviours. The exhaustive
- * 27-fixture matrix is the sibling ticket `tallynet-rule-set-evaluator-tests`.
+ * Tests for the lift evaluator (`evaluator.ts`) and the fact-set model (`facts.ts`): the core
+ * smoke suite (one route, headline behaviours), followed by the exhaustive per-fixture matrix —
+ * every `catalogFixtures` entry replayed against a fact set shaped like its named formal witness
+ * (`formal/findings/*.md`) — and the cross-cutting convergence / `holds` / state-precedence checks.
  *
  * The route used throughout: payee `E`, middle `B`, payer `A`;
  * `t0 {giver: B, receiver: E, position: 0}`, `t1 {giver: A, receiver: B, position: 1}`.
  */
 
-import { app, boolLit, intLit, type Expr } from './expr.js'
+import { app, boolLit, intLit, sym, type Expr } from './expr.js'
 import type { ParamValue, RuleSet } from './model.js'
 import { factId, mergeFacts, type FactSet, type SignedFact } from './facts.js'
 import {
@@ -21,13 +22,31 @@ import {
 } from './evaluator.js'
 import { chipnetRuleSet, leadingCandidateRuleSet } from './examples.js'
 import {
+	catalogFixtures,
+	closedStepRuleSet,
 	commitWinsRuleSet,
 	correctedMajorityRuleSet,
 	escalationLadderRuleSet,
+	humanStallRuleSet,
+	localLiftL0RuleSet,
+	localLiftL0SeekFirstRuleSet,
 	localLiftL1RuleSet,
+	localLiftL2aRuleSet,
+	localLiftL2bRuleSet,
 	partitionUnwindRuleSet,
 	payeeDecidesRuleSet,
+	payeeTimekeeperRefereeRuleSet,
+	payerReleaseRequestRuleSet,
+	recoveryEquivAnyRuleSet,
 	recoveryEquivSubmajorityRuleSet,
+	recoveryVoidSetRuleSet,
+	repairableReleaseRuleSet,
+	sealWithReleaseRuleSet,
+	secessionRuleSet,
+	sequentialSigningRuleSet,
+	silenceRuleSet,
+	twoSignedReversalRuleSet,
+	twoWayUnwindRuleSet,
 	voidWinsRuleSet,
 } from './catalog.js'
 
@@ -40,6 +59,7 @@ function ctx(
 	ruleSet: RuleSet,
 	facts: FactSet,
 	values: Record<string, ParamValue | ParamValue[]> = {},
+	extra: Partial<LiftContext> = {},
 ): LiftContext {
 	return {
 		ruleSet,
@@ -49,6 +69,7 @@ function ctx(
 		payee: 'E',
 		participants: ['E', 'B', 'A'],
 		params: { cid: '(unchecked)', values },
+		...extra,
 	}
 }
 
@@ -288,5 +309,643 @@ describe('degenerate inputs', () => {
 		const c = ctx(leadingCandidateRuleSet, promises)
 		expect(licenceValid(c, fact('release', 'B', { tally: 't1' }))).toBe(true)
 		expect(licenceValid(c, fact('release', 'E', { tally: 't0' }))).toBe(false)
+	})
+})
+
+/* ═══ The per-fixture matrix: every catalog entry against its formal witness ══════════════════
+ *
+ * One suite per catalog fixture, replaying the fact shapes of that design's named witness from
+ * `formal/findings/summary.md`. Where the smoke suite above already pins a fixture's headline
+ * scenario (chipnet split, corrected-majority countx, commit/void-wins order, ladder agreed rules,
+ * partition-unwind prev(e), local-lift-l1 any-of, recovery-equiv-submajority pivotal) these
+ * describes extend it rather than repeat it. The `witnesses` table at the end feeds the
+ * whole-catalog convergence loop and is checked for exhaustiveness against `catalogFixtures`.
+ */
+
+const VOTERS = { voter: ['E', 'B', 'A'] }
+const NEEDS22 = { ...VOTERS, commitNeed: 2, voidNeed: 2 }
+
+/** The timekeeper context extras: one referee `R`, nominated by the middle `B` (anchor(R) = 1). */
+const REFEREE_R: Partial<LiftContext> = { referees: ['R'], nominator: { R: 'B' } }
+
+/** The sequential-signing chain: one link per signing slot, each extending the one before it. */
+const link0 = fact('link', 'E', { slot: 0 })
+const link1 = fact('link', 'B', { slot: 1, extends: factId(link0) })
+const link2 = fact('link', 'A', { slot: 2, extends: factId(link1) })
+
+describe('chipnet-today', () => {
+	it('a refusal voids even while a commit quorum also holds (order: void first)', () => {
+		const facts = [...promises, fact('vote.commit', 'E'), fact('vote.commit', 'B'), fact('refuse', 'A')]
+		expect(liftOutcomeDetail(ctx(chipnetRuleSet, facts, VOTERS))).toEqual({
+			outcome: 'void',
+			held: ['commit', 'void'],
+			tie: false,
+		})
+	})
+})
+
+describe('leading-mix-final (the leading candidate)', () => {
+	const committed = [...promises, fact('vote.commit', 'E')]
+
+	it('PayeeHonestCommit: promises plus the payee commit vote commit the lift, both tallies move', () => {
+		const c = ctx(leadingCandidateRuleSet, committed)
+		expect(liftOutcomeDetail(c)).toEqual({ outcome: 'commit', held: ['commit'], tie: false })
+		expect(tallyValue(c, 't0').effect).toBe('moves')
+		expect(tallyValue(c, 't1').effect).toBe('moves')
+	})
+
+	it('a release zeroes its own tally despite the commit, leaving the neighbour moving', () => {
+		const c = ctx(leadingCandidateRuleSet, [...committed, fact('release', 'B', { tally: 't1' })])
+		expect(liftOutcome(c)).toBe('commit')
+		expect(tallyValue(c, 't1')).toEqual({ then: 'none', effect: 'none', ruleIndex: 1 })
+		expect(tallyValue(c, 't0')).toEqual({ then: 'value', effect: 'moves', ruleIndex: 2 })
+	})
+
+	it('reverse by the giver needs the payee double-vote proof', () => {
+		const reverse = fact('reverse', 'A', { tally: 't1' })
+		expect(licenceValid(ctx(leadingCandidateRuleSet, committed), reverse)).toBe(false)
+		expect(licenceValid(ctx(leadingCandidateRuleSet, [...committed, fact('vote.void', 'E')]), reverse)).toBe(true)
+	})
+})
+
+describe('corrected-majority (beyond the smoke suite)', () => {
+	it('CorrectedVoteEquiv: the equivocator is struck from both counts and nothing decides', () => {
+		const facts = [...promises, fact('vote.commit', 'E'), fact('vote.void', 'E'), fact('vote.commit', 'B'), fact('vote.void', 'A')]
+		expect(liftOutcomeDetail(ctx(correctedMajorityRuleSet, facts, NEEDS22))).toEqual({
+			outcome: null,
+			held: [],
+			tie: false,
+		})
+	})
+
+	it('CorrectedRefusalSplit contrapositive: two one-sided views each decide their own way', () => {
+		const commitView = ctx(correctedMajorityRuleSet, [...promises, fact('vote.commit', 'E'), fact('vote.commit', 'B')], NEEDS22)
+		expect(liftOutcomeDetail(commitView)).toEqual({ outcome: 'commit', held: ['commit'], tie: false })
+		const voidView = ctx(correctedMajorityRuleSet, [fact('vote.void', 'B'), fact('vote.void', 'A')], NEEDS22)
+		expect(liftOutcomeDetail(voidView)).toEqual({ outcome: 'void', held: ['void'], tie: false })
+	})
+})
+
+describe('payee-decides', () => {
+	it('PayeeSilent: promises alone decide nothing and the tallies wait', () => {
+		const c = ctx(payeeDecidesRuleSet, promises)
+		expect(liftOutcomeDetail(c)).toEqual({ outcome: null, held: [], tie: false })
+		expect(tallyValue(c, 't0')).toEqual({ then: 'lift-outcome', effect: 'pending', ruleIndex: 1 })
+		expect(tallyValue(c, 't1')).toEqual({ then: 'lift-outcome', effect: 'pending', ruleIndex: 1 })
+	})
+
+	it('PayeeHonestCommit: the payee vote commits and both tallies move', () => {
+		const c = ctx(payeeDecidesRuleSet, [...promises, fact('vote.commit', 'E')])
+		expect(liftOutcome(c)).toBe('commit')
+		expect(tallyValue(c, 't1').effect).toBe('moves')
+	})
+
+	it('a double-voting payee licenses the giver reverse; the reversed tally alone goes dark', () => {
+		const doubled = [...promises, fact('vote.commit', 'E'), fact('vote.void', 'E')]
+		const reverse = fact('reverse', 'A', { tally: 't1' })
+		expect(licenceValid(ctx(payeeDecidesRuleSet, doubled), reverse)).toBe(true)
+		const c = ctx(payeeDecidesRuleSet, [...doubled, reverse])
+		expect(tallyValue(c, 't1')).toEqual({ then: 'none', effect: 'none', ruleIndex: 0 })
+		expect(tallyValue(c, 't0').then).toBe('lift-outcome') // t0 still follows the lift outcome
+		// Both outcomes held, no order declared: a tie the finality machinery must read.
+		expect(liftOutcomeDetail(c)).toEqual({ outcome: 'commit', held: ['commit', 'void'], tie: true })
+	})
+})
+
+describe('local-lift-l0 and local-lift-l0-seek-first', () => {
+	const committed = [...promises, fact('vote.commit', 'E')]
+	const released = [...committed, fact('release', 'B', { tally: 't1' })]
+
+	it('the payee tally is releasable: L0 has no position guard', () => {
+		for (const rs of [localLiftL0RuleSet, localLiftL0SeekFirstRuleSet]) {
+			expect(licenceValid(ctx(rs, promises), fact('release', 'E', { tally: 't0' }))).toBe(true)
+		}
+	})
+
+	it('a release beats a committed state, identically under both fixtures (expects is never read)', () => {
+		for (const rs of [localLiftL0RuleSet, localLiftL0SeekFirstRuleSet]) {
+			const c = ctx(rs, released)
+			expect(tallyValue(c, 't1')).toEqual({ then: 'none', effect: 'none', ruleIndex: 0 })
+			expect(tallyValue(c, 't0')).toEqual({ then: 'value', effect: 'moves', ruleIndex: 1 })
+		}
+	})
+})
+
+describe('repairable-release', () => {
+	const releasedCommit = [...promises, fact('vote.commit', 'E'), fact('release', 'B', { tally: 't1' })]
+
+	it('a receiver holding the full commit proof may reassert its released tally', () => {
+		const reassert = fact('reassert', 'B', { tally: 't1' })
+		expect(licenceValid(ctx(repairableReleaseRuleSet, releasedCommit), reassert)).toBe(true)
+		// No release to repair, or an incomplete commit proof, and the licence fails.
+		expect(licenceValid(ctx(repairableReleaseRuleSet, [...promises, fact('vote.commit', 'E')]), reassert)).toBe(false)
+		expect(licenceValid(ctx(repairableReleaseRuleSet, [...promises, fact('release', 'B', { tally: 't1' })]), reassert)).toBe(false)
+		// Only the tally's own receiver.
+		expect(licenceValid(ctx(repairableReleaseRuleSet, releasedCommit), fact('reassert', 'A', { tally: 't1' }))).toBe(false)
+	})
+
+	it('the reassert revives the released value; a reverse proof still outranks it', () => {
+		const reasserted = [...releasedCommit, fact('reassert', 'B', { tally: 't1' })]
+		expect(tallyValue(ctx(repairableReleaseRuleSet, reasserted), 't1')).toEqual({ then: 'value', effect: 'moves', ruleIndex: 1 })
+		const reversed = [...reasserted, fact('vote.void', 'E'), fact('reverse', 'A', { tally: 't1' })]
+		expect(tallyValue(ctx(repairableReleaseRuleSet, reversed), 't1')).toEqual({ then: 'none', effect: 'none', ruleIndex: 0 })
+	})
+})
+
+describe('local-lift-l2a', () => {
+	const committed = [...promises, fact('vote.commit', 'E')]
+
+	it("the payer's confirm needs its own give committed, and only the payer signs it", () => {
+		expect(licenceValid(ctx(localLiftL2aRuleSet, promises), fact('confirm', 'A'))).toBe(false)
+		expect(licenceValid(ctx(localLiftL2aRuleSet, committed), fact('confirm', 'A'))).toBe(true)
+		expect(licenceValid(ctx(localLiftL2aRuleSet, committed), fact('confirm', 'B'))).toBe(false)
+	})
+
+	it('the reassert licence is unsatisfiable as transcribed: present(release(e)) forces state(e) = released', () => {
+		// Every conjunct the design intends is in the set, yet `state(e) = committed` can never hold
+		// alongside `present(release(e))` — a release on e makes state(e) read 'released' under the
+		// evaluator's state-derivation precedence. Documented behaviour (a transcription/design
+		// tension reported in the review handoff), asserted here so a silent fix is noticed.
+		const intended = [...committed, fact('release', 'B', { tally: 't1' }), fact('confirm', 'A')]
+		expect(licenceValid(ctx(localLiftL2aRuleSet, intended), fact('reassert', 'B', { tally: 't1' }))).toBe(false)
+		// And without the release, present(release(e)) fails instead: no fact set satisfies both.
+		expect(licenceValid(ctx(localLiftL2aRuleSet, [...committed, fact('confirm', 'A')]), fact('reassert', 'B', { tally: 't1' }))).toBe(false)
+	})
+
+	it('rank: a present reassert outranks the release it repairs', () => {
+		const released = [...committed, fact('release', 'B', { tally: 't1' }), fact('confirm', 'A')]
+		expect(tallyValue(ctx(localLiftL2aRuleSet, released), 't1')).toEqual({ then: 'none', effect: 'none', ruleIndex: 1 })
+		const reasserted = [...released, fact('reassert', 'B', { tally: 't1' })]
+		expect(tallyValue(ctx(localLiftL2aRuleSet, reasserted), 't1')).toEqual({ then: 'value', effect: 'moves', ruleIndex: 0 })
+	})
+})
+
+describe('local-lift-l2b', () => {
+	it('the same facts including the confirm: the release still wins — confirm carries no rank weight', () => {
+		const facts = [...promises, fact('vote.commit', 'E'), fact('release', 'B', { tally: 't1' }), fact('confirm', 'A')]
+		const c = ctx(localLiftL2bRuleSet, facts)
+		expect(tallyValue(c, 't1')).toEqual({ then: 'none', effect: 'none', ruleIndex: 0 })
+		expect(tallyValue(c, 't0')).toEqual({ then: 'value', effect: 'moves', ruleIndex: 1 })
+	})
+})
+
+describe('two-way-unwind', () => {
+	it('the next-arm mirror: a released t0 licenses the payer-end reverse, and vice versa', () => {
+		const payeeEndReleased = ctx(twoWayUnwindRuleSet, [...promises, fact('release', 'E', { tally: 't0' })])
+		expect(licenceValid(payeeEndReleased, fact('reverse', 'A', { tally: 't1' }))).toBe(true) // next(t1) = t0, released
+		// For t0 the next arm points off the route's payee end (non-existent → false) and prev(t0) = t1 is pending.
+		expect(licenceValid(payeeEndReleased, fact('reverse', 'B', { tally: 't0' }))).toBe(false)
+		const payerEndReleased = ctx(twoWayUnwindRuleSet, [...promises, fact('release', 'B', { tally: 't1' })])
+		expect(licenceValid(payerEndReleased, fact('reverse', 'B', { tally: 't0' }))).toBe(true) // the inherited prev arm
+		expect(licenceValid(payerEndReleased, fact('reverse', 'A', { tally: 't1' }))).toBe(false)
+	})
+})
+
+describe('payer-release-request', () => {
+	it('every release is gated on the payer-signed request', () => {
+		const release = fact('release', 'B', { tally: 't1' })
+		expect(licenceValid(ctx(payerReleaseRequestRuleSet, promises), release)).toBe(false)
+		expect(licenceValid(ctx(payerReleaseRequestRuleSet, [...promises, fact('release-request', 'A')]), release)).toBe(true)
+		// Only the payer may sign the request itself.
+		expect(licenceValid(ctx(payerReleaseRequestRuleSet, promises), fact('release-request', 'A'))).toBe(true)
+		expect(licenceValid(ctx(payerReleaseRequestRuleSet, promises), fact('release-request', 'B'))).toBe(false)
+	})
+})
+
+describe('two-signed-reversal', () => {
+	const committed = [...promises, fact('vote.commit', 'E')]
+
+	it('either partner may sign the reverse; outsiders may not', () => {
+		const c = ctx(twoSignedReversalRuleSet, committed)
+		expect(licenceValid(c, fact('reverse', 'A', { tally: 't1' }))).toBe(true)
+		expect(licenceValid(c, fact('reverse', 'B', { tally: 't1' }))).toBe(true)
+		expect(licenceValid(c, fact('reverse', 'E', { tally: 't1' }))).toBe(false)
+	})
+
+	it('the complete pair is final by agreement; a lone signature falls through the rank', () => {
+		const both = [...committed, fact('reverse', 'A', { tally: 't1' }), fact('reverse', 'B', { tally: 't1' })]
+		expect(tallyValue(ctx(twoSignedReversalRuleSet, both), 't1')).toEqual({ then: 'none', effect: 'none', ruleIndex: 0 })
+		// One signature: the agreement rule fails and evaluation falls to the release/committed rules —
+		// but the lone reverse already makes state(t1) read 'reversed', so the committed rule cannot
+		// hold either and the catch-all fires (a unilateral reverse thus already zeroes the tally).
+		const one = [...committed, fact('reverse', 'A', { tally: 't1' })]
+		expect(tallyValue(ctx(twoSignedReversalRuleSet, one), 't1')).toEqual({ then: 'none', effect: 'none', ruleIndex: 3 })
+		expect(tallyValue(ctx(twoSignedReversalRuleSet, one), 't0')).toEqual({ then: 'value', effect: 'moves', ruleIndex: 2 })
+	})
+})
+
+describe('silence', () => {
+	const committed = [...promises, fact('vote.commit', 'E')]
+	const timeout = fact('timeout', 'A', { tally: 't1' })
+
+	it('the giver may time out its own tally; the receiver may not', () => {
+		expect(licenceValid(ctx(silenceRuleSet, promises), timeout)).toBe(true)
+		expect(licenceValid(ctx(silenceRuleSet, promises), fact('timeout', 'B', { tally: 't1' }))).toBe(false)
+	})
+
+	it('a reassert needs the timeout present AND the commit decision held', () => {
+		const reassert = fact('reassert', 'B', { tally: 't1' })
+		expect(licenceValid(ctx(silenceRuleSet, [...committed, timeout]), reassert)).toBe(true)
+		expect(licenceValid(ctx(silenceRuleSet, committed), reassert)).toBe(false) // no timeout to answer
+		expect(licenceValid(ctx(silenceRuleSet, [...promises, timeout]), reassert)).toBe(false) // no commit decision
+	})
+
+	it('rank: the commit-backed reassert re-takes the value over the provisional timeout', () => {
+		expect(tallyValue(ctx(silenceRuleSet, [...committed, timeout]), 't1')).toEqual({ then: 'none', effect: 'none', ruleIndex: 1 })
+		const reasserted = [...committed, timeout, fact('reassert', 'B', { tally: 't1' })]
+		expect(tallyValue(ctx(silenceRuleSet, reasserted), 't1')).toEqual({ then: 'value', effect: 'moves', ruleIndex: 0 })
+	})
+})
+
+describe('recovery-equiv-any', () => {
+	it('the seat/anchor boundary: only givers on the payer side of the equivocator may reverse', () => {
+		const doubledB = [...promises, fact('vote.commit', 'B'), fact('vote.void', 'B')]
+		const c = ctx(recoveryEquivAnyRuleSet, doubledB, NEEDS22)
+		expect(licenceValid(c, fact('reverse', 'B', { tally: 't0' }))).toBe(false) // seat(B) = 1 ≯ anchor(B) = 1
+		expect(licenceValid(c, fact('reverse', 'A', { tally: 't1' }))).toBe(true) // seat(A) = 2 > 1
+	})
+
+	it('a double-voting payee (anchor 0) licenses both reverses', () => {
+		const doubledE = [...promises, fact('vote.commit', 'E'), fact('vote.void', 'E')]
+		const c = ctx(recoveryEquivAnyRuleSet, doubledE, NEEDS22)
+		expect(licenceValid(c, fact('reverse', 'B', { tally: 't0' }))).toBe(true)
+		expect(licenceValid(c, fact('reverse', 'A', { tally: 't1' }))).toBe(true)
+	})
+})
+
+describe('recovery-equiv-submajority (beyond the smoke suite)', () => {
+	it('liftOutcome still works on the commit-wins base under clean votes', () => {
+		const clean = [...promises, fact('vote.commit', 'E'), fact('vote.commit', 'B')]
+		expect(liftOutcome(ctx(recoveryEquivSubmajorityRuleSet, clean, NEEDS22))).toBe('commit')
+	})
+})
+
+describe('recovery-void-set', () => {
+	it('the equivocation proof alone is insufficient: the void decision must also hold', () => {
+		const doubledB = [...promises, fact('vote.commit', 'B'), fact('vote.void', 'B')]
+		const reverse = fact('reverse', 'A', { tally: 't1' })
+		expect(licenceValid(ctx(recoveryVoidSetRuleSet, doubledB, NEEDS22), reverse)).toBe(false)
+		// Two non-equivocating voiders decide void (countx strikes B), and the reverse is licensed.
+		const voided = [...doubledB, fact('vote.void', 'E'), fact('vote.void', 'A')]
+		expect(licenceValid(ctx(recoveryVoidSetRuleSet, voided, NEEDS22), reverse)).toBe(true)
+	})
+})
+
+describe('payee-timekeeper-referee', () => {
+	const committed = [...promises, fact('vote.commit', 'E')]
+	const rCtx = (facts: FactSet): LiftContext => ctx(payeeTimekeeperRefereeRuleSet, facts, {}, REFEREE_R)
+
+	it('a receipt needs the payee commit vote held, and only the referee signs it', () => {
+		expect(licenceValid(rCtx(promises), fact('receipt', 'R'))).toBe(false)
+		expect(licenceValid(rCtx(committed), fact('receipt', 'R'))).toBe(true)
+		expect(licenceValid(rCtx(committed), fact('receipt', 'B'))).toBe(false)
+	})
+
+	it('expired unwinds (and licenses the reverse); a receipt stands permanently', () => {
+		const expired = rCtx([...committed, fact('expired', 'R')])
+		expect(tallyValue(expired, 't0')).toEqual({ then: 'none', effect: 'none', ruleIndex: 1 })
+		expect(tallyValue(expired, 't1')).toEqual({ then: 'none', effect: 'none', ruleIndex: 1 })
+		expect(licenceValid(expired, fact('reverse', 'A', { tally: 't1' }))).toBe(true)
+		expect(licenceValid(rCtx(committed), fact('reverse', 'A', { tally: 't1' }))).toBe(false)
+		const receipted = rCtx([...committed, fact('receipt', 'R')])
+		expect(tallyValue(receipted, 't1')).toEqual({ then: 'value', effect: 'moves', ruleIndex: 2 })
+	})
+
+	it('a double-signing referee triggers recovery against its nominator seat (t1 only)', () => {
+		const doubled = rCtx([...committed, fact('receipt', 'R'), fact('expired', 'R')])
+		expect(tallyValue(doubled, 't1')).toEqual({ then: 'none', effect: 'none', ruleIndex: 0 }) // seat(A) = 2 > anchor(R) = 1
+		expect(tallyValue(doubled, 't0')).toEqual({ then: 'none', effect: 'none', ruleIndex: 1 }) // seat(B) = 1 ≯ 1: the expired rule instead
+	})
+})
+
+describe('seal-with-release', () => {
+	const committed = [...promises, fact('vote.commit', 'E')]
+
+	it('a seal needs the commit decision', () => {
+		expect(licenceValid(ctx(sealWithReleaseRuleSet, promises), fact('seal', 'B'))).toBe(false)
+		expect(licenceValid(ctx(sealWithReleaseRuleSet, committed), fact('seal', 'B'))).toBe(true)
+	})
+
+	it('the rank is the base unchanged: a release still zeroes its tally below a complete seal', () => {
+		const sealed = [...committed, fact('seal', 'E'), fact('seal', 'B'), fact('seal', 'A'), fact('release', 'B', { tally: 't1' })]
+		const c = ctx(sealWithReleaseRuleSet, sealed)
+		expect(tallyValue(c, 't1')).toEqual({ then: 'none', effect: 'none', ruleIndex: 1 })
+		expect(tallyValue(c, 't0')).toEqual({ then: 'value', effect: 'moves', ruleIndex: 2 })
+	})
+})
+
+describe('escalation-ladder (beyond the smoke suite)', () => {
+	const committed = [...promises, fact('vote.commit', 'E')]
+
+	it('abandon requires a convened proceeding', () => {
+		const abandon = fact('abandon', 'B', { key: 'high' })
+		expect(licenceValid(ctx(escalationLadderRuleSet, committed, { abandonNeed: 2 }), abandon)).toBe(false)
+		const convened = [...committed, fact('convene', 'E', { key: 'high' })]
+		expect(licenceValid(ctx(escalationLadderRuleSet, convened, { abandonNeed: 2 }), abandon)).toBe(true)
+	})
+
+	it('rung 3: both partners abandoning one tally darkens that tally only', () => {
+		const facts = [
+			...committed,
+			fact('convene', 'E', { key: 'high' }),
+			fact('abandon', 'A', { tally: 't1', key: 'high' }),
+			fact('abandon', 'B', { tally: 't1', key: 'high' }),
+		]
+		const c = ctx(escalationLadderRuleSet, facts, { abandonNeed: 2 })
+		expect(tallyValue(c, 't1')).toEqual({ then: 'none', effect: 'none', ruleIndex: 2 })
+		expect(tallyValue(c, 't0')).toEqual({ then: 'value', effect: 'moves', ruleIndex: 3 })
+	})
+})
+
+describe('closed-step', () => {
+	const voided = [...promises, fact('vote.void', 'E'), fact('vote.void', 'B')]
+	const closedAll = ['E', 'B', 'A'].map((m) => fact('closed', m))
+
+	it('closing needs the void decision', () => {
+		expect(licenceValid(ctx(closedStepRuleSet, promises, NEEDS22), fact('closed', 'E'))).toBe(false)
+		expect(licenceValid(ctx(closedStepRuleSet, voided, NEEDS22), fact('closed', 'E'))).toBe(true)
+	})
+
+	it('a full closed set makes the void agreed; a partial one falls to the lift outcome', () => {
+		const full = ctx(closedStepRuleSet, [...voided, ...closedAll], NEEDS22)
+		expect(tallyValue(full, 't0')).toEqual({ then: 'void', effect: 'void', ruleIndex: 0 })
+		const partial = ctx(closedStepRuleSet, [...voided, closedAll[0], closedAll[1]], NEEDS22)
+		expect(tallyValue(partial, 't0')).toEqual({ then: 'lift-outcome', effect: 'none', ruleIndex: 1 })
+		expect(liftOutcome(partial)).toBe('void')
+	})
+})
+
+describe('sequential-signing', () => {
+	const chain = [link0, link1, link2]
+
+	it('a complete extends-linked chain commits; a mis-linked one does not', () => {
+		const c = ctx(sequentialSigningRuleSet, [...promises, ...chain])
+		expect(liftOutcome(c)).toBe('commit')
+		expect(tallyValue(c, 't1')).toEqual({ then: 'value', effect: 'moves', ruleIndex: 1 })
+		const broken = [...promises, link0, link1, fact('link', 'A', { slot: 2, extends: factId(link0) })]
+		expect(liftOutcome(ctx(sequentialSigningRuleSet, broken))).toBe(null)
+	})
+
+	it('two distinct links at one slot darken every tally even while the chain still commits', () => {
+		const doubled = ctx(sequentialSigningRuleSet, [...promises, ...chain, fact('link', 'B', { slot: 1 })])
+		expect(liftOutcome(doubled)).toBe('commit') // the honest chain is still complete …
+		expect(tallyValue(doubled, 't0')).toEqual({ then: 'none', effect: 'none', ruleIndex: 0 }) // … but the double darkens both tallies
+		expect(tallyValue(doubled, 't1')).toEqual({ then: 'none', effect: 'none', ruleIndex: 0 })
+	})
+
+	it('licences: each slot needs its predecessor present; slot 0 is unlicensable as transcribed', () => {
+		const c = ctx(sequentialSigningRuleSet, [...promises, link0])
+		expect(licenceValid(c, link1)).toBe(true) // slot(1) = B, link(0) present
+		expect(licenceValid(c, fact('link', 'A', { slot: 1 }))).toBe(false) // the wrong signer for slot 1
+		// link(0) requires present(link(-1)), a non-existent term: false. The slot-0 tension the core
+		// ticket reported — asserted as the documented behaviour, not masked.
+		expect(licenceValid(ctx(sequentialSigningRuleSet, promises), link0)).toBe(false)
+	})
+})
+
+describe('secession', () => {
+	const arc = ['B', 'A']
+	const secedes = [fact('secede', 'B', { arc }), fact('secede', 'A', { arc })]
+	const committed = [...promises, fact('vote.commit', 'E')]
+
+	it('a fully-signed arc darkens its internal tallies only; outside ones follow the lift', () => {
+		const c = ctx(secessionRuleSet, [...committed, ...secedes])
+		expect(tallyValue(c, 't1')).toEqual({ then: 'none', effect: 'none', ruleIndex: 0 }) // both ends inside the arc
+		expect(tallyValue(c, 't0')).toEqual({ then: 'lift-outcome', effect: 'moves', ruleIndex: 1 }) // E is outside it
+	})
+
+	it('only arc members may sign the secede for that arc', () => {
+		const c = ctx(secessionRuleSet, committed)
+		expect(licenceValid(c, fact('secede', 'B', { arc }))).toBe(true)
+		expect(licenceValid(c, fact('secede', 'E', { arc }))).toBe(false)
+	})
+
+	it('the names field never influences any result', () => {
+		const named = [fact('secede', 'B', { arc, names: 'brigid' }), fact('secede', 'A', { arc })]
+		const read = (extraFacts: FactSet): string => {
+			const c = ctx(secessionRuleSet, [...committed, ...extraFacts])
+			return JSON.stringify([liftOutcomeDetail(c), tallyValue(c, 't0'), tallyValue(c, 't1'), alarms(c)])
+		}
+		expect(read(named)).toBe(read(secedes))
+		expect(licenceValid(ctx(secessionRuleSet, [...committed, ...named]), named[0])).toBe(
+			licenceValid(ctx(secessionRuleSet, [...committed, ...secedes]), secedes[0]),
+		)
+	})
+})
+
+describe('human-stall', () => {
+	const stallPair = [fact('stall', 'A', { tally: 't1' }), fact('stall', 'B', { tally: 't1' })]
+
+	it('a two-signed stall freezes the tally below commit, and a late commit heals it', () => {
+		const stalled = ctx(humanStallRuleSet, [...promises, ...stallPair])
+		expect(tallyValue(stalled, 't1')).toEqual({ then: 'none', effect: 'none', ruleIndex: 3 })
+		const healed = ctx(humanStallRuleSet, [...promises, ...stallPair, fact('vote.commit', 'E')])
+		expect(tallyValue(healed, 't1')).toEqual({ then: 'value', effect: 'moves', ruleIndex: 2 })
+	})
+
+	it('the joint payer+payee override re-takes a stuck tally; a reverse proof stays on top', () => {
+		const overrides = [fact('override', 'E', { tally: 't1', key: 'high' }), fact('override', 'A', { tally: 't1', key: 'high' })]
+		const overridden = [...promises, ...stallPair, ...overrides]
+		expect(tallyValue(ctx(humanStallRuleSet, overridden), 't1')).toEqual({ then: 'value', effect: 'moves', ruleIndex: 1 })
+		const reversed = [...overridden, fact('vote.commit', 'E'), fact('vote.void', 'E'), fact('reverse', 'A', { tally: 't1' })]
+		expect(tallyValue(ctx(humanStallRuleSet, reversed), 't1')).toEqual({ then: 'none', effect: 'none', ruleIndex: 0 })
+	})
+
+	it('override licence: payer or payee with a high key; never the middle, never routine', () => {
+		const c = ctx(humanStallRuleSet, promises)
+		expect(licenceValid(c, fact('override', 'E', { tally: 't1', key: 'high' }))).toBe(true)
+		expect(licenceValid(c, fact('override', 'A', { tally: 't1', key: 'high' }))).toBe(true)
+		expect(licenceValid(c, fact('override', 'E', { tally: 't1' }))).toBe(false) // routine key
+		expect(licenceValid(c, fact('override', 'B', { tally: 't1', key: 'high' }))).toBe(false)
+	})
+})
+
+/* ── convergence over the whole catalog: every fixture's witness set ─────────────────────── */
+
+interface Witness {
+	facts: FactSet
+	values?: Record<string, ParamValue | ParamValue[]>
+	extra?: Partial<LiftContext>
+}
+
+/** One representative witness fact set per catalog fixture, exercising its interesting path. */
+const witnesses: Record<string, Witness> = {
+	'chipnet-today': { facts: [...promises, fact('vote.commit', 'E'), fact('vote.commit', 'B'), fact('refuse', 'A')], values: VOTERS },
+	'leading-mix-final': { facts: [...promises, fact('vote.commit', 'E'), fact('vote.void', 'E'), fact('reverse', 'A', { tally: 't1' })] },
+	'corrected-majority': {
+		facts: [...promises, fact('vote.commit', 'E'), fact('vote.void', 'E'), fact('vote.commit', 'B'), fact('vote.void', 'A')],
+		values: NEEDS22,
+	},
+	'commit-wins': {
+		facts: [...promises, fact('vote.commit', 'E'), fact('vote.void', 'B')],
+		values: { voter: ['E', 'B'], commitNeed: 1, voidNeed: 1 },
+	},
+	'void-wins': {
+		facts: [...promises, fact('vote.commit', 'E'), fact('vote.void', 'B')],
+		values: { voter: ['E', 'B'], commitNeed: 1, voidNeed: 1 },
+	},
+	'payee-decides': { facts: [...promises, fact('vote.commit', 'E'), fact('vote.void', 'E'), fact('reverse', 'A', { tally: 't1' })] },
+	'local-lift-l0': { facts: [...promises, fact('vote.commit', 'E'), fact('release', 'B', { tally: 't1' })] },
+	'local-lift-l0-seek-first': { facts: [...promises, fact('vote.commit', 'E'), fact('release', 'B', { tally: 't1' })] },
+	'repairable-release': {
+		facts: [...promises, fact('vote.commit', 'E'), fact('release', 'B', { tally: 't1' }), fact('reassert', 'B', { tally: 't1' })],
+	},
+	'local-lift-l1': { facts: [...promises, fact('release', 'B', { tally: 't1' }), fact('release', 'B', { tally: 't0' })] },
+	'local-lift-l2a': {
+		facts: [
+			...promises,
+			fact('vote.commit', 'E'),
+			fact('release', 'B', { tally: 't1' }),
+			fact('confirm', 'A'),
+			fact('reassert', 'B', { tally: 't1' }),
+		],
+	},
+	'local-lift-l2b': { facts: [...promises, fact('vote.commit', 'E'), fact('release', 'B', { tally: 't1' }), fact('confirm', 'A')] },
+	'partition-unwind': { facts: [...promises, fact('release', 'B', { tally: 't1' }), fact('reverse', 'B', { tally: 't0' })] },
+	'two-way-unwind': { facts: [...promises, fact('release', 'E', { tally: 't0' }), fact('reverse', 'A', { tally: 't1' })] },
+	'payer-release-request': { facts: [...promises, fact('release-request', 'A'), fact('release', 'B', { tally: 't1' })] },
+	'two-signed-reversal': {
+		facts: [...promises, fact('vote.commit', 'E'), fact('reverse', 'A', { tally: 't1' }), fact('reverse', 'B', { tally: 't1' })],
+	},
+	silence: {
+		facts: [...promises, fact('vote.commit', 'E'), fact('timeout', 'A', { tally: 't1' }), fact('reassert', 'B', { tally: 't1' })],
+	},
+	'recovery-equiv-any': {
+		facts: [...promises, fact('vote.commit', 'B'), fact('vote.void', 'B'), fact('reverse', 'A', { tally: 't1' })],
+		values: NEEDS22,
+	},
+	'recovery-equiv-submajority': { facts: [...promises, fact('vote.commit', 'E'), fact('vote.void', 'E')], values: NEEDS22 },
+	'recovery-void-set': {
+		facts: [
+			...promises,
+			fact('vote.commit', 'B'),
+			fact('vote.void', 'B'),
+			fact('vote.void', 'E'),
+			fact('vote.void', 'A'),
+			fact('reverse', 'A', { tally: 't1' }),
+		],
+		values: NEEDS22,
+	},
+	'payee-timekeeper-referee': {
+		facts: [...promises, fact('vote.commit', 'E'), fact('receipt', 'R'), fact('expired', 'R')],
+		extra: REFEREE_R,
+	},
+	'seal-with-release': {
+		facts: [...promises, fact('vote.commit', 'E'), fact('seal', 'E'), fact('seal', 'B'), fact('seal', 'A'), fact('release', 'B', { tally: 't1' })],
+	},
+	'escalation-ladder': {
+		facts: [
+			...promises,
+			fact('vote.commit', 'E'),
+			fact('convene', 'E', { key: 'high' }),
+			fact('abandon', 'A', { tally: 't1', key: 'high' }),
+			fact('abandon', 'B', { tally: 't1', key: 'high' }),
+		],
+		values: { abandonNeed: 2 },
+	},
+	'closed-step': {
+		facts: [...promises, fact('vote.void', 'E'), fact('vote.void', 'B'), fact('closed', 'E'), fact('closed', 'B'), fact('closed', 'A')],
+		values: NEEDS22,
+	},
+	'sequential-signing': { facts: [...promises, link0, link1, link2, fact('link', 'B', { slot: 1 })] },
+	secession: {
+		facts: [...promises, fact('vote.commit', 'E'), fact('secede', 'B', { arc: ['B', 'A'] }), fact('secede', 'A', { arc: ['B', 'A'] })],
+	},
+	'human-stall': {
+		facts: [
+			...promises,
+			fact('stall', 'A', { tally: 't1' }),
+			fact('stall', 'B', { tally: 't1' }),
+			fact('override', 'E', { tally: 't1', key: 'high' }),
+			fact('override', 'A', { tally: 't1', key: 'high' }),
+		],
+	},
+}
+
+describe('convergence across the whole catalog', () => {
+	it('a witness exists for every catalog fixture (and only those)', () => {
+		expect(Object.keys(witnesses).sort()).toEqual(Object.keys(catalogFixtures).sort())
+	})
+
+	function fullReadout(slug: string, facts: FactSet): string {
+		const w = witnesses[slug]
+		const c = ctx(catalogFixtures[slug], facts, w.values ?? {}, w.extra)
+		return JSON.stringify([liftOutcomeDetail(c), tallyValue(c, 't0'), tallyValue(c, 't1'), alarms(c)])
+	}
+
+	for (const slug of Object.keys(witnesses)) {
+		it(`${slug}: shuffled and re-merged facts give byte-identical read-outs`, () => {
+			const facts = witnesses[slug].facts
+			const base = fullReadout(slug, facts)
+			expect(fullReadout(slug, [...facts].reverse())).toBe(base)
+			const interleaved = [...facts.filter((_, i) => i % 2 === 1), ...facts.filter((_, i) => i % 2 === 0)]
+			expect(fullReadout(slug, interleaved)).toBe(base)
+			expect(fullReadout(slug, mergeFacts(interleaved, facts))).toBe(base)
+		})
+	}
+})
+
+/* ── holds over the merged set: the proof counts whoever contributed it ──────────────────── */
+
+describe('holds over the merged set', () => {
+	it('holds(self, decided(commit)) is true exactly when the full proof is in the merged set', () => {
+		// The silence reassert requires present(timeout(e)) AND holds(self, decided(commit)).
+		const mine: FactSet = [fact('timeout', 'A', { tally: 't1' }), fact('promise', 'B')]
+		const theirs: FactSet = [...promises, fact('vote.commit', 'E')]
+		const reassert = fact('reassert', 'B', { tally: 't1' })
+		expect(licenceValid(ctx(silenceRuleSet, mine), reassert)).toBe(false) // no commit proof held
+		expect(licenceValid(ctx(silenceRuleSet, theirs), reassert)).toBe(false) // proof but no timeout
+		expect(licenceValid(ctx(silenceRuleSet, mergeFacts(mine, theirs)), reassert)).toBe(true) // whoever contributed what
+	})
+})
+
+/* ── state(e) precedence (probed through a rank whose rules name each state) ─────────────── */
+
+describe('state(e) precedence', () => {
+	function probeState(value: string): Expr {
+		return app('=', app('state', sym('e')), sym(value))
+	}
+
+	/** Deciders that do NOT require promises, so the committed test's own promise check is isolated. */
+	const stateProbe: RuleSet = {
+		language: 'tallynet.rules/0',
+		requires: [],
+		facts: ['promise', 'vote.commit', 'vote.void', 'release', 'reverse'],
+		deciders: {
+			conditions: {
+				commit: app('any', sym('vote.commit'), sym('payee')),
+				void: app('any', sym('vote.void'), sym('payee')),
+			},
+			order: ['commit', 'void'],
+		},
+		rank: [
+			{ if: probeState('reversed'), then: 'was-reversed' },
+			{ if: probeState('released'), then: 'was-released' },
+			{ if: probeState('committed'), then: 'was-committed' },
+			{ if: probeState('void'), then: 'was-void' },
+			{ else: true, then: 'was-pending' },
+		],
+		params: {},
+		prose: chipnetRuleSet.prose,
+	}
+
+	const stateOf = (facts: FactSet, e: string): string => tallyValue(ctx(stateProbe, facts), e).then
+
+	it('reversed beats released beats committed', () => {
+		const committed = [...promises, fact('vote.commit', 'E')]
+		expect(stateOf([...committed, fact('release', 'E', { tally: 't0' }), fact('reverse', 'B', { tally: 't0' })], 't0')).toBe('was-reversed')
+		expect(stateOf([...committed, fact('release', 'E', { tally: 't0' })], 't0')).toBe('was-released')
+		expect(stateOf(committed, 't0')).toBe('was-committed')
+	})
+
+	it('committed requires both partners promised: a promise-less partner reads pending', () => {
+		// The lift's commit condition holds (the payee voted), but t0's receiver E never promised.
+		const facts = [fact('promise', 'B'), fact('promise', 'A'), fact('vote.commit', 'E')]
+		expect(stateOf(facts, 't0')).toBe('was-pending')
+		expect(stateOf(facts, 't1')).toBe('was-committed') // t1's partners A and B both promised
+	})
+
+	it('a decided void reads void below the signed states', () => {
+		expect(stateOf([fact('vote.void', 'E')], 't0')).toBe('was-void')
 	})
 })
