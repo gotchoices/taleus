@@ -8,11 +8,12 @@
  * `t0 {giver: B, receiver: E, position: 0}`, `t1 {giver: A, receiver: B, position: 1}`.
  */
 
-import { app, boolLit, intLit, sym, type Expr } from './expr.js'
+import { app, boolLit, intLit, param, sym, type Expr } from './expr.js'
 import type { ParamValue, RuleSet } from './model.js'
 import { factId, mergeFacts, type FactSet, type SignedFact } from './facts.js'
 import {
 	alarms,
+	evalNumeric,
 	licenceValid,
 	liftOutcome,
 	liftOutcomeDetail,
@@ -967,5 +968,49 @@ describe('state(e) derivation', () => {
 		const noOrder: RuleSet = { ...stateProbe, deciders: { conditions: stateProbe.deciders.conditions } }
 		const both = [...promises, fact('vote.commit', 'E'), fact('vote.void', 'E')]
 		expect(stateOf(both, 't0', noOrder)).toBe('was-committed')
+	})
+})
+
+/* ── evalNumeric: the shared numeric (deadline) fold ────────────────────────────────────── */
+
+describe('evalNumeric', () => {
+	// The leading candidate's release deadline shape: expiry + grace + step × position(e).
+	const deadline: Expr = app(
+		'+',
+		app('+', param('expiry'), param('grace')),
+		app('×', param('step'), app('position', sym('e'))),
+	)
+	const values = { expiry: 10_000, step: 2_000, deliveryBound: 500 }
+
+	it('folds the per-position deadline, resolving grace from its declared default', () => {
+		const c = ctx(leadingCandidateRuleSet, [], values)
+		// grace defaults to 5000 (node-scoped, no value supplied): t1 is position 1, t0 position 0.
+		expect(evalNumeric(c, deadline, { e: 't1' })).toBe(17_000)
+		expect(evalNumeric(c, deadline, { e: 't0' })).toBe(15_000)
+	})
+
+	it('is undefined without the tally binding position(e) needs', () => {
+		expect(evalNumeric(ctx(leadingCandidateRuleSet, [], values), deadline)).toBeUndefined()
+	})
+
+	it('is undefined when a parameter has no value and no default', () => {
+		// expiry and step are lift-scoped with no default — an empty value set is unevaluable.
+		expect(evalNumeric(ctx(leadingCandidateRuleSet, [], {}), deadline, { e: 't1' })).toBeUndefined()
+	})
+
+	it('is undefined (never a throw) on a malformed expression', () => {
+		// '+' needs exactly two operands — the internal evaluator throws; the wrapper refuses.
+		expect(evalNumeric(ctx(leadingCandidateRuleSet, []), app('+', intLit(1)))).toBeUndefined()
+	})
+
+	it('folds -, × and / to plain numbers, including non-integer rationals', () => {
+		const c = ctx(leadingCandidateRuleSet, [])
+		expect(evalNumeric(c, app('-', intLit(10), intLit(4)))).toBe(6)
+		expect(evalNumeric(c, app('×', intLit(3), intLit(7)))).toBe(21)
+		expect(evalNumeric(c, app('/', intLit(7), intLit(2)))).toBe(3.5)
+	})
+
+	it('is undefined on a non-numeric result', () => {
+		expect(evalNumeric(ctx(leadingCandidateRuleSet, []), sym('payee'))).toBeUndefined()
 	})
 })

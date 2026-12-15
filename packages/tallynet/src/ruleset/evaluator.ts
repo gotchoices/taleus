@@ -1422,6 +1422,25 @@ export function evalConditionBool(ctx: LiftContext, expr: Expr, bind?: { e?: str
 	}
 }
 
+/**
+ * Evaluate a numeric expression (a deadline fold such as `expiry + grace + step × position(e)`)
+ * over the context, with optional site bindings (`e`, `self`) so tally accessors like
+ * `position(e)` resolve. Parameters resolve through their declaration (supplied value, else the
+ * declared default — a node-scoped `grace` default works with no value signed). **Never throws**:
+ * a malformed expression or an unevaluable term (a missing parameter, a non-numeric result) is
+ * `undefined` — the caller's safe refusal, never a crash. The settlement node's `after`/`before`
+ * fold and the drivers' timer arithmetic share this one evaluator, so a signer-side deadline and
+ * the timer that re-runs it agree to the millisecond by construction.
+ */
+export function evalNumeric(ctx: LiftContext, expr: Expr, bind?: { e?: string; self?: string }): number | undefined {
+	try {
+		const v = evalExpr(expr, rootEnv(ctx, bind))
+		return v.t === 'rat' ? v.v.n / v.v.d : undefined
+	} catch {
+		return undefined
+	}
+}
+
 function singleLicenceValid(ctx: LiftContext, fact: SignedFact, licence: Licence): boolean {
 	if (licence.key === 'high' && fact.key !== 'high') {
 		return false

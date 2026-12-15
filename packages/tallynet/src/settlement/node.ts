@@ -42,7 +42,7 @@ import type { OurLink, ResourceContext, TrxParticipantResource } from '../consen
 import { defaultSessionCodeValidators, type SessionCodeValidators } from '../discovery/participant.js'
 import { chitProofAuthentic, type LiftRef, type ProofFact } from '../ruleset/chit-proof.js'
 import { factId, mergeFacts, type KeyClass, type SignedFact } from '../ruleset/facts.js'
-import { authorisations, evalConditionBool, liftOutcome, tallyValue, type EffectiveValue, type LiftContext, type TallyRef } from '../ruleset/evaluator.js'
+import { authorisations, evalConditionBool, evalNumeric, liftOutcome, tallyValue, type EffectiveValue, type LiftContext, type TallyRef } from '../ruleset/evaluator.js'
 import type { Expr } from '../ruleset/expr.js'
 import type { RuleSetResolver } from '../ruleset/resolver.js'
 import type { ParamValue } from '../ruleset/model.js'
@@ -572,11 +572,11 @@ export class SettlementNode<TTerms, TPayload> {
 					}
 					break
 				case 'after': {
-					const at = expr.args.length === 1 ? this.numericValue(ctx, expr.args[0]) : undefined
+					const at = expr.args.length === 1 ? this.numericValue(ctx, expr.args[0], bind) : undefined
 					return at !== undefined && now >= at
 				}
 				case 'before': {
-					const at = expr.args.length === 1 ? this.numericValue(ctx, expr.args[0]) : undefined
+					const at = expr.args.length === 1 ? this.numericValue(ctx, expr.args[0], bind) : undefined
 					return at !== undefined && now < at
 				}
 			}
@@ -584,32 +584,14 @@ export class SettlementNode<TTerms, TPayload> {
 		return evalConditionBool(ctx, expr, bind)
 	}
 
-	/** A deadline expression's plain-number value: int literals, numeric params (value, else declared default), `+`/`-` folds. Anything else is undefined — unevaluable. */
-	private numericValue(ctx: LiftContext, expr: Expr): number | undefined {
-		switch (expr.k) {
-			case 'int':
-				return expr.v
-			case 'param': {
-				const raw = ctx.params.values[expr.v] ?? ctx.ruleSet.params[expr.v]?.default
-				return typeof raw === 'number' ? raw : undefined
-			}
-			case 'app': {
-				if ((expr.op !== '+' && expr.op !== '-') || expr.args.length === 0) {
-					return undefined
-				}
-				let total: number | undefined
-				for (const arg of expr.args) {
-					const v = this.numericValue(ctx, arg)
-					if (v === undefined) {
-						return undefined
-					}
-					total = total === undefined ? v : expr.op === '+' ? total + v : total - v
-				}
-				return total
-			}
-			default:
-				return undefined
-		}
+	/**
+	 * A deadline expression's plain-number value: the evaluator's full numeric fold
+	 * ({@link evalNumeric}) — int literals, params (value, else declared default) and arithmetic
+	 * including `×` and tally accessors such as `position(e)`, resolved through `bind`. Anything
+	 * unevaluable is `undefined` — the caller never signs (safe refusal).
+	 */
+	private numericValue(ctx: LiftContext, expr: Expr, bind?: { e?: string; self?: string }): number | undefined {
+		return evalNumeric(ctx, expr, bind)
 	}
 
 	/**

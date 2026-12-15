@@ -26,3 +26,4 @@ export {
 } from './node.js'
 export { hasBare, hasTally, payeeDecidesDriver, type PayeeDecidesOptions, type PayeeVote } from './drivers/payee-decides.js'
 export { escalationLadderDriver, type EscalationLadderOptions } from './drivers/escalation-ladder.js'
+export { repairableReleaseDriver, type RepairableReleaseOptions } from './drivers/repairable-release.js'
