@@ -696,6 +696,7 @@ export class SettlementNode<TTerms, TPayload> {
 			return
 		}
 		const member = liftRef.topology.members.find((m) => m.address.key === this.self.key)
+		const undecided = liftOutcome(ctx) === null // constant across the loop — read once
 		for (const [nonce, link] of Object.entries(liftRef.topology.links)) {
 			if (link.source !== this.self.key && link.target !== this.self.key) {
 				continue
@@ -720,7 +721,7 @@ export class SettlementNode<TTerms, TPayload> {
 			// ("nothing has happened yet") and waits.
 			const rule = read.ruleIndex >= 0 ? ctx.ruleSet.rank[read.ruleIndex] : undefined
 			const positive = rule !== undefined && 'if' in rule
-			if (!positive && liftOutcome(ctx) === null) {
+			if (!positive && undecided) {
 				continue
 			}
 			const success = effect === 'moves'
