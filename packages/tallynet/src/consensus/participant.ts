@@ -32,6 +32,17 @@
  * Mirrors the discovery participant's shape (`../discovery/participant.ts`): a class built from
  * injected ports, a {@link RuleEngine} for explainable new-record validation, all time through the
  * injected {@link Clock}, all events through a wrapped {@link TraceSink}.
+ *
+ * **Settlement role — legacy.** The classifier's terminal states (`consensus`/`rejected` in
+ * {@link getRecordState}) and the act path that reaches them ({@link castCommit}, {@link releaseOnce},
+ * the {@link outcome}/{@link fetchOutcome} readers) are the retired single hard-coded voter-majority
+ * settlement model. Settlement now runs through `../settlement/` (the fact-driven settlement node +
+ * CID-selected driver + generic evaluator), where the voter-majority decision is just one pluggable
+ * rule set among several. This participant's route-discovery / promise-collection plumbing stays
+ * regardless — the settlement node reuses it — but its settlement role is kept whole only because
+ * `taleus-core`'s `consensus-adapter.ts` (and `tallysim`'s consensus harness) still drive it
+ * end-to-end. Remove the legacy path once taleus-core migrates onto the settlement node
+ * (`docs/integration.md` § What the engine must build).
  */
 
 import { bytesToBase64url } from '../base64url.js'
@@ -657,6 +668,10 @@ export class TrxParticipant<TTerms, TPayload> {
 	 * Classify the record for our member role across the two phases (strict-majority rule, docs/design.md
 	 * § Protocol design (Consensus)).
 	 */
+	// NOTE: legacy voter-majority settlement classifier — remove when taleus-core migrates (settlement
+	// now runs through src/settlement/: the fact-driven node + CID-selected driver, where this majority
+	// count is just one pluggable rule set). Kept whole because taleus-core's consensus-adapter.ts and
+	// tallysim still drive it; see the module TSDoc above.
 	private async getRecordState(record: TrxRecord<TTerms, TPayload>): Promise<RecordState> {
 		// A participant's refusal (`NP`) is NOT an instant void. It is grounds for a voter to vote `NC`: a
 		// voter that holds a verified refusal votes `NC` (see the voter-void branch below and {@link castCommit}),

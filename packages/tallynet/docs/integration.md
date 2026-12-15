@@ -150,3 +150,62 @@ The tally-strand schema (`packages/taleus-core/schema/`) re-checks both gates at
   row's columns with the platform's generic `digest(...)`/`verify(...)`;
 - the **sufficiency** subset — the licence `by` + key class + `requires` operator subset
   (`docs/rule-language.md` § 8), evaluated over the chit's carried proof.
+
+### Consuming the settlement drivers
+
+TallyNet now settles a stuck lift through the fact-driven settlement node (`src/settlement/node.ts`,
+`SettlementNode`) with a CID-selected driver (`src/settlement/drivers/` — payee-decides,
+escalation-ladder, repairable-release) and the generic evaluator (`src/ruleset/evaluator.ts`). The old
+single hard-coded voter-majority classifier in `src/consensus/participant.ts` is the **legacy** path,
+kept only until the engine migrates (its module TSDoc marks it). The engine-side work to consume the
+drivers, each entry: what, why, which TallyNet API it calls, how to test it.
+
+- **High-key custody → the high-key resolver.** *What:* resolve a lift member's HIGH key — the key that
+  member's promise named — so a high-keyed fact (the ladder's `convene`/`abandon`, any `key: 'high'`
+  licence) verifies. The promise→high-key binding itself is the engine's to build (the promise carrying
+  a high key is not yet in the `P` face; do not change the promise shape). *Why:* until the binding
+  resolves, every high-keyed fact reads `high-key-unresolved` — dropped and traced, never stored — so
+  no human escalation rung can ever fire. *API:* `SettlementNodeConfig.resolveHighKey(member) → key |
+  undefined` (`src/settlement/node.ts`); the node builds from it the `resolveKey(member, keyClass)`
+  callback it hands `chitProofAuthentic` (routine facts resolve to the member's topology key without
+  engine help). *Test:* a high-keyed `convene`/`abandon` that was `high-key-unresolved` verifies and
+  merges once `resolveHighKey` returns the promise-named key; a wrong key stays rejected, attributed to
+  its signer.
+
+- **Schema settlement through the evaluator.** *What:* the tally schema settles a lift on the rule-set
+  evaluator's read-outs — `liftOutcome(ctx)` for the lift outcome, `tallyValue(ctx, tally)` for the
+  per-tally effect — re-checking each stored chit with `chitProofAuthentic`/`chitProofSufficient`,
+  instead of recomputing a voter majority. *Why:* the recomputed majority (`LiftFinalize`/`LiftVoid` in
+  `packages/taleus-core/schema/draft1.qsql`, mirrored by `taleus-core`'s `verifyVoterMajority`) is the
+  legacy settlement model: it hard-codes one rule set, where the drivers make the decision pluggable
+  per lift. *API:* `liftOutcome`/`tallyValue` (`src/ruleset/evaluator.ts`), the two chit gates above,
+  and the preimage transcriptions in § Chit proof encoding. *Test:* the `LiftFinalize`/`LiftVoid` paths
+  gated on the evaluator's outcome for each driver rule set, plus the existing digest-parity gates
+  (record and chit) staying byte-identical across the migration — a consensus-face fact signs the same
+  `recordDigest` preimage the legacy signatures did, so an in-flight lift stays verifiable across the
+  cutover.
+
+- **App-facing settlement status.** *What:* surface the settlement node's trace events to a person —
+  `fact-signed` (progress), `human-step-offered` (a `human: true` licence step awaits a person; the
+  node never auto-signs it), `tally-released` (a tally's value moved or voided), `tally-release-conflict`
+  (a late fact disagrees with a locked release — alarm, remedy is host policy), `driver-missing` (this
+  node holds no driver for the lift's rule set and is relay-only). *Why:* the drivers' human rungs are
+  dead weight unless a person actually sees the offered step, and a release conflict must reach a
+  human, not a log file. *API:* `SettlementNodeConfig.trace` (a `TraceSink`, `src/trace.ts`); the node
+  wraps it so a throwing sink can never break settlement. *Test:* drive a ladder lift to a human rung
+  in the harness and assert the app surface shows the offered step exactly once; force a late veto and
+  assert the conflict reaches the surface.
+
+- **Default rule-set acceptance tracks the drivers.** *What:* the engine's default acceptance shortlist
+  (`taleus-core` `defaultAcceptedRuleSetCids`, `src/lift/contract-policy.ts`) lists exactly the three
+  driver-backed rule sets, as the host policy layer above the driver registry
+  (`src/settlement/registry.ts`): a node should only accept a lift it can also settle, may hold a
+  driver yet still refuse on policy, and a refusal is a clean non-participation (`NP` / relay-only,
+  the `driver-missing` path) — never a void vote, unless the rule set makes it one. *Why:* an accepted
+  rule set with no driver would leave the node unable to act on the very lift it joined. *API:*
+  `LiftRuleSetPolicy` over `defaultAcceptancePolicy` (`src/ruleset/accept.ts`). *Test:* a node whose
+  policy refuses a CID (or that holds no driver) still verifies, merges and relays facts, and corrupts
+  no other node's converged fact set. Known gap: the escalation ladder's `size(participant)` value
+  constraints are not evaluable at acceptance time (no route yet), so the default policy currently
+  refuses its values with a reason; deferring route-dependent constraints at acceptance is tracked
+  work (`debt-acceptance-route-constraints`).

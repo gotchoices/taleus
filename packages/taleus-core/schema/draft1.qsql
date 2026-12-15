@@ -705,6 +705,12 @@ table Ledger (
             and not exists (select 1 from InvoiceDecline where InvoiceId = New.InvoiceId)
         )
     ),
+    -- LEGACY SETTLEMENT MODEL: this gate recomputes a voter majority, mirroring src/lift/commit.ts
+    -- verifyVoterMajority. TallyNet settlement now runs through the rule-set-driven evaluator (fact-driven
+    -- settlement node + CID-selected driver); migrating this gate (and LiftVoid's) onto the evaluator
+    -- read-outs (liftOutcome/tallyValue, re-checking each chit with chitProofAuthentic/chitProofSufficient)
+    -- is engine work, written up in tallynet docs/integration.md section "What the engine must build".
+    -- Until then this recompute stays the schema's current, still-supported settle.
     -- Finalize gate (Kind='lift' only): a VOTER MAJORITY -- not a single referee -- settles a PendingLift
     -- pledge as this fresh Ledger row. The leading `exists` guard is LOAD-BEARING -- a Quereus CHECK passes
     -- when its expression is NULL (only a definite FALSE rejects; see TallyContract.DenominationImmutable and

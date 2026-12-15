@@ -295,6 +295,14 @@ export function pledgeFromEvidence(ev: VoterEvidence, liftId: string): PledgeRow
  * rule (a voter with both faces counts in neither tally; its weight stays in the total), and applies
  * the method's strict-majority + threshold rule via {@link settlesUnder} — the SAME helper tallynet's
  * `getRecordState` uses, so the tie math can never drift between the two layers.
+ *
+ * **Legacy settlement model.** This mirrors tallynet's retired single hard-coded voter-majority
+ * classifier (its `TrxParticipant.getRecordState`): settlement in tallynet now runs through the
+ * fact-driven settlement node + CID-selected driver, with the outcome read from the generic evaluator
+ * (`liftOutcome`/`tallyValue`, re-checking each chit with `chitProofAuthentic`/`chitProofSufficient`).
+ * This voter-majority path stays the engine's current, still-supported check until the engine and the
+ * schema migrate onto those read-outs — the migration is written up in tallynet's
+ * `docs/integration.md` § What the engine must build (schema settlement through the evaluator).
  */
 export function verifyVoterMajority(ev: VoterEvidence, decision: 'commit' | 'void', log: Logger = () => {}): boolean {
 	const voters = ev.topology.members.filter((m) => m.types.includes(MemberTypes.voter))

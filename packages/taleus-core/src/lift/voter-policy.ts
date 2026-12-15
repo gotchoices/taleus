@@ -54,7 +54,7 @@ export interface VoterPolicyOptions {
 	/**
 	 * The lift rule-set acceptance policy (the rule-set half of {@link VoterPolicy.acceptsProposal} and
 	 * {@link VoterPolicy.acceptsQuery}). Default: {@link defaultLiftRuleSetPolicy} (accept the three
-	 * published shortlist rule sets, resolved from the catalog).
+	 * rule sets tallynet ships a settlement driver for, resolved from the catalog).
 	 */
 	ruleSets?: LiftRuleSetPolicy
 	/**

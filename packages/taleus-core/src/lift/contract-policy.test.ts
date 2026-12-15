@@ -1,8 +1,8 @@
 import {
-	chipnetRuleSet,
 	cidOf,
-	leadingCandidateRuleSet,
+	escalationLadderRuleSet,
 	payeeDecidesRuleSet,
+	repairableReleaseRuleSet,
 } from 'tallynet'
 
 import { defaultAcceptedRuleSetCids, defaultLiftRuleSetPolicy, LiftRuleSetPolicy } from './contract-policy.js'
@@ -10,25 +10,40 @@ import { defaultAcceptedRuleSetCids, defaultLiftRuleSetPolicy, LiftRuleSetPolicy
 /** A syntactically plausible but unlisted CID. */
 const UNKNOWN_CID = 'baguqeeraunknownunknownunknownunknownunknownunknownunknown000'
 
-const CHIPNET_CID = cidOf(chipnetRuleSet)
-const LEADING_CID = cidOf(leadingCandidateRuleSet)
 const PAYEE_CID = cidOf(payeeDecidesRuleSet)
+const LADDER_CID = cidOf(escalationLadderRuleSet)
+const REPAIRABLE_CID = cidOf(repairableReleaseRuleSet)
 
-/** Legal values per shortlist rule set (every originator-required param supplied, in range). */
+/** Legal values per driver rule set (every originator-required param supplied, in range). */
 const LEGAL_VALUES: Record<string, Record<string, number | string[]>> = {
-	[CHIPNET_CID]: { voter: ['A', 'B', 'C'], expiry: 60000 },
-	[LEADING_CID]: { expiry: 60000, step: 2000, deliveryBound: 1000 }, // step > deliveryBound constraint holds
 	[PAYEE_CID]: {}, // payee-decides declares no params; the empty map is its one legal value map
+	[LADDER_CID]: { abandonNeed: 2 },
+	[REPAIRABLE_CID]: { expiry: 60000, step: 2000, deliveryBound: 1000 }, // step > deliveryBound constraint holds
 }
 
 describe('LiftRuleSetPolicy', () => {
-	test('the default policy accepts each of the three published shortlist rule sets with legal values', () => {
+	test('the default set is exactly the three driver-backed rule sets', () => {
+		expect(defaultAcceptedRuleSetCids().sort()).toEqual([PAYEE_CID, LADDER_CID, REPAIRABLE_CID].sort())
+	})
+
+	test('the default policy accepts payee-decides and repairable-release with legal values', () => {
 		const policy = defaultLiftRuleSetPolicy()
-		for (const cid of defaultAcceptedRuleSetCids()) {
+		for (const cid of [PAYEE_CID, REPAIRABLE_CID]) {
 			const result = policy.accepts(cid, LEGAL_VALUES[cid])
 			expect(result.accepted).toBe(true)
 			expect(result.reason).toBeUndefined()
 		}
+	})
+
+	test('the escalation ladder is listed but its values are refused today (size(participant) constraints)', () => {
+		// Known gap pinned, not approved of: the ladder's value constraints use `size(participant)`,
+		// which the acceptance validator cannot evaluate without a route, so even legal values refuse
+		// cleanly (with a reason — never a throw). Deferring route-dependent constraints at acceptance
+		// is the plan ticket `debt-acceptance-route-constraints`; when it lands, this flips to accepted.
+		const policy = defaultLiftRuleSetPolicy()
+		const result = policy.accepts(LADDER_CID, LEGAL_VALUES[LADDER_CID])
+		expect(result.accepted).toBe(false)
+		expect(result.reason).toContain('size')
 	})
 
 	test('the default policy refuses an unknown CID with a reason, and never throws doing so', () => {
@@ -46,17 +61,18 @@ describe('LiftRuleSetPolicy', () => {
 		const unknownParam = policy.accepts(PAYEE_CID, { bogus: 1 })
 		expect(unknownParam.accepted).toBe(false)
 		expect(unknownParam.reason).toContain('not legal')
-		// chipnet requires `voter` + `expiry` from the originator; a missing required value refuses.
-		const missing = policy.accepts(CHIPNET_CID, {})
+		// repairable-release requires `expiry` + `step` + `deliveryBound` from the originator; a missing
+		// required value refuses.
+		const missing = policy.accepts(REPAIRABLE_CID, {})
 		expect(missing.accepted).toBe(false)
 		expect(missing.reason).toContain('not legal')
 	})
 
 	test('never throws on garbage values (a hostile proposer cannot crash the gate)', () => {
 		const policy = defaultLiftRuleSetPolicy()
-		const garbage = { voter: 42, expiry: 'soon' } as unknown as Record<string, never>
-		expect(() => policy.accepts(CHIPNET_CID, garbage)).not.toThrow()
-		expect(policy.accepts(CHIPNET_CID, garbage).accepted).toBe(false)
+		const garbage = { expiry: 'soon', step: null } as unknown as Record<string, never>
+		expect(() => policy.accepts(REPAIRABLE_CID, garbage)).not.toThrow()
+		expect(policy.accepts(REPAIRABLE_CID, garbage).accepted).toBe(false)
 	})
 
 	test('a node may accept a custom set, including CIDs outside the shortlist (unresolvable → refused resolvably)', () => {

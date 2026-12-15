@@ -25,11 +25,11 @@
  */
 
 import {
-	chipnetRuleSet,
 	cidOf,
 	defaultAcceptancePolicy,
-	leadingCandidateRuleSet,
+	escalationLadderRuleSet,
 	payeeDecidesRuleSet,
+	repairableReleaseRuleSet,
 	type AcceptancePolicy,
 	type AcceptanceResult,
 	type DefaultAcceptanceConfig,
@@ -40,8 +40,8 @@ import {
 export interface LiftRuleSetPolicyOptions {
 	/**
 	 * The rule-set CIDs this node will take part in a lift under. Defaults to
-	 * {@link defaultAcceptedRuleSetCids} (the three published shortlist rule sets). A node may list any
-	 * set — e.g. a prior published version alongside the current one.
+	 * {@link defaultAcceptedRuleSetCids} (the three rule sets with a shipped settlement driver). A node
+	 * may list any set — e.g. a prior published version alongside the current one.
 	 */
 	accepted?: Iterable<string>
 	/** How to resolve a CID to its document; default tallynet's `catalogResolver`. */
@@ -51,13 +51,23 @@ export interface LiftRuleSetPolicyOptions {
 }
 
 /**
- * The reference node's accepted rule sets: the three published shortlist fixtures, by their computed
- * CIDs (never hardcoded — an edit to a fixture moves its CID with it). `payeeDecidesRuleSet` is also
+ * The reference node's accepted rule sets: the three rule sets tallynet ships a settlement driver for
+ * (`tallynet` `src/settlement/drivers/` — payee-decides, escalation-ladder, repairable-release), by
+ * their computed CIDs (never hardcoded — an edit to a fixture moves its CID with it). A node should
+ * only accept a lift it can also settle, so the accepted set tracks the driver registry's shipped
+ * drivers; this policy is the host acceptance layer above that registry (`tallynet`
+ * `src/settlement/registry.ts`) — a node may hold a driver yet still refuse a lift here, and a refusal
+ * is a clean non-participation (`NP` / relay only), never a void vote. `payeeDecidesRuleSet` is also
  * tallynet's zero-config originator default (`defaultOriginatorOptions.ruleSet`), so the default
  * acceptor and the default originator stay mutually compatible out of the box.
+ *
+ * Known gap: the escalation ladder's value constraints use `size(participant)`, which the acceptance
+ * validator cannot evaluate without a route, so today `accepts` refuses the ladder's values (a clean
+ * refusal with a reason). Deferring route-dependent constraints at acceptance is the plan ticket
+ * `debt-acceptance-route-constraints`.
  */
 export function defaultAcceptedRuleSetCids(): string[] {
-	return [cidOf(chipnetRuleSet), cidOf(leadingCandidateRuleSet), cidOf(payeeDecidesRuleSet)]
+	return [cidOf(payeeDecidesRuleSet), cidOf(escalationLadderRuleSet), cidOf(repairableReleaseRuleSet)]
 }
 
 /**
@@ -99,7 +109,7 @@ export class LiftRuleSetPolicy {
 	}
 }
 
-/** The reference node policy: accept the three published shortlist rule sets, resolved from the catalog. */
+/** The reference node policy: accept the three driver-backed rule sets, resolved from the catalog. */
 export function defaultLiftRuleSetPolicy(): LiftRuleSetPolicy {
 	return new LiftRuleSetPolicy()
 }
