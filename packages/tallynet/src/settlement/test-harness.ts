@@ -1,0 +1,323 @@
+import { ed25519 } from '@noble/curves/ed25519.js'
+import { bytesToBase64url } from '../base64url.js'
+import type { Signer, Verifier } from '../crypto.js'
+import { VirtualClock } from '../testing/clock.js'
+import { generate } from '../session-code.js'
+import type { TraceEvent } from '../trace.js'
+import { DEFAULT_CONSENSUS_METHOD, type MemberType } from '../discovery/types.js'
+import type { TrxLink } from '../consensus/types.js'
+import type { TrxParticipantResource } from '../consensus/resource.js'
+import { proofFactPreimage, type LiftRef, type ProofFact } from '../ruleset/chit-proof.js'
+import type { KeyClass, SignedFact } from '../ruleset/facts.js'
+import { payeeDecidesRuleSet, escalationLadderRuleSet, repairableReleaseRuleSet } from '../ruleset/catalog.js'
+import { cidOf } from '../ruleset/encode.js'
+import { catalogResolver } from '../ruleset/resolver.js'
+import type { Driver } from './driver.js'
+import { MapDriverRegistry } from './registry.js'
+import { MemorySettlementStore } from './store.js'
+import { SettlementNode } from './node.js'
+
+/**
+ * The shared settlement test harness: the one home for the fixtures the settlement suites had each
+ * been copying (and quietly letting drift) — a keyring of fake ed25519 identities, a signer for a
+ * fact the way a real node would, the immutable lift-core builder (`liftRefFor`), and the tiny
+ * in-memory network of settlement nodes passing signed facts to each other on one shared virtual
+ * clock (`buildNet` and its `NodeSpec`/`NetNode`/`Net` types).
+ *
+ * Named `test-harness.ts` (matching the package convention, e.g. `taleus-core/src/lift/test-harness.ts`)
+ * so `tsconfig.build.json`'s `src/**/test-*.ts` exclude keeps it out of the shipped `dist/` build. It
+ * is scanned by `containment.test.ts` (a non-`.test.ts` source under `src/settlement`) and so imports
+ * nothing from the legacy consensus settlement path (`consensus/engine.js` / the disallowed
+ * `consensus/participant.js` exports), and never uses `getRecordState` or `new TrxParticipant`.
+ *
+ * Everything below is a superset union of the copies across the five settlement suites, so that for the
+ * common case (routine-keyed facts, no `dependsOn`, no high key) the objects it produces are
+ * byte-identical to the simpler copies — the suites assert `JSON.stringify` equality between nodes and
+ * exact `toHaveLength` counts, so identity is the acceptance bar. The high-key branch, the `dependsOn`
+ * mapping and the always-wired `resolveHighKey` are inert for suites that never exercise them.
+ */
+
+/* ── crypto / identity fixtures ───────────────────────────────────────────────────────────── */
+
+/** The try/catch ed25519 verifier: a malformed input is a failed check, never a throw. */
+export const verifier: Verifier = {
+	verify: (publicKey, digest, signature) => {
+		try {
+			return ed25519.verify(signature, digest, publicKey)
+		} catch {
+			return false
+		}
+	},
+}
+
+/** A fresh ed25519 pair wrapped as a {@link Signer}. */
+export function makeSigner(): Signer {
+	const { secretKey, publicKey } = ed25519.keygen()
+	return { publicKey, sign: (digest) => ed25519.sign(digest, secretKey) }
+}
+
+/**
+ * Mints real ed25519 pairs per member label; member identifiers in the topology ARE the routine keys.
+ * `resolveHighKey` maps a member's routine public key to its high public key (undefined for members
+ * declared without a high key), built once from the registered members so {@link buildNet} can always
+ * wire it from the ring rather than taking a separate member-labels list.
+ */
+export interface Ring {
+	key: (label: string) => string
+	high: (label: string) => string
+	signerFor: (label: string, keyClass: KeyClass) => Signer
+	resolveHighKey: (routineKey: string) => string | undefined
+}
+
+export function keyring(members: { id: string; high?: boolean }[]): Ring {
+	const reg = new Map<string, { routine: Signer; high?: Signer }>()
+	for (const m of members) {
+		reg.set(m.id, { routine: makeSigner(), high: m.high ? makeSigner() : undefined })
+	}
+	const signerFor = (label: string, keyClass: KeyClass): Signer => {
+		const entry = reg.get(label)
+		const signer = entry ? (keyClass === 'high' ? entry.high : entry.routine) : undefined
+		if (!signer) {
+			throw new Error(`fixture: no ${keyClass} key for ${label}`)
+		}
+		return signer
+	}
+	const key = (label: string): string => bytesToBase64url(signerFor(label, 'routine').publicKey)
+	const high = (label: string): string => bytesToBase64url(signerFor(label, 'high').publicKey)
+	const highByRoutineKey = new Map<string, string>()
+	for (const m of members) {
+		if (m.high) {
+			highByRoutineKey.set(key(m.id), high(m.id))
+		}
+	}
+	return {
+		key,
+		high,
+		signerFor,
+		resolveHighKey: (routineKey) => highByRoutineKey.get(routineKey),
+	}
+}
+
+export interface MemberSpec {
+	id: string
+	/** Default `['P']`; a voter/payee is `['P', 'V']`, a referee is `['V']` alone. */
+	types?: MemberType[]
+	/** Labels of members this member nominates (referees). */
+	dependsOn?: string[]
+}
+
+/** One directed link, by member label: `nonce: from → to`. */
+export interface LinkSpec {
+	nonce: string
+	from: string
+	to: string
+}
+
+export const pdCid = cidOf(payeeDecidesRuleSet)
+export const ladderCid = cidOf(escalationLadderRuleSet)
+export const repairCid = cidOf(repairableReleaseRuleSet)
+
+/**
+ * A self-consistent {@link LiftRef} with a REAL linked topology. `dependsOn` maps onto each member's
+ * `dependsOn` key list; `ruleSet` defaults to {@link pdCid} and is overridden per suite as needed.
+ * For routine, no-`dependsOn` members the member objects are byte-identical to the simpler copies.
+ */
+export function liftRefFor(ring: Ring, members: MemberSpec[], links: LinkSpec[], overrides: Partial<LiftRef> = {}): LiftRef {
+	const linkMap: Record<string, TrxLink<unknown>> = {}
+	for (const link of links) {
+		linkMap[link.nonce] = { source: ring.key(link.from), target: ring.key(link.to), intents: {} }
+	}
+	return {
+		transactionCode: 'tx-1',
+		sessionCode: 'sc-1',
+		topology: {
+			members: members.map((m) => ({
+				types: m.types ?? ['P'],
+				address: { key: ring.key(m.id) },
+				...(m.dependsOn ? { dependsOn: m.dependsOn.map((d) => ({ key: ring.key(d) })) } : {}),
+			})),
+			links: linkMap,
+		},
+		method: DEFAULT_CONSENSUS_METHOD,
+		ruleSet: pdCid,
+		ruleSetValues: {},
+		linksRoot: '',
+		...overrides,
+	}
+}
+
+/**
+ * Sign one fact over the real preimage (`proofFactPreimage` — the ONE selector sign and verify share).
+ * A high fact carries its `signerKey` (the ProofFact contract); a routine fact omits it, so the object
+ * is byte-identical to the routine-only copies.
+ */
+export async function signFact(ring: Ring, liftRef: LiftRef, label: string, fact: Omit<SignedFact, 'signer'>): Promise<ProofFact> {
+	const full: SignedFact = { ...fact, signer: ring.key(label) }
+	const sig = bytesToBase64url(await ring.signerFor(label, full.key).sign(proofFactPreimage(liftRef, full)))
+	const pf: ProofFact = { fact: full, sig }
+	if (full.key === 'high') {
+		pf.signerKey = ring.high(label)
+	}
+	return pf
+}
+
+/** Mint live transaction + session codes anchored at the clock's current `now`, so expiry gates pass. */
+export const TTL_MS = 600_000
+export function liveCodes(clock: VirtualClock, ttlMs: number = TTL_MS): { transactionCode: string; sessionCode: string } {
+	return {
+		transactionCode: generate(ttlMs, { now: clock.now() }),
+		sessionCode: generate(ttlMs, { now: clock.now() }),
+	}
+}
+
+/* ── the clocked peers-map network ────────────────────────────────────────────────────────── */
+
+/** A per-link push latency, so deliveries genuinely interleave on the shared clock. */
+export const LATENCY_MS = 100
+
+export interface NodeSpec {
+	/** The driver to register under the lift's rule set; omitted → empty registry (relay-only). */
+	driver?: Driver<unknown, unknown>
+	/** Peers' pushes TO this node are silently not delivered (a down inbound link); it may still pull. */
+	dropInbound?: boolean
+	/** Wire `fetchFacts` to peers' `serveFacts` (so the recovery loop can pull). */
+	fetchFromPeers?: boolean
+	/** The host's commit vote gate — `false` → the payee's vote.commit is vetoed; omitted → true. */
+	shouldCommit?: boolean
+}
+
+export interface NetNode {
+	label: string
+	key: string
+	node: SettlementNode<unknown, unknown>
+	store: MemorySettlementStore
+	/** Each `release` hook call, in call order: which tally and whether it committed (success). */
+	releases: { tally: string; success: boolean }[]
+	/** The full trace stream; the per-suite `signed`/`offered` arrays are {@link signedKinds}/{@link offeredKinds}. */
+	traces: TraceEvent[]
+}
+
+export interface Net {
+	clock: VirtualClock
+	nodes: Map<string, NetNode>
+}
+
+/**
+ * Build a network of settlement nodes over one shared {@link VirtualClock}: each node's `updateFacts`
+ * schedules the delivery on the clock with {@link LATENCY_MS} latency and resolves immediately
+ * (fire-and-forget — it never awaits the neighbour's `ingest`, exactly as `network.ts`'s consensus
+ * transport does). A `release` hook records every per-tally release so the side-effects can be asserted,
+ * and the full trace stream is captured per node.
+ *
+ * `resolveHighKey` is ALWAYS wired from the ring: no suite that omits a high fact ingests one, so it is
+ * unobservable there, and the high-key suites need it. `dropInbound` drops pushes TO the dropped node,
+ * `fetchFromPeers` wires the pull responder, and `shouldCommit` installs the payee's commit-vote gate.
+ */
+export function buildNet(ring: Ring, liftRef: LiftRef, nodeLabels: string[], specs: Record<string, NodeSpec> = {}): Net {
+	const clock = new VirtualClock()
+	const peers = new Map<string, SettlementNode<unknown, unknown>>()
+	const nodes = new Map<string, NetNode>()
+	const dropped = new Set<string>()
+	for (const label of nodeLabels) {
+		if (specs[label]?.dropInbound) {
+			dropped.add(ring.key(label))
+		}
+	}
+	for (const label of nodeLabels) {
+		const spec = specs[label] ?? {}
+		const key = ring.key(label)
+		const self = { key }
+		const store = new MemorySettlementStore()
+		const releases: { tally: string; success: boolean }[] = []
+		const traces: TraceEvent[] = []
+		const registry = new MapDriverRegistry<unknown, unknown>()
+		if (spec.driver) {
+			registry.register(liftRef.ruleSet, spec.driver)
+		}
+		const resource: TrxParticipantResource<unknown, unknown> = {
+			promise: () => {},
+			release: (ctx) => {
+				const tally = ctx.outLinks[0]?.nonce ?? ctx.inLinks[0]?.nonce ?? '?'
+				releases.push({ tally, success: ctx.success })
+			},
+			...(spec.shouldCommit !== undefined ? { shouldCommit: () => spec.shouldCommit! } : {}),
+		}
+		const node = new SettlementNode<unknown, unknown>({
+			self,
+			signer: {
+				// A real FactSigner over the ring: signs its own member's facts, undefined for a key it
+				// lacks, and attaches `signerKey` for a high key (the high-rung path; inert for routine).
+				sign: async (ref, fact, keyClass) => {
+					let signer: Signer
+					try {
+						signer = ring.signerFor(label, keyClass)
+					} catch {
+						return undefined
+					}
+					const sig = bytesToBase64url(await signer.sign(proofFactPreimage(ref, fact)))
+					return { fact, sig, ...(keyClass === 'high' ? { signerKey: bytesToBase64url(signer.publicKey) } : {}) }
+				},
+			},
+			verifier,
+			store,
+			updateFacts: (delivery, to) => {
+				if (!dropped.has(to.key)) {
+					const peer = peers.get(to.key)
+					if (peer) {
+						// Fire-and-forget: schedule on the clock, resolve now, never await the neighbour inline.
+						clock.setTimer(() => {
+							void peer.ingest(delivery, self).then(
+								() => {},
+								() => {}, // a receiver-side throw is the neighbour's to log; never propagated to the sender
+							)
+						}, LATENCY_MS)
+					}
+				}
+				return Promise.resolve()
+			},
+			...(spec.fetchFromPeers
+				? {
+						fetchFacts: (transactionCode, from) => {
+							const peer = peers.get(from.key)
+							return peer ? peer.serveFacts(transactionCode) : Promise.resolve(undefined)
+						},
+					}
+				: {}),
+			clock,
+			registry,
+			resolver: catalogResolver(),
+			resolveHighKey: ring.resolveHighKey,
+			resource,
+			trace: (event) => {
+				traces.push(event)
+			},
+		})
+		peers.set(key, node)
+		nodes.set(label, { label, key, node, store, releases, traces })
+	}
+	return { clock, nodes }
+}
+
+/* ── read helpers ─────────────────────────────────────────────────────────────────────────── */
+
+/** Releases recorded by a node, sorted by tally so assertions do not depend on release order. */
+export const sortedReleases = (node: NetNode): { tally: string; success: boolean }[] =>
+	[...node.releases].sort((a, b) => (a.tally < b.tally ? -1 : a.tally > b.tally ? 1 : 0))
+
+export const factsJson = async (node: NetNode, tx: string): Promise<string> => JSON.stringify(await node.store.getFacts(tx))
+
+export function tracesOfType<T extends TraceEvent['type']>(traces: TraceEvent[], type: T): Extract<TraceEvent, { type: T }>[] {
+	return traces.filter((event): event is Extract<TraceEvent, { type: T }> => event.type === type)
+}
+
+/** The kinds this node auto-signed (derived from the captured trace stream). */
+export const signedKinds = (node: NetNode): string[] => tracesOfType(node.traces, 'fact-signed').map((t) => t.kind)
+
+/** The human-step kinds this node surfaced to a person (never auto-signed). */
+export const offeredKinds = (node: NetNode): string[] => tracesOfType(node.traces, 'human-step-offered').map((t) => t.kind)
+
+/** The immutable lift core a node actually stored — the value-threading regression reads `ruleSet` + `ruleSetValues` off this. */
+export const storedCore = async (node: NetNode, tx: string): Promise<LiftRef> => (await node.store.getLiftRef(tx))!
+
+/** A driver that signs nothing and arms nothing: a participant that only relays, merges and releases. */
+export const silentDriver: Driver<unknown, unknown> = { advance: () => [], timers: () => [] }
