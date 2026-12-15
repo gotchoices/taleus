@@ -93,6 +93,14 @@ describe('chitFactDigest — the absent-field sentinels differ from any set form
 		expect(digestOf(baseRef, baseFact)).not.toBe(digestOf(baseRef, { ...baseFact, slot: 2 }))
 	})
 
+	it('slot: 0 is a real slot, NOT the absent sentinel (guards `?? -1`, not `|| -1`)', () => {
+		// slot 0 is a valid link index; nullish-coalescing keeps it 0, while `||` would fold it to -1 and
+		// collide with the no-slot sentinel. Pin that slot:0, slot:absent and slot:-1 are three distinct bytes.
+		const absent = digestOf(baseRef, baseFact)
+		expect(digestOf(baseRef, { ...baseFact, slot: 0 })).not.toBe(absent)
+		expect(digestOf(baseRef, { ...baseFact, slot: 0 })).not.toBe(digestOf(baseRef, { ...baseFact, slot: -1 }))
+	})
+
 	it('extends: absent ("" sentinel) vs set', () => {
 		expect(digestOf(baseRef, baseFact)).not.toBe(digestOf(baseRef, { ...baseFact, extends: 'fid-prev' }))
 	})

@@ -65,6 +65,15 @@ literally the voter's own `P`/`NP`/`C`/`NC` signature, byte-identical. Every oth
 - `arcRoot` — the `secede(arc)` binding: an **order-preserving**, length-framed `digest([...arc], 'sha256',
   'base64url')` (NOT a sorting `set_commit` — route order carries meaning, so `[a,b,c]` ≠ `[c,b,a]`); `''`
   (empty string, TEXT) when the fact has no arc.
+  - **Reproduce arcRoot as a disclosed column, not inside a static CHECK.** Unlike the `set_commit` roots
+    (`valuesRoot`/`votersRoot`/`linksRoot`), which take ONE json-text argument and so can be rebuilt from a
+    `json_group_array` column *inside* a fixed CHECK, `arcRoot` is a **variadic** `digest(...members)` — a
+    static CHECK cannot spread a runtime-variable member count into positional `digest` arguments. So store
+    `arcRoot` as a disclosed column (Approach A, like the record's roots) and let the outer chit-digest
+    CHECK bind that column; the DB-parity test below proves the stored root by building the `digest(...)`
+    call with the right arity *dynamically* in test SQL. If a future schema must re-derive `arcRoot` from
+    stored arc members *inside* a CHECK, the crypto plugin has no order-preserving aggregate for it yet —
+    that is new plugin work, not a transcription.
 
 The signer is NOT in the preimage: `verify()` uses the signer's key, and the engine checks the signing key
 against the claimed signer separately (see § What the engine must build).

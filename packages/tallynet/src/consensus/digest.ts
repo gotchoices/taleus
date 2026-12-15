@@ -179,6 +179,13 @@ export function chitFactDigest(
 ): Uint8Array {
 	// An order-preserving, length-framed digest over the arc members (base64url text, so it rides as a
 	// TEXT field), NOT the sorting votersRoot: route order carries meaning for an arc. '' when no arc.
+	// NOTE: this uses variadic `digest(...members)`, so unlike the `set_commit` roots (votersRoot /
+	// valuesRoot / linksRoot — ONE json-text arg, reproducible from a json_group_array column by a STATIC
+	// SQL CHECK) arcRoot is NOT recomputable-from-members in a fixed CHECK. The consumer must therefore
+	// treat arcRoot like the record's disclosed roots (store the root as a column, Approach A) — the
+	// chit-digest DB-parity test proves it via dynamically-built SQL, not a static CHECK. If a future
+	// schema ever needs to re-derive arcRoot from the stored arc members, it needs an order-preserving
+	// aggregate the crypto plugin does not yet expose. See docs/integration.md § Chit proof encoding.
 	const arcRoot = fact.arc !== undefined ? (framedDigest([...fact.arc], 'sha256', 'base64url') as string) : ''
 	const fields = [
 		CHIT_FACT_DOMAIN,
