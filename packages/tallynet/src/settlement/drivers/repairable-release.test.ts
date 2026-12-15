@@ -1,30 +1,31 @@
-import { ed25519 } from '@noble/curves/ed25519.js'
-import { bytesToBase64url } from '../../base64url.js'
-import type { Signer, Verifier } from '../../crypto.js'
 import { VirtualClock } from '../../testing/clock.js'
-import { generate } from '../../session-code.js'
-import type { TraceEvent } from '../../trace.js'
-import { DEFAULT_CONSENSUS_METHOD, type MemberType } from '../../discovery/types.js'
-import type { TrxLink } from '../../consensus/types.js'
-import type { TrxParticipantResource } from '../../consensus/resource.js'
-import { proofFactPreimage, type LiftRef, type ProofFact } from '../../ruleset/chit-proof.js'
-import type { SignedFact } from '../../ruleset/facts.js'
-import { repairableReleaseRuleSet } from '../../ruleset/catalog.js'
-import { cidOf } from '../../ruleset/encode.js'
-import { catalogResolver } from '../../ruleset/resolver.js'
+import type { ProofFact } from '../../ruleset/chit-proof.js'
 import { alarms, authorisations, tallyValue } from '../../ruleset/evaluator.js'
-import type { Driver, DriverView } from '../driver.js'
-import { MapDriverRegistry } from '../registry.js'
-import { MemorySettlementStore } from '../store.js'
-import { SettlementNode } from '../node.js'
+import type { DriverView } from '../driver.js'
+import {
+	type MemberSpec,
+	type LinkSpec,
+	keyring,
+	liftRefFor,
+	signFact,
+	liveCodes,
+	buildNet,
+	sortedReleases,
+	signedKinds,
+	tracesOfType,
+	repairCid,
+} from '../test-harness.js'
 import { repairableReleaseDriver } from './repairable-release.js'
 
 /**
  * The CONCRETE `repairableReleaseDriver` (the leading mix under the repair ranking — a late commit
- * proof outranks an earlier release) over the real {@link SettlementNode} machinery. The fixtures
- * are the escalation-ladder suite's (itself lifted from the payee-decides suite — the sanctioned
- * duplication; extraction is backlog `debt-extract-settlement-test-harness`) with the high-key
- * plumbing trimmed: every fact in this rule set is routine-keyed.
+ * proof outranks an earlier release) over the real {@link SettlementNode} machinery. Every fact in
+ * this rule set is routine-keyed, so the harness's two-arg `signerFor(label, 'routine')` signs the
+ * same bytes the suite's old one-arg signer did.
+ *
+ * The fixtures come from `../test-harness.js`, the one home for the scaffolding these settlement
+ * suites used to copy; the release-conflict assertions read the trace stream via the shared
+ * `tracesOfType(traces, 'tally-release-conflict')` helper.
  *
  * The two release/reassert orderings the module doc fixes are both asserted here:
  *   - pre-lock revive (release + commit proof in one delivery → reassert signs first, locks moves);
@@ -32,201 +33,13 @@ import { repairableReleaseDriver } from './repairable-release.js'
  *     `tally-release-conflict`, the observable of "a released tally is never strictly final").
  */
 
-/* ── fixtures ───────────────────────────────────────────────────────────────────────────── */
-
-const verifier: Verifier = {
-	verify: (publicKey, digest, signature) => {
-		try {
-			return ed25519.verify(signature, digest, publicKey)
-		} catch {
-			return false
-		}
-	},
-}
-
-function makeSigner(): Signer {
-	const { secretKey, publicKey } = ed25519.keygen()
-	return { publicKey, sign: (digest) => ed25519.sign(digest, secretKey) }
-}
-
-interface Ring {
-	key: (label: string) => string
-	signerFor: (label: string) => Signer
-}
-
-function keyring(ids: string[]): Ring {
-	const reg = new Map<string, Signer>()
-	for (const id of ids) {
-		reg.set(id, makeSigner())
-	}
-	const signerFor = (label: string): Signer => {
-		const signer = reg.get(label)
-		if (!signer) {
-			throw new Error(`fixture: no key for ${label}`)
-		}
-		return signer
-	}
-	return { key: (label) => bytesToBase64url(signerFor(label).publicKey), signerFor }
-}
-
-interface MemberSpec {
-	id: string
-	types?: MemberType[]
-}
-interface LinkSpec {
-	nonce: string
-	from: string
-	to: string
-}
-
-const repairCid = cidOf(repairableReleaseRuleSet)
-
-function liftRefFor(ring: Ring, members: MemberSpec[], links: LinkSpec[], overrides: Partial<LiftRef> = {}): LiftRef {
-	const linkMap: Record<string, TrxLink<unknown>> = {}
-	for (const link of links) {
-		linkMap[link.nonce] = { source: ring.key(link.from), target: ring.key(link.to), intents: {} }
-	}
-	return {
-		transactionCode: 'tx-1',
-		sessionCode: 'sc-1',
-		topology: {
-			members: members.map((m) => ({ types: m.types ?? ['P'], address: { key: ring.key(m.id) } })),
-			links: linkMap,
-		},
-		method: DEFAULT_CONSENSUS_METHOD,
-		ruleSet: repairCid,
-		ruleSetValues: {},
-		linksRoot: '',
-		...overrides,
-	}
-}
-
-/** Sign one routine fact over the real preimage (this rule set declares no high licences). */
-async function signFact(ring: Ring, liftRef: LiftRef, label: string, fact: Omit<SignedFact, 'signer'>): Promise<ProofFact> {
-	const full: SignedFact = { ...fact, signer: ring.key(label) }
-	const sig = bytesToBase64url(await ring.signerFor(label).sign(proofFactPreimage(liftRef, full)))
-	return { fact: full, sig }
-}
-
-const TTL_MS = 600_000
-function liveCodes(clock: VirtualClock, ttlMs: number = TTL_MS): { transactionCode: string; sessionCode: string } {
-	return {
-		transactionCode: generate(ttlMs, { now: clock.now() }),
-		sessionCode: generate(ttlMs, { now: clock.now() }),
-	}
-}
-
-const LATENCY_MS = 100
-
-interface NodeSpec {
-	driver?: Driver<unknown, unknown>
-	/** The host's commit vote gate — `false` → the payee's vote.commit is vetoed; omitted → true. */
-	shouldCommit?: boolean
-}
-
-interface NetNode {
-	label: string
-	key: string
-	node: SettlementNode<unknown, unknown>
-	store: MemorySettlementStore
-	releases: { tally: string; success: boolean }[]
-	signed: string[]
-	traces: TraceEvent[]
-}
-
-interface Net {
-	clock: VirtualClock
-	nodes: Map<string, NetNode>
-}
-
-/**
- * A clocked peers-map network (the escalation-ladder harness without its high-key plumbing):
- * fire-and-forget pushes on one shared clock, per-node capture of signed kinds and the full trace
- * stream (the release-conflict assertions read `traces`).
- */
-function buildNet(ring: Ring, liftRef: LiftRef, nodeLabels: string[], specs: Record<string, NodeSpec> = {}): Net {
-	const clock = new VirtualClock()
-	const peers = new Map<string, SettlementNode<unknown, unknown>>()
-	const nodes = new Map<string, NetNode>()
-	for (const label of nodeLabels) {
-		const spec = specs[label] ?? {}
-		const key = ring.key(label)
-		const self = { key }
-		const store = new MemorySettlementStore()
-		const releases: { tally: string; success: boolean }[] = []
-		const signed: string[] = []
-		const traces: TraceEvent[] = []
-		const registry = new MapDriverRegistry<unknown, unknown>()
-		if (spec.driver) {
-			registry.register(liftRef.ruleSet, spec.driver)
-		}
-		const resource: TrxParticipantResource<unknown, unknown> = {
-			promise: () => {},
-			release: (ctx) => {
-				const tally = ctx.outLinks[0]?.nonce ?? ctx.inLinks[0]?.nonce ?? '?'
-				releases.push({ tally, success: ctx.success })
-			},
-			...(spec.shouldCommit !== undefined ? { shouldCommit: () => spec.shouldCommit! } : {}),
-		}
-		const node = new SettlementNode<unknown, unknown>({
-			self,
-			signer: {
-				sign: async (ref, fact, keyClass) => {
-					let signer: Signer
-					try {
-						signer = ring.signerFor(label)
-					} catch {
-						return undefined
-					}
-					void keyClass
-					const sig = bytesToBase64url(await signer.sign(proofFactPreimage(ref, fact)))
-					return { fact, sig }
-				},
-			},
-			verifier,
-			store,
-			updateFacts: (delivery, to) => {
-				const peer = peers.get(to.key)
-				if (peer) {
-					clock.setTimer(() => {
-						void peer.ingest(delivery, self).then(
-							() => {},
-							() => {},
-						)
-					}, LATENCY_MS)
-				}
-				return Promise.resolve()
-			},
-			clock,
-			registry,
-			resolver: catalogResolver(),
-			resource,
-			trace: (event) => {
-				traces.push(event)
-				if (event.type === 'fact-signed') {
-					signed.push(event.kind)
-				}
-			},
-		})
-		peers.set(key, node)
-		nodes.set(label, { label, key, node, store, releases, signed, traces })
-	}
-	return { clock, nodes }
-}
-
-const sortedReleases = (node: NetNode): { tally: string; success: boolean }[] =>
-	[...node.releases].sort((a, b) => (a.tally < b.tally ? -1 : a.tally > b.tally ? 1 : 0))
-
-const conflicts = (traces: TraceEvent[]) =>
-	traces.filter((t): t is Extract<TraceEvent, { type: 'tally-release-conflict' }> => t.type === 'tally-release-conflict')
-
 /** A driver-facing view for direct advance()/timers() assertions — both read only ctx and self. */
 const viewFor = (ctx: unknown, self: string): DriverView<unknown, unknown> =>
 	({ ctx, self, now: 0 }) as unknown as DriverView<unknown, unknown>
 
 /* ── the 3-party linear lift: A ──n0──▶ B ──n1──▶ C (payee = C, the sole voter) ─────────── */
 
-const ring3 = keyring(['A', 'B', 'C'])
+const ring3 = keyring([{ id: 'A' }, { id: 'B' }, { id: 'C' }])
 const linearMembers: MemberSpec[] = [{ id: 'A' }, { id: 'B' }, { id: 'C', types: ['P', 'V'] }]
 const linearLinks: LinkSpec[] = [
 	{ nonce: 'n0', from: 'A', to: 'B' },
@@ -246,12 +59,12 @@ const N0_DEADLINE = 17_000
 
 describe('repairableReleaseDriver — commit happy path (no release, no reassert, no conflict)', () => {
 	it('all promise, the payee commits before any deadline; every tally moves', async () => {
-		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks), LABELS3, {
+		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: repairCid }), LABELS3, {
 			A: { driver: repairableReleaseDriver() },
 			B: { driver: repairableReleaseDriver() },
 			C: { driver: repairableReleaseDriver() },
 		})
-		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSetValues: VALUES, ...liveCodes(net.clock) })
+		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: repairCid, ruleSetValues: VALUES, ...liveCodes(net.clock) })
 		const tx = liftRef.transactionCode
 		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' })] })
 		await net.clock.runUntilIdle()
@@ -260,9 +73,9 @@ describe('repairableReleaseDriver — commit happy path (no release, no reassert
 		for (const n of [a, b, c]) {
 			expect(await n.node.outcome(tx)).toBe('commit')
 			expect((await n.store.getFacts(tx)).map((pf) => pf.fact.kind).sort()).toEqual(['promise', 'promise', 'promise', 'vote.commit'])
-			expect(conflicts(n.traces)).toEqual([])
-			expect(n.signed).not.toContain('release')
-			expect(n.signed).not.toContain('reassert')
+			expect(tracesOfType(n.traces, 'tally-release-conflict')).toEqual([])
+			expect(signedKinds(n)).not.toContain('release')
+			expect(signedKinds(n)).not.toContain('reassert')
 		}
 		expect(sortedReleases(a)).toEqual([{ tally: 'n0', success: true }])
 		expect(sortedReleases(b)).toEqual([
@@ -276,12 +89,12 @@ describe('repairableReleaseDriver — commit happy path (no release, no reassert
 
 describe('repairableReleaseDriver — release on the expiry timer (silent payee)', () => {
 	it('withholds before the position-stepped deadline, releases none at it; the payee tally is never released', async () => {
-		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks), LABELS3, {
+		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: repairCid }), LABELS3, {
 			A: { driver: repairableReleaseDriver() },
 			B: { driver: repairableReleaseDriver() },
 			C: { driver: repairableReleaseDriver({ payeeVote: () => 'wait' }) },
 		})
-		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSetValues: VALUES, ...liveCodes(net.clock) })
+		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: repairCid, ruleSetValues: VALUES, ...liveCodes(net.clock) })
 		const tx = liftRef.transactionCode
 		const [a, b, c] = LABELS3.map((l) => net.nodes.get(l)!)
 		await a.node.ingest({ liftRef, facts: [await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' })] })
@@ -305,14 +118,14 @@ describe('repairableReleaseDriver — release on the expiry timer (silent payee)
 		expect(sortedReleases(a)).toEqual([{ tally: 'n0', success: false }])
 		for (const n of [a, b, c]) {
 			expect(await n.node.outcome(tx)).toBeNull()
-			expect(n.signed).not.toContain('reassert')
-			expect(conflicts(n.traces)).toEqual([])
+			expect(signedKinds(n)).not.toContain('reassert')
+			expect(tracesOfType(n.traces, 'tally-release-conflict')).toEqual([])
 		}
 
 		// The payee-self-release bar: n1 (position 0) is never released — no fact, no timer, and the
 		// licence itself refuses a hypothetical payee release.
 		expect((await c.store.getFacts(tx)).some((pf) => pf.fact.kind === 'release' && pf.fact.tally === 'n1')).toBe(false)
-		expect(c.signed).toEqual(['promise'])
+		expect(signedKinds(c)).toEqual(['promise'])
 		expect(c.releases).toEqual([])
 		const ctxC = (await c.node.liftContext(tx))!
 		expect(authorisations(ctxC, { kind: 'release', signer: c.key, key: 'routine', tally: 'n1' })).toEqual([])
@@ -325,10 +138,10 @@ describe('repairableReleaseDriver — release on the expiry timer (silent payee)
 
 describe('repairableReleaseDriver — late commit, pre-lock: reassert revives cleanly', () => {
 	it('release + full commit proof in ONE delivery: reassert signs before the lock, the tally locks moves, no conflict', async () => {
-		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks), ['B'], {
+		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: repairCid }), ['B'], {
 			B: { driver: repairableReleaseDriver() },
 		})
-		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSetValues: VALUES, ...liveCodes(net.clock) })
+		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: repairCid, ruleSetValues: VALUES, ...liveCodes(net.clock) })
 		const tx = liftRef.transactionCode
 		const b = net.nodes.get('B')!
 		// The jammed-then-resolved picture arrives at once: all promises, the deciding vote, and the
@@ -343,7 +156,7 @@ describe('repairableReleaseDriver — late commit, pre-lock: reassert revives cl
 		]
 		await b.node.ingest({ liftRef, facts: seeded })
 
-		expect(b.signed).toContain('reassert')
+		expect(signedKinds(b)).toContain('reassert')
 		const reasserts = (await b.store.getFacts(tx)).filter((pf) => pf.fact.kind === 'reassert')
 		expect(reasserts).toHaveLength(1)
 		expect(reasserts[0].fact).toMatchObject({ signer: b.key, tally: 'n0' })
@@ -354,7 +167,7 @@ describe('repairableReleaseDriver — late commit, pre-lock: reassert revives cl
 			{ tally: 'n0', success: true },
 			{ tally: 'n1', success: true },
 		])
-		expect(conflicts(b.traces)).toEqual([])
+		expect(tracesOfType(b.traces, 'tally-release-conflict')).toEqual([])
 	})
 })
 
@@ -363,12 +176,12 @@ describe('repairableReleaseDriver — late commit, post-lock: the never-strictly
 		// The payee votes commit only once the release deadline has passed — the live staging of the
 		// post-lock ordering: B's timer releases n0 (locks none, pushes), the push wakes C, C now
 		// commits, the proof returns to B, B reasserts — and the node will NOT un-release.
-		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks), LABELS3, {
+		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: repairCid }), LABELS3, {
 			A: { driver: repairableReleaseDriver() },
 			B: { driver: repairableReleaseDriver() },
 			C: { driver: repairableReleaseDriver({ payeeVote: (view) => (view.now >= N0_DEADLINE ? 'commit' : 'wait') }) },
 		})
-		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSetValues: VALUES, ...liveCodes(net.clock) })
+		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: repairCid, ruleSetValues: VALUES, ...liveCodes(net.clock) })
 		const tx = liftRef.transactionCode
 		const [a, b, c] = LABELS3.map((l) => net.nodes.get(l)!)
 		await a.node.ingest({ liftRef, facts: [await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' })] })
@@ -387,7 +200,7 @@ describe('repairableReleaseDriver — late commit, post-lock: the never-strictly
 		// … but the lock is final: n0 stays released none on both its partners (no re-release — the
 		// n0 entry appears exactly once), and each traces exactly ONE conflict naming the revival.
 		for (const n of [a, b]) {
-			const cs = conflicts(n.traces)
+			const cs = tracesOfType(n.traces, 'tally-release-conflict')
 			expect(cs).toHaveLength(1)
 			expect(cs[0]).toMatchObject({ tally: 'n0', stored: 'none', current: 'moves' })
 		}
@@ -405,10 +218,10 @@ describe('repairableReleaseDriver — late commit, post-lock: the never-strictly
 
 describe('repairableReleaseDriver — recovery reverse (equivocating payee)', () => {
 	it('the giver reverses on the double-signed vote pair; reverse outranks reassert; the alarm names the payee', async () => {
-		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks), ['B'], {
+		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: repairCid }), ['B'], {
 			B: { driver: repairableReleaseDriver() },
 		})
-		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSetValues: VALUES, ...liveCodes(net.clock) })
+		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: repairCid, ruleSetValues: VALUES, ...liveCodes(net.clock) })
 		const tx = liftRef.transactionCode
 		const b = net.nodes.get('B')!
 		// C signed BOTH votes (the equivocation). A already reversed its give (n0) — seeded, so the
@@ -426,7 +239,7 @@ describe('repairableReleaseDriver — recovery reverse (equivocating payee)', ()
 		await b.node.ingest({ liftRef, facts: seeded })
 
 		// B (giver of n1) signs its own reverse off the double-sign proof.
-		expect(b.signed).toContain('reverse')
+		expect(signedKinds(b)).toContain('reverse')
 		const ctx = (await b.node.liftContext(tx))!
 		expect((await b.store.getFacts(tx)).some((pf) => pf.fact.kind === 'reverse' && pf.fact.tally === 'n1' && pf.fact.signer === b.key)).toBe(true)
 		// Reverse (rank rule 0) outranks the reassert B also signed on n0.
@@ -454,12 +267,12 @@ describe('repairableReleaseDriver — circular lift (payee = origin; the payee-w
 			{ nonce: 'n1', from: 'B', to: 'C' },
 			{ nonce: 'n2', from: 'C', to: 'A' },
 		]
-		const net = buildNet(ring3, liftRefFor(ring3, circMembers, circLinks), LABELS3, {
+		const net = buildNet(ring3, liftRefFor(ring3, circMembers, circLinks, { ruleSet: repairCid }), LABELS3, {
 			A: { driver: repairableReleaseDriver({ payeeVote: () => 'wait' }) },
 			B: { driver: repairableReleaseDriver() },
 			C: { driver: repairableReleaseDriver() },
 		})
-		const liftRef = liftRefFor(ring3, circMembers, circLinks, { ruleSetValues: VALUES, ...liveCodes(net.clock) })
+		const liftRef = liftRefFor(ring3, circMembers, circLinks, { ruleSet: repairCid, ruleSetValues: VALUES, ...liveCodes(net.clock) })
 		const tx = liftRef.transactionCode
 		const [a, b, c] = LABELS3.map((l) => net.nodes.get(l)!)
 		await a.node.ingest({ liftRef, facts: [await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' })] })
@@ -483,18 +296,18 @@ describe('repairableReleaseDriver — circular lift (payee = origin; the payee-w
 			expect(await n.node.outcome(tx)).toBeNull()
 			expect((await n.store.getFacts(tx)).some((pf) => pf.fact.kind === 'release' && pf.fact.tally === 'n2')).toBe(false)
 			expect(await n.store.getReleaseDecision(tx, 'n2')).toBeUndefined()
-			expect(conflicts(n.traces)).toEqual([])
+			expect(tracesOfType(n.traces, 'tally-release-conflict')).toEqual([])
 		}
 	}, 30_000)
 })
 
 describe('repairableReleaseDriver — missing params (safe refusal)', () => {
 	it('with no expiry/step values the driver arms no timer, never throws, and the node never signs a release', async () => {
-		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks), ['B'], {
+		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: repairCid }), ['B'], {
 			B: { driver: repairableReleaseDriver() },
 		})
 		// ruleSetValues deliberately empty: the deadline fold is undefined end to end.
-		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ...liveCodes(net.clock) })
+		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: repairCid, ...liveCodes(net.clock) })
 		const tx = liftRef.transactionCode
 		const b = net.nodes.get('B')!
 		await b.node.ingest({
@@ -516,9 +329,9 @@ describe('repairableReleaseDriver — missing params (safe refusal)', () => {
 
 describe('repairableReleaseDriver — order-independence of the post-lock final set', () => {
 	it('all 720 permutations converge to a byte-identical store; the lock shows the legitimate first-writer dichotomy', async () => {
-		const template = liftRefFor(ring3, linearMembers, linearLinks)
+		const template = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: repairCid })
 		const clock0 = new VirtualClock()
-		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSetValues: VALUES, ...liveCodes(clock0) })
+		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: repairCid, ruleSetValues: VALUES, ...liveCodes(clock0) })
 		const tx = liftRef.transactionCode
 		// The post-lock final set: promises, the late commit, B's release, B's reassert.
 		const finalSet: ProofFact[] = [
@@ -578,7 +391,7 @@ describe('repairableReleaseDriver — order-independence of the post-lock final 
 			// the commit proof) beat the lock — moves, no conflict — or the release locked none first
 			// and the revival surfaced as exactly one conflict. Nothing else is acceptable.
 			const stored = await b.store.getReleaseDecision(tx, 'n0')
-			const cs = conflicts(b.traces).filter((t) => t.tally === 'n0')
+			const cs = tracesOfType(b.traces, 'tally-release-conflict').filter((t) => t.tally === 'n0')
 			if (stored === 'moves') {
 				lockedMoves++
 				expect(cs).toEqual([])
