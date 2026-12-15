@@ -680,6 +680,15 @@ export class SettlementNode<TTerms, TPayload> {
 	 * timer callbacks. A fact arriving after the lock (the late veto) can never flip the stored
 	 * decision; a disagreeing fresh reading is traced as `tally-release-conflict` (the
 	 * contradiction-detected spirit: surfaced, the remedy is host policy).
+	 *
+	 * **An undecided lift never releases the rank catch-all.** A rule set whose catch-all is a
+	 * non-pending value (the escalation ladder's and the local lifts' `else → none`) would otherwise
+	 * lock every tally to that default on the very first fact, long before anything happened. A
+	 * reading is releasable only when a positive (`if`) rank rule selected it — signed facts made it
+	 * hold (the ladder's agreed rungs, a local lift's `present(release)`) — or the lift outcome is
+	 * decided (non-null), which is when a catch-all like `lift-outcome` genuinely reads. This
+	 * distinguishes final from provisional only; it takes no position on how two final readings rank
+	 * against each other.
 	 */
 	private async evaluateReleases(transactionCode: string, liftRef: LiftRef): Promise<void> {
 		const ctx = await this.liftContext(transactionCode)
@@ -692,7 +701,8 @@ export class SettlementNode<TTerms, TPayload> {
 				continue
 			}
 			const stored = await this.store.getReleaseDecision(transactionCode, nonce)
-			const effect = tallyValue(ctx, nonce).effect
+			const read = tallyValue(ctx, nonce)
+			const effect = read.effect
 			if (stored !== undefined) {
 				// The late-veto lock: never recompute for action. Surface a disagreeing fresh reading once.
 				const conflictKey = `${transactionCode}\u0000${nonce}\u0000${effect}`
@@ -703,6 +713,14 @@ export class SettlementNode<TTerms, TPayload> {
 				continue
 			}
 			if (effect === 'pending') {
+				continue
+			}
+			// The final-reading gate: an undecided lift (outcome null) releases only a reading a
+			// positive (`if`) rank rule selected; the catch-all over a young fact set is provisional
+			// ("nothing has happened yet") and waits.
+			const rule = read.ruleIndex >= 0 ? ctx.ruleSet.rank[read.ruleIndex] : undefined
+			const positive = rule !== undefined && 'if' in rule
+			if (!positive && liftOutcome(ctx) === null) {
 				continue
 			}
 			const success = effect === 'moves'
@@ -749,7 +767,13 @@ export class SettlementNode<TTerms, TPayload> {
 		return ctx ? liftOutcome(ctx) : undefined
 	}
 
-	/** Terminal for recovery: outcome decided AND every one of our tallies locked (no context = nothing to do). */
+	/**
+	 * Terminal for recovery: outcome decided AND every one of our tallies locked (no context = nothing to do).
+	 * NOTE: a lift fully released on agreed rank rungs with the outcome still null (the escalation
+	 * ladder's majority void) never satisfies this, so its recovery loop polls to the give-up ceiling
+	 * before going quiet — bounded and harmless now; if that idle polling ever matters, also treat
+	 * "every own tally locked" as settled.
+	 */
 	private async settled(transactionCode: string): Promise<boolean> {
 		const ctx = await this.liftContext(transactionCode)
 		if (!ctx) {

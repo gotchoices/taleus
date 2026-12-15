@@ -41,15 +41,20 @@ export interface PayeeDecidesOptions<TTerms, TPayload> {
 	payeeVote?: (view: DriverView<TTerms, TPayload>) => PayeeVote
 }
 
-/** Whether `signer` has signed a BARE (unbound) fact of `kind` — the consensus-face facts are all bare. */
-function hasBare(ctx: LiftContext, kind: string, signer: string): boolean {
+/**
+ * Whether `signer` has signed a BARE (unbound) fact of `kind` — the consensus-face facts are all
+ * bare. Ignores `key` deliberately: a driver asking "have I already taken this step" must not
+ * re-propose over a differently-keyed copy. Shared with the drivers that compose on this one
+ * (`./escalation-ladder.ts`).
+ */
+export function hasBare(ctx: LiftContext, kind: string, signer: string): boolean {
 	return ctx.facts.some(
 		(f) => f.kind === kind && f.signer === signer && f.tally === undefined && f.arc === undefined && f.slot === undefined,
 	)
 }
 
-/** Whether `signer` has signed `kind` bound to tally `tally`. */
-function hasTally(ctx: LiftContext, kind: string, signer: string, tally: string): boolean {
+/** Whether `signer` has signed `kind` bound to tally `tally`. Ignores `key` (see {@link hasBare}). */
+export function hasTally(ctx: LiftContext, kind: string, signer: string, tally: string): boolean {
 	return ctx.facts.some((f) => f.kind === kind && f.signer === signer && f.tally === tally)
 }
 

@@ -24,4 +24,5 @@ export {
 	type SettlementNodeConfig,
 	type UpdateFactsFunc,
 } from './node.js'
-export { payeeDecidesDriver, type PayeeDecidesOptions, type PayeeVote } from './drivers/payee-decides.js'
+export { hasBare, hasTally, payeeDecidesDriver, type PayeeDecidesOptions, type PayeeVote } from './drivers/payee-decides.js'
+export { escalationLadderDriver, type EscalationLadderOptions } from './drivers/escalation-ladder.js'
