@@ -20,6 +20,9 @@ const settlementDir = dirname(fileURLToPath(import.meta.url))
 /** Every non-test TypeScript source under src/settlement (including drivers/). */
 function settlementSources(): { path: string; text: string }[] {
 	const files: { path: string; text: string }[] = []
+	// NOTE: scan is hard-coded to src/settlement and src/settlement/drivers. If settlement ever grows
+	// another source subdirectory, add it here (or make this recursive) — otherwise its sources escape
+	// the containment guard silently.
 	for (const dir of [settlementDir, join(settlementDir, 'drivers')]) {
 		for (const name of readdirSync(dir)) {
 			if (!name.endsWith('.ts') || name.endsWith('.test.ts')) {
