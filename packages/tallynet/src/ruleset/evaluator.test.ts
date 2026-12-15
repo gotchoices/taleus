@@ -118,14 +118,22 @@ describe('mergeFacts', () => {
 
 /* ── convergence: outputs are a function of the set, not its order ──────────────────────── */
 
+// The two abandons carry the HIGH key, licensed by a high-keyed convene: rung 2's
+// count(abandon, participant) is MEANT to fire here. The smoke suite below (`tallyValue and alarms`)
+// pins the agreed-rule clash (rung 0 complete-seal + rung 2 abandon-majority) and the seal/abandon
+// double-signers, and both of those exist only when the abandons count. A routine key would be
+// filtered out — no licence of the abandon shape accepts it — so neither the clash nor the
+// double-signers would appear; the routine-key exclusion itself is pinned in the
+// `escalation-ladder (beyond the smoke suite)` describe.
 const ladderFacts: SignedFact[] = [
 	...promises,
 	fact('vote.commit', 'E'),
+	fact('convene', 'E', { key: 'high' }),
 	fact('seal', 'E'),
 	fact('seal', 'B'),
 	fact('seal', 'A'),
-	fact('abandon', 'B'),
-	fact('abandon', 'A'),
+	fact('abandon', 'B', { key: 'high' }),
+	fact('abandon', 'A', { key: 'high' }),
 ]
 
 function ladderReadout(facts: FactSet): string {
@@ -664,6 +672,82 @@ describe('escalation-ladder (beyond the smoke suite)', () => {
 		expect(tallyValue(c, 't1')).toEqual({ then: 'none', effect: 'none', ruleIndex: 2 })
 		expect(tallyValue(c, 't0')).toEqual({ then: 'value', effect: 'moves', ruleIndex: 3 })
 	})
+
+	const convene = fact('convene', 'E', { key: 'high' })
+
+	it('the headline guarantee: a routine-keyed bare abandon never satisfies rung 2; high does', () => {
+		// Two routine-keyed abandons from peers: no licence of the abandon shape (key: 'high') accepts
+		// a routine key, so they never count. Rung 2 (count(abandon, participant) >= 2) does not fire —
+		// both tallies stay committed (rung 3), and the lift outcome is unchanged from committed.
+		const routine = ctx(escalationLadderRuleSet, [...committed, convene, fact('abandon', 'A'), fact('abandon', 'B')], {
+			abandonNeed: 2,
+		})
+		expect(tallyValue(routine, 't0')).toEqual({ then: 'value', effect: 'moves', ruleIndex: 3 })
+		expect(tallyValue(routine, 't1')).toEqual({ then: 'value', effect: 'moves', ruleIndex: 3 })
+		expect(liftOutcomeDetail(routine).outcome).toBe('commit')
+		// Flip both abandons to the high key: rung 2 now fires — the fix excludes routine, admits high.
+		const high = ctx(
+			escalationLadderRuleSet,
+			[...committed, convene, fact('abandon', 'A', { key: 'high' }), fact('abandon', 'B', { key: 'high' })],
+			{ abandonNeed: 2 },
+		)
+		expect(tallyValue(high, 't0')).toEqual({ then: 'none', effect: 'none', ruleIndex: 1 })
+		expect(tallyValue(high, 't1')).toEqual({ then: 'none', effect: 'none', ruleIndex: 1 })
+	})
+
+	it('a mixed high+routine abandon pair counts as one: rung 2 needs two licensed abandons', () => {
+		// A's abandon is high (counts), B's is routine (filtered): count = 1 < 2, so rung 2 is silent.
+		const mixed = ctx(
+			escalationLadderRuleSet,
+			[...committed, convene, fact('abandon', 'A', { key: 'high' }), fact('abandon', 'B')],
+			{ abandonNeed: 2 },
+		)
+		expect(tallyValue(mixed, 't0')).toEqual({ then: 'value', effect: 'moves', ruleIndex: 3 })
+		expect(tallyValue(mixed, 't1')).toEqual({ then: 'value', effect: 'moves', ruleIndex: 3 })
+	})
+
+	it('a routine-keyed convene does not satisfy a high abandon\'s requires(present(convene))', () => {
+		// abandon.requires is present(convene); the requires now reads the key-class-filtered set, so a
+		// routine convene (filtered out) no longer satisfies it — a high abandon needs a high convene.
+		const abandon = fact('abandon', 'B', { key: 'high' })
+		const routineConvene = ctx(escalationLadderRuleSet, [...committed, fact('convene', 'E')], { abandonNeed: 2 })
+		expect(licenceValid(routineConvene, abandon)).toBe(false)
+		const highConvene = ctx(escalationLadderRuleSet, [...committed, convene], { abandonNeed: 2 })
+		expect(licenceValid(highConvene, abandon)).toBe(true)
+	})
+
+	it('alarm surface: a routine abandon by a seal signer raises no seal/abandon double-signer', () => {
+		// B signs a genuine (routine) seal AND a routine abandon. The routine abandon is filtered before
+		// the double-signer scan, so B is not spuriously convicted of the seal/abandon conflict.
+		const seals = ['E', 'B', 'A'].map((m) => fact('seal', m))
+		const routine = ctx(escalationLadderRuleSet, [...committed, ...seals, fact('abandon', 'B')], { abandonNeed: 2 })
+		expect(alarms(routine).filter((a) => a.kind === 'double-signer')).toEqual([])
+		// A genuine high-keyed abandon by that same seal signer IS a real conflict — convict then.
+		const high = ctx(escalationLadderRuleSet, [...committed, convene, ...seals, fact('abandon', 'B', { key: 'high' })], {
+			abandonNeed: 2,
+		})
+		expect(alarms(high).filter((a) => a.kind === 'double-signer').map((a) => a.signers[0])).toEqual(['B'])
+	})
+
+	it('convergence holds for a routine-vs-high mix: read-outs are order-independent', () => {
+		const mix: FactSet = [
+			...committed,
+			convene,
+			fact('abandon', 'A', { key: 'high' }), // licensed, counts
+			fact('abandon', 'B'), // routine, filtered — never counts
+			fact('seal', 'E'),
+			fact('seal', 'B'),
+		]
+		const readout = (facts: FactSet): string => {
+			const c = ctx(escalationLadderRuleSet, facts, { abandonNeed: 2 })
+			return JSON.stringify([liftOutcomeDetail(c), tallyValue(c, 't0'), tallyValue(c, 't1'), alarms(c)])
+		}
+		const base = readout(mix)
+		expect(readout([...mix].reverse())).toBe(base)
+		const interleaved = [...mix.filter((_, i) => i % 2 === 1), ...mix.filter((_, i) => i % 2 === 0)]
+		expect(readout(interleaved)).toBe(base)
+		expect(readout(mergeFacts(mix, mix))).toBe(base)
+	})
 })
 
 describe('closed-step', () => {
@@ -766,6 +850,21 @@ describe('human-stall', () => {
 		expect(licenceValid(c, fact('override', 'A', { tally: 't1', key: 'high' }))).toBe(true)
 		expect(licenceValid(c, fact('override', 'E', { tally: 't1' }))).toBe(false) // routine key
 		expect(licenceValid(c, fact('override', 'B', { tally: 't1', key: 'high' }))).toBe(false)
+	})
+
+	it('a routine-keyed override does not satisfy the joint override rung (counts, not just licences)', () => {
+		// override(e) is key: 'high'. Routine-keyed overrides are filtered before rung 1's
+		// all(override(e), set(payer, payee)) is read, so they never re-take the tally — it stays frozen
+		// at the two-signed stall (rung 3). A genuine high-keyed joint override does fire rung 1.
+		const routine = [...promises, ...stallPair, fact('override', 'E', { tally: 't1' }), fact('override', 'A', { tally: 't1' })]
+		expect(tallyValue(ctx(humanStallRuleSet, routine), 't1')).toEqual({ then: 'none', effect: 'none', ruleIndex: 3 })
+		const high = [
+			...promises,
+			...stallPair,
+			fact('override', 'E', { tally: 't1', key: 'high' }),
+			fact('override', 'A', { tally: 't1', key: 'high' }),
+		]
+		expect(tallyValue(ctx(humanStallRuleSet, high), 't1')).toEqual({ then: 'value', effect: 'moves', ruleIndex: 1 })
 	})
 })
 

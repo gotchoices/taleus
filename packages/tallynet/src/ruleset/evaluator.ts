@@ -120,7 +120,23 @@ interface Env {
 }
 
 function rootEnv(ctx: LiftContext, bind?: Partial<Omit<Bindings, 'vars'>>): Env {
-	return { ctx, bind: { vars: {}, ...bind }, deciding: new Set() }
+	// Every env-based condition read (present/holds/all/any/count/countx, licence requires, decided/
+	// state, complete, double, exists, the countx/double exclusion) runs over this one filtered view,
+	// so a fact signed with a key class no licence of its shape accepts never counts toward a
+	// condition — the single chokepoint that mirrors singleLicenceValid's key gate for the facts a
+	// condition *reads*. keyClassLicensed is pure in (fact, ruleSet.licences): the stored set stays
+	// identical across nodes and two nodes with the same set compute the same outputs (convergence).
+	// Re-filtering an already-filtered fctx on a nested rootEnv is idempotent and harmless.
+	// NOTE: re-filters the fact set on every rootEnv call (tens of facts at lift scale — negligible);
+	// if it ever profiles hot, memoise the filtered set per LiftContext. A malicious node can still
+	// *store and relay* authentic unlicensed-key facts no licence accepts — ingest stays dumb and
+	// symmetric (store + relay every authentic fact on every node); the evaluator merely never counts
+	// them. Bounded (facts bind to one lift, deduped by mergeFacts) and moves no value. If a node ever
+	// floods enough to matter for storage, add a quarantine at ingest guarded by a *resolved* rule set
+	// — accepting the resolving-vs-relay-only stored-set asymmetry that choice would imply.
+	const filtered = ctx.facts.filter((f) => keyClassLicensed(ctx.ruleSet, f))
+	const fctx = filtered.length === ctx.facts.length ? ctx : { ...ctx, facts: filtered }
+	return { ctx: fctx, bind: { vars: {}, ...bind }, deciding: new Set() }
 }
 
 /* ── condition vs fact-term vocabulary ────────────────────────────────────────────────── */
@@ -1358,6 +1374,26 @@ export function licenceKey(fact: SignedFact): string {
 	return fact.kind
 }
 
+/**
+ * Does some licence of this fact's shape accept the key class it was signed with? A fact counts
+ * toward a condition only when it does — mirrors {@link singleLicenceValid}'s key gate
+ * (`licence.key === 'high' && fact.key !== 'high'` rejects), applied to the facts a condition reads
+ * rather than to the fact being authorised. Pure in (fact, ruleSet.licences): preserves convergence.
+ *
+ * - No licence entry for the shape  -> true (no key restriction; the default routine licence, and
+ *   consensus-face facts like `promise`/`vote.*` with no entry, accept any key — they MUST still count).
+ * - An entry exists -> true iff some licence in it is non-high (routine/undefined, which accept any
+ *   key) OR the fact is itself high-keyed (a high key satisfies any requirement — stronger proof).
+ */
+function keyClassLicensed(rs: RuleSet, fact: SignedFact): boolean {
+	const entry = rs.licences?.[licenceKey(fact)]
+	if (entry === undefined) {
+		return true
+	}
+	const list = Array.isArray(entry) ? entry : [entry]
+	return list.some((l) => (l.key ?? 'routine') !== 'high' || fact.key === 'high')
+}
+
 /** Is the fact's base kind declared by the rule set's `facts` list (bare or suffixed form)? */
 function factDeclared(rs: RuleSet, fact: SignedFact): boolean {
 	for (const entry of rs.facts) {
@@ -1481,21 +1517,27 @@ export interface Alarm {
  *   contradictory signatures are how two agreed outcomes can coexist at all.
  */
 export function alarms(ctx: LiftContext): readonly Alarm[] {
+	// The direct doubleSignerInfo(ctx) below does not pass through an Env, so filter the set here (the
+	// one fact read in this module that rootEnv does not reach), and feed the SAME filtered view to
+	// the agreed-clash rootEnv loop — otherwise a routine-keyed abandon no licence accepts could still
+	// convict an honest seal signer of a seal/abandon double-sign and spuriously exclude them from a
+	// countx. keyClassLicensed is pure, so this preserves convergence just as the rootEnv filter does.
+	const fctx: LiftContext = { ...ctx, facts: ctx.facts.filter((f) => keyClassLicensed(ctx.ruleSet, f)) }
 	const out: Alarm[] = []
-	const info = doubleSignerInfo(ctx)
+	const info = doubleSignerInfo(fctx)
 	for (const [m, pairs] of info.detail) {
 		for (const [a, b] of pairs) {
 			out.push({ kind: 'double-signer', signers: [m], detail: `${m} signed both '${a}' and '${b}'` })
 		}
 	}
-	const agreedIndexes = ctx.ruleSet.rank
+	const agreedIndexes = fctx.ruleSet.rank
 		.map((rule, i) => ('if' in rule && rule.agreed === true ? i : -1))
 		.filter((i) => i >= 0)
 	if (agreedIndexes.length >= 2) {
 		const clashes = new Map<string, { i: number; j: number; tallies: string[] }>()
-		for (const tally of ctx.tallies) {
+		for (const tally of fctx.tallies) {
 			const holding = agreedIndexes.filter((i) =>
-				evalQuantifiedBool((ctx.ruleSet.rank[i] as { if: Expr }).if, rootEnv(ctx, { e: tally.id })),
+				evalQuantifiedBool((fctx.ruleSet.rank[i] as { if: Expr }).if, rootEnv(fctx, { e: tally.id })),
 			)
 			for (let a = 0; a < holding.length; a++) {
 				for (let b = a + 1; b < holding.length; b++) {
