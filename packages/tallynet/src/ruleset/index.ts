@@ -81,6 +81,22 @@ export {
 	type Signable,
 	type TallyEffect,
 } from './finality.js'
+export {
+	liftStatus,
+	attentionState,
+	attentionEvents,
+	toSignedFact,
+	type LiftPhase,
+	type ShipState,
+	type Disposition,
+	type TallyPosition,
+	type LiftMember,
+	type LiftAction,
+	type LiftStatus,
+	type AttentionReason,
+	type AttentionState,
+	type AttentionEvent,
+} from './status.js'
 export { catalogResolver, type RuleSetResolver } from './resolver.js'
 export {
 	defaultAcceptancePolicy,

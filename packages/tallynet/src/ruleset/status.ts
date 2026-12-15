@@ -1,0 +1,414 @@
+/**
+ * The consumer-facing lift status read-out: one pure assembly over the convergence core
+ * (`evaluator.ts`) and the forward-looking layer (`finality.ts`) that answers, for one lift and one
+ * member, "where is this lift, what is mine at stake, is it safe to ship, what can I do"
+ * ({@link liftStatus}), plus the attention signal an app's inbox reads ({@link attentionState},
+ * {@link attentionEvents}) and the builder that turns a chosen action into the fact to sign
+ * ({@link toSignedFact}).
+ *
+ * Nothing here is new protocol and nothing holds state: every function is a pure function of an
+ * already-built {@link LiftContext} plus a member key (the base64url topology key, exactly as
+ * `ctx.payer` / `ctx.participants` / facts' `signer` use it). The engine guards a missing context
+ * upstream (`SettlementNode.liftContext` returns `undefined` for an unseen lift); these functions
+ * are only ever called with a real context. A `member` that is neither a participant nor a referee
+ * gets a clean, empty status — never a throw.
+ *
+ * Signing stays with the host: {@link toSignedFact} only builds the fact, and the host hands it to
+ * its `FactSigner` (`../settlement/node.js`) itself —
+ * `signer.sign(liftRef, toSignedFact(action, me), action.key)`. Pulling the signer port in here
+ * would drag the settlement layer into `ruleset/` and invert the dependency direction.
+ */
+
+import type { KeyClass, SignedFact } from './facts.js'
+import {
+	alarms,
+	liftOutcome,
+	liftOutcomeDetail,
+	licenceKey,
+	seatOf,
+	tallyValue,
+	type Alarm,
+	type EffectiveValue,
+	type LiftContext,
+} from './evaluator.js'
+import {
+	affordances,
+	canFinishByItself,
+	shipReady,
+	tallyFinality,
+	type Affordance,
+	type Finality,
+	type Signable,
+	type TallyEffect,
+} from './finality.js'
+
+/* ── the status shapes ────────────────────────────────────────────────────────────────── */
+
+/**
+ * A rule-set-neutral summary of where the lift is. The authoritative per-tally truth is `effect`/
+ * `finality` on each {@link TallyPosition}; this is the one-word headline an app shows above them.
+ */
+export type LiftPhase =
+	| 'forming' //   not every participant has promised yet
+	| 'promised' //  every participant has a `promise` fact; no outcome yet
+	| 'deciding' //  outcome still null but a vote-face fact (vote.commit / vote.void) is present
+	| 'decided' //   liftOutcome(ctx) !== null, but the payee's ship signal does not hold yet
+	| 'settled' //   outcome decided AND the ship signal holds (or the rule set declares none)
+
+/** The payee's "safe to act on the outside world" state, for the member asked. */
+export type ShipState =
+	| 'safe' //     shipReady(ctx, member) === true
+	| 'not-yet' //  shipReady false and outcome not a terminal non-commit; or (no ship declared) the
+	//                member's payee-incoming tally is not yet a final `moves`
+	| 'failed' //   shipReady false and liftOutcome is a decided non-commit (e.g. void); shipping
+	//                never becomes safe
+	| 'n/a' //      the member has no ship concern: not the payee AND the rule set declares no ship
+
+/** How one tally sits for the member: reserved (set aside) vs. a realised net shift (uneven) vs. done. */
+export type Disposition =
+	| 'pending' //    effect 'pending' and the member has NOT promised on this tally
+	| 'set-aside' //  the member promised on this tally and the value is not yet final — credit is reserved
+	| 'uneven' //     effect 'moves' — a real balance shift stands on this tally
+	| 'cleared' //    effect 'none' — nothing moved
+	| 'void' //       effect 'void'
+
+/** One of the member's own tallies: its qualitative value, finality and disposition. */
+export interface TallyPosition {
+	/** The {@link TallyRef} id (the link nonce). */
+	tally: string
+	/** The member's side of this tally. */
+	role: 'giver' | 'receiver'
+	/** The {@link TallyRef} position (0 = the payee's own tally). */
+	position: number
+	/** The tally's effective value (`tallyValue`), passed through unchanged. */
+	effect: EffectiveValue
+	/** The tally's finality grade (`tallyFinality`), passed through unchanged. */
+	finality: Finality
+	/** The member-facing reading of `effect` + the member's own promise. */
+	disposition: Disposition
+	// NOTE: amounts live with the engine (tally intents/terms), never here — TallyNet reports the
+	//   qualitative position only. A future consumer attaches the amount by `tally` id.
+}
+
+/** A lift member and how to show them. */
+export interface LiftMember {
+	/** The member's base64url topology key. */
+	member: string
+	/** Every role the member fills (a circular lift's origin is payer AND payee AND participant). */
+	roles: readonly ('payer' | 'payee' | 'participant' | 'referee')[]
+	/** Hops from the payee (payee = 0); absent for an off-route referee. */
+	seat?: number
+	/** The member has signed at least one fact in `ctx.facts`. */
+	heardFrom: boolean
+}
+
+/**
+ * An action a person could take now: an {@link Affordance} projected onto the app surface, with the
+ * contract pointer a reader follows to the clause that licenses it.
+ */
+export interface LiftAction {
+	/** The fact kind signing it would produce (`'convene'`, `'abandon'`, `'vote.commit'`, …). */
+	kind: string
+	/** The weakest key class that authorises it (`'routine'` unless `'high'` is required). */
+	key: KeyClass
+	/** `true` only when EVERY authorising licence marks it a person's choice. */
+	human: boolean
+	/** The tally/arc/slot the fact binds to; absent for a lift-scoped fact. */
+	binding?: { tally?: string; arc?: readonly string[]; slot?: number }
+	/** The `factId` of the predecessor a chained kind would extend. */
+	extends?: string
+	/** What signing it changes, per tally (empty = changes nothing but is still signable). */
+	effect: readonly TallyEffect[]
+	/** `ctx.ruleSet.prose` — the Stroc lift-contract CID. */
+	prose: string
+	/**
+	 * The licence key the action fires: the kind suffixed by its binding shape, e.g. `'abandon(e)'`
+	 * — the anchor a reader uses to find the clause in the prose contract.
+	 */
+	clause: string
+}
+
+/** The full per-lift, per-member read-out {@link liftStatus} assembles. */
+export interface LiftStatus {
+	/** The one-word headline — see {@link LiftPhase}. */
+	phase: LiftPhase
+	/** `liftOutcome(ctx)`: the decided outcome name, or `null` while undecided. */
+	outcome: string | null
+	/** `liftOutcomeDetail(ctx).tie` — several outcomes hold and `order` did not resolve them. */
+	tie: boolean
+	/** `alarms(ctx)`, unfiltered: every contradiction the fact set raises. */
+	alarms: readonly Alarm[]
+	/** The MEMBER's own tallies (where they give or receive), position-sorted. */
+	tallies: readonly TallyPosition[]
+	/** The ship state for this member — see {@link ShipState}. */
+	ship: ShipState
+	/** `canFinishByItself(ctx)` — lift-wide: can machines alone still finish it? */
+	canFinish: boolean
+	/** This member's affordances, projected — see {@link LiftAction}. */
+	actions: readonly LiftAction[]
+	/** Every participant and referee, lift-wide — see {@link LiftMember}. */
+	roster: readonly LiftMember[]
+	/** Roster members with `heardFrom === false` — who has not been heard from. */
+	silent: readonly string[]
+}
+
+/* ── small shared derivations ─────────────────────────────────────────────────────────── */
+
+/** Has `m` signed an unbound `promise` (the lift-scoped promise, no tally/arc/slot binding)? */
+function promisedBy(ctx: LiftContext, m: string): boolean {
+	return ctx.facts.some(
+		(f) => f.kind === 'promise' && f.signer === m && f.tally === undefined && f.arc === undefined && f.slot === undefined,
+	)
+}
+
+/** Derive the one-word {@link LiftPhase} headline — see the union's per-value comments. */
+function liftPhase(ctx: LiftContext): LiftPhase {
+	if (liftOutcome(ctx) !== null) {
+		// `null` (no declared ship) counts as satisfied: a design without a ship signal settles on decide.
+		return shipReady(ctx, ctx.payee) !== false ? 'settled' : 'decided'
+	}
+	if (ctx.facts.some((f) => f.kind === 'vote.commit' || f.kind === 'vote.void')) {
+		return 'deciding'
+	}
+	if (ctx.participants.length > 0 && ctx.participants.every((m) => promisedBy(ctx, m))) {
+		return 'promised'
+	}
+	return 'forming'
+}
+
+/** Derive one member's {@link ShipState} — see the union's per-value comments. */
+function shipState(ctx: LiftContext, member: string): ShipState {
+	const r = shipReady(ctx, member)
+	if (r === true) {
+		return 'safe'
+	}
+	const outcome = liftOutcome(ctx)
+	const decidedNonCommit = outcome !== null && outcome !== 'commit'
+	if (r === false) {
+		return decidedNonCommit ? 'failed' : 'not-yet'
+	}
+	// r === null: the rule set declares no ship. Fall back to the payee's incoming tally (position 0)
+	// for the payee and that tally's parties; everyone else has no ship concern.
+	const t0 = ctx.tallies.find((t) => t.position === 0)
+	const onPayeeTally = t0 !== undefined && (t0.giver === member || t0.receiver === member)
+	if (member !== ctx.payee && !onPayeeTally) {
+		return 'n/a'
+	}
+	if (t0 === undefined) {
+		return 'not-yet' // the payee with no route yet: nothing to read
+	}
+	const effect = tallyValue(ctx, t0.id).effect
+	if (effect === 'moves' && tallyFinality(ctx, t0.id) === 'final') {
+		return 'safe'
+	}
+	if ((effect === 'void' || effect === 'none') && outcome !== null) {
+		return 'failed'
+	}
+	return 'not-yet'
+}
+
+/** Map one effect + the member's own promise to the member-facing {@link Disposition}. */
+function dispositionOf(effect: EffectiveValue, promised: boolean): Disposition {
+	switch (effect) {
+		case 'pending':
+			return promised ? 'set-aside' : 'pending'
+		case 'moves':
+			return 'uneven'
+		case 'none':
+			return 'cleared'
+		case 'void':
+			return 'void'
+	}
+}
+
+/** The member's own tallies, position-sorted, each read through the evaluator unchanged. */
+function memberTallies(ctx: LiftContext, member: string): readonly TallyPosition[] {
+	const promised = promisedBy(ctx, member)
+	return ctx.tallies
+		.filter((t) => t.giver === member || t.receiver === member)
+		.sort((a, b) => a.position - b.position)
+		.map((t) => {
+			const effect = tallyValue(ctx, t.id).effect
+			return {
+				tally: t.id,
+				role: t.receiver === member ? ('receiver' as const) : ('giver' as const),
+				position: t.position,
+				effect,
+				finality: tallyFinality(ctx, t.id),
+				disposition: dispositionOf(effect, promised),
+			}
+		})
+}
+
+/** Project one affordance onto the app surface: attach the prose pointer and its clause anchor. */
+function toLiftAction(ctx: LiftContext, a: Affordance): LiftAction {
+	// The clause anchor is exactly the licence key the fact would look up — reuse the evaluator's.
+	const probe: SignedFact = {
+		kind: a.kind,
+		signer: a.signer,
+		key: a.key,
+		...(a.binding?.tally !== undefined && { tally: a.binding.tally }),
+		...(a.binding?.arc !== undefined && { arc: [...a.binding.arc] }),
+		...(a.binding?.slot !== undefined && { slot: a.binding.slot }),
+	}
+	return {
+		kind: a.kind,
+		key: a.key,
+		human: a.human,
+		...(a.binding !== undefined && { binding: a.binding }),
+		...(a.extends !== undefined && { extends: a.extends }),
+		effect: a.effect,
+		prose: ctx.ruleSet.prose,
+		clause: licenceKey(probe),
+	}
+}
+
+/** Every participant and referee, de-duplicated, with roles, seat and heard-from. */
+function liftRoster(ctx: LiftContext): readonly LiftMember[] {
+	const everyone = [...new Set([...ctx.participants, ...(ctx.referees ?? [])])]
+	return everyone.map((m) => {
+		const roles: ('payer' | 'payee' | 'participant' | 'referee')[] = []
+		if (m === ctx.payer) {
+			roles.push('payer')
+		}
+		if (m === ctx.payee) {
+			roles.push('payee')
+		}
+		if (ctx.participants.includes(m)) {
+			roles.push('participant')
+		}
+		if (ctx.referees?.includes(m)) {
+			roles.push('referee')
+		}
+		const seat = seatOf(ctx, m)
+		return {
+			member: m,
+			roles,
+			...(seat !== undefined && { seat }),
+			heardFrom: ctx.facts.some((f) => f.signer === m),
+		}
+	})
+}
+
+/* ── the read-out ─────────────────────────────────────────────────────────────────────── */
+
+/**
+ * The full status of one lift as one member sees it: phase, outcome, alarms, the member's own
+ * tallies, ship state, available actions, and the lift-wide roster with its silence scan. Pure:
+ * a function of the context and the member key alone. A `member` that is neither a participant nor
+ * a referee gets a clean status (empty `tallies`/`actions`, `ship: 'n/a'`) — never a throw.
+ */
+export function liftStatus(ctx: LiftContext, member: string): LiftStatus {
+	const detail = liftOutcomeDetail(ctx)
+	const roster = liftRoster(ctx)
+	return {
+		phase: liftPhase(ctx),
+		outcome: detail.outcome,
+		tie: detail.tie,
+		alarms: alarms(ctx),
+		tallies: memberTallies(ctx, member),
+		ship: shipState(ctx, member),
+		canFinish: canFinishByItself(ctx),
+		actions: affordances(ctx, member).map((a) => toLiftAction(ctx, a)),
+		roster,
+		silent: roster.filter((r) => !r.heardFrom).map((r) => r.member),
+	}
+}
+
+/* ── the attention signal ─────────────────────────────────────────────────────────────── */
+
+/** Why a lift is on (or near) a member's attention list — see {@link AttentionState}. */
+export type AttentionReason = 'human-step' | 'alarm' | 'stalled'
+
+/**
+ * Whether one lift needs this member's attention, and why. `needsAttention` is true when a human
+ * step waits on THIS member or an alarm touches the lift; `'stalled'` (the lift needs a person, but
+ * someone ELSE) is informational and never sets `needsAttention` by itself.
+ */
+export interface AttentionState {
+	/** A human step is waiting on THIS member, or an alarm touches the lift. */
+	needsAttention: boolean
+	/**
+	 * - `'human-step'` — this member has a `human: true` affordance
+	 * - `'alarm'`      — `alarms(ctx)` is non-empty
+	 * - `'stalled'`    — `!canFinishByItself(ctx)` AND outcome null AND this member has NO human
+	 *   affordance (the lift needs a person, but someone ELSE — informational)
+	 */
+	reasons: readonly AttentionReason[]
+	/** The lift's phase is `'settled'`. */
+	settled: boolean
+	/** `liftOutcome(ctx)`. */
+	outcome: string | null
+}
+
+/**
+ * The attention read-out for one member — a pure reading of the current frontier, idempotent: it
+ * reports a waiting human step whenever one is present (the once-only-offer discipline is the
+ * settlement node's, not this read-out's).
+ */
+export function attentionState(ctx: LiftContext, member: string): AttentionState {
+	const outcome = liftOutcome(ctx)
+	const humanStep = affordances(ctx, member).some((a) => a.human)
+	const alarmed = alarms(ctx).length > 0
+	const reasons: AttentionReason[] = []
+	if (humanStep) {
+		reasons.push('human-step')
+	}
+	if (alarmed) {
+		reasons.push('alarm')
+	}
+	if (!humanStep && outcome === null && !canFinishByItself(ctx)) {
+		reasons.push('stalled')
+	}
+	return {
+		needsAttention: humanStep || alarmed,
+		reasons,
+		settled: liftPhase(ctx) === 'settled',
+		outcome,
+	}
+}
+
+/** A transition between two attention readings — what a notifier delivers. */
+export type AttentionEvent = 'needs-attention' | 'cleared' | 'settled'
+
+/**
+ * The transitions between two readings (e.g. before/after a fact merge), for a notifier to deliver.
+ * `'needs-attention'` on a false→true `needsAttention` edge, `'cleared'` on a true→false edge,
+ * `'settled'` on a false→true `settled` edge. A settling that also clears emits both, `'settled'`
+ * last; no event when nothing changed.
+ */
+export function attentionEvents(before: AttentionState, after: AttentionState): readonly AttentionEvent[] {
+	const events: AttentionEvent[] = []
+	if (!before.needsAttention && after.needsAttention) {
+		events.push('needs-attention')
+	}
+	if (before.needsAttention && !after.needsAttention) {
+		events.push('cleared')
+	}
+	if (!before.settled && after.settled) {
+		events.push('settled')
+	}
+	return events
+}
+
+/* ── actions → facts ──────────────────────────────────────────────────────────────────── */
+
+/**
+ * The {@link SignedFact} a chosen action produces, ready for the host's `FactSigner`
+ * (`signer.sign(liftRef, toSignedFact(action, me), action.key)`). Pure — no signing happens here;
+ * a high-key action still builds its fact (`key: 'high'`) and the host's signer returns `undefined`
+ * cleanly when it holds no such key. Takes a projected {@link LiftAction} or a raw {@link Signable}
+ * — the binding and `extends` fields come straight from the action; `signer` is the member signing.
+ */
+export function toSignedFact(action: LiftAction | Signable, signer: string): SignedFact {
+	const binding = action.binding
+	return {
+		kind: action.kind,
+		signer,
+		key: action.key,
+		...(binding?.tally !== undefined && { tally: binding.tally }),
+		...(binding?.arc !== undefined && { arc: [...binding.arc] }),
+		...(binding?.slot !== undefined && { slot: binding.slot }),
+		...(action.extends !== undefined && { extends: action.extends }),
+	}
+}

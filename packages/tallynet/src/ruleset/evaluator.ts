@@ -248,9 +248,10 @@ function tallyAt(ctx: LiftContext, position: number): TallyRef | undefined {
 /**
  * A member's hops from the payee: `seat(payee) = 0`, the receiver of tally `p` sits at `p`, its
  * giver at `p + 1` (consistent: the giver of `p` is the receiver of `p + 1` when both exist).
- * A referee or off-route member has no seat.
+ * A referee or off-route member has no seat. Exported for the status read-out (`status.ts`), which
+ * reports the same seat convention the `seat`/`anchor` ops evaluate by — never re-derive it.
  */
-function seatOf(ctx: LiftContext, m: string): number | undefined {
+export function seatOf(ctx: LiftContext, m: string): number | undefined {
 	if (m === ctx.payee) {
 		return 0
 	}
@@ -1338,8 +1339,13 @@ function effectOf(then: string, ctx: LiftContext): EffectiveValue {
 
 /* ── read-outs: licence validity ──────────────────────────────────────────────────────── */
 
-/** The licence key a fact looks up: its kind suffixed by its binding shape. */
-function licenceKey(fact: SignedFact): string {
+/**
+ * The licence key a fact looks up: its kind suffixed by its binding shape — `release(e)` for a
+ * tally-bound fact, `secede(arc)` for an arc-bound one, `link(i)` for a slot-bound one, the bare
+ * kind otherwise. Exported for the status read-out (`status.ts`), whose `clause` anchor is exactly
+ * this key — never re-implement the suffix logic.
+ */
+export function licenceKey(fact: SignedFact): string {
 	if (fact.tally !== undefined) {
 		return `${fact.kind}(e)`
 	}
