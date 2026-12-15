@@ -58,8 +58,13 @@ export function factId(f: SignedFact): string {
 	return JSON.stringify([f.kind, f.signer, f.tally ?? null, f.arc ?? null, f.slot ?? null, f.extends ?? null])
 }
 
-/** Every field in a fixed order — the total order merging sorts and tie-breaks by. */
-function canonicalFactJson(f: SignedFact): string {
+/**
+ * Every field in a fixed order — the total order merging sorts and tie-breaks by. Exported so the
+ * settlement node's `ProofFact` merge (`../settlement/store.js` `mergeProofFacts`) orders and
+ * tie-breaks by the SAME serialisation and provably agrees with {@link mergeFacts} on the
+ * `SignedFact` projection — one source of truth for the canonical fact order.
+ */
+export function canonicalFactJson(f: SignedFact): string {
 	return JSON.stringify([f.kind, f.signer, f.key, f.tally ?? null, f.arc ?? null, f.slot ?? null, f.extends ?? null, f.names ?? null])
 }
 

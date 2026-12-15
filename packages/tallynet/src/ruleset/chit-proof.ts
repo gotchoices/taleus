@@ -103,8 +103,12 @@ export interface AuthenticResult {
  * {@link consensusFace} non-null) reuses the record preimage the vote itself signs; every other kind is
  * signed over {@link chitFactDigest}. `LiftRef` is exactly the field set each digest reads, so it passes
  * straight through.
+ *
+ * Exported as the ONE preimage selector: a `FactSigner` implementation (`../settlement/node.js`) signs
+ * the bytes this returns, and the authenticity check verifies over the same bytes — never fork this
+ * branch, or sign and verify could disagree on what a fact's signature covers.
  */
-function proofFactPreimage(liftRef: LiftRef, fact: SignedFact): Uint8Array {
+export function proofFactPreimage(liftRef: LiftRef, fact: SignedFact): Uint8Array {
 	const face = consensusFace(fact.kind)
 	return face !== null ? recordDigest(face, liftRef) : chitFactDigest(liftRef, fact)
 }

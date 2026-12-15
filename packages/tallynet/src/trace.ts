@@ -80,6 +80,15 @@ export type TraceEvent =
 	| (TraceBase & { type: 'deadline-reached';      transactionCode: string; acted: boolean })
 	| (TraceBase & { type: 'recovery-tick';         transactionCode: string; attempt: number; changed: boolean })
 	| (TraceBase & { type: 'recovery-abandoned';    transactionCode: string })
+	// The settlement node's fact-delivery events (`settlement/node.ts`) — the FactDelivery analogues of
+	// the record-* events above. Same disclosure invariant: counts are the emitting node's own,
+	// `to`/`from` are member addresses, and a rejection reason names only the fault code the node's own
+	// verification produced.
+	| (TraceBase & { type: 'facts-received';        transactionCode: string; from?: string; factCount: number })
+	| (TraceBase & { type: 'facts-pushed';          transactionCode: string; to: string; factCount: number; ok: boolean })
+	| (TraceBase & { type: 'facts-pulled';          transactionCode: string; from: string; ok: boolean })
+	| (TraceBase & { type: 'fact-rejected';         transactionCode: string; reason: string; signer?: string })
+	| (TraceBase & { type: 'driver-missing';        transactionCode: string; ruleSet: string })
 
 /** A trace sink receives every event. Default is a no-op. A throwing sink must never break the engine. */
 export type TraceSink = (event: TraceEvent) => void

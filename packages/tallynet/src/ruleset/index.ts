@@ -41,11 +41,12 @@ export {
 export { validateValues, signedParameterValues, type ParameterValues, type Violation } from './values.js'
 export { shortName, shortNameOf, matchShortName, type ShortNameMatch } from './short-name.js'
 export { rational, ratCompare, ratAdd, ratSub, ratMul, ratDiv, ratCeil, isInteger, type Rational } from './rational.js'
-export { factId, mergeFacts, type FactSet, type KeyClass, type SignedFact } from './facts.js'
+export { factId, mergeFacts, canonicalFactJson, type FactSet, type KeyClass, type SignedFact } from './facts.js'
 export {
 	chitProofAuthentic,
 	chitProofSufficient,
 	chitVerdict,
+	proofFactPreimage,
 	type LiftRef,
 	type ProofFact,
 	type ChitProof,
