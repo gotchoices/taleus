@@ -22,8 +22,15 @@
  * set to `undefined`, when it equals `fact.signer`.
  */
 
+import type { Verifier } from '../crypto.js'
+import { consensusFace } from '../consensus/types.js'
 import type { TrxRecord } from '../consensus/types.js'
-import type { SignedFact } from './facts.js'
+import { chitFactDigest, recordDigest } from '../consensus/digest.js'
+import { verifyPreimage } from '../consensus/signature.js'
+import { mergeFacts } from './facts.js'
+import type { FactSet, KeyClass, SignedFact } from './facts.js'
+import { licenceValid } from './evaluator.js'
+import type { LiftContext } from './evaluator.js'
 
 /**
  * The immutable lift core a chit proof's preimages bind to — a superset of what each preimage family
@@ -69,4 +76,217 @@ export interface ProofFact {
 export interface ChitProof {
 	chit: ProofFact
 	proof: readonly ProofFact[]
+}
+
+/* ── the authentic read-out: signatures + lift binding ────────────────────────────────── */
+
+/**
+ * The verdict of {@link chitProofAuthentic}: whether every fact in the bundle is really signed by the key
+ * its signer resolves to, over a preimage bound to THIS lift.
+ *
+ * - `authentic` — true iff the chit and every proof fact passed.
+ * - `reason` — a structured, greppable fault code on the first failing fact (`'forged:<kind> by <signer>'`,
+ *   `'high-key-unresolved:<signer>'`, `'key-unresolved:<signer>'`, `'key-mismatch:<signer>'`). Absent when
+ *   authentic.
+ * - `signer` — the member whose fact failed: the attributable fault, always set on a not-authentic result
+ *   (so the combined {@link chitVerdict} always has a signer to blame). Absent when authentic.
+ */
+export interface AuthenticResult {
+	authentic: boolean
+	reason?: string
+	signer?: string
+}
+
+/**
+ * Select the preimage one fact's signature is checked over — the authentic layer's single branch
+ * (`docs/lift-rules.md` § Validity). A consensus-face fact (`promise`/`refuse`/`vote.commit`/`vote.void`,
+ * {@link consensusFace} non-null) reuses the record preimage the vote itself signs; every other kind is
+ * signed over {@link chitFactDigest}. `LiftRef` is exactly the field set each digest reads, so it passes
+ * straight through.
+ */
+function proofFactPreimage(liftRef: LiftRef, fact: SignedFact): Uint8Array {
+	const face = consensusFace(fact.kind)
+	return face !== null ? recordDigest(face, liftRef) : chitFactDigest(liftRef, fact)
+}
+
+/** Check one {@link ProofFact}: key resolves, claimed key matches, signature verifies. Never throws. */
+async function checkProofFact(
+	verifier: Verifier,
+	liftRef: LiftRef,
+	pf: ProofFact,
+	resolveKey: (member: string, keyClass: KeyClass) => string | undefined,
+): Promise<AuthenticResult> {
+	const { fact, sig, signerKey } = pf
+	const key = resolveKey(fact.signer, fact.key)
+	if (key === undefined) {
+		// No key for this (signer, class): a high fact whose signer never named a high key is the
+		// engine's incomplete promise→high binding (see chitProofAuthentic); a routine one is unknown.
+		const code = fact.key === 'high' ? 'high-key-unresolved' : 'key-unresolved'
+		return { authentic: false, reason: `${code}:${fact.signer}`, signer: fact.signer }
+	}
+	if (signerKey !== undefined && signerKey !== key) {
+		// The bundle claims a key that is not the one the member resolves to for this class.
+		return { authentic: false, reason: `key-mismatch:${fact.signer}`, signer: fact.signer }
+	}
+	const ok = await verifyPreimage(verifier, key, proofFactPreimage(liftRef, fact), sig)
+	if (!ok) {
+		return { authentic: false, reason: `forged:${fact.kind} by ${fact.signer}`, signer: fact.signer }
+	}
+	return { authentic: true }
+}
+
+/**
+ * The **authentic** read-out (`docs/lift-rules.md` § Validity): is every fact in `bundle` really signed by
+ * the key its signer resolves to, over a preimage bound to THIS lift (`liftRef`)? This is the first of the
+ * two independent gates a chit must pass; the other is {@link chitProofSufficient}. **Pure and never
+ * throwing** — a non-canonical base64url key or signature is a failed check with a reason, never an
+ * exception.
+ *
+ * For the chit first, then each proof fact in order, it: picks the preimage ({@link proofFactPreimage}),
+ * resolves the signer's key for the fact's key class, rejects a `signerKey` that disagrees with it, and
+ * verifies the signature over the preimage. The first failing fact sets `reason`/`signer` and
+ * short-circuits; all passing yields `{ authentic: true }`.
+ *
+ * **`resolveKey` is the clean seam between this generic check and the engine.** It maps a member + key
+ * class to the base64url public key the signature must verify against. For a routine fact that is the
+ * member's node (topology) key; for a **high** fact it must be the key the signer's *promise named* — a
+ * promise carrying a high key is not yet in the promise (`P`) face and is the engine's to build
+ * (`docs/integration.md` § What the engine must build). Tests pass high keys directly; this read-out does
+ * not invent the promise→high binding, so a high signer with no resolvable high key is `high-key-unresolved`,
+ * never a guess.
+ */
+export async function chitProofAuthentic(
+	verifier: Verifier,
+	liftRef: LiftRef,
+	bundle: ChitProof,
+	resolveKey: (member: string, keyClass: KeyClass) => string | undefined,
+): Promise<AuthenticResult> {
+	// NOTE: verifies facts sequentially and short-circuits on the first failure — deliberate, so the
+	// reason/signer name the FIRST faulty fact (the attributable fault). Fine at lift scale (a bundle
+	// carries tens of facts, not thousands); if a design ever carries very large proofs, verify in
+	// parallel but preserve first-fault attribution (sort results by bundle order before picking).
+	for (const pf of [bundle.chit, ...bundle.proof]) {
+		const result = await checkProofFact(verifier, liftRef, pf, resolveKey)
+		if (!result.authentic) {
+			return result
+		}
+	}
+	return { authentic: true }
+}
+
+/* ── the sufficient read-out: the proof meets the licence ─────────────────────────────── */
+
+/**
+ * A {@link LiftContext} without its `facts` — the immutable lift context {@link chitProofSufficient} and
+ * {@link chitVerdict} take, into which the caller's proof (and any tally-held facts) are merged as the fact
+ * set the licence's `requires` is evaluated over.
+ */
+export type ChitLiftContext = Omit<LiftContext, 'facts'>
+
+/**
+ * The **sufficiency** read-out (`docs/rule-language.md` §§ 5, 8): do the presented facts satisfy the
+ * chit's own licence `requires`, over the rule set and route in `ctx`? The second of the two independent
+ * gates — it reasons over facts whose *signatures* {@link chitProofAuthentic} is the one to check, so here
+ * only the facts matter, never the sigs.
+ *
+ * It evaluates `licenceValid` for `chit` over `facts = mergeFacts(proof, tallyFacts ?? [])` — the signed
+ * facts the chit presents as its proof, unioned with any facts the tally already holds. `chit` is the fact
+ * being checked and need NOT be a member of that set (the evaluator binds `e`/`self`/… from `chit` itself).
+ *
+ * **Pure and never throwing**: the evaluator throws only on a genuinely malformed expression (wrong arity,
+ * a non-boolean `and` operand, a `decided` cycle); sufficiency degrades every such case to `false`, so a
+ * malformed chit, a proof fact bound to an unknown tally, or a missing parameter value is an insufficient
+ * proof, never an exception. The key-class demand is the evaluator's own (`singleLicenceValid` rejects a
+ * routine-signed fact under a `key: high` licence), so authenticity and sufficiency stay independent gates.
+ */
+export function chitProofSufficient(
+	ctx: ChitLiftContext,
+	chit: SignedFact,
+	proof: FactSet,
+	tallyFacts?: FactSet,
+): boolean {
+	try {
+		const facts = mergeFacts(proof, tallyFacts ?? [])
+		return licenceValid({ ...ctx, facts }, chit)
+	} catch {
+		return false
+	}
+}
+
+/* ── the combined verdict: for the alarm / dispute file ───────────────────────────────── */
+
+/** Why a {@link ChitVerdict} landed where it did — a tagged union over the two gates. */
+export type ChitReason =
+	| { code: 'valid' }
+	| { code: 'not-authentic'; detail: string; signer: string }
+	| { code: 'insufficient'; detail: string; signer: string }
+
+/**
+ * The combined authentic-then-sufficient verdict on a chit proof — the record an app shows a person and the
+ * entry a dispute file keeps. **It moves no value** (`docs/lift-rules.md` § Validity: "a failure is an alarm
+ * with attributable evidence; nothing flips a value").
+ *
+ * - `ok` — authentic AND sufficient.
+ * - `authentic` / `sufficient` — the two gates' outcomes; `sufficient` is `null` when it was not evaluated
+ *   (the chit was not authentic, so the verdict short-circuited).
+ * - `reason` — the tagged {@link ChitReason}.
+ * - `signer` — the faulty fact's signer when not authentic; otherwise (insufficient or valid) the chit's
+ *   own signer. Always present, so a caller always has a member to attribute the verdict to.
+ *
+ * A caller turns an `ok: false` verdict into the engine's existing {@link Alarm} shape (`evaluator.ts`):
+ * `{ kind: 'double-signer' | 'two-agreed', signers: [verdict.signer], detail: verdict.reason.detail }` is
+ * the shape — this read-out does not duplicate `alarms()`, it supplies the attributable signer + detail an
+ * alarm/dispute-file entry is built from.
+ */
+export interface ChitVerdict {
+	ok: boolean
+	authentic: boolean
+	sufficient: boolean | null
+	reason: ChitReason
+	signer: string
+}
+
+/**
+ * Run both gates and combine them (`docs/lift-rules.md` § Validity). Authenticity first; if it fails, the
+ * verdict short-circuits with `sufficient: null` and the faulty fact's signer. Otherwise sufficiency is
+ * evaluated over `bundle.proof.map(pf => pf.fact)` (the proof facts, authenticity already established) plus
+ * any `tallyFacts`; an unmet `requires` yields `insufficient` attributed to the chit's signer. Both passing
+ * yields `{ ok: true, reason: { code: 'valid' } }`. **Pure and never throwing** — both gates are.
+ */
+export async function chitVerdict(
+	verifier: Verifier,
+	liftRef: LiftRef,
+	ctx: ChitLiftContext,
+	bundle: ChitProof,
+	resolveKey: (member: string, keyClass: KeyClass) => string | undefined,
+	tallyFacts?: FactSet,
+): Promise<ChitVerdict> {
+	const auth = await chitProofAuthentic(verifier, liftRef, bundle, resolveKey)
+	if (!auth.authentic) {
+		return {
+			ok: false,
+			authentic: false,
+			sufficient: null,
+			reason: { code: 'not-authentic', detail: auth.reason!, signer: auth.signer! },
+			signer: auth.signer!,
+		}
+	}
+	const proof = bundle.proof.map((pf) => pf.fact)
+	const sufficient = chitProofSufficient(ctx, bundle.chit.fact, proof, tallyFacts)
+	if (!sufficient) {
+		return {
+			ok: false,
+			authentic: true,
+			sufficient: false,
+			reason: { code: 'insufficient', detail: 'requires not met', signer: bundle.chit.fact.signer },
+			signer: bundle.chit.fact.signer,
+		}
+	}
+	return {
+		ok: true,
+		authentic: true,
+		sufficient: true,
+		reason: { code: 'valid' },
+		signer: bundle.chit.fact.signer,
+	}
 }

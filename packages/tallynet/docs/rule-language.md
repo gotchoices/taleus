@@ -462,6 +462,20 @@ Licence validity above is the **sufficiency** half (do the facts satisfy `requir
 is authentic — signed by the key it names, bound to this lift — which is a separate, generic check over the
 signed-fact preimage; see § 8 *The authentic layer*.
 
+The engine and the schema share **two independent gates** over a chit proof, both pure and never-throwing
+read-outs in `src/ruleset/chit-proof.ts`:
+
+- **authentic** — `chitProofAuthentic`: every signed fact in the bundle really carries its signer's key
+  over a preimage bound to this lift (§ 8 *The authentic layer*). A forged signature or a proof lifted from
+  another lift fails here, with the faulty fact's signer named.
+- **sufficient** — `chitProofSufficient`: the presented facts satisfy the chit's own licence `requires`
+  (this section's *Licence validity*). The key-class demand (`key: high`) is part of this gate, so a
+  routine-signed fact under a high licence is *authentic but insufficient* — the two gates are independent.
+- **combined** — `chitVerdict`: authentic first, then sufficient, giving one `ok` verdict plus the
+  attributable signer. It moves no value; an `ok: false` verdict is what an app shows a person and what the
+  dispute file records (a caller shapes it into an `Alarm`, § Conflicts and alarms; this read-out never
+  duplicates `alarms()`).
+
 **Guarantees proved once for the language** (`lift-rules.md` § Guarantees): **convergence** (values are a
 function of the fact set and the rank always picks one winner, so nodes holding the same facts compute the same
 values); **finality is computable** (from the licences and rank, an evaluator can tell whether any outranking
@@ -701,6 +715,13 @@ by the key it names, bound to this lift?* Sufficiency reasons over facts it trus
 them trustworthy. Authenticity is schema-checkable with only the platform's generic `digest(...)` and
 `verify(...)` — no rule-language evaluation — because every signed fact is made and checked over one of two
 flat, framed preimages, and the schema can rebuild either from the chit row's columns.
+
+The in-memory engine runs this exact check as `chitProofAuthentic` (`src/ruleset/chit-proof.ts`): for the
+chit and each proof fact it picks the preimage by `consensusFace(kind)`, resolves the signer's key for the
+fact's key class (the `resolveKey` seam — see `docs/integration.md` § What the engine must build), and
+verifies the signature over the preimage, never throwing on a non-canonical base64url key or signature. The
+schema transcribes the same preimage families (this section) and must reach the same yes/no; the two are the
+authentic gate on either side of the database.
 
 **Which preimage a fact uses is a pure function of its kind.** The mapping is `consensusFace(kind)`
 (`src/consensus/types.ts`):

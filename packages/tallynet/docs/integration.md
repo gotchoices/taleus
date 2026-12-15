@@ -109,8 +109,44 @@ preimages. TallyNet defines the shapes only — it builds no transport here.
 
 ## § What the engine must build
 
-*(Stub — filled by `tallynet-chit-proof-readouts`; the file is finished by 13.87.)*
+TallyNet ships the three pure, never-throwing read-outs over this data model (`src/ruleset/chit-proof.ts`,
+re-exported from the package root). The engine and the schema **re-check every incoming chit with them** and
+raise an alarm + dispute-file entry on an `ok: false` verdict; neither read-out moves a tally value.
 
-The read-outs over this data model: verifying each `ProofFact.sig` against the right preimage and signing key,
-checking the signing key against the claimed signer and key class, and reporting a chit's **authentic** verdict
-to the engine (distinct from the evaluator's **sufficiency** verdict).
+- **`chitProofAuthentic(verifier, liftRef, bundle, resolveKey)`** — the authentic gate. For the chit and
+  each proof fact it selects the preimage by `consensusFace(kind)` (a consensus face → `recordDigest`, else
+  `chitFactDigest`), resolves the signer's key, rejects a `signerKey` that disagrees with it, and verifies
+  the signature. The first failing fact short-circuits with a greppable `reason`
+  (`forged:<kind> by <signer>`, `high-key-unresolved:<signer>`, `key-unresolved:<signer>`,
+  `key-mismatch:<signer>`) and the attributable `signer`.
+- **`chitProofSufficient(ctx, chit, proof, tallyFacts?)`** — the sufficiency gate: `licenceValid` for the
+  chit over `proof ∪ tallyFacts`. The key-class demand (`key: high`) lives inside the evaluator, so this gate
+  is fully independent of authenticity.
+- **`chitVerdict(verifier, liftRef, ctx, bundle, resolveKey, tallyFacts?)`** — authentic then sufficient,
+  combined into one `{ ok, authentic, sufficient, reason, signer }`. `sufficient` is `null` when the chit was
+  not authentic (the verdict short-circuited). This is the record an app shows a person; a caller turns an
+  `ok: false` into the engine's existing `Alarm` shape (`src/ruleset/evaluator.ts`) — the read-outs do not
+  duplicate `alarms()`.
+
+### `resolveKey` — the key the engine must supply
+
+`chitProofAuthentic` takes `resolveKey(member, keyClass) → base64url key | undefined`, the one seam between
+this generic check and the engine's knowledge of the lift:
+
+- **routine** facts resolve to the member's node (topology) key — the key at that member's topology
+  `address`.
+- **high** facts resolve to the key the signer's **promise named**. A promise carrying a high key is **not
+  yet in the promise (`P`) face** and is the engine's to build (do not change the promise shape to add it).
+  Until a high key is resolvable, a high-keyed chit reads `high-key-unresolved` — never a guess.
+
+Returning `undefined` is a clean "no such key": the fact is not authentic, attributed to its signer.
+
+### What the schema transcribes
+
+The tally-strand schema (`packages/taleus-core/schema/`) re-checks both gates at chit-append time so a partner
+**cannot append a chit the engine would reject**:
+
+- the **authentic** check — the two preimage families above (§ Chit proof encoding), rebuilt from the chit
+  row's columns with the platform's generic `digest(...)`/`verify(...)`;
+- the **sufficiency** subset — the licence `by` + key class + `requires` operator subset
+  (`docs/rule-language.md` § 8), evaluated over the chit's carried proof.

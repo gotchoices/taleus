@@ -8,7 +8,7 @@ Lift protocol library for Taleus: route discovery across the tally graph and ato
 - [docs/chipnet-review.md](docs/chipnet-review.md): the upstream ChipNet (and ChipCrypt, ChipCryptBase, ChipCode) assessment: architecture, data model, verified defects, unbuilt features.
 - [docs/lift-rules.md](docs/lift-rules.md): the lift rule-set language — the design rationale, examples and analysed designs.
 - [docs/rule-language.md](docs/rule-language.md): the normative reference for that language (`tallynet.rules/0`, draft): every document key, term, condition, licence field and rank form, with its types and DAG-CBOR encoding.
-- [docs/integration.md](docs/integration.md): the consumer hand-off for lift integration — the byte conventions `taleus-core` transcribes, starting with the chit-proof data model and the authentic-layer signed-fact preimage.
+- [docs/integration.md](docs/integration.md): the consumer hand-off for lift integration — the byte conventions `taleus-core` transcribes, the chit-proof data model and the authentic-layer signed-fact preimage, and the three chit-proof read-outs the engine and schema re-check each chit with (`chitProofAuthentic` / `chitProofSufficient` / `chitVerdict`, exported from `src/ruleset/chit-proof.ts`).
 
 ## Work queue (tess)
 

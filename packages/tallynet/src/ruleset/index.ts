@@ -42,7 +42,18 @@ export { validateValues, signedParameterValues, type ParameterValues, type Viola
 export { shortName, shortNameOf, matchShortName, type ShortNameMatch } from './short-name.js'
 export { rational, ratCompare, ratAdd, ratSub, ratMul, ratDiv, ratCeil, isInteger, type Rational } from './rational.js'
 export { factId, mergeFacts, type FactSet, type KeyClass, type SignedFact } from './facts.js'
-export type { LiftRef, ProofFact, ChitProof } from './chit-proof.js'
+export {
+	chitProofAuthentic,
+	chitProofSufficient,
+	chitVerdict,
+	type LiftRef,
+	type ProofFact,
+	type ChitProof,
+	type AuthenticResult,
+	type ChitLiftContext,
+	type ChitReason,
+	type ChitVerdict,
+} from './chit-proof.js'
 export {
 	liftOutcome,
 	liftOutcomeDetail,
