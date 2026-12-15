@@ -25,10 +25,11 @@ import { SettlementNode } from './node.js'
  * clock (`buildNet` and its `NodeSpec`/`NetNode`/`Net` types).
  *
  * Named `test-harness.ts` (matching the package convention, e.g. `taleus-core/src/lift/test-harness.ts`)
- * so `tsconfig.build.json`'s `src/**/test-*.ts` exclude keeps it out of the shipped `dist/` build. It
+ * so the `test-*.ts` basename (matched by `tsconfig.build.json`'s exclude) keeps it out of the shipped `dist/` build. It
  * is scanned by `containment.test.ts` (a non-`.test.ts` source under `src/settlement`) and so imports
  * nothing from the legacy consensus settlement path (`consensus/engine.js` / the disallowed
- * `consensus/participant.js` exports), and never uses `getRecordState` or `new TrxParticipant`.
+ * `consensus/participant.js` exports), and never references the legacy voter-majority classifier or
+ * constructs a legacy consensus participant (the two code shapes that guard forbids).
  *
  * Everything below is a superset union of the copies across the five settlement suites, so that for the
  * common case (routine-keyed facts, no `dependsOn`, no high key) the objects it produces are

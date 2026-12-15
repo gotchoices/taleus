@@ -1,17 +1,15 @@
-import { ed25519 } from '@noble/curves/ed25519.js'
 import { base64urlToBytes, bytesToBase64url } from '../base64url.js'
-import type { Signer, Verifier } from '../crypto.js'
+import type { Signer } from '../crypto.js'
 import { realClock, type Clock } from '../clock.js'
 import { VirtualClock } from '../testing/clock.js'
 import { generate } from '../session-code.js'
 import type { TraceEvent } from '../trace.js'
-import { DEFAULT_CONSENSUS_METHOD, type MemberType } from '../discovery/types.js'
 import { signRecord, verifySignature } from '../consensus/signature.js'
-import type { TrxLink, TrxRecord } from '../consensus/types.js'
+import type { TrxRecord } from '../consensus/types.js'
 import type { TrxParticipantResource } from '../consensus/resource.js'
 import { chitProofAuthentic, proofFactPreimage, type LiftRef, type ProofFact } from '../ruleset/chit-proof.js'
 import type { KeyClass, SignedFact } from '../ruleset/facts.js'
-import { localLiftL0RuleSet, payeeDecidesRuleSet } from '../ruleset/catalog.js'
+import { localLiftL0RuleSet } from '../ruleset/catalog.js'
 import { cidOf } from '../ruleset/encode.js'
 import { catalogResolver } from '../ruleset/resolver.js'
 import { liftOutcome, tallyValue } from '../ruleset/evaluator.js'
@@ -20,6 +18,7 @@ import type { Driver } from './driver.js'
 import { MapDriverRegistry } from './registry.js'
 import { MemorySettlementStore, mergeProofFacts } from './store.js'
 import { SettlementNode, type FactSigner, type FetchFactsFunc } from './node.js'
+import { verifier, keyring, type Ring, liftRefFor, signFact, pdCid } from './test-harness.js'
 
 /**
  * The settlement node's structural half, end to end over REAL ed25519 signatures: ingest verifies,
@@ -32,102 +31,9 @@ import { SettlementNode, type FactSigner, type FetchFactsFunc } from './node.js'
  * recovery smoke that pulls a settled peer.
  */
 
-/* ── fixtures: verifier, keyring, lift builder (the chit-proof test's patterns, plus links) ── */
-
-const verifier: Verifier = {
-	verify: (publicKey, digest, signature) => {
-		try {
-			return ed25519.verify(signature, digest, publicKey)
-		} catch {
-			return false
-		}
-	},
-}
-
-function makeSigner(): Signer {
-	const { secretKey, publicKey } = ed25519.keygen()
-	return { publicKey, sign: (digest) => ed25519.sign(digest, secretKey) }
-}
-
-/** Mints real ed25519 pairs per member label; member identifiers in the topology ARE the routine keys. */
-interface Ring {
-	key: (label: string) => string
-	high: (label: string) => string
-	signerFor: (label: string, keyClass: KeyClass) => Signer
-}
-
-function keyring(members: { id: string; high?: boolean }[]): Ring {
-	const reg = new Map<string, { routine: Signer; high?: Signer }>()
-	for (const m of members) {
-		reg.set(m.id, { routine: makeSigner(), high: m.high ? makeSigner() : undefined })
-	}
-	const signerFor = (label: string, keyClass: KeyClass): Signer => {
-		const entry = reg.get(label)
-		const signer = entry ? (keyClass === 'high' ? entry.high : entry.routine) : undefined
-		if (!signer) {
-			throw new Error(`fixture: no ${keyClass} key for ${label}`)
-		}
-		return signer
-	}
-	return {
-		key: (label) => bytesToBase64url(signerFor(label, 'routine').publicKey),
-		high: (label) => bytesToBase64url(signerFor(label, 'high').publicKey),
-		signerFor,
-	}
-}
-
-interface MemberSpec {
-	id: string
-	/** Default `['P']`; a referee is `['V']` alone. */
-	types?: MemberType[]
-	/** Labels of members this member nominates (referees). */
-	dependsOn?: string[]
-}
-
-/** One directed link, by member label: `nonce: from → to`. */
-interface LinkSpec {
-	nonce: string
-	from: string
-	to: string
-}
-
-const pdCid = cidOf(payeeDecidesRuleSet)
-
-/** A self-consistent LiftRef with a REAL linked topology (the chit-proof fixture had `links: {}`). */
-function liftRefFor(ring: Ring, members: MemberSpec[], links: LinkSpec[], overrides: Partial<LiftRef> = {}): LiftRef {
-	const linkMap: Record<string, TrxLink<unknown>> = {}
-	for (const link of links) {
-		linkMap[link.nonce] = { source: ring.key(link.from), target: ring.key(link.to), intents: {} }
-	}
-	return {
-		transactionCode: 'tx-1',
-		sessionCode: 'sc-1',
-		topology: {
-			members: members.map((m) => ({
-				types: m.types ?? ['P'],
-				address: { key: ring.key(m.id) },
-				...(m.dependsOn ? { dependsOn: m.dependsOn.map((d) => ({ key: ring.key(d) })) } : {}),
-			})),
-			links: linkMap,
-		},
-		method: DEFAULT_CONSENSUS_METHOD,
-		ruleSet: pdCid,
-		ruleSetValues: {},
-		linksRoot: '',
-		...overrides,
-	}
-}
-
-/** Sign one fact over the real preimage (`proofFactPreimage` — the ONE selector sign and verify share). */
-async function signFact(ring: Ring, liftRef: LiftRef, label: string, fact: Omit<SignedFact, 'signer'>): Promise<ProofFact> {
-	const full: SignedFact = { ...fact, signer: ring.key(label) }
-	const sig = bytesToBase64url(await ring.signerFor(label, full.key).sign(proofFactPreimage(liftRef, full)))
-	const pf: ProofFact = { fact: full, sig }
-	if (full.key === 'high') {
-		pf.signerKey = ring.high(label)
-	}
-	return pf
-}
+/* ── fixtures: `verifier`, `keyring`/`Ring`, `liftRefFor`, `signFact` and `pdCid` now come from
+   `./test-harness.js`; `forge`, `nullSigner`, `ringSigner`, `trivialDriver` and the single-node
+   `makeNode` harness below stay per-file (node.test's own structural rig) ── */
 
 /** Flip the low bit of the first signature byte, keeping length so verify fails rather than throws. */
 function forge(pf: ProofFact): ProofFact {

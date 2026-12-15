@@ -1,25 +1,27 @@
-import { ed25519 } from '@noble/curves/ed25519.js'
-import { bytesToBase64url } from '../base64url.js'
-import type { Signer, Verifier } from '../crypto.js'
-import { VirtualClock } from '../testing/clock.js'
-import { generate } from '../session-code.js'
-import type { TraceEvent } from '../trace.js'
-import { DEFAULT_CONSENSUS_METHOD, type MemberType } from '../discovery/types.js'
-import type { TrxLink } from '../consensus/types.js'
-import type { TrxParticipantResource } from '../consensus/resource.js'
-import { proofFactPreimage, type LiftRef, type ProofFact } from '../ruleset/chit-proof.js'
-import type { KeyClass, SignedFact } from '../ruleset/facts.js'
-import { payeeDecidesRuleSet, escalationLadderRuleSet, repairableReleaseRuleSet } from '../ruleset/catalog.js'
-import { cidOf } from '../ruleset/encode.js'
-import { catalogResolver } from '../ruleset/resolver.js'
 import { liftOutcome, type LiftContext } from '../ruleset/evaluator.js'
 import type { Driver, SignRequest } from './driver.js'
-import { MapDriverRegistry } from './registry.js'
-import { MemorySettlementStore } from './store.js'
-import { SettlementNode } from './node.js'
 import { payeeDecidesDriver } from './drivers/payee-decides.js'
 import { escalationLadderDriver } from './drivers/escalation-ladder.js'
 import { repairableReleaseDriver } from './drivers/repairable-release.js'
+import {
+	type MemberSpec,
+	type LinkSpec,
+	keyring,
+	liftRefFor,
+	signFact,
+	liveCodes,
+	buildNet,
+	silentDriver,
+	sortedReleases,
+	factsJson,
+	tracesOfType,
+	signedKinds,
+	offeredKinds,
+	storedCore,
+	pdCid,
+	ladderCid,
+	repairCid,
+} from './test-harness.js'
 
 /**
  * The network-level acceptance proof the 13.862 spec demanded (ticket 13.8621): a small network of
@@ -40,9 +42,9 @@ import { repairableReleaseDriver } from './drivers/repairable-release.js'
  * additionally proven by permuting direct `ingest` orders on fresh nodes (the `node.test.ts`
  * convergence pattern, now asserting the release side-effects too).
  *
- * The keyring / `liftRefFor` / `signFact` fixtures are LIFTED from `node.test.ts` (they are not
- * exported from it); the duplication is test-fixture only and is the path the ticket sanctions
- * ("import or lift them") over re-pointing `node.test.ts`'s imports and risking its passing suite.
+ * The shared fixtures (`keyring` / `liftRefFor` / `signFact`), the clocked peers-map network
+ * (`buildNet` and its `NodeSpec`/`NetNode`/`Net` types) and the trace read helpers all come from
+ * `./test-harness.js` — the one home for the scaffolding these settlement suites used to each copy.
  *
  * The lower describe blocks drive the THREE driver-backed rule sets a reference node accepts by
  * default — `payee-decides` (A, empty values), `escalation-ladder` (B, `{ abandonNeed: 2 }`) and
@@ -54,104 +56,6 @@ import { repairableReleaseDriver } from './drivers/repairable-release.js'
  * (`driver-missing`) non-participation — it merges and relays facts but never signs, holds or
  * releases, and it is NEVER a void (a required endpoint's refusal just leaves the lift undecided).
  */
-
-/* ── fixtures (lifted from node.test.ts): verifier, keyring, lift builder, signer ─────────── */
-
-const verifier: Verifier = {
-	verify: (publicKey, digest, signature) => {
-		try {
-			return ed25519.verify(signature, digest, publicKey)
-		} catch {
-			return false
-		}
-	},
-}
-
-function makeSigner(): Signer {
-	const { secretKey, publicKey } = ed25519.keygen()
-	return { publicKey, sign: (digest) => ed25519.sign(digest, secretKey) }
-}
-
-/** Mints real ed25519 pairs per member label; member identifiers in the topology ARE the routine keys. */
-interface Ring {
-	key: (label: string) => string
-	high: (label: string) => string
-	signerFor: (label: string, keyClass: KeyClass) => Signer
-}
-
-function keyring(members: { id: string; high?: boolean }[]): Ring {
-	const reg = new Map<string, { routine: Signer; high?: Signer }>()
-	for (const m of members) {
-		reg.set(m.id, { routine: makeSigner(), high: m.high ? makeSigner() : undefined })
-	}
-	const signerFor = (label: string, keyClass: KeyClass): Signer => {
-		const entry = reg.get(label)
-		const signer = entry ? (keyClass === 'high' ? entry.high : entry.routine) : undefined
-		if (!signer) {
-			throw new Error(`fixture: no ${keyClass} key for ${label}`)
-		}
-		return signer
-	}
-	return {
-		key: (label) => bytesToBase64url(signerFor(label, 'routine').publicKey),
-		high: (label) => bytesToBase64url(signerFor(label, 'high').publicKey),
-		signerFor,
-	}
-}
-
-interface MemberSpec {
-	id: string
-	/** Default `['P']`; the payee is `['P', 'V']` (it votes). */
-	types?: MemberType[]
-}
-
-/** One directed link, by member label: `nonce: from → to`. */
-interface LinkSpec {
-	nonce: string
-	from: string
-	to: string
-}
-
-const pdCid = cidOf(payeeDecidesRuleSet)
-const ladderCid = cidOf(escalationLadderRuleSet)
-const repairCid = cidOf(repairableReleaseRuleSet)
-
-/** A self-consistent LiftRef with a REAL linked topology. Codes are overridden with live ones per test. */
-function liftRefFor(ring: Ring, members: MemberSpec[], links: LinkSpec[], overrides: Partial<LiftRef> = {}): LiftRef {
-	const linkMap: Record<string, TrxLink<unknown>> = {}
-	for (const link of links) {
-		linkMap[link.nonce] = { source: ring.key(link.from), target: ring.key(link.to), intents: {} }
-	}
-	return {
-		transactionCode: 'tx-1',
-		sessionCode: 'sc-1',
-		topology: {
-			members: members.map((m) => ({ types: m.types ?? ['P'], address: { key: ring.key(m.id) } })),
-			links: linkMap,
-		},
-		method: DEFAULT_CONSENSUS_METHOD,
-		ruleSet: pdCid,
-		ruleSetValues: {},
-		linksRoot: '',
-		...overrides,
-	}
-}
-
-/** Sign one fact over the real preimage (`proofFactPreimage` — the ONE selector sign and verify share). */
-async function signFact(ring: Ring, liftRef: LiftRef, label: string, fact: Omit<SignedFact, 'signer'>): Promise<ProofFact> {
-	const full: SignedFact = { ...fact, signer: ring.key(label) }
-	const sig = bytesToBase64url(await ring.signerFor(label, full.key).sign(proofFactPreimage(liftRef, full)))
-	return { fact: full, sig }
-}
-
-/** Mint live transaction + session codes anchored at the clock's current `now`, so expiry gates pass. */
-const TTL_MS = 600_000
-function liveCodes(clock: VirtualClock, ttlMs: number = TTL_MS): { transactionCode: string; sessionCode: string } {
-	return {
-		transactionCode: generate(ttlMs, { now: clock.now() }),
-		sessionCode: generate(ttlMs, { now: clock.now() }),
-	}
-}
 
 /* ── the reference driver (the trivial rule under test) ───────────────────────────────────── */
 
@@ -198,146 +102,6 @@ function referenceDriver(strategy: PayeeStrategy = 'commit'): Driver<unknown, un
 			typeof strategy === 'object' && view.self === view.ctx.payee ? [{ tag: 'deadline', atMs: strategy.deadlineAtMs }] : [],
 	}
 }
-
-/** A driver that signs nothing and arms nothing (a participant that never promises; still relays + releases). */
-const silentDriver: Driver<unknown, unknown> = { advance: () => [], timers: () => [] }
-
-/* ── the clocked peers-map network harness ────────────────────────────────────────────────── */
-
-/** A per-link push latency, so deliveries genuinely interleave on the shared clock. */
-const LATENCY_MS = 100
-
-interface NodeSpec {
-	/** The driver to register under the lift's rule set; omitted → empty registry (relay-only). */
-	driver?: Driver<unknown, unknown>
-	/** Peers' pushes TO this node are silently not delivered (a down inbound link); it may still pull. */
-	dropInbound?: boolean
-	/** Wire `fetchFacts` to peers' `serveFacts` (so the recovery loop can pull). */
-	fetchFromPeers?: boolean
-}
-
-interface NetNode {
-	label: string
-	key: string
-	node: SettlementNode<unknown, unknown>
-	store: MemorySettlementStore
-	traces: TraceEvent[]
-	/** Each `release` hook call, in call order: which tally and whether it committed (success). */
-	releases: { tally: string; success: boolean }[]
-}
-
-interface Net {
-	clock: VirtualClock
-	nodes: Map<string, NetNode>
-}
-
-/**
- * Build a network of settlement nodes over one shared {@link VirtualClock}: each node's `updateFacts`
- * schedules the delivery on the clock with {@link LATENCY_MS} latency and resolves immediately
- * (fire-and-forget — it never awaits the neighbour's `ingest`, exactly as `network.ts`'s consensus
- * transport does). A `release` hook records every per-tally release so the side-effects can be asserted.
- */
-function buildNet(ring: Ring, liftRef: LiftRef, labels: string[], specs: Record<string, NodeSpec> = {}): Net {
-	const clock = new VirtualClock()
-	const peers = new Map<string, SettlementNode<unknown, unknown>>()
-	const nodes = new Map<string, NetNode>()
-	const dropped = new Set<string>()
-	for (const label of labels) {
-		if (specs[label]?.dropInbound) {
-			dropped.add(ring.key(label))
-		}
-	}
-	for (const label of labels) {
-		const spec = specs[label] ?? {}
-		const key = ring.key(label)
-		const self = { key }
-		const store = new MemorySettlementStore()
-		const traces: TraceEvent[] = []
-		const releases: { tally: string; success: boolean }[] = []
-		const registry = new MapDriverRegistry<unknown, unknown>()
-		if (spec.driver) {
-			registry.register(liftRef.ruleSet, spec.driver)
-		}
-		const resource: TrxParticipantResource<unknown, unknown> = {
-			promise: () => {},
-			release: (ctx) => {
-				const tally = ctx.outLinks[0]?.nonce ?? ctx.inLinks[0]?.nonce ?? '?'
-				releases.push({ tally, success: ctx.success })
-			},
-		}
-		const node = new SettlementNode<unknown, unknown>({
-			self,
-			signer: {
-				// A real FactSigner over the ring: signs its own member's facts, undefined for a key it lacks.
-				sign: async (ref, fact, keyClass) => {
-					let signer: Signer
-					try {
-						signer = ring.signerFor(label, keyClass)
-					} catch {
-						return undefined
-					}
-					return { fact, sig: bytesToBase64url(await signer.sign(proofFactPreimage(ref, fact))) }
-				},
-			},
-			verifier,
-			store,
-			updateFacts: (delivery, to) => {
-				if (!dropped.has(to.key)) {
-					const peer = peers.get(to.key)
-					if (peer) {
-						// Fire-and-forget: schedule on the clock, resolve now, never await the neighbour inline.
-						clock.setTimer(() => {
-							void peer.ingest(delivery, self).then(
-								() => {},
-								() => {}, // a receiver-side throw is the neighbour's to log; never propagated to the sender
-							)
-						}, LATENCY_MS)
-					}
-				}
-				return Promise.resolve()
-			},
-			...(spec.fetchFromPeers
-				? {
-						fetchFacts: (transactionCode, from) => {
-							const peer = peers.get(from.key)
-							return peer ? peer.serveFacts(transactionCode) : Promise.resolve(undefined)
-						},
-					}
-				: {}),
-			clock,
-			registry,
-			resolver: catalogResolver(),
-			resource,
-			trace: (event) => {
-				traces.push(event)
-			},
-		})
-		peers.set(key, node)
-		nodes.set(label, { label, key, node, store, traces, releases })
-	}
-	return { clock, nodes }
-}
-
-/* ── small read helpers ───────────────────────────────────────────────────────────────────── */
-
-function tracesOfType<T extends TraceEvent['type']>(traces: TraceEvent[], type: T): Extract<TraceEvent, { type: T }>[] {
-	return traces.filter((event): event is Extract<TraceEvent, { type: T }> => event.type === type)
-}
-
-const factsJson = async (node: NetNode, tx: string): Promise<string> => JSON.stringify(await node.store.getFacts(tx))
-
-/** Releases recorded by a node, sorted by tally so assertions do not depend on release order. */
-const sortedReleases = (node: NetNode): { tally: string; success: boolean }[] =>
-	[...node.releases].sort((a, b) => (a.tally < b.tally ? -1 : a.tally > b.tally ? 1 : 0))
-
-/** The immutable lift core a node actually stored — the value-threading regression reads `ruleSet` + `ruleSetValues` off this. */
-const storedCore = async (node: NetNode, tx: string): Promise<LiftRef> => (await node.store.getLiftRef(tx))!
-
-/** The kinds this node auto-signed (the e2e harness captures traces, not the driver suites' `signed` arrays). */
-const signedKinds = (node: NetNode): string[] => tracesOfType(node.traces, 'fact-signed').map((t) => t.kind)
-
-/** The human-step kinds this node surfaced to a person (never auto-signed). */
-const offeredKinds = (node: NetNode): string[] => tracesOfType(node.traces, 'human-step-offered').map((t) => t.kind)
 
 /* ── the 3-party linear lift: A ──n0──▶ B ──n1──▶ C (payee = C, the sole voter) ───────────── */
 
@@ -648,6 +412,10 @@ describe('SettlementNode e2e — a no-driver middle node relays (the others sett
 
 /* ══ non-default rule sets, through the PRODUCTION drivers ══════════════════════════════════ */
 
+// Cross-reference: `drivers/payee-decides.test.ts` holds payeeDecidesDriver's OWN policy proofs
+// (commit/void decision, the silent-payee stall, the recovery reverse(e)). This case is the
+// cross-driver value-threading regression — it asserts the proposed CID + `{}` map ride the stored
+// lift core on every node — so it is NOT a duplicate of that file's happy path; the two split that way.
 describe('SettlementNode e2e — rule set A (payee-decides), the PRODUCTION driver commits end to end', () => {
 	it('swaps in payeeDecidesDriver(): every node commits, every tally releases, stores byte-identical, {} threads onto the core', async () => {
 		// A declares NO originator params — `{}` is payee-decides' one legal value map, not an omission.
