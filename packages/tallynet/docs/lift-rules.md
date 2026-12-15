@@ -244,7 +244,9 @@ can evaluate it again. Validity is checked in two layers:
 
 - **Authentic — the tally schema.** Each fact in the proof is signed by the key it names, and the proof is bound
   to this lift, its rule set CID and this chit. These checks use only the platform's generic functions
-  (`digest`, `verify`), so the schema stays free of the rule language.
+  (`digest`, `verify`), so the schema stays free of the rule language. Facts are signed over one of two
+  preimages: the consensus faces (`P`/`NP`/`C`/`NC`) over the record digest, every other fact over the chit-fact
+  digest (`docs/integration.md` § 5).
 - **Sufficient — the evaluator.** Does the proof satisfy the licence's `requires`, under the rule set and the
   tally? One **general evaluator** for the rule language answers this; no rule set is hard-coded anywhere. It runs
   in the writer's engine before it writes, in each reader's engine as the chit arrives, and in any observer
@@ -499,7 +501,8 @@ votes (the model's `SealBeatsProof`) was witnessed at 3 parties only.
     agreed outcome stops automatic reversal and leaves the proven double signer to the alarm and the tally
     contract. For `closed`, the agreed tag can leave honest parties split for good (measured), which is one
     reason it is ruled out.
-- Which existing fields this replaces: `ConsensusMethod` and `liftContract` on the record and `UniQuery`.
+- Whether `ConsensusMethod` retires. The rule set CID and values (`ruleSet`, `ruleSetValues`) replaced `liftContract`
+  on the record and `UniQuery`; `ConsensusMethod` still rides both, for the legacy voter-majority settlement.
 
 ## Appendix: the analysed designs in the draft language
 
