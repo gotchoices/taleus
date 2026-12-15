@@ -69,8 +69,13 @@ function stateIs(x: Expr, value: string): Expr {
 	return app('=', app('state', x), sym(value))
 }
 
-/** `expiry + grace + step × position(e)` — the per-position release deadline (left-associated `+`). */
-function releaseDeadline(): Expr {
+/**
+ * `expiry + grace + step × position(e)` — the per-position release deadline (left-associated `+`).
+ * Exported as the single source of this shape: the concrete `repairable-release` driver's timer
+ * folds the same expression (`../settlement/drivers/repairable-release.ts`) so its deadline and this
+ * licence's `after(...)` gate stay identical by construction, not by convention.
+ */
+export function releaseDeadline(): Expr {
 	return app(
 		'+',
 		app('+', param('expiry'), param('grace')),

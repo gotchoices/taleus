@@ -48,7 +48,8 @@
 import type { Driver, DriverTimer, SignRequest } from '../driver.js'
 import { authorisations, evalNumeric, liftOutcome, tallyValue, type LiftContext } from '../../ruleset/evaluator.js'
 import type { SignedFact } from '../../ruleset/facts.js'
-import { app, param, sym, type Expr } from '../../ruleset/expr.js'
+import type { Expr } from '../../ruleset/expr.js'
+import { releaseDeadline } from '../../ruleset/examples.js'
 import { hasTally, payeeDecidesDriver, type PayeeDecidesOptions } from './payee-decides.js'
 
 /**
@@ -58,16 +59,12 @@ import { hasTally, payeeDecidesDriver, type PayeeDecidesOptions } from './payee-
 export type RepairableReleaseOptions<TTerms, TPayload> = PayeeDecidesOptions<TTerms, TPayload>
 
 /**
- * `expiry + grace + step × position(e)` — the per-position release deadline, structurally identical
- * to the rule set's `release(e).expects` deadline (`../../ruleset/examples.ts` builds the same shape
- * for the licence; it is not exported, so it is rebuilt here). Evaluated with {@link evalNumeric}
- * under `bind {e}`, exactly as the node folds the licence's `after(...)` argument.
+ * `expiry + grace + step × position(e)` — the per-position release deadline, THE SAME expression the
+ * rule set's `release(e).expects` folds (`{@link releaseDeadline}` in `../../ruleset/examples.ts`):
+ * the one source, so driver and licence cannot drift. Evaluated with {@link evalNumeric} under
+ * `bind {e}`, exactly as the node folds the licence's `after(...)` argument.
  */
-const RELEASE_DEADLINE: Expr = app(
-	'+',
-	app('+', param('expiry'), param('grace')),
-	app('×', param('step'), app('position', sym('e'))),
-)
+const RELEASE_DEADLINE: Expr = releaseDeadline()
 
 /**
  * Whether the tally's current rank reading comes from a positive (`if`) rule — a reverse, reassert,
