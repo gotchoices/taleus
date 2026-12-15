@@ -26,8 +26,10 @@ import { SettlementNode, type FactSigner, type FetchFactsFunc } from './node.js'
  * the merge converges regardless of arrival order, pushes propagate without echo storms, a node
  * without a driver still relays, the `LiftContext` builder maps the record topology onto the rule
  * language's route model, and a consensus-face fact is byte-identical to today's record signature
- * (the cutover guarantee). The behavioural half (`advance`/`releaseState`) is ticket 13.862's;
- * here only its stubs are pinned.
+ * (the cutover guarantee). The behavioural half (`advance`/`releaseState`/recovery) follows in the
+ * suites below (ticket 13.862): the sign/fixpoint loop and its gates, the signer-side `expects`
+ * clock gate, outcome → per-tally value → release with the release-once + late-veto lock, and a
+ * recovery smoke that pulls a settled peer.
  */
 
 /* ── fixtures: verifier, keyring, lift builder (the chit-proof test's patterns, plus links) ── */
