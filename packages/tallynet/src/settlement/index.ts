@@ -24,3 +24,4 @@ export {
 	type SettlementNodeConfig,
 	type UpdateFactsFunc,
 } from './node.js'
+export { payeeDecidesDriver, type PayeeDecidesOptions, type PayeeVote } from './drivers/payee-decides.js'
