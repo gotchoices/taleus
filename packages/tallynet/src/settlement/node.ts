@@ -178,6 +178,10 @@ export class SettlementNode<TTerms, TPayload> {
 	private readonly offeredHumanSteps = new Set<string>()
 	/** `tx\u0000tally\u0000current` late-veto conflicts already traced — alarm once per reading. */
 	private readonly tracedConflicts = new Set<string>()
+	// NOTE: offeredHumanSteps + tracedConflicts are process-memory dedup sets that only grow — unlike
+	// the recovery maps, nothing clears them on settlement. Fine now (bounded by lifts × facts over the
+	// process's life, and a settled lift's facts never change again); if an always-on node ever services
+	// enough distinct lifts for this to show as heap growth, evict a lift's entries when it settles.
 
 	constructor(config: SettlementNodeConfig<TTerms, TPayload>) {
 		this.self = config.self
@@ -645,6 +649,11 @@ export class SettlementNode<TTerms, TPayload> {
 				return false
 			}
 			try {
+				// NOTE: the hold runs BEFORE signer.sign confirms a signature. Fine now — a consensus-face
+				// promise signs with the node's routine key, which a member always custodies, so the sign
+				// below cannot return undefined here. If a rule set ever demands `key: 'high'` on a promise
+				// licence AND the node lacks that high key, the hold would land yet the fact never sign, and
+				// re-hold every advance; then sign first and hold only on success.
 				await this.resource?.promise(ctx) // only after the gates — a declined promise holds nothing
 			} catch (error) {
 				this.log('tallynet settlement: promise hook refused on transaction %s: %o', view.liftRef.transactionCode, error)
@@ -776,6 +785,11 @@ export class SettlementNode<TTerms, TPayload> {
 		if (!view) {
 			return
 		}
+		// NOTE: driver timers are not cleared on settlement (unlike the recovery maps) — they simply drain
+		// because a well-behaved driver returns ABSOLUTE deadlines that eventually elapse (an elapsed tag is
+		// skipped, never re-armed, below). A driver that instead returned an always-future tag would keep a
+		// settled lift waking forever. The driver.ts contract forbids that; if a concrete driver is ever
+		// found to roll a deadline, short-circuit arming once `settled(transactionCode)` holds.
 		for (const timer of driver.timers(view)) {
 			const key = `${transactionCode}\u0000${timer.tag}`
 			const existing = this.driverTimers.get(key)
