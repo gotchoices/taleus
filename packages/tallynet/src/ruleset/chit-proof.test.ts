@@ -7,7 +7,7 @@ import { DEFAULT_CONSENSUS_METHOD, type DependentMember } from '../discovery/typ
 import { consensusFace } from '../consensus/types.js'
 import { chitFactDigest, recordDigest } from '../consensus/digest.js'
 import type { FactSet, KeyClass, SignedFact } from './facts.js'
-import { escalationLadderRuleSet, payeeDecidesRuleSet, repairableReleaseRuleSet } from './catalog.js'
+import { escalationLadderRuleSet, payeeDecidesRuleSet, repairableReleaseRuleSet, secessionRuleSet } from './catalog.js'
 import {
 	chitProofAuthentic,
 	chitProofSufficient,
@@ -407,6 +407,54 @@ describe('repairable-release: reassert(e) and the proof/tallyFacts union', () =>
 		)
 		const verdict = await chitVerdict(verifier, rrLiftRef, rrCtx, { chit, proof }, rrRing.resolveKey)
 		expect(verdict.ok).toBe(true)
+	})
+})
+
+/* ── D: secession — secede(arc) exercises the order-preserving arcRoot preimage family ───── */
+
+const secRing = keyring([{ id: 'payee' }, { id: 'giver' }])
+const secLiftRef = liftRefFor(secRing, ['payee', 'giver'], ['payee'])
+const secCtx: ChitLiftContext = {
+	ruleSet: secessionRuleSet,
+	tallies: [{ id: 't0', giver: 'giver', receiver: 'payee', position: 0 }],
+	payer: 'giver',
+	payee: 'payee',
+	participants: ['payee', 'giver'],
+	params: { cid: 'test', values: {} },
+}
+
+/**
+ * The arc preimage family is the one of the two `chitFactDigest` shapes no A/B/C fixture reaches: an
+ * arc-bound fact's preimage binds the arc members order-preservingly (`consensus/digest.ts` § arcRoot).
+ * `secede(arc)` is the only arc-bound kind in the catalog; its licence is `by: arc(a, b)` ("the fact's own
+ * arc"), so the signer must be a member of the arc it names — authentic (signature) and sufficient (licence)
+ * stay independent here too.
+ */
+describe('secession: secede(arc) exercises the arcRoot preimage and an arc-scoped licence', () => {
+	it('a secede(arc) signed by an arc member is authentic (arcRoot preimage) AND sufficient (by: arc) → ok', async () => {
+		const chit = await signFact(secRing, secLiftRef, { kind: 'secede', signer: 'payee', key: 'routine', arc: ['payee', 'giver'] })
+		const verdict = await chitVerdict(verifier, secLiftRef, secCtx, { chit, proof: [] }, secRing.resolveKey)
+		expect(verdict.ok).toBe(true)
+		expect(verdict.authentic).toBe(true)
+		expect(verdict.sufficient).toBe(true)
+		expect(verdict.signer).toBe('payee')
+	})
+
+	it('a forged secede(arc) is not authentic — the order-preserving arcRoot preimage really binds', async () => {
+		const chit = await signFact(secRing, secLiftRef, { kind: 'secede', signer: 'payee', key: 'routine', arc: ['payee', 'giver'] })
+		const result = await chitProofAuthentic(verifier, secLiftRef, { chit: forge(chit), proof: [] }, secRing.resolveKey)
+		expect(result).toEqual({ authentic: false, reason: 'forged:secede by payee', signer: 'payee' })
+	})
+
+	it('a secede(arc) signed by a non-member of its arc is authentic but insufficient (by: arc admits only arc members)', async () => {
+		// The giver's signature over the fact genuinely verifies (authentic), but `by: arc(a, b)` admits
+		// only the arc's own members, and the giver named an arc of just the payee — the gates stay independent.
+		const chit = await signFact(secRing, secLiftRef, { kind: 'secede', signer: 'giver', key: 'routine', arc: ['payee'] })
+		const verdict = await chitVerdict(verifier, secLiftRef, secCtx, { chit, proof: [] }, secRing.resolveKey)
+		expect(verdict.authentic).toBe(true)
+		expect(verdict.sufficient).toBe(false)
+		expect(verdict.reason.code).toBe('insufficient')
+		expect(verdict.signer).toBe('giver')
 	})
 })
 
