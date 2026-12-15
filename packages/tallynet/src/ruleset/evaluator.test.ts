@@ -673,6 +673,23 @@ describe('escalation-ladder (beyond the smoke suite)', () => {
 		expect(tallyValue(c, 't0')).toEqual({ then: 'value', effect: 'moves', ruleIndex: 3 })
 	})
 
+	it('rung 3 is routine-proof: routine-keyed abandon(e) by both partners never darkens the tally', () => {
+		// The tally-bound abandon(e) shape is high-licensed too, under its own licence key `abandon(e)`
+		// (distinct from the bare `abandon` the headline test exercises). Routine-keyed, both partners'
+		// abandon(e) are filtered before rung 2's all(abandon(e), partnersE()) is read, so t1 stays
+		// committed (rung 3) exactly as if no abandon(e) existed — confirms keyClassLicensed resolves
+		// the suffixed licence key, not only the bare one.
+		const facts = [
+			...committed,
+			fact('convene', 'E', { key: 'high' }),
+			fact('abandon', 'A', { tally: 't1' }),
+			fact('abandon', 'B', { tally: 't1' }),
+		]
+		const c = ctx(escalationLadderRuleSet, facts, { abandonNeed: 2 })
+		expect(tallyValue(c, 't1')).toEqual({ then: 'value', effect: 'moves', ruleIndex: 3 })
+		expect(tallyValue(c, 't0')).toEqual({ then: 'value', effect: 'moves', ruleIndex: 3 })
+	})
+
 	const convene = fact('convene', 'E', { key: 'high' })
 
 	it('the headline guarantee: a routine-keyed bare abandon never satisfies rung 2; high does', () => {
