@@ -179,6 +179,93 @@ describe('validateValues — route-term constraints', () => {
 	})
 })
 
+/* ── size(<role>): a fixed role's member count, read from the route ───────────────────── */
+
+describe('validateValues — size(<role>) with route role sizes', () => {
+	// 2 × abandonNeed > size(participant): the escalation ladder's strict-majority constraint.
+	const majority = makeRuleSet(
+		{ abandonNeed: { type: 'int', scope: 'lift', from: 'originator' } },
+		[app('>', app('×', intLit(2), param('abandonNeed')), app('size', sym('participant')))],
+	)
+
+	it('evaluates size(participant) against the route role count, holding and failing at the boundary', () => {
+		// abandonNeed 2, participant 3 → 4 > 3 holds (routeLength is irrelevant to this constraint).
+		expect(validateValues(majority, vals(majority, { abandonNeed: 2 }), { routeLength: 1, roleSizes: { participant: 3 } })).toEqual([])
+		// abandonNeed 2, participant 4 → 4 > 4 is false → one violation.
+		const out = validateValues(majority, vals(majority, { abandonNeed: 2 }), { routeLength: 1, roleSizes: { participant: 4 } })
+		expect(reasons(out)).toEqual([expect.stringMatching(/does not hold/)])
+	})
+
+	it('reads size(payer)/size(payee) as 1 without any roleSizes entry (route present)', () => {
+		const rs = makeRuleSet({}, [
+			app('and', app('=', app('size', sym('payer')), intLit(1)), app('=', app('size', sym('payee')), intLit(1))),
+		])
+		expect(validateValues(rs, vals(rs, {}), { routeLength: 2 })).toEqual([])
+	})
+
+	it('reports (never passes) a size(<role>) whose role the route did not size', () => {
+		const rs = makeRuleSet({}, [app('>=', app('size', sym('participant')), intLit(1))])
+		// Route present but carries no participant count — a violation, not a deferral and not a pass.
+		const out = validateValues(rs, vals(rs, {}), { routeLength: 3 })
+		expect(reasons(out)).toEqual([expect.stringMatching(/needs the member count for 'participant'/)])
+	})
+
+	it('reports size(param(...)) as a misuse (evaluated, not deferred) even with no route', () => {
+		// size on a member-set *parameter* is the `card` case written wrong — a mis-typed operand, not a
+		// route term, so it is evaluated and reported, never silently deferred.
+		const rs = makeRuleSet(
+			{ voter: { type: 'member-set', scope: 'lift', from: 'originator' } },
+			[app('>=', app('size', param('voter')), intLit(1))],
+		)
+		const out = validateValues(rs, vals(rs, { voter: ['a', 'b'] }))
+		expect(reasons(out)).toEqual([expect.stringMatching(/use card for a member-set parameter/)])
+	})
+})
+
+/* ── deferring route-dependent constraints (the acceptance path) ──────────────────────── */
+
+describe('validateValues — deferRouteConstraints drops route-dependent constraints with no route', () => {
+	it('drops a routeLength, a position(e) and a size(<role>) constraint when the option is set and no route is given', () => {
+		const rs = makeRuleSet(
+			{ abandonNeed: { type: 'int', scope: 'lift', from: 'originator' } },
+			[
+				app('>', sym('routeLength'), intLit(0)),
+				app('>', intLit(2), app('position', sym('e'))),
+				app('>', app('×', intLit(2), param('abandonNeed')), app('size', sym('participant'))),
+			],
+		)
+		// Default (no option): each is a route term with no route → three "needs a route" violations.
+		expect(validateValues(rs, vals(rs, { abandonNeed: 2 }))).toHaveLength(3)
+		// With the acceptance option set: all three deferred (dropped), none reported.
+		expect(validateValues(rs, vals(rs, { abandonNeed: 2 }), undefined, { deferRouteConstraints: true })).toEqual([])
+	})
+
+	it('still reports a genuinely-failing non-route constraint while deferring a route one in the same set', () => {
+		const rs = makeRuleSet(
+			{
+				abandonNeed: { type: 'int', scope: 'lift', from: 'originator' },
+				step: { type: 'duration', scope: 'lift', from: 'originator' },
+				deliveryBound: { type: 'duration', scope: 'lift', from: 'originator' },
+			},
+			[
+				// route-dependent → deferred (dropped) under the option
+				app('>', app('×', intLit(2), param('abandonNeed')), app('size', sym('participant'))),
+				// non-route, genuinely false (1000 > 2000) → still reported
+				app('>', param('step'), param('deliveryBound')),
+			],
+		)
+		const out = validateValues(
+			rs,
+			vals(rs, { abandonNeed: 2, step: 1_000, deliveryBound: 2_000 }),
+			undefined,
+			{ deferRouteConstraints: true },
+		)
+		expect(out).toHaveLength(1)
+		expect(out[0].reason).toMatch(/does not hold/)
+		expect(out[0].reason).not.toMatch(/route context/)
+	})
+})
+
 /* ── member-set values and card ───────────────────────────────────────────────────────── */
 
 describe('validateValues — member-set', () => {

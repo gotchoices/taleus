@@ -35,15 +35,15 @@ describe('LiftRuleSetPolicy', () => {
 		}
 	})
 
-	test('the escalation ladder is listed but its values are refused today (size(participant) constraints)', () => {
-		// Known gap pinned, not approved of: the ladder's value constraints use `size(participant)`,
-		// which the acceptance validator cannot evaluate without a route, so even legal values refuse
-		// cleanly (with a reason — never a throw). Deferring route-dependent constraints at acceptance
-		// is the plan ticket `debt-acceptance-route-constraints`; when it lands, this flips to accepted.
+	test("the escalation ladder's values are now accepted (size(participant) constraints deferred)", () => {
+		// The ladder's value constraints read `size(participant)`, a route term the acceptance validator
+		// cannot evaluate without a route. Acceptance now defers route-dependent value constraints — set
+		// aside here, enforced later by the route-aware check once a route exists — so the ladder's legal
+		// values are accepted rather than refused.
 		const policy = defaultLiftRuleSetPolicy()
 		const result = policy.accepts(LADDER_CID, LEGAL_VALUES[LADDER_CID])
-		expect(result.accepted).toBe(false)
-		expect(result.reason).toContain('size')
+		expect(result.accepted).toBe(true)
+		expect(result.reason).toBeUndefined()
 	})
 
 	test('the default policy refuses an unknown CID with a reason, and never throws doing so', () => {

@@ -205,7 +205,19 @@ drivers, each entry: what, why, which TallyNet API it calls, how to test it.
   rule set with no driver would leave the node unable to act on the very lift it joined. *API:*
   `LiftRuleSetPolicy` over `defaultAcceptancePolicy` (`src/ruleset/accept.ts`). *Test:* a node whose
   policy refuses a CID (or that holds no driver) still verifies, merges and relays facts, and corrupts
-  no other node's converged fact set. Known gap: the escalation ladder's `size(participant)` value
-  constraints are not evaluable at acceptance time (no route yet), so the default policy currently
-  refuses its values with a reason; deferring route-dependent constraints at acceptance is tracked
-  work (`debt-acceptance-route-constraints`).
+  no other node's converged fact set. Acceptance now **defers** route-dependent value constraints
+  (`position(e)`, `routeLength`, `size(<role>)`): no route exists at discovery/promise time, so such a
+  constraint is set aside here rather than refused — the escalation ladder's `size(participant)`
+  constraints no longer refuse its values.
+
+- **Route-aware value check before promising.** *What:* once a route is chosen (and before anyone
+  promises), the engine re-runs the deferred value constraints by calling
+  `validateValues(ruleSet, values, route)` with a `ConstraintRoute` — `routeLength` plus `roleSizes`,
+  the fixed-role member counts for the chosen route (e.g. `{ participant: <lift participant count> }`).
+  *Why:* route terms (`position(e)`, `routeLength`, `size(<role>)`) are only decidable with a route in
+  hand, so acceptance defers them; they must still be enforced before value is promised, or an illegal
+  parameter set (e.g. an `abandonNeed` too large to form a strict majority over the actual participant
+  count) would slip through. *API:* `validateValues` + `ConstraintRoute` (`tallynet`
+  `src/ruleset/{values,eval}.ts`). *Test:* a ladder whose `size(participant)` constraint holds for the
+  chosen route passes the pre-promise check; one whose value fails for that route (too few participants
+  for `abandonNeed`) is rejected before any promise.

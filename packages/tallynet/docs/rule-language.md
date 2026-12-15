@@ -162,7 +162,7 @@ Legend for the **Where** column — the slots a term may appear in: **D** `decid
 | `giver(e)` | `e: tally` | member | D Lr R | The partner who gives value on tally `e`. |
 | `receiver(e)` | `e: tally` | member | D Lr R | The partner who receives value on tally `e`. |
 | `partners(e)` | `e: tally` | member-set | Lr R | Both partners of `e`; as a licence `by`, one signature per partner. `lift-rules.md` (Gaps 6) also writes this `either(e)` in a licence `by`. |
-| `size(role)` | `role` | int | C | Number of members in a role, fixed when the lift forms. Encoded `app('size', sym('participant'))` — `size` over a **fixed role**'s `sym`, while `card` stays for a **member-set parameter**'s cardinality ([§ 7](#7-settled-encodings)). The constraint evaluator does not yet take a route member-count input, so a fixed role's size is encodable but not constraint-evaluable today ([§ 6](#6-open) item 2). |
+| `size(role)` | `role` | int | C | Number of members in a role, fixed when the lift forms. Encoded `app('size', sym('participant'))` — `size` over a **fixed role**'s `sym`, while `card` stays for a **member-set parameter**'s cardinality ([§ 7](#7-settled-encodings)). The constraint evaluator now takes a route member-count input (`ConstraintRoute.roleSizes`), so a fixed role's size **is** constraint-evaluable; at acceptance no route exists yet, so a `size(role)` constraint is **deferred** there and enforced later by the route-aware check. |
 | `self` | — | member | Lr Le | In a licence, the member signing the fact being checked. |
 | `nominator(x)` | `x: member (referee)` | member | Lr R | The participant that proposed referee `x`; named beside the referee in the record, signed by every promise. |
 | `slot(i)` | `i: int` | member | Lr | The member at position `i` of a signing order the rule set fixes (route order, payee first). |
@@ -273,7 +273,7 @@ Integer arithmetic over parameters and route terms. Example: `expiry + grace + s
 
 Two evaluators read these ops, and they cover different subsets (see [§ 5](#5-evaluation-outputs)): the
 **constraint evaluator** (`src/ruleset/eval.ts`, built) evaluates only
-`+ - × * < <= > >= = != and or card position routeLength` and reports anything else as a reason rather than
+`+ - × * < <= > >= = != and or card size position routeLength` and reports anything else as a reason rather than
 silently passing it; the **lift evaluator** (behind `deciders`/`licences`/`rank`, the evaluator ticket) reads the
 full condition vocabulary (`count`, `all`, `holds`, `state`, `decided`, `ceil`, `/`, …). `lift-rules.md` § Time
 and parameter expressions lists only `+ − × comparisons`; `ceil` and `/` are in use (ChipNet) and belong to the
@@ -555,12 +555,12 @@ for the developer.
 
 2. **`size(role)` op spelling and role-size in constraints.** `|voter|` (cardinality of a `member-set`
    parameter) is encoded `card(param('voter'))` (the fixtures do this). `size(participant)` — the size of a
-   **fixed role** — appears in a constraint (`2 × abandonNeed > size(participant)`), but the constraint
-   evaluator has no route member-count input and implements only `card` over a member-set parameter value, so a
-   fixed role's size is not constraint-evaluable today. **Settled** ([§ 7](#7-settled-encodings)): the op
-   spelling is `size` over a fixed role's `sym` (`app('size', sym('participant'))`), while `card` stays for a
-   member-set **parameter**'s cardinality. Still open: giving the constraint evaluator a route member-count
-   input so a fixed role's size becomes constraint-evaluable.
+   **fixed role** — appears in a constraint (`2 × abandonNeed > size(participant)`). **Settled**
+   ([§ 7](#7-settled-encodings)): the op spelling is `size` over a fixed role's `sym`
+   (`app('size', sym('participant'))`), while `card` stays for a member-set **parameter**'s cardinality.
+   **Closed:** the constraint evaluator now takes a route member-count input (`ConstraintRoute.roleSizes`), so a
+   fixed role's size is constraint-evaluable; at acceptance no route exists yet, so a `size(role)` constraint is
+   deferred there and enforced later by the route-aware check once a route is chosen.
 
 3. **`exists x in set: body`** (bounded quantifier, used in A3's `reverse` licence). **Settled**
    ([§ 7](#7-settled-encodings)): `app('exists', sym('<var>'), <set Expr>, <body Expr>)`, binding symbol first.
@@ -637,8 +637,9 @@ same bytes and therefore the same CID.
   `holds(referee, vote.commit by payee)` → `app('holds', sym('referee'), app('by', sym('vote.commit'), sym('payee')))`.
   Closes § 6 item 6's qualified-fact bullet.
 - **Fixed-role cardinality** `size(role)` → `app('size', sym('participant'))`. `card` stays for a member-set
-  **parameter**'s cardinality: `|voter|` → `app('card', param('voter'))`. Closes § 6 item 2's spelling question
-  (constraint-evaluability of a fixed role's size stays open there).
+  **parameter**'s cardinality: `|voter|` → `app('card', param('voter'))`. Closes § 6 item 2: the constraint
+  evaluator now takes a route member-count input (`ConstraintRoute.roleSizes`), so a fixed role's size is
+  constraint-evaluable (deferred at acceptance, where no route exists yet).
 - **Decided outcome** `decided(commit)` / `decided(void)` → `app('decided', sym('commit'))` /
   `app('decided', sym('void'))` (the outcome is a `sym`, per the `decided` row in [§ 3 Conditions](#conditions-lift-rulesmd--conditions)).
 - **Chain completion** `complete(chain(link))` → `app('complete', app('chain', sym('link')))`; the slot member

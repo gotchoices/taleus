@@ -4,7 +4,8 @@
  * contract. Each refusal carries a distinct, named reason.
  */
 
-import { defaultAcceptancePolicy, type RuleSetResolver } from './index.js'
+import { defaultAcceptancePolicy, escalationLadderRuleSet, type RuleSetResolver } from './index.js'
+import { app, param, sym } from './expr.js'
 import { cidOf } from './encode.js'
 import { chipnetRuleSet, leadingCandidateRuleSet } from './examples.js'
 import type { ParameterValues } from './values.js'
@@ -94,6 +95,33 @@ describe('defaultAcceptancePolicy', () => {
 		const result = policy.accepts(orphanCid, { cid: orphanCid, values: {} })
 		expect(result.accepted).toBe(false)
 		expect(result.reason).toContain('cannot resolve its document')
+	})
+
+	it('accepts an otherwise-legal rule set whose value constraint reads a route term (position(e)), deferring it rather than refusing', () => {
+		// A ChipNet clone carrying one extra value constraint that reads `position(e)` — a route term
+		// undecidable until a route is chosen. At acceptance (no route) it must be deferred, not refused.
+		const routeConstrained: RuleSet = {
+			...(JSON.parse(JSON.stringify(chipnetRuleSet)) as RuleSet),
+			label: 'route-constrained-acceptance-test',
+			constraints: [app('>', param('expiry'), app('position', sym('e')))],
+		}
+		const cid = cidOf(routeConstrained)
+		const resolver: RuleSetResolver = { resolve: (c) => (c === cid ? routeConstrained : undefined) }
+		const policy = defaultAcceptancePolicy({ knownCids: [cid], resolver })
+		const result = policy.accepts(cid, { cid, values: { voter: ['E', 'B', 'A'], expiry: 60000 } })
+		expect(result.accepted).toBe(true)
+		expect(result.reason).toBeUndefined()
+	})
+
+	it('accepts the escalation ladder (size(participant) constraints) with legal values, resolved from the catalog', () => {
+		// The ladder's two value constraints both read `size(participant)`, a route term; deferring them
+		// at acceptance lets a default node take part under the ladder instead of refusing it every run.
+		const ladderCid = cidOf(escalationLadderRuleSet)
+		const policy = defaultAcceptancePolicy({ knownCids: [ladderCid] })
+		const result = policy.accepts(ladderCid, { cid: ladderCid, values: { abandonNeed: 2 } })
+		expect(result.accepted).toBe(true)
+		expect(result.reason).toBeUndefined()
+		expect(result.ruleSet?.label).toBe('seal-ladder')
 	})
 
 	it('refuses — without throwing — a resolver that returns a structurally broken document', () => {

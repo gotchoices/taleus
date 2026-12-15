@@ -61,10 +61,10 @@ export interface LiftRuleSetPolicyOptions {
  * tallynet's zero-config originator default (`defaultOriginatorOptions.ruleSet`), so the default
  * acceptor and the default originator stay mutually compatible out of the box.
  *
- * Known gap: the escalation ladder's value constraints use `size(participant)`, which the acceptance
- * validator cannot evaluate without a route, so today `accepts` refuses the ladder's values (a clean
- * refusal with a reason). Deferring route-dependent constraints at acceptance is the plan ticket
- * `debt-acceptance-route-constraints`.
+ * The escalation ladder's value constraints read `size(participant)`, a route term; acceptance now
+ * **defers** route-dependent value constraints (no route exists at discovery/promise time), so the
+ * ladder's legal values are accepted here and its route-dependent constraints are enforced later by
+ * the engine's route-aware check once a route is chosen.
  */
 export function defaultAcceptedRuleSetCids(): string[] {
 	return [cidOf(payeeDecidesRuleSet), cidOf(escalationLadderRuleSet), cidOf(repairableReleaseRuleSet)]
@@ -96,8 +96,9 @@ export class LiftRuleSetPolicy {
 	 * `values` (the record's or query's `ruleSetValues`, already bound to `cid`). Never throws; a
 	 * refusal carries a human-readable `reason`.
 	 *
-	 * No route is passed to validation here: route-dependent constraints (`position(e)`,
-	 * `routeLength`) stay deferred to a later binding (backlog `debt-acceptance-route-constraints`).
+	 * No route is passed to validation here: route-dependent constraints (`position(e)`, `routeLength`,
+	 * `size(<role>)`) are actively deferred (via `validateValues`' `deferRouteConstraints` option) and
+	 * enforced later by the engine's route-aware check once a route exists.
 	 */
 	accepts(cid: string, values: ParameterValues['values']): AcceptanceResult {
 		return this.policy.accepts(cid, { cid, values })
