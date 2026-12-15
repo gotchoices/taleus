@@ -5,9 +5,11 @@
  * engine binds it in a later ticket (`contract-policy.ts` becomes the node's rule-set policy over
  * {@link AcceptancePolicy}, supplying the node's own `knownCids`/reviews and resolver).
  *
- * The default policy ({@link defaultAcceptancePolicy}) runs the six-step sequence the doc lays out,
- * reduced to the five checks a node can make at discovery/promise time (route-dependent constraints
- * are the engine binding's job — it has the route; this signature does not). It **never throws**: any
+ * The default policy ({@link defaultAcceptancePolicy}) runs the six-step sequence the doc lays out.
+ * The sixth step (legal values) runs with **route-dependent constraints deferred**: no route exists
+ * at discovery/promise time, so a value constraint that reads a route term (`position(e)`,
+ * `routeLength`, `size(<role>)`) is set aside here and revisited by the engine's route-aware check
+ * once a route is chosen (`validateValues` with a `ConstraintRoute`). It **never throws**: any
  * ill-formed input or programming error (values bound to the wrong rule set, a rule set whose CID
  * cannot be computed) becomes a refusal with a reason, never an exception.
  */
@@ -125,8 +127,10 @@ export function defaultAcceptancePolicy(config: DefaultAcceptanceConfig): Accept
 			}
 			let valueViolations: { param?: string; reason: string }[]
 			try {
-				// No route here: route-dependent constraints are the engine binding's job (it has the route).
-				valueViolations = validateValues(ruleSet, values)
+				// No route exists yet at discovery/promise time, so route-dependent value constraints
+				// (`position(e)`, `routeLength`, `size(<role>)`) are deferred — set aside here and revisited
+				// by the route-aware check once a route is chosen (`validateValues` with a `ConstraintRoute`).
+				valueViolations = validateValues(ruleSet, values, undefined, { deferRouteConstraints: true })
 			} catch (error) {
 				return { accepted: false, reason: `parameter values could not be checked: ${messageOf(error)}`, ruleSet }
 			}

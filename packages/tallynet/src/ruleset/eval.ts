@@ -10,10 +10,11 @@
  *   denominator, so a ratio range bound and a ratio value compare exactly — no float drift decides a
  *   boundary case.
  * - **Decidability, loudly.** The validator evaluates only the small operator subset the doc's
- *   constraint language uses (`+ − × * < <= > >= = != and or card position routeLength`). Anything
- *   else — an operator used only in `deciders`/`licences`/`rank` (`count`, `all`, `holds`, `state`,
- *   …), a non-linear multiplication, or a route term with no route supplied — is reported as a
- *   reason, never silently treated as satisfied.
+ *   constraint language uses (`+ − × * < <= > >= = != and or card size position routeLength`).
+ *   Anything else — an operator used only in `deciders`/`licences`/`rank` (`count`, `all`, `holds`,
+ *   `state`, …), a non-linear multiplication, or a mis-typed operand — is reported as a reason, never
+ *   silently treated as satisfied. A route term with no route supplied is instead **deferred** (a
+ *   distinct, structured outcome — see {@link checkConstraint}), undecidable here rather than wrong.
  *
  * The evaluator returns reasons rather than throwing: a constraint that cannot be shown to hold is a
  * reason string, so the caller ({@link import('./values.js')}) can collect it alongside the range
@@ -57,6 +58,24 @@ function fail(reason: string): EvalResult {
 	return { ok: false, reason }
 }
 
+/* ── the route context a constraint is evaluated against ─────────────────────────────── */
+
+/**
+ * The route facts a constraint may read, known once the route is chosen and before anyone promises
+ * (`docs/lift-rules.md` § Constraints; `docs/rule-language.md` § 6 item 2). Supplied to {@link
+ * validateValues}/`checkConstraint` only when a route exists; absent at acceptance time, where a
+ * constraint that reads any of these is **deferred** (see {@link checkConstraint}).
+ */
+export interface ConstraintRoute {
+	/** Number of tallies on the route — what `routeLength` and `position(e)` read. */
+	routeLength: number
+	/**
+	 * Fixed-role member counts, `roleName → count` (e.g. `{ participant: 5 }`), supplied once the
+	 * route is chosen. Read by `size(<role>)`. `payer`/`payee` are always 1 and need no entry.
+	 */
+	roleSizes?: Record<string, number>
+}
+
 /* ── the environment a constraint is evaluated against ───────────────────────────────── */
 
 /**
@@ -68,7 +87,7 @@ export interface ConstraintEnv {
 	params: Record<string, ParamDecl>
 	/** paramName → the shape-valid value, scalar or (hop scope) one-per-position. */
 	resolved: Record<string, ParamValue | ParamValue[]>
-	route?: { routeLength: number }
+	route?: ConstraintRoute
 }
 
 type EvalCtx = ConstraintEnv & { position?: number }
@@ -186,6 +205,9 @@ function evalApp(op: string, args: Expr[], ctx: EvalCtx): EvalResult {
 	if (op === 'card') {
 		return evalCard(args, ctx)
 	}
+	if (op === 'size') {
+		return evalSize(args, ctx)
+	}
 	if (op === 'position') {
 		return evalPosition(ctx)
 	}
@@ -286,6 +308,49 @@ function evalCard(args: Expr[], ctx: EvalCtx): EvalResult {
 	return ratResult(rational(new Set(r.node.value).size, 1), false)
 }
 
+/**
+ * `size(<role>)` → the member count of a **fixed role** named by a bare `sym` (`participant`,
+ * `referee`, `payer`, `payee`): a **route constant** (`constant: true`, so `step × size(participant)`
+ * passes the `×`-linearity guard), read from {@link ConstraintRoute.roleSizes}.
+ *
+ * NOTE: `size` here is the member-symbol analogue of `card`, which stays for a member-set
+ * *parameter*'s cardinality (`card(param('voter'))`). The split is deliberate and must not be
+ * "fixed": the lift evaluator unifies the two ops (`evaluator.ts` `case 'card': case 'size':`)
+ * because it has the participant list, but this constraint evaluator does not — a role's size is
+ * *route* data (supplied with the route), whereas a param's cardinality is *proposer* data (the
+ * supplied value).
+ *
+ * NOTE (simplification, not a ticket): every `size(<role>)` is treated as route-dependent for
+ * deferral by `collectRouteUsage`, including `size(payer)`/`size(payee)` which are technically known
+ * without a route (always 1). Deferring them at acceptance loses no correctness — the downstream
+ * route-aware check still enforces them — and keeps `collectRouteUsage` free of a per-symbol special
+ * case. No real rule set constrains `size(payer)`. Here, with a route present, `payer`/`payee` still
+ * evaluate to 1 without needing a `roleSizes` entry.
+ */
+function evalSize(args: Expr[], ctx: EvalCtx): EvalResult {
+	if (args.length !== 1) {
+		return fail(`operator 'size' expects 1 operand, got ${args.length}`)
+	}
+	const arg = args[0]
+	if (arg.k !== 'sym') {
+		return fail('size expects a member symbol (a role) like size(participant); use card for a member-set parameter')
+	}
+	const name = arg.v
+	if (name === 'payer' || name === 'payee') {
+		return ratResult(rational(1, 1), true)
+	}
+	if (!ctx.route) {
+		// Defensive: checkConstraint defers a route-dependent constraint before it is evaluated, so this
+		// is only reachable via a direct checkConstraint call that bypassed that guard.
+		return fail('constraint needs a route context but none was supplied')
+	}
+	const count = ctx.route.roleSizes?.[name]
+	if (count === undefined) {
+		return fail(`size(${name}) needs the member count for '${name}', which the route context did not supply`)
+	}
+	return ratResult(rational(count, 1), true)
+}
+
 /** `position(e)` → the route position being evaluated; a route constant, integer-valued. */
 function evalPosition(ctx: EvalCtx): EvalResult {
 	if (!ctx.route) {
@@ -313,39 +378,58 @@ function evalRat(expr: Expr, ctx: EvalCtx): RatPick {
 /* ── the public entry: check one constraint ─────────────────────────────────────────── */
 
 /**
- * Return `null` if `constraint` holds, otherwise a human-readable reason it does not (an unmet
- * condition, an unsupported operator, a missing route context, …).
+ * The outcome of checking one constraint — a **structured three-way signal**, never a string the
+ * caller must pattern-match:
+ * - `hold` — the constraint is satisfied.
+ * - `violation` — it genuinely fails, or cannot be checked with the route given (an unsupported
+ *   operator, a mis-typed operand, a `size` role the route did not size, …). `reason` is
+ *   human-readable.
+ * - `deferred` — it reads a route term (`position(e)`, `routeLength`, or `size(<role>)`) and no
+ *   route was supplied, so it is undecidable here and must be revisited once a route is chosen
+ *   (`accept.ts` drops it; see {@link import('./values.js').validateValues}'s `deferRouteConstraints`
+ *   option).
+ */
+export type ConstraintCheck =
+	| { status: 'hold' }
+	| { status: 'violation'; reason: string }
+	| { status: 'deferred'; reason: string }
+
+/**
+ * Check one constraint, returning a {@link ConstraintCheck}.
  *
- * Route handling (`docs/lift-rules.md` § Constraints — constraints may use `position(e)` and
- * `routeLength`):
- * - A constraint that names a route term but got no `route` is reported, not passed — the validator
- *   must not quietly accept a condition it could not check.
+ * Route handling (`docs/lift-rules.md` § Constraints — constraints may use `position(e)`,
+ * `routeLength` and role sizes, known once the route is found):
+ * - A constraint that names a route term but got no `route` is **deferred** (at whole-constraint
+ *   granularity — a constraint mixing a route term with a non-route sub-term, e.g.
+ *   `and(size(participant) > 2, step > 0)`, is deferred as a unit): the validator never quietly
+ *   accepts a condition it could not check, and the caller decides whether to drop it (acceptance) or
+ *   treat it as a violation (standalone).
  * - With a route, a constraint using `position(e)` must hold for **every** position
  *   `0 .. routeLength-1` (universal over the route); the first failing position is named. A
- *   constraint using only `routeLength` is evaluated once.
+ *   constraint using only `routeLength`/`size(<role>)` is evaluated once.
  */
-export function checkConstraint(constraint: Expr, env: ConstraintEnv): string | null {
+export function checkConstraint(constraint: Expr, env: ConstraintEnv): ConstraintCheck {
 	const usage = collectRouteUsage(constraint)
-	if ((usage.position || usage.routeLength) && !env.route) {
-		return `constraint ${render(constraint)} needs a route context but none was supplied`
+	if ((usage.position || usage.routeLength || usage.roleSize) && !env.route) {
+		return { status: 'deferred', reason: `constraint ${render(constraint)} needs a route context but none was supplied` }
 	}
 	if (env.route && usage.position) {
 		for (let p = 0; p < env.route.routeLength; p++) {
 			const held = evalConstraintBool(constraint, { ...env, position: p })
 			if (held.reason !== undefined) {
-				return `${held.reason} (in constraint ${render(constraint)})`
+				return { status: 'violation', reason: `${held.reason} (in constraint ${render(constraint)})` }
 			}
 			if (!held.value) {
-				return `constraint ${render(constraint)} does not hold at position ${p}`
+				return { status: 'violation', reason: `constraint ${render(constraint)} does not hold at position ${p}` }
 			}
 		}
-		return null
+		return { status: 'hold' }
 	}
 	const held = evalConstraintBool(constraint, { ...env })
 	if (held.reason !== undefined) {
-		return `${held.reason} (in constraint ${render(constraint)})`
+		return { status: 'violation', reason: `${held.reason} (in constraint ${render(constraint)})` }
 	}
-	return held.value ? null : `constraint ${render(constraint)} does not hold`
+	return held.value ? { status: 'hold' } : { status: 'violation', reason: `constraint ${render(constraint)} does not hold` }
 }
 
 function evalConstraintBool(constraint: Expr, ctx: EvalCtx): { value: boolean; reason?: string } {
@@ -359,22 +443,31 @@ function evalConstraintBool(constraint: Expr, ctx: EvalCtx): { value: boolean; r
 	return { value: r.node.value }
 }
 
-/** Does the constraint reference `position(e)` and/or `routeLength`? Drives the route rule above. */
-function collectRouteUsage(expr: Expr): { position: boolean; routeLength: boolean } {
+/**
+ * Which route terms does the constraint reference? `routeLength` (the sym), `position` (the op,
+ * returned separately because it drives the per-position universal loop), and `roleSize` — a `size`
+ * op whose sole argument is a `sym` (a fixed role; `size(param('voter'))` is a misuse, not a route
+ * term, so it is evaluated and reported honestly rather than silently deferred). Any of the three,
+ * with no route, defers the whole constraint.
+ */
+function collectRouteUsage(expr: Expr): { position: boolean; routeLength: boolean; roleSize: boolean } {
 	let position = false
 	let routeLength = false
+	let roleSize = false
 	const walk = (e: Expr): void => {
 		if (e.k === 'sym' && e.v === 'routeLength') {
 			routeLength = true
 		} else if (e.k === 'app') {
 			if (e.op === 'position') {
 				position = true
+			} else if (e.op === 'size' && e.args[0]?.k === 'sym') {
+				roleSize = true
 			}
 			e.args.forEach(walk)
 		}
 	}
 	walk(expr)
-	return { position, routeLength }
+	return { position, routeLength, roleSize }
 }
 
 /* ── shared shape helpers (also used by values.ts) ──────────────────────────────────── */

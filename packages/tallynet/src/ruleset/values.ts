@@ -17,7 +17,7 @@
  */
 
 import { cidOf } from './encode.js'
-import { checkConstraint, isPerPositionArray, isRatioPair, isStringArray, ratCompare, rational, type ConstraintEnv } from './eval.js'
+import { checkConstraint, isPerPositionArray, isRatioPair, isStringArray, ratCompare, rational, type ConstraintEnv, type ConstraintRoute } from './eval.js'
 import type { ParamDecl, ParamValue, RangeBound, RuleSet } from './model.js'
 
 /** A proposer's values for a rule set, bound to the rule set they are for. Never hashed into it. */
@@ -44,10 +44,22 @@ export interface Violation {
  * error: `values.cid` naming a different rule set than `ruleSet`, or `ruleSet` being structurally
  * ill-formed (which `cidOf` rejects while naming it).
  *
- * `route` is needed only by constraints that use route terms (`position(e)`, `routeLength`) and by
- * the per-position length check on a hop value; omit it when there are none.
+ * `route` is needed only by constraints that use route terms (`position(e)`, `routeLength`,
+ * `size(<role>)`) and by the per-position length check on a hop value; omit it when there are none
+ * (e.g. at acceptance time, before a route exists).
+ *
+ * `options.deferRouteConstraints` governs what happens to a route-dependent constraint checked with
+ * no `route`: by default it is reported as a violation (the standalone contract — a route term with
+ * no route is a condition that could not be checked, never a silent pass); with the option set it is
+ * instead **dropped**, to be revisited by the route-aware check once a route is known. The acceptance
+ * policy (`accept.ts`) sets it; nothing else does, so default behaviour is unchanged.
  */
-export function validateValues(ruleSet: RuleSet, values: ParameterValues, route?: { routeLength: number }): Violation[] {
+export function validateValues(
+	ruleSet: RuleSet,
+	values: ParameterValues,
+	route?: ConstraintRoute,
+	options?: { deferRouteConstraints?: boolean },
+): Violation[] {
 	// Also structurally validates `ruleSet` (cidOf → encode → canonicalize → validateStructure).
 	const expectedCid = cidOf(ruleSet)
 	if (values.cid !== expectedCid) {
@@ -57,7 +69,7 @@ export function validateValues(ruleSet: RuleSet, values: ParameterValues, route?
 	const violations: Violation[] = []
 	reportUnknownParams(ruleSet, values, violations)
 	const resolved = resolveAndCheckParams(ruleSet, values, route, violations)
-	checkConstraints(ruleSet, resolved, route, violations)
+	checkConstraints(ruleSet, resolved, route, options?.deferRouteConstraints ?? false, violations)
 	return violations
 }
 
@@ -98,7 +110,7 @@ function reportUnknownParams(ruleSet: RuleSet, values: ParameterValues, violatio
 function resolveAndCheckParams(
 	ruleSet: RuleSet,
 	values: ParameterValues,
-	route: { routeLength: number } | undefined,
+	route: ConstraintRoute | undefined,
 	violations: Violation[],
 ): Record<string, ParamValue | ParamValue[]> {
 	const resolved: Record<string, ParamValue | ParamValue[]> = {}
@@ -136,7 +148,7 @@ function checkValue(
 	name: string,
 	decl: ParamDecl,
 	raw: ParamValue | ParamValue[],
-	route: { routeLength: number } | undefined,
+	route: ConstraintRoute | undefined,
 	violations: Violation[],
 ): { shapeOk: boolean; value: ParamValue | ParamValue[] } {
 	if (decl.scope === 'hop' && isPerPositionArray(decl.type, raw)) {
@@ -156,7 +168,7 @@ function checkHopPerPosition(
 	name: string,
 	decl: ParamDecl,
 	entries: ParamValue[],
-	route: { routeLength: number } | undefined,
+	route: ConstraintRoute | undefined,
 	violations: Violation[],
 ): { shapeOk: boolean; value: ParamValue[] } {
 	if (route && entries.length !== route.routeLength) {
@@ -268,18 +280,27 @@ function checkEnum(type: { enum: string[] }, value: ParamValue): { reason: strin
 	return { reason: null, shapeValid: true }
 }
 
-/** Evaluate each cross-value constraint; one that does not hold (or cannot be checked) is a violation. */
+/**
+ * Evaluate each cross-value constraint and fold the structured outcome into `violations`:
+ * `hold` → nothing; `violation` → a {@link Violation} (reason only, no `param`); `deferred` →
+ * dropped when `deferRouteConstraints` is set (the acceptance path, where no route exists yet),
+ * otherwise pushed as a violation (the standalone default — a route term with no route is a
+ * condition that could not be checked, never a silent pass).
+ */
 function checkConstraints(
 	ruleSet: RuleSet,
 	resolved: Record<string, ParamValue | ParamValue[]>,
-	route: { routeLength: number } | undefined,
+	route: ConstraintRoute | undefined,
+	deferRouteConstraints: boolean,
 	violations: Violation[],
 ): void {
 	const env: ConstraintEnv = { params: ruleSet.params, resolved, route }
 	for (const constraint of ruleSet.constraints ?? []) {
-		const reason = checkConstraint(constraint, env)
-		if (reason !== null) {
-			violations.push({ reason })
+		const check = checkConstraint(constraint, env)
+		if (check.status === 'violation') {
+			violations.push({ reason: check.reason })
+		} else if (check.status === 'deferred' && !deferRouteConstraints) {
+			violations.push({ reason: check.reason })
 		}
 	}
 }
