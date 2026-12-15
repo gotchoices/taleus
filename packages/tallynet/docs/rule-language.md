@@ -458,6 +458,10 @@ evaluator ticket's to build; the constraint evaluator (which checks a proposer's
 | **Finality class** | § Facts form a set (Finality) | Whether any fact that outranks the current value can still legally be signed by anyone. Acting on a value (releasing credit, shipping) is safe only once it is final. Nothing ranked below a double-signature proof is strictly final (a double signature can always still appear); an `agreed` outcome stays put. |
 | **Alarm** | § Conflicts and alarms | Raised when the set holds a contradiction (a double signer, or two `agreed` outcomes both present), naming the signers. Moves no value; it is the people-facing escalation and the evidence for the tally contract's remedy. |
 
+Licence validity above is the **sufficiency** half (do the facts satisfy `requires`?). It presumes each fact
+is authentic — signed by the key it names, bound to this lift — which is a separate, generic check over the
+signed-fact preimage; see § 8 *The authentic layer*.
+
 **Guarantees proved once for the language** (`lift-rules.md` § Guarantees): **convergence** (values are a
 function of the fact set and the rank always picks one winner, so nodes holding the same facts compute the same
 values); **finality is computable** (from the licences and rank, an evaluator can tell whether any outranking
@@ -688,3 +692,65 @@ sets) has a proven SQL expression.
 - **`complete(chain)`** (A10) walks a linked structure to confirm a full chain — recursive in shape, and SQL
   CHECK constraints do not recurse. If sequential-signing designs are to be schema-enforced, this needs its
   own spike.
+
+### The authentic layer: the signed-fact preimage
+
+Everything above is the **sufficiency** check (do the facts satisfy the licence's `requires`?). It rests on
+a prior, simpler check — the **authentic** layer (`lift-rules.md` § Validity): *is each fact actually signed
+by the key it names, bound to this lift?* Sufficiency reasons over facts it trusts; authenticity is what makes
+them trustworthy. Authenticity is schema-checkable with only the platform's generic `digest(...)` and
+`verify(...)` — no rule-language evaluation — because every signed fact is made and checked over one of two
+flat, framed preimages, and the schema can rebuild either from the chit row's columns.
+
+**Which preimage a fact uses is a pure function of its kind.** The mapping is `consensusFace(kind)`
+(`src/consensus/types.ts`):
+
+| fact kind | consensus face | preimage |
+|---|---|---|
+| `promise` | `P` | `recordDigest(P, record)` |
+| `refuse` | `NP` | `recordDigest(NP, record)` |
+| `vote.commit` | `C` | `recordDigest(C, record)` |
+| `vote.void` | `NC` | `recordDigest(NC, record)` |
+| every other kind (`release`, `reverse`, `reassert`, `abandon`, `convene`, `seal`, `link`, `secede`, `receipt`, …) | — (none) | `chitFactDigest(liftRef, fact)` |
+
+A fact with a consensus face reuses `recordDigest` — the **12-field record preimage the lift's voters already
+sign** (§ 7 Settled encodings; `src/consensus/digest.ts`), so a chit that cites "the payee double-signed the
+vote" carries literally the payee's `C`/`NC` consensus signatures, byte-identical. The schema already
+recomputes that preimage (`taleus-core`'s `lift/digest-parity.test.ts`), so the authentic check for these
+kinds is the record digest it already has.
+
+**Every other kind is signed over `chitFactDigest`** — a new sibling preimage, built exactly like
+`recordDigest` (the same framed `digest()` from `@optimystic/quereus-plugin-crypto`, NOT DAG-CBOR), so a
+Quereus CHECK rebuilds it from columns. The fields, in order:
+
+```
+[ CHIT_FACT_DOMAIN, transactionCode, sessionCode, ruleSet, valuesRoot(ruleSetValues),
+  kind, keyClass, tally, slotField, extends, arcRoot ]
+```
+
+- `CHIT_FACT_DOMAIN` — the version/domain tag `'taleus/lift-chit-fact/v1'` (bump to re-key every chit-fact
+  signature; the schema bumps the same literal).
+- `transactionCode` + `sessionCode` — bind the fact to THIS lift (the replay / "proof from another lift"
+  defence).
+- `ruleSet` — the rule-set CID.
+- `valuesRoot(ruleSetValues)` — the **same** salted set-commitment `recordDigest` binds (§ 7), reused
+  verbatim, so the schema rebuilds it with the SQL it already has for the record.
+- `kind` — the type-substitution defence (`release` relabelled `reverse` yields other bytes).
+- `keyClass` — `'routine'` or `'high'` (= the fact's `key`), so a routine fact cannot be relabelled a high
+  one a licence demands.
+- `tally` — the `(e)` binding (`release(e)`, …); the empty string `''` for a lift-scoped fact
+  (`convene`/`abandon`/`seal`).
+- `slotField` — the `link(i)` slot. **This one field is INTEGER affinity** (a JS number → the framing's
+  `TAG_INT`, exactly as `recordDigest` binds `thresholdNum`/`thresholdDen`); the "no slot" sentinel is `-1`.
+- `extends` — the chained-fact predecessor `factId` (`link(i)` → `link(i-1)`); `''` when absent.
+- `arcRoot` — the `secede(arc)` binding: an **order-preserving**, length-framed `digest` of the arc members
+  (NOT a sorting `set_commit` like `votersRoot` — an arc is a route-ordered member list, so `[a,b,c]` and
+  `[c,b,a]` must differ); `''` when the fact has no arc.
+
+**Every field is TEXT affinity except `slotField`, which is INTEGER.** That one distinction is the whole
+reason a chit-row CHECK is a faithful *transcription* of this list rather than a fresh design: the schema
+binds `slotField` as an integer (sentinel `-1`) and everything else as text, and the bytes match. The signer
+is NOT in the preimage (as in `recordDigest`): `verify()` uses the signer's key, and the model checks the
+signing key against the claimed signer separately (the authentic read-out, the next ticket). The golden
+vectors a consumer's DB-parity test rebuilds live in `src/consensus/chit-digest-fixtures.ts`; the transcription
+the consumer must copy is `docs/integration.md` § Chit proof encoding.

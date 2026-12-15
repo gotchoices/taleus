@@ -8,6 +8,7 @@
 export * from './types.js'
 export * from './commitments.js'
 export * from './digest.js'
+export * from './chit-digest-fixtures.js'
 export * from './signature.js'
 export * from './store.js'
 export * from './resource.js'
