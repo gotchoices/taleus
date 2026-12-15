@@ -220,6 +220,22 @@ describe('validateValues — size(<role>) with route role sizes', () => {
 		const out = validateValues(rs, vals(rs, { voter: ['a', 'b'] }))
 		expect(reasons(out)).toEqual([expect.stringMatching(/use card for a member-set parameter/)])
 	})
+
+	it('treats size(<role>) as a route constant, so step × size(participant) passes the ×-linearity guard', () => {
+		// `step × size(participant)` multiplies a parameter by a route-constant integer — legal under the
+		// doc's "× by an integer" rule because a role size is constant (unlike a param, whose current
+		// integer value is still a variable). The guard must not misread it as non-linear.
+		const rs = makeRuleSet(
+			{ step: { type: 'duration', scope: 'lift', from: 'originator' }, deliveryBound: { type: 'duration', scope: 'lift', from: 'originator' } },
+			[app('>', app('×', param('step'), app('size', sym('participant'))), param('deliveryBound'))],
+		)
+		// step 1000 × participant 3 = 3000 > deliveryBound 2000 → holds, no "non-linear" violation.
+		expect(validateValues(rs, vals(rs, { step: 1_000, deliveryBound: 2_000 }), { routeLength: 1, roleSizes: { participant: 3 } })).toEqual([])
+		// Same shape, participant 1 → 1000 > 2000 is false → a plain "does not hold", still not non-linear.
+		const out = validateValues(rs, vals(rs, { step: 1_000, deliveryBound: 2_000 }), { routeLength: 1, roleSizes: { participant: 1 } })
+		expect(reasons(out)).toEqual([expect.stringMatching(/does not hold/)])
+		expect(reasons(out)[0]).not.toMatch(/non-linear/)
+	})
 })
 
 /* ── deferring route-dependent constraints (the acceptance path) ──────────────────────── */
@@ -263,6 +279,20 @@ describe('validateValues — deferRouteConstraints drops route-dependent constra
 		expect(out).toHaveLength(1)
 		expect(out[0].reason).toMatch(/does not hold/)
 		expect(out[0].reason).not.toMatch(/route context/)
+	})
+
+	it('defers a mixed constraint as a whole unit — its non-route sub-term is not checked independently', () => {
+		// `and(size(participant) > 2, step > 1_000_000)` reads a route term (size) in one conjunct, so the
+		// WHOLE constraint is deferred at acceptance — the other conjunct (`step > 1_000_000`, false here)
+		// is NOT split out and enforced on its own. This locks in the whole-constraint deferral granularity.
+		const rs = makeRuleSet(
+			{ step: { type: 'duration', scope: 'lift', from: 'originator' } },
+			[app('and', app('>', app('size', sym('participant')), intLit(2)), app('>', param('step'), intLit(1_000_000)))],
+		)
+		// Default (no route): the whole constraint is undecidable → one "needs a route" violation.
+		expect(validateValues(rs, vals(rs, { step: 1_000 }))).toHaveLength(1)
+		// Under the acceptance option: deferred as a unit → dropped, even though step > 1_000_000 is false.
+		expect(validateValues(rs, vals(rs, { step: 1_000 }), undefined, { deferRouteConstraints: true })).toEqual([])
 	})
 })
 
