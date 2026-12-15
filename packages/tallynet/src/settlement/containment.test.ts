@@ -52,6 +52,9 @@ describe('settlement module containment (legacy consensus settlement path)', () 
 		expect(sources.length).toBeGreaterThan(0)
 	})
 
+	// NOTE: these scans read whole-file text, comments included — a source whose COMMENT merely names
+	// `getRecordState` or `new TrxParticipant` trips the guard even with no real dependency. Describe
+	// the forbidden shapes without writing the literal tokens (see test-harness.ts's TSDoc).
 	test('no settlement source uses the legacy classifier or constructs a TrxParticipant', () => {
 		for (const { path, text } of sources) {
 			expect({ path, uses: /\bgetRecordState\b/.test(text) }).toEqual({ path, uses: false })
