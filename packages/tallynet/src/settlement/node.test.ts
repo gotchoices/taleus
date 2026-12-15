@@ -434,6 +434,41 @@ describe('SettlementNode — liftContext builder', () => {
 	})
 })
 
+describe('SettlementNode — transport failure is traced, never thrown', () => {
+	it('a throwing push yields facts-pushed ok:false, persists our facts, and does NOT record the peer delivery (so it retries)', async () => {
+		const promiseA = await signFact(ring2, liftRef2, 'A', { kind: 'promise', key: 'routine' })
+		const store = new MemorySettlementStore()
+		const traces: TraceEvent[] = []
+		const node = new SettlementNode<unknown, unknown>({
+			self: { key: keyA },
+			signer: nullSigner,
+			verifier,
+			store,
+			updateFacts: () => Promise.reject(new Error('transport down')),
+			clock: realClock,
+			registry: new MapDriverRegistry<unknown, unknown>(),
+			resolver: catalogResolver(),
+			trace: (event) => {
+				traces.push(event)
+			},
+		})
+		const returned = await node.ingest({ liftRef: liftRef2, facts: [promiseA] })
+		expect(returned.facts).toHaveLength(1) // ingest still merges + returns; a failed push never loses our state
+		expect(await store.getFacts('tx-1')).toHaveLength(1)
+		expect(pushes(traces)).toEqual([expect.objectContaining({ to: keyB, factCount: 1, ok: false })])
+		// A failed push must not be recorded as the peer's last delivery, or the skip test would suppress the retry.
+		expect(await store.getPeerDelivery('tx-1', keyB)).toBeUndefined()
+	})
+
+	it('a throwing pull yields facts-pulled ok:false and does not abort the sweep', async () => {
+		const n = makeNode(keyA, { fetchFacts: () => Promise.reject(new Error('fetch down')) })
+		await n.node.ingest({ liftRef: liftRef2, facts: [] }) // first sight: core only, so we know our peers
+		await n.node.pullFacts('tx-1')
+		expect(n.traces.some((t) => t.type === 'facts-pulled' && !t.ok)).toBe(true)
+		expect(await n.store.getFacts('tx-1')).toHaveLength(0) // a failed fetch injects nothing
+	})
+})
+
 describe('SettlementNode — the behavioural half is stubbed (ticket 13.862)', () => {
 	it('advance and releaseState throw not-yet-wired', () => {
 		const n = makeNode(keyA)

@@ -438,6 +438,15 @@ export class SettlementNode<TTerms, TPayload> {
  * Whether two lift cores are the same immutable, signed core — exactly `TrxParticipant.coreEqual`:
  * `recordDigest` over face `'P'` covers the codes, method, voter set, rule set + values and
  * `linksRoot` (and a `LiftRef` is the exact `Pick` it takes), so equal cores hash equal.
+ *
+ * NOTE: the 'P' digest binds the VOTER set (votersRoot) and the settlement terms (linksRoot), but NOT
+ * the participant array directly, so two deliveries could be core-equal yet carry different
+ * participants. In production linksRoot binds the route legs' members (the Taleus layer computes it
+ * over them), and each node is stored-ref-authoritative from first sight, so the first-seen topology
+ * wins and later variants are never read — the `liftContext` builder can diverge between nodes ONLY on
+ * a lift minted with `linksRoot === ''` (a generic TallyNet originator with no Taleus payload) AND
+ * honest nodes first-seeing different participant arrays. If a design ever runs real lifts with an
+ * empty linksRoot, bind the participant array into the core (or linksRoot) rather than relying on this.
  */
 function coreEqual(a: LiftRef, b: LiftRef): boolean {
 	return bytesEqual(recordDigest('P', a), recordDigest('P', b))
