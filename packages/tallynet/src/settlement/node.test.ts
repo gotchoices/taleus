@@ -9,11 +9,13 @@ import type { TrxRecord } from '../consensus/types.js'
 import type { TrxParticipantResource } from '../consensus/resource.js'
 import { chitProofAuthentic, proofFactPreimage, type LiftRef, type ProofFact } from '../ruleset/chit-proof.js'
 import type { KeyClass, SignedFact } from '../ruleset/facts.js'
-import { localLiftL0RuleSet } from '../ruleset/catalog.js'
+import { localLiftL0RuleSet, localLiftL0SeekFirstRuleSet } from '../ruleset/catalog.js'
 import { cidOf } from '../ruleset/encode.js'
-import { catalogResolver } from '../ruleset/resolver.js'
+import { canonicalize } from '../ruleset/canonicalize.js'
+import { app, param, sym, type Expr } from '../ruleset/expr.js'
+import { catalogResolver, type RuleSetResolver } from '../ruleset/resolver.js'
 import { liftOutcome, tallyValue } from '../ruleset/evaluator.js'
-import type { ParamValue } from '../ruleset/model.js'
+import type { ParamValue, RuleSet } from '../ruleset/model.js'
 import type { Driver } from './driver.js'
 import { MapDriverRegistry } from './registry.js'
 import { MemorySettlementStore, mergeProofFacts } from './store.js'
@@ -83,6 +85,9 @@ interface NodeOpts {
 	clock?: Clock
 	signer?: FactSigner
 	resource?: TrxParticipantResource<unknown, unknown>
+	/** Resolves the lift's rule-set CID; defaults to `catalogResolver()`. A synthetic rule set (one not
+	 *  in the catalog) needs a resolver that knows it, or `liftContext` returns undefined. */
+	resolver?: RuleSetResolver
 }
 
 function makeNode(selfKey: string, opts: NodeOpts = {}): TestNode {
@@ -107,7 +112,7 @@ function makeNode(selfKey: string, opts: NodeOpts = {}): TestNode {
 		...(opts.fetchFacts ? { fetchFacts: opts.fetchFacts } : {}),
 		clock: opts.clock ?? realClock,
 		registry,
-		resolver: catalogResolver(),
+		resolver: opts.resolver ?? catalogResolver(),
 		...(opts.nodeParams ? { nodeParams: opts.nodeParams } : {}),
 		...(opts.resolveHighKey ? { resolveHighKey: opts.resolveHighKey } : {}),
 		...(opts.resource ? { resource: opts.resource } : {}),
@@ -631,5 +636,181 @@ describe('SettlementNode — recovery pulls a settled peer and settles (smoke)',
 		expect(await b.store.getReleaseDecision('tx-1', 'n0')).toBe('moves')
 		expect(released).toEqual([true])
 		expect(await b.node.outcome('tx-1')).toBe('commit')
+	})
+})
+
+/* ── the signer-side clockExpects: combinators, subtraction, defaults, and the closed arc/slot surface ── */
+
+/**
+ * A local-lift (payee-decides + a `release(e)` licence) rule set whose single release licence carries a
+ * custom signer-only `expects`. Built inline and resolved by {@link resolverWith} — it is test-local and
+ * must NEVER be added to `catalog.ts`'s `catalogFixtures` (that would pin its CID in the wild). Only the
+ * `release(e).expects` differs from `localLiftL0RuleSet`; facts/deciders/rank/params are inherited.
+ */
+function syntheticRelease(expects: Expr): RuleSet {
+	return { ...localLiftL0RuleSet, licences: { 'release(e)': { by: app('receiver', sym('e')), expects } } }
+}
+
+/** `expiry + grace` — the flat release deadline (`expiry` signed 10 000, `grace` the node default 5 000 → 15 000). */
+function flatDeadline(): Expr {
+	return app('+', param('expiry'), param('grace'))
+}
+
+/**
+ * A resolver answering each synthetic rule set by its own `cidOf(...)` (stored canonically, as the
+ * catalog resolver does), else delegating to the catalog resolver. The node resolves then evaluates a
+ * rule set — there is no acceptance/validation gate on this path — so a hand-built shape is enough.
+ */
+function resolverWith(...extra: RuleSet[]): RuleSetResolver {
+	const base = catalogResolver()
+	const map = new Map(extra.map((rs) => [cidOf(rs), canonicalize(rs)]))
+	return { resolve: (cid) => map.get(cid) ?? base.resolve(cid) }
+}
+
+/** A driver that forever proposes `release` on `n0` — gates + the already-held skip do the rest (no timers). */
+const releaseN0Driver = proposing((self) => [{ fact: { kind: 'release', signer: self, key: 'routine', tally: 'n0' }, keyClass: 'routine', human: false }])
+
+describe('SettlementNode — the signer-side clockExpects (combinators, subtraction, defaults, arc/slot)', () => {
+	/**
+	 * Build a B-node over a synthetic `release(e).expects`, set the clock to `nowMs`, ingest the core.
+	 * No driver timer is armed, so `clock.advance` only moves `now` (it fires nothing); drive each case
+	 * by setting `now` BEFORE ingest, since ingest triggers `advance` at the current `now`.
+	 */
+	async function driveAt(expects: Expr, nowMs: number): Promise<TestNode> {
+		const ruleSet = syntheticRelease(expects)
+		const cid = cidOf(ruleSet)
+		const liftRef = liftRefFor(ring2, [{ id: 'A' }, { id: 'B', types: ['P', 'V'] }], [{ nonce: 'n0', from: 'A', to: 'B' }], {
+			transactionCode: 'tx-exp',
+			ruleSet: cid,
+			ruleSetValues: { expiry: 10_000 }, // grace unsupplied → its node-scoped default 5 000
+		})
+		const clock = new VirtualClock()
+		const b = makeNode(keyB, {
+			driver: { cid, driver: releaseN0Driver }, signer: ringSigner(ring2, 'B'), clock,
+			resolver: resolverWith(ruleSet),
+		})
+		if (nowMs > 0) {
+			await clock.advance(nowMs)
+		}
+		await b.node.ingest({ liftRef, facts: [] })
+		return b
+	}
+	const releaseKinds = async (b: TestNode): Promise<string[]> => (await b.store.getFacts('tx-exp')).map((pf) => pf.fact.kind)
+
+	it('before(expiry + grace): signs strictly before the deadline (15 000), refuses at/after it', async () => {
+		expect(await releaseKinds(await driveAt(app('before', flatDeadline()), 0))).toEqual(['release'])
+		const late = await driveAt(app('before', flatDeadline()), 20_000)
+		expect(await releaseKinds(late)).toEqual([]) // now ≥ 15 000 → before false → nothing signed
+		expect(factsSigned(late.traces)).toHaveLength(0)
+	})
+
+	it('not(after(expiry + grace)): the mirror of after — signs before the deadline, refuses at/after it', async () => {
+		expect(await releaseKinds(await driveAt(app('not', app('after', flatDeadline())), 0))).toEqual(['release'])
+		expect(await releaseKinds(await driveAt(app('not', app('after', flatDeadline())), 20_000))).toEqual([])
+	})
+
+	it('after(expiry - grace): folds the `-` AND falls back to grace’s declared default (boundary 5 000)', async () => {
+		// 10 000 − 5 000 = 5 000 only if the unsupplied node-scoped `grace` resolved to its declared default
+		// (5 000) and `-` folded: 4 999 < 5 000 → refuses, 5 000 ≥ 5 000 → signs. This proves both at once.
+		const minus = app('after', app('-', param('expiry'), param('grace')))
+		expect(await releaseKinds(await driveAt(minus, 4_999))).toEqual([])
+		expect(await releaseKinds(await driveAt(minus, 5_000))).toEqual(['release'])
+	})
+
+	it('after(slot(i)): an arc/slot-bound deadline is unevaluable signer-side → safe refusal however far the clock runs', async () => {
+		// `slot`/`arc` are the licence validator's bindings (the node.ts NOTE), never available here, so the
+		// deadline reads undefined and the node never signs no matter how far `now` advances.
+		expect(await releaseKinds(await driveAt(app('after', app('slot', sym('i'))), 1_000_000))).toEqual([])
+	})
+})
+
+describe('SettlementNode — clockExpects and/or over the seek-first local lift (3-party)', () => {
+	const ring = keyring([{ id: 'A' }, { id: 'B' }, { id: 'C' }])
+	const kB = ring.key('B')
+	const seekCid = cidOf(localLiftL0SeekFirstRuleSet) // release(e).expects = and(after(expiry+grace), or(present(release(give(self))), state(give(self))=committed))
+	// A ─n0▶ B ─n1▶ C, payee = C. Node = B (the middle): B receives on n0 and gives on n1, so `give(B)`
+	// resolves to n1 and the inner `or` can actually decide (a 2-party payee would have no give-tally).
+	function linearLift(): LiftRef {
+		return liftRefFor(
+			ring,
+			[{ id: 'A' }, { id: 'B' }, { id: 'C', types: ['P', 'V'] }],
+			[{ nonce: 'n0', from: 'A', to: 'B' }, { nonce: 'n1', from: 'B', to: 'C' }],
+			{ transactionCode: 'tx-seek', ruleSet: seekCid, ruleSetValues: { expiry: 10_000 } },
+		)
+	}
+	function nodeB(clock: VirtualClock): TestNode {
+		return makeNode(kB, { driver: { cid: seekCid, driver: releaseN0Driver }, signer: ringSigner(ring, 'B'), clock })
+	}
+
+	it('the `or` is false when B’s own give (n1) is neither released nor committed → B refuses release(n0)', async () => {
+		const clock = new VirtualClock()
+		await clock.advance(20_000) // past the 15 000 deadline, so the `after` conjunct is already true
+		const b = nodeB(clock)
+		await b.node.ingest({ liftRef: linearLift(), facts: [] })
+		expect(await b.store.getFacts('tx-seek')).toHaveLength(0) // after ∧ or(false) → B refuses
+	})
+
+	it('a release on B’s own give-tally (n1) makes the `or` true → B signs release(n0)', async () => {
+		const clock = new VirtualClock()
+		await clock.advance(20_000)
+		const b = nodeB(clock)
+		const lift = linearLift()
+		// An authentic release on n1 by its receiver C. Ingest stores it on AUTHENTICITY alone — its own
+		// licence sufficiency is the evaluator's concern and is never checked at ingest, so this is NOT a
+		// licence bypass; `present(release(give(B))) = present(release(n1))` simply reads what is present.
+		const releaseN1ByC = await signFact(ring, lift, 'C', { kind: 'release', key: 'routine', tally: 'n1' })
+		await b.node.ingest({ liftRef: lift, facts: [releaseN1ByC] })
+		const facts = await b.store.getFacts('tx-seek')
+		expect(facts.some((pf) => pf.fact.kind === 'release' && pf.fact.signer === kB && pf.fact.tally === 'n0')).toBe(true)
+	})
+})
+
+describe('SettlementNode — evaluateReleases across every leg a node sits on', () => {
+	const ring = keyring([{ id: 'A' }, { id: 'B' }, { id: 'C' }])
+	const mA = ring.key('A')
+	// A circular lift A ─n0▶ B ─n1▶ C ─n2▶ A, payee = A (payer = payee = origin). Default ruleSet = pdCid.
+	// A sits on n0 (as giver) and n2 (as receiver) but NOT n1, so its release loop fires on two legs.
+	const circular = liftRefFor(
+		ring,
+		[{ id: 'A', types: ['P', 'V'] }, { id: 'B' }, { id: 'C' }],
+		[
+			{ nonce: 'n0', from: 'A', to: 'B' },
+			{ nonce: 'n1', from: 'B', to: 'C' },
+			{ nonce: 'n2', from: 'C', to: 'A' },
+		],
+		{ transactionCode: 'tx-multi' },
+	)
+	function releaseRecorder(): { released: boolean[]; resource: TrxParticipantResource<unknown, unknown> } {
+		const released: boolean[] = []
+		return { released, resource: { promise: () => {}, release: ({ success }) => { released.push(success) } } }
+	}
+	async function committedFacts(): Promise<ProofFact[]> {
+		return [
+			await signFact(ring, circular, 'A', { kind: 'promise', key: 'routine' }),
+			await signFact(ring, circular, 'B', { kind: 'promise', key: 'routine' }),
+			await signFact(ring, circular, 'C', { kind: 'promise', key: 'routine' }),
+			await signFact(ring, circular, 'A', { kind: 'vote.commit', key: 'routine' }), // the payee decides
+		]
+	}
+
+	it('a committed lift releases BOTH legs the payee sits on exactly once; re-ingest never re-releases', async () => {
+		const { released, resource } = releaseRecorder()
+		const a = makeNode(mA, { driver: { cid: pdCid, driver: trivialDriver }, resource })
+		const facts = await committedFacts()
+		await a.node.ingest({ liftRef: circular, facts })
+
+		expect(await a.node.outcome('tx-multi')).toBe('commit')
+		// Two legs touched → the release hook fired exactly twice, both successful. Assert via the hook
+		// count + the per-nonce decisions, NEVER release order (the loop runs in map-entry order).
+		expect(released).toHaveLength(2)
+		expect(released.every((success) => success)).toBe(true)
+		expect(await a.store.getReleaseDecision('tx-multi', 'n0')).toBe('moves')
+		expect(await a.store.getReleaseDecision('tx-multi', 'n2')).toBe('moves')
+		expect(await a.store.getReleaseDecision('tx-multi', 'n1')).toBeUndefined() // A is not on n1 — skipped
+
+		// The per-tally lock: re-ingesting the committed set and re-advancing re-releases neither leg.
+		await a.node.ingest({ liftRef: circular, facts })
+		await a.node.advance('tx-multi')
+		expect(released).toHaveLength(2)
 	})
 })

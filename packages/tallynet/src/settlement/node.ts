@@ -546,6 +546,12 @@ export class SettlementNode<TTerms, TPayload> {
 			this.log('tallynet settlement: driver proposed unauthorised fact %s on transaction %s — skipped', request.fact.kind, view.liftRef.transactionCode)
 			return false
 		}
+		// NOTE: the deadline binding surface is `{ e, self }` only. `arc`/slot are the licence
+		// validator's bindings (`evaluator.ts` `singleLicenceValid` binds `arc`/`i` from the fact) and
+		// are never available signer-side, so a deadline (`expects`) clause that references `arc`/slot is
+		// unevaluable — `numericValue` → `undefined` → the node refuses by construction, never signs.
+		// Do not thread `arc`/slot here: that is out of scope and would change production behaviour.
+		// Covered by the arc/slot safe-refusal test in `node.test.ts`.
 		const bind = {
 			...(request.fact.tally !== undefined ? { e: request.fact.tally } : {}),
 			self: request.fact.signer,
