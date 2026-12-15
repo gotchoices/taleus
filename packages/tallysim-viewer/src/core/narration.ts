@@ -167,6 +167,46 @@ function narrateConsensus(event: Extract<TraceEvent, { transactionCode: string }
 		case 'recovery-abandoned': {
 			return `${subject(who)} gives up trying to recover the outcome.`
 		}
+		case 'facts-pushed': {
+			return `${subject(who)} sends its signed facts to ${object(ctx.resolveMember(event.to))} (${plural(event.factCount, 'fact')}).`
+		}
+		case 'facts-pulled': {
+			return `${subject(who)} fetches facts from ${object(ctx.resolveMember(event.from))}.`
+		}
+		case 'facts-received': {
+			return `${subject(who)} receives signed facts (${plural(event.factCount, 'fact')}).`
+		}
+		case 'fact-rejected': {
+			return `${subject(who)} rejects a fact (${event.reason}).`
+		}
+		case 'driver-missing': {
+			return `${subject(who)} has no driver for the ${event.ruleSet} rule set.`
+		}
+		case 'fact-signed': {
+			return event.keyClass === 'high'
+				? `${subject(who)} signs a ${event.kind} fact with a high-value key.`
+				: `${subject(who)} signs a ${event.kind} fact.`
+		}
+		case 'human-step-offered': {
+			return `${subject(who)} waits for a person to handle the ${event.kind} step.`
+		}
+		case 'tally-released': {
+			switch (event.effect) {
+				case 'moves': {
+					return `${subject(who)} releases a tally: its value moves.`
+				}
+				case 'none': {
+					return `${subject(who)} releases a tally: nothing moves.`
+				}
+				case 'void': {
+					return `${subject(who)} releases a tally: the change is undone.`
+				}
+			}
+			return `${subject(who)} releases a tally.`
+		}
+		case 'tally-release-conflict': {
+			return `${subject(who)} finds a tally release conflict: it stored ${event.stored} but now sees ${event.current}.`
+		}
 	}
 }
 

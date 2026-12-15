@@ -137,6 +137,48 @@ describe('narrate — consensus events (ids from resolveMember)', () => {
 		)
 	})
 
+	it('narrates the settlement fact-delivery and behavioural events', () => {
+		expect(
+			narrate({ time: 1, nodeId: 'm0', sessionCode: 'S1', type: 'facts-pushed', transactionCode: 'TX', to: 'm1', factCount: 2, ok: true }, ctx),
+		).toBe('Entity 0 sends its signed facts to entity 1 (2 facts).')
+		expect(narrate({ time: 1, nodeId: 'm0', sessionCode: 'S1', type: 'facts-pulled', transactionCode: 'TX', from: 'm1', ok: true }, ctx)).toBe(
+			'Entity 0 fetches facts from entity 1.',
+		)
+		expect(narrate({ time: 1, nodeId: 'm1', sessionCode: 'S1', type: 'facts-received', transactionCode: 'TX', from: 'm0', factCount: 1 }, ctx)).toBe(
+			'Entity 1 receives signed facts (1 fact).',
+		)
+		expect(narrate({ time: 1, nodeId: 'm0', sessionCode: 'S1', type: 'fact-rejected', transactionCode: 'TX', reason: 'bad-signature' }, ctx)).toBe(
+			'Entity 0 rejects a fact (bad-signature).',
+		)
+		expect(narrate({ time: 1, nodeId: 'm0', sessionCode: 'S1', type: 'driver-missing', transactionCode: 'TX', ruleSet: 'chip-v1' }, ctx)).toBe(
+			'Entity 0 has no driver for the chip-v1 rule set.',
+		)
+		expect(narrate({ time: 1, nodeId: 'm0', sessionCode: 'S1', type: 'fact-signed', transactionCode: 'TX', kind: 'settle', keyClass: 'routine' }, ctx)).toBe(
+			'Entity 0 signs a settle fact.',
+		)
+		expect(narrate({ time: 1, nodeId: 'm0', sessionCode: 'S1', type: 'fact-signed', transactionCode: 'TX', kind: 'settle', keyClass: 'high' }, ctx)).toBe(
+			'Entity 0 signs a settle fact with a high-value key.',
+		)
+		expect(narrate({ time: 1, nodeId: 'm0', sessionCode: 'S1', type: 'human-step-offered', transactionCode: 'TX', kind: 'approval' }, ctx)).toBe(
+			'Entity 0 waits for a person to handle the approval step.',
+		)
+		expect(
+			narrate({ time: 1, nodeId: 'm0', sessionCode: 'S1', type: 'tally-released', transactionCode: 'TX', tally: 'T1', effect: 'moves', success: true }, ctx),
+		).toBe('Entity 0 releases a tally: its value moves.')
+		expect(
+			narrate({ time: 1, nodeId: 'm0', sessionCode: 'S1', type: 'tally-released', transactionCode: 'TX', tally: 'T1', effect: 'none', success: true }, ctx),
+		).toBe('Entity 0 releases a tally: nothing moves.')
+		expect(
+			narrate({ time: 1, nodeId: 'm0', sessionCode: 'S1', type: 'tally-released', transactionCode: 'TX', tally: 'T1', effect: 'void', success: true }, ctx),
+		).toBe('Entity 0 releases a tally: the change is undone.')
+		expect(
+			narrate(
+				{ time: 1, nodeId: 'm0', sessionCode: 'S1', type: 'tally-release-conflict', transactionCode: 'TX', tally: 'T1', stored: 'moves', current: 'void' },
+				ctx,
+			),
+		).toBe('Entity 0 finds a tally release conflict: it stored moves but now sees void.')
+	})
+
 	it('falls back gracefully when a member key does not resolve (never throws, never leaks the key)', () => {
 		expect(narrate({ time: 14, nodeId: 'mX', sessionCode: 'S1', type: 'promise-signed', transactionCode: 'TX', signatureType: 'P' }, ctx)).toBe(
 			'A partner promises its part.',
