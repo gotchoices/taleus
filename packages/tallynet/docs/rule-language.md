@@ -697,7 +697,10 @@ division by zero is no-value), not approximate them in floating point.
 majority with `set_verify` once the digest is a plugin-framed digest + `set_commit` (not DAG-CBOR); and
 `draft1.qsql` already settles lifts on a recomputed voter majority (`json_each` + `verify` + `set_verify`,
 ticket 9.1521) rather than a referee signature. So the counting core (`all`/`any`/`count`/`card` over signer
-sets) has a proven SQL expression.
+sets) has a proven SQL expression. That recomputed voter majority is the **legacy settlement model** — it
+hard-codes one rule set, where settlement now runs through the rule-set-driven evaluator (fact-driven
+settlement node + CID-selected driver); migrating the schema gate onto the evaluator's read-outs is
+engine work, written up in [docs/integration.md](integration.md) § What the engine must build.
 
 **Known risks — flagged, not solved here:**
 

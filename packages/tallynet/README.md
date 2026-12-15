@@ -10,6 +10,8 @@ Lift protocol library for Taleus: route discovery across the tally graph and ato
 - [docs/rule-language.md](docs/rule-language.md): the normative reference for that language (`tallynet.rules/0`, draft): every document key, term, condition, licence field and rank form, with its types and DAG-CBOR encoding.
 - [docs/integration.md](docs/integration.md): the consumer hand-off for lift integration — the byte conventions `taleus-core` transcribes, the chit-proof data model and the authentic-layer signed-fact preimage, and the three chit-proof read-outs the engine and schema re-check each chit with (`chitProofAuthentic` / `chitProofSufficient` / `chitVerdict`, exported from `src/ruleset/chit-proof.ts`).
 
+**Settlement.** A stuck lift settles through `src/settlement/` — the fact-driven settlement node plus a CID-selected driver (`src/settlement/drivers/`: payee-decides, escalation-ladder, repairable-release) over the generic rule-set evaluator, so the settlement decision is pluggable per lift. The single hard-coded voter-majority classifier in `src/consensus/participant.ts` (`getRecordState` and its act path) is the **legacy** settlement model, tagged for removal once `taleus-core` migrates onto the settlement node; see [docs/integration.md](docs/integration.md) § What the engine must build.
+
 ## Work queue (tess)
 
 Tickets live in the repo's [`tickets/`](../../tickets/) folder and are run with [tess](../../tess/README.md):
