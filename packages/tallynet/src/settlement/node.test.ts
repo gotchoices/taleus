@@ -1,14 +1,17 @@
 import { ed25519 } from '@noble/curves/ed25519.js'
 import { base64urlToBytes, bytesToBase64url } from '../base64url.js'
 import type { Signer, Verifier } from '../crypto.js'
-import { realClock } from '../clock.js'
+import { realClock, type Clock } from '../clock.js'
+import { VirtualClock } from '../testing/clock.js'
+import { generate } from '../session-code.js'
 import type { TraceEvent } from '../trace.js'
 import { DEFAULT_CONSENSUS_METHOD, type MemberType } from '../discovery/types.js'
 import { signRecord, verifySignature } from '../consensus/signature.js'
 import type { TrxLink, TrxRecord } from '../consensus/types.js'
+import type { TrxParticipantResource } from '../consensus/resource.js'
 import { chitProofAuthentic, proofFactPreimage, type LiftRef, type ProofFact } from '../ruleset/chit-proof.js'
 import type { KeyClass, SignedFact } from '../ruleset/facts.js'
-import { payeeDecidesRuleSet } from '../ruleset/catalog.js'
+import { localLiftL0RuleSet, payeeDecidesRuleSet } from '../ruleset/catalog.js'
 import { cidOf } from '../ruleset/encode.js'
 import { catalogResolver } from '../ruleset/resolver.js'
 import { liftOutcome, tallyValue } from '../ruleset/evaluator.js'
@@ -133,8 +136,24 @@ function forge(pf: ProofFact): ProofFact {
 
 /* ── node factory ──────────────────────────────────────────────────────────────────────── */
 
-/** The FactSigner stub: `advance` never runs in this ticket, so the port is never exercised. */
+/** The FactSigner stub for structural tests: holds no keys at all. */
 const nullSigner: FactSigner = { sign: () => Promise.resolve(undefined) }
+
+/** A REAL FactSigner over the ring: signs `proofFactPreimage`; no key of the class → a clean undefined. */
+function ringSigner(ring: Ring, label: string): FactSigner {
+	return {
+		sign: async (liftRef, fact, keyClass) => {
+			let signer: Signer
+			try {
+				signer = ring.signerFor(label, keyClass)
+			} catch {
+				return undefined // we custody no such key — the node must drop the step cleanly
+			}
+			const sig = bytesToBase64url(await signer.sign(proofFactPreimage(liftRef, fact)))
+			return { fact, sig, ...(keyClass === 'high' ? { signerKey: bytesToBase64url(signer.publicKey) } : {}) }
+		},
+	}
+}
 
 const trivialDriver: Driver<unknown, unknown> = { advance: () => [], timers: () => [] }
 
@@ -148,18 +167,27 @@ interface NodeOpts {
 	/** key → node: a push to `to` becomes `peers.get(to.key).ingest(delivery, self)`. Absent key: silent drop. */
 	peers?: Map<string, SettlementNode<unknown, unknown>>
 	registry?: MapDriverRegistry<unknown, unknown>
+	/** Convenience: register one driver into the (fresh or given) registry. */
+	driver?: { cid: string; driver: Driver<unknown, unknown> }
 	resolveHighKey?: (member: string) => string | undefined
 	fetchFacts?: FetchFactsFunc
 	nodeParams?: Record<string, ParamValue | ParamValue[]>
+	clock?: Clock
+	signer?: FactSigner
+	resource?: TrxParticipantResource<unknown, unknown>
 }
 
 function makeNode(selfKey: string, opts: NodeOpts = {}): TestNode {
 	const store = new MemorySettlementStore()
 	const traces: TraceEvent[] = []
 	const self = { key: selfKey }
+	const registry = opts.registry ?? new MapDriverRegistry<unknown, unknown>()
+	if (opts.driver) {
+		registry.register(opts.driver.cid, opts.driver.driver)
+	}
 	const node = new SettlementNode<unknown, unknown>({
 		self,
-		signer: nullSigner,
+		signer: opts.signer ?? nullSigner,
 		verifier,
 		store,
 		updateFacts: async (delivery, to) => {
@@ -169,11 +197,12 @@ function makeNode(selfKey: string, opts: NodeOpts = {}): TestNode {
 			}
 		},
 		...(opts.fetchFacts ? { fetchFacts: opts.fetchFacts } : {}),
-		clock: realClock,
-		registry: opts.registry ?? new MapDriverRegistry<unknown, unknown>(),
+		clock: opts.clock ?? realClock,
+		registry,
 		resolver: catalogResolver(),
 		...(opts.nodeParams ? { nodeParams: opts.nodeParams } : {}),
 		...(opts.resolveHighKey ? { resolveHighKey: opts.resolveHighKey } : {}),
+		...(opts.resource ? { resource: opts.resource } : {}),
 		trace: (event) => {
 			traces.push(event)
 		},
@@ -469,10 +498,230 @@ describe('SettlementNode — transport failure is traced, never thrown', () => {
 	})
 })
 
-describe('SettlementNode — the behavioural half is stubbed (ticket 13.862)', () => {
-	it('advance and releaseState throw not-yet-wired', () => {
-		const n = makeNode(keyA)
-		expect(() => n.node.advance('tx-1')).toThrow('not-yet-wired')
-		expect(() => n.node.releaseState('tx-1', 'n0')).toThrow('not-yet-wired')
+/* ── the behavioural half: the advance loop, gates, timers, release, recovery ───────────── */
+
+/** A driver that always proposes the same request(s) — gates + the already-held skip do the rest. */
+function proposing(requests: (self: string) => { fact: SignedFact; keyClass: KeyClass; human: boolean }[], timers: { tag: string; atMs: number }[] = []): Driver<unknown, unknown> {
+	return { advance: (view) => requests(view.self), timers: () => timers }
+}
+
+const factsSigned = (traces: TraceEvent[]) => traces.filter((t) => t.type === 'fact-signed')
+
+describe('SettlementNode — advance signs what the driver proposes', () => {
+	const voidDriver = proposing((self) => [{ fact: { kind: 'vote.void', signer: self, key: 'routine' }, keyClass: 'routine', human: false }])
+
+	it('signs a routine fact once, merges + pushes it, and re-runs are a fixpoint no-op (sloppy re-proposal included)', async () => {
+		const peers = new Map<string, SettlementNode<unknown, unknown>>()
+		const a = makeNode(keyA, { peers })
+		const b = makeNode(keyB, { peers, driver: { cid: pdCid, driver: voidDriver }, signer: ringSigner(ring2, 'B') })
+		peers.set(keyA, a.node)
+		peers.set(keyB, b.node)
+
+		await b.node.ingest({ liftRef: liftRef2, facts: [] })
+		const facts = await b.store.getFacts('tx-1')
+		expect(facts).toHaveLength(1)
+		expect(facts[0].fact).toEqual({ kind: 'vote.void', signer: keyB, key: 'routine' })
+		// the signature is REAL: the peer verified and merged it off the push
+		expect(await a.store.getFacts('tx-1')).toHaveLength(1)
+
+		// the driver re-proposes the held fact forever — the already-held skip converges, never loops
+		await b.node.advance('tx-1')
+		await b.node.advance('tx-1')
+		expect(await b.store.getFacts('tx-1')).toHaveLength(1)
+		expect(factsSigned(b.traces)).toHaveLength(1)
+	})
+
+	it('never auto-signs a human step, and offers it (traces) once across repeated advances', async () => {
+		const humanDriver = proposing((self) => [{ fact: { kind: 'vote.void', signer: self, key: 'routine' }, keyClass: 'routine', human: true }])
+		const b = makeNode(keyB, { driver: { cid: pdCid, driver: humanDriver }, signer: ringSigner(ring2, 'B') })
+		await b.node.ingest({ liftRef: liftRef2, facts: [] })
+		await b.node.advance('tx-1')
+		await b.node.advance('tx-1')
+		expect(await b.store.getFacts('tx-1')).toHaveLength(0)
+		expect(factsSigned(b.traces)).toHaveLength(0)
+		expect(b.traces.filter((t) => t.type === 'human-step-offered')).toEqual([
+			expect.objectContaining({ transactionCode: 'tx-1', kind: 'vote.void' }),
+		])
+	})
+
+	it('a key class we do not custody drops cleanly: no throw, no fact, no fact-signed trace', async () => {
+		const highDriver = proposing((self) => [{ fact: { kind: 'vote.void', signer: self, key: 'high' }, keyClass: 'high', human: false }])
+		// A holds no high key, so the signer port returns undefined
+		const a = makeNode(keyA, { driver: { cid: pdCid, driver: highDriver }, signer: ringSigner(ring2, 'A') })
+		await a.node.ingest({ liftRef: liftRef2, facts: [] })
+		await a.node.advance('tx-1')
+		expect(await a.store.getFacts('tx-1')).toHaveLength(0)
+		expect(factsSigned(a.traces)).toHaveLength(0)
+	})
+})
+
+describe('SettlementNode — consensus-face resource gates', () => {
+	/** The shared 2-party lift re-minted with LIVE codes, so the expiry/margin gates can pass. */
+	function liveLift(clock: VirtualClock): LiftRef {
+		return liftRefFor(ring2, [{ id: 'A' }, { id: 'B', types: ['P', 'V'] }], [{ nonce: 'n0', from: 'A', to: 'B' }], {
+			transactionCode: generate(600_000, { now: clock.now() }),
+			sessionCode: generate(600_000, { now: clock.now() }),
+		})
+	}
+	const promiseDriver = proposing((self) => [{ fact: { kind: 'promise', signer: self, key: 'routine' }, keyClass: 'routine', human: false }])
+
+	it('shouldPromise false skips the promise and never calls the hold', async () => {
+		const clock = new VirtualClock()
+		const liftRef = liveLift(clock)
+		let held = 0
+		const a = makeNode(keyA, {
+			driver: { cid: pdCid, driver: promiseDriver }, signer: ringSigner(ring2, 'A'), clock,
+			resource: { shouldPromise: () => false, promise: () => { held++ }, release: () => {} },
+		})
+		await a.node.ingest({ liftRef, facts: [] })
+		expect(await a.store.getFacts(liftRef.transactionCode)).toHaveLength(0)
+		expect(held).toBe(0)
+	})
+
+	it('a throwing promise hook skips the promise (a declined promise holds nothing, signs nothing)', async () => {
+		const clock = new VirtualClock()
+		const liftRef = liveLift(clock)
+		const a = makeNode(keyA, {
+			driver: { cid: pdCid, driver: promiseDriver }, signer: ringSigner(ring2, 'A'), clock,
+			resource: { promise: () => { throw new Error('cannot hold') }, release: () => {} },
+		})
+		await a.node.ingest({ liftRef, facts: [] })
+		expect(await a.store.getFacts(liftRef.transactionCode)).toHaveLength(0)
+	})
+
+	it('a passing gate signs — and the promise verifies as a record P signature (cutover through the live loop)', async () => {
+		const clock = new VirtualClock()
+		const liftRef = liveLift(clock)
+		const a = makeNode(keyA, {
+			driver: { cid: pdCid, driver: promiseDriver }, signer: ringSigner(ring2, 'A'), clock,
+			resource: { promise: () => {}, release: () => {} },
+		})
+		await a.node.ingest({ liftRef, facts: [] })
+		const facts = await a.store.getFacts(liftRef.transactionCode)
+		expect(facts).toHaveLength(1)
+		const record: TrxRecord<unknown, null> = { ...liftRef, payload: null, promises: [], commits: [] }
+		expect(await verifySignature(verifier, { type: 'P', address: keyA, value: facts[0].sig }, record)).toBe(true)
+	})
+
+	it('shouldCommit false skips vote.commit, but vote.void is never gated', async () => {
+		const clock = new VirtualClock()
+		const liftRef = liveLift(clock)
+		const bothVotes = proposing((self) => [
+			{ fact: { kind: 'vote.commit', signer: self, key: 'routine' }, keyClass: 'routine', human: false },
+			{ fact: { kind: 'vote.void', signer: self, key: 'routine' }, keyClass: 'routine', human: false },
+		])
+		const b = makeNode(keyB, {
+			driver: { cid: pdCid, driver: bothVotes }, signer: ringSigner(ring2, 'B'), clock,
+			resource: { promise: () => {}, release: () => {}, shouldCommit: () => false },
+		})
+		await b.node.ingest({ liftRef, facts: [] })
+		const facts = await b.store.getFacts(liftRef.transactionCode)
+		expect(facts.map((pf) => pf.fact.kind)).toEqual(['vote.void'])
+	})
+})
+
+describe('SettlementNode — the signer-side expects clock gate (localLiftL0)', () => {
+	const llCid = cidOf(localLiftL0RuleSet)
+
+	it('release(e) is refused before expiry + grace and signed by the driver timer once past it', async () => {
+		const clock = new VirtualClock()
+		const liftRef = liftRefFor(ring2, [{ id: 'A' }, { id: 'B', types: ['P', 'V'] }], [{ nonce: 'n0', from: 'A', to: 'B' }], {
+			transactionCode: 'tx-ll',
+			ruleSet: llCid,
+			ruleSetValues: { expiry: 10_000 }, // grace is node-scoped, default 5 000 → deadline 15 000
+		})
+		const releaseDriver = proposing(
+			(self) => [{ fact: { kind: 'release', signer: self, key: 'routine', tally: 'n0' }, keyClass: 'routine', human: false }],
+			[{ tag: 'release-deadline', atMs: 15_000 }],
+		)
+		const b = makeNode(keyB, { driver: { cid: llCid, driver: releaseDriver }, signer: ringSigner(ring2, 'B'), clock })
+		await b.node.ingest({ liftRef, facts: [] })
+		expect(await b.store.getFacts('tx-ll')).toHaveLength(0) // now 0 < 15 000: after(expiry + grace) refuses
+		expect(clock.pendingTimers).toBe(1) // the driver deadline is armed
+
+		await clock.advance(15_000)
+		const facts = await b.store.getFacts('tx-ll')
+		expect(facts.map((pf) => pf.fact.kind)).toEqual(['release'])
+		expect(clock.pendingTimers).toBe(0) // the elapsed deadline is not re-armed (no busy loop)
+		// present(release) outranks: the tally locked as 'none' through the same advance
+		expect(await b.node.releaseState('tx-ll', 'n0')).toEqual({ released: true, effect: 'none' })
+	})
+})
+
+describe('SettlementNode — outcome → per-tally value → release (release-once + the late-veto lock)', () => {
+	async function committedFacts(): Promise<ProofFact[]> {
+		return [
+			await signFact(ring2, liftRef2, 'A', { kind: 'promise', key: 'routine' }),
+			await signFact(ring2, liftRef2, 'B', { kind: 'promise', key: 'routine' }),
+			await signFact(ring2, liftRef2, 'B', { kind: 'vote.commit', key: 'routine' }),
+		]
+	}
+	function releaseRecorder(): { released: boolean[]; resource: TrxParticipantResource<unknown, unknown> } {
+		const released: boolean[] = []
+		return { released, resource: { promise: () => {}, release: ({ success }) => { released.push(success) } } }
+	}
+
+	it('a committed lift releases our tally exactly once with effect moves; re-ingest and re-advance never re-release', async () => {
+		const { released, resource } = releaseRecorder()
+		const b = makeNode(keyB, { driver: { cid: pdCid, driver: trivialDriver }, resource })
+		const facts = await committedFacts()
+		await b.node.ingest({ liftRef: liftRef2, facts })
+		expect(released).toEqual([true])
+		expect(await b.store.getReleaseDecision('tx-1', 'n0')).toBe('moves')
+		expect(b.traces.filter((t) => t.type === 'tally-released')).toEqual([
+			expect.objectContaining({ tally: 'n0', effect: 'moves', success: true }),
+		])
+		await b.node.ingest({ liftRef: liftRef2, facts })
+		await b.node.advance('tx-1')
+		expect(released).toEqual([true])
+	})
+
+	it('a late veto cannot flip a locked release: the stored decision holds and the conflict is traced', async () => {
+		const { released, resource } = releaseRecorder()
+		const b = makeNode(keyB, { driver: { cid: pdCid, driver: trivialDriver }, resource })
+		await b.node.ingest({ liftRef: liftRef2, facts: await committedFacts() })
+		expect(await b.store.getReleaseDecision('tx-1', 'n0')).toBe('moves')
+
+		// authentic reverse(e) by the giver — ingest stores it (sufficiency is the evaluator's concern),
+		// flipping the FRESH tallyValue reading to 'none'; the locked decision must not move.
+		const reverseA = await signFact(ring2, liftRef2, 'A', { kind: 'reverse', key: 'routine', tally: 'n0' })
+		await b.node.ingest({ liftRef: liftRef2, facts: [reverseA] })
+		expect(await b.node.releaseState('tx-1', 'n0')).toEqual({ released: true, effect: 'moves' })
+		expect(b.traces.filter((t) => t.type === 'tally-release-conflict')).toEqual([
+			expect.objectContaining({ tally: 'n0', stored: 'moves', current: 'none' }),
+		])
+		expect(released).toEqual([true])
+	})
+
+	it('an undecided lift reads pending and releases nothing', async () => {
+		const b = makeNode(keyB, { driver: { cid: pdCid, driver: trivialDriver } })
+		await b.node.ingest({ liftRef: liftRef2, facts: [await signFact(ring2, liftRef2, 'A', { kind: 'promise', key: 'routine' })] })
+		expect(await b.node.releaseState('tx-1', 'n0')).toEqual({ released: false, effect: 'pending' })
+		expect(await b.store.getReleaseDecision('tx-1', 'n0')).toBeUndefined()
+		expect(await b.node.outcome('tx-1')).toBeNull()
+	})
+})
+
+describe('SettlementNode — recovery pulls a settled peer and settles (smoke)', () => {
+	it('onRecoveryTick pulls the missing vote, releases, and reads commit', async () => {
+		const a = makeNode(keyA) // the already-settled peer: relay-only is enough, it just serves facts
+		const promiseA = await signFact(ring2, liftRef2, 'A', { kind: 'promise', key: 'routine' })
+		const promiseB = await signFact(ring2, liftRef2, 'B', { kind: 'promise', key: 'routine' })
+		const commitB = await signFact(ring2, liftRef2, 'B', { kind: 'vote.commit', key: 'routine' })
+		await a.node.ingest({ liftRef: liftRef2, facts: [promiseA, promiseB, commitB] })
+
+		const released: boolean[] = []
+		const b = makeNode(keyB, {
+			driver: { cid: pdCid, driver: trivialDriver },
+			fetchFacts: (tx) => a.node.serveFacts(tx),
+			resource: { promise: () => {}, release: ({ success }) => { released.push(success) } },
+		})
+		await b.node.ingest({ liftRef: liftRef2, facts: [promiseA, promiseB] }) // missing the deciding vote
+		expect(await b.store.getReleaseDecision('tx-1', 'n0')).toBeUndefined()
+
+		await b.node.onRecoveryTick('tx-1')
+		expect(await b.store.getReleaseDecision('tx-1', 'n0')).toBe('moves')
+		expect(released).toEqual([true])
+		expect(await b.node.outcome('tx-1')).toBe('commit')
 	})
 })

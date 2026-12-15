@@ -5,11 +5,13 @@
  * — it signs the byte-identical `recordDigest` preimage — so facts are a superset of the existing
  * P/NP/C/NC record model, and a lift migrated mid-flight verifies under both readers.
  *
- * This ticket (13.86) builds the **structural** half: ingest-verify-merge-push of
- * {@link FactDelivery}s, the pull responder/requester, the {@link LiftContext} builder, and the
- * CID→driver lookup with its clean refusal. The **behavioural** half — the advance loop that decides
- * when to sign, the timers, and the outcome → per-tally value → release mapping — is ticket 13.862;
- * those paths are stubbed here and throw `not-yet-wired`, while ingest/merge/push are fully live.
+ * Two halves, both live. The **structural** half: ingest-verify-merge-push of {@link FactDelivery}s,
+ * the pull responder/requester, the {@link LiftContext} builder, and the CID→driver lookup with its
+ * clean refusal. The **behavioural** half: the {@link SettlementNode.advance} loop that asks the
+ * driver what to sign and gates each request (already held / human / authorisation + signer-side
+ * `expects` clock / consensus-face resource gates), the driver deadline timers, the
+ * outcome → per-tally value → release mapping (release-once + the late-veto lock), and the recovery
+ * loop transplanted from `TrxParticipant` with records generalized to fact deliveries.
  *
  * Design rules (mirroring `../consensus/participant.ts`, whose plumbing this generalizes):
  *   - **Everything converges.** The stored state is a fact SET merged by {@link mergeProofFacts}
@@ -27,18 +29,24 @@
  *     callbacks to completion, so it serializes naturally).
  */
 
-import type { Clock } from '../clock.js'
+import type { Clock, TimerHandle } from '../clock.js'
 import type { Verifier } from '../crypto.js'
 import { noopTraceSink, safeTraceSink, type TraceBase, type TraceSink } from '../trace.js'
 import { MemberTypes, type Address } from '../discovery/types.js'
 import { recordDigest } from '../consensus/digest.js'
-import type { Logger } from '../consensus/participant.js'
+import {
+	MIN_PROMISE_MARGIN_MS, RECOVERY_BASE_MS, RECOVERY_GIVEUP_MS, RECOVERY_MAX_MS, SKEW_GRACE_MS, type Logger,
+} from '../consensus/participant.js'
+import { consensusFace, type Signature, type TrxRecord } from '../consensus/types.js'
+import type { OurLink, ResourceContext, TrxParticipantResource } from '../consensus/resource.js'
+import { defaultSessionCodeValidators, type SessionCodeValidators } from '../discovery/participant.js'
 import { chitProofAuthentic, type LiftRef, type ProofFact } from '../ruleset/chit-proof.js'
-import { mergeFacts, type KeyClass, type SignedFact } from '../ruleset/facts.js'
-import type { LiftContext, TallyRef } from '../ruleset/evaluator.js'
+import { factId, mergeFacts, type KeyClass, type SignedFact } from '../ruleset/facts.js'
+import { authorisations, evalConditionBool, liftOutcome, tallyValue, type EffectiveValue, type LiftContext, type TallyRef } from '../ruleset/evaluator.js'
+import type { Expr } from '../ruleset/expr.js'
 import type { RuleSetResolver } from '../ruleset/resolver.js'
 import type { ParamValue } from '../ruleset/model.js'
-import type { Driver } from './driver.js'
+import type { Driver, DriverView, SignRequest } from './driver.js'
 import type { DriverRegistry } from './registry.js'
 import { mergeProofFacts, sameProofFactSets, type SettlementStore } from './store.js'
 
@@ -114,6 +122,29 @@ export interface SettlementNodeConfig<TTerms, TPayload> {
 	trace?: TraceSink
 	/** Optional logger for drops, refusals and push failures. Default: no-op. */
 	log?: Logger
+	/**
+	 * The host's value-holding port: the consensus-face gates (`acceptsProposal`/`shouldPromise`/
+	 * `promise`/`shouldCommit`) and the per-tally `release`. Absent, every gate defaults true and the
+	 * `promise`/`release` hooks are no-ops (the cooperative default, as `testing/network.ts` uses).
+	 */
+	resource?: TrxParticipantResource<TTerms, TPayload>
+	/**
+	 * Our payload for the record the driver and resource hooks see. The record digest never binds the
+	 * payload (facts sign the LiftRef-derived preimages), so the default `null` changes no signature.
+	 */
+	payload?: TPayload
+	/** Session/transaction-code checks (expiry, deadline). Default wraps `session-code.ts`. */
+	sessionCodes?: SessionCodeValidators
+	/** Grace past expiry before the recovery loop first ticks. Default {@link SKEW_GRACE_MS}. */
+	skewGraceMs?: number
+	/** Minimum lift window left before we will promise. Default {@link MIN_PROMISE_MARGIN_MS}. */
+	minPromiseMarginMs?: number
+	/** First recovery backoff delay. Default {@link RECOVERY_BASE_MS}. */
+	recoveryBaseMs?: number
+	/** Recovery backoff ceiling. Default {@link RECOVERY_MAX_MS}. */
+	recoveryMaxMs?: number
+	/** How long past expiry recovery keeps polling before abandoning. Default {@link RECOVERY_GIVEUP_MS}. */
+	recoveryGiveupMs?: number
 }
 
 export class SettlementNode<TTerms, TPayload> {
@@ -130,6 +161,23 @@ export class SettlementNode<TTerms, TPayload> {
 	private readonly resolveHighKey: (member: string) => string | undefined
 	private readonly traceSink: TraceSink
 	private readonly log: Logger
+	private readonly resource: TrxParticipantResource<TTerms, TPayload> | undefined
+	private readonly payload: TPayload
+	private readonly sessionCodes: SessionCodeValidators
+	private readonly skewGraceMs: number
+	private readonly minPromiseMarginMs: number
+	private readonly recoveryBaseMs: number
+	private readonly recoveryMaxMs: number
+	private readonly recoveryGiveupMs: number
+	/** `tx\u0000tag` → the armed driver-deadline timer handle. */
+	private readonly driverTimers = new Map<string, TimerHandle>()
+	private readonly recoveryTimers = new Map<string, TimerHandle>()
+	private readonly recoveryBackoff = new Map<string, number>()
+	private readonly recoveryAttempts = new Map<string, number>()
+	/** `tx\u0000factId|key` human steps already surfaced — each is offered (traced) once. */
+	private readonly offeredHumanSteps = new Set<string>()
+	/** `tx\u0000tally\u0000current` late-veto conflicts already traced — alarm once per reading. */
+	private readonly tracedConflicts = new Set<string>()
 
 	constructor(config: SettlementNodeConfig<TTerms, TPayload>) {
 		this.self = config.self
@@ -145,6 +193,15 @@ export class SettlementNode<TTerms, TPayload> {
 		this.resolveHighKey = config.resolveHighKey ?? (() => undefined)
 		this.traceSink = safeTraceSink(config.trace ?? noopTraceSink)
 		this.log = config.log ?? (() => {})
+		this.resource = config.resource
+		// Default null: the record digest never binds the payload, so hooks see a harmless placeholder.
+		this.payload = config.payload ?? (null as unknown as TPayload)
+		this.sessionCodes = config.sessionCodes ?? defaultSessionCodeValidators
+		this.skewGraceMs = config.skewGraceMs ?? SKEW_GRACE_MS
+		this.minPromiseMarginMs = config.minPromiseMarginMs ?? MIN_PROMISE_MARGIN_MS
+		this.recoveryBaseMs = config.recoveryBaseMs ?? RECOVERY_BASE_MS
+		this.recoveryMaxMs = config.recoveryMaxMs ?? RECOVERY_MAX_MS
+		this.recoveryGiveupMs = config.recoveryGiveupMs ?? RECOVERY_GIVEUP_MS
 	}
 
 	/* ── ingest / merge / push ──────────────────────────────────────────────────────────── */
@@ -205,20 +262,27 @@ export class SettlementNode<TTerms, TPayload> {
 
 		const ours: FactDelivery = { liftRef, facts: merged }
 		await this.push(ours)
+		// Behavioural hook: a node that holds a driver for this rule set advances after every merge; a
+		// driverless node is relay-only (no timers, no stake). `progressed` = this merge changed our set.
+		if (this.registry.get(liftRef.ruleSet) !== undefined) {
+			await this.advance(transactionCode, !sameProofFactSets(prior, merged))
+			return { liftRef, facts: await this.store.getFacts(transactionCode) }
+		}
 		return ours
 	}
 
 	/**
 	 * Push `delivery` to reachable peers: members with a dialable `physical` address, plus the member
 	 * at the other end of each of our links. A peer whose last-pushed (or last-received-from) fact
-	 * set equals what we would push is skipped. A failed push logs once and traces `ok: false`; it is
-	 * not retried in-band (retry is ticket 13.862's recovery loop / the transport's concern).
+	 * set equals what we would push is skipped — unless `force` (the recovery loop's forced push,
+	 * mirroring `TrxParticipant.pushToPeers`'s force). A failed push logs once and traces `ok: false`;
+	 * it is not retried in-band (retry is the recovery loop's / the transport's concern).
 	 */
-	private async push(delivery: FactDelivery): Promise<void> {
+	private async push(delivery: FactDelivery, force = false): Promise<void> {
 		const transactionCode = delivery.liftRef.transactionCode
 		for (const peer of this.reachablePeers(delivery.liftRef)) {
 			const last = await this.store.getPeerDelivery(transactionCode, peer.key)
-			if (last && sameProofFactSets(last.facts, delivery.facts)) {
+			if (!force && last && sameProofFactSets(last.facts, delivery.facts)) {
 				continue // unchanged since our last exchange with this peer — suppress the re-push
 			}
 			// Snapshot per push: the merged array we hand the transport/store must never alias one a
@@ -357,23 +421,517 @@ export class SettlementNode<TTerms, TPayload> {
 		return this.registry.get(ruleSetCid)
 	}
 
-	/* ── the advance loop (ticket 13.862 — not wired here) ──────────────────────────────── */
+	/* ── the advance loop (the behavioural half) ────────────────────────────────────────── */
 
-	// TODO(13.862): the behavioural half — run the driver's `advance` over a DriverView, sign its
-	// SignRequests via the FactSigner (surfacing `human: true` steps to a person, never auto-signing),
-	// arm `timers` via the Clock, and map liftOutcome/tallyValue onto the store's per-tally release
-	// (effect 'moves' → success, 'none'/'void' → failure, 'pending' → wait; release-once + the
-	// late-veto lock). ONLY these paths throw; ingest/merge/push/pull above are fully live.
-
-	/** TODO(13.862): run the driver's advance/sign/timer loop for `transactionCode`. */
-	advance(_transactionCode: string): Promise<void> {
-		void this.signer // the port is fixed at construction; 13.862's loop is its first caller
-		throw new Error('SettlementNode.advance: not-yet-wired (ticket 13.862)')
+	/**
+	 * Run the driver's advance/sign/timer loop for `transactionCode`: ask the rule set's driver what
+	 * WE should sign now, gate each request (already held / `human` / authorisation + signer-side
+	 * `expects` clock / consensus-face resource gates), sign and merge the survivors, push if the set
+	 * changed, map outcome → per-tally value → release, arm the driver's deadline timers, and keep
+	 * the recovery loop armed. **Never throws** on a missing lift or driver — the clean refusal is a
+	 * plain return (a driverless node relays only).
+	 *
+	 * `progressed` is the caller's "the facts changed just before this call" hint (ingest passes
+	 * whether its merge changed our set); it feeds the recovery storm guard exactly as
+	 * `TrxParticipant.update`'s `progressed` does.
+	 */
+	async advance(transactionCode: string, progressed = false): Promise<void> {
+		const liftRef = await this.store.getLiftRef(transactionCode)
+		if (!liftRef) {
+			return
+		}
+		const driver = this.registry.get(liftRef.ruleSet)
+		if (!driver) {
+			return // driver-missing was traced at first sight (ingest); nothing behavioural to do
+		}
+		let changed = false
+		// Fixpoint: re-run the driver until it proposes nothing we can sign. The cap is defensive — a
+		// sloppy driver re-proposing held facts must not spin (the already-held skip makes a clean
+		// driver converge in ≤ facts+1 passes).
+		for (let pass = 0; pass < 25; pass++) {
+			const view = await this.driverView(transactionCode)
+			if (!view) {
+				break
+			}
+			const held = new Set(view.ctx.facts.map((f) => `${factId(f)}|${f.key}`))
+			let signedAny = false
+			for (const request of driver.advance(view)) {
+				const requestId = `${factId(request.fact)}|${request.fact.key}`
+				if (held.has(requestId)) {
+					continue
+				}
+				if (request.human) {
+					// NEVER auto-signed, even when we custody a matching key (the driver.ts contract):
+					// surface the step to a person, once per (transaction, fact identity).
+					const offerKey = `${transactionCode}\u0000${requestId}`
+					if (!this.offeredHumanSteps.has(offerKey)) {
+						this.offeredHumanSteps.add(offerKey)
+						this.traceSink({ ...this.traceBase(liftRef), type: 'human-step-offered', transactionCode, kind: request.fact.kind })
+					}
+					continue
+				}
+				if (!this.authorisedNow(view, request) || !(await this.consensusGatePasses(view, request))) {
+					continue
+				}
+				const pf = await this.signer.sign(view.liftRef, request.fact, request.keyClass)
+				if (!pf) {
+					this.log('tallynet settlement: no %s key to sign %s on transaction %s — dropped', request.keyClass, request.fact.kind, transactionCode)
+					continue
+				}
+				await this.store.saveFacts(transactionCode, mergeProofFacts(await this.store.getFacts(transactionCode), [pf]))
+				this.traceSink({ ...this.traceBase(liftRef), type: 'fact-signed', transactionCode, kind: request.fact.kind, keyClass: request.keyClass })
+				held.add(requestId)
+				signedAny = true
+				changed = true
+			}
+			if (!signedAny) {
+				break
+			}
+		}
+		if (changed) {
+			await this.push({ liftRef, facts: await this.store.getFacts(transactionCode) })
+		}
+		await this.evaluateReleases(transactionCode, liftRef)
+		await this.armDriverTimers(transactionCode, driver)
+		await this.updateRecoveryTimer(liftRef, progressed || changed)
 	}
 
-	/** TODO(13.862): read a tally's release state (the per-tally release mapping). */
-	releaseState(_transactionCode: string, _tally: string): Promise<never> {
-		throw new Error('SettlementNode.releaseState: not-yet-wired (ticket 13.862)')
+	/**
+	 * Everything one driver run reads: the evaluator context, the lift core, our key, one clock
+	 * reading, and the record synthesized from the core + the consensus-face facts (`consensusFace`
+	 * projects `promise`/`refuse`/`vote.commit`/`vote.void` back onto P/NP/C/NC `Signature`s — the
+	 * bytes are identical by the cutover guarantee, so the record is REAL, not a mock).
+	 */
+	private async driverView(transactionCode: string): Promise<DriverView<TTerms, TPayload> | undefined> {
+		const liftRef = await this.store.getLiftRef(transactionCode)
+		if (!liftRef) {
+			return undefined
+		}
+		const ctx = await this.liftContext(transactionCode)
+		if (!ctx) {
+			return undefined
+		}
+		const record = await this.recordFor(transactionCode, liftRef)
+		return { ctx, liftRef, self: this.self.key, now: this.clock.now(), record }
+	}
+
+	private async recordFor(transactionCode: string, liftRef: LiftRef): Promise<TrxRecord<TTerms, TPayload>> {
+		const promises: Signature[] = []
+		const commits: Signature[] = []
+		for (const pf of await this.store.getFacts(transactionCode)) {
+			const face = consensusFace(pf.fact.kind)
+			if (face === 'P' || face === 'NP') {
+				promises.push({ type: face, address: pf.fact.signer, value: pf.sig })
+			} else if (face === 'C' || face === 'NC') {
+				commits.push({ type: face, address: pf.fact.signer, value: pf.sig })
+			}
+		}
+		return { ...liftRef, payload: this.payload, promises, commits } as TrxRecord<TTerms, TPayload>
+	}
+
+	/**
+	 * The authorisation + signer-side clock gate: the fact must be authorised at all, and at least one
+	 * authorising licence's `expects` must be absent or satisfied at `view.now`. The evaluator never
+	 * evaluates `expects` (no validator has the signer's clock — `../ruleset/evaluator.ts`), so the
+	 * node, which does have `now`, owns every time comparison via {@link clockExpects}; an `expects`
+	 * not yet reached is a skip, and the driver's own timer re-runs us at the deadline.
+	 */
+	private authorisedNow(view: DriverView<TTerms, TPayload>, request: SignRequest): boolean {
+		const auths = authorisations(view.ctx, request.fact)
+		if (auths.length === 0) {
+			this.log('tallynet settlement: driver proposed unauthorised fact %s on transaction %s — skipped', request.fact.kind, view.liftRef.transactionCode)
+			return false
+		}
+		const bind = {
+			...(request.fact.tally !== undefined ? { e: request.fact.tally } : {}),
+			self: request.fact.signer,
+		}
+		return auths.some((auth) => auth.licence?.expects === undefined || this.clockExpects(view.ctx, auth.licence.expects, bind, view.now))
+	}
+
+	/**
+	 * The signer-side `expects` evaluator. `evalConditionBool` reads the clock ops `after`/`before` as
+	 * `none` (false) because validators have no clock — the NODE owns time, so this walks the Expr AST
+	 * structurally, evaluating the clock ops against `now` and delegating every non-clock subtree back
+	 * to the evaluator. An unevaluable deadline never signs (safe refusal).
+	 */
+	private clockExpects(ctx: LiftContext, expr: Expr, bind: { e?: string; self?: string }, now: number): boolean {
+		if (expr.k === 'app') {
+			switch (expr.op) {
+				case 'and':
+					return expr.args.every((arg) => this.clockExpects(ctx, arg, bind, now))
+				case 'or':
+					return expr.args.some((arg) => this.clockExpects(ctx, arg, bind, now))
+				case 'not':
+					if (expr.args.length === 1) {
+						return !this.clockExpects(ctx, expr.args[0], bind, now)
+					}
+					break
+				case 'after': {
+					const at = expr.args.length === 1 ? this.numericValue(ctx, expr.args[0]) : undefined
+					return at !== undefined && now >= at
+				}
+				case 'before': {
+					const at = expr.args.length === 1 ? this.numericValue(ctx, expr.args[0]) : undefined
+					return at !== undefined && now < at
+				}
+			}
+		}
+		return evalConditionBool(ctx, expr, bind)
+	}
+
+	/** A deadline expression's plain-number value: int literals, numeric params (value, else declared default), `+`/`-` folds. Anything else is undefined — unevaluable. */
+	private numericValue(ctx: LiftContext, expr: Expr): number | undefined {
+		switch (expr.k) {
+			case 'int':
+				return expr.v
+			case 'param': {
+				const raw = ctx.params.values[expr.v] ?? ctx.ruleSet.params[expr.v]?.default
+				return typeof raw === 'number' ? raw : undefined
+			}
+			case 'app': {
+				if ((expr.op !== '+' && expr.op !== '-') || expr.args.length === 0) {
+					return undefined
+				}
+				let total: number | undefined
+				for (const arg of expr.args) {
+					const v = this.numericValue(ctx, arg)
+					if (v === undefined) {
+						return undefined
+					}
+					total = total === undefined ? v : expr.op === '+' ? total + v : total - v
+				}
+				return total
+			}
+			default:
+				return undefined
+		}
+	}
+
+	/**
+	 * The resource gates for a consensus-face fact, mirroring `TrxParticipant.promiseDecision` /
+	 * `castCommit`. `refuse`/`vote.void` are never gated — a refusal holds nothing. A refusing gate
+	 * only SKIPS the fact (we sign nothing): the driver proposes the `refuse`/`vote.void` itself if
+	 * its rule set wants an explicit refusal. A chit/lift fact (no consensus face) passes untouched;
+	 * a non-member never casts a consensus face.
+	 */
+	private async consensusGatePasses(view: DriverView<TTerms, TPayload>, request: SignRequest): Promise<boolean> {
+		const face = consensusFace(request.fact.kind)
+		if (face === null) {
+			return true
+		}
+		const member = view.liftRef.topology.members.find((m) => m.address.key === this.self.key)
+		if (!member) {
+			return false
+		}
+		if (face === 'NP' || face === 'NC') {
+			return true
+		}
+		if (this.anyCodeExpired(view.liftRef, view.now)) {
+			return false
+		}
+		const ctx: ResourceContext<TTerms, TPayload> = { member, ...this.ourLinks(view.liftRef), record: view.record }
+		if (face === 'P') {
+			const expiry = this.safeExpiry(view.liftRef.transactionCode)
+			if (expiry === undefined || expiry - view.now < this.minPromiseMarginMs) {
+				return false
+			}
+			try {
+				if (!((await this.resource?.acceptsProposal?.(ctx)) ?? true) || !((await this.resource?.shouldPromise?.(ctx)) ?? true)) {
+					return false
+				}
+			} catch (error) {
+				this.log('tallynet settlement: promise gate threw on transaction %s: %o', view.liftRef.transactionCode, error)
+				return false
+			}
+			try {
+				await this.resource?.promise(ctx) // only after the gates — a declined promise holds nothing
+			} catch (error) {
+				this.log('tallynet settlement: promise hook refused on transaction %s: %o', view.liftRef.transactionCode, error)
+				return false
+			}
+			return true
+		}
+		// face === 'C' — the voter gate
+		try {
+			return (await this.resource?.shouldCommit?.(ctx)) ?? true
+		} catch (error) {
+			this.log('tallynet settlement: commit gate threw on transaction %s: %o', view.liftRef.transactionCode, error)
+			return false
+		}
+	}
+
+	/* ── outcome → per-tally value → release ────────────────────────────────────────────── */
+
+	/**
+	 * Map each of our tallies' current {@link tallyValue} onto the store's per-tally release:
+	 * `pending` waits; anything else calls the host's `release` (success = `moves`) and locks the
+	 * decision first-writer-wins. A release-hook throw is logged and retried on the next advance —
+	 * NOT rethrown (unlike `TrxParticipant.releaseOnce`), because advance runs inside ingest and
+	 * timer callbacks. A fact arriving after the lock (the late veto) can never flip the stored
+	 * decision; a disagreeing fresh reading is traced as `tally-release-conflict` (the
+	 * contradiction-detected spirit: surfaced, the remedy is host policy).
+	 */
+	private async evaluateReleases(transactionCode: string, liftRef: LiftRef): Promise<void> {
+		const ctx = await this.liftContext(transactionCode)
+		if (!ctx) {
+			return
+		}
+		const member = liftRef.topology.members.find((m) => m.address.key === this.self.key)
+		for (const [nonce, link] of Object.entries(liftRef.topology.links)) {
+			if (link.source !== this.self.key && link.target !== this.self.key) {
+				continue
+			}
+			const stored = await this.store.getReleaseDecision(transactionCode, nonce)
+			const effect = tallyValue(ctx, nonce).effect
+			if (stored !== undefined) {
+				// The late-veto lock: never recompute for action. Surface a disagreeing fresh reading once.
+				const conflictKey = `${transactionCode}\u0000${nonce}\u0000${effect}`
+				if (effect !== 'pending' && effect !== stored && !this.tracedConflicts.has(conflictKey)) {
+					this.tracedConflicts.add(conflictKey)
+					this.traceSink({ ...this.traceBase(liftRef), type: 'tally-release-conflict', transactionCode, tally: nonce, stored, current: effect })
+				}
+				continue
+			}
+			if (effect === 'pending') {
+				continue
+			}
+			const success = effect === 'moves'
+			if (this.resource && member) {
+				// A per-tally-NARROWED ResourceContext: only this tally's link rides in/out, so the host
+				// knows which tally is releasing (the per-tally generalisation of the port's contract).
+				const ourLink: OurLink<TTerms> = { nonce, source: link.source, target: link.target, intents: link.intents as Record<string, TTerms> }
+				const releaseCtx: ResourceContext<TTerms, TPayload> & { success: boolean } = {
+					member,
+					inLinks: link.target === this.self.key ? [ourLink] : [],
+					outLinks: link.source === this.self.key ? [ourLink] : [],
+					record: await this.recordFor(transactionCode, liftRef),
+					success,
+				}
+				try {
+					await this.resource.release(releaseCtx)
+				} catch (error) {
+					this.log('tallynet settlement: release hook failed on transaction %s tally %s (will retry): %o', transactionCode, nonce, error)
+					continue // flag NOT set — the next advance retries (releaseOnce's flag-after-release order)
+				}
+			}
+			await this.store.setReleased(transactionCode, nonce, effect)
+			this.traceSink({ ...this.traceBase(liftRef), type: 'tally-released', transactionCode, tally: nonce, effect, success })
+		}
+	}
+
+	/**
+	 * A tally's release state: the locked store decision when released, else the current evaluator
+	 * reading (`pending` for an unseen lift) — the `decision ?? recompute` shape of
+	 * `TrxParticipant.ourOutcome`.
+	 */
+	async releaseState(transactionCode: string, tally: string): Promise<{ released: boolean; effect: EffectiveValue }> {
+		const stored = await this.store.getReleaseDecision(transactionCode, tally)
+		if (stored !== undefined) {
+			return { released: true, effect: stored }
+		}
+		const ctx = await this.liftContext(transactionCode)
+		return { released: false, effect: ctx ? tallyValue(ctx, tally).effect : 'pending' }
+	}
+
+	/** The lift's outcome: `null` while undecided, `undefined` when we never saw it / cannot evaluate it. */
+	async outcome(transactionCode: string): Promise<string | null | undefined> {
+		const ctx = await this.liftContext(transactionCode)
+		return ctx ? liftOutcome(ctx) : undefined
+	}
+
+	/** Terminal for recovery: outcome decided AND every one of our tallies locked (no context = nothing to do). */
+	private async settled(transactionCode: string): Promise<boolean> {
+		const ctx = await this.liftContext(transactionCode)
+		if (!ctx) {
+			return true
+		}
+		if (liftOutcome(ctx) === null) {
+			return false
+		}
+		const liftRef = await this.store.getLiftRef(transactionCode)
+		if (!liftRef) {
+			return true
+		}
+		for (const [nonce, link] of Object.entries(liftRef.topology.links)) {
+			if (link.source !== this.self.key && link.target !== this.self.key) {
+				continue
+			}
+			if ((await this.store.getReleaseDecision(transactionCode, nonce)) === undefined) {
+				return false
+			}
+		}
+		return true
+	}
+
+	/* ── driver timers + the recovery loop ──────────────────────────────────────────────── */
+
+	/**
+	 * Arm the driver's absolute deadlines, keyed `tx\0tag`. A deadline already elapsed is skipped AND
+	 * its live handle cleared — the advance run that just finished already acted on it, and re-arming
+	 * a past timer would busy-loop a virtual clock. A future deadline re-arms (clear-then-set).
+	 */
+	private async armDriverTimers(transactionCode: string, driver: Driver<TTerms, TPayload>): Promise<void> {
+		const view = await this.driverView(transactionCode)
+		if (!view) {
+			return
+		}
+		for (const timer of driver.timers(view)) {
+			const key = `${transactionCode}\u0000${timer.tag}`
+			const existing = this.driverTimers.get(key)
+			if (existing !== undefined) {
+				this.clock.clearTimer(existing)
+				this.driverTimers.delete(key)
+			}
+			if (timer.atMs <= view.now) {
+				continue
+			}
+			const handle = this.clock.setTimer(async () => {
+				this.driverTimers.delete(key) // delete first: a re-entrant advance may re-arm this tag
+				try {
+					await this.advance(transactionCode)
+				} catch (error) {
+					this.log('tallynet settlement: driver timer %s failed on transaction %s: %o', timer.tag, transactionCode, error)
+				}
+			}, timer.atMs - view.now)
+			this.driverTimers.set(key, handle)
+		}
+	}
+
+	/**
+	 * Keep the recovery loop armed for a lift we are a member of and hold a driver for — the
+	 * `TrxParticipant.updateRecoveryTimer`→`onRecoveryTick` machinery with records generalized to
+	 * fact deliveries. Settled (or driverless / non-member) clears all recovery state.
+	 */
+	private async updateRecoveryTimer(liftRef: LiftRef, progressed: boolean): Promise<void> {
+		const transactionCode = liftRef.transactionCode
+		if (!liftRef.topology.members.some((m) => m.address.key === this.self.key)) {
+			return
+		}
+		if (this.registry.get(liftRef.ruleSet) === undefined || (await this.settled(transactionCode))) {
+			this.clearRecoveryState(transactionCode)
+			return
+		}
+		this.scheduleRecoveryTick(liftRef, progressed)
+	}
+
+	private scheduleRecoveryTick(liftRef: LiftRef, progressed: boolean): void {
+		const transactionCode = liftRef.transactionCode
+		if (this.recoveryTimers.has(transactionCode)) {
+			return // a live timer is kept — scheduling is idempotent
+		}
+		const expiry = this.safeExpiry(transactionCode)
+		if (expiry === undefined) {
+			return // malformed code: no deadline to recover toward
+		}
+		const now = this.clock.now()
+		if (now < expiry) {
+			this.armRecoveryTimer(transactionCode, expiry + this.skewGraceMs - now)
+			return
+		}
+		if (!progressed) {
+			return // post-expiry storm guard: only a tick that changed something re-arms
+		}
+		this.armRecoveryTimer(transactionCode, this.recoveryBackoff.get(transactionCode) ?? this.recoveryBaseMs)
+	}
+
+	private armRecoveryTimer(transactionCode: string, delayMs: number): void {
+		const handle = this.clock.setTimer(async () => {
+			this.recoveryTimers.delete(transactionCode) // delete first: the tick itself re-arms
+			try {
+				await this.onRecoveryTick(transactionCode)
+			} catch (error) {
+				this.log('tallynet settlement: recovery tick failed on transaction %s: %o', transactionCode, error)
+			}
+		}, Math.max(0, delayMs))
+		this.recoveryTimers.set(transactionCode, handle)
+	}
+
+	/**
+	 * One recovery tick (public so a host or test can drive it directly): reload → pull → advance →
+	 * forced push, clearing when settled and abandoning past the give-up ceiling. `advance` runs
+	 * BEFORE the give-up check — load-bearing: a first post-expiry tick already past the ceiling must
+	 * still cast its deadline fact before the loop goes quiet.
+	 */
+	async onRecoveryTick(transactionCode: string): Promise<void> {
+		const liftRef = await this.store.getLiftRef(transactionCode)
+		if (!liftRef || !liftRef.topology.members.some((m) => m.address.key === this.self.key)) {
+			this.clearRecoveryState(transactionCode)
+			return
+		}
+		const startFacts = await this.store.getFacts(transactionCode)
+		await this.pullFacts(transactionCode)
+		if (await this.settled(transactionCode)) {
+			this.clearRecoveryState(transactionCode)
+			return
+		}
+		await this.advance(transactionCode)
+		if (await this.settled(transactionCode)) {
+			await this.push({ liftRef, facts: await this.store.getFacts(transactionCode) }, true)
+			this.clearRecoveryState(transactionCode)
+			return
+		}
+		const expiry = this.safeExpiry(transactionCode)
+		if (expiry !== undefined && this.clock.now() > expiry + this.recoveryGiveupMs) {
+			this.traceSink({ ...this.traceBase(liftRef), type: 'recovery-abandoned', transactionCode })
+			this.clearRecoveryState(transactionCode)
+			return
+		}
+		await this.push({ liftRef, facts: await this.store.getFacts(transactionCode) }, true)
+		const changed = !sameProofFactSets(startFacts, await this.store.getFacts(transactionCode))
+		const attempt = (this.recoveryAttempts.get(transactionCode) ?? 0) + 1
+		this.recoveryAttempts.set(transactionCode, attempt)
+		this.traceSink({ ...this.traceBase(liftRef), type: 'recovery-tick', transactionCode, attempt, changed })
+		const previous = this.recoveryBackoff.get(transactionCode) ?? this.recoveryBaseMs
+		this.recoveryBackoff.set(transactionCode, changed ? this.recoveryBaseMs : Math.min(previous * 2, this.recoveryMaxMs))
+		this.clearRecoveryTimer(transactionCode)
+		this.scheduleRecoveryTick(liftRef, true)
+	}
+
+	private safeExpiry(code: string): number | undefined {
+		try {
+			return this.sessionCodes.expiresAt(code)
+		} catch {
+			return undefined
+		}
+	}
+
+	private anyCodeExpired(liftRef: LiftRef, now: number): boolean {
+		try {
+			return this.sessionCodes.isExpired(liftRef.transactionCode, now) || this.sessionCodes.isExpired(liftRef.sessionCode, now)
+		} catch {
+			return true // a malformed code can never prove itself unexpired
+		}
+	}
+
+	private clearRecoveryTimer(transactionCode: string): void {
+		const handle = this.recoveryTimers.get(transactionCode)
+		if (handle !== undefined) {
+			this.clock.clearTimer(handle)
+			this.recoveryTimers.delete(transactionCode)
+		}
+	}
+
+	private clearRecoveryState(transactionCode: string): void {
+		this.clearRecoveryTimer(transactionCode)
+		this.recoveryBackoff.delete(transactionCode)
+		this.recoveryAttempts.delete(transactionCode)
+	}
+
+	/** Our own links split by direction, sorted by nonce — `TrxParticipant.ourLinks` over the LiftRef. `linkId` stays absent: settlement holds no nonce→linkId map. */
+	private ourLinks(liftRef: LiftRef): { inLinks: OurLink<TTerms>[]; outLinks: OurLink<TTerms>[] } {
+		const inLinks: OurLink<TTerms>[] = []
+		const outLinks: OurLink<TTerms>[] = []
+		const entries = Object.entries(liftRef.topology.links).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+		for (const [nonce, link] of entries) {
+			if (link.target === this.self.key) {
+				inLinks.push({ nonce, source: link.source, target: link.target, intents: link.intents as Record<string, TTerms> })
+			}
+			if (link.source === this.self.key) {
+				outLinks.push({ nonce, source: link.source, target: link.target, intents: link.intents as Record<string, TTerms> })
+			}
+		}
+		return { inLinks, outLinks }
 	}
 
 	/* ── membership / plumbing ──────────────────────────────────────────────────────────── */

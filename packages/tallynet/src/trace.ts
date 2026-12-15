@@ -89,6 +89,14 @@ export type TraceEvent =
 	| (TraceBase & { type: 'facts-pulled';          transactionCode: string; from: string; ok: boolean })
 	| (TraceBase & { type: 'fact-rejected';         transactionCode: string; reason: string; signer?: string })
 	| (TraceBase & { type: 'driver-missing';        transactionCode: string; ruleSet: string })
+	// The settlement node's behavioural events (`settlement/node.ts` advance loop): a driver-proposed
+	// fact signed, a human-only step surfaced to a person, a tally's value released, and a late veto
+	// arriving against an already-locked release decision. Same disclosure invariant: every field is
+	// the emitting node's own knowledge (its own signature, its own tally, its own stored decision).
+	| (TraceBase & { type: 'fact-signed';            transactionCode: string; kind: string; keyClass: 'routine' | 'high' })
+	| (TraceBase & { type: 'human-step-offered';     transactionCode: string; kind: string })
+	| (TraceBase & { type: 'tally-released';         transactionCode: string; tally: string; effect: 'moves' | 'none' | 'void'; success: boolean })
+	| (TraceBase & { type: 'tally-release-conflict'; transactionCode: string; tally: string; stored: 'moves' | 'none' | 'void'; current: 'moves' | 'none' | 'void' })
 
 /** A trace sink receives every event. Default is a no-op. A throwing sink must never break the engine. */
 export type TraceSink = (event: TraceEvent) => void
