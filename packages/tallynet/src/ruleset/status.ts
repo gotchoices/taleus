@@ -198,6 +198,9 @@ function shipState(ctx: LiftContext, member: string): ShipState {
 		return 'not-yet' // the payee with no route yet: nothing to read
 	}
 	const effect = tallyValue(ctx, t0.id).effect
+	// NOTE: strictly `'final'` — a `'final-unless-double'` moves never reads safe here. A no-ship
+	//   rule set with no agreed-rank rule (e.g. payee-decides) therefore reports the payee `not-yet`
+	//   forever, even once settled; such a rule set should declare a `ship` signal to read safe.
 	if (effect === 'moves' && tallyFinality(ctx, t0.id) === 'final') {
 		return 'safe'
 	}
@@ -278,6 +281,9 @@ function liftRoster(ctx: LiftContext): readonly LiftMember[] {
 			roles.push('participant')
 		}
 		if (ctx.referees?.includes(m)) {
+			// NOTE: a member in BOTH ctx.participants and ctx.referees gets both roles. Catalog
+			//   contexts keep the sets disjoint, so this is moot today; a future on-route referee
+			//   would read `['participant','referee']` here — intentional, not a suppressed role.
 			roles.push('referee')
 		}
 		const seat = seatOf(ctx, m)
@@ -347,6 +353,9 @@ export interface AttentionState {
  * settlement node's, not this read-out's).
  */
 export function attentionState(ctx: LiftContext, member: string): AttentionState {
+	// NOTE: this and liftStatus each re-enumerate the frontier (affordances) and recompute the
+	//   outcome independently. An inbox that reads both per lift doubles that work; if a member's
+	//   lift count ever makes it show up as slow, derive both from one shared frontier pass.
 	const outcome = liftOutcome(ctx)
 	const humanStep = affordances(ctx, member).some((a) => a.human)
 	const alarmed = alarms(ctx).length > 0
