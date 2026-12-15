@@ -9,7 +9,7 @@ import type { TrxLink } from '../consensus/types.js'
 import type { TrxParticipantResource } from '../consensus/resource.js'
 import { proofFactPreimage, type LiftRef, type ProofFact } from '../ruleset/chit-proof.js'
 import type { KeyClass, SignedFact } from '../ruleset/facts.js'
-import { payeeDecidesRuleSet } from '../ruleset/catalog.js'
+import { payeeDecidesRuleSet, escalationLadderRuleSet, repairableReleaseRuleSet } from '../ruleset/catalog.js'
 import { cidOf } from '../ruleset/encode.js'
 import { catalogResolver } from '../ruleset/resolver.js'
 import { liftOutcome, type LiftContext } from '../ruleset/evaluator.js'
@@ -17,6 +17,9 @@ import type { Driver, SignRequest } from './driver.js'
 import { MapDriverRegistry } from './registry.js'
 import { MemorySettlementStore } from './store.js'
 import { SettlementNode } from './node.js'
+import { payeeDecidesDriver } from './drivers/payee-decides.js'
+import { escalationLadderDriver } from './drivers/escalation-ladder.js'
+import { repairableReleaseDriver } from './drivers/repairable-release.js'
 
 /**
  * The network-level acceptance proof the 13.862 spec demanded (ticket 13.8621): a small network of
@@ -40,6 +43,16 @@ import { SettlementNode } from './node.js'
  * The keyring / `liftRefFor` / `signFact` fixtures are LIFTED from `node.test.ts` (they are not
  * exported from it); the duplication is test-fixture only and is the path the ticket sanctions
  * ("import or lift them") over re-pointing `node.test.ts`'s imports and risking its passing suite.
+ *
+ * The lower describe blocks drive the THREE driver-backed rule sets a reference node accepts by
+ * default — `payee-decides` (A, empty values), `escalation-ladder` (B, `{ abandonNeed: 2 }`) and
+ * `repairable-release` (C, `{ expiry, step, deliveryBound }`) — through their PRODUCTION drivers
+ * (not the reference driver), proving each threads its non-default `ruleSetValues` onto the stored
+ * lift core, settles, and releases. These cases are still promise → settlement at the settlement-node
+ * layer — no route discovery, exactly like the rest of the file. A node that does not accept the
+ * proposed rule set (an empty registry: no driver for the CID) is a clean relay-only
+ * (`driver-missing`) non-participation — it merges and relays facts but never signs, holds or
+ * releases, and it is NEVER a void (a required endpoint's refusal just leaves the lift undecided).
  */
 
 /* ── fixtures (lifted from node.test.ts): verifier, keyring, lift builder, signer ─────────── */
@@ -100,6 +113,8 @@ interface LinkSpec {
 }
 
 const pdCid = cidOf(payeeDecidesRuleSet)
+const ladderCid = cidOf(escalationLadderRuleSet)
+const repairCid = cidOf(repairableReleaseRuleSet)
 
 /** A self-consistent LiftRef with a REAL linked topology. Codes are overridden with live ones per test. */
 function liftRefFor(ring: Ring, members: MemberSpec[], links: LinkSpec[], overrides: Partial<LiftRef> = {}): LiftRef {
@@ -314,6 +329,15 @@ const factsJson = async (node: NetNode, tx: string): Promise<string> => JSON.str
 /** Releases recorded by a node, sorted by tally so assertions do not depend on release order. */
 const sortedReleases = (node: NetNode): { tally: string; success: boolean }[] =>
 	[...node.releases].sort((a, b) => (a.tally < b.tally ? -1 : a.tally > b.tally ? 1 : 0))
+
+/** The immutable lift core a node actually stored — the value-threading regression reads `ruleSet` + `ruleSetValues` off this. */
+const storedCore = async (node: NetNode, tx: string): Promise<LiftRef> => (await node.store.getLiftRef(tx))!
+
+/** The kinds this node auto-signed (the e2e harness captures traces, not the driver suites' `signed` arrays). */
+const signedKinds = (node: NetNode): string[] => tracesOfType(node.traces, 'fact-signed').map((t) => t.kind)
+
+/** The human-step kinds this node surfaced to a person (never auto-signed). */
+const offeredKinds = (node: NetNode): string[] => tracesOfType(node.traces, 'human-step-offered').map((t) => t.kind)
 
 /* ── the 3-party linear lift: A ──n0──▶ B ──n1──▶ C (payee = C, the sole voter) ───────────── */
 
@@ -620,4 +644,234 @@ describe('SettlementNode e2e — a no-driver middle node relays (the others sett
 		expect(tracesOfType(b.traces, 'driver-missing').length).toBeGreaterThan(0)
 		expect(net.clock.pendingTimers).toBe(0)
 	})
+})
+
+/* ══ non-default rule sets, through the PRODUCTION drivers ══════════════════════════════════ */
+
+describe('SettlementNode e2e — rule set A (payee-decides), the PRODUCTION driver commits end to end', () => {
+	it('swaps in payeeDecidesDriver(): every node commits, every tally releases, stores byte-identical, {} threads onto the core', async () => {
+		// A declares NO originator params — `{}` is payee-decides' one legal value map, not an omission.
+		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks), ['A', 'B', 'C'], {
+			A: { driver: payeeDecidesDriver() },
+			B: { driver: payeeDecidesDriver() },
+			C: { driver: payeeDecidesDriver() },
+		})
+		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, liveCodes(net.clock))
+		const tx = liftRef.transactionCode
+		const promiseA = await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' })
+
+		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [promiseA] })
+		await net.clock.runUntilIdle()
+
+		const [a, b, c] = ['A', 'B', 'C'].map((l) => net.nodes.get(l)!)
+		for (const n of [a, b, c]) {
+			expect(await n.node.outcome(tx)).toBe('commit')
+		}
+		expect(sortedReleases(a)).toEqual([{ tally: 'n0', success: true }])
+		expect(sortedReleases(b)).toEqual([
+			{ tally: 'n0', success: true },
+			{ tally: 'n1', success: true },
+		])
+		expect(sortedReleases(c)).toEqual([{ tally: 'n1', success: true }])
+
+		// Four facts (3 promises + the payee's commit — no reverse: nobody double-signed), byte-identical.
+		expect(await a.store.getFacts(tx)).toHaveLength(4)
+		expect(await factsJson(b, tx)).toBe(await factsJson(a, tx))
+		expect(await factsJson(c, tx)).toBe(await factsJson(a, tx))
+
+		// The headline value-threading regression: the proposed CID + the legal `{}` map ride the core everywhere.
+		for (const n of [a, b, c]) {
+			const core = await storedCore(n, tx)
+			expect(core.ruleSet).toBe(pdCid)
+			expect(core.ruleSetValues).toEqual({})
+		}
+		expect(net.clock.pendingTimers).toBe(0)
+	})
+})
+
+describe('SettlementNode e2e — rule set B (escalation-ladder), production driver, { abandonNeed: 2 }', () => {
+	it('the happy commit path seals without a human rung ever being signed; { abandonNeed: 2 } threads onto the core', async () => {
+		// { abandonNeed: 2 } is a strict majority of 3 (2×2 > 3, 2 ≤ 3) and route-independent, so the
+		// deferred route constraints do not touch its legality. The TEMPLATE liftRef must carry ladderCid:
+		// buildNet registers each node's driver under the TEMPLATE's `ruleSet` (not the ingested one).
+		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: ladderCid }), ['A', 'B', 'C'], {
+			A: { driver: escalationLadderDriver() },
+			B: { driver: escalationLadderDriver() },
+			C: { driver: escalationLadderDriver() },
+		})
+		const VALUES3 = { abandonNeed: 2 }
+		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: ladderCid, ruleSetValues: VALUES3, ...liveCodes(net.clock) })
+		const tx = liftRef.transactionCode
+		const promiseA = await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' })
+
+		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [promiseA] })
+		await net.clock.runUntilIdle()
+
+		const [a, b, c] = ['A', 'B', 'C'].map((l) => net.nodes.get(l)!)
+		for (const n of [a, b, c]) {
+			expect(await n.node.outcome(tx)).toBe('commit')
+		}
+		// 7 facts: 3 promise + 1 vote.commit + 3 seal, byte-identical everywhere.
+		expect(await a.store.getFacts(tx)).toHaveLength(7)
+		expect(await factsJson(b, tx)).toBe(await factsJson(a, tx))
+		expect(await factsJson(c, tx)).toBe(await factsJson(a, tx))
+
+		expect(sortedReleases(a)).toEqual([{ tally: 'n0', success: true }])
+		expect(sortedReleases(b)).toEqual([
+			{ tally: 'n0', success: true },
+			{ tally: 'n1', success: true },
+		])
+		expect(sortedReleases(c)).toEqual([{ tally: 'n1', success: true }])
+
+		for (const n of [a, b, c]) {
+			// NOTE: the shipped escalationLadderDriver DOES offer `convene` once per node on the happy
+			// path (its `requires`/`expects` hold during the all-promised → fully-sealed window), so the
+			// correct assertion is NOT "zero human offers" — it is that no human/high fact is ever
+			// auto-SIGNED, the convene offer is moot (one per node), and `abandon` is never offered
+			// (its `requires present(convene)` never holds — no convene fact ever enters the store).
+			// Do not "fix" this to expect zero convene offers; that would contradict the shipped driver
+			// (mirrored in drivers/escalation-ladder.test.ts, the "commit + full seal" happy path).
+			for (const kind of signedKinds(n)) {
+				expect(['promise', 'vote.commit', 'seal']).toContain(kind)
+			}
+			expect(offeredKinds(n).filter((k) => k === 'convene')).toEqual(['convene'])
+			expect(offeredKinds(n)).not.toContain('abandon')
+			// Value threading: the ladder CID + { abandonNeed: 2 } ride the core on every node.
+			const core = await storedCore(n, tx)
+			expect(core.ruleSet).toBe(ladderCid)
+			expect(core.ruleSetValues).toEqual(VALUES3)
+		}
+		// The ladder arms no driver timers; recovery clears on settlement.
+		expect(net.clock.pendingTimers).toBe(0)
+	})
+})
+
+describe('SettlementNode e2e — rule set C (repairable-release), production driver, non-default clock values', () => {
+	it(
+		'commits before any release deadline: no release/reassert, every tally moves, values thread onto the core, timers drain',
+		async () => {
+			// step (2000) > deliveryBound (1000) holds. The only timed release (n0, position 1) would fire
+			// at expiry + grace + step×1 = 60000 + 5000 + 2000 = 67000 — far past the sub-second commit —
+			// so once the lift decides commit the driver stops arming it (drain contract) and it never signs.
+			const VALUES = { expiry: 60_000, step: 2_000, deliveryBound: 1_000 }
+			const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: repairCid }), ['A', 'B', 'C'], {
+				A: { driver: repairableReleaseDriver() },
+				B: { driver: repairableReleaseDriver() },
+				C: { driver: repairableReleaseDriver() },
+			})
+			const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: repairCid, ruleSetValues: VALUES, ...liveCodes(net.clock) })
+			const tx = liftRef.transactionCode
+			const promiseA = await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' })
+
+			await net.nodes.get('A')!.node.ingest({ liftRef, facts: [promiseA] })
+			await net.clock.runUntilIdle()
+
+			const [a, b, c] = ['A', 'B', 'C'].map((l) => net.nodes.get(l)!)
+			for (const n of [a, b, c]) {
+				expect(await n.node.outcome(tx)).toBe('commit')
+				// 3 promises + the payee's commit — no release, no reassert, no conflict.
+				expect((await n.store.getFacts(tx)).map((pf) => pf.fact.kind).sort()).toEqual(['promise', 'promise', 'promise', 'vote.commit'])
+				expect(signedKinds(n)).not.toContain('release')
+				expect(signedKinds(n)).not.toContain('reassert')
+				expect(tracesOfType(n.traces, 'tally-release-conflict')).toHaveLength(0)
+			}
+			expect(sortedReleases(a)).toEqual([{ tally: 'n0', success: true }])
+			expect(sortedReleases(b)).toEqual([
+				{ tally: 'n0', success: true },
+				{ tally: 'n1', success: true },
+			])
+			expect(sortedReleases(c)).toEqual([{ tally: 'n1', success: true }])
+
+			for (const n of [a, b, c]) {
+				const core = await storedCore(n, tx)
+				expect(core.ruleSet).toBe(repairCid)
+				expect(core.ruleSetValues).toEqual(VALUES)
+			}
+			expect(net.clock.pendingTimers).toBe(0)
+		},
+		30_000,
+	)
+})
+
+describe('SettlementNode e2e — a no-driver node under a non-default rule set declines cleanly', () => {
+	it('a no-driver MIDDLE relay under repairable-release forwards facts but never signs/holds/releases; the endpoints settle', async () => {
+		// Linear A→B→C under repairable-release: A and C run the production driver; B has an EMPTY
+		// registry (relay-only). A and C reach each other ONLY through B (their link partner), so this
+		// proves relay-through. B holds no driver so it will never promise — seed B's promise so commit
+		// can form. The commit lands fast (well before any deadline), so no stray release-none appears.
+		const VALUES = { expiry: 60_000, step: 2_000, deliveryBound: 1_000 }
+		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: repairCid }), ['A', 'B', 'C'], {
+			A: { driver: repairableReleaseDriver() },
+			B: {}, // empty registry: relay-only
+			C: { driver: repairableReleaseDriver() },
+		})
+		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: repairCid, ruleSetValues: VALUES, ...liveCodes(net.clock) })
+		const tx = liftRef.transactionCode
+		const promiseA = await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' })
+		const promiseB = await signFact(ring3, liftRef, 'B', { kind: 'promise', key: 'routine' })
+
+		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [promiseA, promiseB] })
+		await net.clock.runUntilIdle()
+
+		const [a, b, c] = ['A', 'B', 'C'].map((l) => net.nodes.get(l)!)
+		expect(await a.node.outcome(tx)).toBe('commit')
+		expect(await c.node.outcome(tx)).toBe('commit')
+		expect(sortedReleases(a)).toEqual([{ tally: 'n0', success: true }])
+		expect(sortedReleases(c)).toEqual([{ tally: 'n1', success: true }])
+
+		// The relay forwarded every fact (holds the full 4-fact set) yet signed, held and released nothing.
+		expect(await b.store.getFacts(tx)).toHaveLength(4)
+		expect(b.releases).toEqual([])
+		expect(tracesOfType(b.traces, 'fact-signed')).toHaveLength(0)
+		expect(tracesOfType(b.traces, 'tally-released')).toHaveLength(0)
+		expect(tracesOfType(b.traces, 'driver-missing').length).toBeGreaterThan(0)
+
+		// The CID + non-default values still thread onto every stored core — including the relay's.
+		for (const n of [a, b, c]) {
+			const core = await storedCore(n, tx)
+			expect(core.ruleSet).toBe(repairCid)
+			expect(core.ruleSetValues).toEqual(VALUES)
+		}
+		expect(net.clock.pendingTimers).toBe(0)
+	})
+
+	it('a refusing ENDPOINT/voter under the escalation-ladder stalls the lift (outcome null); no node falsely commits or releases', async () => {
+		// The ladder (NOT repairable-release) here: it has NO timed release, so a stuck lift stays `null`
+		// with zero releases even through runUntilIdle — repairable-release would fire a timed release at
+		// the deadline and muddy the "no node releases" assertion. Payee C is the SOLE voter and has an
+		// EMPTY registry (relay-only); A and B run the ladder. C never promises and never votes, so
+		// `commit` (all(promise, participant) AND any(vote.commit, payee)) can never form and the lift
+		// stays undecided. `convene` is never offered (its `requires all(promise, participant)` fails —
+		// C never promised). A and B recovery-poll to the give-up ceiling then go quiet, so runUntilIdle
+		// terminates. A refusal here is clean non-participation (relay-only) — NEVER a void (so we assert
+		// `null`, never a void outcome).
+		const VALUES3 = { abandonNeed: 2 }
+		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: ladderCid }), ['A', 'B', 'C'], {
+			A: { driver: escalationLadderDriver() },
+			B: { driver: escalationLadderDriver() },
+			C: {}, // the refusing payee/voter: empty registry, relay-only
+		})
+		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: ladderCid, ruleSetValues: VALUES3, ...liveCodes(net.clock) })
+		const tx = liftRef.transactionCode
+		const promiseA = await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' })
+
+		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [promiseA] })
+		await net.clock.runUntilIdle()
+
+		const [a, b, c] = ['A', 'B', 'C'].map((l) => net.nodes.get(l)!)
+		for (const n of [a, b, c]) {
+			expect(await n.node.outcome(tx)).toBeNull() // undecided, NOT void — a clean refusal never voids
+			expect(n.releases).toEqual([])
+		}
+		// No node locked a release on any of its own tallies, and the refusing payee never got to vote.
+		expect(await a.store.getReleaseDecision(tx, 'n0')).toBeUndefined()
+		expect(await b.store.getReleaseDecision(tx, 'n0')).toBeUndefined()
+		expect(await b.store.getReleaseDecision(tx, 'n1')).toBeUndefined()
+		expect(await c.store.getReleaseDecision(tx, 'n1')).toBeUndefined()
+		// convene is never offered (C never promised, so all(promise, participant) fails for the rung).
+		for (const n of [a, b, c]) {
+			expect(offeredKinds(n)).toEqual([])
+		}
+		expect(tracesOfType(c.traces, 'driver-missing').length).toBeGreaterThan(0)
+	}, 30_000)
 })

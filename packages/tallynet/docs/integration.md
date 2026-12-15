@@ -183,7 +183,10 @@ drivers, each entry: what, why, which TallyNet API it calls, how to test it.
   gated on the evaluator's outcome for each driver rule set, plus the existing digest-parity gates
   (record and chit) staying byte-identical across the migration — a consensus-face fact signs the same
   `recordDigest` preimage the legacy signatures did, so an in-flight lift stays verifiable across the
-  cutover.
+  cutover. The settlement-node proof that each driver rule set reaches a real commit end to end — with
+  its non-default `ruleSetValues` threaded onto the stored lift core — is the worked example in
+  `src/settlement/settlement.e2e.test.ts` (the rule set A / B / C non-default-rule-set cases, one per
+  production driver).
 
 - **App-facing settlement status.** *What:* surface the settlement node's trace events to a person —
   `fact-signed` (progress), `human-step-offered` (a `human: true` licence step awaits a person; the
@@ -194,7 +197,9 @@ drivers, each entry: what, why, which TallyNet API it calls, how to test it.
   human, not a log file. *API:* `SettlementNodeConfig.trace` (a `TraceSink`, `src/trace.ts`); the node
   wraps it so a throwing sink can never break settlement. *Test:* drive a ladder lift to a human rung
   in the harness and assert the app surface shows the offered step exactly once; force a late veto and
-  assert the conflict reaches the surface.
+  assert the conflict reaches the surface. The worked example of the once-only human offer is the
+  escalation-ladder (rule set B) happy-path case in `src/settlement/settlement.e2e.test.ts`, which
+  settles by sealing yet still surfaces `convene` exactly once per node without ever auto-signing it.
 
 - **Default rule-set acceptance tracks the drivers.** *What:* the engine's default acceptance shortlist
   (`taleus-core` `defaultAcceptedRuleSetCids`, `src/lift/contract-policy.ts`) lists exactly the three
@@ -205,7 +210,11 @@ drivers, each entry: what, why, which TallyNet API it calls, how to test it.
   rule set with no driver would leave the node unable to act on the very lift it joined. *API:*
   `LiftRuleSetPolicy` over `defaultAcceptancePolicy` (`src/ruleset/accept.ts`). *Test:* a node whose
   policy refuses a CID (or that holds no driver) still verifies, merges and relays facts, and corrupts
-  no other node's converged fact set. Acceptance now **defers** route-dependent value constraints
+  no other node's converged fact set. The worked example under a non-default rule set is the no-driver
+  pair in `src/settlement/settlement.e2e.test.ts`: a no-driver middle relay under repairable-release
+  forwards every fact yet signs/holds/releases nothing while the endpoints settle byte-identically, and
+  a no-driver (refusing) endpoint/voter under the escalation ladder leaves the lift undecided (`null`)
+  — never a false commit and never a void. Acceptance now **defers** route-dependent value constraints
   (`position(e)`, `routeLength`, `size(<role>)`): no route exists at discovery/promise time, so such a
   constraint is set aside here rather than refused — the escalation ladder's `size(participant)`
   constraints no longer refuse its values.
