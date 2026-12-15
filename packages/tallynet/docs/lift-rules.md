@@ -13,7 +13,7 @@ whether it can and will take part.
 |---|---|---|
 | Binds | the **parties** (people) | each party's **lift engine** |
 | Says | duties (honesty, competence, fidelity, good faith), remedies; that the parties adopt the rule set's outcomes | which signed facts exist, who may sign them and when, which one decides a tally's value, and the maximum times the parties sign up to |
-| Enforced by | the parties' agreement, reputation, dispute process | the engine, and the tally schema's checks |
+| Enforced by | the parties' agreement, reputation, dispute process | each party's engine, which checks every chit it writes or reads; the tally schema checks the signatures |
 | Format | Stroc document | DAG-CBOR document (below) |
 
 - **The prose adopts the rule set.** A lift is carried out under the rule set named in the lift record, and the
@@ -177,7 +177,7 @@ A licence says who may sign a fact, with which key, and when:
 | `by` | the role that may sign: one signature per member of it (`payee`, `participant`, `receiver(e)`, `partners(e)`, …) |
 | `key?` | `routine` (default: the node's everyday signing key) or `high` (a key the person keeps apart from the always-on node) |
 | `human?` | `true` if the step is a person's choice: the engine never signs it on its own; an app offers it to the person |
-| `requires?` | checked by every validator, including the tally schema: signed facts present in the set |
+| `requires?` | checked by every validator (the writer's engine, every reader's engine, any observer): signed facts present in the set |
 | `expects?` | checked only by the signer before it signs, on its own knowledge: its clock (`after(t)`, `before(t)`), the absence of something, its own risk. Validators never evaluate these; with no master clock they couldn't |
 
 - **Checking a high key.** A validator can only check a signature against a key it has, so when any licence in
@@ -239,15 +239,27 @@ healed lift's facts do not change.
 ## Validity: how a chit is proved
 
 A tally-level chit (release, reverse, reassert) carries its **proof**: the signed facts that satisfied its
-licence. The lift record carries the rule set CID. The tally schema does not hard-code any rule set; it runs **one
-general evaluator** for the rule language: given the rule set, the proof and the tally, does the licence
-condition hold?
+licence. The lift record carries the rule set CID. The proof is stored with the chit, so anyone holding the tally
+can evaluate it again. Validity is checked in two layers:
+
+- **Authentic — the tally schema.** Each fact in the proof is signed by the key it names, and the proof is bound
+  to this lift, its rule set CID and this chit. These checks use only the platform's generic functions
+  (`digest`, `verify`), so the schema stays free of the rule language.
+- **Sufficient — the evaluator.** Does the proof satisfy the licence's `requires`, under the rule set and the
+  tally? One **general evaluator** for the rule language answers this; no rule set is hard-coded anywhere. It runs
+  in the writer's engine before it writes, in each reader's engine as the chit arrives, and in any observer
+  re-checking from the stored rows.
 
 - Software must be as capable as the *language*, not as every rule set. A new language version means a software
   upgrade, and the `requires` check tells a node when it needs one.
-- This is why the language must stay small and always decidable: its evaluator lives inside the tally schema (as
-  `verify()` does today).
-- A partner cannot append a chit the evaluator rejects, so carrying the proof is enforced, not just expected.
+- The language stays small and always decidable, so every engine and observer reaches the same verdict from the
+  same rows.
+- An honest engine never writes a chit its proof does not support. A chit that fails the evaluator is an
+  **alarm**: it is signed by its writer and stored with its proof, so it is detectable and attributable, and the
+  harm stays with the writer's tally partner, who holds the remedy under the tally contract. Nothing flips a value
+  automatically.
+- The evaluator is not a database function: the storage platform carries nothing app-specific, so a strand's
+  checks are only those the platform's generic functions can express.
 
 ## Limits and assumptions
 
@@ -467,8 +479,8 @@ votes (the model's `SealBeatsProof`) was witnessed at 3 parties only.
   it once. Each rule set's review then concentrates on harm and on when values become final.
 - **Finality is computable.** From the licences and rank, an evaluator can tell whether any outranking fact can
   still be signed.
-- **Decidability.** Every condition and constraint is checkable in bounded time, and verifiable by the tally
-  schema's checks.
+- **Decidability.** Every condition and constraint is checkable in bounded time, by any engine or observer from
+  the stored facts.
 
 ## Open
 
