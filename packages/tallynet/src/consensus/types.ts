@@ -32,6 +32,38 @@ export type SignatureType = 'P' | 'NP' | 'C' | 'NC'
 export const SignatureTypes = { promise: 'P', noPromise: 'NP', commit: 'C', noCommit: 'NC' } as const satisfies Record<string, SignatureType>
 
 /**
+ * The consensus signature face a rule-set fact kind maps to, or `null` for a chit/lift fact. This is the
+ * one branch the chit-proof **authentic** layer takes (`docs/lift-rules.md` § Validity): a fact
+ * authenticates via the EXISTING record preimage {@link recordDigest} under this face iff
+ * `consensusFace(fact.kind) !== null`, and via the new {@link chitFactDigest} otherwise.
+ *
+ * The four consensus-face facts are the vote itself (`docs/rule-language.md` § 3 Facts):
+ *
+ *   `promise` → `P`, `refuse` → `NP`, `vote.commit` → `C`, `vote.void` → `NC`
+ *
+ * So a chit's proof that cites these facts carries the *same bytes the consensus vote already signed* —
+ * e.g. a `reverse(e)` whose proof is "the payee double-signed the vote" is literally the payee's `C` and
+ * `NC` consensus signatures, the two faces the equivocation-proof path already retains
+ * (`participant.ts` `retainEquivocationProof`). Every other fact a licence can authorise (`release`,
+ * `reverse`, `reassert`, `abandon`, `convene`, `seal`, `link`, `secede`, `receipt`, `expired`, `timeout`,
+ * `override`, `closed`, …) has no consensus face and is signed over `chitFactDigest`.
+ */
+export function consensusFace(kind: string): SignatureType | null {
+	switch (kind) {
+		case 'promise':
+			return 'P'
+		case 'refuse':
+			return 'NP'
+		case 'vote.commit':
+			return 'C'
+		case 'vote.void':
+			return 'NC'
+		default:
+			return null
+	}
+}
+
+/**
  * One signature on a record.
  *
  * - `address` is the signer's key, base64url-encoded — it equals a topology member's `address.key`.

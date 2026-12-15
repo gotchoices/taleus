@@ -71,6 +71,7 @@
 
 import { digest as framedDigest } from '@optimystic/quereus-plugin-crypto'
 import { equivocationRule, MemberTypes } from '../discovery/types.js'
+import type { SignedFact } from '../ruleset/facts.js'
 import { valuesRoot, votersRoot } from './commitments.js'
 import type { SignatureType, TrxRecord } from './types.js'
 
@@ -114,6 +115,83 @@ export function recordDigest<TTerms, TPayload>(
 		valuesRoot(record.ruleSetValues),
 		votersRoot(voterKeys),
 		record.linksRoot,
+	]
+	return framedDigest(fields, 'sha256', 'bytes') as Uint8Array
+}
+
+/** The version/domain tag bound first into every chit-fact preimage (bump to re-key every chit-fact signature). */
+export const CHIT_FACT_DOMAIN = 'taleus/lift-chit-fact/v1'
+
+/**
+ * The canonical preimage one **chit / lift fact**'s signature is made and checked over — the authentic
+ * layer's new preimage, the sibling of {@link recordDigest} (`docs/lift-rules.md` § Validity). A fact
+ * uses THIS preimage iff {@link consensusFace} returns `null` for its kind; a consensus-face fact
+ * (`promise`/`refuse`/`vote.commit`/`vote.void`) reuses `recordDigest(face, liftRef)` instead, because
+ * those are the vote's own signatures and their bytes must stay byte-identical to what consensus signs.
+ *
+ * ── Why the plugin's framed `digest`, not DAG-CBOR (same as recordDigest) ──────────────────────────
+ * Built exactly like `recordDigest`: a flat, ordered field list through the storage stack's framed
+ * `digest()` (`@optimystic/quereus-plugin-crypto`), NOT TallyNet's DAG-CBOR `canonicalEncode`, so a
+ * Quereus `check` on a tally strand can recompute these bytes from the chit row's columns — the schema
+ * rebuilds exactly what the signer signed. Takes **no hasher**: the framing hash is the plugin's own,
+ * non-injectable, and must stay byte-identical to the schema's `digest()`/`set_commit`. The byte parity
+ * against a real Quereus DB is a consumer test in `taleus-core` (mirror `digest-parity.test.ts`); this
+ * package pins the preimage with `chit-digest-fixtures.ts` + `chit-digest.test.ts`.
+ *
+ * ── The fields, in order (every field TEXT except `slotField`, which is a JS number → INTEGER) ───────
+ *
+ *   [ CHIT_FACT_DOMAIN, transactionCode, sessionCode, ruleSet, valuesRoot(ruleSetValues),
+ *     kind, keyClass, tally, slotField, extends, arcRoot ]
+ *
+ *   - **`CHIT_FACT_DOMAIN` first** — bumping it re-keys every chit-fact signature in one move (the schema
+ *     side bumps the same literal).
+ *   - **`transactionCode` + `sessionCode`** bind the signature to THIS lift — the replay / "proof from
+ *     another lift" defence. The same fact under a different `(tx, session)` yields different bytes.
+ *   - **`ruleSet`** (the rule-set CID) binds the chit to this rule set: a chit cannot be re-used under
+ *     another rule set.
+ *   - **`valuesRoot(ruleSetValues)`** — the SAME salted set-commitment `recordDigest` binds
+ *     (`commitments.ts`), reused verbatim, so the schema rebuilds it with the SQL it already has for the
+ *     record. Binds the proposer's parameter values: the same chit under different values differs.
+ *   - **`kind`** — the type-substitution defence: a `release` relabelled `reverse` yields other bytes.
+ *   - **`keyClass`** (`'routine'` | `'high'`, = `fact.key`) — bound so a routine fact cannot be
+ *     relabelled a high fact (a licence may demand `high`; the stronger claim must not be forgeable).
+ *   - **`tally`** — the `(e)` binding (`release(e)`, `abandon(e)`, …); `''` for a lift-scoped fact
+ *     (`convene`/`abandon`/`seal`).
+ *   - **`slotField`** — the `link(i)` slot as a JS **number** (INTEGER affinity → `TAG_INT`, exactly as
+ *     `recordDigest` binds `thresholdNum`/`thresholdDen`); `-1` is the "no slot" sentinel. A schema that
+ *     bound it as TEXT would diverge — guarded on the consumer side like the thresholds.
+ *   - **`extends`** — the chained-fact predecessor `factId` (`link(i)` → `link(i-1)`); `''` when absent.
+ *   - **`arcRoot`** — the `secede(arc)` binding: an **order-preserving**, length-framed `digest` of the
+ *     arc members (NOT a sorting `set_commit` like `votersRoot` — an arc is a route-ordered member list,
+ *     so `[a,b,c]` and `[c,b,a]` must differ); `''` when the fact has no arc.
+ *
+ * The signer is NOT in the preimage (as in `recordDigest`): `verify()` uses the signer's key, and the
+ * model checks the signing key against the claimed signer separately (the authentic read-out, next ticket).
+ *
+ * @param liftRef the immutable lift core the chit binds: codes, rule-set CID and values (a subset of a
+ *                {@link LiftRef}; the same object also feeds `recordDigest` for a consensus face).
+ * @param fact    the fact's digest-covered fields: `kind`, `key` (the key class), and the `tally`/`slot`/
+ *                `extends`/`arc` bindings.
+ */
+export function chitFactDigest(
+	liftRef: Pick<TrxRecord<unknown, unknown>, 'transactionCode' | 'sessionCode' | 'ruleSet' | 'ruleSetValues'>,
+	fact: Pick<SignedFact, 'kind' | 'key' | 'tally' | 'slot' | 'extends' | 'arc'>,
+): Uint8Array {
+	// An order-preserving, length-framed digest over the arc members (base64url text, so it rides as a
+	// TEXT field), NOT the sorting votersRoot: route order carries meaning for an arc. '' when no arc.
+	const arcRoot = fact.arc !== undefined ? (framedDigest([...fact.arc], 'sha256', 'base64url') as string) : ''
+	const fields = [
+		CHIT_FACT_DOMAIN,
+		liftRef.transactionCode,
+		liftRef.sessionCode,
+		liftRef.ruleSet,
+		valuesRoot(liftRef.ruleSetValues),
+		fact.kind,
+		fact.key,
+		fact.tally ?? '',
+		fact.slot ?? -1, // a JS number → INTEGER affinity (TAG_INT); -1 is the "no slot" sentinel
+		fact.extends ?? '',
+		arcRoot,
 	]
 	return framedDigest(fields, 'sha256', 'bytes') as Uint8Array
 }
