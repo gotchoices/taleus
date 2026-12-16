@@ -92,7 +92,8 @@ complete. Stated as the findings state it.
   self-heals (the seal completes) or the lift voids to the null outcome. The **one** short shape is the
   **secession boundary** — the two partners of a bilaterally voided tally are ±1 and opposite, and **both signed
   that void**; every remote party is exactly even.
-- **Most a cheater gains:** a routine-key cheat gains only **silence** — it can sign no rung fact, so it can
+- **Most a cheater gains:** a routine-key cheat gains only **silence** — it can sign no rung fact (the evaluator
+  counts a rung fact only when it is signed with the high key, so a routine-keyed one is stored but never counted), so it can
   refuse to seal (the lift exits past it via a majority void) and refuse its own bilateral half (killing rung 3
   at its own tallies). A **majority void moves no value** — it is the null outcome — so, unlike multi-voter
   settlement, even a cheap or padded majority can only *fail a sale* (the payer is refunded by the same fact),

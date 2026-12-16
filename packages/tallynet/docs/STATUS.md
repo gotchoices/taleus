@@ -73,14 +73,17 @@ Order (R = tess runner, A = interactive agent, D = developer):
    `packages/tallynet/catalog/`).
 5. [x] D + A: syntax for the missing terms (`lift-rules.md`; one draft language, released later as
    `tallynet.rules/1`; `agreed` outcomes + alarm; shortlist A keeps its automatic unwind). Deferred, not
-   blocking: settlement section of `design.md` (incl. the 13.665 wording); `findings/summary.md` refresh.
+   blocking: `findings/summary.md` refresh. (The settlement section of `design.md` is written: § Settlement
+   under a rule set.)
 6. [x] R: language reference `docs/rule-language.md` (`13.81-tallynet-rule-language-reference`); complete the
    draft vocabulary + fixtures for the remaining catalog entries (`13.82-tallynet-rule-set-vocabulary-complete`).
 7. [x] R: general evaluator (`13.83-tallynet-rule-set-evaluator`; `state(e)` from the decision only, `13.84`). In parallel, D + A: independent audit of the
    shortlist (`feat-tallynet-formal-shortlist-audit`).
-8. [ ] R: proposal/acceptance + schema evaluator (`feat-tallynet-rule-set-proposal-acceptance`); shortlist
-   drivers, retiring the interim classifier (`feat-lift-timeout-release`).
-9. [ ] R: app-facing status API + `docs/integration.md` (`feat-tallynet-app-integration`).
+8. [x] R: proposal/acceptance (`13.85`), rule-set record fields (`13.852`), chit proofs checked off-database
+   by the evaluator with the schema checking authenticity only (`13.855`–`13.856`); shortlist drivers A/B/C,
+   retiring the interim classifier (`13.86`–`13.8614`); route constraints and non-default e2e (`13.865`,
+   `13.866`); high-key facts counted only under the high key (`13.88`).
+9. [x] R: app-facing status API + `docs/integration.md` (`13.871`, `13.872`).
 10. [ ] R: algorithms head to head in tallysim (`feat-tallysim-settlement-comparison`); app wiring for
     stories 23/32 (`feat-lift-attention-wiring`, needs `feat-attention-signals`).
 
