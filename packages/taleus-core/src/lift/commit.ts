@@ -302,7 +302,8 @@ export function pledgeFromEvidence(ev: VoterEvidence, liftId: string): PledgeRow
  * (`liftOutcome`/`tallyValue`, re-checking each chit with `chitProofAuthentic`/`chitProofSufficient`).
  * This voter-majority path stays the engine's current, still-supported check until the engine and the
  * schema migrate onto those read-outs — the migration is written up in tallynet's
- * `docs/integration.md` § What the engine must build (schema settlement through the evaluator).
+ * `docs/integration.md` § What the engine must build (settlement runs through the evaluator, in the
+ * engine — never the schema).
  */
 export function verifyVoterMajority(ev: VoterEvidence, decision: 'commit' | 'void', log: Logger = () => {}): boolean {
 	const voters = ev.topology.members.filter((m) => m.types.includes(MemberTypes.voter))

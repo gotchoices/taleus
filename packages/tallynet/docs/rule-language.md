@@ -454,7 +454,7 @@ evaluator ticket's to build; the constraint evaluator (which checks a proposer's
 |---|---|---|
 | **Lift outcome** | `deciders` | The outcome whose condition holds over the facts present; when several hold, `deciders.order` breaks the tie (first listed wins). With no `order`, the conditions are expected to be mutually exclusive in any one view. |
 | **Per-tally value** | `rank` | The `then` value of the first rank rule whose `if` holds (or the catch-all): `value`, `none`, `lift-outcome` (take the lift outcome), or `void`. |
-| **Licence validity** | `licences`, § Validity | For a signed fact carrying its proof, whether its licence `requires` holds over the facts present. `expects` is never checked by a validator. A partner cannot append a chit the evaluator rejects, so carrying the proof is enforced. |
+| **Licence validity** | `licences`, § Validity | For a signed fact carrying its proof, whether its licence `requires` holds over the facts present. `expects` is never checked by a validator. An honest engine never signs a chit whose proof fails this, and every reader re-checks on arrival, so a chit that fails it anyway is a detectable, attributable **alarm** (§ Validity in `lift-rules.md`) — not something the tally schema blocks, since the schema checks only authenticity (§ 8), never `requires`. |
 | **Finality class** | § Facts form a set (Finality) | Whether any fact that outranks the current value can still legally be signed by anyone. Acting on a value (releasing credit, shipping) is safe only once it is final. Nothing ranked below a double-signature proof is strictly final (a double signature can always still appear); an `agreed` outcome stays put. |
 | **Alarm** | § Conflicts and alarms | Raised when the set holds a contradiction (a double signer, or two `agreed` outcomes both present), naming the signers. Moves no value; it is the people-facing escalation and the evidence for the tally contract's remedy. |
 
@@ -462,8 +462,10 @@ Licence validity above is the **sufficiency** half (do the facts satisfy `requir
 is authentic — signed by the key it names, bound to this lift — which is a separate, generic check over the
 signed-fact preimage; see § 8 *The authentic layer*.
 
-The engine and the schema share **two independent gates** over a chit proof, both pure and never-throwing
-read-outs in `src/ruleset/chit-proof.ts`:
+A chit proof is read through **two independent gates**, both pure and never-throwing read-outs in
+`src/ruleset/chit-proof.ts`. The engine runs both — in the writer's engine before it signs, in each
+reader's engine as the chit arrives, and in any observer; the tally schema runs only the **authentic**
+gate (§ 8), never the sufficient one:
 
 - **authentic** — `chitProofAuthentic`: every signed fact in the bundle really carries its signer's key
   over a preimage bound to this lift (§ 8 *The authentic layer*). A forged signature or a proof lifted from
@@ -479,8 +481,8 @@ read-outs in `src/ruleset/chit-proof.ts`:
 **Guarantees proved once for the language** (`lift-rules.md` § Guarantees): **convergence** (values are a
 function of the fact set and the rank always picks one winner, so nodes holding the same facts compute the same
 values); **finality is computable** (from the licences and rank, an evaluator can tell whether any outranking
-fact can still be signed); **decidability** (every condition and constraint is checkable in bounded time, inside
-the tally schema's checks).
+fact can still be signed); **decidability** (every condition and constraint is checkable in bounded time, so every engine and
+observer reaches a verdict from the same rows).
 
 ### Finality and the ship test
 

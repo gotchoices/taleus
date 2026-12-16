@@ -455,7 +455,12 @@ the `taleus-model` surface on top of all of it are built from the status API (§
   cutover. The settlement-node proof that each driver rule set reaches a real commit end to end — with
   its non-default `ruleSetValues` threaded onto the stored lift core — is the worked example in
   `src/settlement/settlement.e2e.test.ts` (the rule set A / B / C non-default-rule-set cases, one per
-  production driver).
+  production driver). NOTE: `packages/tallynet/docs/design.md` is developer-owned and still frames
+  the schema's voter-majority recompute as the **landed/current** settlement model (its capability
+  table, the `verifyVoterMajority`/`edgeInRecord` "Landed" row, and the "settles on voter sets too"
+  lines). That is correct only while the legacy `draft1.qsql` path above is still live; when this
+  migration lands it goes stale, and — being developer-owned — needs the developer's own pass, not a
+  ticket edit.
 
 - **App-facing settlement status.** *What:* surface the settlement node's trace events to a person —
   `fact-signed` (progress), `human-step-offered` (a `human: true` licence step awaits a person; the
