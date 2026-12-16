@@ -460,6 +460,38 @@ describe('SettlementNode e2e — restart under A/B (payee-decides) re-arms the r
 		expect(tracesOfType(freshA.traces, 'facts-pulled').some((t) => t.ok)).toBe(true)
 		expect(net.clock.pendingTimers).toBe(0)
 	}, 30_000)
+
+	it('a node restarted AFTER expiry still re-arms recovery and converges (the post-expiry give-up window)', async () => {
+		// The same recovery-liveness shape, but the crash lands PAST the lift's expiry — inside the hour-
+		// wide post-expiry give-up window where a live node's recovery loop keeps polling. resume() must
+		// re-establish that loop (it passes progressed=true so scheduleRecoveryTick's post-expiry storm
+		// guard does not swallow the arm); resuming the old way (progressed=false) left the lift stuck.
+		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks), ['A', 'B', 'C'], {
+			A: { driver: referenceDriver('commit'), dropInbound: true, fetchFromPeers: true },
+			B: { driver: referenceDriver('commit') },
+			C: { driver: referenceDriver('commit') },
+		})
+		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, liveCodes(net.clock)) // expiry 600_000
+		const tx = liftRef.transactionCode
+		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' })] })
+		await net.clock.advance(1_000)
+		expect(await net.nodes.get('B')!.node.outcome(tx)).toBe('commit')
+		expect(await net.nodes.get('A')!.node.outcome(tx)).toBeNull()
+
+		// Crash A (dispose cancels its pre-expiry recovery timer, armed ~expiry+grace), THEN run the clock
+		// well past expiry with A dead — so its recovery tick never fired and the resume lands post-expiry.
+		const freshA = restartNode(net, ring3, liftRef, 'A')
+		await net.clock.advance(700_000) // now ~701_000, past expiry 600_000 + grace, still within give-up
+		expect(await freshA.node.outcome(tx)).toBeNull() // still stuck — resume has not run
+
+		await freshA.node.resume()
+		await net.clock.runUntilIdle()
+		expect(await freshA.node.outcome(tx)).toBe('commit')
+		expect(await freshA.store.getReleaseDecision(tx, 'n0')).toBe('moves')
+		expect(sortedReleases(freshA)).toEqual([{ tally: 'n0', success: true }])
+		expect(tracesOfType(freshA.traces, 'facts-pulled').some((t) => t.ok)).toBe(true)
+		expect(net.clock.pendingTimers).toBe(0)
+	}, 30_000)
 })
 
 describe('SettlementNode e2e — resume() is idempotent across a whole settled net', () => {

@@ -218,22 +218,31 @@ export class SettlementNode<TTerms, TPayload> {
 	 * dispatched to {@link ingest} (resume iterates sequentially and must not race a live per-
 	 * `transactionCode` delivery — the same per-`transactionCode` serialization duty § 3 already states).
 	 *
-	 * It re-runs the advance loop for each stored lift, which is exactly what re-arms the driver timers
-	 * and the recovery loop (`advance` ends in `armDriverTimers` + `updateRecoveryTimer`). No explicit
-	 * "skip finished" filter is needed, because a finished lift advances to a clean no-op: the fixpoint
-	 * signs nothing (all facts held), `evaluateReleases` hits the release lock and `continue`s every
-	 * tally, a well-behaved driver's absolute deadlines have elapsed so `armDriverTimers` arms nothing,
-	 * and `updateRecoveryTimer` sees `settled` and clears. A deadline that already passed during downtime
-	 * is signed promptly by the advance loop itself (the `authorisedNow`/`clockExpects` gate signs an
-	 * overdue `release(e)` at the clock's current `now`); a deadline still in the future is re-armed by
-	 * `armDriverTimers` and fires later. Idempotent — a second `resume()` arms nothing twice (clear-then-
-	 * set driver timers, the has-guarded recovery timer, first-writer-wins release lock, held-fact
-	 * fixpoint skip). Does **not** catch store errors: a throwing store propagates out, as `ingest`/
-	 * `advance` do (reliability is the host's).
+	 * It re-runs the advance loop for each stored lift with `progressed = true`, which is exactly what
+	 * re-arms the driver timers and the recovery loop (`advance` ends in `armDriverTimers` +
+	 * `updateRecoveryTimer`). No explicit "skip finished" filter is needed, because a finished lift
+	 * advances to a clean no-op: the fixpoint signs nothing (all facts held), `evaluateReleases` hits the
+	 * release lock and `continue`s every tally, a well-behaved driver's absolute deadlines have elapsed so
+	 * `armDriverTimers` arms nothing, and `updateRecoveryTimer` sees `settled` and clears. A deadline that
+	 * already passed during downtime is signed promptly by the advance loop itself (the
+	 * `authorisedNow`/`clockExpects` gate signs an overdue `release(e)` at the clock's current `now`); a
+	 * deadline still in the future is re-armed by `armDriverTimers` and fires later.
+	 *
+	 * The `progressed = true` matters only for a lift ALREADY past its expiry whose advance signs nothing
+	 * (e.g. the recovery-liveness shape: an inbound-dropped node that can settle only by *pulling* a
+	 * peer, which happens inside `onRecoveryTick`, not `advance`). `scheduleRecoveryTick`'s post-expiry
+	 * storm guard arms nothing on a `progressed === false` advance — correct for a steady-state no-op
+	 * advance, but on start-up we must re-establish the recovery loop exactly as a never-crashed node
+	 * keeps it alive (every `onRecoveryTick` re-arm passes `true` for the same reason). A node that
+	 * crashed inside the hour-wide post-expiry give-up window and resumed with `false` would leave a
+	 * still-recoverable lift stuck forever. Idempotent regardless — a second `resume()` arms nothing twice
+	 * (clear-then-set driver timers, the has-guarded recovery timer, first-writer-wins release lock,
+	 * held-fact fixpoint skip). Does **not** catch store errors: a throwing store propagates out, as
+	 * `ingest`/`advance` do (reliability is the host's).
 	 */
 	async resume(): Promise<void> {
 		for (const transactionCode of await this.store.listLifts()) {
-			await this.advance(transactionCode)
+			await this.advance(transactionCode, true)
 		}
 	}
 
