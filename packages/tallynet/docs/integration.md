@@ -93,6 +93,20 @@ A lift that goes quiet mid-lifecycle is the settlement module's whole purpose: t
 ceiling passes, and the rule set — not TallyNet — says how quiet ends (deadline void, human rung,
 timed release).
 
+The originator does not hand-build that first `promise`: it calls **`SettlementNode.start(args)`**
+(`src/settlement/node.ts`) with the one chosen discovery `Plan` and its `UniQuery`. `start` mints the
+transaction code, folds the plan into the lift core via `mintRecord`, re-runs the route-aware value check
+(§ 7), signs the originator's own `promise`, and seeds it through `ingest` — so the whole originator flow
+is **discover → choose plan → `start`**, the settlement counterpart of the legacy `TrxParticipant.proceed`.
+Every refusal (no driver for the rule set, an unresolvable rule-set document, a route-illegal value set,
+this node not being a member, or no routine signing key) throws **before anything is stored or signed**.
+
+The engine reads a lift's shape off `liftContext` (§ 6), not off any new TallyNet surface: a lift is
+**linear** ⟺ `ctx.payer !== ctx.payee` (circular when they are equal), and a tally's partner is the
+**payer** ⟺ that tally's `TallyRef.giver === ctx.payer`. The engine/tally-level rule that a linear lift's
+first tally partner demands the payer's high-key pledge (a circular lift's node key suffices) is therefore
+engine work over these reads — TallyNet needs no `status.ts` change to expose it.
+
 ## § 3 Ports the host supplies
 
 The engine stands up one `SettlementNode` per node (`src/settlement/node.ts`, exported from the
@@ -528,7 +542,10 @@ the `taleus-model` surface on top of all of it are built from the status API (§
   count) would slip through. *API:* `validateValues` + `ConstraintRoute` (`tallynet`
   `src/ruleset/{values,eval}.ts`). *Test:* a ladder whose `size(participant)` constraint holds for the
   chosen route passes the pre-promise check; one whose value fails for that route (too few participants
-  for `abandonNeed`) is rejected before any promise.
+  for `abandonNeed`) is rejected before any promise. *Now built (originator path):* this check runs inside
+  `SettlementNode.start` — it derives the `ConstraintRoute` from the minted topology (`routeLength` = link
+  count, `roleSizes.participant` = the participant count) and refuses before signing the originator's
+  promise, so a deferred route constraint can never be skipped by the originator.
 
 ## § 8 Testing against TallyNet
 

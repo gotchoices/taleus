@@ -32,12 +32,14 @@
 import type { Clock, TimerHandle } from '../clock.js'
 import type { Verifier } from '../crypto.js'
 import { noopTraceSink, safeTraceSink, type TraceBase, type TraceSink } from '../trace.js'
-import { MemberTypes, type Address } from '../discovery/types.js'
+import { MemberTypes, type Address, type Plan, type UniQuery } from '../discovery/types.js'
 import { recordDigest } from '../consensus/digest.js'
 import {
 	MIN_PROMISE_MARGIN_MS, RECOVERY_BASE_MS, RECOVERY_GIVEUP_MS, RECOVERY_MAX_MS, SKEW_GRACE_MS, type Logger,
 } from '../consensus/participant.js'
 import { consensusFace, type Signature, type TrxRecord } from '../consensus/types.js'
+import { mintRecord } from '../consensus/mint.js'
+import { generate } from '../session-code.js'
 import type { OurLink, ResourceContext, TrxParticipantResource } from '../consensus/resource.js'
 import { defaultSessionCodeValidators, type SessionCodeValidators } from '../discovery/participant.js'
 import { chitProofAuthentic, type LiftRef, type ProofFact } from '../ruleset/chit-proof.js'
@@ -46,6 +48,8 @@ import { authorisations, evalConditionBool, evalNumeric, liftOutcome, tallyValue
 import type { Expr } from '../ruleset/expr.js'
 import type { RuleSetResolver } from '../ruleset/resolver.js'
 import type { ParamValue } from '../ruleset/model.js'
+import { validateValues } from '../ruleset/values.js'
+import type { ConstraintRoute } from '../ruleset/eval.js'
 import type { Driver, DriverView, SignRequest } from './driver.js'
 import type { DriverRegistry } from './registry.js'
 import { mergeProofFacts, sameProofFactSets, type SettlementStore } from './store.js'
@@ -59,6 +63,23 @@ export interface FactDelivery {
 	liftRef: LiftRef
 	/** The verified proof facts (`../ruleset/chit-proof.js` `ProofFact`: fact + sig + signerKey?). */
 	facts: readonly ProofFact[]
+}
+
+/**
+ * What {@link SettlementNode.start} needs to begin a chosen lift — the settlement counterpart of the
+ * legacy `TrxParticipant.proceed`'s `ProceedArgs`.
+ */
+export interface StartArgs<TTerms, TPayload> {
+	/** The ONE chosen discovery plan (the originator picks it; `discover` returns them best-first). */
+	plan: Plan<TTerms, TPayload>
+	/** The originator's query: supplies method, ruleSet, ruleSetValues, intents, and the sessionCode to REUSE. */
+	query: UniQuery<TTerms>
+	/** The opaque Taleus payload carried end-to-end (never covered by the record digest). Default: this node's configured `payload` (itself default `null`). */
+	payload?: TPayload
+	/** The Taleus-computed `set_commit` over route-leg settlement terms; default `''` (generic TallyNet originator). */
+	linksRoot?: string
+	/** Transaction-code TTL (ms); default `query.ttlMs ?? DEFAULT_START_TTL_MS`. */
+	ttlMs?: number
 }
 
 /** Transport port: send `delivery` to member `to` — the FactDelivery analogue of `UpdatePeerFunc`. */
@@ -165,6 +186,14 @@ export interface SettlementNodeConfig<TTerms, TPayload> {
 	/** How long past expiry recovery keeps polling before abandoning. Default {@link RECOVERY_GIVEUP_MS}. */
 	recoveryGiveupMs?: number
 }
+
+/**
+ * Transaction-code lifetime {@link SettlementNode.start} mints when neither the args nor the query supply
+ * one (10 min — the same value the legacy `TrxParticipant.proceed` uses as `DEFAULT_TTL`). A real caller
+ * almost always passes `ttlMs`, so this default is rarely hit; it is well inside the session-code max-TTL
+ * ceiling (`DEFAULT_MAX_TTL_MS = 3_600_000`), so the minted code is live against the clock.
+ */
+const DEFAULT_START_TTL_MS = 600_000
 
 export class SettlementNode<TTerms, TPayload> {
 	private readonly selfIn: (liftRef: LiftRef) => Promise<Address | undefined>
@@ -390,6 +419,59 @@ export class SettlementNode<TTerms, TPayload> {
 				this.emitPushed(snapshot, peer.key, false)
 			}
 		}
+	}
+
+	/* ── originate: begin a chosen lift ───────────────────────────────────────────────────── */
+
+	/**
+	 * Begin a chosen lift as its originator: mint the lift's transaction code, fold the one chosen
+	 * {@link Plan} into the lift core via {@link mintRecord}, run the route-aware value check, sign OUR
+	 * first `promise`, and seed + push through {@link ingest}. Returns the lift core ({@link LiftRef}).
+	 *
+	 * The settlement counterpart of the legacy `TrxParticipant.proceed`: the originator flow is
+	 * discover → choose plan → `start`. Where `proceed` folded the plan and signed our `P` through the
+	 * legacy `update`, `start` signs our `promise` fact **explicitly** (the direct, test-faithful
+	 * counterpart of the hand-built `signFact(..,'promise',..)` seed the settlement suites used) and seeds
+	 * it through the existing `ingest` path, so save/merge/push/advance are never re-implemented. The
+	 * driver re-proposing our `promise` on the ensuing `advance` is skipped (already held).
+	 *
+	 * **Nothing is stored or signed on any refusal.** Every refusal throws a clear `Error` BEFORE the
+	 * first `store` write: an unsettleable plan (propagated from `mintRecord`), no driver for the rule set,
+	 * an unresolvable rule-set document, a route-aware value violation, this node not being a member of the
+	 * lift, or no routine signing key for our member. The value gate runs BEFORE the sign, so a deferred
+	 * route constraint (e.g. the escalation ladder's `2 × abandonNeed > size(participant)`) can never be
+	 * skipped by the originator.
+	 */
+	async start(args: StartArgs<TTerms, TPayload>): Promise<LiftRef> {
+		const ttlMs = args.ttlMs ?? args.query.ttlMs ?? DEFAULT_START_TTL_MS
+		const transactionCode = generate(ttlMs, { now: this.clock.now() })
+		const payload = args.payload ?? this.payload
+		const record = mintRecord({ plan: args.plan, query: args.query, payload, transactionCode, linksRoot: args.linksRoot })
+		const liftRef = coreOf(record)
+
+		if (this.registry.get(liftRef.ruleSet) === undefined) {
+			throw new Error(`start: no driver for rule set ${liftRef.ruleSet} — an originator must be able to settle the lift it begins`)
+		}
+		const ruleSet = this.resolver.resolve(liftRef.ruleSet)
+		if (!ruleSet) {
+			throw new Error(`start: rule set ${liftRef.ruleSet} does not resolve — it cannot be value-checked`)
+		}
+		const violations = validateValues(ruleSet, { cid: liftRef.ruleSet, values: liftRef.ruleSetValues }, constraintRouteFrom(liftRef))
+		if (violations.length > 0) {
+			const detail = violations.map((v) => (v.param ? `${v.param}: ${v.reason}` : v.reason)).join('; ')
+			throw new Error(`start: rule-set values are illegal for the chosen route: ${detail}`)
+		}
+		const self = await this.selfIn(liftRef)
+		if (self === undefined) {
+			throw new Error('start: this node is not a member of the lift it is starting')
+		}
+		const promiseFact: SignedFact = { kind: 'promise', signer: self.key, key: 'routine' }
+		const pf = await this.signer.sign(liftRef, promiseFact, 'routine')
+		if (!pf) {
+			throw new Error(`start: no routine key to sign the originator's promise for member ${self.key}`)
+		}
+		await this.ingest({ liftRef, facts: [pf] })
+		return liftRef
 	}
 
 	/* ── pull (record availability for facts) ───────────────────────────────────────────── */
@@ -1149,4 +1231,28 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
 		}
 	}
 	return true
+}
+
+/** Project the immutable {@link LiftRef} core from a freshly minted {@link TrxRecord} — the 7 signed fields, dropping `payload`/`promises`/`commits` (which never ride the stored core). */
+function coreOf<TTerms, TPayload>(record: TrxRecord<TTerms, TPayload>): LiftRef {
+	return {
+		transactionCode: record.transactionCode,
+		sessionCode: record.sessionCode,
+		topology: record.topology,
+		method: record.method,
+		ruleSet: record.ruleSet,
+		ruleSetValues: record.ruleSetValues,
+		linksRoot: record.linksRoot,
+	}
+}
+
+/**
+ * The {@link ConstraintRoute} for a minted lift core: `routeLength` = the link count, `roleSizes` = the
+ * participant count under role `participant` (members whose `types` include {@link MemberTypes.participant},
+ * exactly as `mintRecord`/`liftContext` derive it). This re-runs the route-dependent value constraints that
+ * acceptance deferred (`position(e)`, `routeLength`, `size(participant)`) now that the route is known.
+ */
+function constraintRouteFrom(liftRef: LiftRef): ConstraintRoute {
+	const participantCount = liftRef.topology.members.filter((m) => m.types.includes(MemberTypes.participant)).length
+	return { routeLength: Object.keys(liftRef.topology.links).length, roleSizes: { participant: participantCount } }
 }

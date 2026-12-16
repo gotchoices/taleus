@@ -13,6 +13,7 @@ import {
 	signFact,
 	liveCodes,
 	buildNet,
+	startLift,
 	restartNode,
 	silentDriver,
 	sortedReleases,
@@ -122,12 +123,11 @@ describe('SettlementNode e2e — happy path commits (3-party linear lift)', () =
 			B: { driver: referenceDriver('commit') },
 			C: { driver: referenceDriver('commit') },
 		})
-		// A fresh lift core with live codes, seeded on the originator with its own first fact.
-		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, liveCodes(net.clock))
+		// Begin the lift through the production originator entry point: start mints the code, folds the
+		// plan, value-checks the route, signs A's promise and seeds it — the byte-identical replacement for
+		// the hand-built promise seed (same final 4-fact store).
+		const liftRef = await startLift(net, ring3, linearMembers, linearLinks)
 		const tx = liftRef.transactionCode
-		const promiseA = await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' })
-
-		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [promiseA] })
 		await net.clock.runUntilIdle()
 
 		const [a, b, c] = ['A', 'B', 'C'].map((l) => net.nodes.get(l)!)
@@ -161,6 +161,23 @@ describe('SettlementNode e2e — happy path commits (3-party linear lift)', () =
 		expect(await factsJson(c, tx)).toBe(await factsJson(a, tx))
 
 		expect(net.clock.pendingTimers).toBe(0)
+	})
+})
+
+describe('SettlementNode e2e — start refuses a route-illegal value set (no promise, nothing stored)', () => {
+	it('an escalation-ladder abandonNeed too small for the participant count is refused before any promise', async () => {
+		// 3 participants; the ladder's `2 × abandonNeed > size(participant)` needs abandonNeed ≥ 2 here
+		// (2×2=4 > 3). abandonNeed: 1 → 2 > 3 is false → a route-dependent violation deferred at acceptance,
+		// caught by start's route-aware check — refused before any promise is signed or stored.
+		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: ladderCid }), ['A', 'B', 'C'], {
+			A: { driver: escalationLadderDriver() },
+			B: { driver: escalationLadderDriver() },
+			C: { driver: escalationLadderDriver() },
+		})
+		await expect(
+			startLift(net, ring3, linearMembers, linearLinks, { ruleSet: ladderCid, ruleSetValues: { abandonNeed: 1 } }),
+		).rejects.toThrow(/illegal|abandonNeed/i)
+		expect(await net.nodes.get('A')!.store.listLifts()).toHaveLength(0)
 	})
 })
 

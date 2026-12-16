@@ -7,7 +7,7 @@ import type { TraceEvent } from '../trace.js'
 import { signRecord, verifySignature } from '../consensus/signature.js'
 import type { TrxRecord } from '../consensus/types.js'
 import type { TrxParticipantResource } from '../consensus/resource.js'
-import type { Address } from '../discovery/types.js'
+import { DEFAULT_CONSENSUS_METHOD, type Address, type Plan, type UniQuery } from '../discovery/types.js'
 import { chitProofAuthentic, proofFactPreimage, type LiftRef, type ProofFact } from '../ruleset/chit-proof.js'
 import type { KeyClass, SignedFact } from '../ruleset/facts.js'
 import { localLiftL0RuleSet, localLiftL0SeekFirstRuleSet } from '../ruleset/catalog.js'
@@ -22,7 +22,7 @@ import { MapDriverRegistry } from './registry.js'
 import { MemorySettlementStore, mergeProofFacts } from './store.js'
 import { SettlementNode, type FactSigner, type FetchFactsFunc } from './node.js'
 import { payeeDecidesDriver } from './drivers/payee-decides.js'
-import { verifier, keyring, type Ring, liftRefFor, signFact, liveCodes, pdCid } from './test-harness.js'
+import { verifier, keyring, type Ring, type MemberSpec, type LinkSpec, liftRefFor, signFact, liveCodes, pdCid, ladderCid } from './test-harness.js'
 
 /**
  * The settlement node's structural half, end to end over REAL ed25519 signatures: ingest verifies,
@@ -992,5 +992,97 @@ describe('SettlementNode — per-lift identity (one node custodies several membe
 		expect(relay.traces.filter((t) => t.type === 'tally-released')).toHaveLength(0)
 		expect(await relay.store.getFacts('tx-relay')).toHaveLength(3)
 		expect(await relay.node.outcome('tx-relay')).toBe('commit')
+	})
+})
+
+/* ── start(...): the originator entry point ─────────────────────────────────────────────── */
+
+describe('SettlementNode — start(...) refusals leave nothing stored', () => {
+	const members: MemberSpec[] = [{ id: 'A' }, { id: 'B', types: ['P', 'V'] }]
+	const links: LinkSpec[] = [{ nonce: 'n0', from: 'A', to: 'B' }]
+
+	function startInputs(clock: VirtualClock, over: Partial<UniQuery<unknown>> = {}): { plan: Plan<unknown, unknown>; query: UniQuery<unknown> } {
+		const plan: Plan<unknown, unknown> = {
+			members: members.map((m) => ({ types: m.types ?? ['P'], address: { key: ring2.key(m.id) } })),
+			path: links.map((l) => ({ nonce: l.nonce, intents: {} })),
+		}
+		const query: UniQuery<unknown> = {
+			target: { address: { key: ring2.key('B') } },
+			sessionCode: generate(600_000, { now: clock.now() }),
+			intents: {},
+			maxDepth: members.length,
+			method: DEFAULT_CONSENSUS_METHOD,
+			ruleSet: pdCid,
+			ruleSetValues: {},
+			ttlMs: 600_000,
+			...over,
+		}
+		return { plan, query }
+	}
+
+	it('no driver for the rule set: throws, nothing stored', async () => {
+		const clock = new VirtualClock()
+		const a = makeNode(keyA, { signer: ringSigner(ring2, 'A'), clock }) // empty registry: no driver for pdCid
+		await expect(a.node.start(startInputs(clock))).rejects.toThrow(/no driver/)
+		expect(await a.store.listLifts()).toHaveLength(0)
+	})
+
+	it('the rule set does not resolve: throws, nothing stored', async () => {
+		const clock = new VirtualClock()
+		const syntheticCid = 'bafySyntheticUnresolvableRuleSetCID'
+		// A driver is registered under the synthetic CID, but the catalog resolver cannot resolve it.
+		const a = makeNode(keyA, { driver: { cid: syntheticCid, driver: trivialDriver }, signer: ringSigner(ring2, 'A'), clock })
+		await expect(a.node.start(startInputs(clock, { ruleSet: syntheticCid }))).rejects.toThrow(/does not resolve/)
+		expect(await a.store.listLifts()).toHaveLength(0)
+	})
+
+	it('a route-illegal value set is refused before any promise: throws, nothing stored', async () => {
+		const clock = new VirtualClock()
+		// 2 participants (A, B); the ladder's `2 × abandonNeed > size(participant)` needs 2×1=2 > 2 → false.
+		const a = makeNode(keyA, { driver: { cid: ladderCid, driver: trivialDriver }, signer: ringSigner(ring2, 'A'), clock })
+		await expect(a.node.start(startInputs(clock, { ruleSet: ladderCid, ruleSetValues: { abandonNeed: 1 } }))).rejects.toThrow(/illegal|abandonNeed/i)
+		expect(await a.store.listLifts()).toHaveLength(0)
+	})
+
+	it('this node is not a member of the lift: throws, nothing stored', async () => {
+		const clock = new VirtualClock()
+		const a = makeNode(keyA, {
+			driver: { cid: pdCid, driver: trivialDriver }, signer: ringSigner(ring2, 'A'), clock,
+			selfIn: () => Promise.resolve(undefined),
+		})
+		await expect(a.node.start(startInputs(clock))).rejects.toThrow(/not a member/)
+		expect(await a.store.listLifts()).toHaveLength(0)
+	})
+
+	it('no routine key to sign our promise: throws, nothing stored', async () => {
+		const clock = new VirtualClock()
+		const a = makeNode(keyA, { driver: { cid: pdCid, driver: trivialDriver }, signer: nullSigner, clock })
+		await expect(a.node.start(startInputs(clock))).rejects.toThrow(/no routine key/)
+		expect(await a.store.listLifts()).toHaveLength(0)
+	})
+})
+
+describe('SettlementNode — start(...) seeds exactly one originator promise (no duplicate on advance)', () => {
+	it('start signs the originator promise once; the ensuing advances never add a second', async () => {
+		const clock = new VirtualClock()
+		const members: MemberSpec[] = [{ id: 'A' }, { id: 'B', types: ['P', 'V'] }]
+		const links: LinkSpec[] = [{ nonce: 'n0', from: 'A', to: 'B' }]
+		const plan: Plan<unknown, unknown> = {
+			members: members.map((m) => ({ types: m.types ?? ['P'], address: { key: ring2.key(m.id) } })),
+			path: links.map((l) => ({ nonce: l.nonce, intents: {} })),
+		}
+		const query: UniQuery<unknown> = {
+			target: { address: { key: ring2.key('B') } },
+			sessionCode: generate(600_000, { now: clock.now() }),
+			intents: {}, maxDepth: 2, method: DEFAULT_CONSENSUS_METHOD, ruleSet: pdCid, ruleSetValues: {}, ttlMs: 600_000,
+		}
+		// payeeDecidesDriver re-proposes the originator's own promise every advance; the already-held skip prevents a second.
+		const a = makeNode(keyA, { driver: { cid: pdCid, driver: payeeDecidesDriver() }, signer: ringSigner(ring2, 'A'), clock })
+		const liftRef = await a.node.start({ plan, query })
+		const tx = liftRef.transactionCode
+		await a.node.advance(tx)
+		await a.node.advance(tx)
+		const promisesByA = (await a.store.getFacts(tx)).filter((pf) => pf.fact.kind === 'promise' && pf.fact.signer === keyA)
+		expect(promisesByA).toHaveLength(1)
 	})
 })

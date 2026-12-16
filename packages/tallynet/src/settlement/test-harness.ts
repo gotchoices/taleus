@@ -4,11 +4,12 @@ import type { Signer, Verifier } from '../crypto.js'
 import { VirtualClock } from '../testing/clock.js'
 import { generate } from '../session-code.js'
 import type { TraceEvent } from '../trace.js'
-import { DEFAULT_CONSENSUS_METHOD, type Address, type MemberType } from '../discovery/types.js'
+import { DEFAULT_CONSENSUS_METHOD, type Address, type MemberType, type Plan, type UniQuery } from '../discovery/types.js'
 import type { TrxLink } from '../consensus/types.js'
 import type { TrxParticipantResource } from '../consensus/resource.js'
 import { proofFactPreimage, type LiftRef, type ProofFact } from '../ruleset/chit-proof.js'
 import type { KeyClass, SignedFact } from '../ruleset/facts.js'
+import type { ParamValue } from '../ruleset/model.js'
 import { payeeDecidesRuleSet, escalationLadderRuleSet, repairableReleaseRuleSet } from '../ruleset/catalog.js'
 import { cidOf } from '../ruleset/encode.js'
 import { catalogResolver } from '../ruleset/resolver.js'
@@ -390,6 +391,50 @@ export function restartNode(net: Net, ring: Ring, liftRef: LiftRef, label: strin
 	net.peers.set(key, fresh.node)
 	net.nodes.set(label, fresh)
 	return fresh
+}
+
+/* ── originate through the production start(...) ────────────────────────────────────────────── */
+
+/**
+ * Begin a lift through the production `SettlementNode.start(...)` (the originator flow), building the
+ * `Plan`/`UniQuery` from the same `MemberSpec`/`LinkSpec` fixtures `liftRefFor` uses. Returns the started
+ * lift core — its `transactionCode` is freshly minted by `start`, so callers read `tx` off the RETURN,
+ * never off a template `liftRef`. The seed promise `start` signs is byte-identical to the hand-built
+ * `signFact(ring, liftRef, <origin>, { kind: 'promise', key: 'routine' })` the suites used to ingest, so
+ * the happy-path final store is the same (e.g. 4 facts for the 3-party commit).
+ */
+export async function startLift(
+	net: Net,
+	ring: Ring,
+	members: MemberSpec[],
+	links: LinkSpec[],
+	options: { ruleSet?: string; ruleSetValues?: Record<string, ParamValue | ParamValue[]>; ttlMs?: number } = {},
+): Promise<LiftRef> {
+	const ttlMs = options.ttlMs ?? TTL_MS
+	const sessionCode = generate(ttlMs, { now: net.clock.now() })
+	const plan: Plan<unknown, unknown> = {
+		members: members.map((m) => ({
+			types: m.types ?? ['P'],
+			address: { key: ring.key(m.id) },
+			...(m.dependsOn ? { dependsOn: m.dependsOn.map((d) => ({ key: ring.key(d) })) } : {}),
+		})),
+		path: links.map((l) => ({ nonce: l.nonce, intents: {} })),
+	}
+	const query: UniQuery<unknown> = {
+		target: { address: { key: ring.key(members[members.length - 1].id) } },
+		sessionCode,
+		intents: {},
+		maxDepth: members.length,
+		method: DEFAULT_CONSENSUS_METHOD,
+		ruleSet: options.ruleSet ?? pdCid,
+		ruleSetValues: options.ruleSetValues ?? {},
+		ttlMs,
+	}
+	const originator = net.nodes.get(members[0].id)
+	if (!originator) {
+		throw new Error(`startLift: originator node '${members[0].id}' is not in the net`)
+	}
+	return originator.node.start({ plan, query, payload: null, linksRoot: '', ttlMs })
 }
 
 /* ── read helpers ─────────────────────────────────────────────────────────────────────────── */
