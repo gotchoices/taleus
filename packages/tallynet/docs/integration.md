@@ -100,8 +100,9 @@ package root) and supplies the ports in `SettlementNodeConfig`. Mandatory first:
 
 | port | contract |
 |---|---|
-| `self: Address` | our own party: the base64url key identifying this member in lift topologies. |
-| `signer: FactSigner` | **async**; signs the correct preimage for a fact under a key class and returns the `ProofFact` — or `undefined` when we hold no such key (e.g. an uncustodied high key). **Never throws**; the node then drops the step cleanly and holds no value. Key custody (hardware signer, keychain, person-held high key) all sit behind this one seam. |
+| `selfIn: (liftRef) => Promise<Address \| undefined>` | **async** host port: which member is THIS node in the given lift? Returns the member's `Address` (its base64url key identifies it in `liftRef.topology.members`), or `undefined` when this node is not a member — then the node is **relay-only** (verifies, merges, forwards, but signs nothing and holds no value). Resolved per lift, never cached across lifts, so one always-on node acts under a **different member key in every lift it serves**. Must answer **stably for a lift's lifetime** (the host holds a per-lift lock — see *Per-lift identity and key custody* below). |
+| `nodeId: string` | this node's own stable instrumentation id for traces and logs — **not** its per-lift member key (that varies per lift via `selfIn`). A relay-only node with no member key still has a trace id. |
+| `signer: FactSigner` | **async**; signs the correct preimage for a fact under a key class and returns the `ProofFact` — or `undefined` when we hold no such key (e.g. an uncustodied high key). **Never throws**; the node then drops the step cleanly and holds no value. A host custodying many per-lift keys selects **which** member key to sign with from `fact.signer` (the per-lift identity `selfIn` resolved, which the driver set on the fact) together with the `keyClass` — there is no separate signer argument. Key custody (hardware signer, keychain, person-held high key) all sit behind this one seam. |
 | `verifier: Verifier` | sync or async (every call site awaits it); returns a boolean — a malformed key/signature is a **failed check, never a throw**. |
 | `store: SettlementStore` | **async** durable persistence: lift core, fact set, per-peer deliveries, per-tally release decisions. `listLifts()` enumerates every stored lift's `transactionCode` (open or settled) so the host can resume them at start-up — see the start-up duty below. The node does **not** catch store errors — a throwing store propagates out of `ingest`/`advance`, so reliability (or retry) is the host's. `MemorySettlementStore` is the in-memory reference. |
 | `updateFacts: UpdateFactsFunc` | **async** transport push: send a `FactDelivery` to a member. May reject — a failed push is logged and traced (`facts-pushed`, `ok: false`), **not retried in-band**; the recovery loop's forced re-push is the retry. |
@@ -141,6 +142,29 @@ downtime is signed promptly by that advance pass, a future one is re-armed. It i
 it twice arms nothing twice) and a finished lift is a clean no-op. `node.dispose()` is the
 clean-shutdown counterpart: it cancels every armed timer so a host stopping a node leaves nothing
 holding the event loop open (a crash needs no call — its in-memory timers vanish with the process).
+
+**Per-lift identity and key custody.** `selfIn` + `nodeId` split a node's identity in two: a stable
+instrumentation id (`nodeId`) and a per-lift member identity resolved fresh each lift (`selfIn`). This
+lets one always-on settlement service act for many members — a different member key per lift — and is
+what makes *takeover* (a second device finishing a lift a first device started) possible. Three duties
+fall on the host that TallyNet does not police:
+
+- **Per-lift keys are the host's to mint, store and destroy, behind `FactSigner`.** The node never
+  holds a key; it asks the signer to sign under the member `fact.signer` names (the identity `selfIn`
+  resolved) at a given `keyClass`. Whether that key is a hardware signer, a keychain entry, or a
+  short-lived per-lift key the host mints at promise time and destroys at settlement, is entirely the
+  host's — the node sees only "signed" or "no such key" (`undefined`).
+- **A per-lift lock, so only one active node per (lift, member) at a time.** `selfIn` must answer
+  stably for a lift's lifetime, and `ingest`/`advance`/recovery assume a single serialized writer per
+  `transactionCode` (the ordering duty below). The host enforces this with a per-lift lock. **Takeover
+  is: acquire the lock, open the SAME store the previous node used, and call `resume()`** — the fresh
+  node re-activates the stored lift under the same member identity and re-arms its timers. (The
+  settlement e2e suite's `restart`/takeover cases model exactly this over one shared store.)
+- **Two devices answering one proposal must not mint two keys for one member position.** If a person's
+  phone and laptop both answer the same lift proposal, they must converge on **one** per-(lift, member
+  position) key record — e.g. a unique key record the loser adopts from the winner — never two keys for
+  one seat. Two distinct keys for one position would read as two different signers and split the lift's
+  fact set; the single-key discipline keeps the member's facts one identity.
 
 Acceptance policy (which lifts this node joins at all) is **not** a `SettlementNodeConfig` port — it
 runs earlier, at proposal time, in the engine's discovery/consensus binding (§ 4).

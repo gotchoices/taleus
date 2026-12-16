@@ -1,4 +1,5 @@
 import { liftOutcome, type LiftContext } from '../ruleset/evaluator.js'
+import { factId } from '../ruleset/facts.js'
 import type { Driver, SignRequest } from './driver.js'
 import { payeeDecidesDriver } from './drivers/payee-decides.js'
 import { escalationLadderDriver } from './drivers/escalation-ladder.js'
@@ -6,6 +7,7 @@ import { repairableReleaseDriver } from './drivers/repairable-release.js'
 import {
 	type MemberSpec,
 	type LinkSpec,
+	type NetNode,
 	keyring,
 	liftRefFor,
 	signFact,
@@ -425,6 +427,73 @@ describe('SettlementNode e2e — restart under C (repairable-release) re-fires t
 		expect(await freshB.store.getReleaseDecision(tx, 'n0')).toBe('none')
 		expect(sortedReleases(freshB)).toEqual([{ tally: 'n0', success: false }])
 		expect(await freshB.node.outcome(tx)).toBeNull() // still stuck (no commit) — just as the control is
+	}, 30_000)
+})
+
+/**
+ * No-equivocation invariant across a whole net: no fact identity + key class carries two DIFFERENT
+ * signatures anywhere. Each node signs only its own facts (the harness signer's owned-key gate),
+ * ed25519 is deterministic, and the advance fixpoint skips held facts — so a node (even a takeover
+ * instance over a different in-memory identity) can never produce a second signing of one fact.
+ */
+async function assertNoEquivocation(nodes: NetNode[], tx: string): Promise<void> {
+	const sigByIdentity = new Map<string, string>()
+	for (const n of nodes) {
+		for (const pf of await n.store.getFacts(tx)) {
+			const id = `${factId(pf.fact)}|${pf.fact.key}`
+			const prior = sigByIdentity.get(id)
+			if (prior !== undefined) {
+				expect(pf.sig).toBe(prior) // same identity + key ⇒ same signature; never two signings
+			} else {
+				sigByIdentity.set(id, pf.sig)
+			}
+		}
+	}
+}
+
+describe('SettlementNode e2e — takeover: a restarted node signs under the SAME member key, no equivocation', () => {
+	it('freshB resumes member B, signs release(n0) under B’s key, and no fact identity carries two signatures across the net', async () => {
+		// Silent payee C → a stuck lift whose only progress is B's timed release(n0) at
+		// expiry + grace + step×position(n0) = 10000 + 5000 + 2000×1 = 17000. The takeover: crash B's node,
+		// stand a FRESH node up over B's SAME store (restartNode reuses B's spec, so ownedKeys defaults to
+		// {ring3.key('B')} and selfIn resolves the SAME member B — this is the per-lift takeover identity).
+		const VALUES = { expiry: 10_000, step: 2_000, deliveryBound: 500 }
+		const N0_DEADLINE = 17_000
+
+		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: repairCid }), ['A', 'B', 'C'], {
+			A: { driver: repairableReleaseDriver() },
+			B: { driver: repairableReleaseDriver() },
+			C: { driver: repairableReleaseDriver({ payeeVote: () => 'wait' }) },
+		})
+		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: repairCid, ruleSetValues: VALUES, ...liveCodes(net.clock) })
+		const tx = liftRef.transactionCode
+		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' })] })
+		await net.clock.advance(1_000) // promises diffuse; B armed release:n0 at 17000, not yet fired
+		expect(await net.nodes.get('B')!.store.getReleaseDecision(tx, 'n0')).toBeUndefined()
+
+		// Crash B (dispose cancels its armed release:n0 timer) and take over its member position with a fresh
+		// instance over the SAME store, then run the clock past the deadline with nothing armed for B.
+		const freshB = restartNode(net, ring3, liftRef, 'B')
+		await net.clock.advance(N0_DEADLINE + 3_000)
+		expect(await freshB.store.getReleaseDecision(tx, 'n0')).toBeUndefined() // still dead — resume has not run
+		expect(signedKinds(freshB)).toEqual([]) // the restarted instance has signed nothing yet
+
+		// Start-up: resume re-activates the stored lift; the OVERDUE release(n0) signs on the advance loop
+		// itself (the node's authorisedNow/clockExpects gate, not a timer).
+		await freshB.node.resume()
+		expect(signedKinds(freshB)).toContain('release')
+		expect(await freshB.store.getReleaseDecision(tx, 'n0')).toBe('none')
+		expect(sortedReleases(freshB)).toEqual([{ tally: 'n0', success: false }])
+		expect(await freshB.node.outcome(tx)).toBeNull() // still stuck (silent payee) — just a timed release
+
+		// The takeover identity: the release freshB signed carries member B's key — a single B-signed release.
+		const bReleases = (await freshB.store.getFacts(tx)).filter((pf) => pf.fact.kind === 'release' && pf.fact.signer === ring3.key('B'))
+		expect(bReleases).toHaveLength(1)
+
+		// Diffuse the release to peers (one LATENCY_MS push), bounded so recovery (armed near the 600_000 code
+		// expiry) never fires — then assert no peer produced a second B-signed release.
+		await net.clock.advance(1_000)
+		await assertNoEquivocation(['A', 'B', 'C'].map((l) => net.nodes.get(l)!), tx) // net.nodes.get('B') is now freshB
 	}, 30_000)
 })
 

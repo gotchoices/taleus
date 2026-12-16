@@ -21,7 +21,8 @@ import type { Driver } from './driver.js'
 import { MapDriverRegistry } from './registry.js'
 import { MemorySettlementStore, mergeProofFacts } from './store.js'
 import { SettlementNode, type FactSigner, type FetchFactsFunc } from './node.js'
-import { verifier, keyring, type Ring, liftRefFor, signFact, pdCid } from './test-harness.js'
+import { payeeDecidesDriver } from './drivers/payee-decides.js'
+import { verifier, keyring, type Ring, liftRefFor, signFact, liveCodes, pdCid } from './test-harness.js'
 
 /**
  * The settlement node's structural half, end to end over REAL ed25519 signatures: ingest verifies,
@@ -898,5 +899,98 @@ describe('SettlementNode — evaluateReleases across every leg a node sits on', 
 		await a.node.ingest({ liftRef: circular, facts })
 		await a.node.advance('tx-multi')
 		expect(released).toHaveLength(2)
+	})
+})
+
+/* ── per-lift identity: one node, a different member key per lift; relay-only when it owns none ──── */
+
+describe('SettlementNode — per-lift identity (one node custodies several members)', () => {
+	it('settles two concurrent lifts under a DIFFERENT member key each, signing by fact.signer', async () => {
+		// One always-on settlement service that custodies two member keys (N1 and N2) and resolves WHICH
+		// member it is per lift via selfIn. Two independent 2-party lifts, each payee a different owned member.
+		const clock = new VirtualClock()
+		const ring = keyring([{ id: 'X1' }, { id: 'N1' }, { id: 'X2' }, { id: 'N2' }])
+		const owned = new Set([ring.key('N1'), ring.key('N2')])
+		const signerCalls: { tx: string; signer: string; keyClass: KeyClass }[] = []
+		// A real FactSigner over the ring, restricted to the keys this node custodies, recording each call —
+		// it selects WHICH member key to sign with from fact.signer (set by the driver from view.self).
+		const signer: FactSigner = {
+			sign: async (ref, fact, keyClass) => {
+				if (!owned.has(fact.signer)) {
+					return undefined
+				}
+				const s = ring.signerByKey(fact.signer, keyClass)
+				if (!s) {
+					return undefined
+				}
+				signerCalls.push({ tx: ref.transactionCode, signer: fact.signer, keyClass })
+				const sig = bytesToBase64url(await s.sign(proofFactPreimage(ref, fact)))
+				return { fact, sig, ...(keyClass === 'high' ? { signerKey: bytesToBase64url(s.publicKey) } : {}) }
+			},
+		}
+		const lift1 = liftRefFor(ring, [{ id: 'X1' }, { id: 'N1', types: ['P', 'V'] }], [{ nonce: 'n0', from: 'X1', to: 'N1' }], liveCodes(clock))
+		const lift2 = liftRefFor(ring, [{ id: 'X2' }, { id: 'N2', types: ['P', 'V'] }], [{ nonce: 'm0', from: 'X2', to: 'N2' }], liveCodes(clock))
+		const tx1 = lift1.transactionCode
+		const tx2 = lift2.transactionCode
+		const { node, store } = makeNode('settlement-service', {
+			driver: { cid: pdCid, driver: payeeDecidesDriver() },
+			signer,
+			nodeId: 'settlement-service',
+			clock,
+			// The owned member present in each lift's topology (N1 in lift1, N2 in lift2) — never cached across lifts.
+			selfIn: (ref) => Promise.resolve(ref.topology.members.find((m) => owned.has(m.address.key))?.address),
+		})
+
+		// Feed each payer's promise; payee-decides settles each lift in that single ingest's advance fixpoint
+		// (promise → vote.commit), with no timers and no clock advance.
+		await node.ingest({ liftRef: lift1, facts: [await signFact(ring, lift1, 'X1', { kind: 'promise', key: 'routine' })] })
+		await node.ingest({ liftRef: lift2, facts: [await signFact(ring, lift2, 'X2', { kind: 'promise', key: 'routine' })] })
+
+		expect(await node.outcome(tx1)).toBe('commit')
+		expect(await node.outcome(tx2)).toBe('commit')
+
+		// lift1's own facts are all signed under N1 (with a vote.commit); lift2's under N2 — never crossed.
+		const own1 = (await store.getFacts(tx1)).filter((pf) => owned.has(pf.fact.signer))
+		expect(own1.every((pf) => pf.fact.signer === ring.key('N1'))).toBe(true)
+		expect(own1.some((pf) => pf.fact.kind === 'vote.commit')).toBe(true)
+		const own2 = (await store.getFacts(tx2)).filter((pf) => owned.has(pf.fact.signer))
+		expect(own2.every((pf) => pf.fact.signer === ring.key('N2'))).toBe(true)
+		expect(own2.some((pf) => pf.fact.kind === 'vote.commit')).toBe(true)
+
+		// The signer was invoked under the matching member key for each lift, and under neither for the other.
+		const calls1 = signerCalls.filter((c) => c.tx === tx1)
+		const calls2 = signerCalls.filter((c) => c.tx === tx2)
+		expect(calls1.length).toBeGreaterThan(0)
+		expect(calls2.length).toBeGreaterThan(0)
+		expect(calls1.every((c) => c.signer === ring.key('N1'))).toBe(true)
+		expect(calls2.every((c) => c.signer === ring.key('N2'))).toBe(true)
+	})
+
+	it('selfIn → undefined is relay-only even while the node HOLDS the driver: merges + reads, never signs/holds/releases', async () => {
+		// The node holds the payee-decides driver AND a resource, but is not a member of this lift (selfIn
+		// resolves undefined). ingest verifies + merges the complete settling set, advance hits the
+		// selfKey === undefined relay-only short-circuit, so the node signs nothing, holds nothing, releases
+		// nothing — yet can still READ the committed outcome off the merged facts.
+		const ring = keyring([{ id: 'X' }, { id: 'Y', high: true }])
+		const relayLift = liftRefFor(ring, [{ id: 'X' }, { id: 'Y', types: ['P', 'V'] }], [{ nonce: 'n0', from: 'X', to: 'Y' }], { transactionCode: 'tx-relay' })
+		const releases: string[] = []
+		const relay = makeNode('relay', {
+			driver: { cid: pdCid, driver: payeeDecidesDriver() },
+			nodeId: 'relay',
+			selfIn: () => Promise.resolve(undefined),
+			resource: { promise: () => {}, release: (ctx) => { releases.push(ctx.outLinks[0]?.nonce ?? ctx.inLinks[0]?.nonce ?? '?') } },
+		})
+		const facts = [
+			await signFact(ring, relayLift, 'X', { kind: 'promise', key: 'routine' }),
+			await signFact(ring, relayLift, 'Y', { kind: 'promise', key: 'routine' }),
+			await signFact(ring, relayLift, 'Y', { kind: 'vote.commit', key: 'routine' }),
+		]
+		await relay.node.ingest({ liftRef: relayLift, facts })
+
+		expect(factsSigned(relay.traces)).toHaveLength(0)
+		expect(releases).toEqual([])
+		expect(relay.traces.filter((t) => t.type === 'tally-released')).toHaveLength(0)
+		expect(await relay.store.getFacts('tx-relay')).toHaveLength(3)
+		expect(await relay.node.outcome('tx-relay')).toBe('commit')
 	})
 })
