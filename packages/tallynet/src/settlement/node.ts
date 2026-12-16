@@ -538,6 +538,10 @@ export class SettlementNode<TTerms, TPayload> {
 		}
 		const ctx = await this.liftContext(transactionCode)
 		if (!ctx) {
+			// NOTE: 'unknown' here conflates "never saw it" with "saw it but its rule-set CID does not
+			// resolve" (liftContext → undefined). Unreachable for an originated lift (start throws on an
+			// unresolvable rule set); only a relay-only node could hit it. Split the result if a caller ever
+			// needs to tell the two apart.
 			return 'unknown'
 		}
 		const self = await this.selfIn(liftRef)
