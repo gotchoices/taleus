@@ -104,7 +104,7 @@ function makeNode(selfKey: string, opts: NodeOpts = {}): TestNode {
 		registry.register(opts.driver.cid, opts.driver.driver)
 	}
 	const node = new SettlementNode<unknown, unknown>({
-		selfIn: opts.selfIn ?? (async () => ({ key: selfKey })),
+		selfIn: opts.selfIn ?? (() => Promise.resolve({ key: selfKey })),
 		nodeId: opts.nodeId ?? selfKey,
 		signer: opts.signer ?? nullSigner,
 		verifier,
@@ -388,7 +388,7 @@ describe('SettlementNode — transport failure is traced, never thrown', () => {
 		const store = new MemorySettlementStore()
 		const traces: TraceEvent[] = []
 		const node = new SettlementNode<unknown, unknown>({
-			selfIn: async () => ({ key: keyA }),
+			selfIn: () => Promise.resolve({ key: keyA }),
 			nodeId: keyA,
 			signer: nullSigner,
 			verifier,

@@ -290,8 +290,8 @@ function buildOne(ctx: NetContext, label: string, spec: NodeSpec, store: MemoryS
 	const owned = spec.ownedKeys ?? new Set([key])
 	// Which member is this node in a given lift? The owned key present in the topology (undefined =
 	// relay-only). A node custodying several keys answers with a different member per lift.
-	const selfIn = async (ref: LiftRef): Promise<Address | undefined> =>
-		ref.topology.members.find((m) => owned.has(m.address.key))?.address
+	const selfIn = (ref: LiftRef): Promise<Address | undefined> =>
+		Promise.resolve(ref.topology.members.find((m) => owned.has(m.address.key))?.address)
 	const releases: { tally: string; success: boolean }[] = []
 	const traces: TraceEvent[] = []
 	const registry = new MapDriverRegistry<unknown, unknown>()
