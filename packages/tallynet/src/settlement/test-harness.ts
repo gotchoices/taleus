@@ -196,11 +196,26 @@ export interface NetNode {
 	releases: { tally: string; success: boolean }[]
 	/** The full trace stream; the per-suite `signed`/`offered` arrays are {@link signedKinds}/{@link offeredKinds}. */
 	traces: TraceEvent[]
+	/** The spec this node was built with — {@link restartNode} reuses it when no override spec is given. */
+	spec: NodeSpec
 }
 
 export interface Net {
 	clock: VirtualClock
 	nodes: Map<string, NetNode>
+	/** The live key→node map each node's `updateFacts` delivers through; {@link restartNode} swaps a fresh node in here so peers deliver to it. */
+	peers: Map<string, SettlementNode<unknown, unknown>>
+	/** Keys whose inbound pushes are dropped (shared by every node's `updateFacts`); {@link restartNode} re-reads/updates it per restart spec. */
+	dropped: Set<string>
+}
+
+/** The shared scaffolding one node is built over — the context {@link buildOne} needs, so {@link buildNet} and {@link restartNode} construct nodes identically. */
+interface NetContext {
+	clock: VirtualClock
+	peers: Map<string, SettlementNode<unknown, unknown>>
+	dropped: Set<string>
+	ring: Ring
+	liftRef: LiftRef
 }
 
 /**
@@ -224,79 +239,119 @@ export function buildNet(ring: Ring, liftRef: LiftRef, nodeLabels: string[], spe
 			dropped.add(ring.key(label))
 		}
 	}
+	const ctx: NetContext = { clock, peers, dropped, ring, liftRef }
 	for (const label of nodeLabels) {
-		const spec = specs[label] ?? {}
-		const key = ring.key(label)
-		const self = { key }
-		const store = new MemorySettlementStore()
-		const releases: { tally: string; success: boolean }[] = []
-		const traces: TraceEvent[] = []
-		const registry = new MapDriverRegistry<unknown, unknown>()
-		if (spec.driver) {
-			registry.register(liftRef.ruleSet, spec.driver)
-		}
-		const resource: TrxParticipantResource<unknown, unknown> = {
-			promise: () => {},
-			release: (ctx) => {
-				const tally = ctx.outLinks[0]?.nonce ?? ctx.inLinks[0]?.nonce ?? '?'
-				releases.push({ tally, success: ctx.success })
-			},
-			...(spec.shouldCommit !== undefined ? { shouldCommit: () => spec.shouldCommit! } : {}),
-		}
-		const node = new SettlementNode<unknown, unknown>({
-			self,
-			signer: {
-				// A real FactSigner over the ring: signs its own member's facts, undefined for a key it
-				// lacks, and attaches `signerKey` for a high key (the high-rung path; inert for routine).
-				sign: async (ref, fact, keyClass) => {
-					let signer: Signer
-					try {
-						signer = ring.signerFor(label, keyClass)
-					} catch {
-						return undefined
-					}
-					const sig = bytesToBase64url(await signer.sign(proofFactPreimage(ref, fact)))
-					return { fact, sig, ...(keyClass === 'high' ? { signerKey: bytesToBase64url(signer.publicKey) } : {}) }
-				},
-			},
-			verifier,
-			store,
-			updateFacts: (delivery, to) => {
-				if (!dropped.has(to.key)) {
-					const peer = peers.get(to.key)
-					if (peer) {
-						// Fire-and-forget: schedule on the clock, resolve now, never await the neighbour inline.
-						clock.setTimer(() => {
-							void peer.ingest(delivery, self).then(
-								() => {},
-								() => {}, // a receiver-side throw is the neighbour's to log; never propagated to the sender
-							)
-						}, LATENCY_MS)
-					}
-				}
-				return Promise.resolve()
-			},
-			...(spec.fetchFromPeers
-				? {
-						fetchFacts: (transactionCode, from) => {
-							const peer = peers.get(from.key)
-							return peer ? peer.serveFacts(transactionCode) : Promise.resolve(undefined)
-						},
-					}
-				: {}),
-			clock,
-			registry,
-			resolver: catalogResolver(),
-			resolveHighKey: ring.resolveHighKey,
-			resource,
-			trace: (event) => {
-				traces.push(event)
-			},
-		})
-		peers.set(key, node)
-		nodes.set(label, { label, key, node, store, releases, traces })
+		const netNode = buildOne(ctx, label, specs[label] ?? {}, new MemorySettlementStore())
+		peers.set(netNode.key, netNode.node)
+		nodes.set(label, netNode)
 	}
-	return { clock, nodes }
+	return { clock, nodes, peers, dropped }
+}
+
+/**
+ * Build one settlement node over the shared network scaffolding — the single construction path both
+ * {@link buildNet} and {@link restartNode} use, so a restarted node is byte-for-byte the same shape as
+ * a freshly-built one (DRY — the whole point of this file). `store` is injected: {@link buildNet} hands
+ * a fresh {@link MemorySettlementStore}; {@link restartNode} hands the SAME store the old node used, so
+ * the persisted lift cores, facts, peer deliveries and release locks survive the restart. Fresh
+ * `releases`/`traces` arrays: a restarted process starts with empty in-memory capture.
+ */
+function buildOne(ctx: NetContext, label: string, spec: NodeSpec, store: MemorySettlementStore): NetNode {
+	const { clock, peers, dropped, ring, liftRef } = ctx
+	const key = ring.key(label)
+	const self = { key }
+	const releases: { tally: string; success: boolean }[] = []
+	const traces: TraceEvent[] = []
+	const registry = new MapDriverRegistry<unknown, unknown>()
+	if (spec.driver) {
+		registry.register(liftRef.ruleSet, spec.driver)
+	}
+	const resource: TrxParticipantResource<unknown, unknown> = {
+		promise: () => {},
+		release: (releaseCtx) => {
+			const tally = releaseCtx.outLinks[0]?.nonce ?? releaseCtx.inLinks[0]?.nonce ?? '?'
+			releases.push({ tally, success: releaseCtx.success })
+		},
+		...(spec.shouldCommit !== undefined ? { shouldCommit: () => spec.shouldCommit! } : {}),
+	}
+	const node = new SettlementNode<unknown, unknown>({
+		self,
+		signer: {
+			// A real FactSigner over the ring: signs its own member's facts, undefined for a key it
+			// lacks, and attaches `signerKey` for a high key (the high-rung path; inert for routine).
+			sign: async (ref, fact, keyClass) => {
+				let signer: Signer
+				try {
+					signer = ring.signerFor(label, keyClass)
+				} catch {
+					return undefined
+				}
+				const sig = bytesToBase64url(await signer.sign(proofFactPreimage(ref, fact)))
+				return { fact, sig, ...(keyClass === 'high' ? { signerKey: bytesToBase64url(signer.publicKey) } : {}) }
+			},
+		},
+		verifier,
+		store,
+		updateFacts: (delivery, to) => {
+			if (!dropped.has(to.key)) {
+				const peer = peers.get(to.key)
+				if (peer) {
+					// Fire-and-forget: schedule on the clock, resolve now, never await the neighbour inline.
+					clock.setTimer(() => {
+						void peer.ingest(delivery, self).then(
+							() => {},
+							() => {}, // a receiver-side throw is the neighbour's to log; never propagated to the sender
+						)
+					}, LATENCY_MS)
+				}
+			}
+			return Promise.resolve()
+		},
+		...(spec.fetchFromPeers
+			? {
+					fetchFacts: (transactionCode, from) => {
+						const peer = peers.get(from.key)
+						return peer ? peer.serveFacts(transactionCode) : Promise.resolve(undefined)
+					},
+				}
+			: {}),
+		clock,
+		registry,
+		resolver: catalogResolver(),
+		resolveHighKey: ring.resolveHighKey,
+		resource,
+		trace: (event) => {
+			traces.push(event)
+		},
+	})
+	return { label, key, node, store, releases, traces, spec }
+}
+
+/**
+ * Restart `label`'s node: dispose the old instance's timers (emulating a crash — see node.ts
+ * `dispose()`), build a fresh {@link SettlementNode} over the SAME {@link MemorySettlementStore} (its
+ * persisted lift cores, facts, peer deliveries and release locks survive), and swap it into
+ * {@link Net.peers} + {@link Net.nodes} so peers now deliver to the new instance. Fresh
+ * `traces`/`releases` arrays: a restarted process starts with empty in-memory capture, while the store
+ * persists across the restart. Returns the fresh {@link NetNode}. `spec` defaults to the one
+ * {@link buildNet} used for the label; a different `spec.dropInbound` is applied to the shared
+ * `dropped` set.
+ */
+export function restartNode(net: Net, ring: Ring, liftRef: LiftRef, label: string, spec?: NodeSpec): NetNode {
+	const old = net.nodes.get(label)!
+	old.node.dispose() // emulate the crash: cancel the old instance's armed timers on the shared clock
+	const effectiveSpec = spec ?? old.spec
+	const key = ring.key(label)
+	if (effectiveSpec.dropInbound) {
+		net.dropped.add(key)
+	} else {
+		net.dropped.delete(key)
+	}
+	const ctx: NetContext = { clock: net.clock, peers: net.peers, dropped: net.dropped, ring, liftRef }
+	const fresh = buildOne(ctx, label, effectiveSpec, old.store)
+	net.peers.set(key, fresh.node)
+	net.nodes.set(label, fresh)
+	return fresh
 }
 
 /* ── read helpers ─────────────────────────────────────────────────────────────────────────── */

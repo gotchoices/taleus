@@ -1,5 +1,5 @@
 import { mergeFacts, type SignedFact } from '../ruleset/facts.js'
-import type { ProofFact } from '../ruleset/chit-proof.js'
+import type { LiftRef, ProofFact } from '../ruleset/chit-proof.js'
 import { MemorySettlementStore, mergeProofFacts, sameProofFactSets } from './store.js'
 
 /**
@@ -122,5 +122,37 @@ describe('MemorySettlementStore — per-(transaction, tally) release flags', () 
 		await store.saveFacts('tx', merged)
 		expect(await store.getFacts('tx')).toBe(merged)
 		expect(await store.getPeerDelivery('tx', 'peer')).toBeUndefined()
+	})
+})
+
+describe('MemorySettlementStore — listLifts (the resume enumeration)', () => {
+	const liftRefFor = (transactionCode: string): LiftRef => ({
+		transactionCode,
+		sessionCode: `sc-${transactionCode}`,
+		topology: { members: [], links: {} },
+		method: { weighting: 'distinct-voter', thresholdNum: 1, thresholdDen: 2 },
+		ruleSet: 'bafyRuleSet',
+		ruleSetValues: {},
+		linksRoot: '',
+	})
+
+	it('returns [] when no lift core is saved', async () => {
+		const store = new MemorySettlementStore()
+		expect(await store.listLifts()).toEqual([])
+	})
+
+	it('returns every saved lift code — presence of a core, never its state, is the key', async () => {
+		const store = new MemorySettlementStore()
+		await store.saveLiftRef(liftRefFor('tx-a'))
+		await store.saveLiftRef(liftRefFor('tx-b'))
+		expect([...(await store.listLifts())].sort()).toEqual(['tx-a', 'tx-b'])
+	})
+
+	it('still lists a lift the node has fully settled (the store does NOT filter finished)', async () => {
+		const store = new MemorySettlementStore()
+		await store.saveLiftRef(liftRefFor('tx-done'))
+		// Mark its one tally released — "settled" from the node's view; the store lists it regardless.
+		await store.setReleased('tx-done', 'n0', 'moves')
+		expect(await store.listLifts()).toEqual(['tx-done'])
 	})
 })

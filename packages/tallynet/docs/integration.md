@@ -103,7 +103,7 @@ package root) and supplies the ports in `SettlementNodeConfig`. Mandatory first:
 | `self: Address` | our own party: the base64url key identifying this member in lift topologies. |
 | `signer: FactSigner` | **async**; signs the correct preimage for a fact under a key class and returns the `ProofFact` — or `undefined` when we hold no such key (e.g. an uncustodied high key). **Never throws**; the node then drops the step cleanly and holds no value. Key custody (hardware signer, keychain, person-held high key) all sit behind this one seam. |
 | `verifier: Verifier` | sync or async (every call site awaits it); returns a boolean — a malformed key/signature is a **failed check, never a throw**. |
-| `store: SettlementStore` | **async** durable persistence: lift core, fact set, per-peer deliveries, per-tally release decisions. The node does **not** catch store errors — a throwing store propagates out of `ingest`/`advance`, so reliability (or retry) is the host's. `MemorySettlementStore` is the in-memory reference. |
+| `store: SettlementStore` | **async** durable persistence: lift core, fact set, per-peer deliveries, per-tally release decisions. `listLifts()` enumerates every stored lift's `transactionCode` (open or settled) so the host can resume them at start-up — see the start-up duty below. The node does **not** catch store errors — a throwing store propagates out of `ingest`/`advance`, so reliability (or retry) is the host's. `MemorySettlementStore` is the in-memory reference. |
 | `updateFacts: UpdateFactsFunc` | **async** transport push: send a `FactDelivery` to a member. May reject — a failed push is logged and traced (`facts-pushed`, `ok: false`), **not retried in-band**; the recovery loop's forced re-push is the retry. |
 | `clock: Clock` | all time and timers: `now()`, `setTimer`, `clearTimer`. Inject `realClock` in production, `VirtualClock` (§ 8) in tests. TallyNet never reads `Date.now` or `setTimeout` itself (§ 9). |
 | `registry: DriverRegistry` | the CID→`Driver` map (`MapDriverRegistry`); a missing driver is the **clean refusal**: the node still verifies, merges and relays that lift's facts but signs nothing and holds no value (trace `driver-missing`). |
@@ -129,6 +129,18 @@ host's: **serialize deliveries per `transactionCode`** — ingest reads, merges,
 `await` points, exactly as the consensus participant does. Per-tally release is locked
 first-writer-wins; a fact arriving after the lock (the late veto) can never flip the stored decision —
 a disagreeing fresh reading is traced once as `tally-release-conflict`.
+
+**Start-up and shutdown.** A settlement node's timers live only in memory, so a process that restarts
+must re-activate the lifts it had in flight — otherwise a timed release never fires and the recovery
+loop stays dead for every open lift. The host calls `node.resume()` **once at start-up**, after the
+ports (store, clock, transport) are wired and **before** inbound deliveries are dispatched to `ingest`
+(resume iterates stored lifts sequentially and must not race a live per-`transactionCode` delivery —
+the same per-`transactionCode` serialization duty above). It re-runs the advance loop for every stored
+lift, which re-arms the driver timers and the recovery loop; a deadline that already passed during
+downtime is signed promptly by that advance pass, a future one is re-armed. It is idempotent (calling
+it twice arms nothing twice) and a finished lift is a clean no-op. `node.dispose()` is the
+clean-shutdown counterpart: it cancels every armed timer so a host stopping a node leaves nothing
+holding the event loop open (a crash needs no call — its in-memory timers vanish with the process).
 
 Acceptance policy (which lifts this node joins at all) is **not** a `SettlementNodeConfig` port — it
 runs earlier, at proposal time, in the engine's discovery/consensus binding (§ 4).

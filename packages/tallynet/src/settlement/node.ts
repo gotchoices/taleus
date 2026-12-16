@@ -208,6 +208,62 @@ export class SettlementNode<TTerms, TPayload> {
 		this.recoveryGiveupMs = config.recoveryGiveupMs ?? RECOVERY_GIVEUP_MS
 	}
 
+	/* ── lifecycle: start-up resume / clean-shutdown dispose ─────────────────────────────── */
+
+	/**
+	 * The start-up duty: re-activate every lift the store holds. Timers live only in memory
+	 * ({@link driverTimers}/{@link recoveryTimers}), so a process restart leaves every open lift's
+	 * deadlines unarmed — a timed `release(e)` never fires and the recovery loop stays dead. The host
+	 * calls this ONCE at start-up, after the ports are wired and BEFORE inbound deliveries are
+	 * dispatched to {@link ingest} (resume iterates sequentially and must not race a live per-
+	 * `transactionCode` delivery — the same per-`transactionCode` serialization duty § 3 already states).
+	 *
+	 * It re-runs the advance loop for each stored lift, which is exactly what re-arms the driver timers
+	 * and the recovery loop (`advance` ends in `armDriverTimers` + `updateRecoveryTimer`). No explicit
+	 * "skip finished" filter is needed, because a finished lift advances to a clean no-op: the fixpoint
+	 * signs nothing (all facts held), `evaluateReleases` hits the release lock and `continue`s every
+	 * tally, a well-behaved driver's absolute deadlines have elapsed so `armDriverTimers` arms nothing,
+	 * and `updateRecoveryTimer` sees `settled` and clears. A deadline that already passed during downtime
+	 * is signed promptly by the advance loop itself (the `authorisedNow`/`clockExpects` gate signs an
+	 * overdue `release(e)` at the clock's current `now`); a deadline still in the future is re-armed by
+	 * `armDriverTimers` and fires later. Idempotent — a second `resume()` arms nothing twice (clear-then-
+	 * set driver timers, the has-guarded recovery timer, first-writer-wins release lock, held-fact
+	 * fixpoint skip). Does **not** catch store errors: a throwing store propagates out, as `ingest`/
+	 * `advance` do (reliability is the host's).
+	 */
+	async resume(): Promise<void> {
+		for (const transactionCode of await this.store.listLifts()) {
+			await this.advance(transactionCode)
+		}
+	}
+
+	/**
+	 * The clean-shutdown counterpart: cancel every timer this node armed and drop the in-memory recovery
+	 * bookkeeping, so a host that stops a node cleanly under `realClock` (as opposed to a crash) leaves no
+	 * armed timer holding the event loop open.
+	 *
+	 * NOTE: a real process restart never calls this — a crash just kills the process and its in-memory
+	 * timers vanish. The settlement e2e harness, however, restarts a node WITHIN one process on one
+	 * shared `VirtualClock`, where the "crashed" node's armed timers would otherwise still fire during the
+	 * downtime and do the very work `resume` is meant to prove. `dispose()` is how the harness emulates
+	 * the death: cancel the old node's timers, then let the clock advance across the deadline with nothing
+	 * armed. The process-memory dedup sets ({@link offeredHumanSteps}/{@link tracedConflicts}) are
+	 * deliberately left untouched: a disposed node is discarded, and a restarted node is a fresh instance
+	 * with empty sets — correct, since a restarted process re-offers a still-pending human step once.
+	 */
+	dispose(): void {
+		for (const handle of this.driverTimers.values()) {
+			this.clock.clearTimer(handle)
+		}
+		this.driverTimers.clear()
+		for (const handle of this.recoveryTimers.values()) {
+			this.clock.clearTimer(handle)
+		}
+		this.recoveryTimers.clear()
+		this.recoveryBackoff.clear()
+		this.recoveryAttempts.clear()
+	}
+
 	/* ── ingest / merge / push ──────────────────────────────────────────────────────────── */
 
 	/**

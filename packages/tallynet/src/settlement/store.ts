@@ -59,6 +59,12 @@ export interface SettlementStore {
 	setReleased(transactionCode: string, tally: string, effect: ReleaseEffect): Promise<void>
 	/** The finalized effect stored for `(transactionCode, tally)`, or `undefined` when not released. */
 	getReleaseDecision(transactionCode: string, tally: string): Promise<ReleaseEffect | undefined>
+	/**
+	 * Every transactionCode for which a lift core is stored — open or settled. The node's resume()
+	 * iterates these; "finished" is the node's own terminal check (the private `settled()`), not the
+	 * store's, because the store cannot evaluate the rule set or know which tallies this node holds.
+	 */
+	listLifts(): Promise<readonly string[]>
 }
 
 /**
@@ -169,6 +175,10 @@ export class MemorySettlementStore implements SettlementStore {
 
 	getReleaseDecision(transactionCode: string, tally: string): Promise<ReleaseEffect | undefined> {
 		return Promise.resolve(this.released.get(pairKey(transactionCode, tally)))
+	}
+
+	listLifts(): Promise<readonly string[]> {
+		return Promise.resolve([...this.liftRefs.keys()])
 	}
 }
 

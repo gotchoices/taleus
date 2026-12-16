@@ -639,6 +639,85 @@ describe('SettlementNode — recovery pulls a settled peer and settles (smoke)',
 	})
 })
 
+describe('SettlementNode — resume / dispose (the restart lifecycle)', () => {
+	const llCid = cidOf(localLiftL0RuleSet)
+	/** The release driver of the expects-clock suite: proposes release(n0) and arms one deadline at 15 000. */
+	const releaseDriver = proposing(
+		(self) => [{ fact: { kind: 'release', signer: self, key: 'routine', tally: 'n0' }, keyClass: 'routine', human: false }],
+		[{ tag: 'release-deadline', atMs: 15_000 }],
+	)
+	/** A localLiftL0 lift with LIVE codes (so the recovery loop's `safeExpiry` resolves and arms a timer). */
+	function armingLift(clock: VirtualClock): LiftRef {
+		return liftRefFor(ring2, [{ id: 'A' }, { id: 'B', types: ['P', 'V'] }], [{ nonce: 'n0', from: 'A', to: 'B' }], {
+			transactionCode: generate(600_000, { now: clock.now() }),
+			sessionCode: generate(600_000, { now: clock.now() }),
+			ruleSet: llCid,
+			ruleSetValues: { expiry: 10_000 }, // grace default 5 000 → release deadline 15 000, far before expiry
+		})
+	}
+
+	it('resume() on an empty store is a clean no-op — no timer, no trace', async () => {
+		const clock = new VirtualClock()
+		const a = makeNode(keyA, { clock })
+		await a.node.resume()
+		expect(clock.pendingTimers).toBe(0)
+		expect(a.traces).toHaveLength(0)
+	})
+
+	it('resume() twice arms no duplicate timers and signs nothing twice', async () => {
+		const clock = new VirtualClock()
+		const liftRef = armingLift(clock)
+		const tx = liftRef.transactionCode
+		const b = makeNode(keyB, { driver: { cid: llCid, driver: releaseDriver }, signer: ringSigner(ring2, 'B'), clock })
+		await b.node.ingest({ liftRef, facts: [] })
+		// Before the 15 000 deadline nothing is signed, but both a driver deadline and the recovery timer are armed.
+		expect(await b.store.getFacts(tx)).toHaveLength(0)
+		expect(clock.pendingTimers).toBe(2)
+
+		await b.node.resume()
+		const afterOne = clock.pendingTimers
+		const signsAfterOne = factsSigned(b.traces).length
+		await b.node.resume()
+		// Identical pending-timer count after one vs two resumes (clear-then-set driver timer, has-guarded recovery timer).
+		expect(clock.pendingTimers).toBe(afterOne)
+		expect(afterOne).toBe(2)
+		expect(factsSigned(b.traces).length).toBe(signsAfterOne)
+		expect(await b.store.getFacts(tx)).toHaveLength(0) // still unsigned (now < 15 000); resume re-armed, did not force
+	})
+
+	it('dispose() clears every armed timer (driver deadline + recovery), leaving pendingTimers 0', async () => {
+		const clock = new VirtualClock()
+		const liftRef = armingLift(clock)
+		const b = makeNode(keyB, { driver: { cid: llCid, driver: releaseDriver }, signer: ringSigner(ring2, 'B'), clock })
+		await b.node.ingest({ liftRef, facts: [] })
+		expect(clock.pendingTimers).toBe(2)
+		b.node.dispose()
+		expect(clock.pendingTimers).toBe(0)
+	})
+
+	it('a finished (committed) lift in the store is not resumed — resume arms nothing and signs nothing', async () => {
+		const clock = new VirtualClock()
+		// A fully-settled 2-party commit under payee-decides: B (payee) holds all facts, its tally locked.
+		const committed = [
+			await signFact(ring2, liftRef2, 'A', { kind: 'promise', key: 'routine' }),
+			await signFact(ring2, liftRef2, 'B', { kind: 'promise', key: 'routine' }),
+			await signFact(ring2, liftRef2, 'B', { kind: 'vote.commit', key: 'routine' }),
+		]
+		const b = makeNode(keyB, { driver: { cid: pdCid, driver: trivialDriver }, signer: ringSigner(ring2, 'B'), clock })
+		await b.node.ingest({ liftRef: liftRef2, facts: committed })
+		expect(await b.node.outcome('tx-1')).toBe('commit')
+		expect(await b.store.getReleaseDecision('tx-1', 'n0')).toBe('moves')
+		const signsBefore = factsSigned(b.traces).length
+		const releasesBefore = b.traces.filter((t) => t.type === 'tally-released').length
+		expect(clock.pendingTimers).toBe(0) // a settled lift cleared its recovery timer; payee-decides arms no driver timer
+
+		await b.node.resume()
+		expect(clock.pendingTimers).toBe(0)
+		expect(factsSigned(b.traces).length).toBe(signsBefore)
+		expect(b.traces.filter((t) => t.type === 'tally-released').length).toBe(releasesBefore)
+	})
+})
+
 /* ── the signer-side clockExpects: combinators, subtraction, defaults, and the closed arc/slot surface ── */
 
 /**

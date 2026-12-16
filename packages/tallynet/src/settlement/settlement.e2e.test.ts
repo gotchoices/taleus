@@ -11,6 +11,7 @@ import {
 	signFact,
 	liveCodes,
 	buildNet,
+	restartNode,
 	silentDriver,
 	sortedReleases,
 	factsJson,
@@ -372,6 +373,126 @@ describe('SettlementNode e2e — recovery liveness (inbound dropped, settles by 
 		expect(tracesOfType(a.traces, 'facts-pulled').some((t) => t.ok)).toBe(true)
 		expect(tracesOfType(a.traces, 'recovery-abandoned')).toHaveLength(0)
 		expect(net.clock.pendingTimers).toBe(0)
+	})
+})
+
+/* ══ restart / resume: a node re-arms its stored lifts' timers on start-up ══════════════════ */
+
+describe('SettlementNode e2e — restart under C (repairable-release) re-fires the overdue release', () => {
+	it('B is down across the release(n0) deadline; resume() signs release(n0) and n0 settles void — matching a control', async () => {
+		// Silent payee C (never commits) → a stuck lift whose only progress is B's timed release(n0) at
+		// expiry + grace + step×position(n0) = 10000 + 5000 + 2000×1 = 17000 (the repairable-release
+		// silent-payee shape in drivers/repairable-release.test.ts).
+		const VALUES = { expiry: 10_000, step: 2_000, deliveryBound: 500 }
+		const N0_DEADLINE = 17_000
+
+		// Control: B stays up; its armed release:n0 timer fires at the deadline and locks n0 'none'.
+		const control = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: repairCid }), ['A', 'B', 'C'], {
+			A: { driver: repairableReleaseDriver() },
+			B: { driver: repairableReleaseDriver() },
+			C: { driver: repairableReleaseDriver({ payeeVote: () => 'wait' }) },
+		})
+		const controlLift = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: repairCid, ruleSetValues: VALUES, ...liveCodes(control.clock) })
+		await control.nodes.get('A')!.node.ingest({ liftRef: controlLift, facts: [await signFact(ring3, controlLift, 'A', { kind: 'promise', key: 'routine' })] })
+		await control.clock.advance(N0_DEADLINE + 1_000)
+		const controlB = control.nodes.get('B')!
+		expect(await controlB.store.getReleaseDecision(controlLift.transactionCode, 'n0')).toBe('none')
+		expect(await controlB.node.outcome(controlLift.transactionCode)).toBeNull()
+
+		// Restart run: same topology; crash B BEFORE its deadline, advance past it with B's timer gone.
+		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: repairCid }), ['A', 'B', 'C'], {
+			A: { driver: repairableReleaseDriver() },
+			B: { driver: repairableReleaseDriver() },
+			C: { driver: repairableReleaseDriver({ payeeVote: () => 'wait' }) },
+		})
+		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: repairCid, ruleSetValues: VALUES, ...liveCodes(net.clock) })
+		const tx = liftRef.transactionCode
+		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' })] })
+		await net.clock.advance(1_000) // promises diffuse; B armed release:n0 at 17000, not yet fired
+		expect(await net.nodes.get('B')!.store.getReleaseDecision(tx, 'n0')).toBeUndefined()
+
+		// Crash B (dispose cancels its armed release:n0 timer), then run the clock past the deadline with
+		// nothing armed for B — the timed release that a live B would have fired is now dead.
+		const freshB = restartNode(net, ring3, liftRef, 'B')
+		await net.clock.advance(N0_DEADLINE + 3_000) // now well past 17000; freshB has no armed timer
+		expect(await freshB.store.getReleaseDecision(tx, 'n0')).toBeUndefined() // still dead — resume has not run
+		expect(signedKinds(freshB)).toEqual([]) // the restarted instance has signed nothing yet
+
+		// Start-up: resume re-activates the stored lift; the OVERDUE release(n0) signs on the advance loop
+		// itself (the node's authorisedNow/clockExpects gate, not a timer), exactly as the control ended.
+		await freshB.node.resume()
+		expect(signedKinds(freshB)).toContain('release')
+		expect(await freshB.store.getReleaseDecision(tx, 'n0')).toBe('none')
+		expect(sortedReleases(freshB)).toEqual([{ tally: 'n0', success: false }])
+		expect(await freshB.node.outcome(tx)).toBeNull() // still stuck (no commit) — just as the control is
+	}, 30_000)
+})
+
+describe('SettlementNode e2e — restart under A/B (payee-decides) re-arms the recovery loop', () => {
+	it('a restarted inbound-dropped node pulls a peer’s settled set and converges — only because resume() re-armed recovery', async () => {
+		// The recovery-liveness shape: A’s inbound is dropped but it may pull; B + C settle commit without
+		// it. A is then crashed and restarted over its SAME store; resume() is the only thing that re-arms
+		// its recovery loop (a crash loses the in-memory timer), and the re-armed tick pulls B’s full set.
+		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks), ['A', 'B', 'C'], {
+			A: { driver: referenceDriver('commit'), dropInbound: true, fetchFromPeers: true },
+			B: { driver: referenceDriver('commit') },
+			C: { driver: referenceDriver('commit') },
+		})
+		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, liveCodes(net.clock))
+		const tx = liftRef.transactionCode
+		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' })] })
+
+		// B + C settle commit; A is stuck with only its own promise (its inbound pushes are dropped).
+		await net.clock.advance(1_000)
+		expect(await net.nodes.get('B')!.node.outcome(tx)).toBe('commit')
+		expect(await net.nodes.get('A')!.node.outcome(tx)).toBeNull()
+
+		// Crash A (its armed recovery timer is cancelled) and rebuild it over the SAME store (keeping its
+		// dropInbound + fetchFromPeers spec). Fresh instance: empty traces/releases, persisted store.
+		const freshA = restartNode(net, ring3, liftRef, 'A')
+		expect(await freshA.store.getReleaseDecision(tx, 'n0')).toBeUndefined()
+
+		await freshA.node.resume()
+		await net.clock.runUntilIdle()
+		expect(await freshA.node.outcome(tx)).toBe('commit')
+		expect(await freshA.store.getReleaseDecision(tx, 'n0')).toBe('moves')
+		expect(sortedReleases(freshA)).toEqual([{ tally: 'n0', success: true }])
+		expect(tracesOfType(freshA.traces, 'facts-pulled').some((t) => t.ok)).toBe(true)
+		expect(net.clock.pendingTimers).toBe(0)
+	}, 30_000)
+})
+
+describe('SettlementNode e2e — resume() is idempotent across a whole settled net', () => {
+	it('resuming every node twice on a finished (committed) lift arms nothing, signs nothing, releases nothing', async () => {
+		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks), ['A', 'B', 'C'], {
+			A: { driver: referenceDriver('commit') },
+			B: { driver: referenceDriver('commit') },
+			C: { driver: referenceDriver('commit') },
+		})
+		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, liveCodes(net.clock))
+		const tx = liftRef.transactionCode
+		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' })] })
+		await net.clock.runUntilIdle()
+
+		const nodes = ['A', 'B', 'C'].map((l) => net.nodes.get(l)!)
+		for (const n of nodes) {
+			expect(await n.node.outcome(tx)).toBe('commit')
+		}
+		const signsBefore = nodes.map((n) => signedKinds(n).length)
+		const releasesBefore = nodes.map((n) => n.releases.length)
+		expect(net.clock.pendingTimers).toBe(0)
+
+		// A finished lift arms nothing on resume (fixpoint holds, releases locked, no driver deadline left,
+		// recovery clears on settled) — and a second resume changes nothing either.
+		for (const n of nodes) {
+			await n.node.resume()
+			await n.node.resume()
+		}
+		expect(net.clock.pendingTimers).toBe(0)
+		nodes.forEach((n, i) => {
+			expect(signedKinds(n).length).toBe(signsBefore[i])
+			expect(n.releases.length).toBe(releasesBefore[i])
+		})
 	})
 })
 
