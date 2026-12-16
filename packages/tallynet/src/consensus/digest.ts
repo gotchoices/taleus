@@ -141,7 +141,7 @@ export const CHIT_FACT_DOMAIN = 'taleus/lift-chit-fact/v1'
  * ── The fields, in order (every field TEXT except `slotField`, which is a JS number → INTEGER) ───────
  *
  *   [ CHIT_FACT_DOMAIN, transactionCode, sessionCode, ruleSet, valuesRoot(ruleSetValues),
- *     kind, keyClass, tally, slotField, extends, arcRoot ]
+ *     kind, keyClass, tally, slotField, extends, arcRoot, highKey ]
  *
  *   - **`CHIT_FACT_DOMAIN` first** — bumping it re-keys every chit-fact signature in one move (the schema
  *     side bumps the same literal).
@@ -164,6 +164,9 @@ export const CHIT_FACT_DOMAIN = 'taleus/lift-chit-fact/v1'
  *   - **`arcRoot`** — the `secede(arc)` binding: an **order-preserving**, length-framed `digest` of the
  *     arc members (NOT a sorting `set_commit` like `votersRoot` — an arc is a route-ordered member list,
  *     so `[a,b,c]` and `[c,b,a]` must differ); `''` when the fact has no arc.
+ *   - **`highKey`** — the named high public key (base64url) a `high-key` fact pledges, bound so the
+ *     pledge is signed and cannot be swapped after signing; `''` on every other fact kind (which carry
+ *     no `highKey`). The 12th and last field, re-keying every chit-fact signature when it was added.
  *
  * The signer is NOT in the preimage (as in `recordDigest`): `verify()` uses the signer's key, and the
  * model checks the signing key against the claimed signer separately (the authentic read-out, next ticket).
@@ -175,7 +178,7 @@ export const CHIT_FACT_DOMAIN = 'taleus/lift-chit-fact/v1'
  */
 export function chitFactDigest(
 	liftRef: Pick<TrxRecord<unknown, unknown>, 'transactionCode' | 'sessionCode' | 'ruleSet' | 'ruleSetValues'>,
-	fact: Pick<SignedFact, 'kind' | 'key' | 'tally' | 'slot' | 'extends' | 'arc'>,
+	fact: Pick<SignedFact, 'kind' | 'key' | 'tally' | 'slot' | 'extends' | 'arc' | 'highKey'>,
 ): Uint8Array {
 	// An order-preserving, length-framed digest over the arc members (base64url text, so it rides as a
 	// TEXT field), NOT the sorting votersRoot: route order carries meaning for an arc. '' when no arc.
@@ -199,6 +202,7 @@ export function chitFactDigest(
 		fact.slot ?? -1, // a JS number → INTEGER affinity (TAG_INT); -1 is the "no slot" sentinel
 		fact.extends ?? '',
 		arcRoot,
+		fact.highKey ?? '', // the named high public key a `high-key` fact pledges; '' on every other kind
 	]
 	return framedDigest(fields, 'sha256', 'bytes') as Uint8Array
 }

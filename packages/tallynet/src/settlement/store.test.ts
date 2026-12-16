@@ -49,6 +49,20 @@ describe('mergeProofFacts — the convergence algebra', () => {
 		expect(merged).toHaveLength(2)
 	})
 
+	it('keeps both high-key carriers when one signer names two DIFFERENT high keys (equivocation stays visible)', () => {
+		// `highKey` is part of factId: a member naming two different high keys is two identities, so
+		// neither can silently shadow the other — a resolver must still be able to see the conflict.
+		const carrierOne = pf({ kind: 'high-key', signer: 'bob', key: 'routine', highKey: 'hk-one' }, 'sigOne')
+		const carrierTwo = pf({ kind: 'high-key', signer: 'bob', key: 'routine', highKey: 'hk-two' }, 'sigTwo')
+		expect(mergeProofFacts([carrierOne], [carrierTwo])).toHaveLength(2)
+	})
+
+	it('de-dupes two high-key carriers naming the SAME high key (one identity)', () => {
+		const once = pf({ kind: 'high-key', signer: 'bob', key: 'routine', highKey: 'hk-one' }, 'sigA')
+		const again = pf({ kind: 'high-key', signer: 'bob', key: 'routine', highKey: 'hk-one' }, 'sigA')
+		expect(mergeProofFacts([once], [again])).toHaveLength(1)
+	})
+
 	it('agrees with mergeFacts on the SignedFact projection', () => {
 		const a = [promiseA, releaseHighB, voteB]
 		const b = [promiseB, releaseRoutineB, promiseA]

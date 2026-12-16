@@ -32,7 +32,7 @@ import type { SignedFact } from '../ruleset/facts.js'
 type ChitLiftRef = Pick<TrxRecord<unknown, unknown>, 'transactionCode' | 'sessionCode' | 'ruleSet' | 'ruleSetValues'>
 
 /** The digest-covered fields of a chit/lift fact — the pick `chitFactDigest` reads. */
-type ChitFact = Pick<SignedFact, 'kind' | 'key' | 'tally' | 'slot' | 'extends' | 'arc'>
+type ChitFact = Pick<SignedFact, 'kind' | 'key' | 'tally' | 'slot' | 'extends' | 'arc' | 'highKey'>
 
 /** The full 7-field record core a consensus-face fact binds — the pick `recordDigest` reads. */
 type FaceRecord = Pick<
@@ -63,20 +63,25 @@ const baseRef: ChitLiftRef = { transactionCode: 'tx-A', sessionCode: 'sc-A', rul
 /** The same lift core with a non-empty value map (one scalar, one ratio) — proves `valuesRoot` is bound. */
 const valuesRef: ChitLiftRef = { transactionCode: 'tx-A', sessionCode: 'sc-A', ruleSet: 'bafyRS1', ruleSetValues: { expiry: 60_000, feeRatio: [1, 2] } }
 
+/** A genuine 43-char base64url public key (a 32-byte ed25519 key's shape) — the key an F8 `high-key` fact names. */
+const HIGH_KEY = bytesToBase64url(new Uint8Array(32).fill(3))
+
 /**
  * The chit / lift facts (no consensus face) and the exact base64url `chitFactDigest` each is signed
  * over. Covers: a tally-bound routine chit (F1), a tally-bound high chit (F2), a lift-scoped fact with
  * no tally (F3), the same chit under a non-empty value map (F4), a slot+extends-bound `link(i)` (F5),
- * an arc-bound `secede(arc)` (F6), and another routine tally chit (F7).
+ * an arc-bound `secede(arc)` (F6), another routine tally chit (F7), and a `high-key` carrier fact whose
+ * `highKey` names a high public key (F8 — the only fixture that binds the trailing `highKey` field).
  */
 export const chitDigestFixtures: readonly ChitDigestFixture[] = [
-	{ label: 'F1 release(e) routine, empty values', liftRef: baseRef, fact: { kind: 'release', key: 'routine', tally: 'e0' }, expectedDigest: '78pZ3p11pi97whwsf6sp2Snf3hQ1fwbep_0TxSbgGrM' },
-	{ label: 'F2 abandon(e) high', liftRef: baseRef, fact: { kind: 'abandon', key: 'high', tally: 'e1' }, expectedDigest: '26f_zpaHoL1Z2uyKgSmKe1WXtXladL0anAtombkkKHw' },
-	{ label: 'F3 convene high, lift-scoped (no tally)', liftRef: baseRef, fact: { kind: 'convene', key: 'high' }, expectedDigest: 'akc8Abepaq69o7ihuh36Xy3ZyqqHocX66Ux0jFgnme0' },
-	{ label: 'F4 release(e) routine, non-empty values', liftRef: valuesRef, fact: { kind: 'release', key: 'routine', tally: 'e0' }, expectedDigest: 'JhcKwAPf378U3IQWAlZSjnESzpvRpWFYl0Ol8uFR19o' },
-	{ label: 'F5 link(i) routine, slot+extends set', liftRef: baseRef, fact: { kind: 'link', key: 'routine', tally: 'e0', slot: 2, extends: 'fid-prev' }, expectedDigest: 'MB8R_Jepj53Jzs5H3FfBcyDGTGjRhruUItucn04S8u4' },
-	{ label: 'F6 secede(arc) high, arc set', liftRef: baseRef, fact: { kind: 'secede', key: 'high', arc: ['m0', 'm1', 'm2'] }, expectedDigest: 'C4DSk2dkur4OIFB7agxTTmJEmCQhtRI-HXBPZQF4ei8' },
-	{ label: 'F7 reassert(e) routine', liftRef: baseRef, fact: { kind: 'reassert', key: 'routine', tally: 'e0' }, expectedDigest: '7iPQh_e4hLkcairofZoKDSIDPJA5c2qm6ZFRUwbjG6E' },
+	{ label: 'F1 release(e) routine, empty values', liftRef: baseRef, fact: { kind: 'release', key: 'routine', tally: 'e0' }, expectedDigest: '-dkI3LrQo9u-AASlidwMZW37UI5LkMx0TSNfEpN1EJY' },
+	{ label: 'F2 abandon(e) high', liftRef: baseRef, fact: { kind: 'abandon', key: 'high', tally: 'e1' }, expectedDigest: 'g6KpvXGg5CKSZZ6XY7lQKNVnFwh5sIpI6gnmHEWmmb8' },
+	{ label: 'F3 convene high, lift-scoped (no tally)', liftRef: baseRef, fact: { kind: 'convene', key: 'high' }, expectedDigest: 'Ls44po7ePn1zYM--dF_irJBcC9xxmSXqYVJYm8c7RaA' },
+	{ label: 'F4 release(e) routine, non-empty values', liftRef: valuesRef, fact: { kind: 'release', key: 'routine', tally: 'e0' }, expectedDigest: 'PkHPWuJ9qVfMcPPWzQJCJQMUroGVffZkhVMkxevimy8' },
+	{ label: 'F5 link(i) routine, slot+extends set', liftRef: baseRef, fact: { kind: 'link', key: 'routine', tally: 'e0', slot: 2, extends: 'fid-prev' }, expectedDigest: 'cWJUSfuQpqssNHCZAFIXbouiIELXl0BW2aUcWC3uvE4' },
+	{ label: 'F6 secede(arc) high, arc set', liftRef: baseRef, fact: { kind: 'secede', key: 'high', arc: ['m0', 'm1', 'm2'] }, expectedDigest: 'R5dtiItCwolcvZlFeEP45Jv-3bez4jOl3G2W3o8QEzU' },
+	{ label: 'F7 reassert(e) routine', liftRef: baseRef, fact: { kind: 'reassert', key: 'routine', tally: 'e0' }, expectedDigest: 'vuHHYMr6dNFL4TsV76W4XlmWEdbbMrUohtmfiuhIno4' },
+	{ label: 'F8 high-key carrier, routine key, names a high public key', liftRef: baseRef, fact: { kind: 'high-key', key: 'routine', highKey: HIGH_KEY }, expectedDigest: 'u-Ntjbr5i3fs1Z35d4SRbCYT3tfdceeiTgJ4yGZvvlo' },
 ]
 
 /**
@@ -88,7 +93,7 @@ export const arcReversedFixture: ChitDigestFixture = {
 	label: 'F6-rev secede(arc) high, arc reversed',
 	liftRef: baseRef,
 	fact: { kind: 'secede', key: 'high', arc: ['m2', 'm1', 'm0'] },
-	expectedDigest: 'qGNE0rBRHF_qSxN3xrhNfUbZLo8Rp9jN1yTInzcRT2w',
+	expectedDigest: '29PQAT5Pnkb3MYYR7Bb8wiKNW7S5oN2WvQJGjBLwcMs',
 }
 
 /** Two genuine 43-char base64url member keys (the shape a 32-byte ed25519 public key takes). */

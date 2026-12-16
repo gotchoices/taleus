@@ -39,6 +39,14 @@ export interface SignedFact {
 	slot?: number
 	/** The {@link factId} of the predecessor this fact extends (chained facts, `link(i)` → `link(i-1)`). */
 	extends?: string
+	/**
+	 * The named high public key (base64url) this fact pledges — set ONLY on a `high-key` fact, the
+	 * carrier a member co-emits with its promise so others can check its `key: high` steps
+	 * (`docs/lift-rules.md` § Licences). Bound into both {@link factId} and the signed bytes
+	 * ({@link chitFactDigest}) so a member who names two DIFFERENT high keys yields two identities
+	 * that both survive {@link mergeFacts} — the equivocation a resolver must still be able to see.
+	 */
+	highKey?: string
 	/** An information-only member name; NEVER read by any condition (`docs/rule-language.md` § 4 rule 15). */
 	names?: string
 }
@@ -48,14 +56,15 @@ export type FactSet = readonly SignedFact[]
 
 /**
  * A fact's identity, for set membership and as the value an `extends` field points at. It is the
- * canonical JSON of `[kind, signer, tally, arc, slot, extends]` (absent bindings as `null`) —
+ * canonical JSON of `[kind, signer, tally, arc, slot, extends, highKey]` (absent fields as `null`) —
  * deliberately **excluding** `key` (the same statement under routine and high keys is two signings
  * of one fact: a licence may demand `high` while attribution still wants the real key, so both are
  * kept by {@link mergeFacts}) and `names` (information-only, no condition reads it, so it must never
- * split one fact into two identities).
+ * split one fact into two identities). `highKey` IS part of identity, so a member naming two
+ * different high keys is two facts that both survive the merge (the equivocation must stay visible).
  */
 export function factId(f: SignedFact): string {
-	return JSON.stringify([f.kind, f.signer, f.tally ?? null, f.arc ?? null, f.slot ?? null, f.extends ?? null])
+	return JSON.stringify([f.kind, f.signer, f.tally ?? null, f.arc ?? null, f.slot ?? null, f.extends ?? null, f.highKey ?? null])
 }
 
 /**
@@ -65,7 +74,7 @@ export function factId(f: SignedFact): string {
  * `SignedFact` projection — one source of truth for the canonical fact order.
  */
 export function canonicalFactJson(f: SignedFact): string {
-	return JSON.stringify([f.kind, f.signer, f.key, f.tally ?? null, f.arc ?? null, f.slot ?? null, f.extends ?? null, f.names ?? null])
+	return JSON.stringify([f.kind, f.signer, f.key, f.tally ?? null, f.arc ?? null, f.slot ?? null, f.extends ?? null, f.highKey ?? null, f.names ?? null])
 }
 
 /**

@@ -78,6 +78,10 @@ describe('chitFactDigest — every field is bound (each change flips the bytes)'
 		expect(digestOf(baseRef, { ...baseFact, arc: ['m0'] })).not.toBe(digestOf(baseRef, { ...baseFact, arc: ['m1'] }))
 	})
 
+	it('highKey (two different named high keys)', () => {
+		expect(digestOf(baseRef, { ...baseFact, highKey: 'hk-one' })).not.toBe(digestOf(baseRef, { ...baseFact, highKey: 'hk-two' }))
+	})
+
 	it('a repeated identical call is deterministic', () => {
 		expect(digestOf(baseRef, baseFact)).toBe(digestOf(baseRef, baseFact))
 	})
@@ -107,6 +111,10 @@ describe('chitFactDigest — the absent-field sentinels differ from any set form
 
 	it('arcRoot: no arc ("" sentinel) vs an arc', () => {
 		expect(digestOf(baseRef, baseFact)).not.toBe(digestOf(baseRef, { ...baseFact, arc: ['m0'] }))
+	})
+
+	it('highKey: absent ("" sentinel) vs set', () => {
+		expect(digestOf(baseRef, baseFact)).not.toBe(digestOf(baseRef, { ...baseFact, highKey: 'hk-one' }))
 	})
 })
 
