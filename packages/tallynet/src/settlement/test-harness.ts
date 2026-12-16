@@ -257,9 +257,12 @@ interface NetContext {
  * transport does). A `release` hook records every per-tally release so the side-effects can be asserted,
  * and the full trace stream is captured per node.
  *
- * `resolveHighKey` is ALWAYS wired from the ring: no suite that omits a high fact ingests one, so it is
- * unobservable there, and the high-key suites need it. `dropInbound` drops pushes TO the dropped node,
- * `fetchFromPeers` wires the pull responder, and `shouldCommit` installs the payee's commit-vote gate.
+ * Each node's `FactSigner.highPublicKey` is ALWAYS answered from the ring, so a node co-emits its own
+ * `high-key` pledge whenever it promises under a `key: 'high'` rule set (the node config no longer takes
+ * a `resolveHighKey` port — OTHER members' high keys resolve from the stored pledges). A suite with no
+ * high licence never asks, so it is unobservable there, and the high-key suites need it. `dropInbound`
+ * drops pushes TO the dropped node, `fetchFromPeers` wires the pull responder, and `shouldCommit`
+ * installs the payee's commit-vote gate.
  */
 export function buildNet(ring: Ring, liftRef: LiftRef, nodeLabels: string[], specs: Record<string, NodeSpec> = {}): Net {
 	const clock = new VirtualClock()
