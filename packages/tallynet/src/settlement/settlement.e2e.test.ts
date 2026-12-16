@@ -1,5 +1,8 @@
+import { bytesToBase64url } from '../base64url.js'
+import { proofFactPreimage, type LiftRef, type ProofFact } from '../ruleset/chit-proof.js'
 import { liftOutcome, type LiftContext } from '../ruleset/evaluator.js'
-import { factId } from '../ruleset/facts.js'
+import { factId, type SignedFact } from '../ruleset/facts.js'
+import { liftStatus } from '../ruleset/status.js'
 import type { Driver, SignRequest } from './driver.js'
 import { payeeDecidesDriver } from './drivers/payee-decides.js'
 import { escalationLadderDriver } from './drivers/escalation-ladder.js'
@@ -8,7 +11,9 @@ import {
 	type MemberSpec,
 	type LinkSpec,
 	type NetNode,
+	type Ring,
 	keyring,
+	makeSigner,
 	liftRefFor,
 	signFact,
 	liveCodes,
@@ -109,12 +114,28 @@ function referenceDriver(strategy: PayeeStrategy = 'commit'): Driver<unknown, un
 
 /* ── the 3-party linear lift: A ──n0──▶ B ──n1──▶ C (payee = C, the sole voter) ───────────── */
 
-const ring3 = keyring([{ id: 'A' }, { id: 'B' }, { id: 'C', high: true }])
+// Every member carries a high pair: the ladder suites need it (under a `key: 'high'` rule set a
+// member without a custodied high key never promises, and each auto-signed promise co-emits its
+// `high-key` pledge); for the payee-decides/repairable-release suites it is inert (no high
+// licences, so no pledge is ever emitted and the stored bytes are unchanged).
+const ring3 = keyring([
+	{ id: 'A', high: true },
+	{ id: 'B', high: true },
+	{ id: 'C', high: true },
+])
 const linearMembers: MemberSpec[] = [{ id: 'A' }, { id: 'B' }, { id: 'C', types: ['P', 'V'] }]
 const linearLinks: LinkSpec[] = [
 	{ nonce: 'n0', from: 'A', to: 'B' },
 	{ nonce: 'n1', from: 'B', to: 'C' },
 ]
+
+/**
+ * A member's `high-key` pledge, hand-seeded beside every hand-seeded promise under the ladder: a
+ * node co-emits its own pledge only when IT signs its promise inside `advance`, so a test-seeded
+ * promise must carry its pledge or the member's high facts drop unresolved.
+ */
+const pledgeOf = (ring: Ring, liftRef: LiftRef, label: string): Promise<ProofFact> =>
+	signFact(ring, liftRef, label, { kind: 'high-key', key: 'routine', highKey: ring.high(label) })
 
 describe('SettlementNode e2e — happy path commits (3-party linear lift)', () => {
 	it('every node reads commit, every moving tally releases success exactly once, stores are byte-identical, timers drain', async () => {
@@ -800,16 +821,17 @@ describe('SettlementNode e2e — rule set B (escalation-ladder), production driv
 		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: ladderCid, ruleSetValues: VALUES3, ...liveCodes(net.clock) })
 		const tx = liftRef.transactionCode
 		const promiseA = await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' })
+		const pledgeA = await pledgeOf(ring3, liftRef, 'A')
 
-		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [promiseA] })
+		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [promiseA, pledgeA] })
 		await net.clock.runUntilIdle()
 
 		const [a, b, c] = ['A', 'B', 'C'].map((l) => net.nodes.get(l)!)
 		for (const n of [a, b, c]) {
 			expect(await n.node.outcome(tx)).toBe('commit')
 		}
-		// 7 facts: 3 promise + 1 vote.commit + 3 seal, byte-identical everywhere.
-		expect(await a.store.getFacts(tx)).toHaveLength(7)
+		// 10 facts: 3 promise + 3 high-key pledge + 1 vote.commit + 3 seal, byte-identical everywhere.
+		expect(await a.store.getFacts(tx)).toHaveLength(10)
 		expect(await factsJson(b, tx)).toBe(await factsJson(a, tx))
 		expect(await factsJson(c, tx)).toBe(await factsJson(a, tx))
 
@@ -829,7 +851,7 @@ describe('SettlementNode e2e — rule set B (escalation-ladder), production driv
 			// Do not "fix" this to expect zero convene offers; that would contradict the shipped driver
 			// (mirrored in drivers/escalation-ladder.test.ts, the "commit + full seal" happy path).
 			for (const kind of signedKinds(n)) {
-				expect(['promise', 'vote.commit', 'seal']).toContain(kind)
+				expect(['promise', 'high-key', 'vote.commit', 'seal']).toContain(kind)
 			}
 			expect(offeredKinds(n).filter((k) => k === 'convene')).toEqual(['convene'])
 			expect(offeredKinds(n)).not.toContain('abandon')
@@ -951,8 +973,9 @@ describe('SettlementNode e2e — a no-driver node under a non-default rule set d
 		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: ladderCid, ruleSetValues: VALUES3, ...liveCodes(net.clock) })
 		const tx = liftRef.transactionCode
 		const promiseA = await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' })
+		const pledgeA = await pledgeOf(ring3, liftRef, 'A')
 
-		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [promiseA] })
+		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [promiseA, pledgeA] })
 		await net.clock.runUntilIdle()
 
 		const [a, b, c] = ['A', 'B', 'C'].map((l) => net.nodes.get(l)!)
@@ -971,4 +994,100 @@ describe('SettlementNode e2e — a no-driver node under a non-default rule set d
 		}
 		expect(tracesOfType(c.traces, 'driver-missing').length).toBeGreaterThan(0)
 	}, 30_000)
+})
+
+/* ══ high-key facts: verified against fact-carried pledges, end to end ═══════════════════════ */
+
+describe('SettlementNode e2e — high facts verify against the fact-carried pledges and COUNT', () => {
+	it('person-signed convene + majority abandon voids a jammed lift everywhere; a wrong-key claim rejects', async () => {
+		// The jam: payee C's host commit gate vetoes, so the ladder lift never decides — the human
+		// rungs are the only way out, and those high facts verify against the high keys the members
+		// PLEDGED with their promises (fact-carried), never against a key handed to the node.
+		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: ladderCid }), ['A', 'B', 'C'], {
+			A: { driver: escalationLadderDriver() },
+			B: { driver: escalationLadderDriver() },
+			C: { driver: escalationLadderDriver(), shouldCommit: false },
+		})
+		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: ladderCid, ruleSetValues: { abandonNeed: 2 }, ...liveCodes(net.clock) })
+		const tx = liftRef.transactionCode
+		await net.nodes.get('A')!.node.ingest({
+			liftRef,
+			facts: [await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' }), await pledgeOf(ring3, liftRef, 'A')],
+		})
+		await net.clock.runUntilIdle()
+		const [a, b, c] = ['A', 'B', 'C'].map((l) => net.nodes.get(l)!)
+		// All promised, each promise with its high-key pledge; jammed (C vetoes), nothing decided.
+		expect(await a.store.getFacts(tx)).toHaveLength(6)
+
+		// The people act: A convenes, then A and B (a strict majority) abandon — high-keyed person
+		// signatures, ingested at A and diffused.
+		await a.node.ingest({
+			liftRef,
+			facts: [
+				await signFact(ring3, liftRef, 'A', { kind: 'convene', key: 'high' }),
+				await signFact(ring3, liftRef, 'A', { kind: 'abandon', key: 'high' }),
+				await signFact(ring3, liftRef, 'B', { kind: 'abandon', key: 'high' }),
+			],
+		})
+		await net.clock.runUntilIdle()
+
+		// Every node verified the high facts against the pledged keys, stored them, and COUNTED them:
+		// the majority-abandon rung voids every tally (releases failure) over the undecided lift.
+		for (const n of [a, b, c]) {
+			expect((await n.store.getFacts(tx)).filter((pf) => pf.fact.key === 'high')).toHaveLength(3)
+			expect(await n.node.outcome(tx)).toBeNull()
+		}
+		expect(sortedReleases(a)).toEqual([{ tally: 'n0', success: false }])
+		expect(sortedReleases(b)).toEqual([
+			{ tally: 'n0', success: false },
+			{ tally: 'n1', success: false },
+		])
+		expect(sortedReleases(c)).toEqual([{ tally: 'n1', success: false }])
+		expect(await factsJson(b, tx)).toBe(await factsJson(a, tx))
+		expect(await factsJson(c, tx)).toBe(await factsJson(a, tx))
+
+		// The wrong-key claim: signed with C's REAL high key, but carrying a stray `signerKey` — the
+		// claim mismatches C's PLEDGED key, so ingest rejects it before any signature check.
+		const fact: SignedFact = { kind: 'abandon', signer: ring3.key('C'), key: 'high' }
+		const sig = bytesToBase64url(await ring3.signerFor('C', 'high').sign(proofFactPreimage(liftRef, fact)))
+		const before = (await a.store.getFacts(tx)).length
+		await a.node.ingest({ liftRef, facts: [{ fact, sig, signerKey: bytesToBase64url(makeSigner().publicKey) }] })
+		const reasons = tracesOfType(a.traces, 'fact-rejected').map((r) => r.reason)
+		expect(reasons).toContain(`key-mismatch:${ring3.key('C')}`)
+		expect(await a.store.getFacts(tx)).toHaveLength(before)
+	})
+})
+
+describe('SettlementNode e2e — a promise without a resolvable pledge reads forming, never promised', () => {
+	it('under a key:high rule set a member counts as promised only once its high-key pledge resolves', async () => {
+		// All-relay net: empty registries, so nothing auto-signs and no timers arm — the nodes only
+		// merge and relay, and the phase is read straight off the stored facts. The deciders (drivers,
+		// outcome) are untouched by design: not-validly-promised is a STATUS reading, never a drop.
+		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: ladderCid }), ['A', 'B', 'C'], {
+			A: {},
+			B: {},
+			C: {},
+		})
+		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: ladderCid, ruleSetValues: { abandonNeed: 2 }, ...liveCodes(net.clock) })
+		const tx = liftRef.transactionCode
+		const b = net.nodes.get('B')!
+		await b.node.ingest({
+			liftRef,
+			facts: [
+				await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' }),
+				await signFact(ring3, liftRef, 'B', { kind: 'promise', key: 'routine' }),
+				await signFact(ring3, liftRef, 'C', { kind: 'promise', key: 'routine' }),
+				await pledgeOf(ring3, liftRef, 'A'),
+				await pledgeOf(ring3, liftRef, 'B'),
+			],
+		})
+		await net.clock.runUntilIdle()
+		// C promised but pledged no high key: not VALIDLY promised, so the lift still reads 'forming'.
+		expect(liftStatus((await b.node.liftContext(tx))!, ring3.key('B')).phase).toBe('forming')
+
+		// C's pledge arrives (the next exchange): its promise now counts and the phase flips.
+		await b.node.ingest({ liftRef, facts: [await pledgeOf(ring3, liftRef, 'C')] })
+		await net.clock.runUntilIdle()
+		expect(liftStatus((await b.node.liftContext(tx))!, ring3.key('B')).phase).toBe('promised')
+	})
 })

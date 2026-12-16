@@ -294,8 +294,11 @@ A licence says who may sign a fact, with which key, and when. `licences` maps a 
 
 **Checking a high key.** When any licence says `key: high`, every participant's `promise` names its high public
 key, and a `high` fact is valid only under the key its signer's promise named. A promise without a high key is
-malformed for that rule set. `key` and `human` are separate: a step can be a person's choice under the routine
-key, and a high key can guard a step software takes on the person's prior instruction.
+malformed for that rule set. The carrier of the naming is TallyNet's: the promise "names" its key through a
+companion routine-signed `high-key` fact (the member's pledge, `highKey: <key>`) the node emits together with
+the promise and diffuses with every other fact — so any validator resolves a member's high key from the fact set
+itself, never from out-of-band configuration. `key` and `human` are separate: a step can be a person's choice
+under the routine key, and a high key can guard a step software takes on the person's prior instruction.
 
 ### Rank rule form (`lift-rules.md` § Facts form a set; § Conflicts and alarms)
 
@@ -425,7 +428,9 @@ is the code resolve an Open item in `lift-rules.md` and are noted as such.
     key, and a `high` fact is valid only under the key its signer's promise named; a promise without one is
     malformed for that rule set (`lift-rules.md` § Licences). *Not a document check:* `key` is encoded now, but
     this rule reads the lift record's promises, so it belongs to record validation (the evaluator ticket), not
-    to the rule-set document validator.
+    to the rule-set document validator. The naming rides the record as a companion routine-signed `high-key`
+    fact co-emitted with the promise (the pledge — see § Licences above), which the settlement node verifies
+    high facts against and the status reading counts "validly promised" by.
 17. **The vote pair conflicts.** `vote.commit` and `vote.void` are always a conflicting pair, whether or not
     `conflicts` lists them (`lift-rules.md` § Conflicts and alarms). *Enforced shape*
     (`src/ruleset/canonicalize.ts`): every `conflicts` member names a listed fact, no self-pairs, exact pair

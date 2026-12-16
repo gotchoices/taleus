@@ -156,7 +156,7 @@ Optional, with defaults:
 |---|---|---|
 | `fetchFacts?: FetchFactsFunc` | holds nothing | **async** transport pull: a peer's current delivery for a `transactionCode`. A throw is logged + traced and that peer skipped. Without it the recovery loop cannot pull, only re-push. |
 | `resource?: TrxParticipantResource` | every gate passes; hooks no-op | the **value-holding** port: `acceptsProposal`/`shouldPromise`/`promise` gate the consensus-face promise, `shouldCommit` gates a `vote.commit`, and the per-tally `release(ctx & { success })` moves or voids real value. All async. A throwing gate is a refusal (logged); a throwing `release` is logged and **retried on the next advance** — the release lock is only written after the hook succeeds. |
-| `resolveHighKey?` | resolves nothing | sync: member → the HIGH key that member's promise named, or `undefined`. Until the engine builds the promise→high-key binding (§ 7), every high-keyed fact reads `high-key-unresolved` — dropped + traced, never a guess. |
+| `signer.highPublicKey?(liftRef, member)` | custodies no high key | **async**, the optional second method on the `signer` port: our high PUBLIC key for a member position we custody (only the public half — the private half stays host-side, possibly person-held, and never touches the node). The node calls it when signing its own `promise` under a rule set with any `key: high` licence, to co-emit the routine-signed `high-key` **pledge** naming the key. The pledge diffuses with the promise, and every node resolves OTHER members' high keys **from the stored pledges** — never from a port. Without a custodied high key under such a rule set, `start` refuses to originate and `advance` skips the promise, so the node never holds value it could not settle. A member whose high key has no resolvable pledge yields `high-key-unresolved` on its high facts — dropped + traced, never a guess — and conflicting pledges stay unresolved and are traced (`high-key-conflict`), never silently picked between. |
 | `trace?: TraceSink` | no-op | sync event sink (§ 7 lists the app-relevant events). Wrapped in `safeTraceSink`, so a throwing sink can never break settlement. |
 | `log?: Logger` | no-op | drops, refusals, push failures. |
 | `nodeParams?` | `{}` | this node's own `node`-scoped parameter values, overlaid on the lift's signed `ruleSetValues` when building a `LiftContext` (node values are node-local, never signed). |
@@ -394,13 +394,14 @@ this generic check and the engine's knowledge of the lift:
 
 - **routine** facts resolve to the member's node (topology) key — the key at that member's topology
   `address`.
-- **high** facts resolve to the key the signer's **promise named**. The promise→high-key binding is **not
-  yet built in TallyNet** — a separate ticket will build it. Until then, a high-keyed chit reads
-  `high-key-unresolved` — never a guess.
+- **high** facts resolve to the key the signer's **promise named**: the companion routine-signed
+  `high-key` pledge fact the signer's node co-emitted with the promise (`highKey: <key>`), carried in
+  the fact set itself. Exactly one distinct pledged key resolves; none reads `high-key-unresolved` and
+  conflicting pledges stay unresolved (traced `high-key-conflict`) — dropped, never a guess.
 
 Returning `undefined` is a clean "no such key": the fact is not authentic, attributed to its signer.
-(The `SettlementNode` builds its own `resolveKey` from topology + the `resolveHighKey` port, § 3; the
-schema-side check supplies the same resolution from stored columns.)
+(The `SettlementNode` builds its own `resolveKey` from topology + the stored `high-key` pledges, § 3;
+the schema-side check supplies the same resolution from stored columns.)
 
 ### What the schema transcribes
 
@@ -490,18 +491,24 @@ kept only until the engine migrates (its module TSDoc marks it). The engine-side
 drivers, each entry: what, why, which TallyNet API it calls, how to test it. The engine's lift API and
 the `taleus-model` surface on top of all of it are built from the status API (§ 6).
 
-- **High-key custody → the high-key resolver.** *What:* resolve a lift member's HIGH key — the key that
-  member's promise named — so a high-keyed fact (the ladder's `convene`/`abandon`, any `key: 'high'`
-  licence) verifies. The promise→high-key binding is **not yet built in TallyNet**; a separate ticket
-  will build it (the language already requires a participant's `promise` to name its high key whenever a
-  licence uses `key: high` — `rule-language.md` well-formedness rule 16). *Why:* until the binding is
-  built, every high-keyed fact reads `high-key-unresolved` — dropped and traced, never stored — so no
-  human escalation rung can ever fire. *API:* `SettlementNodeConfig.resolveHighKey(member) → key |
-  undefined` (`src/settlement/node.ts`); the node builds from it the `resolveKey(member, keyClass)`
-  callback it hands `chitProofAuthentic` (routine facts resolve to the member's topology key without
-  engine help). *Test:* a high-keyed `convene`/`abandon` that was `high-key-unresolved` verifies and
-  merges once `resolveHighKey` returns the promise-named key; a wrong key stays rejected, attributed to
-  its signer.
+- **High-key custody → checking the NAMED key against the person.** *What:* the promise→high-key
+  binding is **built in TallyNet** (`rule-language.md` rule 16): a node signing its own `promise` under
+  a `key: high` rule set co-emits a routine-signed `high-key` pledge naming its person-held high key
+  (`FactSigner.highPublicKey`, § 3), every node resolves other members' high keys from the stored
+  pledges, and a high-keyed fact (the ladder's `convene`/`abandon`, any `key: 'high'` licence) verifies
+  against the pledged key or drops attributed. What TallyNet guarantees is only that the member **named**
+  that key with its routine signature — it cannot know whether the named key is really the person's.
+  Two engine-side pieces remain: **(a)** the tally schema recomputes the chit-fact preimage at
+  chit-append time from the 12 bound fields (`chit-proof.ts` `chitFactDigest` — now including the
+  pledge's `highKey`) so a stored proof's signatures re-verify from columns alone; **(b)** each tally's
+  partners check the NAMED key against the keys the tally itself declares for the person (the tally's
+  person-class keys) before treating a pledge as the person's — a member naming a key nobody recognises
+  is a dispute for people, not a protocol failure. *Why:* the high private key must stay person-held;
+  the lift carries proof of naming, the tally carries who the person is. *API:* `FactSigner.highPublicKey`
+  (`src/settlement/node.ts`, § 3) on the custody side; the stored `high-key` facts on the checking side.
+  *Test:* `src/settlement/node.test.ts` (ingest verification gates), `drivers/escalation-ladder.test.ts`
+  and the e2e high-fact suites prove the TallyNet half; (a) extends `taleus-core`'s digest-parity tests,
+  (b) is engine validation against tally state.
 
 - **Settlement runs through the evaluator, in the engine — never the schema.** *What:* the writer's
   engine settles a lift on the rule-set evaluator's read-outs — `liftOutcome(ctx)` for the lift outcome,

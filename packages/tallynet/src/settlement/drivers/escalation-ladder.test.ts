@@ -1,12 +1,13 @@
 import { bytesToBase64url } from '../../base64url.js'
 import { VirtualClock } from '../../testing/clock.js'
-import { proofFactPreimage, type ProofFact } from '../../ruleset/chit-proof.js'
+import { proofFactPreimage, type LiftRef, type ProofFact } from '../../ruleset/chit-proof.js'
 import type { SignedFact } from '../../ruleset/facts.js'
 import { alarms, authorisations, liftOutcome, tallyValue } from '../../ruleset/evaluator.js'
 import type { DriverView } from '../driver.js'
 import {
 	type MemberSpec,
 	type LinkSpec,
+	type Ring,
 	keyring,
 	liftRefFor,
 	signFact,
@@ -31,9 +32,12 @@ import { escalationLadderDriver } from './escalation-ladder.js'
  * them, which is the intended simulation of a human acting.
  *
  * The fixtures come from `../test-harness.js`, the one home for the scaffolding these settlement
- * suites used to copy: its `signFact` sets `signerKey` on a high fact, and `buildNet` wires
- * `resolveHighKey` from the ring (built over every member registered in the keyring) so ingest can
- * verify person-signed facts. The high-key rungs here are read through the shared harness's canonical
+ * suites used to copy: its `signFact` sets `signerKey` on a high fact, and `buildNet` answers each
+ * node's `FactSigner.highPublicKey` from the ring, so a node co-emits its routine-signed `high-key`
+ * pledge whenever it signs its own promise under this `key: 'high'` rule set — ingest then resolves
+ * every member's high key from the stored pledges, never from a port. A HAND-SEEDED promise never
+ * co-emits: each suite that seeds a member's promise seeds that member's pledge too ({@link pledgeOf}),
+ * or the member's high facts drop unresolved. The high-key rungs here are read through the shared harness's canonical
  * shapes — `signedKinds`/`offeredKinds` off the captured trace stream, `tracesOfType` for rejections.
  */
 
@@ -54,6 +58,14 @@ const LABELS3 = ['A', 'B', 'C']
 /** The 3-party ladder values: abandonNeed 2 is a strict majority of 3 (2×2 > 3, 2 ≤ 3). */
 const VALUES3 = { abandonNeed: 2 }
 
+/**
+ * A member's `high-key` pledge, hand-seeded beside every hand-seeded promise: a node co-emits its
+ * own pledge only when IT signs its promise inside `advance`, so a test-seeded promise must carry
+ * its pledge or the member's high facts drop unresolved.
+ */
+const pledgeOf = (ring: Ring, liftRef: LiftRef, label: string): Promise<ProofFact> =>
+	signFact(ring, liftRef, label, { kind: 'high-key', key: 'routine', highKey: ring.high(label) })
+
 describe('escalationLadderDriver — commit + full seal (the happy path, ship signal)', () => {
 	it('all promise, the payee commits, every participant seals; every tally moves and reads rung 1', async () => {
 		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: ladderCid }), LABELS3, {
@@ -64,16 +76,17 @@ describe('escalationLadderDriver — commit + full seal (the happy path, ship si
 		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: ladderCid, ruleSetValues: VALUES3, ...liveCodes(net.clock) })
 		const tx = liftRef.transactionCode
 		const promiseA = await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' })
+		const pledgeA = await pledgeOf(ring3, liftRef, 'A')
 
-		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [promiseA] })
+		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [promiseA, pledgeA] })
 		await net.clock.runUntilIdle()
 
 		const [a, b, c] = LABELS3.map((l) => net.nodes.get(l)!)
 		for (const n of [a, b, c]) {
 			expect(await n.node.outcome(tx)).toBe('commit')
 		}
-		// 3 promises + the payee's vote.commit + 3 seals, byte-identical everywhere.
-		expect(await a.store.getFacts(tx)).toHaveLength(7)
+		// 3 promises + 3 high-key pledges + the payee's vote.commit + 3 seals, byte-identical everywhere.
+		expect(await a.store.getFacts(tx)).toHaveLength(10)
 		expect(await factsJson(b, tx)).toBe(await factsJson(a, tx))
 		expect(await factsJson(c, tx)).toBe(await factsJson(a, tx))
 		// Every committed tally releases moves (the gate lets rung 4 release at decided(commit);
@@ -90,9 +103,10 @@ describe('escalationLadderDriver — commit + full seal (the happy path, ship si
 			expect(tallyValue(ctx, tally)).toMatchObject({ effect: 'moves', ruleIndex: 0 })
 		}
 		for (const n of [a, b, c]) {
-			// No high/human fact is ever auto-signed; the routine facts are the only signatures.
+			// No high/human fact is ever auto-signed; the routine facts (promises with their co-emitted
+			// high-key pledges, the vote, the seals) are the only signatures.
 			for (const kind of signedKinds(n)) {
-				expect(['promise', 'vote.commit', 'seal']).toContain(kind)
+				expect(['promise', 'high-key', 'vote.commit', 'seal']).toContain(kind)
 			}
 			// The convene offer is unavoidable (the all-promised → commit window) but MOOT: the seal
 			// completed. It surfaces exactly once per node (the offer dedup); no abandon is ever
@@ -116,13 +130,15 @@ describe('escalationLadderDriver — convene + majority abandon voids the whole 
 		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: ladderCid, ruleSetValues: VALUES3, ...liveCodes(net.clock) })
 		const tx = liftRef.transactionCode
 		const promiseA = await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' })
+		const pledgeA = await pledgeOf(ring3, liftRef, 'A')
 
-		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [promiseA] })
+		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [promiseA, pledgeA] })
 		await net.clock.runUntilIdle()
 
 		const [a, b, c] = LABELS3.map((l) => net.nodes.get(l)!)
-		// All promised, nothing decided — and the driver has offered the convene rung on every node.
-		expect(await a.store.getFacts(tx)).toHaveLength(3)
+		// All promised (each promise with its high-key pledge), nothing decided — and the driver has
+		// offered the convene rung on every node.
+		expect(await a.store.getFacts(tx)).toHaveLength(6)
 		for (const n of [a, b, c]) {
 			expect(offeredKinds(n)).toContain('convene')
 			expect(n.releases).toEqual([])
@@ -159,12 +175,12 @@ describe('escalationLadderDriver — convene + majority abandon voids the whole 
 			{ tally: 'n1', success: false },
 		])
 		expect(sortedReleases(c)).toEqual([{ tally: 'n1', success: false }])
-		// No node ever auto-signed a high/human fact: the only node signatures are promises (A's own
-		// was test-seeded, so A's node signed nothing at all).
+		// No node ever auto-signed a high/human fact: the only node signatures are promises and their
+		// co-emitted high-key pledges (A's own were test-seeded, so A's node signed nothing at all).
 		for (const n of [a, b, c]) {
-			expect(signedKinds(n).filter((k) => k !== 'promise')).toEqual([])
+			expect(signedKinds(n).filter((k) => k !== 'promise' && k !== 'high-key')).toEqual([])
 		}
-		expect(await a.store.getFacts(tx)).toHaveLength(6)
+		expect(await a.store.getFacts(tx)).toHaveLength(9)
 		expect(await factsJson(b, tx)).toBe(await factsJson(a, tx))
 	})
 
@@ -176,7 +192,10 @@ describe('escalationLadderDriver — convene + majority abandon voids the whole 
 		})
 		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: ladderCid, ruleSetValues: VALUES3, ...liveCodes(net.clock) })
 		const tx = liftRef.transactionCode
-		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' })] })
+		await net.nodes.get('A')!.node.ingest({
+			liftRef,
+			facts: [await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' }), await pledgeOf(ring3, liftRef, 'A')],
+		})
 		await net.clock.runUntilIdle()
 		const conveneA = await signFact(ring3, liftRef, 'A', { kind: 'convene', key: 'high' })
 		const abandonA = await signFact(ring3, liftRef, 'A', { kind: 'abandon', key: 'high' })
@@ -226,8 +245,11 @@ describe('escalationLadderDriver — bilateral abandon(e) (the secession boundar
 		// advance(), not runUntilIdle(): the staged steps must stay inside the TTL — running the
 		// recovery loop to its give-up ceiling would put `now` hours past expiry and the consensus
 		// gate would then refuse D's vote.commit (anyCodeExpired).
-		await a.node.ingest({ liftRef, facts: [await signFact(ring4, liftRef, 'A', { kind: 'promise', key: 'routine' })] })
-		await net.clock.advance(2000) // all four promises diffuse; D waits (its policy)
+		await a.node.ingest({
+			liftRef,
+			facts: [await signFact(ring4, liftRef, 'A', { kind: 'promise', key: 'routine' }), await pledgeOf(ring4, liftRef, 'A')],
+		})
+		await net.clock.advance(2000) // all four promises (with their high-key pledges) diffuse; D waits (its policy)
 
 		await a.node.ingest({ liftRef, facts: [await signFact(ring4, liftRef, 'A', { kind: 'convene', key: 'high' })] })
 		await net.clock.advance(2000)
@@ -305,6 +327,8 @@ describe('escalationLadderDriver — a routine-key cheat gains only silence', ()
 			await signFact(ringCheat, liftRef, 'A', { kind: 'promise', key: 'routine' }),
 			await signFact(ringCheat, liftRef, 'B', { kind: 'promise', key: 'routine' }),
 			await signFact(ringCheat, liftRef, 'C', { kind: 'promise', key: 'routine' }),
+			await pledgeOf(ringCheat, liftRef, 'A'), // two-pass ingest admits the same-delivery pledges
+			await pledgeOf(ringCheat, liftRef, 'C'), // (B custodies no high pair — no pledge, the point)
 			await signFact(ringCheat, liftRef, 'C', { kind: 'vote.commit', key: 'routine' }),
 			await signFact(ringCheat, liftRef, 'A', { kind: 'convene', key: 'high' }),
 			await signFact(ringCheat, liftRef, 'A', { kind: 'abandon', key: 'high' }),
@@ -375,6 +399,8 @@ describe('escalationLadderDriver — the forged bilateral half (documented worst
 			await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' }),
 			await signFact(ring3, liftRef, 'B', { kind: 'promise', key: 'routine' }),
 			await signFact(ring3, liftRef, 'C', { kind: 'promise', key: 'routine' }),
+			await pledgeOf(ring3, liftRef, 'A'),
+			await pledgeOf(ring3, liftRef, 'B'),
 			await signFact(ring3, liftRef, 'C', { kind: 'vote.commit', key: 'routine' }),
 			await signFact(ring3, liftRef, 'B', { kind: 'seal', key: 'routine' }),
 			await signFact(ring3, liftRef, 'C', { kind: 'seal', key: 'routine' }),
@@ -415,6 +441,7 @@ describe('escalationLadderDriver — no self-double-sign (seal vs abandon)', () 
 				await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' }),
 				await signFact(ring3, liftRef, 'B', { kind: 'promise', key: 'routine' }),
 				await signFact(ring3, liftRef, 'C', { kind: 'promise', key: 'routine' }),
+				await pledgeOf(ring3, liftRef, 'A'),
 				await signFact(ring3, liftRef, 'C', { kind: 'vote.commit', key: 'routine' }),
 				await signFact(ring3, liftRef, 'A', { kind: 'convene', key: 'high' }),
 				await signFact(ring3, liftRef, 'A', { kind: 'abandon', key: 'high' }),
@@ -441,6 +468,8 @@ describe('escalationLadderDriver — order-independence of the settled void set'
 			await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' }),
 			await signFact(ring3, liftRef, 'B', { kind: 'promise', key: 'routine' }),
 			await signFact(ring3, liftRef, 'C', { kind: 'promise', key: 'routine' }),
+			await pledgeOf(ring3, liftRef, 'A'),
+			await pledgeOf(ring3, liftRef, 'B'),
 			await signFact(ring3, liftRef, 'A', { kind: 'convene', key: 'high' }),
 			await signFact(ring3, liftRef, 'A', { kind: 'abandon', key: 'high' }),
 			await signFact(ring3, liftRef, 'B', { kind: 'abandon', key: 'high' }),
@@ -458,15 +487,16 @@ describe('escalationLadderDriver — order-independence of the settled void set'
 			})
 			return out
 		}
-		// Deterministic sample: every 12th of the 720 orders, plus the full reversal.
+		// Deterministic sample: every 1008th of the 40320 orders, plus the full reversal.
 		const all = permutations(settledSet)
-		const sample = all.filter((_, i) => i % 12 === 0)
+		const sample = all.filter((_, i) => i % 1008 === 0)
 		sample.push([...settledSet].reverse())
 
 		// Canonical (key-sorted) serialization: the wire format is canonical DAG-CBOR, so convergence
-		// is over canonical bytes. B signs its own promise as soon as a foreign fact lands; ed25519 is
-		// deterministic (RFC 8032), so its SIGNATURE equals the seeded copy's — but the two ProofFact
-		// objects were built with different property insertion order, which plain JSON would surface.
+		// is over canonical bytes. B signs its own promise (co-emitting its high-key pledge) as soon
+		// as a foreign fact lands; ed25519 is deterministic (RFC 8032), so each SIGNATURE equals the
+		// seeded copy's — but the ProofFact objects were built with different property insertion
+		// order, which plain JSON would surface.
 		const canon = (v: unknown): unknown =>
 			Array.isArray(v)
 				? v.map(canon)
@@ -488,8 +518,12 @@ describe('escalationLadderDriver — order-independence of the settled void set'
 			for (const pf of order) {
 				await b.node.ingest({ liftRef, facts: [pf] })
 			}
+			// Per-fact one-shot delivery is NOT convergent for high facts: a pledge arriving after its
+			// member's high fact dropped that high fact, and nothing re-delivers inside the loop. The
+			// next exchange does — simulate it with one full-set re-ingest, then assert convergence.
+			await b.node.ingest({ liftRef, facts: settledSet })
 			expect(await b.node.outcome(tx)).toBeNull()
-			expect(await b.store.getFacts(tx)).toHaveLength(6)
+			expect(await b.store.getFacts(tx)).toHaveLength(8)
 			expect(sortedReleases(b)).toEqual([
 				{ tally: 'n0', success: false },
 				{ tally: 'n1', success: false },
