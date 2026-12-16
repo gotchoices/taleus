@@ -443,6 +443,10 @@ export class SettlementNode<TTerms, TPayload> {
 	 * skipped by the originator.
 	 */
 	async start(args: StartArgs<TTerms, TPayload>): Promise<LiftRef> {
+		// NOTE: unlike the legacy `TrxParticipant.proceed`, which clamps the minted code to a per-node
+		// `maxTtlMs`, `start` mints at exactly `ttlMs` (the settlement-node config has no such ceiling). Fine
+		// for an originator minting its own code; if an always-on node ever needs a cap on what it will begin,
+		// add a `maxTtlMs` to the config and clamp here (`Math.min(ttlMs, maxTtlMs)`).
 		const ttlMs = args.ttlMs ?? args.query.ttlMs ?? DEFAULT_START_TTL_MS
 		const transactionCode = generate(ttlMs, { now: this.clock.now() })
 		const payload = args.payload ?? this.payload
@@ -465,6 +469,17 @@ export class SettlementNode<TTerms, TPayload> {
 		if (self === undefined) {
 			throw new Error('start: this node is not a member of the lift it is starting')
 		}
+		// NOTE: `self` is assumed to be the route origin / payer (mintRecord puts the origin first, so the
+		// originator is always the payer). `start` does not assert `self.key === payer`; a non-origin node
+		// calling `start` is a caller misuse that would seed a non-payer's promise. Add the assertion here if
+		// a defensive guard against that misuse is ever wanted.
+		// NOTE: this promise is signed directly and seeded through `ingest`, so it does NOT pass through
+		// `consensusGatePasses` — `acceptsProposal`/`shouldPromise`/`resource.promise` (the credit hold) never
+		// run for the originator's own promise (the driver re-proposing it on advance is skipped as already
+		// held). Legacy `proceed` ran the hold via `update`. Whether the originator's hold is the host's job
+		// (it decided to call `start`) or TallyNet's is an open settlement-design decision — see the
+		// `tallynet-settlement-originator-hold` ticket; the harness `resource.promise` is a no-op, so no
+		// current test observes the difference.
 		const promiseFact: SignedFact = { kind: 'promise', signer: self.key, key: 'routine' }
 		const pf = await this.signer.sign(liftRef, promiseFact, 'routine')
 		if (!pf) {
