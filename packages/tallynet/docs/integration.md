@@ -299,8 +299,10 @@ preimages. TallyNet defines the shapes only — it builds no transport here.
 ### The three read-outs, and the re-check + alarm duty
 
 TallyNet ships three pure, never-throwing read-outs over this data model (`src/ruleset/chit-proof.ts`,
-re-exported from the package root). The engine and the schema **re-check every incoming chit with them** and
-raise an alarm + dispute-file entry on an `ok: false` verdict; neither read-out moves a tally value.
+re-exported from the package root). Each reader's engine **re-checks every incoming chit with them** and
+raises an alarm + dispute-file entry on an `ok: false` verdict; the tally schema re-checks only the
+**authentic** gate (`chitProofAuthentic`) at chit-append time — it stays free of the rule language
+(`docs/lift-rules.md` § Validity). Neither read-out moves a tally value.
 
 - **`chitProofAuthentic(verifier, liftRef, bundle, resolveKey)`** — the authentic gate. For the chit and
   each proof fact it selects the preimage by `consensusFace(kind)` (a consensus face → `recordDigest`, else
@@ -324,9 +326,9 @@ this generic check and the engine's knowledge of the lift:
 
 - **routine** facts resolve to the member's node (topology) key — the key at that member's topology
   `address`.
-- **high** facts resolve to the key the signer's **promise named**. A promise carrying a high key is **not
-  yet in the promise (`P`) face** and is the engine's to build (do not change the promise shape to add it).
-  Until a high key is resolvable, a high-keyed chit reads `high-key-unresolved` — never a guess.
+- **high** facts resolve to the key the signer's **promise named**. The promise→high-key binding is **not
+  yet built in TallyNet** — a separate ticket will build it. Until then, a high-keyed chit reads
+  `high-key-unresolved` — never a guess.
 
 Returning `undefined` is a clean "no such key": the fact is not authentic, attributed to its signer.
 (The `SettlementNode` builds its own `resolveKey` from topology + the `resolveHighKey` port, § 3; the
@@ -334,13 +336,14 @@ schema-side check supplies the same resolution from stored columns.)
 
 ### What the schema transcribes
 
-The tally-strand schema (`packages/taleus-core/schema/`) re-checks both gates at chit-append time so a partner
-**cannot append a chit the engine would reject**:
-
-- the **authentic** check — the two preimage families above, rebuilt from the chit
-  row's columns with the platform's generic `digest(...)`/`verify(...)`;
-- the **sufficiency** subset — the licence `by` + key class + `requires` operator subset
-  (`docs/rule-language.md` § 8), evaluated over the chit's carried proof.
+The tally-strand schema (`packages/taleus-core/schema/`) re-checks the **authentic** gate at chit-append
+time — the two preimage families above, rebuilt from the chit row's columns with the platform's generic
+`digest(...)`/`verify(...)` — so a partner cannot append a chit whose signatures are forged or lifted from
+another lift. The **sufficiency** gate (does the carried proof satisfy the chit's licence `requires`?) is
+the evaluator's, never the schema's: it runs in the writer's engine before the chit is written, in each
+reader's engine as the chit arrives, and in any observer re-checking from the stored rows
+(`docs/lift-rules.md` § Validity) — the schema carries nothing app-specific and stays free of the rule
+language.
 
 ## § 6 Status, events and actions
 
@@ -421,25 +424,32 @@ the `taleus-model` surface on top of all of it are built from the status API (§
 
 - **High-key custody → the high-key resolver.** *What:* resolve a lift member's HIGH key — the key that
   member's promise named — so a high-keyed fact (the ladder's `convene`/`abandon`, any `key: 'high'`
-  licence) verifies. The promise→high-key binding itself is the engine's to build (the promise carrying
-  a high key is not yet in the `P` face; do not change the promise shape). *Why:* until the binding
-  resolves, every high-keyed fact reads `high-key-unresolved` — dropped and traced, never stored — so
-  no human escalation rung can ever fire. *API:* `SettlementNodeConfig.resolveHighKey(member) → key |
+  licence) verifies. The promise→high-key binding is **not yet built in TallyNet**; a separate ticket
+  will build it (the language already requires a participant's `promise` to name its high key whenever a
+  licence uses `key: high` — `rule-language.md` well-formedness rule 16). *Why:* until the binding is
+  built, every high-keyed fact reads `high-key-unresolved` — dropped and traced, never stored — so no
+  human escalation rung can ever fire. *API:* `SettlementNodeConfig.resolveHighKey(member) → key |
   undefined` (`src/settlement/node.ts`); the node builds from it the `resolveKey(member, keyClass)`
   callback it hands `chitProofAuthentic` (routine facts resolve to the member's topology key without
   engine help). *Test:* a high-keyed `convene`/`abandon` that was `high-key-unresolved` verifies and
   merges once `resolveHighKey` returns the promise-named key; a wrong key stays rejected, attributed to
   its signer.
 
-- **Schema settlement through the evaluator.** *What:* the tally schema settles a lift on the rule-set
-  evaluator's read-outs — `liftOutcome(ctx)` for the lift outcome, `tallyValue(ctx, tally)` for the
-  per-tally effect — re-checking each stored chit with `chitProofAuthentic`/`chitProofSufficient`,
-  instead of recomputing a voter majority. *Why:* the recomputed majority (`LiftFinalize`/`LiftVoid` in
+- **Settlement runs through the evaluator, in the engine — never the schema.** *What:* the writer's
+  engine settles a lift on the rule-set evaluator's read-outs — `liftOutcome(ctx)` for the lift outcome,
+  `tallyValue(ctx, tally)` for the per-tally effect — and writes each chit only once its own proof passes
+  `chitProofSufficient`. Each reader's engine re-checks `chitProofAuthentic`/`chitProofSufficient` as the
+  chit arrives and raises an alarm on an `ok: false` verdict; the tally schema transcribes only the
+  **authentic** gate at chit-append time (§ 5) and never recomputes a voter majority or evaluates the
+  rule-set language. *Why:* the old recomputed majority (`LiftFinalize`/`LiftVoid` in
   `packages/taleus-core/schema/draft1.qsql`, mirrored by `taleus-core`'s `verifyVoterMajority`) is the
   legacy settlement model: it hard-codes one rule set, where the drivers make the decision pluggable
-  per lift. *API:* `liftOutcome`/`tallyValue` (`src/ruleset/evaluator.ts`), the two chit gates above,
-  and the preimage transcriptions in § 5. *Test:* the `LiftFinalize`/`LiftVoid` paths
-  gated on the evaluator's outcome for each driver rule set, plus the existing digest-parity gates
+  per lift, and a database function can never run the open rule-set evaluator (`docs/lift-rules.md` §
+  Validity). *API:* `liftOutcome`/`tallyValue` (`src/ruleset/evaluator.ts`), the two chit gates above,
+  and the preimage transcriptions in § 5. *Test:* the writer never signs a chit whose own
+  `chitProofSufficient` check fails; the legacy `LiftFinalize`/`LiftVoid` paths are gated on the
+  evaluator's outcome for each driver rule set during the migration off them, plus the existing
+  digest-parity gates
   (record and chit) staying byte-identical across the migration — a consensus-face fact signs the same
   `recordDigest` preimage the legacy signatures did, so an in-flight lift stays verifiable across the
   cutover. The settlement-node proof that each driver rule set reaches a real commit end to end — with

@@ -289,7 +289,7 @@ A licence says who may sign a fact, with which key, and when. `licences` maps a 
 | `by` | expression → role/member | Who may sign: one signature per member of the role (`payee`, `participant`, `receiver(e)`, `partners(e)`, …). |
 | `key` | `routine` \| `high` | `routine` (default: the node's everyday signing key) or `high` (a key the person keeps apart from the always-on node). The default is omitted at canonicalisation. |
 | `human` | bool | `true` if the step is a person's choice: the engine never signs it on its own; an app offers it to the person. Default `false`, omitted at canonicalisation. |
-| `requires` | expression → bool | Checked by **every** validator (including the tally schema): signed facts present in the set. |
+| `requires` | expression → bool | Checked by every validator — the writer's engine before it signs, each reader's engine as the chit arrives, any observer from the stored rows — against signed facts present in the set. The tally schema checks only the proof's signatures (the authentic layer, § 8); it never evaluates `requires`. |
 | `expects` | expression → bool | Checked **only by the signer** before it signs, on its own knowledge: its clock (`after(t)`, `before(t)`), the absence of something, its own risk, its own tally state (`my give …`). Validators **never** evaluate these; with no master clock they could not. |
 
 **Checking a high key.** When any licence says `key: high`, every participant's `promise` names its high public
@@ -653,63 +653,61 @@ same bytes and therefore the same CID.
 
 ---
 
-## 8. Porting the validity check into the tally schema
+## 8. The schema's authentic-layer check, and why sufficiency stays in the evaluator
 
-Specification notes for `feat-tallynet-rule-set-proposal-acceptance`: what the Quereus tally schema
-(`packages/taleus-core/schema/`) must reimplement so that a partner **cannot append a chit the evaluator
-rejects** (§ 5 Licence validity — "carrying the proof is enforced" is enforced *here*, at chit-append time).
+The Quereus tally schema (`packages/taleus-core/schema/`) checks exactly one thing about a chit at
+append time: is it **authentically** signed (§ *The authentic layer* below)? It never implements licence
+matching, never evaluates a licence's `requires`, and never runs any other part of the rule-set language.
+**Sufficiency** — does the chit's carried proof satisfy its licence's `requires`? — is the rule-set
+**evaluator**'s job (`src/ruleset/evaluator.ts`): it runs in the writer's engine before the chit is
+written, in each reader's engine as the chit arrives, and in any observer re-checking from the stored
+rows (§ Validity in `lift-rules.md`). It is deliberately not a database function — the storage platform
+carries nothing app-specific, so a strand's checks are only those its generic functions (`digest`,
+`verify`) can express.
 
-**Scope: the validity subset only.** The schema checks one thing: is this signed fact validly signed? That is
-licence matching (`by` + key class) plus the licence's `requires` condition. It never evaluates:
+That split was not arbitrary: ticket `feat-tallynet-rule-set-proposal-acceptance` asked whether
+sufficiency could be ported into a Quereus `CHECK` the same way the authentic layer is, and found real
+limits. They are recorded below because they explain why sufficiency lives in the evaluator rather than
+the schema, and because the **counting core** they did prove out is exactly what the legacy
+voter-majority schema gate (below) already uses.
 
-- `expects` — honesty expectations are never validator-checked (§ 3 Licence fields);
-- clocks / time terms — validity must be re-derivable forever from the record alone, so no licence `requires`
-  in the catalog reads a clock (deadlines live in `expects` and in deciders evaluated at lift time);
-- absence — "no X signed" is never a validity condition (no negation over others' facts).
-
-**Operator subset.** Across the whole catalog (`src/ruleset/catalog.ts`), licence `by`/`requires` expressions
-use only these operators:
+**What a schema-side sufficiency check would have had to cover.** Across the whole catalog
+(`src/ruleset/catalog.ts`), licence `by`/`requires` expressions use only these operators:
 
 `and or not > >= = + - position holds present double decided state all any count countx card ceil / exists
 seat anchor by giver receiver partners give receive prev next slot arc set`
 
 plus fact-kind symbols (`promise`, `vote.commit`, `release`, …) and the **opaque** `pivotal` (A3's
-recovery-equivalent submajority) — opaque means the evaluator returns `none` for it and it never authorises;
-the schema may treat it the same way. Everything else in the language (`param` beyond resolved values, clock
-terms, `complete`/`chain` in deciders) is outside the validity subset.
-
-**Inputs.** Everything the check reads is already in the record or carried by the chit:
-
-- the rule set itself (by CID, resolved parameters inlined);
-- the lift context: route (ordered tally refs with giver/receiver/position), participants, member-set
-  parameter values;
-- the fact set: the chit's carried proof — the signed facts the signer presents as satisfying `requires`
-  (§ 5: a fact carries its proof; the validator evaluates `requires` over exactly that presented set plus the
-  record's own facts).
-
-No clock, no node-local state, no network reads: the check is a pure function, replayable by any auditor.
+recovery-equivalent submajority) — opaque means the evaluator returns `none` for it and it never
+authorises. Never `expects` (never validator-checked, § 3 Licence fields), clocks / time terms (validity
+must be re-derivable forever from the record alone, so no licence `requires` in the catalog reads a clock
+— deadlines live in `expects` and in deciders evaluated at lift time), or absence (no negation over
+others' facts, "no X signed" is never a validity condition).
 
 **Exact arithmetic must match bit-for-bit.** Need thresholds use exact rationals (`ceil(card(voter) / 2)`),
-and a schema that rounds differently from the evaluator forks validity. `src/ruleset/rational.ts` is the
-shared module — the schema side must reproduce its semantics exactly (integer-pair rationals, exact `ceil`,
-division by zero is no-value), not approximate them in floating point.
+so any second implementation of this arithmetic would have to reproduce `src/ruleset/rational.ts`'s
+semantics exactly (integer-pair rationals, exact `ceil`, division by zero is no-value) or fork validity
+by rounding differently from the evaluator. The evaluator is the only implementation of it; there is no
+schema-side arithmetic that needs to stay in step with it.
 
-**Quereus feasibility (settled by spikes).** Ticket 9.15's spike proved a Quereus CHECK can recompute a voter
-majority with `set_verify` once the digest is a plugin-framed digest + `set_commit` (not DAG-CBOR); and
-`draft1.qsql` already settles lifts on a recomputed voter majority (`json_each` + `verify` + `set_verify`,
-ticket 9.1521) rather than a referee signature. So the counting core (`all`/`any`/`count`/`card` over signer
-sets) has a proven SQL expression. That recomputed voter majority is the **legacy settlement model** — it
-hard-codes one rule set, where settlement now runs through the rule-set-driven evaluator (fact-driven
-settlement node + CID-selected driver); migrating the schema gate onto the evaluator's read-outs is
-engine work, written up in [docs/integration.md](integration.md) § What the engine must build.
+**What the Quereus feasibility spikes actually proved.** Ticket 9.15's spike proved a Quereus CHECK can
+recompute a voter majority with `set_verify` once the digest is a plugin-framed digest + `set_commit`
+(not DAG-CBOR); `draft1.qsql` used this to settle lifts on a recomputed voter majority (`json_each` +
+`verify` + `set_verify`, ticket 9.1521) rather than a referee signature. So the **counting core**
+(`all`/`any`/`count`/`card` over signer sets) has a proven SQL expression — but that recomputed majority
+is the **legacy settlement model**: it hard-codes one rule set, where settlement now runs through the
+rule-set-driven evaluator (fact-driven settlement node + CID-selected driver). Migrating the schema gate
+off that legacy majority recompute, back onto authentic-only, is engine work, written up in
+[docs/integration.md](integration.md) § What the engine must build.
 
-**Known risks — flagged, not solved here:**
+**Why full sufficiency stayed out of the schema regardless of that counting-core result:**
 
-- **`exists`** (bounded quantifier with a binding variable, A3's reverse licence) has no obvious SQL CHECK
-  shape; correlated-subquery encodings exist but none is spiked.
-- **`complete(chain)`** (A10) walks a linked structure to confirm a full chain — recursive in shape, and SQL
-  CHECK constraints do not recurse. If sequential-signing designs are to be schema-enforced, this needs its
-  own spike.
+- **`exists`** (bounded quantifier with a binding variable, A3's reverse licence) has no obvious SQL
+  CHECK shape; correlated-subquery encodings exist but none is spiked. The evaluator implements it
+  directly (`src/ruleset/evaluator.ts`).
+- **`complete(chain)`** (A10) walks a linked structure to confirm a full chain — recursive in shape, and
+  SQL CHECK constraints do not recurse. The evaluator implements it directly over the in-memory fact set,
+  where recursion is ordinary code.
 
 ### The authentic layer: the signed-fact preimage
 

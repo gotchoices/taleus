@@ -3,9 +3,10 @@
  * (`model.ts` {@link RuleSet}) plus the signed facts a node holds and answers the questions every
  * rule set answers the same way: the lift's outcome ({@link liftOutcome}), each tally's value
  * ({@link tallyValue}), whether a signed fact was validly signed ({@link licenceValid}), and whether
- * the set holds a contradiction ({@link alarms}). The same code serves the lift engine, the tally
- * schema's checks and the app — a new settlement design is a new rule-set document, not an engine
- * change (`docs/lift-rules.md` § Validity, § Guarantees; `docs/rule-language.md` § 5).
+ * the set holds a contradiction ({@link alarms}). The same code serves the writer's lift engine, every
+ * reader's lift engine, and any observer — never the tally schema, which checks only authenticity
+ * (signatures), not the rule-set language. A new settlement design is a new rule-set document, not an
+ * engine change (`docs/lift-rules.md` § Validity, § Guarantees; `docs/rule-language.md` § 5).
  *
  * Design rules this module lives by:
  *

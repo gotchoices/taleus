@@ -153,9 +153,9 @@ async function checkProofFact(
  *
  * **`resolveKey` is the clean seam between this generic check and the engine.** It maps a member + key
  * class to the base64url public key the signature must verify against. For a routine fact that is the
- * member's node (topology) key; for a **high** fact it must be the key the signer's *promise named* — a
- * promise carrying a high key is not yet in the promise (`P`) face and is the engine's to build
- * (`docs/integration.md` § What the engine must build). Tests pass high keys directly; this read-out does
+ * member's node (topology) key; for a **high** fact it must be the key the signer's *promise named* — the
+ * promise→high-key binding is not yet built in TallyNet (a separate ticket will build it; see
+ * `docs/integration.md` § What the engine must build). Tests pass high keys directly; this read-out does
  * not invent the promise→high binding, so a high signer with no resolvable high key is `high-key-unresolved`,
  * never a guess.
  */
