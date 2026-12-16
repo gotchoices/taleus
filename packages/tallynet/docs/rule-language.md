@@ -736,7 +736,7 @@ authentic gate on either side of the database.
 | `refuse` | `NP` | `recordDigest(NP, record)` |
 | `vote.commit` | `C` | `recordDigest(C, record)` |
 | `vote.void` | `NC` | `recordDigest(NC, record)` |
-| every other kind (`release`, `reverse`, `reassert`, `abandon`, `convene`, `seal`, `link`, `secede`, `receipt`, …) | — (none) | `chitFactDigest(liftRef, fact)` |
+| every other kind (`release`, `reverse`, `reassert`, `abandon`, `convene`, `seal`, `link`, `secede`, `receipt`, `high-key`, …) | — (none) | `chitFactDigest(liftRef, fact)` |
 
 A fact with a consensus face reuses `recordDigest` — the **12-field record preimage the lift's voters already
 sign** (§ 7 Settled encodings; `src/consensus/digest.ts`), so a chit that cites "the payee double-signed the
@@ -750,7 +750,7 @@ Quereus CHECK rebuilds it from columns. The fields, in order:
 
 ```
 [ CHIT_FACT_DOMAIN, transactionCode, sessionCode, ruleSet, valuesRoot(ruleSetValues),
-  kind, keyClass, tally, slotField, extends, arcRoot ]
+  kind, keyClass, tally, slotField, extends, arcRoot, highKey ]
 ```
 
 - `CHIT_FACT_DOMAIN` — the version/domain tag `'taleus/lift-chit-fact/v1'` (bump to re-key every chit-fact
@@ -771,6 +771,9 @@ Quereus CHECK rebuilds it from columns. The fields, in order:
 - `arcRoot` — the `secede(arc)` binding: an **order-preserving**, length-framed `digest` of the arc members
   (NOT a sorting `set_commit` like `votersRoot` — an arc is a route-ordered member list, so `[a,b,c]` and
   `[c,b,a]` must differ); `''` when the fact has no arc.
+- `highKey` — the named high **public** key (base64url) a `high-key` carrier fact pledges, bound so the
+  pledge is signed and cannot be swapped after signing; `''` on every other kind (which carry no `highKey`).
+  The 12th and last field.
 
 **Every field is TEXT affinity except `slotField`, which is INTEGER.** That one distinction is the whole
 reason a chit-row CHECK is a faithful *transcription* of this list rather than a fresh design: the schema

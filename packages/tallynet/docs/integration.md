@@ -300,7 +300,7 @@ literally the voter's own `P`/`NP`/`C`/`NC` signature, byte-identical. Every oth
 
 ```
 [ CHIT_FACT_DOMAIN, transactionCode, sessionCode, ruleSet, valuesRoot(ruleSetValues),
-  kind, keyClass, tally, slotField, extends, arcRoot ]
+  kind, keyClass, tally, slotField, extends, arcRoot, highKey ]
 ```
 
 - `CHIT_FACT_DOMAIN` — the literal `'taleus/lift-chit-fact/v1'` (the schema bumps the same literal to re-key).
@@ -327,6 +327,10 @@ literally the voter's own `P`/`NP`/`C`/`NC` signature, byte-identical. Every oth
     call with the right arity *dynamically* in test SQL. If a future schema must re-derive `arcRoot` from
     stored arc members *inside* a CHECK, the crypto plugin has no order-preserving aggregate for it yet —
     that is new plugin work, not a transcription.
+- `highKey` — the named high **public** key (base64url) a `high-key` carrier fact pledges, bound so the pledge
+  is signed and cannot be swapped after signing; `''` (empty string, TEXT) on every other fact kind (which
+  carry no `highKey`). The 12th and last field. A schema that reads a chit row's `highKey` binds it as a
+  disclosed TEXT column (Approach A, like the record's roots); no CHECK recomputes it, so no plugin work.
 
 The signer is NOT in the preimage: `verify()` uses the signer's key, and the engine checks the signing key
 against the claimed signer separately (see the read-outs below).
