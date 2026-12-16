@@ -82,6 +82,15 @@ export interface StartArgs<TTerms, TPayload> {
 	ttlMs?: number
 }
 
+/** What happened when the originator tried to withdraw a lift it started (`SettlementNode.abort`). */
+export type AbortResult =
+	| 'aborted' // we signed an effective withdrawal vote; the lift is heading to void
+	| 'no-withdrawal' // the rule set gives the originator no autonomous way to withdraw after promising
+	| 'already-decided' // the lift outcome is already settled (commit or void) — too late to abort
+	| 'already-aborted' // we already signed our withdrawal vote (idempotent no-op)
+	| 'not-originator' // we are not the payer/originator of this lift (or relay-only)
+	| 'unknown' // we never saw this transaction
+
 /** Transport port: send `delivery` to member `to` — the FactDelivery analogue of `UpdatePeerFunc`. */
 export type UpdateFactsFunc = (delivery: FactDelivery, to: Address) => Promise<void>
 
@@ -487,6 +496,76 @@ export class SettlementNode<TTerms, TPayload> {
 		}
 		await this.ingest({ liftRef, facts: [pf] })
 		return liftRef
+	}
+
+	/* ── abort: withdraw a lift we started ────────────────────────────────────────────────── */
+
+	/**
+	 * Originator action: withdraw a lift WE started, where the rule set licenses it. **Never throws.**
+	 *
+	 * **The rule chosen.** Unlike the legacy `TrxParticipant.abort` — which withdraws by signing `NP`
+	 * (refuse) while the originator has *not yet promised* — the settlement originator has already signed
+	 * its `promise` at {@link SettlementNode.start}, so a later `NP` (refuse, the opposite face of the same
+	 * record digest preimage) would equivocate. The withdrawal must therefore come through the rule set's
+	 * own machinery: the payer signs a `vote.void` fact. That vote is only *effective* where the rule set
+	 * makes the payer a void decider. Across the three shortlisted driver-backed rule sets (payee-decides,
+	 * escalation-ladder, repairable-release) every void condition is `any(vote.void, payee)`, so the payer's
+	 * `vote.void` decides **only on a circular / self-pay lift** (payer === payee, the originator being the
+	 * sole voter). On a linear payment-out lift (payer !== payee) the payer is not the void decider: its
+	 * `vote.void` would be an authentic-but-inert fact, so `abort` refuses rather than pollute the set.
+	 *
+	 * **The effectiveness gate is the evaluator, not `payer === payee`.** We do not hard-code "self-pay"
+	 * (that would bake payee-decides semantics into the node). Instead we form the payer's `vote.void`,
+	 * build a throwaway hypothetical context equal to the current one but with that fact added, and read
+	 * {@link liftOutcome} on it: if adding our vote would void the lift, the payer is an effective void
+	 * decider and we proceed; otherwise we return `'no-withdrawal'` and sign nothing. This generalises past
+	 * the three shortlisted sets — a rule set with a different withdrawal vocabulary would express
+	 * withdrawal through its own driver (a future extension, not this method).
+	 *
+	 * **Honest limitation.** For a linear payment-out lift under the three shortlisted rule sets there is
+	 * **no** autonomous originator withdrawal after promising — by design (the payee is the decider; the
+	 * originator's recourse is the rule set's deadline void, human rungs, or waiting). `'no-withdrawal'` is
+	 * the correct, faithful answer there, not a gap.
+	 *
+	 * Idempotent and convergent: a second `abort` after an effective one returns `'already-aborted'` and
+	 * signs nothing (the originator never carries two signatures for one fact identity), and `abort` on a
+	 * lift already decided returns `'already-decided'`.
+	 */
+	async abort(transactionCode: string): Promise<AbortResult> {
+		const liftRef = await this.store.getLiftRef(transactionCode)
+		if (!liftRef) {
+			return 'unknown'
+		}
+		const ctx = await this.liftContext(transactionCode)
+		if (!ctx) {
+			return 'unknown'
+		}
+		const self = await this.selfIn(liftRef)
+		if (self === undefined || self.key !== ctx.payer) {
+			return 'not-originator'
+		}
+		if (liftOutcome(ctx) !== null) {
+			return 'already-decided'
+		}
+		const voteVoid: SignedFact = { kind: 'vote.void', signer: ctx.payer, key: 'routine' }
+		const voteVoidId = `${factId(voteVoid)}|${voteVoid.key}`
+		if (ctx.facts.some((f) => `${factId(f)}|${f.key}` === voteVoidId)) {
+			return 'already-aborted' // our withdrawal vote is already in the set — idempotent no-op
+		}
+		// Effectiveness: would adding OUR vote.void actually void the lift under THIS rule set? Read a
+		// throwaway hypothetical ctx (no store write), so this pure read can never race the merge below.
+		const hypothetical: LiftContext = { ...ctx, facts: mergeFacts([...ctx.facts, voteVoid], []) }
+		if (liftOutcome(hypothetical) !== 'void') {
+			return 'no-withdrawal' // the payer is not an effective void decider (e.g. a linear lift under A/B/C)
+		}
+		const pf = await this.signer.sign(liftRef, voteVoid, 'routine')
+		if (!pf) {
+			return 'no-withdrawal' // no routine key to sign the withdrawal — nothing stored
+		}
+		// Merge through the normal path: ingest merges, pushes, advances, and lets the void outcome drive
+		// the per-tally releases (each of the originator's tallies releases as a failure).
+		await this.ingest({ liftRef, facts: [pf] })
+		return 'aborted'
 	}
 
 	/* ── pull (record availability for facts) ───────────────────────────────────────────── */

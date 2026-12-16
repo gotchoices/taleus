@@ -101,6 +101,32 @@ is **discover → choose plan → `start`**, the settlement counterpart of the l
 Every refusal (no driver for the rule set, an unresolvable rule-set document, a route-illegal value set,
 this node not being a member, or no routine signing key) throws **before anything is stored or signed**.
 
+**Withdrawing a started lift — `SettlementNode.abort(transactionCode)`.** The originator can withdraw a
+lift it started *only where the rule set licenses it*, through the rule set's own machinery — **not** by
+refusing. The originator already signed its `promise` at `start`, so a later `refuse` (the opposite face
+of the same signature) would equivocate; `abort` instead signs the payer's `vote.void`, and only when that
+vote would actually take effect. `abort` never throws and returns one `AbortResult`:
+
+| result | meaning |
+|---|---|
+| `aborted` | we signed an effective withdrawal vote; the lift is heading to void (its tallies release as failures) |
+| `no-withdrawal` | the rule set gives the originator no autonomous way to withdraw after promising |
+| `already-decided` | the outcome is already settled (commit or void) — too late |
+| `already-aborted` | our withdrawal vote is already in the set (idempotent no-op) |
+| `not-originator` | we are not the payer of this lift (or relay-only) |
+| `unknown` | we never saw this transaction |
+
+Whether a withdrawal is *effective* is decided by the evaluator, not by a hard-coded rule: `abort` reads
+`liftOutcome` over a throwaway context with the payer's `vote.void` added and proceeds only if that would
+void the lift. Under the three shortlisted rule sets (payee-decides, escalation-ladder,
+repairable-release) every void condition is `any(vote.void, payee)`, so the payer's `vote.void` decides
+**only on a circular / self-pay lift** (payer === payee, the originator being the sole voter). **On a
+linear payment-out lift (payer !== payee) there is no unilateral originator cancel after promising** — by
+design, the payee is the decider and `abort` returns `no-withdrawal`; the originator's recourse is the
+rule set's deadline void, a human rung, or waiting. The engine must not expect a unilateral cancel the
+rule sets do not grant. A rule set with a different withdrawal vocabulary would express withdrawal through
+its own driver — a future extension, not this method.
+
 The engine reads a lift's shape off `liftContext` (§ 6), not off any new TallyNet surface: a lift is
 **linear** ⟺ `ctx.payer !== ctx.payee` (circular when they are equal), and a tally's partner is the
 **payer** ⟺ that tally's `TallyRef.giver === ctx.payer`. The engine/tally-level rule that a linear lift's
@@ -546,6 +572,20 @@ the `taleus-model` surface on top of all of it are built from the status API (§
   `SettlementNode.start` — it derives the `ConstraintRoute` from the minted topology (`routeLength` = link
   count, `roleSizes.participant` = the participant count) and refuses before signing the originator's
   promise, so a deferred route constraint can never be skipped by the originator.
+
+- **Originator withdrawal is `abort`, not a cancel button.** *What:* the engine's "cancel a lift I
+  started" affordance maps to `SettlementNode.abort(transactionCode)` (§ 2), which is effective only where
+  the rule set makes the originator a void decider. *Why:* the originator promised at `start`, so a
+  settlement-path withdrawal cannot be a `refuse` (equivocation) — it is a rule-set-term `vote.void`, and
+  under the three shortlisted rule sets it takes effect only on a circular / self-pay lift. The engine's UI
+  must render the `no-withdrawal` outcome honestly on a linear lift (no unilateral cancel after promising;
+  offer the deadline void / human rung / wait instead) rather than promise a cancel that never lands.
+  *API:* `SettlementNode.abort` → `AbortResult` (`src/settlement/node.ts`); the linear/circular shape it
+  branches on is read off `liftContext` exactly as above (`ctx.payer === ctx.payee`). *Test:* the abort
+  cases in `src/settlement/settlement.e2e.test.ts` (abort voids a circular lift and releases its tallies as
+  failures; abort refuses a linear lift with nothing stored) and the `abort(...)` guards in
+  `src/settlement/node.test.ts` (unknown / not-originator / already-decided / already-aborted / no-key →
+  no-withdrawal).
 
 ## § 8 Testing against TallyNet
 

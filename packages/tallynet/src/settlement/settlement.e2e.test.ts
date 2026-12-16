@@ -362,6 +362,96 @@ describe('SettlementNode e2e — circular lift (each member on two tallies)', ()
 	})
 })
 
+/* ── abort: the originator withdraws a lift it started ────────────────────────────────────── */
+
+// The circular fixture the abort cases share: A ──n0──▶ B ──n1──▶ C ──n2──▶ A, payer = payee = A
+// (A carries the voter role, so its vote.void IS the payee's — the member-role dependence abort rides).
+const abortRingC = keyring([{ id: 'A', high: true }, { id: 'B' }, { id: 'C' }])
+const abortCircMembers: MemberSpec[] = [{ id: 'A', types: ['P', 'V'] }, { id: 'B' }, { id: 'C' }]
+const abortCircLinks: LinkSpec[] = [
+	{ nonce: 'n0', from: 'A', to: 'B' },
+	{ nonce: 'n1', from: 'B', to: 'C' },
+	{ nonce: 'n2', from: 'C', to: 'A' },
+]
+
+describe('SettlementNode e2e — abort voids a circular lift the originator started', () => {
+	it('the originator signs vote.void, every node reads void, both its tallies release failure, no equivocation', async () => {
+		// Silent drivers everywhere: only A's seeded promise and A's explicit abort act, so the final set is
+		// exactly {promise@A, vote.void@A} and the void is unambiguously A's own withdrawal.
+		const net = buildNet(abortRingC, liftRefFor(abortRingC, abortCircMembers, abortCircLinks), ['A', 'B', 'C'], {
+			A: { driver: silentDriver },
+			B: { driver: silentDriver },
+			C: { driver: silentDriver },
+		})
+		const liftRef = liftRefFor(abortRingC, abortCircMembers, abortCircLinks, liveCodes(net.clock))
+		const tx = liftRef.transactionCode
+		const promiseA = await signFact(abortRingC, liftRef, 'A', { kind: 'promise', key: 'routine' })
+		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [promiseA] })
+
+		// A is payer === payee here (the sole voter), so its vote.void decides — abort is effective.
+		expect(await net.nodes.get('A')!.node.abort(tx)).toBe('aborted')
+		await net.clock.runUntilIdle()
+
+		const [a, b, c] = ['A', 'B', 'C'].map((l) => net.nodes.get(l)!)
+		for (const n of [a, b, c]) {
+			expect(await n.node.outcome(tx)).toBe('void')
+		}
+		// A sits on n0 (as giver) and n2 (as receiver); both release as failure exactly once, no conflict.
+		expect(sortedReleases(a)).toEqual([
+			{ tally: 'n0', success: false },
+			{ tally: 'n2', success: false },
+		])
+		expect(await a.store.getReleaseDecision(tx, 'n0')).toBe('none')
+		expect(await a.store.getReleaseDecision(tx, 'n2')).toBe('none')
+		for (const n of [a, b, c]) {
+			expect(tracesOfType(n.traces, 'tally-release-conflict')).toHaveLength(0)
+		}
+		// The only vote.void is A's single signing; no fact identity carries two signatures across the net.
+		expect((await a.store.getFacts(tx)).filter((pf) => pf.fact.kind === 'vote.void')).toHaveLength(1)
+		await assertNoEquivocation([a, b, c], tx)
+	})
+
+	it('a second abort returns already-decided (the lift is now void) and signs nothing more', async () => {
+		const net = buildNet(abortRingC, liftRefFor(abortRingC, abortCircMembers, abortCircLinks), ['A', 'B', 'C'], {
+			A: { driver: silentDriver },
+			B: { driver: silentDriver },
+			C: { driver: silentDriver },
+		})
+		const liftRef = liftRefFor(abortRingC, abortCircMembers, abortCircLinks, liveCodes(net.clock))
+		const tx = liftRef.transactionCode
+		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [await signFact(abortRingC, liftRef, 'A', { kind: 'promise', key: 'routine' })] })
+		const a = net.nodes.get('A')!
+
+		expect(await a.node.abort(tx)).toBe('aborted')
+		// The withdrawal already decided the lift (void), so a repeat is already-decided — idempotent, no
+		// second signing (the already-decided guard precedes already-aborted; see the method's guard order).
+		expect(await a.node.abort(tx)).toBe('already-decided')
+		expect((await a.store.getFacts(tx)).filter((pf) => pf.fact.kind === 'vote.void')).toHaveLength(1)
+		expect(await a.node.outcome(tx)).toBe('void')
+	})
+})
+
+describe('SettlementNode e2e — abort refuses on a linear lift (no autonomous originator withdrawal under A/B/C)', () => {
+	it('the originator is not the void decider: abort returns no-withdrawal, stores no vote.void, leaves the lift undecided', async () => {
+		// Begin a linear A→B→C lift through the production start(...); B and C stay silent so the payee C
+		// never votes and the lift stays undecided for A to attempt its withdrawal against.
+		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks), ['A', 'B', 'C'], {
+			A: { driver: referenceDriver('commit') },
+			B: { driver: silentDriver },
+			C: { driver: silentDriver },
+		})
+		const liftRef = await startLift(net, ring3, linearMembers, linearLinks)
+		const tx = liftRef.transactionCode
+		const a = net.nodes.get('A')!
+
+		// A is the payer but NOT the payee (C is), so A's vote.void would be authentic-but-inert — abort refuses.
+		expect(await a.node.abort(tx)).toBe('no-withdrawal')
+		const kinds = (await a.store.getFacts(tx)).map((pf) => `${pf.fact.kind}@${pf.fact.signer}`)
+		expect(kinds).not.toContain(`vote.void@${ring3.key('A')}`)
+		expect(await a.node.outcome(tx)).toBeNull()
+	})
+})
+
 describe('SettlementNode e2e — recovery liveness (inbound dropped, settles by pulling)', () => {
 	it('a node that never receives pushes recovers via its pull, settles, releases, and clears its timer', async () => {
 		// A's inbound pushes are dropped, but it may pull; B + C settle without it, then A recovers past expiry.

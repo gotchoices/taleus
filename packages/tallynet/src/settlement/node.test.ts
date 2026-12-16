@@ -1086,3 +1086,83 @@ describe('SettlementNode — start(...) seeds exactly one originator promise (no
 		expect(promisesByA).toHaveLength(1)
 	})
 })
+
+/* ── abort(...): the originator withdraws a lift it started ──────────────────────────────── */
+
+describe('SettlementNode — abort(...) guards', () => {
+	/** A self-pay circular 2-party lift A ─n0▶ B ─n1▶ A: payer === payee === A (the sole voter). */
+	function selfPayLift(transactionCode: string): LiftRef {
+		return liftRefFor(
+			ring2,
+			[{ id: 'A', types: ['P', 'V'] }, { id: 'B' }],
+			[{ nonce: 'n0', from: 'A', to: 'B' }, { nonce: 'n1', from: 'B', to: 'A' }],
+			{ transactionCode },
+		)
+	}
+
+	it('unknown: a transaction we never saw returns unknown, never throws', async () => {
+		const a = makeNode(keyA, { driver: { cid: pdCid, driver: trivialDriver }, signer: ringSigner(ring2, 'A') })
+		expect(await a.node.abort('never-seen')).toBe('unknown')
+	})
+
+	it('not-originator: a non-payer member, and a relay-only node, both return not-originator', async () => {
+		// B is the payee of the linear 2-party lift, not the payer — abort is the payer/originator's action.
+		const b = makeNode(keyB, { driver: { cid: pdCid, driver: trivialDriver }, signer: ringSigner(ring2, 'B') })
+		await b.node.ingest({ liftRef: liftRef2, facts: [await signFact(ring2, liftRef2, 'A', { kind: 'promise', key: 'routine' })] })
+		expect(await b.node.abort('tx-1')).toBe('not-originator')
+
+		// A relay-only node (selfIn → undefined) is likewise not the originator.
+		const relay = makeNode('relay', { driver: { cid: pdCid, driver: trivialDriver }, selfIn: () => Promise.resolve(undefined) })
+		await relay.node.ingest({ liftRef: liftRef2, facts: [await signFact(ring2, liftRef2, 'A', { kind: 'promise', key: 'routine' })] })
+		expect(await relay.node.abort('tx-1')).toBe('not-originator')
+	})
+
+	it('already-decided: a committed lift is too late to abort', async () => {
+		const a = makeNode(keyA, { driver: { cid: pdCid, driver: trivialDriver }, signer: ringSigner(ring2, 'A') })
+		await a.node.ingest({
+			liftRef: liftRef2,
+			facts: [
+				await signFact(ring2, liftRef2, 'A', { kind: 'promise', key: 'routine' }),
+				await signFact(ring2, liftRef2, 'B', { kind: 'promise', key: 'routine' }),
+				await signFact(ring2, liftRef2, 'B', { kind: 'vote.commit', key: 'routine' }),
+			],
+		})
+		expect(await a.node.outcome('tx-1')).toBe('commit')
+		expect(await a.node.abort('tx-1')).toBe('already-decided')
+	})
+
+	it('already-aborted: the payer’s vote.void already in the set (inert on a linear lift) is an idempotent no-op', async () => {
+		// Hand-ingest A's authentic (but inert — A is not the payee) vote.void on the linear 2-party lift,
+		// so the outcome stays null yet the withdrawal fact is already present when abort re-forms it.
+		const a = makeNode(keyA, { driver: { cid: pdCid, driver: trivialDriver }, signer: ringSigner(ring2, 'A') })
+		await a.node.ingest({
+			liftRef: liftRef2,
+			facts: [
+				await signFact(ring2, liftRef2, 'A', { kind: 'promise', key: 'routine' }),
+				await signFact(ring2, liftRef2, 'A', { kind: 'vote.void', key: 'routine' }),
+			],
+		})
+		expect(await a.node.outcome('tx-1')).toBeNull() // A's vote.void is inert here (the payee is B)
+		expect(await a.node.abort('tx-1')).toBe('already-aborted')
+	})
+
+	it('no-withdrawal: an effective abort with no routine key to sign stores nothing', async () => {
+		// Self-pay circular lift: A's vote.void WOULD void it (A is payer === payee), but the node holds no
+		// key, so the sign fails cleanly and nothing is stored.
+		const selfPay = selfPayLift('tx-selfpay')
+		const a = makeNode(keyA, { driver: { cid: pdCid, driver: trivialDriver }, signer: nullSigner })
+		await a.node.ingest({ liftRef: selfPay, facts: [await signFact(ring2, selfPay, 'A', { kind: 'promise', key: 'routine' })] })
+		expect(await a.node.outcome('tx-selfpay')).toBeNull()
+		expect(await a.node.abort('tx-selfpay')).toBe('no-withdrawal')
+		expect((await a.store.getFacts('tx-selfpay')).some((pf) => pf.fact.kind === 'vote.void')).toBe(false)
+	})
+
+	it('aborted: a self-pay circular lift the payer started voids on its vote.void', async () => {
+		const selfPay = selfPayLift('tx-selfpay2')
+		const a = makeNode(keyA, { driver: { cid: pdCid, driver: trivialDriver }, signer: ringSigner(ring2, 'A') })
+		await a.node.ingest({ liftRef: selfPay, facts: [await signFact(ring2, selfPay, 'A', { kind: 'promise', key: 'routine' })] })
+		expect(await a.node.abort('tx-selfpay2')).toBe('aborted')
+		expect(await a.node.outcome('tx-selfpay2')).toBe('void')
+		expect((await a.store.getFacts('tx-selfpay2')).filter((pf) => pf.fact.kind === 'vote.void' && pf.fact.signer === keyA)).toHaveLength(1)
+	})
+})
