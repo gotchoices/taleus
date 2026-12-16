@@ -4,7 +4,7 @@ import type { Signer, Verifier } from '../crypto.js'
 import { VirtualClock } from '../testing/clock.js'
 import { generate } from '../session-code.js'
 import type { TraceEvent } from '../trace.js'
-import { DEFAULT_CONSENSUS_METHOD, type MemberType } from '../discovery/types.js'
+import { DEFAULT_CONSENSUS_METHOD, type Address, type MemberType } from '../discovery/types.js'
 import type { TrxLink } from '../consensus/types.js'
 import type { TrxParticipantResource } from '../consensus/resource.js'
 import { proofFactPreimage, type LiftRef, type ProofFact } from '../ruleset/chit-proof.js'
@@ -68,6 +68,13 @@ export interface Ring {
 	high: (label: string) => string
 	signerFor: (label: string, keyClass: KeyClass) => Signer
 	resolveHighKey: (routineKey: string) => string | undefined
+	/**
+	 * The signer for a member identified by its ROUTINE key (not its label) under `keyClass`, or
+	 * `undefined` when no member has that routine key, or it has no key of that class. This is the
+	 * reverse of {@link signerFor}: a node custodying several members' keys signs by `fact.signer`
+	 * (a routine key), not by its own label.
+	 */
+	signerByKey: (routineKey: string, keyClass: KeyClass) => Signer | undefined
 }
 
 export function keyring(members: { id: string; high?: boolean }[]): Ring {
@@ -86,15 +93,29 @@ export function keyring(members: { id: string; high?: boolean }[]): Ring {
 	const key = (label: string): string => bytesToBase64url(signerFor(label, 'routine').publicKey)
 	const high = (label: string): string => bytesToBase64url(signerFor(label, 'high').publicKey)
 	const highByRoutineKey = new Map<string, string>()
+	const labelByRoutineKey = new Map<string, string>()
 	for (const m of members) {
+		labelByRoutineKey.set(key(m.id), m.id)
 		if (m.high) {
 			highByRoutineKey.set(key(m.id), high(m.id))
+		}
+	}
+	const signerByKey = (routineKey: string, keyClass: KeyClass): Signer | undefined => {
+		const label = labelByRoutineKey.get(routineKey)
+		if (label === undefined) {
+			return undefined
+		}
+		try {
+			return signerFor(label, keyClass)
+		} catch {
+			return undefined // the member has no key of that class (e.g. no high key)
 		}
 	}
 	return {
 		key,
 		high,
 		signerFor,
+		signerByKey,
 		resolveHighKey: (routineKey) => highByRoutineKey.get(routineKey),
 	}
 }
@@ -185,6 +206,12 @@ export interface NodeSpec {
 	fetchFromPeers?: boolean
 	/** The host's commit vote gate — `false` → the payee's vote.commit is vetoed; omitted → true. */
 	shouldCommit?: boolean
+	/**
+	 * The member keys this node custodies — defaults to just its own `ring.key(label)`. A node that acts
+	 * under a different member key per lift (one settlement service serving many members) lists them all;
+	 * {@link buildOne}'s `selfIn` then resolves whichever of these is present in each lift's topology.
+	 */
+	ownedKeys?: Set<string>
 }
 
 export interface NetNode {
@@ -259,7 +286,12 @@ export function buildNet(ring: Ring, liftRef: LiftRef, nodeLabels: string[], spe
 function buildOne(ctx: NetContext, label: string, spec: NodeSpec, store: MemorySettlementStore): NetNode {
 	const { clock, peers, dropped, ring, liftRef } = ctx
 	const key = ring.key(label)
-	const self = { key }
+	const nodeId = key
+	const owned = spec.ownedKeys ?? new Set([key])
+	// Which member is this node in a given lift? The owned key present in the topology (undefined =
+	// relay-only). A node custodying several keys answers with a different member per lift.
+	const selfIn = async (ref: LiftRef): Promise<Address | undefined> =>
+		ref.topology.members.find((m) => owned.has(m.address.key))?.address
 	const releases: { tally: string; success: boolean }[] = []
 	const traces: TraceEvent[] = []
 	const registry = new MapDriverRegistry<unknown, unknown>()
@@ -275,15 +307,19 @@ function buildOne(ctx: NetContext, label: string, spec: NodeSpec, store: MemoryS
 		...(spec.shouldCommit !== undefined ? { shouldCommit: () => spec.shouldCommit! } : {}),
 	}
 	const node = new SettlementNode<unknown, unknown>({
-		self,
+		selfIn,
+		nodeId,
 		signer: {
-			// A real FactSigner over the ring: signs its own member's facts, undefined for a key it
-			// lacks, and attaches `signerKey` for a high key (the high-rung path; inert for routine).
+			// A real FactSigner over the ring: signs the member named by `fact.signer` (restricted to the
+			// keys this node custodies), undefined for a key it lacks, and attaches `signerKey` for a high
+			// key. For the common case (owned = this node's own key, so fact.signer === that key) this is
+			// byte-identical to signing by label — the driver sets fact.signer from view.self.
 			sign: async (ref, fact, keyClass) => {
-				let signer: Signer
-				try {
-					signer = ring.signerFor(label, keyClass)
-				} catch {
+				if (!owned.has(fact.signer)) {
+					return undefined
+				}
+				const signer = ring.signerByKey(fact.signer, keyClass)
+				if (!signer) {
 					return undefined
 				}
 				const sig = bytesToBase64url(await signer.sign(proofFactPreimage(ref, fact)))
@@ -292,20 +328,22 @@ function buildOne(ctx: NetContext, label: string, spec: NodeSpec, store: MemoryS
 		},
 		verifier,
 		store,
-		updateFacts: (delivery, to) => {
+		updateFacts: async (delivery, to) => {
 			if (!dropped.has(to.key)) {
 				const peer = peers.get(to.key)
 				if (peer) {
+					// The `from` is this node's member identity in THIS lift (relay-only → the bare nodeId).
+					// Resolved BEFORE scheduling so the fire-and-forget callback captures a stable value.
+					const from = (await selfIn(delivery.liftRef)) ?? { key: nodeId }
 					// Fire-and-forget: schedule on the clock, resolve now, never await the neighbour inline.
 					clock.setTimer(() => {
-						void peer.ingest(delivery, self).then(
+						void peer.ingest(delivery, from).then(
 							() => {},
 							() => {}, // a receiver-side throw is the neighbour's to log; never propagated to the sender
 						)
 					}, LATENCY_MS)
 				}
 			}
-			return Promise.resolve()
 		},
 		...(spec.fetchFromPeers
 			? {

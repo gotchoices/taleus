@@ -30,7 +30,9 @@ import type { LiftRef } from '../ruleset/chit-proof.js'
  * - `fact` — the kind + bindings to sign; `fact.key` is the key class the authorising licence needs
  *   (and equals `keyClass` — carried separately so the signer port reads it without digging).
  * - `keyClass` — `'routine'` (the node's everyday key) or `'high'` (a key the person custodies apart
- *   from the always-on node). A high key the node does not hold is a clean drop, never a throw.
+ *   from the always-on node). A high key the node does not hold is a clean drop, never a throw. The
+ *   host picks WHICH member key to sign with from `fact.signer` + `keyClass` (`fact.signer` already
+ *   carries the per-lift identity the driver set from `view.self`); there is no separate signer arg.
  * - `human` — an offer-to-a-person step (a `convene`/`abandon` whose licence demands a human): the
  *   node must surface it to a person and **never auto-sign it**.
  */
@@ -59,7 +61,12 @@ export interface DriverTimer {
 export interface DriverView<TTerms, TPayload> {
 	ctx: LiftContext
 	liftRef: LiftRef
-	/** Our member key (the base64url topology key — member identifiers in `ctx` ARE these keys). */
+	/**
+	 * Our member key for THIS lift (the base64url topology key — member identifiers in `ctx` ARE these
+	 * keys). The node resolves it per lift via its `selfIn(liftRef)` port, so one node can present a
+	 * different `self` in every lift it serves; it stays a `string` because a view is only ever built
+	 * for a member (a non-member node is relay-only and never reaches the driver).
+	 */
 	self: string
 	/** The node's `clock.now()` at the moment the view was built. */
 	now: number

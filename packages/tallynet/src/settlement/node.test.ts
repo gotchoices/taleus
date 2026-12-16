@@ -7,6 +7,7 @@ import type { TraceEvent } from '../trace.js'
 import { signRecord, verifySignature } from '../consensus/signature.js'
 import type { TrxRecord } from '../consensus/types.js'
 import type { TrxParticipantResource } from '../consensus/resource.js'
+import type { Address } from '../discovery/types.js'
 import { chitProofAuthentic, proofFactPreimage, type LiftRef, type ProofFact } from '../ruleset/chit-proof.js'
 import type { KeyClass, SignedFact } from '../ruleset/facts.js'
 import { localLiftL0RuleSet, localLiftL0SeekFirstRuleSet } from '../ruleset/catalog.js'
@@ -88,6 +89,10 @@ interface NodeOpts {
 	/** Resolves the lift's rule-set CID; defaults to `catalogResolver()`. A synthetic rule set (one not
 	 *  in the catalog) needs a resolver that knows it, or `liftContext` returns undefined. */
 	resolver?: RuleSetResolver
+	/** Override the per-lift identity resolver; default returns `{ key: selfKey }` for every lift. */
+	selfIn?: (liftRef: LiftRef) => Promise<Address | undefined>
+	/** Override the trace/instrumentation id; default is `selfKey`. */
+	nodeId?: string
 }
 
 function makeNode(selfKey: string, opts: NodeOpts = {}): TestNode {
@@ -99,7 +104,8 @@ function makeNode(selfKey: string, opts: NodeOpts = {}): TestNode {
 		registry.register(opts.driver.cid, opts.driver.driver)
 	}
 	const node = new SettlementNode<unknown, unknown>({
-		self,
+		selfIn: opts.selfIn ?? (async () => ({ key: selfKey })),
+		nodeId: opts.nodeId ?? selfKey,
 		signer: opts.signer ?? nullSigner,
 		verifier,
 		store,
@@ -382,7 +388,8 @@ describe('SettlementNode — transport failure is traced, never thrown', () => {
 		const store = new MemorySettlementStore()
 		const traces: TraceEvent[] = []
 		const node = new SettlementNode<unknown, unknown>({
-			self: { key: keyA },
+			selfIn: async () => ({ key: keyA }),
+			nodeId: keyA,
 			signer: nullSigner,
 			verifier,
 			store,

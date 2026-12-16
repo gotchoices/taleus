@@ -83,14 +83,33 @@ export interface FactSigner {
 	 * `proofFactPreimage`, `../ruleset/chit-proof.js`) and return the `ProofFact`, or `undefined`
 	 * when we hold no such key (e.g. a high key we don't custody). The node then drops the step
 	 * cleanly and holds no value — NEVER throws.
+	 *
+	 * A host custodying many per-lift keys selects WHICH member key to sign with from `fact.signer`
+	 * (the per-lift identity the driver already set from `view.self`, which the node derives per lift
+	 * via {@link SettlementNodeConfig.selfIn}) together with `keyClass`. There is no separate signer
+	 * parameter — `fact.signer` already names the member position being signed for.
 	 */
 	sign(liftRef: LiftRef, fact: SignedFact, keyClass: KeyClass): Promise<ProofFact | undefined>
 }
 
 /** Everything the settlement node is constructed with. Ports default where sensible; the rest is host-supplied. */
 export interface SettlementNodeConfig<TTerms, TPayload> {
-	/** Our own party: the base64url key that identifies our member in `topology.members`. */
-	self: Address
+	/**
+	 * Host port: which member is THIS node in the given lift? Returns the member's Address (its base64url
+	 * key identifies it in `liftRef.topology.members`), or `undefined` when this node is not a member of
+	 * the lift — then the node is relay-only (verifies, merges and forwards facts, but signs nothing and
+	 * holds no value), exactly today's non-member path. Resolved once per lift operation, never cached
+	 * across lifts, so one always-on node can act under a different member key in every lift it serves.
+	 * The host MUST return a stable answer for a given lift's lifetime (it holds the per-lift lock — see
+	 * `docs/integration.md` § 3), so re-resolving inside one operation is consistent.
+	 */
+	selfIn: (liftRef: LiftRef) => Promise<Address | undefined>
+	/**
+	 * This node's own stable id for traces and logs — its instrumentation identity, NOT its per-lift
+	 * member key (which varies per lift via {@link SettlementNodeConfig.selfIn}). Used only for
+	 * `traceBase.nodeId` and log context, so a relay-only node with no member key still has a trace id.
+	 */
+	nodeId: string
 	/** Signs the facts a driver proposes (ticket 13.862 calls it; the port is fixed here). */
 	signer: FactSigner
 	/** Verifies every fact we merge. A malformed input is a failed check, never a throw. */
@@ -148,7 +167,8 @@ export interface SettlementNodeConfig<TTerms, TPayload> {
 }
 
 export class SettlementNode<TTerms, TPayload> {
-	private readonly self: Address
+	private readonly selfIn: (liftRef: LiftRef) => Promise<Address | undefined>
+	private readonly nodeId: string
 	private readonly signer: FactSigner
 	private readonly verifier: Verifier
 	private readonly store: SettlementStore
@@ -184,7 +204,8 @@ export class SettlementNode<TTerms, TPayload> {
 	// enough distinct lifts for this to show as heap growth, evict a lift's entries when it settles.
 
 	constructor(config: SettlementNodeConfig<TTerms, TPayload>) {
-		this.self = config.self
+		this.selfIn = config.selfIn
+		this.nodeId = config.nodeId
 		this.signer = config.signer
 		this.verifier = config.verifier
 		this.store = config.store
@@ -329,8 +350,11 @@ export class SettlementNode<TTerms, TPayload> {
 			await this.store.savePeerDelivery(transactionCode, from.key, { liftRef, facts: mergeProofFacts(verified, []) })
 		}
 
+		// Resolve our per-lift member identity once for this op (undefined = relay-only). advance below
+		// re-resolves — a benign double-resolve, since the host answers stably for a lift's lifetime.
+		const selfKey = (await this.selfIn(liftRef))?.key
 		const ours: FactDelivery = { liftRef, facts: merged }
-		await this.push(ours)
+		await this.push(ours, selfKey)
 		// Behavioural hook: a node that holds a driver for this rule set advances after every merge; a
 		// driverless node is relay-only (no timers, no stake). `progressed` = this merge changed our set.
 		if (this.registry.get(liftRef.ruleSet) !== undefined) {
@@ -347,9 +371,9 @@ export class SettlementNode<TTerms, TPayload> {
 	 * mirroring `TrxParticipant.pushToPeers`'s force). A failed push logs once and traces `ok: false`;
 	 * it is not retried in-band (retry is the recovery loop's / the transport's concern).
 	 */
-	private async push(delivery: FactDelivery, force = false): Promise<void> {
+	private async push(delivery: FactDelivery, selfKey: string | undefined, force = false): Promise<void> {
 		const transactionCode = delivery.liftRef.transactionCode
-		for (const peer of this.reachablePeers(delivery.liftRef)) {
+		for (const peer of this.reachablePeers(delivery.liftRef, selfKey)) {
 			const last = await this.store.getPeerDelivery(transactionCode, peer.key)
 			if (!force && last && sameProofFactSets(last.facts, delivery.facts)) {
 				continue // unchanged since our last exchange with this peer — suppress the re-push
@@ -393,7 +417,8 @@ export class SettlementNode<TTerms, TPayload> {
 		if (!liftRef) {
 			return
 		}
-		for (const peer of this.reachablePeers(liftRef)) {
+		const selfKey = (await this.selfIn(liftRef))?.key
+		for (const peer of this.reachablePeers(liftRef, selfKey)) {
 			let reply: FactDelivery | undefined
 			try {
 				reply = await this.fetchFacts(transactionCode, peer)
@@ -513,12 +538,19 @@ export class SettlementNode<TTerms, TPayload> {
 		if (!driver) {
 			return // driver-missing was traced at first sight (ingest); nothing behavioural to do
 		}
+		const selfKey = (await this.selfIn(liftRef))?.key
+		if (selfKey === undefined) {
+			// We hold the driver but are NOT a member of THIS lift. ingest already verified, merged and
+			// pushed the facts; as a non-member we sign nothing, hold no value (no own links to release),
+			// and arm no driver/recovery timers — exactly the relay-only path, even holding a driver.
+			return
+		}
 		let changed = false
 		// Fixpoint: re-run the driver until it proposes nothing we can sign. The cap is defensive — a
 		// sloppy driver re-proposing held facts must not spin (the already-held skip makes a clean
 		// driver converge in ≤ facts+1 passes).
 		for (let pass = 0; pass < 25; pass++) {
-			const view = await this.driverView(transactionCode)
+			const view = await this.driverView(transactionCode, selfKey)
 			if (!view) {
 				break
 			}
@@ -558,11 +590,11 @@ export class SettlementNode<TTerms, TPayload> {
 			}
 		}
 		if (changed) {
-			await this.push({ liftRef, facts: await this.store.getFacts(transactionCode) })
+			await this.push({ liftRef, facts: await this.store.getFacts(transactionCode) }, selfKey)
 		}
-		await this.evaluateReleases(transactionCode, liftRef)
-		await this.armDriverTimers(transactionCode, driver)
-		await this.updateRecoveryTimer(liftRef, progressed || changed)
+		await this.evaluateReleases(transactionCode, liftRef, selfKey)
+		await this.armDriverTimers(transactionCode, driver, selfKey)
+		await this.updateRecoveryTimer(liftRef, progressed || changed, selfKey)
 	}
 
 	/**
@@ -571,7 +603,7 @@ export class SettlementNode<TTerms, TPayload> {
 	 * projects `promise`/`refuse`/`vote.commit`/`vote.void` back onto P/NP/C/NC `Signature`s — the
 	 * bytes are identical by the cutover guarantee, so the record is REAL, not a mock).
 	 */
-	private async driverView(transactionCode: string): Promise<DriverView<TTerms, TPayload> | undefined> {
+	private async driverView(transactionCode: string, selfKey: string): Promise<DriverView<TTerms, TPayload> | undefined> {
 		const liftRef = await this.store.getLiftRef(transactionCode)
 		if (!liftRef) {
 			return undefined
@@ -581,7 +613,7 @@ export class SettlementNode<TTerms, TPayload> {
 			return undefined
 		}
 		const record = await this.recordFor(transactionCode, liftRef)
-		return { ctx, liftRef, self: this.self.key, now: this.clock.now(), record }
+		return { ctx, liftRef, self: selfKey, now: this.clock.now(), record }
 	}
 
 	private async recordFor(transactionCode: string, liftRef: LiftRef): Promise<TrxRecord<TTerms, TPayload>> {
@@ -677,7 +709,7 @@ export class SettlementNode<TTerms, TPayload> {
 		if (face === null) {
 			return true
 		}
-		const member = view.liftRef.topology.members.find((m) => m.address.key === this.self.key)
+		const member = view.liftRef.topology.members.find((m) => m.address.key === view.self)
 		if (!member) {
 			return false
 		}
@@ -687,7 +719,7 @@ export class SettlementNode<TTerms, TPayload> {
 		if (this.anyCodeExpired(view.liftRef, view.now)) {
 			return false
 		}
-		const ctx: ResourceContext<TTerms, TPayload> = { member, ...this.ourLinks(view.liftRef), record: view.record }
+		const ctx: ResourceContext<TTerms, TPayload> = { member, ...this.ourLinks(view.liftRef, view.self), record: view.record }
 		if (face === 'P') {
 			const expiry = this.safeExpiry(view.liftRef.transactionCode)
 			if (expiry === undefined || expiry - view.now < this.minPromiseMarginMs) {
@@ -743,15 +775,15 @@ export class SettlementNode<TTerms, TPayload> {
 	 * distinguishes final from provisional only; it takes no position on how two final readings rank
 	 * against each other.
 	 */
-	private async evaluateReleases(transactionCode: string, liftRef: LiftRef): Promise<void> {
+	private async evaluateReleases(transactionCode: string, liftRef: LiftRef, selfKey: string): Promise<void> {
 		const ctx = await this.liftContext(transactionCode)
 		if (!ctx) {
 			return
 		}
-		const member = liftRef.topology.members.find((m) => m.address.key === this.self.key)
+		const member = liftRef.topology.members.find((m) => m.address.key === selfKey)
 		const undecided = liftOutcome(ctx) === null // constant across the loop — read once
 		for (const [nonce, link] of Object.entries(liftRef.topology.links)) {
-			if (link.source !== this.self.key && link.target !== this.self.key) {
+			if (link.source !== selfKey && link.target !== selfKey) {
 				continue
 			}
 			const stored = await this.store.getReleaseDecision(transactionCode, nonce)
@@ -784,8 +816,8 @@ export class SettlementNode<TTerms, TPayload> {
 				const ourLink: OurLink<TTerms> = { nonce, source: link.source, target: link.target, intents: link.intents as Record<string, TTerms> }
 				const releaseCtx: ResourceContext<TTerms, TPayload> & { success: boolean } = {
 					member,
-					inLinks: link.target === this.self.key ? [ourLink] : [],
-					outLinks: link.source === this.self.key ? [ourLink] : [],
+					inLinks: link.target === selfKey ? [ourLink] : [],
+					outLinks: link.source === selfKey ? [ourLink] : [],
 					record: await this.recordFor(transactionCode, liftRef),
 					success,
 				}
@@ -828,7 +860,7 @@ export class SettlementNode<TTerms, TPayload> {
 	 * before going quiet — bounded and harmless now; if that idle polling ever matters, also treat
 	 * "every own tally locked" as settled.
 	 */
-	private async settled(transactionCode: string): Promise<boolean> {
+	private async settled(transactionCode: string, selfKey: string): Promise<boolean> {
 		const ctx = await this.liftContext(transactionCode)
 		if (!ctx) {
 			return true
@@ -841,7 +873,7 @@ export class SettlementNode<TTerms, TPayload> {
 			return true
 		}
 		for (const [nonce, link] of Object.entries(liftRef.topology.links)) {
-			if (link.source !== this.self.key && link.target !== this.self.key) {
+			if (link.source !== selfKey && link.target !== selfKey) {
 				continue
 			}
 			if ((await this.store.getReleaseDecision(transactionCode, nonce)) === undefined) {
@@ -858,8 +890,8 @@ export class SettlementNode<TTerms, TPayload> {
 	 * its live handle cleared — the advance run that just finished already acted on it, and re-arming
 	 * a past timer would busy-loop a virtual clock. A future deadline re-arms (clear-then-set).
 	 */
-	private async armDriverTimers(transactionCode: string, driver: Driver<TTerms, TPayload>): Promise<void> {
-		const view = await this.driverView(transactionCode)
+	private async armDriverTimers(transactionCode: string, driver: Driver<TTerms, TPayload>, selfKey: string): Promise<void> {
+		const view = await this.driverView(transactionCode, selfKey)
 		if (!view) {
 			return
 		}
@@ -895,12 +927,12 @@ export class SettlementNode<TTerms, TPayload> {
 	 * `TrxParticipant.updateRecoveryTimer`→`onRecoveryTick` machinery with records generalized to
 	 * fact deliveries. Settled (or driverless / non-member) clears all recovery state.
 	 */
-	private async updateRecoveryTimer(liftRef: LiftRef, progressed: boolean): Promise<void> {
+	private async updateRecoveryTimer(liftRef: LiftRef, progressed: boolean, selfKey: string | undefined): Promise<void> {
 		const transactionCode = liftRef.transactionCode
-		if (!liftRef.topology.members.some((m) => m.address.key === this.self.key)) {
+		if (selfKey === undefined || !liftRef.topology.members.some((m) => m.address.key === selfKey)) {
 			return
 		}
-		if (this.registry.get(liftRef.ruleSet) === undefined || (await this.settled(transactionCode))) {
+		if (this.registry.get(liftRef.ruleSet) === undefined || (await this.settled(transactionCode, selfKey))) {
 			this.clearRecoveryState(transactionCode)
 			return
 		}
@@ -947,19 +979,24 @@ export class SettlementNode<TTerms, TPayload> {
 	 */
 	async onRecoveryTick(transactionCode: string): Promise<void> {
 		const liftRef = await this.store.getLiftRef(transactionCode)
-		if (!liftRef || !liftRef.topology.members.some((m) => m.address.key === this.self.key)) {
+		if (!liftRef) {
+			this.clearRecoveryState(transactionCode)
+			return
+		}
+		const selfKey = (await this.selfIn(liftRef))?.key
+		if (selfKey === undefined || !liftRef.topology.members.some((m) => m.address.key === selfKey)) {
 			this.clearRecoveryState(transactionCode)
 			return
 		}
 		const startFacts = await this.store.getFacts(transactionCode)
 		await this.pullFacts(transactionCode)
-		if (await this.settled(transactionCode)) {
+		if (await this.settled(transactionCode, selfKey)) {
 			this.clearRecoveryState(transactionCode)
 			return
 		}
 		await this.advance(transactionCode)
-		if (await this.settled(transactionCode)) {
-			await this.push({ liftRef, facts: await this.store.getFacts(transactionCode) }, true)
+		if (await this.settled(transactionCode, selfKey)) {
+			await this.push({ liftRef, facts: await this.store.getFacts(transactionCode) }, selfKey, true)
 			this.clearRecoveryState(transactionCode)
 			return
 		}
@@ -969,7 +1006,7 @@ export class SettlementNode<TTerms, TPayload> {
 			this.clearRecoveryState(transactionCode)
 			return
 		}
-		await this.push({ liftRef, facts: await this.store.getFacts(transactionCode) }, true)
+		await this.push({ liftRef, facts: await this.store.getFacts(transactionCode) }, selfKey, true)
 		const changed = !sameProofFactSets(startFacts, await this.store.getFacts(transactionCode))
 		const attempt = (this.recoveryAttempts.get(transactionCode) ?? 0) + 1
 		this.recoveryAttempts.set(transactionCode, attempt)
@@ -1011,15 +1048,15 @@ export class SettlementNode<TTerms, TPayload> {
 	}
 
 	/** Our own links split by direction, sorted by nonce — `TrxParticipant.ourLinks` over the LiftRef. `linkId` stays absent: settlement holds no nonce→linkId map. */
-	private ourLinks(liftRef: LiftRef): { inLinks: OurLink<TTerms>[]; outLinks: OurLink<TTerms>[] } {
+	private ourLinks(liftRef: LiftRef, selfKey: string): { inLinks: OurLink<TTerms>[]; outLinks: OurLink<TTerms>[] } {
 		const inLinks: OurLink<TTerms>[] = []
 		const outLinks: OurLink<TTerms>[] = []
 		const entries = Object.entries(liftRef.topology.links).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
 		for (const [nonce, link] of entries) {
-			if (link.target === this.self.key) {
+			if (link.target === selfKey) {
 				inLinks.push({ nonce, source: link.source, target: link.target, intents: link.intents as Record<string, TTerms> })
 			}
-			if (link.source === this.self.key) {
+			if (link.source === selfKey) {
 				outLinks.push({ nonce, source: link.source, target: link.target, intents: link.intents as Record<string, TTerms> })
 			}
 		}
@@ -1044,20 +1081,20 @@ export class SettlementNode<TTerms, TPayload> {
 	}
 
 	/** Reachable peers: every member with a `physical` address, plus the far end of each of our links. */
-	private reachablePeers(liftRef: LiftRef): Address[] {
+	private reachablePeers(liftRef: LiftRef, selfKey: string | undefined): Address[] {
 		const members = liftRef.topology.members
 		const byKey = new Map<string, Address>()
 		for (const member of members) {
-			if (member.address.key !== this.self.key && member.physical) {
+			if (member.address.key !== selfKey && member.physical) {
 				byKey.set(member.address.key, member.address)
 			}
 		}
 		for (const link of Object.values(liftRef.topology.links)) {
-			if (link.source !== this.self.key && link.target !== this.self.key) {
+			if (link.source !== selfKey && link.target !== selfKey) {
 				continue
 			}
-			const otherKey = link.source === this.self.key ? link.target : link.source
-			if (otherKey === this.self.key) {
+			const otherKey = link.source === selfKey ? link.target : link.source
+			if (otherKey === selfKey) {
 				continue
 			}
 			const member = members.find((m) => m.address.key === otherKey)
@@ -1080,7 +1117,7 @@ export class SettlementNode<TTerms, TPayload> {
 	}
 
 	private traceBase(liftRef: LiftRef): TraceBase {
-		return { time: this.clock.now(), nodeId: this.self.key, sessionCode: liftRef.sessionCode }
+		return { time: this.clock.now(), nodeId: this.nodeId, sessionCode: liftRef.sessionCode }
 	}
 }
 
