@@ -18,8 +18,11 @@
  *     (commutative/associative/idempotent); the node adds no order-dependent state beyond the
  *     documented per-(transaction, tally) release lock (ticket 13.862's, in the store).
  *   - **A forged fact is dropped, never stored** — verified via `chitProofAuthentic` on ingest, so a
- *     forgery can never shadow a genuine fact or stall the merge. A high-keyed fact whose signer has
- *     no resolvable high key is `high-key-unresolved`: dropped + traced, never a throw.
+ *     forgery can never shadow a genuine fact or stall the merge. A member's high key resolves from
+ *     its own routine-signed `high-key` pledge fact in the store (ingest verifies routine facts —
+ *     pledges included — before high ones, so a pledge arriving in the same delivery is visible);
+ *     a high-keyed fact whose signer has no resolvable high key (no pledge, or conflicting pledges)
+ *     is `high-key-unresolved`: dropped + traced, never a throw.
  *   - **No driver ≠ no relay.** A node with no driver for the lift's rule-set CID signs nothing and
  *     holds no value, but still verifies, merges and relays facts, so a peer that does hold the
  *     driver is never blocked (trace: `driver-missing`).
@@ -45,6 +48,7 @@ import { defaultSessionCodeValidators, type SessionCodeValidators } from '../dis
 import { chitProofAuthentic, type LiftRef, type ProofFact } from '../ruleset/chit-proof.js'
 import { factId, mergeFacts, type KeyClass, type SignedFact } from '../ruleset/facts.js'
 import { authorisations, evalConditionBool, evalNumeric, liftOutcome, tallyValue, type EffectiveValue, type LiftContext, type TallyRef } from '../ruleset/evaluator.js'
+import { ruleSetUsesHighKey } from '../ruleset/high-key.js'
 import type { Expr } from '../ruleset/expr.js'
 import type { RuleSetResolver } from '../ruleset/resolver.js'
 import type { ParamValue } from '../ruleset/model.js'
@@ -120,6 +124,14 @@ export interface FactSigner {
 	 * parameter — `fact.signer` already names the member position being signed for.
 	 */
 	sign(liftRef: LiftRef, fact: SignedFact, keyClass: KeyClass): Promise<ProofFact | undefined>
+	/**
+	 * Our high PUBLIC key for member position `member` in this lift, or `undefined` when we custody
+	 * no high key for it. Only the public half — the private half stays host-side (it may be
+	 * person-held and never touch the node). The node calls this when it signs its own `promise`
+	 * under a rule set with any `key: 'high'` licence (`ruleSetUsesHighKey`) to co-emit the
+	 * routine-signed `high-key` pledge naming the key; required in practice only under such rule sets.
+	 */
+	highPublicKey?(liftRef: LiftRef, member: string): Promise<string | undefined>
 }
 
 /** Everything the settlement node is constructed with. Ports default where sensible; the rest is host-supplied. */
@@ -161,12 +173,6 @@ export interface SettlementNodeConfig<TTerms, TPayload> {
 	 * `ruleSetValues` when building a `LiftContext` (node values are node-local, never signed).
 	 */
 	nodeParams?: Record<string, ParamValue | ParamValue[]>
-	/**
-	 * Resolve a member's HIGH key: the key that member's *promise named*. The promise→high binding is
-	 * the engine's to build (`docs/integration.md` § What the engine must build); until then the
-	 * default resolves nothing, so a high-keyed fact is `high-key-unresolved` — dropped + traced.
-	 */
-	resolveHighKey?: (member: string) => string | undefined
 	/** Optional trace sink; wrapped so a throw can never break the engine. Default: no-op. */
 	trace?: TraceSink
 	/** Optional logger for drops, refusals and push failures. Default: no-op. */
@@ -216,7 +222,6 @@ export class SettlementNode<TTerms, TPayload> {
 	private readonly registry: DriverRegistry<TTerms, TPayload>
 	private readonly resolver: RuleSetResolver
 	private readonly nodeParams: Record<string, ParamValue | ParamValue[]>
-	private readonly resolveHighKey: (member: string) => string | undefined
 	private readonly traceSink: TraceSink
 	private readonly log: Logger
 	private readonly resource: TrxParticipantResource<TTerms, TPayload> | undefined
@@ -253,7 +258,6 @@ export class SettlementNode<TTerms, TPayload> {
 		this.registry = config.registry
 		this.resolver = config.resolver
 		this.nodeParams = config.nodeParams ?? {}
-		this.resolveHighKey = config.resolveHighKey ?? (() => undefined)
 		this.traceSink = safeTraceSink(config.trace ?? noopTraceSink)
 		this.log = config.log ?? (() => {})
 		this.resource = config.resource
@@ -366,22 +370,39 @@ export class SettlementNode<TTerms, TPayload> {
 		}
 
 		// Verify each incoming fact's authenticity in isolation (a singleton bundle per fact, so one
-		// forgery drops only itself, never its honest neighbours).
-		const resolveKey = this.keyResolver(liftRef)
+		// forgery drops only itself, never its honest neighbours). Two passes: routine facts first —
+		// which includes the routine-signed `high-key` pledges — then high facts against a resolver
+		// built over prior ∪ the routine survivors, so a pledge arriving in the SAME delivery as the
+		// high fact it backs is visible to it. A pledge that genuinely arrives later still drops the
+		// high fact on first sight and admits it on the next exchange (convergent re-delivery).
+		const prior = await this.store.getFacts(transactionCode)
+		const conflicted = new Set<string>()
 		const verified: ProofFact[] = []
-		for (const pf of delivery.facts) {
-			const result = await chitProofAuthentic(this.verifier, liftRef, { chit: pf, proof: [] }, resolveKey)
-			if (result.authentic) {
-				verified.push(pf)
-			} else {
-				this.traceSink({ ...this.traceBase(liftRef), type: 'fact-rejected', transactionCode, reason: result.reason!, ...(result.signer ? { signer: result.signer } : {}) })
-				this.log('tallynet settlement: fact rejected on transaction %s: %s', transactionCode, result.reason)
+		const verifyPass = async (facts: readonly ProofFact[], resolveKey: (member: string, keyClass: KeyClass) => string | undefined): Promise<void> => {
+			for (const pf of facts) {
+				const result = await chitProofAuthentic(this.verifier, liftRef, { chit: pf, proof: [] }, resolveKey)
+				if (result.authentic) {
+					verified.push(pf)
+				} else {
+					this.traceSink({ ...this.traceBase(liftRef), type: 'fact-rejected', transactionCode, reason: result.reason!, ...(result.signer ? { signer: result.signer } : {}) })
+					this.log('tallynet settlement: fact rejected on transaction %s: %s', transactionCode, result.reason)
+				}
 			}
+		}
+		const highFacts = delivery.facts.filter((pf) => pf.fact.key === 'high')
+		await verifyPass(delivery.facts.filter((pf) => pf.fact.key !== 'high'), this.keyResolver(liftRef, prior, conflicted))
+		if (highFacts.length > 0) {
+			await verifyPass(highFacts, this.keyResolver(liftRef, mergeProofFacts(prior, verified), conflicted))
+		}
+		// A member with two or more distinct `high-key` pledges resolves to nothing (never a silent
+		// pick) — surface the conflict once per member per delivery, attributed to the member.
+		for (const member of conflicted) {
+			this.traceSink({ ...this.traceBase(liftRef), type: 'fact-rejected', transactionCode, reason: `high-key-conflict:${member}`, signer: member })
+			this.log('tallynet settlement: conflicting high-key pledges by %s on transaction %s — high key unresolved', member, transactionCode)
 		}
 
 		// Read-merge-save (the TrxStore split); then prime the per-peer skip for the sender — it
 		// already holds what it sent, so an unchanged merge needs no echo back.
-		const prior = await this.store.getFacts(transactionCode)
 		const merged = mergeProofFacts(prior, verified)
 		await this.store.saveFacts(transactionCode, merged)
 		if (from) {
@@ -489,12 +510,32 @@ export class SettlementNode<TTerms, TPayload> {
 		// (it decided to call `start`) or TallyNet's is an open settlement-design decision — see the
 		// `tallynet-settlement-originator-hold` ticket; the harness `resource.promise` is a no-op, so no
 		// current test observes the difference.
+		// Under a rule set with any `key: 'high'` licence, a well-formed promise names the signer's
+		// person-held high PUBLIC key via a companion routine-signed `high-key` pledge. An originator
+		// with no high key cannot begin such a lift — refuse BEFORE any store write, consistent with
+		// the other pre-store refusals above (signing has no side effects, so nothing needs undoing).
+		let pledge: SignedFact | undefined
+		if (ruleSetUsesHighKey(ruleSet)) {
+			const highKey = await this.signer.highPublicKey?.(liftRef, self.key)
+			if (highKey === undefined) {
+				throw new Error(`start: rule set ${liftRef.ruleSet} uses high keys but this node custodies no high key for member ${self.key}`)
+			}
+			pledge = { kind: 'high-key', signer: self.key, key: 'routine', highKey }
+		}
 		const promiseFact: SignedFact = { kind: 'promise', signer: self.key, key: 'routine' }
 		const pf = await this.signer.sign(liftRef, promiseFact, 'routine')
 		if (!pf) {
 			throw new Error(`start: no routine key to sign the originator's promise for member ${self.key}`)
 		}
-		await this.ingest({ liftRef, facts: [pf] })
+		const facts = [pf]
+		if (pledge) {
+			const pledgePf = await this.signer.sign(liftRef, pledge, 'routine')
+			if (!pledgePf) {
+				throw new Error(`start: no routine key to sign the high-key pledge for member ${self.key}`)
+			}
+			facts.push(pledgePf)
+		}
+		await this.ingest({ liftRef, facts })
 		return liftRef
 	}
 
@@ -751,6 +792,23 @@ export class SettlementNode<TTerms, TPayload> {
 					}
 					continue
 				}
+				// Our own promise under a `key: 'high'` rule set co-emits a routine-signed `high-key`
+				// pledge naming our high PUBLIC key (node-owned — universal to any such rule set, so
+				// drivers never propose it; it needs no licence, since `authorisations` only gates
+				// driver-proposed facts). The missing-high-key check runs BEFORE `consensusGatePasses`
+				// so the resource hold never lands for a promise that then never signs.
+				let pledge: SignedFact | undefined
+				if (request.fact.kind === 'promise' && request.fact.signer === selfKey && ruleSetUsesHighKey(view.ctx.ruleSet)) {
+					const highKey = await this.signer.highPublicKey?.(view.liftRef, selfKey)
+					if (highKey === undefined) {
+						this.log('tallynet settlement: rule set uses high keys but no high key is custodied for %s on transaction %s — promise skipped', selfKey, transactionCode)
+						continue
+					}
+					const candidate: SignedFact = { kind: 'high-key', signer: selfKey, key: 'routine', highKey }
+					if (!held.has(`${factId(candidate)}|routine`)) {
+						pledge = candidate
+					}
+				}
 				if (!this.authorisedNow(view, request) || !(await this.consensusGatePasses(view, request))) {
 					continue
 				}
@@ -762,6 +820,17 @@ export class SettlementNode<TTerms, TPayload> {
 				await this.store.saveFacts(transactionCode, mergeProofFacts(await this.store.getFacts(transactionCode), [pf]))
 				this.traceSink({ ...this.traceBase(liftRef), type: 'fact-signed', transactionCode, kind: request.fact.kind, keyClass: request.keyClass })
 				held.add(requestId)
+				if (pledge) {
+					const pledgePf = await this.signer.sign(view.liftRef, pledge, 'routine')
+					if (pledgePf) {
+						await this.store.saveFacts(transactionCode, mergeProofFacts(await this.store.getFacts(transactionCode), [pledgePf]))
+						this.traceSink({ ...this.traceBase(liftRef), type: 'fact-signed', transactionCode, kind: pledge.kind, keyClass: 'routine' })
+						held.add(`${factId(pledge)}|routine`)
+					} else {
+						// Unreachable in practice: the promise above just signed with the same routine key.
+						this.log('tallynet settlement: no routine key to sign the high-key pledge for %s on transaction %s — dropped', selfKey, transactionCode)
+					}
+				}
 				signedAny = true
 				changed = true
 			}
@@ -914,11 +983,13 @@ export class SettlementNode<TTerms, TPayload> {
 				return false
 			}
 			try {
-				// NOTE: the hold runs BEFORE signer.sign confirms a signature. Fine now — a consensus-face
+				// NOTE: the hold runs BEFORE signer.sign confirms a signature. Fine — a consensus-face
 				// promise signs with the node's routine key, which a member always custodies, so the sign
-				// below cannot return undefined here. If a rule set ever demands `key: 'high'` on a promise
-				// licence AND the node lacks that high key, the hold would land yet the fact never sign, and
-				// re-hold every advance; then sign first and hold only on success.
+				// cannot return undefined here. Under a `key: 'high'` rule set the promise's companion
+				// `high-key` pledge (also routine-signed) is checked in `advance` BEFORE this gate runs,
+				// so a node with no high key skips the promise without ever landing the hold. If a rule
+				// set ever demands `key: 'high'` on the promise licence ITSELF, the hold could land yet
+				// the fact never sign, and re-hold every advance; then sign first and hold only on success.
 				await this.resource?.promise(ctx) // only after the gates — a declined promise holds nothing
 			} catch (error) {
 				this.log('tallynet settlement: promise hook refused on transaction %s: %o', view.liftRef.transactionCode, error)
@@ -1248,12 +1319,30 @@ export class SettlementNode<TTerms, TPayload> {
 	/**
 	 * The key a fact's signer must verify against: `routine` → the member's own topology key (member
 	 * identifiers ARE keys, so a non-member resolves to nothing and its fact is dropped); `high` →
-	 * the injected {@link SettlementNodeConfig.resolveHighKey} port (default: unresolved).
+	 * resolved from the member's own `high-key` pledge facts in `facts` (each routine-signed, so its
+	 * binding was verified before it entered the store). Exactly one distinct pledged `highKey`
+	 * resolves; none resolves nothing (`high-key-unresolved`, the safe drop), and two or more
+	 * distinct pledges are a conflict — also unresolved, never a silent pick — with the member added
+	 * to `conflicted` so the caller can trace it. A `high-key` pledge is itself routine, so resolving
+	 * a high fact never recurses into another high resolution.
 	 */
-	private keyResolver(liftRef: LiftRef): (member: string, keyClass: KeyClass) => string | undefined {
+	private keyResolver(
+		liftRef: LiftRef,
+		facts: readonly ProofFact[],
+		conflicted?: Set<string>,
+	): (member: string, keyClass: KeyClass) => string | undefined {
 		return (member, keyClass) => {
 			if (keyClass === 'high') {
-				return this.resolveHighKey(member)
+				const pledged = new Set<string>()
+				for (const pf of facts) {
+					if (pf.fact.kind === 'high-key' && pf.fact.signer === member && pf.fact.highKey !== undefined) {
+						pledged.add(pf.fact.highKey)
+					}
+				}
+				if (pledged.size > 1) {
+					conflicted?.add(member)
+				}
+				return pledged.size === 1 ? [...pledged][0] : undefined
 			}
 			const entry = liftRef.topology.members.find((m) => m.address.key === member)
 			return entry?.address.key

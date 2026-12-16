@@ -20,6 +20,7 @@
  */
 
 import type { KeyClass, SignedFact } from './facts.js'
+import { ruleSetUsesHighKey } from './high-key.js'
 import {
 	alarms,
 	liftOutcome,
@@ -161,6 +162,30 @@ function promisedBy(ctx: LiftContext, m: string): boolean {
 	)
 }
 
+/**
+ * Is `m` VALIDLY promised? Under a rule set with any `key: 'high'` licence, a well-formed promise
+ * also names the member's high key (rule 16, `docs/rule-language.md`) — carried as a companion
+ * routine-signed `high-key` fact. A promise with no resolvable pledge (none, or conflicting
+ * pledges) is malformed, so the member does not count as promised and the phase stays `forming`.
+ * This is a status READING, never a merge-time drop: a pledge merely in flight arrives on a later
+ * exchange, and the reading flips without any fact being discarded.
+ */
+function validlyPromisedBy(ctx: LiftContext, m: string): boolean {
+	if (!promisedBy(ctx, m)) {
+		return false
+	}
+	if (!ruleSetUsesHighKey(ctx.ruleSet)) {
+		return true
+	}
+	const pledged = new Set<string>()
+	for (const f of ctx.facts) {
+		if (f.kind === 'high-key' && f.signer === m && f.highKey !== undefined) {
+			pledged.add(f.highKey)
+		}
+	}
+	return pledged.size === 1
+}
+
 /** Derive the one-word {@link LiftPhase} headline — see the union's per-value comments. */
 function liftPhase(ctx: LiftContext): LiftPhase {
 	if (liftOutcome(ctx) !== null) {
@@ -170,7 +195,7 @@ function liftPhase(ctx: LiftContext): LiftPhase {
 	if (ctx.facts.some((f) => f.kind === 'vote.commit' || f.kind === 'vote.void')) {
 		return 'deciding'
 	}
-	if (ctx.participants.length > 0 && ctx.participants.every((m) => promisedBy(ctx, m))) {
+	if (ctx.participants.length > 0 && ctx.participants.every((m) => validlyPromisedBy(ctx, m))) {
 		return 'promised'
 	}
 	return 'forming'

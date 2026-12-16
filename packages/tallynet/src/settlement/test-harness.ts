@@ -36,7 +36,10 @@ import { SettlementNode } from './node.js'
  * common case (routine-keyed facts, no `dependsOn`, no high key) the objects it produces are
  * byte-identical to the simpler copies — the suites assert `JSON.stringify` equality between nodes and
  * exact `toHaveLength` counts, so identity is the acceptance bar. The high-key branch, the `dependsOn`
- * mapping and the always-wired `resolveHighKey` are inert for suites that never exercise them.
+ * mapping and the signer's `highPublicKey` hook (answered from the keyring, so a node co-emits its
+ * `high-key` pledge automatically whenever it promises under a `key: 'high'` rule set) are inert for
+ * suites that never exercise them (a member without a high pair answers undefined; rule sets with no
+ * high licence never ask).
  */
 
 /* ── crypto / identity fixtures ───────────────────────────────────────────────────────────── */
@@ -61,8 +64,9 @@ export function makeSigner(): Signer {
 /**
  * Mints real ed25519 pairs per member label; member identifiers in the topology ARE the routine keys.
  * `resolveHighKey` maps a member's routine public key to its high public key (undefined for members
- * declared without a high key), built once from the registered members so {@link buildNet} can always
- * wire it from the ring rather than taking a separate member-labels list.
+ * declared without a high key) — a pure test-fixture accessor, built once from the registered members.
+ * {@link buildNet} answers each node's `FactSigner.highPublicKey` hook from it; nodes themselves
+ * resolve OTHER members' high keys from the stored `high-key` pledge facts, never from a port.
  */
 export interface Ring {
 	key: (label: string) => string
@@ -326,6 +330,10 @@ function buildOne(ctx: NetContext, label: string, spec: NodeSpec, store: MemoryS
 				const sig = bytesToBase64url(await signer.sign(proofFactPreimage(ref, fact)))
 				return { fact, sig, ...(keyClass === 'high' ? { signerKey: bytesToBase64url(signer.publicKey) } : {}) }
 			},
+			// Our high PUBLIC key for a member we custody (undefined when the member has no high pair),
+			// answered from the keyring — so the node co-emits the `high-key` pledge with its promise
+			// whenever the rule set uses `key: 'high'`.
+			highPublicKey: (_ref, member) => Promise.resolve(owned.has(member) ? ring.resolveHighKey(member) : undefined),
 		},
 		verifier,
 		store,
@@ -357,7 +365,6 @@ function buildOne(ctx: NetContext, label: string, spec: NodeSpec, store: MemoryS
 		clock,
 		registry,
 		resolver: catalogResolver(),
-		resolveHighKey: ring.resolveHighKey,
 		resource,
 		trace: (event) => {
 			traces.push(event)

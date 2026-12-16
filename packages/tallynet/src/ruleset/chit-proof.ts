@@ -123,8 +123,9 @@ async function checkProofFact(
 	const { fact, sig, signerKey } = pf
 	const key = resolveKey(fact.signer, fact.key)
 	if (key === undefined) {
-		// No key for this (signer, class): a high fact whose signer never named a high key is the
-		// engine's incomplete promise→high binding (see chitProofAuthentic); a routine one is unknown.
+		// No key for this (signer, class): a high fact whose signer has no resolvable `high-key`
+		// pledge (none stored, or conflicting pledges — see chitProofAuthentic) stays unresolved; a
+		// routine one is an unknown member.
 		const code = fact.key === 'high' ? 'high-key-unresolved' : 'key-unresolved'
 		return { authentic: false, reason: `${code}:${fact.signer}`, signer: fact.signer }
 	}
@@ -151,13 +152,13 @@ async function checkProofFact(
  * verifies the signature over the preimage. The first failing fact sets `reason`/`signer` and
  * short-circuits; all passing yields `{ authentic: true }`.
  *
- * **`resolveKey` is the clean seam between this generic check and the engine.** It maps a member + key
+ * **`resolveKey` is the clean seam between this generic check and its callers.** It maps a member + key
  * class to the base64url public key the signature must verify against. For a routine fact that is the
- * member's node (topology) key; for a **high** fact it must be the key the signer's *promise named* — the
- * promise→high-key binding is not yet built in TallyNet (a separate ticket will build it; see
- * `docs/integration.md` § What the engine must build). Tests pass high keys directly; this read-out does
- * not invent the promise→high binding, so a high signer with no resolvable high key is `high-key-unresolved`,
- * never a guess.
+ * member's node (topology) key; for a **high** fact it is the key the signer's *promise named* — carried
+ * as a companion routine-signed `high-key` pledge fact, from which the settlement node's resolver reads
+ * it (`../settlement/node.js` `keyResolver`: exactly one distinct pledged `highKey` resolves; none, or
+ * conflicting pledges, resolve nothing). Tests may still pass high keys directly; this read-out never
+ * guesses, so a high signer with no resolvable high key is `high-key-unresolved`.
  */
 export async function chitProofAuthentic(
 	verifier: Verifier,
