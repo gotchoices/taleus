@@ -1,41 +1,40 @@
 /**
- * The reference host's key custody: one vault per member host, holding the per-lift ed25519 keys that
- * host has minted. Every member position in a lift is a fresh key (integration guide § 3, "a different
- * member key in every lift"), so the vault mints a `{ routine, high }` pair per host-chosen label and
- * signs with whichever pair a fact's `signer` names. Private seeds never leave this module.
+ * The node's key custody: one vault per member host, holding the per-lift routine ed25519 keys that host
+ * has minted. Every member position in a lift is a fresh key (integration guide § 3, "a different member
+ * key in every lift"), so the vault mints one per host-chosen label and signs as whichever member a
+ * fact's `signer` names. Routine seeds never leave this module.
  *
- * Seeds come from an injected `RandomSource`, so a test on `SeededRandom` gets the same keys every run.
+ * Each member position is also paired with a person's high key, minted by the person's keyring
+ * (`./person-keyring.ts`) through the `mintHighKey` callback. The vault keeps only that key's public half
+ * — the node's `promise` pledges it — and cannot sign with it.
  */
-import { getPublicKey, sign } from '@optimystic/quereus-plugin-crypto'
-import type { Address, KeyClass, LiftRef, RandomSource } from 'tallynet'
+import type { Address, LiftRef, RandomSource } from 'tallynet'
+import { newSeed, publicKeyOf, signEd25519, type VaultSignature } from './ed25519.js'
 
 /** The public halves (base64url) of the two keys one member position holds. */
 export interface MemberKeys {
 	/** The member's address key in the lift topology — the key every `fact.signer` names. */
 	readonly routine: string
-	/** The person-held key a `key: high` step is signed with. */
+	/** The public half of the person-held key a `key: high` step is signed with. */
 	readonly high: string
 }
 
-/** A signature from the vault, with the public key that produced it. */
-export interface VaultSignature {
-	readonly sig: string
-	readonly signerKey: string
-}
+/** Mints (idempotently) the person's high key for a member position; returns its public half. */
+export type HighKeyMinter = (memberKey: string) => string
 
 interface HeldKeys {
 	readonly keys: MemberKeys
 	readonly routineSeed: Uint8Array
-	readonly highSeed: Uint8Array
 }
-
-const ED25519_SEED_BYTES = 32
 
 export class LiftKeyVault {
 	private readonly byLabel = new Map<string, HeldKeys>()
 	private readonly byRoutineKey = new Map<string, HeldKeys>()
 
-	constructor(private readonly random: RandomSource) {}
+	constructor(
+		private readonly random: RandomSource,
+		private readonly mintHighKey: HighKeyMinter,
+	) {}
 
 	/**
 	 * The keys held under `label`, minting them on first use. The label is the host's: the
@@ -61,13 +60,11 @@ export class LiftKeyVault {
 		return this.byRoutineKey.get(routineKey)?.keys.high
 	}
 
-	/** Sign `bytes` as member `routineKey` under `keyClass`; `undefined` when we hold no such member. */
-	signAs(routineKey: string, keyClass: KeyClass, bytes: Uint8Array): VaultSignature | undefined {
+	/** Sign `bytes` with member `routineKey`'s routine key; `undefined` when we hold no such member. */
+	signAs(routineKey: string, bytes: Uint8Array): VaultSignature | undefined {
 		const held = this.byRoutineKey.get(routineKey)
 		if (!held) return undefined
-		const seed = keyClass === 'high' ? held.highSeed : held.routineSeed
-		const signerKey = keyClass === 'high' ? held.keys.high : held.keys.routine
-		return { sig: signEd25519(bytes, seed), signerKey }
+		return { sig: signEd25519(bytes, held.routineSeed), signerKey: routineKey }
 	}
 
 	/**
@@ -84,31 +81,13 @@ export class LiftKeyVault {
 	}
 
 	private mintPair(): HeldKeys {
-		const routineSeed = this.random.randomBytes(ED25519_SEED_BYTES)
-		const highSeed = this.random.randomBytes(ED25519_SEED_BYTES)
-		return {
-			keys: { routine: publicKeyOf(routineSeed), high: publicKeyOf(highSeed) },
-			routineSeed,
-			highSeed,
-		}
+		const routineSeed = newSeed(this.random)
+		const routine = publicKeyOf(routineSeed)
+		return { keys: { routine, high: this.mintHighKey(routine) }, routineSeed }
 	}
 }
 
 /** The `selfIn` port over a vault: which member is this host in the lift. */
 export function vaultSelfIn(vault: LiftKeyVault): (liftRef: LiftRef) => Promise<Address | undefined> {
 	return (liftRef) => Promise.resolve().then(() => vault.memberIn(liftRef))
-}
-
-function publicKeyOf(seed: Uint8Array): string {
-	return expectText(getPublicKey(seed, 'ed25519', 'bytes', 'base64url'), 'getPublicKey')
-}
-
-function signEd25519(bytes: Uint8Array, seed: Uint8Array): string {
-	return expectText(sign(bytes, seed, 'ed25519', 'bytes', 'bytes', 'base64url'), 'sign')
-}
-
-/** The plugin returns `string | Uint8Array` by requested encoding; we always ask for base64url text. */
-function expectText(value: string | Uint8Array, call: string): string {
-	if (typeof value !== 'string') throw new Error(`crypto plugin ${call} returned bytes for a base64url request`)
-	return value
 }

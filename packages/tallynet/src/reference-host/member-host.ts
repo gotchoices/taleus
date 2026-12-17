@@ -1,6 +1,7 @@
 /**
  * One member host of the reference network: a `SettlementNode` with every § 3 port wired — per-lift key
- * vault behind the signer and `selfIn`, ed25519 verifier, in-memory store, the in-process transport,
+ * vault behind the signer and `selfIn` (the person's high keys held apart, in a keyring only the person's
+ * signer reads), ed25519 verifier, in-memory store, the in-process transport,
  * the recording hold, the driver registry and resolver, trace and log into the scenario's recorder — on
  * the scenario's one clock. Discovery and the lifts themselves are wired by the scenarios.
  */
@@ -20,6 +21,7 @@ import {
 import { MemorySettlementStore } from 'tallynet/testing'
 import { nodeFactSigner, personFactSigner } from './fact-signers.js'
 import { LiftKeyVault, vaultSelfIn } from './key-vault.js'
+import { PersonKeyring } from './person-keyring.js'
 import { PerCodeQueue } from './per-code-queue.js'
 import type { HostRecorder, LogEntry } from './recorder.js'
 import { RecordingHold } from './recording-hold.js'
@@ -51,6 +53,8 @@ export interface MemberHostOptions {
 	readonly random: RandomSource
 	/** Seeds the transaction codes this host's node mints at `start`; kept apart so starting a lift never shifts the keys. */
 	readonly transactionRandom: RandomSource
+	/** Seeds the person's high keys — the person's own device, never the node's. */
+	readonly personRandom: RandomSource
 	readonly recorder: HostRecorder
 	readonly transport: InProcessTransport
 	/** Default: the three driver-backed rule sets with default driver options. */
@@ -89,7 +93,8 @@ export interface MemberHost {
 export async function wireMemberHost(options: MemberHostOptions): Promise<MemberHost> {
 	const { nodeId, recorder, transport } = options
 	const log = recorder.logFor(nodeId)
-	const vault = new LiftKeyVault(options.random)
+	const keyring = new PersonKeyring(options.personRandom)
+	const vault = new LiftKeyVault(options.random, (memberKey) => keyring.mintFor(memberKey))
 	const selfIn = vaultSelfIn(vault)
 	const hold = new RecordingHold<ReferenceTerms, ReferencePayload>()
 	const queue = new PerCodeQueue()
@@ -133,7 +138,7 @@ export async function wireMemberHost(options: MemberHostOptions): Promise<Member
 		queue,
 		ruleSets,
 		selfIn,
-		personSigner: personFactSigner(vault, log),
+		personSigner: personFactSigner(vault, keyring, log),
 		ingest,
 		abort: (transactionCode) => queue.run(transactionCode, () => node.abort(transactionCode)),
 		events: () => recorder.eventsOf(nodeId),

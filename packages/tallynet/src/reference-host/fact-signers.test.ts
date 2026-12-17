@@ -2,6 +2,7 @@ import { DEFAULT_CONSENSUS_METHOD, chitProofAuthentic, proofFactSelfAuthentic, t
 import { SeededRandom } from 'tallynet/testing'
 import { nodeFactSigner, personFactSigner } from './fact-signers.js'
 import { LiftKeyVault } from './key-vault.js'
+import { PersonKeyring } from './person-keyring.js'
 import { ed25519Verifier } from './verifier.js'
 
 // Pins the chit-proof encoding (guide § 5) the signers must produce: a routine fact omits `signerKey`
@@ -9,7 +10,8 @@ import { ed25519Verifier } from './verifier.js'
 // The node's signer never signs high.
 
 const noLog: Logger = () => undefined
-const vault = new LiftKeyVault(new SeededRandom(7))
+const keyring = new PersonKeyring(new SeededRandom(8))
+const vault = new LiftKeyVault(new SeededRandom(7), (memberKey) => keyring.mintFor(memberKey))
 const member = vault.mint('session-1')
 const verifier = ed25519Verifier(noLog)
 const liftRef: LiftRef = {
@@ -34,7 +36,7 @@ describe('reference-host fact signers', () => {
 
 	it('signs a high fact only through the person signer, carrying the high key', async () => {
 		expect(await nodeFactSigner(vault, noLog).sign(liftRef, releaseFact('high'), 'high')).toBeUndefined()
-		const pf = await personFactSigner(vault, noLog).sign(liftRef, releaseFact('high'), 'high')
+		const pf = await personFactSigner(vault, keyring, noLog).sign(liftRef, releaseFact('high'), 'high')
 		expect(pf?.signerKey).toBe(member.high)
 		expect(await proofFactSelfAuthentic(verifier, liftRef, pf!)).toEqual({ authentic: true })
 	})

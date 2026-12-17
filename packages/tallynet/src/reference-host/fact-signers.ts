@@ -1,33 +1,38 @@
 /**
- * The two `FactSigner`s over one `LiftKeyVault`. The node's signer signs with routine keys only, so a
- * `key: high` step can never be machine-signed; the person's signer signs with both and is what the § 6
- * action flow (enumerate, build, sign) uses when a person confirms a `human: true` step. (Both read one
- * vault here for brevity; a real host keeps the high seeds off the always-on node.)
+ * The two `FactSigner`s. The node's signer reads the node's vault only, so a `key: high` step can never be
+ * machine-signed; the person's signer adds the person's keyring — the high keys the node never holds — and
+ * is what the § 6 action flow (enumerate, build, sign) uses when a person confirms a `human: true` step.
  */
 import { proofFactPreimage, type FactSigner, type KeyClass, type LiftRef, type Logger, type ProofFact, type SignedFact } from 'tallynet'
+import type { VaultSignature } from './ed25519.js'
 import type { LiftKeyVault } from './key-vault.js'
+import type { PersonKeyring } from './person-keyring.js'
+
+type SignWith = (memberKey: string, keyClass: KeyClass, bytes: Uint8Array) => VaultSignature | undefined
 
 /** The signer handed to `SettlementNode`: routine facts only; publishes the high key's public half. */
 export function nodeFactSigner(vault: LiftKeyVault, log: Logger): FactSigner {
-	return {
-		sign: (liftRef, fact, keyClass) =>
-			keyClass === 'high' ? Promise.resolve(undefined) : guardedSign(vault, log, liftRef, fact, keyClass),
-		highPublicKey: (_liftRef, member) => Promise.resolve(vault.highKeyOf(member)),
-	}
+	return factSigner(vault, log, (member, keyClass, bytes) => (keyClass === 'high' ? undefined : vault.signAs(member, bytes)))
 }
 
-/** The signer a person confirms with: both key classes. */
-export function personFactSigner(vault: LiftKeyVault, log: Logger): FactSigner {
+/** The signer a person confirms with: high facts from the person's keyring, routine ones from the vault. */
+export function personFactSigner(vault: LiftKeyVault, keyring: PersonKeyring, log: Logger): FactSigner {
+	return factSigner(vault, log, (member, keyClass, bytes) =>
+		keyClass === 'high' ? keyring.signAs(member, bytes) : vault.signAs(member, bytes),
+	)
+}
+
+function factSigner(vault: LiftKeyVault, log: Logger, signWith: SignWith): FactSigner {
 	return {
-		sign: (liftRef, fact, keyClass) => guardedSign(vault, log, liftRef, fact, keyClass),
+		sign: (liftRef, fact, keyClass) => guardedSign(signWith, log, liftRef, fact, keyClass),
 		highPublicKey: (_liftRef, member) => Promise.resolve(vault.highKeyOf(member)),
 	}
 }
 
 /** The port must never throw (guide § 3): a failure is logged and reads as "we hold no such key". */
-function guardedSign(vault: LiftKeyVault, log: Logger, liftRef: LiftRef, fact: SignedFact, keyClass: KeyClass): Promise<ProofFact | undefined> {
+function guardedSign(signWith: SignWith, log: Logger, liftRef: LiftRef, fact: SignedFact, keyClass: KeyClass): Promise<ProofFact | undefined> {
 	try {
-		return Promise.resolve(signProofFact(vault, liftRef, fact, keyClass))
+		return Promise.resolve(signProofFact(signWith, liftRef, fact, keyClass))
 	} catch (error) {
 		log(`signing ${fact.kind} by ${fact.signer} (${keyClass}) failed`, error)
 		return Promise.resolve(undefined)
@@ -39,8 +44,8 @@ function guardedSign(vault: LiftKeyVault, log: Logger, liftRef: LiftRef, fact: S
  * `fact.signer` (the routine case) and carried otherwise — a high fact without it is dropped on ingest
  * as `high-key-unclaimed` (guide § 5, chit proof encoding).
  */
-function signProofFact(vault: LiftKeyVault, liftRef: LiftRef, fact: SignedFact, keyClass: KeyClass): ProofFact | undefined {
-	const signed = vault.signAs(fact.signer, keyClass, proofFactPreimage(liftRef, fact))
+function signProofFact(signWith: SignWith, liftRef: LiftRef, fact: SignedFact, keyClass: KeyClass): ProofFact | undefined {
+	const signed = signWith(fact.signer, keyClass, proofFactPreimage(liftRef, fact))
 	if (!signed) return undefined
 	return signed.signerKey === fact.signer ? { fact, sig: signed.sig } : { fact, sig: signed.sig, signerKey: signed.signerKey }
 }

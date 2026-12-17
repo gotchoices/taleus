@@ -1,24 +1,14 @@
-import { liftStatus, type LiftPhase } from 'tallynet'
 import { invoice, startLift, type StartedLift } from './lift-flow.js'
 import { LiftWatch } from './lift-watch.js'
 import { buildReferenceNetwork, type ReferenceNetwork } from './reference-network.js'
+import { chain, expectDispositions, expectPhasesMonotone, expectSeamsHold } from './scenario-checks.js'
 import type { TallySpec } from './tally-graph.js'
 
 // The reference host end to end: real payments through route discovery and settlement on one virtual
 // clock, each member reading its lift's status after every hop the way an app screen would (guide § 2, § 6).
-// Every scenario runs under payee-decides; the other driver rule sets are the dry run's next half.
+// Every scenario here runs under payee-decides; `ladder.test.ts` runs the escalation ladder.
 
-const PHASE_ORDER: readonly (LiftPhase | 'unseen')[] = ['unseen', 'forming', 'promised', 'deciding', 'decided', 'settled']
-const CAPACITY = '100'
 const PAYMENT = '5'
-
-/** Tallies along `nodes` in order, each carrying lifts from one node to the next. */
-function chain(...nodes: string[]): TallySpec[] {
-	return nodes.slice(0, -1).map((from, index) => {
-		const to = nodes[index + 1]
-		return { id: `tally-${from}-${to}`, from, to, units: CAPACITY }
-	})
-}
 
 async function network(nodes: string[], tallies: TallySpec[]): Promise<ReferenceNetwork> {
 	return buildReferenceNetwork({ nodes, tallies })
@@ -38,57 +28,12 @@ async function payeeDecides(net: ReferenceNetwork, payer: string, payee: string)
  * the notifier quiet but for one final `settled` — payee-decides has no human step (§ 6).
  */
 function expectSettled(net: ReferenceNetwork, watch: LiftWatch, outcome: string): void {
+	expectPhasesMonotone(net, watch)
 	for (const { nodeId } of net.members) {
-		const ranks = watch.phases(nodeId).map((phase) => PHASE_ORDER.indexOf(phase))
-		expect(ranks).toEqual([...ranks].sort((a, b) => a - b))
 		expect(watch.phases(nodeId).at(-1)).toBe('settled')
 		expect(watch.final(nodeId).outcome).toBe(outcome)
 		expect(watch.events(nodeId)).toEqual(['settled'])
 		expect(watch.timeline(nodeId).flatMap((reading) => reading.attention.reasons)).toEqual([])
-	}
-}
-
-/** The member's tallies as its screen shows them: each maps back to a tally the host holds (amounts by id). */
-function expectDispositions(net: ReferenceNetwork, watch: LiftWatch, expected: (disposition: string) => boolean): void {
-	for (const { nodeId } of net.members) {
-		const tallies = watch.final(nodeId).tallies
-		expect(tallies.length).toBeGreaterThan(0)
-		for (const position of tallies) {
-			expect(net.graph.tallyForNonce(nodeId, watch.liftRef, position.tally)).toBeDefined()
-			expect(expected(position.disposition)).toBe(true)
-		}
-	}
-}
-
-/**
- * The host-side seams one settled lift must leave intact (guide § 3): every release balances an earlier
- * hold exactly once with the lift's outcome, every hold and release names one of the host's own tallies,
- * nothing was lost in flight, no host logged a failure, and the § 6 guards hold — an unseen code has no
- * context, and an outsider reads an empty status from every member's context.
- */
-async function expectSeamsHold(net: ReferenceNetwork, lift: StartedLift, success: boolean): Promise<void> {
-	const { liftRef } = lift
-	const code = liftRef.transactionCode
-	expect(net.transport.lost).toEqual([])
-	expect(net.recorder.logs).toEqual([])
-	for (const member of net.members) {
-		member.hold.assertBalanced()
-		expect(member.queue.maxInFlight).toBeLessThanOrEqual(1)
-		const self = await member.selfIn(liftRef)
-		if (!self) throw new Error(`host ${member.nodeId} holds no member key in lift ${code}`)
-		const held = member.hold.holds.filter((entry) => entry.transactionCode === code).flatMap((entry) => entry.nonces)
-		const releases = member.hold.releases.filter((entry) => entry.transactionCode === code)
-		expect(held.length).toBeGreaterThan(0)
-		for (const nonce of held) {
-			expect(net.graph.tallyForNonce(member.nodeId, liftRef, nonce)).toBeDefined()
-			expect(member.hold.releaseCount(code, self.key, nonce)).toBe(1)
-		}
-		expect(releases.map((entry) => entry.success)).toEqual(releases.map(() => success))
-		expect(await member.node.liftContext('never-minted')).toBeUndefined()
-		const ctx = await member.node.liftContext(code)
-		if (!ctx) throw new Error(`host ${member.nodeId} has no context for lift ${code}`)
-		const outsider = liftStatus(ctx, member.vault.mint('outsider').routine)
-		expect([outsider.tallies, outsider.actions, outsider.ship]).toEqual([[], [], 'n/a'])
 	}
 }
 

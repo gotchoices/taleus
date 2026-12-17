@@ -7,8 +7,9 @@ import type { OriginatorOptions, ParticipantOptions } from 'tallynet'
 import { SeededRandom, VirtualClock } from 'tallynet/testing'
 import { wireDiscovery, type DiscoveryHost } from './discovery-host.js'
 import { DiscoveryWire } from './discovery-wire.js'
-import { wireMemberHost, type MemberHost } from './member-host.js'
+import { wireMemberHost, type MemberHost, type ReferencePayload, type ReferenceTerms } from './member-host.js'
 import { HostRecorder } from './recorder.js'
+import { driverRuleSets, type DriverRuleSetOptions } from './rule-sets.js'
 import { TallyGraph, type TallySpec } from './tally-graph.js'
 import { InProcessTransport } from './transport.js'
 
@@ -23,6 +24,8 @@ export interface ReferenceNetworkOptions {
 	/** One-way latency of every hop, facts and queries alike. Default 10 ms. */
 	readonly latencyMs?: number
 	readonly discovery?: Partial<OriginatorOptions & ParticipantOptions>
+	/** Driver options per node id, e.g. a payee that waits instead of voting; default driver options otherwise. */
+	readonly driverOptions?: Readonly<Record<string, DriverRuleSetOptions<ReferenceTerms, ReferencePayload>>>
 }
 
 export interface ReferenceNetwork {
@@ -48,10 +51,19 @@ export async function buildReferenceNetwork(options: ReferenceNetworkOptions): P
 	const wire = new DiscoveryWire(clock, graph, latencyMs)
 	const members: ReferenceMember[] = []
 	for (const [index, nodeId] of options.nodes.entries()) {
-		// Three streams per host (keys, transaction codes, session codes), so neither starting a lift nor
-		// running a search shifts the keys the vault mints.
-		const stream = (offset: number): SeededRandom => new SeededRandom(seed * 1_000 + index * 3 + offset)
-		const host = await wireMemberHost({ nodeId, clock, random: stream(0), transactionRandom: stream(1), recorder, transport })
+		// Four streams per host (keys, transaction codes, session codes, the person's high keys), so neither
+		// starting a lift nor running a search shifts the keys the vault mints.
+		const stream = (offset: number): SeededRandom => new SeededRandom(seed * 1_000 + index * 4 + offset)
+		const host = await wireMemberHost({
+			nodeId,
+			clock,
+			random: stream(0),
+			transactionRandom: stream(1),
+			personRandom: stream(3),
+			recorder,
+			transport,
+			ruleSets: driverRuleSets(options.driverOptions?.[nodeId]),
+		})
 		const discovery = wireDiscovery({
 			host,
 			graph,

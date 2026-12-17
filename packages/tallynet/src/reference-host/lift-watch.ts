@@ -59,6 +59,18 @@ export class LiftWatch {
 		}
 	}
 
+	/**
+	 * Read, then advance the clock one hop's latency and read again, `count` times. For a lift that never
+	 * goes idle — one waiting on a person keeps its recovery loop armed until the give-up ceiling.
+	 */
+	async hops(count: number): Promise<void> {
+		await this.read()
+		for (let step = 0; step < count; step++) {
+			await this.network.clock.advance(this.network.latencyMs)
+			await this.read()
+		}
+	}
+
 	timeline(nodeId: string): readonly StatusReading[] {
 		return this.timelines.get(nodeId) ?? []
 	}
