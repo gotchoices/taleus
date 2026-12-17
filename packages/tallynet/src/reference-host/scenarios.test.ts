@@ -26,7 +26,11 @@ async function network(nodes: string[], tallies: TallySpec[]): Promise<Reference
 
 async function payeeDecides(net: ReferenceNetwork, payer: string, payee: string): Promise<StartedLift> {
 	const origin = net.member(payer)
-	return startLift(net.clock, origin, { target: invoice(net.member(payee), 'invoice-1'), units: PAYMENT, ruleSet: origin.ruleSets.cids.payeeDecides })
+	return startLift(net.clock, origin, {
+		target: invoice(net.member(payee), 'invoice-1'),
+		units: PAYMENT,
+		ruleSet: origin.ruleSets.cids.payeeDecides,
+	})
 }
 
 /**
@@ -59,8 +63,8 @@ function expectDispositions(net: ReferenceNetwork, watch: LiftWatch, expected: (
 /**
  * The host-side seams one settled lift must leave intact (guide § 3): every release balances an earlier
  * hold exactly once with the lift's outcome, every hold and release names one of the host's own tallies,
- * nothing was lost in flight, no host logged a failure, and the § 6 guards hold — an unseen code has no context, an outsider's
- * status is empty.
+ * nothing was lost in flight, no host logged a failure, and the § 6 guards hold — an unseen code has no
+ * context, and an outsider reads an empty status from every member's context.
  */
 async function expectSeamsHold(net: ReferenceNetwork, lift: StartedLift, success: boolean): Promise<void> {
 	const { liftRef } = lift
@@ -81,12 +85,11 @@ async function expectSeamsHold(net: ReferenceNetwork, lift: StartedLift, success
 		}
 		expect(releases.map((entry) => entry.success)).toEqual(releases.map(() => success))
 		expect(await member.node.liftContext('never-minted')).toBeUndefined()
+		const ctx = await member.node.liftContext(code)
+		if (!ctx) throw new Error(`host ${member.nodeId} has no context for lift ${code}`)
+		const outsider = liftStatus(ctx, member.vault.mint('outsider').routine)
+		expect([outsider.tallies, outsider.actions, outsider.ship]).toEqual([[], [], 'n/a'])
 	}
-	const payer = net.members[0]
-	const ctx = await payer?.node.liftContext(code)
-	if (!payer || !ctx) throw new Error(`the payer never saw lift ${code}`)
-	const outsider = liftStatus(ctx, payer.vault.mint('outsider').routine)
-	expect([outsider.tallies, outsider.actions, outsider.ship]).toEqual([[], [], 'n/a'])
 }
 
 test('a payment out, A → B → C → D, routes within capacity and settles commit', async () => {

@@ -52,6 +52,8 @@ export interface DiscoveryHostOptions {
 
 export function wireDiscovery(options: DiscoveryHostOptions): DiscoveryHost {
 	const { host, graph, wire } = options
+	// NOTE: every host records every query it sees, never evicted; fine for a scenario, but a long-running
+	// host should keep only its own searches' queries and drop each once `start` has taken it.
 	const queries = new Map<string, UniQuery<ReferenceTerms>>()
 	const findAddress: FindAddressFunc<ReferenceTerms, ReferencePayload> = (query, inLinkId) => {
 		queries.set(query.sessionCode, query)
@@ -113,9 +115,15 @@ function acceptingHooks(host: MemberHost, log: Logger): DiscoveryHooks<Reference
  * The terms a tally offers a search: the lift's own amount when the tally can carry it, else nothing.
  * The default hook passes the tally's terms through — and with them its capacity, to the originator, in
  * the returned plan — and never compares values, so a lift larger than any tally still finds a route.
- * Amounts are integer decimal strings here, so `BigInt` is the parser.
+ * Amounts are integer decimal strings here, so `BigInt` is the parser. The wanted amount arrives in a
+ * remote originator's query, so it is checked before parsing: a malformed amount cannot be carried, and
+ * another node's input should never make this host's hook throw.
  */
 function liftTermsOver(link: ReferenceTerms, wanted: ReferenceTerms | undefined): ReferenceTerms | undefined {
-	if (!wanted) return undefined
+	if (!wanted || !isIntegerUnits(wanted.units)) return undefined
 	return BigInt(link.units) >= BigInt(wanted.units) ? { units: wanted.units } : undefined
+}
+
+function isIntegerUnits(units: unknown): units is string {
+	return typeof units === 'string' && /^\d+$/.test(units)
 }

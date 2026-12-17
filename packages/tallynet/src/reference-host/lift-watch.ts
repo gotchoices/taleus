@@ -17,7 +17,7 @@ import {
 import type { ReferenceMember, ReferenceNetwork } from './reference-network.js'
 
 /** The attention baseline before a host has seen the lift at all — the first reading compares to it. */
-export const NOT_YET_SEEN: AttentionState = { needsAttention: false, reasons: [], settled: false, outcome: null }
+const NOT_YET_SEEN: AttentionState = { needsAttention: false, reasons: [], settled: false, outcome: null }
 
 export interface StatusReading {
 	readonly time: number
