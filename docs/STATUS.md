@@ -57,6 +57,28 @@ citations) is prepared separately for transmission to Nathan; this is the digest
 - [x] **Workaround backed out: quereus#38** (2026-11-11). Fixed in Quereus 4.26; on 5.4 the repro
   shows one commit for an overlapping read. `StatementLane` is gone from `taleus-sereus/src/store.ts`
   (and `StatementTiming.waitedMs` with it); offline scenarios 6 of 6 without it, no "already sealed".
+- [x] **Stack: Sereus 2.5.0 / Optimystic 1.34.0 / Quereus 6.3.0** (2026-12-16; as sereus chat).
+  Version bumps only; one copy each of Quereus, `@libp2p/interface` and `@libp2p/crypto` on the
+  phone. What changed in Sereus that reaches Taleus:
+  - **Every machine of a party must run the same Quereus** (2.4, 2.5): the transaction engine id is
+    `quereus@6.3.0`, so a party's phones and nodes upgrade together.
+  - **Quereus 6 judges auto-deferred checks more narrowly at commit** (2.3): a check queued for a row
+    the transaction later deletes no longer runs; a row written twice is checked once, with its
+    latest values. The schema's tests pass unchanged.
+  - **`CadreNode.claimNode` waits until the node holds the control database** (2.2) and returns a
+    `ClaimNodeResult`; cadre-client's `claimNode` still answers `void` (it logs an incomplete claim)
+    and raised its deadline to 210 s.
+  - **Refusals name their cause** (2.2): new codes such as `consent-already-recorded` and
+    `control-data-unreachable`. Taleus words none by code; the reason passes through.
+  - Not used yet: control database extensions (2.3, private per-party tables), always-on machines
+    waking phones on their own (2.3), `@serfab/cadre-notifier` (2.5, notices through ntfy or an https
+    hook), `contentref` columns (2.5), settable connection counts (2.5).
+
+  Checked: core 339, model 68, sereus 14, mobile 215, tsc clean; CLI scenarios 11 of 11 (forming
+  75 s). Fixed on the way: `writeTextAtomic` shared one temp file between two writes of a path in
+  flight together, so the second rename failed (ENOENT on a `slots/document--…` cache file during
+  `offer … accept`); each write now has its own. On the phones (S7 and S21, a Metro reload since
+  cadre-rn changed no native code; the tally founded on 1.25): $1 each way, each delivered in ~10 s.
 - [x] **Stack: Sereus 2.1.0 / Optimystic 1.31.0 / Quereus 5.8.0, every package from npm**
   (2026-12-06; as sereus chat). The cadre-client and cadre-rn tarballs, `scripts/pack-sereus.sh` and
   `yarn sereus:pack` are gone. The libraries declare caret ranges; the root and the phone pin one

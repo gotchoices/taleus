@@ -95,9 +95,12 @@ export async function readText(path: string): Promise<string | undefined> {
 	}
 }
 
-/** Write, then rename, so a crash never leaves half a file. */
+/**
+ * Write, then rename, so a crash never leaves half a file. Each write has its own temp file: two
+ * writes of one path in flight at once would otherwise share it, and the second rename find it gone.
+ */
 export async function writeTextAtomic(path: string, text: string): Promise<void> {
-	const temp = `${path}.${process.pid}.tmp`
+	const temp = `${path}.${process.pid}.${randomUUID()}.tmp`
 	await writeFile(temp, text, { mode: 0o600 })
 	await rename(temp, path)
 }
