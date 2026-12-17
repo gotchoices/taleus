@@ -80,7 +80,7 @@ const BASE_CODE_SEED = 1
  * is unchanged (`pending`, resources held). This is the **default**; a run that studies abandonment timing
  * overrides it per scenario via {@link ConsensusConfig.recoveryGiveupMs}.
  */
-const SIM_RECOVERY_GIVEUP_MS = 60_000
+export const SIM_RECOVERY_GIVEUP_MS = 60_000
 
 /** A built discovery network ready to run queries, plus the node↔entity bijection to map results back. */
 export interface SimNetwork {

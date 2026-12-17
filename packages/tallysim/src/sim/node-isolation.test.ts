@@ -98,6 +98,7 @@ const OBSERVER_SETUP: Record<string, string> = {
 	'trading-run.ts': 'the period-stepped trading driver (manager): reads the whole profiled network + per-entity property table and sequences every payment lift through the persistent context — observer/setup',
 	'trading-metrics.ts': "observer: aggregates a trading period's classified payment attempts + the store's balances into period metrics",
 	'settlement-transport.ts': "the settlement path's in-process fact wire (the world, like InMemoryNetwork): delivers between entities under the run's link conditions, and builds each entity's nonce→tally lookup from the whole Network at setup",
+	'settlement-host.ts': "observer/driver for the settlement path: wires every entity's SettlementNode, chooses the plan, reconstructs the route (reconstructRoute) and books each tally from the holds",
 	'index.ts': 'the barrel re-exporting the whole tier',
 }
 
