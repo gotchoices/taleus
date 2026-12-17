@@ -952,12 +952,11 @@ Filed as tickets from the app design pass:
 
 ## Tickets spawned from the MyCHIPs-comparison analysis
 
-- `tickets/backlog/feat-schema-rich-credit-terms.md` — **regression fix (committed):** restore interest /
-  amortization / grace / minimum-payment / prepayment / maturity-vesting; design space in
-  `docs/drafts/credit-terms.md`.
-- `tickets/backlog/feat-schema-tally-state.md` — **regression fix:** materialize forming/offer/open/void
-  negotiation state (MyCHIPs' signing dance), left only implicit in the reboot.
-- `tickets/backlog/debt-tally-close-no-reopen.md` — terminal close / no reversal of a mistaken final payment.
+- [ ] **Rich credit terms (regression from MyCHIPs):** `CreditTerms` has only `CreditLimit`, `CallDays`
+  and `Args`; interest, amortization, grace, minimum payment, prepayment and maturity are not modelled.
+  Design space in `docs/drafts/credit-terms.md`.
+- [ ] **A close cannot be undone:** `CloseRequest` is insert-only and `TallyClosed` terminal, so a
+  mistaken final payment cannot be reversed by reopening.
 - `tickets/backlog/feat-lift-healing.md` — repair a half-broken lift (partition / refuser / silent referee). **Speculative** — needs a dedicated design pass before implementation.
 - Existing, re-scoped by this analysis: `feat-lift-timeout-release.md` (stuck pending lift),
   `feat-multi-referee-consensus.md` (single-referee third-party value-loss).
