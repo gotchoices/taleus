@@ -10,6 +10,7 @@ import { decodeEnvelope, encodeEnvelope, type Envelope } from './envelope.js'
 import type { IntendedTerms, Session } from './session.js'
 import { failed, ok, refused, unsupported } from './translate.js'
 import { describeThrown } from '../thrown.js'
+import { invitationWrite } from './records.js'
 
 const DAY = 86_400_000
 
@@ -41,7 +42,7 @@ export function partyModel(session: Session): PartyModel {
 		},
 		async setDisplayName(name) {
 			session.local.displayName = name
-			session.changed()
+			session.keep({ kind: 'profile', key: 'name', value: name })
 			// The name is what a counterparty sees, so every tally hears about it.
 			for (const { tally } of await session.views()) {
 				await tally.publishCertificate(session.certificate())
@@ -122,7 +123,9 @@ export function invitationsModel(session: Session): InvitationsModel {
 			}
 			const tallyId = invited.value.ref.id
 			const token = encodeEnvelope(envelope)
-			session.local.madeInvitations.push({ token, tallyId, envelope, created: created.toISOString(), ...(draft.note ? { note: draft.note } : {}) })
+			const made = { token, tallyId, envelope, created: created.toISOString(), ...(draft.note ? { note: draft.note } : {}) }
+			session.local.madeInvitations.push(made)
+			session.keep(invitationWrite(made))
 			session.local.intended[tallyId] = {
 				creditLimit: draft.creditLimit,
 				noticeDays: draft.noticeDays,

@@ -73,14 +73,15 @@ async function waitingItems(session: Session): Promise<{ open: Waiting[]; past: 
 }
 
 export function attentionModel(session: Session): AttentionModel {
-	const aside = session.local.setAside
+	// Read afresh each time: the party's records, read again, replace the object.
+	const aside = () => session.local.setAside
 
 	async function list() {
 		const now = session.now().getTime()
 		const { open } = await waitingItems(session)
 		return ok(
 			open
-				.filter(item => !aside[item.id])
+				.filter(item => !aside()[item.id])
 				.map(item => ({ ...item, waitingDays: daysSince(item.waitingSince, now) })),
 		)
 	}
@@ -91,7 +92,7 @@ export function attentionModel(session: Session): AttentionModel {
 		async listPast() {
 			const { open, past } = await waitingItems(session)
 			const setAside: PastItem[] = open
-				.filter(item => aside[item.id])
+				.filter(item => aside()[item.id])
 				.map(item => ({
 					id: item.id,
 					kind: item.kind,
@@ -101,28 +102,28 @@ export function attentionModel(session: Session): AttentionModel {
 					route: item.route,
 					...(item.requestId ? { requestId: item.requestId } : {}),
 					arrived: item.waitingSince,
-					resolved: aside[item.id],
+					resolved: aside()[item.id],
 					outcome: 'set-aside' as const,
 				}))
 			return ok([...setAside, ...past].sort((a, b) => b.resolved.localeCompare(a.resolved)))
 		},
 
 		async setAside(id) {
-			// Setting aside stays on this device: nothing reaches the other party, and nothing on
-			// the tally changes. It is not a refusal.
-			aside[id] = session.now().toISOString()
-			session.changed()
+			// Setting aside is the party's own: it follows them to their other machines, but nothing
+			// reaches the other party, and nothing on the tally changes. It is not a refusal.
+			aside()[id] = session.now().toISOString()
+			session.keep({ kind: 'set-aside', key: id, value: aside()[id] ?? null })
 			return list()
 		},
 
 		async bringBack(id) {
-			delete aside[id]
-			session.changed()
+			delete aside()[id]
+			session.keep({ kind: 'set-aside', key: id, value: null })
 			return list()
 		},
 
 		wasSetAside(id) {
-			return aside[id] !== undefined
+			return aside()[id] !== undefined
 		},
 	}
 }

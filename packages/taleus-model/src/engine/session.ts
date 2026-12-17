@@ -5,8 +5,10 @@
 import {
 	createPartyIdentity,
 	localSigner,
+	openMemoryPortfolio,
 	openTaleus,
 	type LocalSigner,
+	type PartyRecordStore,
 	type Result as CoreResult,
 	type StoreProvider,
 	type Taleus,
@@ -28,6 +30,8 @@ import type { Envelope } from './envelope.js'
 import { finishPendingAccepts } from './formation.js'
 import { storeUnavailable, TallyUnreadableError } from './unavailable.js'
 import { describeThrown } from '../thrown.js'
+import portfolioSchema from 'taleus-core/schema-text/portfolio'
+import { deviceFieldsOf, partyFieldsIn, partyFieldsOf, restoredDeviceFields, withPartyFields, type RecordWrite } from './records.js'
 
 export interface PartyIdentity {
 	sid: string
@@ -53,9 +57,11 @@ export interface IntendedTerms {
 }
 
 /**
- * Everything this device keeps that is not on any tally. Saved through the host's
- * `SessionStorage.state` after every change, when the host supplies one; the identity's secret
- * goes to `SessionStorage.identity` instead, which the host keeps in its platform's key store.
+ * Everything this party and device keep that is not on any tally, as the session holds it. The
+ * party's own records (`records.ts`, `PartyFields`) are kept in the portfolio and written through
+ * `Session.keep`; the rest is this device's, saved through the host's `SessionStorage.state` after
+ * every change (`Session.changed`). The identity's secret goes to `SessionStorage.identity`, which
+ * the host keeps in its platform's key store.
  */
 export interface LocalState {
 	displayName: string
@@ -144,6 +150,13 @@ export interface SessionOptions {
 	onIdentityCreated?: (identity: PartyIdentity) => void
 	/** Where to keep device-local state and the identity across restarts. Absent: memory only. */
 	storage?: SessionStorage
+	/**
+	 * Where the party's records are kept: the portfolio on the party's cadre. Absent: the portfolio
+	 * in memory, gone when the process ends.
+	 */
+	records?: PartyRecordStore
+	/** How often the party's records are read again, for changes made on the party's other machines. 0: never. */
+	recordsRefreshMs?: number
 	/** The party's cadre, which the platform manages. Absent: the engine knows only this device. */
 	cadre?: CadrePort
 	/** The clock. Injectable so a test can say what day it is. */
@@ -170,6 +183,10 @@ export class Session {
 	private unwatch: (() => void) | undefined
 	/** Saves in order, so a later state never lands under an earlier one. */
 	private saving: Promise<void> = Promise.resolve()
+	/** The party's records: written and read again in one order, so a read never undoes a write. */
+	private recording: Promise<void> = Promise.resolve()
+	private records: PartyRecordStore | undefined
+	private refresher: ReturnType<typeof setInterval> | undefined
 
 	/** The contracts this party's tallies are made under, and where their documents come from. */
 	readonly library: ContractLibrary
@@ -242,38 +259,102 @@ export class Session {
 	}
 
 	/**
-	 * Load the device-local state the host kept, over the initial one, so a field added since it
-	 * was saved starts at its default. A read fault throws; an unreadable record is logged and
-	 * ignored, which costs this device its local choices but no tally.
+	 * Load what this device kept and the party's records. The device's state goes over the initial
+	 * one, so a field added since it was saved starts at its default; a read fault throws, and an
+	 * unreadable record is logged and ignored, which costs this device its local work but no tally.
 	 */
 	async restoreState(): Promise<void> {
+		await this.restoreDeviceState()
+		this.records = this.options.records ?? (await openMemoryPortfolio(portfolioSchema))
+		await this.refreshRecords()
+		this.startRefreshing()
+	}
+
+	private async restoreDeviceState(): Promise<void> {
 		const text = await this.options.storage?.state.load()
 		if (text === undefined) return
 		try {
-			const saved = JSON.parse(text) as Partial<LocalState>
-			// Settings are one record: a field added since it was saved keeps its default too.
-			Object.assign(this.local, saved, { settings: { ...this.local.settings, ...saved.settings } })
+			Object.assign(this.local, restoredDeviceFields(JSON.parse(text) as Partial<LocalState>, this.local))
 		} catch (error) {
 			console.warn('taleus-model: ignoring unreadable saved device state:', error)
 		}
 	}
 
-	/** Record that device-local state changed: saved in the background, in order. */
+	/** Record that this device's own state changed: saved in the background, in order. */
 	changed(): void {
 		const storage = this.options.storage
 		if (!storage) return
-		const text = JSON.stringify(this.local)
+		const text = JSON.stringify(deviceFieldsOf(this.local))
 		this.saving = this.saving
 			.then(() => storage.state.save(text))
 			.catch(error => console.warn('taleus-model: saving device state failed:', error))
 	}
 
-	/** Resolves once every save asked for so far has finished. */
-	saved(): Promise<void> {
-		return this.saving
+	/**
+	 * Keep a change to the party's records, already made to `local`, in the portfolio: written in
+	 * the background, in order. A write that fails is logged, and the next read of the records
+	 * shows the party what was kept.
+	 */
+	keep(...writes: RecordWrite[]): void {
+		this.recording = this.recording.then(async () => {
+			const records = this.records
+			if (!records) return
+			for (const write of writes) {
+				try {
+					await records.set(write.kind, write.key, write.value)
+				} catch (error) {
+					console.warn(`taleus-model: keeping ${write.kind} ${write.key} failed:`, describeThrown(error))
+				}
+			}
+		})
+	}
+
+	/**
+	 * Read the party's records again, for what the party's other machines changed. When they
+	 * differ from what the session holds, the session takes them and every screen is told.
+	 */
+	refreshRecords(): Promise<void> {
+		this.recording = this.recording.then(async () => {
+			const records = this.records
+			if (!records) return
+			try {
+				const fields = partyFieldsOf(await records.records())
+				if (JSON.stringify(fields) === JSON.stringify(partyFieldsIn(this.local))) return
+				Object.assign(this.local, withPartyFields(this.local, fields))
+				notifyWorldChanged()
+			} catch (error) {
+				console.warn('taleus-model: reading the party records failed:', describeThrown(error))
+			}
+		})
+		return this.recording
+	}
+
+	private startRefreshing(): void {
+		const every = this.options.recordsRefreshMs ?? RECORDS_REFRESH_MS
+		if (every <= 0) return
+		this.refresher = setInterval(() => void this.refreshRecords(), every)
+		// Never what keeps a Node process alive.
+		;(this.refresher as { unref?: () => void }).unref?.()
+	}
+
+	/** Whether a change to the party's records has yet to reach the party's other machines. */
+	recordsSaving(): boolean {
+		return this.records?.saving?.() ?? false
+	}
+
+	/** Told when {@link recordsSaving} changes. */
+	onRecordsSaving(listener: () => void): () => void {
+		return this.records?.onSaving?.(listener) ?? (() => undefined)
+	}
+
+	/** Resolves once every save and record write asked for so far has finished. */
+	async saved(): Promise<void> {
+		await this.saving
+		await this.recording
 	}
 
 	async stop(): Promise<void> {
+		if (this.refresher !== undefined) clearInterval(this.refresher)
 		this.unwatch?.()
 		// No step starts after this, and one under way finishes before the engine closes under it.
 		this.stopped = true
@@ -450,6 +531,9 @@ export class Session {
 		}
 	}
 }
+
+/** How often the party's records are read again by default: a change on another machine shows within this. */
+const RECORDS_REFRESH_MS = 30_000
 
 /**
  * What became of one of the agent's acts. A refusal is logged unless it is one the step expects

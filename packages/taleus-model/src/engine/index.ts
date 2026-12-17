@@ -51,6 +51,11 @@ export async function createEngineModel(options: SessionOptions): Promise<Engine
 		settings: local.settings,
 		notifications: local.notifications,
 		rates: local.rates,
+		records: {
+			saving: () => session.recordsSaving(),
+			onSaving: listener => session.onRecordsSaving(listener),
+			refresh: () => session.refreshRecords(),
+		},
 		devices: local.devices,
 		recovery: local.recovery,
 		profile: local.profile,

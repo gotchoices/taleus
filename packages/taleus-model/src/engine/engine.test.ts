@@ -1,8 +1,9 @@
 import type { CadreMachine, CadrePort } from '../devices.js'
 import type { Rate } from '../rates.js'
 import type { Result } from '../types.js'
-import { MemoryFabric, type InvitationTicket, type StoreProvider, type TallyCondition, type TallyRef } from 'taleus-core'
+import { MemoryFabric, openMemoryPortfolio, type InvitationTicket, type StoreProvider, type TallyCondition, type TallyRef } from 'taleus-core'
 import tallySchema from 'taleus-core/schema-text/draft1'
+import portfolioSchema from 'taleus-core/schema-text/portfolio'
 
 import { createEngineModel, createLocalWorld, type DurableText } from './index.js'
 import { offline, testContract } from '../testing/index.js'
@@ -289,10 +290,12 @@ describe('an acceptance the inviter has not answered yet', () => {
 })
 
 describe('a session kept across restarts', () => {
-	it('comes back as the same party, with its device-local choices', async () => {
+	it('comes back as the same party: its records from the portfolio, its device choices from the slot', async () => {
 		const fabric = new MemoryFabric(tallySchema)
 		const storage = { state: memorySlot(), identity: memorySlot() }
-		const first = await createEngineModel({ store: fabric.provider('me'), now: NOW, storage, documents: CONTRACT.cache(), fetch: offline })
+		// The party's portfolio outlives the session, as the extension on its cadre does.
+		const records = await openMemoryPortfolio(portfolioSchema, 'phone', NOW)
+		const first = await createEngineModel({ store: fabric.provider('me'), now: NOW, storage, records, documents: CONTRACT.cache(), fetch: offline })
 		const party = must(await first.model.party.createIdentity())
 		must(await first.model.party.setDisplayName('Jan'))
 		const invitation = must(
@@ -318,14 +321,33 @@ describe('a session kept across restarts', () => {
 		must(await first.model.devices.renameDevice('this-device', 'Pixel'))
 		await first.stop()
 		expect(storage.identity.text).toEqual(expect.any(String))
+		// The slot keeps the device's own state, and none of the party's records.
+		expect(storage.state.text).toContain('Pixel')
+		expect(storage.state.text).not.toContain('Jan')
+		expect(storage.state.text).not.toContain('bike')
 
-		const second = await createEngineModel({ store: fabric.provider('me'), now: NOW, storage, documents: CONTRACT.cache(), fetch: offline })
+		const second = await createEngineModel({ store: fabric.provider('me'), now: NOW, storage, records, documents: CONTRACT.cache(), fetch: offline })
 		expect(must(await second.model.party.readParty())).toMatchObject({ sid: party.sid, displayName: 'Jan' })
 		expect(must(await second.model.invitations.listInvitations())).toEqual([
 			expect.objectContaining({ token: invitation.token, note: 'bike', state: 'outstanding' }),
 		])
 		expect(must(await second.model.rates.readRates()).rates).toEqual([expect.objectContaining({ denom: 'iso4217:USD' })])
 		expect(must(await second.model.devices.listDevices())[0].name).toBe('Pixel')
+	})
+
+	it("sees what the party's other machine set, once it reads the records again", async () => {
+		const fabric = new MemoryFabric(tallySchema)
+		const phone = await openMemoryPortfolio(portfolioSchema, 'phone', NOW)
+		const engine = await createEngineModel({ store: fabric.provider('me'), now: NOW, records: phone, recordsRefreshMs: 0, documents: CONTRACT.cache(), fetch: offline })
+		must(await engine.model.party.createIdentity())
+		must(await engine.model.publishers.trustPublisher('example.org'))
+		await engine.model.records.refresh()
+		// Another machine of the party trusts a second publisher, later: here once read again.
+		await phone.set('publisher', 'other.example', '2026-09-08')
+		expect(must(await engine.model.publishers.listTrusted()).map(p => p.domain)).not.toContain('other.example')
+		await engine.model.records.refresh()
+		expect(must(await engine.model.publishers.listTrusted()).map(p => p.domain)).toEqual(expect.arrayContaining(['example.org', 'other.example']))
+		await engine.stop()
 	})
 
 	it('lists a tally it cannot read as last read, says why at once, and forgets only one gone', async () => {

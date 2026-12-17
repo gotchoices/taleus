@@ -17,6 +17,7 @@ import type { StandingModel } from '../standing.js'
 import type { Session } from './session.js'
 import { failed, nameOf, ok, stateOf, unsupported } from './translate.js'
 import { standingUnsupported } from './formation.js'
+import { changesDeviceSettings, rateWrite, settingWrites } from './records.js'
 
 export interface LocalAreas {
 	settings: SettingsModel
@@ -184,7 +185,8 @@ export function localAreas(session: Session): LocalAreas {
 			async writeSettings(change) {
 				const { unitsHeld: _held, travels: _travels, ...rest } = change
 				Object.assign(local.settings, rest)
-				session.changed()
+				session.keep(...settingWrites(rest))
+				if (changesDeviceSettings(rest)) session.changed()
 				return readSettings()
 			},
 		},
@@ -203,13 +205,13 @@ export function localAreas(session: Session): LocalAreas {
 				const at = local.rates.findIndex(r => r.denom === rate.denom)
 				if (at >= 0) local.rates[at] = rate
 				else local.rates.push(rate)
-				session.changed()
+				session.keep(rateWrite(rate.denom, rate))
 				return readRates()
 			},
 			async clearRate(denom) {
 				const at = local.rates.findIndex(r => r.denom === denom)
 				if (at >= 0) local.rates.splice(at, 1)
-				session.changed()
+				session.keep(rateWrite(denom, undefined))
 				return readRates()
 			},
 		},
@@ -248,7 +250,7 @@ export function localAreas(session: Session): LocalAreas {
 				// Held on this device. It reaches a counterparty only when the party authorizes it.
 				if (key === 'name') local.displayName = value
 				else local.disclosed[key] = value
-				session.changed()
+				session.keep({ kind: 'profile', key, value })
 				return readProfile()
 			},
 			async authorizeCorrection(_key, tallyIds) {

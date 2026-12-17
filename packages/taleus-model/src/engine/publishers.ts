@@ -21,7 +21,7 @@ export function publishersModel(session: Session): PublishersModel {
 			if (!isDomain(name)) return failed<TrustedPublisher[]>('invalid', `${domain} is not a domain name`)
 			if (name !== BUILT_IN_PUBLISHER && !session.local.trustedPublishers.some(p => p.domain === name)) {
 				session.local.trustedPublishers.push({ domain: name, since: session.today() })
-				session.changed()
+				session.keep({ kind: 'publisher', key: name, value: session.today() })
 			}
 			return ok(list())
 		},
@@ -29,14 +29,14 @@ export function publishersModel(session: Session): PublishersModel {
 		async untrustPublisher(domain) {
 			if (domain === BUILT_IN_PUBLISHER) return failed<TrustedPublisher[]>('built-in', `${BUILT_IN_PUBLISHER} makes Taleus and is always trusted`)
 			session.local.trustedPublishers = session.local.trustedPublishers.filter(p => p.domain !== domain)
-			session.changed()
+			session.keep({ kind: 'publisher', key: domain, value: null })
 			return ok(list())
 		},
 
 		async trustAgreement(agreementId) {
 			if (!session.local.trustedAgreements.includes(agreementId)) {
 				session.local.trustedAgreements.push(agreementId)
-				session.changed()
+				session.keep({ kind: 'agreement', key: agreementId, value: 'trusted' })
 			}
 			return ok(undefined)
 		},

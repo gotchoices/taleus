@@ -85,17 +85,22 @@ export function appTable(name: string): string {
  * is one Sereus will accept.
  */
 export async function applyAppSchema(db: Database, schema: string): Promise<void> {
-	await db.exec(`declare schema ${APP_SCHEMA} {\n${schema}\n}`)
-	const items = db.declaredSchemaManager.getDeclaredSchema(APP_SCHEMA)?.items ?? []
+	await applySchema(db, APP_SCHEMA, schema)
+}
+
+/** Declare a schema body under `name`, refuse it if Quereus skipped any item, then apply it. */
+export async function applySchema(db: Database, name: string, schema: string): Promise<void> {
+	await db.exec(`declare schema ${name} {\n${schema}\n}`)
+	const items = db.declaredSchemaManager.getDeclaredSchema(name)?.items ?? []
 	const ignored = items.filter(item => item.type === 'declareIgnored').length
 	if (ignored > 0) {
 		throw new Error(
-			`sApp schema has ${ignored} item(s) Quereus does not recognize -- a \`create …\` prefix or a ` +
+			`schema ${name} has ${ignored} item(s) Quereus does not recognize -- a \`create …\` prefix or a ` +
 				'misspelled keyword; items are `table`, `index`, `unique index`, `view`, ' +
 				'`materialized view`, `seed` and `assertion`',
 		)
 	}
-	await db.exec(`apply schema ${APP_SCHEMA}`)
+	await db.exec(`apply schema ${name}`)
 }
 
 /**

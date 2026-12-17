@@ -1,68 +1,29 @@
--- Single-party portfolio strand. sAppId taleus; cohort = this party's own cadre.
--- Private (never shared into a tally strand). No signatures: Sereus strand
--- membership is the only write gate. Insert-only + revisioned + latest-wins views.
+-- The portfolio: a party's private records, kept as the Sereus control-database extension
+-- `taleus` (sereus docs/cadre/extensions.md; docs/architecture.md § Portfolio). Its tables reach
+-- exactly the party's own machines -- phones, tablets, an always-on node -- and nobody else, and
+-- no tally strand ever carries them. Sereus wraps this file as `declare schema taleus { ... }`.
 --
--- Same sAppId, two schemas: the phone's one CadreNode runs a single strand filter
--- (sAppId:taleus), so both this portfolio strand and every two-party tally strand
--- (schema/draft1.qsql) share sAppId = taleus to be picked up. sAppId is a filter tag,
--- not a schema identity -- each Strand row names its own sApp schema. The app tells the
--- two apart by the PortfolioCore marker row below (a tally strand carries TallyCore
--- instead), not by member count alone (a tally mid-formation is also briefly one member).
---
--- NOTE: this strand carries the `interactive` latency hint (same as tally strands). The
--- always-on lift agent must read quotes / the lift journal at decision time even while the
--- strand hibernates; agent reads/writes wake it locally (../sereus/docs/architecture.md
--- § Strand Hibernation, local wake). The hint is set at strand creation (app-wiring, not
--- schema); recorded here so a reader knows this strand is expected to be interactive.
---
--- NOTE: insert-only + revisioned means TallyRegistry / LiftJournal / AppPreference grow
--- unboundedly as state churns (a 6-transition lift = 6 LiftJournal rows; a chatty balance
--- cache = one row per update). Fine now -- a portfolio holds hundreds of tallies, not
--- millions of rows. If a long-lived portfolio's revision history ever grows costly, add
--- compaction (drop superseded revisions). Safe precisely because these tables are private
--- and unsigned -- no audit/consensus reason to retain history (unlike the tally Ledger).
--- Tripwire only; do not build compaction now.
+-- No signatures: control membership is the write gate, and any machine the party admitted may
+-- write. Every write is saved on the writing machine first and reaches the others when they meet,
+-- so the party's machines write while apart. Hence the rule this file follows for its own tables:
+-- give each row one writer. A row keyed by the machine that writes it is never written by two
+-- machines, so two machines that were apart never conflict; a reader folds the rows into the
+-- current answer. (LiftJournal and ExchangeRateQuote below predate the extension and keep their
+-- revisioned shape: the lift agent's machine is LiftJournal's one writer.)
 
--- Singleton marker + owner identity. Presence of this row is how the app recognizes
--- a strand as *the* portfolio (vs a tally strand, which has TallyCore instead).
-table PortfolioCore (
-    OwnerSid text,        -- this party's Sid IN THIS PORTFOLIO's own strand. A Sid is strand-local
-                          -- (docs/identity.md): the same human holds a different Sid in every tally,
-                          -- deliberately, so nobody can correlate their tallies. Do NOT read this as
-                          -- an identity shared with the party's tally strands -- it is not one.
-    Version integer,      -- portfolio schema/protocol version
-    Created text,
-    primary key (/* 1 row */),
-    constraint InsertOnly check on delete, update (0)
-);
-
--- One logical entry per tally the party holds; revisioned. This is a *cache/index*
--- over the party's tally strands, not the authoritative tally state (that lives in
--- each tally strand). Reconstructible from CadreControl.Strand + reading each tally.
-table TallyRegistry (
-    StrandId text,                       -- the tally strand's id
-    Revision integer,
-    Role text check (Role in ('S', 'F')),  -- this party's seat: Stock or Foil
-    CounterpartySid text, -- the counterparty's Sid IN THAT TALLY's strand. Strand-local, so it
-                          -- answers "who is this on that tally" and never "is this the same person
-                          -- as on another tally" -- recognising that is the party's own job, from
-                          -- what the counterparty disclosed (docs/identity.md).
-    Denomination text,                   -- cached from the tally's accepted contract
-    DenominationDivisor integer,        -- sub-units per whole, cached with the denomination
-    State text,                          -- forming|open|closing|closed|void (cached)
-    -- NOTE: display-only cache. Authoritative source is the tally strand, which can advance
-    -- while hibernating (the counterparty writes a chit); refreshed opportunistically when the
-    -- tally wakes. Reads that must be exact (a payment amount) read the tally strand, not this.
-    CounterpartyCertificate text null,   -- cached cert (display w/o waking the tally)
-    BalanceCache integer null,           -- last-known perspective balance (display only)
-    Updated text,
-    primary key (StrandId, Revision),
-    constraint RevisionMonotonicInt check on insert (Revision = Coalesce((select max(Revision) from committed.TallyRegistry T where T.StrandId = New.StrandId), 0) + 1),
-    constraint InsertOnly check on delete, update (0)
-);
-view CurrentTallyRegistry as
-    select R.* from TallyRegistry R
-    where R.Revision = (select max(Revision) from TallyRegistry T2 where T2.StrandId = R.StrandId);
+-- One record of the party's, as one machine last set it: a profile field, a preference, an
+-- exchange rate, a trusted publisher or agreement, an item set aside, an invitation made. Each
+-- machine replaces only its own row for a (Kind, Key); the current value of a (Kind, Key) is the
+-- row with the latest At (then the greater Machine), and a null Value means it was removed.
+-- Value is the app's own encoding of the record (JSON, or plain text), opaque to this schema.
+table PartyRecord (
+    Kind text check (Kind in ('profile', 'setting', 'rate', 'publisher', 'agreement', 'set-aside', 'invitation')),
+    Key text check (length(Key) between 1 and 200),
+    Machine text check (length(Machine) between 1 and 200), -- the writing machine's control peer id
+    Value text null,
+    At text check (IsISODateTime(At)),                       -- when the writing machine set it
+    primary key (Kind, Key, Machine)
+) with tags ("sereus.extensionSchemaVersion" = 1);
 
 -- In-flight lift bookkeeping: the agent's cross-tally correlation of a lift in progress.
 -- The authoritative per-edge state is the pending lift chit in each tally strand's Ledger;
@@ -83,20 +44,6 @@ table LiftJournal (
 view CurrentLift as
     select J.* from LiftJournal J
     where J.Revision = (select max(Revision) from LiftJournal J2 where J2.LiftId = J.LiftId);
-
--- App preferences: key/value, revisioned (e.g. display currency, notification prefs).
-table AppPreference (
-    Key text,
-    Revision integer,
-    Value text,
-    Updated text,
-    primary key (Key, Revision),
-    constraint RevisionMonotonicInt check on insert (Revision = Coalesce((select max(Revision) from committed.AppPreference P where P.Key = New.Key), 0) + 1),
-    constraint InsertOnly check on delete, update (0)
-);
-view CurrentPreference as
-    select P.* from AppPreference P
-    where P.Revision = (select max(Revision) from AppPreference P2 where P2.Key = P.Key);
 
 -- Exchange rate quotes: the party's private trading policy for converting value between
 -- the denominations of its own tallies. Read only by the party's own lift agent at decision
