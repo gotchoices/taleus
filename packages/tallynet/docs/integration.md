@@ -121,7 +121,10 @@ Under the three shortlisted (driver-backed) rule sets the same spine specializes
   person (§ 3 signer, § 6 actions), never auto-signed, with no clock (live iff people act). The
   originator must supply `abandonNeed`, how many participants' lift-wide `abandon` clear the lift (no
   default; `2 × abandonNeed > size(participant)` and `abandonNeed ≤ size(participant)` over the chosen
-  route). `convene` is any participant's to sign once every promise is in, so from then on every
+  route). The value rides the search, so it is fixed before any route is known: the originator chooses
+  among the returned plans one whose participant count it fits (`validateValues` with the § 7 route
+  reading), or searches again with another value; `start` throws on a plan it does not fit. `convene` is
+  any participant's to sign once every promise is in, so from then on every
   participant is offered it and `attentionState` reads `human-step` for all of them — on a healthy lift
   and after the seal too. A lift a majority abandons has no outcome: every tally releases `cleared`, yet
   the lift reads phase `promised` for good, `ship: 'not-yet'`, `canFinish: false` and attention
@@ -145,9 +148,12 @@ Under the three shortlisted (driver-backed) rule sets the same spine specializes
   code expires is refused (§ 3 `log`), and every release deadline falls after `expiry`.
 
 Omitting a value the rule set needs from the originator (the ladder's `abandonNeed`, repairable release's
-`expiry` / `step` / `deliveryBound`) fails acceptance (§ 4), and the originator's own `acceptsQuery` runs
-first, so the search ends with **no route**; the only word of why is what the originator's hook logs (the
-reference host logs the verdict's reason).
+`expiry` / `step` / `deliveryBound`), or giving one that breaks a constraint decidable without a route
+(repairable release's `step > deliveryBound`), fails acceptance (§ 4), and the originator's own
+`acceptsQuery` runs first, so the search ends with **no route**; the only word of why is what the
+originator's hook logs (the reference host logs the verdict's reason). A constraint that reads the route
+(the ladder's bounds on `abandonNeed`) is deferred at acceptance instead, so the search succeeds and the
+originator meets it when choosing a plan (above).
 
 A lift that goes quiet mid-lifecycle is the settlement module's whole purpose: the recovery loop
 (§ 3, `SettlementNode`) keeps pulling, advancing and pushing until the lift settles or the give-up
@@ -165,6 +171,11 @@ on `discover` (`OriginatorOptions.ttlMs`, stamped on the query so each node can 
 `acceptsQuery`) or hand `start` its own; with neither, `start` uses 600 000 ms. Every refusal (a plan
 with no voter, no driver for the rule set, an unresolvable rule-set document, a route-illegal value set,
 this node not being a member, or no routine signing key) throws **before anything is stored or signed**.
+Give `ttlMs` comfortably more than the members' `minPromiseMarginMs` (§ 3, default 30 000 ms) plus the
+time the promises take to travel the route. `start` runs the originator's own promise through the same
+margin gate, which passes with exactly the margin left, so a lifetime at or just over the margin starts a
+lift that every member reached after any delay refuses to promise to, and the lift never decides: at
+200 ms per link, 1 ms over the margin stalls every lift.
 
 **A plan must carry at least one voter.** `mintRecord` throws (`plan has no voter members`) on a plan in
 which no member is typed `'V'`, because a voterless lift can never settle. Discovery does not guarantee
@@ -231,7 +242,7 @@ Optional, with defaults:
 |---|---|---|
 | `fetchFacts?: FetchFactsFunc` | holds nothing | **async** transport pull: a peer's current delivery for a `transactionCode`. A throw is logged + traced and that peer skipped. Without it the recovery loop cannot pull, only re-push. |
 | `resource?: TrxParticipantResource` | every gate passes; hooks no-op | the **value-holding** port: `acceptsProposal`/`shouldPromise`/`promise` gate the consensus-face promise, `shouldCommit` gates a `vote.commit`, and the per-tally `release(ctx & { success })` moves or voids real value. All async. `promise` runs **once per member per lift** and covers every one of the member's tallies; `release` runs **once per tally**, with the context narrowed to that one link. On this path `OurLink.linkId` is never set: map a link to the host's tally by its nonce, `makeNonce(sessionCode, linkId)` — the same per-session value `TallyRef.id` and `TallyPosition.tally` carry (§ 6). A throwing gate is a refusal (logged); a throwing `release` is logged and **retried on the next advance** — the release lock is only written after the hook succeeds. The `promise` hold is the **pending chit** — the money set aside for the pending window (MyCHIPs' term; Taleus's `PendingLift` pledge row). **Every party gets `promise` before `release`, the originator included:** the originator's own hold is placed when it *starts* the lift (`start` runs its promise through this same gate — on a payment-out that hold IS the money leaving), every other party's when the driver proposes its promise in `advance`. So a host can rely on `release` always balancing a prior `promise` for the same tally: a member whose promise gate refused holds nothing and gets no `release` (its tallies still lock), and once any of its tallies has locked, a later promise is refused. |
-| `signer.highPublicKey?(liftRef, member)` | custodies no high key | **async**, the optional second method on the `signer` port: our high PUBLIC key for a member position we custody (only the public half — the private half stays host-side, possibly person-held, and never touches the node). The node calls it when signing its own `promise` under a rule set with any `key: high` licence, to co-emit the routine-signed `high-key` **pledge** naming the key. The pledge diffuses with the promise, and every node resolves OTHER members' high keys **from the stored pledges** — never from a port. Without a custodied high key under such a rule set, `start` refuses to originate and `advance` skips the promise, so the node never holds value it could not settle. A member whose high key has no resolvable pledge yields `high-key-unresolved` on its high facts — dropped + traced, never a guess — and conflicting pledges stay unresolved and are traced (`high-key-conflict`), never silently picked between. |
+| `signer.highPublicKey?(liftRef, member)` | custodies no high key | **async**, the optional second method on the `signer` port: our high PUBLIC key for a member position we custody (only the public half — the private half stays host-side, possibly person-held, and never touches the node). The node calls it when signing its own `promise` under a rule set with any `key: high` licence, to co-emit the routine-signed `high-key` **pledge** naming the key. The pledge diffuses with the promise, and every node resolves OTHER members' high keys **from the stored pledges** — never from a port. Without a custodied high key under such a rule set, `start` refuses to originate and `advance` skips the promise, so the node never holds value it could not settle. A member whose high key has no resolvable pledge yields `high-key-unresolved` on its high facts — dropped + traced, never a guess — and conflicting pledges stay unresolved and are traced (`high-key-conflict`), never silently picked between. A host with no person behind a member (a simulator, an unattended service) still answers with a high public key it never signs with, or that member can neither `start` nor promise under such a rule set; the member's human rungs then never fire. |
 | `trace?: TraceSink` | no-op | sync event sink (§ 7 lists the app-relevant events). Wrapped in `safeTraceSink`, so a throwing sink can never break settlement. |
 | `log?: Logger` | no-op | drops, refusals, push failures. A `promise` or `vote.commit` refused for time — the code has expired, or a `promise` with under `minPromiseMarginMs` left — is one log line per fact per node instance, not a trace. |
 | `nodeParams?` | `{}` | this node's own `node`-scoped parameter values, overlaid on the lift's signed `ruleSetValues` when building a `LiftContext` (node values are node-local, never signed). |
@@ -924,6 +935,12 @@ or start from the reference host above, which does all of that with real route d
 > `buildNet`, a small network of settlement nodes on one `VirtualClock`), but it is **not shipped**: it
 > depends on the dev-only `@noble/curves`, and its `test-*.ts` name keeps it out of `dist/`. Copy from it
 > or from the e2e file; it is not an importable kit.
+>
+> A host that keeps `InMemoryNetwork` for discovery in front of its own settlement nodes meets one more
+> difference: its plans key every member by node name (each node's `FindResult.self.member.address` is
+> `{ key: name }`), not by the member key § 3 has exist at discovery time. A host whose nodes each hold one
+> static member key translates every member key and `dependsOn` nominee from name to key before `start`,
+> which is equivalent, since a static key is stable for every lift; path nonces need no translation.
 
 ## § 9 Platform notes
 

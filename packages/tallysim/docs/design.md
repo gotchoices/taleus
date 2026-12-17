@@ -884,7 +884,7 @@ and now module-private, invoked only by its `instantiate`) and backs the store w
 answer; the fast entity declares only what it honestly answers — `route-existence`, `capacity`,
 `discovery-reach`, `discovery-cost`, `consensus-commit` (cooperative sign-and-settle), `network-conditions`
 (sleeping / late / dropped-link degradation) and `settlement` (lifts run through TallyNet's `SettlementNode` by
-`settlement-host.ts`, over this entity's discovery hooks). It does **not** declare `bad-actors` (hostile resource ports),
+`settlement-host.ts`, over this entity's discovery hooks; § *The settlement path*). It does **not** declare `bad-actors` (hostile resource ports),
 `voter-nomination` (nominated / non-default voter policy), `deadbeat` (needs the real recovery loop) or
 `trading` (needs a long-run balance model). Shaping it to this honest set was `tallysim-fast-entity`; the real
 `taleus-core` entity that carries the refused scenarios is `real-entity.ts`, described next.
@@ -1833,7 +1833,7 @@ loop ran); see the voter-model subsection for what those knobs mean. The timeout
 NaN** when no lift ran) — how often a lift ties credit up and never resolves. `queryCount` and the
 `StructuralMetrics` carry through from the runner unchanged.
 
-On the settlement path (§ *The sequential consensus sweep runner*) a lift emits fact events, not record events,
+On the settlement path (§ *The settlement path*) a lift emits fact events, not record events,
 and `analyzeLift` reads each as its legacy counterpart: `facts-pushed` as `record-pushed`, `facts-pulled` as
 `record-pulled`, a `fact-signed` `promise` as a credit-holding `promise-signed` and a `refuse` as an `NP` one, a
 `fact-signed` `vote.void` as a `voter-vote` `NC`, and `tally-released` as `resources-released` (`recovery-tick` is
@@ -1925,21 +1925,9 @@ guard.
   but the materialised-network guard is widened past `workload.*` to also accept `conditions.*` and `consensus.*`
   (both cloned one level deep per cell), because the consensus CSV x-axis is typically `consensus.refuserFraction`
   or `conditions.dropFraction`.
-- **The settlement path.** A scenario with `consensus.path: 'settlement'` (and a `consensus.ruleSet`) runs its
-  lifts through TallyNet's `SettlementNode` instead of the legacy voting consensus. Each run checks the spec
-  (`validateConsensusSpec`) before the capability gate, then builds one `buildSettlementSim` host
-  (`settlement-host.ts`) — its own discovery network and recording store, persistent across the run like the
-  legacy node set — and hands every query to `host.runLift(query, ruleSetChoiceOf(ruleSet), { ttlMs })`, which
-  sets the payee, picks the shortest plan whose participant count makes the rule set's values legal, and books the
-  outcome. A query whose found routes all make the values illegal runs no lift and counts into
-  `settlement.valuesIllegalForRouteCount`. At run end every entity's value hold must balance (`assertBalanced`; a
-  violation is a host or protocol bug, so it throws). The nodes' log lines are counted into the record and
-  forwarded to an optional `runConsensusSweep(spec, { log })` sink (the `consensus` CLI writes them to stderr, one
-  line each). Only this sweep drives the settlement path: the late-commit sweep, the trading run, the trace recorder
-  and the two exported legacy seams (`buildPersistentLiftContext`, `consensusConfigFor`) refuse a settlement
-  scenario by name (`assertLegacyConsensusPath`). The World and the MCP server never reach it — the World builds
-  its own legacy `consensus` block and the server reads only a scenario's `network` — and the viewer draws only
-  legacy consensus events, so a settlement trace would not animate there.
+- **The settlement path.** A scenario with `consensus.path: 'settlement'` hands each query to one persistent
+  `settlement-host.ts` host (`host.runLift`) in place of the discover → sign-and-settle → book steps above, still
+  in order over one shared store; § *The settlement path* below describes it.
 
 The sweep-plumbing helpers live singly in `sim/sweep-clone.ts`, imported by both the discovery (`sim-runner.ts`)
 and consensus (`consensus-runner.ts`) runners: `applyVary` and `validateSweepSpec` are exported, with
@@ -1949,6 +1937,105 @@ prefixes a materialised-network base may target. The pinned byte-identical disco
 unified clone copies every optional field, which is a no-op on the fields a discovery scenario never sets (and a
 latent-bug fix for `entity`). (`cloneCapacity` was never a runner copy — it lives in `src/distributions.ts`,
 reached through `cloneNetworkSource`.)
+
+### The settlement path
+
+`sim/settlement-host.ts` runs a payment through TallyNet's `SettlementNode` — fact-based settlement under a
+chosen rule set, in place of the legacy voting consensus — following TallyNet's integration guide
+([`integration.md`](../../tallynet/docs/integration.md), "guide § n" below) and importing TallyNet's public
+entries only. A scenario reaches it with `consensus.path: 'settlement'` and a `consensus.ruleSet`
+(`payee-decides`, `escalation-ladder` or `repairable-release`, the three rule sets that ship a driver); only the
+consensus sweep drives it (§ *The sequential consensus sweep runner*).
+
+**Wiring.** `buildSettlementSim` builds the discovery network and the host together, since each needs the other:
+the network needs the host's payee and acceptance policy, the host the network's clock and link conditions.
+Discovery is the usual `buildSimNetwork` `InMemoryNetwork`, built discovery-only — its consensus ports are
+`{ selfVotes }` alone, so no legacy participant ever settles anything. Settlement is one `SettlementNode` per
+entity (`wireMember`), each with every guide § 3 port: a `MemorySettlementStore`, a recording value hold as its
+`resource` port (`settlement-hold.ts`), its own `SeededRandom` stream (apart from its key's, so minting a code
+never shifts a key), and the `updateFacts` / `fetchFacts` ports of one shared `SettlementTransport`
+(`settlement-transport.ts`), which delivers every fact on the run's virtual clock under the same per-tally link
+conditions discovery sees — latency, drops, sleeping nodes and timed faults — encoded to canonical DAG-CBOR when
+sent and decoded on landing, so no object reference crosses entities. The three rule sets' drivers are
+registered with the catalog resolver (`simRuleSets`), and an acceptance policy for exactly those three
+(`defaultAcceptancePolicy`) becomes every node's discovery `acceptsQuery` hook, over the entity's own hooks
+(guide § 4); a declined search is logged. The transport, hold and wiring follow TallyNet's reference host
+(`src/reference-host/`), which is on no public entry, so they are copied, never imported. The host books into its
+own fast tally store (`buildTallyStore`), not the population's.
+
+**Identity.** `InMemoryNetwork` keys a plan's members by node name. Each entity instead holds one static
+settlement key derived from the identity seed — legal, since guide § 3 needs a member key stable only for the
+lift — and `keyedPlan` translates every member key and nominee from name to key before `start`; path nonces need
+no translation. A name met twice would be an entity visited twice, a circular plan, so the host takes linear
+lifts only and throws on any other. The signer (`simFactSigner`) signs routine facts under the entity's key and
+never a `key: high` fact, since no person exists in the sim. It still publishes a derived high public key: under
+a rule set with any high licence (the ladder's human rungs) a node without one refuses to `start` and skips its
+promise (guide § 3). So the ladder runs here, but its human rungs never fire.
+
+**The payee votes.** All three rule sets decide on the payee's vote, and a plan needs a voter (guide § 2), so
+`discover` sets the payee before each search and the network's `selfVotes` port makes exactly that entity answer
+as a `[P, V]` member. The setting is host-wide and read only during the search (a `NOTE:` at `discover` says what
+to change if searches ever overlap on one clock).
+
+**Choosing the plan.** `discover` proposes the rule set with its values (`valuesFor`: the ladder's
+`abandonNeed`; repairable release's `step`, `deliveryBound` and `expiry`, stamped `now + expiryAfterMs`) and the
+run's `ttlMs`, drives the clock to idle, keeps the returned plans whose route makes the values legal
+(`legalPlans`: `validateValues` over the same route reading `start` uses — link count, participant count — copied
+as `constraintRouteOf`, since TallyNet does not export it) and takes the shortest (`selectPlan`). A search that
+found routes but no legal one is its own result, `values-illegal-for-route`, counted and never hidden: the
+ladder's `abandonNeed` rides the search before any route is known, so how often it fits is a property of that
+rule set a comparison should measure. `settle` then `start`s the keyed plan on the payer's node, drives the clock
+to idle and reads each route member's outcome (`liftOutcome`; undecided reads as the legacy `pending`).
+
+**Booking from the holds.** Value moves only where both ends of a tally released it. `book` reads every route
+entity's hold — each promise and each per-tally release, mapped from link nonce back to that entity's tally — and
+gives each tally one verdict (`verdictOf`):
+
+| verdict | what the two ends' holds show | booked |
+|---|---|---|
+| `recorded` | both released it with `success: true` | yes: the store settles the hop and projects the new capacity into discovery's link terms |
+| `void` | every release was `success: false` | no: the value returned |
+| `held` | an end set the value aside and has not released it | no: the value is still set aside |
+| `split` | the ends released with different `success`, or one moved value the other never set aside | no: a protocol failure, counted |
+| `unpromised` | neither end set the value aside: the lift never reached the tally | no |
+
+The resulting `SettlementBooking` extends the legacy `BookingReport`, so the metrics layer reads it unchanged:
+`recordedCount`; `pendingCount` = `held` + `split` + `unpromised` (a `void` tally returned its value, so
+`recordedCount + pendingCount + void` = the tally count); of the pending, `pendingProtocolFailure` where an end
+released `success: true`, else `pendingBothAbsent`. At run end every entity's hold must balance — each release
+matches an earlier promise of the same link (guide § 3) — and `assertBalanced` throws if not: a host or protocol
+bug.
+
+**What the path refuses.** `validateConsensusSpec` (`scenario.ts`) checks each sweep cell after its varied
+values are set, and refuses a settlement spec that sets a legacy-only knob (`LEGACY_ONLY_KNOBS`: the consensus
+method, a non-self voter nomination, well-known or stacked voters, contact points, and the refuser, non-relayer,
+silent-after-promise and deadbeat fractions — they configure the voting consensus or its fault models, which this
+path runs neither of); a circular route (built from the graph, so there is no discovery query to `start` from);
+a missing rule set or malformed values; a `ttlMs` at or under the node's promise margin (`MIN_PROMISE_MARGIN_MS`,
+30 000 ms; no member would promise); and repairable-release values TallyNet would reject (`step ≤ deliveryBound`)
+or whose `expiryAfterMs` reaches the code's lifetime. A `ttlMs` only a little over the margin passes yet can
+still stall every lift — the next member's promise comes due with under the margin left (guide § 2) — which is a
+measurable effect, so it is left to experiments. The capability gate then asks for `settlement` in place of
+`consensus-commit`, which only the fast entity declares (§ *The entity interface*, *Capability gate*). Nothing
+else drives the path: the late-commit sweep, the trading run, the trace recorder and the two exported legacy
+seams (`buildPersistentLiftContext`, `consensusConfigFor`) refuse a settlement scenario by name
+(`assertLegacyConsensusPath`); the World and the MCP server never reach it (the World builds its own legacy
+`consensus` block, the server reads only a scenario's `network`); and the viewer draws only legacy consensus
+events, so a settlement trace would not animate there.
+
+**Measuring.** The sweep runner (`runSettlementQueries`) builds one host per run, persistent across its queries
+like the legacy node set. Each settled lift goes to `analyzeLift`, which reads the settlement fact events as
+their legacy counterparts and receives the booking only on commit, and each lift's tally verdicts sum into the
+optional `settlement` metrics block; a `values-illegal-for-route` query runs no lift and counts there too
+(§ *Consensus metrics*). The nodes' log lines are counted into the record and forwarded to an optional
+`runConsensusSweep(spec, { log })` sink (the `consensus` CLI writes them to stderr). The isolation guard
+classifies `settlement-hold.ts` as node-runtime and the host and transport as observer/setup (§ *Node isolation
+guard*).
+
+The first checked-in run is [`experiments/settlement-smoke/`](../experiments/settlement-smoke/README.md): one
+spec per rule set over clean and 20 %-dropped links. Every rule set commits every lift it starts on clean links,
+no tally splits, and the ladder turns away 3–4 of 15 queries as `values-illegal-for-route`; its README has the
+numbers and reads the stuck lifts. It proves the path; comparing the rule sets is later work.
 
 ### Commit vs. found — the consensus experiment
 

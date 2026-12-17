@@ -407,6 +407,9 @@ function wireMember(entity: number, { settings, ruleSets, clock, transport }: Me
 		log,
 		resource: hold,
 		payload: null,
+		// NOTE: the legacy path's give-up, sized for its first-tick heal; this node's recovery backs off from
+		// 5 000 ms doubling past expiry, so 60 000 ms leaves a stuck lift only a few pulls. If an experiment reads
+		// how stuck settlement lifts recover, set `consensus.recoveryGiveupMs` rather than trust this default.
 		recoveryGiveupMs: settings.recoveryGiveupMs ?? SIM_RECOVERY_GIVEUP_MS,
 	})
 	transport.register(entity, key, node)
