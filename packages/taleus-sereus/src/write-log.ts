@@ -14,12 +14,15 @@
  */
 import type { DurableSlot } from '@serfab/cadre-core'
 import type { RowWrite } from 'taleus-core/host'
+import type { Kept } from './delivery.js'
 
 export interface LoggedWrite {
 	transactionId: string
 	write: RowWrite
 	/** When this device made it (ISO instant). */
 	at?: string
+	/** What the queue has said of its transaction that a later status may not repeat (`delivery.ts`). */
+	kept?: Kept
 }
 
 export class WriteLog {
@@ -59,6 +62,14 @@ export class WriteLog {
 		this.save()
 	}
 
+	/** Keep what the queue said of a write's transaction, so it outlasts the statuses that omit it. */
+	keep(rowId: string, kept: Kept): void {
+		const logged = this.writes.get(rowId)
+		if (!logged || sameKept(logged.kept, kept)) return
+		this.writes.set(rowId, { ...logged, kept })
+		this.save()
+	}
+
 	delivered(rowId: string): boolean {
 		return this.settled.has(rowId)
 	}
@@ -87,4 +98,8 @@ export class WriteLog {
 				console.warn('taleus-sereus: could not save the write log', error)
 			})
 	}
+}
+
+function sameKept(a: Kept | undefined, b: Kept): boolean {
+	return a?.outlook === b.outlook && a?.mayHaveLanded === b.mayHaveLanded
 }

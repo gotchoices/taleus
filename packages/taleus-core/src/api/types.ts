@@ -401,8 +401,10 @@ export interface Entry {
 
 /**
  * Where one of this party's own writes stands (sereus `docs/strands.md`, "A commit's durability"
- * and "Offline mode"). In offline mode a write is first `waiting` (saved on this device, not sent),
- * then `sending`; committed, it is `here-only` (held on this machine alone, and followed, so
+ * and "Offline mode"). In offline mode a write is first `waiting` (saved on this device, and
+ * nothing says any of it reached them, however many attempts were made), then `sending` once it may
+ * be with them (an attempt may have landed, or part of it committed); committed, it is `here-only`
+ * (held on this machine alone, and followed, so
  * `delivered` will be reported when the counterparty holds it), `unconfirmed` (held here alone,
  * and nothing will report its arrival this session) or `delivered`. `not-recorded`: the network
  * refused it, and its rows have left this device's view.

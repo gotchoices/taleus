@@ -80,7 +80,9 @@ never computes: **waiting** (flagged when the counterparty can still make it fai
 **here-only**, **unconfirmed** (never called stuck), **delivered** (shown as nothing: the normal
 case), and **not-recorded** (leaves the record; listed with its reason until the party has seen it).
 
-- States only move forward.
+- States only move forward. **Sending** means it may already be with them: the platform says an
+  attempt may have landed, or part of it is committed. Attempts that did not reach them leave it
+  **waiting**, however many the platform makes, so an act never swings between the two.
 - Waiting while their side cannot be reached is normal and says only that. The tally says why: this
   device is offline, or nothing of theirs answers. Neither is an alarm.
 - An act still waiting, sending or here-only after a while (three minutes) with their side

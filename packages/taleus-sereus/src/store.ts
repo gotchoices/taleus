@@ -19,6 +19,7 @@
 
 import { AppSchemaOutdatedError, appSchemaRefusalOf, describeThrown, generateStrandMemberKey, StrandAwaitingFirstSyncError } from '@serfab/cadre-core'
 import { decodeStrandAddress, encodeStrandAddress } from './address.js'
+import { deliveryOf, keptFrom } from './delivery.js'
 import { reachOf } from './reach.js'
 import { WriteLog } from './write-log.js'
 import type {
@@ -26,7 +27,6 @@ import type {
 	PendingJoinStatus,
 	SAppConfig,
 	DurableSlot,
-	StrandDatabase,
 	StrandFormationDisclosure,
 	StrandInstance,
 	StrandRow,
@@ -493,7 +493,8 @@ class CadreTallyStore implements TallyStore {
 
 	/**
 	 * Where a single-row write this device made stands, while it is followed. In offline mode the
-	 * queue says first -- waiting, sending, refused -- and once committed, the commit's durability
+	 * queue says first -- waiting, sending, refused, read as progress rather than attempts
+	 * (`delivery.ts`) -- and once committed, the commit's durability
 	 * (sereus `docs/strands.md`, "Offline mode" and "A commit's durability"): held by another
 	 * member, held here and followed until it is, or held here with nothing to report its arrival.
 	 * A write delivered, or one nothing can account for any more (committed in an earlier run, online),
@@ -506,7 +507,10 @@ class CadreTallyStore implements TallyStore {
 		const database = this.node.getStrands().get(this.strandId)?.database
 		// Not running yet (a restart, before its first sync): nothing to judge by, so keep it.
 		if (!database) return undefined
-		const status = statusOf(database, logged.transactionId)
+		const queued = database.offline?.status(logged.transactionId)
+		const kept = keptFrom(queued, logged.kept ?? {})
+		this.log.keep(key, kept)
+		const status = deliveryOf(queued, database.commitDurability(logged.transactionId), kept)
 		if (status?.state === 'delivered') this.log.settle(key)
 		else if (!status) this.log.forget(key)
 		return status
@@ -616,29 +620,4 @@ function randomHex(bytes: number): string {
 	const buffer = new Uint8Array(bytes)
 	crypto.getRandomValues(buffer)
 	return [...buffer].map(b => b.toString(16).padStart(2, '0')).join('')
-}
-
-/** Where one transaction stands, from the strand database's queue and its commit reports. */
-function statusOf(database: StrandDatabase, transactionId: string): DeliveryStatus | undefined {
-	const queued = database.offline?.status(transactionId)
-	switch (queued?.kind) {
-		case 'queued':
-			return { state: 'waiting', ...(queued.outlook?.kind === 'exposed' ? { mayFail: true as const } : {}) }
-		case 'outlook-changed':
-			return { state: 'waiting', ...(queued.outlook.kind === 'exposed' ? { mayFail: true as const } : {}) }
-		case 'submitting':
-		case 'partially-committed':
-			return { state: 'sending' }
-		case 'failed':
-			return { state: 'not-recorded', reason: queued.reason }
-		default:
-			break
-	}
-	const durability = database.commitDurability(transactionId)
-	if (durability) {
-		if (durability.heldElsewhere) return { state: 'delivered' }
-		return { state: durability.followed ? 'here-only' : 'unconfirmed' }
-	}
-	// Sent and committed, but no longer in the database's last 256 reports.
-	return queued?.kind === 'committed' ? { state: 'unconfirmed' } : undefined
 }
