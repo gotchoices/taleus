@@ -14,7 +14,7 @@
  * seam for oracle sweeps remains possible but is explicitly out of scope. See `docs/design.md` § Trading run.
  */
 
-import type { ConsensusMethod } from 'tallynet'
+import { MIN_PROMISE_MARGIN_MS, type ConsensusMethod } from 'tallynet'
 import type { SeededRandom } from 'tallynet/testing'
 import { type CapacityDistribution, cloneCapacity } from './distributions.js'
 import type { Network } from './model.js'
@@ -342,7 +342,8 @@ const RULE_SET_VALUES = {
  * is sound (or absent). Runners call it per resolved sweep variant, after the varied values are set, so a sweep
  * over `consensus.ruleSet.values.*` is checked cell by cell. The settlement path refuses: a legacy-only knob
  * (named), a circular route (it is built from the graph, so there is no discovery query to `start` from), a
- * missing rule set, and rule-set values TallyNet would reject or that leave no time to vote before the code
+ * missing rule set, a code lifetime too short for any member to promise (`ttlMs` at or under TallyNet's
+ * `MIN_PROMISE_MARGIN_MS`), and rule-set values TallyNet would reject or that leave no time to vote before the code
  * expires. A rule set on the legacy path is refused too, rather than silently ignored.
  */
 export function validateConsensusSpec(consensus: ConsensusSpec | undefined): void {
@@ -373,7 +374,15 @@ function consensusProblems(consensus: ConsensusSpec): string[] {
 	if (path !== 'settlement') {
 		return [`consensus.path must be "legacy" or "settlement", got ${JSON.stringify(path)}`]
 	}
-	return [...legacyKnobProblems(consensus), ...routeShapeProblems(consensus), ...ruleSetProblems(consensus)]
+	return [...legacyKnobProblems(consensus), ...routeShapeProblems(consensus), ...ttlProblems(consensus), ...ruleSetProblems(consensus)]
+}
+
+/** A settlement node will not promise with under its margin left before the code expires, so every lift would stall. */
+function ttlProblems(consensus: ConsensusSpec): string[] {
+	const ttlMs = settlementTtlMs(consensus)
+	return ttlMs > MIN_PROMISE_MARGIN_MS
+		? []
+		: [`consensus.ttlMs (${ttlMs}) must exceed the settlement node's promise margin (${MIN_PROMISE_MARGIN_MS} ms) — no member would promise`]
 }
 
 function legacyKnobProblems(consensus: ConsensusSpec): string[] {

@@ -51,6 +51,7 @@ const CONSENSUS_METRIC_COLUMNS: readonly string[] = [
 	'settlement.voidTallyTotal',
 	'settlement.splitTotal',
 	'settlement.heldTotal',
+	'settlement.unpromisedTotal',
 	'settlement.logLineCount',
 ]
 

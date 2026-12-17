@@ -46,9 +46,9 @@
  * `facts-pulled` as `record-pulled`, a `fact-signed` `promise` as a `P` `promise-signed` (a settlement promise
  * always holds credit — a refusing gate signs nothing), a `fact-signed` `refuse` as an `NP` one, a `fact-signed`
  * `vote.void` as a `voter-vote` `NC`, and `tally-released` as `resources-released`; `recovery-tick` is shared.
- * Legacy nodes emit none of these, so a legacy lift's metrics are unchanged. `voidReasons` stays legacy-shaped: a settlement void with no legacy
- * cause (a ladder `abandon`, a repairable-release expiry) gets no reason, so on this path the reasons need not
- * sum to `voidCount + pendingCount`. The path's own counts — tally verdicts, lifts whose route made the rule
+ * Legacy nodes emit none of these, so a legacy lift's metrics are unchanged. `voidReasons` stays legacy-shaped:
+ * a settlement void with no legacy cause (a ladder `abandon`, a repairable-release expiry) gets no reason, so on
+ * this path the reasons need not sum to `voidCount + pendingCount`. The path's own counts — tally verdicts, lifts whose route made the rule
  * set's values illegal, node log lines — are the run's {@link SettlementRunMetrics}.
  */
 
@@ -252,15 +252,17 @@ export interface SettlementRunMetrics {
 	voidTallyTotal: number
 	/** Tallies, over every settled lift, whose ends released them with different `success` — a protocol failure. */
 	splitTotal: number
-	/** Tallies, over every settled lift, an end of which never released them (value still set aside). */
+	/** Tallies, over every settled lift, an end of which set their value aside and never released it (still set aside). */
 	heldTotal: number
+	/** Tallies, over every settled lift, neither end of which set their value aside (the lift never reached them). */
+	unpromisedTotal: number
 	/** Log lines the run's settlement nodes wrote (failed pushes and pulls, declined searches, signing failures). */
 	logLineCount: number
 }
 
 /** A settlement run's counts before any lift. */
 export function zeroSettlementRunMetrics(): SettlementRunMetrics {
-	return { valuesIllegalForRouteCount: 0, voidTallyTotal: 0, splitTotal: 0, heldTotal: 0, logLineCount: 0 }
+	return { valuesIllegalForRouteCount: 0, voidTallyTotal: 0, splitTotal: 0, heldTotal: 0, unpromisedTotal: 0, logLineCount: 0 }
 }
 
 /** The {@link TraceEvent} variants that carry a `transactionCode` — i.e. the consensus events. */

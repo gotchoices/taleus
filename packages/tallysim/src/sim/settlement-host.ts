@@ -105,23 +105,27 @@ export type TallyVerdict =
 	| 'void'
 	/**
 	 * The ends released it with different `success` — the release-lock divergence TallyNet has open
-	 * (`bug-tallynet-release-lock-equivocation-divergence`). A protocol failure to count; nothing is booked.
+	 * (`bug-tallynet-release-lock-equivocation-divergence`) — or one end moved it while the other never set it
+	 * aside. A protocol failure to count; nothing is booked.
 	 */
 	| 'split'
-	/** An end has not released it: its value is still set aside. Nothing is booked. */
+	/** An end set its value aside and has not released it: the value is still set aside. Nothing is booked. */
 	| 'held'
+	/** Neither end set its value aside (the lift never reached it): nothing is held and nothing is booked. */
+	| 'unpromised'
 
 /**
  * The legacy {@link BookingReport} counts, read per tally from the holds. A `void` tally returned its value, so
  * it is not pending: `recordedCount + pendingCount + void === tallyPath.length`, and a lift that voids whole
- * reports no pend, as legacy booking does. A pending (`held` or `split`) tally where an end released
- * `success: true` is a `pendingProtocolFailure`, any other `pendingBothAbsent`. Beside them, the count of each
- * non-recorded verdict and every tally's verdict in `tallyPath` order.
+ * reports no pend, as legacy booking does. A pending (`held`, `split` or `unpromised`) tally where an end
+ * released `success: true` is a `pendingProtocolFailure`, any other `pendingBothAbsent`. Beside them, the count
+ * of each non-recorded verdict and every tally's verdict in `tallyPath` order.
  */
 export interface SettlementBooking extends BookingReport {
 	readonly void: number
 	readonly split: number
 	readonly held: number
+	readonly unpromised: number
 	readonly verdicts: readonly TallyVerdict[]
 }
 
@@ -313,32 +317,39 @@ export class SettlementHost {
 		return outcomes
 	}
 
-	/** Classify each tally from both ends' releases, book the recorded ones and project them into discovery. */
+	/** Classify each tally from both ends' holds, book the recorded ones and project them into discovery. */
 	private async book(liftRef: LiftRef, { route, tallyPath }: LiftRoute, amount: number): Promise<SettlementBooking> {
-		const released = this.releasesByTally(liftRef, route)
-		const verdicts = tallyPath.map((tally) => verdictOf(this.endsOf(tally).map((end) => released.get(tally)?.get(end) ?? [])))
+		const ends = this.tallyEnds(liftRef, route)
+		const verdicts = tallyPath.map((tally) => verdictOf(this.endsOf(tally).map((end) => ends.get(tally)?.get(end) ?? untouchedEnd())))
 		for (let hop = 0; hop < tallyPath.length; hop++) {
 			if (verdicts[hop] === 'recorded') await this.bookTally(tallyPath[hop], route[hop], amount)
 		}
-		const committedEnd = tallyPath.map((tally) => [...(released.get(tally)?.values() ?? [])].some((successes) => successes.includes(true)))
+		const committedEnd = tallyPath.map((tally) => [...(ends.get(tally)?.values() ?? [])].some((end) => end.successes.includes(true)))
 		return bookingOf(verdicts, committedEnd)
 	}
 
 	/**
-	 * Every release the route entities' holds saw in this lift, as tally → entity → `success` values in order.
-	 * Each entity maps its own link nonces only; a nonce that is none of its tallies is a host bug and throws.
+	 * What the route entities' holds saw in this lift, as tally → entity → {@link TallyEnd}. Each entity maps its
+	 * own link nonces only; a nonce that is none of its tallies is a host bug and throws.
 	 */
-	private releasesByTally(liftRef: LiftRef, route: readonly number[]): Map<number, Map<number, boolean[]>> {
+	private tallyEnds(liftRef: LiftRef, route: readonly number[]): Map<number, Map<number, TallyEnd>> {
 		const { transactionCode, sessionCode } = liftRef
-		const byTally = new Map<number, Map<number, boolean[]>>()
+		const byTally = new Map<number, Map<number, TallyEnd>>()
+		const endOf = (entity: number, nonce: string): TallyEnd => {
+			const tally = this.nonces.tallyOf(entity, sessionCode, nonce)
+			if (tally === undefined) throw new Error(`lift ${transactionCode}: entity ${entityName(entity)} held or released link ${nonce}, none of its tallies`)
+			const ends = byTally.get(tally) ?? new Map<number, TallyEnd>()
+			const end = ends.get(entity) ?? untouchedEnd()
+			byTally.set(tally, ends.set(entity, end))
+			return end
+		}
 		for (const entity of new Set(route)) {
-			for (const entry of this.members[entity].hold.releases.filter((release) => release.transactionCode === transactionCode)) {
-				for (const nonce of entry.nonces) {
-					const tally = this.nonces.tallyOf(entity, sessionCode, nonce)
-					if (tally === undefined) throw new Error(`lift ${transactionCode}: entity ${entityName(entity)} released link ${nonce}, none of its tallies`)
-					const ends = byTally.get(tally) ?? new Map<number, boolean[]>()
-					byTally.set(tally, ends.set(entity, [...(ends.get(entity) ?? []), entry.success]))
-				}
+			const { holds, releases } = this.members[entity].hold
+			for (const entry of holds.filter((hold) => hold.transactionCode === transactionCode)) {
+				for (const nonce of entry.nonces) endOf(entity, nonce).promised = true
+			}
+			for (const entry of releases.filter((release) => release.transactionCode === transactionCode)) {
+				for (const nonce of entry.nonces) endOf(entity, nonce).successes.push(entry.success)
 			}
 		}
 		return byTally
@@ -516,19 +527,30 @@ function legacyOutcome(outcome: string | null): LiftResult['outcome'] {
 	throw new Error(`settlement host: unexpected lift outcome ${outcome}`)
 }
 
-/** One tally's verdict from each end's `success` values, in release order. */
-function verdictOf(ends: readonly (readonly boolean[])[]): TallyVerdict {
-	if (ends.some((successes) => successes.length === 0)) return 'held'
-	const all = ends.flat()
-	if (all.every((success) => success)) return 'recorded'
+/** One end of a tally in one lift: whether it set the tally's value aside, and each `success` it released with. */
+interface TallyEnd {
+	promised: boolean
+	readonly successes: boolean[]
+}
+
+function untouchedEnd(): TallyEnd {
+	return { promised: false, successes: [] }
+}
+
+/** One tally's verdict from its two ends. An end that never promised has nothing set aside and nothing to release. */
+function verdictOf(ends: readonly TallyEnd[]): TallyVerdict {
+	if (ends.some((end) => end.promised && end.successes.length === 0)) return 'held'
+	const all = ends.flatMap((end) => end.successes)
+	if (all.length === 0) return 'unpromised'
 	if (all.every((success) => !success)) return 'void'
+	if (all.every((success) => success) && ends.every((end) => end.successes.length > 0)) return 'recorded'
 	return 'split'
 }
 
 /** The report for `verdicts`; `committedEnd[i]` says an end of tally `i` released it with `success: true`. */
 function bookingOf(verdicts: readonly TallyVerdict[], committedEnd: readonly boolean[]): SettlementBooking {
 	const count = (verdict: TallyVerdict): number => verdicts.filter((each) => each === verdict).length
-	const pending = (verdict: TallyVerdict): boolean => verdict === 'held' || verdict === 'split'
+	const pending = (verdict: TallyVerdict): boolean => verdict === 'held' || verdict === 'split' || verdict === 'unpromised'
 	const pendingCount = verdicts.filter(pending).length
 	const pendingProtocolFailure = verdicts.filter((verdict, i) => pending(verdict) && committedEnd[i]).length
 	return {
@@ -539,6 +561,7 @@ function bookingOf(verdicts: readonly TallyVerdict[], committedEnd: readonly boo
 		void: count('void'),
 		split: count('split'),
 		held: count('held'),
+		unpromised: count('unpromised'),
 		verdicts,
 	}
 }

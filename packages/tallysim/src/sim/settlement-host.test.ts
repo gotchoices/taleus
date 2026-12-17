@@ -49,7 +49,7 @@ describe('settlement host', () => {
 		sim.conditions[linkIdForTally(1)] = { drop: true }
 		const { lift, booking } = settled(await host.settle(found.lift))
 		expect(lift.cooperatingCommitted).toBe(0)
-		expect(booking.verdicts[1]).toBe('held')
+		expect(booking.verdicts).toEqual(['held', 'held', 'unpromised'])
 		expect(booking.recordedCount).toBe(0)
 		expect(lift.tallyPath.map((tally) => host.store.record(tally).balance)).toEqual([0, 0, 0])
 		for (let entity = 0; entity < 4; entity++) host.holdOf(entity).assertBalanced()

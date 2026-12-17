@@ -22,6 +22,7 @@ describe('validateConsensusSpec', () => {
 		['a ladder whose abandonNeed is not a positive integer', { path: 'settlement', ruleSet: { name: 'escalation-ladder', values: { abandonNeed: 0 } } }, /abandonNeed must be a positive integer/],
 		['repairable release expiring at or after the default code lifetime', repairable({ expiryAfterMs: 600_000, step: 2000, deliveryBound: 1000 }), /expiryAfterMs \(600000\) must be below[^]*\(600000\)/],
 		['repairable release expiring after an explicit code lifetime', repairable({ expiryAfterMs: 5000, step: 2000, deliveryBound: 1000 }, 4000), /expiryAfterMs \(5000\) must be below/],
+		['a code lifetime at the settlement node\'s promise margin', { ...ladder, ttlMs: 30_000 }, /consensus\.ttlMs \(30000\) must exceed the settlement node's promise margin/],
 		['repairable release whose step does not exceed deliveryBound', repairable({ expiryAfterMs: 1000, step: 1000, deliveryBound: 1000 }), /step \(1000\) must exceed deliveryBound \(1000\)/],
 	])('refuses %s', (_label, consensus, message) => {
 		expect(() => validateConsensusSpec(consensus)).toThrow(message)

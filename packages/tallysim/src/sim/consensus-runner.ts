@@ -301,6 +301,7 @@ function addTallyVerdicts(settlement: SettlementRunMetrics, booking: SettlementB
 	settlement.voidTallyTotal += booking.void
 	settlement.splitTotal += booking.split
 	settlement.heldTotal += booking.held
+	settlement.unpromisedTotal += booking.unpromised
 }
 
 /**

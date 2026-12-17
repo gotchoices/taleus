@@ -1837,13 +1837,14 @@ On the settlement path (§ *The sequential consensus sweep runner*) a lift emits
 and `analyzeLift` reads each as its legacy counterpart: `facts-pushed` as `record-pushed`, `facts-pulled` as
 `record-pulled`, a `fact-signed` `promise` as a credit-holding `promise-signed` and a `refuse` as an `NP` one, a
 `fact-signed` `vote.void` as a `voter-vote` `NC`, and `tally-released` as `resources-released` (`recovery-tick` is
-shared). Legacy nodes emit
-none of these, so legacy metrics are unchanged. The booking reaches `analyzeLift` only on `commit`, so the four
-Records totals keep their legacy meaning; a settlement void with no legacy cause (a ladder abandon, a
-repairable-release expiry) gets no `voidReason`, so there the reasons need not sum to `voidCount + pendingCount`.
-The path's own counts ride in an optional `settlement` block — `valuesIllegalForRouteCount`, `voidTallyTotal`,
-`splitTotal` and `heldTotal` (tally verdicts over **every** settled lift, from the host's `SettlementBooking`) and
-`logLineCount` — present only on a settlement run, so a legacy run's JSONL and CSV bytes do not change.
+shared). Legacy nodes emit none of these, so legacy metrics are unchanged. The booking reaches `analyzeLift` only
+on `commit`, so the four Records totals keep their legacy meaning; a settlement void with no legacy cause (a
+ladder abandon, a repairable-release expiry) gets no `voidReason`, so there the reasons need not sum to
+`voidCount + pendingCount`. The path's own counts ride in an optional `settlement` block —
+`valuesIllegalForRouteCount`; `voidTallyTotal`, `splitTotal`, `heldTotal` (an end set the value aside and never
+released it) and `unpromisedTotal` (neither end set it aside: the lift never reached the tally), tally verdicts
+over **every** settled lift from the host's `SettlementBooking`; and `logLineCount` — present only on a settlement
+run, so a legacy run's JSONL and CSV bytes do not change.
 
 ### Late-commit timing
 
