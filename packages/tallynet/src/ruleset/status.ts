@@ -19,6 +19,7 @@
  * would drag the settlement layer into `ruleset/` and invert the dependency direction.
  */
 
+import { resolvedHighKey } from './facts.js'
 import type { KeyClass, SignedFact } from './facts.js'
 import { ruleSetUsesHighKey } from './high-key.js'
 import {
@@ -177,13 +178,9 @@ function validlyPromisedBy(ctx: LiftContext, m: string): boolean {
 	if (!ruleSetUsesHighKey(ctx.ruleSet)) {
 		return true
 	}
-	const pledged = new Set<string>()
-	for (const f of ctx.facts) {
-		if (f.kind === 'high-key' && f.signer === m && f.highKey !== undefined) {
-			pledged.add(f.highKey)
-		}
-	}
-	return pledged.size === 1
+	// `resolvedHighKey` is the one shared "pledges resolve to exactly one key" rule (./facts.js) —
+	// the settlement node's read-time admission filter and keyResolver apply the same one.
+	return resolvedHighKey(ctx.facts, m) !== undefined
 }
 
 /** Derive the one-word {@link LiftPhase} headline — see the union's per-value comments. */

@@ -57,7 +57,11 @@ export type LiftRef = Pick<
  * - `signerKey` is the public key `sig` verifies against: the node's routine key for a routine fact
  *   (= `fact.signer`), or the member's high key for a high fact (`fact.key === 'high'`). **Omit it**
  *   (never set `undefined`) when it equals `fact.signer`, so the common routine case carries no
- *   redundant key and the bundle stays canonically encodable.
+ *   redundant key and the bundle stays canonically encodable. A **high fact MUST carry it**: the
+ *   settlement ingest authenticates a high fact against its own claimed key alone
+ *   ({@link proofFactSelfAuthentic}) — a bare high fact is unverifiable without resolving the
+ *   signer's pledges, and resolve-at-ingest is exactly the arrival-order dependence the store-then-
+ *   read split exists to remove, so it is dropped (`high-key-unclaimed`).
  */
 export interface ProofFact {
 	fact: SignedFact
@@ -175,6 +179,35 @@ export async function chitProofAuthentic(
 		if (!result.authentic) {
 			return result
 		}
+	}
+	return { authentic: true }
+}
+
+/**
+ * The resolver-free authenticity check for a **high** fact: does `pf.sig` verify against the fact's
+ * OWN claimed `signerKey`, over the lift-bound preimage? This is what lets the settlement ingest
+ * store a high fact unconditionally (order-independently) and leave "does it count" to a pure read
+ * over the stored set: self-authentication needs no pledge resolution, so its answer can never flip
+ * as more pledges arrive. **Pure and never throwing** — a malformed key or signature is a failed
+ * check with a reason.
+ *
+ * What it does NOT prove: that `signerKey` actually belongs to `fact.signer`. That binding comes
+ * from the member's routine-signed `high-key` pledge and is checked at read time (the settlement
+ * node's `liftContext` admission filter, over `resolvedHighKey`). A self-authentic high fact whose
+ * claimed key the signer never pledged is stored and relayed but never counts — inert evidence.
+ *
+ * - no `signerKey` → `high-key-unclaimed:<signer>` (a well-formed high fact must name its key — see
+ *   the {@link ProofFact} contract);
+ * - signature does not verify against the claimed key → `forged:<kind> by <signer>`.
+ */
+export async function proofFactSelfAuthentic(verifier: Verifier, liftRef: LiftRef, pf: ProofFact): Promise<AuthenticResult> {
+	const { fact, sig, signerKey } = pf
+	if (signerKey === undefined) {
+		return { authentic: false, reason: `high-key-unclaimed:${fact.signer}`, signer: fact.signer }
+	}
+	const ok = await verifyPreimage(verifier, signerKey, proofFactPreimage(liftRef, fact), sig)
+	if (!ok) {
+		return { authentic: false, reason: `forged:${fact.kind} by ${fact.signer}`, signer: fact.signer }
 	}
 	return { authentic: true }
 }

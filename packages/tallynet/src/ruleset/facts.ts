@@ -78,6 +78,34 @@ export function canonicalFactJson(f: SignedFact): string {
 }
 
 /**
+ * The distinct high public keys `member` has pledged in `facts` (its routine-signed `high-key`
+ * facts). An empty set means no pledge yet; two or more is an equivocation — both pledges survive
+ * the merge ({@link factId} binds `highKey`), so the conflict stays visible to every reader.
+ */
+export function pledgedHighKeys(facts: Iterable<SignedFact>, member: string): Set<string> {
+	const pledged = new Set<string>()
+	for (const f of facts) {
+		if (f.kind === 'high-key' && f.signer === member && f.highKey !== undefined) {
+			pledged.add(f.highKey)
+		}
+	}
+	return pledged
+}
+
+/**
+ * The ONE high key `member`'s pledges resolve to, or `undefined` when none resolves: no pledge yet,
+ * or conflicting pledges (never a silent pick). This is the single source of truth for "does a
+ * member's high key resolve" — the settlement node's read-time admission filter and `keyResolver`
+ * (`../settlement/node.js`) and the status reading's `validlyPromisedBy` (`./status.js`) all apply
+ * this rule, so they can never disagree. Pure in `facts`, so it is order-independent by
+ * construction: two nodes holding the same fact set resolve identically.
+ */
+export function resolvedHighKey(facts: Iterable<SignedFact>, member: string): string | undefined {
+	const pledged = pledgedHighKeys(facts, member)
+	return pledged.size === 1 ? [...pledged][0] : undefined
+}
+
+/**
  * Merge two fact sets into one, de-duplicating on `factId + key` (two facts differing only in `key`
  * are two signings and both are kept — see {@link factId}). On a residual collision — same identity
  * and key, different `names` — the lexicographically least canonical serialisation is kept, and the
