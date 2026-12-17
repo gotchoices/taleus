@@ -21,6 +21,7 @@ import { AppSchemaOutdatedError, appSchemaRefusalOf, describeThrown, generateStr
 import { decodeStrandAddress, encodeStrandAddress } from './address.js'
 import { deliveryOf, keptFrom } from './delivery.js'
 import { reachOf } from './reach.js'
+import { readThroughRelease } from './reads.js'
 import { WriteLog } from './write-log.js'
 import type {
 	CadreNode,
@@ -435,16 +436,26 @@ class CadreTallyStore implements TallyStore {
 
 	/** What `sql` reads, as Quereus plans it -- planning only. */
 	async tablesRead(sql: string): Promise<readonly string[]> {
-		return await tablesReadBy(await this.db(), sql)
+		return await readThroughRelease(() => this.wake(), () => this.db(), db => tablesReadBy(db, sql))
 	}
 
 	async query<T>(sql: string, params?: unknown[]): Promise<T[]> {
-		const db = await this.db()
-		return await this.timed(sql, 'read', async () => {
-			const collected: T[] = []
-			for await (const row of db.eval(sql, params as never)) collected.push(row as T)
-			return { value: collected, rows: collected.length }
-		})
+		return await this.timed(sql, 'read', () =>
+			readThroughRelease(
+				() => this.wake(),
+				() => this.db(),
+				async db => {
+					const collected: T[] = []
+					for await (const row of db.eval(sql, params as never)) collected.push(row as T)
+					return { value: collected, rows: collected.length }
+				},
+			),
+		)
+	}
+
+	/** Bring the strand up, after any hibernate under way. */
+	private async wake(): Promise<void> {
+		await this.node.wakeStrand(this.strandId)
 	}
 
 	/**
