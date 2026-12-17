@@ -651,7 +651,7 @@ import { settlementStoreConformance } from 'tallynet/testing'
 describe('EngineSettlementStore conformance', () => {
 	const checks = settlementStoreConformance(
 		async () => EngineSettlementStore.open(await createEmptyTestDatabase()),
-		{ reopen: (store) => EngineSettlementStore.open((store as EngineSettlementStore).database) },
+		{ reopen: (store) => EngineSettlementStore.open(store.database) },
 	)
 	for (const check of checks) {
 		it(check.name, check.run)

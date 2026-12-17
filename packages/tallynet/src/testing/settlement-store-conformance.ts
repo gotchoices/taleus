@@ -28,9 +28,10 @@ export interface StoreConformanceCheck {
 	readonly run: () => Promise<void>
 }
 
-export interface SettlementStoreConformanceOptions {
+/** `S` is the engine's own store type, so `reopen` can reach its backing handle without a cast. */
+export interface SettlementStoreConformanceOptions<S extends SettlementStore = SettlementStore> {
 	/** A NEW store instance over the same backing data as `store` (a restart). Omit → restart checks are not returned. */
-	reopen?: (store: SettlementStore) => SettlementStore | Promise<SettlementStore>
+	reopen?: (store: S) => SettlementStore | Promise<SettlementStore>
 }
 
 /**
@@ -39,26 +40,26 @@ export interface SettlementStoreConformanceOptions {
  * stable and grouped by prefix: `lift core:`, `facts:`, `peer delivery:`, `release:`, `listLifts:`,
  * and — only when `options.reopen` is given — `restart:`.
  */
-export function settlementStoreConformance(
-	makeStore: () => SettlementStore | Promise<SettlementStore>,
-	options: SettlementStoreConformanceOptions = {},
+export function settlementStoreConformance<S extends SettlementStore>(
+	makeStore: () => S | Promise<S>,
+	options: SettlementStoreConformanceOptions<S> = {},
 ): readonly StoreConformanceCheck[] {
 	const { reopen } = options
-	const specs = [...liftCoreChecks, ...factChecks, ...peerDeliveryChecks, ...releaseChecks, ...listLiftsChecks, ...(reopen ? restartChecks(reopen) : [])]
+	const specs: readonly CheckSpec<S>[] = [...liftCoreChecks, ...factChecks, ...peerDeliveryChecks, ...releaseChecks, ...listLiftsChecks, ...(reopen ? restartChecks(reopen) : [])]
 	return specs.map((spec) => bindCheck(spec, makeStore))
 }
 
 /* ── check plumbing ─────────────────────────────────────────────────────────────────────── */
 
-type Reopen = NonNullable<SettlementStoreConformanceOptions['reopen']>
+type Reopen<S extends SettlementStore> = NonNullable<SettlementStoreConformanceOptions<S>['reopen']>
 
-interface CheckSpec {
+interface CheckSpec<S extends SettlementStore = SettlementStore> {
 	readonly name: string
-	readonly body: (store: SettlementStore) => Promise<void>
+	readonly body: (store: S) => Promise<void>
 }
 
 /** Bind a spec to a fresh store, prefixing any failure (the store's own throws included) with the check's name. */
-function bindCheck(spec: CheckSpec, makeStore: () => SettlementStore | Promise<SettlementStore>): StoreConformanceCheck {
+function bindCheck<S extends SettlementStore>(spec: CheckSpec<S>, makeStore: () => S | Promise<S>): StoreConformanceCheck {
 	return {
 		name: spec.name,
 		run: async () => {
@@ -452,7 +453,7 @@ const listLiftsChecks: readonly CheckSpec[] = [
 	},
 ]
 
-function restartChecks(reopen: Reopen): readonly CheckSpec[] {
+function restartChecks<S extends SettlementStore>(reopen: Reopen<S>): readonly CheckSpec<S>[] {
 	return [
 		{
 			name: 'restart: everything written reads back unchanged through a reopened store',
