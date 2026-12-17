@@ -35,34 +35,68 @@ export type ReleaseEffect = 'moves' | 'none' | 'void'
 /**
  * The durable store a settlement node reads and writes, keyed by `transactionCode`. A host backs it
  * with its real persistence; {@link MemorySettlementStore} is the reference in-memory implementation.
+ * Every behaviour stated on the methods below is one the node relies on, and
+ * `settlementStoreConformance` (`tallynet/testing`) checks each — an engine's own store must pass it.
+ *
+ * - **Round trips are DAG-CBOR-equal**: every value read back encodes to the same canonical bytes as
+ *   the value saved (map key order is free, array order is not), with optional fields omitted, never
+ *   set to `undefined`.
+ * - **Restart-safe**: a new store instance over the same backing data reads everything back unchanged,
+ *   and the first-writer-wins release lock holds against a write made through the new instance
+ *   (takeover: `docs/integration.md` § 3).
+ * - **Not concurrent per key**: the host serialises calls per `transactionCode` (the § 3 ordering duty),
+ *   so two racing writes to one key are outside the contract.
  */
 export interface SettlementStore {
-	/** The immutable lift core stored for `transactionCode`, or undefined if none seen yet. */
+	/**
+	 * The lift core saved for `transactionCode`, or `undefined` before any save. The node byte-compares
+	 * every later delivery's core against it (`recordDigest`), so a lossy round trip reads as a core
+	 * mismatch and drops every delivery for the lift.
+	 */
 	getLiftRef(transactionCode: string): Promise<LiftRef | undefined>
-	/** Persist `liftRef` as the lift core (under its own `transactionCode`). First sight only — the node never overwrites it. */
+	/** Persist `liftRef` under its own `transactionCode`. Called once per code, on first sight — the node never overwrites a core. */
 	saveLiftRef(liftRef: LiftRef): Promise<void>
-	/** The verified proof facts held for `transactionCode` (`[]` if none). Always a merged (normalized) array. */
+	/**
+	 * The fact array last saved for `transactionCode` (`[]` if none), **exactly as saved, in its order**:
+	 * the push skip test and cross-node byte identity compare these arrays position by position.
+	 */
 	getFacts(transactionCode: string): Promise<readonly ProofFact[]>
-	/** Persist the merged fact array for `transactionCode`. The node merges before saving (read-merge-save). */
+	/**
+	 * Persist the merged fact array for `transactionCode` (the node merges with {@link mergeProofFacts}
+	 * before saving — read-merge-save). Saves only ever grow, so upserting the missing rows is a valid
+	 * implementation **provided `getFacts` returns the merged order** (e.g. normalise on read with
+	 * `mergeProofFacts(rows, [])`). Two facts are distinct exactly when `factId(fact) + '|' + fact.key`
+	 * differs, so a row key must be at least that fine: both faces of an equivocating signer, two
+	 * `high-key` pledges naming different keys, and one statement signed under both key classes must all
+	 * survive.
+	 */
 	saveFacts(transactionCode: string, facts: readonly ProofFact[]): Promise<void>
-	/** The last delivery we successfully pushed to `address` (the reachability skip test). */
+	/** The delivery last saved for `(transactionCode, address)`, or `undefined` — facts in saved order. */
 	getPeerDelivery(transactionCode: string, address: string): Promise<FactDelivery | undefined>
-	/** Record the delivery we just pushed to `address`, so an unchanged re-push can be skipped. */
+	/**
+	 * Record the delivery last exchanged with `address` (pushed to it, or received from it), so an
+	 * unchanged re-push can be skipped. **Last writer wins**, unlike {@link setReleased}: a later, smaller
+	 * delivery replaces a larger one. Keyed per `(transactionCode, address)`.
+	 */
 	savePeerDelivery(transactionCode: string, address: string, delivery: FactDelivery): Promise<void>
-	/** Whether `tally`'s value on `transactionCode` has been released — the per-tally release-once flag. */
-	isReleased(transactionCode: string, tally: string): Promise<boolean>
 	/**
 	 * Mark `tally`'s value on `transactionCode` released with its finalized `effect`, idempotent across
 	 * restarts (**first writer wins** — a release is terminal, so a later fact cannot re-classify an
-	 * outcome the node already acted on; the per-tally generalisation of `TrxStore.setReleased`).
+	 * outcome the node already acted on; the per-tally generalisation of `TrxStore.setReleased`). Keyed
+	 * per `(transactionCode, tally)`: independent across the tallies of one lift and across lifts that
+	 * share a tally nonce. A conditional insert (`on conflict do nothing`) is the natural implementation.
 	 */
 	setReleased(transactionCode: string, tally: string, effect: ReleaseEffect): Promise<void>
-	/** The finalized effect stored for `(transactionCode, tally)`, or `undefined` when not released. */
+	/**
+	 * The finalized effect stored for `(transactionCode, tally)`, or `undefined` when not released — its
+	 * presence is the per-tally release-once flag. Each of `'moves'`, `'none'` and `'void'` round-trips.
+	 */
 	getReleaseDecision(transactionCode: string, tally: string): Promise<ReleaseEffect | undefined>
 	/**
-	 * Every transactionCode for which a lift core is stored — open or settled. The node's resume()
-	 * iterates these; "finished" is the node's own terminal check (the private `settled()`), not the
-	 * store's, because the store cannot evaluate the rule set or know which tallies this node holds.
+	 * Every transactionCode for which a lift core is stored — open or settled — each exactly once, in
+	 * any order. The node's resume() iterates these; "finished" is the node's own terminal check (the
+	 * private `settled()`), not the store's, because the store cannot evaluate the rule set or know which
+	 * tallies this node holds — so a fully released lift stays listed.
 	 */
 	listLifts(): Promise<readonly string[]>
 }
@@ -158,10 +192,6 @@ export class MemorySettlementStore implements SettlementStore {
 	savePeerDelivery(transactionCode: string, address: string, delivery: FactDelivery): Promise<void> {
 		this.peerDeliveries.set(pairKey(transactionCode, address), delivery)
 		return Promise.resolve()
-	}
-
-	isReleased(transactionCode: string, tally: string): Promise<boolean> {
-		return Promise.resolve(this.released.has(pairKey(transactionCode, tally)))
 	}
 
 	setReleased(transactionCode: string, tally: string, effect: ReleaseEffect): Promise<void> {

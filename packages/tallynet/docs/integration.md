@@ -51,8 +51,9 @@ TallyNet ships three entries (the `exports` map in its `package.json`):
 - **`tallynet/ruleset`** — the rule-set layer alone (also re-exported by the root).
 - **`tallynet/testing`** — everything in-memory, virtual, seeded or golden: `VirtualClock`,
   `SeededRandom`, `InMemoryNetwork` and its graph helpers, the in-memory reference stores
-  (`MemorySettlementStore`, `MemoryParticipantStore`, `MemoryTrxStore`) and the chit-digest golden
-  fixtures (§ 5). None of it belongs in a production host — the stores are not durable (§ 3).
+  (`MemorySettlementStore`, `MemoryParticipantStore`, `MemoryTrxStore`), the `SettlementStore`
+  conformance suite (§ 8) and the chit-digest golden fixtures (§ 5). None of it belongs in a production
+  host — the stores are not durable (§ 3).
 
 The legacy voter-majority consensus engine — `TrxParticipant`, `ConsensusNode`, `TrxStore` and
 `settlesUnder` — stays on the root, marked `@deprecated`, until `taleus-core` migrates off it; the engine
@@ -161,7 +162,7 @@ package root) and supplies the ports in `SettlementNodeConfig`. Mandatory first:
 | `nodeId: string` | this node's own stable instrumentation id for traces and logs — **not** its per-lift member key (that varies per lift via `selfIn`). A relay-only node with no member key still has a trace id. |
 | `signer: FactSigner` | **async**; signs the correct preimage for a fact under a key class and returns the `ProofFact` — or `undefined` when we hold no such key (e.g. an uncustodied high key). **Never throws**; the node then drops the step cleanly and holds no value. A host custodying many per-lift keys selects **which** member key to sign with from `fact.signer` (the per-lift identity `selfIn` resolved, which the driver set on the fact) together with the `keyClass` — there is no separate signer argument. Key custody (hardware signer, keychain, person-held high key) all sit behind this one seam. |
 | `verifier: Verifier` | sync or async (every call site awaits it); returns a boolean — a malformed key/signature is a **failed check, never a throw**. |
-| `store: SettlementStore` | **async** durable persistence: lift core, fact set, per-peer deliveries, per-tally release decisions. `listLifts()` enumerates every stored lift's `transactionCode` (open or settled) so the host can resume them at start-up — see the start-up duty below. The node does **not** catch store errors — a throwing store propagates out of `ingest`/`advance`, so reliability (or retry) is the host's. `MemorySettlementStore` (from `tallynet/testing`) is the in-memory reference for tests and simulation — not a production store: it is not durable, so after a restart `resume()` has nothing to resume. |
+| `store: SettlementStore` | **async** durable persistence: lift core, fact set, per-peer deliveries, per-tally release decisions. `listLifts()` enumerates every stored lift's `transactionCode` (open or settled) so the host can resume them at start-up — see the start-up duty below. The node does **not** catch store errors — a throwing store propagates out of `ingest`/`advance`, so reliability (or retry) is the host's. The engine's own store must pass `settlementStoreConformance` (from `tallynet/testing`, with `reopen`) — the checks for every store behaviour the node relies on (§ 8). `MemorySettlementStore` (from `tallynet/testing`) is the in-memory reference for tests and simulation — not a production store: it is not durable, so after a restart `resume()` has nothing to resume. |
 | `updateFacts: UpdateFactsFunc` | **async** transport push: send a `FactDelivery` to a member. May reject — a failed push is logged and traced (`facts-pushed`, `ok: false`), **not retried in-band**; the recovery loop's forced re-push is the retry. |
 | `clock: Clock` | all time and timers: `now()`, `setTimer`, `clearTimer`. Inject `realClock` in production, `VirtualClock` (§ 8) in tests. TallyNet never reads `Date.now` or `setTimeout` itself (§ 9). |
 | `registry: DriverRegistry` | the CID→`Driver` map (`MapDriverRegistry`); a missing driver is the **clean refusal**: the node still verifies, merges and relays that lift's facts but signs nothing and holds no value (trace `driver-missing`). |
@@ -631,8 +632,49 @@ in-memory harness primitives:
   and the viewer.
 - `MemorySettlementStore`, `MemoryParticipantStore`, `MemoryTrxStore` — the in-memory reference
   `SettlementStore`, discovery `ParticipantStore` and legacy `TrxStore`. None is durable (§ 3).
+- `settlementStoreConformance` (`src/testing/settlement-store-conformance.ts`) — the checks the
+  engine's durable `SettlementStore` must pass (below).
 - `chitDigestFixtures`, `consensusFaceFixtures`, `arcReversedFixture` — the frozen golden digest vectors
   the § 5 DB-parity test rebuilds.
+
+**Checking the engine's settlement store.** `settlementStoreConformance(makeStore, { reopen })` returns
+a list of named async checks, `{ name, run }`, one per store behaviour the settlement node relies on; a
+failing `run` throws an `Error` naming the check and what differed. It takes no test-runner API, so any
+runner loops over it. `makeStore` must open a fresh, **empty** store on every call (each check calls it
+once; cleanup between checks is the caller's); `reopen` must open a **new** handle on the same backing
+data — a restart — and enables the `restart:` checks, which the engine needs for takeover (§ 3). In jest
+(`EngineSettlementStore` and `createEmptyTestDatabase` stand for the engine's own):
+
+```ts
+import { settlementStoreConformance } from 'tallynet/testing'
+
+describe('EngineSettlementStore conformance', () => {
+	const checks = settlementStoreConformance(
+		async () => EngineSettlementStore.open(await createEmptyTestDatabase()),
+		{ reopen: (store) => EngineSettlementStore.open((store as EngineSettlementStore).database) },
+	)
+	for (const check of checks) {
+		it(check.name, check.run)
+	}
+})
+```
+
+The contracts most easily broken by a database mapping:
+
+- **Fact row key at least `factId(fact) + '|' + fact.key`.** A coarser key — `(transaction, signer,
+  kind)`, or `factId` alone — silently collapses both faces of an equivocating signer, two `high-key`
+  pledges naming different keys, or one statement signed under both key classes.
+- **Facts read back in merged order.** `getFacts` returns exactly the array last saved; a store that
+  upserts the missing rows must read them back in `mergeProofFacts` order (e.g. `mergeProofFacts(rows,
+  [])` on read), never in row-id order.
+- **Peer delivery is last-writer-wins; release is first-writer-wins.** A later, smaller delivery
+  replaces a larger one, but a second `setReleased` never replaces the recorded effect — a conditional
+  insert (`on conflict do nothing`) is the natural `setReleased`.
+- **Omit, never `undefined`.** A nullable column comes back as an absent field (`signerKey`, `names`,
+  `tally`, `slot`, `highKey`, `physical`, …), not as one set to `undefined`.
+- **Everything round-trips byte-for-byte** (canonical DAG-CBOR): the node byte-compares every later
+  delivery's lift core against the stored one, so a lossy column (a `''` stored as null, a `[2, 3]`
+  pair flattened) drops every delivery for the lift.
 
 **Worked examples for the settlement layer** are the e2e suites in
 `src/settlement/settlement.e2e.test.ts` (ticket 13.8621 + 13.866): real ed25519 keys and signatures,

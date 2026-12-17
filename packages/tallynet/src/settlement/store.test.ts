@@ -1,6 +1,6 @@
 import { mergeFacts, type SignedFact } from '../ruleset/facts.js'
-import type { LiftRef, ProofFact } from '../ruleset/chit-proof.js'
-import { MemorySettlementStore, mergeProofFacts, sameProofFactSets } from './store.js'
+import type { ProofFact } from '../ruleset/chit-proof.js'
+import { mergeProofFacts, sameProofFactSets } from './store.js'
 
 /**
  * The merge algebra the settlement node's convergence rests on: `mergeProofFacts` must be
@@ -102,71 +102,5 @@ describe('sameProofFactSets — the push skip test', () => {
 		expect(sameProofFactSets(merged, mergeProofFacts([voteB, promiseA], []))).toBe(true)
 		expect(sameProofFactSets(merged, mergeProofFacts([promiseA], []))).toBe(false)
 		expect(sameProofFactSets([], [])).toBe(true)
-	})
-})
-
-describe('MemorySettlementStore — per-(transaction, tally) release flags', () => {
-	it('setReleased is first-writer-wins and isReleased reflects it', async () => {
-		const store = new MemorySettlementStore()
-		expect(await store.isReleased('tx', 'n0')).toBe(false)
-		await store.setReleased('tx', 'n0', 'moves')
-		expect(await store.isReleased('tx', 'n0')).toBe(true)
-		expect(await store.getReleaseDecision('tx', 'n0')).toBe('moves')
-		// A later (contradicting) write must never flip what the node already acted on.
-		await store.setReleased('tx', 'n0', 'void')
-		expect(await store.getReleaseDecision('tx', 'n0')).toBe('moves')
-	})
-
-	it('tallies on one transaction release independently', async () => {
-		const store = new MemorySettlementStore()
-		await store.setReleased('tx', 'n0', 'moves')
-		await store.setReleased('tx', 'n1', 'void')
-		expect(await store.getReleaseDecision('tx', 'n0')).toBe('moves')
-		expect(await store.getReleaseDecision('tx', 'n1')).toBe('void')
-		expect(await store.isReleased('tx', 'n2')).toBe(false)
-		expect(await store.getReleaseDecision('tx', 'n2')).toBeUndefined()
-		// And a different transaction's same-named tally is untouched.
-		expect(await store.isReleased('tx2', 'n0')).toBe(false)
-	})
-
-	it('facts and peer deliveries round-trip per transaction', async () => {
-		const store = new MemorySettlementStore()
-		expect(await store.getFacts('tx')).toEqual([])
-		const merged = mergeProofFacts([promiseA], [])
-		await store.saveFacts('tx', merged)
-		expect(await store.getFacts('tx')).toBe(merged)
-		expect(await store.getPeerDelivery('tx', 'peer')).toBeUndefined()
-	})
-})
-
-describe('MemorySettlementStore — listLifts (the resume enumeration)', () => {
-	const liftRefFor = (transactionCode: string): LiftRef => ({
-		transactionCode,
-		sessionCode: `sc-${transactionCode}`,
-		topology: { members: [], links: {} },
-		method: { weighting: 'distinct-voter', thresholdNum: 1, thresholdDen: 2 },
-		ruleSet: 'bafyRuleSet',
-		ruleSetValues: {},
-		linksRoot: '',
-	})
-
-	it('returns [] when no lift core is saved', async () => {
-		const store = new MemorySettlementStore()
-		expect(await store.listLifts()).toEqual([])
-	})
-
-	it('returns every saved lift code — presence of a core, never its state, is the key', async () => {
-		const store = new MemorySettlementStore()
-		await store.saveLiftRef(liftRefFor('tx-a'))
-		await store.saveLiftRef(liftRefFor('tx-b'))
-		expect([...(await store.listLifts())].sort()).toEqual(['tx-a', 'tx-b'])
-	})
-
-	it('still lists a lift the node has fully settled (the store does NOT filter finished)', async () => {
-		const store = new MemorySettlementStore()
-		await store.saveLiftRef(liftRefFor('tx-done'))
-		// Mark its one tally released — "settled" from the node's view; the store lists it regardless.
-		await store.setReleased('tx-done', 'n0', 'moves')
-		expect(await store.listLifts()).toEqual(['tx-done'])
 	})
 })

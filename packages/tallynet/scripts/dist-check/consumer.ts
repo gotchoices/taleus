@@ -107,10 +107,13 @@ import {
 	MemoryTrxStore,
 	randomGraph,
 	SeededRandom,
+	settlementStoreConformance,
 	VirtualClock,
 	type ChitDigestFixture,
 	type ConsensusFaceFixture,
 	type MemoryTrxStoreOptions,
+	type SettlementStoreConformanceOptions,
+	type StoreConformanceCheck,
 } from 'tallynet/testing'
 
 export const rootValues: Record<string, unknown> = {
@@ -168,6 +171,7 @@ export const testingValues: Record<string, unknown> = {
 	MemoryTrxStore,
 	randomGraph,
 	SeededRandom,
+	settlementStoreConformance,
 	VirtualClock,
 }
 
@@ -221,4 +225,6 @@ export type HostTypes = [
 	ChitDigestFixture,
 	ConsensusFaceFixture,
 	MemoryTrxStoreOptions,
+	SettlementStoreConformanceOptions,
+	StoreConformanceCheck,
 ]
