@@ -177,6 +177,9 @@ describe('narrate — consensus events (ids from resolveMember)', () => {
 				ctx,
 			),
 		).toBe('Entity 0 finds a tally release conflict: it stored moves but now sees void.')
+		expect(narrate({ time: 1, nodeId: 'm0', sessionCode: 'S1', type: 'high-key-conflict', transactionCode: 'TX', signer: 'm1' }, ctx)).toBe(
+			'Entity 0 finds that entity 1 named two different high-value keys.',
+		)
 	})
 
 	it('falls back gracefully when a member key does not resolve (never throws, never leaks the key)', () => {
