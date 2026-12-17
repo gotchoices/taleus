@@ -895,9 +895,9 @@ steps with (`key-vault.ts`, `fact-signers.ts`), the person's high keys kept apar
 hold that records every `promise` and `release` and checks they balance per tally
 (`recording-hold.ts`); and an in-process transport that carries every fact delivery and route-search
 query as canonical DAG-CBOR with per-hop latency on one `VirtualClock` (`transport.ts`,
-`discovery-wire.ts`). Route discovery shares each host's
-key vault (`discovery-host.ts`, `tally-graph.ts`), and the originator's discover → choose plan → `start`
-flow, with the payee's invoice that comes first, is `lift-flow.ts`. The person's confirm flow for a
+`discovery-wire.ts`). Route discovery shares each host's key vault (`discovery-host.ts`, `tally-graph.ts`),
+and the originator's discover → choose plan → `start` flow, with the payee's invoice that comes first, is
+`lift-flow.ts`. The person's confirm flow for a
 `human: true` step — § 6's enumerate, build, sign, ingest — is `person-step.ts`; the per-lift lock a
 takeover moves between devices is `lift-lock.ts`; a crash-and-restart or a hand-over wires a fresh host
 over the state the old one left (`reference-network.ts`, `member-host.ts`), and `instance-clock.ts`
