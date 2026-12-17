@@ -171,19 +171,6 @@ export const testingValues: Record<string, unknown> = {
 	VirtualClock,
 }
 
-/** Names that live in `tallynet/testing` only: the production entry must not carry them. */
-export const notOnRoot: readonly string[] = [
-	'arcReversedFixture',
-	'chitDigestFixtures',
-	'consensusFaceFixtures',
-	'InMemoryNetwork',
-	'MemoryParticipantStore',
-	'MemorySettlementStore',
-	'MemoryTrxStore',
-	'SeededRandom',
-	'VirtualClock',
-]
-
 type T = unknown
 
 export type HostTypes = [

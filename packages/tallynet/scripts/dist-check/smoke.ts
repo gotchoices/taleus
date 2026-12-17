@@ -13,7 +13,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, type BuildFailure, type Message, type Plugin } from 'esbuild'
 import * as root from 'tallynet'
-import { notOnRoot, rootValues, rulesetValues, testingValues } from './consumer.js'
+import * as testing from 'tallynet/testing'
+import { rootValues, rulesetValues, testingValues } from './consumer.js'
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const entryPoints = ['dist/index.js', 'dist/ruleset/index.js', 'dist/testing/index.js']
@@ -112,8 +113,11 @@ function checkDefined(entry: string, values: Record<string, unknown>): string[] 
 		.map(([name]) => `${entry}: ${name} is undefined at runtime`)
 }
 
+/** Every runtime name the testing entry exports, so a test double added there can never also leak onto the root. */
 function checkNotOnRoot(): string[] {
-	return notOnRoot.filter((name) => name in root).map((name) => `tallynet: ${name} is on the root entry; it belongs to tallynet/testing only`)
+	return Object.keys(testing)
+		.filter((name) => name in root)
+		.map((name) => `tallynet: ${name} is on the root entry; it belongs to tallynet/testing only`)
 }
 
 async function checkBrowserBundle(): Promise<string[]> {
