@@ -124,16 +124,22 @@ Under the three shortlisted (driver-backed) rule sets the same spine specializes
   route). The value rides the search, so it is fixed before any route is known: the originator chooses
   among the returned plans one whose participant count it fits (`validateValues` with the § 7 route
   reading), or searches again with another value; `start` throws on a plan it does not fit. `convene` is
-  any participant's to sign once every promise is in, so from then on every
-  participant is offered it and `attentionState` reads `human-step` for all of them — on a healthy lift
-  and after the seal too. A lift a majority abandons has no outcome: every tally releases `cleared`, yet
-  the lift reads phase `promised` for good, `ship: 'not-yet'`, `canFinish: false` and attention
-  `human-step` (`convene` and `abandon` still offered), and its recovery loop polls on to the give-up.
+  any participant's to sign from the moment every promise is in until the seal completes (its own
+  `expects`), so in that window every participant is offered it and `attentionState` reads `human-step`
+  for all of them — on a healthy lift too, between the last promise and the last seal. The full seal
+  ends it: a sealed lift offers nobody anything and its attention goes quiet, so a member reads
+  `needs-attention`, then `cleared` and `settled` together; a member whose own seal is the last one in
+  (on the reference host, the originator) may read no status inside the window and see only `settled`.
+  A voided lift has no seal to complete, so there `convene` stays offered until a majority abandons. A
+  lift a majority abandons has no outcome: every tally releases `cleared` and reads an agreed `none`, so
+  no person is offered a step any more; the lift reads phase `promised` for good, `ship: 'not-yet'`,
+  `canFinish: false` and attention `stalled` (`needsAttention` false), and its recovery loop polls on to
+  the give-up.
 
-  > NOTE: the every-participant `convene` page and the abandoned lift's endless `promised` reading are
-  > tracked by `tallynet-status-inert-actions` (actions and attention once nothing is left to do) and
-  > `tallynet-ship-signal-settled` (no "done" reading for a lift that ends without an outcome). Rewrite
-  > this paragraph when they land.
+  > NOTE: a lift that ends without a shipped outcome has no "done" reading — the majority-abandoned lift
+  > stays `promised` and reads `stalled` although nobody is left to act, and a voided lift reads
+  > `decided` for good with `convene` still offered — tracked by `tallynet-ship-signal-settled`. Rewrite
+  > this paragraph when it lands.
 - **`repairableReleaseRuleSet`** (label `repairable-release`, catalog `repairable-release.md`) — the
   timed-release design under the REPAIR ranking. Each receiver except the payee may sign `release(e)`
   for its incoming tally on a stepped deadline (`expiry + grace + step × position(e)`), voiding that
@@ -667,15 +673,30 @@ node through `ingest` and traces as `facts-received` with no `from`; `fact-signe
 signatures only (the originator's `promise` and `high-key` pledge signed inside `start` included), so a
 notifier marks the person's step done from its own confirm handler.
 
-`actions` lists what the member **may** sign, not what it should. Every machine step a lift needs is
-already signed by the settlement node, because its driver asks for it; the engine never signs an
-action merely because it is listed, `human: false` or not — only one a person chose.
+`actions` lists what the member **may** sign *and* what could still matter — not what it should. It is
+the member's slice of what is honestly signable now, less the faces that could not matter:
 
-> NOTE: until `tallynet-status-inert-actions` lands, `actions` also lists faces that do nothing or would
-> cheat — `vote.commit` / `vote.void` for members who decide nothing, `refuse` after the member's own
-> promise (signing it would equivocate), and under repairable release bare `release`, `reassert` and
-> `reverse` with a `clause` that names no licence and an empty `effect`. Until then an app offers a person
-> no face whose `clause` names no licence, and no `refuse` once the member has promised.
+- **Never a face no rule reads from this member.** A `vote.commit` / `vote.void` from a member whose
+  vote no condition counts (under payee-decides, anyone but the payee) is not listed, nor a bare face
+  (`release`, `reassert`, `reverse`) that only the implicit any-signer default licenses beside the rule
+  set's own `(e)` licence for that kind — no rank rule reads it. A kind that no condition reads from
+  anyone is information-only and stays listed: the payer's `confirm` under `local-lift-l2b` or
+  `partition-unwind` is read by apps and node policy, not by the rules.
+- **Never a face that contradicts the member's own signature.** Before it promises a member is offered
+  both `promise` and `refuse`; once it has promised, `refuse` (the opposite face, an equivocation) is
+  gone.
+- **Never a step its own licence's `expects` (the signer-side condition) already rules out** — the
+  ladder's `convene` once the seal is complete; under repairable release, a member's `release(e)` of its
+  incoming tally once its own outgoing give has committed. The read-out has no clock, so a clock term in
+  `expects` reads unknown and a timed step is listed early; the node's driver still waits for its time.
+- **No person's step (`human: true`) once every tally reads from an `agreed` rank rule** — the value
+  can no longer change, so there is nothing left to rescue.
+
+After a settled commit under the shortlisted rule sets (§ 2) the list is empty for every member. Every
+machine step a lift needs is already signed by the settlement node, because its driver asks for it;
+the engine never signs an action merely because it is listed, `human: false` or not — only one a
+person chose. The narrowing is the read-out's alone: validators still accept every face it hides
+(licence semantics are unchanged), and `canFinish` still weighs every face any signer could sign.
 
 **A rule set that offers no human actions** degrades cleanly: a member with nothing signable gets an
 empty `actions` list (and a non-member always does); under a rule set with no `human: true` licence
@@ -683,7 +704,8 @@ empty `actions` list (and a non-member always does); under a rule set with no `h
 `'human-step'` attention reason, and the lift runs promised → settled with the attention signal quiet
 throughout (`status.test.ts` "a rule set with no human steps is never stuck on a person"). An app
 needs no special case — render the empty list, show the phase. The escalation ladder is the opposite
-case: once every promise is in, every participant is offered `convene` and reads `human-step` (§ 2).
+case: every participant is offered `convene` and reads `human-step` from the moment every promise is in
+until the seal completes or a majority abandons (§ 2).
 
 **Attention — the inbox signal.** `attentionState(ctx, member) → AttentionState` is the idempotent
 reading: `needsAttention` is true when a human step waits on THIS member or an alarm touches the lift;

@@ -516,8 +516,9 @@ function machineSearch(ctx: LiftContext, root: FactSet): CanFinish {
 	//   measured ≈ 0.2 s at three escalation-ladder parties and ≈ 0.8–1.4 s at four. If hosts read
 	//   status per hop on stuck lifts at scale, add a cheap sound negative test or cache by fact set.
 	//   From five ladder parties a stuck lift overflows (≈ 1.2 s) and reads 'unknown', so `stalled`
-	//   goes unraised there (harmless under the ladder: every member holds a human step); if a design
-	//   needs `stalled` on large stuck lifts, that same negative test is the fix. (The status read-out
+	//   goes unraised there (harmless under the ladder: until a majority abandons every member holds a
+	//   human step, and after it nobody is left to act); if a design needs `stalled` on large stuck
+	//   lifts, that same negative test is the fix. (The status read-out
 	//   hides inert faces only in the member projection, `affordances`; this search still walks every
 	//   face any signer could sign, so its branching is unchanged by that filter.)
 	const depthCap = ctx.participants.length + 3
