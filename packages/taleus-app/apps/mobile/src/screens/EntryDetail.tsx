@@ -1,7 +1,7 @@
 import { useCallback } from 'react'
 import { ScrollView, Text, View } from 'react-native'
 
-import { Action, Amount, Card, Chip, directionOf, Explain, Failed, Loading, Row } from '../components'
+import { Action, Amount, Card, Chip, directionOf, Explain, Failed, Loading, Marks, Row } from '../components'
 import { readEntry, type Entry } from '../data/entries'
 import { listRequests, type PaymentRequest } from '../data/requests'
 import { readTally, type TallyDetail } from '../data/tally'
@@ -79,9 +79,7 @@ export function EntryDetail({ route, navigation }: Props): React.JSX.Element {
 						: t(toward ? 'screens.entry-detail.gave-me' : 'screens.entry-detail.gave-them', { name })}
 				</Text>
 				{entry.unsettled ? <Chip label={t('screens.entry-detail.unsettled')} urgent /> : null}
-				{marks.map(mark => (
-					<Chip key={mark.key} label={t(`marks.${mark.key}`, { name })} urgent={mark.urgent} />
-				))}
+				<Marks act={entry} name={name} />
 			</View>
 
 			{marks.length ? (

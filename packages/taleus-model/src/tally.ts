@@ -94,6 +94,8 @@ export interface Closing {
 /** Work that needs the counterparty and has not reached them yet (story 04 path C; story 15). */
 export interface PendingWork {
 	kind: 'terms' | 'entry' | 'request' | 'decline' | 'close'
+	/** Where it stands, when it is one of the party's acts the store follows. */
+	delivery?: Delivery
 	/** When it was made, when known. */
 	since?: Instant
 	/** Still unresolved after a while connected to them: something is wrong on the way (story 15). */

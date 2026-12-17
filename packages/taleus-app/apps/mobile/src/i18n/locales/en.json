@@ -688,6 +688,7 @@
   "marks.here-only-note": "Recorded on your side. {name} does not hold it yet; it reaches them when their side is back.",
   "marks.unconfirmed": "Not confirmed delivered",
   "marks.unconfirmed-note": "Recorded on your side. Nothing will tell this phone when it reaches {name}.",
+  "marks.delivered": "With {name}",
   "marks.may-fail": "May not go through",
   "marks.may-fail-note": "Something {name} does before it is sent could still stop it. You will be told if it does.",
   "marks.stalled": "Not getting through",

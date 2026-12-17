@@ -10,6 +10,7 @@ that an agent would not infer.
 | Amount | every screen showing a figure | built |
 | Chit mark | Amount, wherever CHIP appears | built |
 | Chip | TallyList, TallyView, TallyHistory, Attention | built |
+| Durability mark | TallyList, TallyView, TallyHistory, EntryDetail, RequestView, CloseTally | built |
 | Card / Row / Openable row / Action | TallyView, Position, TallyList, Attention | built |
 | Loading / Failed / Empty | every data-backed screen | built |
 | Error boundary | the whole app | built |

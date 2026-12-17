@@ -38,7 +38,8 @@
       "lastActivity": "2026-09-04T11:05:00Z",
       "undelivered": {
         "units": 7000
-      }
+      },
+      "travelling": "here-only"
     },
     {
       "id": "tally:dave-hours",

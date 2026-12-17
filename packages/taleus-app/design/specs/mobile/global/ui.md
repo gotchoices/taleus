@@ -87,6 +87,32 @@ color, so the difference survives a glance and a greyscale screen.
 and as a sign or arrow, with color as the third cue. A reader who cannot distinguish the colors
 loses nothing.
 
+## Where an act stands (durability mark)
+
+Story 15's states (`design/specs/domain/rules.md` § Delivery) are drawn as a small dial, the same
+mark Sereus Chat puts on a message, so the Sereus apps read alike. It fills clockwise from twelve
+o'clock as one of the party's own acts gets safer; the fill tells the story and color is kept for
+exceptions:
+
+| State | Dial |
+|-------|------|
+| `waiting` | a quarter |
+| `sending` | half |
+| `here-only` | three quarters |
+| `unconfirmed` | three quarters, dimmed (never "stuck") |
+| `delivered` | full while it is seen to arrive, then gone: delivered says nothing |
+| *may not go through* | the dial's ring in `negative` |
+
+- **Lists wear the dial; details wear the words.** A row in a list (history entries and requests,
+  a tally's own pending work) shows the dial alone, in the metadata color, ~12pt. A screen about
+  one act (entry, request, close) shows the dial at the head of its chip, with the words and the
+  note as now. The dial's accessibility label is always the words.
+- **A tally carries the least-filled dial of what is on its way.** On the tally list, the chip that
+  says how much the partner does not hold yet leads with that dial.
+- **Warnings stay words.** *Not getting through* and *dated ahead* are not steps toward delivered;
+  they remain urgent chips beside the dial. A refused act has left the record and is listed apart.
+- **Never a read state.** The dial says who holds an act, never whether the partner has looked.
+
 ## Interaction
 
 Cross-screen conventions, so thirty screens do not each invent one.

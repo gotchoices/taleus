@@ -36,7 +36,8 @@ it is exactly the code twenty-five more screens will inherit.
 | `src/components/Explain.tsx` | `Explain` (one concept's explanation, folded to an ⓘ once read) and `HelpToggle` | `global/ui.md` § Words and help |
 | `src/components/ActionBar.tsx` | a screen's actions as one row of icons with short labels | `global/ui.md` § Interaction |
 | `src/help/index.tsx` | `HelpProvider`, `useHelp`, `useExplanation`: which concepts this device has explained, and whether explanations stay open | `global/ui.md` § Words and help |
-| `src/components/Chip.tsx` | state and waiting-on chips, with an optional icon | `components/index.md` |
+| `src/components/Chip.tsx` | state and waiting-on chips, led by an optional icon or element | `components/index.md` |
+| `src/components/DurabilityMark.tsx` | the dial for where one of the party's acts stands; `Marks` puts it at the head of the words | `global/ui.md` § Where an act stands |
 | `src/components/Screen.tsx` | `Loading`, `Failed`, `Empty` | `components/index.md` |
 | `src/components/ErrorBoundary.tsx` | says what failed instead of going blank | `components/index.md` |
 | `src/components/Options.tsx` | a set of choices, one or several at a time | story 42 |

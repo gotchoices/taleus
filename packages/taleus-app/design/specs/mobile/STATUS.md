@@ -31,6 +31,9 @@ Phases are defined in `appeus/docs/DESIGN.md` (authoritative).
   `Notifications`, `Cadre` (devices and nodes in one list), `RecoverySetup`
 - [x] Every screen regenerated to the vocabulary and help rules (`global/ui.md` § Words and help,
   `domain/interfaces.md` § Vocabulary) and the revised stories 12, 13, 14, 42, 43, 50
+- [x] The durability dial (`global/ui.md` § Where an act stands, as Sereus Chat draws it) on
+  `TallyHistory` rows and requests, `TallyList`'s undelivered chip, `TallyView`'s pending rows, and
+  at the head of the words on `EntryDetail`, `RequestView`, `CloseTally`
 - [ ] The remaining 3 screens in `screens/index.md`: `PayChooser` and `PayThroughNetwork` wait on
   lifts; `TradingSettings` on engine decisions
 

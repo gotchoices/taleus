@@ -107,6 +107,7 @@
       "pending": [
         {
           "kind": "entry",
+          "delivery": "sending",
           "since": "2026-09-06T09:02:00Z",
           "stalled": true
         }
@@ -165,6 +166,7 @@
       "pending": [
         {
           "kind": "entry",
+          "delivery": "waiting",
           "since": "2026-09-06T08:15:00Z"
         }
       ]

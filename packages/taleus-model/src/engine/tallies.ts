@@ -7,7 +7,7 @@ import { agreementDocumentOf, agreementOf, agreementToDecide } from '../contract
 import type { Offer, OffersModel } from '../offers.js'
 import type { TalliesModel } from '../tallies.js'
 import type { PendingWork, Terms, TallyDetail, TallyModel, TermsRecord, UnrecordedAct } from '../tally.js'
-import type { Amount, TallySummary, Unit, WaitingOn } from '../types.js'
+import type { Amount, Delivery, TallySummary, Unit, WaitingOn } from '../types.js'
 import type { MadeInvitation, Session } from './session.js'
 import {
 	amount,
@@ -99,11 +99,25 @@ export async function summaryOf(session: Session, tally: Tally, view: TallyView)
 		unit,
 		balance: balanceOf(view.balances.settled.units, unit),
 		...undeliveredOf(view, unit),
+		...leastAlong(view),
 		state: stateOf(view.state),
 		...situationOf(view, await tally.requests()),
 		lastActivity: await lastActivity(tally, view, invited),
 		...(untaken ? { invitation: untaken.note ? { note: untaken.note } : {} } : {}),
 	}
+}
+
+/** How far along each travelling state is, for choosing the one least far. */
+const ALONG: Partial<Record<Delivery, number>> = { waiting: 1, sending: 2, 'here-only': 3, unconfirmed: 3 }
+
+/** Of this party's acts on their way, the state of the one least far along; nothing when none travel. */
+function leastAlong(view: TallyView): { travelling?: Delivery } {
+	let least: Delivery | undefined
+	for (const act of view.travelling ?? []) {
+		const along = ALONG[act.state]
+		if (along !== undefined && (least === undefined || along < (ALONG[least] ?? 0))) least = act.state
+	}
+	return least ? { travelling: least } : {}
 }
 
 /**
@@ -113,6 +127,7 @@ export async function summaryOf(session: Session, tally: Tally, view: TallyView)
 function reachOf(view: TallyView): Pick<TallyDetail, 'counterpartyReachable' | 'deviceOffline' | 'pending'> {
 	const pending: PendingWork[] = (view.travelling ?? []).map(act => ({
 		kind: act.kind,
+		delivery: act.state,
 		...(act.since ? { since: act.since } : {}),
 		...(act.stalled ? { stalled: true as const } : {}),
 	}))

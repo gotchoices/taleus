@@ -1,7 +1,7 @@
 import { useCallback } from 'react'
 import { ScrollView, Text, View } from 'react-native'
 
-import { Action, ActionBar, Amount, Card, Chip, Failed, Loading, Marks, Row, type BarAction } from '../components'
+import { Action, ActionBar, Amount, Card, Chip, DurabilityMark, Failed, Loading, Marks, Row, type BarAction } from '../components'
 import { listRequests, type PaymentRequest } from '../data/requests'
 import { forgetTally } from '../data/tallies'
 import { acknowledgeUnrecorded, listUnrecorded, readTally, type TallyDetail, type UnrecordedAct } from '../data/tally'
@@ -141,7 +141,11 @@ export function TallyView({ route, navigation }: Props): React.JSX.Element {
 							key={`${item.kind}-${item.since ?? i}`}
 							label={t(`screens.tally-view.pending-${item.kind}`)}
 							{...(item.since ? { note: t('screens.tally-view.pending-since', { date: formatInstant(item.since) }) } : {})}
-							{...(item.stalled ? { value: <Chip label={t('marks.stalled')} urgent /> } : {})}
+							{...(item.stalled
+								? { value: <Chip label={t('marks.stalled')} urgent {...(item.delivery ? { lead: <DurabilityMark delivery={item.delivery} name={tally.counterparty.name} /> } : {})} /> }
+								: item.delivery
+									? { value: <DurabilityMark delivery={item.delivery} name={tally.counterparty.name} size={14} /> }
+									: {})}
 						/>
 					))}
 				</Card>

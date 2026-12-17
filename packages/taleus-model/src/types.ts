@@ -105,6 +105,11 @@ export interface TallySummary {
 	 * a size. Absent when there is none.
 	 */
 	undelivered?: Amount
+	/**
+	 * Of this party's acts on their way to the counterparty, the one least far along, for the dial
+	 * the list draws (`design/specs/mobile/global/ui.md` § Where an act stands). Absent when none.
+	 */
+	travelling?: Delivery
 	state: TallyState
 	waitingOn: WaitingOn
 	waitingReason?: 'offer' | 'request' | 'closing'

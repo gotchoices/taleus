@@ -16,15 +16,19 @@ export function Chip({
 	label,
 	urgent,
 	icon,
+	lead,
 }: {
 	label: string
 	urgent?: boolean
 	icon?: IconName
+	/** Drawn where the icon goes, for a mark that is not an icon (the durability dial). */
+	lead?: React.ReactNode
 }): React.JSX.Element {
 	const styles = useStyles(make)
 	const tokens = useTokens()
 	return (
 		<View style={urgent ? styles.urgent : styles.plain}>
+			{lead}
 			{icon ? <Ionicons name={icon} size={12} color={urgent ? tokens.chipUrgentText : tokens.textSecondary} /> : null}
 			<Text style={urgent ? styles.urgentText : styles.plainText}>{label}</Text>
 		</View>

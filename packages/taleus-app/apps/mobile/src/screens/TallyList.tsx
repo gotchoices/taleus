@@ -2,7 +2,7 @@ import Ionicons from '@react-native-vector-icons/ionicons'
 import { useCallback, useLayoutEffect } from 'react'
 import { FlatList, Pressable, Text, View } from 'react-native'
 
-import { Action, Amount, amountText, Chip, Empty, Failed, Loading, OpenableRow } from '../components'
+import { Action, Amount, amountText, Chip, DurabilityMark, Empty, Failed, Loading, OpenableRow } from '../components'
 import { listTallies } from '../data/tallies'
 import type { TallySummary } from '../data/types'
 import { useLoad } from '../hooks/useLoad'
@@ -117,7 +117,12 @@ function TallyRow({ tally, onOpen }: { tally: TallySummary; onOpen: () => void }
 				{tally.waitingOn === 'me' ? <Chip icon="alert-circle" label={t('screens.tally-list.waiting-on-me')} urgent /> : null}
 				{/* Story 15 step 3: the balance includes what the counterparty does not hold yet. */}
 				{tally.undelivered ? (
-					<Chip icon="cloud-upload-outline" label={t('screens.tally-list.undelivered', { amount: amountText(tally.undelivered, tally.unit) })} />
+					<Chip
+						{...(tally.travelling
+							? { lead: <DurabilityMark delivery={tally.travelling} name={name} /> }
+							: { icon: 'cloud-upload-outline' as const })}
+						label={t('screens.tally-list.undelivered', { amount: amountText(tally.undelivered, tally.unit) })}
+					/>
 				) : null}
 				{tally.state !== 'Open' ? (
 					<Chip label={tally.invitation ? t('screens.tally-list.state-invited') : t(`screens.tally-list.state-${tally.state.toLowerCase()}`)} />
