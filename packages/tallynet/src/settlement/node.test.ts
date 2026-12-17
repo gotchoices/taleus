@@ -132,6 +132,8 @@ const pushes = (traces: TraceEvent[]) =>
 	traces.filter((t): t is Extract<TraceEvent, { type: 'facts-pushed' }> => t.type === 'facts-pushed')
 const rejections = (traces: TraceEvent[]) =>
 	traces.filter((t): t is Extract<TraceEvent, { type: 'fact-rejected' }> => t.type === 'fact-rejected')
+const conflicts = (traces: TraceEvent[]) =>
+	traces.filter((t): t is Extract<TraceEvent, { type: 'high-key-conflict' }> => t.type === 'high-key-conflict')
 
 /* ── the shared 2-party linear lift: A ──n0──▶ B (payee = B, the sole voter) ───────────── */
 
@@ -167,6 +169,53 @@ describe('SettlementNode — convergence (no order-dependent state)', () => {
 		for (const tally of ctx1!.tallies) {
 			expect(tallyValue(ctx1!, tally.id).effect).toBe(tallyValue(ctx2!, tally.id).effect)
 		}
+	})
+
+	it('equivocating high-key pledges converge: store-then-read makes arrival order irrelevant', async () => {
+		// The reproduction from ticket `tallynet-high-key-pledge-convergence`: B equivocates (pledges two
+		// different high keys) and also signs a high fact. Under the old resolve-at-ingest rule, whether
+		// the high fact was ADMITTED depended on which of the two pledges had arrived first — so two honest
+		// nodes fed the same facts in different orders could disagree forever, and the union merge froze the
+		// disagreement in. Now every self-authentic fact is stored unconditionally and "does it count" is a
+		// pure read over the whole set (resolvedHighKey), so arrival order can no longer matter.
+		const pledge1 = await signFact(ring2, liftRef2, 'B', { kind: 'high-key', key: 'routine', highKey: ring2.high('B') })
+		const pledge2 = await signFact(ring2, liftRef2, 'B', { kind: 'high-key', key: 'routine', highKey: bytesToBase64url(makeSigner().publicKey) })
+		const H = await signFact(ring2, liftRef2, 'B', { kind: 'release', key: 'high', tally: 'n0' })
+
+		// One read-out string per node: the counted facts, the lift outcome, and n0's effect. Asserts no
+		// high fact counts (B's pledges never resolve), then returns the serialised read for comparison.
+		const read = async (node: SettlementNode<unknown, unknown>): Promise<string> => {
+			const ctx = (await node.liftContext('tx-1'))!
+			expect(ctx.facts.some((f) => f.key === 'high')).toBe(false)
+			return JSON.stringify({ facts: ctx.facts, outcome: liftOutcome(ctx), n0: tallyValue(ctx, 'n0').effect })
+		}
+
+		// Two disconnected nodes, the three facts delivered as singletons in DIFFERENT orders.
+		const y = makeNode(keyA)
+		const z = makeNode(keyA)
+		await y.node.ingest({ liftRef: liftRef2, facts: [pledge1] })
+		await y.node.ingest({ liftRef: liftRef2, facts: [H] })
+		await y.node.ingest({ liftRef: liftRef2, facts: [pledge2] })
+		await z.node.ingest({ liftRef: liftRef2, facts: [pledge1] })
+		await z.node.ingest({ liftRef: liftRef2, facts: [pledge2] })
+		await z.node.ingest({ liftRef: liftRef2, facts: [H] })
+
+		expect(await factsJson(y.store, 'tx-1')).toBe(await factsJson(z.store, 'tx-1'))
+		expect(await y.store.getFacts('tx-1')).toHaveLength(3)
+		expect(await read(y.node)).toBe(await read(z.node))
+
+		// Cross-delivery leg: ingest each node's whole store into the other. Idempotent merge — still
+		// byte-identical, still exactly the three stored facts.
+		await y.node.ingest({ liftRef: liftRef2, facts: await z.store.getFacts('tx-1') })
+		await z.node.ingest({ liftRef: liftRef2, facts: await y.store.getFacts('tx-1') })
+		expect(await factsJson(y.store, 'tx-1')).toBe(await factsJson(z.store, 'tx-1'))
+		expect(await y.store.getFacts('tx-1')).toHaveLength(3)
+
+		// A fresh third node fed Y's whole set in ONE delivery agrees byte-for-byte and read-for-read.
+		const w = makeNode(keyA)
+		await w.node.ingest({ liftRef: liftRef2, facts: await y.store.getFacts('tx-1') })
+		expect(await factsJson(w.store, 'tx-1')).toBe(await factsJson(y.store, 'tx-1'))
+		expect(await read(w.node)).toBe(await read(y.node))
 	})
 })
 
@@ -235,63 +284,74 @@ describe('SettlementNode — ingest verification gates', () => {
 		expect(rejected[0].signer).toBe(keyB)
 	})
 
-	it('a high fact resolves from the pledged high key: pledge-first converges across exchanges, same-delivery verifies at once', async () => {
+	it('a self-authentic high fact is stored unconditionally and counts once its pledge resolves — no re-delivery', async () => {
 		const releaseHigh = await signFact(ring2, liftRef2, 'B', { kind: 'release', key: 'high', tally: 'n0' })
 		const pledgeB = await signFact(ring2, liftRef2, 'B', { kind: 'high-key', key: 'routine', highKey: ring2.high('B') })
 
-		// No pledge anywhere yet: the high fact drops (safe, traced) — then ADMITS once the pledge has
-		// landed and the fact is re-delivered on the next exchange (drops-then-admits convergence).
+		// No pledge anywhere yet: the high fact is self-authentic (sig verifies against its own claimed
+		// key), so it is STORED immediately — never dropped, as the old resolve-at-ingest rule did. It
+		// simply does NOT count at read time until the signer's pledges resolve, so liftContext excludes
+		// it. Once the pledge lands it counts, with NO re-delivery of the high fact — an improvement over
+		// the old drops-then-readmits flow, which needed the fact re-delivered after the pledge arrived.
 		const n = makeNode(keyA)
 		await n.node.ingest({ liftRef: liftRef2, facts: [releaseHigh] })
-		expect(await n.store.getFacts('tx-1')).toHaveLength(0)
-		expect(rejections(n.traces)[0].reason).toBe(`high-key-unresolved:${keyB}`)
+		expect(await n.store.getFacts('tx-1')).toHaveLength(1)
+		expect(rejections(n.traces)).toHaveLength(0)
+		expect((await n.node.liftContext('tx-1'))!.facts.some((f) => f.key === 'high')).toBe(false)
 		await n.node.ingest({ liftRef: liftRef2, facts: [pledgeB] })
-		await n.node.ingest({ liftRef: liftRef2, facts: [releaseHigh] })
-		expect((await n.store.getFacts('tx-1')).map((pf) => pf.fact.kind).sort()).toEqual(['high-key', 'release'])
+		expect((await n.node.liftContext('tx-1'))!.facts.some((f) => f.key === 'high')).toBe(true)
 
-		// Pledge and high fact in ONE delivery, the high fact listed FIRST: the two-pass verify
-		// (routine facts first, high facts against prior ∪ routine survivors) still resolves it.
+		// Pledge and high fact in ONE delivery, the high fact listed FIRST: both store with zero
+		// rejections (the single-pass self-authentication is order-independent within a delivery).
 		const fresh = makeNode(keyA)
 		await fresh.node.ingest({ liftRef: liftRef2, facts: [releaseHigh, pledgeB] })
 		expect(await fresh.store.getFacts('tx-1')).toHaveLength(2)
 		expect(rejections(fresh.traces)).toHaveLength(0)
 	})
 
-	it('a high fact without a claimed signerKey verifies against the pledged key alone', async () => {
+	it('a high fact without a claimed signerKey is dropped as unverifiable (high-key-unclaimed)', async () => {
 		const pledgeB = await signFact(ring2, liftRef2, 'B', { kind: 'high-key', key: 'routine', highKey: ring2.high('B') })
 		const { signerKey: _sk, ...bare } = await signFact(ring2, liftRef2, 'B', { kind: 'release', key: 'high', tally: 'n0' })
 		const n = makeNode(keyA)
 		await n.node.ingest({ liftRef: liftRef2, facts: [pledgeB, bare] })
-		expect(await n.store.getFacts('tx-1')).toHaveLength(2)
-		expect(rejections(n.traces)).toHaveLength(0)
+		// A high fact is authenticated against its OWN claimed key; a bare one (no signerKey) is
+		// unverifiable without resolving the signer's pledges — exactly the arrival-order dependence the
+		// store-then-read split removes — so it is dropped. Only the authentic routine pledge stores.
+		expect((await n.store.getFacts('tx-1')).map((pf) => pf.fact.kind)).toEqual(['high-key'])
+		expect(rejections(n.traces).map((r) => r.reason)).toEqual([`high-key-unclaimed:${keyB}`])
 	})
 
-	it('a pledge naming the wrong key fails the member’s high fact with key-mismatch, attributed', async () => {
+	it('a pledge naming the wrong key stores both, zero rejections, but the high fact never counts', async () => {
 		const strayKey = bytesToBase64url(makeSigner().publicKey)
 		const wrongPledge = await signFact(ring2, liftRef2, 'B', { kind: 'high-key', key: 'routine', highKey: strayKey })
 		const releaseHigh = await signFact(ring2, liftRef2, 'B', { kind: 'release', key: 'high', tally: 'n0' })
 		const n = makeNode(keyA)
 		await n.node.ingest({ liftRef: liftRef2, facts: [wrongPledge, releaseHigh] })
-		// The pledge itself is an authentic routine fact — stored. The high fact then resolves to the
-		// stray key, which disagrees with its claimed signerKey → key-mismatch, dropped.
-		expect((await n.store.getFacts('tx-1')).map((pf) => pf.fact.kind)).toEqual(['high-key'])
-		expect(rejections(n.traces).map((r) => r.reason)).toEqual([`key-mismatch:${keyB}`])
-		expect(rejections(n.traces)[0].signer).toBe(keyB)
+		// The pledge is an authentic routine fact; the high fact is self-authentic against its OWN claimed
+		// key (ring2.high('B')). BOTH store, zero rejections. But B's pledges resolve to the stray key,
+		// which is not the fact's claimed signerKey, so the high fact is excluded at read time.
+		expect((await n.store.getFacts('tx-1')).map((pf) => pf.fact.kind).sort()).toEqual(['high-key', 'release'])
+		expect(rejections(n.traces)).toHaveLength(0)
+		expect((await n.node.liftContext('tx-1'))!.facts.some((f) => f.key === 'high')).toBe(false)
 	})
 
-	it('conflicting pledges: both stored (distinct identities), the high fact unresolved, the conflict traced once', async () => {
+	it('conflicting pledges: all three store, the high fact never counts, the conflict is traced once', async () => {
 		const realPledge = await signFact(ring2, liftRef2, 'B', { kind: 'high-key', key: 'routine', highKey: ring2.high('B') })
 		const strayPledge = await signFact(ring2, liftRef2, 'B', { kind: 'high-key', key: 'routine', highKey: bytesToBase64url(makeSigner().publicKey) })
 		const releaseHigh = await signFact(ring2, liftRef2, 'B', { kind: 'release', key: 'high', tally: 'n0' })
 		const n = makeNode(keyA)
 		await n.node.ingest({ liftRef: liftRef2, facts: [realPledge, strayPledge, releaseHigh] })
 		// `highKey` is part of fact identity, so both pledges survive the merge (the equivocation is
-		// durable evidence); the member's high key resolves to NOTHING — never a silent pick.
-		expect((await n.store.getFacts('tx-1')).map((pf) => pf.fact.kind)).toEqual(['high-key', 'high-key'])
-		const reasons = rejections(n.traces).map((r) => r.reason)
-		expect(reasons).toContain(`high-key-unresolved:${keyB}`)
-		expect(reasons.filter((r) => r === `high-key-conflict:${keyB}`)).toHaveLength(1)
-		expect(rejections(n.traces).find((r) => r.reason === `high-key-conflict:${keyB}`)!.signer).toBe(keyB)
+		// durable evidence) and the self-authentic high fact stores too — nothing is ever dropped. B's
+		// pledges resolve to NOTHING (never a silent pick), so its high fact is excluded at read time
+		// while both pledges still read. The equivocation surfaces as one observational conflict trace.
+		expect((await n.store.getFacts('tx-1')).map((pf) => pf.fact.kind).sort()).toEqual(['high-key', 'high-key', 'release'])
+		expect(rejections(n.traces)).toHaveLength(0)
+		const ctx = (await n.node.liftContext('tx-1'))!
+		expect(ctx.facts.some((f) => f.key === 'high')).toBe(false)
+		expect(ctx.facts.filter((f) => f.kind === 'high-key')).toHaveLength(2)
+		expect(conflicts(n.traces)).toHaveLength(1)
+		expect(conflicts(n.traces)[0].signer).toBe(keyB)
 	})
 
 	it('a routine-signed fact under a high licence is authentic (stored) yet never authorised — the two gates stay independent', async () => {

@@ -301,6 +301,21 @@ describe('SettlementNode e2e — deadline void on an incomplete promise set', ()
 })
 
 describe('SettlementNode e2e — order-independence (permuted ingest on fresh nodes)', () => {
+	// Every ordering of a fact list — hoisted so both the settled-set permutation below and the
+	// conflicting-pledge ladder permutation share one generator.
+	const permutations = <T>(items: readonly T[]): T[][] => {
+		if (items.length <= 1) {
+			return [items.slice()]
+		}
+		const out: T[][] = []
+		items.forEach((item, i) => {
+			for (const rest of permutations([...items.slice(0, i), ...items.slice(i + 1)])) {
+				out.push([item, ...rest])
+			}
+		})
+		return out
+	}
+
 	it('feeding the settled fact set in every permutation yields the same outcome, releases, and byte-identical store', async () => {
 		// First settle the happy-path net to obtain the real final merged fact set.
 		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks), ['A', 'B', 'C'], {
@@ -318,19 +333,6 @@ describe('SettlementNode e2e — order-independence (permuted ingest on fresh no
 
 		// Feed those facts, as singleton deliveries, to a fresh node (member B, on both tallies) in EVERY
 		// order. The merge is convergent, so the store bytes and the per-tally release effects must match.
-		const permutations = <T>(items: readonly T[]): T[][] => {
-			if (items.length <= 1) {
-				return [items.slice()]
-			}
-			const out: T[][] = []
-			items.forEach((item, i) => {
-				for (const rest of permutations([...items.slice(0, i), ...items.slice(i + 1)])) {
-					out.push([item, ...rest])
-				}
-			})
-			return out
-		}
-
 		let reference: string | undefined
 		for (const order of permutations(finalFacts)) {
 			const fresh = buildNet(ring3, liftRef, ['B'], { B: { driver: silentDriver } })
@@ -352,6 +354,76 @@ describe('SettlementNode e2e — order-independence (permuted ingest on fresh no
 				reference = bytes
 			}
 			expect(bytes).toBe(reference)
+		}
+	})
+
+	it('an equivocating ladder member converges: byte-identical store and identical read in every order', async () => {
+		// The convergence guarantee THIS split delivers: A equivocates (pledges two different high keys),
+		// so in the FINAL fact set A's high-keyed rung facts (convene, abandon) never count — the read is
+		// a pure function of the whole stored set (resolvedHighKey), identical in every arrival order, and
+		// the stored set itself is byte-identical (nothing is ever dropped). Under the old resolve-at-
+		// ingest code the STORED SET diverged (A's high facts were kept only in orders where its real
+		// pledge arrived before the stray one); now the store and the read both converge.
+		//
+		// NOTE: this asserts store + read convergence, NOT the per-tally release decision. The release
+		// lock (first-writer-wins, ticket 13.862) is a SEPARATE mechanism evaluated at each intermediate
+		// ingest: in orders where A's real pledge + A's abandon + B's abandon land before A's stray pledge,
+		// A's abandon transiently counts, the majority-abandon rung fires, and 'none' is locked — a release
+		// decision that stays order-dependent (pre-existing; the old code diverged the same way). Tracked
+		// in tickets/backlog as `bug-tallynet-release-lock-equivocation-divergence`; out of scope here,
+		// which is why the release side-effect is deliberately not part of the signature below.
+		// No live codes needed: nothing signs here (a silent relay node only merges and reads).
+		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: ladderCid, ruleSetValues: { abandonNeed: 2 } })
+		const tx = liftRef.transactionCode
+
+		// The fixed base, ingested first in a fixed order: its own orderings are already covered by the
+		// settled-set permutation above, and permuting all ten facts (10! = 3 628 800) is infeasible — so
+		// only the five conflict-relevant facts are permuted (120 orders). Base = A/B/C promises plus B's
+		// and C's (single, well-formed) high-key pledges.
+		const base: ProofFact[] = [
+			await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' }),
+			await signFact(ring3, liftRef, 'B', { kind: 'promise', key: 'routine' }),
+			await signFact(ring3, liftRef, 'C', { kind: 'promise', key: 'routine' }),
+			await pledgeOf(ring3, liftRef, 'B'),
+			await pledgeOf(ring3, liftRef, 'C'),
+		]
+		// The permuted five: A's real pledge, A's stray SECOND pledge (the equivocation), A's convene and
+		// abandon (high), and B's abandon (high).
+		const permuted: ProofFact[] = [
+			await pledgeOf(ring3, liftRef, 'A'),
+			await signFact(ring3, liftRef, 'A', { kind: 'high-key', key: 'routine', highKey: bytesToBase64url(makeSigner().publicKey) }),
+			await signFact(ring3, liftRef, 'A', { kind: 'convene', key: 'high' }),
+			await signFact(ring3, liftRef, 'A', { kind: 'abandon', key: 'high' }),
+			await signFact(ring3, liftRef, 'B', { kind: 'abandon', key: 'high' }),
+		]
+
+		// Per order, a convergence signature: the stored bytes, the lift outcome, and the read-time counted
+		// fact set (liftContext's admission-filtered facts). Order-independence of store + read is the
+		// claim, so every one of the 120 orders must produce a byte-identical signature. (A's conflicted
+		// pledge keeps its convene/abandon from counting in the final set, and one abandon — B's — is below
+		// abandonNeed 2, so neither the outcome nor the counted set depends on order.)
+		let reference: string | undefined
+		for (const order of permutations(permuted)) {
+			const fresh = buildNet(ring3, liftRef, ['B'], { B: { driver: silentDriver } })
+			const b = fresh.nodes.get('B')!
+			for (const pf of [...base, ...order]) {
+				await b.node.ingest({ liftRef, facts: [pf] })
+			}
+			// Nothing is ever dropped — all ten facts store.
+			expect(await b.store.getFacts(tx)).toHaveLength(10)
+			const ctx = (await b.node.liftContext(tx))!
+			// No high fact counts: A equivocated, and A's are the only high facts bar B's abandon — B's
+			// counts, but a lone abandon changes neither the outcome nor the counted-set equality.
+			expect(ctx.facts.filter((f) => f.key === 'high' && f.signer === ring3.key('A'))).toHaveLength(0)
+			const signature = JSON.stringify({
+				store: await factsJson(b, tx),
+				outcome: await b.node.outcome(tx),
+				counted: ctx.facts,
+			})
+			if (reference === undefined) {
+				reference = signature
+			}
+			expect(signature).toBe(reference)
 		}
 	})
 })
@@ -1067,14 +1139,16 @@ describe('SettlementNode e2e — high facts verify against the fact-carried pled
 		expect(await factsJson(b, tx)).toBe(await factsJson(a, tx))
 		expect(await factsJson(c, tx)).toBe(await factsJson(a, tx))
 
-		// The wrong-key claim: signed with C's REAL high key, but carrying a stray `signerKey` — the
-		// claim mismatches C's PLEDGED key, so ingest rejects it before any signature check.
+		// The wrong-key claim: signed with C's REAL high key, but carrying a stray `signerKey`. A high
+		// fact is authenticated against its OWN claimed key (self-authentication), so the signature —
+		// made with C's real high key — does not verify against the stray claimed key: the fact is
+		// forged relative to what it claims, dropped, and never stored.
 		const fact: SignedFact = { kind: 'abandon', signer: ring3.key('C'), key: 'high' }
 		const sig = bytesToBase64url(await ring3.signerFor('C', 'high').sign(proofFactPreimage(liftRef, fact)))
 		const before = (await a.store.getFacts(tx)).length
 		await a.node.ingest({ liftRef, facts: [{ fact, sig, signerKey: bytesToBase64url(makeSigner().publicKey) }] })
 		const reasons = tracesOfType(a.traces, 'fact-rejected').map((r) => r.reason)
-		expect(reasons).toContain(`key-mismatch:${ring3.key('C')}`)
+		expect(reasons).toContain(`forged:abandon by ${ring3.key('C')}`)
 		expect(await a.store.getFacts(tx)).toHaveLength(before)
 	})
 })

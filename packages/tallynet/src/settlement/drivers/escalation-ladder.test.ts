@@ -294,14 +294,16 @@ describe('escalationLadderDriver — a routine-key cheat gains only silence', ()
 	// B custodies NO high key: it can refuse to act, but can sign no rung fact and move no value.
 	const ringCheat = keyring([{ id: 'A', high: true }, { id: 'B' }, { id: 'C', high: true }])
 
-	it('a forged high-keyed fact in the keyless member’s name drops at ingest (high-key-unresolved)', async () => {
+	it('a high-keyed fact in the keyless member’s name with no claimed key drops at ingest (high-key-unclaimed)', async () => {
 		const net = buildNet(ringCheat, liftRefFor(ringCheat, linearMembers, linearLinks, { ruleSet: ladderCid }), ['A'], {
 			A: { driver: escalationLadderDriver() },
 		})
 		const liftRef = liftRefFor(ringCheat, linearMembers, linearLinks, { ruleSet: ladderCid, ruleSetValues: VALUES3, ...liveCodes(net.clock) })
 		const tx = liftRef.transactionCode
 		const a = net.nodes.get('A')!
-		// The forgery: B's routine key signs the preimage but the fact CLAIMS key 'high'.
+		// The cheat: B's routine key signs the preimage but the fact CLAIMS key 'high' — and carries no
+		// claimed `signerKey`. A high fact is authenticated against its OWN claimed key, so a bare one is
+		// unverifiable and dropped (high-key-unclaimed), never stored.
 		const fact: SignedFact = { kind: 'abandon', signer: ringCheat.key('B'), key: 'high' }
 		const sig = bytesToBase64url(await ringCheat.signerFor('B', 'routine').sign(proofFactPreimage(liftRef, fact)))
 		await a.node.ingest({ liftRef, facts: [{ fact, sig }] })
@@ -310,7 +312,7 @@ describe('escalationLadderDriver — a routine-key cheat gains only silence', ()
 		// advance — that routine fact is the only thing stored).
 		expect((await a.store.getFacts(tx)).some((pf) => pf.fact.kind === 'abandon')).toBe(false)
 		const reasons = tracesOfType(a.traces, 'fact-rejected').map((r) => r.reason)
-		expect(reasons.some((r) => r.startsWith('high-key-unresolved'))).toBe(true)
+		expect(reasons.some((r) => r.startsWith('high-key-unclaimed'))).toBe(true)
 	})
 
 	it('a majority void moves no value past the refusing cheat, and a routine-keyed rung is never authorised', async () => {
@@ -327,7 +329,7 @@ describe('escalationLadderDriver — a routine-key cheat gains only silence', ()
 			await signFact(ringCheat, liftRef, 'A', { kind: 'promise', key: 'routine' }),
 			await signFact(ringCheat, liftRef, 'B', { kind: 'promise', key: 'routine' }),
 			await signFact(ringCheat, liftRef, 'C', { kind: 'promise', key: 'routine' }),
-			await pledgeOf(ringCheat, liftRef, 'A'), // two-pass ingest admits the same-delivery pledges
+			await pledgeOf(ringCheat, liftRef, 'A'), // single-pass ingest: pledges and high facts are order-independent within a delivery
 			await pledgeOf(ringCheat, liftRef, 'C'), // (B custodies no high pair — no pledge, the point)
 			await signFact(ringCheat, liftRef, 'C', { kind: 'vote.commit', key: 'routine' }),
 			await signFact(ringCheat, liftRef, 'A', { kind: 'convene', key: 'high' }),
