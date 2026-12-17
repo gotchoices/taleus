@@ -424,7 +424,8 @@ function realConsensusPorts(consensus: ConsensusConfig, resourceForEntity: (enti
 /**
  * The capability set the real entity can honestly answer: the fast entity's set PLUS `bad-actors` (hostile
  * resource ports), `deadbeat` (promise-then-silent recovery), and `voter-nomination` (nominated / non-default
- * voter policy). It does NOT (yet) declare `trading` (the long-run balance model, backlog).
+ * voter policy). It does NOT (yet) declare `trading` (the long-run balance model, backlog) or `settlement` (its
+ * booking reads legacy lift records — backlog `feat-tallysim-real-entity-settlement`).
  */
 const CAPABILITIES = new Set<EntityCapability>([
 	'route-existence',

@@ -882,8 +882,9 @@ The **fast** entity (`fast-entity.ts`) is the deliberately-simple stand-in; the 
 owns the discovery/consensus port construction (`consensusHooks` / `consensusPorts`, lifted out of `harness.ts`
 and now module-private, invoked only by its `instantiate`) and backs the store with a plain in-memory map. Each implementation declares the `EntityCapability` set it can
 answer; the fast entity declares only what it honestly answers — `route-existence`, `capacity`,
-`discovery-reach`, `discovery-cost`, `consensus-commit` (cooperative sign-and-settle) and `network-conditions`
-(sleeping / late / dropped-link degradation). It does **not** declare `bad-actors` (hostile resource ports),
+`discovery-reach`, `discovery-cost`, `consensus-commit` (cooperative sign-and-settle), `network-conditions`
+(sleeping / late / dropped-link degradation) and `settlement` (lifts run through TallyNet's `SettlementNode` by
+`settlement-host.ts`, over this entity's discovery hooks). It does **not** declare `bad-actors` (hostile resource ports),
 `voter-nomination` (nominated / non-default voter policy), `deadbeat` (needs the real recovery loop) or
 `trading` (needs a long-run balance model). Shaping it to this honest set was `tallysim-fast-entity`; the real
 `taleus-core` entity that carries the refused scenarios is `real-entity.ts`, described next.
@@ -938,7 +939,7 @@ capability and the knob), while the real entity carries the bad-actor / voter sw
 and the fault end-to-end runs in `world/fault.test.ts` + `cli/world.test.ts` (a `refuse` ⇒ `refused-promise` void,
 an off-route `refuse` as a byte-identical no-op, a `non-relay` healed by contact points, a `slow-link` + `refuse`
 compose, and a `vote-void` ⇒ `voted-no-commit`). _Capability set:_ the fast set **plus** `bad-actors`, `deadbeat`
-and `voter-nomination` (not `trading`).
+and `voter-nomination` (not `trading`, and not `settlement`: its booking reads legacy lift records).
 
 **Standing cross-check.** The fast entity is trusted on large networks only because it is proven to match the
 real engine on small ones. A **standing cross-check** runs the SAME cooperative setup and payment sequence on
@@ -988,7 +989,8 @@ interface churn.
 **Capability gate.** Before a run builds any node, the simulator checks that the chosen entity can answer every
 question the scenario asks. `src/world/capability.ts` is the one place this mapping lives: `requiredCapabilities`
 reads the plain scenario data and returns the capability set it needs (`route-existence` + `capacity` always;
-`consensus-commit` when a `consensus` block is present; `network-conditions` when a run makes nodes sleep, answer
+`consensus-commit` when a `consensus` block is present, or `settlement` in its place when `consensus.path` is
+`'settlement'`; `network-conditions` when a run makes nodes sleep, answer
 late, or links drop; `bad-actors` when `consensus` injects refusers, non-relayers, silent-after-promise nodes, or
 stacked voters; `deadbeat` when `consensus.deadbeatFraction` `> 0` (a deadbeat is a cooperative party offline
 until past the deadline, not a hostile actor, so it maps to its own capability — which only the real entity

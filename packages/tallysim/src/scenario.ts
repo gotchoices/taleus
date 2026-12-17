@@ -157,6 +157,45 @@ export const DEFAULT_CONSENSUS_IDENTITY_SEED = 1
 export type RouteShape = 'linear' | 'circular'
 
 /**
+ * Which settlement machinery a consensus run's lifts go through. `'legacy'` (the default) is the voting
+ * consensus every earlier scenario runs; `'settlement'` drives each lift through TallyNet's `SettlementNode`
+ * under one catalog rule set ({@link ScenarioRuleSet}, host in `sim/settlement-host.ts`), so rule sets can be
+ * compared on the same network. The legacy path stays available until `taleus-core` migrates.
+ */
+export type ConsensusPath = 'legacy' | 'settlement'
+
+/**
+ * The catalog rule set every lift of a settlement-path run proposes, with the values the originator supplies.
+ * `name` is the settlement host's spelling (`RuleSetName`, TallyNet's catalog map key — the ladder's catalog
+ * label is `seal-ladder`); `ruleSetChoiceOf` in `sim/settlement-host.ts` is the one scenario → host mapping.
+ * Every duration is a whole number of milliseconds, as TallyNet's `duration` parameters require.
+ */
+export type ScenarioRuleSet =
+	/** The payee alone decides. No values. */
+	| { name: 'payee-decides'; values?: Record<string, never> }
+	/**
+	 * The seal ladder. `abandonNeed` is how many participants' abandon signatures void the lift; each route must
+	 * satisfy `2 × abandonNeed > participants ≥ abandonNeed`, which the host checks per lift, not here.
+	 */
+	| { name: 'escalation-ladder'; values: { abandonNeed: number } }
+	/**
+	 * Repairable release. The host stamps `expiry = now + expiryAfterMs` as each lift is proposed; each node's
+	 * release deadline is `expiry + grace + step × position`. TallyNet requires `step > deliveryBound`.
+	 */
+	| { name: 'repairable-release'; values: { expiryAfterMs: number; step: number; deliveryBound: number } }
+
+/**
+ * The transaction code's lifetime (ms) on the settlement path when {@link ConsensusSpec.ttlMs} is omitted — the
+ * same 600 000 ms the legacy path's `buildLift` defaults to, so switching path alone never changes it.
+ */
+export const DEFAULT_SETTLEMENT_TTL_MS = 600_000
+
+/** The transaction-code lifetime a settlement-path run proposes and `start`s every lift with. */
+export function settlementTtlMs(consensus: ConsensusSpec): number {
+	return consensus.ttlMs ?? DEFAULT_SETTLEMENT_TTL_MS
+}
+
+/**
  * Consensus-phase failure injection + identity for a {@link SimScenario}. Its **presence** on a scenario is
  * the "run consensus" switch (omitted ⇒ discovery-only, consensus not driven); the runner and the trace
  * both key off that. The refuser selection is drawn from the dedicated {@link SimScenario.consensusSeed}
@@ -249,7 +288,8 @@ export interface ConsensusSpec {
 	/**
 	 * The lift code lifetime / deadline (ms) every lift in the run settles under; threads to
 	 * {@link RunLiftOptions.ttlMs} and so onto `buildLift`'s mint. Omitted ⇒ `buildLift`'s own 600_000 ms
-	 * default. Must exceed the happy-path settle time but stay inside the run's stall budget.
+	 * default. Must exceed the happy-path settle time but stay inside the run's stall budget. On the settlement
+	 * path it is proposed at discovery and handed to `start`; omitted ⇒ {@link DEFAULT_SETTLEMENT_TTL_MS}.
 	 */
 	ttlMs?: number
 	/**
@@ -258,6 +298,130 @@ export interface ConsensusSpec {
 	 * the sim's 60_000 ms default. (`recoveryBaseMs` / `recoveryMaxMs` are left to a later scenarios ticket.)
 	 */
 	recoveryGiveupMs?: number
+	/**
+	 * Which settlement machinery the run's lifts go through (see {@link ConsensusPath}). Omitted ⇒ `'legacy'`.
+	 * `'settlement'` needs {@link ConsensusSpec.ruleSet}, refuses the legacy-only knobs and a circular route
+	 * ({@link validateConsensusSpec}), and needs an entity that declares the `settlement` capability.
+	 */
+	path?: ConsensusPath
+	/** The rule set every lift proposes on the settlement path (see {@link ScenarioRuleSet}); an error on any other. */
+	ruleSet?: ScenarioRuleSet
+}
+
+/**
+ * The knobs that configure the voting consensus or its fault models, each with the value it has when omitted.
+ * The settlement path runs neither, so it refuses any of them set to anything else (re-expressing the fault
+ * models as fact-shaped behaviour is a later comparison's work). `consensusMethod` has no inert value.
+ */
+const LEGACY_ONLY_KNOBS = {
+	consensusMethod: undefined,
+	voterNomination: 'self',
+	wellKnownFraction: 0,
+	stackedVoters: 0,
+	contactPoints: false,
+	refuserFraction: 0,
+	nonRelayerFraction: 0,
+	silentAfterPromiseFraction: 0,
+	deadbeatFraction: 0,
+} as const satisfies Partial<ConsensusSpec>
+
+type LegacyOnlyKnob = keyof typeof LEGACY_ONLY_KNOBS
+
+/** The values each {@link ScenarioRuleSet} takes, by name. */
+const RULE_SET_VALUES = {
+	'payee-decides': [],
+	'escalation-ladder': ['abandonNeed'],
+	'repairable-release': ['expiryAfterMs', 'step', 'deliveryBound'],
+} as const satisfies Record<ScenarioRuleSet['name'], readonly string[]>
+
+/**
+ * Throw one error naming every problem with `consensus` that would make a run meaningless, or do nothing when it
+ * is sound (or absent). Runners call it per resolved sweep variant, after the varied values are set, so a sweep
+ * over `consensus.ruleSet.values.*` is checked cell by cell. The settlement path refuses: a legacy-only knob
+ * (named), a circular route (it is built from the graph, so there is no discovery query to `start` from), a
+ * missing rule set, and rule-set values TallyNet would reject or that leave no time to vote before the code
+ * expires. A rule set on the legacy path is refused too, rather than silently ignored.
+ */
+export function validateConsensusSpec(consensus: ConsensusSpec | undefined): void {
+	const problems = consensus === undefined ? [] : consensusProblems(consensus)
+	if (problems.length > 0) {
+		throw new Error(`invalid consensus spec:\n  - ${problems.join('\n  - ')}`)
+	}
+}
+
+function consensusProblems(consensus: ConsensusSpec): string[] {
+	const path: unknown = consensus.path ?? 'legacy'
+	if (path === 'legacy') {
+		return consensus.ruleSet === undefined
+			? []
+			: ['consensus.ruleSet is set but consensus.path is not "settlement" — a rule set applies only on the settlement path']
+	}
+	if (path !== 'settlement') {
+		return [`consensus.path must be "legacy" or "settlement", got ${JSON.stringify(path)}`]
+	}
+	return [...legacyKnobProblems(consensus), ...routeShapeProblems(consensus), ...ruleSetProblems(consensus)]
+}
+
+function legacyKnobProblems(consensus: ConsensusSpec): string[] {
+	return (Object.keys(LEGACY_ONLY_KNOBS) as LegacyOnlyKnob[])
+		.filter((knob) => consensus[knob] !== undefined && consensus[knob] !== LEGACY_ONLY_KNOBS[knob])
+		.map((knob) => `consensus.${knob} is legacy-only — the settlement path runs neither the voting consensus nor its fault models`)
+}
+
+function routeShapeProblems(consensus: ConsensusSpec): string[] {
+	return consensus.routeShape === 'circular'
+		? ['consensus.routeShape "circular" is not supported on the settlement path — a circular route is built from the graph, with no discovery query to start a lift from']
+		: []
+}
+
+function ruleSetProblems(consensus: ConsensusSpec): string[] {
+	const ruleSet = consensus.ruleSet
+	const names = Object.keys(RULE_SET_VALUES).join(', ')
+	if (ruleSet === undefined) {
+		return [`consensus.path "settlement" needs consensus.ruleSet (one of ${names})`]
+	}
+	if (!Object.hasOwn(RULE_SET_VALUES, ruleSet.name)) {
+		return [`consensus.ruleSet.name must be one of ${names}, got ${JSON.stringify(ruleSet.name)}`]
+	}
+	const expected: readonly string[] = RULE_SET_VALUES[ruleSet.name]
+	const given: Readonly<Record<string, unknown>> = ruleSet.values ?? {}
+	const shape = [
+		...expected.filter((key) => given[key] === undefined).map((key) => `consensus.ruleSet.values.${key} is missing (${ruleSet.name} needs ${expected.join(', ')})`),
+		...Object.keys(given).filter((key) => !expected.includes(key)).map((key) => `consensus.ruleSet.values.${key} is not a value of ${ruleSet.name}`),
+	]
+	return shape.length > 0 ? shape : ruleSetValueProblems(ruleSet, settlementTtlMs(consensus))
+}
+
+function ruleSetValueProblems(ruleSet: ScenarioRuleSet, ttlMs: number): string[] {
+	switch (ruleSet.name) {
+		case 'payee-decides':
+			return []
+		case 'escalation-ladder': {
+			const { abandonNeed } = ruleSet.values
+			return Number.isInteger(abandonNeed) && abandonNeed > 0 ? [] : [`consensus.ruleSet.values.abandonNeed must be a positive integer, got ${JSON.stringify(abandonNeed)}`]
+		}
+		case 'repairable-release':
+			return repairableReleaseProblems(ruleSet.values, ttlMs)
+	}
+}
+
+function repairableReleaseProblems(values: { expiryAfterMs: number; step: number; deliveryBound: number }, ttlMs: number): string[] {
+	const notWholeMs = Object.entries(values)
+		.filter(([, value]) => !Number.isInteger(value) || value < 0)
+		.map(([key, value]) => `consensus.ruleSet.values.${key} must be a whole number of milliseconds ≥ 0, got ${JSON.stringify(value)}`)
+	if (notWholeMs.length > 0) {
+		return notWholeMs
+	}
+	const { expiryAfterMs, step, deliveryBound } = values
+	const problems: string[] = []
+	if (step <= deliveryBound) {
+		problems.push(`consensus.ruleSet.values.step (${step}) must exceed deliveryBound (${deliveryBound})`)
+	}
+	// TallyNet integration guide § 2: a vote signed after the code expires is refused, so `expiry` must fall inside its lifetime.
+	if (expiryAfterMs >= ttlMs) {
+		problems.push(`consensus.ruleSet.values.expiryAfterMs (${expiryAfterMs}) must be below the transaction code's lifetime, consensus.ttlMs (${ttlMs})`)
+	}
+	return problems
 }
 
 /**

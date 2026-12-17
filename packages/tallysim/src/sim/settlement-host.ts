@@ -52,6 +52,7 @@ import {
 } from 'tallynet'
 import { MemorySettlementStore, SeededRandom, type VirtualClock } from 'tallynet/testing'
 import type { Network } from '../model.js'
+import type { ScenarioRuleSet } from '../scenario.js'
 import type { ConditionsSpec } from './conditions.js'
 import type { LiftResult } from './consensus-harness.js'
 import type { BookingReport } from './consensus-metrics.js'
@@ -83,6 +84,18 @@ export type RuleSetChoice =
 	| { readonly name: 'repairable-release'; readonly expiryAfterMs: number; readonly step: number; readonly deliveryBound: number }
 
 export type RuleSetName = RuleSetChoice['name']
+
+/** The host's {@link RuleSetChoice} for a scenario's rule set — the one scenario → host mapping (same names). */
+export function ruleSetChoiceOf(ruleSet: ScenarioRuleSet): RuleSetChoice {
+	switch (ruleSet.name) {
+		case 'payee-decides':
+			return { name: ruleSet.name }
+		case 'escalation-ladder':
+			return { name: ruleSet.name, abandonNeed: ruleSet.values.abandonNeed }
+		case 'repairable-release':
+			return { name: ruleSet.name, ...ruleSet.values }
+	}
+}
 
 /** What happened to one tally of a settled lift, read from both of its ends' holds. */
 export type TallyVerdict =

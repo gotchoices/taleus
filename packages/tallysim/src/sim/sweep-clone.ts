@@ -26,7 +26,7 @@
  * up, so it is deliberately not folded in here.
  */
 
-import { cloneNetworkSource, type ConsensusSpec, type SimScenario, type SimSweepSpec, type WorkloadSpec } from '../scenario.js'
+import { cloneNetworkSource, type ConsensusSpec, type ScenarioRuleSet, type SimScenario, type SimSweepSpec, type WorkloadSpec } from '../scenario.js'
 import type { ConditionsSpec } from './conditions.js'
 import { requireNonEmptyValues, setByPath, type VaryAssignment } from '../sweep-vary.js'
 
@@ -86,13 +86,24 @@ function cloneConditions(conditions: ConditionsSpec): ConditionsSpec {
 	return clone
 }
 
-/** Clone a consensus spec one level deep so a varied leaf (e.g. `consensus.refuserFraction`) is isolated. */
+/**
+ * Clone a consensus spec one level deep, plus its `consensusMethod` and `ruleSet` (and the rule set's `values`),
+ * so a varied leaf (e.g. `consensus.refuserFraction`, `consensus.ruleSet.values.abandonNeed`) is isolated.
+ */
 function cloneConsensus(consensus: ConsensusSpec): ConsensusSpec {
 	const clone: ConsensusSpec = { ...consensus }
 	if (consensus.consensusMethod !== undefined) {
 		clone.consensusMethod = { ...consensus.consensusMethod }
 	}
+	if (consensus.ruleSet !== undefined) {
+		clone.ruleSet = cloneRuleSet(consensus.ruleSet)
+	}
 	return clone
+}
+
+/** Name-agnostic, so a misspelt name (read from JSON) survives the clone for the validator to report. */
+function cloneRuleSet<R extends ScenarioRuleSet>(ruleSet: R): R {
+	return ruleSet.values === undefined ? { ...ruleSet } : { ...ruleSet, values: { ...ruleSet.values } }
 }
 
 /**

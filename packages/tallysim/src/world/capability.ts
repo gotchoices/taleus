@@ -22,6 +22,10 @@
  * DO have scenario knobs (below), and the fast entity declares none of these four — so a bad-actors,
  * voter-nomination, trading(-capability) or deadbeat scenario/fault on the fast entity is exactly what the
  * gate refuses, deferring it to the real `taleus-core` entity (`real-entity.ts`), which declares `deadbeat`.
+ *
+ * `settlement` runs the other way round: `consensus.path: 'settlement'` maps to it in place of
+ * `consensus-commit`, and only the FAST entity declares it — the real entity's booking reads legacy lift
+ * records (backlog `feat-tallysim-real-entity-settlement`), so the gate refuses a settlement scenario there.
  */
 
 import type { EntityCapability, SimEntity } from '../sim/entity.js'
@@ -48,6 +52,8 @@ export interface RequiredCapability {
  *   required set stays minimal and the pinned discovery sweeps are not spuriously refused.
  * - **consensus-commit**: when `scenario.consensus` is present (its presence is the "run consensus" switch;
  *   a discovery-only scenario must NOT require it).
+ * - **settlement**: instead of consensus-commit when `consensus.path` is `'settlement'` (knob `consensus.path`)
+ *   — the lifts run through TallyNet's `SettlementNode`, which only the fast entity declares.
  * - **network-conditions**: when a scenario degrades nodes/links — `conditions.sleepingFraction`,
  *   `conditions.lateFraction`, or `conditions.dropFraction` `> 0`. Plain base `conditions.latency` alone does not.
  * - **bad-actors**: when `consensus` injects hostile behaviour — `refuserFraction`, `nonRelayerFraction`,
@@ -75,7 +81,11 @@ export function requiredCapabilityReasons(scenario: SimScenario): RequiredCapabi
 	}
 
 	if (scenario.consensus !== undefined) {
-		reasons.push({ capability: 'consensus-commit', knob: 'consensus' })
+		reasons.push(
+			scenario.consensus.path === 'settlement'
+				? { capability: 'settlement', knob: 'consensus.path' }
+				: { capability: 'consensus-commit', knob: 'consensus' },
+		)
 	}
 
 	const conditions = scenario.conditions

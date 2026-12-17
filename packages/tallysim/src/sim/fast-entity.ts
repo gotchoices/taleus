@@ -66,7 +66,9 @@ function consensusPorts(consensus: ConsensusConfig | undefined): ConsensusPorts 
 
 /**
  * The fast stand-in. Its capability set is only what it can honestly answer: routing, capacity, the discovery
- * metrics, cooperative consensus-commit, and network-conditions degradation. It does NOT declare `bad-actors`
+ * metrics, cooperative consensus-commit, network-conditions degradation, and `settlement` (the settlement host
+ * drives TallyNet's `SettlementNode` over this entity's discovery hooks and keeps its own tally store; the real
+ * entity's booking reads legacy records, so only this one declares it). It does NOT declare `bad-actors`
  * (hostile resource ports), `voter-nomination` (nominated / non-default voter policy), `deadbeat` (needs the
  * real recovery loop) or `trading` (the long-run balance model) — the capability gate refuses any scenario or
  * fault that needs one, deferring it to the real entity (`real-entity.ts`).
@@ -80,6 +82,7 @@ export const fastEntity: SimEntity = {
 		'discovery-cost',
 		'consensus-commit',
 		'network-conditions',
+		'settlement',
 	]),
 	instantiate(setup: EntitySetup): EntityPopulation {
 		// Annotated to document (and to the isolation guard, anchor) that the factory reads the whole graph at setup.

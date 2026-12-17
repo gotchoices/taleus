@@ -29,6 +29,7 @@ export type EntityCapability =
 	| 'discovery-reach' // nodes-touched / reachable-set metrics
 	| 'discovery-cost' // message / round / timing metrics
 	| 'consensus-commit' // drive a found route through sign-and-settle; commit / void / pending
+	| 'settlement' // run lifts through TallyNet's SettlementNode under a catalog rule set (`consensus.path: 'settlement'`; sim/settlement-host.ts)
 	| 'network-conditions' // sleeping / late / dropped-link degradation
 	| 'bad-actors' // hostile resource ports (refuser, non-relayer, silent, no-voter, forger, …)
 	| 'deadbeat' // promise-then-offline-until-after-deadline (real entity only; `real-entity.ts`)

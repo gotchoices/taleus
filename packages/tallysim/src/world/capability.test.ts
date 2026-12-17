@@ -59,6 +59,16 @@ describe('requiredCapabilities — the scenario → capability mapping', () => {
 		)
 	})
 
+	it('the settlement path needs settlement instead of consensus-commit, and the fast entity has it', () => {
+		const s = scenario({ consensus: { path: 'settlement', ruleSet: { name: 'payee-decides' } } })
+		expect(requiredCapabilityReasons(s)).toEqual<RequiredCapability[]>([
+			{ capability: 'route-existence', knob: 'workload' },
+			{ capability: 'capacity', knob: 'workload' },
+			{ capability: 'settlement', knob: 'consensus.path' },
+		])
+		expect(missingCapabilities(fastEntity, requiredCapabilityReasons(s))).toEqual([])
+	})
+
 	it('opt-in discovery metrics add discovery-reach / discovery-cost', () => {
 		const s = scenario({
 			workload: { kind: 'payment', queries: 4, amount: { dist: 'constant', params: { value: 1 } }, depth: 4, seed: 1, metrics: ['discovery-reach', 'discovery-cost'] },
