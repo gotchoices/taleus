@@ -12,8 +12,11 @@ export interface Device {
 	id: string
 	/** The party's own name for it. Meaningful to them, not to a machine. */
 	name: string
-	/** What it is to a person — not what it is to a machine. */
-	kind: 'phone' | 'tablet' | 'node'
+	/**
+	 * What it is to a person — not what it is to a machine. `unknown`: a machine of the cadre that
+	 * has not yet said whether it stays on (a node publishes that itself, some time after it joins).
+	 */
+	kind: 'phone' | 'tablet' | 'node' | 'unknown'
 	lastActive: Instant
 	/** A device that stays reachable — a node rather than a phone. */
 	alwaysOn?: boolean

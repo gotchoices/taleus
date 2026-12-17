@@ -81,6 +81,8 @@ export interface LocalState {
 	 */
 	units: Record<string, Unit>
 	setAside: Record<string, string>
+	/** Machines this device claimed by a node code: nodes, before they have said so themselves. */
+	claimedNodes: string[]
 	settings: Omit<Settings, 'unitsHeld' | 'travels'>
 	rates: Rate[]
 	deviceName: string
@@ -125,6 +127,7 @@ export function initialLocalState(): LocalState {
 		pendingAccepts: {},
 		units: {},
 		setAside: {},
+		claimedNodes: [],
 		settings: {
 			locale: 'en',
 			displayUnit: 'CHIP',

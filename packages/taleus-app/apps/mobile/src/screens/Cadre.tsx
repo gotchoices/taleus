@@ -113,8 +113,10 @@ export function Cadre({ navigation }: Props): React.JSX.Element {
 					key={adding.code ?? 'new'}
 					initialCode={adding.code}
 					onClose={() => setAdding(undefined)}
-					onAdded={() => {
+					onAdded={id => {
 						setAdding(undefined)
+						// A node joins unnamed (it has no name of its own to give): ask for one now.
+						setRenaming({ id, name: '' })
 						reload()
 					}}
 				/>
@@ -191,6 +193,7 @@ const KIND_ICON: Record<Device['kind'], IconName> = {
 	phone: 'phone-portrait-outline',
 	tablet: 'tablet-portrait-outline',
 	node: 'server-outline',
+	unknown: 'hardware-chip-outline',
 }
 
 /** How long since it was heard from, never why (story 13 path B). */
@@ -334,7 +337,8 @@ function AddNode({
 	onClose,
 }: {
 	initialCode?: string
-	onAdded(): void
+	/** Told the id of the node that joined. */
+	onAdded(id: string): void
 	onClose(): void
 }): React.JSX.Element {
 	const styles = useStyles(make)
@@ -367,14 +371,14 @@ function AddNode({
 		void inspect(code)
 	}
 
-	const claim = async (code: string) => {
+	const claim = async (code: string, id: string) => {
 		setAdding({ step: 'claiming' })
 		const claimed = await claimNode(code)
 		if (!claimed.ok) {
 			setAdding({ step: 'code', code, error: claimFailure(claimed.error) })
 			return
 		}
-		onAdded()
+		onAdded(id)
 	}
 
 	return (
@@ -416,7 +420,7 @@ function AddNode({
 					) : null}
 					<View style={styles.actions}>
 						<Action label={t('screens.cadre.cancel')} onPress={onClose} secondary />
-						<Action label={t('screens.cadre.node-approve')} icon="checkmark" onPress={() => void claim(adding.code)} />
+						<Action label={t('screens.cadre.node-approve')} icon="checkmark" onPress={() => void claim(adding.code, adding.preview.id)} />
 					</View>
 				</>
 			) : (

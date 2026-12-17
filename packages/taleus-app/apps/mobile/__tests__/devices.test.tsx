@@ -151,7 +151,13 @@ test('a node is added by its code, after the party approves what it says', async
 	fireEvent.press(view.getByText('Read it'))
 	await waitFor(() => expect(view.getByText(/show your owner key as k7Qm2x/)).toBeTruthy())
 	fireEvent.press(view.getByText('Add to my cadre'))
-	await waitFor(() => expect(view.getByText(/Stays on/)).toBeTruthy())
+	// A node has no name of its own to give: the party is asked for one at once.
+	await waitFor(() => expect(view.getByLabelText('Name')).toBeTruthy())
+	fireEvent.changeText(view.getByLabelText('Name'), 'Basement')
+	await waitFor(() => expect(view.getByLabelText('Name').props.value).toBe('Basement'))
+	fireEvent.press(view.getByText('Save'))
+	await waitFor(() => expect(view.getByText('Basement')).toBeTruthy())
+	expect(view.getByText(/Stays on/)).toBeTruthy()
 })
 
 test('claiming a node makes a cadron that stays on', async () => {

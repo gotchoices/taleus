@@ -54,12 +54,15 @@ export function localAreas(session: Session): LocalAreas {
 	/** A machine of the cadre as a device. This device keeps the name and contribution it always had. */
 	function deviceOf(machine: CadreMachine): Device {
 		if (machine.thisDevice) return { ...thisDevice(), id: machine.id }
-		const alwaysOn = machine.alwaysOn === true
+		// A node says itself whether it stays on, some while after it joins; one this device claimed
+		// by its code is a node meanwhile. Anything else not yet said is not called a phone.
+		const said = machine.alwaysOn ?? (local.claimedNodes.includes(machine.id) ? true : null)
+		const alwaysOn = said === true
 		const heard = machine.reachable || machine.lastSeenAt === null ? session.now().getTime() : machine.lastSeenAt
 		return {
 			id: machine.id,
 			name: machine.name ?? '',
-			kind: alwaysOn ? 'node' : 'phone',
+			kind: said === null ? 'unknown' : alwaysOn ? 'node' : 'phone',
 			lastActive: new Date(heard).toISOString(),
 			alwaysOn,
 			contributes: alwaysOn ? ['durability', 'availability'] : ['durability'],
@@ -104,7 +107,13 @@ export function localAreas(session: Session): LocalAreas {
 			},
 			inspectNode: code => cadre.inspect(code),
 			async claimNode(code) {
-				return thenList(await cadre.claim(code))
+				const preview = await cadre.inspect(code)
+				const claimed = await cadre.claim(code)
+				if (claimed.ok && preview.ok && !local.claimedNodes.includes(preview.value.id)) {
+					local.claimedNodes.push(preview.value.id)
+					session.changed()
+				}
+				return thenList(claimed)
 			},
 		}
 	}

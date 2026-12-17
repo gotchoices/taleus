@@ -157,7 +157,7 @@ describe('devices over the party’s cadre', () => {
 		id: 'peer-old',
 		thisDevice: false,
 		name: null,
-		alwaysOn: null,
+		alwaysOn: false,
 		lastSeenAt: Date.parse('2026-08-01T00:00:00Z'),
 		reachable: false,
 	}
@@ -183,6 +183,18 @@ describe('devices over the party’s cadre', () => {
 				cadre.machinesNow = cadre.machinesNow.filter(m => m.id !== id)
 				return { ok: true as const, value: undefined }
 			},
+			// A code names the node `node-<code>`; claiming it adds that node, which has not said yet
+			// whether it stays on.
+			inspect: async (code: string) => ({ ok: true as const, value: { id: `node-${code}`, reach: 'anywhere' as const, ownerFingerprint: null } }),
+			claim: async (code: string) => {
+				cadre.machinesNow = [...cadre.machinesNow, { id: `node-${code}`, thisDevice: false, name: null, alwaysOn: null, lastSeenAt: null, reachable: true }]
+				return { ok: true as const, value: undefined }
+			},
+			ownerHere: async () => ({ ok: true as const, value: true }),
+			exportOwnerKey: async () => ({ ok: true as const, value: '' }),
+			recoveryKeys: async () => ({ ok: true as const, value: [] }),
+			createRecoveryKey: async () => ({ ok: true as const, value: '' }),
+			withdrawRecoveryKey: async () => ({ ok: true as const, value: undefined }),
 		}
 		return cadre
 	}
@@ -191,6 +203,15 @@ describe('devices over the party’s cadre', () => {
 		const fabric = new MemoryFabric(tallySchema)
 		return (await createEngineModel({ store: fabric.provider('me'), now: NOW, cadre, documents: CONTRACT.cache(), fetch: offline })).model
 	}
+
+	it('a machine that has not said what it is is not called a phone; a node this device claimed is a node', async () => {
+		const unsaid: CadreMachine = { id: 'peer-new', thisDevice: false, name: null, alwaysOn: null, lastSeenAt: null, reachable: true }
+		const model = await engineOver(fakeCadre([unsaid]))
+		expect(must(await model.devices.listDevices()).find(d => d.id === 'peer-new')).toMatchObject({ kind: 'unknown', alwaysOn: false })
+		// Claimed by its code here, before it publishes that it stays on.
+		const listed = must(await model.devices.claimNode('abc'))
+		expect(listed.find(d => d.id === 'node-abc')).toMatchObject({ kind: 'node', alwaysOn: true })
+	})
 
 	it('lists every machine, this phone first under the name it was given', async () => {
 		const devices = must(await (await engineOver(fakeCadre([HOME, OLD_PHONE]))).devices.listDevices())

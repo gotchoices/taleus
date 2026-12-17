@@ -26,7 +26,7 @@ export type PartyFields = Pick<
 	'displayName' | 'disclosed' | 'rates' | 'trustedPublishers' | 'trustedAgreements' | 'setAside' | 'madeInvitations'
 > & { settings: Pick<Settings, PartySetting> }
 
-const DEVICE_FIELDS = ['answeredInvitations', 'intended', 'pendingAccepts', 'units', 'deviceName', 'lastSummaries'] as const
+const DEVICE_FIELDS = ['answeredInvitations', 'intended', 'pendingAccepts', 'units', 'deviceName', 'lastSummaries', 'claimedNodes'] as const
 
 /** The fields this device keeps for itself: `settings` is only the device's settings. */
 export type DeviceFields = Pick<LocalState, (typeof DEVICE_FIELDS)[number]> & {
