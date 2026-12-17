@@ -808,11 +808,18 @@ Found during the 2026-11-29 regeneration and phone tests, roughly in order.
   § Typing an amount), integers only, a fraction at or past the divisor refused where typed. Every
   amount field uses it; amounts pass between screens as whole units; a conversion's rate is drawn
   as an amount. 6 h 07 min on a tally in hours is 367 minutes, where `6.07` made it 364.
-- [ ] **A claimed node shows as "Unnamed cadron"** with a phone icon, and is not credited as staying
-  on, though cadre-host runs it `server`-class (seen on the S7, 2026-12-17).
-- [ ] **Strands rebuilt every ~5 s on the S7** for its three old "Cliff" tallies listed as Opening:
-  `buildStrandRuntime` runs for each in turn, over and over, with the app idle in the foreground.
-- [ ] **Every trip to the background hibernates every strand**, and a wake on the S7 takes 16-40 s:
+- [ ] **A just-claimed node shows as a phone** until its own signed record reaches the phone (Sereus
+  reports `alwaysOn: null` until then; by three hours later it read "Stays on"). Taleus treats
+  `null` as a phone: show "not known yet" instead, and offer to name the node after the claim
+  (Sereus never records a node's name).
+- [ ] **Old strands cannot open while their partner is away** (Sereus, `tmp/sereus-strand-open-with-partner-away.md`
+  finding 1): the S7's three "Cliff" tallies, founded on 1.x, fail every launch applying the `Strand`
+  schema (a catalog write the absent cohort cannot approve), retried every 5 minutes with a full
+  strand node rebuild.
+- [ ] **Opening or waking a strand waits ~20 s on the App schema version while the partner is away**
+  (Sereus, same file, finding 2): an unchanged schema still reads `Strand.AppSchemaVersion` from the
+  network. This is most of the S7's wake time.
+- [ ] **Every trip to the background hibernates every strand** (`tmp/sereus-cadre-client-hibernate-grace.md`):
   a link that opens the app, or the camera, costs a rebuild. Reads now wait it out rather than fail
   ("Database is closed", fixed 2026-12-17); a grace period before hibernating would save the
   rebuild, and the cadre-client runner offers none today.
