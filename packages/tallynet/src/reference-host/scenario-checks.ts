@@ -3,7 +3,7 @@
  * must leave behind on every member's screen and at every host's seams (guide § 2, § 3, § 6). Jest
  * globals: this module is imported by test files only (and is outside the package build).
  */
-import { liftStatus, type LiftPhase, type ShipState } from 'tallynet'
+import { liftStatus, type LiftPhase, type ShipState, type TraceEvent } from 'tallynet'
 import type { StartedLift } from './lift-flow.js'
 import type { LiftWatch } from './lift-watch.js'
 import type { ReferenceNetwork } from './reference-network.js'
@@ -18,6 +18,20 @@ export function chain(...nodes: string[]): TallySpec[] {
 		const to = nodes[index + 1]
 		return { id: `tally-${from}-${to}`, from, to, units: CAPACITY }
 	})
+}
+
+export type EventOf<T extends TraceEvent['type']> = Extract<TraceEvent, { type: T }>
+
+/** The `type` events host `nodeId` traced for lift `code`, in order. */
+export function traced<T extends TraceEvent['type']>(net: ReferenceNetwork, nodeId: string, code: string, type: T): EventOf<T>[] {
+	return net.recorder
+		.eventsOf(nodeId)
+		.filter((event): event is EventOf<T> => event.type === type && 'transactionCode' in event && event.transactionCode === code)
+}
+
+/** The kinds `nodeId`'s node signed, as `<kind>/<key class>`. */
+export function signedKinds(net: ReferenceNetwork, nodeId: string, code: string): string[] {
+	return traced(net, nodeId, code, 'fact-signed').map((event) => `${event.kind}/${event.keyClass}`)
 }
 
 /** Every member's phases never went back in § 2 order. */

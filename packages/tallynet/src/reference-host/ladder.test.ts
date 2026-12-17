@@ -1,4 +1,4 @@
-import type { LiftAction, LiftRef, TraceEvent } from 'tallynet'
+import type { LiftAction, LiftRef } from 'tallynet'
 import { SeededRandom } from 'tallynet/testing'
 import { personFactSigner } from './fact-signers.js'
 import { invoice, startLift, type StartedLift } from './lift-flow.js'
@@ -8,7 +8,7 @@ import { confirmStep } from './person-step.js'
 import type { DriverRuleSetOptions } from './rule-sets.js'
 import type { ReferencePayload, ReferenceTerms } from './member-host.js'
 import { buildReferenceNetwork, type ReferenceMember, type ReferenceNetwork } from './reference-network.js'
-import { chain, expectDispositions, expectPhasesMonotone, expectSeamsHold } from './scenario-checks.js'
+import { chain, expectDispositions, expectPhasesMonotone, expectSeamsHold, signedKinds, traced } from './scenario-checks.js'
 
 // The reference host under the escalation ladder (catalog `escalation-ladder.md`): a payment A → B → C
 // that settles by every participant sealing, and one whose payee waits, so the `human: true` rungs are
@@ -40,19 +40,6 @@ function ladderLift(net: ReferenceNetwork, values: Record<string, number>): Prom
 
 const convene = (action: LiftAction): boolean => action.kind === 'convene'
 const bareAbandon = (action: LiftAction): boolean => action.kind === 'abandon' && !action.binding
-
-type EventOf<T extends TraceEvent['type']> = Extract<TraceEvent, { type: T }>
-
-function traced<T extends TraceEvent['type']>(net: ReferenceNetwork, nodeId: string, code: string, type: T): EventOf<T>[] {
-	return net.recorder
-		.eventsOf(nodeId)
-		.filter((event): event is EventOf<T> => event.type === type && 'transactionCode' in event && event.transactionCode === code)
-}
-
-/** The kinds `nodeId`'s node signed, as `<kind>/<key class>`. */
-function signedKinds(net: ReferenceNetwork, nodeId: string, code: string): string[] {
-	return traced(net, nodeId, code, 'fact-signed').map((event) => `${event.kind}/${event.keyClass}`)
-}
 
 /** The rungs `nodeId`'s node offered a person. Bare `abandon` and `abandon(e)` trace alike (question 50). */
 function offeredKinds(net: ReferenceNetwork, nodeId: string, code: string): string[] {
