@@ -230,11 +230,9 @@ describe('SettlementNode e2e — void path (the payee votes void)', () => {
 			B: { driver: referenceDriver('commit') },
 			C: { driver: referenceDriver('void') },
 		})
-		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, liveCodes(net.clock))
+		const liftRef = await startLift(net, ring3, linearMembers, linearLinks)
 		const tx = liftRef.transactionCode
-		const promiseA = await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' })
 
-		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [promiseA] })
 		await net.clock.runUntilIdle()
 
 		const [a, b, c] = ['A', 'B', 'C'].map((l) => net.nodes.get(l)!)
@@ -503,11 +501,18 @@ describe('SettlementNode e2e — circular lift (each member on two tallies)', ()
 			B: { driver: referenceDriver('commit') },
 			C: { driver: referenceDriver('commit') },
 		})
-		const liftRef = liftRefFor(ringC, members, links, liveCodes(net.clock))
+		// Begin through the production originator entry point, as the linear happy-path test does. Here A is
+		// payer AND payee (['P','V']) — the payee-originator shape the linear lift cannot exercise: A's own
+		// promise is seeded by `start` (the explicit-sign path), while A's `vote.commit` is still proposed
+		// and gated normally on the ensuing `advance` once every participant has promised.
+		const liftRef = await startLift(net, ringC, members, links)
 		const tx = liftRef.transactionCode
-		const promiseA = await signFact(ringC, liftRef, 'A', { kind: 'promise', key: 'routine' })
 
-		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [promiseA] })
+		// Held from `start`: A sits on BOTH its tallies (n0 as giver, n2 as receiver), so its single
+		// originator promise reserves both — same gate, same hold shape as the linear case, now exercised
+		// with two links on one member.
+		expect(new Set(net.nodes.get('A')!.holds)).toEqual(new Set(['n0', 'n2']))
+
 		await net.clock.runUntilIdle()
 
 		const [a, b, c] = ['A', 'B', 'C'].map((l) => net.nodes.get(l)!)
@@ -926,11 +931,9 @@ describe('SettlementNode e2e — rule set A (payee-decides), the PRODUCTION driv
 			B: { driver: payeeDecidesDriver() },
 			C: { driver: payeeDecidesDriver() },
 		})
-		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, liveCodes(net.clock))
+		const liftRef = await startLift(net, ring3, linearMembers, linearLinks)
 		const tx = liftRef.transactionCode
-		const promiseA = await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' })
 
-		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [promiseA] })
 		await net.clock.runUntilIdle()
 
 		const [a, b, c] = ['A', 'B', 'C'].map((l) => net.nodes.get(l)!)
@@ -970,12 +973,12 @@ describe('SettlementNode e2e — rule set B (escalation-ladder), production driv
 			C: { driver: escalationLadderDriver() },
 		})
 		const VALUES3 = { abandonNeed: 2 }
-		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: ladderCid, ruleSetValues: VALUES3, ...liveCodes(net.clock) })
+		// `start` auto-signs A's high-key pledge alongside its promise (ruleSetUsesHighKey(ladderCid) is
+		// true and buildNet always wires `signer.highPublicKey` from the ring) — the byte-identical
+		// replacement for the hand-signed promiseA + pledgeA pair.
+		const liftRef = await startLift(net, ring3, linearMembers, linearLinks, { ruleSet: ladderCid, ruleSetValues: VALUES3 })
 		const tx = liftRef.transactionCode
-		const promiseA = await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' })
-		const pledgeA = await pledgeOf(ring3, liftRef, 'A')
 
-		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [promiseA, pledgeA] })
 		await net.clock.runUntilIdle()
 
 		const [a, b, c] = ['A', 'B', 'C'].map((l) => net.nodes.get(l)!)
@@ -1030,11 +1033,9 @@ describe('SettlementNode e2e — rule set C (repairable-release), production dri
 				B: { driver: repairableReleaseDriver() },
 				C: { driver: repairableReleaseDriver() },
 			})
-			const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: repairCid, ruleSetValues: VALUES, ...liveCodes(net.clock) })
+			const liftRef = await startLift(net, ring3, linearMembers, linearLinks, { ruleSet: repairCid, ruleSetValues: VALUES })
 			const tx = liftRef.transactionCode
-			const promiseA = await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' })
 
-			await net.nodes.get('A')!.node.ingest({ liftRef, facts: [promiseA] })
 			await net.clock.runUntilIdle()
 
 			const [a, b, c] = ['A', 'B', 'C'].map((l) => net.nodes.get(l)!)

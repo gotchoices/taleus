@@ -1238,6 +1238,41 @@ describe('SettlementNode — start(...) seeds exactly one originator promise (no
 		expect(promisesByA).toHaveLength(1)
 	})
 
+	it('payee-originator: start seeds the promise once; the ensuing advance signs its own vote.commit once too', async () => {
+		const clock = new VirtualClock()
+		// Self-pay circular 2-party lift: A ─n0▶ B ─n1▶ A. A is payer AND payee (['P','V']) — the
+		// interaction the plain payer-originator case above cannot exercise: `start` seeds A's promise
+		// through the explicit-sign path, but A's own `vote.commit` is still PROPOSED by the driver and
+		// gated normally (through `consensusGatePasses`'s `shouldCommit` face) on the ensuing `advance` —
+		// only the promise has a separate seed-at-start path.
+		const members: MemberSpec[] = [{ id: 'A', types: ['P', 'V'] }, { id: 'B' }]
+		const links: LinkSpec[] = [
+			{ nonce: 'n0', from: 'A', to: 'B' },
+			{ nonce: 'n1', from: 'B', to: 'A' },
+		]
+		const plan: Plan<unknown, unknown> = {
+			members: members.map((m) => ({ types: m.types ?? ['P'], address: { key: ring2.key(m.id) } })),
+			path: links.map((l) => ({ nonce: l.nonce, intents: {} })),
+		}
+		const query: UniQuery<unknown> = {
+			target: { address: { key: ring2.key('A') } },
+			sessionCode: generate(600_000, { now: clock.now() }),
+			intents: {}, maxDepth: members.length, method: DEFAULT_CONSENSUS_METHOD, ruleSet: pdCid, ruleSetValues: {}, ttlMs: 600_000,
+		}
+		const a = makeNode(keyA, { driver: { cid: pdCid, driver: payeeDecidesDriver() }, signer: ringSigner(ring2, 'A'), clock })
+		const liftRef = await a.node.start({ plan, query })
+		const tx = liftRef.transactionCode
+
+		// Hand-ingest B's promise so the participant set completes and A's payee-decides driver can commit.
+		await a.node.ingest({ liftRef, facts: [await signFact(ring2, liftRef, 'B', { kind: 'promise', key: 'routine' })] })
+		await a.node.advance(tx)
+		await a.node.advance(tx) // re-run: neither fact should duplicate
+
+		const facts = await a.store.getFacts(tx)
+		expect(facts.filter((pf) => pf.fact.kind === 'promise' && pf.fact.signer === keyA)).toHaveLength(1)
+		expect(facts.filter((pf) => pf.fact.kind === 'vote.commit' && pf.fact.signer === keyA)).toHaveLength(1)
+	})
+
 	it('under a high rule set, start seeds exactly the promise + the routine-signed high-key pledge naming the custodied key', async () => {
 		const clock = new VirtualClock()
 		const plan: Plan<unknown, unknown> = {
