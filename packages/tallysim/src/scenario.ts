@@ -352,6 +352,17 @@ export function validateConsensusSpec(consensus: ConsensusSpec | undefined): voi
 	}
 }
 
+/**
+ * Throw when `consensus` takes the settlement path: only the consensus sweep drives TallyNet's settlement node, and
+ * `who` (a runner or seam built on the legacy voting consensus) would otherwise run the scenario as something it is
+ * not. Call it after {@link validateConsensusSpec}, so a malformed settlement spec reports its own problems first.
+ */
+export function assertLegacyConsensusPath(consensus: ConsensusSpec | undefined, who: string): void {
+	if (consensus?.path === 'settlement') {
+		throw new Error(`${who}: consensus.path "settlement" is run by the consensus sweep only — ${who} drives the legacy voting consensus`)
+	}
+}
+
 function consensusProblems(consensus: ConsensusSpec): string[] {
 	const path: unknown = consensus.path ?? 'legacy'
 	if (path === 'legacy') {

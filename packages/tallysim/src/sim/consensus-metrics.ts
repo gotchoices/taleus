@@ -39,6 +39,17 @@
  * Every metric is guarded against the degenerate cases the runner can hand it (no lifts): a fraction over
  * zero lifts is **0, never NaN**, and a distribution over zero samples reports `count: 0`, exactly as
  * `metrics.ts` and `protocol-metrics.ts` do.
+ *
+ * ── The settlement path (`consensus.path: 'settlement'`) ────────────────────────────────────────────────
+ * A lift settled by TallyNet's `SettlementNode` emits fact events, not record events, so {@link analyzeLift}
+ * reads each as its legacy counterpart: `facts-pushed` as `record-pushed` (a message, and a start time),
+ * `facts-pulled` as `record-pulled`, a `fact-signed` `promise` as a `P` `promise-signed` (a settlement promise
+ * always holds credit — a refusing gate signs nothing), a `fact-signed` `vote.void` as a `voter-vote` `NC`, and
+ * `tally-released` as `resources-released`; `recovery-tick` is shared. Legacy nodes emit none of these, so a
+ * legacy lift's metrics are unchanged. `voidReasons` stays legacy-shaped: a settlement void with no legacy
+ * cause (a ladder `abandon`, a repairable-release expiry) gets no reason, so on this path the reasons need not
+ * sum to `voidCount + pendingCount`. The path's own counts — tally verdicts, lifts whose route made the rule
+ * set's values illegal, node log lines — are the run's {@link SettlementRunMetrics}.
  */
 
 import type { TraceEvent } from 'tallynet'
@@ -77,9 +88,13 @@ export const ALL_VOID_REASONS: readonly VoidReason[] = Object.keys(zeroVoidReaso
  * only acceptable pend (neither endpoint online) or a bug (an endpoint committed yet the tally never finalised)?
  */
 export interface BookingReport {
-	/** Tallies finalised (booked) — `recordedCount + pendingCount === tallyPath.length`. */
+	/**
+	 * Tallies finalised (booked) — `recordedCount + pendingCount === tallyPath.length` on the legacy path; the
+	 * settlement path adds its void tallies (value returned, nothing pending): `recordedCount + pendingCount +
+	 * void === tallyPath.length` (`SettlementBooking`, `settlement-host.ts`).
+	 */
 	recordedCount: number
-	/** Tallies left pending — `tallyPath.length − recordedCount`. */
+	/** Tallies left pending — `tallyPath.length − recordedCount` (less the void tallies on the settlement path). */
 	pendingCount: number
 	/**
 	 * Pending YET an endpoint committed — a protocol BUG surface (a committed endpoint should finalise the shared
@@ -100,7 +115,7 @@ export interface ConsensusLiftMetrics {
 	 * deadline-driven void is a `void`, so timeout-driven settlements contribute a span here too.
 	 */
 	timeToSettleMs?: number
-	/** Count of `record-pushed` events for this lift — the push is the consensus message. */
+	/** Count of `record-pushed` (settlement path: `facts-pushed`) events for this lift — the push is the consensus message. */
 	messages: number
 	/** The void reason for a non-commit lift (`void` **or** `pending`); omitted for a `commit`. */
 	voidReason?: VoidReason
@@ -217,6 +232,35 @@ export interface ConsensusRunMetrics {
 	pendingProtocolFailureTotal: number
 	/** Σ `pendingBothAbsent` over all lifts — pending tallies with neither endpoint online (acceptable pends). */
 	pendingBothAbsentTotal: number
+	/**
+	 * The settlement path's own counts; present only on a `consensus.path: 'settlement'` run, so a legacy run's
+	 * records (and their pinned JSONL/CSV bytes) carry no trace of the path. On that path the four Records totals
+	 * above count committed lifts only, as on the legacy path; these tally totals count every settled lift.
+	 */
+	settlement?: SettlementRunMetrics
+}
+
+/** A settlement-path run's counts beside the legacy-shaped metrics (see the module header). */
+export interface SettlementRunMetrics {
+	/**
+	 * Queries whose search found routes, none of which made the proposed rule-set values legal (the ladder's
+	 * `abandonNeed` against the route's participant count) — no lift ran. A property of the rule set, never
+	 * folded into another bucket.
+	 */
+	valuesIllegalForRouteCount: number
+	/** Tallies, over every settled lift, both of whose ends released them `success: false` (value returned). */
+	voidTallyTotal: number
+	/** Tallies, over every settled lift, whose ends released them with different `success` — a protocol failure. */
+	splitTotal: number
+	/** Tallies, over every settled lift, an end of which never released them (value still set aside). */
+	heldTotal: number
+	/** Log lines the run's settlement nodes wrote (failed pushes and pulls, declined searches, signing failures). */
+	logLineCount: number
+}
+
+/** A settlement run's counts before any lift. */
+export function zeroSettlementRunMetrics(): SettlementRunMetrics {
+	return { valuesIllegalForRouteCount: 0, voidTallyTotal: 0, splitTotal: 0, heldTotal: 0, logLineCount: 0 }
 }
 
 /** The {@link TraceEvent} variants that carry a `transactionCode` — i.e. the consensus events. */
@@ -235,12 +279,15 @@ interface VoidSignals {
 	sawExpired: boolean
 	sawNoPromise: boolean
 	sawNoCommit: boolean
+	/** A settlement node signed a fact for this lift — so a void with no legacy cause gets no reason, not the fallback. */
+	sawSettlementFact: boolean
 }
 
 /**
  * The void reason for a lift, by the outcome-driven precedence documented in the module header. Returns
  * `undefined` for a `commit`. A `pending` is always `'stalled'`. A `void` resolves by its first-present
- * signal (`expired` → refusal → no-commit vote), with a defensive — unreachable — `'voted-no-commit'`.
+ * signal (`expired` → refusal → no-commit vote); failing all three, a settlement void gets no reason and a legacy
+ * void a defensive — unreachable — `'voted-no-commit'`.
  */
 function deriveVoidReason(outcome: LiftResult['outcome'], signals: VoidSignals): VoidReason | undefined {
 	switch (outcome) {
@@ -260,7 +307,10 @@ function deriveVoidReason(outcome: LiftResult['outcome'], signals: VoidSignals):
 			if (signals.sawNoCommit) {
 				return 'voted-no-commit'
 			}
-			// A void always has one of the above causes; this is a defensive, unreachable fallback.
+			if (signals.sawSettlementFact) {
+				return undefined // a settlement void with no legacy cause (see the module header)
+			}
+			// A legacy void always has one of the above causes; this is a defensive, unreachable fallback.
 			return 'voted-no-commit'
 		}
 	}
@@ -287,7 +337,7 @@ export function analyzeLift(events: readonly TraceEvent[], result: LiftResult, b
 	let firstCreditPromise: number | undefined // earliest promise-signed 'P' (a P promise holds credit)
 	let lastRelease: number | undefined // latest resources-released
 	let sawRelease = false
-	const signals: VoidSignals = { sawExpired: false, sawNoPromise: false, sawNoCommit: false }
+	const signals: VoidSignals = { sawExpired: false, sawNoPromise: false, sawNoCommit: false, sawSettlementFact: false }
 
 	// NOTE: scans the whole `events` array per lift; the runner normally hands just this lift's events, but a
 	// caller passing a whole concurrent batch to every lift makes this O(lifts × events). If batch sizes get
@@ -300,14 +350,16 @@ export function analyzeLift(events: readonly TraceEvent[], result: LiftResult, b
 			maxTime = event.time
 		}
 		switch (event.type) {
-			case 'record-pushed': {
+			case 'record-pushed':
+			case 'facts-pushed': {
 				messages++
 				if (minStartTime === undefined || event.time < minStartTime) {
 					minStartTime = event.time
 				}
 				break
 			}
-			case 'record-pulled': {
+			case 'record-pulled':
+			case 'facts-pulled': {
 				pullMessages++
 				sawRecoveryActivity = true
 				break
@@ -331,6 +383,20 @@ export function analyzeLift(events: readonly TraceEvent[], result: LiftResult, b
 				}
 				break
 			}
+			case 'fact-signed': {
+				signals.sawSettlementFact = true
+				if (event.kind === 'promise') {
+					if (minStartTime === undefined || event.time < minStartTime) {
+						minStartTime = event.time
+					}
+					if (firstCreditPromise === undefined || event.time < firstCreditPromise) {
+						firstCreditPromise = event.time
+					}
+				} else if (event.kind === 'vote.void') {
+					signals.sawNoCommit = true
+				}
+				break
+			}
 			case 'signature-rejected': {
 				if (event.reason === 'expired') {
 					signals.sawExpired = true
@@ -343,7 +409,8 @@ export function analyzeLift(events: readonly TraceEvent[], result: LiftResult, b
 				}
 				break
 			}
-			case 'resources-released': {
+			case 'resources-released':
+			case 'tally-released': {
 				sawRelease = true
 				if (lastRelease === undefined || event.time > lastRelease) {
 					lastRelease = event.time
@@ -351,7 +418,7 @@ export function analyzeLift(events: readonly TraceEvent[], result: LiftResult, b
 				break
 			}
 			default: {
-				// record-received / settled / deadline-reached / … contribute only to maxTime, counted above.
+				// record-received / facts-received / settled / deadline-reached / … contribute only to maxTime, counted above.
 				break
 			}
 		}
