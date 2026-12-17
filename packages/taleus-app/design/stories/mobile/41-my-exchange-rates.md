@@ -134,4 +134,4 @@ counterparty sees them, and nobody else's rates are ever applied to this party's
 Following a published source raises a question the engine has to answer: who signs each day's figure,
 and how. Signing the *instruction* once and letting the party's own node apply it is the natural
 reading, and it matches how trading settings work — but it is the same class of standing authority
-and deserves the same scrutiny. Raised on `feat-position-and-estimates`.
+and deserves the same scrutiny. Not settled yet.

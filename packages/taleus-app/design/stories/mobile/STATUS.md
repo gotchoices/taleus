@@ -60,9 +60,9 @@ Group 1 — tally negotiation, one continuous thread (Jan and Sam, carried over 
 Groups 1-2 (01-07) cover the tally lifecycle end to end; group 3 (10-13, 50) covers identity;
 group 4 (20-22) covers value moving between two parties.
 
-Open points carried by reviewed stories, each tracked as a ticket:
+Open points carried by reviewed stories:
 - A counterparty who is permanently gone — covered in story 05 path F; whether the platform lets a
-  party write to such a tally at all is open (`feat-engine-tally-api`).
+  party write to such a tally at all is open.
 - ~~Whether a declined invitation is visible to the inviter~~ — **resolved**: offers can be refused
   outright and the refusal reaches the offerer (story 02). See `tmp/nate-feedback.md`.
 - ~~Whether over-limit pledges warn rather than block~~ — **resolved**: they warn; no pledge is

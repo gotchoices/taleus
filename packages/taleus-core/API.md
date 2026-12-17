@@ -94,8 +94,8 @@ builders in `src/tally/` sign synchronously, and widening them is a real refacto
 is **in the types**, so nobody discovers it by passing an enclave and getting a runtime error.
 
 Every act takes an optional `signer` because **a party holds several keys and chooses which one
-signs** — a master key kept cold, a device key used daily (`docs/identity.md`,
-`feat-master-key-custody`). An API that bound one key per engine would make key rotation
+signs** — a master key kept cold, a device key used daily (`docs/identity.md`; master-key
+custody is not built yet). An API that bound one key per engine would make key rotation
 impossible to express.
 
 ### 5. Two signatures means two calls
@@ -261,8 +261,8 @@ must(await janTally.pay({ amount: usd(30000) }))
   nodes with no polling at all. The cadre store adds a slow backstop poll (10 s) in case a commit
   ever arrives without a watch.
 - **`TallyState` is computed here**, because the schema does not materialize a negotiation state
-  (`feat-schema-tally-state`). `forming` and `offered` are inferences from what has been signed.
-  First thing to revisit when that ticket lands.
+  (a schema-level tally state is not built yet). `forming` and `offered` are inferences from what
+  has been signed. First thing to revisit when the schema gains one.
 - **`invite` does not carry opening terms, by design.** Credit terms are signed against the tally's
   id, which does not exist until both parties are seated, so `InviteRequest.offering` could never
   have worked and is gone. An app that wants an invitee to see terms before joining carries them as
@@ -274,10 +274,10 @@ must(await janTally.pay({ amount: usd(30000) }))
   model needed it. A tally that appears another way (joined on another of the party's devices, say)
   is not covered until the store layer offers one stream per member.
 - **`PaymentRequest` cannot be withdrawn**, only declined by the payer, and it expires rather than
-  ages (`feat-invoice-lifecycle`). The surface reflects today's schema; `requestPayment` gains a
+  ages (a fuller invoice lifecycle is not built yet). The surface reflects today's schema; `requestPayment` gains a
   `withdraw` sibling when that lands.
 - **No counter-offer.** `offerContract` overwrites a single mutable proposal row, so there is no
-  offer history and no way to hold two live proposals (`feat-offer-lifecycle`).
+  offer history and no way to hold two live proposals (the offer lifecycle, not built yet).
 
 ## Migrating the tests
 

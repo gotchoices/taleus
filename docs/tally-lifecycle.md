@@ -93,7 +93,7 @@ deferred).
   contract-aligned candidate).
 - **A2 — terminal close, no reopen.** `Closed` becomes terminal the instant the balance hits zero; a
   mistaken/uncompensated final payment cannot be reversed on that tally. → *direct-action*;
-  [`debt-tally-close-no-reopen`](../tickets/backlog/debt-tally-close-no-reopen.md).
+  open item "A close cannot be undone" in [`STATUS.md`](STATUS.md#tickets-spawned-from-the-mychips-comparison-analysis).
 
 ### B. Byzantine wedges — require a bad actor; disputable under contract
 

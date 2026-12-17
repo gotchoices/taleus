@@ -434,7 +434,7 @@ module keeps its in-process suite against doubles until direct chits work on a r
   a key (fixed — see that package's `test/STATUS.md` § 0).
 - [x] **A store over real strands.** `taleus-sereus`'s `cadreStoreProvider` founds a tally strand,
   invites, joins, seats and trades between two cadre-core nodes in Node, across a restart
-  (`cadre.test.ts`). Details and what remains: `tickets/blocked/feat-engine-cadre-mode.md`.
+  (`cadre.test.ts`). What remains: § Mode C below.
 - [ ] Migrate the row-level suite up per `test/STATUS.md` § Roadmap step 4.
 - [ ] Mine `mc/mychips/test/auto` for scenarios (5,543 lines; the code does not transfer, the
   scenarios do).
@@ -551,8 +551,8 @@ The engine (Nathan's work) is consumed by apps. Kyle authors these using the **a
 - [x] **`packages/taleus-model`: the apps' shared model.** One `TaleusModel` interface with two
   implementations -- the mock (moved out of the mobile app unchanged) and the engine over taleus-core,
   with a simulated counterparty for one-device use -- and one contract suite run against both. The
-  app's data layer forwards to it, so screens see no backend at all. Wiring engine mode into the app
-  is next -- `feat-engine-run-modes` § Progress.
+  app's data layer forwards to it, so screens see no backend at all. The app runs over the engine:
+  § Mode C.
 - [x] **A CLI client (`taleus-app/apps/cli`), as sereus chat has.** A second host over the same
   model: a counterparty for phone tests, a scripted scenario suite over a relay, a debugging tool,
   and the Node host `taleus-node` will reuse. Steps: (1) the Sereus binding as its own package --
@@ -785,6 +785,22 @@ the appeus design/generation cycle. Toolchain decisions live in `design/specs/pr
 
 Found during the 2026-11-29 regeneration and phone tests, roughly in order.
 
+- [x] **The portfolio is a Sereus extension** (2026-12-16; `docs/architecture.md` § Portfolio). The
+  party's records (name and disclosures, the settings that follow the person, rates, trusted
+  publishers and agreements, set-asides, invitations made) are the extension `taleus`, one writer per
+  row (`PartyRecord`), opened on every start by `taleus-sereus` `cadrePortfolio` and installed by an
+  owner machine. Device state stays in the device's slot. No migration: parties start their records
+  clean. Checked: a record set on a party's node reaches a second machine it claims and back, and
+  survives a restart (`taleus-sereus` `portfolio.test.ts`); the S7 and S21 reopen their names from it.
+  Open:
+  - **Views break an extension's later opens** (Sereus 2.5.0): its stored catalog keeps tables, not
+    views, so each open after the first finds a view to create and refuses the store as not
+    migratable (`ExtensionStoreIncompatibleError`). The portfolio declares none; worth an upstream
+    issue with that repro.
+  - **App rates and lift quotes are one concept in two shapes**: story 41's `Rate` (a `rate`
+    record) and the lift agent's `ExchangeRateQuote`. To be reconciled with the TallyNet work, which
+    also owns `LiftJournal` and `ExchangeRateQuote`'s revisioned shape (two machines writing one
+    quote apart would conflict).
 - [ ] **Exact amounts in every field.** Amount inputs parse typed text with `Number(text) * divisor`
   (CreateInvitation, ReviewInvitation, ReviewOffer, PayPartner, CreateRequest); CloseTally hands
   PayPartner `units / divisor`; ExchangeRates writes a rate with a decimal point. Wrong for a unit
@@ -801,12 +817,10 @@ Found during the 2026-11-29 regeneration and phone tests, roughly in order.
   so a partner's act waits until the phone is opened. Options: a grace period before hibernating; a
   local-notification library (also story 43's check-in reminder, deferred in `design/STATUS.md`); a
   party's own always-on node (above).
-- [ ] **The portfolio strand** (`docs/architecture.md` § Portfolio): preferences, rates and private
-  records across the party's cadrons (stories 14, 42). Until then Settings and Cadre say "this device".
 - [ ] **Navigation gaps**: nothing leads to a request after asking for it; requests in a tally's
   history do not open; `Scan` is reachable only from the empty tally list.
 - [ ] **Standing invitations need Sereus support**: an invitation is used once today, and the
-  engine returns unsupported (`feat-standing-invitation`). Story 01 path C promises more.
+  engine returns unsupported. Story 01 path C promises more.
 - [ ] **Refresh the scenario docs and screenshots** (`design/generated/mobile/scenarios/`, images):
   they show the old wording; `TallyView/closing` has no registry entry.
 - [ ] **Lifts on the phone**: `PayChooser`, `PayThroughNetwork`, `TradingSettings` are the screens
@@ -814,7 +828,7 @@ Found during the 2026-11-29 regeneration and phone tests, roughly in order.
 - [ ] `taleus-sereus` `src/node/host.test.ts` reports "suite failed to run" though its test passes
   (seen 2026-11-29, before the day's changes too).
 
-## Mode C: the phone app over a real cadre (`feat-engine-cadre-mode`)
+## Mode C: the phone app over a real cadre
 
 The app's normal run (`USE_ENGINE`/`USE_CADRE` true; mocks only for a temporary need): each tally a
 strand on the phone's own cadre node, reaching its partner through `relay.sereus.org`. The dev
@@ -917,7 +931,7 @@ needed. A tally whose contract cannot be read in full is a reason to decline it.
   - the agent declines an offer whose contract cannot be read in full;
   - `STANDARD_AGREEMENT` removed. No mock-mode work for now.
   - NOTE: "declines" is the agent not accepting -- the core has no refusal act yet
-    (`feat-offer-lifecycle`).
+    (the offer lifecycle, § Negotiation gaps).
 - [x] **Phone spike** (S7, 2026-10-10): listing sereus.org's agreements 27 s cold, 9 s warm; composing
   the Courts agreement (11 sections) 4 s from the device cache. Stroc runs in the app as is.
 - [x] **Native rendering and the contract screens** (2026-10-11): `Agreement` (numbered sections from
@@ -937,18 +951,11 @@ needed. A tally whose contract cannot be read in full is a reason to decline it.
 
 ## Negotiation gaps (app design pass, `packages/taleus-app`)
 
-Filed as tickets from the app design pass:
+Found in the app design pass, not built yet:
 
-- `feat-offer-lifecycle` — offer history, expiry, simultaneous acceptance, and whether refusal is
+- [ ] **The offer lifecycle** — offer history, expiry, simultaneous acceptance, and whether refusal is
   recorded at all (`TallyContractProposal` is a single mutable row today, with no expiry).
-- `feat-formation-lifecycle` — what an invitation nobody accepts leaves behind.
-- `feat-standing-invitation` — a vendor's reusable invitation; Sereus records one use per invite today.
-- `feat-engine-tally-api` — the app-facing surface for the whole tally lifecycle. Re-scoped by the
-  bottom-up build: `taleus-core` grows the tally surface from the schema up, and reconciliation with
-  what any one app wants comes after, not before.
-- `feat-engine-run-modes`, `feat-attention-signals`, `feat-position-and-estimates`,
-  `feat-disclosure-selection`, `feat-device-and-recovery-surface` — the rest of what the drafted
-  stories need.
+- [ ] **The formation lifecycle** — what an invitation nobody accepts leaves behind.
 
 ## Tickets spawned from the MyCHIPs-comparison analysis
 

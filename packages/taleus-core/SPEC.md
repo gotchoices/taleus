@@ -166,8 +166,8 @@ Quereus database to a replicated strand.
 sits *inside* Sereus's formation and shares its invitation key: `Stock.InvitationKey` **is**
 `Strand.Invite.Key`, one keypair used at two layers. The Taleus schema becomes an sApp schema
 (`declare schema App`) applied beside `Strand` in one strand database, and `TallyContract` is gated
-on the strand being sealed — verified: a sApp CHECK can read the `Strand` namespace. The work is
-`feat-formation-over-sereus-strand`.
+on the strand being sealed — verified: a sApp CHECK can read the `Strand` namespace. Gating
+`TallyContract` on the seal is not built yet.
 
 Three things were checked upstream rather than assumed, and all three came back better than this
 section used to claim:

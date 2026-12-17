@@ -124,6 +124,6 @@ them, but does read them.
 ## Open
 
 Whether these settings live per tally with an overall default, or are always per tally, is a question
-for the engine as much as the app — see `feat-engine-tally-api`. The terms used here are deliberately
+for the engine as much as the app. The terms used here are deliberately
 plain; the underlying names (target, bound, reward, clutch) are documented in
 `docs/trading-variables.md` and should not leak into the interface.

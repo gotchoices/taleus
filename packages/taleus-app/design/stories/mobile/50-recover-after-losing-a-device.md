@@ -120,5 +120,5 @@ is written to survive either answer:
 
 - Whether a surviving counterparty can ever admit a *new* signing identity to an *existing* tally,
   rather than settling up and starting a fresh one. That would preserve the relationship's history,
-  but it is an identity-substitution path and needs a security analysis before it is designed —
-  `feat-total-loss-recovery`. Until then this story takes the conservative route: a new tally.
+  but it is an identity-substitution path and needs a security analysis before it is designed.
+  Until then this story takes the conservative route: a new tally.

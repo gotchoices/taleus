@@ -26,7 +26,7 @@ defects and a handful of open questions came out of it; they are all in § 0.
 ### Step 2 — the Sereus seam
 
 **Formation is settled**: [`docs/formation.md`](../../../docs/formation.md) states the model, and
-`feat-formation-over-sereus-strand` is the work. Taleus's seating sits *inside* Sereus's formation
+building it is the remaining work. Taleus's seating sits *inside* Sereus's formation
 rather than duplicating it — `Stock.InvitationKey` **is** `Strand.Invite.Key`, one keypair at two
 layers — the Taleus schema becomes `declare schema App { … }` beside `Strand` in one strand database,
 and `TallyContract` is gated on the strand being sealed. Both mechanisms were verified against
@@ -50,11 +50,11 @@ different package the plugin does not depend on.
 What is left in step 2 is adapter work, not research: implement `TallyStore` / `StoreProvider`
 (`src/api/types.ts`) over `@serfab/quereus-plugin-sereus`. The plugin already wraps DDL as
 `declare schema App { … } apply schema App;`, which is a chunk of
-`feat-formation-over-sereus-strand` done upstream. One thing to try rather than assume: whether
+that work done upstream. One thing to try rather than assume: whether
 invite redemption and Taleus seating commit as a single transaction (`begin`/`commit` exist on the
 Optimystic vtable, so it looks answerable).
 
-Parked upstream: `feat-multi-use-tally-invitation` — Sereus offers closed **XOR** multi-use, and a
+Parked upstream: a multi-use tally invitation — Sereus offers closed **XOR** multi-use, and a
 vendor's printed QR needs both.
 
 ### Step 3 — the API surface *(done, over an in-memory store)*
@@ -175,7 +175,7 @@ Things the tests turned up that are design questions rather than test failures.
   genesis key, which assumed a portable identity. **That assumption is now reversed**
   (`docs/identity.md`): a `Sid` is **strand-local**, one person is deliberately not one identity,
   and the fix is to anchor it on the party's Sereus `Member.Key` — checkable, because a sApp CHECK
-  can read the `Strand` namespace. Work is in `feat-formation-over-sereus-strand`.
+  can read the `Strand` namespace. Not built yet.
 - **`TallyContract` had never been insertable.** Four of its constraints referenced a bare
   `StockSid` / `FoilSid`, which exist only on `TallyCore` — `Column not found: StockSid` on the first
   insert. So the row that turns an offer into a tally could not be written at all. **Fixed**: spelled
@@ -185,7 +185,7 @@ Things the tests turned up that are design questions rather than test failures.
   constraints `on insert, update` — one row, replaced in place. `docs/architecture.md` describes
   offers with identity, ordering and expiry, several outstanding at once, and the later-drafted one
   governing when two end up signed. None of that exists: a counter destroys the offer it answers,
-  nothing expires, and no history survives. This is `feat-offer-lifecycle`, and it is the MyCHIPs
+  nothing expires, and no history survives. This is the offer lifecycle, not built yet, and it is the MyCHIPs
   signing dance the reboot left implicit. **Not fixed** — it is a design decision.
 - **A host scalar used only inside a column CHECK is invisible until the first insert.**
   `ValidDenomination` was never registered and the schema-loads test passed regardless, because
@@ -225,11 +225,11 @@ Things the tests turned up that are design questions rather than test failures.
   cannot reach. **The last-key guarantee therefore rests entirely on Optimystic re-evaluating the
   deferred CHECK against the latest committed snapshot**, which `docs/STATUS.md` § Cross-repo lists
   as unconfirmed. A test records this so it is not mistaken for covered.
-- **The invoice tests pin behaviour `feat-invoice-lifecycle` intends to replace.** Today's schema
+- **The invoice tests pin behaviour a fuller invoice lifecycle would replace.** Today's schema
   models a request as a small contract: exact-match payment, no withdrawal, and a time-derived
   expiry. The § 7 tests confirm all three hold *as written* — one chit, exact units, only the payer
   may decline (`DeclinerIsPayer`), and a requester who invoices the wrong amount has no way to
-  retract it. The ticket argues a request is not a contract and asks for part payment, withdrawal
+  retract it. The case for change: a request is not a contract, and wants part payment, withdrawal
   and aging instead of expiry. So these tests are a faithful record of the current schema, not an
   endorsement of it, and the ones on exactness and expiry are the ones that will change when that
   ticket lands. Noted here so a later failure reads as intended, not as a regression.
@@ -466,7 +466,7 @@ Things the tests turned up that are design questions rather than test failures.
 - [x] The **initiator** names the tally; the invitee signing it is refused (`SignerAuthorized`)
 - [ ] Both `Stock` and `Foil` are insert-only: no update, no delete
 - [ ] The denomination is fixed at formation and never changes
-- [ ] A certificate discloses only what its party chose *(story 11; `feat-disclosure-selection`)*
+- [ ] A certificate discloses only what its party chose *(story 11; not built yet)*
 
 ## 4. Negotiation
 
@@ -481,11 +481,11 @@ Things the tests turned up that are design questions rather than test failures.
       `iso4217:usd`, `iso4217:US`, `iso4217:USDX`, `cid:` and bare words
 - [x] **FINDING** — there is no counter-offer, no offer history and no expiry; see § 0
 - [ ] Two proposals fully signed at once: the later-drafted one governs *(unreachable — one proposal
-      row exists; `feat-offer-lifecycle`)*
+      row exists; the offer lifecycle)*
 - [ ] An expired proposal cannot be countersigned *(nothing expires)*
-- [ ] A refusal is visible to the offeror *(open: `feat-offer-lifecycle`)*
+- [ ] A refusal is visible to the offeror *(open: the offer lifecycle)*
 - [ ] Derived state reads `Forming` before any contract, `Open` after *(blocked on
-      `feat-schema-tally-state`)*
+      a schema-level tally state, not built yet)*
 - [ ] Renegotiation: a later countersigned proposal becomes a new `TallyContract` revision
 
 ## 5. Credit terms
@@ -528,7 +528,7 @@ Things the tests turned up that are design questions rather than test failures.
 
 `src/tally/invoices.ts` + `invoices.test.ts` (24 tests). Jan (stock) invoices Sam (foil); Sam issues
 the answering chit. See the § 0
-finding on `feat-invoice-lifecycle` before changing any of this.
+finding on the invoice lifecycle before changing any of this.
 
 - [x] An invoice is signed by the party asking to be paid — `SignerAuthorized` resolves the key
       against the *requester's* own set, so Sam cannot write himself a bill in Jan's name

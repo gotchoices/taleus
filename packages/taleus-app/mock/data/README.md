@@ -6,7 +6,7 @@ the data layer does (`appeus/reference/mock-variants.md`).
 
 Shapes follow `design/specs/domain/interfaces.md`, not the app's internal types. The engine does not
 exist yet, so **these files are the working definition of what the app asks for** — the fodder for
-`feat-engine-tally-api`. When the engine's real surface differs, the fixtures and the app's data
+the engine's tally surface. When the engine's real surface differs, the fixtures and the app's data
 layer move together.
 
 | Namespace | Serves | Variants |
