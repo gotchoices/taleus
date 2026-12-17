@@ -1,0 +1,70 @@
+/**
+ * A whole reference network on one virtual clock: one member host per node (settlement node + route
+ * discovery over one key vault), the tally graph between them, and the in-process wires for facts and
+ * for route-search queries, both on the same per-hop latency.
+ */
+import type { OriginatorOptions, ParticipantOptions } from 'tallynet'
+import { SeededRandom, VirtualClock } from 'tallynet/testing'
+import { wireDiscovery, type DiscoveryHost } from './discovery-host.js'
+import { DiscoveryWire } from './discovery-wire.js'
+import { wireMemberHost, type MemberHost } from './member-host.js'
+import { HostRecorder } from './recorder.js'
+import { TallyGraph, type TallySpec } from './tally-graph.js'
+import { InProcessTransport } from './transport.js'
+
+/** One person's device: settlement and discovery under one vault. */
+export interface ReferenceMember extends MemberHost, DiscoveryHost {}
+
+export interface ReferenceNetworkOptions {
+	readonly nodes: readonly string[]
+	readonly tallies: readonly TallySpec[]
+	/** Seeds every host's keys and session codes; one seed replays the whole network. Default 1. */
+	readonly seed?: number
+	/** One-way latency of every hop, facts and queries alike. Default 10 ms. */
+	readonly latencyMs?: number
+	readonly discovery?: Partial<OriginatorOptions & ParticipantOptions>
+}
+
+export interface ReferenceNetwork {
+	readonly clock: VirtualClock
+	readonly recorder: HostRecorder
+	readonly transport: InProcessTransport
+	readonly graph: TallyGraph
+	readonly members: readonly ReferenceMember[]
+	member(nodeId: string): ReferenceMember
+}
+
+const DEFAULT_LATENCY_MS = 10
+
+export async function buildReferenceNetwork(options: ReferenceNetworkOptions): Promise<ReferenceNetwork> {
+	const latencyMs = options.latencyMs ?? DEFAULT_LATENCY_MS
+	const seed = options.seed ?? 1
+	const clock = new VirtualClock()
+	const recorder = new HostRecorder(clock)
+	const transport = new InProcessTransport(clock, { defaultLatencyMs: latencyMs })
+	const graph = new TallyGraph(options.tallies)
+	const wire = new DiscoveryWire(clock, graph, latencyMs)
+	const members: ReferenceMember[] = []
+	for (const [index, nodeId] of options.nodes.entries()) {
+		// Two streams per host, so a search drawing a session code never shifts the keys the vault mints.
+		const host = await wireMemberHost({ nodeId, clock, random: new SeededRandom(seed * 1_000 + index * 2), recorder, transport })
+		const discovery = wireDiscovery({
+			host,
+			graph,
+			wire,
+			clock,
+			random: new SeededRandom(seed * 1_000 + index * 2 + 1),
+			trace: recorder.traceFor(nodeId),
+			log: recorder.logFor(nodeId),
+			options: options.discovery,
+		})
+		members.push({ ...host, ...discovery })
+	}
+	return { clock, recorder, transport, graph, members, member: (nodeId) => memberNamed(members, nodeId) }
+}
+
+function memberNamed(members: readonly ReferenceMember[], nodeId: string): ReferenceMember {
+	const member = members.find((candidate) => candidate.nodeId === nodeId)
+	if (!member) throw new Error(`no member host ${nodeId}`)
+	return member
+}

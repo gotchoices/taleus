@@ -1,0 +1,106 @@
+/**
+ * Route discovery for one member host: a `DiscoveryNode` sharing the host's key vault, so the member key
+ * a node offers during a search is the per-lift key its settlement node later signs with.
+ *
+ * The identity rule (question log items 3, 4, 15): when this host's vault holds the search target's key,
+ * this host IS the target and that key is its member key; otherwise it mints a fresh key under the
+ * search's `sessionCode`, idempotently, so every visit in one search offers the one key.
+ */
+import {
+	DiscoveryNode,
+	MemberTypes,
+	defaultHooks,
+	nobleHasher,
+	type Clock,
+	type DiscoveryHooks,
+	type FindAddressFunc,
+	type FindResult,
+	type Logger,
+	type OriginatorOptions,
+	type ParticipantOptions,
+	type RandomSource,
+	type TraceSink,
+	type UniQuery,
+} from 'tallynet'
+import { MemoryParticipantStore } from 'tallynet/testing'
+import type { DiscoveryWire } from './discovery-wire.js'
+import type { MemberHost, ReferencePayload, ReferenceTerms } from './member-host.js'
+import type { TallyGraph } from './tally-graph.js'
+
+export type ReferenceDiscoveryNode = DiscoveryNode<ReferenceTerms, ReferencePayload>
+
+export interface DiscoveryHost {
+	readonly discovery: ReferenceDiscoveryNode
+	/**
+	 * The query a search carried, as this host's `findAddress` saw it — how an originator gets the
+	 * `UniQuery` that `start` needs, since `discover` returns only `{ sessionCode, plans }` (log item 2).
+	 */
+	queryOf(sessionCode: string): UniQuery<ReferenceTerms> | undefined
+}
+
+export interface DiscoveryHostOptions {
+	readonly host: MemberHost
+	readonly graph: TallyGraph
+	readonly wire: DiscoveryWire
+	readonly clock: Clock
+	/** Seeds this host's session codes. */
+	readonly random: RandomSource
+	readonly trace: TraceSink
+	readonly log: Logger
+	readonly options?: Partial<OriginatorOptions & ParticipantOptions>
+}
+
+export function wireDiscovery(options: DiscoveryHostOptions): DiscoveryHost {
+	const { host, graph, wire } = options
+	const queries = new Map<string, UniQuery<ReferenceTerms>>()
+	const findAddress: FindAddressFunc<ReferenceTerms, ReferencePayload> = (query, inLinkId) => {
+		queries.set(query.sessionCode, query)
+		return Promise.resolve(findResultFor(host, graph, query, inLinkId))
+	}
+	const discovery = new DiscoveryNode<ReferenceTerms, ReferencePayload>({
+		nodeId: host.nodeId,
+		store: new MemoryParticipantStore<ReferenceTerms, ReferencePayload>(),
+		clock: options.clock,
+		random: options.random,
+		hasher: nobleHasher,
+		findAddress,
+		hooks: acceptingHooks(host, options.log),
+		queryPeer: wire.portFor(host.nodeId),
+		options: options.options,
+		trace: options.trace,
+	})
+	wire.register(host.nodeId, discovery)
+	return { discovery, queryOf: (sessionCode) => queries.get(sessionCode) }
+}
+
+/**
+ * This host's role in one search. No `peerMatch`: a neighbour's per-lift target key is known only to the
+ * payee and its payer, so this host cannot claim a neighbour is the target (log item 29); the target is
+ * reached by entering it over one of its in-tallies instead.
+ */
+function findResultFor(
+	host: MemberHost,
+	graph: TallyGraph,
+	query: UniQuery<ReferenceTerms>,
+	inLinkId: string | undefined,
+): FindResult<ReferenceTerms, ReferencePayload> {
+	const isTarget = host.vault.holds(query.target.address.key)
+	const key = isTarget ? query.target.address.key : host.vault.mint(query.sessionCode).routine
+	return {
+		self: { member: { address: { key }, types: isTarget ? [MemberTypes.participant, MemberTypes.voter] : [MemberTypes.participant] } },
+		selfIsMatch: isTarget,
+		candidates: graph.outLinks(host.nodeId).filter((link) => link.id !== inLinkId),
+	}
+}
+
+/** The single-unit default hooks, with the host's § 4 acceptance policy as the discovery-time gate. */
+function acceptingHooks(host: MemberHost, log: Logger): DiscoveryHooks<ReferenceTerms, ReferencePayload> {
+	return {
+		...defaultHooks<ReferenceTerms, ReferencePayload>(),
+		acceptsQuery: (query) => {
+			const verdict = host.ruleSets.acceptance.accepts(query.ruleSet, { cid: query.ruleSet, values: query.ruleSetValues })
+			if (!verdict.accepted) log(`declined search ${query.sessionCode}: ${verdict.reason ?? 'no reason given'}`)
+			return verdict.accepted
+		},
+	}
+}
