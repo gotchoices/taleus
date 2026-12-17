@@ -683,8 +683,8 @@ the member's slice of what is honestly signable now, less the faces that could n
   anyone is information-only and stays listed: the payer's `confirm` under `local-lift-l2b` or
   `partition-unwind` is read by apps and node policy, not by the rules.
 - **Never a face that contradicts the member's own signature.** Before it promises a member is offered
-  both `promise` and `refuse`; once it has promised, `refuse` (the opposite face, an equivocation) is
-  gone.
+  both `promise` and `refuse`; once it has signed either, the other (the opposite face, an equivocation)
+  is gone.
 - **Never a step its own licence's `expects` (the signer-side condition) already rules out** — the
   ladder's `convene` once the seal is complete; under repairable release, a member's `release(e)` of its
   incoming tally once its own outgoing give has committed. The read-out has no clock, so a clock term in
@@ -692,11 +692,13 @@ the member's slice of what is honestly signable now, less the faces that could n
 - **No person's step (`human: true`) once every tally reads from an `agreed` rank rule** — the value
   can no longer change, so there is nothing left to rescue.
 
-After a settled commit under the shortlisted rule sets (§ 2) the list is empty for every member. Every
-machine step a lift needs is already signed by the settlement node, because its driver asks for it;
-the engine never signs an action merely because it is listed, `human: false` or not — only one a
-person chose. The narrowing is the read-out's alone: validators still accept every face it hides
-(licence semantics are unchanged), and `canFinish` still weighs every face any signer could sign.
+After a settled commit under the shortlisted rule sets (§ 2) the list is empty for every member once the
+nodes' own machine steps are in — under repairable release, a tally released before the late commit
+keeps its receiver's `reassert(e)` listed until that node's driver signs it. Every machine step a lift
+needs is already signed by the settlement node, because its driver asks for it; the engine never signs
+an action merely because it is listed, `human: false` or not — only one a person chose. The narrowing
+is the read-out's alone: validators still accept every face it hides (licence semantics are unchanged),
+and `canFinish` still weighs every face any signer could sign.
 
 **A rule set that offers no human actions** degrades cleanly: a member with nothing signable gets an
 empty `actions` list (and a non-member always does); under a rule set with no `human: true` licence

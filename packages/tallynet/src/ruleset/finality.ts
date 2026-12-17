@@ -518,9 +518,9 @@ function machineSearch(ctx: LiftContext, root: FactSet): CanFinish {
 	//   From five ladder parties a stuck lift overflows (≈ 1.2 s) and reads 'unknown', so `stalled`
 	//   goes unraised there (harmless under the ladder: until a majority abandons every member holds a
 	//   human step, and after it nobody is left to act); if a design needs `stalled` on large stuck
-	//   lifts, that same negative test is the fix. (The status read-out
-	//   hides inert faces only in the member projection, `affordances`; this search still walks every
-	//   face any signer could sign, so its branching is unchanged by that filter.)
+	//   lifts, that same negative test is the fix. (The status read-out hides inert faces only in the
+	//   member projection, `affordances`; this search still walks every face any signer could sign, so
+	//   its branching is unchanged by that filter.)
 	const depthCap = ctx.participants.length + 3
 	const visited = new Set<string>([stateKey(root)])
 	let frontier: FactSet[] = [root]
