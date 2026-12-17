@@ -23,6 +23,8 @@ export interface LiftRequest {
 	/** The CID of the rule set to propose. */
 	readonly ruleSet: string
 	readonly ruleSetValues?: UniQuery<ReferenceTerms>['ruleSetValues']
+	/** The transaction code's lifetime (ms), handed to `start`; default the library's start TTL. */
+	readonly ttlMs?: number
 }
 
 export interface StartedLift {
@@ -47,6 +49,6 @@ export async function startLift(clock: VirtualClock, payer: ReferenceMember, req
 	const { query, plans } = await search
 	const plan = plans[0]
 	if (!plan) throw new Error(`${payer.nodeId} found no route to ${request.target.address.key}`)
-	const liftRef = await payer.node.start({ plan, query })
+	const liftRef = await payer.node.start({ plan, query, ttlMs: request.ttlMs })
 	return { liftRef, plan, query, routesFound: plans.length }
 }
