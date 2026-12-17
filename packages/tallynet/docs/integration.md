@@ -324,19 +324,18 @@ fall on the host that TallyNet does not police:
   over the tally they share, any other member through its `physical` address.
 - **A per-lift lock, so only one active node per (lift, member) at a time.** `selfIn` must answer
   stably for a lift's lifetime, and `ingest`/`advance`/recovery assume a single serialized writer per
-  `transactionCode` (the ordering duty below). The host enforces this with a per-lift lock. **Takeover
+  `transactionCode` (the ordering duty above). The host enforces this with a per-lift lock. **Takeover
   is: acquire the lock, open the SAME store the previous node used, and call `resume()`** — the fresh
   node re-activates the stored lift under the same member identity and re-arms its timers. The old
   device lets go of the lock and is disposed first (`selfIn` row). `resume()` and `dispose()` act on
   every lift in the node's store, so hand over per device — one lock covering every seat the device
   holds — or give each lift its own store. The host parks deliveries that land while a seat is between
   devices by member key (not by seat: a lift first seen mid-hand-over has no seat yet) and replays them
-  after the new device's `resume()` and registration; or the new device `pullFacts` each open lift after
-  `resume()`.
-  The lock gates *acting* (the node's ports), not reading: a status read takes the member key from key
-  custody (`liftStatus(ctx, me)`, § 6) without the lock, so two devices can show the same payment. The
-  reference host's `restart.test.ts` and `takeover.test.ts` model all of this over one shared store
-  (`src/reference-host/lift-lock.ts` is the lock).
+  once the new device has run `resume()` and is reachable on the transport; or the new device
+  `pullFacts` each open lift after `resume()`. The lock gates *acting* (the node's ports), not reading: a
+  status read takes the member key from key custody (`liftStatus(ctx, me)`, § 6) without the lock, so
+  two devices can show the same payment. The reference host's `restart.test.ts` and `takeover.test.ts`
+  model all of this over one shared store (`src/reference-host/lift-lock.ts` is the lock).
 - **Two devices answering one proposal must not mint two keys for one member position.** If a person's
   phone and laptop both answer the same lift proposal, they must converge on **one** per-(lift, member
   position) key record — e.g. a unique key record the loser adopts from the winner — never two keys for
@@ -740,15 +739,15 @@ the `taleus-model` surface on top of all of it are built from the status API (§
   hold and its status disagree: the hold keeps the `success` it was released with, the status reads the
   revived value (§ 6 `tallies`). After a revive the two ends of one tally can disagree as well — one
   released before the revive, the other after — and only the end whose lock predates the revive traces
-  the conflict, so the engine reconciles per tally with the partner, not on this trace alone. *Why:* the drivers' human rungs are
-  dead weight unless a person actually sees the offered step, and a release conflict must reach a
-  human, not a log file. *API:* `SettlementNodeConfig.trace` (a `TraceSink`) for the
-  event stream; `liftStatus`/`attentionState`/`attentionEvents` (§ 6) for the pull-side read-out the
-  screens render. *Test:* drive a ladder lift to a human rung
-  in the harness and assert the app surface shows the offered step exactly once; force a late veto and
-  assert the conflict reaches the surface. The worked example of the once-only human offer is the
-  escalation-ladder (rule set B) happy-path case in `src/settlement/settlement.e2e.test.ts`, which
-  settles by sealing yet still surfaces `convene` exactly once per node without ever auto-signing it;
+  the conflict, so the engine reconciles per tally with the partner, not on this trace alone. *Why:* the
+  drivers' human rungs are dead weight unless a person actually sees the offered step, and a release
+  conflict must reach a human, not a log file. *API:* `SettlementNodeConfig.trace` (a `TraceSink`) for
+  the event stream; `liftStatus`/`attentionState`/`attentionEvents` (§ 6) for the pull-side read-out the
+  screens render. *Test:* drive a ladder lift to a human rung in the harness and assert the app surface
+  shows the offered step exactly once; force a late veto and assert the conflict reaches the surface. The
+  worked example of the once-only human offer is the escalation-ladder (rule set B) happy-path case in
+  `src/settlement/settlement.e2e.test.ts`, which settles by sealing yet still surfaces `convene` exactly
+  once per node without ever auto-signing it;
   the reference host's `ladder.test.ts` adds the person's confirm flow and the re-offer after a restart,
   and its `timed-release.test.ts` the late commit that revives released tallies.
 
