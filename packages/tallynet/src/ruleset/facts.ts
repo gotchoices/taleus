@@ -54,6 +54,16 @@ export interface SignedFact {
 /** The facts a node holds: a set carried as a readonly array (order carries no meaning). */
 export type FactSet = readonly SignedFact[]
 
+/** Whether `f` carries no binding — the lift-scoped (bare) form of its kind, not `(e)`/`(arc)`/`(i)`. */
+export function isUnbound(f: SignedFact): boolean {
+	return f.tally === undefined && f.arc === undefined && f.slot === undefined
+}
+
+/** Whether `signer` signed a bare fact of `kind` in `facts`, under either key class. */
+export function signedUnbound(facts: FactSet, kind: string, signer: string): boolean {
+	return facts.some((f) => f.kind === kind && f.signer === signer && isUnbound(f))
+}
+
 /**
  * A fact's identity, for set membership and as the value an `extends` field points at. It is the
  * canonical JSON of `[kind, signer, tally, arc, slot, extends, highKey]` (absent fields as `null`) —

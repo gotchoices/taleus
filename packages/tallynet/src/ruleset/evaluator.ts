@@ -31,7 +31,7 @@ import type { Licence, ParamValue, RankRule, RuleSet } from './model.js'
 import type { ParameterValues } from './values.js'
 import { isPerPositionArray, isRatioPair, isStringArray, render } from './eval.js'
 import { isInteger, ratAdd, ratCeil, ratCompare, ratDiv, ratMul, ratSub, rational, type Rational } from './rational.js'
-import { factId, type FactSet, type KeyClass, type SignedFact } from './facts.js'
+import { factId, isUnbound, signedUnbound, type FactSet, type KeyClass, type SignedFact } from './facts.js'
 import { forEachExprSlot, walkExpr, type RuleSetViolation } from './canonicalize.js'
 
 /* ── the context a lift is evaluated in ───────────────────────────────────────────────── */
@@ -241,7 +241,7 @@ function matchesFact(f: SignedFact, ref: FactRef): boolean {
 		return f.slot === ref.slot
 	}
 	// An unbound term matches only unbound facts (the bare/`(e)` kind split — see facts.ts).
-	return f.tally === undefined && f.arc === undefined && f.slot === undefined
+	return isUnbound(f)
 }
 
 function anyFactMatches(env: Env, ref: FactRef): boolean {
@@ -968,9 +968,8 @@ function evalDouble(expr: Expr & { k: 'app' }, env: Env): Value {
 	const phase = phaseArg.v
 	if (phase === 'vote' || phase === 'timekeeping') {
 		const [f1, f2] = phase === 'vote' ? ['vote.commit', 'vote.void'] : ['receipt', 'expired']
-		const signedUnbound = (m: string, kind: string): boolean =>
-			env.ctx.facts.some((f) => f.signer === m && f.kind === kind && f.tally === undefined && f.arc === undefined && f.slot === undefined)
-		return bool(role.some((m) => signedUnbound(m, f1) && signedUnbound(m, f2)))
+		const facts = env.ctx.facts
+		return bool(role.some((m) => signedUnbound(facts, f1, m) && signedUnbound(facts, f2, m)))
 	}
 	return bool(role.some((m) => doubleAtSomeSlot(env.ctx.facts, m, phase)))
 }
@@ -1100,8 +1099,7 @@ function decidedHolds(outcome: string, env: Env): boolean {
 function deriveState(tallyId: string, env: Env): string {
 	const facts = env.ctx.facts
 	const ref = tallyById(env.ctx, tallyId)
-	const promised = (m: string): boolean =>
-		facts.some((f) => f.kind === 'promise' && f.signer === m && f.tally === undefined && f.arc === undefined && f.slot === undefined)
+	const promised = (m: string): boolean => signedUnbound(facts, 'promise', m)
 	const committed = ref !== undefined && promised(ref.giver) && promised(ref.receiver) && decidedHolds('commit', env)
 	const voided = decidedHolds('void', env)
 	if (committed && voided) {
@@ -1199,7 +1197,7 @@ export function matchesFace(f: SignedFact, face: Face): boolean {
 	}
 	switch (face.binding) {
 		case 'none':
-			return f.tally === undefined && f.arc === undefined && f.slot === undefined
+			return isUnbound(f)
 		case 'tally':
 			return f.tally !== undefined
 		case 'arc':

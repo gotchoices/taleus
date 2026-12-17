@@ -49,7 +49,7 @@ import { generate } from '../session-code.js'
 import type { OurLink, ResourceContext, TrxParticipantResource } from '../consensus/resource.js'
 import { defaultSessionCodeValidators, type SessionCodeValidators } from '../discovery/participant.js'
 import { chitProofAuthentic, proofFactSelfAuthentic, type LiftRef, type ProofFact } from '../ruleset/chit-proof.js'
-import { factId, mergeFacts, pledgedHighKeys, resolvedHighKey, type KeyClass, type SignedFact } from '../ruleset/facts.js'
+import { factId, mergeFacts, pledgedHighKeys, resolvedHighKey, signedUnbound, type KeyClass, type SignedFact } from '../ruleset/facts.js'
 import { authorisations, evalConditionBool, evalNumeric, liftOutcome, tallyValue, type EffectiveValue, type LiftContext, type TallyRef } from '../ruleset/evaluator.js'
 import { ruleSetUsesHighKey } from '../ruleset/high-key.js'
 import type { Expr } from '../ruleset/expr.js'
@@ -1037,6 +1037,9 @@ export class SettlementNode<TTerms, TPayload> {
 			}
 			if (await this.anyReleaseLocked(liftRef.transactionCode, ctx)) {
 				// A locked tally never releases again, so a hold placed now would never be balanced.
+				// NOTE: the shipped drivers lock a tally only once the lift is decided or on rank rungs that
+				// need this member's own facts, so this never stalls a live promise; if a rule set's positive
+				// rank rule ever locks a tally before its member promises, that member can no longer promise.
 				this.log('tallynet settlement: promise skipped on transaction %s — a tally of ours is already released', liftRef.transactionCode)
 				return false
 			}
@@ -1118,7 +1121,7 @@ export class SettlementNode<TTerms, TPayload> {
 		}
 		const member = liftRef.topology.members.find((m) => m.address.key === selfKey)
 		const undecided = liftOutcome(ctx) === null // constant across the loop — read once
-		const holding = ctx.facts.some((f) => f.kind === 'promise' && f.signer === selfKey && f.tally === undefined && f.arc === undefined && f.slot === undefined)
+		const holding = signedUnbound(ctx.facts, 'promise', selfKey)
 		for (const [nonce, link] of Object.entries(liftRef.topology.links)) {
 			if (link.source !== selfKey && link.target !== selfKey) {
 				continue

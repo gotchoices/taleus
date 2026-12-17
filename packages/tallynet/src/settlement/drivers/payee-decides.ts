@@ -26,7 +26,7 @@
 
 import type { Driver, DriverView, SignRequest } from '../driver.js'
 import { authorisations, type LiftContext } from '../../ruleset/evaluator.js'
-import type { SignedFact } from '../../ruleset/facts.js'
+import { signedUnbound, type SignedFact } from '../../ruleset/facts.js'
 
 /** The payee's decision for one advance: commit the lift, void it, or wait for more facts. */
 export type PayeeVote = 'commit' | 'void' | 'wait'
@@ -48,9 +48,7 @@ export interface PayeeDecidesOptions<TTerms, TPayload> {
  * (`./escalation-ladder.ts`).
  */
 export function hasBare(ctx: LiftContext, kind: string, signer: string): boolean {
-	return ctx.facts.some(
-		(f) => f.kind === kind && f.signer === signer && f.tally === undefined && f.arc === undefined && f.slot === undefined,
-	)
+	return signedUnbound(ctx.facts, kind, signer)
 }
 
 /** Whether `signer` has signed `kind` bound to tally `tally`. Ignores `key` (see {@link hasBare}). */

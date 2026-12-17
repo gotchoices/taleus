@@ -19,7 +19,7 @@
  * would drag the settlement layer into `ruleset/` and invert the dependency direction.
  */
 
-import { resolvedHighKey } from './facts.js'
+import { resolvedHighKey, signedUnbound } from './facts.js'
 import type { KeyClass, SignedFact } from './facts.js'
 import { ruleSetUsesHighKey } from './high-key.js'
 import {
@@ -158,9 +158,7 @@ export interface LiftStatus {
 
 /** Has `m` signed an unbound `promise` (the lift-scoped promise, no tally/arc/slot binding)? */
 function promisedBy(ctx: LiftContext, m: string): boolean {
-	return ctx.facts.some(
-		(f) => f.kind === 'promise' && f.signer === m && f.tally === undefined && f.arc === undefined && f.slot === undefined,
-	)
+	return signedUnbound(ctx.facts, 'promise', m)
 }
 
 /**

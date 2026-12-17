@@ -6,9 +6,9 @@
  *
  * The node holds once per member with every one of its links and releases per tally, each `release`
  * narrowed to that tally's one link (`SettlementNode.evaluateReleases`; guide § 3 says "per-tally" but
- * not which links ride, and `TrxParticipantResource`'s TSDoc still says once per transaction — question
- * log items 7 and 17). So the balance check is per nonce: a violation is a released link nonce the same
- * member never held in that lift; per-nonce release counts let a scenario assert exactly-once.
+ * not which links ride — question log item 7). A member that never held gets no release at all. So the
+ * balance check is per nonce: a violation is a released link nonce the same member never held in that
+ * lift; per-nonce release counts let a scenario assert exactly-once.
  */
 import type { ResourceContext, TrxParticipantResource } from 'tallynet'
 

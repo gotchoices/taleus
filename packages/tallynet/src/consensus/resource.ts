@@ -111,11 +111,12 @@ export interface TrxParticipantResource<TTerms, TPayload> {
 	 * Release held value — unwind the **pending chit** {@link promise} placed. On the legacy
 	 * `TrxParticipant` path it is called **exactly once per transaction**, with all our links; on the
 	 * settlement path (`SettlementNode`) **once per tally**, with the context narrowed to that one link
-	 * (one entry in `inLinks` or `outLinks`). `success` = committed (true) vs voided (false). Because every party (the
-	 * originator included) is held via `promise` before it is released, a release always balances a
-	 * prior hold; the settlement path calls it only for a member whose own `promise` is stored, so a
-	 * member whose promise gate refused gets none. Must be idempotent across restarts: TallyNet gates it on the store's release flag, but
-	 * a host that also tracks its own holds should tolerate a repeat gracefully.
+	 * (one entry in `inLinks` or `outLinks`). `success` = committed (true) vs voided (false). Because
+	 * every party (the originator included) is held via `promise` before it is released, a release
+	 * always balances a prior hold; the settlement path calls it only for a member whose own `promise`
+	 * is stored, so a member whose promise gate refused gets none. Must be idempotent across restarts:
+	 * TallyNet gates it on the store's release flag, but a host that also tracks its own holds should
+	 * tolerate a repeat gracefully.
 	 */
 	release(ctx: ResourceContext<TTerms, TPayload> & { success: boolean }): void | Promise<void>
 
