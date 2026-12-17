@@ -795,8 +795,8 @@ Found during the 2026-11-29 regeneration and phone tests, roughly in order.
   Open:
   - **Views break an extension's later opens** (Sereus 2.5.0): its stored catalog keeps tables, not
     views, so each open after the first finds a view to create and refuses the store as not
-    migratable (`ExtensionStoreIncompatibleError`). The portfolio declares none; worth an upstream
-    issue with that repro.
+    migratable (`ExtensionStoreIncompatibleError`). The portfolio declares none. Filed as
+    [gotchoices/sereus#94](https://github.com/gotchoices/sereus/issues/94) (2026-12-17).
   - **App rates and lift quotes are one concept in two shapes**: story 41's `Rate` (a `rate`
     record) and the lift agent's `ExchangeRateQuote`. To be reconciled with the TallyNet work, which
     also owns `LiftJournal` and `ExchangeRateQuote`'s revisioned shape (two machines writing one
