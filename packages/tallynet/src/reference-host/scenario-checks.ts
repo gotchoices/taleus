@@ -3,10 +3,10 @@
  * must leave behind on every member's screen and at every host's seams (guide § 2, § 3, § 6). Jest
  * globals: this module is imported by test files only (and is outside the package build).
  */
-import { liftStatus, type LiftPhase, type LiftRef, type ShipState, type TraceEvent } from 'tallynet'
-import type { StartedLift } from './lift-flow.js'
-import type { LiftWatch } from './lift-watch.js'
-import type { ReferenceNetwork } from './reference-network.js'
+import { liftStatus, type LiftPhase, type LiftRef, type LiftStatus, type PayeeVote, type ShipState, type TraceEvent } from 'tallynet'
+import { invoice, startLift, type StartedLift } from './lift-flow.js'
+import { LiftWatch } from './lift-watch.js'
+import { buildReferenceNetwork, type ReferenceNetwork } from './reference-network.js'
 import type { TallySpec } from './tally-graph.js'
 
 const PHASE_ORDER: readonly (LiftPhase | 'unseen')[] = ['unseen', 'forming', 'promised', 'deciding', 'decided', 'settled']
@@ -100,4 +100,137 @@ export async function expectSeamsHold(net: ReferenceNetwork, lift: StartedLift, 
 		expect(releases.map((entry) => entry.success)).toEqual(releases.map(() => success))
 	}
 	await expectOutsiderGuards(net, liftRef, outsiderShip)
+}
+
+// ── Repairable release (catalog `repairable-release.md`) on a four-party chain A → B → C → D ──────────
+// The deadline is `expiry + grace + step × position(e)`, read against the node's absolute clock, so
+// `expiry` is a clock time (question 58). Positions on this chain: A→B 2, B→C 1, C→D 0.
+
+const PAYMENT = '5'
+/** The transaction code's lifetime, handed to `start`: past the node's 30 s promise margin. */
+export const TTL_MS = 60_000
+const STEP_MS = 1_000
+/** `step > deliveryBound` is the rule set's constraint; three 10 ms hops fit well inside it. */
+const DELIVERY_BOUND_MS = 100
+/** The node-scope `grace` default the catalog states; the other three values have none (question 59). */
+const GRACE_MS = 5_000
+/** Every promise reaches every member of a four-party chain within ten 10 ms hops. */
+const PROMISE_HOPS = 10
+/** A four-party scenario reads every member's status after every hop: 5–8 s, so the default 5 s is too tight. */
+export const SCENARIO_TIMEOUT_MS = 30_000
+
+export type Release = [time: number, nodeId: string, tally: string, effect: string, success: boolean]
+export type Conflict = [time: number, nodeId: string, tally: string, stored: string, current: string]
+
+/** One member's screen as a person reads it (§ 6), each tally as `disposition/effect/finality`. */
+export interface Screen {
+	readonly phase: LiftStatus['phase']
+	readonly outcome: string | null
+	readonly ship: LiftStatus['ship']
+	readonly canFinish: boolean
+	readonly attention: readonly string[] | undefined
+	readonly tallies: readonly string[]
+}
+
+export interface Scenario {
+	readonly net: ReferenceNetwork
+	readonly lift: StartedLift
+	readonly watch: LiftWatch
+	readonly code: string
+	readonly expiry: number
+	/** Change the payee's vote policy; the node consults it only when it next advances (question 65). */
+	readonly vote: (next: PayeeVote) => void
+}
+
+/** A four-party chain under repairable release, payee D waiting, every promise in. `expiry` is relative to now. */
+export async function waitingPayee(expiryIn: number): Promise<Scenario> {
+	let vote: PayeeVote = 'wait'
+	const net = await buildReferenceNetwork({
+		nodes: ['A', 'B', 'C', 'D'],
+		tallies: chain('A', 'B', 'C', 'D'),
+		driverOptions: { D: { repairableRelease: { payeeVote: () => vote } } },
+	})
+	const origin = net.member('A')
+	const expiry = net.clock.now() + expiryIn
+	const lift = await startLift(net.clock, origin, {
+		target: invoice(net.member('D'), 'invoice-1'),
+		units: PAYMENT,
+		ruleSet: origin.ruleSets.cids.repairableRelease,
+		ruleSetValues: { expiry, step: STEP_MS, deliveryBound: DELIVERY_BOUND_MS },
+		ttlMs: TTL_MS,
+	})
+	const watch = new LiftWatch(net, lift.liftRef)
+	await watch.hops(PROMISE_HOPS)
+	return { net, lift, watch, code: lift.liftRef.transactionCode, expiry, vote: (next) => (vote = next) }
+}
+
+/** The receiver at `position` signs `release(e)` no earlier than this. */
+export function deadline(expiry: number, position: number): number {
+	return expiry + GRACE_MS + STEP_MS * position
+}
+
+export async function advanceTo(net: ReferenceNetwork, time: number): Promise<void> {
+	await net.clock.advance(time - net.clock.now())
+}
+
+export function tallyId(net: ReferenceNetwork, nodeId: string, liftRef: LiftRef, nonce: string): string {
+	return net.graph.tallyForNonce(nodeId, liftRef, nonce)?.id ?? `unknown nonce ${nonce}`
+}
+
+/** Every `tally-released` any node traced, in order, its tally named by id. */
+export function releaseLog(net: ReferenceNetwork, liftRef: LiftRef): Release[] {
+	return net.members.flatMap(({ nodeId }) =>
+		traced(net, nodeId, liftRef.transactionCode, 'tally-released').map((event): Release => [
+			event.time,
+			nodeId,
+			tallyId(net, nodeId, liftRef, event.tally),
+			event.effect,
+			event.success,
+		]),
+	).sort((a, b) => a[0] - b[0])
+}
+
+export function conflictLog(net: ReferenceNetwork, liftRef: LiftRef): Conflict[] {
+	return net.members.flatMap(({ nodeId }) =>
+		traced(net, nodeId, liftRef.transactionCode, 'tally-release-conflict').map((event): Conflict => [
+			event.time,
+			nodeId,
+			tallyId(net, nodeId, liftRef, event.tally),
+			event.stored,
+			event.current,
+		]),
+	).sort((a, b) => a[0] - b[0])
+}
+
+/**
+ * What each host's hold saw per tally it held in the lift: the `success` of every release, in order —
+ * `[]` for a tally held and never released. Also checks no release came without an earlier hold.
+ */
+export function holdRecord(net: ReferenceNetwork, liftRef: LiftRef): Record<string, Record<string, boolean[]>> {
+	const code = liftRef.transactionCode
+	const record: Record<string, Record<string, boolean[]>> = {}
+	for (const { nodeId, hold } of net.members) {
+		hold.assertBalanced()
+		const byTally: Record<string, boolean[]> = {}
+		for (const entry of hold.holds.filter((held) => held.transactionCode === code)) {
+			for (const nonce of entry.nonces) byTally[tallyId(net, nodeId, liftRef, nonce)] = []
+		}
+		for (const entry of hold.releases.filter((released) => released.transactionCode === code)) {
+			for (const nonce of entry.nonces) (byTally[tallyId(net, nodeId, liftRef, nonce)] ??= []).push(entry.success)
+		}
+		record[nodeId] = byTally
+	}
+	return record
+}
+
+export function screen(watch: LiftWatch, nodeId: string): Screen {
+	const status = watch.final(nodeId)
+	return {
+		phase: status.phase,
+		outcome: status.outcome,
+		ship: status.ship,
+		canFinish: status.canFinish,
+		attention: watch.timeline(nodeId).at(-1)?.attention.reasons,
+		tallies: status.tallies.map((tally) => `${tally.disposition}/${tally.effect}/${tally.finality}`),
+	}
 }

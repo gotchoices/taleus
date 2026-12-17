@@ -41,9 +41,14 @@ export class LiftWatch {
 		readonly liftRef: LiftRef,
 	) {}
 
-	/** One reading per member host. A host holding no member key in the lift (relay-only) has no screen. */
+	/**
+	 * One reading per member host. A host holding no member key in the lift (relay-only) has no screen,
+	 * and neither has a crashed one.
+	 */
 	async read(): Promise<void> {
-		for (const member of this.network.members) await this.readMember(member)
+		for (const member of this.network.members) {
+			if (!this.network.isDown(member.nodeId)) await this.readMember(member)
+		}
 	}
 
 	/**

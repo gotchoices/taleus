@@ -179,3 +179,24 @@ test(
 	},
 	LADDER_TIMEOUT_MS,
 )
+
+test('a restart re-offers a still-pending human step once per node instance (parent question 40)', async () => {
+	const net = await ladderNetwork({ C: { escalationLadder: { payeeVote: () => 'wait' } } })
+	const { liftRef } = await ladderLift(net, ABANDON_NEED)
+	const code = liftRef.transactionCode
+	// No status reads: the trace alone says what was offered, and the ladder's read-out is the slow part.
+	await net.clock.advance(STEP_HOPS * net.latencyMs)
+	expect(net.members.map(({ nodeId }) => offeredKinds(net, nodeId, code))).toEqual([['convene'], ['convene'], ['convene']])
+
+	net.crash('B')
+	await net.clock.advance(net.latencyMs)
+	const restarted = await net.restart('B')
+	const offeredByInstance = (): string[] =>
+		restarted.events().flatMap((event) => (event.type === 'human-step-offered' ? [event.kind] : []))
+	expect(offeredByInstance()).toEqual(['convene'])
+	await restarted.node.resume()
+	await net.clock.advance(STEP_HOPS * net.latencyMs)
+	expect(offeredByInstance()).toEqual(['convene'])
+	expect(net.members.map(({ nodeId }) => offeredKinds(net, nodeId, code))).toEqual([['convene'], ['convene', 'convene'], ['convene']])
+	expect(net.recorder.logs).toEqual([])
+})

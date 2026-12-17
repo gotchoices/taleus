@@ -29,8 +29,14 @@ export class DiscoveryWire {
 		private readonly latencyMs: number,
 	) {}
 
+	/** Re-registering a `nodeId` replaces its responder (a restarted device). */
 	register(nodeId: string, responder: QueryResponder): void {
 		this.responders.set(nodeId, responder)
+	}
+
+	/** Stop answering for `nodeId` — a crashed device. */
+	unregister(nodeId: string): void {
+		this.responders.delete(nodeId)
 	}
 
 	/** The `queryPeer` port for host `nodeId`. */
