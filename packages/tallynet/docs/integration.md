@@ -93,12 +93,19 @@ The five phases are exactly `LiftPhase` (§ 6):
 | `decided` | `liftOutcome(ctx) !== null`, but the rule set's declared `ship` signal does not hold yet |
 | `settled` | outcome decided AND the ship signal holds — or the rule set declares no `ship`, in which case deciding **is** settling |
 
+A phase is a pure function of the facts a node holds at the moment it asks — no event log stands behind
+it — so a node may pass through a phase without ever reading it (one delivery can carry several steps),
+and an app polling `liftStatus` sees only the phases its reads land on. For a change signal, compare
+readings before and after each merge (§ 6, `attentionEvents`).
+
 Under the three shortlisted (driver-backed) rule sets the same spine specializes:
 
 - **`payeeDecidesRuleSet`** (label `payee-decides`, catalog `payee-decides.md`) — once every
   participant has promised, the payee's single `vote.commit`/`vote.void` decides. No `ship` signal is
-  declared, so the phase jumps `deciding` → `settled` the moment the vote lands. No human steps. The
-  documented known flaw is carried, not fixed: a silent payee stalls everyone (no autonomous cancel).
+  declared, so deciding is settling. The payee votes only once every promise is in, and its vote travels
+  in the same delivery as those promises, so a node normally reads `promised` and then `settled`, never
+  `deciding` or `decided`. No human steps. The documented known flaw is carried, not fixed: a silent
+  payee stalls everyone (no autonomous cancel).
 - **`escalationLadderRuleSet`** (label `seal-ladder`, catalog `escalation-ladder.md`) — payee-decides
   plus a third signed phase and human rungs. After the decision each participant signs a routine
   `seal`; the complete `all(seal, participant)` is the declared **ship signal**, so the lift sits in
@@ -116,28 +123,40 @@ A lift that goes quiet mid-lifecycle is the settlement module's whole purpose: t
 ceiling passes, and the rule set — not TallyNet — says how quiet ends (deadline void, human rung,
 timed release).
 
-The originator does not hand-build that first `promise`: it calls **`SettlementNode.start(args)`**
-(`src/settlement/node.ts`) with the one chosen discovery `Plan` and its `UniQuery` (`discover` returns both). `start` mints the
-transaction code, folds the plan into the lift core via `mintRecord`, re-runs the route-aware value check
-(§ 7), signs the originator's own `promise`, and seeds it through `ingest` — so the whole originator flow
-is **discover → choose plan → `start`**, the settlement counterpart of the legacy `TrxParticipant.proceed`.
-Every refusal (no driver for the rule set, an unresolvable rule-set document, a route-illegal value set,
-this node not being a member, or no routine signing key) throws **before anything is stored or signed**.
+The originator does not hand-build that first `promise`: it calls **`SettlementNode.start(args)`** with
+`StartArgs` — `{ plan, query, payload?, linksRoot?, ttlMs? }`: the one chosen discovery `Plan` (from
+`result.plans`, best first) and the search's own `UniQuery` (`result.query` — pass that object, never a
+rebuilt one). `start` mints the transaction code, folds the plan into the lift core via `mintRecord`,
+re-runs the route-aware value check (§ 7), signs the originator's own `promise`, and seeds it through
+`ingest` — so the whole originator flow is **discover → choose plan → `start`**, the settlement
+counterpart of the legacy `TrxParticipant.proceed`. Every refusal (a plan with no voter, no driver for
+the rule set, an unresolvable rule-set document, a route-illegal value set, this node not being a member,
+or no routine signing key) throws **before anything is stored or signed**.
+
+**A plan must carry at least one voter.** `mintRecord` throws (`plan has no voter members`) on a plan in
+which no member is typed `'V'`, because a voterless lift can never settle. Discovery does not guarantee
+one, and `defaultScorePlan` prefers *fewer* voters, so a voterless plan can rank first. A member is a
+voter only if some host says so: the member's own `FindResult.self.member.types`, a `Match.dependsOn`
+nominee, or a `negotiatePlan` hook rewriting the plan. Under the shortlisted rule sets the payee decides,
+so the payee's host — the search target — marks itself `['P', 'V']` (the reference host does exactly
+this, § 8).
 
 **Withdrawing a started lift — `SettlementNode.abort(transactionCode)`.** The originator can withdraw a
 lift it started *only where the rule set licenses it*, through the rule set's own machinery — **not** by
 refusing. The originator already signed its `promise` at `start`, so a later `refuse` (the opposite face
 of the same signature) would equivocate; `abort` instead signs the payer's `vote.void`, and only when that
-vote would actually take effect. `abort` never throws and returns one `AbortResult`:
+vote would actually take effect. Every refusal is a returned `AbortResult`, never a throw (a rejection
+from a host port — `selfIn`, the store, the signer — still propagates). The checks run in this order and
+the first that holds answers:
 
 | result | meaning |
 |---|---|
-| `aborted` | we signed an effective withdrawal vote; the lift is heading to void (its tallies release as failures) |
-| `no-withdrawal` | the rule set gives the originator no autonomous way to withdraw after promising |
-| `already-decided` | the outcome is already settled (commit or void) — too late |
-| `already-aborted` | our withdrawal vote is already in the set (idempotent no-op) |
-| `not-originator` | we are not the payer of this lift (or relay-only) |
 | `unknown` | we never saw this transaction |
+| `not-originator` | we are not the payer of this lift (or relay-only) |
+| `already-decided` | the outcome is already decided (commit or void) — too late. A second `abort` after an effective one lands here: our own vote decided the lift |
+| `already-aborted` | our `vote.void` is already in the set yet decided nothing — an inert vote, which `abort` itself never signs (it was signed some other way) |
+| `no-withdrawal` | the rule set gives the originator no autonomous way to withdraw after promising (or we hold no routine key to sign one) |
+| `aborted` | we signed an effective withdrawal vote; the lift is heading to void (its tallies release as failures) |
 
 Whether a withdrawal is *effective* is decided by the evaluator, not by a hard-coded rule: `abort` reads
 `liftOutcome` over a throwaway context with the payer's `vote.void` added and proceeds only if that would
@@ -162,12 +181,12 @@ The engine stands up one `SettlementNode` per node (exported from the package ro
 
 | port | contract |
 |---|---|
-| `selfIn: (liftRef) => Promise<Address \| undefined>` | **async** host port: which member is THIS node in the given lift? Returns the member's `Address` (its base64url key identifies it in `liftRef.topology.members`), or `undefined` when this node is not a member — then the node is **relay-only** (verifies, merges, forwards, but signs nothing and holds no value). Resolved per lift, never cached across lifts, so one always-on node acts under a **different member key in every lift it serves**. Must answer **stably for a lift's lifetime** (the host holds a per-lift lock — see *Per-lift identity and key custody* below). |
+| `selfIn: (liftRef) => Promise<Address \| undefined>` | **async** host port: which member is THIS node in the given lift? Returns the member's `Address` (its base64url key identifies it in `liftRef.topology.members`), or `undefined` when this node is not a member — then the node is **relay-only** (verifies, merges, forwards, but signs nothing and holds no value). Resolved per lift, never cached across lifts, so one always-on node acts under a **different member key in every lift it serves**. Must answer **stably for a lift's lifetime** (the host holds a per-lift lock — see *Per-lift identity and key custody* below). **Must not reject**: a rejection propagates out of `ingest` (after the facts are saved, before the push and advance), `start`, `abort`, `resume` (which stops at the first failing lift) and `pullFacts`; on a timer path it is logged and that lift's recovery loop stays stopped until new facts arrive. Relay-only is rare in practice: a node is reached only at a topology member's address or a `physical` address, so it sees a lift it is no member of only by a direct `ingest`, a `physical` address that points at it, or a lost member key. |
 | `nodeId: string` | this node's own stable instrumentation id for traces and logs — **not** its per-lift member key (that varies per lift via `selfIn`). A relay-only node with no member key still has a trace id. |
 | `signer: FactSigner` | **async**; signs the correct preimage for a fact under a key class and returns the `ProofFact` — or `undefined` when we hold no such key (e.g. an uncustodied high key). **Never throws**; the node then drops the step cleanly and holds no value. A host custodying many per-lift keys selects **which** member key to sign with from `fact.signer` (the per-lift identity `selfIn` resolved, which the driver set on the fact) together with the `keyClass` — there is no separate signer argument. Key custody (hardware signer, keychain, person-held high key) all sit behind this one seam. |
 | `verifier: Verifier` | sync or async (every call site awaits it); returns a boolean — a malformed key/signature is a **failed check, never a throw**. |
 | `store: SettlementStore` | **async** durable persistence: lift core, fact set, per-peer deliveries, per-tally release decisions. `listLifts()` enumerates every stored lift's `transactionCode` (open or settled) so the host can resume them at start-up — see the start-up duty below. The node does **not** catch store errors — a throwing store propagates out of `ingest`/`advance`, so reliability (or retry) is the host's. The engine's own store must pass `settlementStoreConformance` (from `tallynet/testing`, with `reopen`) — the checks for every store behaviour the node relies on (§ 8). `MemorySettlementStore` (from `tallynet/testing`) is the in-memory reference for tests and simulation — not a production store: it is not durable, so after a restart `resume()` has nothing to resume. |
-| `updateFacts: UpdateFactsFunc` | **async** transport push: send a `FactDelivery` to a member. May reject — a failed push is logged and traced (`facts-pushed`, `ok: false`), **not retried in-band**; the recovery loop's forced re-push is the retry. |
+| `updateFacts: UpdateFactsFunc` | **async** transport push: send a `FactDelivery` to a member. May reject — a failed push is logged and traced (`facts-pushed`, `ok: false`), **not retried in-band**; the recovery loop's forced re-push is the retry. The node awaits it peer by peer, in order, inside `ingest`/`advance` — so it must resolve once the delivery is **handed off**, never after the recipient's `ingest` has run: two hosts that serialize per lift and push to each other would each wait on the other's queue for ever. |
 | `clock: Clock` | all time and timers: `now()`, `setTimer`, `clearTimer`. Inject `realClock` in production, `VirtualClock` (§ 8) in tests. TallyNet never reads `Date.now` or `setTimeout` itself (§ 9). |
 | `registry: DriverRegistry` | the CID→`Driver` map (`MapDriverRegistry`); a missing driver is the **clean refusal**: the node still verifies, merges and relays that lift's facts but signs nothing and holds no value (trace `driver-missing`). |
 | `resolver: RuleSetResolver` | sync, pure: CID → rule-set document, or `undefined`. `catalogResolver()` covers the bundled catalog; the engine supplies its own for anything beyond it. |
@@ -177,7 +196,7 @@ Optional, with defaults:
 | port | default | contract |
 |---|---|---|
 | `fetchFacts?: FetchFactsFunc` | holds nothing | **async** transport pull: a peer's current delivery for a `transactionCode`. A throw is logged + traced and that peer skipped. Without it the recovery loop cannot pull, only re-push. |
-| `resource?: TrxParticipantResource` | every gate passes; hooks no-op | the **value-holding** port: `acceptsProposal`/`shouldPromise`/`promise` gate the consensus-face promise, `shouldCommit` gates a `vote.commit`, and the per-tally `release(ctx & { success })` moves or voids real value. All async. A throwing gate is a refusal (logged); a throwing `release` is logged and **retried on the next advance** — the release lock is only written after the hook succeeds. The `promise` hold is the **pending chit** — the money set aside for the pending window (MyCHIPs' term; Taleus's `PendingLift` pledge row). **Every party gets `promise` before `release`, the originator included:** the originator's own hold is placed when it *starts* the lift (`start` runs its promise through this same gate — on a payment-out that hold IS the money leaving), every other party's when the driver proposes its promise in `advance`. So a host can rely on `release` always balancing a prior `promise` for the same tally: a member whose promise gate refused holds nothing and gets no `release` (its tallies still lock), and once any of its tallies has locked, a later promise is refused. |
+| `resource?: TrxParticipantResource` | every gate passes; hooks no-op | the **value-holding** port: `acceptsProposal`/`shouldPromise`/`promise` gate the consensus-face promise, `shouldCommit` gates a `vote.commit`, and the per-tally `release(ctx & { success })` moves or voids real value. All async. `promise` runs **once per member per lift** and covers every one of the member's tallies; `release` runs **once per tally**, with the context narrowed to that one link. On this path `OurLink.linkId` is never set: map a link to the host's tally by its nonce, `makeNonce(sessionCode, linkId)` — the same per-session value `TallyRef.id` and `TallyPosition.tally` carry (§ 6). A throwing gate is a refusal (logged); a throwing `release` is logged and **retried on the next advance** — the release lock is only written after the hook succeeds. The `promise` hold is the **pending chit** — the money set aside for the pending window (MyCHIPs' term; Taleus's `PendingLift` pledge row). **Every party gets `promise` before `release`, the originator included:** the originator's own hold is placed when it *starts* the lift (`start` runs its promise through this same gate — on a payment-out that hold IS the money leaving), every other party's when the driver proposes its promise in `advance`. So a host can rely on `release` always balancing a prior `promise` for the same tally: a member whose promise gate refused holds nothing and gets no `release` (its tallies still lock), and once any of its tallies has locked, a later promise is refused. |
 | `signer.highPublicKey?(liftRef, member)` | custodies no high key | **async**, the optional second method on the `signer` port: our high PUBLIC key for a member position we custody (only the public half — the private half stays host-side, possibly person-held, and never touches the node). The node calls it when signing its own `promise` under a rule set with any `key: high` licence, to co-emit the routine-signed `high-key` **pledge** naming the key. The pledge diffuses with the promise, and every node resolves OTHER members' high keys **from the stored pledges** — never from a port. Without a custodied high key under such a rule set, `start` refuses to originate and `advance` skips the promise, so the node never holds value it could not settle. A member whose high key has no resolvable pledge yields `high-key-unresolved` on its high facts — dropped + traced, never a guess — and conflicting pledges stay unresolved and are traced (`high-key-conflict`), never silently picked between. |
 | `trace?: TraceSink` | no-op | sync event sink (§ 7 lists the app-relevant events). Wrapped in `safeTraceSink`, so a throwing sink can never break settlement. |
 | `log?: Logger` | no-op | drops, refusals, push failures. |
@@ -185,13 +204,42 @@ Optional, with defaults:
 | `payload?` | `null` | our payload on the synthesized record the driver/resource hooks see; the record digest never binds it. |
 | `sessionCodes?`, `skewGraceMs?`, `minPromiseMarginMs?`, `recoveryBaseMs?`, `recoveryMaxMs?`, `recoveryGiveupMs?` | library defaults | code expiry validation and the recovery loop's timing knobs. |
 
+**Keys, signatures and the crypto to use.** Every key and signature TallyNet carries — a member
+`Address.key`, a `ProofFact`'s `sig` and `signerKey`, a pledged `highKey` — is ed25519, written as
+unpadded base64url text (RFC 4648 § 5); the `Verifier` port is handed them already decoded to bytes. The
+source to use is the crypto plugin TallyNet already depends on at runtime,
+`@optimystic/quereus-plugin-crypto`: its `getPublicKey`, `sign` and `verify` are synchronous (which § 8's
+virtual clock needs), take the algorithm `'ed25519'` and an encoding per argument — ask for
+`'base64url'` and the text matches TallyNet's; TallyNet exports no encoding helper of its own. A
+`FactSigner` signs the bytes of `proofFactPreimage(liftRef, fact)` (§ 5) and returns the `ProofFact`. An
+engine already holding a `taleus-core` `CryptoProvider` adapts it with `providerVerifier`,
+`providerSigner` and `providerHasher`. Route discovery (§ 4) takes `nobleHasher` and
+`webRandomSource` (`SeededRandom` from `tallynet/testing` in tests).
+
+**Inbound deliveries and pulls.** `ingest(delivery, from?)` is the transport's receiving end. `from` is
+the sending member's `Address`; the node uses it only for the trace and to remember what that peer
+already holds (`savePeerDelivery`), so it does not echo the same set straight back. Omitting it costs one
+harmless echo; naming the wrong member makes the node believe that member already holds the facts, so a
+push to it can be held back until the recovery loop's forced push. `serveFacts(transactionCode)` is the
+pull responder, the far end of a peer's `fetchFacts`: it only reads the store (`getLiftRef`,
+`getFacts`), so it needs no place in the per-lift queue below, and it may answer `facts: []` for a lift
+whose core is stored before any of its facts.
+
 **Idempotence and ordering.** `ingest` is convergent: the fact set merges commutatively,
 associatively, idempotently, so re-delivering a delivery (or delivering in any order) converges every
 node on the same state. A forged fact is dropped on ingest, never stored. The one ordering duty is the
-host's: **serialize deliveries per `transactionCode`** — ingest reads, merges, then saves across
-`await` points, exactly as the consensus participant does. Per-tally release is locked
-first-writer-wins; a fact arriving after the lock (the late veto) can never flip the stored decision —
-a disagreeing fresh reading is traced once as `tally-release-conflict`.
+host's: **serialize deliveries per `transactionCode`** (the lock key is `liftRef.transactionCode`) —
+ingest reads, merges, then saves across `await` points, exactly as the consensus participant does. Every
+host call that ingests — a transport delivery, `abort`, a § 6 action fact — goes through that queue.
+Per-tally release is locked first-writer-wins; a fact arriving after the lock (the late veto) can never
+flip the stored decision — a disagreeing fresh reading is traced once as `tally-release-conflict`.
+
+> NOTE: the node's own work for a lift runs outside any host queue — a driver deadline's `advance`, the
+> recovery loop's pull → `ingest` → `advance`, and the `ingest`/`advance` that end `start` (a reply to
+> its first push can arrive meanwhile). The node holds no per-lift lock of its own. Over a store that
+> settles in microtasks (`MemorySettlementStore`) none of it can interleave with a queued call; over a
+> store doing real asynchronous I/O it can, and one money step (a promise hold, a tally's release) could
+> then run twice. A host on such a store cannot close that window from outside the node.
 
 **Start-up and shutdown.** A settlement node's timers live only in memory, so a process that restarts
 must re-activate the lifts it had in flight — otherwise a timed release never fires and the recovery
@@ -208,14 +256,22 @@ holding the event loop open (a crash needs no call — its in-memory timers vani
 **Per-lift identity and key custody.** `selfIn` + `nodeId` split a node's identity in two: a stable
 instrumentation id (`nodeId`) and a per-lift member identity resolved fresh each lift (`selfIn`). This
 lets one always-on settlement service act for many members — a different member key per lift — and is
-what makes *takeover* (a second device finishing a lift a first device started) possible. Three duties
+what makes *takeover* (a second device finishing a lift a first device started) possible. Four duties
 fall on the host that TallyNet does not police:
 
 - **Per-lift keys are the host's to mint, store and destroy, behind `FactSigner`.** The node never
   holds a key; it asks the signer to sign under the member `fact.signer` names (the identity `selfIn`
   resolved) at a given `keyClass`. Whether that key is a hardware signer, a keychain entry, or a
-  short-lived per-lift key the host mints at promise time and destroys at settlement, is entirely the
-  host's — the node sees only "signed" or "no such key" (`undefined`).
+  short-lived per-lift key destroyed at settlement, is entirely the host's — the node sees only "signed"
+  or "no such key" (`undefined`).
+- **A per-lift member key must exist by route-discovery time**, not promise time. It is whatever the
+  host returns as `FindResult.self.member.address` when the search reaches it (§ 4), carried unchanged
+  into the plan, `mintRecord`'s topology and the `liftRef` that `selfIn` and the signer later see. Mint
+  it idempotently per search (`sessionCode`): a circular lift visits its originator twice, and the two
+  visits fold into one member only if both return the same key. The payee's key is the search target,
+  so the payee mints it first and hands it to its payer out of band, in an invoice; a circular lift is
+  the payer invoicing itself. How a per-lift key is dialed is the transport's business: a tally partner
+  over the tally they share, any other member through its `physical` address.
 - **A per-lift lock, so only one active node per (lift, member) at a time.** `selfIn` must answer
   stably for a lift's lifetime, and `ingest`/`advance`/recovery assume a single serialized writer per
   `transactionCode` (the ordering duty below). The host enforces this with a per-lift lock. **Takeover
@@ -273,6 +329,33 @@ clean non-participation**: the node declines to promise (`NP`) or simply relays 
 path verifies, merges and forwards facts without signing or holding value) — it is never a void vote,
 unless the rule set itself makes a refusal one. The engine's default accepted set should therefore
 track its driver registry (§ 7).
+
+**Discovery — where acceptance plugs in.** Route search runs on a `DiscoveryNode` (one per node, from
+the package root), built from `DiscoveryNodeDeps`: `nodeId`; `store`, a `ParticipantStore`
+(`MemoryParticipantStore` from `tallynet/testing` in tests); `clock`; `random` and `hasher` (§ 3);
+`findAddress: FindAddressFunc`, `(query, inLinkId?)` → this node's part in the search — its member
+`Address` and types (`self`, § 3 *Per-lift identity*), whether it is the target (`selfIsMatch`), and the
+tallies worth searching further (`candidates`); `hooks: DiscoveryHooks`, `defaultHooks()` with the
+host's overrides spread over it; `queryPeer: QueryPeerFunc`, `(request, linkId)`, the transport sending
+one sub-search across a tally to the partner's `DiscoveryNode.query(request, inLinkId)`; and optional
+`scorePlan`, `options` and `trace`. The originator calls `discover(target, intents, { ruleSet,
+ruleSetValues })` and gets back `{ plans, query }` (§ 2).
+
+- **Acceptance is the `acceptsQuery` hook**, a synchronous gate each node runs on a search reaching it:
+  hand the policy above the query's rule set and values — the reference host passes `{ cid:
+  query.ruleSet, values: query.ruleSetValues }` — and return its verdict. A refusing node answers with
+  no routes and joins no plan.
+- **A circular lift closes on its originator.** The search re-enters the payer over one of its incoming
+  tallies, and the payer's `findAddress` reports `selfIsMatch`; no host need name a neighbour as the
+  target (`peerMatch`).
+- **Tally terms are disclosed to every member.** The default `negotiateIntent` passes a tally's full
+  terms through for each intent the query carries and never compares values; those terms ride the plan
+  into `topology.links`, which every member of the lift reads. A host's `negotiateIntent` therefore
+  offers only what it will disclose — the reference host offers the lift's own amount when the tally's
+  capacity covers it, and nothing otherwise.
+
+The reference host's discovery wiring is `src/reference-host/discovery-host.ts`, and the originator's
+discover → choose plan → `start` flow `lift-flow.ts` beside it (§ 8).
 
 ## § 5 Chits and proofs
 
@@ -421,8 +504,14 @@ this generic check and the engine's knowledge of the lift:
   conflicting pledges stay unresolved (traced `high-key-conflict`) — dropped, never a guess.
 
 Returning `undefined` is a clean "no such key": the fact is not authentic, attributed to its signer.
-(The `SettlementNode` builds its own `resolveKey` from topology + the stored `high-key` pledges, § 3;
-the schema-side check supplies the same resolution from stored columns.)
+The schema-side check supplies the same resolution from stored columns.
+
+**Which check the settlement node runs, by key class.** On `ingest`, a **routine** fact — a `high-key`
+pledge included — is checked with `chitProofAuthentic` against the signer's topology key. A **high**
+fact is checked with `proofFactSelfAuthentic` against its own `signerKey` (a high fact carrying none is
+dropped, `high-key-unclaimed`) and stored when that holds. Whether that key is the one its signer
+pledged is checked later, at read time: `liftContext` admits a high fact only when the signer's stored
+pledges resolve to exactly that key, so admission never depends on which pledge arrived first.
 
 ### What the schema transcribes
 
@@ -451,11 +540,16 @@ referee gets a clean empty status — never a throw. This is what the engine's l
 | `phase` | the one-word `LiftPhase` headline (§ 2). |
 | `outcome`, `tie` | `liftOutcome(ctx)` (`null` while undecided); `tie` when several outcomes held and `order` did not resolve them. |
 | `alarms` | `alarms(ctx)` unfiltered — every contradiction the fact set raises. |
-| `tallies` | the MEMBER's own tallies, position-sorted `TallyPosition[]`: the evaluator's `effect` and `finality` passed through unchanged, plus the member-facing `disposition` — `set-aside` (the member promised and the tally's effect is still `pending`: value reserved), `uneven` (a real balance shift stands), `pending`, `cleared`, `void`. Amounts are **not** here (§ 1): the engine attaches them by `tally` id. |
-| `ship` | this member's `ShipState`: `safe` / `not-yet` / `failed` / `n/a` — "is it safe to act on the outside world". |
+| `tallies` | the MEMBER's own tallies, position-sorted `TallyPosition[]`: the evaluator's `effect` and `finality` passed through unchanged, plus the member-facing `disposition` — `pending` (effect `pending`; the member has not signed its lift-wide promise), `set-aside` (effect `pending` and the member has promised: value reserved), `uneven` (effect `moves`: a real balance shift stands, at any finality), `cleared` (effect `none`: nothing moved — what every tally of a voided lift reads), `void` (effect `void`, only where a rank rule says `then: 'void'`, as the closed-step design's does). Amounts are **not** here (§ 1): the engine attaches them by `tally` id. |
+| `ship` | this member's `ShipState`: `safe` / `not-yet` / `failed` / `n/a` — "is it safe to act on the outside world". Under a rule set that declares no `ship` signal, the payee and its tally partner read the payee's incoming tally instead, and `safe` needs its `moves` to be strictly `final`; everyone else reads `n/a`. |
 | `canFinish` | `canFinishByItself(ctx)` — lift-wide: can machines alone still finish it? |
 | `actions` | this member's `LiftAction[]` — see below. |
 | `roster`, `silent` | every participant and referee (`LiftMember`: roles, seat = hops from payee, `heardFrom`), and the members not yet heard from. |
+
+> NOTE: a rule set with a `reverse` path grades a committed tally `final-unless-double`, never `final`,
+> so under payee-decides (no `ship` declared) the payee reads `ship: 'not-yet'` even after a settled
+> commit, and `failed` after a void. While that holds, an app on payee-decides takes "safe to ship" from
+> `phase === 'settled'` with `outcome === 'commit'`, not from `ship`.
 
 **Actions, generically.** A `LiftAction` is an evaluator affordance projected for presentation:
 `kind` (the fact kind it would produce), `key` (weakest authorising key class), `human` (`true` only
@@ -471,7 +565,7 @@ The flow end to end — enumerate, build, sign:
 ```ts
 const ctx = await node.liftContext(transactionCode) // undefined ⇒ unseen lift, stop
 const status = liftStatus(ctx, me)
-// ... person picks one of status.actions (or the engine auto-runs a human:false one) ...
+// ... a person picks one of status.actions ...
 const fact = toSignedFact(action, me)               // pure: builds the SignedFact, signs nothing
 const pf = await signer.sign(liftRef, fact, action.key) // the host's FactSigner (§ 3)
 if (pf) await node.ingest({ liftRef, facts: [pf] })  // merge + push; undefined ⇒ key not custodied
@@ -482,6 +576,10 @@ host's key-custody layer behind `FactSigner` decides whether a high key is avail
 the clean "we don't hold it"). The settlement node itself never auto-signs a `human: true` step,
 however many keys it holds; it surfaces the step once (trace `human-step-offered`) and waits for this
 flow.
+
+`actions` lists what the member **may** sign, not what it should. Every machine step a lift needs is
+already signed by the settlement node, because its driver asks for it; the engine never signs an
+action merely because it is listed, `human: false` or not — only one a person chose.
 
 **A rule set that offers no human actions** degrades cleanly: a member with nothing signable gets an
 empty `actions` list (and a non-member always does); under a rule set with no `human: true` licence
@@ -738,7 +836,8 @@ enforced, not aspirational:
   `LiftRef`, rule-set documents, parameter values) round-trips through the canonical DAG-CBOR
   `canonicalEncode`: no `undefined` (omit the field instead), no `Date`, no
   functions; amounts ride as strings; `bigint` is fine. A host-side shape that violates this throws at
-  encode time, not silently.
+  encode time, not silently. TallyNet ships no decoder: a transport decodes what arrives with
+  `@ipld/dag-cbor`'s `decode` (already a TallyNet runtime dependency), as the reference host does.
 - **Checked at build.** `yarn build` ends with `check:dist` (`scripts/dist-check/`): a stand-in consumer
   imports every host-facing name by package name and type-checks it against the emitted `.d.ts` with no
   DOM or Node lib and `skipLibCheck: false`; Node then loads the three entries; and esbuild bundles them
