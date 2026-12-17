@@ -101,7 +101,7 @@ export function ruleSetChoiceOf(ruleSet: ScenarioRuleSet): RuleSetChoice {
 export type TallyVerdict =
 	/** Both ends released it with `success: true`: the value moved, and was booked. */
 	| 'recorded'
-	/** Both ends released it with `success: false`: the value returned. */
+	/** Every release of it was `success: false` (an end that never promised releases nothing): the value returned. */
 	| 'void'
 	/**
 	 * The ends released it with different `success` — the release-lock divergence TallyNet has open
@@ -407,9 +407,9 @@ function wireMember(entity: number, { settings, ruleSets, clock, transport }: Me
 		log,
 		resource: hold,
 		payload: null,
-		// NOTE: the legacy path's give-up, sized for its first-tick heal; this node's recovery backs off from
-		// 5 000 ms doubling past expiry, so 60 000 ms leaves a stuck lift only a few pulls. If an experiment reads
-		// how stuck settlement lifts recover, set `consensus.recoveryGiveupMs` rather than trust this default.
+		// NOTE: the legacy path's give-up, sized for its first-tick heal. This node's recovery backoff doubles from
+		// 5 000 ms to a 300 000 ms cap, so by expiry it is long and 60 000 ms past expiry allows a stuck lift a pull
+		// or two at most. If an experiment reads late settlement recovery, set `consensus.recoveryGiveupMs`.
 		recoveryGiveupMs: settings.recoveryGiveupMs ?? SIM_RECOVERY_GIVEUP_MS,
 	})
 	transport.register(entity, key, node)
