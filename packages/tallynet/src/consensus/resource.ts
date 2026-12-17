@@ -88,16 +88,27 @@ export interface TrxParticipantResource<TTerms, TPayload> {
 	shouldPromise?(ctx: ResourceContext<TTerms, TPayload>): boolean | Promise<boolean>
 
 	/**
-	 * Hold the value on our edges. **Throw to refuse** → we sign `NP` and log the reason. Only ever
-	 * called after {@link shouldPromise} returned true, so a refusal (false or throw) never leaves
-	 * value held.
+	 * Hold the value on our edges — the **pending chit**: the money set aside for the lift's pending
+	 * window (MyCHIPs' term; in Taleus's schema the `PendingLift` pledge row). **Throw to refuse** → we
+	 * sign `NP` and log the reason. Only ever called after {@link shouldPromise} returned true, so a
+	 * refusal (false or throw) never leaves value held.
+	 *
+	 * **Every party gets `promise` before `release` — the originator included.** A lift reserves every
+	 * participant's money for the pending window, the payer's no exception: on a payment-out the
+	 * originator's hold IS the money leaving. The originator's hold is placed when it *starts* the lift
+	 * (`SettlementNode.start` runs its own promise through this same gate); every other party's is placed
+	 * when the driver proposes its promise in `advance`. So a host can rely on {@link release} always
+	 * balancing a prior `promise` for the same tally — there is never a release that unwinds a hold this
+	 * hook never placed.
 	 */
 	promise(ctx: ResourceContext<TTerms, TPayload>): void | Promise<void>
 
 	/**
-	 * Release held value, called **exactly once** per transaction. `success` = committed (true) vs
-	 * voided (false). Must be idempotent across restarts: TallyNet gates it on the store's release
-	 * flag, but a host that also tracks its own holds should tolerate a repeat gracefully.
+	 * Release held value — unwind the **pending chit** {@link promise} placed — called **exactly once**
+	 * per transaction. `success` = committed (true) vs voided (false). Because every party (the
+	 * originator included) is held via `promise` before it is released, a release always balances a
+	 * prior hold. Must be idempotent across restarts: TallyNet gates it on the store's release flag, but
+	 * a host that also tracks its own holds should tolerate a repeat gracefully.
 	 */
 	release(ctx: ResourceContext<TTerms, TPayload> & { success: boolean }): void | Promise<void>
 

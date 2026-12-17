@@ -149,12 +149,33 @@ describe('SettlementNode e2e — happy path commits (3-party linear lift)', () =
 		// the hand-built promise seed (same final 4-fact store).
 		const liftRef = await startLift(net, ring3, linearMembers, linearLinks)
 		const tx = liftRef.transactionCode
+
+		// Held from `start`: the originator reserved its OWN money — its "pending chit" hold on n0 —
+		// synchronously inside `start`, through the same gate every other party's promise passes in
+		// `advance`. So A already holds n0 BEFORE any message has flowed (A never restarts in this test,
+		// so net.nodes.get('A') is the same node throughout).
+		expect(net.nodes.get('A')!.holds).toContain('n0')
+
 		await net.clock.runUntilIdle()
 
 		const [a, b, c] = ['A', 'B', 'C'].map((l) => net.nodes.get(l)!)
 		for (const n of [a, b, c]) {
 			expect(await n.node.outcome(tx)).toBe('commit')
 		}
+
+		// Every release balances a prior hold — the "pending chit" symmetry: a node only ever unwinds
+		// value it reserved at promise time, the originator (held at `start`) no exception. Set
+		// membership, not array equality — holds order follows the in/out link iteration, not release
+		// order. Expected sets by topology A —n0→ B —n1→ C: A {n0}, B {n0, n1}, C {n1}.
+		for (const n of [a, b, c]) {
+			const held = new Set(n.holds)
+			for (const { tally } of n.releases) {
+				expect(held.has(tally)).toBe(true)
+			}
+		}
+		expect(new Set(a.holds)).toEqual(new Set(['n0']))
+		expect(new Set(b.holds)).toEqual(new Set(['n0', 'n1']))
+		expect(new Set(c.holds)).toEqual(new Set(['n1']))
 
 		// Every tally a node sits on moved and released success exactly once (A: n0; B: n0 + n1; C: n1).
 		expect(sortedReleases(a)).toEqual([{ tally: 'n0', success: true }])

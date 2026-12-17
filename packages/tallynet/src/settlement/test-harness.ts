@@ -226,6 +226,15 @@ export interface NetNode {
 	store: MemorySettlementStore
 	/** Each `release` hook call, in call order: which tally and whether it committed (success). */
 	releases: { tally: string; success: boolean }[]
+	/**
+	 * Every tally this node's `promise` hook reserved — its "pending chit" holds, pushed per link in
+	 * hook-call order (so a release can be checked against a prior hold). Unlike {@link releases}, which
+	 * the node narrows to one tally per call, `promise` fires ONCE per promise-signing with ALL our
+	 * links, so one hook call pushes every one. The originator's own hold is recorded here too (it comes
+	 * from `start`, every other party's from `advance`). In-memory capture only — it never touches the
+	 * signed fact set, so the byte-identity assertions are unaffected.
+	 */
+	holds: string[]
 	/** The full trace stream; the per-suite `signed`/`offered` arrays are {@link signedKinds}/{@link offeredKinds}. */
 	traces: TraceEvent[]
 	/** The spec this node was built with — {@link restartNode} reuses it when no override spec is given. */
@@ -301,13 +310,25 @@ function buildOne(ctx: NetContext, label: string, spec: NodeSpec, store: MemoryS
 	const selfIn = (ref: LiftRef): Promise<Address | undefined> =>
 		Promise.resolve(ref.topology.members.find((m) => owned.has(m.address.key))?.address)
 	const releases: { tally: string; success: boolean }[] = []
+	const holds: string[] = []
 	const traces: TraceEvent[] = []
 	const registry = new MapDriverRegistry<unknown, unknown>()
 	if (spec.driver) {
 		registry.register(liftRef.ruleSet, spec.driver)
 	}
 	const resource: TrxParticipantResource<unknown, unknown> = {
-		promise: () => {},
+		// The hold records which tallies it reserved. Unlike `release` — which the node calls once per
+		// tally with a narrowed context — `promise` is called ONCE per promise-signing with ALL our
+		// links, so record every one (both directions). This is the "pending chit" capture the e2e suite
+		// asserts against: the originator reserves its own tally at `start`, every other party at `advance`.
+		promise: (holdCtx) => {
+			for (const link of holdCtx.outLinks) {
+				holds.push(link.nonce)
+			}
+			for (const link of holdCtx.inLinks) {
+				holds.push(link.nonce)
+			}
+		},
 		release: (releaseCtx) => {
 			const tally = releaseCtx.outLinks[0]?.nonce ?? releaseCtx.inLinks[0]?.nonce ?? '?'
 			releases.push({ tally, success: releaseCtx.success })
@@ -373,7 +394,7 @@ function buildOne(ctx: NetContext, label: string, spec: NodeSpec, store: MemoryS
 			traces.push(event)
 		},
 	})
-	return { label, key, node, store, releases, traces, spec }
+	return { label, key, node, store, releases, holds, traces, spec }
 }
 
 /**
