@@ -256,7 +256,10 @@ function dispositionOf(effect: EffectiveValue, promised: boolean): Disposition {
 	}
 }
 
-/** The member's own tallies, position-sorted, each read through the evaluator unchanged. */
+/**
+ * The member's own tallies, position-sorted: effect and finality straight from the evaluator, the
+ * disposition held until the reading is one a node would release ({@link releasableReading}).
+ */
 function memberTallies(ctx: LiftContext, member: string): readonly TallyPosition[] {
 	const promised = promisedBy(ctx, member)
 	const undecided = liftOutcome(ctx) === null
