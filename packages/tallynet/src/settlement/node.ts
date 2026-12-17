@@ -456,7 +456,8 @@ export class SettlementNode<TTerms, TPayload> {
 	/**
 	 * Begin a chosen lift as its originator: mint the lift's transaction code, fold the one chosen
 	 * {@link Plan} into the lift core via {@link mintRecord}, run the route-aware value check, sign OUR
-	 * first `promise`, and seed + push through {@link ingest}. Returns the lift core ({@link LiftRef}).
+	 * first `promise`, reserve our own money through the resource hold gate, and seed + push through
+	 * {@link ingest}. Returns the lift core ({@link LiftRef}).
 	 *
 	 * The settlement counterpart of the legacy `TrxParticipant.proceed`: the originator flow is
 	 * discover → choose plan → `start`. Where `proceed` folded the plan and signed our `P` through the
@@ -465,12 +466,20 @@ export class SettlementNode<TTerms, TPayload> {
 	 * it through the existing `ingest` path, so save/merge/push/advance are never re-implemented. The
 	 * driver re-proposing our `promise` on the ensuing `advance` is skipped (already held).
 	 *
+	 * **The originator's money is reserved exactly as every other party's.** A lift holds every party's
+	 * value for the pending window (MyCHIPs' *pending chit*; Taleus's `PendingLift` pledge), the payer's
+	 * included — on a payment-out the originator's hold IS the money leaving. So `start` runs its own
+	 * promise through the identical {@link consensusGatePasses} gate (`acceptsProposal` → `shouldPromise` →
+	 * `promise`) every other party's promise passes in {@link advance}, and `release` later balances a prior
+	 * `promise` for the originator too. The gate is routed here, before any store write, rather than left to
+	 * `advance` (which skips the already-held promise), so a refusing gate still stores nothing.
+	 *
 	 * **Nothing is stored or signed on any refusal.** Every refusal throws a clear `Error` BEFORE the
 	 * first `store` write: an unsettleable plan (propagated from `mintRecord`), no driver for the rule set,
 	 * an unresolvable rule-set document, a route-aware value violation, this node not being a member of the
-	 * lift, or no routine signing key for our member. The value gate runs BEFORE the sign, so a deferred
-	 * route constraint (e.g. the escalation ladder's `2 × abandonNeed > size(participant)`) can never be
-	 * skipped by the originator.
+	 * lift, no routine signing key for our member, or the resource gate refusing our own promise (its hold
+	 * then holds nothing). The value gate runs BEFORE the sign, so a deferred route constraint (e.g. the
+	 * escalation ladder's `2 × abandonNeed > size(participant)`) can never be skipped by the originator.
 	 */
 	async start(args: StartArgs<TTerms, TPayload>): Promise<LiftRef> {
 		// NOTE: unlike the legacy `TrxParticipant.proceed`, which clamps the minted code to a per-node
@@ -503,13 +512,6 @@ export class SettlementNode<TTerms, TPayload> {
 		// originator is always the payer). `start` does not assert `self.key === payer`; a non-origin node
 		// calling `start` is a caller misuse that would seed a non-payer's promise. Add the assertion here if
 		// a defensive guard against that misuse is ever wanted.
-		// NOTE: this promise is signed directly and seeded through `ingest`, so it does NOT pass through
-		// `consensusGatePasses` — `acceptsProposal`/`shouldPromise`/`resource.promise` (the credit hold) never
-		// run for the originator's own promise (the driver re-proposing it on advance is skipped as already
-		// held). Legacy `proceed` ran the hold via `update`. Whether the originator's hold is the host's job
-		// (it decided to call `start`) or TallyNet's is an open settlement-design decision — see the
-		// `tallynet-settlement-originator-hold` ticket; the harness `resource.promise` is a no-op, so no
-		// current test observes the difference.
 		// Under a rule set with any `key: 'high'` licence, a well-formed promise names the signer's
 		// person-held high PUBLIC key via a companion routine-signed `high-key` pledge. An originator
 		// with no high key cannot begin such a lift — refuse BEFORE any store write, consistent with
@@ -523,6 +525,8 @@ export class SettlementNode<TTerms, TPayload> {
 			pledge = { kind: 'high-key', signer: self.key, key: 'routine', highKey }
 		}
 		const promiseFact: SignedFact = { kind: 'promise', signer: self.key, key: 'routine' }
+		// Sign BEFORE the hold gate. Signing has no side effects (nothing is stored), so a missing routine
+		// key throws here with no value ever held; only a fully-signed promise reaches the gate.
 		const pf = await this.signer.sign(liftRef, promiseFact, 'routine')
 		if (!pf) {
 			throw new Error(`start: no routine key to sign the originator's promise for member ${self.key}`)
@@ -534,6 +538,18 @@ export class SettlementNode<TTerms, TPayload> {
 				throw new Error(`start: no routine key to sign the high-key pledge for member ${self.key}`)
 			}
 			facts.push(pledgePf)
+		}
+		// Reserve the originator's own money — its "pending chit" hold — through the SAME resource gate
+		// every other party's promise passes in `advance` (`acceptsProposal` → `shouldPromise` → `promise`).
+		// A lift reserves every party's money, the payer's included: on a payment-out the originator's hold
+		// IS the money leaving. Running the gate here, before any store write, keeps `release` balancing a
+		// prior `promise` for every party (the originator no exception), while preserving start's refusal
+		// contract — a refusing gate (or a throwing hold) holds nothing, and we throw with nothing signed
+		// into the store and nothing seeded. The driver re-proposing this promise on the ensuing `advance`
+		// is skipped as already held, so the hold is placed exactly once.
+		const gatePassed = await this.consensusGatePasses(liftRef, self.key, this.clock.now(), record, { fact: promiseFact, keyClass: 'routine', human: false })
+		if (!gatePassed) {
+			throw new Error(`start: the resource gate refused the originator's own promise for member ${self.key} — nothing held, nothing stored`)
 		}
 		await this.ingest({ liftRef, facts })
 		return liftRef
@@ -809,7 +825,7 @@ export class SettlementNode<TTerms, TPayload> {
 						pledge = candidate
 					}
 				}
-				if (!this.authorisedNow(view, request) || !(await this.consensusGatePasses(view, request))) {
+				if (!this.authorisedNow(view, request) || !(await this.consensusGatePasses(view.liftRef, view.self, view.now, view.record, request))) {
 					continue
 				}
 				const pf = await this.signer.sign(view.liftRef, request.fact, request.keyClass)
@@ -952,26 +968,37 @@ export class SettlementNode<TTerms, TPayload> {
 	 * only SKIPS the fact (we sign nothing): the driver proposes the `refuse`/`vote.void` itself if
 	 * its rule set wants an explicit refusal. A chit/lift fact (no consensus face) passes untouched;
 	 * a non-member never casts a consensus face.
+	 *
+	 * Takes the gate's inputs directly (lift core, our member key, the clock reading, the record) rather
+	 * than a full {@link DriverView}, because it never reads the evaluator `ctx` — this is what lets
+	 * {@link SettlementNode.start} run the originator's own promise through the identical hold BEFORE any
+	 * fact is stored (there is no stored context yet). {@link advance} passes the fields off its view.
 	 */
-	private async consensusGatePasses(view: DriverView<TTerms, TPayload>, request: SignRequest): Promise<boolean> {
+	private async consensusGatePasses(
+		liftRef: LiftRef,
+		self: string,
+		now: number,
+		record: TrxRecord<TTerms, TPayload>,
+		request: SignRequest,
+	): Promise<boolean> {
 		const face = consensusFace(request.fact.kind)
 		if (face === null) {
 			return true
 		}
-		const member = view.liftRef.topology.members.find((m) => m.address.key === view.self)
+		const member = liftRef.topology.members.find((m) => m.address.key === self)
 		if (!member) {
 			return false
 		}
 		if (face === 'NP' || face === 'NC') {
 			return true
 		}
-		if (this.anyCodeExpired(view.liftRef, view.now)) {
+		if (this.anyCodeExpired(liftRef, now)) {
 			return false
 		}
-		const ctx: ResourceContext<TTerms, TPayload> = { member, ...this.ourLinks(view.liftRef, view.self), record: view.record }
+		const ctx: ResourceContext<TTerms, TPayload> = { member, ...this.ourLinks(liftRef, self), record }
 		if (face === 'P') {
-			const expiry = this.safeExpiry(view.liftRef.transactionCode)
-			if (expiry === undefined || expiry - view.now < this.minPromiseMarginMs) {
+			const expiry = this.safeExpiry(liftRef.transactionCode)
+			if (expiry === undefined || expiry - now < this.minPromiseMarginMs) {
 				return false
 			}
 			try {
@@ -979,20 +1006,22 @@ export class SettlementNode<TTerms, TPayload> {
 					return false
 				}
 			} catch (error) {
-				this.log('tallynet settlement: promise gate threw on transaction %s: %o', view.liftRef.transactionCode, error)
+				this.log('tallynet settlement: promise gate threw on transaction %s: %o', liftRef.transactionCode, error)
 				return false
 			}
 			try {
-				// NOTE: the hold runs BEFORE signer.sign confirms a signature. Fine — a consensus-face
-				// promise signs with the node's routine key, which a member always custodies, so the sign
-				// cannot return undefined here. Under a `key: 'high'` rule set the promise's companion
-				// `high-key` pledge (also routine-signed) is checked in `advance` BEFORE this gate runs,
-				// so a node with no high key skips the promise without ever landing the hold. If a rule
-				// set ever demands `key: 'high'` on the promise licence ITSELF, the hold could land yet
-				// the fact never sign, and re-hold every advance; then sign first and hold only on success.
+				// NOTE: in the `advance` caller the hold runs BEFORE signer.sign confirms a signature. Fine —
+				// a consensus-face promise signs with the node's routine key, which a member always custodies,
+				// so the sign cannot return undefined there. (`start` inverts this safely: it signs the
+				// originator's promise first, so a missing routine key throws before the hold is ever placed.)
+				// Under a `key: 'high'` rule set the promise's companion `high-key` pledge (also routine-signed)
+				// is checked in `advance`/`start` BEFORE this gate runs, so a node with no high key skips the
+				// promise without ever landing the hold. If a rule set ever demands `key: 'high'` on the promise
+				// licence ITSELF, the `advance` path's hold could land yet the fact never sign, and re-hold every
+				// advance; then make `advance` sign first and hold only on success, as `start` already does.
 				await this.resource?.promise(ctx) // only after the gates — a declined promise holds nothing
 			} catch (error) {
-				this.log('tallynet settlement: promise hook refused on transaction %s: %o', view.liftRef.transactionCode, error)
+				this.log('tallynet settlement: promise hook refused on transaction %s: %o', liftRef.transactionCode, error)
 				return false
 			}
 			return true
@@ -1001,7 +1030,7 @@ export class SettlementNode<TTerms, TPayload> {
 		try {
 			return (await this.resource?.shouldCommit?.(ctx)) ?? true
 		} catch (error) {
-			this.log('tallynet settlement: commit gate threw on transaction %s: %o', view.liftRef.transactionCode, error)
+			this.log('tallynet settlement: commit gate threw on transaction %s: %o', liftRef.transactionCode, error)
 			return false
 		}
 	}
