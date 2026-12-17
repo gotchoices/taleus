@@ -212,8 +212,10 @@ source to use is the crypto plugin TallyNet already depends on at runtime,
 virtual clock needs), take the algorithm `'ed25519'` and an encoding per argument — ask for
 `'base64url'` and the text matches TallyNet's; TallyNet exports no encoding helper of its own. A
 `FactSigner` signs the bytes of `proofFactPreimage(liftRef, fact)` (§ 5) and returns the `ProofFact`. An
-engine already holding a `taleus-core` `CryptoProvider` adapts it with `providerVerifier`,
-`providerSigner` and `providerHasher`. Route discovery (§ 4) takes `nobleHasher` and
+engine already holding a `taleus-core` `CryptoProvider` adapts it with `providerVerifier` and
+`providerHasher`; `providerSigner` gives only a byte `Signer` bound to one key pair, which the host's
+`FactSigner` wraps — choosing the key, signing the preimage and base64url-encoding the result itself.
+Route discovery (§ 4) takes `nobleHasher` and
 `webRandomSource` (`SeededRandom` from `tallynet/testing` in tests).
 
 **Inbound deliveries and pulls.** `ingest(delivery, from?)` is the transport's receiving end. `from` is
@@ -338,7 +340,7 @@ the package root), built from `DiscoveryNodeDeps`: `nodeId`; `store`, a `Partici
 tallies worth searching further (`candidates`); `hooks: DiscoveryHooks`, `defaultHooks()` with the
 host's overrides spread over it; `queryPeer: QueryPeerFunc`, `(request, linkId)`, the transport sending
 one sub-search across a tally to the partner's `DiscoveryNode.query(request, inLinkId)`; and optional
-`scorePlan`, `options` and `trace`. The originator calls `discover(target, intents, { ruleSet,
+`scorePlan`, `options`, `trace` and `sessionCodes` (session-code checks). The originator calls `discover(target, intents, { ruleSet,
 ruleSetValues })` and gets back `{ plans, query }` (§ 2).
 
 - **Acceptance is the `acceptsQuery` hook**, a synchronous gate each node runs on a search reaching it:
@@ -546,9 +548,9 @@ referee gets a clean empty status — never a throw. This is what the engine's l
 | `actions` | this member's `LiftAction[]` — see below. |
 | `roster`, `silent` | every participant and referee (`LiftMember`: roles, seat = hops from payee, `heardFrom`), and the members not yet heard from. |
 
-> NOTE: a rule set with a `reverse` path grades a committed tally `final-unless-double`, never `final`,
-> so under payee-decides (no `ship` declared) the payee reads `ship: 'not-yet'` even after a settled
-> commit, and `failed` after a void. While that holds, an app on payee-decides takes "safe to ship" from
+> NOTE: a rule set with a `reverse` path and no `agreed` rank rule for a committed tally grades it
+> `final-unless-double`, never `final`, so under payee-decides (no `ship` declared) the payee reads
+> `ship: 'not-yet'` even after a settled commit, and `failed` after a void. While that holds, an app on payee-decides takes "safe to ship" from
 > `phase === 'settled'` with `outcome === 'commit'`, not from `ship`.
 
 **Actions, generically.** A `LiftAction` is an evaluator affordance projected for presentation:
@@ -799,7 +801,7 @@ discover → choose plan → `start` flow, with the payee's invoice that comes f
 replaces with its own.
 
 **Worked examples for the settlement layer alone** are the e2e suites in
-`src/settlement/settlement.e2e.test.ts` (ticket 13.8621 + 13.866): real ed25519 keys and signatures,
+`src/settlement/settlement.e2e.test.ts`: real ed25519 keys and signatures,
 real session codes, the production ingest/merge/push/advance/release/recovery machinery, driven over a
 small peers-map transport on ONE shared `VirtualClock` so pushes carry per-link latency and genuinely
 interleave. They cover the happy-path commit, the void path, the deadline void, order-independence
