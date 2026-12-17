@@ -22,6 +22,8 @@ import { loopbackListenAddress, openParty, partyDirs, startPartyNode, stopPartyN
 
 const CLAIM_MS = 300_000
 const CONVERGE_MS = 120_000
+/** Stopping two nodes, the claimed one's strands included, takes longer than Jest's default hook timeout. */
+const STOP_MS = 60_000
 
 let home: string
 let owner: CadreNode | undefined
@@ -35,7 +37,7 @@ afterAll(async () => {
 	await member?.stop()
 	if (owner) await stopPartyNode(owner)
 	await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
-})
+}, STOP_MS)
 
 async function waitUntil(description: string, check: () => Promise<boolean>): Promise<void> {
 	const deadline = Date.now() + CONVERGE_MS

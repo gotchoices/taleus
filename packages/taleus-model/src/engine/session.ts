@@ -389,7 +389,8 @@ export class Session {
 
 	/**
 	 * Throw `TallyUnreadableError` for a tally waiting would never bring: one this device no longer
-	 * holds, one it could not start, or one whose schema is newer than this app. One starting or on its first sync is waited for, as the
+	 * holds, one it could not start, one whose schema is newer than this app, or one that needs the other
+	 * side's machines to open. One starting or on its first sync is waited for, as the
 	 * store does (bounded by its patience): an act right after a restart should go through.
 	 */
 	private async mustBeReadable(id: string): Promise<void> {
@@ -397,6 +398,7 @@ export class Session {
 		if (condition?.kind === 'missing') throw new TallyUnreadableError(id, 'missing')
 		if (condition?.kind === 'failed') throw new TallyUnreadableError(id, 'failed', condition.reason)
 		if (condition?.kind === 'outdated') throw new TallyUnreadableError(id, 'outdated')
+		if (condition?.kind === 'needs-partner') throw new TallyUnreadableError(id, 'needs-partner')
 	}
 
 	/** Why a tally cannot be read now, or nothing when it can (as far as can be said without reading it). */

@@ -126,12 +126,14 @@ export interface TallySummary {
 	 * - `failed`: this device could not start it;
 	 * - `missing`: this device no longer holds it;
 	 * - `outdated`: this app is older than the tally's schema, and an update opens it;
+	 * - `needs-partner`: it opens here only once the other side's machines are reachable, to agree an
+	 *   update (a tally made by an earlier version); nothing recorded in it is lost;
 	 * - `unreachable`: its data could not be reached.
 	 */
 	unreadable?: Unreadable
 }
 
-export type Unreadable = 'starting' | 'syncing' | 'failed' | 'missing' | 'outdated' | 'unreachable'
+export type Unreadable = 'starting' | 'syncing' | 'failed' | 'missing' | 'outdated' | 'needs-partner' | 'unreachable'
 
 /** Anything an adapter could not answer, said plainly rather than thrown away. */
 export interface DataError {

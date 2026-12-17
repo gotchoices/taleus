@@ -36,7 +36,7 @@ export function seatUnobtainable(error: unknown): Error | undefined {
 export class TallyUnreadableError extends Error {
 	constructor(
 		readonly tallyId: string,
-		readonly unreadable: Extract<Unreadable, 'missing' | 'failed' | 'outdated'>,
+		readonly unreadable: Extract<Unreadable, 'missing' | 'failed' | 'outdated' | 'needs-partner'>,
 		reason?: string,
 	) {
 		super(`tally ${tallyId} cannot be read: ${reason ?? unreadable}`)

@@ -21,6 +21,7 @@ import { AppSchemaOutdatedError, appSchemaRefusalOf, describeThrown, generateStr
 import { decodeStrandAddress, encodeStrandAddress } from './address.js'
 import { deliveryOf, keptFrom } from './delivery.js'
 import { reachOf } from './reach.js'
+import { classifyCommitFailure } from '@optimystic/db-core'
 import { readThroughRelease } from './reads.js'
 import { WriteLog } from './write-log.js'
 import type {
@@ -138,6 +139,8 @@ class CadreStoreProvider implements StoreProvider {
 	private readonly logs = new Map<string, Promise<WriteLog>>()
 	/** Strands refused because this app is older than their schema (`AppSchemaOutdatedError`). */
 	private readonly outdated = new Set<string>()
+	/** Strands whose start needs the other side's machines (`condition`: `needs-partner`). */
+	private readonly needsPartner = new Set<string>()
 	/** When this store began: what a strand's absence is judged against (`condition`). */
 	private readonly startedAt = Date.now()
 	/** Callers waiting for a strand that has not been offered yet. */
@@ -157,8 +160,15 @@ class CadreStoreProvider implements StoreProvider {
 		// The node won't relaunch it until the app claims it again; an update is what opens it.
 		options.node.on('strand:error', ({ strandId, error }) => {
 			if (appSchemaRefusalOf(error) instanceof AppSchemaOutdatedError) this.outdated.add(strandId)
+			// A start that needed a commit the other side's machines could not approve: the platform's
+			// upgrade of a tally an earlier version made, while they are away. It retries; until it
+			// succeeds the tally is said to wait for them, not to be opening.
+			if (cohortUnreachable(error)) this.needsPartner.add(strandId)
 		})
-		options.node.on('strand:started', ({ strandId }) => this.outdated.delete(strandId))
+		options.node.on('strand:started', ({ strandId }) => {
+			this.outdated.delete(strandId)
+			this.needsPartner.delete(strandId)
+		})
 	}
 
 	list(): Promise<TallyRef[]> {
@@ -202,6 +212,7 @@ class CadreStoreProvider implements StoreProvider {
 	async condition(ref: TallyRef): Promise<TallyCondition> {
 		const { node } = this.options
 		if (this.outdated.has(ref.id)) return { kind: 'outdated' }
+		if (this.needsPartner.has(ref.id) && !node.getStrands().get(ref.id)?.database) return { kind: 'needs-partner' }
 		const strand = node.getStrands().get(ref.id)
 		if (strand) {
 			if (readable(strand)) return { kind: 'readable' }
@@ -614,6 +625,14 @@ class CadreTallyStore implements TallyStore {
  * quiesces strands while the app is in the background, and one woken holds everything it held.
  * A strand still on its first sync is left out (`StoreProvider.list`).
  */
+/** Whether an error, or one it was caused by, is a commit the strand's other members could not approve. */
+function cohortUnreachable(error: unknown): boolean {
+	for (let at: unknown = error, depth = 0; at && depth < 8; at = (at as { cause?: unknown }).cause, depth++) {
+		if (classifyCommitFailure(at).kind === 'cohort-unreachable') return true
+	}
+	return false
+}
+
 function readable(strand: StrandInstance): boolean {
 	return Boolean(strand.database) || strand.status === 'hibernating'
 }

@@ -6666,6 +6666,7 @@ __metadata:
     "@libp2p/identify": "npm:^4.1.14"
     "@libp2p/websockets": "npm:^10.1.21"
     "@multiformats/multiaddr": "npm:^13.0.3"
+    "@optimystic/db-core": "npm:^1.34.0"
     "@optimystic/db-p2p": "npm:^1.34.0"
     "@optimystic/db-p2p-storage-fs": "npm:^1.34.0"
     "@quereus/quereus": "npm:^6.3.0"

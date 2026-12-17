@@ -382,6 +382,15 @@ describe('a session kept across restarts', () => {
 		expect(must(await old.model.tallies.listTallies())).toEqual([expect.objectContaining({ id: listed.id, unreadable: 'outdated' })])
 		await old.stop()
 
+		// Made by an earlier version and waiting for the other side to agree its update: said at
+		// once, as nothing on this side will open it, and kept.
+		const waiting = await restart({ kind: 'needs-partner' })
+		const needs = await waiting.model.tally.readTally(listed.id)
+		expect(needs.ok ? undefined : needs.error).toMatchObject({ kind: 'tally-needs-partner', retryable: false })
+		expect(must(await waiting.model.tallies.listTallies())).toEqual([expect.objectContaining({ id: listed.id, unreadable: 'needs-partner' })])
+		expect((await waiting.model.tallies.forgetTally(listed.id)).ok).toBe(false)
+		await waiting.stop()
+
 		const broken = await restart({ kind: 'failed', reason: 'launch refused' })
 		const failing = await broken.model.tally.readTally(listed.id)
 		expect(failing.ok ? undefined : failing.error).toMatchObject({ kind: 'tally-failed', retryable: true })

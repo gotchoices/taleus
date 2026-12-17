@@ -838,6 +838,11 @@ export type TallyCondition =
 	| { kind: 'failed'; reason: string }
 	| { kind: 'missing' }
 	| { kind: 'outdated' }
+	/**
+	 * It cannot open here until the other side's machines are reachable: starting it needs a commit
+	 * they have to approve, such as the platform's upgrade of a tally made by an earlier version.
+	 */
+	| { kind: 'needs-partner' }
 
 export interface StoreProvider {
 	/**
