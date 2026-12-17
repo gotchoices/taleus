@@ -426,6 +426,65 @@ describe('SettlementNode e2e — order-independence (permuted ingest on fresh no
 			expect(signature).toBe(reference)
 		}
 	})
+
+	// PINNED, kept skipped on purpose (tickets/blocked/13.897-bug-tallynet-release-lock-equivocation-divergence).
+	// Companion to the convergence test above. That test proves the stored bytes and the read-time counted
+	// set converge in every order; THIS one pins the one thing that does NOT: the per-tally RELEASE DECISION.
+	//
+	// The release lock (first-writer-wins, ticket 13.862) is a SEPARATE mechanism from store+read: each
+	// intermediate ingest locks a tally's decision the first time a positive rank rung selects a non-pending
+	// value, and a later fact can never flip a locked decision. When A equivocates (two conflicting high-key
+	// pledges), A's high `abandon` counts ONLY while A's pledge still resolves — a transient that exists only
+	// in the 1/4 of orders where A's real pledge + A's abandon + B's abandon land before A's stray second
+	// pledge. In those orders the majority-abandon rung (count(abandon, participant) >= abandonNeed 2) fires
+	// transiently and LOCKS both tallies to 'none'; in the other orders A's abandon never counts (count stays
+	// 1 < 2) and both tallies stay pending. Measured over the 120 orders: 30 lock none/none, 90 stay
+	// pending/pending (never a value lock, never a mixed tally). So two honest nodes fed the same facts in
+	// different orders permanently disagree on the release decision — the split this ticket pins.
+	//
+	// Un-skip to reproduce: the `toBe(reference)` fails (the first order's signature differs from a later
+	// one's). Do NOT change the release lock to make it pass — the lock is developer-owned design
+	// (packages/tallynet/docs/design.md § settlement: "the catch-all over an undecided lift is provisional
+	// and never locks", and the first-writer-wins lock itself). The fix comparison lives in the blocked
+	// ticket; the measured end-state is that a subsequent payee void reconciles ALL 120 orders to
+	// none/none/void, so the divergence proven here is in the release-decision STATE and TIMING, not the
+	// eventual settled value.
+	it.skip('an equivocating ladder member SPLITS the per-tally release decision across orders (pinned)', async () => {
+		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: ladderCid, ruleSetValues: { abandonNeed: 2 } })
+		const tx = liftRef.transactionCode
+		const base: ProofFact[] = [
+			await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' }),
+			await signFact(ring3, liftRef, 'B', { kind: 'promise', key: 'routine' }),
+			await signFact(ring3, liftRef, 'C', { kind: 'promise', key: 'routine' }),
+			await pledgeOf(ring3, liftRef, 'B'),
+			await pledgeOf(ring3, liftRef, 'C'),
+		]
+		const permuted: ProofFact[] = [
+			await pledgeOf(ring3, liftRef, 'A'),
+			await signFact(ring3, liftRef, 'A', { kind: 'high-key', key: 'routine', highKey: bytesToBase64url(makeSigner().publicKey) }),
+			await signFact(ring3, liftRef, 'A', { kind: 'convene', key: 'high' }),
+			await signFact(ring3, liftRef, 'A', { kind: 'abandon', key: 'high' }),
+			await signFact(ring3, liftRef, 'B', { kind: 'abandon', key: 'high' }),
+		]
+		let reference: string | undefined
+		for (const order of permutations(permuted)) {
+			const fresh = buildNet(ring3, liftRef, ['B'], { B: { driver: silentDriver } })
+			const b = fresh.nodes.get('B')!
+			for (const pf of [...base, ...order]) {
+				await b.node.ingest({ liftRef, facts: [pf] })
+			}
+			// Nothing is dropped and the counted set converges (asserted by the test above) — only the
+			// release decision diverges, which is what this signature isolates.
+			const release = JSON.stringify({
+				n0: (await b.store.getReleaseDecision(tx, 'n0')) ?? 'pending',
+				n1: (await b.store.getReleaseDecision(tx, 'n1')) ?? 'pending',
+			})
+			if (reference === undefined) {
+				reference = release
+			}
+			expect(release).toBe(reference) // FAILS: 30/120 orders lock none/none, 90/120 stay pending/pending
+		}
+	})
 })
 
 /* ── the circular lift: A ──n0──▶ B ──n1──▶ C ──n2──▶ A (payer = payee = origin A) ────────── */
