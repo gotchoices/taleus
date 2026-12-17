@@ -4,10 +4,11 @@
  * returning on void) is kept, so a scenario can check the guide § 3 promise: a `release` always
  * balances an earlier `promise` for the same tally, originator included.
  *
- * Which links a settlement-path `release` carries is not documented — every link of the member, or
- * only the released tally's (question log items 7 and 17). So the balance check is per nonce: a
- * violation is a released link nonce the same member never held in that lift. Per-nonce release counts
- * are kept too, so a scenario can assert exactly-once once that question is settled.
+ * The node holds once per member with every one of its links and releases per tally, each `release`
+ * narrowed to that tally's one link (`SettlementNode.evaluateReleases`; guide § 3 says "per-tally" but
+ * not which links ride, and `TrxParticipantResource`'s TSDoc still says once per transaction — question
+ * log items 7 and 17). So the balance check is per nonce: a violation is a released link nonce the same
+ * member never held in that lift; per-nonce release counts let a scenario assert exactly-once.
  */
 import type { ResourceContext, TrxParticipantResource } from 'tallynet'
 

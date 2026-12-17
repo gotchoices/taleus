@@ -35,12 +35,23 @@ export interface TransportPorts {
 	readonly fetchFacts: FetchFactsFunc
 }
 
+/** A push that found no single holder of its recipient key when it landed — the message is lost. */
+export interface LostDelivery {
+	readonly transactionCode: string
+	readonly memberKey: string
+	/** The host the push was sent toward. */
+	readonly toNodeId: string
+	readonly at: number
+}
+
 export interface InProcessTransportOptions {
 	/** One-way latency for a pair of hosts with no `setLatency` entry. Default 0. */
 	readonly defaultLatencyMs?: number
 }
 
 export class InProcessTransport {
+	/** Every push lost in flight (its recipient unregistered or handed over before it landed). */
+	readonly lost: LostDelivery[] = []
 	private readonly hosts = new Map<string, InboundHost>()
 	private readonly latencies = new Map<string, number>()
 	private readonly defaultLatencyMs: number
@@ -79,12 +90,24 @@ export class InProcessTransport {
 	 * Resolves once the delivery is scheduled — never after the recipient's `ingest`. Awaiting the
 	 * recipient would nest one host's ingest inside another's, and with per-code serialization at both
 	 * ends two hosts pushing to each other would wait on each other forever.
+	 *
+	 * The recipient is resolved again when the delivery lands: a host unregistered in flight (a crash)
+	 * must not have its discarded node ingest — that would re-arm the timers `dispose` cancelled — and a
+	 * host registered in its place (a restart, a takeover) receives it instead.
 	 */
 	private async push(sender: OutboundHost, delivery: FactDelivery, to: Address): Promise<void> {
 		const recipient = this.recipientFor(to)
 		const bytes = encodeDelivery(delivery)
 		const from = await sender.selfIn(delivery.liftRef)
-		this.clock.setTimer(() => recipient.receive(decodeDelivery(bytes), from), this.latencyMs(sender.nodeId, recipient.nodeId))
+		this.clock.setTimer(() => this.land(bytes, to, recipient.nodeId, from), this.latencyMs(sender.nodeId, recipient.nodeId))
+	}
+
+	private land(bytes: Uint8Array, to: Address, toNodeId: string, from: Address | undefined): Promise<void> | undefined {
+		const delivery = decodeDelivery(bytes)
+		const holders = this.holdersOf(to.key)
+		if (holders.length === 1) return holders[0].receive(delivery, from)
+		this.lost.push({ transactionCode: delivery.liftRef.transactionCode, memberKey: to.key, toNodeId, at: this.clock.now() })
+		return undefined
 	}
 
 	/**
@@ -93,8 +116,10 @@ export class InProcessTransport {
 	 * `node.pullFacts` directly) must advance the clock or the pull never returns.
 	 */
 	private async pull(requester: OutboundHost, transactionCode: string, from: Address): Promise<FactDelivery | undefined> {
+		const target = this.recipientFor(from)
+		await this.delay(this.latencyMs(requester.nodeId, target.nodeId))
+		// Resolved again on arrival, as a push is: a responder gone in flight fails the pull.
 		const responder = this.recipientFor(from)
-		await this.delay(this.latencyMs(requester.nodeId, responder.nodeId))
 		const served = await responder.serve(transactionCode)
 		const bytes = served === undefined ? undefined : encodeDelivery(served)
 		await this.delay(this.latencyMs(responder.nodeId, requester.nodeId))
@@ -103,12 +128,16 @@ export class InProcessTransport {
 
 	/** The one registered host holding `address.key`. Rejecting makes the node log and trace the failure. */
 	private recipientFor(address: Address): InboundHost {
-		const holders = [...this.hosts.values()].filter((host) => host.holds(address.key))
+		const holders = this.holdersOf(address.key)
 		if (holders.length === 0) throw new Error(`no registered host holds member key ${address.key}`)
 		if (holders.length > 1) {
 			throw new Error(`member key ${address.key} is held by ${holders.length} hosts (${holders.map((host) => host.nodeId).join(', ')})`)
 		}
 		return holders[0]
+	}
+
+	private holdersOf(memberKey: string): InboundHost[] {
+		return [...this.hosts.values()].filter((host) => host.holds(memberKey))
 	}
 
 	private latencyMs(fromNodeId: string, toNodeId: string): number {

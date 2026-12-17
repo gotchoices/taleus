@@ -79,6 +79,10 @@ export interface MemberHost {
 /**
  * Build, start up and register one member host. `node.start` stays unqueued (call `host.node.start`):
  * the lift's code is minted inside it, and no peer can deliver for a code it has not yet been sent.
+ * NOTE: `start` ends in an unqueued `ingest` + `advance`; a reply to its first push could land while that
+ * advance still runs. Safe over `MemorySettlementStore` on the `VirtualClock` (all microtasks, so `start`
+ * finishes before the next timer fires); if this host ever takes a store that crosses a real macrotask,
+ * route `start`'s tail through the queue (needs the code before `start` returns).
  */
 export async function wireMemberHost(options: MemberHostOptions): Promise<MemberHost> {
 	const { nodeId, recorder, transport } = options

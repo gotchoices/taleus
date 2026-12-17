@@ -25,8 +25,10 @@ export class PerCodeQueue {
 	}
 
 	/**
-	 * The most tasks ever in flight at once for any one code. The scenarios assert it never exceeds 1 —
-	 * the seam check that this queue really serializes.
+	 * The most tasks ever in flight at once for any one code. The scenarios assert it never exceeds 1.
+	 * NOTE: it counts only work run through this queue, so it checks the queue itself, not the node's
+	 * own re-entry (see above); if the scenarios need the node-wide claim, count overlapping ingests at
+	 * the store instead.
 	 */
 	get maxInFlight(): number {
 		return this.peak
