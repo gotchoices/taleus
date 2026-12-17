@@ -808,10 +808,10 @@ Found during the 2026-11-29 regeneration and phone tests, roughly in order.
   § Typing an amount), integers only, a fraction at or past the divisor refused where typed. Every
   amount field uses it; amounts pass between screens as whole units; a conversion's rate is drawn
   as an amount. 6 h 07 min on a tally in hours is 367 minutes, where `6.07` made it 364.
-- [ ] **A just-claimed node shows as a phone** until its own signed record reaches the phone (Sereus
-  reports `alwaysOn: null` until then; by three hours later it read "Stays on"). Taleus treats
-  `null` as a phone: show "not known yet" instead, and offer to name the node after the claim
-  (Sereus never records a node's name).
+- [x] **A just-claimed node reads as a node** (2026-12-17). Sereus reports `alwaysOn: null` until a
+  node publishes its own record (hours later for the S7's sereus.net node); the model now calls a
+  node this device claimed a node meanwhile, and any other undescribed machine `unknown`, never a
+  phone. A node joins unnamed (Sereus records none), so Cadre asks for a name at once.
 - [ ] **Old strands cannot open while their partner is away**: filed as
   [gotchoices/sereus#96](https://github.com/gotchoices/sereus/issues/96) (2026-12-17). The S7's three
   "Cliff" tallies, founded on 1.x, fail every launch applying the `Strand` schema (a catalog write the
