@@ -1,0 +1,140 @@
+/**
+ * The reference host's in-process wire: the `updateFacts` / `fetchFacts` ports (integration guide § 3)
+ * for every member host of a scenario, delivering through the shared clock with per-link latency.
+ *
+ * Every delivery is canonical DAG-CBOR on the wire (§ 9): encoded when sent, decoded when it lands, so
+ * no object reference crosses hosts and a shape that would not survive a real wire fails here.
+ *
+ * Addressing: a fact delivery names its recipient by per-lift member key (`to.key`), so the transport
+ * asks each registered host whether its vault holds that key (question log item 18 — on a real network
+ * the host dials a link partner over the shared tally and anyone else via `physical`).
+ */
+import { decode } from '@ipld/dag-cbor'
+import { canonicalEncode, type Address, type Clock, type DigestValue, type FactDelivery, type FetchFactsFunc, type LiftRef, type UpdateFactsFunc } from 'tallynet'
+
+/** A host as the wire sees it from the receiving side. */
+export interface InboundHost {
+	readonly nodeId: string
+	/** Whether this host's vault holds the per-lift member key `memberKey`. */
+	holds(memberKey: string): boolean
+	/** Hand a landed delivery to the host's node. Must not reject: the host logs its own ingest failures. */
+	receive(delivery: FactDelivery, from: Address | undefined): Promise<void>
+	/** The pull responder: the host node's current delivery for a lift (`SettlementNode.serveFacts`). */
+	serve(transactionCode: string): Promise<FactDelivery | undefined>
+}
+
+/** A host as the wire sees it from the sending side. */
+export interface OutboundHost {
+	readonly nodeId: string
+	/** The sender's `selfIn` port: its member in the lift, sent as the delivery's `from`. */
+	selfIn(liftRef: LiftRef): Promise<Address | undefined>
+}
+
+export interface TransportPorts {
+	readonly updateFacts: UpdateFactsFunc
+	readonly fetchFacts: FetchFactsFunc
+}
+
+export interface InProcessTransportOptions {
+	/** One-way latency for a pair of hosts with no `setLatency` entry. Default 0. */
+	readonly defaultLatencyMs?: number
+}
+
+export class InProcessTransport {
+	private readonly hosts = new Map<string, InboundHost>()
+	private readonly latencies = new Map<string, number>()
+	private readonly defaultLatencyMs: number
+
+	constructor(
+		private readonly clock: Clock,
+		options: InProcessTransportOptions = {},
+	) {
+		this.defaultLatencyMs = options.defaultLatencyMs ?? 0
+	}
+
+	/** Start accepting deliveries for `host`. Re-registering a `nodeId` replaces it (a restarted node). */
+	register(host: InboundHost): void {
+		this.hosts.set(host.nodeId, host)
+	}
+
+	/** Stop delivering to `nodeId` — a crashed or handed-over device. */
+	unregister(nodeId: string): void {
+		this.hosts.delete(nodeId)
+	}
+
+	/** One-way latency from host `fromNodeId` to host `toNodeId`; call twice for a symmetric link. */
+	setLatency(fromNodeId: string, toNodeId: string, ms: number): void {
+		this.latencies.set(linkKey(fromNodeId, toNodeId), ms)
+	}
+
+	/** The transport ports for `sender`'s node config. Outbound works before the sender registers. */
+	portsFor(sender: OutboundHost): TransportPorts {
+		return {
+			updateFacts: (delivery, to) => this.push(sender, delivery, to),
+			fetchFacts: (transactionCode, from) => this.pull(sender, transactionCode, from),
+		}
+	}
+
+	/**
+	 * Resolves once the delivery is scheduled — never after the recipient's `ingest`. Awaiting the
+	 * recipient would nest one host's ingest inside another's, and with per-code serialization at both
+	 * ends two hosts pushing to each other would wait on each other forever.
+	 */
+	private async push(sender: OutboundHost, delivery: FactDelivery, to: Address): Promise<void> {
+		const recipient = this.recipientFor(to)
+		const bytes = encodeDelivery(delivery)
+		const from = await sender.selfIn(delivery.liftRef)
+		this.clock.setTimer(() => recipient.receive(decodeDelivery(bytes), from), this.latencyMs(sender.nodeId, recipient.nodeId))
+	}
+
+	/**
+	 * A request/response round trip: one latency out, the responder's `serveFacts`, one latency back.
+	 * NOTE: this awaits virtual timers, so a caller outside the clock's fire loop (a test calling
+	 * `node.pullFacts` directly) must advance the clock or the pull never returns.
+	 */
+	private async pull(requester: OutboundHost, transactionCode: string, from: Address): Promise<FactDelivery | undefined> {
+		const responder = this.recipientFor(from)
+		await this.delay(this.latencyMs(requester.nodeId, responder.nodeId))
+		const served = await responder.serve(transactionCode)
+		const bytes = served === undefined ? undefined : encodeDelivery(served)
+		await this.delay(this.latencyMs(responder.nodeId, requester.nodeId))
+		return bytes === undefined ? undefined : decodeDelivery(bytes)
+	}
+
+	/** The one registered host holding `address.key`. Rejecting makes the node log and trace the failure. */
+	private recipientFor(address: Address): InboundHost {
+		const holders = [...this.hosts.values()].filter((host) => host.holds(address.key))
+		if (holders.length === 0) throw new Error(`no registered host holds member key ${address.key}`)
+		if (holders.length > 1) {
+			throw new Error(`member key ${address.key} is held by ${holders.length} hosts (${holders.map((host) => host.nodeId).join(', ')})`)
+		}
+		return holders[0]
+	}
+
+	private latencyMs(fromNodeId: string, toNodeId: string): number {
+		return this.latencies.get(linkKey(fromNodeId, toNodeId)) ?? this.defaultLatencyMs
+	}
+
+	private delay(ms: number): Promise<void> {
+		return new Promise((resolve) => {
+			this.clock.setTimer(resolve, ms)
+		})
+	}
+}
+
+/**
+ * `FactDelivery` is a plain DAG-CBOR shape but its interfaces are not assignable to `DigestValue`'s
+ * index signature, so the cast is unavoidable; `canonicalEncode` still throws on a non-encodable value.
+ */
+function encodeDelivery(delivery: FactDelivery): Uint8Array {
+	return canonicalEncode(delivery as unknown as DigestValue)
+}
+
+/** TallyNet ships no decoder (question log item 12); its own DAG-CBOR dependency decodes. */
+function decodeDelivery(bytes: Uint8Array): FactDelivery {
+	return decode<FactDelivery>(bytes)
+}
+
+function linkKey(fromNodeId: string, toNodeId: string): string {
+	return `${fromNodeId}\u0000${toNodeId}`
+}
