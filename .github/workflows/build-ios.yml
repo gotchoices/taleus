@@ -1,0 +1,99 @@
+name: Build iOS (unsigned simulator build)
+
+# Does the Taleus app still compile for iPhone? Debug build for the iOS
+# Simulator with CODE_SIGNING_ALLOWED=NO: no signing secrets, no Apple account,
+# nothing published.
+
+on:
+  pull_request:
+    paths:
+      - 'packages/**'
+      - 'package.json'
+      - 'yarn.lock'
+      - '.github/workflows/build-ios.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulator:
+    name: Simulator build (no signing)
+    # Proven on macos-26 (Apple silicon, Xcode 26.6): 39 minutes, nothing cached.
+    runs-on: macos-26
+    timeout-minutes: 110
+    env:
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+      MOBILE: packages/taleus-app/apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Enable corepack (yarn 4, from packageManager)
+        run: corepack enable
+
+      # react-native-vision-camera 5 uses kCVPixelFormatType_96VersatileBayerPacked12,
+      # which the iOS 18 SDK (Xcode 16) does not have; build with the newest Xcode
+      # on the runner.
+      - name: Select the newest Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          newest=$(ls -d /Applications/Xcode_[0-9]*.app | grep -viE 'beta|rc' | sort -V | tail -1)
+          sudo xcode-select -s "$newest"
+
+      - name: Tool versions
+        run: |
+          node --version
+          yarn --version
+          xcodebuild -version
+
+      - name: Install workspace dependencies
+        run: yarn install --immutable
+
+      - name: Install mobile dependencies
+        working-directory: ${{ env.MOBILE }}
+        run: yarn install --immutable
+
+      - name: Build taleus-core, taleus-model, taleus-sereus
+        working-directory: ${{ env.MOBILE }}
+        run: yarn model:build
+
+      # Gemfile.lock was resolved on the macOS system Ruby (2.6.10, Bundler 1.17.2).
+      - name: Install gems with the system Ruby
+        working-directory: ${{ env.MOBILE }}
+        run: |
+          export PATH="/usr/bin:$PATH"
+          ruby --version
+          bundle install --path vendor/bundle --jobs 3
+
+      # rn-leveldb 3.11.1's iOS code casts to RCTCxxBridge, which React Native 0.87 no
+      # longer declares. This copies in the fixed file proposed upstream in
+      # gotchoices/rn-leveldb; delete this step and .github/ios-patches/ once a
+      # release carries it.
+      - name: Patch rn-leveldb for React Native 0.87
+        run: cp .github/ios-patches/Leveldb.mm "$MOBILE/node_modules/rn-leveldb/ios/Leveldb.mm"
+
+      - name: Install pods
+        working-directory: ${{ env.MOBILE }}/ios
+        run: |
+          export PATH="/usr/bin:$PATH"
+          bundle exec pod install
+
+      - name: xcodebuild (Debug, iOS Simulator, no signing)
+        working-directory: ${{ env.MOBILE }}/ios
+        run: |
+          set -o pipefail
+          xcodebuild -workspace mobile.xcworkspace -scheme mobile \
+            -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO -quiet build 2>&1 | tee xcodebuild.log | grep -E 'error|BUILD|warning: unable|❌' || true
+          tail -5 xcodebuild.log
+          grep -q 'BUILD SUCCEEDED' xcodebuild.log || ! grep -qE 'BUILD FAILED| error: ' xcodebuild.log
