@@ -4,7 +4,9 @@
  * for route-search queries, both on the same per-hop latency.
  *
  * A member can crash and restart (guide § 3 *Start-up and shutdown*): the restarted device is a fresh
- * host — node, per-code queue, discovery node — over the {@link DurableState} the crashed one left.
+ * host — node, per-code queue, discovery node — over the {@link DurableState} the crashed one left. A
+ * person's device can also hand over to a second device (guide § 3 *Per-lift identity*): the first lets
+ * go of its seats in the per-lift lock, the second acquires them and finishes over the same state.
  */
 import type { OriginatorOptions, ParticipantOptions } from 'tallynet'
 import { SeededRandom, VirtualClock } from 'tallynet/testing'
@@ -18,13 +20,17 @@ import {
 	type ReferencePayload,
 	type ReferenceTerms,
 } from './member-host.js'
+import { LiftLocks, type Seat } from './lift-lock.js'
 import { HostRecorder } from './recorder.js'
 import { driverRuleSets, type DriverRuleSetOptions } from './rule-sets.js'
 import { TallyGraph, type TallySpec } from './tally-graph.js'
 import { InProcessTransport } from './transport.js'
 
 /** One person's device: settlement and discovery under one vault. */
-export interface ReferenceMember extends MemberHost, DiscoveryHost {}
+export interface ReferenceMember extends MemberHost, DiscoveryHost {
+	/** Whose device: the name in `nodes`, which keys the tally graph and driver options; `nodeId` names the device. */
+	readonly person: string
+}
 
 export interface ReferenceNetworkOptions {
 	readonly nodes: readonly string[]
@@ -34,7 +40,7 @@ export interface ReferenceNetworkOptions {
 	/** One-way latency of every hop, facts and queries alike. Default 10 ms. */
 	readonly latencyMs?: number
 	readonly discovery?: Partial<OriginatorOptions & ParticipantOptions>
-	/** Driver options per node id, e.g. a payee that waits instead of voting; default driver options otherwise. */
+	/** Driver options per person, e.g. a payee that waits instead of voting; default driver options otherwise. */
 	readonly driverOptions?: Readonly<Record<string, DriverRuleSetOptions<ReferenceTerms, ReferencePayload>>>
 }
 
@@ -43,6 +49,8 @@ export interface ReferenceNetwork {
 	readonly recorder: HostRecorder
 	readonly transport: InProcessTransport
 	readonly graph: TallyGraph
+	/** The per-lift lock every device acts under; its stand-in is registered on the transport. */
+	readonly locks: LiftLocks
 	/** One-way latency of every hop. */
 	readonly latencyMs: number
 	/** Each node's current host; a crashed node keeps its dead host here until it restarts. */
@@ -63,6 +71,19 @@ export interface ReferenceNetwork {
 	crash(nodeId: string): void
 	/** Bring `nodeId`'s device back: a fresh host over its durable state, resumed before it rejoins the wires. */
 	restart(nodeId: string): Promise<ReferenceMember>
+	/**
+	 * Device `nodeId` lets go of every seat it holds, as a person moving to another device: its node is
+	 * disposed, it drops off both wires and is marked down, and the lock parks every push for those
+	 * seats until {@link takeOver}. Returns the seats. The same in-flight NOTEs as {@link crash} apply.
+	 * NOTE: per device, not per lift — `dispose` and `resume` are node-wide (question 76).
+	 */
+	handOver(nodeId: string): Seat[]
+	/**
+	 * The person's device `deviceId` takes over every seat `nodeId` handed over: a fresh host over the
+	 * same durable state acquires them, resumes, rejoins the wires, ingests what was parked, and
+	 * replaces `nodeId` in {@link members}.
+	 */
+	takeOver(nodeId: string, deviceId: string): Promise<ReferenceMember>
 	isDown(nodeId: string): boolean
 }
 
@@ -81,6 +102,17 @@ interface NetworkWiring {
 	readonly transport: InProcessTransport
 	readonly graph: TallyGraph
 	readonly wire: DiscoveryWire
+	readonly locks: LiftLocks
+}
+
+/** One incarnation of one person's device. */
+interface DeviceWiring {
+	/** The person's position in `nodes`. */
+	readonly index: number
+	readonly deviceId: string
+	readonly incarnation: number
+	readonly durable: DurableState
+	readonly takeOver?: readonly Seat[]
 }
 
 export async function buildReferenceNetwork(options: ReferenceNetworkOptions): Promise<ReferenceNetwork> {
@@ -89,39 +121,91 @@ export async function buildReferenceNetwork(options: ReferenceNetworkOptions): P
 	const recorder = new HostRecorder(clock)
 	const transport = new InProcessTransport(clock, { defaultLatencyMs: latencyMs })
 	const graph = new TallyGraph(options.tallies)
-	const wiring: NetworkWiring = { options, clock, recorder, transport, graph, wire: new DiscoveryWire(clock, graph, latencyMs) }
+	const locks = new LiftLocks(clock)
+	transport.register(locks.standIn)
+	const wire = new DiscoveryWire(clock, graph, latencyMs)
+	const wiring: NetworkWiring = { options, clock, recorder, transport, graph, wire, locks }
 	const members: ReferenceMember[] = []
-	for (const index of options.nodes.keys()) {
+	for (const [index, deviceId] of options.nodes.entries()) {
 		const keys = seedStreams(options, index, 0)
-		members.push(await wireMember(wiring, index, freshDurableState(keys(0), keys(3)), 0))
+		members.push(await wireMember(wiring, { index, deviceId, incarnation: 0, durable: freshDurableState(keys(0), keys(3)) }))
 	}
-	const down = new Set<string>()
-	const incarnations = new Map<string, number>()
-	return {
-		clock,
-		recorder,
-		transport,
-		graph,
-		latencyMs,
-		members,
-		member: (nodeId) => memberNamed(members, nodeId),
-		crash: (nodeId) => {
-			if (down.has(nodeId)) throw new Error(`host ${nodeId} is already down`)
-			memberNamed(members, nodeId).node.dispose()
-			transport.unregister(nodeId)
-			wiring.wire.unregister(nodeId)
-			down.add(nodeId)
-		},
-		restart: async (nodeId) => {
-			if (!down.has(nodeId)) throw new Error(`host ${nodeId} is not down`)
-			const index = members.indexOf(memberNamed(members, nodeId))
-			const incarnation = (incarnations.get(nodeId) ?? 0) + 1
-			incarnations.set(nodeId, incarnation)
-			members[index] = await wireMember(wiring, index, durableOf(members[index]), incarnation)
-			down.delete(nodeId)
-			return members[index]
-		},
-		isDown: (nodeId) => down.has(nodeId),
+	return new Devices(wiring, members, latencyMs)
+}
+
+/** The network's devices and their lifecycle: crash, restart, hand-over, takeover. */
+class Devices implements ReferenceNetwork {
+	readonly clock: VirtualClock
+	readonly recorder: HostRecorder
+	readonly transport: InProcessTransport
+	readonly graph: TallyGraph
+	readonly locks: LiftLocks
+	private readonly down = new Set<string>()
+	private readonly handedOver = new Map<string, Seat[]>()
+	/** Per person index, the latest incarnation wired. */
+	private readonly incarnations = new Map<number, number>()
+
+	constructor(
+		private readonly wiring: NetworkWiring,
+		readonly members: ReferenceMember[],
+		readonly latencyMs: number,
+	) {
+		;({ clock: this.clock, recorder: this.recorder, transport: this.transport, graph: this.graph, locks: this.locks } = wiring)
+	}
+
+	member(nodeId: string): ReferenceMember {
+		return memberNamed(this.members, nodeId)
+	}
+
+	crash(nodeId: string): void {
+		this.takeOffline(nodeId)
+	}
+
+	async restart(nodeId: string): Promise<ReferenceMember> {
+		if (!this.down.has(nodeId)) throw new Error(`host ${nodeId} is not down`)
+		if (this.handedOver.has(nodeId)) throw new Error(`host ${nodeId} handed over; take it over instead`)
+		this.down.delete(nodeId)
+		return this.rewire(nodeId, nodeId)
+	}
+
+	handOver(nodeId: string): Seat[] {
+		this.takeOffline(nodeId)
+		const seats = this.locks.heldBy(nodeId)
+		for (const seat of seats) this.locks.release(seat, nodeId)
+		this.handedOver.set(nodeId, seats)
+		return seats
+	}
+
+	async takeOver(nodeId: string, deviceId: string): Promise<ReferenceMember> {
+		const seats = this.handedOver.get(nodeId)
+		if (!seats) throw new Error(`host ${nodeId} has not handed over`)
+		if (this.members.some((member) => member.nodeId === deviceId)) throw new Error(`device ${deviceId} is already on the network`)
+		this.handedOver.delete(nodeId)
+		this.down.delete(nodeId)
+		return this.rewire(nodeId, deviceId, seats)
+	}
+
+	isDown(nodeId: string): boolean {
+		return this.down.has(nodeId)
+	}
+
+	private takeOffline(nodeId: string): void {
+		if (this.down.has(nodeId)) throw new Error(`host ${nodeId} is already down`)
+		const member = this.member(nodeId)
+		member.node.dispose()
+		this.transport.unregister(nodeId)
+		this.wiring.wire.unregister(member.person)
+		this.down.add(nodeId)
+	}
+
+	/** A fresh incarnation of `nodeId`'s person, as device `deviceId`, over the same durable state. */
+	private async rewire(nodeId: string, deviceId: string, takeOver?: readonly Seat[]): Promise<ReferenceMember> {
+		const index = this.members.indexOf(this.member(nodeId))
+		const incarnation = (this.incarnations.get(index) ?? 0) + 1
+		this.incarnations.set(index, incarnation)
+		const durable = durableOf(this.members[index])
+		this.members[index] = await wireMember(this.wiring, { index, deviceId, incarnation, durable, takeOver })
+		return this.members[index]
 	}
 }
 
@@ -135,11 +219,12 @@ function seedStreams(options: ReferenceNetworkOptions, index: number, incarnatio
 	return (offset) => new SeededRandom(base + offset)
 }
 
-/** Wire one incarnation of node `index`'s device over `durable`: settlement host first (it resumes), then discovery. */
-async function wireMember(wiring: NetworkWiring, index: number, durable: DurableState, incarnation: number): Promise<ReferenceMember> {
-	const { options, clock, recorder, transport, graph, wire } = wiring
-	const nodeId = options.nodes[index]
-	const stream = seedStreams(options, index, incarnation)
+/** Wire one incarnation of a person's device over its durable state: settlement host first (it resumes), then discovery. */
+async function wireMember(wiring: NetworkWiring, device: DeviceWiring): Promise<ReferenceMember> {
+	const { options, clock, recorder, transport, graph, wire, locks } = wiring
+	const { deviceId: nodeId, durable, takeOver } = device
+	const person = options.nodes[device.index]
+	const stream = seedStreams(options, device.index, device.incarnation)
 	const host = await wireMemberHost({
 		nodeId,
 		clock,
@@ -147,10 +232,13 @@ async function wireMember(wiring: NetworkWiring, index: number, durable: Durable
 		transactionRandom: stream(1),
 		recorder,
 		transport,
-		ruleSets: driverRuleSets(options.driverOptions?.[nodeId]),
+		locks,
+		takeOver,
+		ruleSets: driverRuleSets(options.driverOptions?.[person]),
 	})
 	const discovery = wireDiscovery({
 		host,
+		person,
 		graph,
 		wire,
 		clock,
@@ -159,7 +247,7 @@ async function wireMember(wiring: NetworkWiring, index: number, durable: Durable
 		log: recorder.logFor(nodeId),
 		options: options.discovery,
 	})
-	return { ...host, ...discovery }
+	return { ...host, ...discovery, person }
 }
 
 function durableOf({ store, vault, keyring, hold }: DurableState): DurableState {

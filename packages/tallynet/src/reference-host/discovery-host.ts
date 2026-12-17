@@ -18,6 +18,7 @@ import {
 	type Logger,
 	type OriginatorOptions,
 	type ParticipantOptions,
+	type PrivateLink,
 	type RandomSource,
 	type TraceSink,
 	type UniQuery,
@@ -35,6 +36,8 @@ export interface DiscoveryHost {
 
 export interface DiscoveryHostOptions {
 	readonly host: MemberHost
+	/** Whose device: the tally graph and the discovery wire know people, not devices. */
+	readonly person: string
 	readonly graph: TallyGraph
 	readonly wire: DiscoveryWire
 	readonly clock: Clock
@@ -46,9 +49,9 @@ export interface DiscoveryHostOptions {
 }
 
 export function wireDiscovery(options: DiscoveryHostOptions): DiscoveryHost {
-	const { host, graph, wire } = options
+	const { host, person, graph, wire } = options
 	const findAddress: FindAddressFunc<ReferenceTerms, ReferencePayload> = (query, inLinkId) =>
-		Promise.resolve(findResultFor(host, graph, query, inLinkId))
+		Promise.resolve(findResultFor(host, graph.outLinks(person), query, inLinkId))
 	const discovery = new DiscoveryNode<ReferenceTerms, ReferencePayload>({
 		nodeId: host.nodeId,
 		store: new MemoryParticipantStore<ReferenceTerms, ReferencePayload>(),
@@ -57,11 +60,11 @@ export function wireDiscovery(options: DiscoveryHostOptions): DiscoveryHost {
 		hasher: nobleHasher,
 		findAddress,
 		hooks: acceptingHooks(host, options.log),
-		queryPeer: wire.portFor(host.nodeId),
+		queryPeer: wire.portFor(person),
 		options: options.options,
 		trace: options.trace,
 	})
-	wire.register(host.nodeId, discovery)
+	wire.register(person, discovery)
 	return { discovery }
 }
 
@@ -72,7 +75,7 @@ export function wireDiscovery(options: DiscoveryHostOptions): DiscoveryHost {
  */
 function findResultFor(
 	host: MemberHost,
-	graph: TallyGraph,
+	outLinks: readonly PrivateLink<ReferenceTerms>[],
 	query: UniQuery<ReferenceTerms>,
 	inLinkId: string | undefined,
 ): FindResult<ReferenceTerms, ReferencePayload> {
@@ -81,7 +84,7 @@ function findResultFor(
 	return {
 		self: { member: { address: { key }, types: isTarget ? [MemberTypes.participant, MemberTypes.voter] : [MemberTypes.participant] } },
 		selfIsMatch: isTarget,
-		candidates: graph.outLinks(host.nodeId).filter((link) => link.id !== inLinkId),
+		candidates: outLinks.filter((link) => link.id !== inLinkId),
 	}
 }
 

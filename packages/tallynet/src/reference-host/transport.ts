@@ -6,8 +6,9 @@
  * no object reference crosses hosts and a shape that would not survive a real wire fails here.
  *
  * Addressing: a fact delivery names its recipient by per-lift member key (`to.key`), so the transport
- * asks each registered host whether its vault holds that key (question log item 18 — on a real network
- * the host dials a link partner over the shared tally and anyone else via `physical`).
+ * asks each registered host whether it holds that key in that lift (question log item 18 — on a real
+ * network the host dials a link partner over the shared tally and anyone else via `physical`). A seat
+ * between two of a person's devices is held by the lock's stand-in (`lift-lock.ts`), so it is not lost.
  */
 import { decode } from '@ipld/dag-cbor'
 import { canonicalEncode, type Address, type Clock, type DigestValue, type FactDelivery, type FetchFactsFunc, type LiftRef, type UpdateFactsFunc } from 'tallynet'
@@ -15,10 +16,16 @@ import { canonicalEncode, type Address, type Clock, type DigestValue, type FactD
 /** A host as the wire sees it from the receiving side. */
 export interface InboundHost {
 	readonly nodeId: string
-	/** Whether this host's vault holds the per-lift member key `memberKey`. */
-	holds(memberKey: string): boolean
-	/** Hand a landed delivery to the host's node. Must not reject: the host logs its own ingest failures. */
-	receive(delivery: FactDelivery, from: Address | undefined): Promise<void>
+	/**
+	 * Whether this host receives for member key `memberKey` in lift `transactionCode`: its vault holds the
+	 * key and, on a person's second device, the per-lift lock lets it act in that seat (`lift-lock.ts`).
+	 */
+	holds(memberKey: string, transactionCode: string): boolean
+	/**
+	 * Hand a landed delivery, addressed to member `to`, to the host's node. Must not reject: the host logs
+	 * its own ingest failures.
+	 */
+	receive(delivery: FactDelivery, from: Address | undefined, to: Address): Promise<void>
 	/** The pull responder: the host node's current delivery for a lift (`SettlementNode.serveFacts`). */
 	serve(transactionCode: string): Promise<FactDelivery | undefined>
 }
@@ -50,7 +57,7 @@ export interface InProcessTransportOptions {
 }
 
 export class InProcessTransport {
-	/** Every push lost in flight (its recipient unregistered or handed over before it landed). */
+	/** Every push lost in flight: nothing held its recipient key when it landed (a crashed device's, say). */
 	readonly lost: LostDelivery[] = []
 	private readonly hosts = new Map<string, InboundHost>()
 	private readonly latencies = new Map<string, number>()
@@ -96,7 +103,7 @@ export class InProcessTransport {
 	 * host registered in its place (a restart, a takeover) receives it instead.
 	 */
 	private async push(sender: OutboundHost, delivery: FactDelivery, to: Address): Promise<void> {
-		const recipient = this.recipientFor(to)
+		const recipient = this.recipientFor(to, delivery.liftRef.transactionCode)
 		const bytes = encodeDelivery(delivery)
 		const from = await sender.selfIn(delivery.liftRef)
 		this.clock.setTimer(() => this.land(bytes, to, recipient.nodeId, from), this.latencyMs(sender.nodeId, recipient.nodeId))
@@ -104,8 +111,8 @@ export class InProcessTransport {
 
 	private land(bytes: Uint8Array, to: Address, toNodeId: string, from: Address | undefined): Promise<void> | undefined {
 		const delivery = decodeDelivery(bytes)
-		const holders = this.holdersOf(to.key)
-		if (holders.length === 1) return holders[0].receive(delivery, from)
+		const holders = this.holdersOf(to.key, delivery.liftRef.transactionCode)
+		if (holders.length === 1) return holders[0].receive(delivery, from, to)
 		this.lost.push({ transactionCode: delivery.liftRef.transactionCode, memberKey: to.key, toNodeId, at: this.clock.now() })
 		return undefined
 	}
@@ -116,19 +123,19 @@ export class InProcessTransport {
 	 * `node.pullFacts` directly) must advance the clock or the pull never returns.
 	 */
 	private async pull(requester: OutboundHost, transactionCode: string, from: Address): Promise<FactDelivery | undefined> {
-		const target = this.recipientFor(from)
+		const target = this.recipientFor(from, transactionCode)
 		await this.delay(this.latencyMs(requester.nodeId, target.nodeId))
 		// Resolved again on arrival, as a push is: a responder gone in flight fails the pull.
-		const responder = this.recipientFor(from)
+		const responder = this.recipientFor(from, transactionCode)
 		const served = await responder.serve(transactionCode)
 		const bytes = served === undefined ? undefined : encodeDelivery(served)
 		await this.delay(this.latencyMs(responder.nodeId, requester.nodeId))
 		return bytes === undefined ? undefined : decodeDelivery(bytes)
 	}
 
-	/** The one registered host holding `address.key`. Rejecting makes the node log and trace the failure. */
-	private recipientFor(address: Address): InboundHost {
-		const holders = this.holdersOf(address.key)
+	/** The one registered host holding `address.key` in the lift. Rejecting makes the node log and trace the failure. */
+	private recipientFor(address: Address, transactionCode: string): InboundHost {
+		const holders = this.holdersOf(address.key, transactionCode)
 		if (holders.length === 0) throw new Error(`no registered host holds member key ${address.key}`)
 		if (holders.length > 1) {
 			throw new Error(`member key ${address.key} is held by ${holders.length} hosts (${holders.map((host) => host.nodeId).join(', ')})`)
@@ -136,8 +143,8 @@ export class InProcessTransport {
 		return holders[0]
 	}
 
-	private holdersOf(memberKey: string): InboundHost[] {
-		return [...this.hosts.values()].filter((host) => host.holds(memberKey))
+	private holdersOf(memberKey: string, transactionCode: string): InboundHost[] {
+		return [...this.hosts.values()].filter((host) => host.holds(memberKey, transactionCode))
 	}
 
 	private latencyMs(fromNodeId: string, toNodeId: string): number {

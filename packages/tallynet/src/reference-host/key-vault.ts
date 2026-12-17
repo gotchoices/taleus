@@ -51,6 +51,11 @@ export class LiftKeyVault {
 		return held.keys
 	}
 
+	/** Every key pair held, by label, in minting order — public halves only. */
+	held(): [label: string, keys: MemberKeys][] {
+		return [...this.byLabel].map(([label, { keys }]) => [label, keys])
+	}
+
 	holds(routineKey: string): boolean {
 		return this.byRoutineKey.has(routineKey)
 	}
@@ -85,9 +90,4 @@ export class LiftKeyVault {
 		const routine = publicKeyOf(routineSeed)
 		return { keys: { routine, high: this.mintHighKey(routine) }, routineSeed }
 	}
-}
-
-/** The `selfIn` port over a vault: which member is this host in the lift. */
-export function vaultSelfIn(vault: LiftKeyVault): (liftRef: LiftRef) => Promise<Address | undefined> {
-	return (liftRef) => Promise.resolve().then(() => vault.memberIn(liftRef))
 }
