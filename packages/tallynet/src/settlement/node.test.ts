@@ -19,7 +19,7 @@ import { authorisations, liftOutcome, tallyValue } from '../ruleset/evaluator.js
 import type { ParamValue, RuleSet } from '../ruleset/model.js'
 import type { Driver } from './driver.js'
 import { MapDriverRegistry } from './registry.js'
-import { MemorySettlementStore, mergeProofFacts } from './store.js'
+import { MemorySettlementStore, mergeProofFacts, type SettlementStore } from './store.js'
 import { SettlementNode, type FactSigner, type FetchFactsFunc } from './node.js'
 import { payeeDecidesDriver } from './drivers/payee-decides.js'
 import { verifier, keyring, makeSigner, type Ring, type MemberSpec, type LinkSpec, liftRefFor, signFact, liveCodes, pdCid, ladderCid } from './test-harness.js'
@@ -71,7 +71,7 @@ const trivialDriver: Driver<unknown, unknown> = { advance: () => [], timers: () 
 
 interface TestNode {
 	node: SettlementNode<unknown, unknown>
-	store: MemorySettlementStore
+	store: SettlementStore
 	traces: TraceEvent[]
 }
 
@@ -93,10 +93,12 @@ interface NodeOpts {
 	selfIn?: (liftRef: LiftRef) => Promise<Address | undefined>
 	/** Override the trace/instrumentation id; default is `selfKey`. */
 	nodeId?: string
+	/** The node's store; defaults to a fresh `MemorySettlementStore`. */
+	store?: SettlementStore
 }
 
 function makeNode(selfKey: string, opts: NodeOpts = {}): TestNode {
-	const store = new MemorySettlementStore()
+	const store = opts.store ?? new MemorySettlementStore()
 	const traces: TraceEvent[] = []
 	const self = { key: selfKey }
 	const registry = opts.registry ?? new MapDriverRegistry<unknown, unknown>()
@@ -142,7 +144,7 @@ const keyA = ring2.key('A')
 const keyB = ring2.key('B')
 const liftRef2 = liftRefFor(ring2, [{ id: 'A' }, { id: 'B', types: ['P', 'V'] }], [{ nonce: 'n0', from: 'A', to: 'B' }])
 
-const factsJson = async (store: MemorySettlementStore, tx: string): Promise<string> =>
+const factsJson = async (store: SettlementStore, tx: string): Promise<string> =>
 	JSON.stringify(await store.getFacts(tx))
 
 describe('SettlementNode — convergence (no order-dependent state)', () => {
@@ -1407,5 +1409,90 @@ describe('SettlementNode — abort(...) guards', () => {
 		expect(await a.node.abort('tx-selfpay2')).toBe('aborted')
 		expect(await a.node.outcome('tx-selfpay2')).toBe('void')
 		expect((await a.store.getFacts('tx-selfpay2')).filter((pf) => pf.fact.kind === 'vote.void' && pf.fact.signer === keyA)).toHaveLength(1)
+	})
+})
+
+describe('SettlementNode — per-lift serialization and dispose', () => {
+	/** A store whose every operation first crosses a real macrotask — the shape of a durable store doing
+	 *  I/O, under which two calls for one lift genuinely interleave (the memory store settles in microtasks). */
+	function slowStore(): SettlementStore {
+		const inner = new MemorySettlementStore()
+		const hop = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+		return new Proxy(inner, {
+			get(target, prop, receiver) {
+				const value = Reflect.get(target, prop, receiver) as unknown
+				if (typeof value !== 'function') {
+					return value
+				}
+				return async (...args: unknown[]) => {
+					await hop()
+					return (value as (...a: unknown[]) => unknown).apply(target, args)
+				}
+			},
+		})
+	}
+
+	function recordingResource(): { resource: TrxParticipantResource<unknown, unknown>; promises: number; releases: number } {
+		const counts = { promises: 0, releases: 0 }
+		return Object.assign(counts, {
+			resource: {
+				promise: () => { counts.promises++ },
+				release: () => { counts.releases++ },
+			},
+		})
+	}
+
+	const promiseDriver = proposing((self) => [{ fact: { kind: 'promise', signer: self, key: 'routine' }, keyClass: 'routine', human: false }])
+	const liftFor = (clock: VirtualClock) =>
+		liftRefFor(ring2, [{ id: 'A' }, { id: 'B', types: ['P', 'V'] }], [{ nonce: 'n0', from: 'A', to: 'B' }], liveCodes(clock))
+
+	it('two concurrent advances (driver timer + host nudge) hold our promise once', async () => {
+		const clock = new VirtualClock()
+		const liftRef = liftFor(clock)
+		const store = slowStore()
+		await store.saveLiftRef(liftRef)
+		const rec = recordingResource()
+		const b = makeNode(keyB, { store, clock, driver: { cid: pdCid, driver: promiseDriver }, signer: ringSigner(ring2, 'B'), resource: rec.resource })
+		await Promise.all([b.node.advance(liftRef.transactionCode), b.node.advance(liftRef.transactionCode)])
+		expect(rec.promises).toBe(1)
+	})
+
+	it('two concurrent advances over a committed lift release our tally once', async () => {
+		const clock = new VirtualClock()
+		const liftRef = liftFor(clock)
+		const store = slowStore()
+		await store.saveLiftRef(liftRef)
+		await store.saveFacts(liftRef.transactionCode, mergeProofFacts([], [
+			await signFact(ring2, liftRef, 'A', { kind: 'promise', key: 'routine' }),
+			await signFact(ring2, liftRef, 'B', { kind: 'promise', key: 'routine' }),
+			await signFact(ring2, liftRef, 'B', { kind: 'vote.commit', key: 'routine' }),
+		]))
+		const rec = recordingResource()
+		const b = makeNode(keyB, { store, clock, driver: { cid: pdCid, driver: trivialDriver }, signer: ringSigner(ring2, 'B'), resource: rec.resource })
+		await Promise.all([b.node.advance(liftRef.transactionCode), b.node.advance(liftRef.transactionCode)])
+		expect(rec.releases).toBe(1)
+	})
+
+	it('a node disposed while a recovery pull is in flight acts on nothing the late reply brings', async () => {
+		const clock = new VirtualClock()
+		const liftRef = liftFor(clock)
+		const store = new MemorySettlementStore()
+		await store.saveLiftRef(liftRef)
+		const rec = recordingResource()
+		let fetched!: () => void
+		const fetchStarted = new Promise<void>((resolve) => { fetched = resolve })
+		let reply!: (delivery: { liftRef: LiftRef; facts: ProofFact[] }) => void
+		const fetchFacts: FetchFactsFunc = () => {
+			fetched()
+			return new Promise((resolve) => { reply = resolve })
+		}
+		const b = makeNode(keyB, { store, clock, fetchFacts, driver: { cid: pdCid, driver: promiseDriver }, signer: ringSigner(ring2, 'B'), resource: rec.resource })
+		const tick = b.node.onRecoveryTick(liftRef.transactionCode)
+		await fetchStarted
+		b.node.dispose()
+		reply({ liftRef, facts: [await signFact(ring2, liftRef, 'A', { kind: 'promise', key: 'routine' })] })
+		await tick
+		expect(rec.promises).toBe(0)
+		expect(clock.pendingTimers).toBe(0)
 	})
 })

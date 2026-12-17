@@ -29,10 +29,15 @@
  *   - **No driver ≠ no relay.** A node with no driver for the lift's rule-set CID signs nothing and
  *     holds no value, but still verifies, merges and relays facts, so a peer that does hold the
  *     driver is never blocked (trace: `driver-missing`).
- *   - **Per-transaction serialization is the host's.** As with `TrxParticipant.update`, ingest reads,
- *     merges, then saves across `await` points: a host must serialize deliveries per
- *     `transactionCode` (the in-memory test harness is single-threaded and the `VirtualClock` runs
- *     callbacks to completion, so it serializes naturally).
+ *   - **Per-transaction serialization is the node's.** Every step that reads a lift's stored state and
+ *     then writes it, or calls the `resource` or `signer` ports — ingest, advance, abort, start's hold,
+ *     each recovery tick's advance, whether a host call or one of the node's own timers — runs in a
+ *     per-`transactionCode` lane (a promise chain), so two of them for one lift never interleave across
+ *     a store `await` (a party's money held or released twice, a just-signed fact lost to a stale save).
+ *     The lane never spans a transport call: pushes and pulls run outside it, so a slow peer never
+ *     stalls the lift's other work and two nodes pushing to each other cannot deadlock.
+ *   - **A disposed node is inert.** After {@link SettlementNode.dispose} the node calls no port that
+ *     acts (`resource`, `signer`, a store write, `updateFacts`, `fetchFacts`, `selfIn`) and arms no timer.
  */
 
 import type { Clock, TimerHandle } from '../clock.js'
@@ -215,6 +220,20 @@ export interface SettlementNodeConfig<TTerms, TPayload> {
  */
 const DEFAULT_START_TTL_MS = 600_000
 
+/** A push a lane step owes, sent once the lane is released: our delivery, and our member key to route it. */
+interface PendingPush {
+	delivery: FactDelivery
+	selfKey: string | undefined
+}
+
+/** A lane tail's handler for either settlement: the outcome reaches the caller, never the next step. */
+function settledEither(): void {}
+
+/** What {@link SettlementNode.start} and {@link SettlementNode.abort} throw once the node is disposed. */
+function disposedError(): Error {
+	return new Error('settlement node disposed')
+}
+
 export class SettlementNode<TTerms, TPayload> {
 	private readonly selfIn: (liftRef: LiftRef) => Promise<Address | undefined>
 	private readonly nodeId: string
@@ -253,6 +272,11 @@ export class SettlementNode<TTerms, TPayload> {
 	// grow — unlike the recovery maps, nothing clears them on settlement. Fine now (bounded by lifts × facts
 	// over the process's life, and a settled lift's facts never change again); if an always-on node ever
 	// services enough distinct lifts for this to show as heap growth, evict a lift's entries when it settles.
+	/** `tx` → the tail of that lift's lane ({@link laned}); the entry is dropped when its tail is last. */
+	private readonly lanes = new Map<string, Promise<void>>()
+	private disposed = false
+	/** Whether the first dropped-after-dispose step has been logged (once per node instance). */
+	private loggedDisposed = false
 
 	constructor(config: SettlementNodeConfig<TTerms, TPayload>) {
 		this.selfIn = config.selfIn
@@ -286,9 +310,9 @@ export class SettlementNode<TTerms, TPayload> {
 	 * The start-up duty: re-activate every lift the store holds. Timers live only in memory
 	 * ({@link driverTimers}/{@link recoveryTimers}), so a process restart leaves every open lift's
 	 * deadlines unarmed — a timed `release(e)` never fires and the recovery loop stays dead. The host
-	 * calls this ONCE at start-up, after the ports are wired and BEFORE inbound deliveries are
-	 * dispatched to {@link ingest} (resume iterates sequentially and must not race a live per-
-	 * `transactionCode` delivery — the same per-`transactionCode` serialization duty § 3 already states).
+	 * calls this ONCE at start-up, after the ports are wired. Each lift's advance runs in that lift's lane,
+	 * so a delivery dispatched to {@link ingest} while resume is still iterating queues behind (or ahead
+	 * of) that lift's advance rather than racing it — the host owes no ordering between the two.
 	 *
 	 * It re-runs the advance loop for each stored lift with `progressed = true`, which is exactly what
 	 * re-arms the driver timers and the recovery loop (`advance` ends in `armDriverTimers` +
@@ -310,20 +334,33 @@ export class SettlementNode<TTerms, TPayload> {
 	 * still-recoverable lift stuck forever. Idempotent regardless — a second `resume()` arms nothing twice
 	 * (clear-then-set driver timers, the has-guarded recovery timer, first-writer-wins release lock,
 	 * held-fact fixpoint skip). Does **not** catch store errors: a throwing store propagates out, as
-	 * `ingest`/`advance` do (reliability is the host's).
+	 * `ingest`/`advance` do (reliability is the host's). On a disposed node it does nothing.
 	 */
 	// NOTE: resume and dispose act on every lift in the store, so takeover is per device or per store (guide
 	// § 3); if a host needs to hand over one lift of a shared store, add per-lift resume/dispose.
 	async resume(): Promise<void> {
+		if (this.droppedDisposed()) {
+			return
+		}
 		for (const transactionCode of await this.store.listLifts()) {
 			await this.advance(transactionCode, true)
 		}
 	}
 
 	/**
-	 * The clean-shutdown counterpart: cancel every timer this node armed and drop the in-memory recovery
-	 * bookkeeping, so a host that stops a node cleanly under `realClock` (as opposed to a crash) leaves no
-	 * armed timer holding the event loop open.
+	 * The clean-shutdown counterpart: cancel every timer this node armed, drop the in-memory recovery
+	 * bookkeeping, and make the node inert, so a host that stops a node cleanly under `realClock` (as
+	 * opposed to a crash) leaves no armed timer holding the event loop open and no late reply acting.
+	 *
+	 * **Inert.** From this call on the node calls no port that acts — no `resource` hook, no `signer`, no
+	 * store write, no `updateFacts`/`fetchFacts`, no `selfIn` — and arms no timer. A step waiting in a
+	 * lift's lane is dropped when its turn comes; a pull or push in flight acts on nothing its reply
+	 * brings. Transport- and timer-driven entry points ({@link ingest}, {@link advance},
+	 * {@link pullFacts}, {@link onRecoveryTick}, {@link resume}) drop silently (logged once per node);
+	 * the host actions that must not appear to succeed ({@link start}, {@link abort}) throw
+	 * `settlement node disposed`. A step already running in a lane when `dispose` is called runs to its
+	 * end: stopping between placing a hold and saving the fact that records it would let a successor
+	 * over the same store hold again.
 	 *
 	 * NOTE: a real process restart never calls this — a crash just kills the process and its in-memory
 	 * timers vanish. The settlement e2e harness, however, restarts a node WITHIN one process on one
@@ -335,7 +372,12 @@ export class SettlementNode<TTerms, TPayload> {
 	 * node is a fresh instance with empty sets — correct, since a restarted process re-offers a still-pending
 	 * human step once.
 	 */
+	// NOTE: a lane step already running finishes after dispose returns (see above). Fine while a host
+	// hands the store to a successor only after a crash or a full stop; if a host ever starts a successor
+	// over the same store while a step over a slow store may still be mid-flight, have dispose return the
+	// lanes' tails so the host can await them first.
 	dispose(): void {
+		this.disposed = true
 		for (const handle of this.driverTimers.values()) {
 			this.clock.clearTimer(handle)
 		}
@@ -357,8 +399,22 @@ export class SettlementNode<TTerms, TPayload> {
 	 *
 	 * A delivery whose `liftRef` core differs from the stored one is dropped whole (`core-mismatch`,
 	 * the byte-compare `TrxParticipant.coreEqual` uses): facts must bind to ONE immutable core.
+	 *
+	 * Verify, merge, save and the advance that follows run in the lift's lane; the push of the final
+	 * (post-advance) set runs once, after the lane is released. On a disposed node nothing is read or
+	 * written: the delivery is dropped and the result is its own core with no facts.
 	 */
 	async ingest(delivery: FactDelivery, from?: Address): Promise<FactDelivery> {
+		const { result, push } = await this.laned(delivery.liftRef.transactionCode, () => this.ingestUnlocked(delivery, from), () => {
+			this.droppedDisposed()
+			return { result: { liftRef: delivery.liftRef, facts: [] } }
+		})
+		await this.pushPending(push)
+		return result
+	}
+
+	/** {@link ingest}'s body, run inside the lift's lane: returns our merged delivery and the push owed for it. */
+	private async ingestUnlocked(delivery: FactDelivery, from?: Address): Promise<{ result: FactDelivery; push?: PendingPush }> {
 		const transactionCode = delivery.liftRef.transactionCode
 		const storedRef = await this.store.getLiftRef(transactionCode)
 		// The stored core is authoritative from first sight (as the participant's stored record is):
@@ -367,7 +423,7 @@ export class SettlementNode<TTerms, TPayload> {
 		if (storedRef && !coreEqual(storedRef, delivery.liftRef)) {
 			this.traceSink({ ...this.traceBase(storedRef), type: 'fact-rejected', transactionCode, reason: 'core-mismatch' })
 			this.log('tallynet settlement: core-mismatch delivery for transaction %s dropped', transactionCode)
-			return { liftRef, facts: await this.store.getFacts(transactionCode) }
+			return { result: { liftRef, facts: await this.store.getFacts(transactionCode) } }
 		}
 		this.traceSink({ ...this.traceBase(liftRef), type: 'facts-received', transactionCode, ...(from ? { from: from.key } : {}), factCount: delivery.facts.length })
 
@@ -427,15 +483,15 @@ export class SettlementNode<TTerms, TPayload> {
 		// Resolve our per-lift member identity once for this op (undefined = relay-only). advance below
 		// re-resolves — a benign double-resolve, since the host answers stably for a lift's lifetime.
 		const selfKey = (await this.selfIn(liftRef))?.key
-		const ours: FactDelivery = { liftRef, facts: merged }
-		await this.push(ours, selfKey)
 		// Behavioural hook: a node that holds a driver for this rule set advances after every merge; a
 		// driverless node is relay-only (no timers, no stake). `progressed` = this merge changed our set.
+		// The advance's own push is not taken: the one push below carries whatever it signed.
+		let ours: FactDelivery = { liftRef, facts: merged }
 		if (this.registry.get(liftRef.ruleSet) !== undefined) {
-			await this.advance(transactionCode, !sameProofFactSets(prior, merged))
-			return { liftRef, facts: await this.store.getFacts(transactionCode) }
+			await this.advanceUnlocked(transactionCode, !sameProofFactSets(prior, merged))
+			ours = { liftRef, facts: await this.store.getFacts(transactionCode) }
 		}
-		return ours
+		return { result: ours, push: { delivery: ours, selfKey } }
 	}
 
 	/**
@@ -448,6 +504,9 @@ export class SettlementNode<TTerms, TPayload> {
 	private async push(delivery: FactDelivery, selfKey: string | undefined, force = false): Promise<void> {
 		const transactionCode = delivery.liftRef.transactionCode
 		for (const peer of this.reachablePeers(delivery.liftRef, selfKey)) {
+			if (this.droppedDisposed()) {
+				return
+			}
 			const last = await this.store.getPeerDelivery(transactionCode, peer.key)
 			if (!force && last && sameProofFactSets(last.facts, delivery.facts)) {
 				continue // unchanged since our last exchange with this peer — suppress the re-push
@@ -464,6 +523,49 @@ export class SettlementNode<TTerms, TPayload> {
 				this.emitPushed(snapshot, peer.key, false)
 			}
 		}
+	}
+
+	/** Send a push a lane step owed, now that the lane is released (a lane never spans a transport call). */
+	private async pushPending(pending: PendingPush | undefined): Promise<void> {
+		if (pending) {
+			await this.push(pending.delivery, pending.selfKey)
+		}
+	}
+
+	/* ── the per-lift lane ──────────────────────────────────────────────────────────────── */
+
+	/**
+	 * Run `task` in `transactionCode`'s lane: after every earlier lane step for that lift has settled, and
+	 * before any later one starts. A failed step does not stall later ones (the caller still gets its
+	 * rejection). The disposed check runs when the step's turn comes, not when it is queued, so a step
+	 * queued before {@link dispose} and reached after it runs `ifDisposed` instead.
+	 *
+	 * Not re-entrant: a step that awaited another `laned` call for the same lift would wait on itself. So
+	 * public entry points take the lane and call the private `…Unlocked` bodies, which never take it.
+	 */
+	private laned<T>(transactionCode: string, task: () => Promise<T>, ifDisposed: () => T): Promise<T> {
+		const prior = this.lanes.get(transactionCode) ?? Promise.resolve()
+		const result = prior.then(() => (this.disposed ? ifDisposed() : task()))
+		const tail = result.then(settledEither, settledEither)
+		this.lanes.set(transactionCode, tail)
+		void tail.then(() => {
+			if (this.lanes.get(transactionCode) === tail) {
+				this.lanes.delete(transactionCode)
+			}
+		})
+		return result
+	}
+
+	/** True when this node is disposed — logging the first such drop once per node instance. */
+	private droppedDisposed(): boolean {
+		if (!this.disposed) {
+			return false
+		}
+		if (!this.loggedDisposed) {
+			this.loggedDisposed = true
+			this.log('tallynet settlement: node %s is disposed — dropping its remaining work', this.nodeId)
+		}
+		return true
 	}
 
 	/* ── originate: begin a chosen lift ───────────────────────────────────────────────────── */
@@ -495,8 +597,12 @@ export class SettlementNode<TTerms, TPayload> {
 	 * lift, no routine signing key for our member, or the resource gate refusing our own promise (its hold
 	 * then holds nothing). The value gate runs BEFORE the sign, so a deferred route constraint (e.g. the
 	 * escalation ladder's `2 × abandonNeed > size(participant)`) can never be skipped by the originator.
+	 * A disposed node throws `settlement node disposed`, holding and storing nothing.
 	 */
 	async start(args: StartArgs<TTerms, TPayload>): Promise<LiftRef> {
+		if (this.disposed) {
+			throw disposedError()
+		}
 		// NOTE: unlike the legacy `TrxParticipant.proceed`, which clamps the minted code to a per-node
 		// `maxTtlMs`, `start` mints at exactly `ttlMs` (the settlement-node config has no such ceiling). Fine
 		// for an originator minting its own code; if an always-on node ever needs a cap on what it will begin,
@@ -561,20 +667,26 @@ export class SettlementNode<TTerms, TPayload> {
 		// prior `promise` for every party (the originator no exception), while preserving start's refusal
 		// contract — a refusing gate (or a throwing hold) holds nothing, and we throw with nothing signed
 		// into the store and nothing seeded. The driver re-proposing this promise on the ensuing `advance`
-		// is skipped as already held, so the hold is placed exactly once.
-		const gatePassed = await this.consensusGatePasses(liftRef, self.key, this.clock.now(), record, { fact: promiseFact, keyClass: 'routine', human: false })
-		if (!gatePassed) {
-			throw new Error(`start: the resource gate refused the originator's own promise for member ${self.key} — nothing held, nothing stored`)
-		}
-		// NOTE: the hold is placed above, the fact persisted by `ingest` below. If `ingest` throws, the
-		// originator holds value for a lift that never persisted (no stored fact → no later `release` to
-		// unwind it). Symmetric with `advance`, which also holds (in the gate) before it saves the fact; a
-		// host tracking its own holds should reconcile against the store. If `ingest` ever gains a failure
-		// mode short of a process-fatal throw, release the hold here on an `ingest` throw.
-		for (const fact of pledge ? [promiseFact, pledge] : [promiseFact]) {
-			this.traceSink({ ...this.traceBase(liftRef), type: 'fact-signed', transactionCode, kind: fact.kind, keyClass: 'routine' })
-		}
-		await this.ingest({ liftRef, facts })
+		// is skipped as already held, so the hold is placed exactly once. The hold and the seeding ingest
+		// share one lane step, so a dispose that lands while we signed drops both: nothing held.
+		const push = await this.laned(transactionCode, async () => {
+			const gatePassed = await this.consensusGatePasses(liftRef, self.key, this.clock.now(), record, { fact: promiseFact, keyClass: 'routine', human: false })
+			if (!gatePassed) {
+				throw new Error(`start: the resource gate refused the originator's own promise for member ${self.key} — nothing held, nothing stored`)
+			}
+			// NOTE: the hold is placed above, the fact persisted by `ingestUnlocked` below. If it throws, the
+			// originator holds value for a lift that never persisted (no stored fact → no later `release` to
+			// unwind it). Symmetric with `advance`, which also holds (in the gate) before it saves the fact; a
+			// host tracking its own holds should reconcile against the store. If ingest ever gains a failure
+			// mode short of a process-fatal throw, release the hold here on an ingest throw.
+			for (const fact of pledge ? [promiseFact, pledge] : [promiseFact]) {
+				this.traceSink({ ...this.traceBase(liftRef), type: 'fact-signed', transactionCode, kind: fact.kind, keyClass: 'routine' })
+			}
+			return (await this.ingestUnlocked({ liftRef, facts })).push
+		}, () => {
+			throw disposedError()
+		})
+		await this.pushPending(push)
 		return liftRef
 	}
 
@@ -613,11 +725,22 @@ export class SettlementNode<TTerms, TPayload> {
 	 * returns `'already-decided'` and signs nothing (the originator never carries two signatures for one
 	 * fact identity). `'already-aborted'` is reachable only when the set already holds our `vote.void`
 	 * but it decided nothing — an inert vote, which `abort` itself never signs.
+	 *
+	 * Runs in the lift's lane, pushing after it. A disposed node throws `settlement node disposed`.
 	 */
 	async abort(transactionCode: string): Promise<AbortResult> {
+		const { result, push } = await this.laned(transactionCode, () => this.abortUnlocked(transactionCode), () => {
+			throw disposedError()
+		})
+		await this.pushPending(push)
+		return result
+	}
+
+	/** {@link abort}'s body, run inside the lift's lane: the result and, when it signed, the push owed. */
+	private async abortUnlocked(transactionCode: string): Promise<{ result: AbortResult; push?: PendingPush }> {
 		const liftRef = await this.store.getLiftRef(transactionCode)
 		if (!liftRef) {
-			return 'unknown'
+			return { result: 'unknown' }
 		}
 		const ctx = await this.liftContext(transactionCode)
 		if (!ctx) {
@@ -625,34 +748,34 @@ export class SettlementNode<TTerms, TPayload> {
 			// resolve" (liftContext → undefined). Unreachable for an originated lift (start throws on an
 			// unresolvable rule set); only a relay-only node could hit it. Split the result if a caller ever
 			// needs to tell the two apart.
-			return 'unknown'
+			return { result: 'unknown' }
 		}
 		const self = await this.selfIn(liftRef)
 		if (self === undefined || self.key !== ctx.payer) {
-			return 'not-originator'
+			return { result: 'not-originator' }
 		}
 		if (liftOutcome(ctx) !== null) {
-			return 'already-decided'
+			return { result: 'already-decided' }
 		}
 		const voteVoid: SignedFact = { kind: 'vote.void', signer: ctx.payer, key: 'routine' }
 		const voteVoidId = `${factId(voteVoid)}|${voteVoid.key}`
 		if (ctx.facts.some((f) => `${factId(f)}|${f.key}` === voteVoidId)) {
-			return 'already-aborted' // our withdrawal vote is already in the set — idempotent no-op
+			return { result: 'already-aborted' } // our withdrawal vote is already in the set — idempotent no-op
 		}
 		// Effectiveness: would adding OUR vote.void actually void the lift under THIS rule set? Read a
 		// throwaway hypothetical ctx (no store write), so this pure read can never race the merge below.
 		const hypothetical: LiftContext = { ...ctx, facts: mergeFacts([...ctx.facts, voteVoid], []) }
 		if (liftOutcome(hypothetical) !== 'void') {
-			return 'no-withdrawal' // the payer is not an effective void decider (e.g. a linear lift under A/B/C)
+			return { result: 'no-withdrawal' } // the payer is not an effective void decider (e.g. a linear lift under A/B/C)
 		}
 		const pf = await this.signer.sign(liftRef, voteVoid, 'routine')
 		if (!pf) {
-			return 'no-withdrawal' // no routine key to sign the withdrawal — nothing stored
+			return { result: 'no-withdrawal' } // no routine key to sign the withdrawal — nothing stored
 		}
-		// Merge through the normal path: ingest merges, pushes, advances, and lets the void outcome drive
-		// the per-tally releases (each of the originator's tallies releases as a failure).
-		await this.ingest({ liftRef, facts: [pf] })
-		return 'aborted'
+		// Merge through the normal path: ingest merges, advances, and lets the void outcome drive the
+		// per-tally releases (each of the originator's tallies releases as a failure); abort then pushes.
+		const { push } = await this.ingestUnlocked({ liftRef, facts: [pf] })
+		return { result: 'aborted', push }
 	}
 
 	/* ── pull (record availability for facts) ───────────────────────────────────────────── */
@@ -674,14 +797,23 @@ export class SettlementNode<TTerms, TPayload> {
 	 * The pull requester: fetch each reachable peer's delivery for `transactionCode` and ingest the
 	 * replies (each reply is verified + merged exactly like a push). A no-op when we never saw the
 	 * lift (we would not know its peers) or when the host supplied no {@link FetchFactsFunc}.
+	 *
+	 * Each fetch is awaited outside the lift's lane; only the ingest of its reply takes the lane. A
+	 * disposed node fetches nothing more, and a reply that lands after `dispose` is dropped by `ingest`.
 	 */
 	async pullFacts(transactionCode: string): Promise<void> {
+		if (this.droppedDisposed()) {
+			return
+		}
 		const liftRef = await this.store.getLiftRef(transactionCode)
-		if (!liftRef) {
+		if (!liftRef || this.droppedDisposed()) {
 			return
 		}
 		const selfKey = (await this.selfIn(liftRef))?.key
 		for (const peer of this.reachablePeers(liftRef, selfKey)) {
+			if (this.droppedDisposed()) {
+				return
+			}
 			let reply: FactDelivery | undefined
 			try {
 				reply = await this.fetchFacts(transactionCode, peer)
@@ -807,22 +939,34 @@ export class SettlementNode<TTerms, TPayload> {
 	 * `progressed` is the caller's "the facts changed just before this call" hint (ingest passes
 	 * whether its merge changed our set); it feeds the recovery storm guard exactly as
 	 * `TrxParticipant.update`'s `progressed` does.
+	 *
+	 * Runs in the lift's lane (a driver timer and a host nudge for one lift never interleave), pushing
+	 * what it signed after the lane is released. A no-op on a disposed node.
 	 */
 	async advance(transactionCode: string, progressed = false): Promise<void> {
+		const push = await this.laned(transactionCode, () => this.advanceUnlocked(transactionCode, progressed), () => {
+			this.droppedDisposed()
+			return undefined
+		})
+		await this.pushPending(push)
+	}
+
+	/** {@link advance}'s body, run inside the lift's lane: returns the push owed when it signed anything. */
+	private async advanceUnlocked(transactionCode: string, progressed = false): Promise<PendingPush | undefined> {
 		const liftRef = await this.store.getLiftRef(transactionCode)
 		if (!liftRef) {
-			return
+			return undefined
 		}
 		const driver = this.registry.get(liftRef.ruleSet)
 		if (!driver) {
-			return // driver-missing was traced at first sight (ingest); nothing behavioural to do
+			return undefined // driver-missing was traced at first sight (ingest); nothing behavioural to do
 		}
 		const selfKey = (await this.selfIn(liftRef))?.key
 		if (selfKey === undefined) {
-			// We hold the driver but are NOT a member of THIS lift. ingest already verified, merged and
-			// pushed the facts; as a non-member we sign nothing, hold no value (no own links to release),
-			// and arm no driver/recovery timers — exactly the relay-only path, even holding a driver.
-			return
+			// We hold the driver but are NOT a member of THIS lift. ingest already verified and merged the
+			// facts (and pushes them); as a non-member we sign nothing, hold no value (no own links to
+			// release), and arm no driver/recovery timers — exactly the relay-only path, even holding a driver.
+			return undefined
 		}
 		let changed = false
 		// Fixpoint: re-run the driver until it proposes nothing we can sign. The cap is defensive — a
@@ -905,12 +1049,11 @@ export class SettlementNode<TTerms, TPayload> {
 				break
 			}
 		}
-		if (changed) {
-			await this.push({ liftRef, facts: await this.store.getFacts(transactionCode) }, selfKey)
-		}
+		const push: PendingPush | undefined = changed ? { delivery: { liftRef, facts: await this.store.getFacts(transactionCode) }, selfKey } : undefined
 		await this.evaluateReleases(transactionCode, liftRef, selfKey)
 		await this.armDriverTimers(transactionCode, driver, selfKey)
 		await this.updateRecoveryTimer(liftRef, progressed || changed, selfKey)
+		return push
 	}
 
 	/**
@@ -1244,8 +1387,8 @@ export class SettlementNode<TTerms, TPayload> {
 	 */
 	private async armDriverTimers(transactionCode: string, driver: Driver<TTerms, TPayload>, selfKey: string): Promise<void> {
 		const view = await this.driverView(transactionCode, selfKey)
-		if (!view) {
-			return
+		if (!view || this.disposed) {
+			return // a step running when dispose landed finishes, but arms nothing dispose already cleared
 		}
 		// NOTE: driver timers are not cleared on settlement (unlike the recovery maps) — they simply drain
 		// because a well-behaved driver returns ABSOLUTE deadlines that eventually elapse (an elapsed tag is
@@ -1312,6 +1455,9 @@ export class SettlementNode<TTerms, TPayload> {
 	}
 
 	private armRecoveryTimer(transactionCode: string, delayMs: number): void {
+		if (this.disposed) {
+			return
+		}
 		const handle = this.clock.setTimer(async () => {
 			this.recoveryTimers.delete(transactionCode) // delete first: the tick itself re-arms
 			try {
@@ -1328,11 +1474,21 @@ export class SettlementNode<TTerms, TPayload> {
 	 * forced push, clearing when settled and abandoning past the give-up ceiling. `advance` runs
 	 * BEFORE the give-up check — load-bearing: a first post-expiry tick already past the ceiling must
 	 * still cast its deadline fact before the loop goes quiet.
+	 *
+	 * Only the settled-check → advance → settled-check segment takes the lift's lane; the pull before it
+	 * and the forced push after it are transport calls and run outside. A tick on a disposed node — or
+	 * one that `dispose` lands in the middle of — stops at its next step and re-arms nothing.
 	 */
 	async onRecoveryTick(transactionCode: string): Promise<void> {
+		if (this.droppedDisposed()) {
+			return
+		}
 		const liftRef = await this.store.getLiftRef(transactionCode)
 		if (!liftRef) {
 			this.clearRecoveryState(transactionCode)
+			return
+		}
+		if (this.droppedDisposed()) {
 			return
 		}
 		const selfKey = (await this.selfIn(liftRef))?.key
@@ -1342,12 +1498,15 @@ export class SettlementNode<TTerms, TPayload> {
 		}
 		const startFacts = await this.store.getFacts(transactionCode)
 		await this.pullFacts(transactionCode)
-		if (await this.settled(transactionCode, selfKey)) {
+		const stage = await this.laned(transactionCode, () => this.recoveryAdvance(transactionCode, selfKey), () => 'disposed' as const)
+		if (this.droppedDisposed()) {
+			return
+		}
+		if (stage === 'settled') {
 			this.clearRecoveryState(transactionCode)
 			return
 		}
-		await this.advance(transactionCode)
-		if (await this.settled(transactionCode, selfKey)) {
+		if (stage === 'settled-now') {
 			await this.push({ liftRef, facts: await this.store.getFacts(transactionCode) }, selfKey, true)
 			this.clearRecoveryState(transactionCode)
 			return
@@ -1359,6 +1518,9 @@ export class SettlementNode<TTerms, TPayload> {
 			return
 		}
 		await this.push({ liftRef, facts: await this.store.getFacts(transactionCode) }, selfKey, true)
+		if (this.droppedDisposed()) {
+			return
+		}
 		const changed = !sameProofFactSets(startFacts, await this.store.getFacts(transactionCode))
 		const attempt = (this.recoveryAttempts.get(transactionCode) ?? 0) + 1
 		this.recoveryAttempts.set(transactionCode, attempt)
@@ -1367,6 +1529,18 @@ export class SettlementNode<TTerms, TPayload> {
 		this.recoveryBackoff.set(transactionCode, changed ? this.recoveryBaseMs : Math.min(previous * 2, this.recoveryMaxMs))
 		this.clearRecoveryTimer(transactionCode)
 		this.scheduleRecoveryTick(liftRef, true)
+	}
+
+	/**
+	 * The recovery tick's laned segment: already settled → nothing to do; else advance, and report
+	 * whether that settled it. The advance's own push is not taken — the tick's forced push carries it.
+	 */
+	private async recoveryAdvance(transactionCode: string, selfKey: string): Promise<'settled' | 'settled-now' | 'open'> {
+		if (await this.settled(transactionCode, selfKey)) {
+			return 'settled'
+		}
+		await this.advanceUnlocked(transactionCode)
+		return (await this.settled(transactionCode, selfKey)) ? 'settled-now' : 'open'
 	}
 
 	/**

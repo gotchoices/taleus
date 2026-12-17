@@ -62,14 +62,14 @@ test('a crash mid-lift: a deadline crossed while down is signed at restart, a pu
 	expect(signedKinds(net, 'C', code)).toEqual(['promise/routine', 'release/routine'])
 	expect(releaseLog(net, liftRef)).toEqual([[restartAt, 'C', 'tally-B-C', 'none', false]])
 
-	// A second `resume` (a host calling it twice) arms nothing, signs nothing and moves no money. Safe to
-	// call here only because no delivery lands at this instant: `resume` must not race a queued ingest.
+	// A second `resume` (a host calling it twice) arms nothing, signs nothing and moves no money. No
+	// delivery lands at this instant, so any change counted here would be `resume`'s own.
 	const [newCEvents, pending, steps] = [newC.events().length, net.clock.pendingTimers, moneySteps(net)]
 	await newC.node.resume()
 	expect([newC.events().length, net.clock.pendingTimers, moneySteps(net)]).toEqual([newCEvents, pending, steps])
 
-	// B follows C's release one hop later (seek-first) and pushes to A twice — its merged set, then again
-	// with its own release. A dies half a hop before they land, so both are lost on the wire.
+	// B follows C's release one hop later (seek-first) and pushes to A once — the merged set with its own
+	// release. A dies half a hop before it lands, so it is lost on the wire.
 	await advanceTo(net, restartAt + hop + hop / 2)
 	const oldA = net.member('A')
 	crashed.push(oldA)
@@ -78,7 +78,6 @@ test('a crash mid-lift: a deadline crossed while down is signed at restart, a pu
 	const aKey = (await oldA.selfIn(liftRef))?.key
 	await advanceTo(net, restartAt + 3 * hop)
 	expect(net.transport.lost.map(({ toNodeId, memberKey, at }) => [toNodeId, memberKey, at])).toEqual([
-		['A', aKey, restartAt + 2 * hop],
 		['A', aKey, restartAt + 2 * hop],
 	])
 	expect(releaseLog(net, liftRef)).toEqual([
@@ -111,7 +110,7 @@ test('a crash mid-lift: a deadline crossed while down is signed at restart, a pu
 	expect(net.recorder.logs.map(({ nodeId, message, args }) => [nodeId, message.includes('push to %s failed'), args[0]])).toEqual(
 		failed.map(() => ['B', true, aKey]),
 	)
-	expect(net.transport.lost).toHaveLength(2)
+	expect(net.transport.lost).toHaveLength(1)
 
 	// A comes back while B, C and D read the lift settled. `resume` finds nothing to sign or push (A has no
 	// release deadline of its own), and nothing re-delivers what A missed: A reads `promised` until its

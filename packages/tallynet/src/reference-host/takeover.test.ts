@@ -60,8 +60,9 @@ test('the payee hands a waiting lift to a second device, which votes under the s
 	const seat: Seat = { transactionCode: code, memberKey: await memberKey(phone, liftRef) }
 	const cKey = await memberKey(net.member('C'), liftRef)
 
-	// D's phone promises at t0+30 and waits. C answers D's pushes at t0+40; those two land at t0+50.
-	// The second device cannot take the seat while the phone holds it.
+	// D's phone promises at t0+30 and waits; its push reaches C at t0+40, and C — already holding
+	// everything D sent — has nothing to send back. The second device cannot take the seat while the
+	// phone holds it.
 	const handOverAt = t0 + 4 * hop + hop / 2
 	await watch.hops(4)
 	await advanceTo(net, handOverAt)
@@ -84,30 +85,36 @@ test('the payee hands a waiting lift to a second device, which votes under the s
 	const phoneEvents = phone.events().length
 	await expect(phone.selfIn(liftRef)).rejects.toThrow('in hand-over')
 
-	// C's two pushes land on the seat in hand-over and are parked, not lost.
+	// Every member already holds the full set, so nothing new heads for the seat while the lift waits on the
+	// person. The wire re-sends C's last push instead (an at-least-once wire may): it lands on the seat in
+	// hand-over and is parked, not lost.
+	const relay = net.member('C')
+	const relaySet = await relay.node.serveFacts(code)
+	if (!relaySet) throw new Error(`C holds no facts for lift ${code}`)
+	await net.transport.portsFor(relay).updateFacts(relaySet, { key: seat.memberKey })
 	const takeOverAt = handOverAt + 5 * hop
 	await watch.hops(5)
 	expect(net.clock.now()).toBe(takeOverAt)
 	expect(net.transport.lost).toEqual([])
 	expect(net.locks.parked.map(({ seat: parkedSeat, from, parkedAt }) => [parkedSeat, from?.key, parkedAt])).toEqual([
-		[seat, cKey, t0 + 5 * hop],
-		[seat, cKey, t0 + 5 * hop],
+		[seat, cKey, handOverAt + hop],
 	])
 
 	// Takeover: the laptop holds the seat, the same keys, the same member key. Its `resume` traces nothing;
-	// it ingests each parked push exactly once, and neither signs (the person has not voted) nor pushes
+	// it ingests the parked push exactly once, and neither signs (the person has not voted) nor pushes
 	// (C already holds that set).
 	const laptop = await net.takeOver('D', 'D-laptop')
 	expect(net.locks.holderOf(seat)).toBe('D-laptop')
 	expect(laptop.vault.held()).toEqual(keys)
 	expect(await memberKey(laptop, liftRef)).toBe(seat.memberKey)
-	const ingested = [`facts-received ${takeOverAt} ${cKey}`, `facts-received ${takeOverAt} ${cKey}`]
+	const ingested = [`facts-received ${takeOverAt} ${cKey}`]
 	expect(instanceTrace(laptop)).toEqual(ingested)
 	await watch.read()
 	expect(screen(watch, 'D-laptop').phase).toBe('promised')
 
 	// The person votes on the laptop: it signs D's vote under the routine key the phone promised with,
-	// releases C → D and pushes; the release runs back up the chain one hop at a time.
+	// releases C → D, then pushes (the push follows the advance that signed); the release runs back up the
+	// chain one hop at a time.
 	vote = 'commit'
 	const votedAt = net.clock.now()
 	await laptop.queue.run(code, () => laptop.node.advance(code))
@@ -115,8 +122,8 @@ test('the payee hands a waiting lift to a second device, which votes under the s
 	expect(instanceTrace(laptop)).toEqual([
 		...ingested,
 		`fact-signed ${votedAt} vote.commit/routine`,
-		`facts-pushed ${votedAt}`,
 		`tally-released ${votedAt}`,
+		`facts-pushed ${votedAt}`,
 	])
 	const laptopCtx = await laptop.node.liftContext(code)
 	expect(laptopCtx?.facts.filter((fact) => fact.signer === seat.memberKey).map((fact) => fact.kind)).toEqual(['promise', 'vote.commit'])
