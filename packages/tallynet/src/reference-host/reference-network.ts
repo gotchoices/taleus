@@ -7,7 +7,7 @@ import type { OriginatorOptions, ParticipantOptions } from 'tallynet'
 import { SeededRandom, VirtualClock } from 'tallynet/testing'
 import { wireDiscovery, type DiscoveryHost } from './discovery-host.js'
 import { DiscoveryWire } from './discovery-wire.js'
-import { wireMemberHost, type MemberHost, type ReferencePayload, type ReferenceTerms } from './member-host.js'
+import { freshDurableState, wireMemberHost, type MemberHost, type ReferencePayload, type ReferenceTerms } from './member-host.js'
 import { HostRecorder } from './recorder.js'
 import { driverRuleSets, type DriverRuleSetOptions } from './rule-sets.js'
 import { TallyGraph, type TallySpec } from './tally-graph.js'
@@ -57,9 +57,8 @@ export async function buildReferenceNetwork(options: ReferenceNetworkOptions): P
 		const host = await wireMemberHost({
 			nodeId,
 			clock,
-			random: stream(0),
+			durable: freshDurableState(stream(0), stream(3)),
 			transactionRandom: stream(1),
-			personRandom: stream(3),
 			recorder,
 			transport,
 			ruleSets: driverRuleSets(options.driverOptions?.[nodeId]),

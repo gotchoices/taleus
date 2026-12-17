@@ -4,6 +4,9 @@
  * signer reads), ed25519 verifier, in-memory store, the in-process transport,
  * the recording hold, the driver registry and resolver, trace and log into the scenario's recorder — on
  * the scenario's one clock. Discovery and the lifts themselves are wired by the scenarios.
+ *
+ * The store, keys and hold are the device's {@link DurableState}, handed in: a restart wires a fresh host
+ * over the state the crashed one left behind.
  */
 import {
 	SettlementNode,
@@ -17,6 +20,7 @@ import {
 	type SettlementNodeConfig,
 	type SettlementStore,
 	type TraceEvent,
+	type TraceSink,
 } from 'tallynet'
 import { MemorySettlementStore } from 'tallynet/testing'
 import { nodeFactSigner, personFactSigner } from './fact-signers.js'
@@ -46,29 +50,50 @@ export type NodeTuning = Pick<
 	'nodeParams' | 'skewGraceMs' | 'minPromiseMarginMs' | 'recoveryBaseMs' | 'recoveryMaxMs' | 'recoveryGiveupMs'
 >
 
+/**
+ * What a device keeps across a crash: the settlement store, the node's per-lift keys, the person's high
+ * keys, and the value ledger the recording hold stands for. Everything else a host holds — the node, its
+ * timers, the per-code queue — is process memory and dies with it. In one process the memory store's
+ * backing data is the instance itself, so handing the same instance to a restarted host is its reopening.
+ */
+export interface DurableState {
+	readonly store: SettlementStore
+	readonly vault: LiftKeyVault
+	readonly keyring: PersonKeyring
+	readonly hold: RecordingHold<ReferenceTerms, ReferencePayload>
+}
+
+/**
+ * A device's first start: an empty store and hold, and key custody seeded from `random` (the node's
+ * per-lift keys; `SeededRandom` in tests, `webRandomSource` in production) and `personRandom` (the
+ * person's high keys — the person's own device, never the node's).
+ */
+export function freshDurableState(random: RandomSource, personRandom: RandomSource): DurableState {
+	const keyring = new PersonKeyring(personRandom)
+	return {
+		store: new MemorySettlementStore(),
+		vault: new LiftKeyVault(random, (memberKey) => keyring.mintFor(memberKey)),
+		keyring,
+		hold: new RecordingHold<ReferenceTerms, ReferencePayload>(),
+	}
+}
+
 export interface MemberHostOptions {
 	readonly nodeId: string
 	readonly clock: Clock
-	/** Seeds this host's per-lift keys (`SeededRandom` in tests, `webRandomSource` in production). */
-	readonly random: RandomSource
+	readonly durable: DurableState
 	/** Seeds the transaction codes this host's node mints at `start`; kept apart so starting a lift never shifts the keys. */
 	readonly transactionRandom: RandomSource
-	/** Seeds the person's high keys — the person's own device, never the node's. */
-	readonly personRandom: RandomSource
 	readonly recorder: HostRecorder
 	readonly transport: InProcessTransport
 	/** Default: the three driver-backed rule sets with default driver options. */
 	readonly ruleSets?: DriverRuleSets<ReferenceTerms, ReferencePayload>
-	/** Default: a fresh `MemorySettlementStore`. */
-	readonly store?: SettlementStore
 	readonly tuning?: NodeTuning
 }
 
-export interface MemberHost {
+export interface MemberHost extends DurableState {
 	readonly nodeId: string
 	readonly node: SettlementNode<ReferenceTerms, ReferencePayload>
-	readonly vault: LiftKeyVault
-	readonly hold: RecordingHold<ReferenceTerms, ReferencePayload>
 	readonly queue: PerCodeQueue
 	readonly ruleSets: DriverRuleSets<ReferenceTerms, ReferencePayload>
 	readonly selfIn: (liftRef: LiftRef) => Promise<Address | undefined>
@@ -78,7 +103,8 @@ export interface MemberHost {
 	ingest(delivery: FactDelivery, from?: Address): Promise<FactDelivery>
 	/** `node.abort` through the per-code queue. */
 	abort(transactionCode: string): Promise<AbortResult>
-	events(): TraceEvent[]
+	/** Every event this host instance's node traced — not a restarted instance's under the same `nodeId`. */
+	events(): readonly TraceEvent[]
 	logs(): LogEntry[]
 }
 
@@ -91,13 +117,17 @@ export interface MemberHost {
  * route `start`'s tail through the queue (needs the code before `start` returns).
  */
 export async function wireMemberHost(options: MemberHostOptions): Promise<MemberHost> {
-	const { nodeId, recorder, transport } = options
+	const { nodeId, recorder, transport, durable } = options
+	const { vault, keyring, hold } = durable
 	const log = recorder.logFor(nodeId)
-	const keyring = new PersonKeyring(options.personRandom)
-	const vault = new LiftKeyVault(options.random, (memberKey) => keyring.mintFor(memberKey))
 	const selfIn = vaultSelfIn(vault)
-	const hold = new RecordingHold<ReferenceTerms, ReferencePayload>()
 	const queue = new PerCodeQueue()
+	const traced: TraceEvent[] = []
+	const recordTrace = recorder.traceFor(nodeId)
+	const trace: TraceSink = (event) => {
+		traced.push(event)
+		recordTrace(event)
+	}
 	const ruleSets = options.ruleSets ?? driverRuleSets<ReferenceTerms, ReferencePayload>()
 	const node = new SettlementNode<ReferenceTerms, ReferencePayload>({
 		...options.tuning,
@@ -105,13 +135,13 @@ export async function wireMemberHost(options: MemberHostOptions): Promise<Member
 		selfIn,
 		signer: nodeFactSigner(vault, log),
 		verifier: ed25519Verifier(log),
-		store: options.store ?? new MemorySettlementStore(),
+		store: durable.store,
 		...transport.portsFor({ nodeId, selfIn }),
 		clock: options.clock,
 		random: options.transactionRandom,
 		registry: ruleSets.registry,
 		resolver: ruleSets.resolver,
-		trace: recorder.traceFor(nodeId),
+		trace,
 		log,
 		resource: hold,
 		payload: null,
@@ -131,17 +161,16 @@ export async function wireMemberHost(options: MemberHostOptions): Promise<Member
 		serve: (transactionCode) => node.serveFacts(transactionCode),
 	})
 	return {
+		...durable,
 		nodeId,
 		node,
-		vault,
-		hold,
 		queue,
 		ruleSets,
 		selfIn,
 		personSigner: personFactSigner(vault, keyring, log),
 		ingest,
 		abort: (transactionCode) => queue.run(transactionCode, () => node.abort(transactionCode)),
-		events: () => recorder.eventsOf(nodeId),
+		events: () => traced,
 		logs: () => recorder.logsOf(nodeId),
 	}
 }
