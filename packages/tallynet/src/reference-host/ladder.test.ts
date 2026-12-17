@@ -102,8 +102,10 @@ test(
 		}
 		expectDispositions(net, watch, (disposition) => disposition === 'uneven')
 
-		// Each node releases its tallies in the same step it seals — so the payee, sealing as it votes,
-		// releases before the last seal lands and the ship signal holds anywhere (question 48).
+		// Value releases when the outcome is decided, not at the last seal: a decided lift releases whatever
+		// reads, and the seal gates only finality (`provisional` until every seal) and the ship signal. Each
+		// node seals in the same step it learns the commit, so the payee — sealing as it votes — releases
+		// before the last seal lands and before the ship signal holds anywhere.
 		const sealTime = (nodeId: string): number | undefined => traced(net, nodeId, code, 'fact-signed').find((event) => event.kind === 'seal')?.time
 		for (const { nodeId } of net.members) {
 			const releases = traced(net, nodeId, code, 'tally-released')
