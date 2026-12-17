@@ -451,7 +451,9 @@ function machineSearch(ctx: LiftContext, root: FactSet): CanFinish {
 	// NOTE: a genuinely stuck lift pays this whole search on every read — up to STATE_CAP states,
 	//   measured ≈ 0.2 s at three escalation-ladder parties and ≈ 0.8–1.4 s at four. If hosts read
 	//   status per hop on stuck lifts at scale, add a cheap sound negative test or cache by fact set.
-	//   Re-measure once `tallynet-status-inert-actions` lands: if the frontier stops enumerating faces
+	//   From five ladder parties a stuck lift overflows (≈ 1.2 s) and reads 'unknown', so `stalled`
+	//   goes unraised there (harmless under the ladder: every member holds a human step); if a design
+	//   needs `stalled` on large stuck lifts, that same negative test is the fix. Re-measure once `tallynet-status-inert-actions` lands: if the frontier stops enumerating faces
 	//   no condition reads (non-payee votes, `refuse` after `promise`), branching drops and this cost
 	//   may vanish.
 	const depthCap = ctx.participants.length + 3

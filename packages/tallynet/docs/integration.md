@@ -633,7 +633,8 @@ API and the `taleus-model` surface are built from.
 > NOTE: `canFinish` first walks one honest machine path, so a healthy lift reads `true` in milliseconds.
 > A lift that is genuinely stuck (under the escalation ladder: from the first `abandon` on) pays the
 > whole bounded search on every read — about 0.2 s at three participants, 0.8–1.4 s at four. A host
-> re-reading status per delivery on many stuck lifts will feel it.
+> re-reading status per delivery on many stuck lifts will feel it. From five participants the search
+> overflows (≈ 1.2 s) and a stuck lift reads `'unknown'`, so it raises no `stalled`.
 
 **Actions, generically.** A `LiftAction` is an evaluator affordance projected for presentation:
 `kind` (the fact kind it would produce), `key` (weakest authorising key class), `human` (`true` only
