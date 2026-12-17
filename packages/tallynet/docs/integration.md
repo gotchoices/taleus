@@ -231,7 +231,7 @@ in `SettlementNodeConfig`. Mandatory first:
 | `signer: FactSigner` | **async**; signs the correct preimage for a fact under a key class and returns the `ProofFact` — or `undefined` when we hold no such key (e.g. an uncustodied high key). **Never throws**; the node then drops the step cleanly and holds no value. A host custodying many per-lift keys selects **which** member key to sign with from `fact.signer` (the per-lift identity `selfIn` resolved, which the driver set on the fact) together with the `keyClass` — there is no separate signer argument. Key custody (hardware signer, keychain, person-held high key) all sit behind this one seam. |
 | `verifier: Verifier` | sync or async (every call site awaits it); returns a boolean — a malformed key/signature is a **failed check, never a throw**. |
 | `store: SettlementStore` | **async** durable persistence: lift core, fact set, per-peer deliveries, per-tally release decisions. `listLifts()` enumerates every stored lift's `transactionCode` (open or settled) so the host can resume them at start-up — see the start-up duty below. The node does **not** catch store errors — a throwing store propagates out of `ingest`/`advance`, so reliability (or retry) is the host's. The engine's own store must pass `settlementStoreConformance` (from `tallynet/testing`, with `reopen`) — the checks for every store behaviour the node relies on (§ 8). `MemorySettlementStore` (from `tallynet/testing`) is the in-memory reference for tests and simulation — not a production store: it is not durable, so after a restart `resume()` has nothing to resume. |
-| `updateFacts: UpdateFactsFunc` | **async** transport push: send a `FactDelivery` to a member. May reject — a failed push is logged and traced (`facts-pushed`, `ok: false`) and **not retried within that call**: the peer is pushed again on this node's next push for the lift (any later `ingest`, or an `advance` that signs) and by the recovery loop's forced re-push after the code expires. The node awaits it peer by peer, in order, inside `ingest`/`advance` — so it must resolve once the delivery is **handed off**, never after the recipient's `ingest` has run: two hosts that serialize per lift and push to each other would each wait on the other's queue for ever. |
+| `updateFacts: UpdateFactsFunc` | **async** transport push: send a `FactDelivery` to a member. May reject — a failed push is logged and traced (`facts-pushed`, `ok: false`) and **not retried within that call**: the peer is pushed again on this node's next push for the lift (any later `ingest`, or an `advance` that signs) and by the recovery loop's forced re-push after the code expires. The node awaits it peer by peer, in order, after the lift's laned work (*Idempotence and ordering* below) — so it must resolve once the delivery is **handed off**, never after the recipient's `ingest` has run: the sender's call would then wait on the recipient's lane and on every push the recipient makes in turn, back to the sender included, and two hosts that also wrap node calls in a per-lift lock of their own would each wait on the other's lock for ever. |
 | `clock: Clock` | all time and timers: `now()`, `setTimer`, `clearTimer`. Inject `realClock` in production, `VirtualClock` (§ 8) in tests. TallyNet never reads `Date.now` or `setTimeout` itself (§ 9). |
 | `registry: DriverRegistry` | the CID→`Driver` map (`MapDriverRegistry`); a missing driver is the **clean refusal**: the node still verifies, merges and relays that lift's facts but signs nothing and holds no value (trace `driver-missing`). |
 | `resolver: RuleSetResolver` | sync, pure: CID → rule-set document, or `undefined`. `catalogResolver()` covers the bundled catalog; the engine supplies its own for anything beyond it. |
@@ -269,51 +269,54 @@ already holds (`savePeerDelivery`), so it does not echo the same set straight ba
 harmless echo; naming the wrong member makes the node believe that member already holds the facts, so a
 push to it can be held back until the recovery loop's forced push. `serveFacts(transactionCode)` is the
 pull responder, the far end of a peer's `fetchFacts`: it only reads the store (`getLiftRef`,
-`getFacts`), so it needs no place in the per-lift queue below, and it may answer `facts: []` for a lift
-whose core is stored before any of its facts.
+`getFacts`), so it takes no part in the node's per-lift lane below, and it may answer `facts: []` for a
+lift whose core is stored before any of its facts.
 
 **Idempotence and ordering.** `ingest` is convergent: the fact set merges commutatively,
 associatively, idempotently, so re-delivering a delivery (or delivering in any order) converges every
-node on the same state. A forged fact is dropped on ingest, never stored. The one ordering duty is the
-host's: **serialize deliveries per `transactionCode`** (the lock key is `liftRef.transactionCode`) —
-ingest reads, merges, then saves across `await` points, exactly as the consensus participant does. Every
-host call that ingests — a transport delivery, `abort`, a § 6 action fact — goes through that queue, and
-so does `node.advance(transactionCode)`, the nudge after the host changes a policy a driver consults (a
-`resource` gate such as `shouldCommit`, a driver's `payeeVote` option): without it the change waits for
-the next delivery or recovery tick. Per-tally release is locked first-writer-wins; a fact arriving after
-the lock (the late veto) can never flip the stored decision — a disagreeing fresh reading is traced once
-as `tally-release-conflict` (§ 7 says what the host does with it).
-
-> NOTE: the node's own work for a lift runs outside any host queue — a driver deadline's `advance`, the
-> recovery loop's pull → `ingest` → `advance`, and the `ingest`/`advance` that end `start` (a reply to
-> its first push can arrive meanwhile). The node holds no per-lift lock of its own. Over a store that
-> settles in microtasks (`MemorySettlementStore`) none of it can interleave with a queued call; over a
-> store doing real asynchronous I/O it can, and one money step (a promise hold, a tally's release) could
-> then run twice. A host on such a store cannot close that window from outside the node.
+node on the same state. A forged fact is dropped on ingest, never stored. **The host owes no ordering:**
+the node serializes its own work per `transactionCode`. Every step that reads a lift's stored state and
+writes it back, or calls `resource` or `signer` — `ingest`, `advance`, `abort`, `start`'s hold, and the
+node's own driver deadlines and recovery ticks — runs in that lift's **lane**, a queue inside the node, so
+two of them for one lift never interleave across a store `await` (which could hold a party's money, or
+release it, twice). The transport calls run outside the lane: `ingest`, `advance`, `abort` and `start`
+push once, after their laned work, and a pull awaits its fetch outside it, so a slow peer never stalls
+the lift's other work. So the host hands each delivery to `ingest` as it arrives, and calls `abort`, a
+§ 6 action fact's `ingest` or `node.advance(transactionCode)` whenever it needs to — the last is the
+nudge after the host changes a policy a driver consults (a `resource` gate such as `shouldCommit`, a
+driver's `payeeVote` option), without which the change waits for the next delivery or recovery tick.
+The lane asks one thing of the host: **a port the node calls inside the lane — the `resource` hooks,
+`signer`, `selfIn`, `verifier`, the store — must not await a node call that takes the same lift's
+lane** (`ingest`, `advance`, `abort`, `pullFacts`, `onRecoveryTick`, `resume`). The lane is waiting on
+that port, so the call would wait on itself for ever. The read-only calls (`serveFacts`, `liftContext`,
+`releaseState`, `outcome`) take no lane. Per-tally release is locked first-writer-wins; a fact arriving
+after the lock (the late veto) can never flip the stored decision — a disagreeing fresh reading is
+traced once as `tally-release-conflict` (§ 7 says what the host does with it).
 
 **Start-up and shutdown.** A settlement node's timers live only in memory, so a process that restarts
 must re-activate the lifts it had in flight — otherwise a timed release never fires and the recovery
 loop stays dead for every open lift. The host calls `node.resume()` **once at start-up**, after the
-ports (store, clock, transport) are wired and **before** inbound deliveries are dispatched to `ingest`
-(resume iterates stored lifts sequentially and must not race a live per-`transactionCode` delivery —
-the same per-`transactionCode` serialization duty above). It re-runs the advance loop for every stored
-lift, which re-arms the driver timers and the recovery loop; a deadline that already passed during
-downtime is signed promptly by that advance pass, a future one is re-armed. It is idempotent (calling
-it twice arms nothing twice) and a finished lift is a clean no-op. `resume` only advances: it never
-pulls, it pushes only what that pass signs, and nothing re-delivers what peers pushed while the node was
-down, so after `resume()` the host calls `node.pullFacts(transactionCode)` for each open lift (through
-the per-code queue) — otherwise the restarted node sees nothing new until its recovery loop first pulls,
-after the code expires.
+ports (store, clock, transport) are wired. Inbound deliveries need not wait for it: each lift's resume
+advance runs in that lift's lane, so a delivery dispatched to `ingest` meanwhile queues behind or ahead
+of it rather than racing it. It re-runs the advance loop for every stored lift, which re-arms the driver
+timers and the recovery loop; a deadline that already passed during downtime is signed promptly by that
+advance pass, a future one is re-armed. It is idempotent (calling it twice arms nothing twice) and a
+finished lift is a clean no-op. `resume` only advances: it never pulls, it pushes only what that pass
+signs, and nothing re-delivers what peers pushed while the node was down, so after `resume()` the host
+calls `node.pullFacts(transactionCode)` for each open lift — otherwise the restarted node sees nothing
+new until its recovery loop first pulls, after the code expires.
 A restarted node also offers a still-pending human step once more (§ 6). `node.dispose()` is the
-clean-shutdown counterpart: it cancels every armed timer so a host stopping a node leaves nothing
-holding the event loop open. A crash needs no call — its in-memory timers vanish with the process — but
-an in-process restart, and any test running several node instances on one `VirtualClock`, must
-`dispose()` the old node first. `dispose` cancels timers only: a pull already awaiting the transport
-still lands in the disposed node.
-
-> NOTE: such a late reply is ingested by the disposed node — into the store it shares with its
-> successor, through the shared `resource` hold — and may re-arm a timer. Making a disposed node inert is
-> tracked by `tallynet-settlement-node-serialization`; drop this note when it lands.
+clean-shutdown counterpart: it cancels every armed timer, so a host stopping a node leaves nothing
+holding the event loop open, and it makes the node **inert**. From then on the node calls no port that
+acts — no `resource` hook, no `signer`, no store write, no `updateFacts`/`fetchFacts`, no `selfIn` — and
+arms no timer. `ingest`, `advance`, `pullFacts`, `onRecoveryTick` and `resume` do nothing (logged once
+per node), as does a step still waiting in a lift's lane, and a pull or push already in flight acts on
+nothing its reply brings; `start` and `abort`, which must not appear to succeed, throw
+`settlement node disposed`. A lane step already running when `dispose()` is called runs to its end —
+stopping between placing a hold and saving the fact that records it would let a successor over the same
+store hold again — and `dispose()` does not wait for it. A crash needs no call — its in-memory timers
+vanish with the process — but an in-process restart, and any test running several node instances on one
+`VirtualClock`, must `dispose()` the old node first.
 
 **Per-lift identity and key custody.** `selfIn` + `nodeId` split a node's identity in two: a stable
 instrumentation id (`nodeId`) and a per-lift member identity resolved fresh each lift (`selfIn`). This
@@ -337,8 +340,9 @@ fall on the host that TallyNet does not police:
   the payer invoicing itself. How a per-lift key is dialed is the transport's business: a tally partner
   over the tally they share, any other member through its `physical` address.
 - **A per-lift lock, so only one active node per (lift, member) at a time.** `selfIn` must answer
-  stably for a lift's lifetime, and `ingest`/`advance`/recovery assume a single serialized writer per
-  `transactionCode` (the ordering duty above). The host enforces this with a per-lift lock. **Takeover
+  stably for a lift's lifetime, and the node's lane keeps only one node instance's work for a lift in
+  single file: two nodes acting for one (lift, member) seat would each hold, sign and release, whether or
+  not they share a store. The host enforces one active node per seat with a per-lift lock. **Takeover
   is: acquire the lock, open the SAME store the previous node used, and call `resume()`** — the fresh
   node re-activates the stored lift under the same member identity and re-arms its timers. The old
   device lets go of the lock and is disposed first (`selfIn` row). `resume()` and `dispose()` act on

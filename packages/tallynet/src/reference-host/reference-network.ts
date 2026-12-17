@@ -60,14 +60,9 @@ export interface ReferenceNetwork {
 	readonly members: readonly ReferenceMember[]
 	member(nodeId: string): ReferenceMember
 	/**
-	 * Kill `nodeId`'s device: its node's timers are cancelled and it drops off both wires; its durable
-	 * state stays for {@link restart}.
-	 * NOTE: `dispose` cancels timers, not a recovery pull already awaiting the wire — that reply still
-	 * lands in the dead node, which would ingest into the store, call the hold its successor shares and
-	 * re-arm its own recovery timer (node-side arm on `tallynet-settlement-node-serialization`).
-	 * Severing the reply instead (never resolving it) trips the clock's idle guard, since the recovery
-	 * callback that awaits it is async. So crash only while no recovery tick is in flight (before the
-	 * lift's code expires, or between ticks); a scenario's instance-events check catches a violation.
+	 * Kill `nodeId`'s device: its node is disposed — inert, so a recovery pull's reply that lands after
+	 * the crash is dropped, not acted on — and it drops off both wires; its durable state stays for
+	 * {@link restart}.
 	 * NOTE: the dead discovery node is only unregistered, not stopped — a route search it was running
 	 * still sends its queries to the end of its budget. Crash only between searches.
 	 */
@@ -77,7 +72,7 @@ export interface ReferenceNetwork {
 	/**
 	 * Device `nodeId` lets go of every seat it holds, as a person moving to another device: its node is
 	 * disposed, it drops off both wires and is marked down, and the lock parks every push for those
-	 * seats until {@link takeOver}. Returns the seats. The same in-flight NOTEs as {@link crash} apply.
+	 * seats until {@link takeOver}. Returns the seats. The discovery-node NOTE on {@link crash} applies.
 	 * NOTE: per device, not per lift — `dispose` and `resume` are node-wide (question 76).
 	 */
 	handOver(nodeId: string): Seat[]

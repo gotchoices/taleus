@@ -44,8 +44,15 @@ export type ReleaseEffect = 'moves' | 'none' | 'void'
  * - **Restart-safe**: a new store instance over the same backing data reads everything back unchanged,
  *   and the first-writer-wins release lock holds against a write made through the new instance
  *   (takeover: `docs/integration.md` § 3).
- * - **Not concurrent per key**: the host serialises calls per `transactionCode` (the § 3 ordering duty),
- *   so two racing writes to one key are outside the contract.
+ * - **A lift's writes come one at a time**: the node runs every `saveLiftRef`, `saveFacts` and
+ *   `setReleased` for a `transactionCode` in its per-lift lane, and the host's per-lift lock keeps a second
+ *   node off the lift (`docs/integration.md` § 3), so two racing writes to those keys are outside the
+ *   contract. Per-peer records are the exception: a push writes {@link savePeerDelivery} outside the lane,
+ *   so two writes to one `(transactionCode, address)` may race — last writer wins.
+ * - **Reads may overlap a write** (a peer's pull through `serveFacts`, a push, a status read) and must
+ *   never see a torn value: the one before the write or the one after it — for `saveFacts`, any fact set
+ *   between the two, so a row-by-row upsert qualifies. The conformance suite makes one call at a time and
+ *   does not check this bullet or the one above.
  */
 export interface SettlementStore {
 	/**

@@ -4,7 +4,8 @@
  * how it proves that implementation honours every behaviour the store's TSDoc states
  * (`../settlement/store.ts`): DAG-CBOR-equal round trips, facts read back in saved order, a fact row key
  * at least as fine as `factId|key`, last-writer-wins peer deliveries, first-writer-wins release
- * decisions, `listLifts` that never filters finished lifts, and all of it surviving a restart.
+ * decisions, `listLifts` that never filters finished lifts, and all of it surviving a restart. It makes
+ * one call at a time, so the TSDoc's rules for overlapping calls are the implementation's to honour unchecked.
  *
  * Runner-neutral by construction: it returns `{ name, run }` pairs (`for (const c of checks) it(c.name,
  * c.run)` in jest/vitest/mocha, a plain loop anywhere else) and a failing check throws an `Error` naming
