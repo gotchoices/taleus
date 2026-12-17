@@ -23,7 +23,10 @@ export interface LiftRequest {
 	/** The CID of the rule set to propose. */
 	readonly ruleSet: string
 	readonly ruleSetValues?: UniQuery<ReferenceTerms>['ruleSetValues']
-	/** The transaction code's lifetime (ms), handed to `start`; default the library's start TTL. */
+	/**
+	 * The transaction code's lifetime (ms), handed to `start`. Unset, `start` falls back to the query's
+	 * `ttlMs` hint — which `discover` never fills — and then to the library's start TTL.
+	 */
 	readonly ttlMs?: number
 }
 

@@ -2,7 +2,7 @@ import type { LiftRef, LiftStatus, PayeeVote } from 'tallynet'
 import { invoice, startLift, type StartedLift } from './lift-flow.js'
 import { LiftWatch } from './lift-watch.js'
 import { buildReferenceNetwork, type ReferenceNetwork } from './reference-network.js'
-import { chain, expectPhasesMonotone, signedKinds, traced } from './scenario-checks.js'
+import { chain, expectOutsiderGuards, expectPhasesMonotone, expectQuietWire, signedKinds, traced } from './scenario-checks.js'
 
 // The reference host under repairable release (catalog `repairable-release.md`): a payment A → B → C → D
 // whose payee never votes, so each receiver's timed `release(e)` hands its set-aside value back — and one
@@ -21,8 +21,6 @@ const DELIVERY_BOUND_MS = 100
 const GRACE_MS = 5_000
 /** Every promise reaches every member of a four-party chain within ten 10 ms hops. */
 const PROMISE_HOPS = 10
-/** Past every recovery loop's give-up: the code's expiry + `RECOVERY_GIVEUP_MS` (3 600 000), then the next tick. */
-const PAST_GIVE_UP_MS = 3_700_000
 /** Each scenario reads every member's status after every hop at four parties: 5–8 s here, so the default 5 s is too tight. */
 const SCENARIO_TIMEOUT_MS = 30_000
 
@@ -150,12 +148,6 @@ function offeredReleases(net: ReferenceNetwork, watch: LiftWatch, nodeId: string
 	})
 }
 
-function expectQuietWire(net: ReferenceNetwork): void {
-	expect(net.transport.lost).toEqual([])
-	expect(net.recorder.logs).toEqual([])
-	for (const member of net.members) expect(member.queue.maxInFlight).toBeLessThanOrEqual(1)
-}
-
 test('the payee never decides: each receiver releases on its deadline, the payee\'s own tally stays held', async () => {
 	// `expiry` as near the code's own expiry as the originator can name it before `start`: the code expires
 	// TTL after `start`, which runs after the route search, so 120 ms later.
@@ -210,11 +202,11 @@ test('the payee never decides: each receiver releases on its deadline, the payee
 	expect(payee.events()).toHaveLength(eventsBefore)
 	expect(signedKinds(net, 'D', code)).toEqual(['promise/routine'])
 
-	// Past the recovery give-up every loop stops, and the payee's tally is still held at both ends (question 64).
-	await advanceTo(net, PAST_GIVE_UP_MS)
+	// Run every timer out: each recovery loop gives up (an hour past the code's expiry, by the library's
+	// constant), and the payee's tally is still held at both ends (question 64).
+	await net.clock.runUntilIdle()
 	await watch.read()
 	expect(net.members.map(({ nodeId }) => traced(net, nodeId, code, 'recovery-abandoned').length)).toEqual([1, 1, 1, 1])
-	expect(net.clock.pendingTimers).toBe(0)
 	expect(releaseLog(net, liftRef)).toHaveLength(4)
 	expect(holdRecord(net, liftRef)).toEqual({
 		A: { 'tally-A-B': [false] },
@@ -226,6 +218,7 @@ test('the payee never decides: each receiver releases on its deadline, the payee
 	expectPhasesMonotone(net, watch)
 	for (const { nodeId } of net.members) expect(watch.events(nodeId)).toEqual([])
 	expectQuietWire(net)
+	await expectOutsiderGuards(net, liftRef)
 }, SCENARIO_TIMEOUT_MS)
 
 test('a late commit revives the released tallies; the hold keeps the void releases (question 66)', async () => {
@@ -283,4 +276,5 @@ test('a late commit revives the released tallies; the hold keeps the void releas
 	}
 	expectPhasesMonotone(net, watch)
 	expectQuietWire(net)
+	await expectOutsiderGuards(net, liftRef)
 }, SCENARIO_TIMEOUT_MS)

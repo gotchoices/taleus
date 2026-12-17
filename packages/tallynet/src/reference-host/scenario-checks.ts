@@ -3,7 +3,7 @@
  * must leave behind on every member's screen and at every host's seams (guide § 2, § 3, § 6). Jest
  * globals: this module is imported by test files only (and is outside the package build).
  */
-import { liftStatus, type LiftPhase, type ShipState, type TraceEvent } from 'tallynet'
+import { liftStatus, type LiftPhase, type LiftRef, type ShipState, type TraceEvent } from 'tallynet'
 import type { StartedLift } from './lift-flow.js'
 import type { LiftWatch } from './lift-watch.js'
 import type { ReferenceNetwork } from './reference-network.js'
@@ -54,22 +54,40 @@ export function expectDispositions(net: ReferenceNetwork, watch: LiftWatch, expe
 	}
 }
 
+/** Nothing was lost in flight, no host logged a failure, and no host's per-code queue ever overlapped. */
+export function expectQuietWire(net: ReferenceNetwork): void {
+	expect(net.transport.lost).toEqual([])
+	expect(net.recorder.logs).toEqual([])
+	for (const member of net.members) expect(member.queue.maxInFlight).toBeLessThanOrEqual(1)
+}
+
+/**
+ * The § 6 guards at every member: an unseen code has no context, and an outsider reads an empty status
+ * from the member's context — no tallies, no actions and, by `liftStatus`'s contract, `ship: 'n/a'`.
+ * `outsiderShip` overrides that last for a rule set whose outsider reads otherwise, so a scenario states
+ * the mismatch where it calls this.
+ */
+export async function expectOutsiderGuards(net: ReferenceNetwork, liftRef: LiftRef, outsiderShip: ShipState = 'n/a'): Promise<void> {
+	for (const member of net.members) {
+		expect(await member.node.liftContext('never-minted')).toBeUndefined()
+		const ctx = await member.node.liftContext(liftRef.transactionCode)
+		if (!ctx) throw new Error(`host ${member.nodeId} has no context for lift ${liftRef.transactionCode}`)
+		const outsider = liftStatus(ctx, member.vault.mint('outsider').routine)
+		expect([outsider.tallies, outsider.actions, outsider.ship]).toEqual([[], [], outsiderShip])
+	}
+}
+
 /**
  * The host-side seams one finished lift must leave intact (guide § 3): every release balances an earlier
- * hold exactly once with `success`, every hold and release names one of the host's own tallies, nothing
- * was lost in flight, no host logged a failure, and the § 6 guards hold — an unseen code has no context,
- * and an outsider reads an empty status from every member's context — no tallies, no actions and, by
- * `liftStatus`'s contract, `ship: 'n/a'`. `outsiderShip` overrides that last for a rule set whose outsider
- * reads otherwise, so a scenario states the mismatch where it calls this.
+ * hold exactly once with `success`, every hold and release names one of the host's own tallies, the wire
+ * stayed quiet ({@link expectQuietWire}) and the § 6 guards hold ({@link expectOutsiderGuards}).
  */
 export async function expectSeamsHold(net: ReferenceNetwork, lift: StartedLift, success: boolean, outsiderShip: ShipState = 'n/a'): Promise<void> {
 	const { liftRef } = lift
 	const code = liftRef.transactionCode
-	expect(net.transport.lost).toEqual([])
-	expect(net.recorder.logs).toEqual([])
+	expectQuietWire(net)
 	for (const member of net.members) {
 		member.hold.assertBalanced()
-		expect(member.queue.maxInFlight).toBeLessThanOrEqual(1)
 		const self = await member.selfIn(liftRef)
 		if (!self) throw new Error(`host ${member.nodeId} holds no member key in lift ${code}`)
 		const held = member.hold.holds.filter((entry) => entry.transactionCode === code).flatMap((entry) => entry.nonces)
@@ -80,10 +98,6 @@ export async function expectSeamsHold(net: ReferenceNetwork, lift: StartedLift, 
 			expect(member.hold.releaseCount(code, self.key, nonce)).toBe(1)
 		}
 		expect(releases.map((entry) => entry.success)).toEqual(releases.map(() => success))
-		expect(await member.node.liftContext('never-minted')).toBeUndefined()
-		const ctx = await member.node.liftContext(code)
-		if (!ctx) throw new Error(`host ${member.nodeId} has no context for lift ${code}`)
-		const outsider = liftStatus(ctx, member.vault.mint('outsider').routine)
-		expect([outsider.tallies, outsider.actions, outsider.ship]).toEqual([[], [], outsiderShip])
 	}
+	await expectOutsiderGuards(net, liftRef, outsiderShip)
 }
