@@ -327,12 +327,15 @@ const LEGACY_ONLY_KNOBS = {
 
 type LegacyOnlyKnob = keyof typeof LEGACY_ONLY_KNOBS
 
-/** The values each {@link ScenarioRuleSet} takes, by name. */
+/** The value keys a {@link ScenarioRuleSet} of name `N` takes. */
+type RuleSetValueKey<N extends ScenarioRuleSet['name']> = keyof NonNullable<Extract<ScenarioRuleSet, { name: N }>['values']>
+
+/** The values each {@link ScenarioRuleSet} takes, by name; a key its variant's `values` lacks does not compile. */
 const RULE_SET_VALUES = {
 	'payee-decides': [],
 	'escalation-ladder': ['abandonNeed'],
 	'repairable-release': ['expiryAfterMs', 'step', 'deliveryBound'],
-} as const satisfies Record<ScenarioRuleSet['name'], readonly string[]>
+} as const satisfies { [N in ScenarioRuleSet['name']]: readonly RuleSetValueKey<N>[] }
 
 /**
  * Throw one error naming every problem with `consensus` that would make a run meaningless, or do nothing when it
