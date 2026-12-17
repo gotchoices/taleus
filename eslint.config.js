@@ -43,6 +43,8 @@ export default defineConfig(
 		// The TallyNet reference host is a consumer stand-in: it may reach TallyNet only by package
 		// name (`tallynet`, `tallynet/testing`, `tallynet/ruleset`), never by a relative path out of
 		// its own directory, so it proves what the published surface alone can do.
+		// NOTE: `../*` also blocks imports between reference-host subfolders; if it ever grows any, widen
+		// the pattern to forbid only paths that leave `reference-host/`.
 		files: ['packages/tallynet/src/reference-host/**/*.ts'],
 		rules: {
 			'no-restricted-imports': ['error', {

@@ -1,7 +1,8 @@
 /**
- * The two `FactSigner`s over one `LiftKeyVault`. The node's signer holds only the routine keys, so a
- * `key: high` step can never be machine-signed; the person's signer holds both and is what the § 6
- * action flow (enumerate, build, sign) uses when a person confirms a `human: true` step.
+ * The two `FactSigner`s over one `LiftKeyVault`. The node's signer signs with routine keys only, so a
+ * `key: high` step can never be machine-signed; the person's signer signs with both and is what the § 6
+ * action flow (enumerate, build, sign) uses when a person confirms a `human: true` step. (Both read one
+ * vault here for brevity; a real host keeps the high seeds off the always-on node.)
  */
 import { proofFactPreimage, type FactSigner, type KeyClass, type LiftRef, type Logger, type ProofFact, type SignedFact } from 'tallynet'
 import type { LiftKeyVault } from './key-vault.js'
