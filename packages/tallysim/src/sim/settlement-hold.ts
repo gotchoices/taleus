@@ -30,6 +30,9 @@ interface HoldViolation {
 	readonly success: boolean
 }
 
+// NOTE: every record (`holds`, `releases`, the held set, the counts) grows for the hold's whole life; a long
+// trading run that keeps one hold per entity and scans `releases` per lift turns quadratic — if so, have the
+// host take each lift's entries out once it is booked.
 export class RecordingHold<TTerms, TPayload> implements TrxParticipantResource<TTerms, TPayload> {
 	readonly holds: HoldEntry[] = []
 	readonly releases: ReleaseEntry[] = []

@@ -852,12 +852,14 @@ greps — stops a node's *runtime* code from quietly regaining the whole-graph v
 `src/sim/` is classified **node-runtime** (every export is a per-node decision that reads only node-local
 state) or **observer/setup** (the manager: world setup, booking, fault injection, sweep runners, trace/metrics
 observers, and the labelled god-view stand-ins). A node-runtime module may import only node-local dependencies
-— `tallynet`, `@noble/curves`, and other node-runtime siblings — enforced as a **positive allow-list**, so an
+— `tallynet`, `@noble/curves`, `@optimystic/quereus-plugin-crypto` (the settlement path's text keys), and other
+node-runtime siblings — enforced as a **positive allow-list**, so an
 unlisted import (not just the three named god-view specifiers `../model.js`, `../oracle.js`, `./route.js`)
 still fails, and a new `src/sim/` module fails the suite until it is consciously classified. Today the
 node-runtime set is `plan-select.ts` (the plan scorer), `consensus-resource.ts` (the promise/vote port and
-stacked-voter refusal), `terms.ts` (the node's own link-capacity view), `naming.ts`, and `identity.ts` (a
-node's key); everything else, including `route.ts`'s two stand-ins and the entity interface
+stacked-voter refusal), `terms.ts` (the node's own link-capacity view), `naming.ts`, `identity.ts` (a
+node's key), and `settlement-hold.ts` (a settlement node's own recording value hold); everything else, including
+`route.ts`'s two stand-ins, the settlement fact transport `settlement-transport.ts`, and the entity interface
 (`entity.ts` + the fast entity `fast-entity.ts`, whose `instantiate` reads the whole graph at setup), is
 observer/setup. It is a module-granular greppable guard, not a proof: it cannot see which export of a mixed
 module is used, nor catch a node-runtime module mis-classified as observer — if a future leak slips through

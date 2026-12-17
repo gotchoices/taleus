@@ -3,7 +3,7 @@ import { type LiftTerms, invertLiftTerms, makeCapacityHooks } from './terms.js'
 
 /** A query carrying one `'L'` intent of the given required amount. */
 function query(amount: number): UniQuery<LiftTerms> {
-	return { target: { address: { key: 'x' } }, sessionCode: 's', intents: { L: { capFwd: 0, capBack: 0, amount } }, maxDepth: 5, method: DEFAULT_CONSENSUS_METHOD }
+	return { target: { address: { key: 'x' } }, sessionCode: 's', intents: { L: { capFwd: 0, capBack: 0, amount } }, maxDepth: 5, method: DEFAULT_CONSENSUS_METHOD, ruleSet: 'r', ruleSetValues: {} }
 }
 
 /** A plan whose path links carry the given forward capacities (one link per capacity). */

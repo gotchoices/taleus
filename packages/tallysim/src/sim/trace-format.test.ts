@@ -20,7 +20,7 @@ function networkWith(tallies: Network['tallies'], entityCount: number): Network 
 }
 
 const scenario: SimScenario = {
-	network: { generator: 'uniform', params: { entityCount: 3, meanDegree: 2 }, capacity: { kind: 'constant', value: 100 }, seed: 1 },
+	network: { generator: 'uniform', params: { entityCount: 3, meanDegree: 2 }, capacity: { kind: 'constant', limit: 100 }, seed: 1 },
 	workload: { kind: 'payment', queries: 2, amount: { dist: 'constant', params: { value: 100 } }, depth: 7, seed: 1 },
 }
 

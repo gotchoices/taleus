@@ -33,7 +33,8 @@
 		"trace": "node dist/cli/trace.js",
 		"world": "node dist/cli/world.js",
 		"test": "cross-env NODE_OPTIONS=--experimental-vm-modules jest",
-		"lint": "eslint ./src"
+		"typecheck": "tsc -p tsconfig.json --noEmit",
+		"lint": "yarn typecheck && eslint ./src"
 	},
 	"dependencies": {
 		"@ipld/dag-cbor": "^11.0.0",

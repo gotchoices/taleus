@@ -235,6 +235,19 @@ export interface QueryOutcome {
 export type SettlementQueryOptions = Partial<Pick<OriginatorOptions, 'ruleSet' | 'ruleSetValues' | 'ttlMs'>>
 
 /**
+ * Only the fields `settlement` actually sets: the originator spreads options over its defaults, so a field
+ * present but `undefined` (a caller forwarding an unset scenario field) would erase the default rule set.
+ */
+function definedFields(settlement: SettlementQueryOptions | undefined): SettlementQueryOptions {
+	const { ruleSet, ruleSetValues, ttlMs } = settlement ?? {}
+	return {
+		...(ruleSet !== undefined && { ruleSet }),
+		...(ruleSetValues !== undefined && { ruleSetValues }),
+		...(ttlMs !== undefined && { ttlMs }),
+	}
+}
+
+/**
  * Build a {@link SimNetwork} from a tallysim {@link Network}: materialise the discovery graph (one link per
  * tally, forward terms equal to the oracle's directed capacities), compile `conditions` from their own
  * seeded stream, and wire an {@link InMemoryNetwork} over a fresh {@link VirtualClock} with the
@@ -354,7 +367,7 @@ export function issueQuery(sim: SimNetwork, q: QuerySpec, settlement?: Settlemen
 		sim.entityName(q.from),
 		{ address: { key: sim.entityName(q.to) } },
 		{ [LIFT_CODE]: { capFwd: 0, capBack: 0, amount: q.amount } },
-		{ maxDepth: q.depth, ...settlement },
+		{ maxDepth: q.depth, ...definedFields(settlement) },
 	)
 	return pending.then(({ sessionCode, query, plans }) => ({ sessionCode, plans, found: plans.length > 0, query }))
 }
