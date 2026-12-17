@@ -812,14 +812,17 @@ Found during the 2026-11-29 regeneration and phone tests, roughly in order.
   reports `alwaysOn: null` until then; by three hours later it read "Stays on"). Taleus treats
   `null` as a phone: show "not known yet" instead, and offer to name the node after the claim
   (Sereus never records a node's name).
-- [ ] **Old strands cannot open while their partner is away** (Sereus, `tmp/sereus-strand-open-with-partner-away.md`
-  finding 1): the S7's three "Cliff" tallies, founded on 1.x, fail every launch applying the `Strand`
-  schema (a catalog write the absent cohort cannot approve), retried every 5 minutes with a full
-  strand node rebuild.
-- [ ] **Opening or waking a strand waits ~20 s on the App schema version while the partner is away**
-  (Sereus, same file, finding 2): an unchanged schema still reads `Strand.AppSchemaVersion` from the
-  network. This is most of the S7's wake time.
-- [ ] **Every trip to the background hibernates every strand** (`tmp/sereus-cadre-client-hibernate-grace.md`):
+- [ ] **Old strands cannot open while their partner is away**: filed as
+  [gotchoices/sereus#96](https://github.com/gotchoices/sereus/issues/96) (2026-12-17). The S7's three
+  "Cliff" tallies, founded on 1.x, fail every launch applying the `Strand` schema (a catalog write the
+  absent cohort cannot approve), retried every 5 minutes with a full strand node rebuild. Taleus now
+  lists such a tally as "Needs their side" and says why (`needs-partner`); re-check on the next release.
+- [ ] **Opening or waking a strand waited ~20 s on the App schema version on the S7** with the partner
+  away (`tmp/sereus-strand-open-with-partner-away.md`, finding 2). Not reproduced on loopback: there the
+  wake is ~0.2 s with the partner stopped. Likely needs the partner behind a relay (a dial to an absent
+  peer timing out); not filed until a relay repro shows it.
+- [ ] **Every trip to the background hibernates every strand** (`tmp/sereus-cadre-client-hibernate-grace.md`;
+  a grace period is committed upstream for the next release, 2026-12-17):
   a link that opens the app, or the camera, costs a rebuild. Reads now wait it out rather than fail
   ("Database is closed", fixed 2026-12-17); a grace period before hibernating would save the
   rebuild, and the cadre-client runner offers none today.
