@@ -792,6 +792,8 @@ Found during the 2026-11-29 regeneration and phone tests, roughly in order.
   owner machine. Device state stays in the device's slot. No migration: parties start their records
   clean. Checked: a record set on a party's node reaches a second machine it claims and back, and
   survives a restart (`taleus-sereus` `portfolio.test.ts`); the S7 and S21 reopen their names from it.
+  On the S7 with a sereus.net node claimed into its party (2026-12-17): a change made while the node
+  was paused showed "Saving to your other cadrons…", which cleared ~24 s after the node resumed.
   Open:
   - **Views break an extension's later opens** (Sereus 2.5.0): its stored catalog keeps tables, not
     views, so each open after the first finds a view to create and refuses the store as not
@@ -806,6 +808,14 @@ Found during the 2026-11-29 regeneration and phone tests, roughly in order.
   § Typing an amount), integers only, a fraction at or past the divisor refused where typed. Every
   amount field uses it; amounts pass between screens as whole units; a conversion's rate is drawn
   as an amount. 6 h 07 min on a tally in hours is 367 minutes, where `6.07` made it 364.
+- [ ] **A claimed node shows as "Unnamed cadron"** with a phone icon, and is not credited as staying
+  on, though cadre-host runs it `server`-class (seen on the S7, 2026-12-17).
+- [ ] **Strands rebuilt every ~5 s on the S7** for its three old "Cliff" tallies listed as Opening:
+  `buildStrandRuntime` runs for each in turn, over and over, with the app idle in the foreground.
+- [ ] **Every trip to the background hibernates every strand**, and a wake on the S7 takes 16-40 s:
+  a link that opens the app, or the camera, costs a rebuild. Reads now wait it out rather than fail
+  ("Database is closed", fixed 2026-12-17); a grace period before hibernating would save the
+  rebuild, and the cadre-client runner offers none today.
 - [ ] **Confirm before a binding act.** Paying and accepting an offer sign in one tap;
   `navigation.md` § Route options asks for an in-screen confirmation.
 - [ ] **Finish recovery**: the first-run "I have a recovery key" path (above), and `Scan` reading
