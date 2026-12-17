@@ -441,7 +441,7 @@ describe('validateValues — hop per-position for array-shaped scalar types', ()
 	})
 
 	it('reports a malformed per-position ratio pair by position (not a silent scalar reading)', () => {
-		const out = validateValues(ratioRs, vals(ratioRs, { share: [[1, 3], [1]] }), { routeLength: 2 })
+		const out = validateValues(ratioRs, vals(ratioRs, { share: [[1, 3], [1] as unknown as [number, number]] }), { routeLength: 2 })
 		expect(out).toHaveLength(1)
 		expect(out[0].reason).toMatch(/position 1: expected a ratio/)
 	})

@@ -1510,7 +1510,7 @@ describe('consensus end to end — record availability (a pull routes around a r
 		// willing to serve), ok:false from R (the refuser serves no pulls either). This proves the LOOP ran.
 		const pulledByF = traces
 			.filter((event): event is Extract<TraceEvent, { type: 'record-pulled' }> => event.type === 'record-pulled' && event.nodeId === net.memberKey('F'))
-			.map((event) => [event.from, event.ok])
+			.map((event): [string, boolean] => [event.from, event.ok])
 		expect(new Map(pulledByF)).toEqual(
 			new Map([
 				[net.memberKey('O'), true],

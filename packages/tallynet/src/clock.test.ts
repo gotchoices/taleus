@@ -25,7 +25,7 @@ describe('realClock.now', () => {
 describe('realClock timers', () => {
 	it('fires a timer scheduled with setTimer', () => {
 		jest.useFakeTimers()
-		const fn = jest.fn()
+		const fn = jest.fn<() => void>()
 		realClock.setTimer(fn, 1_000)
 		expect(fn).not.toHaveBeenCalled()
 		jest.advanceTimersByTime(1_000)
@@ -34,7 +34,7 @@ describe('realClock timers', () => {
 
 	it('a cleared timer never fires', () => {
 		jest.useFakeTimers()
-		const fn = jest.fn()
+		const fn = jest.fn<() => void>()
 		const handle = realClock.setTimer(fn, 1_000)
 		realClock.clearTimer(handle)
 		jest.advanceTimersByTime(10_000)
@@ -43,7 +43,7 @@ describe('realClock timers', () => {
 
 	it('clearTimer on an already-fired handle is a safe no-op', () => {
 		jest.useFakeTimers()
-		const fn = jest.fn()
+		const fn = jest.fn<() => void>()
 		const handle = realClock.setTimer(fn, 1_000)
 		jest.advanceTimersByTime(1_000)
 		expect(fn).toHaveBeenCalledTimes(1)

@@ -4,6 +4,7 @@ import { InMemoryNetwork, negateNumericTerms, deriveNodeSeed, fnv1a32, type Netw
 import { generate } from '../session-code.js'
 import { makeNonce } from '../nonce.js'
 import { nobleHasher } from '../crypto.js'
+import { cidOf, payeeDecidesRuleSet } from '../ruleset/index.js'
 import { DEFAULT_CONSENSUS_METHOD, type QueryRequest, type UniQuery } from '../discovery/types.js'
 
 type Terms = { balance: number }
@@ -17,6 +18,8 @@ function newQuery(targetKey: string, now: number, random: SeededRandom): UniQuer
 		intents: { L: { balance: 1 } },
 		maxDepth: 7,
 		method: DEFAULT_CONSENSUS_METHOD,
+		ruleSet: cidOf(payeeDecidesRuleSet),
+		ruleSetValues: {},
 	}
 }
 

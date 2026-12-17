@@ -6,9 +6,9 @@ describe('VirtualClock ordering', () => {
 	it('fires timers in (time, seq) order', async () => {
 		const clock = new VirtualClock()
 		const fired: string[] = []
-		clock.setTimer(() => fired.push('c@20'), 20)
-		clock.setTimer(() => fired.push('a@10'), 10)
-		clock.setTimer(() => fired.push('b@10'), 10)
+		clock.setTimer(() => { fired.push('c@20') }, 20)
+		clock.setTimer(() => { fired.push('a@10') }, 10)
+		clock.setTimer(() => { fired.push('b@10') }, 10)
 		await clock.runUntilIdle()
 		expect(fired).toEqual(['a@10', 'b@10', 'c@20'])
 		expect(clock.now()).toBe(20)
@@ -20,7 +20,7 @@ describe('VirtualClock ordering', () => {
 			const out: number[] = []
 			for (let i = 0; i < 6; i++) {
 				const id = i
-				clock.setTimer(() => out.push(id), 0)
+				clock.setTimer(() => { out.push(id) }, 0)
 			}
 			await clock.runUntilIdle()
 			return out
@@ -34,7 +34,7 @@ describe('VirtualClock ordering', () => {
 		const fired: number[] = []
 		clock.setTimer(() => {
 			fired.push(clock.now())
-			clock.setTimer(() => fired.push(clock.now()), 5)
+			clock.setTimer(() => { fired.push(clock.now()) }, 5)
 		}, 10)
 		await clock.runUntilIdle()
 		expect(fired).toEqual([10, 15])
@@ -45,7 +45,7 @@ describe('VirtualClock ordering', () => {
 describe('VirtualClock timers', () => {
 	it('a cleared timer never fires', async () => {
 		const clock = new VirtualClock()
-		const fn = jest.fn()
+		const fn = jest.fn<() => void>()
 		const handle = clock.setTimer(fn, 10)
 		clock.clearTimer(handle)
 		await clock.runUntilIdle()
@@ -112,7 +112,7 @@ describe('VirtualClock long-continuation-chain drain', () => {
 		const fired: string[] = []
 		clock.setTimer(() => {
 			fired.push('first')
-			void hops(n).then(() => { clock.setTimer(() => fired.push('second'), 5) })
+			void hops(n).then(() => { clock.setTimer(() => { fired.push('second') }, 5) })
 		}, 10)
 		await clock.runUntilIdle()
 		expect(fired).toEqual(['first', 'second'])
@@ -136,7 +136,7 @@ describe('VirtualClock real-macrotask-boundary guard', () => {
 		clock.setTimer(async () => {
 			fired.push('first')
 			await macrotaskHop() // real macrotask boundary — the drain quiesces before it is serviced
-			clock.setTimer(() => fired.push('second'), 5)
+			clock.setTimer(() => { fired.push('second') }, 5)
 		}, 10)
 		await expect(clock.runUntilIdle()).rejects.toThrow(/still pending|real macrotask|settle within microtasks/)
 		expect(fired).toEqual(['first']) // the callback ran; its orphaned 'second' timer is caught, not silently dropped
@@ -160,7 +160,7 @@ describe('VirtualClock real-macrotask-boundary guard', () => {
 		clock.setTimer(async () => {
 			fired.push('first')
 			for (let i = 0; i < 500; i++) { await Promise.resolve() }
-			clock.setTimer(() => fired.push('second'), 5)
+			clock.setTimer(() => { fired.push('second') }, 5)
 		}, 10)
 		await clock.runUntilIdle()
 		expect(fired).toEqual(['first', 'second'])

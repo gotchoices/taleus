@@ -26,6 +26,8 @@ function sampleRecord(): TrxRecord<TTerms, TPayload> {
 			},
 		},
 		method: DEFAULT_CONSENSUS_METHOD,
+		ruleSet: 'bafyRuleSetCID',
+		ruleSetValues: { expiry: 30_000 },
 		linksRoot: '',
 		promises: [
 			{ type: 'P', address: 'alice', value: 'sigAliceP' },

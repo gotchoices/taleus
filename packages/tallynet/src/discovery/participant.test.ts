@@ -54,7 +54,7 @@ function nonceOf(session: string, linkId: string): string {
 }
 
 function makeQuery(session: string, overrides: Partial<UniQuery<TTerms>> = {}): UniQuery<TTerms> {
-	return { target: { address: { key: 'target' } }, sessionCode: session, intents: { lift: 'want' }, maxDepth: 7, method: DEFAULT_CONSENSUS_METHOD, ...overrides }
+	return { target: { address: { key: 'target' } }, sessionCode: session, intents: { lift: 'want' }, maxDepth: 7, method: DEFAULT_CONSENSUS_METHOD, ruleSet: 'bafyRuleSetCID', ruleSetValues: {}, ...overrides }
 }
 
 function originatorPlan(): Plan<TTerms, TPayload> {

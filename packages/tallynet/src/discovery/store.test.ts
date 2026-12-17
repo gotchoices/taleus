@@ -1,6 +1,6 @@
 import { canonicalEncode, digest, type DigestValue } from '../digest.js'
 import { contextKey, MemoryParticipantStore, type StoredContext } from './store.js'
-import type { Plan, QueryResponse } from './types.js'
+import { DEFAULT_CONSENSUS_METHOD, type Plan, type QueryResponse } from './types.js'
 
 /**
  * `TTerms` and `TPayload` are deliberately plain-string here: a `StoredContext` is only durable if
@@ -23,7 +23,7 @@ function sampleContext(): StoredContext<TTerms, TPayload> {
 		payload: 'carried',
 	}
 	return {
-		query: { target: { address: { key: 'target' } }, sessionCode: 'sess', intents: { lift: 'want' }, maxDepth: 7 },
+		query: { target: { address: { key: 'target' } }, sessionCode: 'sess', intents: { lift: 'want' }, maxDepth: 7, method: DEFAULT_CONSENSUS_METHOD, ruleSet: 'bafyRuleSetCID', ruleSetValues: {} },
 		plan: { path: [{ nonce: 'nIn', intents: { lift: 'termsIn' } }], members: [] },
 		self: { member: { types: ['P'], address: { key: 'self' } } },
 		candidates: [
@@ -56,7 +56,7 @@ describe('StoredContext serialisability', () => {
 		const a = sampleContext()
 		const b = sampleContext()
 		// Rebuild `b.query` with keys in a different order; DAG-CBOR sorts map keys, so the bytes match.
-		b.query = { maxDepth: 7, intents: { lift: 'want' }, sessionCode: 'sess', target: { address: { key: 'target' } } }
+		b.query = { ruleSetValues: {}, ruleSet: 'bafyRuleSetCID', method: DEFAULT_CONSENSUS_METHOD, maxDepth: 7, intents: { lift: 'want' }, sessionCode: 'sess', target: { address: { key: 'target' } } }
 		expect(digest(a as unknown as DigestValue)).toEqual(digest(b as unknown as DigestValue))
 	})
 })
