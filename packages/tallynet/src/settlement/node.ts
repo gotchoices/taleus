@@ -226,6 +226,12 @@ interface PendingPush {
 	selfKey: string | undefined
 }
 
+/** A recovery tick's laned outcome ({@link SettlementNode.onRecoveryTick}) and the push its advance owes. */
+interface RecoveryStep {
+	stage: 'settled' | 'settled-now' | 'open' | 'disposed'
+	push?: PendingPush
+}
+
 /** A lane tail's handler for either settlement: the outcome reaches the caller, never the next step. */
 function settledEither(): void {}
 
@@ -486,6 +492,8 @@ export class SettlementNode<TTerms, TPayload> {
 		// Behavioural hook: a node that holds a driver for this rule set advances after every merge; a
 		// driverless node is relay-only (no timers, no stake). `progressed` = this merge changed our set.
 		// The advance's own push is not taken: the one push below carries whatever it signed.
+		// NOTE: so relaying what we merged waits on our own advance (resource policy hooks, signer). Fine while
+		// those hooks answer promptly; if a host's hook ever waits on a person, push `merged` before advancing.
 		let ours: FactDelivery = { liftRef, facts: merged }
 		if (this.registry.get(liftRef.ruleSet) !== undefined) {
 			await this.advanceUnlocked(transactionCode, !sameProofFactSets(prior, merged))
@@ -1501,7 +1509,7 @@ export class SettlementNode<TTerms, TPayload> {
 		}
 		const startFacts = await this.store.getFacts(transactionCode)
 		await this.pullFacts(transactionCode)
-		const stage = await this.laned(transactionCode, () => this.recoveryAdvance(transactionCode, selfKey), () => 'disposed' as const)
+		const { stage, push } = await this.laned<RecoveryStep>(transactionCode, () => this.recoveryAdvance(transactionCode, selfKey), () => ({ stage: 'disposed' }))
 		if (this.droppedDisposed()) {
 			return
 		}
@@ -1518,6 +1526,7 @@ export class SettlementNode<TTerms, TPayload> {
 		if (expiry !== undefined && this.clock.now() > expiry + this.recoveryGiveupMs) {
 			this.traceSink({ ...this.traceBase(liftRef), type: 'recovery-abandoned', transactionCode })
 			this.clearRecoveryState(transactionCode)
+			await this.pushPending(push) // what this last advance signed still goes out, unforced
 			return
 		}
 		await this.push({ liftRef, facts: await this.store.getFacts(transactionCode) }, selfKey, true)
@@ -1536,14 +1545,15 @@ export class SettlementNode<TTerms, TPayload> {
 
 	/**
 	 * The recovery tick's laned segment: already settled → nothing to do; else advance, and report
-	 * whether that settled it. The advance's own push is not taken — the tick's forced push carries it.
+	 * whether that settled it, with the push the advance owes. The tick's forced push supersedes that
+	 * push, except on the give-up path, which ends the tick before forcing one.
 	 */
-	private async recoveryAdvance(transactionCode: string, selfKey: string): Promise<'settled' | 'settled-now' | 'open'> {
+	private async recoveryAdvance(transactionCode: string, selfKey: string): Promise<RecoveryStep> {
 		if (await this.settled(transactionCode, selfKey)) {
-			return 'settled'
+			return { stage: 'settled' }
 		}
-		await this.advanceUnlocked(transactionCode)
-		return (await this.settled(transactionCode, selfKey)) ? 'settled-now' : 'open'
+		const push = await this.advanceUnlocked(transactionCode)
+		return { stage: (await this.settled(transactionCode, selfKey)) ? 'settled-now' : 'open', push }
 	}
 
 	/**

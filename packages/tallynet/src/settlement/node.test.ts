@@ -7,6 +7,7 @@ import type { TraceEvent } from '../trace.js'
 import { signRecord, verifySignature } from '../consensus/signature.js'
 import type { TrxRecord } from '../consensus/types.js'
 import type { TrxParticipantResource } from '../consensus/resource.js'
+import { RECOVERY_GIVEUP_MS } from '../consensus/participant.js'
 import { DEFAULT_CONSENSUS_METHOD, type Address, type Plan, type UniQuery } from '../discovery/types.js'
 import { chitProofAuthentic, proofFactPreimage, type LiftRef, type ProofFact } from '../ruleset/chit-proof.js'
 import type { KeyClass, SignedFact } from '../ruleset/facts.js'
@@ -842,6 +843,18 @@ describe('SettlementNode — resume / dispose (the restart lifecycle)', () => {
 		expect(clock.pendingTimers).toBe(0)
 		expect(factsSigned(b.traces).length).toBe(signsBefore)
 		expect(b.traces.filter((t) => t.type === 'tally-released').length).toBe(releasesBefore)
+	})
+
+	it('a recovery tick already past the give-up ceiling still pushes the deadline fact it casts', async () => {
+		const clock = new VirtualClock()
+		const liftRef = armingLift(clock)
+		const a = makeNode(keyA)
+		const b = makeNode(keyB, { driver: { cid: llCid, driver: releaseDriver }, signer: ringSigner(ring2, 'B'), clock, peers: new Map([[keyA, a.node]]) })
+		await b.store.saveLiftRef(liftRef)
+		await clock.advance(600_000 + RECOVERY_GIVEUP_MS + 1)
+		await b.node.onRecoveryTick(liftRef.transactionCode)
+		expect(b.traces.filter((t) => t.type === 'recovery-abandoned')).toHaveLength(1)
+		expect((await a.store.getFacts(liftRef.transactionCode)).map((pf) => [pf.fact.kind, pf.fact.signer])).toEqual([['release', keyB]])
 	})
 })
 
