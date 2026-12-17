@@ -73,13 +73,14 @@ export class EntityLinkNonces {
 		return this.mapFor(entity, sessionCode).get(nonce)
 	}
 
-	/** Drop the maps cached for `sessionCode` once nothing will read that lift's nonces again. */
+	/**
+	 * Drop the maps cached for `sessionCode`; the host calls it once a lift is booked. A later read rebuilds
+	 * them, so forgetting early costs a recomputation, never a wrong answer.
+	 */
 	forget(sessionCode: string): void {
 		this.bySession.delete(sessionCode)
 	}
 
-	// NOTE: a session's maps stay cached until `forget`; a long run that never forgets grows one small map per
-	// route entity per lift — if that shows in memory, have the host forget each lift once it is booked.
 	private mapFor(entity: number, sessionCode: string): Map<string, number> {
 		let session = this.bySession.get(sessionCode)
 		if (session === undefined) {

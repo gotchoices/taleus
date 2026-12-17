@@ -99,9 +99,11 @@ export type TallyVerdict =
 	| 'held'
 
 /**
- * The legacy {@link BookingReport} counts, read per tally from the holds: a pending tally where an end released
- * `success: true` is a `pendingProtocolFailure`, any other pending tally `pendingBothAbsent`. Beside them, the
- * count of each non-recorded verdict and every tally's verdict in `tallyPath` order.
+ * The legacy {@link BookingReport} counts, read per tally from the holds. A `void` tally returned its value, so
+ * it is not pending: `recordedCount + pendingCount + void === tallyPath.length`, and a lift that voids whole
+ * reports no pend, as legacy booking does. A pending (`held` or `split`) tally where an end released
+ * `success: true` is a `pendingProtocolFailure`, any other `pendingBothAbsent`. Beside them, the count of each
+ * non-recorded verdict and every tally's verdict in `tallyPath` order.
  */
 export interface SettlementBooking extends BookingReport {
 	readonly void: number
@@ -513,11 +515,11 @@ function verdictOf(ends: readonly (readonly boolean[])[]): TallyVerdict {
 /** The report for `verdicts`; `committedEnd[i]` says an end of tally `i` released it with `success: true`. */
 function bookingOf(verdicts: readonly TallyVerdict[], committedEnd: readonly boolean[]): SettlementBooking {
 	const count = (verdict: TallyVerdict): number => verdicts.filter((each) => each === verdict).length
-	const recordedCount = count('recorded')
-	const pendingProtocolFailure = verdicts.filter((verdict, i) => verdict !== 'recorded' && committedEnd[i]).length
-	const pendingCount = verdicts.length - recordedCount
+	const pending = (verdict: TallyVerdict): boolean => verdict === 'held' || verdict === 'split'
+	const pendingCount = verdicts.filter(pending).length
+	const pendingProtocolFailure = verdicts.filter((verdict, i) => pending(verdict) && committedEnd[i]).length
 	return {
-		recordedCount,
+		recordedCount: count('recorded'),
 		pendingCount,
 		pendingProtocolFailure,
 		pendingBothAbsent: pendingCount - pendingProtocolFailure,
