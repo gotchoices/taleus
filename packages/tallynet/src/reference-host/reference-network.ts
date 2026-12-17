@@ -30,6 +30,8 @@ export interface ReferenceNetwork {
 	readonly recorder: HostRecorder
 	readonly transport: InProcessTransport
 	readonly graph: TallyGraph
+	/** One-way latency of every hop. */
+	readonly latencyMs: number
 	readonly members: readonly ReferenceMember[]
 	member(nodeId: string): ReferenceMember
 }
@@ -60,7 +62,7 @@ export async function buildReferenceNetwork(options: ReferenceNetworkOptions): P
 		})
 		members.push({ ...host, ...discovery })
 	}
-	return { clock, recorder, transport, graph, members, member: (nodeId) => memberNamed(members, nodeId) }
+	return { clock, recorder, transport, graph, latencyMs, members, member: (nodeId) => memberNamed(members, nodeId) }
 }
 
 function memberNamed(members: readonly ReferenceMember[], nodeId: string): ReferenceMember {

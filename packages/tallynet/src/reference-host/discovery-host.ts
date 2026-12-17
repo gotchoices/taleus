@@ -76,7 +76,7 @@ export function wireDiscovery(options: DiscoveryHostOptions): DiscoveryHost {
 /**
  * This host's role in one search. No `peerMatch`: a neighbour's per-lift target key is known only to the
  * payee and its payer, so this host cannot claim a neighbour is the target (log item 29); the target is
- * reached by entering it over one of its in-tallies instead.
+ * reached by entering it over one of its in-tallies instead — a circular lift closes that way too.
  */
 function findResultFor(
 	host: MemberHost,
@@ -93,14 +93,29 @@ function findResultFor(
 	}
 }
 
-/** The single-unit default hooks, with the host's § 4 acceptance policy as the discovery-time gate. */
+/**
+ * The single-unit default hooks, with two host overrides: the § 4 acceptance policy as the discovery-time
+ * gate, and a capacity check on each candidate tally (log item 33).
+ */
 function acceptingHooks(host: MemberHost, log: Logger): DiscoveryHooks<ReferenceTerms, ReferencePayload> {
 	return {
 		...defaultHooks<ReferenceTerms, ReferencePayload>(),
+		negotiateIntent: ({ code, linkTerms, query }) => liftTermsOver(linkTerms, query.intents[code]),
 		acceptsQuery: (query) => {
 			const verdict = host.ruleSets.acceptance.accepts(query.ruleSet, { cid: query.ruleSet, values: query.ruleSetValues })
 			if (!verdict.accepted) log(`declined search ${query.sessionCode}: ${verdict.reason ?? 'no reason given'}`)
 			return verdict.accepted
 		},
 	}
+}
+
+/**
+ * The terms a tally offers a search: the lift's own amount when the tally can carry it, else nothing.
+ * The default hook passes the tally's terms through — and with them its capacity, to the originator, in
+ * the returned plan — and never compares values, so a lift larger than any tally still finds a route.
+ * Amounts are integer decimal strings here, so `BigInt` is the parser.
+ */
+function liftTermsOver(link: ReferenceTerms, wanted: ReferenceTerms | undefined): ReferenceTerms | undefined {
+	if (!wanted) return undefined
+	return BigInt(link.units) >= BigInt(wanted.units) ? { units: wanted.units } : undefined
 }

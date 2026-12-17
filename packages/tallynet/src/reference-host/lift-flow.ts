@@ -18,7 +18,7 @@ export function invoice(payee: ReferenceMember, label: string): Target {
 
 export interface LiftRequest {
 	readonly target: Target
-	/** The lift's value, a decimal string. */
+	/** The lift's value, an integer decimal string. */
 	readonly units: string
 	/** The CID of the rule set to propose. */
 	readonly ruleSet: string

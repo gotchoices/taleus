@@ -15,7 +15,7 @@ export interface TallySpec {
 	readonly id: string
 	readonly from: string
 	readonly to: string
-	/** How much a lift may carry across this tally, as a decimal string (guide § 9). */
+	/** How much a lift may carry across this tally, as an integer decimal string (guide § 9). */
 	readonly units: string
 }
 
