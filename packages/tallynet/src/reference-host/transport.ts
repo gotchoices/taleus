@@ -18,7 +18,7 @@ export interface InboundHost {
 	readonly nodeId: string
 	/**
 	 * Whether this host receives for member key `memberKey` in lift `transactionCode`: its vault holds the
-	 * key and, on a person's second device, the per-lift lock lets it act in that seat (`lift-lock.ts`).
+	 * key and the per-lift lock lets this device act in that seat (`lift-lock.ts`).
 	 */
 	holds(memberKey: string, transactionCode: string): boolean
 	/**

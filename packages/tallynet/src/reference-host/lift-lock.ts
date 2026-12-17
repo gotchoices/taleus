@@ -40,6 +40,8 @@ export class LiftLocks {
 	readonly parked: ParkedDelivery[] = []
 	/** The transport-side stand-in: register it once, before any lift runs. */
 	readonly standIn: InboundHost
+	// NOTE: a seat is never freed, so the table grows by one entry per lift a device acts in — fine for a
+	// scenario; a long-lived host drops a seat once its lift is settled and its code has expired.
 	private readonly seats = new Map<string, SeatState>()
 
 	constructor(private readonly clock: Clock) {

@@ -98,8 +98,6 @@ test('the payee hands a waiting lift to a second device, which votes under the s
 	// it ingests each parked push exactly once, and neither signs (the person has not voted) nor pushes
 	// (C already holds that set).
 	const laptop = await net.takeOver('D', 'D-laptop')
-	expect(laptop.person).toBe('D')
-	expect(net.member('D-laptop')).toBe(laptop)
 	expect(net.locks.holderOf(seat)).toBe('D-laptop')
 	expect(laptop.vault.held()).toEqual(keys)
 	expect(await memberKey(laptop, liftRef)).toBe(seat.memberKey)

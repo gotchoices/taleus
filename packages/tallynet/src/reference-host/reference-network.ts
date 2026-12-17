@@ -53,7 +53,10 @@ export interface ReferenceNetwork {
 	readonly locks: LiftLocks
 	/** One-way latency of every hop. */
 	readonly latencyMs: number
-	/** Each node's current host; a crashed node keeps its dead host here until it restarts. */
+	/**
+	 * Each person's current device; a crashed or handed-over device keeps its dead host here until it
+	 * restarts or another device takes over (which then replaces it).
+	 */
 	readonly members: readonly ReferenceMember[]
 	member(nodeId: string): ReferenceMember
 	/**
@@ -168,8 +171,9 @@ class Devices implements ReferenceNetwork {
 	async restart(nodeId: string): Promise<ReferenceMember> {
 		if (!this.down.has(nodeId)) throw new Error(`host ${nodeId} is not down`)
 		if (this.handedOver.has(nodeId)) throw new Error(`host ${nodeId} handed over; take it over instead`)
+		const member = await this.rewire(nodeId, nodeId)
 		this.down.delete(nodeId)
-		return this.rewire(nodeId, nodeId)
+		return member
 	}
 
 	handOver(nodeId: string): Seat[] {
@@ -184,9 +188,11 @@ class Devices implements ReferenceNetwork {
 		const seats = this.handedOver.get(nodeId)
 		if (!seats) throw new Error(`host ${nodeId} has not handed over`)
 		if (this.members.some((member) => member.nodeId === deviceId)) throw new Error(`device ${deviceId} is already on the network`)
+		// Cleared only once wired, so a takeover that throws never reports the old device up.
+		const member = await this.rewire(nodeId, deviceId, seats)
 		this.handedOver.delete(nodeId)
 		this.down.delete(nodeId)
-		return this.rewire(nodeId, deviceId, seats)
+		return member
 	}
 
 	isDown(nodeId: string): boolean {
