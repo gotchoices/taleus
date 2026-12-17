@@ -3,7 +3,7 @@
  * must leave behind on every member's screen and at every host's seams (guide § 2, § 3, § 6). Jest
  * globals: this module is imported by test files only (and is outside the package build).
  */
-import { liftStatus, type LiftPhase } from 'tallynet'
+import { liftStatus, type LiftPhase, type ShipState } from 'tallynet'
 import type { StartedLift } from './lift-flow.js'
 import type { LiftWatch } from './lift-watch.js'
 import type { ReferenceNetwork } from './reference-network.js'
@@ -44,9 +44,11 @@ export function expectDispositions(net: ReferenceNetwork, watch: LiftWatch, expe
  * The host-side seams one finished lift must leave intact (guide § 3): every release balances an earlier
  * hold exactly once with `success`, every hold and release names one of the host's own tallies, nothing
  * was lost in flight, no host logged a failure, and the § 6 guards hold — an unseen code has no context,
- * and an outsider reads an empty status from every member's context.
+ * and an outsider reads an empty status from every member's context — no tallies, no actions and, by
+ * `liftStatus`'s contract, `ship: 'n/a'`. `outsiderShip` overrides that last for a rule set whose outsider
+ * reads otherwise, so a scenario states the mismatch where it calls this.
  */
-export async function expectSeamsHold(net: ReferenceNetwork, lift: StartedLift, success: boolean): Promise<void> {
+export async function expectSeamsHold(net: ReferenceNetwork, lift: StartedLift, success: boolean, outsiderShip: ShipState = 'n/a'): Promise<void> {
 	const { liftRef } = lift
 	const code = liftRef.transactionCode
 	expect(net.transport.lost).toEqual([])
@@ -68,6 +70,6 @@ export async function expectSeamsHold(net: ReferenceNetwork, lift: StartedLift, 
 		const ctx = await member.node.liftContext(code)
 		if (!ctx) throw new Error(`host ${member.nodeId} has no context for lift ${code}`)
 		const outsider = liftStatus(ctx, member.vault.mint('outsider').routine)
-		expect([outsider.tallies, outsider.actions, outsider.ship]).toEqual([[], [], 'n/a'])
+		expect([outsider.tallies, outsider.actions, outsider.ship]).toEqual([[], [], outsiderShip])
 	}
 }
