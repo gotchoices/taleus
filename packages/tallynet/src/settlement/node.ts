@@ -312,6 +312,8 @@ export class SettlementNode<TTerms, TPayload> {
 	 * held-fact fixpoint skip). Does **not** catch store errors: a throwing store propagates out, as
 	 * `ingest`/`advance` do (reliability is the host's).
 	 */
+	// NOTE: resume and dispose act on every lift in the store, so takeover is per device or per store (guide
+	// § 3); if a host needs to hand over one lift of a shared store, add per-lift resume/dispose.
 	async resume(): Promise<void> {
 		for (const transactionCode of await this.store.listLifts()) {
 			await this.advance(transactionCode, true)

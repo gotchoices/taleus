@@ -98,11 +98,12 @@ readings before and after each merge (§ 6, `attentionEvents`).
 
 **When value releases.** A node releases a tally — runs the host's `release` hook (§ 3 `resource`) and
 locks the tally's reading — once that reading is decided, which is normally when the outcome is. So under
-the escalation ladder every tally is released while the lift still reads `decided`, before the last seal;
-`settled` adds only the ship signal. The catalog's "nothing below the complete seal is final" is about
-*finality* (a tally reads `provisional` until the seal, § 6), not about the hold. While the outcome is
-still undecided a node releases only a reading a positive rank rule selected — a timed release, a majority
-`abandon` — never a rule set's catch-all default.
+the escalation ladder a node releases its tallies in the step it learns the decision and signs its own
+seal, not at the last seal (only the last sealer's release coincides with it); `settled` adds only the
+ship signal. The catalog's "nothing below the complete seal is final" is about *finality* (a tally reads
+`provisional` until the seal, § 6), not about the hold. While the outcome is still undecided a node
+releases only a reading a positive rank rule selected — a timed release, a majority `abandon` — never a
+rule set's catch-all default.
 
 Under the three shortlisted (driver-backed) rule sets the same spine specializes:
 
@@ -209,7 +210,8 @@ engine work over these reads — TallyNet needs no `status.ts` change to expose 
 
 ## § 3 Ports the host supplies
 
-The engine stands up one `SettlementNode` per node (exported from the package root) and supplies the ports in `SettlementNodeConfig`. Mandatory first:
+The engine stands up one `SettlementNode` per node (exported from the package root) and supplies the ports
+in `SettlementNodeConfig`. Mandatory first:
 
 | port | contract |
 |---|---|
@@ -286,10 +288,11 @@ ports (store, clock, transport) are wired and **before** inbound deliveries are 
 the same per-`transactionCode` serialization duty above). It re-runs the advance loop for every stored
 lift, which re-arms the driver timers and the recovery loop; a deadline that already passed during
 downtime is signed promptly by that advance pass, a future one is re-armed. It is idempotent (calling
-it twice arms nothing twice) and a finished lift is a clean no-op. `resume` only advances: it neither
-pulls nor pushes, and nothing re-delivers what peers pushed while the node was down, so after `resume()`
-the host calls `node.pullFacts(transactionCode)` for each open lift (through the per-code queue) —
-otherwise the restarted node sees nothing new until its recovery loop first pulls, after the code expires.
+it twice arms nothing twice) and a finished lift is a clean no-op. `resume` only advances: it never
+pulls, it pushes only what that pass signs, and nothing re-delivers what peers pushed while the node was
+down, so after `resume()` the host calls `node.pullFacts(transactionCode)` for each open lift (through
+the per-code queue) — otherwise the restarted node sees nothing new until its recovery loop first pulls,
+after the code expires.
 A restarted node also offers a still-pending human step once more (§ 6). `node.dispose()` is the
 clean-shutdown counterpart: it cancels every armed timer so a host stopping a node leaves nothing
 holding the event loop open. A crash needs no call — its in-memory timers vanish with the process — but
@@ -335,7 +338,8 @@ fall on the host that TallyNet does not police:
   `pullFacts` each open lift after `resume()`. The lock gates *acting* (the node's ports), not reading: a
   status read takes the member key from key custody (`liftStatus(ctx, me)`, § 6) without the lock, so
   two devices can show the same payment. The reference host's `restart.test.ts` and `takeover.test.ts`
-  model all of this over one shared store (`src/reference-host/lift-lock.ts` is the lock).
+  model this over one shared store (`src/reference-host/lift-lock.ts` is the lock); its lock parks by
+  seat, so it covers only lifts the old device had already seen.
 - **Two devices answering one proposal must not mint two keys for one member position.** If a person's
   phone and laptop both answer the same lift proposal, they must converge on **one** per-(lift, member
   position) key record — e.g. a unique key record the loser adopts from the winner — never two keys for
@@ -396,8 +400,8 @@ the package root), built from `DiscoveryNodeDeps`: `nodeId`; `store`, a `Partici
 tallies worth searching further (`candidates`); `hooks: DiscoveryHooks`, `defaultHooks()` with the
 host's overrides spread over it; `queryPeer: QueryPeerFunc`, `(request, linkId)`, the transport sending
 one sub-search across a tally to the partner's `DiscoveryNode.query(request, inLinkId)`; and optional
-`scorePlan`, `options`, `trace` and `sessionCodes` (session-code checks). The originator calls `discover(target, intents, { ruleSet,
-ruleSetValues })` and gets back `{ plans, query }` (§ 2).
+`scorePlan`, `options`, `trace` and `sessionCodes` (session-code checks). The originator calls
+`discover(target, intents, { ruleSet, ruleSetValues })` and gets back `{ plans, query }` (§ 2).
 
 - **Acceptance is the `acceptsQuery` hook**, a synchronous gate each node runs on a search reaching it:
   hand the policy above the query's rule set and values — the reference host passes `{ cid:
@@ -506,10 +510,11 @@ against the claimed signer separately (see the read-outs below).
 - Mirror `digest-parity.test.ts`: register the crypto plugin on a real `Database`, then for each fixture
   rebuild the digest through SQL and assert equality.
 - Import the frozen golden vectors from this package —
-  `import { chitDigestFixtures, consensusFaceFixtures } from 'tallynet/testing'` — and for each fixture rebuild `expectedDigest` by calling the
-  database `digest(...)` over the **same field list above**: `slotField` bound as an INTEGER (sentinel `-1`),
-  every other field as TEXT, and `valuesRoot` recomputed with the same `set_commit` cast-to-text convention
-  the record parity test already pins (`dbValuesRoot`). Assert the database digest equals `expectedDigest`.
+  `import { chitDigestFixtures, consensusFaceFixtures } from 'tallynet/testing'` — and for each fixture
+  rebuild `expectedDigest` by calling the database `digest(...)` over the **same field list above**:
+  `slotField` bound as an INTEGER (sentinel `-1`), every other field as TEXT, and `valuesRoot` recomputed with
+  the same `set_commit` cast-to-text convention the record parity test already pins (`dbValuesRoot`). Assert
+  the database digest equals `expectedDigest`.
 - The consensus-face family (`consensusFaceFixtures`) needs **no new digest SQL**: those `expectedDigest`s are
   `recordDigest` outputs, already covered by the existing record `digest-parity.test.ts`. The consumer need
   only show that `consensusFace(kind)` picks the right face (so the right, already-gated preimage is used).
@@ -584,12 +589,12 @@ language.
 
 ## § 6 Status, events and actions
 
-The app-facing read-out, exported from the root barrel and from the `tallynet/ruleset` subpath. Everything here is **pure and synchronous**: a function of an
-already-built `LiftContext` (the engine gets one from `SettlementNode.liftContext(transactionCode)`,
-which returns `undefined` for an unseen lift — guard that upstream) plus a member key (the base64url
-topology key, exactly as facts' `signer` uses it). A member that is neither a participant nor a
-referee gets a clean empty status — never a throw. This is what the engine's lift API and the
-`taleus-model` surface are built from.
+The app-facing read-out, exported from the root barrel and from the `tallynet/ruleset` subpath. Everything
+here is **pure and synchronous**: a function of an already-built `LiftContext` (the engine gets one from
+`SettlementNode.liftContext(transactionCode)`, which returns `undefined` for an unseen lift — guard that
+upstream) plus a member key (the base64url topology key, exactly as facts' `signer` uses it). A member that is
+neither a participant nor a referee gets a clean empty status — never a throw. This is what the engine's lift
+API and the `taleus-model` surface are built from.
 
 **`liftStatus(ctx, member) → LiftStatus`:**
 
@@ -653,8 +658,8 @@ action merely because it is listed, `human: false` or not — only one a person 
 > NOTE: until `tallynet-status-inert-actions` lands, `actions` also lists faces that do nothing or would
 > cheat — `vote.commit` / `vote.void` for members who decide nothing, `refuse` after the member's own
 > promise (signing it would equivocate), and under repairable release bare `release`, `reassert` and
-> `reverse` with a `clause` that names no licence and an empty `effect`. An app must not auto-run a face
-> whose `clause` names no licence.
+> `reverse` with a `clause` that names no licence and an empty `effect`. Until then an app offers a person
+> no face whose `clause` names no licence, and no `refuse` once the member has promised.
 
 **A rule set that offers no human actions** degrades cleanly: a member with nothing signable gets an
 empty `actions` list (and a non-member always does); under a rule set with no `human: true` licence
@@ -776,12 +781,13 @@ the `taleus-model` surface on top of all of it are built from the status API (§
   *Why:* route terms (`position(e)`, `routeLength`, `size(<role>)`) are only decidable with a route in
   hand, so acceptance defers them; they must still be enforced before value is promised, or an illegal
   parameter set (e.g. an `abandonNeed` too large to form a strict majority over the actual participant
-  count) would slip through. *API:* `validateValues` + `ConstraintRoute`. *Test:* a ladder whose `size(participant)` constraint holds for the
-  chosen route passes the pre-promise check; one whose value fails for that route (too few participants
-  for `abandonNeed`) is rejected before any promise. *Now built (originator path):* this check runs inside
-  `SettlementNode.start` — it derives the `ConstraintRoute` from the minted topology (`routeLength` = link
-  count, `roleSizes.participant` = the participant count) and refuses before signing the originator's
-  promise, so a deferred route constraint can never be skipped by the originator.
+  count) would slip through. *API:* `validateValues` + `ConstraintRoute`. *Test:* a ladder whose
+  `size(participant)` constraint holds for the chosen route passes the pre-promise check; one whose value
+  fails for that route (too few participants for `abandonNeed`) is rejected before any promise. *Now built
+  (originator path):* this check runs inside `SettlementNode.start` — it derives the `ConstraintRoute` from
+  the minted topology (`routeLength` = link count, `roleSizes.participant` = the participant count) and
+  refuses before signing the originator's promise, so a deferred route constraint can never be skipped by the
+  originator.
 
 - **Originator withdrawal is `abort`, not a cancel button.** *What:* the engine's "cancel a lift I
   started" affordance maps to `SettlementNode.abort(transactionCode)` (§ 2), which is effective only where

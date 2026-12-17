@@ -104,6 +104,8 @@ export class LiftLocks {
 		return state?.parked ?? []
 	}
 
+	// NOTE: parks per seat, so a push for a lift the old device never saw (no seat yet) finds no holder and
+	// is lost; a host taking over mid-proposal parks by member key instead (integration guide § 3).
 	private park(delivery: FactDelivery, from: Address | undefined, to: Address): void {
 		const state = this.stateOf({ transactionCode: delivery.liftRef.transactionCode, memberKey: to.key })
 		// The transport resolved the stand-in as this key's holder just now, so the seat is in hand-over.
