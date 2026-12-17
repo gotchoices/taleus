@@ -24,7 +24,7 @@
  *     unchanged.
  *
  * A partial round is a normal, possibly-empty result -- the originator **never throws for "not
- * found"**. The final result is `{ sessionCode, plans }` with `plans` possibly empty.
+ * found"**. The final result is `{ sessionCode, query, plans }` with `plans` possibly empty.
  */
 
 import type { Clock } from '../clock.js'
@@ -73,9 +73,11 @@ export const defaultOriginatorOptions: OriginatorOptions = {
 	ruleSetValues: {},
 }
 
-/** The result of a search: the minted session code and the satisfying plans found (possibly empty). */
+/** The result of a search: the minted session code, the query it carried, and the satisfying plans found (possibly empty). */
 export interface DiscoveryResult<TTerms, TPayload> {
 	sessionCode: string
+	/** The exact query this search sent — the one `SettlementNode.start` takes with the chosen plan. */
+	query: UniQuery<TTerms>
 	plans: Plan<TTerms, TPayload>[]
 }
 
@@ -209,14 +211,14 @@ export class UniOriginator<TTerms, TPayload> {
 						terms: plan.path.map((link) => link.intents),
 					})
 				}
-				return { sessionCode, plans: ranked }
+				return { sessionCode, query, plans: ranked }
 			}
 			if (!response.reentrance) {
 				break // the search is exhausted: no node has a deeper step to take
 			}
 			request = { reentrance: response.reentrance, budgetMs }
 		}
-		return { sessionCode, plans: [] }
+		return { sessionCode, query, plans: [] }
 	}
 
 	/**

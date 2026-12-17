@@ -1017,6 +1017,36 @@ describe('SettlementNode — evaluateReleases across every leg a node sits on', 
 		await a.node.advance('tx-multi')
 		expect(released).toHaveLength(2)
 	})
+
+	it('release balances only a hold: a refused promise gets no release on void, and no hold lands after the lock', async () => {
+		const clock = new VirtualClock()
+		const live = liftRefFor(ring, [{ id: 'A', types: ['P', 'V'] }, { id: 'B' }, { id: 'C' }], [
+			{ nonce: 'n0', from: 'A', to: 'B' },
+			{ nonce: 'n1', from: 'B', to: 'C' },
+			{ nonce: 'n2', from: 'C', to: 'A' },
+		], { transactionCode: generate(600_000, { now: clock.now() }), sessionCode: generate(600_000, { now: clock.now() }) })
+		const released: boolean[] = []
+		let accepting = false
+		let held = 0
+		const b = makeNode(ring.key('B'), {
+			driver: { cid: pdCid, driver: proposing((self) => [{ fact: { kind: 'promise', signer: self, key: 'routine' }, keyClass: 'routine', human: false }]) },
+			signer: ringSigner(ring, 'B'),
+			clock,
+			resource: { shouldPromise: () => accepting, promise: () => { held++ }, release: ({ success }) => { released.push(success) } },
+		})
+		await b.node.ingest({ liftRef: live, facts: [await signFact(ring, live, 'A', { kind: 'promise', key: 'routine' })] })
+		await b.node.ingest({ liftRef: live, facts: [await signFact(ring, live, 'A', { kind: 'vote.void', key: 'routine' })] })
+
+		expect(await b.node.outcome(live.transactionCode)).toBe('void')
+		expect(released).toEqual([])
+		expect(await b.store.getReleaseDecision(live.transactionCode, 'n0')).toBeDefined() // locked all the same
+
+		// The gate now accepts, but B's tallies are locked: a hold here could never be released.
+		accepting = true
+		await b.node.advance(live.transactionCode)
+		expect(held).toBe(0)
+		expect(released).toEqual([])
+	})
 })
 
 /* ── per-lift identity: one node, a different member key per lift; relay-only when it owns none ──── */

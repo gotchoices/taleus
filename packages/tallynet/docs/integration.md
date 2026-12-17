@@ -117,7 +117,7 @@ ceiling passes, and the rule set — not TallyNet — says how quiet ends (deadl
 timed release).
 
 The originator does not hand-build that first `promise`: it calls **`SettlementNode.start(args)`**
-(`src/settlement/node.ts`) with the one chosen discovery `Plan` and its `UniQuery`. `start` mints the
+(`src/settlement/node.ts`) with the one chosen discovery `Plan` and its `UniQuery` (`discover` returns both). `start` mints the
 transaction code, folds the plan into the lift core via `mintRecord`, re-runs the route-aware value check
 (§ 7), signs the originator's own `promise`, and seeds it through `ingest` — so the whole originator flow
 is **discover → choose plan → `start`**, the settlement counterpart of the legacy `TrxParticipant.proceed`.
@@ -451,7 +451,7 @@ referee gets a clean empty status — never a throw. This is what the engine's l
 | `phase` | the one-word `LiftPhase` headline (§ 2). |
 | `outcome`, `tie` | `liftOutcome(ctx)` (`null` while undecided); `tie` when several outcomes held and `order` did not resolve them. |
 | `alarms` | `alarms(ctx)` unfiltered — every contradiction the fact set raises. |
-| `tallies` | the MEMBER's own tallies, position-sorted `TallyPosition[]`: the evaluator's `effect` and `finality` passed through unchanged, plus the member-facing `disposition` — `set-aside` (promised, value reserved, not final), `uneven` (a real balance shift stands), `pending`, `cleared`, `void`. Amounts are **not** here (§ 1): the engine attaches them by `tally` id. |
+| `tallies` | the MEMBER's own tallies, position-sorted `TallyPosition[]`: the evaluator's `effect` and `finality` passed through unchanged, plus the member-facing `disposition` — `set-aside` (the member promised and the tally's effect is still `pending`: value reserved), `uneven` (a real balance shift stands), `pending`, `cleared`, `void`. Amounts are **not** here (§ 1): the engine attaches them by `tally` id. |
 | `ship` | this member's `ShipState`: `safe` / `not-yet` / `failed` / `n/a` — "is it safe to act on the outside world". |
 | `canFinish` | `canFinishByItself(ctx)` — lift-wide: can machines alone still finish it? |
 | `actions` | this member's `LiftAction[]` — see below. |

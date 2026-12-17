@@ -68,8 +68,8 @@ export type ShipState =
 
 /** How one tally sits for the member: reserved (set aside) vs. a realised net shift (uneven) vs. done. */
 export type Disposition =
-	| 'pending' //    effect 'pending' and the member has NOT promised on this tally
-	| 'set-aside' //  the member promised on this tally and the value is not yet final — credit is reserved
+	| 'pending' //    effect 'pending' and the member has NOT signed its lift-wide promise
+	| 'set-aside' //  effect 'pending' and the member signed its lift-wide promise — credit is reserved
 	| 'uneven' //     effect 'moves' — a real balance shift stands on this tally
 	| 'cleared' //    effect 'none' — nothing moved
 	| 'void' //       effect 'void'

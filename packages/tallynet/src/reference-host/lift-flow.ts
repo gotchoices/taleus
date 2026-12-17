@@ -44,11 +44,9 @@ export async function startLift(clock: VirtualClock, payer: ReferenceMember, req
 		ruleSetValues: request.ruleSetValues ?? {},
 	})
 	await clock.runUntilIdle()
-	const { sessionCode, plans } = await search
+	const { query, plans } = await search
 	const plan = plans[0]
 	if (!plan) throw new Error(`${payer.nodeId} found no route to ${request.target.address.key}`)
-	const query = payer.queryOf(sessionCode)
-	if (!query) throw new Error(`${payer.nodeId} never saw the query of its own search ${sessionCode}`)
 	const liftRef = await payer.node.start({ plan, query })
 	return { liftRef, plan, query, routesFound: plans.length }
 }

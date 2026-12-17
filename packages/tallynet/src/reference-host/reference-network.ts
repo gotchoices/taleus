@@ -48,14 +48,16 @@ export async function buildReferenceNetwork(options: ReferenceNetworkOptions): P
 	const wire = new DiscoveryWire(clock, graph, latencyMs)
 	const members: ReferenceMember[] = []
 	for (const [index, nodeId] of options.nodes.entries()) {
-		// Two streams per host, so a search drawing a session code never shifts the keys the vault mints.
-		const host = await wireMemberHost({ nodeId, clock, random: new SeededRandom(seed * 1_000 + index * 2), recorder, transport })
+		// Three streams per host (keys, transaction codes, session codes), so neither starting a lift nor
+		// running a search shifts the keys the vault mints.
+		const stream = (offset: number): SeededRandom => new SeededRandom(seed * 1_000 + index * 3 + offset)
+		const host = await wireMemberHost({ nodeId, clock, random: stream(0), transactionRandom: stream(1), recorder, transport })
 		const discovery = wireDiscovery({
 			host,
 			graph,
 			wire,
 			clock,
-			random: new SeededRandom(seed * 1_000 + index * 2 + 1),
+			random: stream(2),
 			trace: recorder.traceFor(nodeId),
 			log: recorder.logFor(nodeId),
 			options: options.discovery,

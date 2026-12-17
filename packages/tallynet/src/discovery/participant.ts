@@ -293,8 +293,9 @@ export class Participant<TTerms, TPayload> {
 			// edges and moves no value. Were it emitted, the default `planSatisfies` treats it as satisfying
 			// "vacuously", so the originator loop would conclude at round 0 and a circular (clearing) lift —
 			// or a self-pay (`payment` whose payee is our own key) — would never fan out. Suppressing it lets
-			// the search fan out; a real circular loop then closes via a downstream peer-match at the last
-			// intermediate node (the neighbour that reaches the originator back over a DIFFERENT tally).
+			// the search fan out; the loop closes on a later hop: when the search re-enters the originator
+			// over an inbound tally (this branch, with a non-empty path), or, if hosts report `peerMatch`, at
+			// the last intermediate node over a different tally than the first hop.
 			// Omit `payload` when the host supplied none: a bare `payload: undefined` key is not
 			// DAG-CBOR encodable (see createContext's note), and most nodes carry no payload.
 			raw.push({ path: [...plan.path], members: [], ...(findResult.payload !== undefined ? { payload: findResult.payload } : {}) })

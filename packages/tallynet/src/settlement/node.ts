@@ -36,7 +36,7 @@
  */
 
 import type { Clock, TimerHandle } from '../clock.js'
-import type { Verifier } from '../crypto.js'
+import { webRandomSource, type RandomSource, type Verifier } from '../crypto.js'
 import { noopTraceSink, safeTraceSink, type TraceBase, type TraceSink } from '../trace.js'
 import { MemberTypes, type Address, type Plan, type UniQuery } from '../discovery/types.js'
 import { recordDigest } from '../consensus/digest.js'
@@ -94,7 +94,7 @@ export type AbortResult =
 	| 'aborted' // we signed an effective withdrawal vote; the lift is heading to void
 	| 'no-withdrawal' // the rule set gives the originator no autonomous way to withdraw after promising
 	| 'already-decided' // the lift outcome is already settled (commit or void) — too late to abort
-	| 'already-aborted' // we already signed our withdrawal vote (idempotent no-op)
+	| 'already-aborted' // our vote.void is already in the set but decided nothing (an inert vote; idempotent no-op)
 	| 'not-originator' // we are not the payer/originator of this lift (or relay-only)
 	| 'unknown' // we never saw this transaction
 
@@ -167,6 +167,8 @@ export interface SettlementNodeConfig<TTerms, TPayload> {
 	fetchFacts?: FetchFactsFunc
 	/** All wall-clock time and timers (the driver timers ticket 13.862 arms ride this). */
 	clock: Clock
+	/** Randomness for the transaction codes {@link SettlementNode.start} mints. Default: `webRandomSource`. */
+	random?: RandomSource
 	/** The CID→driver registry; a missing driver is the clean refusal (`./registry.ts`). */
 	registry: DriverRegistry<TTerms, TPayload>
 	/** Resolves a rule-set CID to its document — the `liftContext` builder needs the document itself. */
@@ -222,6 +224,7 @@ export class SettlementNode<TTerms, TPayload> {
 	private readonly updateFacts: UpdateFactsFunc
 	private readonly fetchFacts: FetchFactsFunc
 	private readonly clock: Clock
+	private readonly random: RandomSource
 	private readonly registry: DriverRegistry<TTerms, TPayload>
 	private readonly resolver: RuleSetResolver
 	private readonly nodeParams: Record<string, ParamValue | ParamValue[]>
@@ -258,6 +261,7 @@ export class SettlementNode<TTerms, TPayload> {
 		this.updateFacts = config.updateFacts
 		this.fetchFacts = config.fetchFacts ?? (() => Promise.resolve(undefined))
 		this.clock = config.clock
+		this.random = config.random ?? webRandomSource
 		this.registry = config.registry
 		this.resolver = config.resolver
 		this.nodeParams = config.nodeParams ?? {}
@@ -493,7 +497,7 @@ export class SettlementNode<TTerms, TPayload> {
 		// for an originator minting its own code; if an always-on node ever needs a cap on what it will begin,
 		// add a `maxTtlMs` to the config and clamp here (`Math.min(ttlMs, maxTtlMs)`).
 		const ttlMs = args.ttlMs ?? args.query.ttlMs ?? DEFAULT_START_TTL_MS
-		const transactionCode = generate(ttlMs, { now: this.clock.now() })
+		const transactionCode = generate(ttlMs, { now: this.clock.now(), random: this.random })
 		const payload = args.payload ?? this.payload
 		const record = mintRecord({ plan: args.plan, query: args.query, payload, transactionCode, linksRoot: args.linksRoot })
 		const liftRef = coreOf(record)
@@ -569,7 +573,9 @@ export class SettlementNode<TTerms, TPayload> {
 	/* ── abort: withdraw a lift we started ────────────────────────────────────────────────── */
 
 	/**
-	 * Originator action: withdraw a lift WE started, where the rule set licenses it. **Never throws.**
+	 * Originator action: withdraw a lift WE started, where the rule set licenses it. Every refusal is a
+	 * returned {@link AbortResult}, never a throw; a rejection from a host port it awaits (`selfIn`, the
+	 * store, the signer) does propagate to the caller.
 	 *
 	 * **The rule chosen.** Unlike the legacy `TrxParticipant.abort` — which withdraws by signing `NP`
 	 * (refuse) while the originator has *not yet promised* — the settlement originator has already signed
@@ -595,9 +601,10 @@ export class SettlementNode<TTerms, TPayload> {
 	 * originator's recourse is the rule set's deadline void, human rungs, or waiting). `'no-withdrawal'` is
 	 * the correct, faithful answer there, not a gap.
 	 *
-	 * Idempotent and convergent: a second `abort` after an effective one returns `'already-aborted'` and
-	 * signs nothing (the originator never carries two signatures for one fact identity), and `abort` on a
-	 * lift already decided returns `'already-decided'`.
+	 * Idempotent and convergent: an effective `abort` decides the lift, so a second `abort` after it
+	 * returns `'already-decided'` and signs nothing (the originator never carries two signatures for one
+	 * fact identity). `'already-aborted'` is reachable only when the set already holds our `vote.void`
+	 * but it decided nothing — an inert vote, which `abort` itself never signs.
 	 */
 	async abort(transactionCode: string): Promise<AbortResult> {
 		const liftRef = await this.store.getLiftRef(transactionCode)
@@ -1028,6 +1035,11 @@ export class SettlementNode<TTerms, TPayload> {
 			if (expiry === undefined || expiry - now < this.minPromiseMarginMs) {
 				return false
 			}
+			if (await this.anyReleaseLocked(liftRef.transactionCode, ctx)) {
+				// A locked tally never releases again, so a hold placed now would never be balanced.
+				this.log('tallynet settlement: promise skipped on transaction %s — a tally of ours is already released', liftRef.transactionCode)
+				return false
+			}
 			try {
 				if (!((await this.resource?.acceptsProposal?.(ctx)) ?? true) || !((await this.resource?.shouldPromise?.(ctx)) ?? true)) {
 					return false
@@ -1044,8 +1056,9 @@ export class SettlementNode<TTerms, TPayload> {
 				// Under a `key: 'high'` rule set the promise's companion `high-key` pledge (also routine-signed)
 				// is checked in `advance`/`start` BEFORE this gate runs, so a node with no high key skips the
 				// promise without ever landing the hold. If a rule set ever demands `key: 'high'` on the promise
-				// licence ITSELF, the `advance` path's hold could land yet the fact never sign, and re-hold every
-				// advance; then make `advance` sign first and hold only on success, as `start` already does.
+				// licence ITSELF, the `advance` path's hold could land yet the fact never sign, re-hold every
+				// advance, and never be released (`evaluateReleases` releases only a signed promise's hold); then
+				// make `advance` sign first and hold only on success, as `start` already does.
 				await this.resource?.promise(ctx) // only after the gates — a declined promise holds nothing
 			} catch (error) {
 				this.log('tallynet settlement: promise hook refused on transaction %s: %o', liftRef.transactionCode, error)
@@ -1060,6 +1073,16 @@ export class SettlementNode<TTerms, TPayload> {
 			this.log('tallynet settlement: commit gate threw on transaction %s: %o', liftRef.transactionCode, error)
 			return false
 		}
+	}
+
+	/** Whether any of our links in `ctx` already carries a locked release decision. */
+	private async anyReleaseLocked(transactionCode: string, ctx: ResourceContext<TTerms, TPayload>): Promise<boolean> {
+		for (const link of [...ctx.inLinks, ...ctx.outLinks]) {
+			if ((await this.store.getReleaseDecision(transactionCode, link.nonce)) !== undefined) {
+				return true
+			}
+		}
+		return false
 	}
 
 	/* ── outcome → per-tally value → release ────────────────────────────────────────────── */
@@ -1081,6 +1104,12 @@ export class SettlementNode<TTerms, TPayload> {
 	 * decided (non-null), which is when a catch-all like `lift-outcome` genuinely reads. This
 	 * distinguishes final from provisional only; it takes no position on how two final readings rank
 	 * against each other.
+	 *
+	 * **Only a hold is released.** The host's `release` runs only when our own `promise` is in the
+	 * stored set: the hold always precedes signing it (and a stored fact survives a takeover), so a
+	 * member whose promise gate refused — it holds nothing — gets no `release`. Its tallies still lock,
+	 * so recovery sees the lift settled; {@link consensusGatePasses} then refuses any later promise on a
+	 * locked tally, so a hold can never land where no release will follow.
 	 */
 	private async evaluateReleases(transactionCode: string, liftRef: LiftRef, selfKey: string): Promise<void> {
 		const ctx = await this.liftContext(transactionCode)
@@ -1089,6 +1118,7 @@ export class SettlementNode<TTerms, TPayload> {
 		}
 		const member = liftRef.topology.members.find((m) => m.address.key === selfKey)
 		const undecided = liftOutcome(ctx) === null // constant across the loop — read once
+		const holding = ctx.facts.some((f) => f.kind === 'promise' && f.signer === selfKey && f.tally === undefined && f.arc === undefined && f.slot === undefined)
 		for (const [nonce, link] of Object.entries(liftRef.topology.links)) {
 			if (link.source !== selfKey && link.target !== selfKey) {
 				continue
@@ -1117,7 +1147,7 @@ export class SettlementNode<TTerms, TPayload> {
 				continue
 			}
 			const success = effect === 'moves'
-			if (this.resource && member) {
+			if (this.resource && member && holding) {
 				// A per-tally-NARROWED ResourceContext: only this tally's link rides in/out, so the host
 				// knows which tally is releasing (the per-tally generalisation of the port's contract).
 				const ourLink: OurLink<TTerms> = { nonce, source: link.source, target: link.target, intents: link.intents as Record<string, TTerms> }

@@ -260,7 +260,7 @@ describe('SettlementNode e2e — deadline void on an incomplete promise set', ()
 		const deadlineAtMs = 50_000
 		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks), ['A', 'B', 'C'], {
 			A: { driver: referenceDriver('commit') }, // promises
-			B: { driver: silentDriver }, // never promises — still relays, still releases
+			B: { driver: silentDriver }, // never promises — still relays and locks its tallies, but holds nothing to release
 			C: { driver: referenceDriver({ deadlineAtMs }) }, // promises; votes void only at the deadline
 		})
 		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, liveCodes(net.clock))
@@ -284,10 +284,9 @@ describe('SettlementNode e2e — deadline void on an incomplete promise set', ()
 			expect(await n.node.outcome(tx)).toBe('void')
 		}
 		expect(sortedReleases(a)).toEqual([{ tally: 'n0', success: false }])
-		expect(sortedReleases(b)).toEqual([
-			{ tally: 'n0', success: false },
-			{ tally: 'n1', success: false },
-		])
+		expect(b.releases).toEqual([]) // B never promised, so it held nothing and gets no release
+		expect(await b.store.getReleaseDecision(tx, 'n0')).toBe('none')
+		expect(await b.store.getReleaseDecision(tx, 'n1')).toBe('none')
 		expect(sortedReleases(c)).toEqual([{ tally: 'n1', success: false }])
 
 		// The payee signed its own void; the final set carries NO promise from B (the incomplete set).

@@ -31,11 +31,6 @@ export type ReferenceDiscoveryNode = DiscoveryNode<ReferenceTerms, ReferencePayl
 
 export interface DiscoveryHost {
 	readonly discovery: ReferenceDiscoveryNode
-	/**
-	 * The query a search carried, as this host's `findAddress` saw it — how an originator gets the
-	 * `UniQuery` that `start` needs, since `discover` returns only `{ sessionCode, plans }` (log item 2).
-	 */
-	queryOf(sessionCode: string): UniQuery<ReferenceTerms> | undefined
 }
 
 export interface DiscoveryHostOptions {
@@ -52,13 +47,8 @@ export interface DiscoveryHostOptions {
 
 export function wireDiscovery(options: DiscoveryHostOptions): DiscoveryHost {
 	const { host, graph, wire } = options
-	// NOTE: every host records every query it sees, never evicted; fine for a scenario, but a long-running
-	// host should keep only its own searches' queries and drop each once `start` has taken it.
-	const queries = new Map<string, UniQuery<ReferenceTerms>>()
-	const findAddress: FindAddressFunc<ReferenceTerms, ReferencePayload> = (query, inLinkId) => {
-		queries.set(query.sessionCode, query)
-		return Promise.resolve(findResultFor(host, graph, query, inLinkId))
-	}
+	const findAddress: FindAddressFunc<ReferenceTerms, ReferencePayload> = (query, inLinkId) =>
+		Promise.resolve(findResultFor(host, graph, query, inLinkId))
 	const discovery = new DiscoveryNode<ReferenceTerms, ReferencePayload>({
 		nodeId: host.nodeId,
 		store: new MemoryParticipantStore<ReferenceTerms, ReferencePayload>(),
@@ -72,7 +62,7 @@ export function wireDiscovery(options: DiscoveryHostOptions): DiscoveryHost {
 		trace: options.trace,
 	})
 	wire.register(host.nodeId, discovery)
-	return { discovery, queryOf: (sessionCode) => queries.get(sessionCode) }
+	return { discovery }
 }
 
 /**

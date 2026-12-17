@@ -7,24 +7,28 @@
  * value until release. Here the gate runs first and `promise` is only ever called after
  * `shouldPromise` has returned true — a declined promise holds nothing.
  *
- * Every hook receives a {@link ResourceContext}: our own member entry, our in/out links (with the real
- * link ids resolved from the discovery nonce→linkId map where we own them), and the current record.
+ * Every hook receives a {@link ResourceContext}: our own member entry, our in/out links, and the current
+ * record. The legacy `TrxParticipant` path resolves each link we own to its real link id from the
+ * discovery nonce→linkId map; the settlement path (`SettlementNode`) holds no such map and leaves
+ * `linkId` unset, so a host maps a link to its tally by nonce (`makeNonce(sessionCode, linkId)`).
  * The host reads the record's edge terms off these links to decide — TallyNet itself never interprets
  * terms (see docs/design.md § Multiple denominations, item 4).
  *
  * A host backs this with real persistence of its holds; TallyNet supplies the release-once guarantee
- * (via the store's release flag, see `participant.ts`), so `release` is called **exactly once** per
- * transaction even across a restart. Nothing here is persisted or digested by TallyNet.
+ * via the store's release flag, even across a restart. On the legacy path (`participant.ts`) `release`
+ * is called **exactly once per transaction**; on the settlement path it is called **once per tally**,
+ * with the context narrowed to that one link. Nothing here is persisted or digested by TallyNet.
  */
 
 import type { DependentMember } from '../discovery/types.js'
 import type { TrxRecord } from './types.js'
 
 /**
- * One of our links, as the resource hooks see it: the edge's per-session `nonce`, the real `linkId`
- * (present only for links we own — ours will be in the nonce→linkId map; a peer's edge stays
- * `undefined`), the `source`/`target` member keys, and the negotiated per-intent terms. A circular
- * lift puts our member on more than one link, so our in/out link lists may each hold several.
+ * One of our links, as the resource hooks see it: the edge's per-session `nonce`, the real `linkId`,
+ * the `source`/`target` member keys, and the negotiated per-intent terms. `linkId` is set only on the
+ * legacy `TrxParticipant` path, for links we own (ours are in the nonce→linkId map; a peer's edge stays
+ * `undefined`); the settlement path never sets it, and the host identifies the tally by `nonce`. A
+ * circular lift puts our member on more than one link, so our in/out link lists may each hold several.
  */
 export interface OurLink<TTerms> {
 	nonce: string
@@ -104,10 +108,13 @@ export interface TrxParticipantResource<TTerms, TPayload> {
 	promise(ctx: ResourceContext<TTerms, TPayload>): void | Promise<void>
 
 	/**
-	 * Release held value — unwind the **pending chit** {@link promise} placed — called **exactly once**
-	 * per transaction. `success` = committed (true) vs voided (false). Because every party (the
+	 * Release held value — unwind the **pending chit** {@link promise} placed. On the legacy
+	 * `TrxParticipant` path it is called **exactly once per transaction**, with all our links; on the
+	 * settlement path (`SettlementNode`) **once per tally**, with the context narrowed to that one link
+	 * (one entry in `inLinks` or `outLinks`). `success` = committed (true) vs voided (false). Because every party (the
 	 * originator included) is held via `promise` before it is released, a release always balances a
-	 * prior hold. Must be idempotent across restarts: TallyNet gates it on the store's release flag, but
+	 * prior hold; the settlement path calls it only for a member whose own `promise` is stored, so a
+	 * member whose promise gate refused gets none. Must be idempotent across restarts: TallyNet gates it on the store's release flag, but
 	 * a host that also tracks its own holds should tolerate a repeat gracefully.
 	 */
 	release(ctx: ResourceContext<TTerms, TPayload> & { success: boolean }): void | Promise<void>

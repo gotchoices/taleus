@@ -21,8 +21,9 @@
  *     Taleus `LiftTerms`-shaped record (denomination, divisor, capacity, amount) -- plus `maxDepth`.
  *     A `circular` `kind` is the self-is-target case (originator = payee). The originator's own
  *     entrance does NOT conclude it: the round-0 zero-hop self-match is suppressed (`participant.ts`
- *     `buildMatchPlans`, Part A), so the search fans out and the loop closes via a peer-match at the
- *     last intermediate node — the neighbour that reaches the originator back over a DIFFERENT tally.
+ *     `buildMatchPlans`, Part A), so the search fans out and the loop closes on a later hop: when the
+ *     search re-enters the originator over an inbound tally, or, if hosts report `peerMatch`, at the
+ *     last intermediate node over a different tally than the first hop.
  *   - `NegotiateCallbacks.negotiateIntent(intent, edge)` maps onto tallynet
  *     `DiscoveryHooks.negotiateIntent`; `negotiatePlan` splits onto `planSatisfies` (does this whole
  *     plan satisfy the query?) plus `annotateReturn` (amend this node's in-edge on the return trip).

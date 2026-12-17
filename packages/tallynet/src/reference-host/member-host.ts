@@ -49,6 +49,8 @@ export interface MemberHostOptions {
 	readonly clock: Clock
 	/** Seeds this host's per-lift keys (`SeededRandom` in tests, `webRandomSource` in production). */
 	readonly random: RandomSource
+	/** Seeds the transaction codes this host's node mints at `start`; kept apart so starting a lift never shifts the keys. */
+	readonly transactionRandom: RandomSource
 	readonly recorder: HostRecorder
 	readonly transport: InProcessTransport
 	/** Default: the three driver-backed rule sets with default driver options. */
@@ -101,6 +103,7 @@ export async function wireMemberHost(options: MemberHostOptions): Promise<Member
 		store: options.store ?? new MemorySettlementStore(),
 		...transport.portsFor({ nodeId, selfIn }),
 		clock: options.clock,
+		random: options.transactionRandom,
 		registry: ruleSets.registry,
 		resolver: ruleSets.resolver,
 		trace: recorder.traceFor(nodeId),
