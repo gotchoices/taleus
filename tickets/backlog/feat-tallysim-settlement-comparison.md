@@ -1,5 +1,5 @@
 description: Run the implemented lift algorithms head to head in tallysim on the same networks and faults, so each comes with performance numbers — commit rate, time to settle, credit locked and for how long, how often a person is needed, losses — beside the formal safety profile.
-prereq: feat-lift-timeout-release
+prereq: tallysim-settlement-node-host
 files: packages/tallysim/src, packages/tallysim/experiments, packages/tallysim/docs/design.md
 ----
 
