@@ -41,9 +41,12 @@ function ladderLift(net: ReferenceNetwork, values: Record<string, number>): Prom
 const convene = (action: LiftAction): boolean => action.kind === 'convene'
 const bareAbandon = (action: LiftAction): boolean => action.kind === 'abandon' && !action.binding
 
-/** The rungs `nodeId`'s node offered a person. Bare `abandon` and `abandon(e)` trace alike (question 50). */
+/** A step as `kind` or `kind(tally)`, so a bare `abandon` and an `abandon(e)` read apart. */
+const stepName = (kind: string, tally?: string): string => (tally === undefined ? kind : `${kind}(${tally})`)
+
+/** The rungs `nodeId`'s node offered a person, in offer order. */
 function offeredKinds(net: ReferenceNetwork, nodeId: string, code: string): string[] {
-	return traced(net, nodeId, code, 'human-step-offered').map((event) => event.kind)
+	return traced(net, nodeId, code, 'human-step-offered').map((event) => stepName(event.kind, event.tally))
 }
 
 /**
@@ -108,8 +111,7 @@ test(
 		}
 		const lastSeal = Math.max(...net.members.map(({ nodeId }) => sealTime(nodeId) ?? Infinity))
 		expect(traced(net, 'C', code, 'tally-released')[0]?.time).toBeLessThan(lastSeal)
-		// An outsider reads the lift-wide ship signal, not the documented `'n/a'` (question 57).
-		await expectSeamsHold(net, lift, true, 'safe')
+		await expectSeamsHold(net, lift, true)
 	},
 	LADDER_TIMEOUT_MS,
 )
@@ -149,7 +151,8 @@ test(
 			expect(abandons.filter(bareAbandon)).toHaveLength(1)
 			expect(abandons.filter((action) => action.binding?.tally).length).toBe(tallies.length)
 			expect(actions.some(convene)).toBe(nodeId !== 'A')
-			expect(offeredKinds(net, nodeId, code)).toEqual(['convene', ...abandons.map(() => 'abandon')])
+			const offered = abandons.map((action) => stepName(action.kind, action.binding?.tally)).sort()
+			expect(offeredKinds(net, nodeId, code)).toEqual(['convene', ...offered])
 		}
 
 		expect(await confirmStep(payer, liftRef, bareAbandon)).toBe('signed')
@@ -175,7 +178,7 @@ test(
 		}
 		// One recovery loop per node keeps polling to the give-up ceiling (`node.d.ts`), so the lift never idles.
 		expect(net.clock.pendingTimers).toBe(net.members.length)
-		await expectSeamsHold(net, lift, false, 'not-yet')
+		await expectSeamsHold(net, lift, false)
 	},
 	LADDER_TIMEOUT_MS,
 )

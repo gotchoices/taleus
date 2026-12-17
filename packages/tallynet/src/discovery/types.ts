@@ -208,8 +208,9 @@ export interface UniQuery<TTerms> {
 	 */
 	ruleSetValues: Record<string, ParamValue | ParamValue[]>
 	/**
-	 * Optional lift-window hint (ms): the transaction-code lifetime the originator intends. A node may
-	 * refuse a too-short window via `acceptsQuery` (host policy). `proceed` mints the code from it.
+	 * Optional lift-window hint (ms): the transaction-code lifetime the originator intends
+	 * (`OriginatorOptions.ttlMs`). A node may refuse a too-short window via `acceptsQuery` (host policy).
+	 * `SettlementNode.start` (and the legacy `proceed`) mints the code from it unless handed a `ttlMs`.
 	 */
 	ttlMs?: number
 }

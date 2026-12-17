@@ -25,7 +25,7 @@ export interface LiftRequest {
 	readonly ruleSetValues?: UniQuery<ReferenceTerms>['ruleSetValues']
 	/**
 	 * The transaction code's lifetime (ms), handed to `start`. Unset, `start` falls back to the query's
-	 * `ttlMs` hint — which `discover` never fills — and then to the library's start TTL.
+	 * `ttlMs` hint (`discover`'s `ttlMs` option, unset here) and then to the library's start TTL.
 	 */
 	readonly ttlMs?: number
 }

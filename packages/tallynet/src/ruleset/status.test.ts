@@ -163,6 +163,14 @@ describe('tallies and dispositions', () => {
 		}
 	})
 
+	it('an undecided catch-all reading stays set aside until a positive rank rule releases it (ladder)', () => {
+		const values = { abandonNeed: 2 }
+		const read = (facts: FactSet) => liftStatus(ctx(escalationLadderRuleSet, facts, values), 'B').tallies.map((t) => [t.effect, t.disposition])
+		expect(read(promises)).toEqual([['none', 'set-aside'], ['none', 'set-aside']])
+		const majorityAbandon = [...promises, fact('convene', 'A', { key: 'high' }), ...['A', 'B'].map((m) => fact('abandon', m, { key: 'high' }))]
+		expect(read(majorityAbandon)).toEqual([['none', 'cleared'], ['none', 'cleared']])
+	})
+
 	it('a member that has not promised reads pending, not set-aside', () => {
 		const s = liftStatus(ctx(payeeDecidesRuleSet, [fact('promise', 'E'), fact('promise', 'B')]), 'A')
 		expect(s.tallies).toHaveLength(1)
@@ -311,6 +319,9 @@ describe('roster and members', () => {
 		expect(s.ship).toBe('n/a')
 		expect(s.roster.some((r) => r.member === 'Z')).toBe(false)
 		expect(attentionState(c, 'Z').needsAttention).toBe(false)
+		// Under a rule set that declares a ship signal, the outsider still has no ship concern.
+		const sealed = ctx(sealWithReleaseRuleSet, [...promises, fact('vote.commit', 'E'), ...['E', 'B', 'A'].map((m) => fact('seal', m))])
+		expect(liftStatus(sealed, 'Z').ship).toBe('n/a')
 	})
 })
 

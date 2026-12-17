@@ -44,3 +44,17 @@ bound licence exists for that kind, and filter faces no condition can read (or g
 licences/conflicts — which changes catalog CIDs and their pinned tests). The ladder `convene`-after-seal
 case needs its own look (rule-set licence vs. status projection). Once fixed, the reference host's
 `scenarios.test.ts` can assert `actions` on a settled lift (it deliberately does not today).
+
+## Arm: dry-run evidence (from `tallynet-dry-run-src-check`, 2026-12-17)
+
+- **Ladder `convene` before any stall (questions 42 / 53).** The licence is any-participant by design
+  (`catalog.ts` `escalationLadderRuleSet.licences.convene`: `by: participant`, `requires: all(promise,
+  participant)`; its "seal not complete" condition sits in `expects`, which the frontier never reads). So from
+  the moment every promise is in, every participant is offered a `human: true` `convene` and `attentionState`
+  reads `human-step` for all — on a healthy lift, before any stall, and (already known above) after the seal.
+  Same projection question as the convene-after-seal paragraph: should attention count an optional escape rung
+  as needing a person? Pinned today by `reference-host/ladder.test.ts` (every member offered `convene`).
+- **Unlicensed / non-payee votes and bare bound kinds listed (questions 55 / 63).** Ladder: every member lists
+  `vote.commit`, `vote.void`, `refuse` after promising. Repairable release (`timed-release.test.ts` chain
+  A → B → C → D): bare `release`, `reassert`, `reverse`, `refuse` and the votes, each with an unlicensed `clause`
+  and an empty `effect`. Same site as the bare-default-licensed-face paragraph above.

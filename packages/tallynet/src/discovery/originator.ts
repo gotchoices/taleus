@@ -59,6 +59,13 @@ export interface OriginatorOptions {
 	 * ride a query — each node supplies its own). Empty map for a rule set with no lift/hop params.
 	 */
 	ruleSetValues: Record<string, ParamValue | ParamValue[]>
+	/**
+	 * The transaction-code lifetime (ms) the originator intends for the eventual lift; stamped onto the
+	 * query as its `ttlMs` hint, so a node can judge the window during the search (`acceptsQuery`) and
+	 * `SettlementNode.start` mints from it when not handed a `ttlMs` of its own. Unset: the query carries
+	 * no hint.
+	 */
+	ttlMs?: number
 }
 
 export const defaultOriginatorOptions: OriginatorOptions = {
@@ -177,6 +184,7 @@ export class UniOriginator<TTerms, TPayload> {
 			method: opts.method,
 			ruleSet: opts.ruleSet,
 			ruleSetValues: opts.ruleSetValues,
+			...(opts.ttlMs !== undefined && { ttlMs: opts.ttlMs }),
 		}
 
 		// Round 0 is the entrance (the local participant enumerates its own links; it ignores the

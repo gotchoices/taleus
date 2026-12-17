@@ -1352,6 +1352,24 @@ function effectOf(then: string, ctx: LiftContext): EffectiveValue {
 	}
 }
 
+/**
+ * Whether a {@link tallyValue} reading is one a settlement node releases (locks) now: never `pending`,
+ * and over an undecided lift (`undecided`: outcome `null`) only a reading a positive (`if`) rank rule
+ * selected. A catch-all like the ladder's `else → none` reads over a young fact set before anything has
+ * happened, so it waits. The node's release and the status read-out's `set-aside` both use this one rule.
+ */
+export function releasableReading<R extends { effect: EffectiveValue; ruleIndex: number }>(
+	ctx: LiftContext,
+	read: R,
+	undecided: boolean,
+): read is R & { effect: Exclude<EffectiveValue, 'pending'> } {
+	if (read.effect === 'pending') {
+		return false
+	}
+	const rule = read.ruleIndex >= 0 ? ctx.ruleSet.rank[read.ruleIndex] : undefined
+	return !undecided || (rule !== undefined && 'if' in rule)
+}
+
 /* ── read-outs: licence validity ──────────────────────────────────────────────────────── */
 
 /**

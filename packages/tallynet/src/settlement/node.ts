@@ -50,7 +50,7 @@ import type { OurLink, ResourceContext, TrxParticipantResource } from '../consen
 import { defaultSessionCodeValidators, type SessionCodeValidators } from '../discovery/participant.js'
 import { chitProofAuthentic, proofFactSelfAuthentic, type LiftRef, type ProofFact } from '../ruleset/chit-proof.js'
 import { factId, mergeFacts, pledgedHighKeys, resolvedHighKey, signedUnbound, type KeyClass, type SignedFact } from '../ruleset/facts.js'
-import { authorisations, evalConditionBool, evalNumeric, liftOutcome, tallyValue, type EffectiveValue, type LiftContext, type TallyRef } from '../ruleset/evaluator.js'
+import { authorisations, evalConditionBool, evalNumeric, liftOutcome, releasableReading, tallyValue, type EffectiveValue, type LiftContext, type TallyRef } from '../ruleset/evaluator.js'
 import { ruleSetUsesHighKey } from '../ruleset/high-key.js'
 import type { Expr } from '../ruleset/expr.js'
 import type { RuleSetResolver } from '../ruleset/resolver.js'
@@ -247,10 +247,12 @@ export class SettlementNode<TTerms, TPayload> {
 	private readonly offeredHumanSteps = new Set<string>()
 	/** `tx\u0000tally\u0000current` late-veto conflicts already traced — alarm once per reading. */
 	private readonly tracedConflicts = new Set<string>()
-	// NOTE: offeredHumanSteps + tracedConflicts are process-memory dedup sets that only grow — unlike
-	// the recovery maps, nothing clears them on settlement. Fine now (bounded by lifts × facts over the
-	// process's life, and a settled lift's facts never change again); if an always-on node ever services
-	// enough distinct lifts for this to show as heap growth, evict a lift's entries when it settles.
+	/** `tx\u0000factId|key` facts whose permanent gate refusal is already logged ({@link logRefusalOnce}). */
+	private readonly loggedRefusals = new Set<string>()
+	// NOTE: offeredHumanSteps, tracedConflicts and loggedRefusals are process-memory dedup sets that only
+	// grow — unlike the recovery maps, nothing clears them on settlement. Fine now (bounded by lifts × facts
+	// over the process's life, and a settled lift's facts never change again); if an always-on node ever
+	// services enough distinct lifts for this to show as heap growth, evict a lift's entries when it settles.
 
 	constructor(config: SettlementNodeConfig<TTerms, TPayload>) {
 		this.selfIn = config.selfIn
@@ -326,9 +328,10 @@ export class SettlementNode<TTerms, TPayload> {
 	 * shared `VirtualClock`, where the "crashed" node's armed timers would otherwise still fire during the
 	 * downtime and do the very work `resume` is meant to prove. `dispose()` is how the harness emulates
 	 * the death: cancel the old node's timers, then let the clock advance across the deadline with nothing
-	 * armed. The process-memory dedup sets ({@link offeredHumanSteps}/{@link tracedConflicts}) are
-	 * deliberately left untouched: a disposed node is discarded, and a restarted node is a fresh instance
-	 * with empty sets — correct, since a restarted process re-offers a still-pending human step once.
+	 * armed. The process-memory dedup sets ({@link offeredHumanSteps}/{@link tracedConflicts}/
+	 * {@link loggedRefusals}) are deliberately left untouched: a disposed node is discarded, and a restarted
+	 * node is a fresh instance with empty sets — correct, since a restarted process re-offers a still-pending
+	 * human step once.
 	 */
 	dispose(): void {
 		for (const handle of this.driverTimers.values()) {
@@ -566,6 +569,9 @@ export class SettlementNode<TTerms, TPayload> {
 		// unwind it). Symmetric with `advance`, which also holds (in the gate) before it saves the fact; a
 		// host tracking its own holds should reconcile against the store. If `ingest` ever gains a failure
 		// mode short of a process-fatal throw, release the hold here on an `ingest` throw.
+		for (const fact of pledge ? [promiseFact, pledge] : [promiseFact]) {
+			this.traceSink({ ...this.traceBase(liftRef), type: 'fact-signed', transactionCode, kind: fact.kind, keyClass: 'routine' })
+		}
 		await this.ingest({ liftRef, facts })
 		return liftRef
 	}
@@ -838,7 +844,16 @@ export class SettlementNode<TTerms, TPayload> {
 					const offerKey = `${transactionCode}\u0000${requestId}`
 					if (!this.offeredHumanSteps.has(offerKey)) {
 						this.offeredHumanSteps.add(offerKey)
-						this.traceSink({ ...this.traceBase(liftRef), type: 'human-step-offered', transactionCode, kind: request.fact.kind })
+						const { kind, tally, arc, slot } = request.fact
+						this.traceSink({
+							...this.traceBase(liftRef),
+							type: 'human-step-offered',
+							transactionCode,
+							kind,
+							...(tally !== undefined && { tally }),
+							...(arc !== undefined && { arc: [...arc] }),
+							...(slot !== undefined && { slot }),
+						})
 					}
 					continue
 				}
@@ -1027,12 +1042,14 @@ export class SettlementNode<TTerms, TPayload> {
 			return true
 		}
 		if (this.anyCodeExpired(liftRef, now)) {
+			this.logRefusalOnce(liftRef, request, 'the lift code has expired')
 			return false
 		}
 		const ctx: ResourceContext<TTerms, TPayload> = { member, ...this.ourLinks(liftRef, self), record }
 		if (face === 'P') {
 			const expiry = this.safeExpiry(liftRef.transactionCode)
 			if (expiry === undefined || expiry - now < this.minPromiseMarginMs) {
+				this.logRefusalOnce(liftRef, request, `under ${this.minPromiseMarginMs} ms left before the code expires`)
 				return false
 			}
 			if (await this.anyReleaseLocked(liftRef.transactionCode, ctx)) {
@@ -1138,18 +1155,11 @@ export class SettlementNode<TTerms, TPayload> {
 				}
 				continue
 			}
-			if (effect === 'pending') {
+			if (!releasableReading(ctx, read, undecided)) {
 				continue
 			}
-			// The final-reading gate: an undecided lift (outcome null) releases only a reading a
-			// positive (`if`) rank rule selected; the catch-all over a young fact set is provisional
-			// ("nothing has happened yet") and waits.
-			const rule = read.ruleIndex >= 0 ? ctx.ruleSet.rank[read.ruleIndex] : undefined
-			const positive = rule !== undefined && 'if' in rule
-			if (!positive && undecided) {
-				continue
-			}
-			const success = effect === 'moves'
+			const released = read.effect // narrowed: never `pending`
+			const success = released === 'moves'
 			if (this.resource && member && holding) {
 				// A per-tally-NARROWED ResourceContext: only this tally's link rides in/out, so the host
 				// knows which tally is releasing (the per-tally generalisation of the port's contract).
@@ -1168,8 +1178,8 @@ export class SettlementNode<TTerms, TPayload> {
 					continue // flag NOT set — the next advance retries (releaseOnce's flag-after-release order)
 				}
 			}
-			await this.store.setReleased(transactionCode, nonce, effect)
-			this.traceSink({ ...this.traceBase(liftRef), type: 'tally-released', transactionCode, tally: nonce, effect, success })
+			await this.store.setReleased(transactionCode, nonce, released)
+			this.traceSink({ ...this.traceBase(liftRef), type: 'tally-released', transactionCode, tally: nonce, effect: released, success })
 		}
 	}
 
@@ -1355,6 +1365,20 @@ export class SettlementNode<TTerms, TPayload> {
 		this.recoveryBackoff.set(transactionCode, changed ? this.recoveryBaseMs : Math.min(previous * 2, this.recoveryMaxMs))
 		this.clearRecoveryTimer(transactionCode)
 		this.scheduleRecoveryTick(liftRef, true)
+	}
+
+	/**
+	 * Log a consensus-gate refusal that time can never lift (an expired code, a code inside the promise
+	 * margin) once per (transaction, fact): the driver re-proposes the fact on every advance — each
+	 * recovery tick and inbound delivery until give-up — and one line says all there is to say.
+	 */
+	private logRefusalOnce(liftRef: LiftRef, request: SignRequest, why: string): void {
+		const key = `${liftRef.transactionCode}\u0000${factId(request.fact)}|${request.fact.key}`
+		if (this.loggedRefusals.has(key)) {
+			return
+		}
+		this.loggedRefusals.add(key)
+		this.log('tallynet settlement: %s skipped on transaction %s — %s', request.fact.kind, liftRef.transactionCode, why)
 	}
 
 	private safeExpiry(code: string): number | undefined {

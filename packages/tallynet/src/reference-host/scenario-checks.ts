@@ -3,9 +3,10 @@
  * must leave behind on every member's screen and at every host's seams (guide § 2, § 3, § 6). Jest
  * globals: this module is imported by test files only (and is outside the package build).
  */
-import { liftStatus, type LiftPhase, type LiftRef, type LiftStatus, type PayeeVote, type ShipState, type TraceEvent } from 'tallynet'
+import { liftStatus, type LiftPhase, type LiftRef, type LiftStatus, type PayeeVote, type TraceEvent } from 'tallynet'
 import { invoice, startLift, type StartedLift } from './lift-flow.js'
 import { LiftWatch } from './lift-watch.js'
+import type { LogEntry } from './recorder.js'
 import { buildReferenceNetwork, type ReferenceNetwork } from './reference-network.js'
 import type { TallySpec } from './tally-graph.js'
 
@@ -57,26 +58,27 @@ export function expectDispositions(net: ReferenceNetwork, watch: LiftWatch, expe
 	}
 }
 
-/** Nothing was lost in flight, no host logged a failure, and no host's per-code queue ever overlapped. */
-export function expectQuietWire(net: ReferenceNetwork): void {
+/**
+ * Nothing was lost in flight, no host logged anything but `logs` (by default nothing), and no host's
+ * per-code queue ever overlapped.
+ */
+export function expectQuietWire(net: ReferenceNetwork, logs: readonly LogEntry[] = []): void {
 	expect(net.transport.lost).toEqual([])
-	expect(net.recorder.logs).toEqual([])
+	expect(net.recorder.logs).toEqual(logs)
 	for (const member of net.members) expect(member.queue.maxInFlight).toBeLessThanOrEqual(1)
 }
 
 /**
  * The § 6 guards at every member: an unseen code has no context, and an outsider reads an empty status
  * from the member's context — no tallies, no actions and, by `liftStatus`'s contract, `ship: 'n/a'`.
- * `outsiderShip` overrides that last for a rule set whose outsider reads otherwise, so a scenario states
- * the mismatch where it calls this.
  */
-export async function expectOutsiderGuards(net: ReferenceNetwork, liftRef: LiftRef, outsiderShip: ShipState = 'n/a'): Promise<void> {
+export async function expectOutsiderGuards(net: ReferenceNetwork, liftRef: LiftRef): Promise<void> {
 	for (const member of net.members) {
 		expect(await member.node.liftContext('never-minted')).toBeUndefined()
 		const ctx = await member.node.liftContext(liftRef.transactionCode)
 		if (!ctx) throw new Error(`host ${member.nodeId} has no context for lift ${liftRef.transactionCode}`)
 		const outsider = liftStatus(ctx, member.vault.mint('outsider').routine)
-		expect([outsider.tallies, outsider.actions, outsider.ship]).toEqual([[], [], outsiderShip])
+		expect([outsider.tallies, outsider.actions, outsider.ship]).toEqual([[], [], 'n/a'])
 	}
 }
 
@@ -85,7 +87,7 @@ export async function expectOutsiderGuards(net: ReferenceNetwork, liftRef: LiftR
  * hold exactly once with `success`, every hold and release names one of the host's own tallies, the wire
  * stayed quiet ({@link expectQuietWire}) and the § 6 guards hold ({@link expectOutsiderGuards}).
  */
-export async function expectSeamsHold(net: ReferenceNetwork, lift: StartedLift, success: boolean, outsiderShip: ShipState = 'n/a'): Promise<void> {
+export async function expectSeamsHold(net: ReferenceNetwork, lift: StartedLift, success: boolean): Promise<void> {
 	const { liftRef } = lift
 	const code = liftRef.transactionCode
 	expectQuietWire(net)
@@ -102,7 +104,7 @@ export async function expectSeamsHold(net: ReferenceNetwork, lift: StartedLift, 
 		}
 		expect(releases.map((entry) => entry.success)).toEqual(releases.map(() => success))
 	}
-	await expectOutsiderGuards(net, liftRef, outsiderShip)
+	await expectOutsiderGuards(net, liftRef)
 }
 
 // ── Repairable release (catalog `repairable-release.md`) on a four-party chain A → B → C → D ──────────

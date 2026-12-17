@@ -27,6 +27,7 @@ import {
 	liftOutcome,
 	liftOutcomeDetail,
 	licenceKey,
+	releasableReading,
 	seatOf,
 	tallyValue,
 	type Alarm,
@@ -64,15 +65,23 @@ export type ShipState =
 	//                member's payee-incoming tally is not yet a final `moves`
 	| 'failed' //   shipReady false and liftOutcome is a decided non-commit (e.g. void); shipping
 	//                never becomes safe
-	| 'n/a' //      the member has no ship concern: not the payee AND the rule set declares no ship
+	| 'n/a' //      the member has no ship concern: not in the lift, or not the payee nor on its tally
+	//                AND the rule set declares no ship
 
-/** How one tally sits for the member: reserved (set aside) vs. a realised net shift (uneven) vs. done. */
+/**
+ * How one tally sits for the member: still held (pending / set aside) vs. released at its effect. A
+ * tally is held while its reading is one a settlement node does not release yet ({@link
+ * releasableReading}): effect `pending`, or an undecided lift's catch-all reading (e.g. the escalation
+ * ladder's `else → none` before anything has happened). The read-out sees the fact set, not the node's
+ * release lock, so a reading that moves after the node released reads the new value here (the node
+ * traces `tally-release-conflict`).
+ */
 export type Disposition =
-	| 'pending' //    effect 'pending' and the member has NOT signed its lift-wide promise
-	| 'set-aside' //  effect 'pending' and the member signed its lift-wide promise — credit is reserved
-	| 'uneven' //     effect 'moves' — a real balance shift stands on this tally
-	| 'cleared' //    effect 'none' — nothing moved
-	| 'void' //       effect 'void'
+	| 'pending' //    held, and the member has NOT signed its lift-wide promise
+	| 'set-aside' //  held, and the member signed its lift-wide promise — credit is reserved
+	| 'uneven' //     released at effect 'moves' — a real balance shift stands on this tally
+	| 'cleared' //    released at effect 'none' — nothing moved
+	| 'void' //       released at effect 'void'
 
 /** One of the member's own tallies: its qualitative value, finality and disposition. */
 export interface TallyPosition {
@@ -198,6 +207,9 @@ function liftPhase(ctx: LiftContext): LiftPhase {
 
 /** Derive one member's {@link ShipState} — see the union's per-value comments. */
 function shipState(ctx: LiftContext, member: string): ShipState {
+	if (!ctx.participants.includes(member) && !ctx.referees?.includes(member)) {
+		return 'n/a' // an outsider: the lift-wide ship signal is not its concern (liftStatus's contract)
+	}
 	const r = shipReady(ctx, member)
 	if (r === true) {
 		return 'safe'
@@ -230,7 +242,7 @@ function shipState(ctx: LiftContext, member: string): ShipState {
 	return 'not-yet'
 }
 
-/** Map one effect + the member's own promise to the member-facing {@link Disposition}. */
+/** Map one effect (`pending` while held) + the member's own promise to the member-facing {@link Disposition}. */
 function dispositionOf(effect: EffectiveValue, promised: boolean): Disposition {
 	switch (effect) {
 		case 'pending':
@@ -247,18 +259,19 @@ function dispositionOf(effect: EffectiveValue, promised: boolean): Disposition {
 /** The member's own tallies, position-sorted, each read through the evaluator unchanged. */
 function memberTallies(ctx: LiftContext, member: string): readonly TallyPosition[] {
 	const promised = promisedBy(ctx, member)
+	const undecided = liftOutcome(ctx) === null
 	return ctx.tallies
 		.filter((t) => t.giver === member || t.receiver === member)
 		.sort((a, b) => a.position - b.position)
 		.map((t) => {
-			const effect = tallyValue(ctx, t.id).effect
+			const read = tallyValue(ctx, t.id)
 			return {
 				tally: t.id,
 				role: t.receiver === member ? ('receiver' as const) : ('giver' as const),
 				position: t.position,
-				effect,
+				effect: read.effect,
 				finality: tallyFinality(ctx, t.id),
-				disposition: dispositionOf(effect, promised),
+				disposition: dispositionOf(releasableReading(ctx, read, undecided) ? read.effect : 'pending', promised),
 			}
 		})
 }

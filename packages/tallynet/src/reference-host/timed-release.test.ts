@@ -39,27 +39,29 @@ test('the payee never decides: each receiver releases on its deadline, the payee
 	const { net, lift, watch, code, expiry, vote } = await waitingPayee(TTL_MS)
 	const { liftRef } = lift
 	const hop = net.latencyMs
-	// Nothing moves, and nothing is set aside: every undecided tally reads `none` (question 62). Only the
-	// payee's tally partners read a ship state (question 67).
-	const undecided = (nodeId: string): Screen => ({
+	// Nothing moves: every undecided tally reads `none`, set aside while the node holds it and cleared once a
+	// `release(e)` hands it back. Only the payee's tally partners read a ship state (question 67). A screen
+	// lists tallies by position, and positions fall along the chain, so in reverse chain order.
+	const undecided = (nodeId: string, released: readonly string[]): Screen => ({
 		phase: 'promised',
 		outcome: null,
 		ship: nodeId === 'C' || nodeId === 'D' ? 'not-yet' : 'n/a',
 		canFinish: true,
 		attention: [],
-		tallies: net.graph.heldBy(nodeId).map(() => 'cleared/none/provisional'),
+		tallies: net.graph.heldBy(nodeId).reverse().map(({ id }) => `${released.includes(id) ? 'cleared' : 'set-aside'}/none/provisional`),
 	})
-	const expectUndecided = (): void => {
-		for (const { nodeId } of net.members) expect(screen(watch, nodeId)).toEqual(undecided(nodeId))
+	const expectUndecided = (released: readonly string[] = []): void => {
+		for (const { nodeId } of net.members) expect(screen(watch, nodeId)).toEqual(undecided(nodeId, released))
 	}
 	expectUndecided()
 	expect(net.members.map(({ nodeId }) => offeredReleases(net, watch, nodeId))).toEqual([[], ['tally-A-B'], ['tally-B-C'], []])
+	const handedBack = ['tally-A-B', 'tally-B-C']
 
 	// C's deadline: C releases its received tally; B follows one hop later through the seek-first clause
 	// (its own give was released), not at its own deadline; A one hop after B. C → D is never released.
 	await advanceTo(net, deadline(expiry, 1))
 	await watch.hops(3)
-	expectUndecided()
+	expectUndecided(handedBack)
 	await advanceTo(net, deadline(expiry, 2) + hop)
 	await watch.read()
 	const cAt = deadline(expiry, 1)
@@ -69,23 +71,25 @@ test('the payee never decides: each receiver releases on its deadline, the payee
 		[cAt + hop, 'B', 'tally-A-B', 'none', false],
 		[cAt + 2 * hop, 'A', 'tally-A-B', 'none', false],
 	])
-	// The originator's promise, signed inside `start`, is not traced as `fact-signed`.
 	expect(net.members.map(({ nodeId }) => signedKinds(net, nodeId, code))).toEqual([
-		[],
+		['promise/routine'],
 		['promise/routine', 'release/routine'],
 		['promise/routine', 'release/routine'],
 		['promise/routine'],
 	])
-	expectUndecided()
+	expectUndecided(handedBack)
 	expect(net.members.map(({ nodeId }) => offeredReleases(net, watch, nodeId))).toEqual([[], [], [], []])
 
-	// Too late: the code has expired, so the payee's node refuses the vote — no fact, no trace, no log (question 61).
+	// Too late: the code has expired, so the payee's node refuses the vote — no fact and no trace, one log line,
+	// logged once however often the node advances after it.
 	vote('commit')
 	const payee = net.member('D')
 	const eventsBefore = payee.events().length
 	await payee.queue.run(code, () => payee.node.advance(code))
 	expect(payee.events()).toHaveLength(eventsBefore)
 	expect(signedKinds(net, 'D', code)).toEqual(['promise/routine'])
+	const refusal = [...net.recorder.logs]
+	expect(refusal.map(({ nodeId, args }) => [nodeId, ...args])).toEqual([['D', 'vote.commit', code, 'the lift code has expired']])
 
 	// Run every timer out: each recovery loop gives up (an hour past the code's expiry, by the library's
 	// constant), and the payee's tally is still held at both ends (question 64).
@@ -99,10 +103,10 @@ test('the payee never decides: each receiver releases on its deadline, the payee
 		C: { 'tally-B-C': [false], 'tally-C-D': [] },
 		D: { 'tally-C-D': [] },
 	})
-	expectUndecided()
+	expectUndecided(handedBack)
 	expectPhasesMonotone(net, watch)
 	for (const { nodeId } of net.members) expect(watch.events(nodeId)).toEqual([])
-	expectQuietWire(net)
+	expectQuietWire(net, refusal)
 	await expectOutsiderGuards(net, liftRef)
 }, SCENARIO_TIMEOUT_MS)
 
@@ -125,7 +129,7 @@ test('a late commit revives the released tallies; the hold keeps the void releas
 	await watch.untilIdle()
 
 	expect(net.members.map(({ nodeId }) => signedKinds(net, nodeId, code))).toEqual([
-		[],
+		['promise/routine'],
 		['promise/routine', 'release/routine', 'reassert/routine'],
 		['promise/routine', 'release/routine', 'reassert/routine'],
 		['promise/routine', 'vote.commit/routine'],

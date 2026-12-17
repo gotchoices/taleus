@@ -98,7 +98,9 @@ export type TraceEvent =
 	// arriving against an already-locked release decision. Same disclosure invariant: every field is
 	// the emitting node's own knowledge (its own signature, its own tally, its own stored decision).
 	| (TraceBase & { type: 'fact-signed';            transactionCode: string; kind: string; keyClass: 'routine' | 'high' })
-	| (TraceBase & { type: 'human-step-offered';     transactionCode: string; kind: string })
+	// `tally` / `arc` / `slot`: the offered fact's binding, when it has one, so a bare step and its
+	// per-tally form (`abandon` vs `abandon(e)`) trace apart.
+	| (TraceBase & { type: 'human-step-offered';     transactionCode: string; kind: string; tally?: string; arc?: string[]; slot?: number })
 	| (TraceBase & { type: 'tally-released';         transactionCode: string; tally: string; effect: 'moves' | 'none' | 'void'; success: boolean })
 	| (TraceBase & { type: 'tally-release-conflict'; transactionCode: string; tally: string; stored: 'moves' | 'none' | 'void'; current: 'moves' | 'none' | 'void' })
 
