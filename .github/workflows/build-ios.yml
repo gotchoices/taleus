@@ -4,13 +4,10 @@ name: Build iOS (unsigned simulator build)
 # Simulator with CODE_SIGNING_ALLOWED=NO: no signing secrets, no Apple account,
 # nothing published.
 
+# Run by hand (Actions -> Build iOS -> Run workflow), not on every pull request: a run takes
+# about 40 minutes uncached, and the free macOS runners drop queued jobs when they have no
+# capacity, so a red run is not always the code's.
 on:
-  pull_request:
-    paths:
-      - 'packages/**'
-      - 'package.json'
-      - 'yarn.lock'
-      - '.github/workflows/build-ios.yml'
   workflow_dispatch:
 
 permissions:
