@@ -3,9 +3,9 @@
  * every entity's `SettlementNode`, delivering through the run's clock under the same per-tally link
  * conditions discovery sees — latency, drops, sleeping nodes and timed faults alike.
  *
- * Copied from TallyNet's reference host (`reference-host/transport.ts` and `per-code-queue.ts`), which is on
- * no public entry, and narrowed to the simulator: one static member key per entity, so recipients are found
- * by key alone, with no per-lift seat lock and no restart or takeover. Every delivery is canonical DAG-CBOR
+ * Copied from TallyNet's reference host (`reference-host/transport.ts`), which is on no public entry, and
+ * narrowed to the simulator: one static member key per entity, so recipients are found by key alone, with no
+ * per-lift seat lock and no restart or takeover. Every delivery is canonical DAG-CBOR
  * on the wire (§ 9): encoded when sent, decoded when it lands, so no object reference crosses entities and a
  * shape that would not survive a real wire fails here.
  *
@@ -99,7 +99,6 @@ export class EntityLinkNonces {
 interface Registered {
 	readonly entity: number
 	readonly node: FactReceiver
-	readonly queue: PerCodeQueue
 }
 
 export class SettlementTransport {
@@ -122,7 +121,7 @@ export class SettlementTransport {
 		if (holder !== undefined) {
 			throw new Error(`member key ${memberKey} is held by entity ${entityName(holder.entity)} and ${entityName(entity)}`)
 		}
-		this.byKey.set(memberKey, { entity, node, queue: new PerCodeQueue() })
+		this.byKey.set(memberKey, { entity, node })
 	}
 
 	/** The transport ports for `sender`'s node config. Outbound works before the sender registers. */
@@ -134,10 +133,10 @@ export class SettlementTransport {
 	}
 
 	/**
-	 * Resolves once the delivery is scheduled — never after the recipient's `ingest`. Awaiting the recipient
-	 * would nest one entity's ingest inside another's, and with per-code serialization at both ends two
-	 * entities pushing to each other would wait on each other forever. A dropped hop schedules nothing and
-	 * still resolves: the sender cannot tell a lost message from a slow one.
+	 * Resolves once the delivery is scheduled — never after the recipient's `ingest` (guide § 3,
+	 * `updateFacts`): awaiting it would tie the sender's call to the recipient's lane and to every push the
+	 * recipient makes in turn, back to the sender included. A dropped hop schedules nothing and still
+	 * resolves: the sender cannot tell a lost message from a slow one.
 	 */
 	private async push(sender: FactSender, delivery: FactDelivery, to: Address): Promise<void> {
 		const recipient = this.recipientFor(to)
@@ -152,7 +151,7 @@ export class SettlementTransport {
 	private land(recipient: Registered, bytes: Uint8Array, from: Address | undefined): Promise<void> {
 		const delivery = decodeDelivery(bytes)
 		const code = delivery.liftRef.transactionCode
-		return recipient.queue.run(code, () => recipient.node.ingest(delivery, from)).then(
+		return recipient.node.ingest(delivery, from).then(
 			() => undefined,
 			(error: unknown) => this.log(`entity ${entityName(recipient.entity)}: ingest of a delivery for ${code} failed`, error),
 		)
@@ -234,31 +233,3 @@ function encodeDelivery(delivery: FactDelivery): Uint8Array {
 function decodeDelivery(bytes: Uint8Array): FactDelivery {
 	return decode<FactDelivery>(bytes)
 }
-
-/**
- * The host's ordering duty (guide § 3, *Idempotence and ordering*): never run two `ingest`s for one
- * transaction code at once on one node — `ingest` reads, merges, then saves across `await` points.
- * NOTE: the node's own re-entry (its recovery pull, driver timers) does not pass through here; harmless over
- * the memory store, and the open TallyNet fix is `tallynet-settlement-node-serialization`.
- */
-class PerCodeQueue {
-	private readonly tails = new Map<string, Promise<void>>()
-
-	/** Run `task` after every earlier task for `code` has settled. Rejects exactly when `task` does. */
-	run<T>(code: string, task: () => Promise<T>): Promise<T> {
-		const prior = this.tails.get(code) ?? Promise.resolve()
-		const result = prior.then(task)
-		// The tail ignores the outcome only so one failed task cannot stall the code's later tasks; the caller
-		// still receives the rejection through `result`.
-		const tail = result.then(settledEither, settledEither)
-		this.tails.set(code, tail)
-		void tail.then(() => this.forgetIfLast(code, tail))
-		return result
-	}
-
-	private forgetIfLast(code: string, tail: Promise<void>): void {
-		if (this.tails.get(code) === tail) this.tails.delete(code)
-	}
-}
-
-function settledEither(): void {}

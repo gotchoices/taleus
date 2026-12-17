@@ -2,7 +2,7 @@
  * The § 6 confirm flow a person's button runs — enumerate, build, sign, ingest — as the engine would copy
  * it: read this member's `liftStatus`, take the action the person picked, build the fact with
  * `toSignedFact`, sign it through the person's `FactSigner` (the high keys the node never holds), and hand
- * it to the node through the host's per-code queue, which merges and pushes it on.
+ * it to the node's `ingest`, which merges and pushes it on.
  */
 import { liftStatus, toSignedFact, type FactSigner, type LiftAction, type LiftRef } from 'tallynet'
 import type { MemberHost } from './member-host.js'
@@ -30,6 +30,6 @@ export async function confirmStep(
 	if (!action) return 'not-offered'
 	const signed = await signer.sign(liftRef, toSignedFact(action, self.key), action.key)
 	if (!signed) return 'no-key'
-	await host.ingest({ liftRef, facts: [signed] })
+	await host.node.ingest({ liftRef, facts: [signed] })
 	return 'signed'
 }

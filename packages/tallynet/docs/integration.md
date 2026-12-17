@@ -891,11 +891,11 @@ builds one. It imports TallyNet by package name only and is excluded from `dist/
 import it. One member host per person, each with every § 3 port wired: per-lift key custody behind
 `selfIn` and two `FactSigner`s, one for the node (routine keys only) and one a person confirms high
 steps with (`key-vault.ts`, `fact-signers.ts`), the person's high keys kept apart from the node's vault
-(`person-keyring.ts`); an ed25519 `Verifier` over the crypto plugin (`verifier.ts`); the
-per-`transactionCode` ordering queue (`per-code-queue.ts`); a `resource` hold that records every
-`promise` and `release` and checks they balance per tally (`recording-hold.ts`); and an in-process
-transport that carries every fact delivery and route-search query as canonical DAG-CBOR with per-hop
-latency on one `VirtualClock` (`transport.ts`, `discovery-wire.ts`). Route discovery shares each host's
+(`person-keyring.ts`); an ed25519 `Verifier` over the crypto plugin (`verifier.ts`); a `resource`
+hold that records every `promise` and `release` and checks they balance per tally
+(`recording-hold.ts`); and an in-process transport that carries every fact delivery and route-search
+query as canonical DAG-CBOR with per-hop latency on one `VirtualClock` (`transport.ts`,
+`discovery-wire.ts`). Route discovery shares each host's
 key vault (`discovery-host.ts`, `tally-graph.ts`), and the originator's discover → choose plan → `start`
 flow, with the payee's invoice that comes first, is `lift-flow.ts`. The person's confirm flow for a
 `human: true` step — § 6's enumerate, build, sign, ingest — is `person-step.ts`; the per-lift lock a

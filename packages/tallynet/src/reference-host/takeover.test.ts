@@ -117,7 +117,7 @@ test('the payee hands a waiting lift to a second device, which votes under the s
 	// chain one hop at a time.
 	vote = 'commit'
 	const votedAt = net.clock.now()
-	await laptop.queue.run(code, () => laptop.node.advance(code))
+	await laptop.node.advance(code)
 	await watch.untilIdle()
 	expect(instanceTrace(laptop)).toEqual([
 		...ingested,
@@ -156,6 +156,5 @@ test('the payee hands a waiting lift to a second device, which votes under the s
 	// The person's screen across both devices never went back.
 	expectPhaseOrder([...watch.phases('D'), ...watch.phases('D-laptop')])
 	expectPhasesMonotone(net, watch)
-	expect(phone.queue.maxInFlight).toBeLessThanOrEqual(1)
 	await expectSeamsHold(net, lift, true)
 }, SCENARIO_TIMEOUT_MS)

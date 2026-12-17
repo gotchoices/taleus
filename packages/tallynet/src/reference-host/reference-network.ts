@@ -4,7 +4,7 @@
  * for route-search queries, both on the same per-hop latency.
  *
  * A member can crash and restart (guide § 3 *Start-up and shutdown*): the restarted device is a fresh
- * host — node, per-code queue, discovery node — over the {@link DurableState} the crashed one left. A
+ * host — node, discovery node — over the {@link DurableState} the crashed one left. A
  * person's device can also hand over to a second device (guide § 3 *Per-lift identity*): the first lets
  * go of its seats in the per-lift lock, the second acquires them and finishes over the same state.
  */

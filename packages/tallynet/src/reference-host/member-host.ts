@@ -11,7 +11,6 @@
  */
 import {
 	SettlementNode,
-	type AbortResult,
 	type Address,
 	type Clock,
 	type FactDelivery,
@@ -29,7 +28,6 @@ import { InstanceClock, type InstanceTimers } from './instance-clock.js'
 import { LiftKeyVault } from './key-vault.js'
 import type { LiftLocks, ParkedDelivery, Seat } from './lift-lock.js'
 import { PersonKeyring } from './person-keyring.js'
-import { PerCodeQueue } from './per-code-queue.js'
 import type { HostRecorder, LogEntry } from './recorder.js'
 import { RecordingHold } from './recording-hold.js'
 import { driverRuleSets, type DriverRuleSets } from './rule-sets.js'
@@ -55,9 +53,9 @@ export type NodeTuning = Pick<
 
 /**
  * What a device keeps across a crash: the settlement store, the node's per-lift keys, the person's high
- * keys, and the value ledger the recording hold stands for. Everything else a host holds — the node, its
- * timers, the per-code queue — is process memory and dies with it. In one process the memory store's
- * backing data is the instance itself, so handing the same instance to a restarted host is its reopening.
+ * keys, and the value ledger the recording hold stands for. Everything else a host holds — the node and its
+ * timers — is process memory and dies with it. In one process the memory store's backing data is the
+ * instance itself, so handing the same instance to a restarted host is its reopening.
  */
 export interface DurableState {
 	readonly store: SettlementStore
@@ -101,15 +99,10 @@ export interface MemberHostOptions {
 export interface MemberHost extends DurableState {
 	readonly nodeId: string
 	readonly node: SettlementNode<ReferenceTerms, ReferencePayload>
-	readonly queue: PerCodeQueue
 	readonly ruleSets: DriverRuleSets<ReferenceTerms, ReferencePayload>
 	readonly selfIn: (liftRef: LiftRef) => Promise<Address | undefined>
 	/** The signer a person confirms a `human: true` step with (§ 6 action flow); both key classes. */
 	readonly personSigner: FactSigner
-	/** Ingest through the per-code queue — a § 6 action fact, or any delivery the host itself hands in. */
-	ingest(delivery: FactDelivery, from?: Address): Promise<FactDelivery>
-	/** `node.abort` through the per-code queue. */
-	abort(transactionCode: string): Promise<AbortResult>
 	/** Every event this host instance's node traced — not a restarted instance's under the same `nodeId`. */
 	events(): readonly TraceEvent[]
 	/** This node instance's own timers on the shared clock. */
@@ -118,12 +111,9 @@ export interface MemberHost extends DurableState {
 }
 
 /**
- * Build, start up and register one member host. `node.start` stays unqueued (call `host.node.start`):
- * the lift's code is minted inside it, and no peer can deliver for a code it has not yet been sent.
- * NOTE: `start` ends in an unqueued `ingest` + `advance`; a reply to its first push could land while that
- * advance still runs. Safe over `MemorySettlementStore` on the `VirtualClock` (all microtasks, so `start`
- * finishes before the next timer fires); if this host ever takes a store that crosses a real macrotask,
- * route `start`'s tail through the queue (needs the code before `start` returns).
+ * Build, start up and register one member host. The host calls its node directly — `node.start`,
+ * `node.ingest`, `node.abort`, `node.advance` — with no ordering of its own: the node runs each lift's
+ * work single-file (guide § 3, *Idempotence and ordering*).
  */
 export async function wireMemberHost(options: MemberHostOptions): Promise<MemberHost> {
 	const { nodeId, recorder, transport, durable } = options
@@ -131,7 +121,6 @@ export async function wireMemberHost(options: MemberHostOptions): Promise<Member
 	const log = recorder.logFor(nodeId)
 	const selfIn = lockedSelfIn(vault, options.locks, nodeId)
 	const clock = new InstanceClock(options.clock)
-	const queue = new PerCodeQueue()
 	const traced: TraceEvent[] = []
 	const recordTrace = recorder.traceFor(nodeId)
 	const trace: TraceSink = (event) => {
@@ -156,10 +145,8 @@ export async function wireMemberHost(options: MemberHostOptions): Promise<Member
 		resource: hold,
 		payload: null,
 	})
-	const ingest = (delivery: FactDelivery, from?: Address): Promise<FactDelivery> =>
-		queue.run(delivery.liftRef.transactionCode, () => node.ingest(delivery, from))
 	const receive = (delivery: FactDelivery, from: Address | undefined): Promise<void> =>
-		ingest(delivery, from).then(
+		node.ingest(delivery, from).then(
 			() => undefined,
 			(error: unknown) => log(`ingest of a delivery for ${delivery.liftRef.transactionCode} failed`, error),
 		)
@@ -181,12 +168,9 @@ export async function wireMemberHost(options: MemberHostOptions): Promise<Member
 		...durable,
 		nodeId,
 		node,
-		queue,
 		ruleSets,
 		selfIn,
 		personSigner: personFactSigner(vault, keyring, log),
-		ingest,
-		abort: (transactionCode) => queue.run(transactionCode, () => node.abort(transactionCode)),
 		events: () => traced,
 		timers: clock,
 		logs: () => recorder.logsOf(nodeId),

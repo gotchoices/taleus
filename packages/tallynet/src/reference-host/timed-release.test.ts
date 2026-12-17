@@ -85,7 +85,7 @@ test('the payee never decides: each receiver releases on its deadline, the payee
 	vote('commit')
 	const payee = net.member('D')
 	const eventsBefore = payee.events().length
-	await payee.queue.run(code, () => payee.node.advance(code))
+	await payee.node.advance(code)
 	expect(payee.events()).toHaveLength(eventsBefore)
 	expect(signedKinds(net, 'D', code)).toEqual(['promise/routine'])
 	const refusal = [...net.recorder.logs]
@@ -125,7 +125,7 @@ test('a late commit revives the released tallies; the hold keeps the void releas
 	expect(signedKinds(net, 'D', code)).toEqual(['promise/routine'])
 	const payee = net.member('D')
 	const nudgedAt = net.clock.now()
-	await payee.queue.run(code, () => payee.node.advance(code))
+	await payee.node.advance(code)
 	await watch.untilIdle()
 
 	expect(net.members.map(({ nodeId }) => signedKinds(net, nodeId, code))).toEqual([

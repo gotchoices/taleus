@@ -80,16 +80,16 @@ test('the payer withdraws a circular lift right after start; it voids and every 
 	const code = lift.liftRef.transactionCode
 	const watch = new LiftWatch(net, lift.liftRef)
 	await watch.read()
-	expect(await net.member('A').abort(code)).toBe('aborted')
+	expect(await net.member('A').node.abort(code)).toBe('aborted')
 	await watch.untilIdle()
 
 	expectSettled(net, watch, 'void')
 	expectDispositions(net, watch, (disposition) => disposition !== 'uneven' && disposition !== 'set-aside')
 	await expectSeamsHold(net, lift, false)
 	// Both `already-aborted` and `already-decided` hold now; the decided outcome wins.
-	expect(await net.member('A').abort(code)).toBe('already-decided')
-	expect(await net.member('B').abort(code)).toBe('not-originator')
-	expect(await net.member('A').abort('never-minted')).toBe('unknown')
+	expect(await net.member('A').node.abort(code)).toBe('already-decided')
+	expect(await net.member('B').node.abort(code)).toBe('not-originator')
+	expect(await net.member('A').node.abort('never-minted')).toBe('unknown')
 })
 
 test('the payer cannot withdraw a linear lift; abort signs nothing and the lift still commits', async () => {
@@ -98,7 +98,7 @@ test('the payer cannot withdraw a linear lift; abort signs nothing and the lift 
 	const code = lift.liftRef.transactionCode
 	const payer = net.member('A')
 	const before = await payer.node.serveFacts(code)
-	expect(await payer.abort(code)).toBe('no-withdrawal')
+	expect(await payer.node.abort(code)).toBe('no-withdrawal')
 	expect(await payer.node.serveFacts(code)).toEqual(before)
 	const watch = new LiftWatch(net, lift.liftRef)
 	await watch.untilIdle()

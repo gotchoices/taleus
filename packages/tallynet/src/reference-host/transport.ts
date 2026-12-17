@@ -94,9 +94,10 @@ export class InProcessTransport {
 	}
 
 	/**
-	 * Resolves once the delivery is scheduled — never after the recipient's `ingest`. Awaiting the
-	 * recipient would nest one host's ingest inside another's, and with per-code serialization at both
-	 * ends two hosts pushing to each other would wait on each other forever.
+	 * Resolves once the delivery is scheduled — never after the recipient's `ingest` (guide § 3,
+	 * `updateFacts`). Awaiting the recipient would tie the sender's call to the recipient's lane and to every
+	 * push the recipient makes in turn, back to the sender included; two hosts that wrapped node calls in a
+	 * per-lift lock of their own would wait on each other for ever.
 	 *
 	 * The recipient is resolved again when the delivery lands: a host unregistered in flight (a crash)
 	 * must not have its discarded node ingest — that would re-arm the timers `dispose` cancelled — and a

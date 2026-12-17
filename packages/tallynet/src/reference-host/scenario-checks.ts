@@ -58,14 +58,10 @@ export function expectDispositions(net: ReferenceNetwork, watch: LiftWatch, expe
 	}
 }
 
-/**
- * Nothing was lost in flight, no host logged anything but `logs` (by default nothing), and no host's
- * per-code queue ever overlapped.
- */
+/** Nothing was lost in flight, and no host logged anything but `logs` (by default nothing). */
 export function expectQuietWire(net: ReferenceNetwork, logs: readonly LogEntry[] = []): void {
 	expect(net.transport.lost).toEqual([])
 	expect(net.recorder.logs).toEqual(logs)
-	for (const member of net.members) expect(member.queue.maxInFlight).toBeLessThanOrEqual(1)
 }
 
 /**

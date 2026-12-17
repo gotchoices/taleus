@@ -41,13 +41,11 @@ test('a crash mid-lift: a deadline crossed while down is signed at restart, a pu
 	const { net, lift, watch, code, expiry, vote } = await waitingPayee(10_000)
 	const { liftRef } = lift
 	const hop = net.latencyMs
-	const crashed: ReferenceMember[] = []
 
 	// C dies before its deadline; its timer dies with it, so nothing is released while it is down.
 	await advanceTo(net, deadline(expiry, 1) - 4_000)
 	await watch.read()
 	const oldC = net.member('C')
-	crashed.push(oldC)
 	net.crash('C')
 	const oldCEvents = oldC.events().length
 	const restartAt = deadline(expiry, 1) + 500
@@ -72,7 +70,6 @@ test('a crash mid-lift: a deadline crossed while down is signed at restart, a pu
 	// release. A dies half a hop before it lands, so it is lost on the wire.
 	await advanceTo(net, restartAt + hop + hop / 2)
 	const oldA = net.member('A')
-	crashed.push(oldA)
 	net.crash('A')
 	const oldAEvents = oldA.events().length
 	const aKey = (await oldA.selfIn(liftRef))?.key
@@ -92,7 +89,7 @@ test('a crash mid-lift: a deadline crossed while down is signed at restart, a pu
 	vote('commit')
 	const payee = net.member('D')
 	const nudgedAt = net.clock.now()
-	await payee.queue.run(code, () => payee.node.advance(code))
+	await payee.node.advance(code)
 	await watch.hops(5)
 	expect(releaseLog(net, liftRef).filter(([time]) => time >= nudgedAt)).toEqual([
 		[nudgedAt, 'D', 'tally-C-D', 'moves', true],
@@ -155,6 +152,5 @@ test('a crash mid-lift: a deadline crossed while down is signed at restart, a pu
 	}
 	expect(net.clock.pendingTimers).toBe(0)
 	expectPhasesMonotone(net, watch)
-	for (const member of [...net.members, ...crashed]) expect(member.queue.maxInFlight).toBeLessThanOrEqual(1)
 	await expectOutsiderGuards(net, liftRef)
 }, SCENARIO_TIMEOUT_MS)
