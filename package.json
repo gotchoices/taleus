@@ -41,6 +41,8 @@
 		"@serfab/cadre-core": "2.5.0",
 		"@serfab/quereus-plugin-sereus": "2.5.0",
 		"@serfab/cadre-client": "2.5.0",
-		"p2p-fret": "1.3.0"
+		"p2p-fret": "1.3.0",
+		"@libp2p/interface": "3.4.0",
+		"@libp2p/peer-collections": "7.0.35"
 	}
 }
