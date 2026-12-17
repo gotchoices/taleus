@@ -63,6 +63,7 @@ const NODE_RUNTIME: Record<string, string> = {
 	'terms.ts': "the node-local discovery link-term type (LiftTerms) and the per-node capacity hooks — a node's own forward-capacity view of a link, never a whole-graph read",
 	'naming.ts': 'the pure node↔entity-name bijection and tally→link-id naming — plain string math, no state at all',
 	'identity.ts': "a node's deterministic ed25519 signer/verifier derived from (identitySeed, name) only — the key a node signs records with at runtime, never a graph read",
+	'settlement-hold.ts': "a settlement node's own resource port: records its own holds and releases from the context the node hands it, never a graph read",
 }
 
 /**
@@ -96,6 +97,7 @@ const OBSERVER_SETUP: Record<string, string> = {
 	'late-commit.ts': 'observer: extracts a committed lift\'s commit-delivery timing from its trace and classifies late/dark seats (pure, no graph read)',
 	'trading-run.ts': 'the period-stepped trading driver (manager): reads the whole profiled network + per-entity property table and sequences every payment lift through the persistent context — observer/setup',
 	'trading-metrics.ts': "observer: aggregates a trading period's classified payment attempts + the store's balances into period metrics",
+	'settlement-transport.ts': "the settlement path's in-process fact wire (the world, like InMemoryNetwork): delivers between entities under the run's link conditions, and builds each entity's nonce→tally lookup from the whole Network at setup",
 	'index.ts': 'the barrel re-exporting the whole tier',
 }
 
@@ -110,7 +112,7 @@ const GOD_VIEW_IMPORTS: { spec: string; why: string }[] = [
 ]
 
 /** External packages a node-runtime module may import in full (node-local by construction). */
-const ALLOWED_EXTERNAL = new Set(['tallynet'])
+const ALLOWED_EXTERNAL = new Set(['tallynet', '@optimystic/quereus-plugin-crypto'])
 
 /** External package prefixes a node-runtime module may import (pure, platform-neutral, node-local). */
 const ALLOWED_EXTERNAL_PREFIXES = ['@noble/curves/']

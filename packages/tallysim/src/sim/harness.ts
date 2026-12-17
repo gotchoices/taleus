@@ -49,6 +49,7 @@ import type {
 	ScorePlan,
 	TraceSink,
 	TrxParticipantResource,
+	UniQuery,
 } from 'tallynet'
 import { capFoilToStock, capStockToFoil } from '../capacity.js'
 import type { Network } from '../model.js'
@@ -99,6 +100,13 @@ export interface SimNetwork {
 	 * {@link ConditionsSpec} and left alone.
 	 */
 	conditions: Record<string, LinkCondition>
+	/**
+	 * The link condition the wired `net` applies to link `linkId` right now: the very map or composed fault
+	 * function {@link buildSimNetwork} hands `InMemoryNetwork` (whose own resolver is private). A host that
+	 * carries other traffic over the same tallies — the settlement fact transport — reads conditions here, so
+	 * it never re-composes the fault layer.
+	 */
+	resolveCondition(linkId: string): LinkCondition | undefined
 }
 
 /**
@@ -213,7 +221,18 @@ export interface QueryOutcome {
 	plans: Plan<LiftTerms, unknown>[]
 	/** `plans.length > 0`. */
 	found: boolean
+	/**
+	 * The exact query the search sent (`DiscoveryResult.query`) — what `SettlementNode.start` takes with the
+	 * chosen plan. Absent on an outcome built from the graph rather than discovered (`route.ts`).
+	 */
+	query?: UniQuery<LiftTerms>
 }
+
+/**
+ * The rule-set fields a settlement-path query carries (`OriginatorOptions`). Omitted, discovery uses its
+ * own defaults and the legacy call is unchanged.
+ */
+export type SettlementQueryOptions = Partial<Pick<OriginatorOptions, 'ruleSet' | 'ruleSetValues' | 'ttlMs'>>
 
 /**
  * Build a {@link SimNetwork} from a tallysim {@link Network}: materialise the discovery graph (one link per
@@ -240,6 +259,11 @@ export interface QueryOutcome {
  * `clock.now()` on every delivery. Omit it and the harness makes its own fresh {@link VirtualClock} and passes
  * the base map unchanged — byte-for-byte the pre-fault path. A `faults` whose `linkCondition` never fires (always
  * returns `undefined`) is likewise indistinguishable from omitting `faults` entirely.
+ *
+ * A **settlement-path** run needs no switch here: pass `consensusPorts` holding only `selfVotes`.
+ * `InMemoryNetwork` builds its legacy consensus nodes only when `signerFor` and `verifier` are both given,
+ * yet its discovery reads `selfVotes` either way (the terminus too, folded in by its neighbour's
+ * `peerMatch`), so the run gets name-keyed plans carrying the self-voters and no legacy consensus at all.
  */
 export function buildSimNetwork(
 	network: Network,
@@ -297,7 +321,8 @@ export function buildSimNetwork(
 	// Return the SAME compiled base map object the network reads per delivery (directly when no fault layer is
 	// installed, or UNDER the composed layer when one is), so a test can still mutate it mid-drive to impose or
 	// heal a link split (see SimNetwork.conditions).
-	return { net, entityName, entityId, conditions: compiled.conditions }
+	const resolveCondition = typeof conditionsArg === 'function' ? conditionsArg : (linkId: string): LinkCondition | undefined => baseMap[linkId]
+	return { net, entityName, entityId, conditions: compiled.conditions, resolveCondition }
 }
 
 /**
@@ -321,16 +346,17 @@ function composeFaultCondition(fault: LinkCondition | undefined, base: LinkCondi
  * synchronously and arms round-0 work) and return the pending outcome promise. The caller settles it by
  * driving `sim.net.clock` — `runQuery` does so immediately; the sim runner's concurrent mode issues many
  * queries before a single `runUntilIdle()`. This is the one place the `'L'` intent code and target shape
- * live, so both paths stay in lock-step.
+ * live, so both paths stay in lock-step. `settlement` stamps a settlement-path query's rule set, values and
+ * code lifetime onto the search.
  */
-export function issueQuery(sim: SimNetwork, q: QuerySpec): Promise<QueryOutcome> {
+export function issueQuery(sim: SimNetwork, q: QuerySpec, settlement?: SettlementQueryOptions): Promise<QueryOutcome> {
 	const pending = sim.net.discover(
 		sim.entityName(q.from),
 		{ address: { key: sim.entityName(q.to) } },
 		{ [LIFT_CODE]: { capFwd: 0, capBack: 0, amount: q.amount } },
-		{ maxDepth: q.depth },
+		{ maxDepth: q.depth, ...settlement },
 	)
-	return pending.then(({ sessionCode, plans }) => ({ sessionCode, plans, found: plans.length > 0 }))
+	return pending.then(({ sessionCode, query, plans }) => ({ sessionCode, plans, found: plans.length > 0, query }))
 }
 
 /**
@@ -338,10 +364,10 @@ export function issueQuery(sim: SimNetwork, q: QuerySpec): Promise<QueryOutcome>
  * return the outcome. Never throws for "not found" (the originator returns empty plans), nor for
  * `from === to`, nor for a network with fewer than two entities.
  */
-export async function runQuery(sim: SimNetwork, q: QuerySpec): Promise<QueryOutcome> {
+export async function runQuery(sim: SimNetwork, q: QuerySpec, settlement?: SettlementQueryOptions): Promise<QueryOutcome> {
 	// issueQuery() arms round-0 work; runUntilIdle() then drains every scheduled delivery/budget timer in
 	// virtual time, settling the promise. Observable behaviour is identical to issuing + settling inline.
-	const pending = issueQuery(sim, q)
+	const pending = issueQuery(sim, q, settlement)
 	await sim.net.clock.runUntilIdle()
 	return pending
 }

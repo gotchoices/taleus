@@ -36,7 +36,9 @@
 		"lint": "eslint ./src"
 	},
 	"dependencies": {
+		"@ipld/dag-cbor": "^11.0.0",
 		"@noble/curves": "^2.4.0",
+		"@optimystic/quereus-plugin-crypto": "^1.29.1",
 		"taleus-core": "workspace:^",
 		"tallynet": "workspace:^"
 	},

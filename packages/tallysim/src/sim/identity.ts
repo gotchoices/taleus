@@ -7,6 +7,8 @@
  * byte-reproducible contract, lifted out of that test so the simulator (and the viewer) can wire real
  * consensus over {@link InMemoryNetwork}. `tallynet` ships no signature curve (only `Hasher`/`RandomSource`
  * defaults), so the curve is supplied here from `@noble/curves` (a pure-JS, platform-neutral dependency).
+ * The settlement path's text keys and signatures come from `@optimystic/quereus-plugin-crypto` instead, as
+ * integration guide § 3 prescribes; TallyNet keeps its own base64url helper internal.
  *
  * ── Why a dedicated identity seed ─────────────────────────────────────────────────────────────────────
  * The identity seed is its **own** stream, independent of the network/workload/conditions seeds. Secrets
@@ -17,7 +19,17 @@
  */
 
 import { ed25519 } from '@noble/curves/ed25519.js'
+import { getPublicKey, sign } from '@optimystic/quereus-plugin-crypto'
 import { nobleHasher, type Signer, type Verifier } from 'tallynet'
+
+/**
+ * The 32-byte ed25519 seed of the node `name` under `identitySeed`: `sha256("<seed>:<name>")`. Both identity
+ * paths derive from it — the legacy consensus {@link makeSimSigner} and the settlement path's text key
+ * ({@link simMemberKey}) — so one entity has one key whichever path a run takes.
+ */
+export function simSecret(identitySeed: number, name: string): Uint8Array {
+	return nobleHasher.sha256(new TextEncoder().encode(`${identitySeed}:${name}`))
+}
 
 /**
  * A deterministic signer for the node `name` under `identitySeed`: `secret = sha256("<seed>:<name>")`,
@@ -26,7 +38,7 @@ import { nobleHasher, type Signer, type Verifier } from 'tallynet'
  * same signatures. The returned `publicKey` becomes that node's consensus member key inside the harness.
  */
 export function makeSimSigner(identitySeed: number, name: string): Signer {
-	const secret = nobleHasher.sha256(new TextEncoder().encode(`${identitySeed}:${name}`))
+	const secret = simSecret(identitySeed, name)
 	const publicKey = ed25519.getPublicKey(secret)
 	return { publicKey, sign: (digest) => ed25519.sign(digest, secret) }
 }
@@ -48,4 +60,23 @@ export const simVerifier: Verifier = {
 			return false
 		}
 	},
+}
+
+/**
+ * The settlement path's member key for `secret`: the base64url ed25519 public key, as integration guide § 3
+ * prescribes. It names the same key the legacy path base64url-encodes from `@noble/curves`.
+ */
+export function simMemberKey(secret: Uint8Array): string {
+	return expectText(getPublicKey(secret, 'ed25519', 'bytes', 'base64url'), 'getPublicKey')
+}
+
+/** The settlement path's signature over `bytes` with `secret`, base64url (guide § 3). */
+export function simSignText(bytes: Uint8Array, secret: Uint8Array): string {
+	return expectText(sign(bytes, secret, 'ed25519', 'bytes', 'bytes', 'base64url'), 'sign')
+}
+
+/** The plugin returns `string | Uint8Array` by requested encoding; we always ask for base64url text. */
+function expectText(value: string | Uint8Array, call: string): string {
+	if (typeof value !== 'string') throw new Error(`crypto plugin ${call} returned bytes for a base64url request`)
+	return value
 }
