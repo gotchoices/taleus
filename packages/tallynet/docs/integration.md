@@ -15,6 +15,11 @@ TallyNet's source. Nine sections:
 8. [Testing against TallyNet](#-8-testing-against-tallynet) — the harness subpath and the worked e2e examples.
 9. [Platform notes](#-9-platform-notes) — browser / Node / React Native / NativeScript constraints.
 
+Every API this guide names is exported from `tallynet` (or the subpath stated), and its TSDoc ships in
+the package's `.d.ts`. A path under `src/` names a file in TallyNet's repository that the published
+package does not carry — a test or worked example to read or copy (§ 8), or the place a platform rule is
+enforced (§ 9).
+
 ## § 1 What TallyNet is — and is not
 
 TallyNet's lift layer is a **mechanism**: a pure derivation of status and permissible actions from two
@@ -78,7 +83,7 @@ One lift, start to finish, with the `LiftPhase` the status API (§ 6) reports at
                                                                                tallies settle)
 ```
 
-The five phases are exactly `LiftPhase` (`src/ruleset/status.ts`):
+The five phases are exactly `LiftPhase` (§ 6):
 
 | phase | holds when |
 |---|---|
@@ -153,8 +158,7 @@ engine work over these reads — TallyNet needs no `status.ts` change to expose 
 
 ## § 3 Ports the host supplies
 
-The engine stands up one `SettlementNode` per node (`src/settlement/node.ts`, exported from the
-package root) and supplies the ports in `SettlementNodeConfig`. Mandatory first:
+The engine stands up one `SettlementNode` per node (exported from the package root) and supplies the ports in `SettlementNodeConfig`. Mandatory first:
 
 | port | contract |
 |---|---|
@@ -231,9 +235,9 @@ runs earlier, at proposal time, in the engine's discovery/consensus binding (§ 
 
 **The catalog.** Every studied settlement design has a human-readable entry in
 [`packages/tallynet/catalog/`](../catalog/) (profile, standing, variants — the catalog reports, never
-decides) and a typed fixture in `src/ruleset/catalog.ts`, exported by name from the package root
+decides) and a typed fixture exported by name from the package root and `tallynet/ruleset`
 (`payeeDecidesRuleSet`, `escalationLadderRuleSet`, `repairableReleaseRuleSet`, `commitWinsRuleSet`,
-… — see `src/ruleset/index.ts` for the full list, and `catalogFixtures` for the keyed map).
+…; `catalogFixtures` is the keyed map of all of them).
 
 **Names.** A rule set's only real name is its content hash: `cidOf(ruleSet)` (deterministic DAG-CBOR
 encode → CID). The **short name** (`shortName(rs)` / `shortNameOf(cid, language)`) is a display-only
@@ -281,7 +285,7 @@ layer (do the facts satisfy the licence's `requires`?) is the evaluator's, speci
 
 ### Chit proof encoding
 
-A chit and its proof travel as one canonical bundle, `ChitProof` (`src/ruleset/chit-proof.ts`):
+A chit and its proof travel as one canonical bundle, `ChitProof`:
 
 - `chit: ProofFact` — the tally-level fact being authorised (`release(e)`, `reverse(e)`, `reassert(e)`,
   `abandon(e)`, …).
@@ -289,14 +293,13 @@ A chit and its proof travel as one canonical bundle, `ChitProof` (`src/ruleset/c
 - Each `ProofFact` = `{ fact: SignedFact; sig: string; signerKey?: string }`: the evaluator's fact, its
   base64url signature, and the public key that produced it. `signerKey` is **omitted** (never set to
   `undefined`) when it equals `fact.signer` — the common routine-key case. The bundle round-trips through
-  TallyNet's DAG-CBOR `canonicalEncode` (`src/digest.ts`): no `undefined`, no `Date`, amounts as strings.
+  TallyNet's DAG-CBOR `canonicalEncode`: no `undefined`, no `Date`, amounts as strings.
 
 ### The two signed-fact preimages
 
 Every `sig` is verified over one of **two** framed preimages, both built with the storage stack's own
 `digest()` (`@optimystic/quereus-plugin-crypto`) — NOT DAG-CBOR — so a Quereus CHECK can rebuild them from the
-chit row's columns. **Which preimage applies is a pure function of `fact.kind`**, via `consensusFace(kind)`
-(`src/consensus/types.ts`):
+chit row's columns. **Which preimage applies is a pure function of `fact.kind`**, via `consensusFace(kind)`:
 
 | fact kind | `consensusFace(kind)` | preimage the `sig` is checked over |
 |---|---|---|
@@ -313,7 +316,7 @@ literally the voter's own `P`/`NP`/`C`/`NC` signature, byte-identical. Every oth
 
 ### `chitFactDigest` — the chit/lift-fact preimage to transcribe
 
-`src/consensus/digest.ts` builds the field list below, in order. The schema's chit-row CHECK is a faithful
+`chitFactDigest(liftRef, fact)` builds the field list below, in order. The schema's chit-row CHECK is a faithful
 **transcription** of it: bind every field as **TEXT affinity except `slotField`, which is INTEGER**.
 
 ```
@@ -362,8 +365,7 @@ against the claimed signer separately (see the read-outs below).
 - Mirror `digest-parity.test.ts`: register the crypto plugin on a real `Database`, then for each fixture
   rebuild the digest through SQL and assert equality.
 - Import the frozen golden vectors from this package —
-  `import { chitDigestFixtures, consensusFaceFixtures } from 'tallynet/testing'`
-  (`src/consensus/chit-digest-fixtures.ts`) — and for each fixture rebuild `expectedDigest` by calling the
+  `import { chitDigestFixtures, consensusFaceFixtures } from 'tallynet/testing'` — and for each fixture rebuild `expectedDigest` by calling the
   database `digest(...)` over the **same field list above**: `slotField` bound as an INTEGER (sentinel `-1`),
   every other field as TEXT, and `valuesRoot` recomputed with the same `set_commit` cast-to-text convention
   the record parity test already pins (`dbValuesRoot`). Assert the database digest equals `expectedDigest`.
@@ -378,15 +380,15 @@ fails.
 ### The wire / observer bundle
 
 A chit does not travel alone: on the wire (and to any observer that re-checks authenticity), a `ChitProof` is
-bundled **beside a `LiftRef`** — the immutable lift core (`src/ruleset/chit-proof.ts`: the 7-field record core,
-of which `chitFactDigest` reads 4). The stored chit row keeps that core in the strand's own columns, so the
+bundled **beside a `LiftRef`** — the immutable lift core (the 7-field record core, of which
+`chitFactDigest` reads 4). The stored chit row keeps that core in the strand's own columns, so the
 persisted form need not duplicate it; the transport form carries it so the receiver can rebuild both
 preimages. TallyNet defines the shapes only — it builds no transport here.
 
 ### The three read-outs, and the re-check + alarm duty
 
-TallyNet ships three pure, never-throwing read-outs over this data model (`src/ruleset/chit-proof.ts`,
-re-exported from the package root). Each reader's engine **re-checks every incoming chit with them** and
+TallyNet ships three pure, never-throwing read-outs over this data model (exported from the package
+root and `tallynet/ruleset`). Each reader's engine **re-checks every incoming chit with them** and
 raises an alarm + dispute-file entry on an `ok: false` verdict; the tally schema re-checks only the
 **authentic** gate (`chitProofAuthentic`) at chit-append time — it stays free of the rule language
 (`docs/lift-rules.md` § Validity). Neither read-out moves a tally value.
@@ -403,7 +405,7 @@ raises an alarm + dispute-file entry on an `ok: false` verdict; the tally schema
 - **`chitVerdict(verifier, liftRef, ctx, bundle, resolveKey, tallyFacts?)`** — authentic then sufficient,
   combined into one `{ ok, authentic, sufficient, reason, signer }`. `sufficient` is `null` when the chit was
   not authentic (the verdict short-circuited). This is the record an app shows a person; a caller turns an
-  `ok: false` into the engine's existing `Alarm` shape (`src/ruleset/evaluator.ts`) — the read-outs do not
+  `ok: false` into the engine's existing `Alarm` shape (the exported `Alarm` type) — the read-outs do not
   duplicate `alarms()`.
 
 ### `resolveKey` — the key the engine must supply
@@ -435,8 +437,7 @@ language.
 
 ## § 6 Status, events and actions
 
-The app-facing read-out, from `src/ruleset/status.ts` (exported from the root barrel and from the
-`tallynet/ruleset` subpath). Everything here is **pure and synchronous**: a function of an
+The app-facing read-out, exported from the root barrel and from the `tallynet/ruleset` subpath. Everything here is **pure and synchronous**: a function of an
 already-built `LiftContext` (the engine gets one from `SettlementNode.liftContext(transactionCode)`,
 which returns `undefined` for an unseen lift — guard that upstream) plus a member key (the base64url
 topology key, exactly as facts' `signer` uses it). A member that is neither a participant nor a
@@ -502,11 +503,11 @@ the mechanism the engine's attention wiring (backlog `feat-attention-signals` /
 
 ## § 7 What the engine must build
 
-TallyNet now settles a stuck lift through the fact-driven settlement node (`src/settlement/node.ts`,
-`SettlementNode`) with a CID-selected driver (`src/settlement/drivers/` — payee-decides,
-escalation-ladder, repairable-release) and the generic evaluator (`src/ruleset/evaluator.ts`). The old
-single hard-coded voter-majority classifier in `src/consensus/participant.ts` is the **legacy** path,
-kept only until the engine migrates (its module TSDoc marks it). The engine-side work to consume the
+TallyNet now settles a stuck lift through the fact-driven settlement node (`SettlementNode`) with a
+CID-selected driver (`payeeDecidesDriver`, `escalationLadderDriver`, `repairableReleaseDriver`) and the
+generic evaluator (`liftOutcome`, `tallyValue`). The old single hard-coded voter-majority classifier in
+`TrxParticipant` is the **legacy** path, kept only until the engine migrates (its TSDoc marks it
+`@deprecated`). The engine-side work to consume the
 drivers, each entry: what, why, which TallyNet API it calls, how to test it. The engine's lift API and
 the `taleus-model` surface on top of all of it are built from the status API (§ 6).
 
@@ -518,13 +519,13 @@ the `taleus-model` surface on top of all of it are built from the status API (§
   against the pledged key or drops attributed. What TallyNet guarantees is only that the member **named**
   that key with its routine signature — it cannot know whether the named key is really the person's.
   Two engine-side pieces remain: **(a)** the tally schema recomputes the chit-fact preimage at
-  chit-append time from the 12 bound fields (`chit-proof.ts` `chitFactDigest` — now including the
+  chit-append time from the 12 bound fields (`chitFactDigest` — now including the
   pledge's `highKey`) so a stored proof's signatures re-verify from columns alone; **(b)** each tally's
   partners check the NAMED key against the keys the tally itself declares for the person (the tally's
   person-class keys) before treating a pledge as the person's — a member naming a key nobody recognises
   is a dispute for people, not a protocol failure. *Why:* the high private key must stay person-held;
   the lift carries proof of naming, the tally carries who the person is. *API:* `FactSigner.highPublicKey`
-  (`src/settlement/node.ts`, § 3) on the custody side; the stored `high-key` facts on the checking side.
+  (§ 3) on the custody side; the stored `high-key` facts on the checking side.
   *Test:* `src/settlement/node.test.ts` (ingest verification gates), `drivers/escalation-ladder.test.ts`
   and the e2e high-fact suites prove the TallyNet half; (a) extends `taleus-core`'s digest-parity tests,
   (b) is engine validation against tally state.
@@ -539,7 +540,7 @@ the `taleus-model` surface on top of all of it are built from the status API (§
   `packages/taleus-core/schema/draft1.qsql`, mirrored by `taleus-core`'s `verifyVoterMajority`) is the
   legacy settlement model: it hard-codes one rule set, where the drivers make the decision pluggable
   per lift, and a database function can never run the open rule-set evaluator (`docs/lift-rules.md` §
-  Validity). *API:* `liftOutcome`/`tallyValue` (`src/ruleset/evaluator.ts`), the two chit gates above,
+  Validity). *API:* `liftOutcome`/`tallyValue`, the two chit gates above,
   and the preimage transcriptions in § 5. *Test:* the writer never signs a chit whose own
   `chitProofSufficient` check fails; the legacy `LiftFinalize`/`LiftVoid` paths are gated on the
   evaluator's outcome for each driver rule set during the migration off them, plus the existing
@@ -562,7 +563,7 @@ the `taleus-model` surface on top of all of it are built from the status API (§
   (a late fact disagrees with a locked release — alarm, remedy is host policy), `driver-missing` (this
   node holds no driver for the lift's rule set and is relay-only). *Why:* the drivers' human rungs are
   dead weight unless a person actually sees the offered step, and a release conflict must reach a
-  human, not a log file. *API:* `SettlementNodeConfig.trace` (a `TraceSink`, `src/trace.ts`) for the
+  human, not a log file. *API:* `SettlementNodeConfig.trace` (a `TraceSink`) for the
   event stream; `liftStatus`/`attentionState`/`attentionEvents` (§ 6) for the pull-side read-out the
   screens render. *Test:* drive a ladder lift to a human rung
   in the harness and assert the app surface shows the offered step exactly once; force a late veto and
@@ -571,13 +572,13 @@ the `taleus-model` surface on top of all of it are built from the status API (§
   settles by sealing yet still surfaces `convene` exactly once per node without ever auto-signing it.
 
 - **Default rule-set acceptance tracks the drivers.** *What:* the engine's default acceptance shortlist
-  (`taleus-core` `defaultAcceptedRuleSetCids`, `src/lift/contract-policy.ts`) lists exactly the three
-  driver-backed rule sets, as the host policy layer above the driver registry
-  (`src/settlement/registry.ts`): a node should only accept a lift it can also settle, may hold a
+  (`taleus-core` `defaultAcceptedRuleSetCids`, in that package's `src/lift/contract-policy.ts`) lists
+  exactly the three driver-backed rule sets, as the host policy layer above the driver registry
+  (`DriverRegistry`): a node should only accept a lift it can also settle, may hold a
   driver yet still refuse on policy, and a refusal is a clean non-participation (`NP` / relay-only,
   the `driver-missing` path) — never a void vote, unless the rule set makes it one. *Why:* an accepted
   rule set with no driver would leave the node unable to act on the very lift it joined. *API:*
-  `LiftRuleSetPolicy` over `defaultAcceptancePolicy` (`src/ruleset/accept.ts`). *Test:* a node whose
+  `LiftRuleSetPolicy` over `defaultAcceptancePolicy`. *Test:* a node whose
   policy refuses a CID (or that holds no driver) still verifies, merges and relays facts, and corrupts
   no other node's converged fact set. The worked example under a non-default rule set is the no-driver
   pair in `src/settlement/settlement.e2e.test.ts`: a no-driver middle relay under repairable-release
@@ -595,8 +596,7 @@ the `taleus-model` surface on top of all of it are built from the status API (§
   *Why:* route terms (`position(e)`, `routeLength`, `size(<role>)`) are only decidable with a route in
   hand, so acceptance defers them; they must still be enforced before value is promised, or an illegal
   parameter set (e.g. an `abandonNeed` too large to form a strict majority over the actual participant
-  count) would slip through. *API:* `validateValues` + `ConstraintRoute` (`tallynet`
-  `src/ruleset/{values,eval}.ts`). *Test:* a ladder whose `size(participant)` constraint holds for the
+  count) would slip through. *API:* `validateValues` + `ConstraintRoute`. *Test:* a ladder whose `size(participant)` constraint holds for the
   chosen route passes the pre-promise check; one whose value fails for that route (too few participants
   for `abandonNeed`) is rejected before any promise. *Now built (originator path):* this check runs inside
   `SettlementNode.start` — it derives the `ConstraintRoute` from the minted topology (`routeLength` = link
@@ -610,7 +610,7 @@ the `taleus-model` surface on top of all of it are built from the status API (§
   under the three shortlisted rule sets it takes effect only on a circular / self-pay lift. The engine's UI
   must render the `no-withdrawal` outcome honestly on a linear lift (no unilateral cancel after promising;
   offer the deadline void / human rung / wait instead) rather than promise a cancel that never lands.
-  *API:* `SettlementNode.abort` → `AbortResult` (`src/settlement/node.ts`); the linear/circular shape it
+  *API:* `SettlementNode.abort` → `AbortResult`; the linear/circular shape it
   branches on is read off `liftContext` exactly as above (`ctx.payer === ctx.payee`). *Test:* the abort
   cases in `src/settlement/settlement.e2e.test.ts` (abort voids a circular lift and releases its tallies as
   failures; abort refuses a linear lift with nothing stored) and the `abort(...)` guards in
@@ -622,17 +622,23 @@ the `taleus-model` surface on top of all of it are built from the status API (§
 **The `tallynet/testing` subpath** (its own package export, kept out of the main barrel) ships the
 in-memory harness primitives:
 
-- `VirtualClock` (`src/testing/clock.ts`) — a deterministic `Clock`: timers fire off a heap, time
+- `VirtualClock` — a deterministic `Clock`: timers fire off a heap, time
   advances only when stepped, async callbacks are driven to completion. Every timing-sensitive
   settlement behaviour (deadline voids, release steps, recovery backoff) is testable to the
-  millisecond with it.
-- `SeededRandom` (`src/testing/random.ts`) — a seeded `RandomSource`, so a failing run replays.
-- `InMemoryNetwork` + `randomGraph` and friends (`src/testing/network.ts`) — a wired graph of
+  millisecond with it. **Its one contract on the host:** every port the node awaits inside a timer
+  callback — signer, verifier, store, transport, resource hooks — must settle within **microtasks**,
+  or by awaiting the clock's own virtual timers (a transport that delays a push or a pull by
+  `clock.setTimer` is fine, and then a pull completes only as the test advances the clock). A port
+  that awaits a real macrotask — Web Crypto's `crypto.subtle`, real I/O, a real timer — lets virtual
+  time run on before it settles; use the synchronous crypto plugin (§ 3) and in-memory stores under
+  test.
+- `SeededRandom` — a seeded `RandomSource`, so a failing run replays.
+- `InMemoryNetwork` + `randomGraph` and friends — a wired graph of
   **discovery + legacy consensus** nodes with per-link latency and fault injection, used by `tallysim`
   and the viewer.
 - `MemorySettlementStore`, `MemoryParticipantStore`, `MemoryTrxStore` — the in-memory reference
   `SettlementStore`, discovery `ParticipantStore` and legacy `TrxStore`. None is durable (§ 3).
-- `settlementStoreConformance` (`src/testing/settlement-store-conformance.ts`) — the checks the
+- `settlementStoreConformance` — the checks the
   engine's durable `SettlementStore` must pass (below).
 - `chitDigestFixtures`, `consensusFaceFixtures`, `arcReversedFixture` — the frozen golden digest vectors
   the § 5 DB-parity test rebuilds.
@@ -676,7 +682,25 @@ The contracts most easily broken by a database mapping:
   delivery's lift core against the stored one, so a lossy column (a `''` stored as null, a `[2, 3]`
   pair flattened) drops every delivery for the lift.
 
-**Worked examples for the settlement layer** are the e2e suites in
+**The reference host — the worked example the engine copies.** `src/reference-host/` in TallyNet's
+repository is a whole host built from this guide and the shipped types alone, the way the engine
+builds one. It imports TallyNet by package name only and is excluded from `dist/`; copy it, do not
+import it. One member host per person, each with every § 3 port wired: per-lift key custody behind
+`selfIn` and two `FactSigner`s, one for the node (routine keys only) and one a person confirms high
+steps with (`key-vault.ts`, `fact-signers.ts`); an ed25519 `Verifier` over the crypto plugin
+(`verifier.ts`); the per-`transactionCode` ordering queue (`per-code-queue.ts`); a `resource` hold
+that records every `promise` and `release` and checks they balance per tally (`recording-hold.ts`);
+and an in-process transport that carries every fact delivery and route-search query as canonical
+DAG-CBOR with per-hop latency on one `VirtualClock` (`transport.ts`, `discovery-wire.ts`). Route
+discovery shares each host's key vault (`discovery-host.ts`, `tally-graph.ts`), and the originator's
+discover → choose plan → `start` flow, with the payee's invoice that comes first, is `lift-flow.ts`.
+`scenarios.test.ts` runs a payment out (A → B → C → D), a circular lift (A → B → C → A), and an
+`abort` of each under payee-decides, every member reading `liftStatus` / `attentionState` /
+`attentionEvents` for its own per-lift key after every hop the way an app screen would
+(`lift-watch.ts`). Only the store (`MemorySettlementStore`) and the transport are stand-ins the engine
+replaces with its own.
+
+**Worked examples for the settlement layer alone** are the e2e suites in
 `src/settlement/settlement.e2e.test.ts` (ticket 13.8621 + 13.866): real ed25519 keys and signatures,
 real session codes, the production ingest/merge/push/advance/release/recovery machinery, driven over a
 small peers-map transport on ONE shared `VirtualClock` so pushes carry per-link latency and genuinely
@@ -686,8 +710,8 @@ and one end-to-end settlement per production driver (payee-decides / escalation-
 repairable-release, each with non-default `ruleSetValues`). To stand up a simulated lift an app layer
 can run against, copy that harness pattern: build a `LiftRef` with `mintRecord`-shaped topology, one
 `SettlementNode` per member with a `MemorySettlementStore`, a peers-map `updateFacts` that delivers
-through `clock.setTimer` (the `makeUpdatePeer` shape in `src/testing/network.ts`), and read state back
-through `node.liftContext` + the § 6 status functions.
+through `clock.setTimer`, and read state back through `node.liftContext` + the § 6 status functions —
+or start from the reference host above, which does all of that with real route discovery in front.
 
 > NOTE: `InMemoryNetwork` wires discovery + the legacy consensus engine only — it has **no**
 > `SettlementNode` plumbing — and `tallynet/testing` exports no ready-made settleable `LiftContext` or
@@ -712,7 +736,7 @@ enforced, not aspirational:
   behaviour is deterministic under `VirtualClock`/`SeededRandom` (§ 8).
 - **DAG-CBOR encodability on the wire.** Everything that travels (`FactDelivery`, `ChitProof`,
   `LiftRef`, rule-set documents, parameter values) round-trips through the canonical DAG-CBOR
-  `canonicalEncode` (`src/digest.ts`): no `undefined` (omit the field instead), no `Date`, no
+  `canonicalEncode`: no `undefined` (omit the field instead), no `Date`, no
   functions; amounts ride as strings; `bigint` is fine. A host-side shape that violates this throws at
   encode time, not silently.
 - **Checked at build.** `yarn build` ends with `check:dist` (`scripts/dist-check/`): a stand-in consumer
