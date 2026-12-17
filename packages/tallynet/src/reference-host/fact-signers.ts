@@ -4,11 +4,11 @@
  * is what the § 6 action flow (enumerate, build, sign) uses when a person confirms a `human: true` step.
  */
 import { proofFactPreimage, type FactSigner, type KeyClass, type LiftRef, type Logger, type ProofFact, type SignedFact } from 'tallynet'
-import type { VaultSignature } from './ed25519.js'
+import type { KeySignature } from './ed25519.js'
 import type { LiftKeyVault } from './key-vault.js'
 import type { PersonKeyring } from './person-keyring.js'
 
-type SignWith = (memberKey: string, keyClass: KeyClass, bytes: Uint8Array) => VaultSignature | undefined
+type SignWith = (memberKey: string, keyClass: KeyClass, bytes: Uint8Array) => KeySignature | undefined
 
 /** The signer handed to `SettlementNode`: routine facts only; publishes the high key's public half. */
 export function nodeFactSigner(vault: LiftKeyVault, log: Logger): FactSigner {

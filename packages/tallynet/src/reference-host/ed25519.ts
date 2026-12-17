@@ -7,7 +7,7 @@ import { getPublicKey, sign } from '@optimystic/quereus-plugin-crypto'
 import type { RandomSource } from 'tallynet'
 
 /** A signature with the public key (base64url) that produced it. */
-export interface VaultSignature {
+export interface KeySignature {
 	readonly sig: string
 	readonly signerKey: string
 }

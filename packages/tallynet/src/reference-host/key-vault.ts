@@ -9,7 +9,7 @@
  * — the node's `promise` pledges it — and cannot sign with it.
  */
 import type { Address, LiftRef, RandomSource } from 'tallynet'
-import { newSeed, publicKeyOf, signEd25519, type VaultSignature } from './ed25519.js'
+import { newSeed, publicKeyOf, signEd25519, type KeySignature } from './ed25519.js'
 
 /** The public halves (base64url) of the two keys one member position holds. */
 export interface MemberKeys {
@@ -61,7 +61,7 @@ export class LiftKeyVault {
 	}
 
 	/** Sign `bytes` with member `routineKey`'s routine key; `undefined` when we hold no such member. */
-	signAs(routineKey: string, bytes: Uint8Array): VaultSignature | undefined {
+	signAs(routineKey: string, bytes: Uint8Array): KeySignature | undefined {
 		const held = this.byRoutineKey.get(routineKey)
 		if (!held) return undefined
 		return { sig: signEd25519(bytes, held.routineSeed), signerKey: routineKey }

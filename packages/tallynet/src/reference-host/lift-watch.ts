@@ -7,6 +7,7 @@
 import {
 	attentionEvents,
 	attentionState,
+	canonicalFactJson,
 	liftStatus,
 	type AttentionEvent,
 	type AttentionState,
@@ -32,8 +33,8 @@ const DEFAULT_MAX_STEPS = 1_000
 
 export class LiftWatch {
 	private readonly timelines = new Map<string, StatusReading[]>()
-	/** How many facts each host's latest reading was computed from. */
-	private readonly factCounts = new Map<string, number>()
+	/** The fact set (canonical JSON, in `mergeFacts` order) each host's latest reading was computed from. */
+	private readonly readFrom = new Map<string, string>()
 
 	constructor(
 		private readonly network: ReferenceNetwork,
@@ -106,9 +107,12 @@ export class LiftWatch {
 		const timeline = this.timelineOf(member.nodeId)
 		const time = this.network.clock.now()
 		const latest = timeline.at(-1)
-		if (ctx && latest?.status && ctx.facts.length === this.factCounts.get(member.nodeId)) {
-			// The context holds no clock and its fact set only grows, so an equal count is the same context
-			// and the same read-out — recomputing it costs seconds per lift under the ladder (question 49).
+		const facts = ctx && ctx.facts.map(canonicalFactJson).join('\n')
+		if (latest?.status && facts === this.readFrom.get(member.nodeId)) {
+			// The read-out is pure in the context, and the rest of the context is fixed per lift, so an
+			// identical fact set is the same reading — recomputing it costs seconds per lift under the
+			// ladder (question 49). Not a count: the admission filter can drop a high fact as a conflicting
+			// pledge arrives, leaving the count unchanged and the read-out different.
 			// NOTE: if `LiftContext` ever carries the time or other state that changes without a new fact,
 			// this skip serves a stale reading; key it on that state too.
 			timeline.push({ ...latest, time, events: [] })
@@ -121,7 +125,7 @@ export class LiftWatch {
 			attention,
 			events: attentionEvents(latest?.attention ?? NOT_YET_SEEN, attention),
 		})
-		if (ctx) this.factCounts.set(member.nodeId, ctx.facts.length)
+		if (facts !== undefined) this.readFrom.set(member.nodeId, facts)
 	}
 
 	private timelineOf(nodeId: string): StatusReading[] {

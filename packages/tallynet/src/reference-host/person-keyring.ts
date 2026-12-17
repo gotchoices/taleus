@@ -5,7 +5,7 @@
  * it needs it for the `high-key` pledge its `promise` carries — and has no way to sign with it.
  */
 import type { RandomSource } from 'tallynet'
-import { newSeed, publicKeyOf, signEd25519, type VaultSignature } from './ed25519.js'
+import { newSeed, publicKeyOf, signEd25519, type KeySignature } from './ed25519.js'
 
 export class PersonKeyring {
 	private readonly seeds = new Map<string, Uint8Array>()
@@ -23,7 +23,7 @@ export class PersonKeyring {
 	}
 
 	/** Sign `bytes` with member `memberKey`'s high key; `undefined` when this person holds none for it. */
-	signAs(memberKey: string, bytes: Uint8Array): VaultSignature | undefined {
+	signAs(memberKey: string, bytes: Uint8Array): KeySignature | undefined {
 		const seed = this.seeds.get(memberKey)
 		if (!seed) return undefined
 		return { sig: signEd25519(bytes, seed), signerKey: publicKeyOf(seed) }
