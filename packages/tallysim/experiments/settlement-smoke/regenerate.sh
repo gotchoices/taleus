@@ -46,6 +46,8 @@ COMBINED_DIR="${TALLYSIM_COMBINED_DIR:-$EXP_DIR}"
 # split a tally (one end moved value while the other did not), and — for the escalation ladder, whose abandonNeed
 # is fixed before the route is known — some cell both committed and refused a query whose found routes the value
 # did not fit. $1 = the spec's JSON-lines, $2 = the spec (its rule set name selects the ladder arm).
+# NOTE: the ladder arm reads base.consensus.ruleSet.name only; if a spec ever varies consensus.ruleSet.name, key
+# the arm on each record's params instead, or a varied-in ladder cell goes unchecked.
 check_settled() {
 	node -e '
 		const fs = require("fs")

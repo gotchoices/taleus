@@ -17,9 +17,10 @@
 #
 # OUT-OF-BAND, NOT part of `yarn test`. It rebuilds and drives the real consensus/trading engine for several
 # minutes total (~5-7 min wall-clock: route-existence seconds, found-vs-oracle <1 min, commit-vs-found ~2 min,
-# trading-year pilot ~2 min, settlement-smoke <1 min, plus late-commit-rate and one workspace build). That is far too slow for per-commit `yarn test`. There
-# is NO CI in this repo yet (no `.github/workflows/`), so there is no CI step to attach it to today either — it
-# is a script a human (or an agent, or future CI once CI lands) runs deliberately. Output streams continuously
+# trading-year pilot ~2 min, settlement-smoke <1 min, plus late-commit-rate and one workspace build). That is far
+# too slow for per-commit `yarn test`. There is NO CI in this repo yet (no `.github/workflows/`), so there is no
+# CI step to attach it to today either — it is a script a human (or an agent, or future CI once CI lands) runs
+# deliberately. Output streams continuously
 # (regenerate.sh echoes per-step / per-period lines; this script does not silently redirect to a log), so it
 # never goes silent for the ~10-min idle window and is agent-runnable — but it is primarily a human/CI tool.
 #
