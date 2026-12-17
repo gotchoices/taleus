@@ -17,7 +17,7 @@
 #
 # OUT-OF-BAND, NOT part of `yarn test`. It rebuilds and drives the real consensus/trading engine for several
 # minutes total (~5-7 min wall-clock: route-existence seconds, found-vs-oracle <1 min, commit-vs-found ~2 min,
-# trading-year pilot ~2 min, plus one workspace build). That is far too slow for per-commit `yarn test`. There
+# trading-year pilot ~2 min, settlement-smoke <1 min, plus late-commit-rate and one workspace build). That is far too slow for per-commit `yarn test`. There
 # is NO CI in this repo yet (no `.github/workflows/`), so there is no CI step to attach it to today either — it
 # is a script a human (or an agent, or future CI once CI lands) runs deliberately. Output streams continuously
 # (regenerate.sh echoes per-step / per-period lines; this script does not silently redirect to a log), so it
@@ -31,8 +31,8 @@
 #
 # SCOPE. Experiments are enumerated the same self-maintaining way as Layer 1: glob `experiments/*/manifest.json`
 # and cover those with `"byteStable": true`. That is:
-#   - COVERED: route-existence, found-vs-oracle, commit-vs-found, trading-year (pilot only — showcase is declared
-#     `outOfBand` in the manifest and is a multi-hour run, never touched here).
+#   - COVERED: route-existence, found-vs-oracle, commit-vs-found, late-commit-rate, settlement-smoke, trading-year
+#     (pilot only — showcase is declared `outOfBand` in the manifest and is a multi-hour run, never touched here).
 #   - NOT covered, by design (no manifest): entity-scale, real-entity-scale — their out/run.log is wall-clock
 #     TIMING, not byte-stable, so byte-diffing it would always fail. entity-cross-check — already a self-guarding
 #     regenerate (its own regenerate.sh exits non-zero on disagreement), so running *that* is already the guard;
@@ -160,7 +160,7 @@ for exp in "${EXPERIMENTS[@]}"; do
 	# failing run is recorded, not fatal — one engine error must not abort verification of the rest.
 	if TALLYSIM_OUT_DIR="$tmp/out" TALLYSIM_COMBINED_DIR="$tmp" TALLYSIM_SKIP_BUILD=1 bash "$regen"; then
 		# NOTE: assumes every byteStable experiment emits BOTH out/<spec>.jsonl and .csv (a spec that produced
-		# only one would spuriously drift here as a "regenerate produced no …" failure). True for all four
+		# only one would spuriously drift here as a "regenerate produced no …" failure). True for every one
 		# today; mirrors the same assumption in Layer 1 (src/experiments-manifest.test.ts). If a future
 		# experiment emits only one, add a manifest `outputs` field and read extensions from it in both layers.
 		for spec in "${SPECS[@]}"; do
