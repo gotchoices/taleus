@@ -56,8 +56,7 @@ import {
  * One stack per tab. React Navigation supplies what the hand-rolled navigator
  * could not: the platform back gesture and Android's hardware back, real
  * transitions, modal routes for `Scan`, and state restoration. It became
- * installable at React Native 0.87 — see `debt-mobile-navigation-library` for
- * why 0.82 could not have it.
+ * installable at React Native 0.87; 0.82 could not have it.
  */
 const Tallies = createNativeStackNavigator<TalliesParams>()
 const AttentionStack = createNativeStackNavigator<AttentionParams>()

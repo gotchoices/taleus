@@ -139,7 +139,8 @@ export function localAreas(session: Session): LocalAreas {
 		}
 	}
 
-	const readSettings = async () => ok({ ...local.settings, unitsHeld: await unitsHeld(), travels: false })
+	// The party's settings travel when the session keeps its records in the party's portfolio.
+	const readSettings = async () => ok({ ...local.settings, unitsHeld: await unitsHeld(), travels: session.recordsTravel() })
 	const readRates = async () =>
 		ok({
 			against: local.settings.displayUnit,
@@ -227,7 +228,7 @@ export function localAreas(session: Session): LocalAreas {
 				return ok([thisDevice()])
 			},
 			async retireDevice() {
-				return unsupported('Retiring a device', 'feat-device-and-recovery-surface')
+				return unsupported('Retiring a device')
 			},
 			// Without a cadre the engine knows only this device, which is the last one.
 			planRetire: () => Promise.resolve(ok(refusedPlan('last-device'))),
@@ -268,15 +269,15 @@ export function localAreas(session: Session): LocalAreas {
 			},
 			async discloseMore(tallyId) {
 				// The core publishes a certificate whole, so "more" means the full current set.
-				// Choosing which fields each counterparty sees is `feat-disclosure-selection`.
+				// Choosing which fields each counterparty sees is not built yet (story 11).
 				if (!(await publishTo(tallyId))) return failed<Profile>('not-found', `could not publish to ${tallyId}`)
 				return readProfile()
 			},
 			async askFor() {
-				return unsupported('Asking a counterparty for details', 'feat-disclosure-selection')
+				return unsupported('Asking a counterparty for details')
 			},
 			async answerRequest() {
-				return unsupported('Answering a request for details', 'feat-disclosure-selection')
+				return unsupported('Answering a request for details')
 			},
 		},
 
@@ -292,7 +293,7 @@ export function localAreas(session: Session): LocalAreas {
 
 /** What needs the party's cadre, in an engine running without one (a local store). */
 function cadreUnsupported<T>(what: string): Result<T> {
-	return unsupported(what, 'engine + cadre mode')
+	return unsupported(`${what} without a cadre`)
 }
 
 /** A plan that is a refusal: nothing would change. */

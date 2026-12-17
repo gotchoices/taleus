@@ -31,6 +31,9 @@ Reached from the Settings row "Trusted publishers".
 
 ## Decisions
 
+- **Saving to your other cadrons.** A `SavingLine` heads the screen: while a change to the party's
+  records has yet to reach their other cadrons it says so, and nothing once it has
+  (`global/ui.md` § The party's own records).
 - **Layout.** An `Explain` (`publisher`: who stands behind an agreement, and that trusted
   publishers' agreements are offered without a warning), the list card, and an add card.
 - **The list** (`ribbon-outline`, ⓘ `publishers-kept`): the ⓘ says the list is kept for the party as

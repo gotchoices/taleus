@@ -1,7 +1,7 @@
 import { useCallback } from 'react'
 import { ScrollView, Text } from 'react-native'
 
-import { Action, Amount, Card, Explain, Failed, Loading, Options, OpenableRow, Segmented, type IconName } from '../components'
+import { Action, Amount, Card, Explain, Failed, Loading, Options, OpenableRow, Segmented, type IconName, SavingLine } from '../components'
 import { readSettings, writeSettings, type HeldUnit, type Settings as Prefs } from '../data/settings'
 import { useHelp, type ExplanationMode } from '../help'
 import { useLoad } from '../hooks/useLoad'
@@ -62,6 +62,7 @@ export function Settings({ navigation }: Props): React.JSX.Element {
 
 	return (
 		<ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+			<SavingLine />
 			<Card>
 				{PLACES.map(place => (
 					<OpenableRow
@@ -76,8 +77,8 @@ export function Settings({ navigation }: Props): React.JSX.Element {
 				))}
 			</Card>
 
-			{/* Steps 6-7: which choices follow the party. Until the engine keeps a portfolio
-			    none do, and the screen says so rather than implying they travel. */}
+			{/* Steps 6-7: which choices follow the party, through its portfolio. Where there is
+			    none (an engine with no cadre) the screen says so rather than implying they travel. */}
 			<Text style={styles.group}>{t(value.travels ? 'screens.settings.follows-you' : 'screens.settings.this-device')}</Text>
 			<Explain
 				concept={value.travels ? 'settings-follows' : 'settings-device-only'}

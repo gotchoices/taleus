@@ -42,7 +42,7 @@ export type IsoDate = string
  * Units are always whole numbers of the smallest sub-unit, and the denomination travels with
  * them. Two amounts may only be added when their denominations match -- which is the whole
  * reason this is not a bare `number` (see `docs/denominations.md`, and
- * `feat-position-and-estimates` on why a single cross-tally total is a lie).
+ * story 40 on why a single cross-tally total is a lie).
  */
 export interface Amount {
 	units: number
@@ -65,7 +65,7 @@ export type Role = 'stock' | 'foil'
  * Where a tally is in its life.
  *
  * `forming` and `offered` are derived from what has and has not been signed yet; the schema
- * does not materialize a negotiation state (`feat-schema-tally-state`), so these are computed
+ * does not materialize a negotiation state, so these are computed
  * here and are the first thing to revisit when it does.
  */
 export type TallyState = 'forming' | 'offered' | 'open' | 'closing' | 'closed'

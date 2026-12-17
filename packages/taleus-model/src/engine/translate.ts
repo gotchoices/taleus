@@ -65,7 +65,7 @@ export function instantOf(date: string): Instant {
 
 export function requestStateOf(state: CorePaymentRequest['state']): 'waiting' | 'answered' | 'refused' {
 	// An expired request is still outstanding to the person reading it: the core's expiry is
-	// advisory, and `feat-invoice-lifecycle` replaces it with ageing.
+	// advisory, and story 21 asks for ageing in its place.
 	return state === 'paid' ? 'answered' : state === 'declined' ? 'refused' : 'waiting'
 }
 
@@ -88,8 +88,8 @@ export function failed<T>(kind: string, message: string, retryable = false): Res
  * Something the model asks for that the core does not do yet. Named, with the ticket that would
  * provide it, so a screen can say "not yet" and a developer can find out why.
  */
-export function unsupported<T>(what: string, ticket: string): Result<T> {
-	return failed('unsupported', `${what} is not supported by the engine yet (${ticket}).`)
+export function unsupported<T>(what: string): Result<T> {
+	return failed('unsupported', `${what} is not supported by the engine yet.`)
 }
 
 /** A core refusal as the model's error. The core's own code becomes the kind. */

@@ -10,6 +10,10 @@
 -- machines, so two machines that were apart never conflict; a reader folds the rows into the
 -- current answer. (LiftJournal and ExchangeRateQuote below predate the extension and keep their
 -- revisioned shape: the lift agent's machine is LiftJournal's one writer.)
+--
+-- NOTE: no views. An extension's stored catalog keeps its tables but not its views, so on every
+-- later open Sereus finds a view to create, judges the store not migratable, and refuses to open
+-- it (`ExtensionStoreIncompatibleError`, seen with Sereus 2.5.0). A reader writes the query itself.
 
 -- One record of the party's, as one machine last set it: a profile field, a preference, an
 -- exchange rate, a trusted publisher or agreement, an item set aside, an invitation made. Each
@@ -41,9 +45,9 @@ table LiftJournal (
     constraint RevisionMonotonicInt check on insert (Revision = Coalesce((select max(Revision) from committed.LiftJournal J where J.LiftId = New.LiftId), 0) + 1),
     constraint InsertOnly check on delete, update (0)
 );
-view CurrentLift as
-    select J.* from LiftJournal J
-    where J.Revision = (select max(Revision) from LiftJournal J2 where J2.LiftId = J.LiftId);
+-- The current state of each lift is its latest revision (no view: see the NOTE at the top):
+--   select J.* from LiftJournal J
+--   where J.Revision = (select max(Revision) from LiftJournal J2 where J2.LiftId = J.LiftId)
 
 -- Exchange rate quotes: the party's private trading policy for converting value between
 -- the denominations of its own tallies. Read only by the party's own lift agent at decision
@@ -77,14 +81,14 @@ table ExchangeRateQuote (
     constraint RevisionMonotonicInt check on insert (Revision = Coalesce((select max(Revision) from committed.ExchangeRateQuote Q where Q.FromDenom = New.FromDenom and Q.ToDenom = New.ToDenom), 0) + 1),
     constraint InsertOnly check on delete, update (0)
 );
--- Latest revision per direction. The lift agent then filters by validity window at decision
+-- The current quote is the latest revision per direction (no view: see the NOTE at the top), read as
+-- the query below. The lift agent then filters by validity window at decision
 -- time (ValidFrom <= now <= ValidUntil): a pair whose latest revision is out of window has no
 -- usable quote, so that conversion boundary is pruned from the route (the agent must never
 -- fabricate a rate). Committed lift terms bind regardless of later expiry -- the quoting party
 -- bears any rate movement between quote and commit, bounded by the window it chose.
-view CurrentExchangeRateQuote as
-    select Q.* from ExchangeRateQuote Q
-    where Q.Revision = (select max(Revision) from ExchangeRateQuote Q2 where Q2.FromDenom = Q.FromDenom and Q2.ToDenom = Q.ToDenom);
+--   select Q.* from ExchangeRateQuote Q
+--   where Q.Revision = (select max(Revision) from ExchangeRateQuote Q2 where Q2.FromDenom = Q.FromDenom and Q2.ToDenom = Q.ToDenom)
 
 -- NOTE: cross-denomination conversion math. The formula below is the contract that
 -- src/lift/convert.ts (convertBoundary) implements -- this rate definition is where the

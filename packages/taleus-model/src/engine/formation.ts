@@ -16,8 +16,8 @@ const DAY = 86_400_000
 
 /**
  * What an invitee is asked to disclose before taking up an invitation: a name, which is how the
- * inviter will see them. Which further fields an inviter may ask for, per invitation, is
- * `feat-disclosure-selection`.
+ * inviter will see them. Which further fields an inviter may ask for, per invitation, is not built
+ * yet (story 11).
  */
 const ASKS: Ask[] = [{ field: 'name', required: true }]
 
@@ -263,7 +263,7 @@ function joinPending(error: unknown): boolean {
 
 /** Standing invitations need one invitation many can take up, which Sereus does not offer yet. */
 export const standingUnsupported = <T>(): Result<T> =>
-	unsupported('A standing invitation', 'feat-standing-invitation, feat-multi-use-tally-invitation')
+	unsupported('A standing invitation')
 
 /** Where the inviter's agreement can be fetched before the invitee holds the tally that carries it. */
 function hintOf(envelope: Envelope): string[] {

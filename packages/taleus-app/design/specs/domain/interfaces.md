@@ -21,6 +21,15 @@ The model is the Taleus *product's* model: every Taleus target (mobile, a future
 and each keeps only its own platform glue — UI bindings, startup, storage, formatting. A different
 product built on Taleus builds on `taleus-core` directly instead.
 
+## The party's own records
+
+What belongs to the party rather than to a tally or a device (their name and disclosures, the
+settings that follow the person, rates, trusted publishers and agreements, set-asides, invitations
+made) is kept in the **portfolio**: the Sereus extension convention (`docs/architecture.md`
+§ Portfolio), so it reaches all of the party's machines and nobody else. What is a device's own
+(work its agent is carrying out, caches, its name and its own settings) stays on that device. The
+apps neither know nor care which: the model keeps each where it belongs.
+
 ## Run modes
 
 One switch point, in each target's data layer. **Screens distinguish nothing**: they call the data

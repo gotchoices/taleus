@@ -9,7 +9,7 @@ import type { Party } from '../party.js'
  * The app has been read-only until now; first run is the first thing that
  * creates something. In mock mode a write is held here in memory: it is enough
  * to walk the flow and see the result, and it does not survive a restart. The
- * engine will make these durable — `feat-engine-tally-api`.
+ * engine keeps them durably.
  */
 let written: Party | null | undefined
 

@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 import { Text, View } from 'react-native'
 
-import { Action, Card, Explain, Failed, FormScroll, Input, Loading, Row } from '../components'
+import { Action, Card, Explain, Failed, FormScroll, Input, Loading, Row, SavingLine } from '../components'
 import { listTrusted, trustPublisher, untrustPublisher, type TrustedPublisher } from '../data/publishers'
 import { useLoad } from '../hooks/useLoad'
 import { errorText, t } from '../i18n'
@@ -56,6 +56,7 @@ export function TrustedPublishers(_props: Props): React.JSX.Element {
 
 	return (
 		<FormScroll style={styles.screen} contentContainerStyle={styles.content}>
+			<SavingLine />
 			<Explain concept="publisher" label={t('screens.publishers.about')} />
 
 			<Card title={t('screens.publishers.list')} icon="ribbon-outline" help={{ concept: 'publishers-kept' }}>

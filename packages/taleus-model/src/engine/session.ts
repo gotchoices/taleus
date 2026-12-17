@@ -337,6 +337,11 @@ export class Session {
 		;(this.refresher as { unref?: () => void }).unref?.()
 	}
 
+	/** Whether the party's records reach its other machines: kept in a portfolio, not only in memory. */
+	recordsTravel(): boolean {
+		return this.options.records !== undefined
+	}
+
 	/** Whether a change to the party's records has yet to reach the party's other machines. */
 	recordsSaving(): boolean {
 		return this.records?.saving?.() ?? false

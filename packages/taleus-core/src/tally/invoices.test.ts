@@ -9,7 +9,7 @@ import { TODAY, trading } from './test-harness.js'
  * its state is never stored -- `InvoiceState` derives it from the tables every time it is
  * read, with precedence `paid > declined > expired > open`.
  *
- * `feat-invoice-lifecycle` argues this model is too contract-like; these tests record the
+ * The app's story 21 finds this model too contract-like; these tests record the
  * schema as it stands. The two-party setup lives in `./test-harness.ts` -- Jan is stock and
  * invoices Sam, so it is Sam's answering chit that has to fit inside the credit Jan granted.
  */

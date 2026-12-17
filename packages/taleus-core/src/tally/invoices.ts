@@ -10,8 +10,8 @@ import type { Side } from './negotiation.js'
  * That asymmetry is the whole design: what you *owe* is what you have signed, what someone
  * is *asking* is what they say, and both are worth seeing.
  *
- * `feat-invoice-lifecycle` argues this model is too contract-like and asks for part payment,
- * withdrawal, and aging in place of expiry. This module implements the schema as it stands.
+ * The app's story 21 finds this model too contract-like and asks for part payment, withdrawal,
+ * and aging in place of expiry. This module implements the schema as it stands.
  *
  * One invoice is answered by exactly one chit, for the exact units, issued from the
  * opposite side. Partial payment is not a thing: a payer who wants to pay a different

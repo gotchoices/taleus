@@ -542,7 +542,7 @@
   "screens.settings.publishers": "Trusted publishers",
   "screens.settings.publishers-note": "Whose agreements you trust",
   "screens.settings.follows-you-about": "Which choices follow you",
-  "screens.settings.device-only-about": "Why nothing follows you yet",
+  "screens.settings.device-only-about": "Why nothing follows you",
   "screens.settings.explanations": "Explanations",
   "screens.settings.explanations-fold": "Fold once read",
   "screens.settings.explanations-open": "Keep open",
@@ -736,7 +736,7 @@
   "help.recovery-today": "Your owner key lives on this device. Losing it costs you nothing your partners hold, but you could not agree to anything new until you do something about it. Another cadron, an exported owner key, or a recovery key each protect you from that.",
   "help.recovery-total-loss": "With no cadron left running and nothing put away, what your partners owe you is not lost, but your ability to act on it is. Getting back to trading means going to those people yourself, outside the app. No request will ever arrive in the app asking anyone to vouch for you.",
   "help.settings-follows": "Language, display unit and how units are written follow you to every cadron, without being set again. Appearance and explanations belong to the device in your hand.",
-  "help.settings-device-only": "Your choices here are this device's own for now. They will follow you to your other cadrons once the app keeps your private records across your cadre.",
+  "help.settings-device-only": "Your choices here are this device's own: without a cadre, the app keeps nothing across devices.",
   "help.settings-language": "What other people wrote, such as notes and names, stays in their words, shown as a quote. A tally's agreement stays in the language it was signed in; where its publisher offers another, you choose that version when the tally is formed.",
   "help.settings-unit-style": "The mark reads faster; the code is unmistakable. Both name the unit.",
   "help.settings-explanations": "Each explanation opens the first time you meet it, then folds behind its ⓘ. Keep them open if you would rather read them every time.",
@@ -832,7 +832,7 @@
   "screens.cadre.node-elsewhere": "A node on someone else's machine",
   "screens.cadre.nothing-to-arrange": "Your partners' machines",
   "screens.cadre.unreadable-title": "Your cadre could not be read",
-  "screens.cadre.records-private-here": "Only on this device for now",
+  "screens.cadre.records-private-here": "Only on this device",
   "screens.cadre.node-scan": "Scan",
   "screens.cadre.node-scan-stop": "Stop scanning",
   "screens.recovery.title": "Keys and recovery",
@@ -872,5 +872,6 @@
   "screens.recovery.failed": "That did not work. Nothing changed; you can try again.",
   "screens.recovery.unreadable-title": "Your keys could not be read",
   "screens.recovery.withdraw": "Withdraw",
-  "screens.recovery.withdraw-confirm": "Withdraw “{label}”? Whoever holds it can no longer use it. Owners it already made stay owners."
+  "screens.recovery.withdraw-confirm": "Withdraw “{label}”? Whoever holds it can no longer use it. Owners it already made stay owners.",
+  "records.saving": "Saving to your other cadrons…"
 }

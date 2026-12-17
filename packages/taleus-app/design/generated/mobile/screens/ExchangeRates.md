@@ -30,6 +30,9 @@ depHashes: {}
 
 ## Decisions
 
+- **Saving to your other cadrons.** A `SavingLine` heads the screen: while a change to the party's
+  records has yet to reach their other cadrons it says so, and nothing once it has
+  (`global/ui.md` § The party's own records).
 - **Layout.** An `Explain` line at the top, then one card per unpriced unit, one per priced unit (each
   replaced in place by the `Editor` while being changed), and "What has converted" last. A party
   holding everything in one unit is told there is nothing to price (path A).

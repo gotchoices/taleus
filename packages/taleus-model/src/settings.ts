@@ -40,9 +40,9 @@ export interface Settings {
 	availableLocales: Locale[]
 	unitsHeld: HeldUnit[]
 	/**
-	 * Whether the choices that follow the party actually reach their other devices. They travel in
-	 * the party's portfolio (story 42 § Open); until the engine keeps one, every choice is this
-	 * device's own and the app says so.
+	 * Whether the choices that follow the party actually reach their other devices: they travel in
+	 * the party's portfolio (`docs/architecture.md` § Portfolio). False where the records are kept
+	 * only in memory (an engine with no cadre), and the app says so.
 	 */
 	travels: boolean
 }

@@ -83,7 +83,7 @@ export function entriesModel(session: Session): EntriesModel {
 			const found = await open(tallyId)
 			if (!found) return failed<Entry>('not-found', `no tally ${tallyId}`)
 			const answers = entry.answers ?? []
-			if (answers.length > 1) return unsupported('One payment answering several requests', 'feat-invoice-lifecycle')
+			if (answers.length > 1) return unsupported('One payment answering several requests')
 			// `actId` is minted once per payment by the screen and held across attempts, so a
 			// retry after a lost reply is reported rather than paid twice (taleus-core `pay`).
 			const paid = await found.tally.pay({
@@ -172,11 +172,11 @@ export function requestsModel(session: Session): RequestsModel {
 		},
 
 		async withdrawRequest() {
-			return unsupported('Withdrawing a request', 'feat-invoice-lifecycle')
+			return unsupported('Withdrawing a request')
 		},
 
 		async applyToRequest() {
-			return unsupported('Paying part of a request', 'feat-invoice-lifecycle')
+			return unsupported('Paying part of a request')
 		},
 	}
 }

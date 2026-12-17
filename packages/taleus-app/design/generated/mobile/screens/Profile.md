@@ -30,6 +30,9 @@ depHashes: {}
 
 ## Decisions
 
+- **Saving to your other cadrons.** A `SavingLine` heads the screen: while a change to the party's
+  records has yet to reach their other cadrons it says so, and nothing once it has
+  (`global/ui.md` § The party's own records).
 - **Layout.** Three cards: Details (what the party holds), Add (fields it could add), and Disclosure (who it
   has told what).
 - **Details** (`person-circle-outline`, ⓘ `profile-held`): each field an `OpenableRow` that

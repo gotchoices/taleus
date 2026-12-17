@@ -32,6 +32,9 @@ depHashes: {}
 
 ## Decisions
 
+- **Saving to your other cadrons.** A `SavingLine` heads the screen: while a change to the party's
+  records has yet to reach their other cadrons it says so, and nothing once it has
+  (`global/ui.md` § The party's own records).
 - **Places first, preferences after.** One card of `OpenableRow`s leads the screen, each with its
   icon and a one-line note, in the order Profile (`person-circle-outline`), Cadre
   (`git-network-outline`), Keys and recovery (`key-outline`), Standing invitation
@@ -41,7 +44,7 @@ depHashes: {}
   display-unit and unit-style cards sit under "Follows you" and appearance and explanations under
   "This device"; when false, everything sits under "This device". Either way an `Explain` under the
   group heading says why (`settings-follows` or `settings-device-only`), so the screen never implies
-  choices travel when the engine keeps no portfolio yet.
+  choices travel where they cannot (an engine with no cadre keeps no portfolio).
 - **Cards lead with icons and carry their explanation behind ⓘ.** Language (`language-outline`,
   `settings-language`: counterparty text stays quoted, an agreement stays in its signed language),
   Display unit (`calculator-outline`, `display-unit`), Write units as (`pricetag-outline`,
@@ -65,8 +68,7 @@ depHashes: {}
 
 ## Not built here
 
-Carrying preferences to another cadron (steps 6-7, path D): the engine keeps no portfolio, so in
-engine mode `travels` is false. Contributing translations (path A step 2) has no route to point at.
+Contributing translations (path A step 2) has no route to point at.
 Story 42's `empty` and `error` variants have no fixture: `empty` is these defaults, and both error
 states are reached by interaction.
 

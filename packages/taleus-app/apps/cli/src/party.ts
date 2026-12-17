@@ -9,7 +9,7 @@ import type { CadreNode } from '@serfab/cadre-core'
 import type { TaleusModel } from 'taleus-model'
 import { slotDocumentCache } from 'taleus-model/contracts'
 import { createEngineModel, type EngineModel } from 'taleus-model/engine'
-import { cadreStoreProvider, taleusSApp, type StatementTiming } from 'taleus-sereus'
+import { cadrePortfolio, cadreStoreProvider, taleusSApp, type StatementTiming } from 'taleus-sereus'
 import { fileSlot, heldStrandIds, saveConfig, startPartyNode, stopPartyNode, type PartyConfig, type PartyDirs } from 'taleus-sereus/node'
 
 const SAPP = taleusSApp()
@@ -63,6 +63,8 @@ export function runningParty(options: PartyOptions): RunningParty {
 				...statementLog(),
 			}),
 			storage: { state: fileSlot(dirs, 'session'), identity: fileSlot(dirs, 'identity') },
+			// The party's own records: the portfolio extension, on every machine of the party.
+			records: cadrePortfolio(node),
 			// Every contract document this party has seen, one file each.
 			documents: slotDocumentCache(cid => fileSlot(dirs, 'document', cid)),
 		})

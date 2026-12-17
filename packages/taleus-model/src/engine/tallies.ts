@@ -307,7 +307,7 @@ export function offersModel(session: Session): OffersModel {
 		},
 
 		async respondToOffer(tallyId, answer) {
-			if (answer === 'counter') return unsupported('Countering an offer', 'feat-offer-lifecycle')
+			if (answer === 'counter') return unsupported('Countering an offer')
 			const tally = await session.tally(tallyId)
 			if (!tally) return failed('not-found', `no tally ${tallyId}`)
 			const offered = (await tally.read()).offer?.contractCid

@@ -245,7 +245,7 @@ describe('offering and countersigning', () => {
 		// update`: one row, replaced in place. So Sam cannot counter without destroying Jan's
 		// offer, there is no history of what was offered, and nothing expires.
 		//
-		// This is `feat-offer-lifecycle`, and it is the MyCHIPs signing dance the reboot left
+		// This is the offer lifecycle, the MyCHIPs signing dance the reboot left
 		// implicit. Demonstrated here rather than described.
 		await expect(
 			tally.refuses([offerFrom(cid, 'F', sam.keys[0], { sequenceNumber: 2 })]),

@@ -92,6 +92,5 @@ is a **cadron**: a phone, a tablet, or a node that stays on. The cadre screen li
 ## Open
 
 Built on `@serfab/cadre-client` (claiming a node by its code, presence, removal) and laid out like
-the other Sereus apps' cadre screens. The private records live in the party's portfolio, a strand
-of one party across its cadrons (`docs/architecture.md` § Portfolio); until the engine keeps it,
-they live on the device in hand.
+the other Sereus apps' cadre screens. The private records live in the party's portfolio, the party's
+own Sereus extension on every one of its cadrons (`docs/architecture.md` § Portfolio).

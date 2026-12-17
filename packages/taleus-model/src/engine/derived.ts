@@ -142,7 +142,7 @@ export function positionModel(session: Session, displayUnit: () => string): Posi
 				byDenom.set(unit.denom, row)
 			}
 			// No estimate across units: that needs rates, and a single cross-unit total is the
-			// figure `feat-position-and-estimates` warns is a lie without them.
+			// figure story 40 warns is a lie without them.
 			return ok({ displayUnit: displayUnit(), perUnit: [...byDenom.values()], estimate: null, spendingPower: null })
 		},
 	}

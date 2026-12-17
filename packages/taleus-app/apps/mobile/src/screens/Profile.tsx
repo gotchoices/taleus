@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 import { Text, View } from 'react-native'
 
-import { Action, Card, Failed, FormScroll, Input, Loading, OpenableRow, Options } from '../components'
+import { Action, Card, Failed, FormScroll, Input, Loading, OpenableRow, Options, SavingLine } from '../components'
 import {
 	authorizeCorrection,
 	setField,
@@ -78,6 +78,7 @@ export function Profile({ navigation }: Props): React.JSX.Element {
 
 	return (
 		<FormScroll style={styles.screen} contentContainerStyle={styles.content}>
+			<SavingLine />
 			<Card title={t('screens.profile.held')} icon="person-circle-outline" help={{ concept: 'profile-held' }}>
 				{held.map(field =>
 					editing?.key === field.key ? (

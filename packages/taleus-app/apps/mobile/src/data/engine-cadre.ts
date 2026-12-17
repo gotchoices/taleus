@@ -17,7 +17,7 @@ import { kvStoreSlot, secureStoreSlot } from '@serfab/cadre-rn/node-local'
 import { buildNoiseCrypto } from '@serfab/cadre-rn/noise-crypto'
 import { createPhoneNode, type PhoneNodeOptions } from '@serfab/cadre-rn/phone-node'
 import type { TaleusModel } from 'taleus-model'
-import { cadreStoreProvider, taleusSApp, wakeTallies } from 'taleus-sereus'
+import { cadrePortfolio, cadreStoreProvider, taleusSApp, wakeTallies } from 'taleus-sereus'
 import { slotDocumentCache } from 'taleus-model/contracts'
 import { createEngineModel } from 'taleus-model/engine'
 
@@ -127,9 +127,15 @@ export async function startCadreEngine(relayAddrs: readonly string[]): Promise<T
 			state: kvStoreSlot(session, SESSION_STATE_KEY),
 			identity: secureStoreSlot(keychainSecureStore, IDENTITY_SLOT),
 		},
+		// The party's own records: the portfolio extension, on every machine of the party.
+		records: cadrePortfolio(node),
 		// Every contract document this party has seen, kept beside the device state.
 		documents: slotDocumentCache(cid => kvStoreSlot(session, `${DOCUMENT_KEY_PREFIX}${cid}`)),
 		cadre: cadrePort(cadre, phone),
+	})
+	// Back in the foreground: what the party's other machines changed meanwhile shows at once.
+	runner.onStateChange(state => {
+		if (state === 'foreground') void engine.model.records.refresh()
 	})
 	installDevBridge(engine.model, () => {
 		const running = phone.node

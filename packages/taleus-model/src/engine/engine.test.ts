@@ -147,7 +147,7 @@ describe('a tally made through the model, with a simulated counterparty', () => 
 		const [{ id }] = must(await me.tallies.listTallies())
 		const countered = await me.offers.respondToOffer(id, 'counter')
 		expect(countered.ok ? undefined : countered.error.kind).toBe('unsupported')
-		expect(countered.ok ? '' : countered.error.message).toMatch(/feat-offer-lifecycle/)
+		expect(countered.ok ? '' : countered.error.message).toMatch(/not supported/)
 	})
 })
 

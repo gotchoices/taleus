@@ -25,10 +25,10 @@ test('the choices are grouped by whether they follow the party or the device', a
 	expect(followsParty).not.toContain('appearance')
 })
 
-test('until preferences travel, the screen says they are this device’s own', async () => {
+test('where preferences cannot travel (no cadre), the screen says they are this device’s own', async () => {
 	await writeSettings({ travels: false })
 	const view = await renderScreen(<Settings {...props()} />)
-	await waitFor(() => expect(view.getByText(/this device's own for now/)).toBeTruthy())
+	await waitFor(() => expect(view.getByText(/this device's own: without a cadre/)).toBeTruthy())
 	expect(view.queryByText('Follows you')).toBeNull()
 })
 

@@ -113,6 +113,14 @@ exceptions:
   they remain urgent chips beside the dial. A refused act has left the record and is listed apart.
 - **Never a read state.** The dial says who holds an act, never whether the partner has looked.
 
+## The party's own records
+
+What follows the party to every cadron (their name and disclosures, the settings that travel, rates,
+trusted publishers, set-asides, invitations made) is saved on this device at once and reaches their
+other cadrons when they can be reached (`docs/architecture.md` § Portfolio). A screen that changes
+one shows **Saving to your other cadrons…** while a change has yet to reach them, and nothing once it
+has. It is never an alarm: a party with one cadron never sees it.
+
 ## Interaction
 
 Cross-screen conventions, so thirty screens do not each invent one.

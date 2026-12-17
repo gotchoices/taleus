@@ -45,3 +45,8 @@ test('two machines each keep their own row, and the one set latest is current', 
 test('the schema declares the version the extension is opened at', () => {
 	expect(BODY).toContain(`with tags ("sereus.extensionSchemaVersion" = ${PORTFOLIO_SCHEMA_VERSION})`)
 })
+
+test('the schema declares no views, which an extension store does not keep across a restart', () => {
+	const code = BODY.split('\n').map(line => line.replace(/--.*$/, '')).join('\n')
+	expect(code).not.toMatch(/^\s*view\s/im)
+})

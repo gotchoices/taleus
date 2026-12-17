@@ -78,7 +78,6 @@ Any party. Nothing here affects any counterparty or any tally.
 
 ## Open
 
-Choices that follow the party travel the Sereus way: in the party's portfolio, a strand of one party
-across its cadrons (`docs/architecture.md` § Portfolio). The engine does not keep a portfolio yet, so
-today every choice is the device's own; until it does, the app says so rather than implying they
-follow.
+Choices that follow the party travel the Sereus way: in the party's portfolio, the party's own
+Sereus extension, on every one of its cadrons (`docs/architecture.md` § Portfolio). Without a cadre
+(the engine over a local store) nothing travels, and the app says so rather than implying it does.

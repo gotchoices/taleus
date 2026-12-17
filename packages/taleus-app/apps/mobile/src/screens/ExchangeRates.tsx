@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 import { I18nManager, Text, View } from 'react-native'
 
-import { Action, Amount, Card, Chip, Explain, Failed, FormScroll, Input, Loading, Options, Row } from '../components'
+import { Action, Amount, Card, Chip, Explain, Failed, FormScroll, Input, Loading, Options, Row, SavingLine } from '../components'
 import {
 	clearRate,
 	isStale,
@@ -92,6 +92,7 @@ export function ExchangeRates(): React.JSX.Element {
 
 	return (
 		<FormScroll style={styles.screen} contentContainerStyle={styles.content}>
+			<SavingLine />
 			{/* Path C: a rate is the party's own valuation, never a market figure. */}
 			<Explain concept="exchange-rate" label={t('screens.rates.about')} />
 
