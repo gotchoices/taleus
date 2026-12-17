@@ -100,8 +100,8 @@ test('a crash mid-lift: a deadline crossed while down is signed at restart, a pu
 	])
 	const conflicts = [
 		[nudgedAt + hop, 'C', 'tally-B-C', 'none', 'moves'],
-		[nudgedAt + 2 * hop, 'B', 'tally-A-B', 'none', 'moves'],
 		[nudgedAt + 2 * hop, 'B', 'tally-B-C', 'none', 'moves'],
+		[nudgedAt + 2 * hop, 'B', 'tally-A-B', 'none', 'moves'],
 	]
 	expect(conflictLog(net, liftRef)).toEqual(conflicts)
 	const failed = pushFailures(net.member('B').events())

@@ -135,15 +135,16 @@ test('a late commit revives the released tallies; the hold keeps the void releas
 		['promise/routine', 'vote.commit/routine'],
 	])
 	// The commit releases the payee's tally with success; every tally released earlier conflicts once, at
-	// each end, and the node does not act on it — the documented post-lock path.
+	// each end, and the node does not act on it — the documented post-lock path. C's one push carries the
+	// commit and its own reassert together, so B reads both its tallies in one pass, in the lift's link order.
 	expect(releaseLog(net, liftRef).filter(([time]) => time >= nudgedAt)).toEqual([
 		[nudgedAt, 'D', 'tally-C-D', 'moves', true],
 		[nudgedAt + hop, 'C', 'tally-C-D', 'moves', true],
 	])
 	expect(conflictLog(net, liftRef)).toEqual([
 		[nudgedAt + hop, 'C', 'tally-B-C', 'none', 'moves'],
-		[nudgedAt + 2 * hop, 'B', 'tally-A-B', 'none', 'moves'],
 		[nudgedAt + 2 * hop, 'B', 'tally-B-C', 'none', 'moves'],
+		[nudgedAt + 2 * hop, 'B', 'tally-A-B', 'none', 'moves'],
 		[nudgedAt + 3 * hop, 'A', 'tally-A-B', 'none', 'moves'],
 	])
 	expect(holdRecord(net, liftRef)).toEqual({

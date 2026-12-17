@@ -516,7 +516,10 @@ export class SettlementNode<TTerms, TPayload> {
 			const snapshot: FactDelivery = { liftRef: delivery.liftRef, facts: [...delivery.facts] }
 			try {
 				await this.updateFacts(snapshot, peer)
-				await this.store.savePeerDelivery(transactionCode, peer.key, snapshot)
+				if (!this.disposed) {
+					// A send that dispose overtook records nothing: a successor's re-push costs one extra delivery.
+					await this.store.savePeerDelivery(transactionCode, peer.key, snapshot)
+				}
 				this.emitPushed(snapshot, peer.key, true)
 			} catch (error) {
 				this.log('tallynet settlement: push to %s failed on transaction %s: %o', peer.key, transactionCode, error)
