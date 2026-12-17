@@ -13,15 +13,18 @@ import { chain, expectDispositions, expectPhasesMonotone, expectSeamsHold, signe
 // The reference host under the escalation ladder (catalog `escalation-ladder.md`): a payment A → B → C
 // that settles by every participant sealing, and one whose payee waits, so the `human: true` rungs are
 // all that can move it — signed by each person with their own high key through the § 6 flow.
-// Three parties, not four: the ladder's status read-out costs ≈ 1 s per call at four (question 49), so
-// a four-party run spends most of its time reading. `abandonNeed: 2` is the smaller of the two legal
-// values for three (`2 × abandonNeed > 3`, `abandonNeed <= 3`); B partners two tallies, so `abandon(e)` is offered twice there.
+// Three parties, not four (question 49): a healthy lift's status read-out is milliseconds at any size, but a
+// stuck one — here, from the first abandon on — pays the whole bounded can-finish search on every read:
+// ≈ 0.2 s per read at three parties, ≈ 0.8–1.4 s at four. At four the human-step test measured ≈ 20 s of
+// its 30 s timeout (the seal path ≈ 4 s), too close to keep. `abandonNeed: 2` is the smaller of the two
+// legal values for three (`2 × abandonNeed > 3`, `abandonNeed <= 3`); B partners two tallies, so
+// `abandon(e)` is offered twice there.
 
 const PAYMENT = '5'
 const ABANDON_NEED = { abandonNeed: 2 }
 /** A step reaches every member of a three-party chain, and every reply comes back, within six 10 ms hops. */
 const STEP_HOPS = 6
-/** Each test reads every member after every hop; the ladder's read-out makes that seconds, not milliseconds. */
+/** Each test reads every member after every hop; the stuck stretch's reads make that seconds, not milliseconds. */
 const LADDER_TIMEOUT_MS = 30_000
 
 function ladderNetwork(driverOptions?: Record<string, DriverRuleSetOptions<ReferenceTerms, ReferencePayload>>): Promise<ReferenceNetwork> {
@@ -94,7 +97,7 @@ test(
 			expect([final.outcome, final.ship]).toEqual(['commit', 'safe'])
 			expect(final.tallies.map((tally) => [tally.effect, tally.finality])).toEqual(final.tallies.map(() => ['moves', 'final']))
 			// `convene` stays offered after the seal, so the notifier never goes quiet
-			// (known `tallynet-status-inert-actions`); `stalled` is never read on three parties (question 54).
+			// (known `tallynet-status-inert-actions`); `stalled` is never read on a healthy lift (question 54).
 			expect(watch.events(nodeId)).toEqual(['needs-attention', 'settled'])
 			expect(new Set(watch.timeline(nodeId).flatMap((reading) => reading.attention.reasons))).toEqual(new Set(['human-step']))
 			expect(signedKinds(net, nodeId, code).filter((kind) => kind.startsWith('seal'))).toEqual(['seal/routine'])

@@ -272,7 +272,12 @@ export function signableNow(ctx: LiftContext): readonly Signable[] {
 // convene, then both partners' abandon(e)).
 const DEPTH = 3
 
-/** Bounds the searched state space; overflow degrades to the weakest (safest) answer. */
+/**
+ * Bounds each searched state space (and the can-finish walk's length). Overflow answers the weakest
+ * claim each search can honestly make: finality reads `provisional`; can-finish reads `'unknown'`,
+ * never `false` — a `false` raises the `stalled` alarm, and a lift merely too large to search is not
+ * stuck.
+ */
 const STATE_CAP = 4000
 
 /** A visited-set key: the facts' identities (both key classes count as one statement). */
@@ -380,21 +385,75 @@ function rests(ctx: LiftContext): boolean {
 }
 
 /**
- * Can the lift still reach a decided, shippable outcome without a person? True when the current
+ * {@link canFinishByItself}'s answer. `'unknown'` means the bounded search ran out of room before
+ * deciding — not an alarm: only a definite `false` says the lift needs a person.
+ */
+export type CanFinish = boolean | 'unknown'
+
+/**
+ * Can the lift still reach a decided, shippable outcome without a person? `true` when the current
  * set already rests, or some sequence of honest NON-human signings (steps an engine signs on its
- * own) reaches a resting state. False when the only way forward is a `human: true` step (or
- * nothing) — the lift then belongs on people's attention lists.
+ * own) reaches a resting state. `false` when the only way forward is a `human: true` step (or
+ * nothing) — the lift then belongs on people's attention lists. `'unknown'` when the bounded search
+ * overflowed {@link STATE_CAP} without deciding either way.
+ *
+ * Two methods, cheapest first: one deterministic honest machine path
+ * ({@link honestMachinePathRests}), which settles almost every healthy lift in a handful of steps;
+ * then, only when that path dead-ends, the bounded breadth-first search ({@link machineSearch}).
  *
  * "Rests" deliberately folds the declared `ship` signal into "finished": a sealed design whose
  * outcome is decided but whose seal set can no longer complete by machine (a conflict blocks the
  * last seal) has NOT finished by itself — the ship signal the parties declared is out of the
  * machines' reach.
  */
-export function canFinishByItself(ctx: LiftContext): boolean {
+export function canFinishByItself(ctx: LiftContext): CanFinish {
 	const root = mergeFacts(ctx.facts, [])
 	if (rests({ ...ctx, facts: root })) {
 		return true
 	}
+	if (honestMachinePathRests(ctx, root)) {
+		return true
+	}
+	return machineSearch(ctx, root)
+}
+
+/**
+ * The cheap sufficient test: from `root`, repeatedly sign the first (in the frontier's sorted order)
+ * honest non-human move and report whether the set comes to rest. Every step is honest when taken —
+ * the frontier re-excludes candidates conflicting with the signer's own facts after each merge — so a
+ * resting endpoint is a real witness and `true` is sound. The path is usually longer than the search's
+ * depth cap (it signs every irrelevant `refuse` / `vote.*` along the way); that cap bounds the
+ * search's cost, not what "can finish" means, so an honest path of any length is a correct `true`.
+ * `false` says only that THIS path dead-ended, never that the lift is stuck.
+ */
+function honestMachinePathRests(ctx: LiftContext, root: FactSet): boolean {
+	let facts = root
+	// Each step adds a fact not yet present and the frontier is finite, so the walk ends on its own;
+	// the bound turns any future break of that into a fall-through to the search, not a hang.
+	for (let step = 0; step < STATE_CAP; step++) {
+		const move = frontierMoves({ ...ctx, facts }, false).find((m) => !m.human)
+		if (move === undefined) {
+			return false
+		}
+		facts = mergeFacts(facts, [move.fact])
+		if (rests({ ...ctx, facts })) {
+			return true
+		}
+	}
+	return false
+}
+
+/**
+ * The exhaustive answer: a breadth-first search over honest non-human extensions of `root` to depth
+ * `participants + 3`. `'unknown'` on overflowing {@link STATE_CAP}.
+ */
+function machineSearch(ctx: LiftContext, root: FactSet): CanFinish {
+	// NOTE: a genuinely stuck lift pays this whole search on every read — up to STATE_CAP states,
+	//   measured ≈ 0.2 s at three escalation-ladder parties and ≈ 0.8–1.4 s at four. If hosts read
+	//   status per hop on stuck lifts at scale, add a cheap sound negative test or cache by fact set.
+	//   Re-measure once `tallynet-status-inert-actions` lands: if the frontier stops enumerating faces
+	//   no condition reads (non-payee votes, `refuse` after `promise`), branching drops and this cost
+	//   may vanish.
 	const depthCap = ctx.participants.length + 3
 	const visited = new Set<string>([stateKey(root)])
 	let frontier: FactSet[] = [root]
@@ -412,7 +471,7 @@ export function canFinishByItself(ctx: LiftContext): boolean {
 				}
 				visited.add(key)
 				if (visited.size > STATE_CAP) {
-					return false // truncated: cannot show it finishes
+					return 'unknown' // truncated: neither shown to finish nor shown stuck
 				}
 				if (rests({ ...ctx, facts: childFacts })) {
 					return true

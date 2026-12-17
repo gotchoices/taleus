@@ -40,6 +40,7 @@ import {
 	shipReady,
 	tallyFinality,
 	type Affordance,
+	type CanFinish,
 	type Finality,
 	type Signable,
 	type TallyEffect,
@@ -153,8 +154,11 @@ export interface LiftStatus {
 	tallies: readonly TallyPosition[]
 	/** The ship state for this member — see {@link ShipState}. */
 	ship: ShipState
-	/** `canFinishByItself(ctx)` — lift-wide: can machines alone still finish it? */
-	canFinish: boolean
+	/**
+	 * `canFinishByItself(ctx)` — lift-wide: can machines alone still finish it? `'unknown'` when the
+	 * bounded search could not decide (not an alarm).
+	 */
+	canFinish: CanFinish
 	/** This member's affordances, projected — see {@link LiftAction}. */
 	actions: readonly LiftAction[]
 	/** Every participant and referee, lift-wide — see {@link LiftMember}. */
@@ -373,8 +377,9 @@ export interface AttentionState {
 	/**
 	 * - `'human-step'` — this member has a `human: true` affordance
 	 * - `'alarm'`      — `alarms(ctx)` is non-empty
-	 * - `'stalled'`    — `!canFinishByItself(ctx)` AND outcome null AND this member has NO human
-	 *   affordance (the lift needs a person, but someone ELSE — informational)
+	 * - `'stalled'`    — `canFinishByItself(ctx) === false` (a definite answer; `'unknown'` never
+	 *   stalls) AND outcome null AND this member has NO human affordance (the lift needs a person,
+	 *   but someone ELSE — informational)
 	 */
 	reasons: readonly AttentionReason[]
 	/** The lift's phase is `'settled'`. */
@@ -402,7 +407,7 @@ export function attentionState(ctx: LiftContext, member: string): AttentionState
 	if (alarmed) {
 		reasons.push('alarm')
 	}
-	if (!humanStep && outcome === null && !canFinishByItself(ctx)) {
+	if (!humanStep && outcome === null && canFinishByItself(ctx) === false) {
 		reasons.push('stalled')
 	}
 	return {

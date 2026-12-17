@@ -79,6 +79,7 @@ export {
 	shipReady,
 	canFinishByItself,
 	type Affordance,
+	type CanFinish,
 	type Finality,
 	type Signable,
 	type TallyEffect,

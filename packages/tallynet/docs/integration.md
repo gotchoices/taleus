@@ -620,7 +620,7 @@ API and the `taleus-model` surface are built from.
 | `alarms` | `alarms(ctx)` unfiltered — every contradiction the fact set raises. |
 | `tallies` | the MEMBER's own tallies, position-sorted `TallyPosition[]`: the evaluator's `effect` and `finality` passed through unchanged, plus the member-facing `disposition`, which stays *held* until the reading is one a node would release (§ 2 *When value releases*). Held: `pending` (the member has not signed its lift-wide promise) or `set-aside` (the member has promised: value reserved — effect `pending`, or an undecided lift's catch-all reading). Released: `uneven` (effect `moves`: a real balance shift stands, at any finality), `cleared` (effect `none`: nothing moved — what every tally of a voided lift reads), `void` (effect `void`, only where a rank rule says `then: 'void'`, as the closed-step design's does). The read-out sees facts, not the node's release lock: a tally whose reading moves after the node released it (a late commit reviving it) shows the new value here while the hold kept the old one (§ 7, `tally-release-conflict`). Amounts are **not** here (§ 1): the engine attaches them by `tally` id. |
 | `ship` | this member's `ShipState`: `safe` / `not-yet` / `failed` / `n/a` — "is it safe to act on the outside world". Under a rule set that declares a `ship` signal every participant and referee reads it. Under one that declares none, the payee and its tally partner read the payee's incoming tally instead, and `safe` needs its `moves` to be strictly `final`; everyone else reads `n/a`. A non-member always reads `n/a`. |
-| `canFinish` | `canFinishByItself(ctx)` — lift-wide: can machines alone still finish it? |
+| `canFinish` | `canFinishByItself(ctx)` — lift-wide: can machines alone still finish it? `true`, `false`, or `'unknown'`: the bounded search could not decide — not an alarm (only `false` raises `stalled`). |
 | `actions` | this member's `LiftAction[]` — see below. |
 | `roster`, `silent` | every participant and referee (`LiftMember`: roles, seat = hops from payee, `heardFrom`), and the members not yet heard from. |
 
@@ -630,10 +630,10 @@ API and the `taleus-model` surface are built from.
 > `tallynet-ship-signal-settled`), an app on payee-decides takes "safe to ship" from
 > `phase === 'settled'` with `outcome === 'commit'`, not from `ship`.
 
-> NOTE: on a four-participant escalation-ladder lift still `forming`, the search behind `canFinish` runs
-> out of room: each status read takes about half a second to a second and answers `false`, so every
-> member with no human step of its own reads `stalled` — a false alarm that clears once every promise is
-> in. Tracked by `tallynet-can-finish-state-cap`.
+> NOTE: `canFinish` first walks one honest machine path, so a healthy lift reads `true` in milliseconds.
+> A lift that is genuinely stuck (under the escalation ladder: from the first `abandon` on) pays the
+> whole bounded search on every read — about 0.2 s at three participants, 0.8–1.4 s at four. A host
+> re-reading status per delivery on many stuck lifts will feel it.
 
 **Actions, generically.** A `LiftAction` is an evaluator affordance projected for presentation:
 `kind` (the fact kind it would produce), `key` (weakest authorising key class), `human` (`true` only
@@ -687,9 +687,9 @@ case: once every promise is in, every participant is offered `convene` and reads
 **Attention — the inbox signal.** `attentionState(ctx, member) → AttentionState` is the idempotent
 reading: `needsAttention` is true when a human step waits on THIS member or an alarm touches the lift;
 `reasons` is the subset of `'human-step' | 'alarm' | 'stalled'` that holds, where `'stalled'` (outcome
-null, machines alone cannot finish, and the waiting human step is someone ELSE's) is informational and
-never sets `needsAttention` by itself; plus `settled` and `outcome`. For notification delivery,
-compute the reading before and after each fact merge and hand both to
+null, `canFinish` a definite `false` — `'unknown'` never stalls — and the waiting human step is someone
+ELSE's) is informational and never sets `needsAttention` by itself; plus `settled` and `outcome`. For
+notification delivery, compute the reading before and after each fact merge and hand both to
 `attentionEvents(before, after) → ('needs-attention' | 'cleared' | 'settled')[]` — edge-triggered, no
 event when nothing changed, a settling that also clears emits both with `'settled'` last. This pair is
 the mechanism the engine's attention wiring (backlog `feat-attention-signals` /

@@ -13,6 +13,7 @@ import type { FactSet, SignedFact } from './facts.js'
 import { alarms, type LiftContext, type TallyRef } from './evaluator.js'
 import { leadingCandidateRuleSet } from './examples.js'
 import {
+	catalogFixtures,
 	commitWinsRuleSet,
 	escalationLadderRuleSet,
 	payeeDecidesRuleSet,
@@ -185,6 +186,49 @@ describe('escalation-ladder (shortlist B)', () => {
 	it("waiting on A's node: without A's abandon, the last seal is machine-reachable", () => {
 		const waiting = [...committed, fact('seal', 'E'), fact('seal', 'B'), fact('convene', 'A', { key: 'high' })]
 		expect(canFinishByItself(ctx(escalationLadderRuleSet, waiting, values))).toBe(true)
+	})
+})
+
+/* ── can-finish across the catalog: a healthy lift never reads stuck ────────────────────── */
+
+describe('can-finish across the catalog', () => {
+	// `sequential-signing` reads false by every method: its slot-0 `link` is unlicensable as
+	// transcribed (`evaluator.test.ts` "slot 0 is unlicensable as transcribed").
+	const fixtures = Object.entries(catalogFixtures).filter(([slug]) => slug !== 'sequential-signing')
+
+	/** A payee-first chain of `n` members (`E ← … ← A`), its first `promised` members promised. */
+	function chainCtx(ruleSet: RuleSet, n: number, promised: number): LiftContext {
+		const members = ['E', ...['D', 'C', 'B', 'A'].slice(5 - n)]
+		const majority = Math.floor(n / 2) + 1
+		return {
+			ruleSet,
+			// The `high-key` pledge makes a promise valid under the rule sets with high-key licences.
+			facts: members.slice(0, promised).flatMap((m) => [fact('promise', m), fact('high-key', m, { highKey: `hk-${m}` })]),
+			tallies: members.slice(1).map((giver, i) => ({ id: `t${i}`, giver, receiver: members[i], position: i })),
+			payer: 'A',
+			payee: 'E',
+			participants: members,
+			params: {
+				cid: '(unchecked)',
+				values: {
+					abandonNeed: majority,
+					commitNeed: majority,
+					voidNeed: n - majority + 1,
+					voter: members,
+					expiry: 1000,
+					step: 100,
+					deliveryBound: 100,
+				},
+			},
+		}
+	}
+
+	it.each([3, 4, 5])('a fault-free %i-party lift, forming or promised, can finish by itself under every fixture', (n) => {
+		for (const [slug, ruleSet] of fixtures) {
+			for (const promised of [2, n]) {
+				expect([slug, promised, canFinishByItself(chainCtx(ruleSet, n, promised))]).toEqual([slug, promised, true])
+			}
+		}
 	})
 })
 

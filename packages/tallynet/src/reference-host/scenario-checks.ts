@@ -128,7 +128,7 @@ export interface Screen {
 	readonly phase: LiftStatus['phase']
 	readonly outcome: string | null
 	readonly ship: LiftStatus['ship']
-	readonly canFinish: boolean
+	readonly canFinish: LiftStatus['canFinish']
 	readonly attention: readonly string[] | undefined
 	readonly tallies: readonly string[]
 }
