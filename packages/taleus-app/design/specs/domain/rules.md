@@ -8,18 +8,29 @@ what the apps must get right.
 Each tally is denominated in one unit, fixed for its life. A party holds tallies in different units,
 and no unit is privileged — there is no single party-level balance.
 
-A party may pick a display unit. Cross-unit figures are estimates at the party's own rates, shown as
-estimates, never replacing the per-unit figures. One set of rates serves both trading and display;
-where a rate runs both ways, an estimate takes the less favourable direction. An estimate states what
-it covers and names any holding it left out for want of a rate.
+A party may pick a display unit. It is a display preference and nothing else: it never prices
+anything, and changing it changes no price. Cross-unit figures are estimates at the party's own
+prices, shown as estimates, never replacing the per-unit figures: a holding in A is valued at the
+party's price between A and the display unit, the average of the two where both directions are
+priced. An expired price still serves an estimate, as last set; it converts nothing, so a price set
+already expired is how a party values a unit for their figures only. An estimate states what it
+covers and names any holding it left out for want of a price.
 
-Value does not move between units a party has not priced. Until they say what one unit is worth to
-them, their tallies in different units settle separately — nobody else's valuation is applied to
-their holdings on their behalf.
+## Prices
 
-Pricing a unit others trade widely is a market position, not a display choice: the party's rate is
-what value converts at until they change it, against counterparties who may follow that market far
-more closely. Treat it as a decision with exposure, and say so.
+A **price** names two units and a direction: what the party wants in one unit (B) to give up one of
+another (A). It is theirs alone, private, and applies to every tally they hold in that pair.
+
+- **Explicit and directional.** Value converts from A to B only at a price the party set for giving
+  up A for B. Nothing is derived through a third unit, and a price is never turned around to make the
+  opposite direction. Two units with no price between them settle separately.
+- **Expiring.** Every price carries an expiry the party chose; an expired price converts nothing.
+- **Signed.** The party signs the two units, the price and the expiry. Their machines act only on a
+  price signed by one of the party's current owner keys and not yet expired; any machine of the
+  party can store a price, but none can forge one.
+- **A market position.** Pricing a unit others trade widely is a position, not a display choice: the
+  price is what value converts at until it expires, against counterparties who may follow that market
+  far more closely. Treat it as a decision with exposure, and say so.
 
 ## Credit
 
