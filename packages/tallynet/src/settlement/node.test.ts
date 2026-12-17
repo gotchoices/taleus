@@ -1126,6 +1126,32 @@ describe('SettlementNode — start(...) refusals leave nothing stored', () => {
 		await expect(a.node.start(startInputs(clock, { ruleSet: ladderCid, ruleSetValues: { abandonNeed: 2 } }))).rejects.toThrow(/no high key/)
 		expect(await a.store.listLifts()).toHaveLength(0)
 	})
+
+	it('the resource gate refuses the originator promise (shouldPromise false): throws, nothing held, nothing stored', async () => {
+		const clock = new VirtualClock()
+		let held = 0
+		const a = makeNode(keyA, {
+			driver: { cid: pdCid, driver: trivialDriver },
+			signer: ringSigner(ring2, 'A'),
+			clock,
+			resource: { shouldPromise: () => false, promise: () => { held++ }, release: () => {} },
+		})
+		await expect(a.node.start(startInputs(clock))).rejects.toThrow(/resource gate refused/)
+		expect(held).toBe(0) // gate refused before the hold ran — the originator reserved nothing
+		expect(await a.store.listLifts()).toHaveLength(0)
+	})
+
+	it('the resource hold throws on the originator promise: throws, nothing stored', async () => {
+		const clock = new VirtualClock()
+		const a = makeNode(keyA, {
+			driver: { cid: pdCid, driver: trivialDriver },
+			signer: ringSigner(ring2, 'A'),
+			clock,
+			resource: { promise: () => { throw new Error('cannot hold') }, release: () => {} },
+		})
+		await expect(a.node.start(startInputs(clock))).rejects.toThrow(/resource gate refused/)
+		expect(await a.store.listLifts()).toHaveLength(0)
+	})
 })
 
 describe('SettlementNode — start(...) seeds exactly one originator promise (no duplicate on advance)', () => {

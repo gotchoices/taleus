@@ -551,6 +551,11 @@ export class SettlementNode<TTerms, TPayload> {
 		if (!gatePassed) {
 			throw new Error(`start: the resource gate refused the originator's own promise for member ${self.key} — nothing held, nothing stored`)
 		}
+		// NOTE: the hold is placed above, the fact persisted by `ingest` below. If `ingest` throws, the
+		// originator holds value for a lift that never persisted (no stored fact → no later `release` to
+		// unwind it). Symmetric with `advance`, which also holds (in the gate) before it saves the fact; a
+		// host tracking its own holds should reconcile against the store. If `ingest` ever gains a failure
+		// mode short of a process-fatal throw, release the hold here on an `ingest` throw.
 		await this.ingest({ liftRef, facts })
 		return liftRef
 	}
