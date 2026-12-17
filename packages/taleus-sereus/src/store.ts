@@ -150,12 +150,8 @@ class CadreStoreProvider implements StoreProvider {
 		this.tables = tablesIn(options.sApp.schema)
 		// Subscribe, then drain what was offered before this store existed: a strand offered
 		// between the two is attached once either way.
-		options.node.on('strand:discovered', ({ strand }) => {
-			void this.attach(strand).catch(err => console.warn(`taleus-sereus: attaching ${strand.Id} failed:`, err))
-		})
-		for (const strand of options.node.getDiscoveredStrands().values()) {
-			void this.attach(strand).catch(err => console.warn(`taleus-sereus: attaching ${strand.Id} failed:`, err))
-		}
+		options.node.on('strand:discovered', ({ strand }) => void this.attachNoting(strand))
+		for (const strand of options.node.getDiscoveredStrands().values()) void this.attachNoting(strand)
 		// A strand refused for an app older than its schema: launching it, or stopped while running.
 		// The node won't relaunch it until the app claims it again; an update is what opens it.
 		options.node.on('strand:error', ({ strandId, error }) => {
@@ -169,6 +165,16 @@ class CadreStoreProvider implements StoreProvider {
 			this.outdated.delete(strandId)
 			this.needsPartner.delete(strandId)
 		})
+	}
+
+	/** Attach a strand offered to this node; a failure is logged, and one that needs the other side noted. */
+	private async attachNoting(strand: StrandRow): Promise<void> {
+		try {
+			await this.attach(strand)
+		} catch (error) {
+			if (cohortUnreachable(error)) this.needsPartner.add(strand.Id)
+			console.warn(`taleus-sereus: attaching ${strand.Id} failed:`, error)
+		}
 	}
 
 	list(): Promise<TallyRef[]> {
