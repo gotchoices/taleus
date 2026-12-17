@@ -2,8 +2,8 @@
  * The forward-looking layer over the convergence core (`evaluator.ts`): what facts could still
  * legally be signed now (`signableNow`), whether each tally value is safe to act on yet
  * (`tallyFinality`), what one member could usefully sign and what it would change (`affordances`), the
- * payee's declared ship test (`shipReady`), and whether the lift can still reach a decided,
- * shippable outcome without a person (`canFinishByItself`).
+ * payee's declared ship test (`shipReady`), whether the lift has ended (`everyTallyAgreed`), and
+ * whether it can still reach a decided, shippable outcome without a person (`canFinishByItself`).
  *
  * All of it derives from one primitive — the **signable-facts frontier**: for every fact kind the
  * rule set knows, every binding instance and every candidate signer, would some licence accept the
@@ -292,6 +292,16 @@ function isAgreedRule(rs: RuleSet, ruleIndex: number): boolean {
 	return rule !== undefined && 'if' in rule && rule.agreed === true
 }
 
+/**
+ * Has the lift ended? True when it has at least one tally and every tally's current reading comes
+ * from an `agreed` rank rule: no later fact can move any value (`docs/lift-rules.md` § Finality — a
+ * later proof alarms instead), whatever the outcome, `null` included (the escalation ladder's
+ * majority `abandon`, where the payee never voted).
+ */
+export function everyTallyAgreed(ctx: LiftContext): boolean {
+	return ctx.tallies.length > 0 && ctx.tallies.every((t) => isAgreedRule(ctx.ruleSet, tallyValue(ctx, t.id).ruleIndex))
+}
+
 /** A visited-set key: the facts' identities (both key classes count as one statement). */
 function stateKey(facts: FactSet): string {
 	return facts
@@ -367,7 +377,7 @@ export function tallyFinality(ctx: LiftContext, e: string): Finality {
  */
 export function affordances(ctx: LiftContext, member: string): readonly Affordance[] {
 	const base = new Map(ctx.tallies.map((t) => [t.id, tallyValue(ctx, t.id)]))
-	const nothingToRescue = base.size > 0 && [...base.values()].every((v) => isAgreedRule(ctx.ruleSet, v.ruleIndex))
+	const nothingToRescue = everyTallyAgreed(ctx)
 	return frontierMoves(ctx, false)
 		.filter((m) => m.fact.signer === member && worthOffering(ctx, m) && !(nothingToRescue && m.human))
 		.map((m) => {
@@ -443,9 +453,15 @@ export function shipReady(ctx: LiftContext, member: string): boolean | null {
 	return evalConditionBool(ctx, ctx.ruleSet.ship, { self: member })
 }
 
-/** A state rests when the deciders decided AND the declared ship signal (if any) holds. */
+/**
+ * A state rests when it has finished: the deciders decided AND the declared ship signal (if any)
+ * holds — or the lift has ended ({@link everyTallyAgreed}), outcome or not.
+ */
 function rests(ctx: LiftContext): boolean {
-	return liftOutcome(ctx) !== null && (ctx.ruleSet.ship === undefined || evalConditionBool(ctx, ctx.ruleSet.ship))
+	return (
+		(liftOutcome(ctx) !== null && (ctx.ruleSet.ship === undefined || evalConditionBool(ctx, ctx.ruleSet.ship))) ||
+		everyTallyAgreed(ctx)
+	)
 }
 
 /**
@@ -455,7 +471,8 @@ function rests(ctx: LiftContext): boolean {
 export type CanFinish = boolean | 'unknown'
 
 /**
- * Can the lift still reach a decided, shippable outcome without a person? `true` when the current
+ * Can the lift still reach a decided, shippable outcome without a person — or has it ended, every
+ * tally reading an agreed value ({@link everyTallyAgreed})? `true` when the current
  * set already rests, or some sequence of honest NON-human signings (steps an engine signs on its
  * own) reaches a resting state. `false` when the only way forward is a `human: true` step (or
  * nothing) — the lift then belongs on people's attention lists. `'unknown'` when the bounded search
@@ -517,10 +534,10 @@ function machineSearch(ctx: LiftContext, root: FactSet): CanFinish {
 	//   status per hop on stuck lifts at scale, add a cheap sound negative test or cache by fact set.
 	//   From five ladder parties a stuck lift overflows (≈ 1.2 s) and reads 'unknown', so `stalled`
 	//   goes unraised there (harmless under the ladder: until a majority abandons every member holds a
-	//   human step, and after it nobody is left to act); if a design needs `stalled` on large stuck
-	//   lifts, that same negative test is the fix. (The status read-out hides inert faces only in the
-	//   member projection, `affordances`; this search still walks every face any signer could sign, so
-	//   its branching is unchanged by that filter.)
+	//   human step, and after it the lift has ended and rests at the root, with no search); if a design
+	//   needs `stalled` on large stuck lifts, that same negative test is the fix. (The status read-out
+	//   hides inert faces only in the member projection, `affordances`; this search still walks every
+	//   face any signer could sign, so its branching is unchanged by that filter.)
 	const depthCap = ctx.participants.length + 3
 	const visited = new Set<string>([stateKey(root)])
 	let frontier: FactSet[] = [root]

@@ -104,6 +104,15 @@ describe('phase', () => {
 		const c = ctx(payeeDecidesRuleSet, [...promises, fact('vote.commit', 'E')])
 		expect(liftStatus(c, 'E').phase).toBe('settled')
 	})
+
+	it('settled: every tally reads an agreed value — the lift has ended, no outcome, ship failed, nobody stalled (ladder majority abandon)', () => {
+		const abandoned = ['A', 'B'].map((m) => fact('abandon', m, { key: 'high' }))
+		const c = ctx(escalationLadderRuleSet, [...promises, fact('convene', 'A', { key: 'high' }), ...abandoned], { abandonNeed: 2 })
+		for (const m of ['E', 'B', 'A']) {
+			expect(liftStatus(c, m)).toMatchObject({ phase: 'settled', outcome: null, ship: 'failed', canFinish: true })
+			expect(attentionState(c, m)).toMatchObject({ needsAttention: false, reasons: [], settled: true })
+		}
+	})
 })
 
 /* ── ship states ────────────────────────────────────────────────────────────────────────── */

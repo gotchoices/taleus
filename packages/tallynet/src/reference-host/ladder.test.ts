@@ -14,9 +14,9 @@ import { chain, expectDispositions, expectPhasesMonotone, expectSeamsHold, signe
 // that settles by every participant sealing, and one whose payee waits, so the `human: true` rungs are
 // all that can move it — signed by each person with their own high key through the § 6 flow.
 // Three parties, not four (question 49): a healthy lift's status read-out is milliseconds at any size, but a
-// stuck one — here, from the first abandon on — pays the whole bounded can-finish search on every read:
-// ≈ 0.2 s per read at three parties, ≈ 0.8–1.4 s at four. At four the human-step test measured ≈ 20 s of
-// its 30 s timeout (the seal path ≈ 4 s), too close to keep. `abandonNeed: 2` is the smaller of the two
+// stuck one — here, from the first abandon until the majority ends the lift — pays the whole bounded
+// can-finish search on every read: ≈ 0.2 s per read at three parties, ≈ 0.8–1.4 s at four. At four the
+// human-step test measured ≈ 20 s of its 30 s timeout (the seal path ≈ 4 s), too close to keep. `abandonNeed: 2` is the smaller of the two
 // legal values for three (`2 × abandonNeed > 3`, `abandonNeed <= 3`); B partners two tallies, so
 // `abandon(e)` is offered twice there.
 
@@ -176,19 +176,16 @@ test(
 		// The second abandon is the majority: B releases as it signs, its partners one hop later.
 		const releaseTimes = net.members.map(({ nodeId }) => [...new Set(traced(net, nodeId, code, 'tally-released').map((event) => event.time))])
 		expect(releaseTimes).toEqual([[majorityAt + net.latencyMs], [majorityAt], [majorityAt + net.latencyMs]])
-		// A majority-abandoned lift has no outcome and no `settled` phase to reach (question 52). Every tally
-		// reads an agreed `none`, so no person is asked for anything more; with no outcome and no machine path
-		// it reads `stalled` rather than done — the missing "ended without an outcome" reading is
-		// `tallynet-ship-signal-settled`'s.
+		// Every tally reads an agreed `none`: the majority-abandoned lift has ended — `settled`, null outcome (question 52).
 		for (const { nodeId } of net.members) {
 			const final = watch.final(nodeId)
-			expect([final.phase, final.outcome, final.ship, final.canFinish]).toEqual(['promised', null, 'not-yet', false])
+			expect([final.phase, final.outcome, final.ship, final.canFinish]).toEqual(['settled', null, 'failed', true])
 			expect(final.tallies.map((tally) => [tally.disposition, tally.effect, tally.finality])).toEqual(
 				final.tallies.map(() => ['cleared', 'none', 'final']),
 			)
 			expect(final.actions.filter((action) => action.human)).toEqual([])
-			expect(watch.timeline(nodeId).at(-1)?.attention).toMatchObject({ needsAttention: false, reasons: ['stalled'] })
-			expect(watch.events(nodeId)).toEqual(['needs-attention', 'cleared'])
+			expect(watch.timeline(nodeId).at(-1)?.attention).toMatchObject({ needsAttention: false, reasons: [] })
+			expect(watch.events(nodeId)).toEqual(['needs-attention', 'cleared', 'settled'])
 			expect(signedKinds(net, nodeId, code).filter((kind) => kind.endsWith('/high'))).toEqual([])
 			expect(await heldHighFacts(net, liftRef, net.member(nodeId))).toEqual(['A:abandon', 'A:convene', 'B:abandon'])
 		}

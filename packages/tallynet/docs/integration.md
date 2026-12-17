@@ -89,7 +89,7 @@ The five phases are exactly `LiftPhase` (§ 6):
 | `promised` | every participant has promised; no vote face seen, no outcome |
 | `deciding` | outcome still `null`, but a `vote.commit`/`vote.void` fact is present |
 | `decided` | `liftOutcome(ctx) !== null`, but the rule set's declared `ship` signal does not hold yet |
-| `settled` | outcome decided AND the ship signal holds — or the rule set declares no `ship`, in which case deciding **is** settling |
+| `settled` | outcome decided AND the ship signal holds — or the rule set declares no `ship`, in which case deciding **is** settling — or every tally reads from an `agreed` rank rule: the lift has ended, outcome possibly `null` |
 
 A phase is a pure function of the facts a node holds at the moment it asks — no event log stands behind
 it — so a node may pass through a phase without ever reading it (one delivery can carry several steps),
@@ -132,14 +132,13 @@ Under the three shortlisted (driver-backed) rule sets the same spine specializes
   (on the reference host, the originator) may read no status inside the window and see only `settled`.
   A voided lift has no seal to complete, so there `convene` stays offered until a majority abandons. A
   lift a majority abandons has no outcome: every tally releases `cleared` and reads an agreed `none`, so
-  no person is offered a step any more; the lift reads phase `promised` for good, `ship: 'not-yet'`,
-  `canFinish: false` and attention `stalled` (`needsAttention` false), and its recovery loop polls on to
-  the give-up.
+  no person is offered a step any more and the lift has ended — it reads `settled` with `outcome: null`,
+  `ship: 'failed'`, `canFinish: true` and attention quiet (the `settled` event closes its inbox item). Its
+  recovery loop still polls on to the give-up.
 
-  > NOTE: a lift that ends without a shipped outcome has no "done" reading — the majority-abandoned lift
-  > stays `promised` and reads `stalled` although nobody is left to act, and a voided lift reads
-  > `decided` for good with `convene` still offered — tracked by `tallynet-ship-signal-settled`. Rewrite
-  > this paragraph when it lands.
+  > NOTE: a voided lift nobody abandons reads `decided` for good with `convene` still offered — whether
+  > a void should end the ladder lift by itself is open, tracked by `tallynet-ladder-void-terminal`.
+  > Rewrite this paragraph when it lands.
 - **`repairableReleaseRuleSet`** (label `repairable-release`, catalog `repairable-release.md`) — the
   timed-release design under the REPAIR ranking. Each receiver except the payee may sign `release(e)`
   for its incoming tally on a stepped deadline (`expiry + grace + step × position(e)`), voiding that
@@ -625,22 +624,23 @@ API and the `taleus-model` surface are built from.
 | `outcome`, `tie` | `liftOutcome(ctx)` (`null` while undecided); `tie` when several outcomes held and `order` did not resolve them. |
 | `alarms` | `alarms(ctx)` unfiltered — every contradiction the fact set raises. |
 | `tallies` | the MEMBER's own tallies, position-sorted `TallyPosition[]`: the evaluator's `effect` and `finality` passed through unchanged, plus the member-facing `disposition`, which stays *held* until the reading is one a node would release (§ 2 *When value releases*). Held: `pending` (the member has not signed its lift-wide promise) or `set-aside` (the member has promised: value reserved — effect `pending`, or an undecided lift's catch-all reading). Released: `uneven` (effect `moves`: a real balance shift stands, at any finality), `cleared` (effect `none`: nothing moved — what every tally of a voided lift reads), `void` (effect `void`, only where a rank rule says `then: 'void'`, as the closed-step design's does). The read-out sees facts, not the node's release lock: a tally whose reading moves after the node released it (a late commit reviving it) shows the new value here while the hold kept the old one (§ 7, `tally-release-conflict`). Amounts are **not** here (§ 1): the engine attaches them by `tally` id. |
-| `ship` | this member's `ShipState`: `safe` / `not-yet` / `failed` / `n/a` — "is it safe to act on the outside world". Under a rule set that declares a `ship` signal every participant and referee reads it. Under one that declares none, the payee and its tally partner read the payee's incoming tally instead, and `safe` needs its `moves` to be strictly `final`; everyone else reads `n/a`. A non-member always reads `n/a`. |
-| `canFinish` | `canFinishByItself(ctx)` — lift-wide: can machines alone still finish it? `true`, `false`, or `'unknown'`: the bounded search could not decide — not an alarm (only `false` raises `stalled`). |
+| `ship` | this member's `ShipState`: `safe` / `not-yet` / `failed` / `n/a` — "is it safe to act on the outside world". Under a rule set that declares a `ship` signal every participant and referee reads it. Under one that declares none, the payee and its tally partner read the payee's incoming tally instead, and `safe` needs its `moves` to be strictly `final`; everyone else reads `n/a`. A non-member always reads `n/a`. `failed` — shipping never becomes safe: the ship signal does not hold and the outcome is a decided non-commit or the lift has ended (every tally agreed, § 2; outcome `null` included); with no `ship` declared, the payee's tally reads `none`/`void` once the outcome is decided or the lift has ended. |
+| `canFinish` | `canFinishByItself(ctx)` — lift-wide: can machines alone still finish it? `true` (an ended lift, every tally agreed, reads `true`: it has finished), `false`, or `'unknown'`: the bounded search could not decide — not an alarm (only `false` raises `stalled`). |
 | `actions` | this member's `LiftAction[]` — see below. |
 | `roster`, `silent` | every participant and referee (`LiftMember`: roles, seat = hops from payee, `heardFrom`), and the members not yet heard from. |
 
 > NOTE: a rule set with a `reverse` path and no `agreed` rank rule for a committed tally grades it
 > `final-unless-double`, never `final`, so under payee-decides (no `ship` declared) the payee reads
 > `ship: 'not-yet'` even after a settled commit, and `failed` after a void. While that holds (tracked by
-> `tallynet-ship-signal-settled`), an app on payee-decides takes "safe to ship" from
+> `tallynet-ship-no-ship-designs`), an app on payee-decides takes "safe to ship" from
 > `phase === 'settled'` with `outcome === 'commit'`, not from `ship`.
 
 > NOTE: `canFinish` first walks one honest machine path, so a healthy lift reads `true` in milliseconds.
-> A lift that is genuinely stuck (under the escalation ladder: from the first `abandon` on) pays the
-> whole bounded search on every read — about 0.2 s at three participants, 0.8–1.4 s at four. A host
-> re-reading status per delivery on many stuck lifts will feel it. From five participants the search
-> overflows (≈ 1.2 s) and a stuck lift reads `'unknown'`, so it raises no `stalled`.
+> A lift that is genuinely stuck (under the escalation ladder: from the first `abandon` until a majority
+> has abandoned, when the lift ends) pays the whole bounded search on every read — about 0.2 s at three
+> participants, 0.8–1.4 s at four. A host re-reading status per delivery on many stuck lifts will feel it.
+> From five participants the search overflows (≈ 1.2 s) and a stuck lift reads `'unknown'`, so it raises
+> no `stalled`.
 
 **Actions, generically.** A `LiftAction` is an evaluator affordance projected for presentation:
 `kind` (the fact kind it would produce), `key` (weakest authorising key class), `human` (`true` only
@@ -712,9 +712,10 @@ until the seal completes or a majority abandons (§ 2).
 **Attention — the inbox signal.** `attentionState(ctx, member) → AttentionState` is the idempotent
 reading: `needsAttention` is true when a human step waits on THIS member or an alarm touches the lift;
 `reasons` is the subset of `'human-step' | 'alarm' | 'stalled'` that holds, where `'stalled'` (outcome
-null, `canFinish` a definite `false` — `'unknown'` never stalls — and the waiting human step is someone
-ELSE's) is informational and never sets `needsAttention` by itself; plus `settled` and `outcome`. For
-notification delivery, compute the reading before and after each fact merge and hand both to
+null, `canFinish` a definite `false` — `'unknown'` never stalls, and an ended lift reads `true`, so a
+majority-abandoned ladder lift is quiet — and the waiting human step is someone ELSE's) is informational
+and never sets `needsAttention` by itself; plus `settled` and `outcome`. For notification delivery,
+compute the reading before and after each fact merge and hand both to
 `attentionEvents(before, after) → ('needs-attention' | 'cleared' | 'settled')[]` — edge-triggered, no
 event when nothing changed, a settling that also clears emits both with `'settled'` last. This pair is
 the mechanism the engine's attention wiring (backlog `feat-attention-signals` /

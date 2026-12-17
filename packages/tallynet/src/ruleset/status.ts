@@ -37,6 +37,7 @@ import {
 import {
 	affordances,
 	canFinishByItself,
+	everyTallyAgreed,
 	shipReady,
 	tallyFinality,
 	type Affordance,
@@ -57,15 +58,16 @@ export type LiftPhase =
 	| 'promised' //  every participant has a `promise` fact; no outcome yet
 	| 'deciding' //  outcome still null but a vote-face fact (vote.commit / vote.void) is present
 	| 'decided' //   liftOutcome(ctx) !== null, but the payee's ship signal does not hold yet
-	| 'settled' //   outcome decided AND the ship signal holds (or the rule set declares none)
+	| 'settled' //   outcome decided AND the ship signal holds (or the rule set declares none) — or
+	//               every tally reads an agreed value: the lift has ended, outcome possibly `null`
 
 /** The payee's "safe to act on the outside world" state, for the member asked. */
 export type ShipState =
 	| 'safe' //     shipReady(ctx, member) === true
-	| 'not-yet' //  shipReady false and outcome not a terminal non-commit; or (no ship declared) the
-	//                member's payee-incoming tally is not yet a final `moves`
-	| 'failed' //   shipReady false and liftOutcome is a decided non-commit (e.g. void); shipping
-	//                never becomes safe
+	| 'not-yet' //  shipReady false, outcome not a terminal non-commit, lift not ended; or (no ship
+	//                declared) the member's payee-incoming tally is not yet a final `moves`
+	| 'failed' //   shipReady false and liftOutcome is a decided non-commit (e.g. void), or the lift
+	//                has ended (every tally agreed) without the ship signal; shipping never becomes safe
 	| 'n/a' //      the member has no ship concern: not in the lift, or not the payee nor on its tally
 	//                AND the rule set declares no ship
 
@@ -155,8 +157,8 @@ export interface LiftStatus {
 	/** The ship state for this member — see {@link ShipState}. */
 	ship: ShipState
 	/**
-	 * `canFinishByItself(ctx)` — lift-wide: can machines alone still finish it? `'unknown'` when the
-	 * bounded search could not decide (not an alarm).
+	 * `canFinishByItself(ctx)` — lift-wide: can machines alone still finish it? `true` once the lift has
+	 * ended (every tally agreed); `'unknown'` when the bounded search could not decide (not an alarm).
 	 */
 	canFinish: CanFinish
 	/** This member's affordances, projected — see {@link LiftAction}. */
@@ -196,6 +198,11 @@ function validlyPromisedBy(ctx: LiftContext, m: string): boolean {
 
 /** Derive the one-word {@link LiftPhase} headline — see the union's per-value comments. */
 function liftPhase(ctx: LiftContext): LiftPhase {
+	// An ended lift reuses `settled` so an inbox closes on the `settled` event; `outcome === null`
+	// tells "ended without an outcome" apart.
+	if (everyTallyAgreed(ctx)) {
+		return 'settled'
+	}
 	if (liftOutcome(ctx) !== null) {
 		// `null` (no declared ship) counts as satisfied: a design without a ship signal settles on decide.
 		return shipReady(ctx, ctx.payee) !== false ? 'settled' : 'decided'
@@ -219,9 +226,13 @@ function shipState(ctx: LiftContext, member: string): ShipState {
 		return 'safe'
 	}
 	const outcome = liftOutcome(ctx)
+	const ended = everyTallyAgreed(ctx)
 	const decidedNonCommit = outcome !== null && outcome !== 'commit'
 	if (r === false) {
-		return decidedNonCommit ? 'failed' : 'not-yet'
+		// NOTE: `ended` reads failed on trust that every catalog agreed `value` rule implies the ship
+		//   signal (the ladder's rung 1 IS the full seal). If a design ever agrees `moves` on every tally
+		//   before its ship holds, this reads failed until the ship turns true — gate on the effects then.
+		return decidedNonCommit || ended ? 'failed' : 'not-yet'
 	}
 	// r === null: the rule set declares no ship. Fall back to the payee's incoming tally (position 0)
 	// for the payee and that tally's parties; everyone else has no ship concern.
@@ -240,7 +251,7 @@ function shipState(ctx: LiftContext, member: string): ShipState {
 	if (effect === 'moves' && tallyFinality(ctx, t0.id) === 'final') {
 		return 'safe'
 	}
-	if ((effect === 'void' || effect === 'none') && outcome !== null) {
+	if ((effect === 'void' || effect === 'none') && (outcome !== null || ended)) {
 		return 'failed'
 	}
 	return 'not-yet'
@@ -378,8 +389,8 @@ export interface AttentionState {
 	 * - `'human-step'` — this member has a `human: true` affordance
 	 * - `'alarm'`      — `alarms(ctx)` is non-empty
 	 * - `'stalled'`    — `canFinishByItself(ctx) === false` (a definite answer; `'unknown'` never
-	 *   stalls) AND outcome null AND this member has NO human affordance (the lift needs a person,
-	 *   but someone ELSE — informational)
+	 *   stalls, and an ended lift reads `true`) AND outcome null AND this member has NO human
+	 *   affordance (the lift needs a person, but someone ELSE — informational)
 	 */
 	reasons: readonly AttentionReason[]
 	/** The lift's phase is `'settled'`. */
