@@ -898,6 +898,22 @@ function roleMembers(expr: Expr, env: Env): readonly string[] | null {
 	return null
 }
 
+/**
+ * A role expression (the scope argument of `all`/`any`/`count`/`countx`/`double`) resolved with no
+ * site bindings: the member list it names, or `null` when it names none. Unbound `e`/`self`/`arc`/`i`
+ * and `exists` variables read as opaque symbols, so a scope that depends on them (`partners(e)`,
+ * `slot(i)`, `x`) resolves to `null` — the status projection's "any signer" answer (`readers.ts`).
+ */
+export function resolveMembers(ctx: LiftContext, expr: Expr): readonly string[] | null {
+	try {
+		return roleMembers(expr, rootEnv(ctx))
+	} catch {
+		// An unbound variable can make a well-formed role throw (`slot(i)` with `i` opaque). That is
+		// not an error here: the caller's "cannot tell who" answer is exactly `null`.
+		return null
+	}
+}
+
 function evalAllAny(expr: Expr & { k: 'app' }, env: Env): Value {
 	requireArity(expr, 2)
 	const ref = resolveFactTerm(expr.args[0], env)

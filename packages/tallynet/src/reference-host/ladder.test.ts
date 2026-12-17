@@ -92,14 +92,21 @@ test(
 			['unseen', 'forming', 'decided', 'settled'],
 			['unseen', 'decided', 'settled'],
 		])
+		// `convene` is offered from the moment every promise is in until the full seal, which clears it; the
+		// originator reads no status between the two, so its notifier only ever says `settled`. `stalled` is
+		// never read on a healthy lift (question 54).
+		expect(net.members.map(({ nodeId }) => watch.events(nodeId))).toEqual([
+			['settled'],
+			['needs-attention', 'cleared', 'settled'],
+			['needs-attention', 'cleared', 'settled'],
+		])
 		for (const { nodeId } of net.members) {
 			const final = watch.final(nodeId)
 			expect([final.outcome, final.ship]).toEqual(['commit', 'safe'])
 			expect(final.tallies.map((tally) => [tally.effect, tally.finality])).toEqual(final.tallies.map(() => ['moves', 'final']))
-			// `convene` stays offered after the seal, so the notifier never goes quiet
-			// (known `tallynet-status-inert-actions`); `stalled` is never read on a healthy lift (question 54).
-			expect(watch.events(nodeId)).toEqual(['needs-attention', 'settled'])
-			expect(new Set(watch.timeline(nodeId).flatMap((reading) => reading.attention.reasons))).toEqual(new Set(['human-step']))
+			expect(final.actions).toEqual([])
+			const reasons = new Set(watch.timeline(nodeId).flatMap((reading) => reading.attention.reasons))
+			expect(reasons).toEqual(new Set(nodeId === 'A' ? [] : ['human-step']))
 			expect(signedKinds(net, nodeId, code).filter((kind) => kind.startsWith('seal'))).toEqual(['seal/routine'])
 			expect(offeredKinds(net, nodeId, code)).toEqual(['convene'])
 		}
@@ -169,15 +176,19 @@ test(
 		// The second abandon is the majority: B releases as it signs, its partners one hop later.
 		const releaseTimes = net.members.map(({ nodeId }) => [...new Set(traced(net, nodeId, code, 'tally-released').map((event) => event.time))])
 		expect(releaseTimes).toEqual([[majorityAt + net.latencyMs], [majorityAt], [majorityAt + net.latencyMs]])
-		// A majority-abandoned lift has no outcome and no `settled` phase to reach (question 52).
+		// A majority-abandoned lift has no outcome and no `settled` phase to reach (question 52). Every tally
+		// reads an agreed `none`, so no person is asked for anything more; with no outcome and no machine path
+		// it reads `stalled` rather than done — the missing "ended without an outcome" reading is
+		// `tallynet-ship-signal-settled`'s.
 		for (const { nodeId } of net.members) {
 			const final = watch.final(nodeId)
 			expect([final.phase, final.outcome, final.ship, final.canFinish]).toEqual(['promised', null, 'not-yet', false])
 			expect(final.tallies.map((tally) => [tally.disposition, tally.effect, tally.finality])).toEqual(
 				final.tallies.map(() => ['cleared', 'none', 'final']),
 			)
-			expect(watch.timeline(nodeId).at(-1)?.attention.reasons).toEqual(['human-step'])
-			expect(watch.events(nodeId)).toEqual(['needs-attention'])
+			expect(final.actions.filter((action) => action.human)).toEqual([])
+			expect(watch.timeline(nodeId).at(-1)?.attention).toMatchObject({ needsAttention: false, reasons: ['stalled'] })
+			expect(watch.events(nodeId)).toEqual(['needs-attention', 'cleared'])
 			expect(signedKinds(net, nodeId, code).filter((kind) => kind.endsWith('/high'))).toEqual([])
 			expect(await heldHighFacts(net, liftRef, net.member(nodeId))).toEqual(['A:abandon', 'A:convene', 'B:abandon'])
 		}

@@ -34,6 +34,7 @@ function expectSettled(net: ReferenceNetwork, watch: LiftWatch, outcome: string)
 		expect(watch.final(nodeId).outcome).toBe(outcome)
 		expect(watch.events(nodeId)).toEqual(['settled'])
 		expect(watch.timeline(nodeId).flatMap((reading) => reading.attention.reasons)).toEqual([])
+		expect(watch.final(nodeId).actions).toEqual([])
 	}
 }
 

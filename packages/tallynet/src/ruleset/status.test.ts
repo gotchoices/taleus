@@ -17,6 +17,7 @@ import {
 	escalationLadderRuleSet,
 	payeeDecidesRuleSet,
 	payeeTimekeeperRefereeRuleSet,
+	repairableReleaseRuleSet,
 	sealWithReleaseRuleSet,
 } from './catalog.js'
 import {
@@ -222,8 +223,37 @@ describe('actions and toSignedFact', () => {
 		// A machine step projects too, non-human and routine.
 		const seal = actions.find((a) => a.kind === 'seal')
 		expect(seal).toBeUndefined() // not signable yet: seal requires decided(commit)
-		const vote = actions.find((a) => a.kind === 'vote.commit')
+		// Only the payee's vote is read by a condition, so the vote projects for E, not B.
+		expect(actions.some((a) => a.kind === 'vote.commit')).toBe(false)
+		const vote = liftStatus(atRung, 'E').actions.find((a) => a.kind === 'vote.commit')
 		expect(vote).toMatchObject({ key: 'routine', human: false, clause: 'vote.commit' })
+	})
+
+	it('actions omit inert and self-equivocating faces', () => {
+		const offered = (c: LiftContext): string[][] =>
+			['E', 'B', 'A'].map((m) => liftStatus(c, m).actions.map((a) => (a.binding?.tally ? `${a.kind}(${a.binding.tally})` : a.kind)))
+		const committed = [...promises, fact('vote.commit', 'E')]
+		// Payee decides, settled either way: no bare reverse, no non-payee vote, no refuse after a promise.
+		expect(offered(ctx(payeeDecidesRuleSet, committed))).toEqual([[], [], []])
+		expect(offered(ctx(payeeDecidesRuleSet, [...promises, fact('vote.void', 'E')]))).toEqual([[], [], []])
+		// A double-voting payee: each giver keeps the recovery reverse on its own give, and nothing else.
+		expect(offered(ctx(payeeDecidesRuleSet, [...committed, fact('vote.void', 'E')]))).toEqual([[], ['reverse(t0)'], ['reverse(t1)']])
+		// Ladder, fully sealed: convene's own expects is false, so nobody is asked for anything and the
+		// attention signal goes quiet.
+		const values = { abandonNeed: 2 }
+		const sealed = ctx(escalationLadderRuleSet, [...committed, ...['E', 'B', 'A'].map((m) => fact('seal', m))], values)
+		expect(offered(sealed)).toEqual([[], [], []])
+		expect(attentionState(sealed, 'B')).toMatchObject({ needsAttention: false, reasons: [], settled: true })
+		// Ladder after a lift-wide abandon majority: every tally reads an agreed none — no human step left.
+		const abandoned = ['A', 'B'].map((m) => fact('abandon', m, { key: 'high' }))
+		const majority = ctx(escalationLadderRuleSet, [...committed, fact('convene', 'A', { key: 'high' }), ...abandoned], values)
+		for (const m of ['E', 'B', 'A']) {
+			expect(liftStatus(majority, m).actions.filter((a) => a.human)).toEqual([])
+		}
+		// Repairable release: the giver whose own give committed is not offered a release; once released,
+		// only the bound reassert — never the bare release / reverse / reassert faces.
+		expect(offered(ctx(repairableReleaseRuleSet, committed))).toEqual([[], [], []])
+		expect(offered(ctx(repairableReleaseRuleSet, [...committed, fact('release', 'B', { tally: 't1' })]))).toEqual([[], ['reassert(t1)'], []])
 	})
 
 	it('toSignedFact carries kind, key class, binding and signer through unchanged', () => {

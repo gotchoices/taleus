@@ -1,7 +1,7 @@
 /**
  * The forward-looking layer over the convergence core (`evaluator.ts`): what facts could still
  * legally be signed now (`signableNow`), whether each tally value is safe to act on yet
- * (`tallyFinality`), what one member could sign and what it would change (`affordances`), the
+ * (`tallyFinality`), what one member could usefully sign and what it would change (`affordances`), the
  * payee's declared ship test (`shipReady`), and whether the lift can still reach a decided,
  * shippable outcome without a person (`canFinishByItself`).
  *
@@ -21,19 +21,23 @@
  */
 
 import type { RuleSet } from './model.js'
-import { factId, mergeFacts, type FactSet, type KeyClass, type SignedFact } from './facts.js'
+import { consensusFace, type SignatureType } from '../consensus/types.js'
+import { factId, isUnbound, mergeFacts, type FactSet, type KeyClass, type SignedFact } from './facts.js'
 import {
 	authorisations,
 	conflictPairs,
 	evalConditionBool,
+	licenceKey,
 	liftOutcome,
 	matchesFace,
 	parseFace,
 	tallyValue,
+	type Authorisation,
 	type EffectiveValue,
 	type LiftContext,
 } from './evaluator.js'
 import { restsOnDoubleSignature } from './canonicalize.js'
+import { expectsNotRuledOut, readFromSigner } from './readers.js'
 
 /* ── the public surface ───────────────────────────────────────────────────────────────── */
 
@@ -85,6 +89,8 @@ interface Move {
 	byz: boolean
 	/** Every authorising licence's `requires` rests on a double signature (rule 18's walker). */
 	doubleLicensed: boolean
+	/** The authorisations that let it in (the member projection reads their `expects`). */
+	auths: readonly Authorisation[]
 }
 
 /**
@@ -228,7 +234,7 @@ function frontierMoves(ctx: LiftContext, includeByzantine: boolean): Move[] {
 				const key: KeyClass = auths.some((a) => a.key === 'routine') ? 'routine' : 'high'
 				const human = auths.every((a) => a.human)
 				const doubleLicensed = auths.every((a) => a.licence?.requires !== undefined && restsOnDoubleSignature(a.licence.requires))
-				moves.push({ fact: { ...probe, key }, human, byz, doubleLicensed })
+				moves.push({ fact: { ...probe, key }, human, byz, doubleLicensed, auths })
 			}
 		}
 	}
@@ -280,6 +286,12 @@ const DEPTH = 3
  */
 const STATE_CAP = 4000
 
+/** Does rank rule `ruleIndex` exist and carry `agreed: true` (a value no later fact moves)? */
+function isAgreedRule(rs: RuleSet, ruleIndex: number): boolean {
+	const rule = rs.rank[ruleIndex]
+	return rule !== undefined && 'if' in rule && rule.agreed === true
+}
+
 /** A visited-set key: the facts' identities (both key classes count as one statement). */
 function stateKey(facts: FactSet): string {
 	return facts
@@ -295,8 +307,7 @@ function stateKey(facts: FactSet): string {
  */
 export function tallyFinality(ctx: LiftContext, e: string): Finality {
 	const base = tallyValue(ctx, e)
-	const baseRule = ctx.ruleSet.rank[base.ruleIndex]
-	if (baseRule !== undefined && 'if' in baseRule && baseRule.agreed === true) {
+	if (isAgreedRule(ctx.ruleSet, base.ruleIndex)) {
 		return 'final'
 	}
 	const root = mergeFacts(ctx.facts, [])
@@ -344,19 +355,26 @@ export function tallyFinality(ctx: LiftContext, e: string): Finality {
 /* ── affordances, ship, can-finish ────────────────────────────────────────────────────── */
 
 /**
- * One member's honest signables, each annotated with what signing it would change — recomputed by
- * diffing {@link tallyValue} per tally over the hypothetical set the fact creates. An entry whose
- * addition changes nothing keeps an empty `effect` (the person can still sign it).
+ * One member's honest signables that can still matter, each annotated with what signing it would
+ * change — recomputed by diffing {@link tallyValue} per tally over the hypothetical set the fact
+ * creates. An entry whose addition changes nothing keeps an empty `effect` (a `seal` completing the
+ * ship signal, one partner's `abandon(e)` towards a pair).
+ *
+ * The member's slice of the frontier, narrowed to what this signer could usefully sign
+ * ({@link worthOffering}; once every tally reads an `agreed` value, no human step either). The
+ * frontier itself stays the validator's view — finality and can-finish keep asking what ANY signer
+ * could set in motion, which includes every move dropped here.
  */
 export function affordances(ctx: LiftContext, member: string): readonly Affordance[] {
-	const base = new Map(ctx.tallies.map((t) => [t.id, tallyValue(ctx, t.id).effect]))
+	const base = new Map(ctx.tallies.map((t) => [t.id, tallyValue(ctx, t.id)]))
+	const nothingToRescue = base.size > 0 && [...base.values()].every((v) => isAgreedRule(ctx.ruleSet, v.ruleIndex))
 	return frontierMoves(ctx, false)
-		.filter((m) => m.fact.signer === member)
+		.filter((m) => m.fact.signer === member && worthOffering(ctx, m) && !(nothingToRescue && m.human))
 		.map((m) => {
 			const hyp = { ...ctx, facts: mergeFacts(ctx.facts, [m.fact]) }
 			const effect: TallyEffect[] = []
 			for (const t of ctx.tallies) {
-				const from = base.get(t.id) as EffectiveValue
+				const from = base.get(t.id)?.effect as EffectiveValue
 				const to = tallyValue(hyp, t.id).effect
 				if (to !== from) {
 					effect.push({ tally: t.id, from, to })
@@ -364,6 +382,47 @@ export function affordances(ctx: LiftContext, member: string): readonly Affordan
 			}
 			return { ...toSignable(m), effect }
 		})
+}
+
+/**
+ * Whether a frontier move is worth offering to its own signer: not a default face a bound licence
+ * shadows, read by some condition from this signer, not the opposite face of a consensus signature
+ * the signer already gave, and not ruled out by the signer's own `expects`.
+ */
+function worthOffering(ctx: LiftContext, m: Move): boolean {
+	return (
+		!shadowedDefaultFace(ctx.ruleSet, m.fact) &&
+		readFromSigner(ctx, m.fact.kind, m.fact.signer) &&
+		!contradictsOwnSignature(ctx, m.fact) &&
+		expectsNotRuledOut(ctx, m.fact, m.auths)
+	)
+}
+
+// NOTE: accepted tradeoff — validators still accept a bare face licensed only by the implicit
+//   any-signer default (`reverse` beside a `reverse(e)` licence); no rank rule reads it, so it is
+//   inert, and the member projection hides it rather than changing licence semantics (which would
+//   rewrite rule-17-style text in docs/rule-language.md and every catalog CID). Revisit if a design
+//   ever needs a default face and a licensed sibling face of one kind both offered.
+/** A face with no licence entry of its own while the rule set licenses another face of the same kind. */
+function shadowedDefaultFace(rs: RuleSet, fact: SignedFact): boolean {
+	const licences = rs.licences ?? {}
+	return licences[licenceKey(fact)] === undefined && Object.keys(licences).some((k) => parseFace(k).kind === fact.kind)
+}
+
+const OPPOSITE_FACE: Record<SignatureType, SignatureType> = { P: 'NP', NP: 'P', C: 'NC', NC: 'C' }
+
+/**
+ * Is `fact` the opposite face (`P`↔`NP`, `C`↔`NC`) of a consensus signature its signer already gave?
+ * Only the vote pair is a declared conflict (rule 17), so `conflictsWithOwn` lets a `refuse` after the
+ * signer's own `promise` through; an honest signer never signs both faces of one signature.
+ */
+function contradictsOwnSignature(ctx: LiftContext, fact: SignedFact): boolean {
+	const face = consensusFace(fact.kind)
+	if (face === null || !isUnbound(fact)) {
+		return false
+	}
+	const opposite = OPPOSITE_FACE[face]
+	return ctx.facts.some((f) => f.signer === fact.signer && isUnbound(f) && consensusFace(f.kind) === opposite)
 }
 
 /**
@@ -453,9 +512,9 @@ function machineSearch(ctx: LiftContext, root: FactSet): CanFinish {
 	//   status per hop on stuck lifts at scale, add a cheap sound negative test or cache by fact set.
 	//   From five ladder parties a stuck lift overflows (≈ 1.2 s) and reads 'unknown', so `stalled`
 	//   goes unraised there (harmless under the ladder: every member holds a human step); if a design
-	//   needs `stalled` on large stuck lifts, that same negative test is the fix. Re-measure once `tallynet-status-inert-actions` lands: if the frontier stops enumerating faces
-	//   no condition reads (non-payee votes, `refuse` after `promise`), branching drops and this cost
-	//   may vanish.
+	//   needs `stalled` on large stuck lifts, that same negative test is the fix. (The status read-out
+	//   hides inert faces only in the member projection, `affordances`; this search still walks every
+	//   face any signer could sign, so its branching is unchanged by that filter.)
 	const depthCap = ctx.participants.length + 3
 	const visited = new Set<string>([stateKey(root)])
 	let frontier: FactSet[] = [root]

@@ -27,7 +27,8 @@
  */
 
 import type { Driver, SignRequest } from '../driver.js'
-import { authorisations, evalConditionBool, liftOutcome, type LiftContext } from '../../ruleset/evaluator.js'
+import { authorisations, liftOutcome, type LiftContext } from '../../ruleset/evaluator.js'
+import { expectsNotRuledOut } from '../../ruleset/readers.js'
 import type { SignedFact } from '../../ruleset/facts.js'
 import { hasBare, hasTally, payeeDecidesDriver, type PayeeDecidesOptions } from './payee-decides.js'
 
@@ -43,17 +44,11 @@ export type EscalationLadderOptions<TTerms, TPayload> = PayeeDecidesOptions<TTer
  * `expects` only for the facts it auto-signs — a `human: true` request bypasses that gate entirely
  * (`../node.ts` surfaces it before `authorisedNow`) — so the driver owns the `expects` reading for
  * its offers. The ladder's only `expects` (`convene`'s `not(all(seal, participant))`) has no clock
- * ops, so {@link evalConditionBool} evaluates it fully.
+ * ops, so the status projection's reading ({@link expectsNotRuledOut}) decides it fully — the node's
+ * offers and the status read-out's `convene` agree by construction.
  */
 function reachable(ctx: LiftContext, fact: SignedFact): boolean {
-	return authorisations(ctx, fact).some(
-		(auth) =>
-			auth.licence?.expects === undefined ||
-			evalConditionBool(ctx, auth.licence.expects, {
-				...(fact.tally !== undefined ? { e: fact.tally } : {}),
-				self: fact.signer,
-			}),
-	)
+	return expectsNotRuledOut(ctx, fact, authorisations(ctx, fact))
 }
 
 /** A high-keyed, human rung offer (`convene`/`abandon`/`abandon(e)`): surfaced to a person, never auto-signed. */
