@@ -39,24 +39,24 @@ log lines (stderr).
 
 | spec | drop | seed | lifts | commits | pending | illegal for route | held | unpromised | void tallies | split | settle p50 / max | log lines |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| payee-decides | 0 | 1 | 15 | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 1000 / 1200 | 0 |
-| payee-decides | 0 | 2 | 15 | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 1000 / 1200 | 0 |
-| payee-decides | 0.2 | 1 | 13 | 12 | 1 | 0 | 2 | 0 | 0 | 0 | 1000 / 1200 | 4 |
-| payee-decides | 0.2 | 2 | 15 | 14 | 1 | 0 | 2 | 0 | 0 | 0 | 1000 / 1200 | 4 |
+| payee-decides | 0 | 1 | 15 | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 800 / 1200 | 0 |
+| payee-decides | 0 | 2 | 15 | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 800 / 1200 | 0 |
+| payee-decides | 0.2 | 1 | 13 | 12 | 1 | 0 | 2 | 0 | 0 | 0 | 800 / 1200 | 4 |
+| payee-decides | 0.2 | 2 | 15 | 14 | 1 | 0 | 2 | 0 | 0 | 0 | 800 / 1200 | 4 |
 | escalation-ladder | 0 | 1 | 11 | 11 | 0 | 4 | 0 | 0 | 0 | 0 | 1200 / 1800 | 0 |
 | escalation-ladder | 0 | 2 | 12 | 12 | 0 | 3 | 0 | 0 | 0 | 0 | 1200 / 1800 | 0 |
 | escalation-ladder | 0.2 | 1 | 9 | 8 | 1 | 4 | 2 | 0 | 0 | 0 | 1200 / 1800 | 4 |
 | escalation-ladder | 0.2 | 2 | 12 | 11 | 1 | 3 | 2 | 0 | 0 | 0 | 1200 / 1800 | 4 |
-| repairable-release | 0 | 1 | 15 | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 1000 / 1200 | 0 |
-| repairable-release | 0 | 2 | 15 | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 1000 / 1200 | 0 |
-| repairable-release | 0.2 | 1 | 13 | 12 | 1 | 0 | 1 | 0 | 1 | 0 | 1000 / 1200 | 4 |
-| repairable-release | 0.2 | 2 | 15 | 14 | 1 | 0 | 1 | 0 | 1 | 0 | 1000 / 1200 | 4 |
+| repairable-release | 0 | 1 | 15 | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 800 / 1200 | 0 |
+| repairable-release | 0 | 2 | 15 | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 800 / 1200 | 0 |
+| repairable-release | 0.2 | 1 | 13 | 12 | 1 | 0 | 1 | 0 | 1 | 0 | 800 / 1200 | 4 |
+| repairable-release | 0.2 | 2 | 15 | 14 | 1 | 0 | 1 | 0 | 1 | 0 | 800 / 1200 | 4 |
 
 No cell voids a lift (`voidCount` 0 throughout). Notes on reading the table:
 
 - **The lift sets differ by rule set.** The ladder never runs a 1-hop lift (2 participants is below
   `abandonNeed`), and turns away 3–4 queries per cell; payee-decides and repairable release run every found
-  route. Its settle times and messages per lift (mean 22.8–27.6 vs 10.4–13.8) are over a different set of
+  route. Its settle times and messages per lift (mean 9.9–11.3 vs 5.0–6.3) are over a different set of
   routes.
 - **The stuck lift.** Each drop-0.2 cell has one lift left pending. Payee-decides and the ladder end with two
   tallies `held` (legacy `permanentlyPendingCount` 1). Repairable release, on the same seeds and plan choice as
