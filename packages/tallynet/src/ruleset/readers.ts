@@ -5,7 +5,9 @@
  *   - **Who a fact kind is read from** ({@link readFromSigner}): a static walk over every condition
  *     slot collecting each fact read with the signer scope it counts — `all(seal, participant)` reads
  *     `seal` from participants, `any(vote.commit, payee)` reads votes from the payee only. A signing no
- *     condition reads from its signer changes nothing, so offering it to a person is a dead button.
+ *     condition reads from its signer, of a kind some condition does read from others, changes
+ *     nothing, so offering it to a person is a dead button. A kind no condition reads from anyone is
+ *     information-only (L2b's payer `confirm`): apps and node policy read it, so it stays offered.
  *   - **Whether the signer's own `expects` rules a move out** ({@link expectsNotRuledOut}): the
  *     licence's signer-side gate, read three-valued because status has no clock.
  *
@@ -148,21 +150,20 @@ function factReads(rs: RuleSet): readonly FactRead[] {
 }
 
 /**
- * Does some condition of the rule set read a `kind` fact signed by `member`? A read's scope counts
- * `member` when it resolves to a member set containing it, or when it resolves to none without site
- * bindings (`partners(e)`, an `exists` variable) — "any signer", since status cannot tell who.
+ * Could a `kind` fact signed by `member` reach a reader? True when the rule set reads `kind` from
+ * nobody (an information-only fact, read outside the conditions), or when some condition reads it
+ * from `member`. A read's scope counts `member` when it resolves to a member set containing it, or
+ * when it resolves to none without site bindings (`partners(e)`, an `exists` variable) — "any
+ * signer", since status cannot tell who.
  */
 export function readFromSigner(ctx: LiftContext, kind: string, member: string): boolean {
-	return factReads(ctx.ruleSet).some((read) => {
-		if (read.kind !== kind) {
-			return false
-		}
-		if (read.scope === null) {
-			return true
-		}
-		const scope = resolveMembers(ctx, read.scope)
-		return scope === null || scope.includes(member)
-	})
+	const reads = factReads(ctx.ruleSet).filter((read) => read.kind === kind)
+	return reads.length === 0 || reads.some((read) => scopeCounts(ctx, read.scope, member))
+}
+
+function scopeCounts(ctx: LiftContext, scope: Expr | null, member: string): boolean {
+	const members = scope === null ? null : resolveMembers(ctx, scope)
+	return members === null || members.includes(member)
 }
 
 /* ── the signer's own expects, three-valued ────────────────────────────────────────────── */

@@ -386,7 +386,8 @@ export function affordances(ctx: LiftContext, member: string): readonly Affordan
 
 /**
  * Whether a frontier move is worth offering to its own signer: not a default face a bound licence
- * shadows, read by some condition from this signer, not the opposite face of a consensus signature
+ * shadows, readable from this signer (by some condition, or by apps when no condition reads its kind
+ * at all), not the opposite face of a consensus signature
  * the signer already gave, and not ruled out by the signer's own `expects`.
  */
 function worthOffering(ctx: LiftContext, m: Move): boolean {
@@ -403,6 +404,10 @@ function worthOffering(ctx: LiftContext, m: Move): boolean {
 //   inert, and the member projection hides it rather than changing licence semantics (which would
 //   rewrite rule-17-style text in docs/rule-language.md and every catalog CID). Revisit if a design
 //   ever needs a default face and a licensed sibling face of one kind both offered.
+// NOTE: this filter takes "no rule reads the bare face" on trust (true of every catalog fixture:
+//   the only bare sym of a shadowed kind is `link` inside `chain(link)`, a slot read). If a rule set
+//   ever reads a bare `sym(kind)` while licensing only `kind(e)`, record each read's face shape in
+//   `readers.ts` and let `readFromSigner` decide instead of this kind-level guess.
 /** A face with no licence entry of its own while the rule set licenses another face of the same kind. */
 function shadowedDefaultFace(rs: RuleSet, fact: SignedFact): boolean {
 	const licences = rs.licences ?? {}

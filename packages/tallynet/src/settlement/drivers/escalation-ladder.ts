@@ -47,6 +47,9 @@ export type EscalationLadderOptions<TTerms, TPayload> = PayeeDecidesOptions<TTer
  * ops, so the status projection's reading ({@link expectsNotRuledOut}) decides it fully — the node's
  * offers and the status read-out's `convene` agree by construction.
  */
+// NOTE: a clock term reads unknown here, so a rung `expects` with `after`/`before` would be offered to
+//   a person before its deadline. If a ladder variant ever gates a rung on time, evaluate the clock
+//   against the driver view's `now` (as `../node.ts` `clockExpects` does) before offering.
 function reachable(ctx: LiftContext, fact: SignedFact): boolean {
 	return expectsNotRuledOut(ctx, fact, authorisations(ctx, fact))
 }

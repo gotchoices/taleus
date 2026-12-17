@@ -15,6 +15,7 @@ import { tallyFinality, type Signable } from './finality.js'
 import {
 	commitWinsRuleSet,
 	escalationLadderRuleSet,
+	localLiftL2bRuleSet,
 	payeeDecidesRuleSet,
 	payeeTimekeeperRefereeRuleSet,
 	repairableReleaseRuleSet,
@@ -254,6 +255,8 @@ describe('actions and toSignedFact', () => {
 		// only the bound reassert — never the bare release / reverse / reassert faces.
 		expect(offered(ctx(repairableReleaseRuleSet, committed))).toEqual([[], [], []])
 		expect(offered(ctx(repairableReleaseRuleSet, [...committed, fact('release', 'B', { tally: 't1' })]))).toEqual([[], ['reassert(t1)'], []])
+		// L2b's payer `confirm` is information-only — no condition reads it, apps do — so it stays offered.
+		expect(offered(ctx(localLiftL2bRuleSet, committed))).toEqual([['release(t0)'], ['release(t1)'], ['confirm']])
 	})
 
 	it('toSignedFact carries kind, key class, binding and signer through unchanged', () => {
