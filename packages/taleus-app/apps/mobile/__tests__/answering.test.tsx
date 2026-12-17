@@ -44,7 +44,7 @@ test('paying hands over the requester s amount, not an empty field', async () =>
 	fireEvent.press(view.getByRole('button', { name: 'Pay it' }))
 	expect(navigate).toHaveBeenCalledWith('PayPartner', {
 		tallyId: 'tally:mara-shop',
-		amount: 25,
+		units: 2500,
 		answers: asked,
 	})
 })

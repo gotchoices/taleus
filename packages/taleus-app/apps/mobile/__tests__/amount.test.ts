@@ -1,4 +1,4 @@
-import { amountParts, namesFor } from '../src/util/amount'
+import { amountParts, fractionDigits, namesFor, typedParts, unitsTyped } from '../src/util/amount'
 import type { Unit } from '../src/data/types'
 
 const usd: Unit = { denom: 'iso4217:USD', divisor: 100 }
@@ -83,4 +83,34 @@ test('the plain form is unambiguous for anything leaving the app', () => {
 	expect(amountParts({ units: -4250 }, usd, 'en').plain).toBe('-42.50 USD')
 	expect(amountParts({ units: 127 }, hours, 'en').plain).toBe('2 7/60 DVH')
 	expect(amountParts({ units: 1250 }, chip, 'en').plain).toBe('1.250 CHIP')
+})
+
+describe('a typed amount (`amounts.md` § Typing an amount)', () => {
+	test('is the whole times the divisor plus the fraction, integers only', () => {
+		expect(unitsTyped('180', '50', 100)).toBe(18050)
+		expect(unitsTyped('180', '5', 100)).toBe(18005)
+		expect(unitsTyped('', '', 100)).toBe(0)
+		// Hours of minutes: 6 h 07 min is 367 minutes, never 6.07 hours.
+		expect(unitsTyped('6', '07', 60)).toBe(367)
+		expect(unitsTyped('7', '', 1)).toBe(7)
+	})
+
+	test('a fraction that reaches the divisor is refused, never carried into the whole', () => {
+		expect(unitsTyped('6', '60', 60)).toBeUndefined()
+		expect(unitsTyped('1', '100', 100)).toBeUndefined()
+	})
+
+	test('takes digits only, so no separator can be misread', () => {
+		expect(unitsTyped('1.5', '', 100)).toBeUndefined()
+		expect(unitsTyped('1,5', '', 100)).toBeUndefined()
+	})
+
+	test('shows whole units back in the two fields', () => {
+		expect(typedParts(18050, 100)).toEqual({ whole: '180', fraction: '50' })
+		expect(typedParts(367, 60)).toEqual({ whole: '6', fraction: '07' })
+		expect(typedParts(5, 1000)).toEqual({ whole: '0', fraction: '005' })
+		expect(typedParts(0, 100)).toEqual({ whole: '', fraction: '' })
+		expect(fractionDigits(60)).toBe(2)
+		expect(fractionDigits(1)).toBe(0)
+	})
 })

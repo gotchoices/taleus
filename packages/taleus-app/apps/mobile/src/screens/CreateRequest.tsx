@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 import { Text, TextInput, View } from 'react-native'
 
-import { Action, Empty, Explain, Failed, FormScroll, Loading } from '../components'
+import { Action, AmountInput, Empty, Explain, Failed, FormScroll, Loading } from '../components'
 import { createRequest, type PaymentRequest } from '../data/requests'
 import { readTally } from '../data/tally'
 import type { DataError } from '../data/types'
@@ -27,7 +27,7 @@ export function CreateRequest({ route }: Props): React.JSX.Element {
 	const { tallyId } = route.params
 	const { state, value, error, reload } = useLoad(useCallback(() => readTally(tallyId), [tallyId]))
 
-	const [text, setText] = useState('')
+	const [typed, setTyped] = useState<number | undefined>()
 	const [memo, setMemo] = useState('')
 	const [sent, setSent] = useState<PaymentRequest | undefined>()
 	const [failure, setFailure] = useState<DataError | undefined>()
@@ -56,7 +56,7 @@ export function CreateRequest({ route }: Props): React.JSX.Element {
 		)
 	}
 
-	const units = Math.round(Number(text || '0') * value.unit.divisor)
+	const units = typed ?? 0
 	const ask = async () => {
 		setFailure(undefined)
 		const result = await createRequest(tallyId, {
@@ -77,16 +77,7 @@ export function CreateRequest({ route }: Props): React.JSX.Element {
 			</Text>
 
 			<View style={styles.field}>
-				<Text style={styles.body}>{t('screens.create-request.amount')}</Text>
-				<TextInput
-					accessibilityLabel={t('screens.create-request.amount')}
-					value={text}
-					onChangeText={setText}
-					keyboardType="numeric"
-					placeholder="0"
-					placeholderTextColor={tokens.textSecondary}
-					style={styles.input}
-				/>
+				<AmountInput unit={value.unit} label={t('screens.create-request.amount')} onChangeUnits={setTyped} />
 			</View>
 
 			<View style={styles.field}>

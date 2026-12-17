@@ -50,7 +50,7 @@ export function unitFace(names: UnitNames, style = unitStyle): { text?: string; 
 	return names.drawn ? { drawn: names.drawn } : { text: names.mark ?? names.code }
 }
 
-function isPowerOfTen(divisor: number): boolean {
+export function isPowerOfTen(divisor: number): boolean {
 	if (divisor < 1) {
 		return false
 	}
@@ -105,6 +105,34 @@ export function namesFor(unit: Unit, locale = getLocale()): UnitNames {
 		mark,
 		label: unit.label ?? unit.denom,
 		standard: false,
+	}
+}
+
+/** How many digits a unit's fraction takes: those of `divisor - 1`; none for a unit counted whole. */
+export function fractionDigits(divisor: number): number {
+	return divisor === 1 ? 0 : String(divisor - 1).length
+}
+
+/**
+ * A typed amount as whole units (`amounts.md` § Typing an amount): the whole times the divisor plus
+ * the fraction's numerator, integers only. Empty fields are zero. Nothing is returned for text that
+ * is not digits, or for a fraction that reaches the divisor: refused, never carried into the whole.
+ */
+export function unitsTyped(whole: string, fraction: string, divisor: number): number | undefined {
+	if (!/^\d*$/.test(whole) || !/^\d*$/.test(fraction)) return undefined
+	const numerator = fraction === '' ? 0 : Number.parseInt(fraction, 10)
+	if (numerator >= divisor) return undefined
+	return (whole === '' ? 0 : Number.parseInt(whole, 10)) * divisor + numerator
+}
+
+/** Whole units as the two fields show them: the fraction zero-padded, both empty for zero. */
+export function typedParts(units: number, divisor: number): { whole: string; fraction: string } {
+	if (units === 0) return { whole: '', fraction: '' }
+	const magnitude = Math.abs(Math.trunc(units))
+	const fraction = magnitude % divisor
+	return {
+		whole: String(Math.floor(magnitude / divisor)),
+		fraction: divisor === 1 ? '' : String(fraction).padStart(fractionDigits(divisor), '0'),
 	}
 }
 

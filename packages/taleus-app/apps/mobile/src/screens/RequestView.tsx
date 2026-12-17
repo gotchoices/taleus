@@ -127,7 +127,7 @@ export function RequestView({ route, navigation }: Props): React.JSX.Element {
 							onPress={() =>
 								navigation.navigate('PayPartner', {
 									tallyId: request.tallyId,
-									amount: request.stillAsked.units / unit.divisor,
+									units: request.stillAsked.units,
 									answers: request.id,
 								})
 							}

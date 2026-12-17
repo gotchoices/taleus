@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 import { I18nManager, Text, View } from 'react-native'
 
-import { Action, Amount, Card, Chip, Explain, Failed, FormScroll, Input, Loading, Options, Row, SavingLine } from '../components'
+import { Action, Amount, AmountInput, Card, Chip, Explain, Failed, FormScroll, Input, Loading, Options, Row, SavingLine } from '../components'
 import {
 	clearRate,
 	isStale,
@@ -20,11 +20,16 @@ import { unitLabel } from '../util/amount'
 import { formatInstant } from '../util/date'
 
 /** What the party is filling in, before any of it is signed. */
+/** The divisor of the unit rates are stated in; the page names that unit, and it is a currency's. */
+const AGAINST_DIVISOR = 100
+
 interface Draft {
 	unit: Unit
 	basis: 'fixed' | 'source'
-	accept: string
-	part: string
+	/** In the `against` unit's smallest parts; 0 when nothing is typed, undefined while not an amount. */
+	accept: number | undefined
+	/** The same; 0 means the same as `accept`. */
+	part: number | undefined
 	margin: string
 	permitsMovement: boolean
 	existing?: Rate
@@ -51,15 +56,14 @@ export function ExchangeRates(): React.JSX.Element {
 		return <Failed title={t('screens.rates.unreadable-title')} error={error} onRetry={reload} />
 	}
 
-	const against: Unit = { denom: value.against, divisor: 100 }
-	const divisor = against.divisor
+	const against: Unit = { denom: value.against, divisor: AGAINST_DIVISOR }
 
 	const begin = (unit: Unit, existing?: Rate) =>
 		setDraft({
 			unit,
 			basis: existing?.basis ?? (unit.denom === 'CHIP' ? 'source' : 'fixed'),
-			accept: existing ? String(existing.accept / divisor) : '',
-			part: existing ? String(existing.part / divisor) : '',
+			accept: existing?.accept ?? 0,
+			part: existing?.part ?? 0,
 			margin: existing?.marginPercent === undefined ? '' : String(existing.marginPercent),
 			permitsMovement: existing?.permitsMovement ?? false,
 			existing,
@@ -67,8 +71,8 @@ export function ExchangeRates(): React.JSX.Element {
 
 	const sign = async (current: Draft) => {
 		setFailure(undefined)
-		const accept = Math.round(Number(current.accept || '0') * divisor)
-		const part = Math.round(Number(current.part || current.accept || '0') * divisor)
+		const accept = current.accept ?? 0
+		const part = current.part || accept
 		const result = await setRate({
 			...current.unit,
 			basis: current.basis,
@@ -110,6 +114,7 @@ export function ExchangeRates(): React.JSX.Element {
 					<Editor
 						key={unit.denom}
 						draft={draft}
+						against={against}
 						failure={failure}
 						onChange={setDraft}
 						onSign={() => void sign(draft)}
@@ -125,6 +130,7 @@ export function ExchangeRates(): React.JSX.Element {
 					<Editor
 						key={rate.denom}
 						draft={draft}
+						against={against}
 						failure={failure}
 						onChange={setDraft}
 						onSign={() => void sign(draft)}
@@ -246,12 +252,15 @@ function Priced({
 
 function Editor({
 	draft,
+	against,
 	failure,
 	onChange,
 	onSign,
 	onCancel,
 }: {
 	draft: Draft
+	/** The unit rates are stated in. */
+	against: Unit
 	failure?: DataError
 	onChange(next: Draft): void
 	onSign(): void
@@ -293,17 +302,17 @@ function Editor({
 				</>
 			) : null}
 
-			<Input
+			<AmountInput
+				unit={against}
 				label={t('screens.rates.accept-field', { unit: label })}
-				value={draft.accept}
-				onChangeText={accept => set({ accept })}
-				keyboardType="numeric"
+				initialUnits={draft.accept}
+				onChangeUnits={accept => set({ accept })}
 			/>
-			<Input
+			<AmountInput
+				unit={against}
 				label={t('screens.rates.part-field', { unit: label })}
-				value={draft.part}
-				onChangeText={part => set({ part })}
-				keyboardType="numeric"
+				initialUnits={draft.part}
+				onChangeUnits={part => set({ part })}
 			/>
 
 			<Text style={styles.heading}>{t('screens.rates.movement-question')}</Text>
@@ -328,7 +337,7 @@ function Editor({
 				<Action label={t('screens.rates.cancel')} onPress={onCancel} secondary />
 				{/* Step 9: signed, like anything governing movement that happens
 				    without the party being asked again. */}
-				<Action label={t('screens.rates.sign')} icon="create-outline" onPress={draft.accept ? onSign : undefined} />
+				<Action label={t('screens.rates.sign')} icon="create-outline" onPress={draft.accept && draft.part !== undefined ? onSign : undefined} />
 			</View>
 		</Card>
 	)
@@ -367,30 +376,26 @@ function ConversionRow({
 				<Text style={styles.meta}>{I18nManager.isRTL ? '←' : '→'}</Text>
 				<Amount value={to} unit={to} size="small" />
 			</View>
-			<Text style={styles.meta}>
-				{formatInstant(conversion.at)}
-				{' · '}
-				{t('screens.rates.converted-at', {
-					rate: formatRate(conversion.rate, against),
-					basis:
-						conversion.basis === 'source'
-							? t('screens.rates.converted-source', { source: conversion.sourceName ?? '' })
-							: t('screens.rates.converted-fixed'),
-				})}
-			</Text>
+			<Text style={styles.meta}>{formatInstant(conversion.at)}</Text>
+			{/* The rate is the `against` unit's parts per one whole of the other: an amount of the
+			    `against` unit, so it is drawn as one (`domain/amounts.md`), never a decimal. */}
+			<View style={styles.conversion}>
+				<Text style={styles.meta}>{t('screens.rates.converted-at')}</Text>
+				<Amount value={{ units: conversion.rate }} unit={{ denom: against, divisor: AGAINST_DIVISOR }} size="small" />
+				<Text style={styles.meta}>
+					{t('screens.rates.converted-per', {
+						unit: unitLabel(conversion.from === against ? conversion.to : conversion.from),
+						basis:
+							conversion.basis === 'source'
+								? t('screens.rates.converted-source', { source: conversion.sourceName ?? '' })
+								: t('screens.rates.converted-fixed'),
+					})}
+				</Text>
+			</View>
 		</View>
 	)
 }
 
-/**
- * A rate is not an amount — it is a ratio between two units — so it is written
- * plainly rather than through `Amount`, which would give it a unit it does not
- * have.
- */
-function formatRate(rate: number, _against: string): string {
-	const divisor = 100
-	return `${(rate / divisor).toFixed(String(divisor - 1).length)}`
-}
 
 const make = (tokens: Tokens) => ({
 	screen: { flex: 1, backgroundColor: tokens.background },

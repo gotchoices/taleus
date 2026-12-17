@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react'
 import { Pressable, Share, Text, TextInput, useWindowDimensions, View } from 'react-native'
 import QRCode from 'react-native-qrcode-svg'
 
-import { Action, Amount, Card, Chip, Explain, Failed, FormScroll, Input as LabelledInput, Loading, OpenableRow, PublisherNote, Row } from '../components'
+import { Action, Amount, AmountInput, Card, Chip, Explain, Failed, FormScroll, Input as LabelledInput, Loading, OpenableRow, PublisherNote, Row } from '../components'
 import {
 	DEFAULT_NOTICE_DAYS,
 	createInvitation,
@@ -31,6 +31,9 @@ const units: Unit[] = [
 	{ denom: 'CHIP', divisor: 1000, code: 'CHIP' },
 ]
 
+/** The credit offered until the party says otherwise: this many whole units of the chosen unit. */
+const DEFAULT_LIMIT = 500
+
 const goodFor = [
 	{ days: 1, labelKey: 'screens.create-invitation.good-for-day' },
 	{ days: 7, labelKey: 'screens.create-invitation.good-for-week' },
@@ -54,7 +57,8 @@ export function CreateInvitation({ navigation }: Props): React.JSX.Element {
 	const outstanding = useLoad(useCallback(() => listInvitations(), []))
 
 	const [note, setNote] = useState('')
-	const [limit, setLimit] = useState('500')
+	// In the chosen unit's smallest parts; undefined while what is typed is not an amount.
+	const [limit, setLimit] = useState<number | undefined>(DEFAULT_LIMIT * units[0].divisor)
 	const [notice, setNotice] = useState(String(DEFAULT_NOTICE_DAYS))
 	const [unit, setUnit] = useState(units[0])
 	const [agreementId, setAgreementId] = useState<string | undefined>()
@@ -97,7 +101,13 @@ export function CreateInvitation({ navigation }: Props): React.JSX.Element {
 		setLink('')
 		reload()
 	}
-	const amount = { units: Math.round(Number(limit || '0') * unit.divisor) }
+	const amount = { units: limit ?? 0 }
+
+	// A different unit keeps the whole number typed; its fraction is the new unit's to give.
+	const chooseUnit = (next: Unit) => {
+		setLimit(Math.floor(amount.units / unit.divisor) * next.divisor)
+		setUnit(next)
+	}
 
 	const share = async () => {
 		setFailed(undefined)
@@ -137,9 +147,13 @@ export function CreateInvitation({ navigation }: Props): React.JSX.Element {
 			</Field>
 
 			<Card title={t('screens.create-invitation.terms')} icon="document-text-outline" help={{ concept: 'invitation-terms' }}>
-				<Field label={t('screens.create-invitation.limit-label')}>
-					<Input value={limit} onChangeText={setLimit} keyboardType="numeric" />
-				</Field>
+				<AmountInput
+					key={unit.denom}
+					unit={unit}
+					label={t('screens.create-invitation.limit-label')}
+					initialUnits={amount.units}
+					onChangeUnits={setLimit}
+				/>
 				<Field label={t('screens.create-invitation.notice-label')}>
 					<Input value={notice} onChangeText={setNotice} keyboardType="numeric" />
 				</Field>
@@ -152,7 +166,7 @@ export function CreateInvitation({ navigation }: Props): React.JSX.Element {
 				<Choices
 					options={units.map(u => ({ key: u.denom, label: u.code ?? u.denom }))}
 					selected={unit.denom}
-					onSelect={key => setUnit(units.find(u => u.denom === key) ?? units[0])}
+					onSelect={key => chooseUnit(units.find(u => u.denom === key) ?? units[0])}
 				/>
 			</Field>
 
@@ -229,7 +243,7 @@ export function CreateInvitation({ navigation }: Props): React.JSX.Element {
 			<Action
 				label={making ? t('screens.create-invitation.making') : t('screens.create-invitation.share')}
 				icon="share-social-outline"
-				onPress={making ? undefined : () => void share()}
+				onPress={making || limit === undefined ? undefined : () => void share()}
 			/>
 			{making ? <Text style={styles.caption}>{t('screens.create-invitation.making-note')}</Text> : null}
 

@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 import { Text, TextInput, View } from 'react-native'
 
-import { Action, Amount, Card, Empty, Failed, FormScroll, Loading, OpenableRow, Options, PublisherNote, Row, unitNamesFor } from '../components'
+import { Action, Amount, AmountInput, Card, Empty, Failed, FormScroll, Loading, OpenableRow, Options, PublisherNote, Row, unitNamesFor } from '../components'
 import { DEFAULT_NOTICE_DAYS, readInvitation, respondToInvitation, type InvitationAnswer, type OpenInvitation } from '../data/invitations'
 import { trustAgreement, trustPublisher } from '../data/publishers'
 import { useLoad } from '../hooks/useLoad'
@@ -30,7 +30,8 @@ export function ReviewInvitation({ route, navigation }: Props): React.JSX.Elemen
 	)
 
 	const [disclosed, setDisclosed] = useState<Record<string, string>>({})
-	const [limit, setLimit] = useState('0')
+	// The credit this party extends, in the invitation's unit's smallest parts; undefined while not an amount.
+	const [limit, setLimit] = useState<number | undefined>(0)
 	const [notice, setNotice] = useState(String(DEFAULT_NOTICE_DAYS))
 	const [outcome, setOutcome] = useState<InvitationAnswer | undefined>()
 	// Accepting asks the inviter's side, which can take minutes on a phone's link.
@@ -74,7 +75,7 @@ export function ReviewInvitation({ route, navigation }: Props): React.JSX.Elemen
 		setBusy(true)
 		const result = await respondToInvitation(token, answer, {
 			disclose: disclosed,
-			creditLimit: { units: Math.round(Number(limit || '0') * value.unit.divisor) },
+			creditLimit: { units: limit ?? 0 },
 			noticeDays: Number(notice || '0'),
 		}).finally(() => setBusy(false))
 		if (!result.ok) {
@@ -157,8 +158,7 @@ export function ReviewInvitation({ route, navigation }: Props): React.JSX.Elemen
 
 			<Card title={t('screens.review-invitation.your-terms-title')} icon="create-outline" help={{ concept: 'review-your-terms' }}>
 				<View style={styles.field}>
-					<Text style={styles.body}>{t('screens.review-invitation.your-terms')}</Text>
-					<Input label={t('screens.review-invitation.your-terms')} value={limit} onChangeText={setLimit} keyboardType="numeric" />
+					<AmountInput unit={value.unit} label={t('screens.review-invitation.your-terms')} initialUnits={0} onChangeUnits={setLimit} />
 				</View>
 				<View style={styles.field}>
 					<Text style={styles.body}>{t('screens.review-invitation.your-notice')}</Text>
@@ -195,7 +195,7 @@ export function ReviewInvitation({ route, navigation }: Props): React.JSX.Elemen
 			<Action
 				label={t('screens.review-invitation.accept')}
 				icon="checkmark"
-				onPress={name && readable && !busy ? () => void respond('accept') : undefined}
+				onPress={name && readable && !busy && limit !== undefined ? () => void respond('accept') : undefined}
 			/>
 			{busy ? (
 				<Text style={styles.caption}>{t('screens.review-invitation.asking', { name: inviterName(value) })}</Text>

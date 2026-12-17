@@ -117,7 +117,7 @@ export function CloseTally({ route, navigation }: Props): React.JSX.Element {
 					onPress={() =>
 						navigation.navigate('PayPartner', {
 							tallyId,
-							amount: tally.balance.units / tally.unit.divisor,
+							units: tally.balance.units,
 						})
 					}
 				/>
@@ -131,7 +131,7 @@ export function CloseTally({ route, navigation }: Props): React.JSX.Element {
 						onPress={() =>
 							navigation.navigate('PayPartner', {
 								tallyId,
-								amount: tally.balance.units / tally.unit.divisor,
+								units: tally.balance.units,
 							})
 						}
 						secondary
@@ -150,7 +150,7 @@ export function CloseTally({ route, navigation }: Props): React.JSX.Element {
 						onPress={() =>
 							navigation.navigate('PayPartner', {
 								tallyId,
-								amount: tally.balance.units / tally.unit.divisor,
+								units: tally.balance.units,
 							})
 						}
 					/>

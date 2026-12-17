@@ -1,4 +1,5 @@
 export { Amount, amountText, directionOf, unitNamesFor } from './Amount'
+export { AmountInput } from './AmountInput'
 export { ActionBar, type BarAction } from './ActionBar'
 export { Action, Card, OpenableRow, Row, type CardHelp, type IconName } from './Card'
 export { Explain, HelpToggle } from './Explain'

@@ -31,6 +31,7 @@ it is exactly the code twenty-five more screens will inherit.
 | `src/util/amount.ts` | an amount decomposed for display | `domain/amounts.md` |
 | `src/util/date.ts` | civil dates in UTC, instants locally | `domain/interfaces.md` § Dates and instants |
 | `src/components/Amount.tsx` | the figure: unit, sign, fraction, colour, spoken form | `domain/amounts.md` |
+| `src/components/AmountInput.tsx` | an amount typed as written: whole, and the fraction's numerator over its bar | `domain/amounts.md` § Typing an amount |
 | `src/components/ChitMark.tsx` | the CHIP glyph, drawn | `domain/amounts.md` § The chit mark |
 | `src/components/Card.tsx` | `Card` (with `icon` and `help`), `Row`, `OpenableRow` (with `icon`), `Action` (with `icon`) | `components/index.md`, `global/ui.md` |
 | `src/components/Explain.tsx` | `Explain` (one concept's explanation, folded to an ⓘ once read) and `HelpToggle` | `global/ui.md` § Words and help |

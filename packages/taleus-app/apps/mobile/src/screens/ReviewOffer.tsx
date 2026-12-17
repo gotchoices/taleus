@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 import { Text, TextInput, View } from 'react-native'
 
-import { Action, Amount, Card, Empty, Failed, FormScroll, Loading, OpenableRow, PublisherNote, Row, unitNamesFor } from '../components'
+import { Action, Amount, AmountInput, Card, Empty, Failed, FormScroll, Loading, OpenableRow, PublisherNote, Row, unitNamesFor } from '../components'
 import { readOffer, respondToOffer, type Change, type Offer, type ProposedTerms } from '../data/offers'
 import type { DataError } from '../data/types'
 import { useLoad } from '../hooks/useLoad'
@@ -33,7 +33,9 @@ export function ReviewOffer({ route, navigation }: Props): React.JSX.Element {
 	const { tallyId } = route.params
 	const { state, value, error, reload } = useLoad(useCallback(() => readOffer(tallyId), [tallyId]))
 
-	const [limit, setLimit] = useState('')
+	// The credit this party would extend instead: null while untouched (the proposed figure stands),
+	// undefined while what is typed is not an amount.
+	const [limit, setLimit] = useState<number | null | undefined>(null)
 	const [notice, setNotice] = useState('')
 	const [outcome, setOutcome] = useState<'accepted' | 'countered' | undefined>()
 	const [failure, setFailure] = useState<DataError | undefined>()
@@ -61,9 +63,7 @@ export function ReviewOffer({ route, navigation }: Props): React.JSX.Element {
 		const terms: ProposedTerms = {
 			mine: {
 				creditLimit: {
-					units: limit
-						? Math.round(Number(limit) * value.unit.divisor)
-						: value.proposed.mine.creditLimit.units,
+					units: limit ?? value.proposed.mine.creditLimit.units,
 				},
 				noticeDays: notice ? Number(notice) : value.proposed.mine.noticeDays,
 			},
@@ -163,13 +163,11 @@ export function ReviewOffer({ route, navigation }: Props): React.JSX.Element {
 				help={{ concept: 'offer-counter', text: t('help.offer-counter', { name }) }}
 			>
 				<View style={styles.field}>
-					<Text style={styles.body}>{t('screens.review-offer.counter-mine-limit')}</Text>
-					<Input
+					<AmountInput
+						unit={value.unit}
 						label={t('screens.review-offer.counter-mine-limit')}
-						value={limit}
-						onChangeText={setLimit}
-						keyboardType="numeric"
-						placeholder={String(value.proposed.mine.creditLimit.units / value.unit.divisor)}
+						initialUnits={value.proposed.mine.creditLimit.units}
+						onChangeUnits={setLimit}
 					/>
 				</View>
 				<View style={styles.field}>
@@ -185,7 +183,7 @@ export function ReviewOffer({ route, navigation }: Props): React.JSX.Element {
 				<Action
 					label={t('screens.review-offer.counter-send')}
 					icon="send-outline"
-					onPress={() => void send('counter')}
+					onPress={limit === undefined ? undefined : () => void send('counter')}
 					secondary
 				/>
 			</Card>

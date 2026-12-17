@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react'
 import { Text, TextInput, View } from 'react-native'
 
-import { Action, Amount, amountText, Card, Empty, Failed, FormScroll, Loading, Row } from '../components'
+import { Action, Amount, AmountInput, amountText, Card, Empty, Failed, FormScroll, Loading, Row } from '../components'
 import { previewEntry, recordEntry, type Entry, type Preview } from '../data/entries'
 import { readTally, type TallyDetail } from '../data/tally'
 import type { DataError } from '../data/types'
@@ -32,11 +32,11 @@ type Props = ScreenProps<'PayPartner'>
 export function PayPartner({ route }: Props): React.JSX.Element {
 	const styles = useStyles(make)
 	const tokens = useTokens()
-	const { tallyId, amount: prefill, answers } = route.params
+	const { tallyId, units: prefill, answers } = route.params
 	const { state, value, error, reload } = useLoad(useCallback(() => readTally(tallyId), [tallyId]))
 
 	// Answering a request starts from the requester's figure, not a blank field.
-	const [text, setText] = useState(prefill ? String(prefill) : '')
+	const [units, setUnits] = useState<number | undefined>(prefill)
 	const [memo, setMemo] = useState('')
 	const [preview, setPreview] = useState<Preview | undefined>()
 	const [done, setDone] = useState<Entry | undefined>()
@@ -56,17 +56,15 @@ export function PayPartner({ route }: Props): React.JSX.Element {
 	}
 
 	const tally: TallyDetail = value
-	const units = Math.round(Number(text || '0') * tally.unit.divisor)
-	const amount = { units }
+	const amount = { units: units ?? 0 }
 
-	const look = async (next: string) => {
-		setText(next)
-		const parsed = Math.round(Number(next || '0') * tally.unit.divisor)
-		if (!parsed) {
+	const look = async (next: number | undefined) => {
+		setUnits(next)
+		if (!next) {
 			setPreview(undefined)
 			return
 		}
-		const result = await previewEntry(tallyId, { units: parsed })
+		const result = await previewEntry(tallyId, { units: next })
 		setPreview(result.ok ? result.value : undefined)
 	}
 
@@ -110,15 +108,11 @@ export function PayPartner({ route }: Props): React.JSX.Element {
 			</Text>
 
 			<View style={styles.field}>
-				<Text style={styles.body}>{t('screens.pay-partner.amount')}</Text>
-				<TextInput
-					accessibilityLabel={t('screens.pay-partner.amount')}
-					value={text}
-					onChangeText={next => void look(next)}
-					keyboardType="numeric"
-					placeholder="0"
-					placeholderTextColor={tokens.textSecondary}
-					style={styles.input}
+				<AmountInput
+					unit={tally.unit}
+					label={t('screens.pay-partner.amount')}
+					initialUnits={prefill}
+					onChangeUnits={next => void look(next)}
 				/>
 			</View>
 

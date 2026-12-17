@@ -160,6 +160,8 @@ test('the party chooses the basis, the source and the margin', async () => {
 test('what has converted says which way, at what rate, and where it came from', async () => {
 	const view = await renderScreen(<ExchangeRates />)
 	await waitFor(() => expect(view.getByText('What has converted')).toBeTruthy())
-	expect(view.getByText(/At 1.46 · from ChipNet reference index/)).toBeTruthy()
-	expect(view.getByText(/At 1.58 · from ChipNet reference index/)).toBeTruthy()
+	// The rate is an amount of the unit rates are stated in, drawn as one: no decimal point.
+	expect(view.getAllByText('per CHIP · from ChipNet reference index').length).toBe(2)
+	expect(view.getAllByLabelText('$1.46').length).toBeGreaterThan(0)
+	expect(view.getAllByLabelText('$1.58').length).toBeGreaterThan(0)
 })

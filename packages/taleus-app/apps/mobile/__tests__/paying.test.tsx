@@ -1,4 +1,4 @@
-import { fireEvent, waitFor } from '@testing-library/react-native'
+import { act, fireEvent, waitFor } from '@testing-library/react-native'
 
 import { listEntries, previewEntry, recordEntry, resetEntries } from '../src/data/entries'
 import { createRequest, listRequests, resetRequests } from '../src/data/requests'
@@ -106,4 +106,24 @@ test('a new request runs the way this party asked it', async () => {
 	expect(list.ok && list.value[0].direction).toBe('asked-by-me')
 	expect(list.ok && list.value[0].state).toBe('waiting')
 	expect(list.ok && list.value[0].applied.units).toBe(0)
+})
+
+test('an amount in hours is typed as hours and minutes, exactly (`amounts.md` § Typing an amount)', async () => {
+	// Dave's tally counts hours of 60 minutes: 6 h 07 min is 367 minutes, which `6.07` never was.
+	const view = await renderScreen(<PayPartner {...screenProps('PayPartner', { tallyId: 'tally:dave-hours' })} />)
+	await waitFor(() => expect(view.getByLabelText('Amount')).toBeTruthy())
+	// Each edit settles, the preview it starts included, before the next.
+	await act(async () => fireEvent.changeText(view.getByLabelText('Amount'), '6'))
+
+	// A fraction past the divisor is refused where it is typed, and nothing can be signed.
+	await act(async () => fireEvent.changeText(view.getByLabelText('Amount, the part out of 60'), '75'))
+	expect(view.getByText('The fraction is out of 60, so it goes up to 59.')).toBeTruthy()
+	expect(view.getByText('An amount is needed.')).toBeTruthy()
+
+	await act(async () => fireEvent.changeText(view.getByLabelText('Amount, the part out of 60'), '07'))
+	fireEvent.press(view.getByRole('button', { name: 'Sign it' }))
+	await waitFor(async () => {
+		const entries = await listEntries('tally:dave-hours')
+		expect(entries.ok && entries.value.some(entry => Math.abs(entry.amount.units) === 367)).toBe(true)
+	})
 })

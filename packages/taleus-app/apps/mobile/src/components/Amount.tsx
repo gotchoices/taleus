@@ -130,7 +130,7 @@ export function Amount({
  * CHIP's mark is drawn rather than typed, so under the code preference it falls
  * back to the letters like any other unit.
  */
-function UnitFace({
+export function UnitFace({
 	names,
 	full,
 	ink,

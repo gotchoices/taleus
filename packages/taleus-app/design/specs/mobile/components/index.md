@@ -8,6 +8,7 @@ that an agent would not infer.
 | Component | Used by | Status |
 |-----------|---------|--------|
 | Amount | every screen showing a figure | built |
+| Amount input | PayPartner, CreateRequest, CreateInvitation, ReviewInvitation, ReviewOffer, StandingInvitation, ExchangeRates | built |
 | Chit mark | Amount, wherever CHIP appears | built |
 | Chip | TallyList, TallyView, TallyHistory, Attention | built |
 | Durability mark | TallyList, TallyView, TallyHistory, EntryDetail, RequestView, CloseTally | built |

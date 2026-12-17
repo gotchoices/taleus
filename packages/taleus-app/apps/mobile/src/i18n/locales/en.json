@@ -519,7 +519,8 @@
   "screens.rates.inverted": "Parting with one cannot cost less than you will take for it.",
   "screens.rates.converted": "What has converted",
   "screens.rates.converted-none": "Nothing has converted yet.",
-  "screens.rates.converted-at": "At {rate} · {basis}",
+  "screens.rates.converted-at": "At",
+  "screens.rates.converted-per": "per {unit} · {basis}",
   "screens.rates.converted-source": "from {source}",
   "screens.rates.converted-fixed": "your fixed number",
   "screens.rates.unreadable-title": "Your rates could not be read",
@@ -873,5 +874,7 @@
   "screens.recovery.unreadable-title": "Your keys could not be read",
   "screens.recovery.withdraw": "Withdraw",
   "screens.recovery.withdraw-confirm": "Withdraw “{label}”? Whoever holds it can no longer use it. Owners it already made stay owners.",
-  "records.saving": "Saving to your other cadrons…"
+  "records.saving": "Saving to your other cadrons…",
+  "amount-input.fraction": "{label}, the part out of {divisor}",
+  "amount-input.fraction-too-large": "The fraction is out of {divisor}, so it goes up to {max}."
 }

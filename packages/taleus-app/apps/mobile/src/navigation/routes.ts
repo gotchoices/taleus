@@ -30,7 +30,7 @@ export type TalliesParams = {
 	 * step 3 — the amount is the requester's, the payer is answering rather than
 	 * deciding one.
 	 */
-	PayPartner: { tallyId: string; amount?: number; answers?: string }
+	PayPartner: { tallyId: string; units?: number; answers?: string }
 	CreateRequest: { tallyId: string }
 	RequestView: { requestId: string }
 	CloseTally: { tallyId: string }

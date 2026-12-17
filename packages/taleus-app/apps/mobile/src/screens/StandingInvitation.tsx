@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 import { Share, Text, View } from 'react-native'
 
-import { Action, Amount, Card, Explain, Failed, FormScroll, Input, Loading, OpenableRow, Options, Row } from '../components'
+import { Action, Amount, AmountInput, Card, Explain, Failed, FormScroll, Input, Loading, OpenableRow, Options, Row } from '../components'
 import { listAgreements, type Agreement } from '../data/invitations'
 import { readProfile, type Profile } from '../data/profile'
 import {
@@ -28,7 +28,8 @@ interface Page {
 }
 
 interface Draft {
-	limit: string
+	/** In the unit's smallest parts; undefined while what is typed is not an amount. */
+	limit: number | undefined
 	noticeDays: number
 	denom: string
 	agreementId: string
@@ -79,7 +80,7 @@ export function StandingInvitation({ navigation }: Props): React.JSX.Element {
 
 	const begin = () =>
 		setDraft({
-			limit: '0',
+			limit: 0,
 			noticeDays: 14,
 			denom: 'iso4217:USD',
 			agreementId: agreements.find(agreement => agreement.recommended)?.id ?? agreements[0]?.id,
@@ -92,7 +93,7 @@ export function StandingInvitation({ navigation }: Props): React.JSX.Element {
 	const publish = async (current: Draft) => {
 		await publishStanding({
 			unit: DOLLARS,
-			creditLimit: { units: Math.round(Number(current.limit || '0') * DOLLARS.divisor) },
+			creditLimit: { units: current.limit ?? 0 },
 			noticeDays: current.noticeDays,
 			agreementId: current.agreementId,
 			disclose: current.disclose,
@@ -253,11 +254,11 @@ function Publisher({
 	return (
 		<>
 			<Card title={t('screens.standing.terms')} icon="document-text-outline" help={{ concept: 'standing-terms' }}>
-				<Input
+				<AmountInput
+					unit={DOLLARS}
 					label={t('screens.standing.limit')}
-					value={draft.limit}
-					onChangeText={limit => set({ limit })}
-					keyboardType="numeric"
+					initialUnits={draft.limit}
+					onChangeUnits={limit => set({ limit })}
 				/>
 				<Input
 					label={t('screens.standing.notice')}
@@ -310,7 +311,7 @@ function Publisher({
 				<Action
 					label={t('screens.standing.publish-now')}
 					icon="checkmark"
-					onPress={draft.understood ? onPublish : undefined}
+					onPress={draft.understood && draft.limit !== undefined ? onPublish : undefined}
 				/>
 			</View>
 		</>

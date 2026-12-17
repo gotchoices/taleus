@@ -801,10 +801,11 @@ Found during the 2026-11-29 regeneration and phone tests, roughly in order.
     record) and the lift agent's `ExchangeRateQuote`. To be reconciled with the TallyNet work, which
     also owns `LiftJournal` and `ExchangeRateQuote`'s revisioned shape (two machines writing one
     quote apart would conflict).
-- [ ] **Exact amounts in every field.** Amount inputs parse typed text with `Number(text) * divisor`
-  (CreateInvitation, ReviewInvitation, ReviewOffer, PayPartner, CreateRequest); CloseTally hands
-  PayPartner `units / divisor`; ExchangeRates writes a rate with a decimal point. Wrong for a unit
-  that does not divide by ten, and against `design/specs/domain/amounts.md`.
+- [x] **Exact amounts in every field** (2026-12-17). An amount is typed as it is written: a whole
+  number and the fraction's numerator over its bar (`AmountInput`; `design/specs/domain/amounts.md`
+  § Typing an amount), integers only, a fraction at or past the divisor refused where typed. Every
+  amount field uses it; amounts pass between screens as whole units; a conversion's rate is drawn
+  as an amount. 6 h 07 min on a tally in hours is 367 minutes, where `6.07` made it 364.
 - [ ] **Confirm before a binding act.** Paying and accepting an offer sign in one tap;
   `navigation.md` § Route options asks for an in-screen confirmation.
 - [ ] **Finish recovery**: the first-run "I have a recovery key" path (above), and `Scan` reading

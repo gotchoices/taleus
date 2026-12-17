@@ -50,6 +50,19 @@ seconds) still renders correctly as one fraction.
 - **No rounding.** A figure that does not fit is a layout problem.
 - **No bare number.** Every figure carries its unit.
 
+## Typing an amount
+
+An amount is typed the way it is written: **a whole number and a fraction**, in two fields that sit
+as the figure does, the fraction small and stacked over its bar, with its denominator under it when
+the divisor is not a power of ten. Neither field takes a separator, so `.` and `,` cannot be misread,
+and the amount is `whole × divisor + fraction`: integers only, nothing rounded.
+
+- **The fraction field holds the numerator.** It takes at most the digits of `divisor − 1`, and a
+  value of `divisor` or more is refused where it is typed, never carried into the whole.
+- **A unit with no fraction** (divisor 1) gets the whole field only.
+- **An amount handed from one screen to another** (a balance to pay off, a request to answer) is
+  passed as whole units, never as a quotient.
+
 ## Writing the unit
 
 Every unit has a **code** (`USD`), always safe to show, and may have a **mark** (`$`). Which one a
