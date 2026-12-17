@@ -40,3 +40,19 @@ recovery tick awaiting a pull on a virtual timer while holding the lift's turn.
 Confirm first: a test with a store whose operations each cross a macrotask (or a deferred promise the
 test releases by hand) and a driver timer due while an `ingest` is mid-save, asserting `promise` and
 `release` each run once per tally.
+
+## Second arm — work that outlives `dispose()` (dry-run question 72)
+
+Same site, same cause: the node's own async continuations run with no gate. Found by
+`tallynet-dry-run-restart` (reference host, `reference-network.ts` `crash` NOTE), `repro: static`.
+`dispose()` clears the driver and recovery timers, but a recovery tick already awaiting `pullFacts` resumes
+when the reply lands: `onRecoveryTick` goes on to `ingest` the reply, `advance` (which can call the host's
+`resource` hold), push, and `scheduleRecoveryTick` — re-arming a timer on a node `dispose()` was meant to
+have silenced. Under `realClock` that is a clean shutdown that leaves a timer holding the process open; in a
+takeover (`tallynet-dry-run-takeover`) or an in-process restart it is a discarded instance writing into the
+store and hold its successor now owns.
+
+Expected: a disposed node is inert — whatever entry point or continuation the per-lift chain above wraps
+checks it first, so a late reply is dropped (traced or logged once) and nothing re-arms. A test: dispose
+while a recovery pull is in flight on the `VirtualClock`, let the reply land, assert no trace, no hold call
+and `pendingTimers` 0.

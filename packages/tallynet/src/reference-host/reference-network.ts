@@ -52,10 +52,13 @@ export interface ReferenceNetwork {
 	 * Kill `nodeId`'s device: its node's timers are cancelled and it drops off both wires; its durable
 	 * state stays for {@link restart}.
 	 * NOTE: `dispose` cancels timers, not a recovery pull already awaiting the wire — that reply still
-	 * lands in the dead node, which would ingest into the store and call the hold its successor shares.
+	 * lands in the dead node, which would ingest into the store, call the hold its successor shares and
+	 * re-arm its own recovery timer (node-side arm on `tallynet-settlement-node-serialization`).
 	 * Severing the reply instead (never resolving it) trips the clock's idle guard, since the recovery
 	 * callback that awaits it is async. So crash only while no recovery tick is in flight (before the
 	 * lift's code expires, or between ticks); a scenario's instance-events check catches a violation.
+	 * NOTE: the dead discovery node is only unregistered, not stopped — a route search it was running
+	 * still sends its queries to the end of its budget. Crash only between searches.
 	 */
 	crash(nodeId: string): void
 	/** Bring `nodeId`'s device back: a fresh host over its durable state, resumed before it rejoins the wires. */
@@ -64,7 +67,10 @@ export interface ReferenceNetwork {
 }
 
 const DEFAULT_LATENCY_MS = 10
-/** Spaces one incarnation's seed streams from the next, clear of every `seed * 1 000 + index * 4` stream. */
+/**
+ * Spaces one incarnation's seed streams from the next, clear of every `seed * 1 000 + index * 4` stream
+ * while `seed < 1 000` (the default is 1).
+ */
 const INCARNATION_SEED_SPACING = 1_000_000
 
 /** What wiring a member needs besides its own identity and state, fixed for the network's life. */
