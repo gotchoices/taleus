@@ -150,7 +150,11 @@ class Devices implements ReferenceNetwork {
 		readonly members: ReferenceMember[],
 		readonly latencyMs: number,
 	) {
-		;({ clock: this.clock, recorder: this.recorder, transport: this.transport, graph: this.graph, locks: this.locks } = wiring)
+		this.clock = wiring.clock
+		this.recorder = wiring.recorder
+		this.transport = wiring.transport
+		this.graph = wiring.graph
+		this.locks = wiring.locks
 	}
 
 	member(nodeId: string): ReferenceMember {

@@ -36,19 +36,22 @@ export function signedKinds(net: ReferenceNetwork, nodeId: string, code: string)
 
 /** Every member's phases never went back in § 2 order. */
 export function expectPhasesMonotone(net: ReferenceNetwork, watch: LiftWatch): void {
-	for (const { nodeId } of net.members) {
-		const ranks = watch.phases(nodeId).map((phase) => PHASE_ORDER.indexOf(phase))
-		expect(ranks).toEqual([...ranks].sort((a, b) => a - b))
-	}
+	for (const { nodeId } of net.members) expectPhaseOrder(watch.phases(nodeId))
+}
+
+/** `phases` never go back in § 2 order — one device's readings, or a person's across devices. */
+export function expectPhaseOrder(phases: readonly (LiftPhase | 'unseen')[]): void {
+	const ranks = phases.map((phase) => PHASE_ORDER.indexOf(phase))
+	expect(ranks).toEqual([...ranks].sort((a, b) => a - b))
 }
 
 /** The member's tallies as its screen shows them: each maps back to a tally the host holds (amounts by id). */
 export function expectDispositions(net: ReferenceNetwork, watch: LiftWatch, expected: (disposition: string) => boolean): void {
-	for (const { nodeId } of net.members) {
+	for (const { nodeId, person } of net.members) {
 		const tallies = watch.final(nodeId).tallies
 		expect(tallies.length).toBeGreaterThan(0)
 		for (const position of tallies) {
-			expect(net.graph.tallyForNonce(nodeId, watch.liftRef, position.tally)).toBeDefined()
+			expect(net.graph.tallyForNonce(person, watch.liftRef, position.tally)).toBeDefined()
 			expect(expected(position.disposition)).toBe(true)
 		}
 	}
@@ -94,7 +97,7 @@ export async function expectSeamsHold(net: ReferenceNetwork, lift: StartedLift, 
 		const releases = member.hold.releases.filter((entry) => entry.transactionCode === code)
 		expect(held.length).toBeGreaterThan(0)
 		for (const nonce of held) {
-			expect(net.graph.tallyForNonce(member.nodeId, liftRef, nonce)).toBeDefined()
+			expect(net.graph.tallyForNonce(member.person, liftRef, nonce)).toBeDefined()
 			expect(member.hold.releaseCount(code, self.key, nonce)).toBe(1)
 		}
 		expect(releases.map((entry) => entry.success)).toEqual(releases.map(() => success))
@@ -173,17 +176,21 @@ export async function advanceTo(net: ReferenceNetwork, time: number): Promise<vo
 	await net.clock.advance(time - net.clock.now())
 }
 
-export function tallyId(net: ReferenceNetwork, nodeId: string, liftRef: LiftRef, nonce: string): string {
-	return net.graph.tallyForNonce(nodeId, liftRef, nonce)?.id ?? `unknown nonce ${nonce}`
+/** The id of `person`'s tally that lift link `nonce` names. */
+export function tallyId(net: ReferenceNetwork, person: string, liftRef: LiftRef, nonce: string): string {
+	return net.graph.tallyForNonce(person, liftRef, nonce)?.id ?? `unknown nonce ${nonce}`
 }
 
-/** Every `tally-released` any node traced, in order, its tally named by id. */
+/**
+ * Every `tally-released` a current device traced, in order, its tally named by id. A device that handed
+ * over is no longer a member, so its own releases are not here.
+ */
 export function releaseLog(net: ReferenceNetwork, liftRef: LiftRef): Release[] {
-	return net.members.flatMap(({ nodeId }) =>
+	return net.members.flatMap(({ nodeId, person }) =>
 		traced(net, nodeId, liftRef.transactionCode, 'tally-released').map((event): Release => [
 			event.time,
 			nodeId,
-			tallyId(net, nodeId, liftRef, event.tally),
+			tallyId(net, person, liftRef, event.tally),
 			event.effect,
 			event.success,
 		]),
@@ -191,11 +198,11 @@ export function releaseLog(net: ReferenceNetwork, liftRef: LiftRef): Release[] {
 }
 
 export function conflictLog(net: ReferenceNetwork, liftRef: LiftRef): Conflict[] {
-	return net.members.flatMap(({ nodeId }) =>
+	return net.members.flatMap(({ nodeId, person }) =>
 		traced(net, nodeId, liftRef.transactionCode, 'tally-release-conflict').map((event): Conflict => [
 			event.time,
 			nodeId,
-			tallyId(net, nodeId, liftRef, event.tally),
+			tallyId(net, person, liftRef, event.tally),
 			event.stored,
 			event.current,
 		]),
@@ -203,22 +210,23 @@ export function conflictLog(net: ReferenceNetwork, liftRef: LiftRef): Conflict[]
 }
 
 /**
- * What each host's hold saw per tally it held in the lift: the `success` of every release, in order —
- * `[]` for a tally held and never released. Also checks no release came without an earlier hold.
+ * What each person's hold saw per tally it held in the lift: the `success` of every release, in order —
+ * `[]` for a tally held and never released. Also checks no release came without an earlier hold. Keyed
+ * by person: the hold is durable, so it spans every device that acted for them.
  */
 export function holdRecord(net: ReferenceNetwork, liftRef: LiftRef): Record<string, Record<string, boolean[]>> {
 	const code = liftRef.transactionCode
 	const record: Record<string, Record<string, boolean[]>> = {}
-	for (const { nodeId, hold } of net.members) {
+	for (const { person, hold } of net.members) {
 		hold.assertBalanced()
 		const byTally: Record<string, boolean[]> = {}
 		for (const entry of hold.holds.filter((held) => held.transactionCode === code)) {
-			for (const nonce of entry.nonces) byTally[tallyId(net, nodeId, liftRef, nonce)] = []
+			for (const nonce of entry.nonces) byTally[tallyId(net, person, liftRef, nonce)] = []
 		}
 		for (const entry of hold.releases.filter((released) => released.transactionCode === code)) {
-			for (const nonce of entry.nonces) (byTally[tallyId(net, nodeId, liftRef, nonce)] ??= []).push(entry.success)
+			for (const nonce of entry.nonces) (byTally[tallyId(net, person, liftRef, nonce)] ??= []).push(entry.success)
 		}
-		record[nodeId] = byTally
+		record[person] = byTally
 	}
 	return record
 }
