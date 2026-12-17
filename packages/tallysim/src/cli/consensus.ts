@@ -14,6 +14,8 @@
 
 import { closeSync, openSync, readFileSync, writeFileSync, writeSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
+import { format } from 'node:util'
+import type { Logger } from 'tallynet'
 import {
 	createConsensusCsvAccumulator,
 	consensusRecordToJsonLine,
@@ -69,12 +71,14 @@ export function parseArgs(argv: string[]): CliArgs {
 export interface ConsensusSinks {
 	record(chunk: string): void
 	csv?: (text: string) => void
+	/** Settlement nodes' log lines (failed pushes and pulls, …); omitted ⇒ only counted into the records. */
+	log?: Logger
 }
 
 /** Stream JSON-lines to `sinks.record` and (when given) build a CSV to `sinks.csv` on the same pass. */
 export async function runToOutputs(spec: SimSweepSpec, sinks: ConsensusSinks): Promise<void> {
 	const csv = sinks.csv !== undefined ? createConsensusCsvAccumulator() : undefined
-	for await (const record of runConsensusSweep(spec)) {
+	for await (const record of runConsensusSweep(spec, { log: sinks.log })) {
 		sinks.record(`${consensusRecordToJsonLine(record)}\n`)
 		csv?.add(record)
 	}
@@ -94,6 +98,9 @@ function fileSinks(args: CliArgs): { sinks: ConsensusSinks; close: () => void } 
 				: (chunk): void => {
 						process.stdout.write(chunk)
 					},
+		log: (message, ...args): void => {
+			process.stderr.write(`${format(message, ...args.map(oneLineError))}\n`)
+		},
 	}
 	if (args.csvPath !== undefined) {
 		const csvPath = args.csvPath
@@ -105,6 +112,14 @@ function fileSinks(args: CliArgs): { sinks: ConsensusSinks; close: () => void } 
 		}
 	}
 	return { sinks, close }
+}
+
+/**
+ * An `Error` log argument as its one-line `Name: message`. The settlement node formats errors with `%o`, which
+ * would print every simulated dropped link as a multi-line inspection with its stack.
+ */
+function oneLineError(arg: unknown): unknown {
+	return arg instanceof Error ? String(arg) : arg
 }
 
 async function main(): Promise<void> {

@@ -44,9 +44,9 @@
  * A lift settled by TallyNet's `SettlementNode` emits fact events, not record events, so {@link analyzeLift}
  * reads each as its legacy counterpart: `facts-pushed` as `record-pushed` (a message, and a start time),
  * `facts-pulled` as `record-pulled`, a `fact-signed` `promise` as a `P` `promise-signed` (a settlement promise
- * always holds credit — a refusing gate signs nothing), a `fact-signed` `vote.void` as a `voter-vote` `NC`, and
- * `tally-released` as `resources-released`; `recovery-tick` is shared. Legacy nodes emit none of these, so a
- * legacy lift's metrics are unchanged. `voidReasons` stays legacy-shaped: a settlement void with no legacy
+ * always holds credit — a refusing gate signs nothing), a `fact-signed` `refuse` as an `NP` one, a `fact-signed`
+ * `vote.void` as a `voter-vote` `NC`, and `tally-released` as `resources-released`; `recovery-tick` is shared.
+ * Legacy nodes emit none of these, so a legacy lift's metrics are unchanged. `voidReasons` stays legacy-shaped: a settlement void with no legacy
  * cause (a ladder `abandon`, a repairable-release expiry) gets no reason, so on this path the reasons need not
  * sum to `voidCount + pendingCount`. The path's own counts — tally verdicts, lifts whose route made the rule
  * set's values illegal, node log lines — are the run's {@link SettlementRunMetrics}.
@@ -392,6 +392,8 @@ export function analyzeLift(events: readonly TraceEvent[], result: LiftResult, b
 					if (firstCreditPromise === undefined || event.time < firstCreditPromise) {
 						firstCreditPromise = event.time
 					}
+				} else if (event.kind === 'refuse') {
+					signals.sawNoPromise = true
 				} else if (event.kind === 'vote.void') {
 					signals.sawNoCommit = true
 				}

@@ -1833,6 +1833,18 @@ loop ran); see the voter-model subsection for what those knobs mean. The timeout
 NaN** when no lift ran) — how often a lift ties credit up and never resolves. `queryCount` and the
 `StructuralMetrics` carry through from the runner unchanged.
 
+On the settlement path (§ *The sequential consensus sweep runner*) a lift emits fact events, not record events,
+and `analyzeLift` reads each as its legacy counterpart: `facts-pushed` as `record-pushed`, `facts-pulled` as
+`record-pulled`, a `fact-signed` `promise` as a credit-holding `promise-signed` and a `refuse` as an `NP` one, a
+`fact-signed` `vote.void` as a `voter-vote` `NC`, and `tally-released` as `resources-released` (`recovery-tick` is
+shared). Legacy nodes emit
+none of these, so legacy metrics are unchanged. The booking reaches `analyzeLift` only on `commit`, so the four
+Records totals keep their legacy meaning; a settlement void with no legacy cause (a ladder abandon, a
+repairable-release expiry) gets no `voidReason`, so there the reasons need not sum to `voidCount + pendingCount`.
+The path's own counts ride in an optional `settlement` block — `valuesIllegalForRouteCount`, `voidTallyTotal`,
+`splitTotal` and `heldTotal` (tally verdicts over **every** settled lift, from the host's `SettlementBooking`) and
+`logLineCount` — present only on a settlement run, so a legacy run's JSONL and CSV bytes do not change.
+
 ### Late-commit timing
 
 `sim/late-commit.ts` is a third pure measurement sibling (no network / clock / filesystem, testable from
@@ -1912,6 +1924,21 @@ guard.
   but the materialised-network guard is widened past `workload.*` to also accept `conditions.*` and `consensus.*`
   (both cloned one level deep per cell), because the consensus CSV x-axis is typically `consensus.refuserFraction`
   or `conditions.dropFraction`.
+- **The settlement path.** A scenario with `consensus.path: 'settlement'` (and a `consensus.ruleSet`) runs its
+  lifts through TallyNet's `SettlementNode` instead of the legacy voting consensus. Each run checks the spec
+  (`validateConsensusSpec`) before the capability gate, then builds one `buildSettlementSim` host
+  (`settlement-host.ts`) — its own discovery network and recording store, persistent across the run like the
+  legacy node set — and hands every query to `host.runLift(query, ruleSetChoiceOf(ruleSet), { ttlMs })`, which
+  sets the payee, picks the shortest plan whose participant count makes the rule set's values legal, and books the
+  outcome. A query whose found routes all make the values illegal runs no lift and counts into
+  `settlement.valuesIllegalForRouteCount`. At run end every entity's value hold must balance (`assertBalanced`; a
+  violation is a host or protocol bug, so it throws). The nodes' log lines are counted into the record and
+  forwarded to an optional `runConsensusSweep(spec, { log })` sink (the `consensus` CLI writes them to stderr, one
+  line each). Only this sweep drives the settlement path: the late-commit sweep, the trading run, the trace recorder
+  and the two exported legacy seams (`buildPersistentLiftContext`, `consensusConfigFor`) refuse a settlement
+  scenario by name (`assertLegacyConsensusPath`). The World and the MCP server never reach it — the World builds
+  its own legacy `consensus` block and the server reads only a scenario's `network` — and the viewer draws only
+  legacy consensus events, so a settlement trace would not animate there.
 
 The sweep-plumbing helpers live singly in `sim/sweep-clone.ts`, imported by both the discovery (`sim-runner.ts`)
 and consensus (`consensus-runner.ts`) runners: `applyVary` and `validateSweepSpec` are exported, with

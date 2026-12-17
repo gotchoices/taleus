@@ -49,6 +49,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { SeededRandom } from 'tallynet/testing'
 import {
+	assertLegacyConsensusPath,
 	buildSim,
 	buildTraceHeader,
 	cloneNetwork,
@@ -70,6 +71,7 @@ import {
 	type SimScenario,
 	type TraceLiftEntry,
 	type TraceQueryEntry,
+	validateConsensusSpec,
 } from '../index.js'
 
 export interface CliArgs {
@@ -171,6 +173,8 @@ export async function recordTrace(
 	versions: { tallysimVersion: string; tallynetVersion: string },
 	open: () => { out: LineSink; close: () => void },
 ): Promise<{ lines: number; bytes: number }> {
+	validateConsensusSpec(scenario.consensus)
+	assertLegacyConsensusPath(scenario.consensus, 'trace')
 	const runSeed = args.seed
 	const network = materializeNetwork(scenario.network, runSeed)
 	const conditions = scenario.conditions ?? {}

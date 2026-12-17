@@ -435,3 +435,34 @@ describe('analyzeLift + summarizeConsensusMetrics — end to end over hand trace
 		expect(metrics.messagesPerLift.max).toBe(1)
 	})
 })
+
+describe('analyzeLift — settlement-path fact events read as their legacy counterparts', () => {
+	const tx = 'TXS'
+	const base = { nodeId: 'E0', sessionCode: 'S1', transactionCode: tx }
+	const push = (time: number): TraceEvent => ({ ...base, type: 'facts-pushed', time, to: 'E1', factCount: 1, ok: true })
+	const signed = (time: number, kind: string): TraceEvent => ({ ...base, type: 'fact-signed', time, kind, keyClass: 'routine' })
+
+	it('counts pushes and pulls and spans settle time and credit held from the facts', () => {
+		const events: TraceEvent[] = [
+			signed(2, 'promise'),
+			push(4),
+			push(6),
+			{ ...base, type: 'facts-pulled', time: 8, from: 'E1', ok: false },
+			{ ...base, type: 'tally-released', time: 30, tally: 'T0', effect: 'moves', success: true },
+		]
+		const metrics = analyzeLift(events, lift(tx, 'commit'))
+		expect(metrics.messages).toBe(2)
+		expect(metrics.pullMessages).toBe(1)
+		expect(metrics.timeToSettleMs).toBe(28) // last event t=30 − first promise t=2
+		expect(metrics.creditHeldMs).toBe(28)
+	})
+
+	it.each<[string, string[], string | undefined]>([
+		['a refuse fact reads as a refused promise', ['promise', 'refuse'], 'refused-promise'],
+		['a vote.void fact reads as a no-commit vote', ['promise', 'vote.void'], 'voted-no-commit'],
+		['a void with no legacy cause (a ladder abandon) gets no reason', ['promise', 'abandon'], undefined],
+	])('%s', (_label, kinds, reason) => {
+		const events = kinds.map((kind, i) => signed(i, kind))
+		expect(analyzeLift(events, lift(tx, 'void')).voidReason).toBe(reason)
+	})
+})

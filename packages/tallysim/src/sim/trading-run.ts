@@ -138,7 +138,14 @@ import { buildGraphView } from '../graph-view.js'
 import type { Network } from '../model.js'
 import { Oracle } from '../oracle.js'
 import type { EntityProperties } from '../population/model.js'
-import { TRADING_SEED_OFFSET, type SimScenario, type TradingCallDueSpec, type TradingSpec } from '../scenario.js'
+import {
+	TRADING_SEED_OFFSET,
+	assertLegacyConsensusPath,
+	validateConsensusSpec,
+	type SimScenario,
+	type TradingCallDueSpec,
+	type TradingSpec,
+} from '../scenario.js'
 import { materializeProfiledNetwork } from '../workload.js'
 import { assertScenarioRunnable } from '../world/capability.js'
 import type { CompiledConsensusConditions } from './conditions.js'
@@ -197,6 +204,9 @@ export function runTradingRun(scenario: SimScenario, runSeed: number, trace?: Tr
 			throw new Error(`trading run: trading.callDue.periods must be a positive integer, got ${String(periods)}`)
 		}
 	}
+	// Eager, before the lazy generator: refuse a settlement scenario at the call, not at the first period.
+	validateConsensusSpec(scenario.consensus)
+	assertLegacyConsensusPath(scenario.consensus, 'trading run')
 	assertScenarioRunnable(resolveEntity(scenario.entity), scenario, [{ capability: 'consensus-commit', knob: 'trading' }])
 	return generatePeriods(scenario, trading, runSeed, trace)
 }

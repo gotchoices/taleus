@@ -52,7 +52,7 @@
 import { SeededRandom } from 'tallynet/testing'
 import { type Network } from '../model.js'
 import { cloneNetwork } from '../model.js'
-import { networkSourceLabels, type SimScenario, type SimSweepSpec } from '../scenario.js'
+import { assertLegacyConsensusPath, networkSourceLabels, validateConsensusSpec, type SimScenario, type SimSweepSpec } from '../scenario.js'
 import type { StructuralMetrics } from '../metrics.js'
 import { connectedComponents, meanDegree } from '../structure.js'
 import { cartesian, coordsOf } from '../sweep-vary.js'
@@ -207,6 +207,8 @@ export async function runLateCommitSweepToArray(spec: SimSweepSpec): Promise<Lat
 
 /** Run one resolved scenario at one run seed into a {@link LateCommitRunRecord}. */
 async function runOne(scenario: SimScenario, coords: Record<string, number>, runSeed: number): Promise<LateCommitRunRecord> {
+	validateConsensusSpec(scenario.consensus)
+	assertLegacyConsensusPath(scenario.consensus, 'late-commit sweep')
 	// Capability gate before any network is built (a dark-party / non-relayer run needs the real entity's
 	// `bad-actors`; a plain latency/drop/sleeping run runs on the fast entity). Inert on a runnable scenario.
 	assertScenarioRunnable(resolveEntity(scenario.entity), scenario)

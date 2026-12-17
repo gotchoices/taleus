@@ -47,6 +47,11 @@ const CONSENSUS_METRIC_COLUMNS: readonly string[] = [
 	'pendingTotal',
 	'pendingProtocolFailureTotal',
 	'pendingBothAbsentTotal',
+	'settlement.valuesIllegalForRouteCount',
+	'settlement.voidTallyTotal',
+	'settlement.splitTotal',
+	'settlement.heldTotal',
+	'settlement.logLineCount',
 ]
 
 /** One {@link ConsensusRunRecord} as a single JSON line (no trailing newline). */
