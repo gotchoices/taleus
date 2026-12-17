@@ -73,9 +73,20 @@ export class Pending<T> {
 	}
 }
 
+/**
+ * The slice of the DOM/Node `AbortSignal` {@link budgetedStep} uses. Structural, so a real
+ * `AbortController().signal` from any platform passes, while the platform-neutral build (and the
+ * emitted `.d.ts` a consumer type-checks) needs neither the DOM nor the Node lib.
+ */
+export interface AbortSignalLike {
+	readonly aborted: boolean
+	addEventListener(type: 'abort', listener: () => void, options?: { once?: boolean }): void
+	removeEventListener(type: 'abort', listener: () => void): void
+}
+
 export interface BudgetedStepOptions {
 	/** Abort the step early (resolves it). Already-aborted on entry resolves immediately. */
-	signal?: AbortSignal
+	signal?: AbortSignalLike
 }
 
 /**

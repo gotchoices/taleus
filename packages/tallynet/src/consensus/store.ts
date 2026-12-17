@@ -23,6 +23,8 @@ import type { Signature, TrxRecord } from './types.js'
 /**
  * The durable store a consensus participant reads and writes, keyed by `transactionCode`. A host backs
  * it with its real persistence; {@link MemoryTrxStore} is the reference in-memory implementation.
+ *
+ * @deprecated Legacy voter-majority settlement path, kept until `taleus-core` migrates; use `SettlementNode` (`src/settlement/`) — see docs/integration.md § 7.
  */
 export interface TrxStore<TTerms, TPayload> {
 	/** Our current merged record for `transactionCode`, or undefined if none seen yet. */
@@ -87,7 +89,11 @@ export interface TrxStore<TTerms, TPayload> {
 	setContradiction(transactionCode: string): Promise<void>
 }
 
-/** Per-node construction options for {@link MemoryTrxStore}. */
+/**
+ * Per-node construction options for {@link MemoryTrxStore}.
+ *
+ * @deprecated Legacy voter-majority settlement path, kept until `taleus-core` migrates; use `SettlementNode` (`src/settlement/`) — see docs/integration.md § 7.
+ */
 export interface MemoryTrxStoreOptions {
 	/**
 	 * Cap on distinct equivocation-proof faces this store retains **per signer** per transaction. Default
@@ -102,6 +108,8 @@ export interface MemoryTrxStoreOptions {
  * participant hands it by reference; the participant's contract is that those objects are already
  * serialisable (plain, no live promise), and `store.test.ts` proves a record survives JSON and
  * DAG-CBOR encoding.
+ *
+ * @deprecated Legacy voter-majority settlement path, kept until `taleus-core` migrates; use `SettlementNode` (`src/settlement/`) — see docs/integration.md § 7.
  */
 export class MemoryTrxStore<TTerms, TPayload> implements TrxStore<TTerms, TPayload> {
 	private readonly records = new Map<string, TrxRecord<TTerms, TPayload>>()
@@ -198,6 +206,8 @@ export class MemoryTrxStore<TTerms, TPayload> implements TrxStore<TTerms, TPaylo
  * verifiably produce at most two faces per phase (`P`/`NP`, then `C`/`NC`) — four across both phases — and
  * only verified faces are ever stored, so an honest party never approaches this cap; it exists to bound a
  * hostile peer's attempts to grow this side state.
+ *
+ * @deprecated Legacy voter-majority settlement path, kept until `taleus-core` migrates; use `SettlementNode` (`src/settlement/`) — see docs/integration.md § 7.
  */
 export const MAX_PROOF_FACES_PER_SIGNER = 4
 

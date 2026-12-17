@@ -22,7 +22,11 @@ import type { TrxParticipantResource } from './resource.js'
 import type { TrxStore } from './store.js'
 import type { Signature, TrxRecord } from './types.js'
 
-/** Everything a {@link ConsensusNode} is constructed with. Passed straight through to the state machine. */
+/**
+ * Everything a {@link ConsensusNode} is constructed with. Passed straight through to the state machine.
+ *
+ * @deprecated Legacy voter-majority settlement path, kept until `taleus-core` migrates; use `SettlementNode` (`src/settlement/`) — see docs/integration.md § 7.
+ */
 export interface ConsensusNodeDeps<TTerms, TPayload> {
 	/** Our own party: the base64url key that identifies our member in `topology.members`. */
 	self: Address
@@ -76,6 +80,11 @@ export interface ConsensusNodeDeps<TTerms, TPayload> {
 	maxTtlMs?: number
 }
 
+/**
+ * The per-node consensus bundle a host wires: one {@link TrxParticipant} behind a narrow delegate surface.
+ *
+ * @deprecated Legacy voter-majority settlement path, kept until `taleus-core` migrates; use `SettlementNode` (`src/settlement/`) — see docs/integration.md § 7.
+ */
 export class ConsensusNode<TTerms, TPayload> {
 	/** Our member key, stamped onto every trace event (`self.key`). */
 	readonly nodeId: string
@@ -106,7 +115,11 @@ export class ConsensusNode<TTerms, TPayload> {
 		})
 	}
 
-	/** Originator role: seed the transaction with our own freshly-built record (our first update). */
+	/**
+	 * Originator role: seed the transaction with our own freshly-built record (our first update).
+	 *
+	 * @deprecated Legacy voter-majority settlement path, kept until `taleus-core` migrates; use `SettlementNode` (`src/settlement/`) — see docs/integration.md § 7.
+	 */
 	start(record: TrxRecord<TTerms, TPayload>): Promise<TrxRecord<TTerms, TPayload>> {
 		return this.participant.update(record)
 	}
@@ -149,7 +162,11 @@ export class ConsensusNode<TTerms, TPayload> {
 		return this.participant.update(record, from)
 	}
 
-	/** Read the settled outcome of a transaction (commit / void / pending) from our store. */
+	/**
+	 * Read the settled outcome of a transaction (commit / void / pending) from our store.
+	 *
+	 * @deprecated Legacy voter-majority settlement path, kept until `taleus-core` migrates; use `SettlementNode` (`src/settlement/`) — see docs/integration.md § 7.
+	 */
 	outcome(transactionCode: string): Promise<'commit' | 'void' | 'pending'> {
 		return this.participant.outcome(transactionCode)
 	}

@@ -14,7 +14,6 @@
 import {
 	cidOf,
 	localLiftL0RuleSet,
-	MemoryParticipantStore,
 	nobleHasher,
 	type FindAddressFunc,
 	type FindResult,
@@ -22,7 +21,7 @@ import {
 	type ParticipantOptions,
 	type QueryPeerFunc,
 } from 'tallynet'
-import { InMemoryNetwork, SeededRandom, VirtualClock } from 'tallynet/testing'
+import { InMemoryNetwork, MemoryParticipantStore, SeededRandom, VirtualClock } from 'tallynet/testing'
 import { LiftAgent, LiftJournalOriginatorState, makeNegotiateCallbacks, type LiftQuery } from './index.js'
 import { TallynetDiscoveryAdapter } from './discovery-adapter.js'
 import { decodeLiftTerms, encodeLiftTerms, type WireLiftTerms, type WireTerms } from './lift-wire-terms.js'

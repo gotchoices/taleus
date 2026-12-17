@@ -64,7 +64,11 @@ import type { Signature, SignatureRejectReason, SignatureType, TrxRecord, TrxTop
 /** A plain logger — `(message, ...args) => void`, matching `taleus-core`'s `lift/commit.ts`. */
 export type Logger = (message: string, ...args: unknown[]) => void
 
-/** Send the (merged) record to member `to` over the host's transport. */
+/**
+ * Send the (merged) record to member `to` over the host's transport.
+ *
+ * @deprecated Legacy voter-majority settlement path, kept until `taleus-core` migrates; use `SettlementNode` (`src/settlement/`) — see docs/integration.md § 7.
+ */
 export type UpdatePeerFunc<TTerms, TPayload> = (record: TrxRecord<TTerms, TPayload>, to: Address) => Promise<void>
 
 /**
@@ -72,6 +76,8 @@ export type UpdatePeerFunc<TTerms, TPayload> = (record: TrxRecord<TTerms, TPaylo
  * copy or `undefined` if it holds none. The responder end is {@link TrxParticipant.serveRecord} (safe to
  * serve anyone — the record is self-authenticating); the requester end is {@link TrxParticipant.fetchOutcome}.
  * See docs/design.md § Record availability.
+ *
+ * @deprecated Legacy voter-majority settlement path, kept until `taleus-core` migrates; use `SettlementNode` (`src/settlement/`) — see docs/integration.md § 7.
  */
 export type FetchRecordFunc<TTerms, TPayload> = (transactionCode: string, from: Address) => Promise<TrxRecord<TTerms, TPayload> | undefined>
 
@@ -82,7 +88,11 @@ const defaultSessionCodeValidators: SessionCodeValidators = {
 	expiresAt: (code) => expiresAt(code),
 }
 
-/** Everything the participant is constructed with. Ports default where sensible; the rest is host-supplied. */
+/**
+ * Everything the participant is constructed with. Ports default where sensible; the rest is host-supplied.
+ *
+ * @deprecated Legacy voter-majority settlement path, kept until `taleus-core` migrates; use `SettlementNode` (`src/settlement/`) — see docs/integration.md § 7.
+ */
 export interface TrxParticipantConfig<TTerms, TPayload> {
 	/** Our own party: the base64url key that identifies our member in `topology.members`. */
 	self: Address
@@ -140,7 +150,11 @@ export interface TrxParticipantConfig<TTerms, TPayload> {
 	maxTtlMs?: number
 }
 
-/** What {@link TrxParticipant.proceed} needs to start a discovered lift. */
+/**
+ * What {@link TrxParticipant.proceed} needs to start a discovered lift.
+ *
+ * @deprecated Legacy voter-majority settlement path, kept until `taleus-core` migrates; use `SettlementNode` (`src/settlement/`) — see docs/integration.md § 7.
+ */
 export interface ProceedArgs<TTerms, TPayload> {
 	/** The ONE chosen plan. The caller picks it — `discover` returns plans best-first, so this is usually `plans[0]`. */
 	plan: Plan<TTerms, TPayload>
@@ -173,6 +187,11 @@ type RecordState = 'ourPromiseNeeded' | 'promising' | 'ourCommitNeeded' | 'propa
 /** The shared signature of every new-record validation rule, so one {@link RuleEngine} types them all. */
 type TrxRuleTest<TTerms, TPayload> = (record: TrxRecord<TTerms, TPayload>) => Promise<RuleResponse>
 
+/**
+ * The per-node consensus state machine (see the file header).
+ *
+ * @deprecated Legacy voter-majority settlement path, kept until `taleus-core` migrates; use `SettlementNode` (`src/settlement/`) — see docs/integration.md § 7.
+ */
 export class TrxParticipant<TTerms, TPayload> {
 	private readonly self: Address
 	private readonly signer: Signer
@@ -267,6 +286,8 @@ export class TrxParticipant<TTerms, TPayload> {
 	 * `rejected`) are role-independent — they are global properties of the record (any `NP`, or a side
 	 * that settles under the record's method) — so a relay, or the simulator polling every node, reads the
 	 * same commit/void a member does.
+	 *
+	 * @deprecated Legacy voter-majority settlement path, kept until `taleus-core` migrates; use `SettlementNode` (`src/settlement/`) — see docs/integration.md § 7.
 	 */
 	async outcome(transactionCode: string): Promise<'commit' | 'void' | 'pending'> {
 		const record = await this.store.getRecord(transactionCode)
@@ -315,6 +336,8 @@ export class TrxParticipant<TTerms, TPayload> {
 	 * read once from our own stored record; topology is immutable, so it is stable across the merges the pull
 	 * triggers. Each reply is merged with the peer as `fromAddress`, which primes the push skip-test so we do
 	 * not echo it straight back.
+	 *
+	 * @deprecated Legacy voter-majority settlement path, kept until `taleus-core` migrates; use `SettlementNode` (`src/settlement/`) — see docs/integration.md § 7.
 	 */
 	async fetchOutcome(transactionCode: string): Promise<'commit' | 'void' | 'pending'> {
 		const record = await this.store.getRecord(transactionCode)
@@ -389,6 +412,8 @@ export class TrxParticipant<TTerms, TPayload> {
 	 * {@link update} — which classifies `ourPromiseNeeded`, signs our own **P** and pushes to reachable
 	 * peers. The record then diffuses until the lift settles everywhere. The caller picks the plan
 	 * (`discover` returns them best-first); `proceed` never ranks, and mints nothing but the code.
+	 *
+	 * @deprecated Legacy voter-majority settlement path, kept until `taleus-core` migrates; use `SettlementNode` (`src/settlement/`) — see docs/integration.md § 7.
 	 */
 	async proceed(args: ProceedArgs<TTerms, TPayload>): Promise<TrxRecord<TTerms, TPayload>> {
 		// Clamp to this node's own maxTtlMs: a code minted beyond it is rejected by our OWN new-record

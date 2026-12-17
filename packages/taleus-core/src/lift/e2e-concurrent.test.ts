@@ -51,14 +51,13 @@
 
 import {
 	MemberTypes,
-	MemoryParticipantStore,
 	nobleHasher,
 	type FindAddressFunc,
 	type FindResult,
 	type MemberType,
 	type TrxParticipantResource,
 } from 'tallynet'
-import { InMemoryNetwork, SeededRandom, VirtualClock, type NetworkGraph } from 'tallynet/testing'
+import { InMemoryNetwork, MemoryParticipantStore, SeededRandom, VirtualClock, type NetworkGraph } from 'tallynet/testing'
 
 import { LiftAgent, LiftJournalOriginatorState } from './agent.js'
 import { LiftCommit, type CommitOutcome, type LiftRecord, type OwnedEdge } from './commit.js'

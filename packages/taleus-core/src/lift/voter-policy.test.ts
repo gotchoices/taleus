@@ -16,7 +16,6 @@ import {
 	defaultScorePlan,
 	generate,
 	MemberTypes,
-	MemoryParticipantStore,
 	nobleHasher,
 	payeeDecidesRuleSet,
 	type DependentMember,
@@ -32,7 +31,7 @@ import {
 	type UniQuery,
 	type Verifier,
 } from 'tallynet'
-import { InMemoryNetwork, SeededRandom, VirtualClock, type NetworkGraph } from 'tallynet/testing'
+import { InMemoryNetwork, MemoryParticipantStore, SeededRandom, VirtualClock, type NetworkGraph } from 'tallynet/testing'
 
 import { generateKeyPair, sign, verify } from '../crypto/index.js'
 import { LiftRuleSetPolicy } from './contract-policy.js'

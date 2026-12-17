@@ -8461,6 +8461,7 @@ __metadata:
     "@types/jest": "npm:30.0.0"
     "@types/node": "npm:26.1.1"
     cross-env: "npm:7.0.3"
+    esbuild: "npm:~0.28.0"
     eslint: "npm:10.7.0"
     globals: "npm:17.7.0"
     jest: "npm:30.4.2"

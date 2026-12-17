@@ -8,9 +8,9 @@
 export * from './types.js'
 export * from './commitments.js'
 export * from './digest.js'
-export * from './chit-digest-fixtures.js'
 export * from './signature.js'
-export * from './store.js'
+// The in-memory `MemoryTrxStore` and the chit-digest golden fixtures ship from `tallynet/testing` (see `../index.ts`).
+export { MAX_PROOF_FACES_PER_SIGNER, type TrxStore } from './store.js'
 export * from './resource.js'
 export * from './participant.js'
 export * from './engine.js'

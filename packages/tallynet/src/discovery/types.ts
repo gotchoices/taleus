@@ -180,6 +180,8 @@ export function consensusMethodError(method: ConsensusMethod | undefined): strin
  * `count*2 > totalWeight` — byte-identical to a plain strict majority. THE single settlement-math
  * implementation: tallynet's {@link getRecordState} and Taleus's voter-settlement path both call it,
  * so the tie rule can never drift between the two.
+ *
+ * @deprecated Legacy voter-majority settlement path, kept until `taleus-core` migrates; use `SettlementNode` (`src/settlement/`) — see docs/integration.md § 7.
  */
 export function settlesUnder(method: ConsensusMethod, count: number, totalWeight: number): boolean {
 	return count * 2 > totalWeight && count * method.thresholdDen >= method.thresholdNum * totalWeight

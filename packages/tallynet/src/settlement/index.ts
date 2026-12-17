@@ -9,8 +9,8 @@
 
 export { type Driver, type DriverTimer, type DriverView, type SignRequest } from './driver.js'
 export { MapDriverRegistry, type DriverRegistry } from './registry.js'
+// The in-memory `MemorySettlementStore` ships from `tallynet/testing` (see `../index.ts`).
 export {
-	MemorySettlementStore,
 	mergeProofFacts,
 	sameProofFactSets,
 	type ReleaseEffect,
@@ -18,10 +18,12 @@ export {
 } from './store.js'
 export {
 	SettlementNode,
+	type AbortResult,
 	type FactDelivery,
 	type FactSigner,
 	type FetchFactsFunc,
 	type SettlementNodeConfig,
+	type StartArgs,
 	type UpdateFactsFunc,
 } from './node.js'
 export { hasBare, hasTally, payeeDecidesDriver, type PayeeDecidesOptions, type PayeeVote } from './drivers/payee-decides.js'

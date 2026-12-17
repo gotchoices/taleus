@@ -34,7 +34,6 @@ import {
 	generate,
 	makeNonce,
 	MemberTypes,
-	MemoryParticipantStore,
 	nobleHasher,
 	type FindAddressFunc,
 	type FindResult,
@@ -42,7 +41,7 @@ import {
 	type Signer,
 	type TrxParticipantResource,
 } from 'tallynet'
-import { InMemoryNetwork, SeededRandom, VirtualClock, type LiftMemberSpec, type NetworkGraph } from 'tallynet/testing'
+import { InMemoryNetwork, MemoryParticipantStore, SeededRandom, VirtualClock, type LiftMemberSpec, type NetworkGraph } from 'tallynet/testing'
 
 import { generateKeyPair, sign } from '../crypto/index.js'
 import { LiftAgent, LiftJournalOriginatorState } from './agent.js'

@@ -785,5 +785,5 @@ reason a chit-row CHECK is a faithful *transcription* of this list rather than a
 binds `slotField` as an integer (sentinel `-1`) and everything else as text, and the bytes match. The signer
 is NOT in the preimage (as in `recordDigest`): `verify()` uses the signer's key, and the model checks the
 signing key against the claimed signer separately (the authentic read-out, the next ticket). The golden
-vectors a consumer's DB-parity test rebuilds live in `src/consensus/chit-digest-fixtures.ts`; the transcription
-the consumer must copy is `docs/integration.md` § Chit proof encoding.
+vectors a consumer's DB-parity test rebuilds live in `src/consensus/chit-digest-fixtures.ts`, exported from
+`tallynet/testing`; the transcription the consumer must copy is `docs/integration.md` § Chit proof encoding.

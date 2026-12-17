@@ -41,6 +41,23 @@ these ports over Sereus strands and the Quereus schema) → `taleus-model` (the 
 model) → each `taleus-app` target. This guide is written for whoever maintains the engine's lift API
 and the model; the app surfaces described in § 6 reach the screen through those two layers.
 
+### What to import
+
+TallyNet ships three entries (the `exports` map in its `package.json`):
+
+- **`tallynet`** — the production surface a host runs: the ports and their types, `SettlementNode` and
+  its drivers, registry and resolver, the rule-set layer, the status API (§ 6), the digests, the crypto
+  ports, `realClock`, and the discovery engine.
+- **`tallynet/ruleset`** — the rule-set layer alone (also re-exported by the root).
+- **`tallynet/testing`** — everything in-memory, virtual, seeded or golden: `VirtualClock`,
+  `SeededRandom`, `InMemoryNetwork` and its graph helpers, the in-memory reference stores
+  (`MemorySettlementStore`, `MemoryParticipantStore`, `MemoryTrxStore`) and the chit-digest golden
+  fixtures (§ 5). None of it belongs in a production host — the stores are not durable (§ 3).
+
+The legacy voter-majority consensus engine — `TrxParticipant`, `ConsensusNode`, `TrxStore` and
+`settlesUnder` — stays on the root, marked `@deprecated`, until `taleus-core` migrates off it; the engine
+builds on `SettlementNode` (§ 7). `InMemoryNetwork` drives discovery and that legacy engine only (§ 8).
+
 ## § 2 The lift lifecycle
 
 One lift, start to finish, with the `LiftPhase` the status API (§ 6) reports at each stage:
@@ -144,7 +161,7 @@ package root) and supplies the ports in `SettlementNodeConfig`. Mandatory first:
 | `nodeId: string` | this node's own stable instrumentation id for traces and logs — **not** its per-lift member key (that varies per lift via `selfIn`). A relay-only node with no member key still has a trace id. |
 | `signer: FactSigner` | **async**; signs the correct preimage for a fact under a key class and returns the `ProofFact` — or `undefined` when we hold no such key (e.g. an uncustodied high key). **Never throws**; the node then drops the step cleanly and holds no value. A host custodying many per-lift keys selects **which** member key to sign with from `fact.signer` (the per-lift identity `selfIn` resolved, which the driver set on the fact) together with the `keyClass` — there is no separate signer argument. Key custody (hardware signer, keychain, person-held high key) all sit behind this one seam. |
 | `verifier: Verifier` | sync or async (every call site awaits it); returns a boolean — a malformed key/signature is a **failed check, never a throw**. |
-| `store: SettlementStore` | **async** durable persistence: lift core, fact set, per-peer deliveries, per-tally release decisions. `listLifts()` enumerates every stored lift's `transactionCode` (open or settled) so the host can resume them at start-up — see the start-up duty below. The node does **not** catch store errors — a throwing store propagates out of `ingest`/`advance`, so reliability (or retry) is the host's. `MemorySettlementStore` is the in-memory reference. |
+| `store: SettlementStore` | **async** durable persistence: lift core, fact set, per-peer deliveries, per-tally release decisions. `listLifts()` enumerates every stored lift's `transactionCode` (open or settled) so the host can resume them at start-up — see the start-up duty below. The node does **not** catch store errors — a throwing store propagates out of `ingest`/`advance`, so reliability (or retry) is the host's. `MemorySettlementStore` (from `tallynet/testing`) is the in-memory reference for tests and simulation — not a production store: it is not durable, so after a restart `resume()` has nothing to resume. |
 | `updateFacts: UpdateFactsFunc` | **async** transport push: send a `FactDelivery` to a member. May reject — a failed push is logged and traced (`facts-pushed`, `ok: false`), **not retried in-band**; the recovery loop's forced re-push is the retry. |
 | `clock: Clock` | all time and timers: `now()`, `setTimer`, `clearTimer`. Inject `realClock` in production, `VirtualClock` (§ 8) in tests. TallyNet never reads `Date.now` or `setTimeout` itself (§ 9). |
 | `registry: DriverRegistry` | the CID→`Driver` map (`MapDriverRegistry`); a missing driver is the **clean refusal**: the node still verifies, merges and relays that lift's facts but signs nothing and holds no value (trace `driver-missing`). |
@@ -343,7 +360,8 @@ against the claimed signer separately (see the read-outs below).
 
 - Mirror `digest-parity.test.ts`: register the crypto plugin on a real `Database`, then for each fixture
   rebuild the digest through SQL and assert equality.
-- Import the frozen golden vectors from this package — `import { chitDigestFixtures } from 'tallynet'`
+- Import the frozen golden vectors from this package —
+  `import { chitDigestFixtures, consensusFaceFixtures } from 'tallynet/testing'`
   (`src/consensus/chit-digest-fixtures.ts`) — and for each fixture rebuild `expectedDigest` by calling the
   database `digest(...)` over the **same field list above**: `slotField` bound as an INTEGER (sentinel `-1`),
   every other field as TEXT, and `valuesRoot` recomputed with the same `set_commit` cast-to-text convention
@@ -609,8 +627,12 @@ in-memory harness primitives:
   millisecond with it.
 - `SeededRandom` (`src/testing/random.ts`) — a seeded `RandomSource`, so a failing run replays.
 - `InMemoryNetwork` + `randomGraph` and friends (`src/testing/network.ts`) — a wired graph of
-  **discovery + consensus** nodes with per-link latency and fault injection, used by `tallysim` and
-  the viewer.
+  **discovery + legacy consensus** nodes with per-link latency and fault injection, used by `tallysim`
+  and the viewer.
+- `MemorySettlementStore`, `MemoryParticipantStore`, `MemoryTrxStore` — the in-memory reference
+  `SettlementStore`, discovery `ParticipantStore` and legacy `TrxStore`. None is durable (§ 3).
+- `chitDigestFixtures`, `consensusFaceFixtures`, `arcReversedFixture` — the frozen golden digest vectors
+  the § 5 DB-parity test rebuilds.
 
 **Worked examples for the settlement layer** are the e2e suites in
 `src/settlement/settlement.e2e.test.ts` (ticket 13.8621 + 13.866): real ed25519 keys and signatures,
@@ -621,15 +643,17 @@ interleave. They cover the happy-path commit, the void path, the deadline void, 
 and one end-to-end settlement per production driver (payee-decides / escalation-ladder /
 repairable-release, each with non-default `ruleSetValues`). To stand up a simulated lift an app layer
 can run against, copy that harness pattern: build a `LiftRef` with `mintRecord`-shaped topology, one
-`SettlementNode` per member with `MemorySettlementStore`, a peers-map `updateFacts` that delivers
+`SettlementNode` per member with a `MemorySettlementStore`, a peers-map `updateFacts` that delivers
 through `clock.setTimer` (the `makeUpdatePeer` shape in `src/testing/network.ts`), and read state back
 through `node.liftContext` + the § 6 status functions.
 
-> NOTE: `InMemoryNetwork` wires discovery + consensus only — it has **no** `SettlementNode` plumbing —
-> and `src/testing/` does not export a ready-made settleable `LiftContext` or settlement-network
-> builder; the e2e file builds its own fixtures locally. Until a shared harness is extracted (backlog
-> `debt-extract-settlement-test-harness`), the e2e file is the reference to copy, not an importable
-> kit.
+> NOTE: `InMemoryNetwork` wires discovery + the legacy consensus engine only — it has **no**
+> `SettlementNode` plumbing — and `tallynet/testing` exports no ready-made settleable `LiftContext` or
+> settlement-network builder. The settlement suites share one harness, `src/settlement/test-harness.ts`
+> (a keyring of fake ed25519 identities, a fact signer, the `liftRefFor` lift-core builder and
+> `buildNet`, a small network of settlement nodes on one `VirtualClock`), but it is **not shipped**: it
+> depends on the dev-only `@noble/curves`, and its `test-*.ts` name keeps it out of `dist/`. Copy from it
+> or from the e2e file; it is not an importable kit.
 
 ## § 9 Platform notes
 
@@ -649,3 +673,17 @@ enforced, not aspirational:
   `canonicalEncode` (`src/digest.ts`): no `undefined` (omit the field instead), no `Date`, no
   functions; amounts ride as strings; `bigint` is fine. A host-side shape that violates this throws at
   encode time, not silently.
+- **Checked at build.** `yarn build` ends with `check:dist` (`scripts/dist-check/`): a stand-in consumer
+  imports every host-facing name by package name and type-checks it against the emitted `.d.ts` with no
+  DOM or Node lib and `skipLibCheck: false`; Node then loads the three entries; and esbuild bundles them
+  for the browser (no Node built-in may be reached) and for a neutral target (only the edge below).
+- **One upstream Node import: multiformats' `sha2.js`.** `@optimystic/quereus-plugin-crypto` →
+  `uint8arrays` → `multiformats/dist/src/basics.js` loads `hashes/sha2.js`, which imports `node:crypto`
+  unless the bundler resolves multiformats' `browser` condition (→ `sha2-browser.js`). Node and browser
+  bundlers resolve it fine. A bundler resolving neither — e.g. React Native's Metro on iOS/Android, which
+  uses the `react-native`/`import` conditions — picks the Node file; that host aliases
+  `multiformats/hashes/sha2` (and `multiformats/dist/src/hashes/sha2.js`) to `sha2-browser.js`, or adds
+  `browser` to its condition names. The import is reached only at load time: TallyNet never calls
+  multiformats' `sha256` (TallyNet and the crypto plugin hash with `@noble/hashes`; `uint8arrays` reads
+  only the bases from `basics.js`), so the alias changes no bytes. NOTE (tripwire): verify on the first
+  React Native / NativeScript target.

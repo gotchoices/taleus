@@ -1,0 +1,16 @@
+{
+	// The "complete .d.ts" proof (see consumer.ts): no DOM or Node lib, and the emitted declarations are
+	// checked rather than skipped, so an unresolved ambient name or a missing export fails here.
+	"compilerOptions": {
+		"target": "ES2022",
+		"lib": ["ES2022"],
+		"types": [],
+		"module": "NodeNext",
+		"moduleResolution": "NodeNext",
+		"strict": true,
+		"noUnusedLocals": true,
+		"noEmit": true,
+		"skipLibCheck": false
+	},
+	"files": ["consumer.ts"]
+}

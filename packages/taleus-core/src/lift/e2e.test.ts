@@ -27,8 +27,8 @@
  * this file's `describe`/`it`.
  */
 
-import { makeNonce, MemberTypes, MemoryParticipantStore, nobleHasher, type FindAddressFunc, type FindResult } from 'tallynet'
-import { InMemoryNetwork, SeededRandom, VirtualClock, type NetworkGraph } from 'tallynet/testing'
+import { makeNonce, MemberTypes, nobleHasher, type FindAddressFunc, type FindResult } from 'tallynet'
+import { InMemoryNetwork, MemoryParticipantStore, SeededRandom, VirtualClock, type NetworkGraph } from 'tallynet/testing'
 
 import { LiftCommit, LiftParticipant, pledgeEdge, type LiftRecord, type OwnedEdge } from './commit.js'
 import { TallynetConsensusAdapter, type TrxPayload } from './consensus-adapter.js'

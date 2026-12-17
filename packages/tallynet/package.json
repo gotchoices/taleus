@@ -27,7 +27,8 @@
 		"node": ">=18"
 	},
 	"scripts": {
-		"build": "tsc -p tsconfig.build.json",
+		"build": "tsc -p tsconfig.build.json && yarn check:dist",
+		"check:dist": "tsc -p scripts/dist-check/tsconfig.json && tsx scripts/dist-check/smoke.ts",
 		"test": "cross-env NODE_OPTIONS=--experimental-vm-modules jest",
 		"lint": "eslint ./src",
 		"catalog:index": "tsx scripts/generate-catalog-index.ts"
@@ -45,6 +46,7 @@
 		"@types/jest": "30.0.0",
 		"@types/node": "26.1.1",
 		"cross-env": "7.0.3",
+		"esbuild": "~0.28.0",
 		"eslint": "10.7.0",
 		"globals": "17.7.0",
 		"jest": "30.4.2",
