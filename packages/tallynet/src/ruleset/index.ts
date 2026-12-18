@@ -50,6 +50,7 @@ export {
 	chitVerdict,
 	proofFactPreimage,
 	proofFactSelfAuthentic,
+	type KeyResolver,
 	type LiftRef,
 	type ProofFact,
 	type ChitProof,

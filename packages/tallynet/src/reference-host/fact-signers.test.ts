@@ -1,4 +1,4 @@
-import { DEFAULT_CONSENSUS_METHOD, chitProofAuthentic, proofFactSelfAuthentic, type KeyClass, type LiftRef, type Logger } from 'tallynet'
+import { DEFAULT_CONSENSUS_METHOD, chitProofAuthentic, proofFactSelfAuthentic, type KeyClass, type KeyResolver, type LiftRef, type Logger } from 'tallynet'
 import { SeededRandom } from 'tallynet/testing'
 import { nodeFactSigner, personFactSigner } from './fact-signers.js'
 import { LiftKeyVault } from './key-vault.js'
@@ -6,8 +6,8 @@ import { PersonKeyring } from './person-keyring.js'
 import { ed25519Verifier } from './verifier.js'
 
 // Pins the chit-proof encoding (guide § 5) the signers must produce: a routine fact omits `signerKey`
-// and checks against the member's topology key; a high fact carries its high key and self-authenticates.
-// The node's signer never signs high.
+// and checks against the member's topology key; a high fact carries its high key, which the person's
+// tally partner finds in the person's key set. The node's signer never signs high.
 
 const noLog: Logger = () => undefined
 const keyring = new PersonKeyring(new SeededRandom(8))
@@ -24,7 +24,10 @@ const liftRef: LiftRef = {
 	linksRoot: '',
 }
 const releaseFact = (key: KeyClass) => ({ kind: 'release', signer: member.routine, key, tally: 'nonce-1' })
-const resolveKey = (signer: string, keyClass: KeyClass) => (keyClass === 'high' ? vault.highKeyOf(signer) : signer)
+// As a tally partner resolves: a routine key is the topology key; a high one is the claimed key iff it is
+// in the person's key set (the keyring stands in for the keys registered on the tally).
+const resolveKey: KeyResolver = (signer, keyClass, claimedKey) =>
+	keyClass === 'routine' ? signer : claimedKey !== undefined && keyring.publicKeys().has(claimedKey) ? claimedKey : undefined
 
 describe('reference-host fact signers', () => {
 	it('signs a routine fact without signerKey, authentic against the topology key', async () => {
@@ -38,6 +41,7 @@ describe('reference-host fact signers', () => {
 		expect(await nodeFactSigner(vault, noLog).sign(liftRef, releaseFact('high'), 'high')).toBeUndefined()
 		const pf = await personFactSigner(vault, keyring, noLog).sign(liftRef, releaseFact('high'), 'high')
 		expect(pf?.signerKey).toBe(member.high)
+		expect(await chitProofAuthentic(verifier, liftRef, { chit: pf!, proof: [] }, resolveKey)).toEqual({ authentic: true })
 		expect(await proofFactSelfAuthentic(verifier, liftRef, pf!)).toEqual({ authentic: true })
 	})
 })

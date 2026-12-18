@@ -57,7 +57,7 @@ import { mintRecord } from '../consensus/mint.js'
 import { generate } from '../session-code.js'
 import type { OurLink, ResourceContext, TrxParticipantResource } from '../consensus/resource.js'
 import { defaultSessionCodeValidators, type SessionCodeValidators } from '../discovery/participant.js'
-import { chitProofAuthentic, proofFactSelfAuthentic, type LiftRef, type ProofFact } from '../ruleset/chit-proof.js'
+import { chitProofAuthentic, proofFactSelfAuthentic, type KeyResolver, type LiftRef, type ProofFact } from '../ruleset/chit-proof.js'
 import { factId, mergeFacts, signedUnbound, type KeyClass, type SignedFact } from '../ruleset/facts.js'
 import { CONFIRM_KIND, confirmationOf, countedFacts, wellPlacedStatement } from '../ruleset/confirmation.js'
 import { authorisations, evalConditionBool, evalNumeric, liftOutcome, releasableReading, tallyValue, type EffectiveValue, type LiftContext, type TallyRef } from '../ruleset/evaluator.js'
@@ -1895,10 +1895,11 @@ export class SettlementNode<TTerms, TPayload> {
 	/**
 	 * The key a fact's signer must verify against — `routine` only: the member's own topology key
 	 * (member identifiers ARE keys, so a non-member resolves to nothing and its fact is dropped). A
-	 * `high` key resolves to nothing here: only the signer's tally partner can answer for a person key
-	 * ({@link PersonKeyCheck}), and every other reader counts the partner's confirmation instead.
+	 * `high` key resolves to nothing here, whatever key the fact claims: the partner's check runs in
+	 * `admitHigh` through the asynchronous {@link PersonKeyCheck}, and every reader counts the partner's
+	 * confirmation instead.
 	 */
-	private keyResolver(liftRef: LiftRef): (member: string, keyClass: KeyClass) => string | undefined {
+	private keyResolver(liftRef: LiftRef): KeyResolver {
 		return (member, keyClass) => {
 			if (keyClass === 'high') {
 				return undefined

@@ -118,18 +118,31 @@ export function proofFactPreimage(liftRef: LiftRef, fact: SignedFact): Uint8Arra
 	return face !== null ? recordDigest(face, liftRef) : chitFactDigest(liftRef, fact)
 }
 
+/**
+ * The seam between the generic authentic read-out and its caller: the base64url public key a fact by
+ * `member` under `keyClass` must verify against, or `undefined` when the caller has none to offer.
+ * `claimedKey` is the fact's own `signerKey` (absent on a routine fact), so a caller can answer in
+ * either of two ways:
+ *
+ * - **one key per member** — return it, ignoring `claimedKey` (a routine key: the member's topology
+ *   key, which IS its identifier). A bundle claiming a different key is then `key-mismatch`.
+ * - **a key set per member** — return `claimedKey` iff it is in the set, else `undefined`. This is how
+ *   the signer's tally partner checks a high chit: a member may register several person keys on a
+ *   tally, so there is no single key to return, only "is the one claimed among them". A key outside
+ *   the set is then `high-key-unresolved`.
+ *
+ * Only the signer's tally partner holds a member's person keys; every other caller answers `undefined`
+ * for `high` and counts the partner's `confirm` fact instead (`./confirmation.js`).
+ */
+export type KeyResolver = (member: string, keyClass: KeyClass, claimedKey: string | undefined) => string | undefined
+
 /** Check one {@link ProofFact}: key resolves, claimed key matches, signature verifies. Never throws. */
-async function checkProofFact(
-	verifier: Verifier,
-	liftRef: LiftRef,
-	pf: ProofFact,
-	resolveKey: (member: string, keyClass: KeyClass) => string | undefined,
-): Promise<AuthenticResult> {
+async function checkProofFact(verifier: Verifier, liftRef: LiftRef, pf: ProofFact, resolveKey: KeyResolver): Promise<AuthenticResult> {
 	const { fact, sig, signerKey } = pf
-	const key = resolveKey(fact.signer, fact.key)
+	const key = resolveKey(fact.signer, fact.key, signerKey)
 	if (key === undefined) {
-		// No key for this (signer, class): a high fact the caller cannot answer for (only the signer's
-		// tally partner can — see chitProofAuthentic) stays unresolved; a routine one is an unknown member.
+		// No key for this (signer, class): a high fact whose claimed key the caller cannot vouch for (only
+		// the signer's tally partner can — see KeyResolver) stays unresolved; a routine one is an unknown member.
 		const code = fact.key === 'high' ? 'high-key-unresolved' : 'key-unresolved'
 		return { authentic: false, reason: `${code}:${fact.signer}`, signer: fact.signer }
 	}
@@ -156,20 +169,15 @@ async function checkProofFact(
  * verifies the signature over the preimage. The first failing fact sets `reason`/`signer` and
  * short-circuits; all passing yields `{ authentic: true }`.
  *
- * **`resolveKey` is the clean seam between this generic check and its callers.** It maps a member + key
- * class to the base64url public key the signature must verify against. For a routine fact that is the
- * member's node (topology) key. For a **high** fact only the signer's tally partner can answer — it holds
- * the person keys the signer registered on their shared tally; every other reader checks the partner's
- * `confirm` fact instead (`./confirmation.js`), so the settlement node's resolver answers routine keys
- * only (`../settlement/node.js` `keyResolver`). Tests may still pass high keys directly; this read-out
- * never guesses, so a high signer with no resolvable high key is `high-key-unresolved`.
+ * **`resolveKey` ({@link KeyResolver}) is the clean seam between this generic check and its callers.**
+ * For a routine fact it answers the member's node (topology) key. For a **high** fact only the signer's
+ * tally partner can answer — it holds the person keys the signer registered on their shared tally, and
+ * answers the fact's claimed key iff it is one of them; every other reader checks the partner's
+ * `confirm` fact instead, so the settlement node's resolver answers routine keys only
+ * (`../settlement/node.js` `keyResolver`). This read-out never guesses: a high signer whose key the
+ * resolver does not answer is `high-key-unresolved`.
  */
-export async function chitProofAuthentic(
-	verifier: Verifier,
-	liftRef: LiftRef,
-	bundle: ChitProof,
-	resolveKey: (member: string, keyClass: KeyClass) => string | undefined,
-): Promise<AuthenticResult> {
+export async function chitProofAuthentic(verifier: Verifier, liftRef: LiftRef, bundle: ChitProof, resolveKey: KeyResolver): Promise<AuthenticResult> {
 	// NOTE: verifies facts sequentially and short-circuits on the first failure — deliberate, so the
 	// reason/signer name the FIRST faulty fact (the attributable fault). Fine at lift scale (a bundle
 	// carries tens of facts, not thousands); if a design ever carries very large proofs, verify in
@@ -295,7 +303,7 @@ export async function chitVerdict(
 	liftRef: LiftRef,
 	ctx: ChitLiftContext,
 	bundle: ChitProof,
-	resolveKey: (member: string, keyClass: KeyClass) => string | undefined,
+	resolveKey: KeyResolver,
 	tallyFacts?: FactSet,
 ): Promise<ChitVerdict> {
 	const auth = await chitProofAuthentic(verifier, liftRef, bundle, resolveKey)

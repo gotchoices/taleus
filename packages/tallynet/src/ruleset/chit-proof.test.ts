@@ -15,6 +15,7 @@ import {
 	chitVerdict,
 	type ChitLiftContext,
 	type ChitProof,
+	type KeyResolver,
 	type LiftRef,
 	type ProofFact,
 } from './chit-proof.js'
@@ -118,7 +119,7 @@ function makeSigner(): Signer {
  * NOT a key; `resolveKey` is the map from identifier to key, exactly as the engine will build it.
  */
 interface Keyring {
-	resolveKey: (member: string, keyClass: KeyClass) => string | undefined
+	resolveKey: KeyResolver
 	routineKey: (member: string) => string
 	highKey: (member: string) => string
 	signerFor: (member: string, keyClass: KeyClass) => Signer
@@ -342,8 +343,8 @@ describe('escalation-ladder: abandon(e) under a key: high licence', () => {
 	})
 
 	it('a high fact whose signer has no resolvable high key is high-key-unresolved, never a throw', async () => {
-		const noHigh = (member: string, keyClass: KeyClass) =>
-			keyClass === 'high' ? undefined : elRing.resolveKey(member, keyClass)
+		const noHigh: KeyResolver = (member, keyClass, claimedKey) =>
+			keyClass === 'high' ? undefined : elRing.resolveKey(member, keyClass, claimedKey)
 		const result = await chitProofAuthentic(verifier, elLiftRef, await elAbandonBundle('high'), noHigh)
 		expect(result).toEqual({ authentic: false, reason: 'high-key-unresolved:p1', signer: 'p1' })
 	})

@@ -223,9 +223,10 @@ its own driver — a future extension, not this method.
 
 The engine reads a lift's shape off `liftContext` (§ 6), not off any new TallyNet surface: a lift is
 **linear** ⟺ `ctx.payer !== ctx.payee` (circular when they are equal), and a tally's partner is the
-**payer** ⟺ that tally's `TallyRef.giver === ctx.payer`. The engine/tally-level rule that a linear lift's
-first tally partner demands the payer's high-key pledge (a circular lift's node key suffices) is therefore
-engine work over these reads — TallyNet needs no `status.ts` change to expose it.
+**payer** ⟺ that tally's `TallyRef.giver === ctx.payer`. The engine/tally-level rule that on a linear lift
+the payer's first tally partner checks the payer's person key against their shared tally (a circular
+lift's node key suffices) is therefore engine work over these reads — TallyNet needs no `status.ts` change
+to expose it.
 
 ## § 3 Ports the host supplies
 
@@ -250,7 +251,7 @@ Optional, with defaults:
 |---|---|---|
 | `fetchFacts?: FetchFactsFunc` | holds nothing | **async** transport pull: a peer's current delivery for a `transactionCode`. A throw is logged + traced and that peer skipped. Without it the recovery loop cannot pull, only re-push. |
 | `resource?: TrxParticipantResource` | every gate passes; hooks no-op | the **value-holding** port: `acceptsProposal`/`shouldPromise`/`promise` gate the consensus-face promise, `shouldCommit` gates a `vote.commit`, and the per-tally `release(ctx & { success })` moves or voids real value. All async. `promise` runs **once per member per lift** and covers every one of the member's tallies; `release` runs **once per tally**, with the context narrowed to that one link. On this path `OurLink.linkId` is never set: map a link to the host's tally by its nonce, `makeNonce(sessionCode, linkId)` — the same per-session value `TallyRef.id` and `TallyPosition.tally` carry (§ 6). A throwing gate is a refusal (logged); a throwing `release` is logged and **retried on the next advance** — the release lock is only written after the hook succeeds. The `promise` hold is the **pending chit** — the money set aside for the pending window (MyCHIPs' term; Taleus's `PendingLift` pledge row). **Every party gets `promise` before `release`, the originator included:** the originator's own hold is placed when it *starts* the lift (`start` runs its promise through this same gate — on a payment-out that hold IS the money leaving), every other party's when the driver proposes its promise in `advance`. So a host can rely on `release` always balancing a prior `promise` for the same tally: a member whose promise gate refused holds nothing and gets no `release` (its tallies still lock), and once any of its tallies has locked, a later promise is refused. |
-| `signer.highPublicKey?(liftRef, member)` | custodies no high key | **async**, the optional second method on the `signer` port: our high PUBLIC key for a member position we custody (only the public half — the private half stays host-side, possibly person-held, and never touches the node). The node calls it when signing its own `promise` under a rule set with any `key: high` licence, to co-emit the routine-signed `high-key` **pledge** naming the key. The pledge diffuses with the promise, and every node resolves OTHER members' high keys **from the stored pledges** — never from a port. Without a custodied high key under such a rule set, `start` refuses to originate and `advance` skips the promise, so the node never holds value it could not settle. A member whose high key has no resolvable pledge yields `high-key-unresolved` on its high facts — dropped + traced, never a guess — and conflicting pledges stay unresolved and are traced (`high-key-conflict`), never silently picked between. A host with no person behind a member (a simulator, an unattended service) can take part under such a rule set only by answering with a high public key it never signs with; the cost is that the member never signs a human rung, so it can never help escalate or abandon a lift that stalls. |
+| `personKeys?: PersonKeyCheck` | no neighbour's person step confirms here (`person-key-unchecked`) | **async** `isPersonKey(liftRef, tally, member, key) → boolean`: is `key` a person key `member` registered on our shared tally? `tally` is the link nonce the lift names that tally by (`makeNonce(sessionCode, linkId)`, as for `resource` above). The node asks only when a **link partner's** person-signed (`key: 'high'`) fact arrives, over each tally joining the two of us, first yes wins; on yes it signs a routine `confirm` fact naming the member's statement and that tally, and that confirmation is what every node counts (§ 5 *Which check the settlement node runs*). The engine answers from the tally's `PartyKey` set — its person-class keys once the tally schema has key classes; a member may register several, and any one of them answers yes. **Must never throw**: a throw is logged and the step refused (`person-key-unchecked`). TallyNet never stores or publishes person keys — they stay on the tally, between its two partners, and a confirmation carries the statement, never the key (a key carried in a lift would link a person's lifts). Without the port this node confirms no neighbour's person step, so a member whose only route tally is with this node signs no human rung that counts. A host with no person behind a member (a simulator, an unattended service) needs no person key: it promises and settles under a `key: high` rule set like any other; it simply never signs a human rung, so it can never help escalate or abandon a lift that stalls. |
 | `trace?: TraceSink` | no-op | sync event sink (§ 7 lists the app-relevant events). Wrapped in `safeTraceSink`, so a throwing sink can never break settlement. |
 | `log?: Logger` | no-op | drops, refusals, push failures. A `promise` or `vote.commit` refused for time — the code has expired, or a `promise` with under `minPromiseMarginMs` left — is one log line per fact per node instance, not a trace. |
 | `nodeParams?` | `{}` | this node's own `node`-scoped parameter values, overlaid on the lift's signed `ruleSetValues` when building a `LiftContext` (node values are node-local, never signed). |
@@ -258,7 +259,7 @@ Optional, with defaults:
 | `sessionCodes?`, `skewGraceMs?`, `minPromiseMarginMs?`, `recoveryBaseMs?`, `recoveryMaxMs?`, `recoveryGiveupMs?` | `defaultSessionCodeValidators`; then 5 000, 30 000, 5 000, 300 000, 3 600 000 ms | code expiry validation and the recovery loop's timing knobs. A node promises only with at least `minPromiseMarginMs` left on the code. The recovery loop first fires `skewGraceMs` after the code expires, then polls with a backoff from `recoveryBaseMs` doubling toward `recoveryMaxMs`, and gives up `recoveryGiveupMs` after expiry. An undecided lift polls that whole way, so a host or test waiting for a node to go idle bounds its wait by expiry + give-up. |
 
 **Keys, signatures and the crypto to use.** Every key and signature TallyNet carries — a member
-`Address.key`, a `ProofFact`'s `sig` and `signerKey`, a pledged `highKey` — is ed25519, written as
+`Address.key`, a `ProofFact`'s `sig` and `signerKey`, a person key a tally registers — is ed25519, written as
 unpadded base64url text (RFC 4648 § 5); the `Verifier` port is handed them already decoded to bytes. The
 source to use is the crypto plugin TallyNet already depends on at runtime,
 `@optimystic/quereus-plugin-crypto`: its `getPublicKey`, `sign` and `verify` are synchronous (which § 8's
@@ -517,7 +518,7 @@ literally the voter's own `P`/`NP`/`C`/`NC` signature, byte-identical. Every oth
 
 ```
 [ CHIT_FACT_DOMAIN, transactionCode, sessionCode, ruleSet, valuesRoot(ruleSetValues),
-  kind, keyClass, tally, slotField, extends, arcRoot, highKey ]
+  kind, keyClass, tally, slotField, extends, arcRoot, confirmsRoot ]
 ```
 
 - `CHIT_FACT_DOMAIN` — the literal `'taleus/lift-chit-fact/v1'` (the schema bumps the same literal to re-key).
@@ -544,10 +545,14 @@ literally the voter's own `P`/`NP`/`C`/`NC` signature, byte-identical. Every oth
     call with the right arity *dynamically* in test SQL. If a future schema must re-derive `arcRoot` from
     stored arc members *inside* a CHECK, the crypto plugin has no order-preserving aggregate for it yet —
     that is new plugin work, not a transcription.
-- `highKey` — the named high **public** key (base64url) a `high-key` carrier fact pledges, bound so the pledge
-  is signed and cannot be swapped after signing; `''` (empty string, TEXT) on every other fact kind (which
-  carry no `highKey`). The 12th and last field. A schema that reads a chit row's `highKey` binds it as a
-  disclosed TEXT column (Approach A, like the record's roots); no CHECK recomputes it, so no plugin work.
+- `confirmsRoot` — for a `confirm` fact (a tally partner's confirmation of its neighbour's person-signed
+  step, § 3 `personKeys`), a length-framed `digest([signer, kind, key, tally, slotField, extends, arcRoot],
+  'sha256', 'base64url')` over the **confirmed statement** (`fact.confirms`), each field encoded exactly as
+  above (`slotField` INTEGER with sentinel `-1`; `tally`, `extends`, `arcRoot` `''` when absent). Bound so a
+  confirmation cannot be re-pointed at another statement after signing; `''` (empty string, TEXT) on every
+  other fact kind (which carry no `confirms`). The 12th and last field. Its arity is fixed at seven, so a
+  CHECK can rebuild it from the statement's columns once the statement's own `arcRoot` is a disclosed column
+  (above); a schema may equally bind it as a disclosed TEXT column (Approach A, like the record's roots).
 
 The signer is NOT in the preimage: `verify()` uses the signer's key, and the engine checks the signing key
 against the claimed signer separately (see the read-outs below).
@@ -607,25 +612,50 @@ raises an alarm + dispute-file entry on an `ok: false` verdict; the tally schema
 
 ### `resolveKey` — the key the engine must supply
 
-`chitProofAuthentic` takes `resolveKey(member, keyClass) → base64url key | undefined`, the one seam between
-this generic check and the engine's knowledge of the lift:
+`chitProofAuthentic` takes `resolveKey: KeyResolver` — `(member, keyClass, claimedKey) → base64url key |
+undefined`, the one seam between this generic check and the engine's knowledge of the lift. `claimedKey` is
+the fact's own `signerKey` (absent on a routine fact). A resolver answers in one of two modes:
 
-- **routine** facts resolve to the member's node (topology) key — the key at that member's topology
-  `address`.
-- **high** facts resolve to the key the signer's **promise named**: the companion routine-signed
-  `high-key` pledge fact the signer's node co-emitted with the promise (`highKey: <key>`), carried in
-  the fact set itself. Exactly one distinct pledged key resolves; none reads `high-key-unresolved` and
-  conflicting pledges stay unresolved (traced `high-key-conflict`) — dropped, never a guess.
+- **one key per member** — return it, ignoring `claimedKey`. Every **routine** fact resolves this way, to
+  the member's node (topology) key: the key at that member's topology `address`. A bundle claiming a
+  different key is `key-mismatch`.
+- **a key set per member** — return `claimedKey` iff it is in the set, else `undefined`
+  (`high-key-unresolved`). A **high** fact resolves this way, and only the signer's **tally partner** can
+  answer: the person keys a member registered on a tally are held by that tally's two partners alone, and
+  there may be several. The partner's engine answers from the same person-class keys its `personKeys`
+  port reads (§ 3).
+
+Every other reader answers `undefined` for `high`: a person-signed fact counts for it only through a
+partner's routine `confirm` fact, which `resolveKey` checks like any routine fact. `chitProofSufficient`
+counts confirmations and never a raw high fact (`countedFacts`, below), so a bundle that proves a person
+step carries the partner's `confirm` in its `proof`.
 
 Returning `undefined` is a clean "no such key": the fact is not authentic, attributed to its signer.
 The schema-side check supplies the same resolution from stored columns.
 
-**Which check the settlement node runs, by key class.** On `ingest`, a **routine** fact — a `high-key`
-pledge included — is checked with `chitProofAuthentic` against the signer's topology key. A **high**
-fact is checked with `proofFactSelfAuthentic` against its own `signerKey` (a high fact carrying none is
-dropped, `high-key-unclaimed`) and stored when that holds. Whether that key is the one its signer
-pledged is checked later, at read time: `liftContext` admits a high fact only when the signer's stored
-pledges resolve to exactly that key, so admission never depends on which pledge arrived first.
+**Which check the settlement node runs, by key class.** On `ingest`, a **routine** fact — a `confirm`
+included — is checked with `chitProofAuthentic` against the signer's topology key. A **high** fact is
+first checked with `proofFactSelfAuthentic` against its own `signerKey` (a high fact carrying none is
+dropped, `high-key-unclaimed`), then routed by who signed it, each refusal dropped and traced
+(`fact-rejected`), never stored:
+
+- **our own member** — kept when submitted locally (`ingest` with no `from`: the person's confirm flow,
+  § 6); from a peer it is `high-own-from-peer:<member>` — no honest peer ever sends us our own raw step.
+- **a link partner** — the node asks `personKeys.isPersonKey` (§ 3); on yes it stores the raw fact and
+  its own signed `confirm` of it in one save. A key the port does not recognise is
+  `person-key-refused:<member>`; no port, or a port that throws, is `person-key-unchecked:<member>`; a
+  `FactSigner` that cannot sign the confirmation is `confirm-unsigned:<member>`.
+- **anyone else**, or any high fact at a relay-only node — `high-not-partner:<signer>`: we cannot check
+  its key.
+
+A raw high fact never counts on any node, its signer's own included. It is pushed only to its signer's
+link partners — never relayed past them, never served to a pull. What counts is the confirmed statement:
+`liftContext` reads `countedFacts(facts, tallies)` (`tallynet/ruleset`), which drops every raw high fact
+and every `confirm`, and adds the statement of each well-placed confirmation — one signed under the
+routine key of a partner across a route tally that joins it to the member. Two partners confirming one
+statement count it once. Admission only grows as facts arrive (no fact un-counts another), so it never
+depends on arrival order, and the first-writer-wins release lock (§ 3 `resource`) locks the same
+decision on every node.
 
 ### What the schema transcribes
 
@@ -695,14 +725,17 @@ if (pf) await node.ingest({ liftRef, facts: [pf] })  // merge + push; undefined 
 
 A `key: 'high'` action routes through the same call — `toSignedFact` still builds the fact, and the
 host's key-custody layer behind `FactSigner` decides whether a high key is available (`undefined` is
-the clean "we don't hold it"). The settlement node itself never auto-signs a `human: true` step,
+the clean "we don't hold it"). That local `ingest` (no `from`) is the only way our own person's raw high
+fact enters the node (§ 5); it counts, here and on every node, once a tally partner's `confirm` of it
+arrives. The settlement node itself never auto-signs a `human: true` step,
 however many keys it holds; it surfaces the step once per node instance (trace `human-step-offered`,
 naming the step's `tally`, `arc` or `slot` binding when it has one, so `abandon` and each `abandon(e)`
 are told apart) and waits for this flow. That dedup lives in memory, so a restarted or taken-over node
 (or one resuming a lift it stood down, § 3) offers a still-pending step once more; a second `resume()`
 does not. A fact the person signs reaches the
 node through `ingest` and traces as `facts-received` with no `from`; `fact-signed` is the node's own
-signatures only (the originator's `promise` and `high-key` pledge signed inside `start` included), so a
+signatures only (the originator's `promise` signed inside `start` included, and each `confirm` it signs
+for a neighbour's person step), so a
 notifier marks the person's step done from its own confirm handler.
 
 `actions` lists what the member **may** sign *and* what could still matter — not what it should. It is
@@ -763,24 +796,30 @@ generic evaluator (`liftOutcome`, `tallyValue`). The old single hard-coded voter
 drivers, each entry: what, why, which TallyNet API it calls, how to test it. The engine's lift API and
 the `taleus-model` surface on top of all of it are built from the status API (§ 6).
 
-- **High-key custody → checking the NAMED key against the person.** *What:* the promise→high-key
-  binding is **built in TallyNet** (`rule-language.md` rule 16): a node signing its own `promise` under
-  a `key: high` rule set co-emits a routine-signed `high-key` pledge naming its person-held high key
-  (`FactSigner.highPublicKey`, § 3), every node resolves other members' high keys from the stored
-  pledges, and a high-keyed fact (the ladder's `convene`/`abandon`, any `key: 'high'` licence) verifies
-  against the pledged key or drops attributed. What TallyNet guarantees is only that the member **named**
-  that key with its routine signature — it cannot know whether the named key is really the person's.
-  Two engine-side pieces remain: **(a)** the tally schema recomputes the chit-fact preimage at
-  chit-append time from the 12 bound fields (`chitFactDigest` — now including the
-  pledge's `highKey`) so a stored proof's signatures re-verify from columns alone; **(b)** each tally's
-  partners check the NAMED key against the keys the tally itself declares for the person (the tally's
-  person-class keys) before treating a pledge as the person's — a member naming a key nobody recognises
-  is a dispute for people, not a protocol failure. *Why:* the high private key must stay person-held;
-  the lift carries proof of naming, the tally carries who the person is. *API:* `FactSigner.highPublicKey`
-  (§ 3) on the custody side; the stored `high-key` facts on the checking side.
-  *Test:* `src/settlement/node.test.ts` (ingest verification gates), `drivers/escalation-ladder.test.ts`
-  and the e2e high-fact suites prove the TallyNet half; (a) extends `taleus-core`'s digest-parity tests,
-  (b) is engine validation against tally state.
+- **Person keys on the tally → answering `isPersonKey`.** *What:* a person-signed fact (`key: 'high'` —
+  the ladder's `convene`/`abandon`, `abandon(e)`, any `key: 'high'` licence) counts on every node only once
+  the signer's **tally partner** on the route confirms it (`rule-language.md` rule 16). TallyNet builds the
+  routing, the confirmation and the counting (§ 5 *Which check the settlement node runs*); the engine
+  supplies the answers: **(a)** `personKeys.isPersonKey` (§ 3) from the tally's person-class keys (its
+  `PartyKey` set until the schema has key classes), and a key-set `resolveKey` (§ 5) over the same set
+  for the partner's own chit checks; **(b)** the tally schema recomputes the chit-fact preimage at
+  chit-append time from the 12 bound fields (`chitFactDigest`, field 12 `confirmsRoot`), so a stored
+  proof's signatures re-verify from columns alone. *Why:* the high private key stays person-held, and the
+  public keys stay on the tally between its two partners — the only parties who know who the person is.
+  No lift carries a person key, so no key links a person's lifts. A false confirmation is signed and
+  attributable to the confirming partner, who can only speak for its own neighbour. **An accepted
+  property of this design:** a tally partner's routine `confirm` alone makes its neighbour's person step
+  count, so a colluding partner can complete its neighbour's `abandon(e)` (or any person step) without
+  any stolen key — the neighbour's only signal is the `confirmation-unbacked` trace on its own node (next
+  item) — and a partner can block every person step of a member whose only route tally is with it, by
+  never confirming. Both stay confined to the partner's own neighbour, which is the containment principle
+  (`docs/design.md` principle 5). *API:* `PersonKeyCheck` (§ 3) and `KeyResolver` (§ 5) on the checking
+  side; `FactSigner` with `keyClass: 'high'` on the custody side. *Test:* `src/settlement/node.test.ts`
+  (the high-fact routing and its refusals) and `src/settlement/settlement.e2e.test.ts` (partner-confirmed
+  steps void a jammed lift; an unregistered key and an absent port confirm nothing; a lying partner's
+  confirmation counts and its neighbour names it; person steps settle the same in all 120 arrival orders)
+  prove the TallyNet half, with `drivers/escalation-ladder.test.ts`; (a) is engine validation against
+  tally state, (b) extends `taleus-core`'s digest-parity tests.
 
 - **Settlement runs through the evaluator, in the engine — never the schema.** *What:* the writer's
   engine settles a lift on the rule-set evaluator's read-outs — `liftOutcome(ctx)` for the lift outcome,
@@ -813,7 +852,10 @@ the `taleus-model` surface on top of all of it are built from the status API (§
   `fact-signed` (progress), `human-step-offered` (a `human: true` licence step awaits a person; the
   node never auto-signs it), `tally-released` (a tally's value moved or voided), `tally-release-conflict`
   (a late fact disagrees with a locked release — alarm, remedy is host policy), `driver-missing` (this
-  node holds no driver for the lift's rule set and is relay-only). A release conflict means this node's
+  node holds no driver for the lift's rule set and is relay-only), `confirmation-unbacked` (a tally
+  partner — `signer` — confirmed a person step in our member's name that this node holds no raw step
+  for: either the step is still on its way, or someone signed without the person; never a drop, the
+  person's cue to look). A release conflict means this node's
   hold and its status disagree: the hold keeps the `success` it was released with, the status reads the
   revived value (§ 6 `tallies`). After a revive the two ends of one tally can disagree as well — one
   released before the revive, the other after — and only the end whose lock predates the revive traces
@@ -942,8 +984,8 @@ describe('EngineSettlementStore conformance', () => {
 The contracts most easily broken by a database mapping:
 
 - **Fact row key at least `factId(fact) + '|' + fact.key`.** A coarser key — `(transaction, signer,
-  kind)`, or `factId` alone — silently collapses both faces of an equivocating signer, two `high-key`
-  pledges naming different keys, or one statement signed under both key classes.
+  kind)`, or `factId` alone — silently collapses both faces of an equivocating signer, two partners'
+  confirmations of one statement, or one statement signed under both key classes.
 - **Facts read back in merged order.** `getFacts` returns exactly the array last saved; a store that
   upserts the missing rows must read them back in `mergeProofFacts` order (e.g. `mergeProofFacts(rows,
   [])` on read), never in row-id order.
@@ -951,7 +993,7 @@ The contracts most easily broken by a database mapping:
   replaces a larger one, but a second `setReleased` never replaces the recorded effect — a conditional
   insert (`on conflict do nothing`) is the natural `setReleased`.
 - **Omit, never `undefined`.** A nullable column comes back as an absent field (`signerKey`, `names`,
-  `tally`, `slot`, `highKey`, `physical`, …), not as one set to `undefined`.
+  `tally`, `slot`, `confirms`, `physical`, …), not as one set to `undefined`.
 - **Everything round-trips byte-for-byte** (canonical DAG-CBOR): the node byte-compares every later
   delivery's lift core against the stored one, so a lossy column (a `''` stored as null, a `[2, 3]`
   pair flattened) drops every delivery for the lift.
@@ -962,7 +1004,8 @@ builds one. It imports TallyNet by package name only and is excluded from `dist/
 import it. One member host per person, each with every § 3 port wired: per-lift key custody behind
 `selfIn` and two `FactSigner`s, one for the node (routine keys only) and one a person confirms high
 steps with (`key-vault.ts`, `fact-signers.ts`), the person's high keys kept apart from the node's vault
-(`person-keyring.ts`); an ed25519 `Verifier` over the crypto plugin (`verifier.ts`); a `resource`
+(`person-keyring.ts`), and a `personKeys` port answered from the partner person's keys
+(`device-lifecycle.ts`); an ed25519 `Verifier` over the crypto plugin (`verifier.ts`); a `resource`
 hold that records every `promise` and `release` and checks they balance per tally
 (`recording-hold.ts`); and an in-process transport that carries every fact delivery and route-search
 query as canonical DAG-CBOR with per-hop latency on one `VirtualClock` (`transport.ts`,
