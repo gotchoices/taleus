@@ -4,4 +4,6 @@ states/
 *_TTrace_*
 # Scratch witnesses are local (README.md). Every scratch-*.cfg tracked before this rule is cited from
 # findings/ and stays tracked: an ignore rule never untracks a file, so no negations are needed.
+# NOTE: a commit silently skips an ignored scratch config, so a runs.md row citing a new one would dangle; every
+# runs.md config resolved to a file at this rule's review. If one ever dangles, add a check that they all resolve.
 scratch-*.cfg
