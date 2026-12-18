@@ -251,7 +251,9 @@ citations) is prepared separately for transmission to Nathan; this is the digest
 - [x] **Stack regression check** (2026-11-13): `apps/cli/scenarios/stack.scenario.ts` (restart right
   after a write, three rounds; reads overlapping a write, five times) and `yarn scenarios:loop`
   (`scripts/scenario-loop.sh`: every scenario file N times in each mode). Baseline on 1.22: 2 of 2
-  online, 2 of 2 offline, both files. It guards outcomes, not the old causes: with block stores again
+  online, 2 of 2 offline, both files. Baseline before the TallyNet merge (2026-12-18, Sereus 2.5 /
+  Optimystic 1.34 / Quereus 6.3, master at c71cea5): 3 of 3 online (339-520 s a run), 3 of 3
+  offline (238-277 s), every file. It guards outcomes, not the old causes: with block stores again
   left open on stop it still passed 4 of 4 (optimystic 1.26 clears a node's own previous-run
   reservations, #54), and the overlap fault is fixed upstream, so neither test can be shown to fail
   on the current stack.
