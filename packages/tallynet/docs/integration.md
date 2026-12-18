@@ -234,7 +234,7 @@ in `SettlementNodeConfig`. Mandatory first:
 
 | port | contract |
 |---|---|
-| `selfIn: (liftRef) => Promise<Address \| undefined>` | **async** host port: which member is THIS node in the given lift? Returns the member's `Address` (its base64url key identifies it in `liftRef.topology.members`), or `undefined` when this node is not a member — then the node is **relay-only** (verifies, merges, forwards, but signs nothing and holds no value). Resolved per lift, never cached across lifts, so one always-on node acts under a **different member key in every lift it serves**. Must answer **stably for a lift's lifetime** (the host holds a per-lift lock — see *Per-lift identity and key custody* below). **Must not reject**: a rejection propagates out of `ingest` (after the facts are saved, before the push and advance), `start`, `abort`, `resume` (which stops at the first failing lift) and `pullFacts`; on a timer path it is logged and that lift's recovery loop stays stopped until new facts arrive. So a lock-aware `selfIn` that rejects once its device no longer holds the seat is a guard, not a hand-over path (it leaves deliveries saved but not acted on, and stops `resume()`): dispose a device before another takes its seat over. Answering `undefined` there instead makes the node relay-only for that lift — it signs nothing and releases no hold it placed earlier. Relay-only is rare in practice: a node is reached only at a topology member's address or a `physical` address, so it sees a lift it is no member of only by a direct `ingest`, a `physical` address that points at it, or a lost member key. |
+| `selfIn: (liftRef) => Promise<Address \| undefined>` | **async** host port: which member is THIS node in the given lift? Returns the member's `Address` (its base64url key identifies it in `liftRef.topology.members`), or `undefined` when this node is not a member — then the node is **relay-only** (verifies, merges, forwards, but signs nothing and holds no value). Resolved per lift, never cached across lifts, so one always-on node acts under a **different member key in every lift it serves**. Must answer **stably for a lift's lifetime** (the host holds a per-lift lock — see *Per-lift identity and key custody* below). **Must not reject**: a rejection propagates out of `ingest` (after the facts are saved, before the push and advance), `start`, `abort`, `resume` (which stops at the first failing lift) and `pullFacts`; on a timer path it is logged and that lift's recovery loop stays stopped until new facts arrive. So a lock-aware `selfIn` that rejects once its device no longer holds the seat is a guard, not a hand-over path (it leaves deliveries saved but not acted on, and stops `resume()`): stand the lift down (`standDown`, or dispose the device) before another device takes its seat over. Answering `undefined` there instead makes the node relay-only for that lift — it signs nothing and releases no hold it placed earlier. Relay-only is rare in practice: a node is reached only at a topology member's address or a `physical` address, so it sees a lift it is no member of only by a direct `ingest`, a `physical` address that points at it, or a lost member key. |
 | `nodeId: string` | this node's own stable instrumentation id for traces and logs — **not** its per-lift member key (that varies per lift via `selfIn`). A relay-only node with no member key still has a trace id. |
 | `signer: FactSigner` | **async**; signs the correct preimage for a fact under a key class and returns the `ProofFact` — or `undefined` when we hold no such key (e.g. an uncustodied high key). **Never throws**; the node then drops the step cleanly and holds no value. A host custodying many per-lift keys selects **which** member key to sign with from `fact.signer` (the per-lift identity `selfIn` resolved, which the driver set on the fact) together with the `keyClass` — there is no separate signer argument. Key custody (hardware signer, keychain, person-held high key) all sit behind this one seam. |
 | `verifier: Verifier` | sync or async (every call site awaits it); returns a boolean — a malformed key/signature is a **failed check, never a throw**. |
@@ -295,8 +295,9 @@ nudge after the host changes a policy a driver consults (a `resource` gate such 
 driver's `payeeVote` option), without which the change waits for the next delivery or recovery tick.
 The lane asks one thing of the host: **a port the node calls inside the lane — the `resource` hooks,
 `signer`, `selfIn`, `verifier`, the store — must not await a node call that takes the same lift's
-lane** (`ingest`, `advance`, `abort`, `pullFacts`, `onRecoveryTick`, `resume`). The lane is waiting on
-that port, so the call would wait on itself for ever. The read-only calls (`serveFacts`, `liftContext`,
+lane** (`ingest`, `advance`, `abort`, `pullFacts`, `onRecoveryTick`, `resume`), nor `standDown` for
+that lift, which waits for the running step. The lane is waiting on that port, so the call would wait on
+itself for ever. The read-only calls (`serveFacts`, `liftContext`,
 `releaseState`, `outcome`) take no lane. Per-tally release is locked first-writer-wins; a fact arriving
 after the lock (the late veto) can never flip the stored decision — a disagreeing fresh reading is
 traced once as `tally-release-conflict` (§ 7 says what the host does with it).
@@ -326,6 +327,23 @@ store hold again — and `dispose()` does not wait for it. A crash needs no call
 vanish with the process — but an in-process restart, and any test running several node instances on one
 `VirtualClock`, must `dispose()` the old node first.
 
+**One lift at a time.** `resume()` and `dispose()` act on every lift; two calls act on one lift alone, for a
+device that shares its store with another live device and hands lifts over one by one (the lock bullet
+below). `node.standDown(transactionCode)` stops the node acting on that lift: from the call on, for that
+lift only, the node is inert exactly as a disposed node is. The lift's armed timers are cancelled at once;
+`ingest`, `advance`, `pullFacts` and `onRecoveryTick` drop its work (logged once per lift), as does a step
+still waiting in its lane; `abort` throws `settlement node stood down for lift <tx>`; `start` mints a fresh
+code and is unaffected; the read-only calls still answer; every other lift is untouched. Unlike
+`dispose()`, `standDown` **waits**: it resolves once the lane step running when it was called has finished
+**and the push that step owes** has gone out — that push may carry the last fact this device signed, and
+the next device pushes only what it signs itself. It is idempotent, marks a lift the node has not seen yet
+(a first delivery for it is then dropped), and resolves at once on a disposed node.
+`node.resume(transactionCode)` takes one lift up: it clears the lift's stand-down mark and runs the advance
+`resume()` runs, for that lift alone (a lift not in the store is a no-op), offering a still-pending human
+step once more as a restarted node does. The start-up `resume()` skips a lift stood down on this instance:
+that lift comes back only by its own `resume(transactionCode)`. A `resume(transactionCode)` while a
+`standDown` of the same lift is still waiting is host misuse; whichever call comes last wins.
+
 **Per-lift identity and key custody.** `selfIn` + `nodeId` split a node's identity in two: a stable
 instrumentation id (`nodeId`) and a per-lift member identity resolved fresh each lift (`selfIn`). This
 lets one always-on settlement service act for many members — a different member key per lift — and is
@@ -350,19 +368,25 @@ fall on the host that TallyNet does not police:
 - **A per-lift lock, so only one active node per (lift, member) at a time.** `selfIn` must answer
   stably for a lift's lifetime, and the node's lane keeps only one node instance's work for a lift in
   single file: two nodes acting for one (lift, member) seat would each hold, sign and release, whether or
-  not they share a store. The host enforces one active node per seat with a per-lift lock. **Takeover
-  is: acquire the lock, open the SAME store the previous node used, and call `resume()`** — the fresh
-  node re-activates the stored lift under the same member identity and re-arms its timers. The old
-  device lets go of the lock and is disposed first (`selfIn` row). `resume()` and `dispose()` act on
-  every lift in the node's store, so hand over per device — one lock covering every seat the device
-  holds — or give each lift its own store. The host parks deliveries that land while a seat is between
-  devices by member key (not by seat: a lift first seen mid-hand-over has no seat yet) and replays them
-  once the new device has run `resume()` and is reachable on the transport; or the new device
-  `pullFacts` each open lift after `resume()`. The lock gates *acting* (the node's ports), not reading: a
+  not they share a store. The host enforces one active node per seat with a per-lift lock, with an
+  expiry so a dead device's lift can still be taken. **Takeover is per lift.** The device giving a lift
+  up calls `await node.standDown(transactionCode)` and only then releases the lock — when it can: it may
+  be dead, and the lock's expiry covers that. The taking device acquires the lock, opens the SAME store
+  the previous node used, and calls `await node.resume(transactionCode)` — the node re-activates the
+  stored lift under the same member identity and re-arms its timers. A host that releases the lock
+  without awaiting `standDown` lets the owed push run on a seat the device no longer holds, where a
+  lock-aware port fails it (the reference host's transport takes the push's `from` from a `selfIn` that
+  throws for a seat another device holds). A device whose store another live device shares never calls
+  the blanket `resume()`: at start-up it resumes only the lifts whose lock it holds. Handing a whole
+  device over is the same recipe for every lift it holds, or `dispose()` and one lock covering every
+  seat the device holds. The host parks deliveries that land while a seat is between devices by member
+  key (not by seat: a lift first seen mid-hand-over has no seat yet) and replays them once the new device
+  has run `resume(transactionCode)` and is reachable on the transport; or the new device calls
+  `pullFacts(transactionCode)` after it. The lock gates *acting* (the node's ports), not reading: a
   status read takes the member key from key custody (`liftStatus(ctx, me)`, § 6) without the lock, so
   two devices can show the same payment. The reference host's `restart.test.ts` and `takeover.test.ts`
-  model this over one shared store (`src/reference-host/lift-lock.ts` is the lock); its lock parks by
-  seat, so it covers only lifts the old device had already seen.
+  model a whole-device hand-over over one shared store (`src/reference-host/lift-lock.ts` is the lock);
+  its lock parks by seat, so it covers only lifts the old device had already seen.
 - **Two devices answering one proposal must not mint two keys for one member position.** If a person's
   phone and laptop both answer the same lift proposal, they must converge on **one** per-(lift, member
   position) key record — e.g. a unique key record the loser adopts from the winner — never two keys for
@@ -671,7 +695,8 @@ the clean "we don't hold it"). The settlement node itself never auto-signs a `hu
 however many keys it holds; it surfaces the step once per node instance (trace `human-step-offered`,
 naming the step's `tally`, `arc` or `slot` binding when it has one, so `abandon` and each `abandon(e)`
 are told apart) and waits for this flow. That dedup lives in memory, so a restarted or taken-over node
-offers a still-pending step once more; a second `resume()` does not. A fact the person signs reaches the
+(or one resuming a lift it stood down, § 3) offers a still-pending step once more; a second `resume()`
+does not. A fact the person signs reaches the
 node through `ingest` and traces as `facts-received` with no `from`; `fact-signed` is the node's own
 signatures only (the originator's `promise` and `high-key` pledge signed inside `start` included), so a
 notifier marks the person's step done from its own confirm handler.
@@ -846,6 +871,19 @@ the `taleus-model` surface on top of all of it are built from the status API (§
   failures; abort refuses a linear lift with nothing stored) and the `abort(...)` guards in
   `src/settlement/node.test.ts` (unknown / not-originator / already-decided / already-aborted / no-key →
   no-withdrawal).
+
+- **The per-lift lock across a party's devices.** *What:* a read/modify/write lock per lift in the
+  party's private data, with an expiry so a dead device's lift can be taken; the per-lift takeover recipe
+  of § 3 (*Per-lift identity and key custody*) on top of it — the device letting go awaits
+  `standDown(transactionCode)` and then releases the lock, the device taking over acquires it and awaits
+  `resume(transactionCode)`; and parking (by member key) or pulling the deliveries that land while the
+  lift is between devices. *Why:* any of a party's devices may answer or take over a lift, and two
+  devices acting for one seat at once would each hold, sign and release. *API:*
+  `SettlementNode.resume(transactionCode)`, `SettlementNode.standDown(transactionCode)`,
+  `SettlementNode.pullFacts(transactionCode)`. *Test:* the reference host's per-lift takeover scenario in
+  `src/reference-host/takeover.test.ts` is the worked example; the node-level contract (stand-down waits
+  for the running step and its owed push, then leaves that lift inert and the others untouched) is the
+  `standDown` case in `src/settlement/node.test.ts`.
 
 ## § 8 Testing against TallyNet
 
