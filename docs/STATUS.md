@@ -830,9 +830,9 @@ Found during the 2026-11-29 regeneration and phone tests, roughly in order.
   absent cohort cannot approve), retried every 5 minutes with a full strand node rebuild. Taleus now
   lists such a tally as "Needs their side" and says why (`needs-partner`); re-check on the next release.
 - [ ] **Opening or waking a strand waited ~20 s on the App schema version on the S7** with the partner
-  away (`tmp/sereus-strand-open-with-partner-away.md`, finding 2). Not reproduced on loopback: there the
-  wake is ~0.2 s with the partner stopped. Likely needs the partner behind a relay (a dial to an absent
-  peer timing out); not filed until a relay repro shows it.
+  away (`tmp/sereus-strand-open-with-partner-away.md`, finding 2). Not reproduced on loopback, direct or
+  through a relay (2026-12-17): the wake is ~0.2 s with the partner stopped either way. Not filed; re-time
+  on the phone after the next release.
 - [ ] **Every trip to the background hibernates every strand** (`tmp/sereus-cadre-client-hibernate-grace.md`;
   a grace period is committed upstream for the next release, 2026-12-17):
   a link that opens the app, or the camera, costs a rebuild. Reads now wait it out rather than fail
