@@ -121,10 +121,9 @@ interface Env {
 }
 
 function rootEnv(ctx: LiftContext, bind?: Partial<Omit<Bindings, 'vars'>>): Env {
-	// Every env-based condition read (present/holds/all/any/count/countx, licence requires, decided/
-	// state, complete, double, exists, the countx/double exclusion) runs over this one filtered view,
-	// so a fact signed with a key class no licence of its shape accepts never counts toward a
-	// condition — the single chokepoint that mirrors singleLicenceValid's key gate for the facts a
+	// Every env-based condition read (present/holds/all/any/count, licence requires, decided/state,
+	// complete, double, exists) runs over this one filtered view, so a fact signed with a key class no
+	// licence of its shape accepts never counts toward a condition — the single chokepoint that mirrors singleLicenceValid's key gate for the facts a
 	// condition *reads*. keyClassLicensed is pure in (fact, ruleSet.licences): the stored set stays
 	// identical across nodes and two nodes with the same set compute the same outputs (convergence).
 	// Re-filtering an already-filtered fctx on a nested rootEnv is idempotent and harmless.
@@ -149,7 +148,7 @@ function rootEnv(ctx: LiftContext, bind?: Partial<Omit<Bindings, 'vars'>>): Env 
  */
 const CONDITION_OPS = new Set([
 	'and', 'or', 'not',
-	'all', 'any', 'count', 'countx',
+	'all', 'any', 'count',
 	'present', 'holds', 'double', 'decided', 'state', 'exists', 'complete', 'internal',
 	'=', '!=', '<', '<=', '>', '>=',
 ])
@@ -171,7 +170,7 @@ interface FactRef {
 }
 
 /**
- * Resolve a fact term: the first argument of `all`/`any`/`count`/`countx`, the argument of
+ * Resolve a fact term: the first argument of `all`/`any`/`count`, the argument of
  * `present`, the non-condition second argument of `holds`.
  *
  * - A bare `sym('seal')` is the kind, **unbound**: it matches only facts with NO binding, so
@@ -448,7 +447,6 @@ export const WELL_FORMED_OPS: Record<string, OpShape> = {
 	all: { arity: 2 },
 	any: { arity: 2 },
 	count: { arity: 2 },
-	countx: { arity: 2 },
 	'+': { arity: 2 },
 	'-': { arity: 2 },
 	'×': { arity: 2 },
@@ -657,7 +655,6 @@ function evalApp(expr: Expr & { k: 'app' }, env: Env): Value {
 		case 'any':
 			return evalAllAny(expr, env)
 		case 'count':
-		case 'countx':
 			return evalCount(expr, env)
 		case 'present': {
 			requireArity(expr, 1)
@@ -886,7 +883,7 @@ function evalCompare(expr: Expr & { k: 'app' }, env: Env): Value {
 	throw new Error(`'${op}' needs numeric operands: ${render(expr)}`)
 }
 
-/** The role argument of `all`/`any`/`count`/`countx`/`double` as a member list, or null for `none`. */
+/** The role argument of `all`/`any`/`count`/`double` as a member list, or null for `none`. */
 function roleMembers(expr: Expr, env: Env): readonly string[] | null {
 	const v = evalExpr(expr, env)
 	if (v.t === 'members') {
@@ -899,7 +896,7 @@ function roleMembers(expr: Expr, env: Env): readonly string[] | null {
 }
 
 /**
- * A role expression (the scope argument of `all`/`any`/`count`/`countx`/`double`) resolved with no
+ * A role expression (the scope argument of `all`/`any`/`count`/`double`) resolved with no
  * site bindings: the member list it names, or `null` when it names none. Unbound `e`/`self`/`arc`/`i`
  * and `exists` variables read as opaque symbols, so a scope that depends on them (`partners(e)`,
  * `slot(i)`, `x`) resolves to `null` — the status projection's "any signer" answer (`readers.ts`).
@@ -932,8 +929,9 @@ function evalCount(expr: Expr & { k: 'app' }, env: Env): Value {
 	if (role === null) {
 		return NONE
 	}
-	const excluded = expr.op === 'countx' ? doubleSignerInfo(env.ctx).set : undefined
-	const signers = new Set(role.filter((m) => !excluded?.has(m) && memberSigned(env, ref, m)))
+	// Plain and monotone: a member who signed both faces of a conflict pair counts on both sides. The
+	// quorum-safety rule (checkQuorumSafety) is what keeps two such counts from both deciding.
+	const signers = new Set(role.filter((m) => memberSigned(env, ref, m)))
 	return intVal(signers.size)
 }
 
@@ -1191,7 +1189,7 @@ function evalQuantifiedBool(expr: Expr, env: Env): boolean {
 	return false
 }
 
-/* ── the double-signer scan (shared by countx, double(role) and alarms) ───────────────── */
+/* ── the double-signer scan (shared by double(role) and alarms) ─────────────────────────── */
 
 /** One face of a conflicts pair, parsed from its declared name (`'abandon(e)'` vs `'abandon'`). */
 export interface Face {
@@ -1245,7 +1243,7 @@ export function conflictPairs(rs: RuleSet): readonly [string, string][] {
 	return pairs
 }
 
-// NOTE: rescans the whole fact set on every call (each countx, double(role) and alarms read); fine
+// NOTE: rescans the whole fact set on every call (each double(role) and alarms read); fine
 // at lift scale (facts are tens, not thousands) — if it ever profiles hot, memoise per context.
 function doubleSignerInfo(ctx: LiftContext): DoubleSignerInfo {
 	const pairs = conflictPairs(ctx.ruleSet)
@@ -1553,8 +1551,8 @@ export function alarms(ctx: LiftContext): readonly Alarm[] {
 	// The direct doubleSignerInfo(ctx) below does not pass through an Env, so filter the set here (the
 	// one fact read in this module that rootEnv does not reach), and feed the SAME filtered view to
 	// the agreed-clash rootEnv loop — otherwise a routine-keyed abandon no licence accepts could still
-	// convict an honest seal signer of a seal/abandon double-sign and spuriously exclude them from a
-	// countx. keyClassLicensed is pure, so this preserves convergence just as the rootEnv filter does.
+	// convict an honest seal signer of a seal/abandon double-sign and raise a spurious alarm against
+	// them. keyClassLicensed is pure, so this preserves convergence just as the rootEnv filter does.
 	const fctx: LiftContext = { ...ctx, facts: ctx.facts.filter((f) => keyClassLicensed(ctx.ruleSet, f)) }
 	const out: Alarm[] = []
 	const info = doubleSignerInfo(fctx)
