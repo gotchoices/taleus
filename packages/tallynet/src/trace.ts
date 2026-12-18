@@ -88,10 +88,11 @@ export type TraceEvent =
 	| (TraceBase & { type: 'facts-pushed';          transactionCode: string; to: string; factCount: number; ok: boolean })
 	| (TraceBase & { type: 'facts-pulled';          transactionCode: string; from: string; ok: boolean })
 	| (TraceBase & { type: 'fact-rejected';         transactionCode: string; reason: string; signer?: string })
-	// Purely observational (never a drop): a member's merged `high-key` pledge set names two or more
-	// distinct keys — the equivocation evidence, attributed to the member. The conflicting pledges and
-	// the member's high facts stay STORED (union merge); they merely never count at read time.
-	| (TraceBase & { type: 'high-key-conflict';     transactionCode: string; signer: string })
+	// Purely observational (never a drop): a tally partner (`signer`) confirmed a person-signed step in
+	// this node's own name (`member`) that this node holds no raw high fact for — either the step is
+	// still in flight to us, or someone holding a key registered on our tally signed it without us. The
+	// confirmation stays STORED and counts; the trace is the person's cue to look.
+	| (TraceBase & { type: 'confirmation-unbacked'; transactionCode: string; signer: string; member: string })
 	| (TraceBase & { type: 'driver-missing';        transactionCode: string; ruleSet: string })
 	// The settlement node's behavioural events (`settlement/node.ts` advance loop): a driver-proposed
 	// fact signed, a human-only step surfaced to a person, a tally's value released, and a late veto

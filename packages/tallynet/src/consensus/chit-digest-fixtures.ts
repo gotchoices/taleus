@@ -32,7 +32,7 @@ import type { SignedFact } from '../ruleset/facts.js'
 type ChitLiftRef = Pick<TrxRecord<unknown, unknown>, 'transactionCode' | 'sessionCode' | 'ruleSet' | 'ruleSetValues'>
 
 /** The digest-covered fields of a chit/lift fact — the pick `chitFactDigest` reads. */
-type ChitFact = Pick<SignedFact, 'kind' | 'key' | 'tally' | 'slot' | 'extends' | 'arc' | 'highKey'>
+type ChitFact = Pick<SignedFact, 'kind' | 'key' | 'tally' | 'slot' | 'extends' | 'arc' | 'confirms'>
 
 /** The full 7-field record core a consensus-face fact binds — the pick `recordDigest` reads. */
 type FaceRecord = Pick<
@@ -63,15 +63,15 @@ const baseRef: ChitLiftRef = { transactionCode: 'tx-A', sessionCode: 'sc-A', rul
 /** The same lift core with a non-empty value map (one scalar, one ratio) — proves `valuesRoot` is bound. */
 const valuesRef: ChitLiftRef = { transactionCode: 'tx-A', sessionCode: 'sc-A', ruleSet: 'bafyRS1', ruleSetValues: { expiry: 60_000, feeRatio: [1, 2] } }
 
-/** A genuine 43-char base64url public key (a 32-byte ed25519 key's shape) — the key an F8 `high-key` fact names. */
-const HIGH_KEY = bytesToBase64url(new Uint8Array(32).fill(3))
+/** The person-signed statement an F8 `confirm` fact confirms: member M's `abandon(e)` on tally e1. */
+const CONFIRMED: SignedFact = { kind: 'abandon', signer: 'M', key: 'high', tally: 'e1' }
 
 /**
  * The chit / lift facts (no consensus face) and the exact base64url `chitFactDigest` each is signed
  * over. Covers: a tally-bound routine chit (F1), a tally-bound high chit (F2), a lift-scoped fact with
  * no tally (F3), the same chit under a non-empty value map (F4), a slot+extends-bound `link(i)` (F5),
- * an arc-bound `secede(arc)` (F6), another routine tally chit (F7), and a `high-key` carrier fact whose
- * `highKey` names a high public key (F8 — the only fixture that binds the trailing `highKey` field).
+ * an arc-bound `secede(arc)` (F6), another routine tally chit (F7), and a partner's `confirm` fact over a
+ * person-signed statement (F8 — the only fixture that binds the trailing `confirmsRoot` field).
  */
 export const chitDigestFixtures: readonly ChitDigestFixture[] = [
 	{ label: 'F1 release(e) routine, empty values', liftRef: baseRef, fact: { kind: 'release', key: 'routine', tally: 'e0' }, expectedDigest: '-dkI3LrQo9u-AASlidwMZW37UI5LkMx0TSNfEpN1EJY' },
@@ -81,7 +81,7 @@ export const chitDigestFixtures: readonly ChitDigestFixture[] = [
 	{ label: 'F5 link(i) routine, slot+extends set', liftRef: baseRef, fact: { kind: 'link', key: 'routine', tally: 'e0', slot: 2, extends: 'fid-prev' }, expectedDigest: 'cWJUSfuQpqssNHCZAFIXbouiIELXl0BW2aUcWC3uvE4' },
 	{ label: 'F6 secede(arc) high, arc set', liftRef: baseRef, fact: { kind: 'secede', key: 'high', arc: ['m0', 'm1', 'm2'] }, expectedDigest: 'R5dtiItCwolcvZlFeEP45Jv-3bez4jOl3G2W3o8QEzU' },
 	{ label: 'F7 reassert(e) routine', liftRef: baseRef, fact: { kind: 'reassert', key: 'routine', tally: 'e0' }, expectedDigest: 'vuHHYMr6dNFL4TsV76W4XlmWEdbbMrUohtmfiuhIno4' },
-	{ label: 'F8 high-key carrier, routine key, names a high public key', liftRef: baseRef, fact: { kind: 'high-key', key: 'routine', highKey: HIGH_KEY }, expectedDigest: 'u-Ntjbr5i3fs1Z35d4SRbCYT3tfdceeiTgJ4yGZvvlo' },
+	{ label: 'F8 confirm, routine key, over a high abandon(e) statement', liftRef: baseRef, fact: { kind: 'confirm', key: 'routine', tally: 'e0', confirms: CONFIRMED }, expectedDigest: 'Fec5Z1cBNmoil4RCMLC5oVGl0ANFs1ysD_j_0OfYip8' },
 ]
 
 /**

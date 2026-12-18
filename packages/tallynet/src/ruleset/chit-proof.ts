@@ -28,6 +28,7 @@ import type { TrxRecord } from '../consensus/types.js'
 import { chitFactDigest, recordDigest } from '../consensus/digest.js'
 import { verifyPreimage } from '../consensus/signature.js'
 import { mergeFacts } from './facts.js'
+import { countedFacts } from './confirmation.js'
 import type { FactSet, KeyClass, SignedFact } from './facts.js'
 import { licenceValid } from './evaluator.js'
 import type { LiftContext } from './evaluator.js'
@@ -58,10 +59,10 @@ export type LiftRef = Pick<
  *   (= `fact.signer`), or the member's high key for a high fact (`fact.key === 'high'`). **Omit it**
  *   (never set `undefined`) when it equals `fact.signer`, so the common routine case carries no
  *   redundant key and the bundle stays canonically encodable. A **high fact MUST carry it**: the
- *   settlement ingest authenticates a high fact against its own claimed key alone
- *   ({@link proofFactSelfAuthentic}) — a bare high fact is unverifiable without resolving the
- *   signer's pledges, and resolve-at-ingest is exactly the arrival-order dependence the store-then-
- *   read split exists to remove, so it is dropped (`high-key-unclaimed`).
+ *   signer's tally partner authenticates a high fact against its own claimed key alone
+ *   ({@link proofFactSelfAuthentic}) and then asks whether that key is one the signer registered on
+ *   their shared tally; a bare high fact names no key to ask about, so it is dropped
+ *   (`high-key-unclaimed`).
  */
 export interface ProofFact {
 	fact: SignedFact
@@ -127,9 +128,8 @@ async function checkProofFact(
 	const { fact, sig, signerKey } = pf
 	const key = resolveKey(fact.signer, fact.key)
 	if (key === undefined) {
-		// No key for this (signer, class): a high fact whose signer has no resolvable `high-key`
-		// pledge (none stored, or conflicting pledges — see chitProofAuthentic) stays unresolved; a
-		// routine one is an unknown member.
+		// No key for this (signer, class): a high fact the caller cannot answer for (only the signer's
+		// tally partner can — see chitProofAuthentic) stays unresolved; a routine one is an unknown member.
 		const code = fact.key === 'high' ? 'high-key-unresolved' : 'key-unresolved'
 		return { authentic: false, reason: `${code}:${fact.signer}`, signer: fact.signer }
 	}
@@ -158,11 +158,11 @@ async function checkProofFact(
  *
  * **`resolveKey` is the clean seam between this generic check and its callers.** It maps a member + key
  * class to the base64url public key the signature must verify against. For a routine fact that is the
- * member's node (topology) key; for a **high** fact it is the key the signer's *promise named* — carried
- * as a companion routine-signed `high-key` pledge fact, from which the settlement node's resolver reads
- * it (`../settlement/node.js` `keyResolver`: exactly one distinct pledged `highKey` resolves; none, or
- * conflicting pledges, resolve nothing). Tests may still pass high keys directly; this read-out never
- * guesses, so a high signer with no resolvable high key is `high-key-unresolved`.
+ * member's node (topology) key. For a **high** fact only the signer's tally partner can answer — it holds
+ * the person keys the signer registered on their shared tally; every other reader checks the partner's
+ * `confirm` fact instead (`./confirmation.js`), so the settlement node's resolver answers routine keys
+ * only (`../settlement/node.js` `keyResolver`). Tests may still pass high keys directly; this read-out
+ * never guesses, so a high signer with no resolvable high key is `high-key-unresolved`.
  */
 export async function chitProofAuthentic(
 	verifier: Verifier,
@@ -186,15 +186,12 @@ export async function chitProofAuthentic(
 /**
  * The resolver-free authenticity check for a **high** fact: does `pf.sig` verify against the fact's
  * OWN claimed `signerKey`, over the lift-bound preimage? This is what lets the settlement ingest
- * store a high fact unconditionally (order-independently) and leave "does it count" to a pure read
- * over the stored set: self-authentication needs no pledge resolution, so its answer can never flip
- * as more pledges arrive. **Pure and never throwing** — a malformed key or signature is a failed
- * check with a reason.
+ * check a high fact before asking anyone about its key. **Pure and never throwing** — a malformed key
+ * or signature is a failed check with a reason.
  *
- * What it does NOT prove: that `signerKey` actually belongs to `fact.signer`. That binding comes
- * from the member's routine-signed `high-key` pledge and is checked at read time (the settlement
- * node's `liftContext` admission filter, over `resolvedHighKey`). A self-authentic high fact whose
- * claimed key the signer never pledged is stored and relayed but never counts — inert evidence.
+ * What it does NOT prove: that `signerKey` actually belongs to `fact.signer`. Only the signer's tally
+ * partner can answer that — from the person keys registered on their shared tally — and it records its
+ * answer as a routine `confirm` fact (`./confirmation.js`). A raw high fact never counts by itself.
  *
  * - no `signerKey` → `high-key-unclaimed:<signer>` (a well-formed high fact must name its key — see
  *   the {@link ProofFact} contract);
@@ -227,9 +224,11 @@ export type ChitLiftContext = Omit<LiftContext, 'facts'>
  * gates — it reasons over facts whose *signatures* {@link chitProofAuthentic} is the one to check, so here
  * only the facts matter, never the sigs.
  *
- * It evaluates `licenceValid` for `chit` over `facts = mergeFacts(proof, tallyFacts ?? [])` — the signed
- * facts the chit presents as its proof, unioned with any facts the tally already holds. `chit` is the fact
- * being checked and need NOT be a member of that set (the evaluator binds `e`/`self`/… from `chit` itself).
+ * It evaluates `licenceValid` for `chit` over `countedFacts(mergeFacts(proof, tallyFacts ?? []), ctx.tallies)`
+ * — the signed facts the chit presents as its proof, unioned with any facts the tally already holds, read
+ * through the one admission rule: a raw `key: high` fact in a proof never counts, its partner's `confirm`
+ * does (`./confirmation.js`). `chit` is the fact being checked and need NOT be a member of that set (the
+ * evaluator binds `e`/`self`/… from `chit` itself, and checks its key class directly).
  *
  * **Pure and never throwing**: the evaluator throws only on a genuinely malformed expression (wrong arity,
  * a non-boolean `and` operand, a `decided` cycle); sufficiency degrades every such case to `false`, so a
@@ -244,7 +243,7 @@ export function chitProofSufficient(
 	tallyFacts?: FactSet,
 ): boolean {
 	try {
-		const facts = mergeFacts(proof, tallyFacts ?? [])
+		const facts = countedFacts(mergeFacts(proof, tallyFacts ?? []), ctx.tallies)
 		return licenceValid({ ...ctx, facts }, chit)
 	} catch {
 		return false

@@ -19,6 +19,7 @@
 
 import { canonicalEncode, type DigestValue } from '../digest.js'
 import { factId, type SignedFact } from '../ruleset/facts.js'
+import { confirmationOf } from '../ruleset/confirmation.js'
 import type { LiftRef, ProofFact } from '../ruleset/chit-proof.js'
 import type { FactDelivery } from '../settlement/node.js'
 import { mergeProofFacts, type ReleaseEffect, type SettlementStore } from '../settlement/store.js'
@@ -142,7 +143,6 @@ const ALICE = 'alice-routine-key_A1'
 const BOB = 'bob-routine-key_B2'
 const CAROL = 'carol-routine-key_C3'
 const BOB_HIGH = 'bob-high-key_hk1'
-const BOB_HIGH_OTHER = 'bob-high-key_hk2'
 const TX_A = 'tx-alpha_0001'
 const TX_B = 'tx-beta_0002'
 const TALLY_0 = 'tally-nonce_n0'
@@ -208,18 +208,23 @@ function proofFact(fact: SignedFact, sig: string, signerKey?: string): ProofFact
 	return signerKey === undefined ? { fact, sig } : { fact, sig, signerKey }
 }
 
+/** Bob's person-signed release on `tally` — the statement a partner's `confirm` names. */
+function bobReleaseHigh(tally: string): SignedFact {
+	return { kind: 'release', signer: BOB, key: 'high', tally }
+}
+
 function linkZero(): SignedFact {
 	return { kind: 'link', signer: ALICE, key: 'routine', tally: TALLY_0, slot: 0 }
 }
 
-/** Distinct facts using every optional field — with and without `signerKey`, `names`, tally/slot, arc, extends, highKey. */
+/** Distinct facts using every optional field — with and without `signerKey`, `names`, tally/slot, arc, extends, confirms. */
 function richFacts(): readonly ProofFact[] {
 	return mergeProofFacts([
 		proofFact({ kind: 'promise', signer: ALICE, key: 'routine', names: 'Alice "A" Ltd.' }, 'sig-alice-promise'),
 		proofFact(linkZero(), 'sig-alice-link0'),
 		proofFact({ kind: 'link', signer: BOB, key: 'routine', tally: TALLY_1, slot: 1, extends: factId(linkZero()) }, 'sig-bob-link1'),
-		proofFact({ kind: 'high-key', signer: BOB, key: 'routine', highKey: BOB_HIGH }, 'sig-bob-pledge'),
-		proofFact({ kind: 'release', signer: BOB, key: 'high', tally: TALLY_0 }, 'sig-bob-release-high', BOB_HIGH),
+		proofFact(confirmationOf(ALICE, TALLY_0, bobReleaseHigh(TALLY_0)), 'sig-alice-confirm'),
+		proofFact(bobReleaseHigh(TALLY_0), 'sig-bob-release-high', BOB_HIGH),
 		proofFact({ kind: 'secede', signer: CAROL, key: 'routine', arc: [ALICE, BOB, CAROL] }, 'sig-carol-secede'),
 		proofFact({ kind: 'vote.commit', signer: CAROL, key: 'routine' }, 'sig-carol-commit'),
 	], [])
@@ -227,8 +232,8 @@ function richFacts(): readonly ProofFact[] {
 
 /**
  * Facts that differ only in what a too-coarse row key drops: both faces of an equivocating signer,
- * one signer's pledges naming two different high keys, and one statement signed under both key
- * classes. Eight distinct `factId|key` values — all must survive.
+ * two partners' confirmations of one statement, and one statement signed under both key classes.
+ * Eight distinct `factId|key` values — all must survive.
  */
 function equivocationFacts(): readonly ProofFact[] {
 	return mergeProofFacts([
@@ -236,8 +241,8 @@ function equivocationFacts(): readonly ProofFact[] {
 		proofFact({ kind: 'refuse', signer: ALICE, key: 'routine' }, 'sig-alice-refuse'),
 		proofFact({ kind: 'vote.commit', signer: CAROL, key: 'routine' }, 'sig-carol-commit'),
 		proofFact({ kind: 'vote.void', signer: CAROL, key: 'routine' }, 'sig-carol-void'),
-		proofFact({ kind: 'high-key', signer: BOB, key: 'routine', highKey: BOB_HIGH }, 'sig-bob-pledge-1'),
-		proofFact({ kind: 'high-key', signer: BOB, key: 'routine', highKey: BOB_HIGH_OTHER }, 'sig-bob-pledge-2'),
+		proofFact(confirmationOf(ALICE, TALLY_0, bobReleaseHigh(TALLY_1)), 'sig-alice-confirm'),
+		proofFact(confirmationOf(CAROL, TALLY_1, bobReleaseHigh(TALLY_1)), 'sig-carol-confirm'),
 		proofFact({ kind: 'release', signer: BOB, key: 'routine', tally: TALLY_1 }, 'sig-bob-release-routine'),
 		proofFact({ kind: 'release', signer: BOB, key: 'high', tally: TALLY_1 }, 'sig-bob-release-high', BOB_HIGH),
 	], [])

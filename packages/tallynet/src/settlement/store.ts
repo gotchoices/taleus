@@ -74,7 +74,7 @@ export interface SettlementStore {
 	 * implementation **provided `getFacts` returns the merged order** (e.g. normalise on read with
 	 * `mergeProofFacts(rows, [])`). Two facts are distinct exactly when `factId(fact) + '|' + fact.key`
 	 * differs, so a row key must be at least that fine: both faces of an equivocating signer, two
-	 * `high-key` pledges naming different keys, and one statement signed under both key classes must all
+	 * partners' confirmations of one statement, and one statement signed under both key classes must all
 	 * survive.
 	 */
 	saveFacts(transactionCode: string, facts: readonly ProofFact[]): Promise<void>

@@ -11,6 +11,8 @@ const b64 = (bytes: Uint8Array): string => bytesToBase64url(bytes)
 /** A shared base lift-ref + fact the field-binding tests vary one field at a time against. */
 const baseRef: ChitLiftRef = { transactionCode: 'tx-A', sessionCode: 'sc-A', ruleSet: 'bafyRS1', ruleSetValues: {} }
 const baseFact: ChitFact = { kind: 'release', key: 'routine', tally: 'e0' }
+/** A person-signed statement a `confirm` fact names. */
+const STATEMENT: NonNullable<ChitFact['confirms']> = { kind: 'abandon', signer: 'M', key: 'high', tally: 'e1' }
 const digestOf = (ref: ChitLiftRef, fact: ChitFact): string => b64(chitFactDigest(ref, fact))
 
 describe('chitFactDigest — golden-vector parity (the preimage pin)', () => {
@@ -78,8 +80,8 @@ describe('chitFactDigest — every field is bound (each change flips the bytes)'
 		expect(digestOf(baseRef, { ...baseFact, arc: ['m0'] })).not.toBe(digestOf(baseRef, { ...baseFact, arc: ['m1'] }))
 	})
 
-	it('highKey (two different named high keys)', () => {
-		expect(digestOf(baseRef, { ...baseFact, highKey: 'hk-one' })).not.toBe(digestOf(baseRef, { ...baseFact, highKey: 'hk-two' }))
+	it('confirmsRoot (two different confirmed statements)', () => {
+		expect(digestOf(baseRef, { ...baseFact, confirms: { ...STATEMENT, signer: 'M' } })).not.toBe(digestOf(baseRef, { ...baseFact, confirms: { ...STATEMENT, signer: 'N' } }))
 	})
 
 	it('a repeated identical call is deterministic', () => {
@@ -113,8 +115,8 @@ describe('chitFactDigest — the absent-field sentinels differ from any set form
 		expect(digestOf(baseRef, baseFact)).not.toBe(digestOf(baseRef, { ...baseFact, arc: ['m0'] }))
 	})
 
-	it('highKey: absent ("" sentinel) vs set', () => {
-		expect(digestOf(baseRef, baseFact)).not.toBe(digestOf(baseRef, { ...baseFact, highKey: 'hk-one' }))
+	it('confirmsRoot: no statement ("" sentinel) vs a statement', () => {
+		expect(digestOf(baseRef, baseFact)).not.toBe(digestOf(baseRef, { ...baseFact, confirms: STATEMENT }))
 	})
 })
 

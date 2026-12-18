@@ -20,12 +20,14 @@
  *   - **A forged fact is dropped, never stored** — a routine fact is verified via `chitProofAuthentic`
  *     against the member's topology key; a high fact is verified via `proofFactSelfAuthentic` against
  *     its OWN claimed `signerKey` (a bare high fact — no claimed key — is unverifiable and dropped,
- *     `high-key-unclaimed`). A self-authentic high fact is stored **unconditionally**: whether its
- *     claimed key is the one its signer actually pledged is decided at READ time ({@link liftContext}
- *     admits a high fact iff the signer's stored pledges resolve to exactly that key), never at
- *     ingest — resolve-at-ingest made admission depend on arrival order, which the union merge then
- *     froze in (two honest nodes could disagree forever). Stored-but-never-counting is the same
- *     posture the evaluator takes for unlicensed-key facts.
+ *     `high-key-unclaimed`).
+ *   - **A person-signed (`key: high`) fact counts only once the signer's tally partner confirms it.**
+ *     Only that partner holds the person keys the signer registered on their shared tally, so only it
+ *     can tell a person key from any other: it asks the {@link PersonKeyCheck} port and, on yes, signs a
+ *     routine `confirm` fact (`../ruleset/confirmation.js`) that diffuses like any routine fact. The raw
+ *     high fact stays on the signer's and its partners' nodes — never pushed past a link partner, never
+ *     served to a pull — and never counts anywhere; {@link liftContext} counts the confirmed statement
+ *     (`countedFacts`). Admission only grows as facts arrive, so it cannot depend on arrival order.
  *   - **No driver ≠ no relay.** A node with no driver for the lift's rule-set CID signs nothing and
  *     holds no value, but still verifies, merges and relays facts, so a peer that does hold the
  *     driver is never blocked (trace: `driver-missing`).
@@ -56,9 +58,9 @@ import { generate } from '../session-code.js'
 import type { OurLink, ResourceContext, TrxParticipantResource } from '../consensus/resource.js'
 import { defaultSessionCodeValidators, type SessionCodeValidators } from '../discovery/participant.js'
 import { chitProofAuthentic, proofFactSelfAuthentic, type LiftRef, type ProofFact } from '../ruleset/chit-proof.js'
-import { factId, mergeFacts, pledgedHighKeys, resolvedHighKey, signedUnbound, type KeyClass, type SignedFact } from '../ruleset/facts.js'
+import { factId, mergeFacts, signedUnbound, type KeyClass, type SignedFact } from '../ruleset/facts.js'
+import { CONFIRM_KIND, confirmationOf, countedFacts, wellPlacedStatement } from '../ruleset/confirmation.js'
 import { authorisations, evalConditionBool, evalNumeric, liftOutcome, releasableReading, tallyValue, type EffectiveValue, type LiftContext, type TallyRef } from '../ruleset/evaluator.js'
-import { ruleSetUsesHighKey } from '../ruleset/high-key.js'
 import type { Expr } from '../ruleset/expr.js'
 import type { RuleSetResolver } from '../ruleset/resolver.js'
 import type { ParamValue } from '../ruleset/model.js'
@@ -117,9 +119,9 @@ export type UpdateFactsFunc = (delivery: FactDelivery, to: Address) => Promise<v
 export type FetchFactsFunc = (transactionCode: string, from: Address) => Promise<FactDelivery | undefined>
 
 /**
- * The signer port — distinguishes the node's routine key from a high key a promise names. Key
- * custody itself is the host's, not TallyNet's: a hardware signer, a keychain, or a person-held
- * high key all sit behind this seam.
+ * The signer port — distinguishes the node's routine key from a person-held high key. Key custody
+ * itself is the host's, not TallyNet's: a hardware signer, a keychain, or a person-held high key all
+ * sit behind this seam.
  */
 export interface FactSigner {
 	/**
@@ -134,14 +136,17 @@ export interface FactSigner {
 	 * parameter — `fact.signer` already names the member position being signed for.
 	 */
 	sign(liftRef: LiftRef, fact: SignedFact, keyClass: KeyClass): Promise<ProofFact | undefined>
-	/**
-	 * Our high PUBLIC key for member position `member` in this lift, or `undefined` when we custody
-	 * no high key for it. Only the public half — the private half stays host-side (it may be
-	 * person-held and never touch the node). The node calls this when it signs its own `promise`
-	 * under a rule set with any `key: 'high'` licence (`ruleSetUsesHighKey`) to co-emit the
-	 * routine-signed `high-key` pledge naming the key; required in practice only under such rule sets.
-	 */
-	highPublicKey?(liftRef: LiftRef, member: string): Promise<string | undefined>
+}
+
+/**
+ * The person-key port — the host's answer to "is `key` a person key `member` registered on our shared
+ * tally?" (`tally` is the link nonce the lift names it by). The node asks it only about a link
+ * partner's high fact, and confirms the fact on `true` (see the class doc). TallyNet stores no key set
+ * and publishes none: the keys stay on the tally, between its two partners. **Must never throw** — the
+ * node treats a throw as a logged refusal.
+ */
+export interface PersonKeyCheck {
+	isPersonKey(liftRef: LiftRef, tally: string, member: string, key: string): Promise<boolean>
 }
 
 /** Everything the settlement node is constructed with. Ports default where sensible; the rest is host-supplied. */
@@ -164,6 +169,12 @@ export interface SettlementNodeConfig<TTerms, TPayload> {
 	nodeId: string
 	/** Signs the facts a driver proposes (ticket 13.862 calls it; the port is fixed here). */
 	signer: FactSigner
+	/**
+	 * Answers whether a link partner's high fact was signed with a person key the partner registered
+	 * on our shared tally. Absent, every partner's high fact is refused (`person-key-unchecked`), so
+	 * no person step of a neighbour ever confirms through this node.
+	 */
+	personKeys?: PersonKeyCheck
 	/** Verifies every fact we merge. A malformed input is a failed check, never a throw. */
 	verifier: Verifier
 	/** Durable lift-core / fact-set / peer-delivery / per-tally-release store. */
@@ -258,6 +269,7 @@ export class SettlementNode<TTerms, TPayload> {
 	private readonly selfIn: (liftRef: LiftRef) => Promise<Address | undefined>
 	private readonly nodeId: string
 	private readonly signer: FactSigner
+	private readonly personKeys: PersonKeyCheck | undefined
 	private readonly verifier: Verifier
 	private readonly store: SettlementStore
 	private readonly updateFacts: UpdateFactsFunc
@@ -308,6 +320,7 @@ export class SettlementNode<TTerms, TPayload> {
 		this.selfIn = config.selfIn
 		this.nodeId = config.nodeId
 		this.signer = config.signer
+		this.personKeys = config.personKeys
 		this.verifier = config.verifier
 		this.store = config.store
 		this.updateFacts = config.updateFacts
@@ -510,52 +523,47 @@ export class SettlementNode<TTerms, TPayload> {
 			}
 		}
 
+		// Resolve our per-lift member identity once for this op (undefined = relay-only). advance below
+		// re-resolves — a benign double-resolve, since the host answers stably for a lift's lifetime.
+		const selfKey = (await this.selfIn(liftRef))?.key
 		// Verify each incoming fact's authenticity in isolation (a singleton bundle per fact, so one
-		// forgery drops only itself, never its honest neighbours). A routine fact — the routine-signed
-		// `high-key` pledges included — verifies against the member's topology key. A high fact
-		// verifies against its OWN claimed `signerKey` (proofFactSelfAuthentic) and, when self-
-		// authentic, is stored UNCONDITIONALLY: whether that key is the one its signer actually
-		// pledged is the read-time admission filter's call (liftContext), never ingest's. Resolving
-		// pledges here would make admission depend on what pledges had arrived first — the
-		// arrival-order divergence this split exists to remove. Neither check reads the other
-		// survivors, so ordering within a delivery carries no meaning.
+		// forgery drops only itself, never its honest neighbours). A routine fact — a partner's `confirm`
+		// included — verifies against the member's topology key. A high fact is kept only on the
+		// signer's own node and its link partners' (admitHigh), where the partner confirms it; it never
+		// counts by itself (liftContext reads through countedFacts). Ordering within a delivery carries
+		// no meaning: the only fact a check reads besides its own is our own confirmation, and signing
+		// one twice yields the same fact.
 		const prior = await this.store.getFacts(transactionCode)
 		const verified: ProofFact[] = []
 		const resolveKey = this.keyResolver(liftRef)
 		for (const pf of delivery.facts) {
-			const result = pf.fact.key === 'high'
-				? await proofFactSelfAuthentic(this.verifier, liftRef, pf)
-				: await chitProofAuthentic(this.verifier, liftRef, { chit: pf, proof: [] }, resolveKey)
+			if (pf.fact.key === 'high') {
+				verified.push(...(await this.admitHigh(liftRef, pf, selfKey, [...prior, ...verified])))
+				continue
+			}
+			const result = await chitProofAuthentic(this.verifier, liftRef, { chit: pf, proof: [] }, resolveKey)
 			if (result.authentic) {
 				verified.push(pf)
 			} else {
-				this.traceSink({ ...this.traceBase(liftRef), type: 'fact-rejected', transactionCode, reason: result.reason!, ...(result.signer ? { signer: result.signer } : {}) })
-				this.log('tallynet settlement: fact rejected on transaction %s: %s', transactionCode, result.reason)
+				this.rejectFact(liftRef, result.reason!, result.signer)
 			}
 		}
 
 		// Read-merge-save (the TrxStore split); then prime the per-peer skip for the sender — it
 		// already holds what it sent, so an unchanged merge needs no echo back.
 		const merged = mergeProofFacts(prior, verified)
-		// Observational equivocation surfacing (NEVER a reason to drop — everything above is already
-		// in `merged`): a member touched by this delivery whose merged pledge set names two or more
-		// distinct high keys is a detected, attributable conflict. Its pledges stay stored as durable
-		// evidence (`highKey` is fact identity) and its high facts simply never count at read time.
-		const mergedFacts = merged.map((pf) => pf.fact)
-		for (const member of [...new Set(delivery.facts.map((pf) => pf.fact.signer))].sort()) {
-			if (pledgedHighKeys(mergedFacts, member).size > 1) {
-				this.traceSink({ ...this.traceBase(liftRef), type: 'high-key-conflict', transactionCode, signer: member })
-				this.log('tallynet settlement: conflicting high-key pledges by %s on transaction %s — its high facts never count', member, transactionCode)
-			}
+		if (selfKey !== undefined) {
+			this.alarmUnbackedConfirmations(liftRef, selfKey, prior, verified, merged)
 		}
 		await this.store.saveFacts(transactionCode, merged)
 		if (from) {
-			await this.store.savePeerDelivery(transactionCode, from.key, { liftRef, facts: mergeProofFacts(verified, []) })
+			// Union with what we last recorded for the sender: a link partner never echoes our own raw high
+			// fact back (push sends a partner only its own), so replacing the record with its delivery alone
+			// would make every exchange between two partners that both hold one re-push forever.
+			const last = await this.store.getPeerDelivery(transactionCode, from.key)
+			await this.store.savePeerDelivery(transactionCode, from.key, { liftRef, facts: mergeProofFacts(last?.facts ?? [], verified) })
 		}
 
-		// Resolve our per-lift member identity once for this op (undefined = relay-only). advance below
-		// re-resolves — a benign double-resolve, since the host answers stably for a lift's lifetime.
-		const selfKey = (await this.selfIn(liftRef))?.key
 		// Behavioural hook: a node that holds a driver for this rule set advances after every merge; a
 		// driverless node is relay-only (no timers, no stake). `progressed` = this merge changed our set.
 		// The advance's own push is not taken: the one push below carries whatever it signed.
@@ -570,11 +578,114 @@ export class SettlementNode<TTerms, TPayload> {
 	}
 
 	/**
+	 * Admit one incoming high fact, returning what to store: the fact alone, the fact and our new
+	 * confirmation of it, or nothing (rejected, traced and logged).
+	 *
+	 * - not self-authentic → rejected (`high-key-unclaimed`, `forged:`);
+	 * - our own member's step → kept;
+	 * - a link partner's step → kept with our `confirm` once the person-key port vouches for its key
+	 *   ({@link confirmHigh}); kept alone when `held` already has our confirmation of it;
+	 * - anyone else's, or any high fact at a relay-only node → rejected (`high-not-partner`): we could
+	 *   not check its key, and holding it would only invite relaying it.
+	 */
+	private async admitHigh(liftRef: LiftRef, pf: ProofFact, selfKey: string | undefined, held: readonly ProofFact[]): Promise<ProofFact[]> {
+		const auth = await proofFactSelfAuthentic(this.verifier, liftRef, pf)
+		const { signer } = pf.fact
+		if (!auth.authentic || pf.signerKey === undefined) {
+			this.rejectFact(liftRef, auth.reason ?? `high-key-unclaimed:${signer}`, signer)
+			return []
+		}
+		if (signer === selfKey) {
+			return [pf]
+		}
+		const nonces = selfKey === undefined ? [] : linksJoining(liftRef, selfKey, signer)
+		if (selfKey === undefined || nonces.length === 0) {
+			this.rejectFact(liftRef, `high-not-partner:${signer}`, signer)
+			return []
+		}
+		if (held.some((h) => confirmsAs(h.fact, selfKey, pf.fact))) {
+			return [pf]
+		}
+		return this.confirmHigh(liftRef, pf, pf.signerKey, selfKey, nonces)
+	}
+
+	/**
+	 * Ask the person-key port about a partner's high fact over each tally joining us (first yes wins),
+	 * and on yes sign our routine `confirm` of it. Returns the raw fact with the confirmation, so the
+	 * two land in one save — a crash leaves neither, and the member's next push re-delivers.
+	 */
+	private async confirmHigh(liftRef: LiftRef, pf: ProofFact, signerKey: string, selfKey: string, nonces: readonly string[]): Promise<ProofFact[]> {
+		const member = pf.fact.signer
+		if (!this.personKeys) {
+			this.rejectFact(liftRef, `person-key-unchecked:${member}`, member)
+			return []
+		}
+		for (const nonce of nonces) {
+			let registered: boolean
+			try {
+				registered = await this.personKeys.isPersonKey(liftRef, nonce, member, signerKey)
+			} catch (error) {
+				this.log('tallynet settlement: person-key check threw for %s on tally %s: %o', member, nonce, error)
+				this.rejectFact(liftRef, `person-key-unchecked:${member}`, member)
+				return []
+			}
+			if (registered) {
+				return this.signConfirmation(liftRef, pf, selfKey, nonce)
+			}
+		}
+		this.rejectFact(liftRef, `person-key-refused:${member}`, member)
+		return []
+	}
+
+	private async signConfirmation(liftRef: LiftRef, pf: ProofFact, selfKey: string, nonce: string): Promise<ProofFact[]> {
+		const confirmation = confirmationOf(selfKey, nonce, pf.fact)
+		const signed = await this.signer.sign(liftRef, confirmation, 'routine')
+		if (!signed) {
+			this.rejectFact(liftRef, `confirm-unsigned:${pf.fact.signer}`, pf.fact.signer)
+			return []
+		}
+		this.traceSink({ ...this.traceBase(liftRef), type: 'fact-signed', transactionCode: liftRef.transactionCode, kind: CONFIRM_KIND, keyClass: 'routine' })
+		return [pf, signed]
+	}
+
+	/**
+	 * Observational, never a drop: a partner newly confirmed a step in OUR member's name that we hold
+	 * no raw high fact for. Either the raw fact is still on its way to us, or someone holding a key
+	 * registered on our tally signed it without us — the person's cue to look.
+	 */
+	private alarmUnbackedConfirmations(
+		liftRef: LiftRef,
+		selfKey: string,
+		prior: readonly ProofFact[],
+		verified: readonly ProofFact[],
+		merged: readonly ProofFact[],
+	): void {
+		const tallies = tallyRefsOf(liftRef)
+		const priorIds = new Set(prior.map((pf) => `${factId(pf.fact)}|${pf.fact.key}`))
+		const ownHigh = new Set(merged.filter((pf) => pf.fact.key === 'high' && pf.fact.signer === selfKey).map((pf) => factId(pf.fact)))
+		for (const { fact } of verified) {
+			const statement = fact.kind === CONFIRM_KIND ? wellPlacedStatement(fact, tallies) : undefined
+			if (!statement || statement.signer !== selfKey || ownHigh.has(factId(statement)) || priorIds.has(`${factId(fact)}|${fact.key}`)) {
+				continue
+			}
+			this.traceSink({ ...this.traceBase(liftRef), type: 'confirmation-unbacked', transactionCode: liftRef.transactionCode, signer: fact.signer, member: selfKey })
+			this.log('tallynet settlement: %s confirmed a %s step by %s that we never signed, on transaction %s', fact.signer, statement.kind, selfKey, liftRef.transactionCode)
+		}
+	}
+
+	private rejectFact(liftRef: LiftRef, reason: string, signer: string | undefined): void {
+		this.traceSink({ ...this.traceBase(liftRef), type: 'fact-rejected', transactionCode: liftRef.transactionCode, reason, ...(signer ? { signer } : {}) })
+		this.log('tallynet settlement: fact rejected on transaction %s: %s', liftRef.transactionCode, reason)
+	}
+
+	/**
 	 * Push `delivery` to reachable peers: members with a dialable `physical` address, plus the member
 	 * at the other end of each of our links. A peer whose last-pushed (or last-received-from) fact
 	 * set equals what we would push is skipped — unless `force` (the recovery loop's forced push,
-	 * mirroring `TrxParticipant.pushToPeers`'s force). A failed push logs once and traces `ok: false`;
-	 * it is not retried in-band (retry is the recovery loop's / the transport's concern).
+	 * mirroring `TrxParticipant.pushToPeers`'s force). A peer gets every routine fact, and our own
+	 * member's raw high facts only when it is one of our link partners ({@link shareableFor}). A failed
+	 * push logs once and traces `ok: false`; it is not retried in-band (retry is the recovery loop's /
+	 * the transport's concern).
 	 */
 	private async push(delivery: FactDelivery, selfKey: string | undefined, force = false): Promise<void> {
 		const transactionCode = delivery.liftRef.transactionCode
@@ -583,13 +694,15 @@ export class SettlementNode<TTerms, TPayload> {
 			if (this.droppedDisposed()) {
 				return
 			}
+			const shareable = shareableFor(delivery.liftRef, delivery.facts, selfKey, peer.key)
 			const last = await this.store.getPeerDelivery(transactionCode, peer.key)
-			if (!force && last && sameProofFactSets(last.facts, delivery.facts)) {
+			// Both sides filtered alike: the peer's own raw high facts sit in what it sent us, but never in what we send it.
+			if (!force && last && sameProofFactSets(shareableFor(delivery.liftRef, last.facts, selfKey, peer.key), shareable)) {
 				continue // unchanged since our last exchange with this peer — suppress the re-push
 			}
-			// Snapshot per push: the merged array we hand the transport/store must never alias one a
-			// later merge replaces (the MemoryTrxStore peer-record NOTE). Facts themselves are immutable.
-			const snapshot: FactDelivery = { liftRef: delivery.liftRef, facts: [...delivery.facts] }
+			// A fresh array per push (shareableFor filters into one): what we hand the transport/store must
+			// never alias one a later merge replaces (the MemoryTrxStore peer-record NOTE). Facts are immutable.
+			const snapshot: FactDelivery = { liftRef: delivery.liftRef, facts: shareable }
 			try {
 				await this.updateFacts(snapshot, peer)
 				if (!this.disposed) {
@@ -793,32 +906,12 @@ export class SettlementNode<TTerms, TPayload> {
 		// originator is always the payer). `start` does not assert `self.key === payer`; a non-origin node
 		// calling `start` is a caller misuse that would seed a non-payer's promise. Add the assertion here if
 		// a defensive guard against that misuse is ever wanted.
-		// Under a rule set with any `key: 'high'` licence, a well-formed promise names the signer's
-		// person-held high PUBLIC key via a companion routine-signed `high-key` pledge. An originator
-		// with no high key cannot begin such a lift — refuse BEFORE any store write, consistent with
-		// the other pre-store refusals above (signing has no side effects, so nothing needs undoing).
-		let pledge: SignedFact | undefined
-		if (ruleSetUsesHighKey(ruleSet)) {
-			const highKey = await this.signer.highPublicKey?.(liftRef, self.key)
-			if (highKey === undefined) {
-				throw new Error(`start: rule set ${liftRef.ruleSet} uses high keys but this node custodies no high key for member ${self.key}`)
-			}
-			pledge = { kind: 'high-key', signer: self.key, key: 'routine', highKey }
-		}
 		const promiseFact: SignedFact = { kind: 'promise', signer: self.key, key: 'routine' }
 		// Sign BEFORE the hold gate. Signing has no side effects (nothing is stored), so a missing routine
 		// key throws here with no value ever held; only a fully-signed promise reaches the gate.
 		const pf = await this.signer.sign(liftRef, promiseFact, 'routine')
 		if (!pf) {
 			throw new Error(`start: no routine key to sign the originator's promise for member ${self.key}`)
-		}
-		const facts = [pf]
-		if (pledge) {
-			const pledgePf = await this.signer.sign(liftRef, pledge, 'routine')
-			if (!pledgePf) {
-				throw new Error(`start: no routine key to sign the high-key pledge for member ${self.key}`)
-			}
-			facts.push(pledgePf)
 		}
 		// Reserve the originator's own money — its "pending chit" hold — through the SAME resource gate
 		// every other party's promise passes in `advance` (`acceptsProposal` → `shouldPromise` → `promise`).
@@ -839,10 +932,8 @@ export class SettlementNode<TTerms, TPayload> {
 			// unwind it). Symmetric with `advance`, which also holds (in the gate) before it saves the fact; a
 			// host tracking its own holds should reconcile against the store. If ingest ever gains a failure
 			// mode short of a process-fatal throw, release the hold here on an ingest throw.
-			for (const fact of pledge ? [promiseFact, pledge] : [promiseFact]) {
-				this.traceSink({ ...this.traceBase(liftRef), type: 'fact-signed', transactionCode, kind: fact.kind, keyClass: 'routine' })
-			}
-			return { push: (await this.ingestUnlocked({ liftRef, facts })).push }
+			this.traceSink({ ...this.traceBase(liftRef), type: 'fact-signed', transactionCode, kind: promiseFact.kind, keyClass: 'routine' })
+			return { push: (await this.ingestUnlocked({ liftRef, facts: [pf] })).push }
 		}, () => {
 			throw this.inertError(transactionCode)
 		})
@@ -940,16 +1031,23 @@ export class SettlementNode<TTerms, TPayload> {
 	/* ── pull (record availability for facts) ───────────────────────────────────────────── */
 
 	/**
-	 * The pull responder: our current delivery for `transactionCode`, or `undefined` if we never saw
-	 * it. Safe to serve anyone — every fact is self-authenticating (signature over a lift-bound
-	 * preimage), so serving discloses only what the lift's members already published to the route.
+	 * The pull responder: our current routine facts for `transactionCode`, or `undefined` if we never
+	 * saw it. Safe to serve anyone — every fact is self-authenticating (signature over a lift-bound
+	 * preimage), so serving discloses only what the lift's members already published to the route. Raw
+	 * high facts are never served: the requester is unauthenticated, and a raw high fact goes only to
+	 * the signer's link partners.
+	 *
+	 * NOTE: a partner that only ever pulls (its inbound pushes dropped) never sees its neighbour's raw
+	 * high fact, so that step never confirms until a push gets through; if that ever matters, carry an
+	 * authenticated requester and serve a partner its neighbour's own raw facts.
 	 */
 	async serveFacts(transactionCode: string): Promise<FactDelivery | undefined> {
 		const liftRef = await this.store.getLiftRef(transactionCode)
 		if (!liftRef) {
 			return undefined
 		}
-		return { liftRef, facts: await this.store.getFacts(transactionCode) }
+		const facts = await this.store.getFacts(transactionCode)
+		return { liftRef, facts: facts.filter((pf) => pf.fact.key !== 'high') }
 	}
 
 	/**
@@ -1009,9 +1107,9 @@ export class SettlementNode<TTerms, TPayload> {
 	 *     member whose `dependsOn` names it (both omitted when empty);
 	 *   - `params` = the signed `ruleSetValues` overlaid with this node's own `nodeParams`
 	 *     (node-scoped values are node-local, never signed);
-	 *   - `facts` = the stored facts' `SignedFact` projection, canonicalized via `mergeFacts` — minus
-	 *     any high fact whose signer's stored pledges do not resolve to exactly its claimed key (the
-	 *     read-time admission filter; see the body comment).
+	 *   - `facts` = the stored facts' `SignedFact` projection read through `countedFacts`: no raw high
+	 *     fact, no `confirm` fact, and each well-placed confirmation's statement in its place (see the
+	 *     body comment).
 	 */
 	async liftContext(transactionCode: string): Promise<LiftContext | undefined> {
 		const liftRef = await this.store.getLiftRef(transactionCode)
@@ -1023,21 +1121,13 @@ export class SettlementNode<TTerms, TPayload> {
 			return undefined
 		}
 		const members = liftRef.topology.members
-		const routeOrder = members.filter((m) => m.types.includes(MemberTypes.participant)).map((m) => m.address.key)
+		const routeOrder = participantOrder(liftRef)
 		const n = routeOrder.length
 		if (n === 0) {
 			return undefined // not a settleable lift (mintRecord never produces one)
 		}
-		const linkEntries = Object.entries(liftRef.topology.links)
-		const circular = linkEntries.length === n
-		const tallies: TallyRef[] = linkEntries
-			.map(([nonce, link]) => ({
-				id: nonce,
-				giver: link.source,
-				receiver: link.target,
-				position: linkEntries.length - 1 - routeOrder.indexOf(link.source),
-			}))
-			.sort((a, b) => a.position - b.position)
+		const circular = Object.keys(liftRef.topology.links).length === n
+		const tallies = tallyRefsOf(liftRef)
 		const payer = routeOrder[0]
 		const payee = circular ? routeOrder[0] : routeOrder[n - 1]
 		const participants = circular ? [routeOrder[0], ...routeOrder.slice(1).reverse()] : [...routeOrder].reverse()
@@ -1051,24 +1141,16 @@ export class SettlementNode<TTerms, TPayload> {
 				nominator[refKey] = nominating.address.key
 			}
 		}
-		// The read-time admission filter — THE single chokepoint deciding whether a stored high fact
-		// counts (the evaluator, status readings and driverView all build from this context, and this
-		// is the one place that still has `signerKey` in hand). A high fact counts iff its signer's
-		// stored `high-key` pledges resolve to exactly one key (resolvedHighKey — the same rule
-		// keyResolver and validlyPromisedBy apply) equal to the fact's own claimed `signerKey`:
-		// no pledge yet, conflicting pledges, or a pledge naming a different key all exclude it.
-		// Pure in `stored`, so two nodes holding the same facts always count the same ones — ingest
-		// stores every self-authentic fact unconditionally and this read supplies the admission that
-		// used to (order-dependently) happen there. Routine facts pass untouched; the evaluator's own
-		// keyClassLicensed filter is independent and composes.
+		// THE single chokepoint deciding which stored facts count (the evaluator, status readings and
+		// driverView all build from this context): countedFacts drops every raw high fact and counts a
+		// high step only through its signer's tally partner's well-placed `confirm`. Pure in the stored
+		// set and the route, so two nodes holding the same facts always count the same ones, and
+		// monotone, so no later fact un-counts an earlier one. The evaluator's own keyClassLicensed
+		// filter is independent and composes.
 		const stored = await this.store.getFacts(transactionCode)
-		const storedFacts = stored.map((pf) => pf.fact)
-		const counted = stored.filter(
-			(pf) => pf.fact.key !== 'high' || (pf.signerKey !== undefined && pf.signerKey === resolvedHighKey(storedFacts, pf.fact.signer)),
-		)
 		return {
 			ruleSet,
-			facts: mergeFacts(counted.map((pf) => pf.fact), []),
+			facts: countedFacts(stored.map((pf) => pf.fact), tallies),
 			tallies,
 			payer,
 			payee,
@@ -1162,23 +1244,6 @@ export class SettlementNode<TTerms, TPayload> {
 					}
 					continue
 				}
-				// Our own promise under a `key: 'high'` rule set co-emits a routine-signed `high-key`
-				// pledge naming our high PUBLIC key (node-owned — universal to any such rule set, so
-				// drivers never propose it; it needs no licence, since `authorisations` only gates
-				// driver-proposed facts). The missing-high-key check runs BEFORE `consensusGatePasses`
-				// so the resource hold never lands for a promise that then never signs.
-				let pledge: SignedFact | undefined
-				if (request.fact.kind === 'promise' && request.fact.signer === selfKey && ruleSetUsesHighKey(view.ctx.ruleSet)) {
-					const highKey = await this.signer.highPublicKey?.(view.liftRef, selfKey)
-					if (highKey === undefined) {
-						this.log('tallynet settlement: rule set uses high keys but no high key is custodied for %s on transaction %s — promise skipped', selfKey, transactionCode)
-						continue
-					}
-					const candidate: SignedFact = { kind: 'high-key', signer: selfKey, key: 'routine', highKey }
-					if (!held.has(`${factId(candidate)}|routine`)) {
-						pledge = candidate
-					}
-				}
 				if (!this.authorisedNow(view, request) || !(await this.consensusGatePasses(view.liftRef, view.self, view.now, view.record, request))) {
 					continue
 				}
@@ -1190,17 +1255,6 @@ export class SettlementNode<TTerms, TPayload> {
 				await this.store.saveFacts(transactionCode, mergeProofFacts(await this.store.getFacts(transactionCode), [pf]))
 				this.traceSink({ ...this.traceBase(liftRef), type: 'fact-signed', transactionCode, kind: request.fact.kind, keyClass: request.keyClass })
 				held.add(requestId)
-				if (pledge) {
-					const pledgePf = await this.signer.sign(view.liftRef, pledge, 'routine')
-					if (pledgePf) {
-						await this.store.saveFacts(transactionCode, mergeProofFacts(await this.store.getFacts(transactionCode), [pledgePf]))
-						this.traceSink({ ...this.traceBase(liftRef), type: 'fact-signed', transactionCode, kind: pledge.kind, keyClass: 'routine' })
-						held.add(`${factId(pledge)}|routine`)
-					} else {
-						// Unreachable in practice: the promise above just signed with the same routine key.
-						this.log('tallynet settlement: no routine key to sign the high-key pledge for %s on transaction %s — dropped', selfKey, transactionCode)
-					}
-				}
 				signedAny = true
 				changed = true
 			}
@@ -1377,12 +1431,10 @@ export class SettlementNode<TTerms, TPayload> {
 				// a consensus-face promise signs with the node's routine key, which a member always custodies,
 				// so the sign cannot return undefined there. (`start` inverts this safely: it signs the
 				// originator's promise first, so a missing routine key throws before the hold is ever placed.)
-				// Under a `key: 'high'` rule set the promise's companion `high-key` pledge (also routine-signed)
-				// is checked in `advance`/`start` BEFORE this gate runs, so a node with no high key skips the
-				// promise without ever landing the hold. If a rule set ever demands `key: 'high'` on the promise
-				// licence ITSELF, the `advance` path's hold could land yet the fact never sign, re-hold every
-				// advance, and never be released (`evaluateReleases` releases only a signed promise's hold); then
-				// make `advance` sign first and hold only on success, as `start` already does.
+				// If a rule set ever demands `key: 'high'` on the promise licence ITSELF, the `advance` path's
+				// hold could land yet the fact never sign, re-hold every advance, and never be released
+				// (`evaluateReleases` releases only a signed promise's hold); then make `advance` sign first and
+				// hold only on success, as `start` already does.
 				await this.resource?.promise(ctx) // only after the gates — a declined promise holds nothing
 			} catch (error) {
 				this.log('tallynet settlement: promise hook refused on transaction %s: %o', liftRef.transactionCode, error)
@@ -1810,25 +1862,15 @@ export class SettlementNode<TTerms, TPayload> {
 	/* ── membership / plumbing ──────────────────────────────────────────────────────────── */
 
 	/**
-	 * The key a fact's signer must verify against: `routine` → the member's own topology key (member
-	 * identifiers ARE keys, so a non-member resolves to nothing and its fact is dropped); `high` →
-	 * resolved from the member's own `high-key` pledge facts in `facts` via `resolvedHighKey` (the
-	 * one source of truth the read-time admission filter and `validlyPromisedBy` also apply): exactly
-	 * one distinct pledged `highKey` resolves; none, or two or more distinct pledges (a conflict),
-	 * resolve nothing — never a silent pick. A `high-key` pledge is itself routine, so resolving a
-	 * high fact never recurses into another high resolution.
-	 *
-	 * Ingest itself no longer resolves high keys (a high fact self-authenticates against its claimed
-	 * `signerKey` and admission moved to the read), so `facts` defaults empty; the high branch serves
-	 * callers that resolve against a held set — e.g. a dispute-file `chitVerdict`'s `resolveKey`.
+	 * The key a fact's signer must verify against — `routine` only: the member's own topology key
+	 * (member identifiers ARE keys, so a non-member resolves to nothing and its fact is dropped). A
+	 * `high` key resolves to nothing here: only the signer's tally partner can answer for a person key
+	 * ({@link PersonKeyCheck}), and every other reader counts the partner's confirmation instead.
 	 */
-	private keyResolver(
-		liftRef: LiftRef,
-		facts: readonly ProofFact[] = [],
-	): (member: string, keyClass: KeyClass) => string | undefined {
+	private keyResolver(liftRef: LiftRef): (member: string, keyClass: KeyClass) => string | undefined {
 		return (member, keyClass) => {
 			if (keyClass === 'high') {
-				return resolvedHighKey(facts.map((pf) => pf.fact), member)
+				return undefined
 			}
 			const entry = liftRef.topology.members.find((m) => m.address.key === member)
 			return entry?.address.key
@@ -1874,6 +1916,52 @@ export class SettlementNode<TTerms, TPayload> {
 	private traceBase(liftRef: LiftRef): TraceBase {
 		return { time: this.clock.now(), nodeId: this.nodeId, sessionCode: liftRef.sessionCode }
 	}
+}
+
+/** The nonces of every link in `liftRef` joining members `a` and `b`, sorted — their shared tallies on this route. */
+function linksJoining(liftRef: LiftRef, a: string, b: string): string[] {
+	return Object.entries(liftRef.topology.links)
+		.filter(([, link]) => (link.source === a && link.target === b) || (link.source === b && link.target === a))
+		.map(([nonce]) => nonce)
+		.sort()
+}
+
+/** Whether `fact` is `confirmer`'s confirmation of `statement` (same statement identity, `names` aside). */
+function confirmsAs(fact: SignedFact, confirmer: string, statement: SignedFact): boolean {
+	return fact.kind === CONFIRM_KIND && fact.signer === confirmer && fact.confirms !== undefined
+		&& fact.confirms.key === 'high' && factId(fact.confirms) === factId(statement)
+}
+
+/**
+ * What we may send `peer` out of `facts`: every routine fact, plus our own member's raw high facts when
+ * `peer` is one of our link partners — the only party that can confirm them. A raw high fact is never
+ * relayed: past the partner it could only be checked by someone who holds no key to check it against.
+ */
+function shareableFor(liftRef: LiftRef, facts: readonly ProofFact[], selfKey: string | undefined, peer: string): ProofFact[] {
+	const partner = selfKey !== undefined && linksJoining(liftRef, selfKey, peer).length > 0
+	return facts.filter((pf) => pf.fact.key !== 'high' || (partner && pf.fact.signer === selfKey))
+}
+
+/**
+ * The route's tallies as the evaluator reads them: each link by nonce, its giver and receiver, and its
+ * position (0 = the payee's own tally).
+ */
+function tallyRefsOf(liftRef: LiftRef): TallyRef[] {
+	const routeOrder = participantOrder(liftRef)
+	const linkEntries = Object.entries(liftRef.topology.links)
+	return linkEntries
+		.map(([nonce, link]) => ({
+			id: nonce,
+			giver: link.source,
+			receiver: link.target,
+			position: linkEntries.length - 1 - routeOrder.indexOf(link.source),
+		}))
+		.sort((a, b) => a.position - b.position)
+}
+
+/** The participants' keys in route order, payer first. */
+function participantOrder(liftRef: LiftRef): string[] {
+	return liftRef.topology.members.filter((m) => m.types.includes(MemberTypes.participant)).map((m) => m.address.key)
 }
 
 /**

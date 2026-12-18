@@ -40,13 +40,14 @@ export interface SignedFact {
 	/** The {@link factId} of the predecessor this fact extends (chained facts, `link(i)` → `link(i-1)`). */
 	extends?: string
 	/**
-	 * The named high public key (base64url) this fact pledges — set ONLY on a `high-key` fact, the
-	 * carrier a member co-emits with its promise so others can check its `key: high` steps
-	 * (`docs/lift-rules.md` § Licences). Bound into both {@link factId} and the signed bytes
-	 * ({@link chitFactDigest}) so a member who names two DIFFERENT high keys yields two identities
-	 * that both survive {@link mergeFacts} — the equivocation a resolver must still be able to see.
+	 * The person-signed statement this fact confirms — set ONLY on a `confirm` fact, which a tally
+	 * partner signs (routine key) after checking that the statement's `key: high` signature came from a
+	 * person key the signer registered on their shared tally (`./confirmation.js`). The statement keeps
+	 * the high fact's `kind`, `signer`, `key: 'high'` and bindings; `names` is stripped and it is never
+	 * itself a `confirm`. Bound into both {@link factId} and the signed bytes ({@link chitFactDigest}'s
+	 * `confirmsRoot`), so a confirmation cannot be re-pointed at another statement after signing.
 	 */
-	highKey?: string
+	confirms?: SignedFact
 	/** An information-only member name; NEVER read by any condition (`docs/rule-language.md` § 4 rule 15). */
 	names?: string
 }
@@ -66,15 +67,16 @@ export function signedUnbound(facts: FactSet, kind: string, signer: string): boo
 
 /**
  * A fact's identity, for set membership and as the value an `extends` field points at. It is the
- * canonical JSON of `[kind, signer, tally, arc, slot, extends, highKey]` (absent fields as `null`) —
- * deliberately **excluding** `key` (the same statement under routine and high keys is two signings
- * of one fact: a licence may demand `high` while attribution still wants the real key, so both are
- * kept by {@link mergeFacts}) and `names` (information-only, no condition reads it, so it must never
- * split one fact into two identities). `highKey` IS part of identity, so a member naming two
- * different high keys is two facts that both survive the merge (the equivocation must stay visible).
+ * canonical JSON of `[kind, signer, tally, arc, slot, extends, confirms]` (absent fields as `null`;
+ * `confirms` as its own {@link canonicalFactJson}) — deliberately **excluding** `key` (the same
+ * statement under routine and high keys is two signings of one fact: a licence may demand `high`
+ * while attribution still wants the real key, so both are kept by {@link mergeFacts}) and `names`
+ * (information-only, no condition reads it, so it must never split one fact into two identities).
+ * `confirms` IS part of identity: two partners confirming one statement are two facts (different
+ * signers) that project to one counted statement.
  */
 export function factId(f: SignedFact): string {
-	return JSON.stringify([f.kind, f.signer, f.tally ?? null, f.arc ?? null, f.slot ?? null, f.extends ?? null, f.highKey ?? null])
+	return JSON.stringify([f.kind, f.signer, f.tally ?? null, f.arc ?? null, f.slot ?? null, f.extends ?? null, confirmsJson(f)])
 }
 
 /**
@@ -84,35 +86,11 @@ export function factId(f: SignedFact): string {
  * `SignedFact` projection — one source of truth for the canonical fact order.
  */
 export function canonicalFactJson(f: SignedFact): string {
-	return JSON.stringify([f.kind, f.signer, f.key, f.tally ?? null, f.arc ?? null, f.slot ?? null, f.extends ?? null, f.highKey ?? null, f.names ?? null])
+	return JSON.stringify([f.kind, f.signer, f.key, f.tally ?? null, f.arc ?? null, f.slot ?? null, f.extends ?? null, confirmsJson(f), f.names ?? null])
 }
 
-/**
- * The distinct high public keys `member` has pledged in `facts` (its routine-signed `high-key`
- * facts). An empty set means no pledge yet; two or more is an equivocation — both pledges survive
- * the merge ({@link factId} binds `highKey`), so the conflict stays visible to every reader.
- */
-export function pledgedHighKeys(facts: Iterable<SignedFact>, member: string): Set<string> {
-	const pledged = new Set<string>()
-	for (const f of facts) {
-		if (f.kind === 'high-key' && f.signer === member && f.highKey !== undefined) {
-			pledged.add(f.highKey)
-		}
-	}
-	return pledged
-}
-
-/**
- * The ONE high key `member`'s pledges resolve to, or `undefined` when none resolves: no pledge yet,
- * or conflicting pledges (never a silent pick). This is the single source of truth for "does a
- * member's high key resolve" — the settlement node's read-time admission filter and `keyResolver`
- * (`../settlement/node.js`) and the status reading's `validlyPromisedBy` (`./status.js`) all apply
- * this rule, so they can never disagree. Pure in `facts`, so it is order-independent by
- * construction: two nodes holding the same fact set resolve identically.
- */
-export function resolvedHighKey(facts: Iterable<SignedFact>, member: string): string | undefined {
-	const pledged = pledgedHighKeys(facts, member)
-	return pledged.size === 1 ? [...pledged][0] : undefined
+function confirmsJson(f: SignedFact): string | null {
+	return f.confirms === undefined ? null : canonicalFactJson(f.confirms)
 }
 
 /**

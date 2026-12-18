@@ -394,7 +394,7 @@ function wireMember(entity: number, { settings, ruleSets, clock, transport }: Me
 	const node = new SettlementNode<LiftTerms, unknown>({
 		nodeId: name,
 		selfIn,
-		signer: simFactSigner(key, secret, highKeyOf(settings.identitySeed, name), log),
+		signer: simFactSigner(key, secret, log),
 		verifier: simVerifier,
 		store,
 		...transport.portsFor({ entity, selfIn, liftRef: (transactionCode) => store.getLiftRef(transactionCode) }),
@@ -492,13 +492,11 @@ function keyedPlan(plan: Plan<LiftTerms, unknown>, keyOf: (name: string) => stri
 
 /**
  * The entity's `FactSigner`: routine facts under its own key only. A `key: high` fact is never machine-signed —
- * no person exists in the sim — but the high key's public half is published, since under a rule set with any
- * high licence (the ladder's human rungs) a node without one refuses to `start` and skips its promise (guide § 3).
+ * no person exists in the sim, so the ladder's human rungs never fire here.
  */
-function simFactSigner(key: string, secret: Uint8Array, highKey: () => string, log: Logger): FactSigner {
+function simFactSigner(key: string, secret: Uint8Array, log: Logger): FactSigner {
 	return {
 		sign: (liftRef, fact, keyClass) => Promise.resolve(signRoutine(key, secret, liftRef, fact, keyClass, log)),
-		highPublicKey: (_liftRef, member) => Promise.resolve(member === key ? highKey() : undefined),
 	}
 }
 
@@ -511,12 +509,6 @@ function signRoutine(key: string, secret: Uint8Array, liftRef: LiftRef, fact: Si
 		log(`signing ${fact.kind} failed`, error)
 		return undefined
 	}
-}
-
-/** The entity's high public key, derived on first use: only a rule set with a high licence asks. */
-function highKeyOf(identitySeed: number, name: string): () => string {
-	let high: string | undefined
-	return () => (high ??= simMemberKey(simSecret(identitySeed, `${name}:high`)))
 }
 
 /** A 32-bit `SeededRandom` seed from the first four bytes of a derived secret. */

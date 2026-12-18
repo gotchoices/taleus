@@ -6,7 +6,7 @@
  *
  * Each member position is also paired with a person's high key, minted by the person's keyring
  * (`./person-keyring.ts`) through the `mintHighKey` callback. The vault keeps only that key's public half
- * — the node's `promise` pledges it — and cannot sign with it.
+ * and cannot sign with it.
  */
 import type { Address, LiftRef, RandomSource } from 'tallynet'
 import { newSeed, publicKeyOf, signEd25519, type KeySignature } from './ed25519.js'

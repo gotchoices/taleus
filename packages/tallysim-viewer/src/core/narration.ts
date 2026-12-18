@@ -207,8 +207,8 @@ function narrateConsensus(event: Extract<TraceEvent, { transactionCode: string }
 		case 'tally-release-conflict': {
 			return `${subject(who)} finds a tally release conflict: it stored ${event.stored} but now sees ${event.current}.`
 		}
-		case 'high-key-conflict': {
-			return `${subject(who)} finds that ${object(ctx.resolveMember(event.signer))} named two different high-value keys.`
+		case 'confirmation-unbacked': {
+			return `${subject(who)} sees ${object(ctx.resolveMember(event.signer))} confirm a person-signed step in its name that it never signed.`
 		}
 	}
 }

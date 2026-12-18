@@ -22,6 +22,7 @@ export {
 	type FactDelivery,
 	type FactSigner,
 	type FetchFactsFunc,
+	type PersonKeyCheck,
 	type SettlementNodeConfig,
 	type StartArgs,
 	type UpdateFactsFunc,

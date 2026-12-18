@@ -116,6 +116,6 @@ export async function buildReferenceNetwork(options: ReferenceNetworkOptions): P
 	const locks = new LiftLocks(clock)
 	transport.register(locks.standIn)
 	const wire = new DiscoveryWire(clock, graph, latencyMs)
-	const wiring: NetworkWiring = { options, clock, recorder, transport, graph, wire, locks, latencyMs }
+	const wiring: NetworkWiring = { options, clock, recorder, transport, graph, wire, locks, latencyMs, keyrings: new Map() }
 	return wireDevices(wiring)
 }

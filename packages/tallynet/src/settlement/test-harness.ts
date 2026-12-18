@@ -16,7 +16,7 @@ import { catalogResolver } from '../ruleset/resolver.js'
 import type { Driver } from './driver.js'
 import { MapDriverRegistry } from './registry.js'
 import { MemorySettlementStore } from './store.js'
-import { SettlementNode } from './node.js'
+import { SettlementNode, type PersonKeyCheck } from './node.js'
 
 /**
  * The shared settlement test harness: the one home for the fixtures the settlement suites had each
@@ -36,10 +36,9 @@ import { SettlementNode } from './node.js'
  * common case (routine-keyed facts, no `dependsOn`, no high key) the objects it produces are
  * byte-identical to the simpler copies — the suites assert `JSON.stringify` equality between nodes and
  * exact `toHaveLength` counts, so identity is the acceptance bar. The high-key branch, the `dependsOn`
- * mapping and the signer's `highPublicKey` hook (answered from the keyring, so a node co-emits its
- * `high-key` pledge automatically whenever it promises under a `key: 'high'` rule set) are inert for
- * suites that never exercise them (a member without a high pair answers undefined; rule sets with no
- * high licence never ask).
+ * mapping and the node's person-key port (answered from the keyring, so a node confirms a link
+ * partner's high fact whenever it is signed with one of that partner's keyring person keys) are inert
+ * for suites that never exercise them.
  */
 
 /* ── crypto / identity fixtures ───────────────────────────────────────────────────────────── */
@@ -63,66 +62,55 @@ export function makeSigner(): Signer {
 
 /**
  * Mints real ed25519 pairs per member label; member identifiers in the topology ARE the routine keys.
- * `resolveHighKey` maps a member's routine public key to its high public key (undefined for members
- * declared without a high key) — a pure test-fixture accessor, built once from the registered members.
- * {@link buildNet} answers each node's `FactSigner.highPublicKey` hook from it; nodes themselves
- * resolve OTHER members' high keys from the stored `high-key` pledge facts, never from a port.
+ * A member declared with `high: n` (or `true` = 1) gets `n` person (high) pairs — the person keys it
+ * registered on its tallies; `index` picks one (default the first). `highKeys` lists a member's person
+ * public keys by its routine key — the fixture's stand-in for the tally-registered key set
+ * {@link buildNet}'s person-key port answers from.
  */
 export interface Ring {
 	key: (label: string) => string
-	high: (label: string) => string
-	signerFor: (label: string, keyClass: KeyClass) => Signer
-	resolveHighKey: (routineKey: string) => string | undefined
+	high: (label: string, index?: number) => string
+	signerFor: (label: string, keyClass: KeyClass, index?: number) => Signer
+	/** Every person public key of the member whose routine key is `routineKey` (empty when none). */
+	highKeys: (routineKey: string) => readonly string[]
 	/**
 	 * The signer for a member identified by its ROUTINE key (not its label) under `keyClass`, or
-	 * `undefined` when no member has that routine key, or it has no key of that class. This is the
-	 * reverse of {@link signerFor}: a node custodying several members' keys signs by `fact.signer`
-	 * (a routine key), not by its own label.
+	 * `undefined` when no member has that routine key, or it has no such key. This is the reverse of
+	 * {@link signerFor}: a node custodying several members' keys signs by `fact.signer` (a routine key),
+	 * not by its own label.
 	 */
-	signerByKey: (routineKey: string, keyClass: KeyClass) => Signer | undefined
+	signerByKey: (routineKey: string, keyClass: KeyClass, index?: number) => Signer | undefined
 }
 
-export function keyring(members: { id: string; high?: boolean }[]): Ring {
-	const reg = new Map<string, { routine: Signer; high?: Signer }>()
+export function keyring(members: { id: string; high?: number | boolean }[]): Ring {
+	const reg = new Map<string, { routine: Signer; high: Signer[] }>()
 	for (const m of members) {
-		reg.set(m.id, { routine: makeSigner(), high: m.high ? makeSigner() : undefined })
+		const count = m.high === true ? 1 : m.high || 0
+		reg.set(m.id, { routine: makeSigner(), high: Array.from({ length: count }, makeSigner) })
 	}
-	const signerFor = (label: string, keyClass: KeyClass): Signer => {
+	const signerFor = (label: string, keyClass: KeyClass, index = 0): Signer => {
 		const entry = reg.get(label)
-		const signer = entry ? (keyClass === 'high' ? entry.high : entry.routine) : undefined
+		const signer = entry ? (keyClass === 'high' ? entry.high[index] : entry.routine) : undefined
 		if (!signer) {
-			throw new Error(`fixture: no ${keyClass} key for ${label}`)
+			throw new Error(`fixture: no ${keyClass} key #${index} for ${label}`)
 		}
 		return signer
 	}
 	const key = (label: string): string => bytesToBase64url(signerFor(label, 'routine').publicKey)
-	const high = (label: string): string => bytesToBase64url(signerFor(label, 'high').publicKey)
-	const highByRoutineKey = new Map<string, string>()
+	const high = (label: string, index = 0): string => bytesToBase64url(signerFor(label, 'high', index).publicKey)
 	const labelByRoutineKey = new Map<string, string>()
 	for (const m of members) {
 		labelByRoutineKey.set(key(m.id), m.id)
-		if (m.high) {
-			highByRoutineKey.set(key(m.id), high(m.id))
-		}
 	}
-	const signerByKey = (routineKey: string, keyClass: KeyClass): Signer | undefined => {
+	const signerByKey = (routineKey: string, keyClass: KeyClass, index = 0): Signer | undefined => {
 		const label = labelByRoutineKey.get(routineKey)
-		if (label === undefined) {
-			return undefined
-		}
-		try {
-			return signerFor(label, keyClass)
-		} catch {
-			return undefined // the member has no key of that class (e.g. no high key)
-		}
+		return label === undefined ? undefined : keyClass === 'high' ? reg.get(label)!.high[index] : reg.get(label)!.routine
 	}
-	return {
-		key,
-		high,
-		signerFor,
-		signerByKey,
-		resolveHighKey: (routineKey) => highByRoutineKey.get(routineKey),
+	const highKeys = (routineKey: string): readonly string[] => {
+		const label = labelByRoutineKey.get(routineKey)
+		return label === undefined ? [] : reg.get(label)!.high.map((signer) => bytesToBase64url(signer.publicKey))
 	}
+	return { key, high, signerFor, signerByKey, highKeys }
 }
 
 export interface MemberSpec {
@@ -175,15 +163,16 @@ export function liftRefFor(ring: Ring, members: MemberSpec[], links: LinkSpec[],
 
 /**
  * Sign one fact over the real preimage (`proofFactPreimage` — the ONE selector sign and verify share).
- * A high fact carries its `signerKey` (the ProofFact contract); a routine fact omits it, so the object
- * is byte-identical to the routine-only copies.
+ * A high fact is signed with the member's `highIndex`th person key and carries it as its `signerKey`
+ * (the ProofFact contract); a routine fact omits it, so the object is byte-identical to the
+ * routine-only copies.
  */
-export async function signFact(ring: Ring, liftRef: LiftRef, label: string, fact: Omit<SignedFact, 'signer'>): Promise<ProofFact> {
+export async function signFact(ring: Ring, liftRef: LiftRef, label: string, fact: Omit<SignedFact, 'signer'>, highIndex = 0): Promise<ProofFact> {
 	const full: SignedFact = { ...fact, signer: ring.key(label) }
-	const sig = bytesToBase64url(await ring.signerFor(label, full.key).sign(proofFactPreimage(liftRef, full)))
+	const sig = bytesToBase64url(await ring.signerFor(label, full.key, highIndex).sign(proofFactPreimage(liftRef, full)))
 	const pf: ProofFact = { fact: full, sig }
 	if (full.key === 'high') {
-		pf.signerKey = ring.high(label)
+		pf.signerKey = ring.high(label, highIndex)
 	}
 	return pf
 }
@@ -217,6 +206,8 @@ export interface NodeSpec {
 	 * {@link buildOne}'s `selfIn` then resolves whichever of these is present in each lift's topology.
 	 */
 	ownedKeys?: Set<string>
+	/** `false` leaves the node's person-key port unwired, so it confirms no partner's high fact. */
+	personKeys?: false
 }
 
 export interface NetNode {
@@ -266,12 +257,11 @@ interface NetContext {
  * transport does). A `release` hook records every per-tally release so the side-effects can be asserted,
  * and the full trace stream is captured per node.
  *
- * Each node's `FactSigner.highPublicKey` is ALWAYS answered from the ring, so a node co-emits its own
- * `high-key` pledge whenever it promises under a `key: 'high'` rule set (the node config no longer takes
- * a `resolveHighKey` port — OTHER members' high keys resolve from the stored pledges). A suite with no
- * high licence never asks, so it is unobservable there, and the high-key suites need it. `dropInbound`
- * drops pushes TO the dropped node, `fetchFromPeers` wires the pull responder, and `shouldCommit`
- * installs the payee's commit-vote gate.
+ * Each node's person-key port is answered from the ring (unless `personKeys: false`): a link partner's
+ * high fact is confirmed when it is signed with one of that member's keyring person keys, so delivering
+ * a person step to a partner's node confirms it automatically. A suite with no high facts never asks.
+ * `dropInbound` drops pushes TO the dropped node, `fetchFromPeers` wires the pull responder, and
+ * `shouldCommit` installs the payee's commit-vote gate.
  */
 export function buildNet(ring: Ring, liftRef: LiftRef, nodeLabels: string[], specs: Record<string, NodeSpec> = {}): Net {
 	const clock = new VirtualClock()
@@ -354,11 +344,8 @@ function buildOne(ctx: NetContext, label: string, spec: NodeSpec, store: MemoryS
 				const sig = bytesToBase64url(await signer.sign(proofFactPreimage(ref, fact)))
 				return { fact, sig, ...(keyClass === 'high' ? { signerKey: bytesToBase64url(signer.publicKey) } : {}) }
 			},
-			// Our high PUBLIC key for a member we custody (undefined when the member has no high pair),
-			// answered from the keyring — so the node co-emits the `high-key` pledge with its promise
-			// whenever the rule set uses `key: 'high'`.
-			highPublicKey: (_ref, member) => Promise.resolve(owned.has(member) ? ring.resolveHighKey(member) : undefined),
 		},
+		...(spec.personKeys === false ? {} : { personKeys: ringPersonKeys(ring, owned) }),
 		verifier,
 		store,
 		updateFacts: async (delivery, to) => {
@@ -395,6 +382,21 @@ function buildOne(ctx: NetContext, label: string, spec: NodeSpec, store: MemoryS
 		},
 	})
 	return { label, key, node, store, releases, holds, traces, spec }
+}
+
+/**
+ * The person-key port over the keyring: `key` is one of `member`'s keyring person keys, and the tally
+ * `nonce` names joins `member` to a member this node custodies.
+ */
+function ringPersonKeys(ring: Ring, owned: ReadonlySet<string>): PersonKeyCheck {
+	return {
+		isPersonKey: (ref, nonce, member, key) => {
+			const link = ref.topology.links[nonce]
+			const ours = link !== undefined
+				&& ((link.source === member && owned.has(link.target)) || (link.target === member && owned.has(link.source)))
+			return Promise.resolve(ours && ring.highKeys(member).includes(key))
+		},
+	}
 }
 
 /**

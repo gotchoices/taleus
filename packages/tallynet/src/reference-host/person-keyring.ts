@@ -1,8 +1,9 @@
 /**
  * The person's key custody: the high keys a person signs a `key: high` step with, kept apart from the
  * node's per-lift vault (guide § 3 signer, § 6 actions). One high key per member position the person's
- * node holds, keyed by that member's routine key. The node only ever learns a high key's public half —
- * it needs it for the `high-key` pledge its `promise` carries — and has no way to sign with it.
+ * node holds, keyed by that member's routine key. The node only ever learns a high key's public half and
+ * has no way to sign with it. The person's tally partners check a high fact against {@link publicKeys} —
+ * the reference host's stand-in for the person keys registered on each tally.
  */
 import type { RandomSource } from 'tallynet'
 import { newSeed, publicKeyOf, signEd25519, type KeySignature } from './ed25519.js'
@@ -20,6 +21,11 @@ export class PersonKeyring {
 			this.seeds.set(memberKey, seed)
 		}
 		return publicKeyOf(seed)
+	}
+
+	/** Every high public key this person holds, across all member positions. */
+	publicKeys(): ReadonlySet<string> {
+		return new Set([...this.seeds.values()].map(publicKeyOf))
 	}
 
 	/** Sign `bytes` with member `memberKey`'s high key; `undefined` when this person holds none for it. */

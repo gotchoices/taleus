@@ -1,4 +1,5 @@
 import { mergeFacts, type SignedFact } from '../ruleset/facts.js'
+import { confirmationOf } from '../ruleset/confirmation.js'
 import type { ProofFact } from '../ruleset/chit-proof.js'
 import { mergeProofFacts, sameProofFactSets } from './store.js'
 
@@ -49,18 +50,10 @@ describe('mergeProofFacts — the convergence algebra', () => {
 		expect(merged).toHaveLength(2)
 	})
 
-	it('keeps both high-key carriers when one signer names two DIFFERENT high keys (equivocation stays visible)', () => {
-		// `highKey` is part of factId: a member naming two different high keys is two identities, so
-		// neither can silently shadow the other — a resolver must still be able to see the conflict.
-		const carrierOne = pf({ kind: 'high-key', signer: 'bob', key: 'routine', highKey: 'hk-one' }, 'sigOne')
-		const carrierTwo = pf({ kind: 'high-key', signer: 'bob', key: 'routine', highKey: 'hk-two' }, 'sigTwo')
-		expect(mergeProofFacts([carrierOne], [carrierTwo])).toHaveLength(2)
-	})
-
-	it('de-dupes two high-key carriers naming the SAME high key (one identity)', () => {
-		const once = pf({ kind: 'high-key', signer: 'bob', key: 'routine', highKey: 'hk-one' }, 'sigA')
-		const again = pf({ kind: 'high-key', signer: 'bob', key: 'routine', highKey: 'hk-one' }, 'sigA')
-		expect(mergeProofFacts([once], [again])).toHaveLength(1)
+	it("keeps one partner's confirmations of two different statements apart (`confirms` is part of factId)", () => {
+		const convene = pf(confirmationOf('alice', 't0', { kind: 'convene', signer: 'bob', key: 'high' }), 'sigOne')
+		const abandon = pf(confirmationOf('alice', 't0', { kind: 'abandon', signer: 'bob', key: 'high' }), 'sigTwo')
+		expect(mergeProofFacts([convene], [abandon])).toHaveLength(2)
 	})
 
 	it('agrees with mergeFacts on the SignedFact projection', () => {

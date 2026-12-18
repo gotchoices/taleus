@@ -10,22 +10,21 @@ import type { PersonKeyring } from './person-keyring.js'
 
 type SignWith = (memberKey: string, keyClass: KeyClass, bytes: Uint8Array) => KeySignature | undefined
 
-/** The signer handed to `SettlementNode`: routine facts only; publishes the high key's public half. */
+/** The signer handed to `SettlementNode`: routine facts only. */
 export function nodeFactSigner(vault: LiftKeyVault, log: Logger): FactSigner {
-	return factSigner(vault, log, (member, keyClass, bytes) => (keyClass === 'high' ? undefined : vault.signAs(member, bytes)))
+	return factSigner(log, (member, keyClass, bytes) => (keyClass === 'high' ? undefined : vault.signAs(member, bytes)))
 }
 
 /** The signer a person confirms with: high facts from the person's keyring, routine ones from the vault. */
 export function personFactSigner(vault: LiftKeyVault, keyring: PersonKeyring, log: Logger): FactSigner {
-	return factSigner(vault, log, (member, keyClass, bytes) =>
+	return factSigner(log, (member, keyClass, bytes) =>
 		keyClass === 'high' ? keyring.signAs(member, bytes) : vault.signAs(member, bytes),
 	)
 }
 
-function factSigner(vault: LiftKeyVault, log: Logger, signWith: SignWith): FactSigner {
+function factSigner(log: Logger, signWith: SignWith): FactSigner {
 	return {
 		sign: (liftRef, fact, keyClass) => guardedSign(signWith, log, liftRef, fact, keyClass),
-		highPublicKey: (_liftRef, member) => Promise.resolve(vault.highKeyOf(member)),
 	}
 }
 

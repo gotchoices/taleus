@@ -202,8 +202,7 @@ describe('can-finish across the catalog', () => {
 		const majority = Math.floor(n / 2) + 1
 		return {
 			ruleSet,
-			// The `high-key` pledge makes a promise valid under the rule sets with high-key licences.
-			facts: members.slice(0, promised).flatMap((m) => [fact('promise', m), fact('high-key', m, { highKey: `hk-${m}` })]),
+			facts: members.slice(0, promised).map((m) => fact('promise', m)),
 			tallies: members.slice(1).map((giver, i) => ({ id: `t${i}`, giver, receiver: members[i], position: i })),
 			payer: 'A',
 			payee: 'E',

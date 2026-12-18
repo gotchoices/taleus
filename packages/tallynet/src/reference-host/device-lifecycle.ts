@@ -3,11 +3,13 @@
  * build, a crash and restart, a whole device handed over and taken over, and a second device added beside
  * a person's current one, with one lift at a time moved between the two.
  */
+import type { PersonKeyCheck } from 'tallynet'
 import { SeededRandom, type VirtualClock } from 'tallynet/testing'
 import { wireDiscovery } from './discovery-host.js'
 import type { DiscoveryWire } from './discovery-wire.js'
 import { freshDurableState, moveLift, wireMemberHost, type DurableState, type StartUp } from './member-host.js'
 import type { LiftLocks, ParkedDelivery, Seat } from './lift-lock.js'
+import type { PersonKeyring } from './person-keyring.js'
 import type { HostRecorder } from './recorder.js'
 import type { ReferenceDevice, ReferenceMember, ReferenceNetwork, ReferenceNetworkOptions } from './reference-network.js'
 import { driverRuleSets } from './rule-sets.js'
@@ -31,6 +33,8 @@ export interface NetworkWiring {
 	readonly locks: LiftLocks
 	/** One-way latency of every hop. */
 	readonly latencyMs: number
+	/** Each person's keyring by person name, filled as devices are wired; read by their partners' person-key ports. */
+	readonly keyrings: Map<string, PersonKeyring>
 }
 
 /** One incarnation of one person's device. */
@@ -224,8 +228,9 @@ async function wireMember(wiring: NetworkWiring, device: DeviceWiring): Promise<
 
 /** The settlement half of one incarnation of a person's device, registered on the facts wire. */
 async function wireDevice(wiring: NetworkWiring, device: DeviceWiring): Promise<ReferenceDevice> {
-	const { options, clock, recorder, transport, locks } = wiring
+	const { options, clock, recorder, transport, locks, graph, keyrings } = wiring
 	const person = options.nodes[device.index]
+	keyrings.set(person, device.durable.keyring)
 	const host = await wireMemberHost({
 		nodeId: device.deviceId,
 		clock,
@@ -236,8 +241,25 @@ async function wireDevice(wiring: NetworkWiring, device: DeviceWiring): Promise<
 		locks,
 		startUp: device.startUp,
 		ruleSets: driverRuleSets(options.driverOptions?.[person]),
+		personKeys: partnerPersonKeys(graph, keyrings, person),
 	})
 	return { ...host, person }
+}
+
+/**
+ * The person-key port of `person`'s devices: the tally a link nonce names, its partner, and whether `key`
+ * is one of the partner's high keys. NOTE: minimal wiring — the partner's whole keyring stands in for the
+ * keys registered on that one tally, and it is read across hosts in-process; a faithful host keeps the
+ * registered keys on the tally itself.
+ */
+function partnerPersonKeys(graph: TallyGraph, keyrings: ReadonlyMap<string, PersonKeyring>, person: string): PersonKeyCheck {
+	return {
+		isPersonKey: (liftRef, nonce, _member, key) => {
+			const tally = graph.tallyForNonce(person, liftRef, nonce)
+			const keyring = tally && keyrings.get(graph.partnerOf(tally.id, person))
+			return Promise.resolve(keyring?.publicKeys().has(key) ?? false)
+		},
+	}
 }
 
 function durableOf({ store, vault, keyring, hold }: DurableState): DurableState {

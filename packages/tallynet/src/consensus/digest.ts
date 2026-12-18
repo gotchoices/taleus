@@ -141,7 +141,7 @@ export const CHIT_FACT_DOMAIN = 'taleus/lift-chit-fact/v1'
  * ── The fields, in order (every field TEXT except `slotField`, which is a JS number → INTEGER) ───────
  *
  *   [ CHIT_FACT_DOMAIN, transactionCode, sessionCode, ruleSet, valuesRoot(ruleSetValues),
- *     kind, keyClass, tally, slotField, extends, arcRoot, highKey ]
+ *     kind, keyClass, tally, slotField, extends, arcRoot, confirmsRoot ]
  *
  *   - **`CHIT_FACT_DOMAIN` first** — bumping it re-keys every chit-fact signature in one move (the schema
  *     side bumps the same literal).
@@ -164,9 +164,10 @@ export const CHIT_FACT_DOMAIN = 'taleus/lift-chit-fact/v1'
  *   - **`arcRoot`** — the `secede(arc)` binding: an **order-preserving**, length-framed `digest` of the
  *     arc members (NOT a sorting `set_commit` like `votersRoot` — an arc is a route-ordered member list,
  *     so `[a,b,c]` and `[c,b,a]` must differ); `''` when the fact has no arc.
- *   - **`highKey`** — the named high public key (base64url) a `high-key` fact pledges, bound so the
- *     pledge is signed and cannot be swapped after signing; `''` on every other fact kind (which carry
- *     no `highKey`). The 12th and last field, re-keying every chit-fact signature when it was added.
+ *   - **`confirmsRoot`** — for a `confirm` fact, a length-framed `digest` of the confirmed statement's
+ *     `[signer, kind, key, tally, slotField, extends, arcRoot]` (the same field encodings as above), bound
+ *     so a partner's confirmation cannot be re-pointed at another statement after signing; `''` on every
+ *     other fact kind (which carry no `confirms`). The 12th and last field.
  *
  * The signer is NOT in the preimage (as in `recordDigest`): `verify()` uses the signer's key, and the
  * model checks the signing key against the claimed signer separately (the authentic read-out, next ticket).
@@ -178,18 +179,8 @@ export const CHIT_FACT_DOMAIN = 'taleus/lift-chit-fact/v1'
  */
 export function chitFactDigest(
 	liftRef: Pick<TrxRecord<unknown, unknown>, 'transactionCode' | 'sessionCode' | 'ruleSet' | 'ruleSetValues'>,
-	fact: Pick<SignedFact, 'kind' | 'key' | 'tally' | 'slot' | 'extends' | 'arc' | 'highKey'>,
+	fact: Pick<SignedFact, 'kind' | 'key' | 'tally' | 'slot' | 'extends' | 'arc' | 'confirms'>,
 ): Uint8Array {
-	// An order-preserving, length-framed digest over the arc members (base64url text, so it rides as a
-	// TEXT field), NOT the sorting votersRoot: route order carries meaning for an arc. '' when no arc.
-	// NOTE: this uses variadic `digest(...members)`, so unlike the `set_commit` roots (votersRoot /
-	// valuesRoot / linksRoot — ONE json-text arg, reproducible from a json_group_array column by a STATIC
-	// SQL CHECK) arcRoot is NOT recomputable-from-members in a fixed CHECK. The consumer must therefore
-	// treat arcRoot like the record's disclosed roots (store the root as a column, Approach A) — the
-	// chit-digest DB-parity test proves it via dynamically-built SQL, not a static CHECK. If a future
-	// schema ever needs to re-derive arcRoot from the stored arc members, it needs an order-preserving
-	// aggregate the crypto plugin does not yet expose. See docs/integration.md § Chit proof encoding.
-	const arcRoot = fact.arc !== undefined ? (framedDigest([...fact.arc], 'sha256', 'base64url') as string) : ''
 	const fields = [
 		CHIT_FACT_DOMAIN,
 		liftRef.transactionCode,
@@ -201,8 +192,27 @@ export function chitFactDigest(
 		fact.tally ?? '',
 		fact.slot ?? -1, // a JS number → INTEGER affinity (TAG_INT); -1 is the "no slot" sentinel
 		fact.extends ?? '',
-		arcRoot,
-		fact.highKey ?? '', // the named high public key a `high-key` fact pledges; '' on every other kind
+		arcRootOf(fact.arc),
+		confirmsRootOf(fact.confirms),
 	]
 	return framedDigest(fields, 'sha256', 'bytes') as Uint8Array
+}
+
+// An order-preserving, length-framed digest over the arc members (base64url text, so it rides as a
+// TEXT field), NOT the sorting votersRoot: route order carries meaning for an arc. '' when no arc.
+// NOTE: this uses variadic `digest(...members)`, so unlike the `set_commit` roots (votersRoot /
+// valuesRoot / linksRoot — ONE json-text arg, reproducible from a json_group_array column by a STATIC
+// SQL CHECK) arcRoot is NOT recomputable-from-members in a fixed CHECK. The consumer must therefore
+// treat arcRoot like the record's disclosed roots (store the root as a column, Approach A) — the
+// chit-digest DB-parity test proves it via dynamically-built SQL, not a static CHECK. If a future
+// schema ever needs to re-derive arcRoot from the stored arc members, it needs an order-preserving
+// aggregate the crypto plugin does not yet expose. See docs/integration.md § Chit proof encoding.
+function arcRootOf(arc: readonly string[] | undefined): string {
+	return arc !== undefined ? (framedDigest([...arc], 'sha256', 'base64url') as string) : ''
+}
+
+/** The confirmed statement's binding root (see {@link chitFactDigest} `confirmsRoot`); `''` when there is none. */
+function confirmsRootOf(c: SignedFact | undefined): string {
+	if (c === undefined) return ''
+	return framedDigest([c.signer, c.kind, c.key, c.tally ?? '', c.slot ?? -1, c.extends ?? '', arcRootOf(c.arc)], 'sha256', 'base64url') as string
 }

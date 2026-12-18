@@ -17,6 +17,7 @@ import {
 	type FactDelivery,
 	type FactSigner,
 	type LiftRef,
+	type PersonKeyCheck,
 	type RandomSource,
 	type SettlementNodeConfig,
 	type SettlementStore,
@@ -108,6 +109,8 @@ export interface MemberHostOptions {
 	/** Default: the three driver-backed rule sets with default driver options. */
 	readonly ruleSets?: DriverRuleSets<ReferenceTerms, ReferencePayload>
 	readonly tuning?: NodeTuning
+	/** Answers for a tally partner's person keys, so the node can confirm the partner's `key: high` steps. */
+	readonly personKeys?: PersonKeyCheck
 }
 
 export interface MemberHost extends DurableState {
@@ -152,6 +155,7 @@ export async function wireMemberHost(options: MemberHostOptions): Promise<Member
 		nodeId,
 		selfIn,
 		signer: nodeFactSigner(vault, log),
+		...(options.personKeys ? { personKeys: options.personKeys } : {}),
 		verifier: ed25519Verifier(log),
 		store: durable.store,
 		...transport.portsFor({ nodeId, selfIn }),
