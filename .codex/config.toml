@@ -1,0 +1,7 @@
+[mcp_servers.code-search]
+command = "node"
+args = ["tess/scripts/mcp-search.mjs"]
+
+[mcp_servers.tallysim-server]
+command = "node"
+args = ["packages/tallysim-server/dist/bin.js"]
