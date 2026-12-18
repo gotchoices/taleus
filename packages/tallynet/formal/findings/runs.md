@@ -862,3 +862,23 @@ payee's commit) — both modules untouched. Half 2 adds the switch-gated untimed
 | `scratch-PayeeRefereeUntimedEarlyForfeit` | THE REMAINING PRICE: payee tally committed AND reversed at now < Expire, everyone honest | fails — expected (ProbeNoEarlyExpiredForfeit, 40-state trace at now = 0) | witness found (-simulate, 893 k states) |  |
 | (byte-identity gate) | `scratch-PayeeReferee{Expired,Reversal}Probe` single-worker at HEAD and after the edit | identical counts both sides (40 / 30 depth 3; 231 / 132 depth 4 — equal to the 13.61 record) | single-worker BFS ×4 |  |
 | (13.93 regression re-runs) | `PayeeReferee`, `PayeeRefereeAbuse`, `scratch-PayeeRefereePinned` after the edit | no violation, verdicts unchanged | bounded chunks ~2.5 min, 12 workers (56.3 M / 12.4 M d15; 56.6 M / 11.7 M d14; 91.2 M / 18.5 M d16) |  |
+## [ballot-voting](ballot-voting.md) — exculpation clause for the lock-break fault (13.96)
+
+`LockBreak` in `Ballot.tla` is amended: the raw 13.91 pair (kept as `RawLockBreak`) is a fault only when
+not exculpated by the voter's own quorum-backed re-lock confirm (`ExculpatedBreak`). New invariants
+`HonestNeverFaulted`, `SplitAttributableToLiar`, probe `ProbeNoHonestRawLockBreak`. `SafetyAll` is
+structurally unchanged (its split conjunct is vacuous within budget), so recorded `SafetyAll` verdicts
+stand; the `MaxBallot = 2` long carriers (`BallotLiar`, `BallotLiarProposer`) were not re-run — within
+budget the amendment is unreachable there (dependency argument in the findings). No `Timekeeper*` verdict
+changes (invariant lists inspected; none checks the split conjunct over budget).
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `BallotLiarProposerOne` | **The cure (complete):** BallotLiarProposer shrunk to MaxBallot = 1 (liar proposes ballot 1, flooded full menu) — TypeOK, SafetyAll, HonestNeverFaulted, SplitAttributableToLiar | holds | complete (4.20 M gen / 581 k distinct / depth 23, 2 min 7 s — state counts byte-match `TimekeeperLiar`, the same carrier) |  |
+| `scratch-BallotProposerExculpated` | Non-vacuity: an HONEST voter really reaches the raw lock-break pair (so the clause clears a real state) | fails — expected (ProbeNoHonestRawLockBreak, 17-step trace: confirm yes(0), re-lock confirm no(1), follow (no, −1)) | witness found (BFS, 1.62 M / 287 k, 25 s) |  |
+| `BallotTwoLiars` (13.96 set) | Over budget, full flooded menus: surviving set now incl. SplitAttributableToLiar, HonestNeverBreaksLock → HonestNeverFaulted | holds | complete (26.5 k / 6.8 k / depth 16 — counts identical to the 13.91 record; pure invariant swap) |  |
+| `BallotTwoLiarsNoDouble` (13.96 set) | Over budget, no-double menu: must-pass set is HonestNeverFaulted + regressions — **SplitAttributable removed** (its 13.91 "through fault (b) only" thesis is refuted; next row) | holds | complete (5.7 k / 1.7 k / depth 15 — counts identical to the 13.91 record) |  |
+| `scratch-BallotNoDoubleLaunder` | **The launder:** under the honest-safe predicate the liars exculpate their own lock breaks with the real ballot-1 quorum — a split with NO unexculpated fault anywhere | fails — expected (SplitAttributable, 9-step trace) | witness found (BFS, 1.3 k / 500, <1 s) |  |
+| `LiveBallotLiarProposer` (+ HonestNeverFaulted) | The exact carrier that refuted HonestNeverBreaksLock (13.92) now passes the amended invariant | holds over the explored space (the run ends at the recorded, expected QuiescentDecided refutation — not a fault accusation) | model-checking via the Quiescent form: invariant checked on all states to the hit (23.9 M gen / 3.41 M distinct, 3 min 13 s, 12 workers); the temporal form (55 min on record) was time-capped undecided at ~18 min / 15.5 M gen / 2.18 M distinct, no violation |  |
+| `scratch-LiveBallotProposerLockBreakBase` (repointed) | The 13.92 witness under its 13.96 name: the honest RAW pair, now exculpated rather than a fault — ProbeNoHonestRawLockBreak | fails — expected | witness found (simulation depth 60, 63.5 k states, 1 s) |  |
+| (13.96 regression re-runs) | `BallotDarkLiar`, `BallotOneShot`, `BallotTwoLiarsChecked` (their lists still name `HonestNeverBreaksLock`, now the amended predicate), `BallotTwoLiarsUnchecked` | three holds with state counts byte-identical to the records; Unchecked still fails SplitAttributable — expected (9-step trace, one step earlier than the recorded 10: the weaker predicate exculpates sooner) | complete / witness, 1–7 s each |  |

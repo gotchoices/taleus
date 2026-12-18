@@ -419,15 +419,21 @@ LockBacked ==
 (* (a) same-slot double: two different facts of one kind, one signer, one  *)
 (*     ballot (votes differing in value or pol; two confirms; two          *)
 (*     proposals).                                                         *)
-(* (b) lock break: confirm(b, x) beside a vote for the other value at a    *)
-(*     later ballot citing pol < b.  A vote citing pol = b for the other   *)
-(*     value is deliberately NOT a fault: when both count, two vote        *)
-(*     quorums exist in ballot b, and the voters in both show fault (a).   *)
+(* (b) lock break, AMENDED 13.96: confirm(b, x) beside a vote for the      *)
+(*     other value at a later ballot citing pol < b — UNLESS exculpated    *)
+(*     (the voter also holds its own quorum-backed re-lock confirm; see    *)
+(*     ExculpatedBreak below).  A vote citing pol = b for the other value  *)
+(*     is deliberately NOT a fault: when both count, two vote quorums      *)
+(*     exist in ballot b, and the voters in both show fault (a).           *)
 SameSlotDouble(w) ==
     \E f, g \in facts :
         f # g /\ f.v = w /\ g.v = w /\ f.kind = g.kind /\ f.b = g.b
 
-LockBreak(w) ==
+(* The 13.91 lock-break SHAPE, kept under its own name for the probes:     *)
+(* confirm(b, X) beside a vote for the other value at a later ballot       *)
+(* citing pol < b.  This is the pair the 13.92 correction showed an        *)
+(* HONEST voter can also hold.                                             *)
+RawLockBreak(w) ==
     \E c \in facts, f \in facts :
         /\ c.kind = "confirm" /\ c.v = w
         /\ f.kind = "vote"    /\ f.v = w
@@ -435,21 +441,69 @@ LockBreak(w) ==
         /\ f.x # c.x
         /\ f.pol < c.b
 
+(* Exculpation (13.96).  The voter ALSO signed a confirm for the vote's    *)
+(* value (f.x) at a ballot strictly AFTER the lock and no later than the   *)
+(* breaking vote, backed by a REAL vote quorum.  That confirm is the       *)
+(* voter's own signed, quorum-backed licence to release the lock.  The     *)
+(* VoteQuorum backing mirrors the Confirm action's own guard               *)
+(* (Confirm requires VoteQuorum(ballot[w], xx)): the exculpating confirm   *)
+(* is backed exactly when an honest voter would have been allowed to sign  *)
+(* it, so a bare liar confirm with no quorum behind it cannot forge an     *)
+(* exculpation.  Bounds: e.b > c.b is strict (a same-ballot second confirm *)
+(* is already fault (a), never an honest need); e.b <= f.b is inclusive    *)
+(* (the honest witness re-locks and votes in the SAME ballot).             *)
+ExculpatedBreak(w, c, f) ==
+    \E e \in facts :
+        /\ e.kind = "confirm" /\ e.v = w
+        /\ e.x = f.x
+        /\ e.b > c.b
+        /\ e.b <= f.b
+        /\ VoteQuorum(e.b, e.x)
+
+(* Amended fault (b): the raw pair that is NOT exculpated. *)
+LockBreak(w) ==
+    \E c \in facts, f \in facts :
+        /\ c.kind = "confirm" /\ c.v = w
+        /\ f.kind = "vote"    /\ f.v = w
+        /\ f.b > c.b
+        /\ f.x # c.x
+        /\ f.pol < c.b
+        /\ ~ExculpatedBreak(w, c, f)
+
 (* If two conflicting certificates exist, some voter's own signatures, all *)
 (* present in the fact set, prove one of the two faults.                   *)
 SplitAttributable ==
     (Cert("yes") /\ Cert("no")) =>
         \E w \in Voters : SameSlotDouble(w) \/ LockBreak(w)
 
-(* No honest voter ever holds the lock-break pair — not only at a split    *)
-(* (which is all SplitAttributable reads).  Cheap (no counting), checked   *)
-(* in the small complete configs; on the big carriers it is structural:    *)
-(* every honest later vote cites seen (>= lock, same value as a quorum at  *)
-(* or above the lock), the lock fallback votes the lock's own value, and a *)
-(* followed proposal's pol passes the lock guard (pol >= lockB when the    *)
-(* value differs), so no honest vote for the other value ever cites below  *)
-(* its confirm's ballot.                                                   *)
+(* No honest voter ever shows the AMENDED fault (b) — not only at a split  *)
+(* (which is all SplitAttributable reads).  History: as stated over the    *)
+(* RAW pair this was REFUTED in the proposer variant (13.92 correction —   *)
+(* an honest re-lock produces the raw shape; witness in                    *)
+(* findings/ballot-voting.md § liveness).  Since 13.96 LockBreak is the    *)
+(* amended predicate, so this invariant is honest-safe by construction and *)
+(* equivalent to HonestNeverFaulted below for honest voters (which is the  *)
+(* name the configs now check — it names both fault shapes).               *)
 HonestNeverBreaksLock == \A w \in HonestVoters : ~LockBreak(w)
+
+(* No honest voter's signatures form ANY fault under the amended           *)
+(* predicates (not only at a split).  SameSlotDouble is already impossible *)
+(* for honest voters via HonestOneFace; the live content is the amended    *)
+(* LockBreak.                                                              *)
+HonestNeverFaulted ==
+    \A w \in HonestVoters : ~SameSlotDouble(w) /\ ~LockBreak(w)
+
+(* Stronger reading of attribution: at a split the attributable voter is a *)
+(* LIAR, never an honest voter.  (Follows from SplitAttributable /\        *)
+(* HonestNeverFaulted, but checked directly as a cross-check.)             *)
+SplitAttributableToLiar ==
+    (Cert("yes") /\ Cert("no")) =>
+        \E w \in Byz : SameSlotDouble(w) \/ LockBreak(w)
+
+(* Non-vacuity: an honest voter really reaches the raw lock-break pair (so *)
+(* the exculpation is doing real work, not clearing an empty set).         *)
+(* Checked as a probe (expected VIOLATED) on the proposer carrier.         *)
+ProbeNoHonestRawLockBreak == ~(\E w \in HonestVoters : RawLockBreak(w))
 
 (* Q voters having signed confirm(b, x) — counted or not — implies the     *)
 (* vote quorum for x in b exists.  Within the liar budget a participant    *)

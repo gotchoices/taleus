@@ -1167,3 +1167,139 @@ Each one line, with a recommended default where one is defensible:
   nominated the member (under candidate 2 the payee *is* the nominator, § 13.61); within budget there is no cost
   to assign, over budget it is the frozen-wave theft the existing fix already covers. A composed model would be
   the check; **open**.
+
+---
+
+# Exculpation clause (13.96): making the lock-break fault honest-safe, and what that costs attribution
+
+**Question.** The 13.92 correction (§ liveness above) showed the lock-break fault shape — `confirm(b, X)`
+beside a later vote for ¬X citing below b — can be produced by an **honest** voter re-locking in the
+proposer variant, so reading the pair as proof of cheating can convict the innocent. This study amends the
+fault predicate with the exculpation clause that correction suggested, model-checks that honest voters are
+then never accused, and records what the amendment costs the "a split names the cheater" reading.
+
+**The amended predicate** (`Ballot.tla`). The old `LockBreak` is split into three operators:
+
+- `RawLockBreak(w)` — the unamended 13.91 shape, kept under its own name for the probes.
+- `ExculpatedBreak(w, c, f)` — the raw pair `(c, f)` is cleared when the voter also signed a confirm for
+  the vote's value at a ballot in `(c.b, f.b]` **backed by a real vote quorum** (`VoteQuorum(e.b, e.x)`,
+  mirroring the `Confirm` action's own guard — a bare liar confirm with no quorum behind it cannot forge an
+  exculpation). The lower bound is strict (a same-ballot second confirm is already a same-slot double,
+  never an honest need); the upper bound is inclusive, which is **forced**: the honest witness re-locks and
+  votes in the *same* ballot, so a strict bound would fail to clear it and defeat the clause.
+- `LockBreak(w)` — fault (b) amended: a raw pair with no exculpation.
+
+New invariants: `HonestNeverFaulted` (no honest voter shows *any* fault under the amended predicates — the
+honest-safety requirement) and `SplitAttributableToLiar` (at a split the attributable voter is a liar).
+`SplitAttributable` and `SafetyAll` are structurally untouched — `SafetyAll`'s split conjunct calls the
+global, now-amended `LockBreak`, but every `SafetyAll` config is within budget, where no split occurs, so
+the antecedent short-circuits and no recorded `SafetyAll` verdict or throughput changes.
+`HonestNeverBreaksLock` now calls the amended predicate and is equivalent to `HonestNeverFaulted` for
+honest voters; the configs check the clearer name.
+
+**The honest cure holds (complete).** `BallotLiarProposerOne` — the flooded proposer carrier
+(3 honest + liar D, Q = 3, liar proposes ballot 1) at `MaxBallot = 1`, the same shrink `TimekeeperLiar`
+uses, so the search completes: `TypeOK`, `SafetyAll`, `HonestNeverFaulted`, `SplitAttributableToLiar` —
+**no violation, complete** (4,202,916 generated / 581,222 distinct / depth 23, 2 min — the state counts
+byte-match `TimekeeperLiar`, the same carrier under fewer invariants). Non-vacuity
+(`scratch-BallotProposerExculpated`, `ProbeNoHonestRawLockBreak` VIOLATED, BFS 25 s, 17-step trace):
+honest C confirms the ballot-0 yes quorum, re-locks on the real ballot-1 no quorum (`confirm(1, no)`),
+follows the liar's justified `(no, −1)` proposal, and ends holding `confirm(0, yes)` beside
+`vote(1, no, −1)` — the raw pair, really reached and really exculpated by its own re-lock confirm. On the
+carrier that produced the 13.92 refutation, `LiveBallotLiarProposer` with `HonestNeverFaulted` added:
+checked over the full explored space up to the recorded `QuiescentDecided` violation — **holds**
+(23.9 M generated / 3.41 M distinct explored in 3 min 13 s; the hit is the known hypothesis-3 refutation,
+not a fault accusation), and `scratch-LiveBallotProposerLockBreakBase`, repointed at
+`ProbeNoHonestRawLockBreak`, still violates in 2 s of simulation — the old witness is an exculpated honest
+raw pair now, not a fault. The leaderless side is structural as before (later votes follow `seen`, which
+never falls below the lock): `BallotTwoLiars` and `BallotTwoLiarsNoDouble` check `HonestNeverFaulted`
+complete (below).
+
+**The cost: over budget, the sound predicate lets liars launder — and no signature-level predicate can
+avoid it.** On `BallotTwoLiarsNoDouble` (2 honest + 2 liars, Q = 3 of 4, liar menu with no same-slot
+double — the "lock-break strategy") the 13.91 record held `SplitAttributable` *through fault (b) only*.
+Under the amended predicate that is **refuted**: `scratch-BallotNoDoubleLaunder` — `SplitAttributable`
+**VIOLATED**, BFS < 1 s, 9-step trace. The launder: yes certificate at ballot 0 (confirms B, C, D over
+the yes-quorum {A, C, D}), no certificate at ballot 1 (confirms A, C, D over the no-quorum {A, C, D});
+honest A voted yes(0) then no(1, −1) but never confirmed yes — clean; honest B only confirmed yes(0) —
+clean; liars C and D each hold `confirm(0, yes)` + `vote(1, no, −1)` — the raw pair — **and**
+`confirm(1, no)` backed by the real ballot-1 no quorum → exculpated. No voter, honest or lying, shows an
+unexculpated fault at the split. This is not a weakness of this particular clause: the laundering liar's
+signature set is **byte-identical** to the honest re-lock witness's (confirm the first quorum, confirm the
+second real quorum, vote it), so *any* signature-level predicate that clears the honest voter clears this
+liar — the inclusive upper bound that cures the honest witness is exactly what admits the launder.
+Honest-safety and over-budget attribution are not jointly achievable from signatures alone.
+
+**What survives over budget.** `BallotTwoLiarsNoDouble`'s must-pass set minus `SplitAttributable`
+(regressions + `HonestNeverFaulted`): **no violation, complete** — 5,743 / 1,657 / depth 15, state counts
+identical to the 13.92 record (pure invariant swap). `BallotTwoLiars` (full flooded menus): the full set
+*including* `SplitAttributable` **and** `SplitAttributableToLiar` still holds, complete — 26,515 / 6,757 /
+depth 16, counts again identical — because the full flood always leaves same-slot doubles, and fault (a)
+is untouched by the clause. So over budget, attribution survives exactly when the liars are careless
+enough to double-sign; a liar pair that sticks to the no-double lock-break strategy splits the lift and
+walks away unaccusable.
+
+**Edge cases, by argument.**
+
+- An exculpating confirm at the lock's own ballot (`e.b = c.b`) is excluded by the strict lower bound; it
+  is a same-slot double instead, and no honest voter produces one (`HonestOneFace`).
+- A liar's bare `confirm(¬X)` with no real quorum fails the `VoteQuorum` backing, so it does not
+  exculpate and the lock break stands; no new "confirm without quorum" fault is needed — an unbacked
+  confirm simply fails to launder (and within the `ConfirmsImplyQuorum` budget, Q confirms imply the
+  quorum anyway). Honest voters never sign one (`HonestVotesCount`). Not separately witnessed: on the
+  no-double carrier the liars' `confirm(1, no)` is backed in every reachable split (their own flooded
+  `vote(1, no, −1)` completes the quorum the moment two honest ballot-1 no votes exist, and the
+  certificate itself needs counted confirms), so a split with an *unbacked* liar exculpation attempt is
+  not reachable there; the claim rests on the predicate's `VoteQuorum` conjunct directly.
+- A re-lock flip-flop X → ¬X → X (needs `MaxBallot ≥ 2`) cannot reuse a stale confirm: the clause
+  quantifies per pair with `e.b > c.b`, so each lock is released only by a confirm after *its own*
+  ballot. Out of reach at `MaxBallot = 1`; argued, not run (the `MaxBallot = 2` complete carriers are not
+  agent-runnable — see runs.md).
+- Dark voters never sign, so are never faulted.
+- `Timekeeper*` configs (13.93): `TimekeeperLiar` checks Agreement/Validity/VoidHasCause,
+  `TimekeeperTwoLiars` checks Agreement only, and the two `LiveTimekeeper*` configs check `SafetyAll`
+  within budget (split antecedent false) — by inspection of their invariant lists, **no 13.93 verdict
+  changes**; none re-run.
+- `CountUnjustified = TRUE` would make `VoteQuorum` count everything and the exculpation unconditional —
+  by design (the control disables the whole citation check); no safety config checks the amended
+  predicate under it.
+
+**Verdicts not re-run, by dependency.** The 13.92 live configs that still list `HonestNeverBreaksLock`
+(the leaderless carriers, `LiveBallotLiarDark`, `LiveBallotNoEvidence`, …) keep their holds **a
+fortiori**: the amended `LockBreak` is strictly weaker than the raw shape, so wherever the raw invariant
+held the amended one holds. The four cheap complete carriers touching the predicates were re-run as a
+regression: `BallotDarkLiar`, `BallotOneShot`, `BallotTwoLiarsChecked` hold with state counts
+byte-identical to their records, and `BallotTwoLiarsUnchecked` (`CountUnjustified = TRUE`) still fails
+`SplitAttributable` as recorded — one step earlier (9 vs 10), since with every confirm counting the
+exculpation clears faults sooner; the control's lesson (unchecked citations leave a split with no provable
+fault) is unchanged. The amended `LockBreak` appears only in `SplitAttributable`,
+`SplitAttributableToLiar`, `HonestNeverFaulted`, `HonestNeverBreaksLock` and the probes. `Agreement`,
+`Validity`, `YesStartsAtBallotZero`, `VoidHasCause`, `HonestOneFace`, `HonestVotesCount`, `LockBacked`,
+`ConfirmsImplyQuorum` are untouched, so no headline Agreement or liveness verdict moves. The two long
+carriers (`BallotLiar`, `BallotLiarProposer`, both `MaxBallot = 2`) were not re-run: both are within
+budget, where the only conjunct reading `LockBreak` is vacuous; the `MaxBallot = 1` complete runs above
+carry the new invariants. The temporal `LiveBallotLiarProposer` run (55 min on record) was attempted and
+time-capped at ~18 min undecided (15.5 M generated / 2.18 M distinct explored, no violation); its carrier verdict here rests
+on the Quiescent (invariant) form, the convention the 13.92 record already uses for this graph.
+
+**Bearing on the developer's documents** (reported, not edited — `docs/lift-model.md` A20/C9 and
+`summary.md` are the developer's):
+
+- The honest-safety requirement is met and is non-negotiable: a fault certificate for a lock break must
+  carry the exculpation test — the breaking voter holds no quorum-backed opposing confirm in
+  `(lock ballot, vote ballot]` — or it can convict the innocent (the 13.92 defect).
+- Once the predicate is honest-safe, "a split names the cheater" is **not achievable at the signature
+  level**, and even "a split is attributable to *some* voter" fails over budget when liars avoid
+  same-slot doubles. The sound framing: **attribution of a lock break is a within-budget property;
+  outside the budget (where safety is already lost by design) a split may leave no convictable fault.**
+
+## Configurations (13.96)
+
+- `BallotLiarProposerOne` — `BallotLiarProposer` at `MaxBallot = 1` (liar proposes ballot 1, flooded full
+  menu, no symmetry): the complete carrier for the amended fault. Probe:
+  `scratch-BallotProposerExculpated` (`ProbeNoHonestRawLockBreak` — the honest raw pair really reached).
+- `scratch-BallotNoDoubleLaunder` — `SplitAttributable` on `BallotTwoLiarsNoDouble`: the launder witness.
+- Changed configs: `BallotTwoLiars` (+`SplitAttributableToLiar`, `HonestNeverBreaksLock` →
+  `HonestNeverFaulted`), `BallotTwoLiarsNoDouble` (same rename; `SplitAttributable` moved out to the
+  launder probe), `LiveBallotLiarProposer` / `...Quiescent` (+`HonestNeverFaulted`),
+  `scratch-LiveBallotProposerLockBreakBase` (repointed at `ProbeNoHonestRawLockBreak`).
