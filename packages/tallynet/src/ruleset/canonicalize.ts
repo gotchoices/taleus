@@ -103,8 +103,8 @@ export function validateStructure(rs: RuleSet): void {
 /**
  * Self-references and the statically decidable well-formedness rules (`docs/rule-language.md` § 4).
  *
- * NOTE: rules the document alone cannot decide are NOT checked here: rule 16 (high-key integrity)
- * needs the lift record's promises; rules 12/13 (no arrival-order, no absence-testing condition)
+ * NOTE: rules the document alone cannot decide are NOT checked here: rule 16 (person-signed facts count
+ * through the tally partner) reads the lift's facts and route tallies (`countedFacts`); rules 12/13 (no arrival-order, no absence-testing condition)
  * are semantic properties of an open operator vocabulary, not detectable node shapes; rule 11
  * (nothing safety-class-bearing as a parameter) is a design judgement; rule 1's "understood" half
  * is node policy. Only their decidable parts are here: rule 14's clock predicates (`after`/`before`

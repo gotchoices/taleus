@@ -197,7 +197,7 @@ column gives the role the vocabulary intends). `(e)` = carries a tally argument;
 
 | Fact | Phase | Signer | Meaning |
 |---|---|---|---|
-| `promise` | lift | participant | A participant joins the lift; also names the signer's high key when any licence uses `key: high`. |
+| `promise` | lift | participant | A participant joins the lift. |
 | `refuse` | lift | participant | A participant declines to join. |
 | `vote.commit` | lift | voter | A voter decides to commit. One face of the vote pair. |
 | `vote.void` | lift | voter | A voter decides to void. The other face of the vote pair. |
@@ -299,13 +299,18 @@ A licence says who may sign a fact, with which key, and when. `licences` maps a 
 | `requires` | expression → bool | Checked by every validator — the writer's engine before it signs, each reader's engine as the chit arrives, any observer from the stored rows — against signed facts present in the set. The tally schema checks only the proof's signatures (the authentic layer, § 8); it never evaluates `requires`. |
 | `expects` | expression → bool | Checked **only by the signer** before it signs, on its own knowledge: its clock (`after(t)`, `before(t)`), the absence of something, its own risk, its own tally state (`my give …`). Validators **never** evaluate these; with no master clock they could not. |
 
-**Checking a high key.** When any licence says `key: high`, every participant's `promise` names its high public
-key, and a `high` fact is valid only under the key its signer's promise named. A promise without a high key is
-malformed for that rule set. The carrier of the naming is TallyNet's: the promise "names" its key through a
-companion routine-signed `high-key` fact (the member's pledge, `highKey: <key>`) the node emits together with
-the promise and diffuses with every other fact — so any validator resolves a member's high key from the fact set
-itself, never from out-of-band configuration. `key` and `human` are separate: a step can be a person's choice
-under the routine key, and a high key can guard a step software takes on the person's prior instruction.
+**Checking a high key.** A `high` fact is signed with a person key: one the person registered on a tally they
+hold, never the always-on node's key. A validator can check a signature only against a key it has, and only a
+member's tally partners hold the person keys registered on their tallies (a member may register several). So a
+raw `high` fact never counts, not even on its signer's own node. The signer's **tally partner** on the route
+checks the key against their shared tally and, when it is registered there, signs a routine `vouch` fact naming
+the member's statement and that tally ([Facts](#facts-lift-rulesmd--facts) above). Every node counts the
+statement as the signer's `high` fact iff a well-placed `vouch` of it is present — routine-signed by a partner
+across a route tally that joins the partner to the signer (`countedFacts`, `src/ruleset/confirmation.ts`); two
+partners vouching for one statement count it once. No lift carries a person key and no rule set names one —
+`promise` names no key. A false `vouch` is signed and attributable to the partner that signed it, and a partner
+can vouch only for its own neighbour. `key` and `human` are separate: a step can be a person's choice under the
+routine key, and a high key can guard a step software takes on the person's prior instruction.
 
 ### Rank rule form (`lift-rules.md` § Facts form a set; § Conflicts and alarms)
 
@@ -431,13 +436,13 @@ is the code resolve an Open item in `lift-rules.md` and are noted as such.
     people (`lift-rules.md` § Facts). *Enforced conservatively* (`src/ruleset/canonicalize.ts`): the only
     mechanical way to read it would be an `app` op spelled `names`, which is rejected in every validator-read
     slot (`expects` and `ship` exempt, as in rule 14).
-16. **High-key integrity.** If any licence uses `key: high`, every participant's `promise` names a high public
-    key, and a `high` fact is valid only under the key its signer's promise named; a promise without one is
-    malformed for that rule set (`lift-rules.md` § Licences). *Not a document check:* `key` is encoded now, but
-    this rule reads the lift record's promises, so it belongs to record validation (the evaluator ticket), not
-    to the rule-set document validator. The naming rides the record as a companion routine-signed `high-key`
-    fact co-emitted with the promise (the pledge — see § Licences above), which the settlement node verifies
-    high facts against and the status reading counts "validly promised" by.
+16. **Person-signed facts count through the tally partner.** A `key: high` fact counts only through a
+    well-placed `vouch` signed by the signer's tally partner on the route, which checked the key against the
+    person keys registered on their shared tally; a raw `high` fact never counts (§ Licences *Checking a high
+    key* above). *Not a document check:* the rule reads the lift's facts and route tallies, not the rule set, so
+    it is enforced by the one admission rule every condition counts through (`countedFacts`,
+    `src/ruleset/confirmation.ts`) and by the settlement node's routing of high facts (`docs/integration.md`
+    § 5 *Which check the settlement node runs*), not by the rule-set document validator.
 17. **The vote pair conflicts.** `vote.commit` and `vote.void` are always a conflicting pair, whether or not
     `conflicts` lists them (`lift-rules.md` § Conflicts and alarms). *Enforced shape*
     (`src/ruleset/canonicalize.ts`): every `conflicts` member names a listed fact, no self-pairs, exact pair
@@ -752,7 +757,7 @@ authentic gate on either side of the database.
 | `refuse` | `NP` | `recordDigest(NP, record)` |
 | `vote.commit` | `C` | `recordDigest(C, record)` |
 | `vote.void` | `NC` | `recordDigest(NC, record)` |
-| every other kind (`release`, `reverse`, `reassert`, `abandon`, `convene`, `seal`, `link`, `secede`, `receipt`, `high-key`, …) | — (none) | `chitFactDigest(liftRef, fact)` |
+| every other kind (`release`, `reverse`, `reassert`, `abandon`, `convene`, `seal`, `link`, `secede`, `receipt`, `vouch`, …) | — (none) | `chitFactDigest(liftRef, fact)` |
 
 A fact with a consensus face reuses `recordDigest` — the **12-field record preimage the lift's voters already
 sign** (§ 7 Settled encodings; `src/consensus/digest.ts`), so a chit that cites "the payee double-signed the
@@ -766,7 +771,7 @@ Quereus CHECK rebuilds it from columns. The fields, in order:
 
 ```
 [ CHIT_FACT_DOMAIN, transactionCode, sessionCode, ruleSet, valuesRoot(ruleSetValues),
-  kind, keyClass, tally, slotField, extends, arcRoot, highKey ]
+  kind, keyClass, tally, slotField, extends, arcRoot, confirmsRoot ]
 ```
 
 - `CHIT_FACT_DOMAIN` — the version/domain tag `'taleus/lift-chit-fact/v1'` (bump to re-key every chit-fact
@@ -787,9 +792,10 @@ Quereus CHECK rebuilds it from columns. The fields, in order:
 - `arcRoot` — the `secede(arc)` binding: an **order-preserving**, length-framed `digest` of the arc members
   (NOT a sorting `set_commit` like `votersRoot` — an arc is a route-ordered member list, so `[a,b,c]` and
   `[c,b,a]` must differ); `''` when the fact has no arc.
-- `highKey` — the named high **public** key (base64url) a `high-key` carrier fact pledges, bound so the
-  pledge is signed and cannot be swapped after signing; `''` on every other kind (which carry no `highKey`).
-  The 12th and last field.
+- `confirmsRoot` — for a `vouch` fact, a length-framed `digest` of the confirmed statement's
+  `[signer, kind, key, tally, slotField, extends, arcRoot]` (each encoded as above), bound so a partner's
+  confirmation cannot be re-pointed at another statement after signing; `''` on every other kind (which carry
+  no `confirms`). The 12th and last field.
 
 **Every field is TEXT affinity except `slotField`, which is INTEGER.** That one distinction is the whole
 reason a chit-row CHECK is a faithful *transcription* of this list rather than a fresh design: the schema
