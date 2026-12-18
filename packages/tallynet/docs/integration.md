@@ -385,9 +385,10 @@ fall on the host that TallyNet does not police:
   has run `resume(transactionCode)` and is reachable on the transport; or the new device calls
   `pullFacts(transactionCode)` after it. The lock gates *acting* (the node's ports), not reading: a
   status read takes the member key from key custody (`liftStatus(ctx, me)`, § 6) without the lock, so
-  two devices can show the same payment. The reference host's `restart.test.ts` and `takeover.test.ts`
-  model a whole-device hand-over over one shared store (`src/reference-host/lift-lock.ts` is the lock);
-  its lock parks by seat, so it covers only lifts the old device had already seen.
+  two devices can show the same payment. The reference host's `takeover.test.ts` moves one lift between
+  two live devices over one shared store (`moveLift`), and hands a whole device over
+  (`handOver`/`takeOver`); its lock (`src/reference-host/lift-lock.ts`) parks by seat, so it covers only
+  lifts the old device had already seen.
 - **Two devices answering one proposal must not mint two keys for one member position.** If a person's
   phone and laptop both answer the same lift proposal, they must converge on **one** per-(lift, member
   position) key record — e.g. a unique key record the loser adopts from the winner — never two keys for
@@ -967,12 +968,15 @@ query as canonical DAG-CBOR with per-hop latency on one `VirtualClock` (`transpo
 and the originator's discover → choose plan → `start` flow, with the payee's invoice that comes first, is
 `lift-flow.ts`. The person's confirm flow for a
 `human: true` step — § 6's enumerate, build, sign, ingest — is `person-step.ts`; the per-lift lock a
-takeover moves between devices is `lift-lock.ts`; a crash-and-restart or a hand-over wires a fresh host
-over the state the old one left (`reference-network.ts`, `member-host.ts`), and `instance-clock.ts`
-counts each node instance's timers so a scenario can prove a disposed node left none armed. In every
-scenario each member reads `liftStatus` / `attentionState` / `attentionEvents` for its own per-lift key
-after every hop the way an app screen would (`lift-watch.ts`), and the shared after-checks — phases
-never going back, holds balanced, the expected signatures and log lines — are `scenario-checks.ts`:
+takeover moves between devices is `lift-lock.ts`. A crash-and-restart or a hand-over wires a fresh host
+over the state the old one left; `addDevice` wires a second live device beside a person's current one
+over that same state, and `moveLift` moves one lift between the two (`reference-network.ts`,
+`device-lifecycle.ts`, `member-host.ts`); `instance-clock.ts` counts each node instance's timers so a
+scenario can prove a disposed node left none armed, and a stood-down lift dropped its own. In every
+scenario each live device reads `liftStatus` / `attentionState` / `attentionEvents` for its person's
+per-lift key after every hop the way an app screen would (`lift-watch.ts`), and the shared after-checks
+— phases never going back, holds balanced, the expected signatures and log lines — are
+`scenario-checks.ts`:
 
 - `scenarios.test.ts` — payee-decides: a payment out (A → B → C → D), a circular lift (A → B → C → A),
   and an `abort` of each.
@@ -984,7 +988,9 @@ never going back, holds balanced, the expected signatures and log lines — are 
 - `restart.test.ts` — a crash mid-lift: a deadline crossed while down is signed at restart, a giver that
   missed pushes catches up by pulling, and no money step runs twice.
 - `takeover.test.ts` — the payee hands a waiting lift to a second device, which votes under the same
-  key; nothing is lost or done twice.
+  key; nothing is lost or done twice. And per lift: with two lifts waiting, the payee moves one to a
+  second live device over the same store while the other stays on the first; each device acts only in
+  its own lift, and nothing is signed twice.
 
 Only the store (`MemorySettlementStore`) and the transport are stand-ins the engine replaces with its
 own.

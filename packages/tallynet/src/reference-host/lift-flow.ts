@@ -30,20 +30,32 @@ export interface LiftRequest {
 	readonly ttlMs?: number
 }
 
-export interface StartedLift {
-	readonly liftRef: LiftRef
+/** A search's best route, not yet started. */
+export interface FoundRoute {
 	readonly plan: Plan<ReferenceTerms, ReferencePayload>
 	readonly query: UniQuery<ReferenceTerms>
-	/** How many satisfying routes the search returned (the plan started is the best of them). */
+	/** How many satisfying routes the search returned (`plan` is the best of them). */
 	readonly routesFound: number
 }
 
+export interface StartedLift extends FoundRoute {
+	readonly liftRef: LiftRef
+}
+
 /**
- * Search, choose `plans[0]` (discover returns them best-first) and start it. The search runs on virtual
- * timers, so the clock is driven to idle while it runs; `start` returns once the originator's own promise
- * is stored and pushed, before any other member has heard of the lift.
+ * Search, then start the best route ({@link findRoute}, {@link startRoute}): one lift at a time. A
+ * scenario running two at once searches both first, since a search drives the clock to idle — through
+ * every lift already started, a waiting one's recovery loop to its give-up included.
  */
 export async function startLift(clock: VirtualClock, payer: ReferenceMember, request: LiftRequest): Promise<StartedLift> {
+	return startRoute(payer, await findRoute(clock, payer, request), request.ttlMs)
+}
+
+/**
+ * Search and choose `plans[0]` (discover returns them best-first). The search runs on virtual timers, so
+ * the clock is driven to idle while it runs. Throws when no route satisfies the request.
+ */
+export async function findRoute(clock: VirtualClock, payer: ReferenceMember, request: LiftRequest): Promise<FoundRoute> {
 	const search = payer.discovery.discover(request.target, { [LIFT_INTENT]: { units: request.units } }, {
 		ruleSet: request.ruleSet,
 		ruleSetValues: request.ruleSetValues ?? {},
@@ -52,6 +64,14 @@ export async function startLift(clock: VirtualClock, payer: ReferenceMember, req
 	const { query, plans } = await search
 	const plan = plans[0]
 	if (!plan) throw new Error(`${payer.nodeId} found no route to ${request.target.address.key}`)
-	const liftRef = await payer.node.start({ plan, query, ttlMs: request.ttlMs })
-	return { liftRef, plan, query, routesFound: plans.length }
+	return { plan, query, routesFound: plans.length }
+}
+
+/**
+ * Start a found route; `ttlMs` as {@link LiftRequest.ttlMs}. Returns once the originator's own promise is
+ * stored and pushed, before any other member has heard of the lift.
+ */
+export async function startRoute(payer: ReferenceMember, route: FoundRoute, ttlMs?: number): Promise<StartedLift> {
+	const liftRef = await payer.node.start({ plan: route.plan, query: route.query, ttlMs })
+	return { ...route, liftRef }
 }

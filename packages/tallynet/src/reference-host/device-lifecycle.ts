@@ -54,6 +54,7 @@ export async function wireDevices(wiring: NetworkWiring): Promise<ReferenceNetwo
 	return new Devices(wiring, members)
 }
 
+/** The built network: every device it wired, which of them are down, and the lifecycle calls between them. */
 class Devices implements ReferenceNetwork {
 	readonly clock: VirtualClock
 	readonly recorder: HostRecorder

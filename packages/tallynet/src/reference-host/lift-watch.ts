@@ -1,8 +1,13 @@
 /**
- * Every member's app screen for one lift (guide § 6): after each step of the scenario, each member host
- * reads `liftContext` → `liftStatus` + `attentionState` for its own per-lift key, and feeds the previous
- * and current attention readings to `attentionEvents`, the way an inbox notifier would. The readings
- * pile up as one timeline per host, so a scenario can check what a person would have seen, and when.
+ * Every device's app screen for one lift (guide § 6): after each step of the scenario, each live device
+ * reads `liftContext` → `liftStatus` + `attentionState` for its person's per-lift key, and feeds the
+ * previous and current attention readings to `attentionEvents`, the way an inbox notifier would. The
+ * readings pile up as one timeline per device, so a scenario can check what a person would have seen, and
+ * when.
+ *
+ * A reading takes the member key from key custody (the vault), not through the per-lift lock: a screen
+ * acts in no seat, and a person's two devices over one store show the same payment whichever of them holds
+ * it (§ 3) — reading through `selfIn` would claim a free seat for the reader, and throw on a held one.
  */
 import {
 	attentionEvents,
@@ -15,13 +20,18 @@ import {
 	type LiftRef,
 	type LiftStatus,
 } from 'tallynet'
-import type { ReferenceMember, ReferenceNetwork } from './reference-network.js'
+import type { ReferenceDevice, ReferenceNetwork } from './reference-network.js'
 
 /** The attention baseline before a host has seen the lift at all — the first reading compares to it. */
 const NOT_YET_SEEN: AttentionState = { needsAttention: false, reasons: [], settled: false, outcome: null }
 
 export interface StatusReading {
 	readonly time: number
+	/**
+	 * Which {@link LiftWatch.read} took it, counted per watch. One read is one moment across every device,
+	 * and two reads can share a clock time, so a person's devices' timelines merge by this, not by `time`.
+	 */
+	readonly round: number
 	/** `undefined` while the host has not yet seen the lift (`liftContext` returned `undefined`). */
 	readonly status: LiftStatus | undefined
 	readonly attention: AttentionState
@@ -35,6 +45,7 @@ export class LiftWatch {
 	private readonly timelines = new Map<string, StatusReading[]>()
 	/** The fact set (canonical JSON, in `mergeFacts` order) each host's latest reading was computed from. */
 	private readonly readFrom = new Map<string, string>()
+	private rounds = 0
 
 	constructor(
 		private readonly network: ReferenceNetwork,
@@ -42,12 +53,13 @@ export class LiftWatch {
 	) {}
 
 	/**
-	 * One reading per member host. A host holding no member key in the lift (relay-only) has no screen,
-	 * and neither has a crashed one.
+	 * One reading per live device, added ones included. A device whose person holds no member key in the
+	 * lift (relay-only) has no screen, and neither has a crashed one.
 	 */
 	async read(): Promise<void> {
-		for (const member of this.network.members) {
-			if (!this.network.isDown(member.nodeId)) await this.readMember(member)
+		const round = this.rounds++
+		for (const device of this.network.devices) {
+			if (!this.network.isDown(device.nodeId)) await this.readDevice(device, round)
 		}
 	}
 
@@ -105,32 +117,33 @@ export class LiftWatch {
 		return this.timeline(nodeId).flatMap((reading) => reading.events)
 	}
 
-	private async readMember(member: ReferenceMember): Promise<void> {
-		const self = await member.selfIn(this.liftRef)
+	private async readDevice(device: ReferenceDevice, round: number): Promise<void> {
+		const self = device.vault.memberIn(this.liftRef)
 		if (!self) return
-		const ctx = await member.node.liftContext(this.liftRef.transactionCode)
-		const timeline = this.timelineOf(member.nodeId)
+		const ctx = await device.node.liftContext(this.liftRef.transactionCode)
+		const timeline = this.timelineOf(device.nodeId)
 		const time = this.network.clock.now()
 		const latest = timeline.at(-1)
 		const facts = ctx && ctx.facts.map(canonicalFactJson).join('\n')
-		if (latest?.status && facts === this.readFrom.get(member.nodeId)) {
+		if (latest?.status && facts === this.readFrom.get(device.nodeId)) {
 			// The read-out is pure in the context, and the rest of the context is fixed per lift, so an
 			// identical fact set is the same reading — recomputing it costs seconds per lift under the
 			// ladder (question 49). Not a count: the admission filter can drop a high fact as a conflicting
 			// pledge arrives, leaving the count unchanged and the read-out different.
 			// NOTE: if `LiftContext` ever carries the time or other state that changes without a new fact,
 			// this skip serves a stale reading; key it on that state too.
-			timeline.push({ ...latest, time, events: [] })
+			timeline.push({ ...latest, time, round, events: [] })
 			return
 		}
 		const attention = ctx ? attentionState(ctx, self.key) : NOT_YET_SEEN
 		timeline.push({
 			time,
+			round,
 			status: ctx ? liftStatus(ctx, self.key) : undefined,
 			attention,
 			events: attentionEvents(latest?.attention ?? NOT_YET_SEEN, attention),
 		})
-		if (facts !== undefined) this.readFrom.set(member.nodeId, facts)
+		if (facts !== undefined) this.readFrom.set(device.nodeId, facts)
 	}
 
 	private timelineOf(nodeId: string): StatusReading[] {

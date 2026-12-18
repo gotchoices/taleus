@@ -7,7 +7,8 @@
  * host — node, discovery node — over the {@link DurableState} the crashed one left. A
  * person's device can also hand over to a second device (guide § 3 *Per-lift identity*): the first lets
  * go of its seats in the per-lift lock, the second acquires them and finishes over the same state. Or a
- * second device runs beside the first over that state, and one lift at a time moves between them.
+ * second device runs beside the first over that state, and one lift at a time moves between them. The
+ * devices and that lifecycle are `device-lifecycle.ts`; this module is the network's shape and its build.
  */
 import type { OriginatorOptions, ParticipantOptions } from 'tallynet'
 import { VirtualClock } from 'tallynet/testing'

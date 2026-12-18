@@ -89,7 +89,7 @@ export async function expectSeamsHold(net: ReferenceNetwork, lift: StartedLift, 
 	expectQuietWire(net)
 	for (const member of net.members) {
 		member.hold.assertBalanced()
-		const self = await member.selfIn(liftRef)
+		const self = member.vault.memberIn(liftRef)
 		if (!self) throw new Error(`host ${member.nodeId} holds no member key in lift ${code}`)
 		const held = member.hold.holds.filter((entry) => entry.transactionCode === code).flatMap((entry) => entry.nonces)
 		const releases = member.hold.releases.filter((entry) => entry.transactionCode === code)
@@ -180,11 +180,11 @@ export function tallyId(net: ReferenceNetwork, person: string, liftRef: LiftRef,
 }
 
 /**
- * Every `tally-released` a current device traced, in order, its tally named by id. A device that handed
- * over is no longer a member, so its own releases are not here.
+ * Every `tally-released` a device on the network traced — each person's current one and each added one —
+ * in order, its tally named by id. A device that handed over is off the list, so its own releases are not here.
  */
 export function releaseLog(net: ReferenceNetwork, liftRef: LiftRef): Release[] {
-	return net.members.flatMap(({ nodeId, person }) =>
+	return net.devices.flatMap(({ nodeId, person }) =>
 		traced(net, nodeId, liftRef.transactionCode, 'tally-released').map((event): Release => [
 			event.time,
 			nodeId,
@@ -195,8 +195,9 @@ export function releaseLog(net: ReferenceNetwork, liftRef: LiftRef): Release[] {
 	).sort((a, b) => a[0] - b[0])
 }
 
+/** Every `tally-release-conflict` a device on the network traced, as {@link releaseLog} collects releases. */
 export function conflictLog(net: ReferenceNetwork, liftRef: LiftRef): Conflict[] {
-	return net.members.flatMap(({ nodeId, person }) =>
+	return net.devices.flatMap(({ nodeId, person }) =>
 		traced(net, nodeId, liftRef.transactionCode, 'tally-release-conflict').map((event): Conflict => [
 			event.time,
 			nodeId,
