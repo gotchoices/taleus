@@ -90,7 +90,7 @@ describe('payee-decides (A4)', () => {
 		expect(signableNow(c).some((s) => s.kind === 'vote.void' && s.signer === 'E')).toBe(false)
 	})
 
-	it('declares no ship: shipReady null; the committed value grades final-unless-double (the fallback ceiling)', () => {
+	it("declares no ship: shipReady null; the committed value grades final-unless-double (status's fallback reads it per payee)", () => {
 		const c = ctx(payeeDecidesRuleSet, [...promises, fact('vote.commit', 'E')])
 		expect(shipReady(c, 'E')).toBeNull()
 		expect(tallyFinality(c, 't0')).toBe('final-unless-double')

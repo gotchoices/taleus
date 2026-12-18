@@ -144,7 +144,7 @@ test('a crash mid-lift: a deadline crossed while down is signed at restart, a pu
 		expect(screen(watch, nodeId)).toEqual({
 			phase: 'settled',
 			outcome: 'commit',
-			ship: nodeId === 'C' || nodeId === 'D' ? 'not-yet' : 'n/a',
+			ship: nodeId === 'C' || nodeId === 'D' ? 'safe' : 'n/a',
 			canFinish: true,
 			attention: [],
 			tallies: net.graph.heldBy(nodeId).map(() => 'uneven/moves/final-unless-double'),

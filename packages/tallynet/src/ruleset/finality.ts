@@ -1,9 +1,10 @@
 /**
  * The forward-looking layer over the convergence core (`evaluator.ts`): what facts could still
- * legally be signed now (`signableNow`), whether each tally value is safe to act on yet
- * (`tallyFinality`), what one member could usefully sign and what it would change (`affordances`), the
- * payee's declared ship test (`shipReady`), whether the lift has ended (`everyTallyAgreed`), and
- * whether it can still reach a decided, shippable outcome without a person (`canFinishByItself`).
+ * legally be signed now (`signableNow`), whether each tally value is safe to act on yet and, if only a
+ * double signature could change it, whose (`tallyFinalityDetail`), what one member could usefully sign
+ * and what it would change (`affordances`), the payee's declared ship test (`shipReady`), whether the
+ * lift has ended (`everyTallyAgreed`), and whether it can still reach a decided, shippable outcome
+ * without a person (`canFinishByItself`).
  *
  * All of it derives from one primitive — the **signable-facts frontier**: for every fact kind the
  * rule set knows, every binding instance and every candidate signer, would some licence accept the
@@ -31,6 +32,7 @@ import {
 	liftOutcome,
 	matchesFace,
 	parseFace,
+	provenDoubleSigners,
 	tallyValue,
 	type Authorisation,
 	type EffectiveValue,
@@ -274,8 +276,8 @@ export function signableNow(ctx: LiftContext): readonly Signable[] {
 /* ── finality: the bounded search over extensions ─────────────────────────────────────── */
 
 // NOTE: a value whose cheapest outranking coalition needs ≥ 4 signings reads too final at this
-// depth; raise it if a catalog design ever needs a longer honest path (the ladder's longest is 3:
-// convene, then both partners' abandon(e)).
+// depth — and, under a no-`ship` design, its payee's `ship` too `safe`; raise it if a catalog design
+// ever needs a longer honest path (the ladder's longest is 3: convene, then both partners' abandon(e)).
 const DEPTH = 3
 
 /**
@@ -310,19 +312,44 @@ function stateKey(facts: FactSet): string {
 		.join('\n')
 }
 
+/** A tally's finality plus, for `final-unless-double`, whose double signature every undo needs. */
+export interface FinalityDetail {
+	finality: Finality
+	/**
+	 * Members who sign a NEW double signature (a proven double signer at the path's end, not at the root) on
+	 * every value-changing path the search found, sorted. Empty unless `finality` is `final-unless-double`;
+	 * empty then too when some changing path needs no new double signature at all.
+	 */
+	undoNeeds: readonly string[]
+}
+
+const FINAL: FinalityDetail = { finality: 'final', undoNeeds: [] }
+const PROVISIONAL: FinalityDetail = { finality: 'provisional', undoNeeds: [] }
+
+/** Whether a not-yet-present fact could still change tally `e`'s effective value — {@link tallyFinalityDetail}'s grade. */
+export function tallyFinality(ctx: LiftContext, e: string): Finality {
+	return tallyFinalityDetail(ctx, e).finality
+}
+
 /**
  * Whether a not-yet-present fact (or short sequence of them) could still change tally `e`'s
- * effective value — see the module doc for the method. An `agreed` rank rule holding now
- * short-circuits to `final` (a later double-signature proof alarms instead of moving the value).
+ * effective value — see the module doc for the method — and, when only double-signature-backed paths
+ * could, which members every one of those paths needs to double-sign anew (`undoNeeds`). An `agreed`
+ * rank rule holding now short-circuits to `final` (a later double-signature proof alarms instead of
+ * moving the value).
+ *
+ * A member already a proven double signer at the root is never in `undoNeeds`: the remedy its proof
+ * licenses is open now and needs nobody's future misbehaviour.
  */
-export function tallyFinality(ctx: LiftContext, e: string): Finality {
+export function tallyFinalityDetail(ctx: LiftContext, e: string): FinalityDetail {
 	const base = tallyValue(ctx, e)
 	if (isAgreedRule(ctx.ruleSet, base.ruleIndex)) {
-		return 'final'
+		return FINAL
 	}
 	const root = mergeFacts(ctx.facts, [])
+	const rootDoubles = provenDoubleSigners({ ...ctx, facts: root })
 	const visited = new Set<string>([stateKey(root)])
-	let doubleBacked = false
+	let undoNeeds: ReadonlySet<string> | undefined // undefined until the first double-backed change
 	let frontier: { facts: FactSet; tainted: boolean }[] = [{ facts: root, tainted: false }]
 	for (let depth = 0; depth < DEPTH; depth++) {
 		const next: typeof frontier = []
@@ -335,7 +362,7 @@ export function tallyFinality(ctx: LiftContext, e: string): Finality {
 				}
 				visited.add(key)
 				if (visited.size > STATE_CAP) {
-					return 'provisional' // truncated: the weakest claim is the only safe one
+					return PROVISIONAL // truncated: the weakest claim is the only safe one
 				}
 				// NOTE: ANY `reverse` signing taints the path — faithful to rule 18, where reverse is
 				// the double-signature remedy (`restsOnDoubleSignature` also classes a `present(reverse…)`
@@ -343,15 +370,16 @@ export function tallyFinality(ctx: LiftContext, e: string): Finality {
 				// on a neighbour's tally state with no double signature, so its honest unwind grades
 				// `final-unless-double` rather than `provisional`. If a design ever needs an honest reverse
 				// to read `provisional`, revisit this clause AND the `landsOnDouble` test below together.
+				// (Its `undoNeeds` reads empty — no new double signer on the path — so ship stays not-yet.)
 				const tainted = state.tainted || move.byz || move.doubleLicensed || move.fact.kind === 'reverse'
 				const after = tallyValue({ ...ctx, facts: childFacts }, e)
 				if (after.effect !== base.effect) {
 					const landed = ctx.ruleSet.rank[after.ruleIndex]
 					const landsOnDouble = landed !== undefined && 'if' in landed && restsOnDoubleSignature(landed.if)
 					if (!tainted && !landsOnDouble) {
-						return 'provisional'
+						return PROVISIONAL
 					}
-					doubleBacked = true
+					undoNeeds = narrowUndoNeeds(undoNeeds, { ...ctx, facts: childFacts }, rootDoubles)
 					continue // a double-backed change: grade it, don't explore past it
 				}
 				next.push({ facts: childFacts, tainted })
@@ -359,7 +387,21 @@ export function tallyFinality(ctx: LiftContext, e: string): Finality {
 		}
 		frontier = next
 	}
-	return doubleBacked ? 'final-unless-double' : 'final'
+	return undoNeeds === undefined ? FINAL : { finality: 'final-unless-double', undoNeeds: [...undoNeeds].sort() }
+}
+
+/**
+ * Fold one double-backed change into the running intersection of who every undo needs: the members
+ * the path's end state (`end`) newly convicts. Intersection, not union — a path needing two members'
+ * double signatures is still closed by either one staying honest. Once empty it stays empty, so the
+ * scan is skipped.
+ */
+function narrowUndoNeeds(needs: ReadonlySet<string> | undefined, end: LiftContext, rootDoubles: ReadonlySet<string>): ReadonlySet<string> {
+	if (needs !== undefined && needs.size === 0) {
+		return needs
+	}
+	const fresh = [...provenDoubleSigners(end)].filter((m) => !rootDoubles.has(m) && (needs === undefined || needs.has(m)))
+	return new Set(fresh)
 }
 
 /* ── affordances, ship, can-finish ────────────────────────────────────────────────────── */
@@ -443,8 +485,10 @@ function contradictsOwnSignature(ctx: LiftContext, fact: SignedFact): boolean {
 /**
  * The `ship` condition evaluated for a member's view — the payee's "safe to ship" test (advice
  * only; no rank rule, never validator-checked). `null` when the rule set declares no `ship`; the
- * caller's fallback is then the committed value's finality. Clock terms (`after`/`before`) read
- * false engine-side — the engine has no validated clock; no catalog `ship` uses them.
+ * caller's fallback then reads the payee's incoming tally safe once its `moves` is final or only the
+ * payee's own new double signature could undo it ({@link tallyFinalityDetail}). Clock terms
+ * (`after`/`before`) read false engine-side — the engine has no validated clock; no catalog `ship` uses
+ * them.
  */
 export function shipReady(ctx: LiftContext, member: string): boolean | null {
 	if (ctx.ruleSet.ship === undefined) {

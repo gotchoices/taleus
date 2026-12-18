@@ -158,7 +158,7 @@ test('a late commit revives the released tallies; the hold keeps the void releas
 		expect(screen(watch, nodeId)).toEqual({
 			phase: 'settled',
 			outcome: 'commit',
-			ship: nodeId === 'C' || nodeId === 'D' ? 'not-yet' : 'n/a',
+			ship: nodeId === 'C' || nodeId === 'D' ? 'safe' : 'n/a',
 			canFinish: true,
 			attention: [],
 			tallies: net.graph.heldBy(nodeId).map(() => 'uneven/moves/final-unless-double'),

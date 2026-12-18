@@ -39,6 +39,7 @@ import {
 	everyTallyAgreed,
 	shipReady,
 	tallyFinality,
+	tallyFinalityDetail,
 	type Affordance,
 	type CanFinish,
 	type Finality,
@@ -64,7 +65,8 @@ export type LiftPhase =
 export type ShipState =
 	| 'safe' //     shipReady(ctx, member) === true
 	| 'not-yet' //  shipReady false, outcome not a terminal non-commit, lift not ended; or (no ship
-	//                declared) the member's payee-incoming tally is not yet a final `moves`
+	//                declared) the payee's incoming tally is not yet a `moves` that is final or that only
+	//                the payee's own new double signature could undo
 	| 'failed' //   shipReady false and liftOutcome is a decided non-commit (e.g. void), or the lift
 	//                has ended (every tally agreed) without the ship signal; shipping never becomes safe
 	| 'n/a' //      the member has no ship concern: not in the lift, or not the payee nor on its tally
@@ -227,16 +229,28 @@ function shipState(ctx: LiftContext, member: string): ShipState {
 		return 'not-yet' // the payee with no route yet: nothing to read
 	}
 	const effect = tallyValue(ctx, t0.id).effect
-	// NOTE: strictly `'final'` — a `'final-unless-double'` moves never reads safe here. A no-ship
-	//   rule set with no agreed-rank rule (e.g. payee-decides) therefore reports the payee `not-yet`
-	//   forever, even once settled; such a rule set should declare a `ship` signal to read safe.
-	if (effect === 'moves' && tallyFinality(ctx, t0.id) === 'final') {
+	// NOTE: accepted tradeoff — `safe` on `final-unless-double` when every undo needs the payee's own new
+	//   double signature (decided 2026-12-18): a value only the payee could undo is final for an honest payee.
+	//   Declined: declaring a `ship` on payee-decides / repairable release (CIDs change; a void never settles)
+	//   and keeping `ship` never-safe there. Revisit if a design should read safe on a path that needs only the
+	//   payee's honest consent (two-signed reversal, today `not-yet`: no double signature on its path).
+	if (effect === 'moves' && finalForHonestPayee(ctx, t0.id)) {
 		return 'safe'
 	}
 	if ((effect === 'void' || effect === 'none') && (outcome !== null || ended)) {
 		return 'failed'
 	}
 	return 'not-yet'
+}
+
+/**
+ * Is tally `e`'s value final for an honest payee: `final` outright, or `final-unless-double` with every
+ * path that could still change it needing a new double signature by the payee itself? Payee-keyed, so
+ * the payee's tally partner reads the same answer.
+ */
+function finalForHonestPayee(ctx: LiftContext, e: string): boolean {
+	const { finality, undoNeeds } = tallyFinalityDetail(ctx, e)
+	return finality === 'final' || (finality === 'final-unless-double' && undoNeeds.includes(ctx.payee))
 }
 
 /** Map one effect (`pending` while held) + the member's own promise to the member-facing {@link Disposition}. */

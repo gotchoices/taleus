@@ -16,6 +16,7 @@ import {
 	commitWinsRuleSet,
 	escalationLadderRuleSet,
 	localLiftL2bRuleSet,
+	partitionUnwindRuleSet,
 	payeeDecidesRuleSet,
 	payeeTimekeeperRefereeRuleSet,
 	repairableReleaseRuleSet,
@@ -139,15 +140,30 @@ describe('ship', () => {
 		expect(liftStatus(c, 'E').ship).toBe('failed')
 	})
 
-	it('no ship declared: the payee reads the position-0 tally — final-unless-double moves is not yet safe', () => {
+	it("no ship declared: the payee reads the position-0 tally — a moves only the payee's own double vote could undo is safe", () => {
 		const c = ctx(payeeDecidesRuleSet, committed)
-		// t0 moves but only final-unless-double (a double vote could still reverse it): not-yet.
+		// t0's finality stays literal (E's double vote, then B's reverse, could still undo it); ship reads per payee.
 		expect(tallyFinality(c, 't0')).toBe('final-unless-double')
-		expect(liftStatus(c, 'E').ship).toBe('not-yet')
+		expect(liftStatus(c, 'E').ship).toBe('safe')
 		// B is the giver on the payee's tally: same fallback reading.
-		expect(liftStatus(c, 'B').ship).toBe('not-yet')
+		expect(liftStatus(c, 'B').ship).toBe('safe')
 		// A is neither the payee nor on the payee's tally: no ship concern at all.
 		expect(liftStatus(c, 'A').ship).toBe('n/a')
+	})
+
+	it('no ship declared: final-unless-double reads safe only when every undo needs a new double signature by the payee', () => {
+		// After R's receipt, R's own expired re-licenses the reverse: the payee stays exposed to its referee.
+		const referee = { referees: ['R'], nominator: { R: 'B' } }
+		const timekept = ctx(payeeTimekeeperRefereeRuleSet, [...committed, fact('receipt', 'R')], { expiry: 1000 }, referee)
+		expect(tallyFinality(timekept, 't0')).toBe('final-unless-double')
+		expect(liftStatus(timekept, 'E').ship).toBe('not-yet')
+		// An honest unwind (B's release of t1, then its reverse of t0) needs no double signature at all.
+		const unwound = ctx(partitionUnwindRuleSet, committed)
+		expect(tallyFinality(unwound, 't0')).toBe('final-unless-double')
+		expect(liftStatus(unwound, 'E').ship).toBe('not-yet')
+		// A payee already holding both votes has misbehaved: the reverse its proof licenses is open now.
+		const doubled = ctx(payeeDecidesRuleSet, [...committed, fact('vote.void', 'E')])
+		expect(liftStatus(doubled, 'E').ship).toBe('not-yet')
 	})
 
 	it('no ship declared: a final moves on the payee tally reads safe (ladder minus its ship, fully sealed)', () => {
@@ -357,7 +373,7 @@ describe('roster and members', () => {
 			{ tally: 't0', role: 'receiver' },
 			{ tally: 't2', role: 'giver' },
 		])
-		expect(s.ship).toBe('not-yet') // the payee-tally fallback: moves, final-unless-double
+		expect(s.ship).toBe('safe') // the payee-tally fallback: moves, only E's own double vote could undo it
 		expect(s.phase).toBe('settled')
 	})
 

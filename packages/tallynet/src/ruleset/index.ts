@@ -76,12 +76,14 @@ export {
 export {
 	signableNow,
 	tallyFinality,
+	tallyFinalityDetail,
 	affordances,
 	shipReady,
 	canFinishByItself,
 	type Affordance,
 	type CanFinish,
 	type Finality,
+	type FinalityDetail,
 	type Signable,
 	type TallyEffect,
 } from './finality.js'
