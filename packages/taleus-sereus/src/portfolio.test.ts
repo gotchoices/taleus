@@ -13,7 +13,7 @@ import { webSockets } from '@libp2p/websockets'
 import { fileNodeStorage } from '@optimystic/db-p2p-storage-fs'
 import { CadreNode, EXTENSION_SCHEMA_VERSION_TAG, type CadreNodeConfig, type NodeClaimRecord } from '@serfab/cadre-core'
 import type { OpenNodeStorage } from '@optimystic/db-p2p'
-import { PORTFOLIO_SCHEMA_VERSION } from 'taleus-core'
+import { PORTFOLIO_SCHEMA_VERSION, PRICE_ACTION } from 'taleus-core'
 import portfolioSchema from 'taleus-core/schema-text/portfolio'
 
 import { taleusSApp } from './sapp.js'
@@ -117,4 +117,11 @@ test("one machine's record reaches the party's other machine, and back", async (
 	await atMember.set('publisher', 'other.example', '2026-12-17')
 	await waitUntil("the member's record is on the owner", async () => (await publishers(reopened)).includes('other.example'))
 	expect(await publishers(reopened)).toEqual(['example.org', 'other.example'])
+
+	// A price the owner signs is verified on the member, which holds no owner key and could not sign it.
+	const fields = ['goldback', '1000', 'iso4217:USD', '100', '1000', '420', '2026-12-24T12:00:00Z']
+	const approval = await reopened.sign(PRICE_ACTION, fields)
+	expect(await atMember.verify(PRICE_ACTION, fields, approval)).toBe(true)
+	expect(await atMember.verify(PRICE_ACTION, [...fields.slice(0, 5), '1', fields[6]], approval)).toBe(false)
+	await expect(atMember.sign(PRICE_ACTION, fields)).rejects.toThrow()
 }, CLAIM_MS + 2 * CONVERGE_MS)

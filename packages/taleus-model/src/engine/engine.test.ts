@@ -1,5 +1,4 @@
 import type { CadreMachine, CadrePort } from '../devices.js'
-import type { Rate } from '../rates.js'
 import type { Result } from '../types.js'
 import { MemoryFabric, openMemoryPortfolio, type InvitationTicket, type StoreProvider, type TallyCondition, type TallyRef } from 'taleus-core'
 import tallySchema from 'taleus-core/schema-text/draft1'
@@ -13,6 +12,7 @@ const CONTRACT = await testContract()
 const USD = { denom: 'iso4217:USD', divisor: 100 }
 const usd = (units: number) => ({ units, ...USD })
 const NOW = () => new Date('2026-09-07T12:00:00Z')
+const CHIP = { denom: 'CHIP', divisor: 1000 }
 
 function must<T>(result: Result<T>): T {
 	if (!result.ok) throw new Error(`${result.error.kind}: ${result.error.message}`)
@@ -329,16 +329,7 @@ describe('a session kept across restarts', () => {
 				note: 'bike',
 			}),
 		)
-		const rate: Rate = {
-			...USD,
-			basis: 'fixed',
-			accept: 100,
-			part: 100,
-			signed: '2026-09-07T12:00:00Z',
-			updated: '2026-09-07T12:00:00Z',
-			permitsMovement: true,
-		}
-		must(await first.model.rates.setRate(rate))
+		must(await first.model.rates.setPrice({ give: USD, receive: CHIP, giveUnits: 146, receiveUnits: 1000, expires: '2026-09-14T00:00:00Z' }))
 		must(await first.model.devices.renameDevice('this-device', 'Pixel'))
 		await first.stop()
 		expect(storage.identity.text).toEqual(expect.any(String))
@@ -352,8 +343,29 @@ describe('a session kept across restarts', () => {
 		expect(must(await second.model.invitations.listInvitations())).toEqual([
 			expect.objectContaining({ token: invitation.token, note: 'bike', state: 'outstanding' }),
 		])
-		expect(must(await second.model.rates.readRates()).rates).toEqual([expect.objectContaining({ denom: 'iso4217:USD' })])
+		// Kept with the party's records; nothing in memory can sign it, so it converts nothing.
+		expect(must(await second.model.rates.readRates()).prices).toEqual([
+			expect.objectContaining({ give: USD, receive: CHIP, giveUnits: 146, receiveUnits: 1000, signed: false }),
+		])
 		expect(must(await second.model.devices.listDevices())[0].name).toBe('Pixel')
+	})
+
+	it('signs a price where an owner key can, and reads it back signed only while the signature holds', async () => {
+		const fabric = new MemoryFabric(tallySchema)
+		const portfolio = await openMemoryPortfolio(portfolioSchema, 'phone', NOW)
+		let holds = true
+		// An owner key here: it signs, and its signatures hold until the test says they do not.
+		const records = Object.assign(portfolio, {
+			sign: async () => ({ ownerKey: 'owner', signature: 'sig' }),
+			verify: async () => holds,
+		})
+		const engine = await createEngineModel({ store: fabric.provider('me'), now: NOW, records, recordsRefreshMs: 0, documents: CONTRACT.cache(), fetch: offline })
+		const page = must(await engine.model.rates.setPrice({ give: CHIP, receive: USD, giveUnits: 1000, receiveUnits: 158, expires: '2026-09-14T00:00:00Z' }))
+		expect(page.prices).toEqual([expect.objectContaining({ give: CHIP, signed: true })])
+		holds = false
+		expect(must(await engine.model.rates.readRates()).prices).toEqual([expect.objectContaining({ give: CHIP, signed: false })])
+		expect((await engine.model.rates.setPrice({ give: CHIP, receive: CHIP, giveUnits: 1, receiveUnits: 1, expires: '2026-09-14T00:00:00Z' })).ok).toBe(false)
+		await engine.stop()
 	})
 
 	it("sees what the party's other machine set, once it reads the records again", async () => {

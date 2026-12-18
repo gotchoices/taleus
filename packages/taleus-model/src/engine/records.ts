@@ -10,8 +10,8 @@
  */
 import type { PartyRecord, RecordKind } from 'taleus-core'
 
-import type { Rate } from '../rates.js'
-import { initialLocalState, type LocalState, type MadeInvitation } from './session.js'
+import { priceKey } from 'taleus-core'
+import { initialLocalState, type LocalState, type MadeInvitation, type StoredPrice } from './session.js'
 
 type Settings = LocalState['settings']
 
@@ -23,7 +23,7 @@ type PartySetting = (typeof PARTY_SETTINGS)[number]
 /** The fields kept in the portfolio: `settings` is only the party's settings. */
 export type PartyFields = Pick<
 	LocalState,
-	'displayName' | 'disclosed' | 'rates' | 'trustedPublishers' | 'trustedAgreements' | 'setAside' | 'madeInvitations'
+	'displayName' | 'disclosed' | 'prices' | 'trustedPublishers' | 'trustedAgreements' | 'setAside' | 'madeInvitations'
 > & { settings: Pick<Settings, PartySetting> }
 
 const DEVICE_FIELDS = ['answeredInvitations', 'intended', 'pendingAccepts', 'units', 'deviceName', 'lastSummaries', 'claimedNodes'] as const
@@ -49,8 +49,8 @@ export function restoredDeviceFields(saved: Partial<LocalState>, current: LocalS
 
 /** The party fields of a state, for telling whether a read of the records changed anything. */
 export function partyFieldsIn(local: LocalState): PartyFields {
-	const { displayName, disclosed, rates, trustedPublishers, trustedAgreements, setAside, madeInvitations } = local
-	return { displayName, disclosed, settings: pick(local.settings, PARTY_SETTINGS), rates, trustedPublishers, trustedAgreements, setAside, madeInvitations }
+	const { displayName, disclosed, prices, trustedPublishers, trustedAgreements, setAside, madeInvitations } = local
+	return { displayName, disclosed, settings: pick(local.settings, PARTY_SETTINGS), prices, trustedPublishers, trustedAgreements, setAside, madeInvitations }
 }
 
 /** A state with these party fields, its device's own settings kept. */
@@ -69,14 +69,14 @@ export function partyFieldsOf(records: readonly PartyRecord[]): PartyFields {
 		displayName: initial.displayName,
 		disclosed: {},
 		settings: pick(initial.settings, PARTY_SETTINGS),
-		rates: [],
+		prices: [],
 		trustedPublishers: [],
 		trustedAgreements: [],
 		setAside: {},
 		madeInvitations: [],
 	}
 	for (const record of records) readInto(fields, record)
-	fields.rates.sort((a, b) => a.denom.localeCompare(b.denom))
+	fields.prices.sort((a, b) => priceKey(a.give.denom, a.receive.denom).localeCompare(priceKey(b.give.denom, b.receive.denom)))
 	fields.trustedPublishers.sort((a, b) => a.since.localeCompare(b.since) || a.domain.localeCompare(b.domain))
 	fields.madeInvitations.sort((a, b) => a.created.localeCompare(b.created))
 	return fields
@@ -92,7 +92,7 @@ function readInto(fields: PartyFields, { kind, key, value }: PartyRecord): void 
 			if (isPartySetting(key)) Object.assign(fields.settings, { [key]: parsed(value) })
 			return
 		case 'rate':
-			fields.rates.push(parsed(value) as Rate)
+			fields.prices.push(parsed(value) as StoredPrice)
 			return
 		case 'publisher':
 			fields.trustedPublishers.push({ domain: key, since: value })
@@ -134,8 +134,9 @@ export function changesDeviceSettings(change: Partial<Settings>): boolean {
 	return DEVICE_SETTINGS.some(key => key in change)
 }
 
-export function rateWrite(denom: string, rate: Rate | undefined): RecordWrite {
-	return { kind: 'rate', key: denom, value: rate ? JSON.stringify(rate) : null }
+/** A price, kept under its direction (`rate` records hold prices); `undefined` removes it. */
+export function priceWrite(give: string, receive: string, price: StoredPrice | undefined): RecordWrite {
+	return { kind: 'rate', key: priceKey(give, receive), value: price ? JSON.stringify(price) : null }
 }
 
 /** An invitation, keyed by the tally it makes: one each, and short where the token is long. */

@@ -129,6 +129,9 @@ counterparty sees them, and nobody else's prices are ever applied to this party'
 
 ## Open
 
-- **Following a published source** (a price that tracks a market, plus or minus the party's own
-  margin) is a later feature. When it comes, what is signed is the instruction (the source, the margin
-  and the expiry), not each day's figure.
+- **Following a market is not the phone's job.** On a phone a party sets a few prices by hand, with
+  short expiries, to let some clearing or conversion happen soon. Tracking a market belongs to a
+  machine of the party's own cadre (a CLI on a home computer, run by a cron job) that sets signed
+  prices on a schedule. Signing takes an owner key, so that machine is enrolled as one of the party's
+  owners, not only claimed as a node. A price that follows a published source inside the app, if it
+  ever comes, signs the instruction (the source, the margin and the expiry), not each day's figure.

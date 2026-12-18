@@ -24,54 +24,40 @@ depHashes: {}
 
 | File | Role |
 |------|------|
-| `apps/mobile/src/screens/ExchangeRates.tsx` | The screen; `Unpriced`, `Priced`, `Editor`, `Converted` |
-| `apps/mobile/src/data/rates.ts` | `readRates`, `setRate`, `clearRate`, `isStale` (re-exported from `taleus-model/rates`) |
-| `mock/data/rates.{happy,error}.json` | CHIP following a source; a stale flat rate for an hours unit; unpriced Goldbacks |
+| `apps/mobile/src/screens/ExchangeRates.tsx` | "My prices": `Prices`, `Editor`, `Converted` |
+| `apps/mobile/src/data/rates.ts` | `readRates`, `setPrice`, `clearPrice`, `priceState` (re-exported from `taleus-model/rates`) |
+| `mock/data/rates.{happy,error}.json` | CHIP priced both ways against dollars; an expired price; an unsigned Dave-hours price |
 
 ## Decisions
 
 - **Saving to your other cadrons.** A `SavingLine` heads the screen: while a change to the party's
   records has yet to reach their other cadrons it says so, and nothing once it has
   (`global/ui.md` § The party's own records).
-- **Layout.** An `Explain` line at the top, then one card per unpriced unit, one per priced unit (each
-  replaced in place by the `Editor` while being changed), and "What has converted" last. A party
-  holding everything in one unit is told there is nothing to price (path A).
-- **Behind an ⓘ:** `help.exchange-rate` at the top (a rate is the party's own valuation, Taleus has no
-  opinion — path C); `help.rates-unpriced` on an unpriced card (that this is a coherent state, path E,
-  so the card does not nag); `help.rates-directions` on each priced card and the editor (taking and
-  parting differ by the party's own reluctance, not a fee, and the estimate uses the worse one);
-  `help.rates-enables` as an `Explain` under the routing row and in the editor (what pricing permits).
-- **Always visible, because they are exposure:** "Not counted in your overall figures, and no payment
-  routes through it" on an unpriced unit; an unreachable source still converting at its last figure;
-  the stale chip (`time-outline`, urgent) on a rate not looked at since (path B); and, for a
-  `widelyTraded` unit, "This makes you an exchange" with the three ways to limit it (path G).
-  `circleOnly` says the opposite plainly: the low-risk case (path F).
-- **Both directions are asked about and shown** (`accept`, `part`); the editor rejects parting below
-  taking (`inverted`).
-- **Routing is one row**, Allowed or Not allowed, separate from the valuation (path D). The editor
-  asks the two questions separately.
-- **What was signed is the instruction.** Following a source keeps `signed` where it was while
-  `updated` moves, and the card says which date is which (step 9).
-- **Stopping is offered as a limit, not a failure:** "Stop pricing it" (`close-circle-outline`) sits
-  beside "Change it" (`create-outline`). "Say what it is worth" uses `pricetag-outline`; signing uses
-  `create-outline`. Card icons: `help-circle-outline`, `swap-horizontal-outline`, `repeat-outline`.
-- **A rate is written plainly, not through `Amount`** (`formatRate`): it is a ratio between two
-  units, and `Amount` would give it a unit it does not have. The two directions on a priced card are
-  drawn through `Amount` in the unit they are quoted against.
-- One set of rates serves trading and the party's own figures; there is no display rate to keep in
-  step (`rules.md` § Amounts).
+- **Layout.** An `Explain` (`help.price`) at the top; an "Not priced" card listing units no price
+  names, each with "Set a price"; "Your prices", one block per price ("Give up <amount> for <amount>",
+  both through `Amount`, exact), its state chip (Converts / Expired / Not signed) with a line saying
+  what that means, and Change / Stop; "What has converted" last. The `Editor` replaces the list while
+  a price is being set. A party holding one unit is told there is nothing to price (path A).
+- **A price runs one way**, said on the form: the two units are chosen separately (what you give up,
+  what you want for it), and the two amounts typed through `AmountInput`.
+- **Every price has an expiry**, chosen from a day, a week, a month, a year, or "already expired: for
+  my figures only" (path D), which is stored as an expiry at the epoch: it converts nothing and still
+  counts in estimates.
+- **What a price makes of the party** ("This can make you an exchange", with the ways to limit it,
+  path G) is on the form before signing, and absent for a figures-only price.
+- **Signing.** The model signs with an owner key when one is on this device; otherwise the price is
+  kept and shows "Not signed": it converts nothing.
 
 ## Not built here
 
-The ceiling on how much may accumulate through a rate, and the movement permission itself, both of
-which live with trading settings (story 31, not yet built); the screen names where they live. Choosing
-among sources: the fixture carries one and the editor keeps it.
+The ceiling on how much may accumulate through a price lives with trading settings (story 31, not yet
+built). Prices that follow a published source are a later feature; on a cadre a machine of the
+party's own (a CLI with a cron job) can set signed prices on a schedule. The overall estimate in the
+engine (story 40) is not wired yet: `estimate` in `taleus-model/rates` implements the rule.
 
 ## Validation
 
-- `__tests__/rates.test.tsx`, fourteen tests: own valuation, the unpriced unit and why, both
-  directions and the worse one, one rate for every tally in a unit, signing the instruction, the market
-  position and its limits, what a rate enables, an unreachable source, a stale fixed rate, the
-  one-circle unit, the inverted rate refused, pricing and clearing, choosing basis and margin, and the
-  conversions list.
-- `yarn jest __tests__/rates.test.tsx` passes.
+- `__tests__/rates.test.tsx`: the party's own price; an unpriced unit and why; each price's direction
+  and state; expired and unsigned prices; setting and stopping; two different units, both sides
+  something; the one-way note and the market position (absent for figures only); conversions.
+- `taleus-model` `rates.test.ts` (estimates) and `engine.test.ts` (signed, verified, refused).

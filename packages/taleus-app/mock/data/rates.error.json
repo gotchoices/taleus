@@ -1,40 +1,42 @@
 {
-  "against": "iso4217:USD",
-  "rates": [
+  "prices": [
     {
-      "denom": "CHIP",
-      "divisor": 1000,
-      "label": "CHIP",
-      "basis": "source",
-      "source": {
-        "id": "src:chipnet-reference",
-        "name": "ChipNet reference index",
-        "lastFetched": "2026-08-27T06:00:00Z",
-        "reachable": false,
-        "price": 152
+      "give": {
+        "denom": "CHIP",
+        "divisor": 1000,
+        "label": "CHIP"
       },
-      "marginPercent": 4,
-      "accept": 146,
-      "part": 158,
-      "signed": "2026-04-18T09:12:00Z",
-      "updated": "2026-09-09T06:00:00Z",
-      "permitsMovement": true,
-      "widelyTraded": true
+      "receive": {
+        "denom": "iso4217:USD",
+        "divisor": 100,
+        "code": "USD",
+        "mark": "$"
+      },
+      "giveUnits": 1000,
+      "receiveUnits": 158,
+      "expires": "2026-09-01T00:00:00Z",
+      "setAt": "2026-08-25T09:12:00Z",
+      "signed": true
     },
     {
-      "denom": "cid:bafy-dave-hours",
-      "divisor": 60,
-      "code": "DVH",
-      "mark": "DH",
-      "label": "Dave-hours",
-      "basis": "fixed",
-      "accept": 2200,
-      "part": 2200,
-      "signed": "2024-06-02T16:00:00Z",
-      "updated": "2024-06-02T16:00:00Z",
-      "permitsMovement": false,
-      "widelyTraded": false,
-      "circleOnly": true
+      "give": {
+        "denom": "cid:bafy-dave-hours",
+        "divisor": 60,
+        "code": "DVH",
+        "mark": "DH",
+        "label": "Dave-hours"
+      },
+      "receive": {
+        "denom": "iso4217:USD",
+        "divisor": 100,
+        "code": "USD",
+        "mark": "$"
+      },
+      "giveUnits": 60,
+      "receiveUnits": 2200,
+      "expires": "2027-06-01T00:00:00Z",
+      "setAt": "2026-06-02T16:00:00Z",
+      "signed": false
     }
   ],
   "conversions": [
@@ -52,10 +54,7 @@
         "denom": "iso4217:USD",
         "divisor": 100
       },
-      "at": "2026-08-22T14:05:00Z",
-      "rate": 146,
-      "basis": "source",
-      "sourceName": "ChipNet reference index"
+      "at": "2026-08-22T14:05:00Z"
     },
     {
       "id": "conv:0003",
@@ -71,10 +70,7 @@
         "denom": "CHIP",
         "divisor": 1000
       },
-      "at": "2026-07-03T11:40:00Z",
-      "rate": 158,
-      "basis": "source",
-      "sourceName": "ChipNet reference index"
+      "at": "2026-07-03T11:40:00Z"
     }
   ]
 }

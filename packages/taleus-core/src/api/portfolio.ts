@@ -1,6 +1,7 @@
 import { Database } from '@quereus/quereus'
 
 import { applySchema, registerCrypto, rows } from '../store/strand.js'
+import type { PriceApproval } from './prices.js'
 import type { Unsubscribe } from './types.js'
 
 /**
@@ -42,6 +43,13 @@ export interface PartyRecordStore {
 	saving?(): boolean
 	/** Told when {@link saving} changes. */
 	onSaving?(listener: () => void): Unsubscribe
+	/**
+	 * Have one of the party's owner keys approve `fields` for `action` (a price, `PRICE_ACTION`).
+	 * Absent where nothing can sign: the record is then kept unsigned.
+	 */
+	sign?(action: string, fields: readonly string[]): Promise<PriceApproval>
+	/** Whether `approval` is a current owner key's signature over `fields` for `action`. */
+	verify?(action: string, fields: readonly string[], approval: PriceApproval): Promise<boolean>
 }
 
 /** The portfolio schema as the extension declares it: the file's body under `taleus`. */

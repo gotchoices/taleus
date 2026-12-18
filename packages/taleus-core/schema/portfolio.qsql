@@ -49,6 +49,11 @@ table LiftJournal (
 --   select J.* from LiftJournal J
 --   where J.Revision = (select max(Revision) from LiftJournal J2 where J2.LiftId = J.LiftId)
 
+-- RETIRED (2026-12-17): the party's prices are `rate` PartyRecords (taleus-core `prices.ts`), and the
+-- lift reads quotes from them (`quotesFrom`). This table stays declared, unused, because dropping a
+-- table makes an extension's existing stores refuse to open; it goes with the next schema version
+-- that needs one.
+--
 -- Exchange rate quotes: the party's private trading policy for converting value between
 -- the denominations of its own tallies. Read only by the party's own lift agent at decision
 -- time; NEVER shared into a tally strand -- unlike TradingVariable (schema/draft1.qsql),

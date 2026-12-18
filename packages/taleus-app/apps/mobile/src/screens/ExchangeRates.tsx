@@ -1,17 +1,17 @@
 import { useCallback, useState } from 'react'
 import { I18nManager, Text, View } from 'react-native'
 
-import { Action, Amount, AmountInput, Card, Chip, Explain, Failed, FormScroll, Input, Loading, Options, Row, SavingLine } from '../components'
+import { Action, Amount, AmountInput, Card, Chip, Explain, Failed, FormScroll, Loading, Options, SavingLine } from '../components'
 import {
-	clearRate,
-	isStale,
+	clearPrice,
+	priceState,
 	readRates,
-	setRate,
+	setPrice,
 	type Conversion,
-	type Rate,
+	type Price,
+	type PriceState,
 	type RatesPage,
 } from '../data/rates'
-import type { HeldUnit } from '../data/settings'
 import type { DataError, Unit } from '../data/types'
 import { useLoad } from '../hooks/useLoad'
 import { errorText, t } from '../i18n'
@@ -19,29 +19,28 @@ import { useStyles, spacing, type as typography, type Tokens } from '../theme'
 import { unitLabel } from '../util/amount'
 import { formatInstant } from '../util/date'
 
-/** What the party is filling in, before any of it is signed. */
-/** The divisor of the unit rates are stated in; the page names that unit, and it is a currency's. */
-const AGAINST_DIVISOR = 100
+/** How long a price stands, the party's choice (step 6); `expired` values a unit for figures only (path D). */
+const EXPIRIES = ['day', 'week', 'month', 'year', 'expired'] as const
+type Expiry = (typeof EXPIRIES)[number]
+const DAY_MS = 86_400_000
+const EXPIRY_MS: Record<Exclude<Expiry, 'expired'>, number> = { day: DAY_MS, week: 7 * DAY_MS, month: 30 * DAY_MS, year: 365 * DAY_MS }
 
+/** A price being set, before it is signed: the two units, the two amounts, and how long it stands. */
 interface Draft {
-	unit: Unit
-	basis: 'fixed' | 'source'
-	/** In the `against` unit's smallest parts; 0 when nothing is typed, undefined while not an amount. */
-	accept: number | undefined
-	/** The same; 0 means the same as `accept`. */
-	part: number | undefined
-	margin: string
-	permitsMovement: boolean
-	existing?: Rate
+	give: Unit
+	receive: Unit
+	/** Smallest parts of `give`; undefined while what is typed is not an amount. */
+	giveUnits: number | undefined
+	/** Smallest parts of `receive`; undefined while what is typed is not an amount. */
+	receiveUnits: number | undefined
+	expiry: Expiry
 }
 
 /**
- * ExchangeRates (story 41) — what each unit is worth to this party.
- *
- * Lean: each unit's two rates, how they are set, whether value may route across it. What a rate
- * enables, and why the two directions differ, sit behind ⓘs. What a rate exposes the party to stays
- * in plain sight: a widely traded unit makes them an exchange, and a stale rate or an unreachable
- * source is still what value converts at. Taleus never presents a figure as a market value.
+ * My prices (story 41): what the party wants in one unit to give up one of another, set one direction
+ * at a time, each with an expiry, signed. Lean: each price as "give up this for that", whether it
+ * converts now, and what to change. What a price makes of the party (an exchange, at a widely traded
+ * unit) stays in plain sight on the form; Taleus never presents a figure as a market value.
  */
 export function ExchangeRates(): React.JSX.Element {
 	const styles = useStyles(make)
@@ -56,35 +55,28 @@ export function ExchangeRates(): React.JSX.Element {
 		return <Failed title={t('screens.rates.unreadable-title')} error={error} onRetry={reload} />
 	}
 
-	const against: Unit = { denom: value.against, divisor: AGAINST_DIVISOR }
-
-	const begin = (unit: Unit, existing?: Rate) =>
+	const units = unitsOf(value)
+	const begin = (give: Unit, existing?: Price) => {
+		setFailure(undefined)
+		const receive = existing?.receive ?? units.find(unit => unit.denom !== give.denom) ?? give
 		setDraft({
-			unit,
-			basis: existing?.basis ?? (unit.denom === 'CHIP' ? 'source' : 'fixed'),
-			accept: existing?.accept ?? 0,
-			part: existing?.part ?? 0,
-			margin: existing?.marginPercent === undefined ? '' : String(existing.marginPercent),
-			permitsMovement: existing?.permitsMovement ?? false,
-			existing,
+			give,
+			receive,
+			giveUnits: existing?.giveUnits ?? give.divisor,
+			receiveUnits: existing?.receiveUnits ?? 0,
+			expiry: 'week',
 		})
+	}
 
 	const sign = async (current: Draft) => {
 		setFailure(undefined)
-		const accept = current.accept ?? 0
-		const part = current.part || accept
-		const result = await setRate({
-			...current.unit,
-			basis: current.basis,
-			accept,
-			part,
-			source: current.existing?.source,
-			marginPercent: current.basis === 'source' ? Number(current.margin || '0') : undefined,
-			signed: new Date().toISOString(),
-			updated: new Date().toISOString(),
-			permitsMovement: current.permitsMovement,
-			widelyTraded: current.existing?.widelyTraded,
-			circleOnly: current.existing?.circleOnly,
+		const expires = current.expiry === 'expired' ? new Date(0) : new Date(Date.now() + EXPIRY_MS[current.expiry])
+		const result = await setPrice({
+			give: current.give,
+			receive: current.receive,
+			giveUnits: current.giveUnits ?? 0,
+			receiveUnits: current.receiveUnits ?? 0,
+			expires: expires.toISOString(),
 		})
 		if (!result.ok) {
 			setFailure(result.error)
@@ -97,312 +89,209 @@ export function ExchangeRates(): React.JSX.Element {
 	return (
 		<FormScroll style={styles.screen} contentContainerStyle={styles.content}>
 			<SavingLine />
-			{/* Path C: a rate is the party's own valuation, never a market figure. */}
-			<Explain concept="exchange-rate" label={t('screens.rates.about')} />
+			{/* Path C: a price is the party's own, never a market figure. */}
+			<Explain concept="price" label={t('screens.rates.about')} />
 
-			{value.unpriced.length === 0 && value.rates.length === 0 ? (
+			{units.length < 2 && value.prices.length === 0 ? (
 				<Card>
-					<Text style={styles.body}>
-						{t('screens.rates.nothing-to-price', { unit: unitLabel(value.against) })}
-					</Text>
+					<Text style={styles.body}>{t('screens.rates.nothing-to-price')}</Text>
 				</Card>
 			) : null}
 
-			{/* Step 1: shown that they sit outside everything else, and why. */}
-			{value.unpriced.map(unit =>
-				draft?.unit.denom === unit.denom ? (
-					<Editor
-						key={unit.denom}
-						draft={draft}
-						against={against}
-						failure={failure}
-						onChange={setDraft}
-						onSign={() => void sign(draft)}
-						onCancel={() => setDraft(undefined)}
-					/>
-				) : (
-					<Unpriced key={unit.denom} unit={unit} onPrice={() => begin(unit)} />
-				),
+			{/* Step 1: what sits outside everything else, and why. */}
+			{value.unpriced.length > 0 && !draft ? (
+				<Card title={t('screens.rates.unpriced')} icon="help-circle-outline" help={{ concept: 'rates-unpriced' }}>
+					{value.unpriced.map(unit => (
+						<View key={unit.denom} style={styles.row}>
+							<Text style={[styles.body, styles.grow]}>{unitLabel(unit.denom, unit.label)}</Text>
+							<Action label={t('screens.rates.price-it')} onPress={() => begin(unit)} secondary />
+						</View>
+					))}
+				</Card>
+			) : null}
+
+			{draft ? (
+				<Editor
+					draft={draft}
+					units={units}
+					failure={failure}
+					onChange={setDraft}
+					onSign={() => void sign(draft)}
+					onCancel={() => setDraft(undefined)}
+				/>
+			) : (
+				<Prices
+					prices={value.prices}
+					onNew={units.length >= 2 ? () => begin(units[0]) : undefined}
+					onChange={price => begin(price.give, price)}
+					onStop={price => void clearPrice(price.give.denom, price.receive.denom).then(() => reload())}
+				/>
 			)}
 
-			{value.rates.map(rate =>
-				draft?.unit.denom === rate.denom ? (
-					<Editor
-						key={rate.denom}
-						draft={draft}
-						against={against}
-						failure={failure}
-						onChange={setDraft}
-						onSign={() => void sign(draft)}
-						onCancel={() => setDraft(undefined)}
-					/>
-				) : (
-					<Priced
-						key={rate.denom}
-						rate={rate}
-						against={against}
-						onChange={() => begin(rate, rate)}
-						onStop={() => void clearRate(rate.denom).then(() => reload())}
-					/>
-				),
-			)}
-
-			<Converted page={value} />
+			<Converted conversions={value.conversions} />
 		</FormScroll>
 	)
 }
 
-function Unpriced({ unit, onPrice }: { unit: HeldUnit; onPrice: () => void }): React.JSX.Element {
-	const styles = useStyles(make)
-	const label = unitLabel(unit.denom, unit.label)
-	return (
-		<Card title={t('screens.rates.unpriced')} icon="help-circle-outline" help={{ concept: 'rates-unpriced' }}>
-			<Text style={styles.body}>{label}</Text>
-			{/* Step 1: shown that it sits outside everything else. Path E, that this is a coherent
-			    state, is in the explanation, so the card does not nag. */}
-			<Text style={styles.meta}>{t('screens.rates.unpriced-why')}</Text>
-			<Action label={t('screens.rates.price-it')} icon="pricetag-outline" onPress={onPrice} />
-		</Card>
-	)
+/** Every unit a price can name: those held, and those the party's prices already name. */
+function unitsOf(page: RatesPage): Unit[] {
+	const seen = new Map<string, Unit>()
+	for (const unit of page.held) seen.set(unit.denom, unit)
+	for (const price of page.prices) {
+		seen.set(price.give.denom, seen.get(price.give.denom) ?? price.give)
+		seen.set(price.receive.denom, seen.get(price.receive.denom) ?? price.receive)
+	}
+	return [...seen.values()]
 }
 
-function Priced({
-	rate,
-	against,
+/** Steps 2-8: each price as what is given up for what, whether it converts now, and what to change. */
+function Prices({
+	prices,
+	onNew,
 	onChange,
 	onStop,
 }: {
-	rate: Rate
-	against: Unit
-	onChange: () => void
-	onStop: () => void
-}): React.JSX.Element {
+	prices: readonly Price[]
+	onNew?: () => void
+	onChange(price: Price): void
+	onStop(price: Price): void
+}): React.JSX.Element | null {
 	const styles = useStyles(make)
-	const label = unitLabel(rate.denom, rate.label)
-	const stale = isStale(rate)
-
+	if (prices.length === 0 && !onNew) return null
 	return (
-		<Card title={label} icon="swap-horizontal-outline" help={{ concept: 'rates-directions' }}>
-			{/* Both directions, because the story asks about both and they differ. */}
-			<Row
-				label={t('screens.rates.accept')}
-				value={<Amount value={{ units: rate.accept }} unit={against} />}
-			/>
-			<Row
-				label={t('screens.rates.part')}
-				value={<Amount value={{ units: rate.part }} unit={against} />}
-			/>
-
-			<Text style={styles.meta}>
-				{rate.basis === 'source' && rate.source
-					? t('screens.rates.basis-source', { source: rate.source.name })
-					: t('screens.rates.basis-fixed')}
-			</Text>
-			{rate.basis === 'source' && rate.marginPercent !== undefined ? (
-				<Text style={styles.meta}>{t('screens.rates.margin', { margin: rate.marginPercent })}</Text>
-			) : null}
-			<Text style={styles.meta}>
-				{rate.basis === 'source'
-					? t('screens.rates.signed-instruction', { date: formatInstant(rate.signed) })
-					: t('screens.rates.signed-fixed', { date: formatInstant(rate.signed) })}
-			</Text>
-
-			{/* The story's error cases, both of which leave value converting at
-			    something the party may not have looked at lately. */}
-			{rate.source && !rate.source.reachable ? (
-				<Text style={styles.warning}>
-					{t('screens.rates.source-unreachable', {
-						source: rate.source.name,
-						date: formatInstant(rate.source.lastFetched),
-					})}
-				</Text>
-			) : null}
-			{stale ? (
-				<Chip label={t('screens.rates.stale', { date: formatInstant(rate.updated) })} urgent icon="time-outline" />
-			) : null}
-
-			{/* Path D: valuing a unit and permitting movement across it are separate decisions. */}
-			<Row
-				label={t('screens.rates.routing')}
-				value={t(rate.permitsMovement ? 'screens.rates.routing-yes' : 'screens.rates.routing-no')}
-			/>
-			<Explain concept="rates-enables" label={t('screens.rates.enables')} />
-
-			{/* Path G, and path F for the case where none of it applies. */}
-			{rate.widelyTraded ? (
-				<View style={styles.warningBlock}>
-					<Text style={styles.warningHeading}>{t('screens.rates.market-position')}</Text>
-					<Text style={styles.caption}>
-						{t('screens.rates.market-position-body', { unit: label })}
-					</Text>
-					<Text style={styles.caption}>{t('screens.rates.limit-how')}</Text>
-				</View>
-			) : null}
-			{rate.circleOnly ? (
-				<Text style={styles.meta}>{t('screens.rates.circle', { unit: label })}</Text>
-			) : null}
-
-			<View style={styles.actions}>
-				<Action label={t('screens.rates.stop')} icon="close-circle-outline" onPress={onStop} secondary />
-				<Action label={t('screens.rates.change')} icon="create-outline" onPress={onChange} />
-			</View>
+		<Card title={t('screens.rates.prices')} icon="pricetags-outline" help={{ concept: 'rates-directions' }}>
+			{prices.map(price => {
+				const state = priceState(price)
+				return (
+					<View key={`${price.give.denom}>${price.receive.denom}`} style={styles.block}>
+						<View style={styles.conversion}>
+							<Text style={styles.body}>{t('screens.rates.give-up')}</Text>
+							<Amount value={{ units: price.giveUnits }} unit={price.give} size="small" />
+							<Text style={styles.body}>{t('screens.rates.for')}</Text>
+							<Amount value={{ units: price.receiveUnits }} unit={price.receive} size="small" />
+						</View>
+						<View style={styles.conversion}>
+							<Chip label={t(`screens.rates.state-${state}`)} urgent={state !== 'converts'} />
+							<Text style={styles.meta}>{stateNote(price, state)}</Text>
+						</View>
+						<View style={styles.actions}>
+							<Action label={t('screens.rates.stop')} onPress={() => onStop(price)} secondary />
+							<Action label={t('screens.rates.change')} onPress={() => onChange(price)} secondary />
+						</View>
+					</View>
+				)
+			})}
+			{onNew ? <Action label={t('screens.rates.new')} icon="add-circle-outline" onPress={onNew} secondary /> : null}
 		</Card>
 	)
 }
 
+function stateNote(price: Price, state: PriceState): string {
+	if (state === 'converts') return t('screens.rates.converts-until', { date: formatInstant(price.expires) })
+	if (state === 'expired') return t('screens.rates.expired-note')
+	return t('screens.rates.unsigned-note')
+}
+
+/** Steps 2-7: the two units, the two amounts, how long it stands, then signed. */
 function Editor({
 	draft,
-	against,
+	units,
 	failure,
 	onChange,
 	onSign,
 	onCancel,
 }: {
 	draft: Draft
-	/** The unit rates are stated in. */
-	against: Unit
+	units: readonly Unit[]
 	failure?: DataError
 	onChange(next: Draft): void
 	onSign(): void
 	onCancel(): void
 }): React.JSX.Element {
 	const styles = useStyles(make)
-	const label = unitLabel(draft.unit.denom, draft.unit.label)
 	const set = (patch: Partial<Draft>) => onChange({ ...draft, ...patch })
+	const unitOptions = units.map(unit => ({ value: unit.denom, label: unitLabel(unit.denom, unit.label) }))
+	const pick = (denom: string) => units.find(unit => unit.denom === denom) ?? draft.give
+	const ready = draft.give.denom !== draft.receive.denom && !!draft.giveUnits && !!draft.receiveUnits
 
 	return (
-		<Card title={t('screens.rates.editing', { unit: label })} icon="create-outline" help={{ concept: 'rates-directions' }}>
-			<Text style={styles.heading}>{t('screens.rates.basis-question')}</Text>
-			<Options<'fixed' | 'source'>
-				options={[
-					{
-						value: 'fixed',
-						label: t('screens.rates.basis-fixed-option'),
-						note: t('screens.rates.basis-fixed-note'),
-					},
-					{
-						value: 'source',
-						label: t('screens.rates.basis-source-option'),
-						note: t('screens.rates.basis-source-note'),
-					},
-				]}
-				chosen={[draft.basis]}
-				onChoose={basis => set({ basis })}
-			/>
-			{draft.basis === 'source' ? (
-				<>
-					{/* Step 8 and path C: the party chooses the source and the margin. */}
-					<Text style={styles.meta}>{t('screens.rates.source-yours')}</Text>
-					<Input
-						label={t('screens.rates.margin-field')}
-						value={draft.margin}
-						onChangeText={margin => set({ margin })}
-						keyboardType="numeric"
-					/>
-				</>
-			) : null}
+		<Card title={t('screens.rates.editing')} icon="pricetag-outline" help={{ concept: 'rates-directions' }}>
+			<Text style={styles.heading}>{t('screens.rates.give-question')}</Text>
+			<Options options={unitOptions} chosen={[draft.give.denom]} onChoose={denom => set({ give: pick(denom), giveUnits: pick(denom).divisor })} />
+			<Text style={styles.heading}>{t('screens.rates.receive-question')}</Text>
+			<Options options={unitOptions.filter(option => option.value !== draft.give.denom)} chosen={[draft.receive.denom]} onChoose={denom => set({ receive: pick(denom), receiveUnits: 0 })} />
 
 			<AmountInput
-				unit={against}
-				label={t('screens.rates.accept-field', { unit: label })}
-				initialUnits={draft.accept}
-				onChangeUnits={accept => set({ accept })}
+				key={`give-${draft.give.denom}`}
+				unit={draft.give}
+				label={t('screens.rates.give-amount')}
+				initialUnits={draft.giveUnits}
+				onChangeUnits={giveUnits => set({ giveUnits })}
 			/>
 			<AmountInput
-				unit={against}
-				label={t('screens.rates.part-field', { unit: label })}
-				initialUnits={draft.part}
-				onChangeUnits={part => set({ part })}
+				key={`receive-${draft.receive.denom}`}
+				unit={draft.receive}
+				label={t('screens.rates.receive-amount')}
+				initialUnits={draft.receiveUnits}
+				onChangeUnits={receiveUnits => set({ receiveUnits })}
+			/>
+			<Text style={styles.caption}>{t('screens.rates.one-way')}</Text>
+
+			<Text style={styles.heading}>{t('screens.rates.expiry-question')}</Text>
+			<Options
+				options={EXPIRIES.map(expiry => ({ value: expiry, label: t(`screens.rates.expiry-${expiry}`) }))}
+				chosen={[draft.expiry]}
+				onChoose={expiry => set({ expiry })}
 			/>
 
-			<Text style={styles.heading}>{t('screens.rates.movement-question')}</Text>
-			<Options<'yes' | 'no'>
-				options={[
-					{ value: 'no', label: t('screens.rates.movement-no') },
-					{ value: 'yes', label: t('screens.rates.movement-yes') },
-				]}
-				chosen={[draft.permitsMovement ? 'yes' : 'no']}
-				onChoose={answer => set({ permitsMovement: answer === 'yes' })}
-			/>
+			{/* Path G: what a price makes of the party, before they sign, never after. */}
+			{draft.expiry === 'expired' ? null : (
+				<View style={styles.warningBlock}>
+					<Text style={styles.warningHeading}>{t('screens.rates.market-position')}</Text>
+					<Text style={styles.caption}>{t('screens.rates.market-position-body')}</Text>
+				</View>
+			)}
 
-			<Explain concept="rates-enables" label={t('screens.rates.enables')} />
-
-			{failure ? (
-				<Text style={styles.warning}>
-					{failure.kind === 'inverted' ? t('screens.rates.inverted') : errorText(failure)}
-				</Text>
-			) : null}
-
+			{failure ? <Text style={styles.warning}>{errorText(failure)}</Text> : null}
 			<View style={styles.actions}>
 				<Action label={t('screens.rates.cancel')} onPress={onCancel} secondary />
-				{/* Step 9: signed, like anything governing movement that happens
-				    without the party being asked again. */}
-				<Action label={t('screens.rates.sign')} icon="create-outline" onPress={draft.accept && draft.part !== undefined ? onSign : undefined} />
+				<Action label={t('screens.rates.sign')} icon="create-outline" onPress={ready ? onSign : undefined} />
 			</View>
 		</Card>
 	)
 }
 
-/** Step 10: what converted, which way, at what rate, and where it came from. */
-function Converted({ page }: { page: RatesPage }): React.JSX.Element {
+/** Step 8: what has converted, which way, and when. */
+function Converted({ conversions }: { conversions: readonly Conversion[] }): React.JSX.Element {
 	const styles = useStyles(make)
 	return (
 		<Card title={t('screens.rates.converted')} icon="repeat-outline">
-			{page.conversions.length === 0 ? (
+			{conversions.length === 0 ? (
 				<Text style={styles.meta}>{t('screens.rates.converted-none')}</Text>
 			) : (
-				page.conversions.map(conversion => (
-					<ConversionRow key={conversion.id} conversion={conversion} against={page.against} />
+				conversions.map(conversion => (
+					<View key={conversion.id} style={styles.block}>
+						<View style={styles.conversion}>
+							<Amount value={conversion.fromAmount} unit={conversion.fromAmount} size="small" />
+							<Text style={styles.meta}>{I18nManager.isRTL ? '←' : '→'}</Text>
+							<Amount value={conversion.toAmount} unit={conversion.toAmount} size="small" />
+						</View>
+						<Text style={styles.meta}>{formatInstant(conversion.at)}</Text>
+					</View>
 				))
 			)}
 		</Card>
 	)
 }
 
-function ConversionRow({
-	conversion,
-	against,
-}: {
-	conversion: Conversion
-	against: string
-}): React.JSX.Element {
-	const styles = useStyles(make)
-	const from = conversion.fromAmount
-	const to = conversion.toAmount
-	return (
-		<View style={styles.block}>
-			<View style={styles.conversion}>
-				<Amount value={from} unit={from} size="small" />
-				<Text style={styles.meta}>{I18nManager.isRTL ? '←' : '→'}</Text>
-				<Amount value={to} unit={to} size="small" />
-			</View>
-			<Text style={styles.meta}>{formatInstant(conversion.at)}</Text>
-			{/* The rate is the `against` unit's parts per one whole of the other: an amount of the
-			    `against` unit, so it is drawn as one (`domain/amounts.md`), never a decimal. */}
-			<View style={styles.conversion}>
-				<Text style={styles.meta}>{t('screens.rates.converted-at')}</Text>
-				<Amount value={{ units: conversion.rate }} unit={{ denom: against, divisor: AGAINST_DIVISOR }} size="small" />
-				<Text style={styles.meta}>
-					{t('screens.rates.converted-per', {
-						unit: unitLabel(conversion.from === against ? conversion.to : conversion.from),
-						basis:
-							conversion.basis === 'source'
-								? t('screens.rates.converted-source', { source: conversion.sourceName ?? '' })
-								: t('screens.rates.converted-fixed'),
-					})}
-				</Text>
-			</View>
-		</View>
-	)
-}
-
-
 const make = (tokens: Tokens) => ({
 	screen: { flex: 1, backgroundColor: tokens.background },
 	content: { padding: spacing[3], gap: spacing[3] },
-	block: { gap: spacing[0], paddingVertical: spacing[0] },
+	block: { gap: spacing[1], paddingVertical: spacing[1] },
+	row: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing[2] },
+	grow: { flex: 1 },
 	warningBlock: { gap: spacing[0], paddingVertical: spacing[1] },
-	conversion: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing[1] },
+	conversion: { flexDirection: 'row' as const, alignItems: 'center' as const, flexWrap: 'wrap' as const, gap: spacing[1] },
 	actions: {
 		flexDirection: 'row' as const,
 		justifyContent: 'flex-end' as const,

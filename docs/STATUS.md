@@ -785,6 +785,18 @@ the appeus design/generation cycle. Toolchain decisions live in `design/specs/pr
 
 Found during the 2026-11-29 regeneration and phone tests, roughly in order.
 
+- [x] **Prices replace rates** (2026-12-17; story 41, `rules.md` § Prices). A price is what the party
+  wants in one unit to give up one of another: directional, explicit (nothing derived), expiring,
+  and signed through the portfolio extension (`signOwner`, verified against the party's owner keys
+  on any machine). `taleus-core` `quotesFrom` answers the lift's `TermSource.quote` from signed,
+  current prices; `ExchangeRateQuote` is retired (still declared: dropping a table would make
+  existing extension stores refuse to open). "My prices" replaces the exchange-rates screen. Open:
+  - the overall estimate in the engine (story 40) is not wired; `taleus-model` `estimate` implements
+    the rule (the average where both directions are priced; expired prices count);
+  - not yet tried on a phone: the S7 holds only dollar tallies, so it has nothing to price, and phone
+    signing (the keychain owner key) is untested; the CLI node's signing is tested
+    (`taleus-sereus` `portfolio.test.ts`);
+  - TallyNet: wire the lift agent's `TermSource.quote` to `quotesFrom` over verified prices.
 - [x] **The portfolio is a Sereus extension** (2026-12-16; `docs/architecture.md` § Portfolio). The
   party's records (name and disclosures, the settings that follow the person, rates, trusted
   publishers and agreements, set-asides, invitations made) are the extension `taleus`, one writer per

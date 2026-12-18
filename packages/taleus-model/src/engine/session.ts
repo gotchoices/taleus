@@ -9,6 +9,8 @@ import {
 	openTaleus,
 	type LocalSigner,
 	type PartyRecordStore,
+	type Price as CorePrice,
+	type PriceApproval,
 	type Result as CoreResult,
 	type StoreProvider,
 	type Taleus,
@@ -17,7 +19,6 @@ import {
 } from 'taleus-core'
 
 import type { CadrePort } from '../devices.js'
-import type { Rate } from '../rates.js'
 import type { Settings } from '../settings.js'
 import type { InvitationAnswer } from '../invitations.js'
 import type { Amount, TallySummary, Unit, Unreadable } from '../types.js'
@@ -84,7 +85,8 @@ export interface LocalState {
 	/** Machines this device claimed by a node code: nodes, before they have said so themselves. */
 	claimedNodes: string[]
 	settings: Omit<Settings, 'unitsHeld' | 'travels'>
-	rates: Rate[]
+	/** The party's prices as kept: each names its units in full, with the owner's approval if signed. */
+	prices: StoredPrice[]
 	deviceName: string
 	/**
 	 * The publishers this party trusts besides sereus.org, which is built in (story 08). Their tally
@@ -98,6 +100,12 @@ export interface LocalState {
 	 * starts or a strand is rebuilt; the list shows what was last known rather than going empty.
 	 */
 	lastSummaries: Record<string, TallySummary>
+}
+
+/** A price as the portfolio keeps it (`taleus-core` `Price`, its units named in full for the screens). */
+export interface StoredPrice extends Omit<CorePrice, 'give' | 'receive'> {
+	give: Unit
+	receive: Unit
 }
 
 /** One durable text value the host keeps: the same shape as cadre-core's `DurableSlot`. */
@@ -137,7 +145,7 @@ export function initialLocalState(): LocalState {
 			explained: [],
 			availableLocales: [{ tag: 'en', name: 'English' }],
 		},
-		rates: [],
+		prices: [],
 		deviceName: 'This device',
 		trustedPublishers: [],
 		trustedAgreements: [],
@@ -343,6 +351,30 @@ export class Session {
 	/** Whether the party's records reach its other machines: kept in a portfolio, not only in memory. */
 	recordsTravel(): boolean {
 		return this.options.records !== undefined
+	}
+
+	/** An owner's approval of `fields` for `action`, or nothing where no owner key here can sign (logged). */
+	async signRecord(action: string, fields: readonly string[]): Promise<PriceApproval | undefined> {
+		const sign = this.records?.sign
+		if (!sign) return undefined
+		try {
+			return await sign.call(this.records, action, fields)
+		} catch (error) {
+			console.warn(`taleus-model: could not sign ${action}; it is kept unsigned:`, describeThrown(error))
+			return undefined
+		}
+	}
+
+	/** Whether `approval` is a current owner key's signature over `fields`; false where nothing can tell. */
+	async verifyRecord(action: string, fields: readonly string[], approval: PriceApproval): Promise<boolean> {
+		const verify = this.records?.verify
+		if (!verify) return false
+		try {
+			return await verify.call(this.records, action, fields, approval)
+		} catch (error) {
+			console.warn(`taleus-model: could not check a signed ${action}:`, describeThrown(error))
+			return false
+		}
 	}
 
 	/** Whether a change to the party's records has yet to reach the party's other machines. */

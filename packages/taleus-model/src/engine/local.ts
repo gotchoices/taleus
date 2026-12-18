@@ -10,14 +10,15 @@ import type { CadreMachine, CadrePort, Device, DevicesModel, RetirePlan } from '
 import type { Result } from '../types.js'
 import type { NotificationsModel } from '../notifications.js'
 import type { Delivery, Field, Profile, ProfileModel } from '../profile.js'
-import type { RatesModel } from '../rates.js'
+import { priceRefusal, type RatesModel, type RatesPage } from '../rates.js'
 import type { Recovery, RecoveryModel } from '../recovery.js'
 import type { HeldUnit, SettingsModel } from '../settings.js'
 import type { StandingModel } from '../standing.js'
-import type { Session } from './session.js'
+import { PRICE_ACTION, priceFields } from 'taleus-core'
+import type { Session, StoredPrice } from './session.js'
 import { failed, nameOf, ok, stateOf, unsupported } from './translate.js'
 import { standingUnsupported } from './formation.js'
-import { changesDeviceSettings, rateWrite, settingWrites } from './records.js'
+import { changesDeviceSettings, priceWrite, settingWrites } from './records.js'
 
 export interface LocalAreas {
 	settings: SettingsModel
@@ -46,7 +47,7 @@ export function localAreas(session: Session): LocalAreas {
 		const seen = new Map<string, HeldUnit>()
 		for (const { view } of await session.views()) {
 			const unit = session.unitOf(view)
-			seen.set(unit.denom, { ...unit, priced: local.rates.some(r => r.denom === unit.denom) })
+			seen.set(unit.denom, { ...unit, priced: local.prices.some(p => p.give.denom === unit.denom || p.receive.denom === unit.denom) })
 		}
 		return [...seen.values()]
 	}
@@ -150,13 +151,15 @@ export function localAreas(session: Session): LocalAreas {
 
 	// The party's settings travel when the session keeps its records in the party's portfolio.
 	const readSettings = async () => ok({ ...local.settings, unitsHeld: await unitsHeld(), travels: session.recordsTravel() })
-	const readRates = async () =>
-		ok({
-			against: local.settings.displayUnit,
-			rates: [...local.rates],
-			unpriced: (await unitsHeld()).filter(u => !u.priced),
-			conversions: [],
-		})
+	/** The party's prices, each signature checked against the party's owner keys as read. */
+	const readRates = async () => {
+		const held = await unitsHeld()
+		const prices = await Promise.all(local.prices.map(async ({ approval, ...price }) => ({
+			...price,
+			signed: approval !== undefined && (await session.verifyRecord(PRICE_ACTION, priceFields(price), approval)),
+		})))
+		return ok({ prices, held, unpriced: held.filter(u => !u.priced), conversions: [] })
+	}
 
 	async function readProfile() {
 		const held: Field[] = Object.entries(session.certificate()).map(([key, value]) => ({ key, value }))
@@ -211,17 +214,20 @@ export function localAreas(session: Session): LocalAreas {
 
 		rates: {
 			readRates,
-			async setRate(rate) {
-				const at = local.rates.findIndex(r => r.denom === rate.denom)
-				if (at >= 0) local.rates[at] = rate
-				else local.rates.push(rate)
-				session.keep(rateWrite(rate.denom, rate))
+			async setPrice(draft) {
+				const refusal = priceRefusal(draft)
+				if (refusal) return failed<RatesPage>('invalid', refusal)
+				const unsigned = { ...draft, setAt: session.now().toISOString() }
+				// Signed by an owner key here; where there is none it is kept, and converts nothing.
+				const approval = await session.signRecord(PRICE_ACTION, priceFields(unsigned))
+				const price: StoredPrice = { ...unsigned, ...(approval ? { approval } : {}) }
+				local.prices = [...local.prices.filter(p => !sameDirection(p, draft.give.denom, draft.receive.denom)), price]
+				session.keep(priceWrite(draft.give.denom, draft.receive.denom, price))
 				return readRates()
 			},
-			async clearRate(denom) {
-				const at = local.rates.findIndex(r => r.denom === denom)
-				if (at >= 0) local.rates.splice(at, 1)
-				session.keep(rateWrite(denom, undefined))
+			async clearPrice(give, receive) {
+				local.prices = local.prices.filter(p => !sameDirection(p, give, receive))
+				session.keep(priceWrite(give, receive, undefined))
 				return readRates()
 			},
 		},
@@ -308,4 +314,9 @@ function cadreUnsupported<T>(what: string): Result<T> {
 /** A plan that is a refusal: nothing would change. */
 function refusedPlan(refusal: NonNullable<RetirePlan['refusal']>): RetirePlan {
 	return { refusal, invitations: 0, tallies: { now: 0, later: 0, partner: 0 } }
+}
+
+/** Whether a price is the one for giving up `give` for `receive`. */
+function sameDirection(price: StoredPrice, give: string, receive: string): boolean {
+	return price.give.denom === give && price.receive.denom === receive
 }

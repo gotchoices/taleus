@@ -1,48 +1,45 @@
-/** rates: shapes and policy shared by every implementation of the model. */
-import { type Instant, type Result, type Unit, type UnitAmount, daysSince } from './types.js'
+/**
+ * rates: the party's prices (story 41; `design/specs/domain/rules.md` § Prices), shapes and policy
+ * shared by every implementation of the model.
+ *
+ * A price is what the party wants in one unit to give up one of another: directional, explicit,
+ * expiring and signed. Value converts only at a signed, unexpired price for exactly that direction.
+ * Every price, expired or not, serves the party's estimates.
+ */
+import type { Instant, Result, Unit, UnitAmount } from './types.js'
 import type { HeldUnit } from './settings.js'
 
-/** A published price the party has chosen to follow, and its own margin. */
-export interface RateSource {
-	id: string
-	name: string
-	lastFetched: Instant
-	reachable: boolean
-	/** In the smallest parts of the unit rates are quoted against. */
-	price?: number
+export interface Price {
+	/** The unit given up. */
+	give: Unit
+	/** The unit taken for it. */
+	receive: Unit
+	/** How much of `give`, in its smallest parts, is given up for `receiveUnits`. */
+	giveUnits: number
+	/** How much of `receive`, in its smallest parts, is wanted for `giveUnits`. */
+	receiveUnits: number
+	/** After this nothing converts at it; it still serves an estimate, as last set. */
+	expires: Instant
+	setAt: Instant
+	/** Signed by one of the party's owner keys, and the signature holds. */
+	signed: boolean
 }
 
 /**
- * What one unit is worth to this party, in the unit their overall figures are
- * read in (story 41).
- *
- * Not a market price and not a display setting: it is the price at which value
- * will actually convert through them, and it stands until they change it. Two
- * parties can value identical holdings differently and both be right — Taleus
- * has no opinion of its own (path C).
+ * Where a price stands: `converts` (signed and current), `expired` (estimates only), or `unsigned`
+ * (set where no owner key could sign it: estimates only).
  */
-export interface Rate extends Unit {
-	basis: 'fixed' | 'source'
-	/** Smallest parts of `against` the party will take one whole of this unit for. */
-	accept: number
-	/**
-	 * What parting with one costs. Never less than `accept`: the difference is
-	 * the party's own reluctance to let it go, not a fee anyone charges them.
-	 */
-	part: number
-	source?: RateSource
-	marginPercent?: number
-	/** When the party signed the instruction — not when today's figure arrived. */
-	signed: Instant
-	updated: Instant
-	/** Whether value may route across this unit, or it is priced for figures only. */
-	permitsMovement: boolean
-	/** Many people hold it, so a stale rate is somebody else's opportunity. */
-	widelyTraded?: boolean
-	/** Used inside one pair or one circle; there is nobody to arbitrage against. */
-	circleOnly?: boolean
+export type PriceState = 'converts' | 'expired' | 'unsigned'
+
+export function priceState(price: Price, now: number = Date.now()): PriceState {
+	if (Date.parse(price.expires) <= now) return 'expired'
+	return price.signed ? 'converts' : 'unsigned'
 }
 
+/** A price as the party sets it: the model stamps and signs it. */
+export type PriceDraft = Omit<Price, 'setAt' | 'signed'>
+
+/** One conversion made at one of the party's prices (step 8). */
 export interface Conversion {
 	id: string
 	from: string
@@ -50,40 +47,56 @@ export interface Conversion {
 	fromAmount: UnitAmount
 	toAmount: UnitAmount
 	at: Instant
-	rate: number
-	basis: 'fixed' | 'source'
-	sourceName?: string
 }
 
 export interface RatesPage {
-	/** The unit rates are quoted against — the party's display unit. */
-	against: string
-	rates: Rate[]
-	/** Units the party holds and has never priced. Held, and outside everything. */
+	prices: Price[]
+	/** The units the party holds, priced or not: what a price can name. */
+	held: HeldUnit[]
+	/** Held units no price names at all: held, and outside everything (step 1). */
 	unpriced: HeldUnit[]
 	conversions: Conversion[]
 }
 
-/** A fixed rate nobody has looked at in this long is worth surfacing. */
-export const staleAfterDays = 180
-
-export function isStale(rate: Rate, now: number = Date.now()): boolean {
-	return rate.basis === 'fixed' && daysSince(rate.updated, now) > staleAfterDays
-}
-
-/** What a screen can read and do about rates. Both the mock and the engine implement it. */
+/** What a screen can read and do about prices. Both the mock and the engine implement it. */
 export interface RatesModel {
 	readRates(): Promise<Result<RatesPage>>
-	/**
-	 * Step 9: signed, like anything governing movement that happens without the
-	 * party being asked. Following a source signs the *instruction*, which is why
-	 * `signed` stays where it was while `updated` moves.
-	 */
-	setRate(rate: Rate): Promise<Result<RatesPage>>
-	/**
-	 * Path G step 4, the last of the three ways to limit exposure: simply not
-	 * pricing a unit you do not want to trade in. The holdings stay usable within
-	 * their own unit.
-	 */
-	clearRate(denom: string): Promise<Result<RatesPage>>
+	/** Step 7: set, or set again, the price for giving up `give` for `receive`; signed where it can be. */
+	setPrice(draft: PriceDraft): Promise<Result<RatesPage>>
+	/** Path G step 4: not pricing a direction one does not want to trade in. */
+	clearPrice(give: string, receive: string): Promise<Result<RatesPage>>
+}
+
+/** The rule every implementation applies to a new price before keeping it. */
+export function priceRefusal(draft: PriceDraft): string | undefined {
+	if (draft.give.denom === draft.receive.denom) return 'A price names two different units.'
+	if (!(draft.giveUnits > 0) || !(draft.receiveUnits > 0)) return 'Both sides of a price are more than nothing.'
+	if (!Number.isInteger(draft.giveUnits) || !Number.isInteger(draft.receiveUnits)) return 'A price is in whole smallest parts.'
+	return undefined
+}
+
+/**
+ * What `units` of `unit` come to in `display`, by the party's prices, expired ones included
+ * (`rules.md` § Amounts): the price for giving `unit` up in `display`, or what the price for giving
+ * `display` up for `unit` implies, or the average of the two where both are set. In `display`'s
+ * smallest parts, rounded down; nothing where no price joins the two.
+ */
+export function estimate(prices: readonly Price[], units: number, unit: Unit, display: Unit): number | undefined {
+	if (unit.denom === display.denom) return units
+	const sell = prices.find(p => p.give.denom === unit.denom && p.receive.denom === display.denom)
+	const buy = prices.find(p => p.give.denom === display.denom && p.receive.denom === unit.denom)
+	// Each as display parts per unit part: selling gives up `giveUnits` for `receiveUnits`; buying
+	// gives up `giveUnits` of display for `receiveUnits` of the unit.
+	const rates = [
+		...(sell ? [{ num: sell.receiveUnits, den: sell.giveUnits }] : []),
+		...(buy ? [{ num: buy.giveUnits, den: buy.receiveUnits }] : []),
+	]
+	if (rates.length === 0) return undefined
+	// Exactly: the average of units × num/den over the rates, as one fraction, floored once.
+	const den = rates.reduce((product, rate) => product * BigInt(rate.den), 1n) * BigInt(rates.length)
+	const num = rates.reduce(
+		(total, rate) => total + BigInt(units) * BigInt(rate.num) * (den / BigInt(rates.length) / BigInt(rate.den)),
+		0n,
+	)
+	return Number(num / den)
 }

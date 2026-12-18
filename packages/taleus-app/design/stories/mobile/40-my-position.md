@@ -22,13 +22,13 @@ anyone else.
 3. Both are broken out by unit, because that is where the figures are real: dollars with dollars,
    Goldbacks with Goldbacks.
 4. He also sees one overall figure in dollars, the unit he thinks in. It is marked as an estimate,
-   because getting there meant valuing Goldbacks and CHIPs at rates he chose himself, and it says
+   because getting there meant valuing Goldbacks and CHIPs at prices he set himself, and it says
    what it covers — anything he has never priced is named as left out rather than quietly dropped.
    → [41](41-my-exchange-rates.md)
-5. Where a rate runs both ways, the figure uses the less flattering one: what he would realise
-   converting out today, not what he would pay to acquire. His own position is the last place he
-   wants a number that talks him up.
-6. He can see how that estimate was arrived at — which holdings were converted and at what rate — so
+5. Where he has priced both directions (giving a unit up, and taking it in), the figure uses the
+   average of the two; where only one, that one. A price that has expired still counts, as last set:
+   it values his holdings, it just converts nothing. → [41](41-my-exchange-rates.md)
+6. He can see how that estimate was arrived at — which holdings were converted and at what price — so
    it is not a number he has to take on faith.
 7. He can see how it got there over time: whether he has been building up or drawing down, over
    months rather than in one instant.
@@ -41,7 +41,7 @@ anyone else.
      position.
 
 ### Alternative Path B: a unit Jan has never priced
-3.1. Jan takes a tally denominated in something he has no rate for.
+3.1. Jan takes a tally denominated in something he has no price for.
 3.2. That holding appears in its own unit, honestly, and is left out of the overall estimate rather
      than being guessed at — with the omission stated, not silent.
 3.3. He is offered the chance to price it, which would fold it in. → [41](41-my-exchange-rates.md)
@@ -78,8 +78,8 @@ anyone else.
 - [ ] Figures are shown per unit, where they are exact
 - [ ] An overall figure in the party's chosen unit is available, marked as an estimate, stating what
       it covers and naming what it leaves out
-- [ ] Where a rate is directional, the estimate uses the less favourable direction
-- [ ] The estimate can be traced: what was converted, at what rate
+- [ ] Where both directions are priced, the estimate uses their average; an expired price still counts
+- [ ] The estimate can be traced: what was converted, at what price
 - [ ] Holdings in units the party has not priced are shown, excluded from the estimate, and the
       exclusion is stated
 - [ ] Credit available to the party is never mixed into what they hold

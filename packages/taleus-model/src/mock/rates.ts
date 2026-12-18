@@ -2,78 +2,52 @@ import { fixture } from '../fixtures.js'
 import { getVariant } from '../variant.js'
 import { readSettings } from './settings.js'
 import type { Result } from '../types.js'
-import type { Rate, Conversion, RatesPage } from '../rates.js'
+import { priceRefusal, type Conversion, type Price, type PriceDraft, type RatesPage } from '../rates.js'
 
-let written: Record<string, Rate> = {}
-let removed: string[] = []
+/** Mock writes, by direction (`give>receive`): a price set, or `null` for one cleared. */
+let written: Record<string, Price | null> = {}
+
+const directionOf = (give: string, receive: string) => `${give}>${receive}`
 
 export async function readRates(): Promise<Result<RatesPage>> {
 	const settings = await readSettings()
 	if (!settings.ok) {
 		return settings
 	}
-	const fixture = fixtureFor(getVariant())
-	const fromFixture = fixture.rates.filter(
-		rate => !removed.includes(rate.denom) && !written[rate.denom],
-	)
-	const rates = [...fromFixture, ...Object.values(written)]
-	const priced = new Set(rates.map(rate => rate.denom))
+	const fromFixture = fixtureFor(getVariant()).prices.filter(p => !(directionOf(p.give.denom, p.receive.denom) in written))
+	const prices = [...fromFixture, ...Object.values(written).filter((p): p is Price => p !== null)]
+	const named = new Set(prices.flatMap(p => [p.give.denom, p.receive.denom]))
+	// Everything held, priced or not, comes from one list: a unit the party holds and cannot price
+	// is a coherent state, not a missing record.
+	const held = settings.value.unitsHeld.map(unit => ({ ...unit, priced: named.has(unit.denom) }))
 	return {
 		ok: true,
-		value: {
-			against: settings.value.displayUnit,
-			rates,
-			// Everything held, priced or not, comes from one list: a unit the party
-			// holds and cannot price is a coherent state, not a missing record.
-			unpriced: settings.value.unitsHeld.filter(
-				unit => unit.denom !== settings.value.displayUnit && !priced.has(unit.denom),
-			),
-			conversions: fixture.conversions,
-		},
+		value: { prices, held, unpriced: held.filter(unit => !unit.priced), conversions: fixtureFor(getVariant()).conversions },
 	}
 }
 
-/**
- * Step 9: signed, like anything governing movement that happens without the
- * party being asked. Following a source signs the *instruction*, which is why
- * `signed` stays where it was while `updated` moves.
- */
-export async function setRate(rate: Rate): Promise<Result<RatesPage>> {
-	if (rate.part < rate.accept) {
-		return {
-			ok: false,
-			error: {
-				kind: 'inverted',
-				message: 'Parting with a unit cannot cost less than taking it.',
-				retryable: false,
-			},
-		}
+/** Step 7: the mock signs every price it is given, as an owner's phone does. */
+export async function setPrice(draft: PriceDraft): Promise<Result<RatesPage>> {
+	const refusal = priceRefusal(draft)
+	if (refusal) {
+		return { ok: false, error: { kind: 'invalid', message: refusal, retryable: false } }
 	}
-	const now = new Date().toISOString()
-	written = { ...written, [rate.denom]: { ...rate, signed: now, updated: now } }
-	removed = removed.filter(denom => denom !== rate.denom)
+	written = { ...written, [directionOf(draft.give.denom, draft.receive.denom)]: { ...draft, setAt: new Date().toISOString(), signed: true } }
 	return readRates()
 }
 
-/**
- * Path G step 4, the last of the three ways to limit exposure: simply not
- * pricing a unit you do not want to trade in. The holdings stay usable within
- * their own unit.
- */
-export async function clearRate(denom: string): Promise<Result<RatesPage>> {
-	written = Object.fromEntries(Object.entries(written).filter(([key]) => key !== denom))
-	removed = [...removed, denom]
+/** Path G step 4: not pricing a direction one does not want to trade in. */
+export async function clearPrice(give: string, receive: string): Promise<Result<RatesPage>> {
+	written = { ...written, [directionOf(give, receive)]: null }
 	return readRates()
 }
 
 export function resetRates(): void {
 	written = {}
-	removed = []
 }
 
 interface RatesFixture {
-	against: string
-	rates: Rate[]
+	prices: Price[]
 	conversions: Conversion[]
 }
 

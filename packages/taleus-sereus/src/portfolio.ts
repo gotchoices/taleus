@@ -11,13 +11,15 @@
  * wait for the open; a write is then saved here and reaches the party's other machines when they
  * can be reached, which {@link CadrePortfolio.saving} reports.
  */
-import type { CadreNode, ExtensionDefinition, ExtensionHandle } from '@serfab/cadre-core'
+import { buildExtensionApprovalMessage, type CadreNode, type ExtensionDefinition, type ExtensionHandle } from '@serfab/cadre-core'
 import {
+	approvalSignatureHolds,
 	PORTFOLIO_ID,
 	PORTFOLIO_SCHEMA_VERSION,
 	Portfolio,
 	portfolioDeclaration,
 	type PartyRecord,
+	type PriceApproval,
 	type PartyRecordStore,
 	type RecordKind,
 	type Unsubscribe,
@@ -67,6 +69,20 @@ export class CadrePortfolio implements PartyRecordStore {
 	onSaving(listener: () => void): Unsubscribe {
 		this.listeners.add(listener)
 		return () => this.listeners.delete(listener)
+	}
+
+	/** An owner approval through the extension (`ExtensionHandle.signOwner`); throws where this node holds no owner key. */
+	async sign(action: string, fields: readonly string[]): Promise<PriceApproval> {
+		const { handle } = await this.opened
+		const approval = await handle.signOwner(action, fields)
+		return { ownerKey: approval.ownerKey, signature: approval.signature }
+	}
+
+	/** Whether `approval` is the signature of one of the party's current owner keys over this extension's message. */
+	async verify(action: string, fields: readonly string[], approval: PriceApproval): Promise<boolean> {
+		const { handle } = await this.opened
+		if (!(await handle.ownerKeys()).has(approval.ownerKey)) return false
+		return approvalSignatureHolds(approval, buildExtensionApprovalMessage(this.definition.id, action, this.node.partyId, fields))
 	}
 
 	/** Resolves once the extension is open on this node: for a host that wants to wait for it. */
