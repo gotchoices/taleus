@@ -128,8 +128,8 @@ export class LiftWatch {
 		if (latest?.status && facts === this.readFrom.get(device.nodeId)) {
 			// The read-out is pure in the context, and the rest of the context is fixed per lift, so an
 			// identical fact set is the same reading — recomputing it costs seconds per lift under the
-			// ladder (question 49). Not a count: the admission filter can drop a high fact as a conflicting
-			// pledge arrives, leaving the count unchanged and the read-out different.
+			// ladder (question 49). The whole set, not a count, so the skip stays exact whatever the
+			// admission rule counts.
 			// NOTE: if `LiftContext` ever carries the time or other state that changes without a new fact,
 			// this skip serves a stale reading; key it on that state too.
 			timeline.push({ ...latest, time, round, events: [] })

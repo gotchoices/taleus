@@ -1,12 +1,14 @@
 import { bytesToBase64url } from '../../base64url.js'
 import { VirtualClock } from '../../testing/clock.js'
 import { proofFactPreimage, type LiftRef, type ProofFact } from '../../ruleset/chit-proof.js'
-import type { SignedFact } from '../../ruleset/facts.js'
+import { canonicalFactJson, type SignedFact } from '../../ruleset/facts.js'
+import { CONFIRM_KIND, confirmationOf } from '../../ruleset/confirmation.js'
 import { alarms, authorisations, liftOutcome, tallyValue } from '../../ruleset/evaluator.js'
 import type { DriverView } from '../driver.js'
 import {
 	type MemberSpec,
 	type LinkSpec,
+	type NetNode,
 	type Ring,
 	keyring,
 	liftRefFor,
@@ -31,14 +33,13 @@ import { escalationLadderDriver } from './escalation-ladder.js'
  * play that person: they sign the high facts with the keyring's per-member high keys and `ingest`
  * them, which is the intended simulation of a human acting.
  *
- * The fixtures come from `../test-harness.js`, the one home for the scaffolding these settlement
- * suites used to copy: its `signFact` sets `signerKey` on a high fact, and `buildNet` answers each
- * node's `FactSigner.highPublicKey` from the ring, so a node co-emits its routine-signed `high-key`
- * pledge whenever it signs its own promise under this `key: 'high'` rule set — ingest then resolves
- * every member's high key from the stored pledges, never from a port. A HAND-SEEDED promise never
- * co-emits: each suite that seeds a member's promise seeds that member's pledge too ({@link pledgeOf}),
- * or the member's high facts drop unresolved. The high-key rungs here are read through the shared harness's canonical
- * shapes — `signedKinds`/`offeredKinds` off the captured trace stream, `tracesOfType` for rejections.
+ * A person step counts only once the signer's tally partner confirms it. The fixtures come from
+ * `../test-harness.js`: its `signFact` sets `signerKey` on a high fact, and `buildNet` answers each
+ * node's person-key port from the ring, so a raw high fact ingested at its signer's own node is pushed
+ * to that member's link partners, whose nodes confirm it. A single-node suite either is the signer's
+ * partner (its node confirms what it ingests) or seeds the partner's confirmation itself
+ * ({@link confirmOf}). The rungs are read through the harness's canonical shapes — `signedKinds`/
+ * `offeredKinds` off the captured trace stream, `tracesOfType` for rejections and alarms.
  */
 
 /* ── the 3-party linear lift: A ──n0──▶ B ──n1──▶ C (payee = C, the sole voter) ─────────── */
@@ -58,13 +59,17 @@ const LABELS3 = ['A', 'B', 'C']
 /** The 3-party ladder values: abandonNeed 2 is a strict majority of 3 (2×2 > 3, 2 ≤ 3). */
 const VALUES3 = { abandonNeed: 2 }
 
-/**
- * A member's `high-key` pledge, hand-seeded beside every hand-seeded promise: a node co-emits its
- * own pledge only when IT signs its promise inside `advance`, so a test-seeded promise must carry
- * its pledge or the member's high facts drop unresolved.
- */
-const pledgeOf = (ring: Ring, liftRef: LiftRef, label: string): Promise<ProofFact> =>
-	signFact(ring, liftRef, label, { kind: 'high-key', key: 'routine', highKey: ring.high(label) })
+/** `partner`'s confirmation of `pf` over their shared tally — the fact `partner`'s node signs on ingest. */
+const confirmOf = (ring: Ring, liftRef: LiftRef, partner: string, tally: string, pf: ProofFact): Promise<ProofFact> =>
+	signFact(ring, liftRef, partner, confirmationOf(ring.key(partner), tally, pf.fact))
+
+/** A node's stored routine facts — the part every node holds alike; raw person steps sit only where they may. */
+const routineJson = async (node: NetNode, tx: string): Promise<string> =>
+	JSON.stringify((await node.store.getFacts(tx)).filter((pf) => pf.fact.key !== 'high'))
+
+/** What a node counts, canonically serialised: a statement two partners confirmed may merge from either copy. */
+const countedJson = async (node: NetNode, tx: string): Promise<string> =>
+	JSON.stringify((await node.node.liftContext(tx))!.facts.map(canonicalFactJson))
 
 describe('escalationLadderDriver — commit + full seal (the happy path, ship signal)', () => {
 	it('all promise, the payee commits, every participant seals; every tally moves and reads rung 1', async () => {
@@ -76,17 +81,16 @@ describe('escalationLadderDriver — commit + full seal (the happy path, ship si
 		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: ladderCid, ruleSetValues: VALUES3, ...liveCodes(net.clock) })
 		const tx = liftRef.transactionCode
 		const promiseA = await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' })
-		const pledgeA = await pledgeOf(ring3, liftRef, 'A')
 
-		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [promiseA, pledgeA] })
+		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [promiseA] })
 		await net.clock.runUntilIdle()
 
 		const [a, b, c] = LABELS3.map((l) => net.nodes.get(l)!)
 		for (const n of [a, b, c]) {
 			expect(await n.node.outcome(tx)).toBe('commit')
 		}
-		// 3 promises + 3 high-key pledges + the payee's vote.commit + 3 seals, byte-identical everywhere.
-		expect(await a.store.getFacts(tx)).toHaveLength(10)
+		// 3 promises + the payee's vote.commit + 3 seals, byte-identical everywhere.
+		expect(await a.store.getFacts(tx)).toHaveLength(7)
 		expect(await factsJson(b, tx)).toBe(await factsJson(a, tx))
 		expect(await factsJson(c, tx)).toBe(await factsJson(a, tx))
 		// Every committed tally releases moves (the gate lets rung 4 release at decided(commit);
@@ -103,10 +107,10 @@ describe('escalationLadderDriver — commit + full seal (the happy path, ship si
 			expect(tallyValue(ctx, tally)).toMatchObject({ effect: 'moves', ruleIndex: 0 })
 		}
 		for (const n of [a, b, c]) {
-			// No high/human fact is ever auto-signed; the routine facts (promises with their co-emitted
-			// high-key pledges, the vote, the seals) are the only signatures.
+			// No high/human fact is ever auto-signed; the routine facts (promises, the vote, the seals)
+			// are the only signatures.
 			for (const kind of signedKinds(n)) {
-				expect(['promise', 'high-key', 'vote.commit', 'seal']).toContain(kind)
+				expect(['promise', 'vote.commit', 'seal']).toContain(kind)
 			}
 			// The convene offer is unavoidable (the all-promised → commit window) but MOOT: the seal
 			// completed. It surfaces exactly once per node (the offer dedup); no abandon is ever
@@ -130,21 +134,19 @@ describe('escalationLadderDriver — convene + majority abandon voids the whole 
 		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: ladderCid, ruleSetValues: VALUES3, ...liveCodes(net.clock) })
 		const tx = liftRef.transactionCode
 		const promiseA = await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' })
-		const pledgeA = await pledgeOf(ring3, liftRef, 'A')
 
-		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [promiseA, pledgeA] })
+		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [promiseA] })
 		await net.clock.runUntilIdle()
 
 		const [a, b, c] = LABELS3.map((l) => net.nodes.get(l)!)
-		// All promised (each promise with its high-key pledge), nothing decided — and the driver has
-		// offered the convene rung on every node.
-		expect(await a.store.getFacts(tx)).toHaveLength(6)
+		// All promised, nothing decided — and the driver has offered the convene rung on every node.
+		expect(await a.store.getFacts(tx)).toHaveLength(3)
 		for (const n of [a, b, c]) {
 			expect(offeredKinds(n)).toContain('convene')
 			expect(n.releases).toEqual([])
 		}
 
-		// A person convenes the roll call: the test signs A's high-keyed convene and ingests it.
+		// A person convenes the roll call through A's own node; B's node, A's partner on n0, confirms it.
 		const conveneA = await signFact(ring3, liftRef, 'A', { kind: 'convene', key: 'high' })
 		await a.node.ingest({ liftRef, facts: [conveneA] })
 		await net.clock.runUntilIdle()
@@ -154,10 +156,12 @@ describe('escalationLadderDriver — convene + majority abandon voids the whole 
 			expect(n.releases).toEqual([]) // one convene alone releases nothing
 		}
 
-		// A strict majority (abandonNeed = 2) abandons: rung 2 → every tally none, agreed.
+		// A strict majority (abandonNeed = 2) abandons, each person through their own node: rung 2 →
+		// every tally none, agreed.
 		const abandonA = await signFact(ring3, liftRef, 'A', { kind: 'abandon', key: 'high' })
 		const abandonB = await signFact(ring3, liftRef, 'B', { kind: 'abandon', key: 'high' })
-		await a.node.ingest({ liftRef, facts: [abandonA, abandonB] })
+		await a.node.ingest({ liftRef, facts: [abandonA] })
+		await b.node.ingest({ liftRef, facts: [abandonB] })
 		await net.clock.runUntilIdle()
 
 		const ctx = (await a.node.liftContext(tx))!
@@ -175,13 +179,23 @@ describe('escalationLadderDriver — convene + majority abandon voids the whole 
 			{ tally: 'n1', success: false },
 		])
 		expect(sortedReleases(c)).toEqual([{ tally: 'n1', success: false }])
-		// No node ever auto-signed a high/human fact: the only node signatures are promises and their
-		// co-emitted high-key pledges (A's own were test-seeded, so A's node signed nothing at all).
+		// No node ever auto-signed a high/human fact: the only node signatures are promises and partner
+		// confirmations (A's promise was test-seeded). Every confirmation was backed by its signer's own node.
 		for (const n of [a, b, c]) {
-			expect(signedKinds(n).filter((k) => k !== 'promise' && k !== 'high-key')).toEqual([])
+			expect(signedKinds(n).filter((k) => k !== 'promise' && k !== CONFIRM_KIND)).toEqual([])
+			expect(tracesOfType(n.traces, 'confirmation-unbacked')).toEqual([])
 		}
-		expect(await a.store.getFacts(tx)).toHaveLength(9)
-		expect(await factsJson(b, tx)).toBe(await factsJson(a, tx))
+		// Raw person steps sit only on their signer's node and its partners' (C never holds A's), so the
+		// nodes agree on the routine set — 3 promises + 4 confirmations (B of A's convene and abandon, A
+		// and C of B's abandon) — and on what they count: the promises and the 3 confirmed person steps.
+		const routine = (await a.store.getFacts(tx)).filter((pf) => pf.fact.key !== 'high')
+		expect(routine).toHaveLength(7)
+		expect(routine.filter((pf) => pf.fact.kind === CONFIRM_KIND)).toHaveLength(4)
+		expect(ctx.facts).toHaveLength(6)
+		for (const n of [b, c]) {
+			expect(await routineJson(n, tx)).toBe(await routineJson(a, tx))
+			expect(await countedJson(n, tx)).toBe(await countedJson(a, tx))
+		}
 	})
 
 	it('a convene with abandons below abandonNeed releases nothing — the lift stays provisional (stays locked)', async () => {
@@ -194,15 +208,18 @@ describe('escalationLadderDriver — convene + majority abandon voids the whole 
 		const tx = liftRef.transactionCode
 		await net.nodes.get('A')!.node.ingest({
 			liftRef,
-			facts: [await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' }), await pledgeOf(ring3, liftRef, 'A')],
+			facts: [await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' })],
 		})
 		await net.clock.runUntilIdle()
 		const conveneA = await signFact(ring3, liftRef, 'A', { kind: 'convene', key: 'high' })
 		const abandonA = await signFact(ring3, liftRef, 'A', { kind: 'abandon', key: 'high' })
 		await net.nodes.get('A')!.node.ingest({ liftRef, facts: [conveneA, abandonA] })
 		await net.clock.runUntilIdle()
-		// One abandon of the two needed: the reading is the rank catch-all over an undecided lift —
-		// provisional, so nothing releases and nothing throws. Liveness is a human property here.
+		// One abandon of the two needed, and it counts (B's node confirmed it): the reading is the rank
+		// catch-all over an undecided lift — provisional, so nothing releases and nothing throws.
+		// Liveness is a human property here.
+		const ctx = (await net.nodes.get('C')!.node.liftContext(tx))!
+		expect(ctx.facts.filter((f) => f.kind === 'abandon')).toHaveLength(1)
 		for (const n of LABELS3.map((l) => net.nodes.get(l)!)) {
 			expect(n.releases).toEqual([])
 			expect(await n.node.outcome(tx)).toBeNull()
@@ -247,17 +264,19 @@ describe('escalationLadderDriver — bilateral abandon(e) (the secession boundar
 		// gate would then refuse D's vote.commit (anyCodeExpired).
 		await a.node.ingest({
 			liftRef,
-			facts: [await signFact(ring4, liftRef, 'A', { kind: 'promise', key: 'routine' }), await pledgeOf(ring4, liftRef, 'A')],
+			facts: [await signFact(ring4, liftRef, 'A', { kind: 'promise', key: 'routine' })],
 		})
-		await net.clock.advance(2000) // all four promises (with their high-key pledges) diffuse; D waits (its policy)
+		await net.clock.advance(2000) // all four promises diffuse; D waits (its policy)
 
 		await a.node.ingest({ liftRef, facts: [await signFact(ring4, liftRef, 'A', { kind: 'convene', key: 'high' })] })
 		await net.clock.advance(2000)
 
-		// Both partners of n1 — and ONLY they — sign the bilateral void (high, person-signed).
+		// Both partners of n1 — and ONLY they — sign the bilateral void (high, person-signed), each
+		// through their own node; each half is confirmed by the signer's partners (B's by A and C, C's by B and D).
 		const abandonN1B = await signFact(ring4, liftRef, 'B', { kind: 'abandon', key: 'high', tally: 'n1' })
 		const abandonN1C = await signFact(ring4, liftRef, 'C', { kind: 'abandon', key: 'high', tally: 'n1' })
-		await a.node.ingest({ liftRef, facts: [abandonN1B, abandonN1C] })
+		await b.node.ingest({ liftRef, facts: [abandonN1B] })
+		await c.node.ingest({ liftRef, facts: [abandonN1C] })
 		await net.clock.advance(2000) // rung 3 releases n1 (none, agreed); then D commits; A and D seal
 		await net.clock.advance(2000)
 		await net.clock.runUntilIdle() // everyone is settled now — recovery clears and the queue drains
@@ -318,7 +337,9 @@ describe('escalationLadderDriver — a routine-key cheat gains only silence', ()
 	it('a majority void moves no value past the refusing cheat, and a routine-keyed rung is never authorised', async () => {
 		// B (the cheat's node) runs plain payee-decides under the ladder CID: promises, ignores the
 		// ladder, never seals. Seed the full void-over-commit set in ONE ingest so the rank is first
-		// evaluated over the complete picture.
+		// evaluated over the complete picture. B is A's and C's only tally partner, so its node is the
+		// one that confirms their person steps — the stock confirmation path, run even while B's person
+		// refuses the ladder.
 		const net = buildNet(ringCheat, liftRefFor(ringCheat, linearMembers, linearLinks, { ruleSet: ladderCid }), ['B'], {
 			B: { driver: payeeDecidesDriver() },
 		})
@@ -329,8 +350,6 @@ describe('escalationLadderDriver — a routine-key cheat gains only silence', ()
 			await signFact(ringCheat, liftRef, 'A', { kind: 'promise', key: 'routine' }),
 			await signFact(ringCheat, liftRef, 'B', { kind: 'promise', key: 'routine' }),
 			await signFact(ringCheat, liftRef, 'C', { kind: 'promise', key: 'routine' }),
-			await pledgeOf(ringCheat, liftRef, 'A'), // single-pass ingest: pledges and high facts are order-independent within a delivery
-			await pledgeOf(ringCheat, liftRef, 'C'), // (B custodies no high pair — no pledge, the point)
 			await signFact(ringCheat, liftRef, 'C', { kind: 'vote.commit', key: 'routine' }),
 			await signFact(ringCheat, liftRef, 'A', { kind: 'convene', key: 'high' }),
 			await signFact(ringCheat, liftRef, 'A', { kind: 'abandon', key: 'high' }),
@@ -383,34 +402,36 @@ describe('escalationLadderDriver — a routine-key cheat gains only silence', ()
 })
 
 describe('escalationLadderDriver — the forged bilateral half (documented worst case: carried, not fixed)', () => {
-	it('a stolen high key completing the victim’s abandon(e) lands the −1 on the victim’s own tally and shows it equivocating', async () => {
+	it('a stolen high key completing the victim’s abandon(e) lands the −1 on the victim’s own tally; the victim’s node flags the unbacked confirmation', async () => {
 		// The documented worst case (catalog/escalation-ladder.md § Known flaws): A colludes, a thief
-		// holding B's high key signs B's half of abandon(n0). B (the victim) sealed honestly. A fresh
-		// node seeing the void before any release reads n0 none (rung 3 outranks the committed value)
-		// → the framed victim B is −1 at its own tally. A node that had already released n0 at commit
-		// would instead keep `moves` via the late-veto lock (tally-release-conflict): the short lands
-		// only where the void arrived first. The remedy is out of this ticket's scope — the record at
-		// least shows B "equivocating" (sealed AND voided), so the fraud is attributable evidence.
-		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: ladderCid }), ['B'], {
+		// holding B's person key signs B's half of abandon(n0) and hands it to A's node. The key IS
+		// registered on n0, so A's node confirms it. B (the victim) sealed honestly. B's node first sees
+		// the lift in A's push — the void already in it — and reads n0 none (rung 3 outranks the
+		// committed value) → the framed victim B is −1 at its own tally. A node that had already released
+		// n0 at commit would instead keep `moves` via the late-veto lock (tally-release-conflict): the
+		// short lands only where the void arrived first. The remedy is out of this ticket's scope — but
+		// B's node meets a confirmation of a step in its name it never signed and says so, the record
+		// shows B "equivocating" (sealed AND voided), and A's node holds the raw fact signed with B's
+		// registered key: the fraud is attributable evidence.
+		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: ladderCid }), ['A', 'B'], {
 			B: { driver: escalationLadderDriver() },
 		})
 		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: ladderCid, ruleSetValues: VALUES3, ...liveCodes(net.clock) })
 		const tx = liftRef.transactionCode
-		const b = net.nodes.get('B')!
+		const [a, b] = ['A', 'B'].map((l) => net.nodes.get(l)!)
+		const stolen = await signFact(ring3, liftRef, 'B', { kind: 'abandon', key: 'high', tally: 'n0' })
 		const seeded: ProofFact[] = [
 			await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' }),
 			await signFact(ring3, liftRef, 'B', { kind: 'promise', key: 'routine' }),
 			await signFact(ring3, liftRef, 'C', { kind: 'promise', key: 'routine' }),
-			await pledgeOf(ring3, liftRef, 'A'),
-			await pledgeOf(ring3, liftRef, 'B'),
 			await signFact(ring3, liftRef, 'C', { kind: 'vote.commit', key: 'routine' }),
 			await signFact(ring3, liftRef, 'B', { kind: 'seal', key: 'routine' }),
 			await signFact(ring3, liftRef, 'C', { kind: 'seal', key: 'routine' }),
 			await signFact(ring3, liftRef, 'A', { kind: 'convene', key: 'high' }),
 			await signFact(ring3, liftRef, 'A', { kind: 'abandon', key: 'high', tally: 'n0' }), // genuine
-			await signFact(ring3, liftRef, 'B', { kind: 'abandon', key: 'high', tally: 'n0' }), // THE THEFT
+			stolen,
 		]
-		await b.node.ingest({ liftRef, facts: seeded })
+		await a.node.ingest({ liftRef, facts: seeded })
 		await net.clock.runUntilIdle()
 
 		const ctx = (await b.node.liftContext(tx))!
@@ -426,6 +447,13 @@ describe('escalationLadderDriver — the forged bilateral half (documented worst
 		const doubleAlarms = alarms(ctx).filter((al) => al.kind === 'double-signer')
 		expect(doubleAlarms).toHaveLength(1)
 		expect(doubleAlarms[0].signers).toEqual([ring3.key('B')])
+		// The victim's node names the confirming partner; the raw forgery never left A's node.
+		expect(tracesOfType(b.traces, 'confirmation-unbacked').map(({ signer, member }) => ({ signer, member }))).toEqual([
+			{ signer: ring3.key('A'), member: ring3.key('B') },
+		])
+		const holds = async (node: NetNode): Promise<boolean> => (await node.store.getFacts(tx)).some((pf) => pf.sig === stolen.sig)
+		expect(await holds(a)).toBe(true)
+		expect(await holds(b)).toBe(false)
 	})
 })
 
@@ -437,16 +465,21 @@ describe('escalationLadderDriver — no self-double-sign (seal vs abandon)', () 
 		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: ladderCid, ruleSetValues: VALUES3, ...liveCodes(net.clock) })
 		const tx = liftRef.transactionCode
 		const a = net.nodes.get('A')!
+		const conveneA = await signFact(ring3, liftRef, 'A', { kind: 'convene', key: 'high' })
+		const abandonA = await signFact(ring3, liftRef, 'A', { kind: 'abandon', key: 'high' })
 		await a.node.ingest({
 			liftRef,
 			facts: [
 				await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' }),
 				await signFact(ring3, liftRef, 'B', { kind: 'promise', key: 'routine' }),
 				await signFact(ring3, liftRef, 'C', { kind: 'promise', key: 'routine' }),
-				await pledgeOf(ring3, liftRef, 'A'),
 				await signFact(ring3, liftRef, 'C', { kind: 'vote.commit', key: 'routine' }),
-				await signFact(ring3, liftRef, 'A', { kind: 'convene', key: 'high' }),
-				await signFact(ring3, liftRef, 'A', { kind: 'abandon', key: 'high' }),
+				conveneA,
+				abandonA,
+				// B's confirmations ride in the same delivery: the guard reads counted facts, so an abandon
+				// still awaiting its partner's confirmation would not hold the seal.
+				await confirmOf(ring3, liftRef, 'B', 'n0', conveneA),
+				await confirmOf(ring3, liftRef, 'B', 'n0', abandonA),
 			],
 		})
 		await net.clock.runUntilIdle()
@@ -466,15 +499,17 @@ describe('escalationLadderDriver — order-independence of the settled void set'
 		const clock0 = new VirtualClock()
 		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: ladderCid, ruleSetValues: VALUES3, ...liveCodes(clock0) })
 		const tx = liftRef.transactionCode
+		// B's node confirms A's steps itself (B is A's partner on n0); B's own abandon counts through
+		// A's confirmation, seeded as A's node would have signed it.
+		const abandonB = await signFact(ring3, liftRef, 'B', { kind: 'abandon', key: 'high' })
 		const settledSet: ProofFact[] = [
 			await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' }),
 			await signFact(ring3, liftRef, 'B', { kind: 'promise', key: 'routine' }),
 			await signFact(ring3, liftRef, 'C', { kind: 'promise', key: 'routine' }),
-			await pledgeOf(ring3, liftRef, 'A'),
-			await pledgeOf(ring3, liftRef, 'B'),
 			await signFact(ring3, liftRef, 'A', { kind: 'convene', key: 'high' }),
 			await signFact(ring3, liftRef, 'A', { kind: 'abandon', key: 'high' }),
-			await signFact(ring3, liftRef, 'B', { kind: 'abandon', key: 'high' }),
+			abandonB,
+			await confirmOf(ring3, liftRef, 'A', 'n0', abandonB),
 		]
 
 		const permutations = <T>(items: readonly T[]): T[][] => {
@@ -489,16 +524,15 @@ describe('escalationLadderDriver — order-independence of the settled void set'
 			})
 			return out
 		}
-		// Deterministic sample: every 1008th of the 40320 orders, plus the full reversal.
+		// Deterministic sample: every 126th of the 5040 orders, plus the full reversal.
 		const all = permutations(settledSet)
-		const sample = all.filter((_, i) => i % 1008 === 0)
+		const sample = all.filter((_, i) => i % 126 === 0)
 		sample.push([...settledSet].reverse())
 
 		// Canonical (key-sorted) serialization: the wire format is canonical DAG-CBOR, so convergence
-		// is over canonical bytes. B signs its own promise (co-emitting its high-key pledge) as soon
-		// as a foreign fact lands; ed25519 is deterministic (RFC 8032), so each SIGNATURE equals the
-		// seeded copy's — but the ProofFact objects were built with different property insertion
-		// order, which plain JSON would surface.
+		// is over canonical bytes. B signs its own promise as soon as a foreign fact lands; ed25519 is
+		// deterministic (RFC 8032), so its SIGNATURE equals the seeded copy's — but the ProofFact
+		// objects were built with different property insertion order, which plain JSON would surface.
 		const canon = (v: unknown): unknown =>
 			Array.isArray(v)
 				? v.map(canon)
@@ -520,17 +554,16 @@ describe('escalationLadderDriver — order-independence of the settled void set'
 			for (const pf of order) {
 				await b.node.ingest({ liftRef, facts: [pf] })
 			}
-			// Per-fact one-shot delivery is NOT convergent for high facts: a pledge arriving after its
-			// member's high fact dropped that high fact, and nothing re-delivers inside the loop. The
-			// next exchange does — simulate it with one full-set re-ingest, then assert convergence.
-			await b.node.ingest({ liftRef, facts: settledSet })
 			expect(await b.node.outcome(tx)).toBeNull()
-			expect(await b.store.getFacts(tx)).toHaveLength(8)
+			// The 7 seeded + B's 2 confirmations (A's convene and abandon).
+			const stored = await b.store.getFacts(tx)
+			expect(stored).toHaveLength(9)
+			expect(stored.filter((pf) => pf.fact.kind === CONFIRM_KIND)).toHaveLength(3)
 			expect(sortedReleases(b)).toEqual([
 				{ tally: 'n0', success: false },
 				{ tally: 'n1', success: false },
 			])
-			const bytes = JSON.stringify(canon(await b.store.getFacts(tx)))
+			const bytes = JSON.stringify(canon(stored))
 			reference ??= bytes
 			expect(bytes).toBe(reference)
 		}

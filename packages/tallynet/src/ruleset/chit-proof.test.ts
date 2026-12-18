@@ -7,6 +7,7 @@ import { DEFAULT_CONSENSUS_METHOD, type DependentMember } from '../discovery/typ
 import { consensusFace } from '../consensus/types.js'
 import { chitFactDigest, recordDigest } from '../consensus/digest.js'
 import type { FactSet, KeyClass, SignedFact } from './facts.js'
+import { confirmationOf } from './confirmation.js'
 import { escalationLadderRuleSet, payeeDecidesRuleSet, repairableReleaseRuleSet, secessionRuleSet } from './catalog.js'
 import {
 	chitProofAuthentic,
@@ -302,11 +303,13 @@ const elCtx: ChitLiftContext = {
 	params: { cid: 'test', values: {} },
 }
 
-/** abandon(e) by a partner, under its high key, proof = a high-keyed convene. */
+const elConvene: SignedFact = { kind: 'convene', signer: 'payee', key: 'high' }
+
+/** abandon(e) by a partner, under its high key, proof = p1's confirmation of the payee's convene on t0. */
 async function elAbandonBundle(chitKey: KeyClass = 'high'): Promise<ChitProof> {
 	const chit = await signFact(elRing, elLiftRef, { kind: 'abandon', signer: 'p1', key: chitKey, tally: 't0' })
-	const convene = await signFact(elRing, elLiftRef, { kind: 'convene', signer: 'payee', key: 'high' })
-	return { chit, proof: [convene] }
+	const confirmed = await signFact(elRing, elLiftRef, confirmationOf('p1', 't0', elConvene))
+	return { chit, proof: [confirmed] }
 }
 
 describe('escalation-ladder: abandon(e) under a key: high licence', () => {
@@ -319,6 +322,14 @@ describe('escalation-ladder: abandon(e) under a key: high licence', () => {
 			reason: { code: 'valid' },
 			signer: 'p1',
 		})
+	})
+
+	it('a raw high convene in the proof never counts — only a partner’s confirmation of it does', async () => {
+		const { chit } = await elAbandonBundle('high')
+		const raw = await signFact(elRing, elLiftRef, elConvene)
+		const verdict = await chitVerdict(verifier, elLiftRef, elCtx, { chit, proof: [raw] }, elRing.resolveKey)
+		expect(verdict.authentic).toBe(true)
+		expect(verdict.sufficient).toBe(false)
 	})
 
 	it('a ROUTINE-signed abandon(e) is authentic but insufficient — the key-class gate is sufficiency', async () => {

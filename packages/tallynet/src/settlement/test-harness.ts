@@ -388,7 +388,7 @@ function buildOne(ctx: NetContext, label: string, spec: NodeSpec, store: MemoryS
  * The person-key port over the keyring: `key` is one of `member`'s keyring person keys, and the tally
  * `nonce` names joins `member` to a member this node custodies.
  */
-function ringPersonKeys(ring: Ring, owned: ReadonlySet<string>): PersonKeyCheck {
+export function ringPersonKeys(ring: Ring, owned: ReadonlySet<string>): PersonKeyCheck {
 	return {
 		isPersonKey: (ref, nonce, member, key) => {
 			const link = ref.topology.links[nonce]

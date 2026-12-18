@@ -535,10 +535,14 @@ export class SettlementNode<TTerms, TPayload> {
 		// one twice yields the same fact.
 		const prior = await this.store.getFacts(transactionCode)
 		const verified: ProofFact[] = []
+		// Kept apart from `verified`: the sender does not hold them until we push them back.
+		const confirmations: ProofFact[] = []
 		const resolveKey = this.keyResolver(liftRef)
 		for (const pf of delivery.facts) {
 			if (pf.fact.key === 'high') {
-				verified.push(...(await this.admitHigh(liftRef, pf, selfKey, [...prior, ...verified])))
+				const [kept, confirmation] = await this.admitHigh(liftRef, pf, selfKey, [...prior, ...confirmations])
+				if (kept) verified.push(kept)
+				if (confirmation) confirmations.push(confirmation)
 				continue
 			}
 			const result = await chitProofAuthentic(this.verifier, liftRef, { chit: pf, proof: [] }, resolveKey)
@@ -551,17 +555,13 @@ export class SettlementNode<TTerms, TPayload> {
 
 		// Read-merge-save (the TrxStore split); then prime the per-peer skip for the sender — it
 		// already holds what it sent, so an unchanged merge needs no echo back.
-		const merged = mergeProofFacts(prior, verified)
+		const merged = mergeProofFacts(prior, [...verified, ...confirmations])
 		if (selfKey !== undefined) {
 			this.alarmUnbackedConfirmations(liftRef, selfKey, prior, verified, merged)
 		}
 		await this.store.saveFacts(transactionCode, merged)
 		if (from) {
-			// Union with what we last recorded for the sender: a link partner never echoes our own raw high
-			// fact back (push sends a partner only its own), so replacing the record with its delivery alone
-			// would make every exchange between two partners that both hold one re-push forever.
-			const last = await this.store.getPeerDelivery(transactionCode, from.key)
-			await this.store.savePeerDelivery(transactionCode, from.key, { liftRef, facts: mergeProofFacts(last?.facts ?? [], verified) })
+			await this.store.savePeerDelivery(transactionCode, from.key, { liftRef, facts: await this.receivedRecord(transactionCode, from.key, selfKey, verified) })
 		}
 
 		// Behavioural hook: a node that holds a driver for this rule set advances after every merge; a
@@ -588,7 +588,7 @@ export class SettlementNode<TTerms, TPayload> {
 	 * - anyone else's, or any high fact at a relay-only node → rejected (`high-not-partner`): we could
 	 *   not check its key, and holding it would only invite relaying it.
 	 */
-	private async admitHigh(liftRef: LiftRef, pf: ProofFact, selfKey: string | undefined, held: readonly ProofFact[]): Promise<ProofFact[]> {
+	private async admitHigh(liftRef: LiftRef, pf: ProofFact, selfKey: string | undefined, held: readonly ProofFact[]): Promise<Admitted> {
 		const auth = await proofFactSelfAuthentic(this.verifier, liftRef, pf)
 		const { signer } = pf.fact
 		if (!auth.authentic || pf.signerKey === undefined) {
@@ -614,7 +614,7 @@ export class SettlementNode<TTerms, TPayload> {
 	 * and on yes sign our routine `confirm` of it. Returns the raw fact with the confirmation, so the
 	 * two land in one save — a crash leaves neither, and the member's next push re-delivers.
 	 */
-	private async confirmHigh(liftRef: LiftRef, pf: ProofFact, signerKey: string, selfKey: string, nonces: readonly string[]): Promise<ProofFact[]> {
+	private async confirmHigh(liftRef: LiftRef, pf: ProofFact, signerKey: string, selfKey: string, nonces: readonly string[]): Promise<Admitted> {
 		const member = pf.fact.signer
 		if (!this.personKeys) {
 			this.rejectFact(liftRef, `person-key-unchecked:${member}`, member)
@@ -637,7 +637,7 @@ export class SettlementNode<TTerms, TPayload> {
 		return []
 	}
 
-	private async signConfirmation(liftRef: LiftRef, pf: ProofFact, selfKey: string, nonce: string): Promise<ProofFact[]> {
+	private async signConfirmation(liftRef: LiftRef, pf: ProofFact, selfKey: string, nonce: string): Promise<Admitted> {
 		const confirmation = confirmationOf(selfKey, nonce, pf.fact)
 		const signed = await this.signer.sign(liftRef, confirmation, 'routine')
 		if (!signed) {
@@ -671,6 +671,19 @@ export class SettlementNode<TTerms, TPayload> {
 			this.traceSink({ ...this.traceBase(liftRef), type: 'confirmation-unbacked', transactionCode: liftRef.transactionCode, signer: fact.signer, member: selfKey })
 			this.log('tallynet settlement: %s confirmed a %s step by %s that we never signed, on transaction %s', fact.signer, statement.kind, selfKey, liftRef.transactionCode)
 		}
+	}
+
+	/**
+	 * What we record `peer` as holding once it sent us `verified`: exactly that, plus our own raw high
+	 * facts from the prior record. A link partner never echoes those back (push sends a partner only its
+	 * own), so dropping them would make two partners that each hold one — or refuse each other's —
+	 * re-push forever. Everything else is replaced, so a peer showing it lacks a routine fact we sent
+	 * gets it again on our next push.
+	 */
+	private async receivedRecord(transactionCode: string, peer: string, selfKey: string | undefined, verified: readonly ProofFact[]): Promise<readonly ProofFact[]> {
+		const last = selfKey === undefined ? undefined : await this.store.getPeerDelivery(transactionCode, peer)
+		const unechoed = (last?.facts ?? []).filter((pf) => pf.fact.key === 'high' && pf.fact.signer === selfKey)
+		return mergeProofFacts(unechoed, verified)
 	}
 
 	private rejectFact(liftRef: LiftRef, reason: string, signer: string | undefined): void {
@@ -1917,6 +1930,9 @@ export class SettlementNode<TTerms, TPayload> {
 		return { time: this.clock.now(), nodeId: this.nodeId, sessionCode: liftRef.sessionCode }
 	}
 }
+
+/** What {@link SettlementNode} keeps of one incoming high fact: nothing, the fact, or the fact and our confirmation of it. */
+type Admitted = [] | [kept: ProofFact] | [kept: ProofFact, confirmation: ProofFact]
 
 /** The nonces of every link in `liftRef` joining members `a` and `b`, sorted — their shared tallies on this route. */
 function linksJoining(liftRef: LiftRef, a: string, b: string): string[] {

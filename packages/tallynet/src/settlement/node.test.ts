@@ -11,6 +11,7 @@ import { RECOVERY_GIVEUP_MS } from '../consensus/participant.js'
 import { DEFAULT_CONSENSUS_METHOD, type Address, type Plan, type UniQuery } from '../discovery/types.js'
 import { chitProofAuthentic, proofFactPreimage, type LiftRef, type ProofFact } from '../ruleset/chit-proof.js'
 import type { KeyClass, SignedFact } from '../ruleset/facts.js'
+import { confirmationOf } from '../ruleset/confirmation.js'
 import { localLiftL0RuleSet, localLiftL0SeekFirstRuleSet } from '../ruleset/catalog.js'
 import { cidOf } from '../ruleset/encode.js'
 import { canonicalize } from '../ruleset/canonicalize.js'
@@ -21,9 +22,9 @@ import type { ParamValue, RuleSet } from '../ruleset/model.js'
 import type { Driver } from './driver.js'
 import { MapDriverRegistry } from './registry.js'
 import { MemorySettlementStore, mergeProofFacts, type SettlementStore } from './store.js'
-import { SettlementNode, type FactSigner, type FetchFactsFunc } from './node.js'
+import { SettlementNode, type FactSigner, type FetchFactsFunc, type PersonKeyCheck } from './node.js'
 import { payeeDecidesDriver } from './drivers/payee-decides.js'
-import { verifier, keyring, makeSigner, type Ring, type MemberSpec, type LinkSpec, liftRefFor, signFact, liveCodes, pdCid, ladderCid } from './test-harness.js'
+import { verifier, keyring, type Ring, type MemberSpec, type LinkSpec, liftRefFor, signFact, liveCodes, pdCid, ladderCid, ringPersonKeys } from './test-harness.js'
 
 /**
  * The settlement node's structural half, end to end over REAL ed25519 signatures: ingest verifies,
@@ -96,6 +97,8 @@ interface NodeOpts {
 	nodeId?: string
 	/** The node's store; defaults to a fresh `MemorySettlementStore`. */
 	store?: SettlementStore
+	/** The person-key port; absent, a link partner's high fact is refused as unchecked. */
+	personKeys?: PersonKeyCheck
 }
 
 function makeNode(selfKey: string, opts: NodeOpts = {}): TestNode {
@@ -124,6 +127,7 @@ function makeNode(selfKey: string, opts: NodeOpts = {}): TestNode {
 		resolver: opts.resolver ?? catalogResolver(),
 		...(opts.nodeParams ? { nodeParams: opts.nodeParams } : {}),
 		...(opts.resource ? { resource: opts.resource } : {}),
+		...(opts.personKeys ? { personKeys: opts.personKeys } : {}),
 		trace: (event) => {
 			traces.push(event)
 		},
@@ -135,8 +139,6 @@ const pushes = (traces: TraceEvent[]) =>
 	traces.filter((t): t is Extract<TraceEvent, { type: 'facts-pushed' }> => t.type === 'facts-pushed')
 const rejections = (traces: TraceEvent[]) =>
 	traces.filter((t): t is Extract<TraceEvent, { type: 'fact-rejected' }> => t.type === 'fact-rejected')
-const conflicts = (traces: TraceEvent[]) =>
-	traces.filter((t): t is Extract<TraceEvent, { type: 'high-key-conflict' }> => t.type === 'high-key-conflict')
 
 /* ── the shared 2-party linear lift: A ──n0──▶ B (payee = B, the sole voter) ───────────── */
 
@@ -174,52 +176,6 @@ describe('SettlementNode — convergence (no order-dependent state)', () => {
 		}
 	})
 
-	it('equivocating high-key pledges converge: store-then-read makes arrival order irrelevant', async () => {
-		// The reproduction from ticket `tallynet-high-key-pledge-convergence`: B equivocates (pledges two
-		// different high keys) and also signs a high fact. Under the old resolve-at-ingest rule, whether
-		// the high fact was ADMITTED depended on which of the two pledges had arrived first — so two honest
-		// nodes fed the same facts in different orders could disagree forever, and the union merge froze the
-		// disagreement in. Now every self-authentic fact is stored unconditionally and "does it count" is a
-		// pure read over the whole set (resolvedHighKey), so arrival order can no longer matter.
-		const pledge1 = await signFact(ring2, liftRef2, 'B', { kind: 'high-key', key: 'routine', highKey: ring2.high('B') })
-		const pledge2 = await signFact(ring2, liftRef2, 'B', { kind: 'high-key', key: 'routine', highKey: bytesToBase64url(makeSigner().publicKey) })
-		const H = await signFact(ring2, liftRef2, 'B', { kind: 'release', key: 'high', tally: 'n0' })
-
-		// One read-out string per node: the counted facts, the lift outcome, and n0's effect. Asserts no
-		// high fact counts (B's pledges never resolve), then returns the serialised read for comparison.
-		const read = async (node: SettlementNode<unknown, unknown>): Promise<string> => {
-			const ctx = (await node.liftContext('tx-1'))!
-			expect(ctx.facts.some((f) => f.key === 'high')).toBe(false)
-			return JSON.stringify({ facts: ctx.facts, outcome: liftOutcome(ctx), n0: tallyValue(ctx, 'n0').effect })
-		}
-
-		// Two disconnected nodes, the three facts delivered as singletons in DIFFERENT orders.
-		const y = makeNode(keyA)
-		const z = makeNode(keyA)
-		await y.node.ingest({ liftRef: liftRef2, facts: [pledge1] })
-		await y.node.ingest({ liftRef: liftRef2, facts: [H] })
-		await y.node.ingest({ liftRef: liftRef2, facts: [pledge2] })
-		await z.node.ingest({ liftRef: liftRef2, facts: [pledge1] })
-		await z.node.ingest({ liftRef: liftRef2, facts: [pledge2] })
-		await z.node.ingest({ liftRef: liftRef2, facts: [H] })
-
-		expect(await factsJson(y.store, 'tx-1')).toBe(await factsJson(z.store, 'tx-1'))
-		expect(await y.store.getFacts('tx-1')).toHaveLength(3)
-		expect(await read(y.node)).toBe(await read(z.node))
-
-		// Cross-delivery leg: ingest each node's whole store into the other. Idempotent merge — still
-		// byte-identical, still exactly the three stored facts.
-		await y.node.ingest({ liftRef: liftRef2, facts: await z.store.getFacts('tx-1') })
-		await z.node.ingest({ liftRef: liftRef2, facts: await y.store.getFacts('tx-1') })
-		expect(await factsJson(y.store, 'tx-1')).toBe(await factsJson(z.store, 'tx-1'))
-		expect(await y.store.getFacts('tx-1')).toHaveLength(3)
-
-		// A fresh third node fed Y's whole set in ONE delivery agrees byte-for-byte and read-for-read.
-		const w = makeNode(keyA)
-		await w.node.ingest({ liftRef: liftRef2, facts: await y.store.getFacts('tx-1') })
-		expect(await factsJson(w.store, 'tx-1')).toBe(await factsJson(y.store, 'tx-1'))
-		expect(await read(w.node)).toBe(await read(y.node))
-	})
 })
 
 describe('SettlementNode — wired propagation and echo suppression', () => {
@@ -287,74 +243,50 @@ describe('SettlementNode — ingest verification gates', () => {
 		expect(rejected[0].signer).toBe(keyB)
 	})
 
-	it('a self-authentic high fact is stored unconditionally and counts once its pledge resolves — no re-delivery', async () => {
+	it('a link partner’s high fact stores with our confirmation of it and counts; a re-delivery signs nothing new', async () => {
 		const releaseHigh = await signFact(ring2, liftRef2, 'B', { kind: 'release', key: 'high', tally: 'n0' })
-		const pledgeB = await signFact(ring2, liftRef2, 'B', { kind: 'high-key', key: 'routine', highKey: ring2.high('B') })
-
-		// No pledge anywhere yet: the high fact is self-authentic (sig verifies against its own claimed
-		// key), so it is STORED immediately — never dropped, as the old resolve-at-ingest rule did. It
-		// simply does NOT count at read time until the signer's pledges resolve, so liftContext excludes
-		// it. Once the pledge lands it counts, with NO re-delivery of the high fact — an improvement over
-		// the old drops-then-readmits flow, which needed the fact re-delivered after the pledge arrived.
-		const n = makeNode(keyA)
+		const n = makeNode(keyA, { signer: ringSigner(ring2, 'A'), personKeys: ringPersonKeys(ring2, new Set([keyA])) })
 		await n.node.ingest({ liftRef: liftRef2, facts: [releaseHigh] })
-		expect(await n.store.getFacts('tx-1')).toHaveLength(1)
+		await n.node.ingest({ liftRef: liftRef2, facts: [releaseHigh] })
+		const stored = (await n.store.getFacts('tx-1')).map((pf) => pf.fact)
+		expect(stored).toHaveLength(2)
+		expect(stored).toContainEqual(releaseHigh.fact)
+		expect(stored).toContainEqual(confirmationOf(keyA, 'n0', releaseHigh.fact))
+		expect(n.traces.filter((t) => t.type === 'fact-signed')).toHaveLength(1)
 		expect(rejections(n.traces)).toHaveLength(0)
-		expect((await n.node.liftContext('tx-1'))!.facts.some((f) => f.key === 'high')).toBe(false)
-		await n.node.ingest({ liftRef: liftRef2, facts: [pledgeB] })
-		expect((await n.node.liftContext('tx-1'))!.facts.some((f) => f.key === 'high')).toBe(true)
+		expect((await n.node.liftContext('tx-1'))!.facts).toContainEqual(releaseHigh.fact)
+	})
 
-		// Pledge and high fact in ONE delivery, the high fact listed FIRST: both store with zero
-		// rejections (the single-pass self-authentication is order-independent within a delivery).
-		const fresh = makeNode(keyA)
-		await fresh.node.ingest({ liftRef: liftRef2, facts: [releaseHigh, pledgeB] })
-		expect(await fresh.store.getFacts('tx-1')).toHaveLength(2)
-		expect(rejections(fresh.traces)).toHaveLength(0)
+	it('our own member’s high fact is kept, but never counts by itself', async () => {
+		const releaseHigh = await signFact(ring2, liftRef2, 'B', { kind: 'release', key: 'high', tally: 'n0' })
+		const n = makeNode(keyB)
+		await n.node.ingest({ liftRef: liftRef2, facts: [releaseHigh] })
+		expect(await n.store.getFacts('tx-1')).toEqual([releaseHigh])
+		expect((await n.node.liftContext('tx-1'))!.facts.some((f) => f.key === 'high')).toBe(false)
+	})
+
+	const refusing: PersonKeyCheck = { isPersonKey: () => Promise.resolve(false) }
+	const throwing: PersonKeyCheck = { isPersonKey: () => Promise.reject(new Error('keyring offline')) }
+	it.each<[string, NodeOpts, string]>([
+		['the person-key port refuses its key', { personKeys: refusing }, 'person-key-refused'],
+		['no person-key port is wired', {}, 'person-key-unchecked'],
+		['the person-key port throws', { personKeys: throwing }, 'person-key-unchecked'],
+		['we are no link partner of its signer', { selfIn: () => Promise.resolve(undefined) }, 'high-not-partner'],
+	])('a high fact is rejected, nothing stored, when %s', async (_case, opts, reason) => {
+		const releaseHigh = await signFact(ring2, liftRef2, 'B', { kind: 'release', key: 'high', tally: 'n0' })
+		const n = makeNode(keyA, { signer: ringSigner(ring2, 'A'), ...opts })
+		await n.node.ingest({ liftRef: liftRef2, facts: [releaseHigh] })
+		expect(await n.store.getFacts('tx-1')).toEqual([])
+		expect(rejections(n.traces).map((r) => r.reason)).toEqual([`${reason}:${keyB}`])
 	})
 
 	it('a high fact without a claimed signerKey is dropped as unverifiable (high-key-unclaimed)', async () => {
-		const pledgeB = await signFact(ring2, liftRef2, 'B', { kind: 'high-key', key: 'routine', highKey: ring2.high('B') })
 		const { signerKey: _sk, ...bare } = await signFact(ring2, liftRef2, 'B', { kind: 'release', key: 'high', tally: 'n0' })
-		const n = makeNode(keyA)
-		await n.node.ingest({ liftRef: liftRef2, facts: [pledgeB, bare] })
-		// A high fact is authenticated against its OWN claimed key; a bare one (no signerKey) is
-		// unverifiable without resolving the signer's pledges — exactly the arrival-order dependence the
-		// store-then-read split removes — so it is dropped. Only the authentic routine pledge stores.
-		expect((await n.store.getFacts('tx-1')).map((pf) => pf.fact.kind)).toEqual(['high-key'])
+		const n = makeNode(keyA, { personKeys: ringPersonKeys(ring2, new Set([keyA])) })
+		await n.node.ingest({ liftRef: liftRef2, facts: [bare] })
+		// A high fact is authenticated against its OWN claimed key: without one there is nothing to check.
+		expect(await n.store.getFacts('tx-1')).toEqual([])
 		expect(rejections(n.traces).map((r) => r.reason)).toEqual([`high-key-unclaimed:${keyB}`])
-	})
-
-	it('a pledge naming the wrong key stores both, zero rejections, but the high fact never counts', async () => {
-		const strayKey = bytesToBase64url(makeSigner().publicKey)
-		const wrongPledge = await signFact(ring2, liftRef2, 'B', { kind: 'high-key', key: 'routine', highKey: strayKey })
-		const releaseHigh = await signFact(ring2, liftRef2, 'B', { kind: 'release', key: 'high', tally: 'n0' })
-		const n = makeNode(keyA)
-		await n.node.ingest({ liftRef: liftRef2, facts: [wrongPledge, releaseHigh] })
-		// The pledge is an authentic routine fact; the high fact is self-authentic against its OWN claimed
-		// key (ring2.high('B')). BOTH store, zero rejections. But B's pledges resolve to the stray key,
-		// which is not the fact's claimed signerKey, so the high fact is excluded at read time.
-		expect((await n.store.getFacts('tx-1')).map((pf) => pf.fact.kind).sort()).toEqual(['high-key', 'release'])
-		expect(rejections(n.traces)).toHaveLength(0)
-		expect((await n.node.liftContext('tx-1'))!.facts.some((f) => f.key === 'high')).toBe(false)
-	})
-
-	it('conflicting pledges: all three store, the high fact never counts, the conflict is traced once', async () => {
-		const realPledge = await signFact(ring2, liftRef2, 'B', { kind: 'high-key', key: 'routine', highKey: ring2.high('B') })
-		const strayPledge = await signFact(ring2, liftRef2, 'B', { kind: 'high-key', key: 'routine', highKey: bytesToBase64url(makeSigner().publicKey) })
-		const releaseHigh = await signFact(ring2, liftRef2, 'B', { kind: 'release', key: 'high', tally: 'n0' })
-		const n = makeNode(keyA)
-		await n.node.ingest({ liftRef: liftRef2, facts: [realPledge, strayPledge, releaseHigh] })
-		// `highKey` is part of fact identity, so both pledges survive the merge (the equivocation is
-		// durable evidence) and the self-authentic high fact stores too — nothing is ever dropped. B's
-		// pledges resolve to NOTHING (never a silent pick), so its high fact is excluded at read time
-		// while both pledges still read. The equivocation surfaces as one observational conflict trace.
-		expect((await n.store.getFacts('tx-1')).map((pf) => pf.fact.kind).sort()).toEqual(['high-key', 'high-key', 'release'])
-		expect(rejections(n.traces)).toHaveLength(0)
-		const ctx = (await n.node.liftContext('tx-1'))!
-		expect(ctx.facts.some((f) => f.key === 'high')).toBe(false)
-		expect(ctx.facts.filter((f) => f.kind === 'high-key')).toHaveLength(2)
-		expect(conflicts(n.traces)).toHaveLength(1)
-		expect(conflicts(n.traces)[0].signer).toBe(keyB)
 	})
 
 	it('a routine-signed fact under a high licence is authentic (stored) yet never authorised — the two gates stay independent', async () => {
@@ -1223,15 +1155,6 @@ describe('SettlementNode — start(...) refusals leave nothing stored', () => {
 		expect(await a.store.listLifts()).toHaveLength(0)
 	})
 
-	it('a high rule set with no custodied high key: throws before any store write', async () => {
-		const clock = new VirtualClock()
-		// { abandonNeed: 2 } is route-legal for 2 participants (2×2 > 2, 2 ≤ 2), so the value gate
-		// passes and the refusal is the missing high key: the plain ringSigner has no highPublicKey hook.
-		const a = makeNode(keyA, { driver: { cid: ladderCid, driver: trivialDriver }, signer: ringSigner(ring2, 'A'), clock })
-		await expect(a.node.start(startInputs(clock, { ruleSet: ladderCid, ruleSetValues: { abandonNeed: 2 } }))).rejects.toThrow(/no high key/)
-		expect(await a.store.listLifts()).toHaveLength(0)
-	})
-
 	it('the resource gate refuses the originator promise (shouldPromise false): throws, nothing held, nothing stored', async () => {
 		const clock = new VirtualClock()
 		let held = 0
@@ -1316,32 +1239,6 @@ describe('SettlementNode — start(...) seeds exactly one originator promise (no
 		const facts = await a.store.getFacts(tx)
 		expect(facts.filter((pf) => pf.fact.kind === 'promise' && pf.fact.signer === keyA)).toHaveLength(1)
 		expect(facts.filter((pf) => pf.fact.kind === 'vote.commit' && pf.fact.signer === keyA)).toHaveLength(1)
-	})
-
-	it('under a high rule set, start seeds exactly the promise + the routine-signed high-key pledge naming the custodied key', async () => {
-		const clock = new VirtualClock()
-		const plan: Plan<unknown, unknown> = {
-			members: [
-				{ types: ['P'], address: { key: keyA } },
-				{ types: ['P', 'V'], address: { key: keyB } },
-			],
-			path: [{ nonce: 'n0', intents: {} }],
-		}
-		const query: UniQuery<unknown> = {
-			target: { address: { key: keyB } },
-			sessionCode: generate(600_000, { now: clock.now() }),
-			intents: {}, maxDepth: 2, method: DEFAULT_CONSENSUS_METHOD, ruleSet: ladderCid, ruleSetValues: { abandonNeed: 2 }, ttlMs: 600_000,
-		}
-		const someKey = bytesToBase64url(makeSigner().publicKey)
-		const a = makeNode(keyA, {
-			driver: { cid: ladderCid, driver: trivialDriver },
-			signer: { ...ringSigner(ring2, 'A'), highPublicKey: () => Promise.resolve(someKey) },
-			clock,
-		})
-		const liftRef = await a.node.start({ plan, query })
-		const facts = await a.store.getFacts(liftRef.transactionCode)
-		expect(facts.map((pf) => pf.fact.kind).sort()).toEqual(['high-key', 'promise'])
-		expect(facts.find((pf) => pf.fact.kind === 'high-key')!.fact).toEqual({ kind: 'high-key', signer: keyA, key: 'routine', highKey: someKey })
 	})
 })
 
