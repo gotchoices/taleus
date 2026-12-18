@@ -775,6 +775,17 @@ needs no special case — render the empty list, show the phase. The escalation 
 case: every participant is offered `convene` and reads `human-step` from the moment every promise is in
 until the seal completes or a majority abandons (§ 2).
 
+That early flag on a healthy ladder lift is by design. The ladder has no clock, so neither the read-out
+nor the node can tell a slow payee from a stalled one; offering the escape the moment it is legal is the
+only clock-free answer, and `convene` is a roll call (attention, not a verdict), so offering it early costs
+nothing. The quieting is the app's, because the app has a clock: an inbox that should stay silent on a
+lift that settles promptly holds a `'needs-attention'` event for its own delay and drops it if
+`'cleared'` or `'settled'` follows within it, raising it only once the delay passes with the reading
+unchanged. Neither declined alternative is coming: a stall deadline on `convene` would give the ladder a
+clock (a new rule-set CID, the formal findings re-measured), and leaving optional rungs out of
+`needsAttention` while machines can still finish would hide `convene` exactly when a silent payee needs
+it, since a payee that never votes still reads, in the model, as a machine that could.
+
 **Attention — the inbox signal.** `attentionState(ctx, member) → AttentionState` is the idempotent
 reading: `needsAttention` is true when a human step waits on THIS member or an alarm touches the lift;
 `reasons` is the subset of `'human-step' | 'alarm' | 'stalled'` that holds, where `'stalled'` (outcome

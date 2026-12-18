@@ -802,6 +802,9 @@ export const escalationLadderRuleSet: RuleSet = {
 			human: true,
 			requires: all('promise', 'participant'),
 			// Signer-only: the seal has not completed (absence is legal in expects).
+			// NOTE: accepted tradeoff — convene is offered (and every participant flagged `human-step`) on a
+			//   healthy lift from the last promise to the last seal; a stall deadline here was declined to
+			//   keep the ladder clock-free (apps debounce, integration.md § 6); revisit if the ladder gains a clock.
 			expects: app('not', app('all', sym('seal'), sym('participant'))),
 		},
 		abandon: {

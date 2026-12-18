@@ -388,6 +388,9 @@ export function attentionState(ctx: LiftContext, member: string): AttentionState
 	//   outcome independently. An inbox that reads both per lift doubles that work; if a member's
 	//   lift count ever makes it show up as slow, derive both from one shared frontier pass.
 	const outcome = liftOutcome(ctx)
+	// NOTE: accepted tradeoff — every `human: true` step counts, optional rungs too (the ladder's convene on
+	//   a healthy lift); discounting them while `canFinish` holds was declined because a silent payee keeps
+	//   `canFinish` true and would hide convene when it is needed. Apps debounce (integration.md § 6).
 	const humanStep = affordances(ctx, member).some((a) => a.human)
 	const alarmed = alarms(ctx).length > 0
 	const reasons: AttentionReason[] = []
