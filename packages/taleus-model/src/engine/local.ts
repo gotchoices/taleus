@@ -42,11 +42,18 @@ export function localAreas(session: Session): LocalAreas {
 		contributes: ['durability', 'availability'],
 	})
 
-	/** The units this party holds: whatever its tallies are in. */
+	/**
+	 * The units this party holds: whatever its tallies are in, a tally not readable just now
+	 * counted in its unit as last read (as the tally list shows it).
+	 */
 	async function unitsHeld(): Promise<HeldUnit[]> {
+		const units = [
+			...(await session.views()).map(({ view }) => session.unitOf(view)),
+			...Object.values(session.local.lastSummaries).map(summary => summary.unit),
+		]
 		const seen = new Map<string, HeldUnit>()
-		for (const { view } of await session.views()) {
-			const unit = session.unitOf(view)
+		for (const unit of units) {
+			if (seen.has(unit.denom)) continue
 			seen.set(unit.denom, { ...unit, priced: local.prices.some(p => p.give.denom === unit.denom || p.receive.denom === unit.denom) })
 		}
 		return [...seen.values()]

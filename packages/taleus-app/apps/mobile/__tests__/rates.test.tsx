@@ -75,3 +75,20 @@ test('what has converted says which way, and when', async () => {
 	await waitFor(() => expect(view.getByText('What has converted')).toBeTruthy())
 	expect(view.queryByText('Nothing has converted yet.')).toBeNull()
 })
+
+test('giving up the unit that was wanted moves what is wanted to another, so the price can be signed', async () => {
+	const started = new Date().toISOString()
+	const view = await renderScreen(<ExchangeRates />)
+	await waitFor(() => expect(view.getByText('Set a price')).toBeTruthy())
+	await act(async () => fireEvent.press(view.getByText('Set a price')))
+	// Dave-hours for dollars, then dollars chosen to give up instead.
+	const dollars = () => view.getAllByText('US Dollar')
+	await act(async () => fireEvent.press(dollars()[dollars().length - 1]))
+	await act(async () => fireEvent.press(dollars()[0]))
+	await act(async () => fireEvent.changeText(view.getByLabelText('For'), '3'))
+	await act(async () => fireEvent.press(view.getByText('Sign it')))
+	const page = await readRates()
+	const set = page.ok ? page.value.prices.find(p => p.setAt >= started) : undefined
+	expect(set?.give.denom).toBe(USD.denom)
+	expect(set?.receive.denom).not.toBe(USD.denom)
+})

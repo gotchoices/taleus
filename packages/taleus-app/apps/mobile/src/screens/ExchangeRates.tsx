@@ -212,12 +212,18 @@ function Editor({
 	const set = (patch: Partial<Draft>) => onChange({ ...draft, ...patch })
 	const unitOptions = units.map(unit => ({ value: unit.denom, label: unitLabel(unit.denom, unit.label) }))
 	const pick = (denom: string) => units.find(unit => unit.denom === denom) ?? draft.give
+	// Giving up the unit that was wanted moves what is wanted to another: a price names two units.
+	const chooseGive = (denom: string) => {
+		const give = pick(denom)
+		const receive = denom === draft.receive.denom ? (units.find(unit => unit.denom !== denom) ?? draft.receive) : draft.receive
+		set({ give, giveUnits: give.divisor, receive, ...(receive === draft.receive ? {} : { receiveUnits: 0 }) })
+	}
 	const ready = draft.give.denom !== draft.receive.denom && !!draft.giveUnits && !!draft.receiveUnits
 
 	return (
 		<Card title={t('screens.rates.editing')} icon="pricetag-outline" help={{ concept: 'rates-directions' }}>
 			<Text style={styles.heading}>{t('screens.rates.give-question')}</Text>
-			<Options options={unitOptions} chosen={[draft.give.denom]} onChoose={denom => set({ give: pick(denom), giveUnits: pick(denom).divisor })} />
+			<Options options={unitOptions} chosen={[draft.give.denom]} onChoose={chooseGive} />
 			<Text style={styles.heading}>{t('screens.rates.receive-question')}</Text>
 			<Options options={unitOptions.filter(option => option.value !== draft.give.denom)} chosen={[draft.receive.denom]} onChoose={denom => set({ receive: pick(denom), receiveUnits: 0 })} />
 

@@ -14,6 +14,7 @@
  * Installed only in a development build.
  */
 import type { TaleusModel } from 'taleus-model'
+import type { PriceDraft } from 'taleus-model/rates'
 import { getGeneration } from './generation'
 import { describeThrown } from 'taleus-model'
 import { takeStatements } from './statement-log'
@@ -126,6 +127,17 @@ function methods(model: TaleusModel, diagnostics: () => unknown, query: StrandQu
 		},
 		async requests(tallyId: string) {
 			return value(await model.requests.listRequests(tallyId))
+		},
+		/** The party's prices, each with whether its owner signature holds. */
+		async rates() {
+			return value(await model.rates.readRates())
+		},
+		/** Set the price for giving up `give` for `receive` (signed by an owner key where this device holds one). */
+		async setPrice(draft: PriceDraft) {
+			return value(await model.rates.setPrice(draft))
+		},
+		async clearPrice(give: string, receive: string) {
+			return value(await model.rates.clearPrice(give, receive))
 		},
 		/** Record value given on a tally. */
 		async pay(tallyId: string, units: number, memo: string) {

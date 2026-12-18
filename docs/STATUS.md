@@ -793,9 +793,14 @@ Found during the 2026-11-29 regeneration and phone tests, roughly in order.
   existing extension stores refuse to open). "My prices" replaces the exchange-rates screen. Open:
   - the overall estimate in the engine (story 40) is not wired; `taleus-model` `estimate` implements
     the rule (the average where both directions are priced; expired prices count);
-  - not yet tried on a phone: the S7 holds only dollar tallies, so it has nothing to price, and phone
-    signing (the keychain owner key) is untested; the CLI node's signing is tested
-    (`taleus-sereus` `portfolio.test.ts`);
+  - tried on the S7 (2026-12-18): a dollars-for-CHIP price set through the dev bridge and a
+    CHIP-for-dollars one on the screen, both signed by the phone's owner key, verified, and still
+    signed after a restart. Found and fixed there: a tally not readable just now no longer drops its
+    unit from what the party holds (the S7's needs-partner tallies left it nothing to price), and
+    choosing to give up the unit that was wanted moves what is wanted to another (it left a price
+    naming one unit twice, which could not be signed). The phone runs `taleus-sereus` from `dist`:
+    rebuild it after changing it, or the phone runs the old code (here, a portfolio with no `sign`,
+    so every price was kept unsigned);
   - TallyNet: wire the lift agent's `TermSource.quote` to `quotesFrom` over verified prices.
 - [x] **The portfolio is a Sereus extension** (2026-12-16; `docs/architecture.md` § Portfolio). The
   party's records (name and disclosures, the settings that follow the person, rates, trusted

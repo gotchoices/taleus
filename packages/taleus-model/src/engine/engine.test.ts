@@ -422,6 +422,8 @@ describe('a session kept across restarts', () => {
 		expect(needs.ok ? undefined : needs.error).toMatchObject({ kind: 'tally-needs-partner', retryable: false })
 		expect(must(await waiting.model.tallies.listTallies())).toEqual([expect.objectContaining({ id: listed.id, unreadable: 'needs-partner' })])
 		expect((await waiting.model.tallies.forgetTally(listed.id)).ok).toBe(false)
+		// Still held in its unit, so a price can name it.
+		expect(must(await waiting.model.rates.readRates()).held).toEqual([expect.objectContaining({ denom: USD.denom })])
 		await waiting.stop()
 
 		const broken = await restart({ kind: 'failed', reason: 'launch refused' })
