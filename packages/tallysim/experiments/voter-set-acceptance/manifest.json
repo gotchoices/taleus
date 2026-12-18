@@ -1,0 +1,6 @@
+{
+	"cli": "voter-set",
+	"specs": ["uniform-100", "uniform-1000", "uniform-10000", "scalefree-100", "scalefree-1000", "scalefree-10000", "profiled"],
+	"combined": "voter-set-acceptance.jsonl",
+	"byteStable": true
+}

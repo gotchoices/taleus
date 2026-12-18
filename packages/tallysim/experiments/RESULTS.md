@@ -11,6 +11,28 @@ regenerated. Each entry: date, commit, experiment and spec, scale, headline numb
 
 The detailed reading of each experiment stays in its README § Finding and tallysim `docs/design.md`.
 
+## 2026-12-18 — voter-set acceptance (ticket `13.95.3-voter-set-experiment`)
+
+- Commit: `<pending>` (in-band; output pinned in `voter-set-acceptance/out/*.{jsonl,csv}` + the combined
+  `voter-set-acceptance/voter-set-acceptance.jsonl`). Recover a past run's files with
+  `git show <commit>:<path>`.
+- What: how often a payment route has a voter set **every party on it accepts**, swept over `rule × test ×
+  trust reading × well-known fraction` on the `uniform` / `scale-free` generators (`N ∈ {100,1000,10000}`,
+  unlimited capacity) and the capacity-aware `profiled` population (N=1000), at depth `D = 8`, 100 routes per
+  cell, seeds `[1,2,3]`.
+- Scale: 22,032 records across 102 `(cell × seed)` runs; 6,445 of 10,200 drawn payments routed (63 %), routes
+  2–9 parties long (peak at 4–6). Each `N=10000` spec runs ~2.5–3 min; full matrix, no cell-shrinking needed.
+- Headline (routed-weighted mean `shareAcceptable`, whole sweep): under **`partners`** trust `3-of-4` is
+  acceptable on 60 % of routes under the C7 test but only 4 % under split/stall, and `single-referee` on 13 %
+  (short routes only); **`partners-of-partners`** lifts `3-of-4`/C7 to 100 % and the strict tests to ~49 %;
+  under **`well-known`** trust the fixed-size rules reach ~100 % with a hub fraction of just 1–5 %, but **one
+  hub sits in every acceptable set** (top-voter share 1.00) — a notary design. `all-participants` is the one
+  rule whose well-known acceptance rises gradually (needs `f ≈ 0.5` for C7≥0.9) and the one with low
+  concentration. Network shape (profiled > scale-free > uniform) matters only at the margins.
+- Full tables (one per trust reading, by-length, composition, concentration, well-known-fraction-needed) and
+  the plain-language finding: `voter-set-acceptance/README.md` § *Finding*. What it suggests for lift-model C7
+  is in the ticket's review handoff, not decided here.
+
 ## 2026-12-06 — trading-run memory release (ticket `debt-tallysim-trading-memory-release`)
 
 - What: the trading driver now RELEASES each lift's history at its booking-complete point (the sequential-lift

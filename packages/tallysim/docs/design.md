@@ -800,6 +800,85 @@ enough degree and enough hop budget that `degree^D ≳ N`, and real (finite, par
 the bar further** — hub-heavy ("scale-free") topologies clear that bar at much lower average connectivity
 than uniform random ones.
 
+### Voter-set acceptance — can a route be given a voter set everyone accepts?
+
+`experiments/voter-set-acceptance/` is the tier's second checked-in result. A lift is decided by a group of
+**voters** named in its proposal, and every party on the payment route judges that group before it promises; a
+prudent party refuses a set it cannot trust (lift-model C7). That matters only if a route can actually be given
+a voter set everyone on it accepts — and because trust in this network is **private and pairwise** (a party
+trusts whom it opens tallies with, not a global list), the proposer cannot simply pick its own friends. This
+experiment asks, over many generated networks, **how often an acceptable voter set exists** for a route. It is a
+question about network *shape*, so it lives in the oracle tier: it never runs the protocol (it is entirely
+separate from the protocol-tier stacked-voter refusal gate), and it only measures — it does not choose a voting
+rule or a reading of trust.
+
+**The per-route decision (`src/voter-set/`, platform-neutral).** For one route (the parties from payer to
+payee), one voting rule, one acceptance test and one trust reading, the engine answers: does a set of voters
+exist that **every** party on the route accepts, and if so, which concrete set would a proposer put forward?
+
+- **Voting rule** `{ n, Q, label }` — `n` voters, `Q` of whom must agree to decide. Four rules: `single-referee`
+  (1/1), `3-of-4` (4/3), `5-of-7` (7/5), and `all-participants`, whose `n` is the route length `L` and `Q =
+  floor(2L/3) + 1` (just over two thirds), and whose voter set is **fixed to the route parties themselves**
+  (nothing to choose).
+- **Trust reading** (`voter-set/trust.ts`) — four structural readings of "whom does party `p` trust as a
+  voter?", each giving `p` its **own** set (never assumed mutual or shared, and always including `p` itself):
+  `partners` (`p` plus everyone it holds a tally with, parallel tallies deduped), `partners-of-partners` (one
+  tally further out), `well-known` (`p` plus the network's top-degree hubs, sized by a swept fraction — reusing
+  `wellKnownEntities`), and `partners+well-known` (the union).
+- **Acceptance test** (`voter-set/acceptance.ts`) — for party `p` and candidate set `V`, let `u` be how many
+  voters in `V` that `p` does **not** trust (a voter that *is* `p` counts as trusted). The route is accepted iff
+  **every** party satisfies a threshold `u ≤ t`: `c7` → `t = Q − 1` (the distrusted voters cannot form a quorum;
+  C7 as written); `split` → `t = 2Q − n − 1` (too few to split two honest parties — bound 2 of `tallynet`'s
+  voting-rules findings, since any two quorums share `2Q − n` voters); `stall` → `t = n − Q` (too few to
+  withhold a quorum). A negative `t` is unsatisfiable, so that degenerate rule/test is simply unacceptable.
+- **Existence search by signature reduction.** For the choosing rules the candidate universe is every entity (up
+  to 10,000), so enumerating "choose `n`" is intractable. Instead each entity gets an `L`-bit **signature** —
+  bit `j` set iff route party `j` trusts it — because a voter's effect on acceptance depends **only** on its
+  signature. Candidates are grouped by signature (≤ `2^L` types, each capped at `n`), and a pruned DFS over the
+  types decides whether `n` voters can be chosen so that every party is trusted by at least `n − t` of them.
+  `all-participants` needs no search (the voters are the route). Routes stay short (bounded by `D + 1`), so
+  `2^L` and the DFS stay cheap; the 32-bit mask budget and the DFS blow-up are guarded tripwires in the engine.
+- **The fixed chosen-set rule.** When a set exists the DFS returns the **first feasible** one under a fixed
+  preference order (most-route-parties-trusting signatures first, ties by smaller mask, taking as many as
+  possible of each) — deterministically the set a prudent proposer biased toward widely-trusted voters would put
+  forward, not a neutral pick. The composition and concentration metrics are read against this one set, so the
+  run is reproducible.
+
+**The sweep (`voter-set/runner.ts`, driven by `cli/voter-set.ts`).** A dedicated `runVoterSetSweep` generator
+materialises each network cell once, draws the payment routes once (reconstructing each with
+`Oracle.shortestRoute`), then evaluates the full `rule × test × trust × well-known-fraction` matrix over those
+shared routes and aggregates one `VoterSetRunMetrics` per matrix cell. Its two seed streams (network, workload)
+match the oracle runner's discipline, so the same spec replays byte-for-byte. The headline metric is
+`shareAcceptable` (routed payments with an acceptable set ÷ routed payments; no-route payments excluded, never
+`NaN`); it also records the share **by route length**, the chosen set's **composition** (on-route / outsider /
+well-known counts), and its **concentration** (top-voter share; fewest distinct voters whose routes cover half
+and nine tenths of the acceptable routes — a greedy cover, so a high value states plainly that the design leans
+on a few notary-like parties). The cross-cell **well-known fraction needed** (smallest fraction reaching
+`shareAcceptable ≥ 0.9`) spans cells and is computed in the experiment's analysis, not per run.
+
+The checked-in experiment sweeps seven specs — the `uniform` and `scale-free` generators at sizes `N ∈ {100,
+1000, 10000}` with **unlimited** capacity (the voter question is about trust and shape, not capacity, so routes
+are purely topological), plus the **profiled** population (real per-entity credit limits, capacity-aware
+routes), whose `connector` hubs are the natural well-known voters — all at one depth bound `D = 8`, over seeds
+`[1, 2, 3]`, 100 routes per cell. One spec per generator per size keeps each `regenerate.sh` step well inside
+the runner's idle window (the two `N = 10000` specs run ~2.5–3 min each); byte-stability is guarded by the same
+two-layer drift guard as route-existence.
+
+**What the data shows.** Whether a route can be given an acceptable voter set turns almost entirely on the
+**reading of trust**, secondarily on the **rule**, and only at the margins on the network. Under plain
+`partners` trust most multi-party rules fail past a short route (each rule has a hard route-length cliff, because
+no outsider is a partner of every party and the middle parties don't trust enough of each other), and the C7
+test is far more forgiving than the stricter split/stall tests. Letting parties also trust **well-known hubs**
+flips the fixed-size rules to near-universal acceptance with as little as 1 % of the network recognised — but
+then **one hub sits in the chosen set of essentially every route** (maximal concentration: a hub-voter design is
+a notary design). `all-participants` is the one rule whose well-known acceptance rises gradually with the hub
+fraction and the one that stays spread across many voters, at the cost of needing much of the route online.
+Extending trust one hop (`partners-of-partners`) is the cheapest large gain without any hubs. The full tables
+(one per trust reading, plus by-length / composition / concentration / fraction-needed) and the plain-language
+finding are in [`../experiments/voter-set-acceptance/README.md`](../experiments/voter-set-acceptance/README.md)
+§ *Finding*; what this suggests for lift-model C7 is a reading for the developer, carried in the ticket's review
+handoff, not decided here.
+
 ## Node / manager boundary
 
 The protocol tiers (discovery, consensus) exist to test the **per-node code Taleus will actually run**. That
