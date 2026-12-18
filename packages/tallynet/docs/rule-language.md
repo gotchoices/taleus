@@ -463,8 +463,8 @@ is the code resolve an Open item in `lift-rules.md` and are noted as such.
     (`src/ruleset/canonicalize.ts`).
 21. **Quorum-safe counts.** In `deciders.conditions`, a `count` of either face of a conflicting pair (the
     implicit vote pair of rule 17, or a declared `conflicts` pair) appears only as a *count threshold*
-    `count(F, R) >= X` — any other spelling (`>`, a flipped `<=`, `=`) is rejected, so it cannot slip past the
-    pairing below. For every two count thresholds in **two different outcomes** on the two faces of one pair,
+    `count(F, R) >= X`, outside any `not(…)` — any other spelling (`>`, a flipped `<=`, `=`, a negated `>=`) is
+    rejected, so it cannot slip past the pairing below. For every two count thresholds in **two different outcomes** on the two faces of one pair,
     `count(F1, R1) >= X1` and `count(F2, R2) >= X2`:
     - `R1` and `R2` are the same role expression (the quorum argument needs one voter set);
     - `constraints` holds `X1 + X2 > card(R1) + T` (either operand order of each `+`), where `T` is a declared
@@ -482,7 +482,8 @@ is the code resolve an Open item in `lift-rules.md` and are noted as such.
     `src/ruleset/evaluator.ts`) — deliberately not in `src/ruleset/canonicalize.ts`, so a document that breaks
     it still encodes and keeps its CID, and a node's acceptance policy refuses it. Not checked: two faces
     counted in the **same** outcome, and counts in `ship`, `expects` or `rank` (a rank rule is first-match per
-    tally; no catalog rank rule counts both faces). ChipNet's fixture (`chipnetRuleSet`,
+    tally; no catalog rank rule counts both faces), nor `any`/`all` over a multi-member role on both faces in two
+    outcomes (it splits even with honest voters; no catalog fixture does it). ChipNet's fixture (`chipnetRuleSet`,
     `src/ruleset/examples.ts`) is deliberately **not** well formed under this rule: it counts both vote faces
     against `ceil(|voter| / 2)` with no tolerance constraint — exactly its known even-voter split.
 
@@ -654,8 +655,8 @@ for the developer.
 
 8. **`order` tie-break vs A1's exclusivity constraint.** The `commit-wins` / `void-wins` fixtures add
    `deciders.order` to A1's conditions, but A1's constraint `commitNeed + voidNeed > |voter| + equivocators`
-   makes the order inert within any single view while at most `equivocators` voters signed both ways (it
-   breaks ties only past that tolerance, or across views that hold different facts). The summary
+   makes the order inert while at most `equivocators` voters signed both ways — in one view or across views,
+   since counts only grow (it breaks ties only past that tolerance). The summary
    table's "a proven commit flips a provisional void" reading would instead drop that first constraint.
    **Reading** (from `src/ruleset/catalog.ts`, "report, do not decide"): keep the literal appendix form and
    record the tension rather than resolving it.

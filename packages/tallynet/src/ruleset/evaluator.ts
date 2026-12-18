@@ -123,8 +123,8 @@ interface Env {
 function rootEnv(ctx: LiftContext, bind?: Partial<Omit<Bindings, 'vars'>>): Env {
 	// Every env-based condition read (present/holds/all/any/count, licence requires, decided/state,
 	// complete, double, exists) runs over this one filtered view, so a fact signed with a key class no
-	// licence of its shape accepts never counts toward a condition — the single chokepoint that mirrors singleLicenceValid's key gate for the facts a
-	// condition *reads*. keyClassLicensed is pure in (fact, ruleSet.licences): the stored set stays
+	// licence of its shape accepts never counts toward a condition — the single chokepoint that mirrors
+	// singleLicenceValid's key gate for the facts a condition *reads*. keyClassLicensed is pure in (fact, ruleSet.licences): the stored set stays
 	// identical across nodes and two nodes with the same set compute the same outputs (convergence).
 	// Re-filtering an already-filtered fctx on a nested rootEnv is idempotent and harmless.
 	// NOTE: re-filters the fact set on every rootEnv call (tens of facts at lift scale — negligible);
@@ -636,19 +636,25 @@ function conflictFaceKinds(rs: RuleSet): readonly [string, string][] {
 
 /**
  * Every count threshold over a conflict face in `deciders`, reporting any count of a face that is
- * not spelled `>=(count(F, R), X)` — another spelling (`>`, `<=` flipped, `=`) would slip past the
- * quorum pairing below.
+ * not spelled `>=(count(F, R), X)` outside every `not(…)` — another spelling (`>`, `<=` flipped, `=`,
+ * a negated `>=`) would slip past the quorum pairing below.
  */
 function collectCountThresholds(rs: RuleSet, faceKinds: ReadonlySet<string>, report: WellFormedReport): CountThreshold[] {
 	const thresholds: CountThreshold[] = []
 	for (const [outcome, cond] of Object.entries(rs.deciders.conditions)) {
 		const spelled = new Set<string>()
+		const negated: string[] = []
+		const underNot = (path: string): boolean => negated.some((n) => path === n || path.startsWith(`${n}.`))
 		walkExpr(cond, `$.deciders.conditions.${outcome}`, (node, path) => {
+			if (node.k === 'app' && node.op === 'not') {
+				negated.push(path) // walkExpr is pre-order: the subtree below is visited next
+				return
+			}
 			if (node.k !== 'app' || node.args.length !== 2) {
 				return
 			}
 			const [lhs, rhs] = node.args
-			if (node.op === '>=' && lhs.k === 'app' && lhs.op === 'count' && lhs.args.length === 2) {
+			if (node.op === '>=' && lhs.k === 'app' && lhs.op === 'count' && lhs.args.length === 2 && !underNot(path)) {
 				const kind = staticFactKind(lhs.args[0])
 				if (kind !== null && faceKinds.has(kind)) {
 					const countPath = `${path}.args[0]`
@@ -660,7 +666,7 @@ function collectCountThresholds(rs: RuleSet, faceKinds: ReadonlySet<string>, rep
 			if (node.op === 'count' && !spelled.has(path)) {
 				const kind = staticFactKind(lhs)
 				if (kind !== null && faceKinds.has(kind)) {
-					report(path, `a count of conflict face '${kind}' in deciders must be spelled count(${kind}, role) >= need (quorum-safe counts)`)
+					report(path, `a count of conflict face '${kind}' in deciders must be spelled count(${kind}, role) >= need, outside any not (quorum-safe counts)`)
 				}
 			}
 		})
@@ -731,6 +737,10 @@ function checkThresholdPair(rs: RuleSet, t1: CountThreshold, t2: CountThreshold,
  * NOTE: deciders only. Rank rules are first-match per tally, so no rank rule counts both faces today
  * (the ladder counts only `abandon`); if one ever does across two `then`s, extend this check to rank
  * `if` conditions.
+ * NOTE: counts only. `any`/`all` over a multi-member role on both faces in two outcomes
+ * (`any(vote.commit, voter)` vs `any(vote.void, voter)`) splits even with honest voters and is not
+ * caught; no catalog fixture does it (payee-decides reads a one-member role). If one ever does, treat
+ * `any(F, R)` as `count(F, R) >= 1` and `all(F, R)` as `count(F, R) >= card(R)` in this pairing.
  */
 function checkQuorumSafety(rs: RuleSet, report: WellFormedReport): void {
 	const pairs = conflictFaceKinds(rs)

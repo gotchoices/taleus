@@ -49,6 +49,12 @@ describe('validateWellFormed', () => {
 		])
 	})
 
+	it('rejects a negated vote-count threshold (it reads as a count below the need)', () => {
+		const rs: RuleSet = JSON.parse(JSON.stringify(correctedMajorityRuleSet)) as RuleSet
+		rs.deciders.conditions.void = app('not', rs.deciders.conditions.void)
+		expect(validateWellFormed(rs).map((v) => v.path)).toEqual(['$.deciders.conditions.void.args[0].args[0]'])
+	})
+
 	it('rejects a malformed op in the ship slot (not just constraints — every walked slot is checked)', () => {
 		const rs = base()
 		rs.ship = app('+', intLit(1)) // wrong arity, in the advice slot

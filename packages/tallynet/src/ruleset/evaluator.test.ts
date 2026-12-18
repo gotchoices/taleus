@@ -420,8 +420,9 @@ function deliveryOrders(
 describe('corrected-majority: delivery-order convergence', () => {
 	const steady = { decided: [], changed: false, countDropped: false }
 
-	it('within the declared tolerance, every order decides the same single outcome and keeps it', () => {
-		// The non-monotone-count split: E and B commit, then B also voids. Needs 2/2, f = 0.
+	it('the old exclusion-count split, and one two-way voter within f = 1: every order decides one outcome and keeps it', () => {
+		// E and B commit, then B also voids (needs 2/2, f = 0): exclusion counting decided commit on a
+		// prefix and then un-decided it; a plain count never drops, and void never reaches 2.
 		const split = [fact('vote.commit', 'E'), fact('vote.commit', 'B'), fact('vote.void', 'B')]
 		expect(deliveryOrders(correctedMajorityRuleSet, split, NEEDS22)).toEqual({ ...steady, decided: ['commit'] })
 		// One two-way voter (B) against a declared f = 1: needs 3/2.
