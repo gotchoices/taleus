@@ -265,6 +265,14 @@ describe('SettlementNode — ingest verification gates', () => {
 		expect((await n.node.liftContext('tx-1'))!.facts.some((f) => f.key === 'high')).toBe(false)
 	})
 
+	it('our own member’s high fact arriving from a peer is rejected — only our own person submits one', async () => {
+		const releaseHigh = await signFact(ring2, liftRef2, 'B', { kind: 'release', key: 'high', tally: 'n0' })
+		const n = makeNode(keyB)
+		await n.node.ingest({ liftRef: liftRef2, facts: [releaseHigh] }, { key: keyA })
+		expect(await n.store.getFacts('tx-1')).toEqual([])
+		expect(rejections(n.traces).map((r) => r.reason)).toEqual([`high-own-from-peer:${keyB}`])
+	})
+
 	const refusing: PersonKeyCheck = { isPersonKey: () => Promise.resolve(false) }
 	const throwing: PersonKeyCheck = { isPersonKey: () => Promise.reject(new Error('keyring offline')) }
 	it.each<[string, NodeOpts, string]>([

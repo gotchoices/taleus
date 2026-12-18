@@ -88,8 +88,9 @@ export function escalationLadderDriver<TTerms = unknown, TPayload = unknown>(
 				return reqs
 			}
 			// Both bindings on purpose: `conflicts` pairs `seal` with bare `abandon` AND `abandon(e)`,
-			// so any abandon of ours forecloses the seal (and a seal forecloses our abandons).
-			const selfAbandoned = ctx.facts.some((f) => f.kind === 'abandon' && f.signer === self)
+			// so any abandon of ours forecloses the seal (and a seal forecloses our abandons). `ownHigh`
+			// too: our person's abandon still awaiting its partner's confirmation is already signed.
+			const selfAbandoned = [...ctx.facts, ...view.ownHigh].some((f) => f.kind === 'abandon' && f.signer === self)
 			const selfSealed = hasBare(ctx, 'seal', self)
 
 			// Seal — routine, automatic once decided committed. The no-self-double-sign guard is

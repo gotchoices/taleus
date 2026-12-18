@@ -489,6 +489,10 @@ export class SettlementNode<TTerms, TPayload> {
 	 * Verify, merge, save and the advance that follows run in the lift's lane; the push of the final
 	 * (post-advance) set runs once, after the lane is released. On a disposed node, or for a stood-down
 	 * lift, nothing is read or written: the delivery is dropped and the result is its own core with no facts.
+	 *
+	 * NOTE: the result carries raw high facts (ours and our partners'), which go only to link partners
+	 * (`shareableFor`) and are never served (`serveFacts`); every current caller discards it. A transport
+	 * that ever answers a push with it must filter it first, as `serveFacts` does.
 	 */
 	async ingest(delivery: FactDelivery, from?: Address): Promise<FactDelivery> {
 		const transactionCode = delivery.liftRef.transactionCode
@@ -540,7 +544,7 @@ export class SettlementNode<TTerms, TPayload> {
 		const resolveKey = this.keyResolver(liftRef)
 		for (const pf of delivery.facts) {
 			if (pf.fact.key === 'high') {
-				const [kept, confirmation] = await this.admitHigh(liftRef, pf, selfKey, [...prior, ...confirmations])
+				const [kept, confirmation] = await this.admitHigh(liftRef, pf, selfKey, [...prior, ...confirmations], from)
 				if (kept) verified.push(kept)
 				if (confirmation) confirmations.push(confirmation)
 				continue
@@ -582,13 +586,21 @@ export class SettlementNode<TTerms, TPayload> {
 	 * confirmation of it, or nothing (rejected, traced and logged).
 	 *
 	 * - not self-authentic → rejected (`high-key-unclaimed`, `forged:`);
-	 * - our own member's step → kept;
+	 * - our own member's step → kept when it came from our own person (`from` absent); from a peer →
+	 *   rejected (`high-own-from-peer`): no honest peer ever sends us our own raw high fact, and keeping
+	 *   one would let any peer plant steps in our name that we re-push and our driver reads;
 	 * - a link partner's step → kept with our `confirm` once the person-key port vouches for its key
 	 *   ({@link confirmHigh}); kept alone when `held` already has our confirmation of it;
 	 * - anyone else's, or any high fact at a relay-only node → rejected (`high-not-partner`): we could
 	 *   not check its key, and holding it would only invite relaying it.
 	 */
-	private async admitHigh(liftRef: LiftRef, pf: ProofFact, selfKey: string | undefined, held: readonly ProofFact[]): Promise<Admitted> {
+	private async admitHigh(
+		liftRef: LiftRef,
+		pf: ProofFact,
+		selfKey: string | undefined,
+		held: readonly ProofFact[],
+		from: Address | undefined,
+	): Promise<Admitted> {
 		const auth = await proofFactSelfAuthentic(this.verifier, liftRef, pf)
 		const { signer } = pf.fact
 		if (!auth.authentic || pf.signerKey === undefined) {
@@ -596,7 +608,11 @@ export class SettlementNode<TTerms, TPayload> {
 			return []
 		}
 		if (signer === selfKey) {
-			return [pf]
+			if (from === undefined) {
+				return [pf]
+			}
+			this.rejectFact(liftRef, `high-own-from-peer:${signer}`, signer)
+			return []
 		}
 		const nonces = selfKey === undefined ? [] : linksJoining(liftRef, selfKey, signer)
 		if (selfKey === undefined || nonces.length === 0) {
@@ -1297,8 +1313,10 @@ export class SettlementNode<TTerms, TPayload> {
 		if (!ctx) {
 			return undefined
 		}
+		const stored = await this.store.getFacts(transactionCode)
+		const ownHigh = stored.filter((pf) => pf.fact.key === 'high' && pf.fact.signer === selfKey).map((pf) => pf.fact)
 		const record = await this.recordFor(transactionCode, liftRef)
-		return { ctx, liftRef, self: selfKey, now: this.clock.now(), record }
+		return { ctx, liftRef, self: selfKey, now: this.clock.now(), record, ownHigh }
 	}
 
 	private async recordFor(transactionCode: string, liftRef: LiftRef): Promise<TrxRecord<TTerms, TPayload>> {

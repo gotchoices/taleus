@@ -71,6 +71,13 @@ export interface DriverView<TTerms, TPayload> {
 	/** The node's `clock.now()` at the moment the view was built. */
 	now: number
 	record: TrxRecord<TTerms, TPayload>
+	/**
+	 * Every person-signed (`key: 'high'`) fact our own person has signed in this lift, confirmed or not.
+	 * `ctx.facts` counts such a step only once our tally partner confirms it, so a no-self-double-sign
+	 * guard must read these too: signing a fact that conflicts with a step our person already took
+	 * would make us a double-signer the moment the confirmation lands.
+	 */
+	ownHigh: readonly SignedFact[]
 }
 
 /**

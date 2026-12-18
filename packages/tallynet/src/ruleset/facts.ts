@@ -89,8 +89,15 @@ export function canonicalFactJson(f: SignedFact): string {
 	return JSON.stringify([f.kind, f.signer, f.key, f.tally ?? null, f.arc ?? null, f.slot ?? null, f.extends ?? null, confirmsJson(f), f.names ?? null])
 }
 
+/**
+ * The confirmed statement's canonical JSON over exactly the fields `confirmsRoot` signs: its `names` and
+ * any nested `confirms` are unsigned, so a relay adding either must not split one signed confirmation
+ * into two identities.
+ */
 function confirmsJson(f: SignedFact): string | null {
-	return f.confirms === undefined ? null : canonicalFactJson(f.confirms)
+	if (f.confirms === undefined) return null
+	const { names: _names, confirms: _nested, ...signed } = f.confirms
+	return canonicalFactJson(signed)
 }
 
 /**

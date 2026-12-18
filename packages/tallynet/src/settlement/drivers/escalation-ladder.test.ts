@@ -458,15 +458,13 @@ describe('escalationLadderDriver — the forged bilateral half (documented worst
 })
 
 describe('escalationLadderDriver — no self-double-sign (seal vs abandon)', () => {
-	it('a self that abandoned never proposes seal, even when the lift is decided committed', async () => {
+	it('a self whose person abandoned never proposes seal, even decided committed and before any partner confirms', async () => {
 		const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: ladderCid }), ['A'], {
 			A: { driver: escalationLadderDriver() },
 		})
 		const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: ladderCid, ruleSetValues: VALUES3, ...liveCodes(net.clock) })
 		const tx = liftRef.transactionCode
 		const a = net.nodes.get('A')!
-		const conveneA = await signFact(ring3, liftRef, 'A', { kind: 'convene', key: 'high' })
-		const abandonA = await signFact(ring3, liftRef, 'A', { kind: 'abandon', key: 'high' })
 		await a.node.ingest({
 			liftRef,
 			facts: [
@@ -474,12 +472,9 @@ describe('escalationLadderDriver — no self-double-sign (seal vs abandon)', () 
 				await signFact(ring3, liftRef, 'B', { kind: 'promise', key: 'routine' }),
 				await signFact(ring3, liftRef, 'C', { kind: 'promise', key: 'routine' }),
 				await signFact(ring3, liftRef, 'C', { kind: 'vote.commit', key: 'routine' }),
-				conveneA,
-				abandonA,
-				// B's confirmations ride in the same delivery: the guard reads counted facts, so an abandon
-				// still awaiting its partner's confirmation would not hold the seal.
-				await confirmOf(ring3, liftRef, 'B', 'n0', conveneA),
-				await confirmOf(ring3, liftRef, 'B', 'n0', abandonA),
+				// No partner confirmation yet: the abandon counts nowhere, but A's person already signed it.
+				await signFact(ring3, liftRef, 'A', { kind: 'convene', key: 'high' }),
+				await signFact(ring3, liftRef, 'A', { kind: 'abandon', key: 'high' }),
 			],
 		})
 		await net.clock.runUntilIdle()
