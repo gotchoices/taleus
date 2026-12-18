@@ -1,9 +1,9 @@
 /**
  * One member host of the reference network: a `SettlementNode` with every § 3 port wired — per-lift key
- * vault behind the signer and `selfIn` (the person's high keys held apart, in a keyring only the person's
- * signer reads), ed25519 verifier, in-memory store, the in-process transport,
- * the recording hold, the driver registry and resolver, trace and log into the scenario's recorder — on
- * the scenario's one clock. Discovery and the lifts themselves are wired by the scenarios.
+ * vault behind the signer and `selfIn` (the person's own keys held apart, in a keyring only the person's
+ * signer reads), the tally partners' person-key check, ed25519 verifier, in-memory store, the in-process
+ * transport, the recording hold, the driver registry and resolver, trace and log into the scenario's
+ * recorder — on the scenario's one clock. Discovery and the lifts themselves are wired by the scenarios.
  *
  * The store, keys and hold are the device's {@link DurableState}, handed in: a restart wires a fresh host
  * over the state the crashed one left behind; a person's second device takes the first's seats over by
@@ -54,7 +54,7 @@ export type NodeTuning = Pick<
 >
 
 /**
- * What a device keeps across a crash: the settlement store, the node's per-lift keys, the person's high
+ * What a device keeps across a crash: the settlement store, the node's per-lift keys, the person's
  * keys, and the value ledger the recording hold stands for. Everything else a host holds — the node and its
  * timers — is process memory and dies with it. In one process the memory store's backing data is the
  * instance itself, so handing the same instance to a restarted host is its reopening.
@@ -69,14 +69,13 @@ export interface DurableState {
 /**
  * A device's first start: an empty store and hold, and key custody seeded from `random` (the node's
  * per-lift keys; `SeededRandom` in tests, `webRandomSource` in production) and `personRandom` (the
- * person's high keys — the person's own device, never the node's).
+ * person's `personKeyCount` person keys, default one — the person's own device, never the node's).
  */
-export function freshDurableState(random: RandomSource, personRandom: RandomSource): DurableState {
-	const keyring = new PersonKeyring(personRandom)
+export function freshDurableState(random: RandomSource, personRandom: RandomSource, personKeyCount?: number): DurableState {
 	return {
 		store: new MemorySettlementStore(),
-		vault: new LiftKeyVault(random, (memberKey) => keyring.mintFor(memberKey)),
-		keyring,
+		vault: new LiftKeyVault(random),
+		keyring: new PersonKeyring(personRandom, personKeyCount),
 		hold: new RecordingHold<ReferenceTerms, ReferencePayload>(),
 	}
 }

@@ -2,7 +2,7 @@ import { invoice, startLift, type StartedLift } from './lift-flow.js'
 import { LiftWatch } from './lift-watch.js'
 import { buildReferenceNetwork, type ReferenceNetwork } from './reference-network.js'
 import { chain, expectDispositions, expectPhasesMonotone, expectSeamsHold } from './scenario-checks.js'
-import type { TallySpec } from './tally-graph.js'
+import type { TallyTerms } from './tally-graph.js'
 
 // The reference host end to end: real payments through route discovery and settlement on one virtual
 // clock, each member reading its lift's status after every hop the way an app screen would (guide § 2, § 6).
@@ -10,7 +10,7 @@ import type { TallySpec } from './tally-graph.js'
 
 const PAYMENT = '5'
 
-async function network(nodes: string[], tallies: TallySpec[]): Promise<ReferenceNetwork> {
+async function network(nodes: string[], tallies: TallyTerms[]): Promise<ReferenceNetwork> {
 	return buildReferenceNetwork({ nodes, tallies })
 }
 

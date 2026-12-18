@@ -1,6 +1,6 @@
 /**
  * The two `FactSigner`s. The node's signer reads the node's vault only, so a `key: high` step can never be
- * machine-signed; the person's signer adds the person's keyring — the high keys the node never holds — and
+ * machine-signed; the person's signer adds the person's keyring — the person keys the node never holds — and
  * is what the § 6 action flow (enumerate, build, sign) uses when a person confirms a `human: true` step.
  */
 import { proofFactPreimage, type FactSigner, type KeyClass, type LiftRef, type Logger, type ProofFact, type SignedFact } from 'tallynet'
@@ -15,11 +15,16 @@ export function nodeFactSigner(vault: LiftKeyVault, log: Logger): FactSigner {
 	return factSigner(log, (member, keyClass, bytes) => (keyClass === 'high' ? undefined : vault.signAs(member, bytes)))
 }
 
-/** The signer a person confirms with: high facts from the person's keyring, routine ones from the vault. */
-export function personFactSigner(vault: LiftKeyVault, keyring: PersonKeyring, log: Logger): FactSigner {
-	return factSigner(log, (member, keyClass, bytes) =>
-		keyClass === 'high' ? keyring.signAs(member, bytes) : vault.signAs(member, bytes),
-	)
+/**
+ * The signer a person confirms with: routine facts from the vault, high ones with the person's `keyIndex`th
+ * person key (default the first) — and only as a member this person's node holds. Which of the person's keys
+ * is the person's choice; the partner accepts any one registered on their shared tally.
+ */
+export function personFactSigner(vault: LiftKeyVault, keyring: PersonKeyring, log: Logger, keyIndex = 0): FactSigner {
+	return factSigner(log, (member, keyClass, bytes) => {
+		if (keyClass === 'routine') return vault.signAs(member, bytes)
+		return vault.holds(member) ? keyring.signAs(bytes, keyIndex) : undefined
+	})
 }
 
 function factSigner(log: Logger, signWith: SignWith): FactSigner {

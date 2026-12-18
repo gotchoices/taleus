@@ -13,7 +13,7 @@ import { LIFT_INTENT } from './tally-graph.js'
  * invoice label (log item 4). A circular lift is the payer invoicing itself.
  */
 export function invoice(payee: ReferenceMember, label: string): Target {
-	return { address: { key: payee.vault.mint(label).routine } }
+	return { address: { key: payee.vault.mint(label) } }
 }
 
 export interface LiftRequest {

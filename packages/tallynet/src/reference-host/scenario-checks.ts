@@ -8,13 +8,13 @@ import { invoice, startLift, type StartedLift } from './lift-flow.js'
 import { LiftWatch } from './lift-watch.js'
 import type { LogEntry } from './recorder.js'
 import { buildReferenceNetwork, type ReferenceNetwork } from './reference-network.js'
-import type { TallySpec } from './tally-graph.js'
+import type { TallyTerms } from './tally-graph.js'
 
 const PHASE_ORDER: readonly (LiftPhase | 'unseen')[] = ['unseen', 'forming', 'promised', 'deciding', 'decided', 'settled']
 const CAPACITY = '100'
 
 /** Tallies along `nodes` in order, each carrying lifts from one node to the next. */
-export function chain(...nodes: string[]): TallySpec[] {
+export function chain(...nodes: string[]): TallyTerms[] {
 	return nodes.slice(0, -1).map((from, index) => {
 		const to = nodes[index + 1]
 		return { id: `tally-${from}-${to}`, from, to, units: CAPACITY }
@@ -73,7 +73,7 @@ export async function expectOutsiderGuards(net: ReferenceNetwork, liftRef: LiftR
 		expect(await member.node.liftContext('never-minted')).toBeUndefined()
 		const ctx = await member.node.liftContext(liftRef.transactionCode)
 		if (!ctx) throw new Error(`host ${member.nodeId} has no context for lift ${liftRef.transactionCode}`)
-		const outsider = liftStatus(ctx, member.vault.mint('outsider').routine)
+		const outsider = liftStatus(ctx, member.vault.mint('outsider'))
 		expect([outsider.tallies, outsider.actions, outsider.ship]).toEqual([[], [], 'n/a'])
 	}
 }

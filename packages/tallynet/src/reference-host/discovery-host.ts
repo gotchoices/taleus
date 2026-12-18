@@ -80,7 +80,7 @@ function findResultFor(
 	inLinkId: string | undefined,
 ): FindResult<ReferenceTerms, ReferencePayload> {
 	const isTarget = host.vault.holds(query.target.address.key)
-	const key = isTarget ? query.target.address.key : host.vault.mint(query.sessionCode).routine
+	const key = isTarget ? query.target.address.key : host.vault.mint(query.sessionCode)
 	return {
 		self: { member: { address: { key }, types: isTarget ? [MemberTypes.participant, MemberTypes.voter] : [MemberTypes.participant] } },
 		selfIsMatch: isTarget,

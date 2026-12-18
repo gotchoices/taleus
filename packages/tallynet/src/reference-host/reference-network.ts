@@ -14,12 +14,12 @@ import type { OriginatorOptions, ParticipantOptions } from 'tallynet'
 import { VirtualClock } from 'tallynet/testing'
 import type { DiscoveryHost } from './discovery-host.js'
 import { DiscoveryWire } from './discovery-wire.js'
-import { wireDevices, type NetworkWiring } from './device-lifecycle.js'
-import type { MemberHost, ReferencePayload, ReferenceTerms } from './member-host.js'
+import { firstDurableStates, wireDevices, type NetworkWiring } from './device-lifecycle.js'
+import type { DurableState, MemberHost, ReferencePayload, ReferenceTerms } from './member-host.js'
 import { LiftLocks, type ParkedDelivery, type Seat } from './lift-lock.js'
 import { HostRecorder } from './recorder.js'
 import type { DriverRuleSetOptions } from './rule-sets.js'
-import { TallyGraph, type TallySpec } from './tally-graph.js'
+import { registerPersonKeys, TallyGraph, type TallyTerms } from './tally-graph.js'
 import { InProcessTransport } from './transport.js'
 
 /** One of a person's devices: a settlement host over the person's vault. */
@@ -33,7 +33,13 @@ export interface ReferenceMember extends ReferenceDevice, DiscoveryHost {}
 
 export interface ReferenceNetworkOptions {
 	readonly nodes: readonly string[]
-	readonly tallies: readonly TallySpec[]
+	/** The tallies between them; at build each records both partners' person keys (`TallySpec.personKeys`). */
+	readonly tallies: readonly TallyTerms[]
+	/**
+	 * How many person keys each person holds, by name in `nodes`; default one. Every one is registered on
+	 * every tally the person holds, and the person may sign a `key: high` step with any of them.
+	 */
+	readonly personKeyCounts?: Readonly<Record<string, number>>
 	/** Seeds every host's keys and session codes; one seed replays the whole network. Default 1. */
 	readonly seed?: number
 	/** One-way latency of every hop, facts and queries alike. Default 10 ms. */
@@ -112,10 +118,16 @@ export async function buildReferenceNetwork(options: ReferenceNetworkOptions): P
 	const clock = new VirtualClock()
 	const recorder = new HostRecorder(clock)
 	const transport = new InProcessTransport(clock, { defaultLatencyMs: latencyMs })
-	const graph = new TallyGraph(options.tallies)
+	const durables = firstDurableStates(options)
+	const graph = new TallyGraph(registerPersonKeys(options.tallies, personKeysByName(options.nodes, durables)))
 	const locks = new LiftLocks(clock)
 	transport.register(locks.standIn)
 	const wire = new DiscoveryWire(clock, graph, latencyMs)
-	const wiring: NetworkWiring = { options, clock, recorder, transport, graph, wire, locks, latencyMs, keyrings: new Map() }
-	return wireDevices(wiring)
+	const wiring: NetworkWiring = { options, clock, recorder, transport, graph, wire, locks, latencyMs }
+	return wireDevices(wiring, durables)
+}
+
+/** Each person's person public keys, by name — what each of their tallies registers. */
+function personKeysByName(nodes: readonly string[], durables: readonly DurableState[]): Map<string, readonly string[]> {
+	return new Map(nodes.map((person, index) => [person, durables[index].keyring.publicKeys()]))
 }

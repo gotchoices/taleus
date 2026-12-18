@@ -9,7 +9,6 @@ import { wireDiscovery } from './discovery-host.js'
 import type { DiscoveryWire } from './discovery-wire.js'
 import { freshDurableState, moveLift, wireMemberHost, type DurableState, type StartUp } from './member-host.js'
 import type { LiftLocks, ParkedDelivery, Seat } from './lift-lock.js'
-import type { PersonKeyring } from './person-keyring.js'
 import type { HostRecorder } from './recorder.js'
 import type { ReferenceDevice, ReferenceMember, ReferenceNetwork, ReferenceNetworkOptions } from './reference-network.js'
 import { driverRuleSets } from './rule-sets.js'
@@ -33,8 +32,6 @@ export interface NetworkWiring {
 	readonly locks: LiftLocks
 	/** One-way latency of every hop. */
 	readonly latencyMs: number
-	/** Each person's keyring by person name, filled as devices are wired; read by their partners' person-key ports. */
-	readonly keyrings: Map<string, PersonKeyring>
 }
 
 /** One incarnation of one person's device. */
@@ -47,13 +44,22 @@ interface DeviceWiring {
 	readonly startUp?: StartUp
 }
 
-/** Wire each person's first device over a fresh durable state. */
-export async function wireDevices(wiring: NetworkWiring): Promise<ReferenceNetwork> {
-	const { options } = wiring
-	const members: ReferenceMember[] = []
-	for (const [index, deviceId] of options.nodes.entries()) {
+/**
+ * Each person's fresh durable state, in `nodes` order — minted before the tally graph, so each tally can
+ * register its partners' person keys at build.
+ */
+export function firstDurableStates(options: ReferenceNetworkOptions): DurableState[] {
+	return options.nodes.map((person, index) => {
 		const keys = seedStreams(options, index, 0)
-		members.push(await wireMember(wiring, { index, deviceId, incarnation: 0, durable: freshDurableState(keys(0), keys(3)) }))
+		return freshDurableState(keys(0), keys(3), options.personKeyCounts?.[person])
+	})
+}
+
+/** Wire each person's first device over its durable state (`durables`, in `nodes` order). */
+export async function wireDevices(wiring: NetworkWiring, durables: readonly DurableState[]): Promise<ReferenceNetwork> {
+	const members: ReferenceMember[] = []
+	for (const [index, deviceId] of wiring.options.nodes.entries()) {
+		members.push(await wireMember(wiring, { index, deviceId, incarnation: 0, durable: durables[index] }))
 	}
 	return new Devices(wiring, members)
 }
@@ -199,7 +205,7 @@ class Devices implements ReferenceNetwork {
 }
 
 /**
- * Four seed streams per host (keys, transaction codes, session codes, the person's high keys), so neither
+ * Four seed streams per host (keys, transaction codes, session codes, the person's keys), so neither
  * starting a lift nor running a search shifts the keys the vault mints. Each incarnation gets its own, or
  * a restarted node would re-mint the codes its predecessor minted; the first incarnation's are unshifted.
  */
@@ -228,9 +234,8 @@ async function wireMember(wiring: NetworkWiring, device: DeviceWiring): Promise<
 
 /** The settlement half of one incarnation of a person's device, registered on the facts wire. */
 async function wireDevice(wiring: NetworkWiring, device: DeviceWiring): Promise<ReferenceDevice> {
-	const { options, clock, recorder, transport, locks, graph, keyrings } = wiring
+	const { options, clock, recorder, transport, locks, graph } = wiring
 	const person = options.nodes[device.index]
-	keyrings.set(person, device.durable.keyring)
 	const host = await wireMemberHost({
 		nodeId: device.deviceId,
 		clock,
@@ -241,24 +246,20 @@ async function wireDevice(wiring: NetworkWiring, device: DeviceWiring): Promise<
 		locks,
 		startUp: device.startUp,
 		ruleSets: driverRuleSets(options.driverOptions?.[person]),
-		personKeys: partnerPersonKeys(graph, keyrings, person),
+		personKeys: tallyPersonKeys(graph, person),
 	})
 	return { ...host, person }
 }
 
 /**
- * The person-key port of `person`'s devices: the tally a link nonce names, its partner, and whether `key`
- * is one of the partner's high keys. NOTE: minimal wiring — the partner's whole keyring stands in for the
- * keys registered on that one tally, and it is read across hosts in-process; a faithful host keeps the
- * registered keys on the tally itself.
+ * The person-key port of `person`'s devices (guide § 3 `personKeys`): `key` is a person key iff the
+ * partner registered it on the tally the link nonce names. The node asks only over a tally joining it to
+ * the member, so the tally alone says whose keys to read; a nonce naming none of `person`'s tallies answers
+ * no. Reads only `person`'s own tallies, never the partner's keyring.
  */
-function partnerPersonKeys(graph: TallyGraph, keyrings: ReadonlyMap<string, PersonKeyring>, person: string): PersonKeyCheck {
+function tallyPersonKeys(graph: TallyGraph, person: string): PersonKeyCheck {
 	return {
-		isPersonKey: (liftRef, nonce, _member, key) => {
-			const tally = graph.tallyForNonce(person, liftRef, nonce)
-			const keyring = tally && keyrings.get(graph.partnerOf(tally.id, person))
-			return Promise.resolve(keyring?.publicKeys().has(key) ?? false)
-		},
+		isPersonKey: (liftRef, nonce, _member, key) => Promise.resolve(graph.partnerPersonKeys(person, liftRef, nonce).includes(key)),
 	}
 }
 

@@ -12,8 +12,8 @@ import { chain, expectDispositions, expectPhasesMonotone, expectQuietWire, expec
 
 // The reference host under the escalation ladder (catalog `escalation-ladder.md`): a payment A → B → C
 // that settles by every participant sealing, and one whose payee waits, so the `human: true` rungs are
-// all that can move it — signed by each person with their own high key through the § 6 flow, and counted
-// once the signer's tally partner on the route confirms it.
+// all that can move it — signed by each person with one of their own person keys through the § 6 flow, and
+// counted once the signer's tally partner on the route confirms it against the keys registered on their tally.
 // Three parties, not four (question 49): a healthy lift's status read-out is milliseconds at any size, but a
 // stuck one — here, from the first abandon until the majority ends the lift — pays the whole bounded
 // can-finish search on every read: ≈ 0.2 s per read at three parties, ≈ 0.8–1.4 s at four. At four the
@@ -28,8 +28,11 @@ const STEP_HOPS = 6
 /** Each test reads every member after every hop; the stuck stretch's reads make that seconds, not milliseconds. */
 const LADDER_TIMEOUT_MS = 30_000
 
-function ladderNetwork(driverOptions?: Record<string, DriverRuleSetOptions<ReferenceTerms, ReferencePayload>>): Promise<ReferenceNetwork> {
-	return buildReferenceNetwork({ nodes: ['A', 'B', 'C'], tallies: chain('A', 'B', 'C'), driverOptions })
+function ladderNetwork(
+	driverOptions?: Record<string, DriverRuleSetOptions<ReferenceTerms, ReferencePayload>>,
+	personKeyCounts?: Record<string, number>,
+): Promise<ReferenceNetwork> {
+	return buildReferenceNetwork({ nodes: ['A', 'B', 'C'], tallies: chain('A', 'B', 'C'), driverOptions, personKeyCounts })
 }
 
 function ladderLift(net: ReferenceNetwork, values: Record<string, number>): Promise<StartedLift> {
@@ -68,15 +71,20 @@ async function storedFacts(member: ReferenceMember, liftRef: LiftRef): Promise<r
 	return member.store.getFacts(liftRef.transactionCode)
 }
 
+/** The raw person-signed facts `member`'s node stores. */
+async function storedHighFacts(member: ReferenceMember, liftRef: LiftRef): Promise<ProofFact[]> {
+	return (await storedFacts(member, liftRef)).filter((proof) => proof.fact.key === 'high')
+}
+
 /**
- * The raw high-key facts `member`'s node stores, as `<node>:<kind>`, sorted — each checked to carry the
- * public half of its own signer's high key. The node traces only its own signatures, so a person's fact
- * shows up here and nowhere in the trace (question 51).
+ * The raw person-signed facts `member`'s node stores, as `<node>:<kind>`, sorted — each checked to carry
+ * one of its own signer's person keys. The node traces only its own signatures, so a person's fact shows
+ * up here and nowhere in the trace (question 51).
  */
 async function heldHighFacts(net: ReferenceNetwork, liftRef: LiftRef, member: ReferenceMember): Promise<string[]> {
 	const owners = await membersByKey(net, liftRef)
-	const held = (await storedFacts(member, liftRef)).filter((proof) => proof.fact.key === 'high')
-	for (const proof of held) expect(proof.signerKey).toBe(owners.get(proof.fact.signer)?.vault.highKeyOf(proof.fact.signer))
+	const held = await storedHighFacts(member, liftRef)
+	for (const proof of held) expect(owners.get(proof.fact.signer)?.keyring.publicKeys()).toContain(proof.signerKey)
 	return held.map((proof) => `${owners.get(proof.fact.signer)?.nodeId}:${proof.fact.kind}`).sort()
 }
 
@@ -156,9 +164,10 @@ test(
 )
 
 test(
-	'the human step: the payee waits, a person convenes, a majority abandons, every tally releases as a failure',
+	'the human step: the payee waits, a person convenes, a majority abandons (one with a second person key), every tally releases as a failure',
 	async () => {
-		const net = await ladderNetwork({ C: { escalationLadder: { payeeVote: () => 'wait' } } })
+		// B registered two person keys on each of its tallies and abandons with the second.
+		const net = await ladderNetwork({ C: { escalationLadder: { payeeVote: () => 'wait' } } }, { B: 2 })
 		const lift = await ladderLift(net, ABANDON_NEED)
 		const { liftRef } = lift
 		const code = liftRef.transactionCode
@@ -191,7 +200,8 @@ test(
 		expect(await confirmStep(payer, liftRef, bareAbandon)).toBe('signed')
 		await watch.hops(STEP_HOPS)
 		const majorityAt = net.clock.now()
-		expect(await confirmStep(middle, liftRef, bareAbandon)).toBe('signed')
+		const secondKey = personFactSigner(middle.vault, middle.keyring, net.recorder.logFor('B'), 1)
+		expect(await confirmStep(middle, liftRef, bareAbandon, secondKey)).toBe('signed')
 		await watch.hops(STEP_HOPS)
 
 		// The second abandon is the majority, but counts nowhere until a partner confirms it: A and C confirm
@@ -216,6 +226,7 @@ test(
 			['A:abandon', 'A:convene', 'B:abandon'],
 			['B:abandon'],
 		])
+		expect((await storedHighFacts(net.member('C'), liftRef)).map((proof) => proof.signerKey)).toEqual([middle.keyring.publicKeys()[1]])
 		const confirmations = ['A:B:abandon', 'B:A:abandon', 'B:A:convene', 'C:B:abandon']
 		expect(await eachMember(net, (member) => heldConfirmations(net, liftRef, member))).toEqual(net.members.map(() => confirmations))
 		// One recovery loop per node keeps polling to the give-up ceiling (`node.d.ts`), so the lift never idles.
@@ -237,9 +248,9 @@ test(
 		const self = await middle.selfIn(liftRef)
 		if (!self) throw new Error(`host B holds no member key in lift ${code}`)
 
-		// A person key for B's seat that B's person never registered on either tally.
+		// A person key B's person never registered on either tally.
 		const keyring = new PersonKeyring(new SeededRandom(99))
-		const strangerKey = keyring.mintFor(self.key)
+		const [strangerKey] = keyring.publicKeys()
 		const stranger = personFactSigner(middle.vault, keyring, net.recorder.logFor('B'))
 		expect(await confirmStep(middle, liftRef, convene, stranger)).toBe('signed')
 		await watch.hops(STEP_HOPS)
@@ -257,9 +268,7 @@ test(
 			})),
 		)
 		// B's node keeps its own member's step, as it keeps any; the partners keep nothing and confirm nothing.
-		const rawHigh = await eachMember(net, async (member) =>
-			(await storedFacts(member, liftRef)).filter((proof) => proof.fact.key === 'high').map((proof) => proof.signerKey),
-		)
+		const rawHigh = await eachMember(net, async (member) => (await storedHighFacts(member, liftRef)).map((proof) => proof.signerKey))
 		expect(rawHigh).toEqual([[], [strangerKey], []])
 		expect(await eachMember(net, (member) => heldConfirmations(net, liftRef, member))).toEqual([[], [], []])
 		for (const { nodeId } of net.members) {
