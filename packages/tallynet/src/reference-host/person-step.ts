@@ -1,7 +1,7 @@
 /**
  * The § 6 confirm flow a person's button runs — enumerate, build, sign, ingest — as the engine would copy
  * it: read this member's `liftStatus`, take the action the person picked, build the fact with
- * `toSignedFact`, sign it through the person's `FactSigner` (the high keys the node never holds), and hand
+ * `toSignedFact`, sign it through the person's `FactSigner` (the person keys the node never holds), and hand
  * it to the node's `ingest`, which merges and pushes it on.
  */
 import { liftStatus, toSignedFact, type FactSigner, type LiftAction, type LiftRef } from 'tallynet'

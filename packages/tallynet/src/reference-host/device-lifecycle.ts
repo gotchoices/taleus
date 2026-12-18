@@ -49,6 +49,8 @@ interface DeviceWiring {
  * register its partners' person keys at build.
  */
 export function firstDurableStates(options: ReferenceNetworkOptions): DurableState[] {
+	const unknown = Object.keys(options.personKeyCounts ?? {}).filter((person) => !options.nodes.includes(person))
+	if (unknown.length > 0) throw new Error(`personKeyCounts names no node: ${unknown.join(', ')}`)
 	return options.nodes.map((person, index) => {
 		const keys = seedStreams(options, index, 0)
 		return freshDurableState(keys(0), keys(3), options.personKeyCounts?.[person])
