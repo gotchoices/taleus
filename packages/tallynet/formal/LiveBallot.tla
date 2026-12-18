@@ -201,7 +201,14 @@ EventuallyVoid == <>Decided("no")
    behaviour stutters from some point at a state S; were a fair action
    enabled at S it would have to fire, so S is fair-quiescent, so S is
    decided.)  QuiescentDecided below is that right-hand side, checkable
-   as an INVARIANT under LiveReachSpec with no liveness machinery.        *)
+   as an INVARIANT under LiveReachSpec with no liveness machinery.
+
+   NOTE: this equivalence rests on the DAG premise above — every action
+   strictly GROWS a monotone component and shrinks none.  An action that
+   shrinks one (a fact retraction, a lock or ballot reset, lowering seenB)
+   would admit cycles and void QuiescentDecided <=> Terminates SILENTLY,
+   with no parse or run error.  When adding an action, re-check the premise
+   and that both forms still agree where both can run.                     *)
 
 FairNext ==
     \E w \in ActiveVoters :
