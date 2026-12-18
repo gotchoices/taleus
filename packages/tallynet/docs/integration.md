@@ -130,8 +130,7 @@ Under the three shortlisted (driver-backed) rule sets the same spine specializes
   ends it: a sealed lift offers nobody anything and its attention goes quiet, so a member reads
   `needs-attention`, then `cleared` and `settled` together; a member whose own seal is the last one in
   (on the reference host, the originator) may read no status inside the window and see only `settled`.
-  A voided lift has no seal to complete, so there `convene` stays offered until a majority abandons. A
-  lift a majority abandons moves nothing: every tally releases `cleared` and reads an agreed `none`, so
+  A lift a majority abandons moves nothing: every tally releases `cleared` and reads an agreed `none`, so
   no person is offered a step any more and the lift has ended — it reads `settled` with `ship: 'failed'`,
   `canFinish: true` and attention quiet (the `settled` event closes its inbox item). The abandon does not
   erase the deciders' reading, so `outcome` is `null` only if the payee never voted; a payee that voted
@@ -139,9 +138,24 @@ Under the three shortlisted (driver-backed) rule sets the same spine specializes
   whether value moved from `ship` and the tallies' dispositions, never from `outcome`. Its recovery loop
   still polls on to the give-up.
 
-  > NOTE: a voided lift nobody abandons reads `decided` for good with `convene` still offered — whether
-  > a void should end the ladder lift by itself is open, tracked by `tallynet-ladder-void-terminal`.
-  > Rewrite this paragraph when it lands.
+  **A cancel is finished only once a majority abandons it.** The payee's `vote.void` decides the lift
+  `void` and every node releases its tallies `cleared` (above), but a void has no seal to complete, so the
+  lift reads `decided` with `ship: 'failed'` and `canFinish: false`, still offers every participant
+  `convene`, and keeps every participant's attention on `human-step`. That is the design: nothing below the
+  complete seal is final, the cancel included. The deciders' order ranks commit above void, so a payee
+  that later also signs `vote.commit` turns the outcome to `commit` (an alarm names it a double signer);
+  honest nodes then seal, rung 1 makes the moved value agreed, and the payer pays for a payment its payee
+  cancelled — while a node that already released its hold meets a `tally-release-conflict` (§ 7). The
+  majority `abandon` is what pins the cancel: once it lands every tally reads an agreed `none` and the
+  lift reads `settled` with `outcome: 'void'`; a later `vote.commit` from the payee then raises an alarm
+  and moves nothing (though `outcome` reads `commit` again — read `ship`). So closing a cancelled ladder
+  payment takes people — one participant convenes and a majority abandons — and every participant's
+  attention flag stays on until they do.
+
+  > NOTE: accepted tradeoff — a cancelled ladder lift stays `decided`, offering `convene`, until a
+  > majority abandons. Reading it `settled` at the cancel was declined (the payee's later commit can
+  > still flip it: a payer-loss path), as was a rank rung that makes a decided void final by itself (a
+  > new rule-set CID and re-measured formal findings); revisit if the ladder rule set gains such a rung.
 - **`repairableReleaseRuleSet`** (label `repairable-release`, catalog `repairable-release.md`) — the
   timed-release design under the REPAIR ranking. Each receiver except the payee may sign `release(e)`
   for its incoming tally on a stepped deadline (`expiry + grace + step × position(e)`), voiding that
@@ -698,9 +712,10 @@ API and the `taleus-model` surface are built from.
 > `phase === 'settled'` with `outcome === 'commit'`, not from `ship`.
 
 > NOTE: `canFinish` first walks one honest machine path, so a healthy lift reads `true` in milliseconds.
-> A lift that is genuinely stuck (under the escalation ladder: from the first `abandon` until a majority
-> has abandoned, when the lift ends) pays the whole bounded search on every read — about 0.2 s at three
-> participants, 0.8–1.4 s at four. A host re-reading status per delivery on many stuck lifts will feel it.
+> A lift that is genuinely stuck (under the escalation ladder: from the first `abandon`, or from the payee's
+> cancel, until a majority has abandoned, when the lift ends) pays the whole bounded search on every read —
+> about 0.2 s at three participants, 0.8–1.4 s at four (a cancelled lift's search is smaller: 20–60 ms at
+> three). A host re-reading status per delivery on many stuck lifts will feel it.
 > From five participants the search overflows (≈ 1.2 s) and a stuck lift reads `'unknown'`, so it raises
 > no `stalled`.
 

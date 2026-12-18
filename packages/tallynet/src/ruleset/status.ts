@@ -184,6 +184,9 @@ function liftPhase(ctx: LiftContext): LiftPhase {
 	}
 	if (liftOutcome(ctx) !== null) {
 		// `null` (no declared ship) counts as satisfied: a design without a ship signal settles on decide.
+		// NOTE: accepted tradeoff — a decided void whose ship can never hold (the ladder after the payee's
+		//   cancel) stays `decided` until a majority ends it; settling at the cancel was declined, since the payee
+		//   can still flip it by voting commit (integration.md § 2); revisit if the rule set makes a void final.
 		return shipReady(ctx, ctx.payee) !== false ? 'settled' : 'decided'
 	}
 	if (ctx.facts.some((f) => f.kind === 'vote.commit' || f.kind === 'vote.void')) {

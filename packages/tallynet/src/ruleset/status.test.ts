@@ -257,6 +257,11 @@ describe('actions and toSignedFact', () => {
 		const sealed = ctx(escalationLadderRuleSet, [...committed, ...['E', 'B', 'A'].map((m) => fact('seal', m))], values)
 		expect(offered(sealed)).toEqual([[], [], []])
 		expect(attentionState(sealed, 'B')).toMatchObject({ needsAttention: false, reasons: [], settled: true })
+		// Ladder after the payee's cancel: not final (a later commit vote would flip it), so it stays
+		// `decided` and everyone is still offered convene until a majority abandons (integration.md § 2).
+		const cancelled = ctx(escalationLadderRuleSet, [...promises, fact('vote.void', 'E')], values)
+		expect(offered(cancelled)).toEqual([['convene'], ['convene'], ['convene']])
+		expect(liftStatus(cancelled, 'B')).toMatchObject({ phase: 'decided', outcome: 'void', ship: 'failed' })
 		// Ladder after a lift-wide abandon majority: every tally reads an agreed none — no human step left.
 		const abandoned = ['A', 'B'].map((m) => fact('abandon', m, { key: 'high' }))
 		const majority = ctx(escalationLadderRuleSet, [...committed, fact('convene', 'A', { key: 'high' }), ...abandoned], values)

@@ -78,6 +78,11 @@ seal** is narrow by design: only a **decided void** (with the seal stably blocke
 **reverse proof** is ever final — an undecided roll call keeps everything below provisional forever, the price
 of letting people, not a clock, judge when a lift is dead.
 
+A **payee's cancel** (its `vote.void`) alone does not block the seal stably: commit outranks void among the
+deciders, so the payee could still sign `vote.commit` and the seal would then complete. A cancelled lift waits
+on rung 2 like any other stuck one — a participant convenes, a strict majority voids — and reads `decided`, not
+`settled`, until then ([integration guide](../docs/integration.md#-2-the-lift-lifecycle) § 2).
+
 ## What was measured
 
 From [`../formal/findings/escalation-ladder.md`](../formal/findings/escalation-ladder.md) § The ladder measured
