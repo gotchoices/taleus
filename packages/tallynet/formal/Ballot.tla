@@ -481,7 +481,7 @@ SplitAttributable ==
 (* RAW pair this was REFUTED in the proposer variant (13.92 correction —   *)
 (* an honest re-lock produces the raw shape; witness in                    *)
 (* findings/ballot-voting.md § liveness).  Since 13.96 LockBreak is the    *)
-(* amended predicate, so this invariant is honest-safe by construction and *)
+(* amended predicate, this invariant is honest-safe by construction and    *)
 (* equivalent to HonestNeverFaulted below for honest voters (which is the  *)
 (* name the configs now check — it names both fault shapes).               *)
 HonestNeverBreaksLock == \A w \in HonestVoters : ~LockBreak(w)
