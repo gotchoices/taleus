@@ -103,7 +103,13 @@ Further evidence either side named:
 **Developer decisions the debate surfaced:**
 
 - Which acceptance test participants apply (C7 or split). The data say this matters more than the network.
-- Whether two-hop (partners-of-partners) trust is a sound reading of A4.
+- ~~Whether two-hop (partners-of-partners) trust is a sound reading of A4.~~ **Decided: no.** Trusting a
+  partner's partner is contrary to the design, because trust rests only on a party's own tallies. This rules
+  out FOR's strongest availability figures (`3-of-4` 49 % split and `all-participants` 77.1 % split, both
+  partners-of-partners). Two readings remain: partners-only, where fixed-size sets fail on typical routes and
+  `all-participants` reaches 12.8 % split, or a well-known/notary tier. Gate 2 is to be measured under those
+  readings only. The one partners-only figure still unknown is the profiled population (realistic limits,
+  short routes) under the **split** test: the README gives only its C7 figure (99 %).
 - Whether hub voters are acceptable as a deliberate, accountable notary tier. If they are, the honest comparison
   narrows to ballot-of-hubs against single-hub referee, which is mainly a cost argument.
 
