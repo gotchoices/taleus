@@ -56,6 +56,12 @@ the point of including it. Because the voter-set CLI does no population-file res
 `tallysim-server`, not the platform-neutral core), `specs/profiled.json` carries the population **and** the nine
 resolved profile definitions inline, so the sweep stays self-contained and byte-stable.
 
+> NOTE: that inline population + the nine profiles are a **snapshot** of `packages/tallysim/populations/default.json`
+> and `packages/tallysim/profiles/*.json` (verified byte-for-byte equal at `13.95.3` review). Nothing enforces
+> that they stay in sync — the drift guards only check that this spec reproduces *its own* output. If those
+> source files ever change, re-sync `specs/profiled.json` from them and regenerate, or this spec silently keeps
+> measuring the old population.
+
 **One spec per generator per size** (rather than one giant spec with `N` varied) keeps each `regenerate.sh` step
 bounded: the two `N = 10000` specs each run ~2.5–3 min, the rest in seconds, and progress streams between steps
 so the output never goes silent for the runner's ~10-min idle window. **No deliberate cell-shrinking was

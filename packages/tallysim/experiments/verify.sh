@@ -31,8 +31,10 @@
 #
 # SCOPE. Experiments are enumerated the same self-maintaining way as Layer 1: glob `experiments/*/manifest.json`
 # and cover those with `"byteStable": true`. That is:
-#   - COVERED: route-existence, found-vs-oracle, commit-vs-found, trading-year (pilot only — showcase is declared
-#     `outOfBand` in the manifest and is a multi-hour run, never touched here).
+#   - COVERED: every experiment with a `"byteStable": true` manifest — today route-existence, found-vs-oracle,
+#     commit-vs-found, late-commit-rate, voter-set-acceptance, and trading-year (pilot only — its showcase spec is
+#     declared `outOfBand` in the manifest and is a multi-hour run, never touched here). The list is illustrative;
+#     the glob above, not this comment, is authoritative.
 #   - NOT covered, by design (no manifest): entity-scale, real-entity-scale — their out/run.log is wall-clock
 #     TIMING, not byte-stable, so byte-diffing it would always fail. entity-cross-check — already a self-guarding
 #     regenerate (its own regenerate.sh exits non-zero on disagreement), so running *that* is already the guard;

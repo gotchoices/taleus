@@ -13,7 +13,7 @@ The detailed reading of each experiment stays in its README § Finding and tally
 
 ## 2026-12-18 — voter-set acceptance (ticket `13.95.3-voter-set-experiment`)
 
-- Commit: `<pending>` (in-band; output pinned in `voter-set-acceptance/out/*.{jsonl,csv}` + the combined
+- Commit: `3e500c80` (in-band; output pinned in `voter-set-acceptance/out/*.{jsonl,csv}` + the combined
   `voter-set-acceptance/voter-set-acceptance.jsonl`). Recover a past run's files with
   `git show <commit>:<path>`.
 - What: how often a payment route has a voter set **every party on it accepts**, swept over `rule × test ×
