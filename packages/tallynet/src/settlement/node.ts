@@ -403,8 +403,8 @@ export class SettlementNode<TTerms, TPayload> {
 	 * more, as a restarted node does.
 	 *
 	 * Idempotent. A lift not yet seen is still marked (a first delivery for it is then dropped); on a
-	 * disposed node it resolves at once. A port the node calls inside the lift's lane must not await it —
-	 * it waits for that very step.
+	 * disposed node it resolves at once. A port the node calls for the lift — inside its lane, or
+	 * `updateFacts` during the push a step owes — must not await it: it waits for that very work.
 	 */
 	async standDown(transactionCode: string): Promise<void> {
 		if (this.disposed) {

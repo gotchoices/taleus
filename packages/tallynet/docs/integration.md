@@ -297,7 +297,8 @@ The lane asks one thing of the host: **a port the node calls inside the lane —
 `signer`, `selfIn`, `verifier`, the store — must not await a node call that takes the same lift's
 lane** (`ingest`, `advance`, `abort`, `pullFacts`, `onRecoveryTick`, `resume`), nor `standDown` for
 that lift, which waits for the running step. The lane is waiting on that port, so the call would wait on
-itself for ever. The read-only calls (`serveFacts`, `liftContext`,
+itself for ever. `standDown` also waits for the push the step owes, so `updateFacts` must not await
+`standDown` for the lift it is pushing either. The read-only calls (`serveFacts`, `liftContext`,
 `releaseState`, `outcome`) take no lane. Per-tally release is locked first-writer-wins; a fact arriving
 after the lock (the late veto) can never flip the stored decision — a disagreeing fresh reading is
 traced once as `tally-release-conflict` (§ 7 says what the host does with it).
