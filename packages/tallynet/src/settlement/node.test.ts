@@ -1508,4 +1508,75 @@ describe('SettlementNode — per-lift serialization and dispose', () => {
 		expect(rec.promises).toBe(0)
 		expect(clock.pendingTimers).toBe(0)
 	})
+
+	/** A memory store whose next `saveFacts` for `tx`, once `hold()` is called, stops until `release()`. */
+	function holdNextSave(tx: string): { store: SettlementStore; hold: () => void; reached: Promise<void>; release: () => void } {
+		const store = new MemorySettlementStore()
+		const save = store.saveFacts.bind(store)
+		let armed = false
+		let reach!: () => void
+		let release!: () => void
+		const reached = new Promise<void>((resolve) => { reach = resolve })
+		const released = new Promise<void>((resolve) => { release = resolve })
+		store.saveFacts = async (code, facts) => {
+			if (armed && code === tx) {
+				armed = false
+				reach()
+				await released
+			}
+			return save(code, facts)
+		}
+		return { store, hold: () => { armed = true }, reached, release }
+	}
+
+	it('standDown(X) waits for X’s running step and the push it owes, then leaves X inert and Y untouched', async () => {
+		const clock = new VirtualClock()
+		const liftX = liftFor(clock)
+		const liftY = liftFor(clock)
+		const txX = liftX.transactionCode
+		const txY = liftY.transactionCode
+		const held = holdNextSave(txX)
+		const a = makeNode(keyA)
+		const driver = proposing(
+			(self) => [{ fact: { kind: 'promise', signer: self, key: 'routine' }, keyClass: 'routine', human: false }],
+			[{ tag: 'deadline', atMs: clock.now() + 60_000 }],
+		)
+		const b = makeNode(keyB, { store: held.store, clock, driver: { cid: pdCid, driver }, signer: ringSigner(ring2, 'B'), peers: new Map([[keyA, a.node]]) })
+		await b.node.ingest({ liftRef: liftX, facts: [] })
+		await b.node.ingest({ liftRef: liftY, facts: [] })
+		expect(clock.pendingTimers).toBe(4) // per lift: the driver deadline + the recovery timer
+
+		// X's lane step is held mid-save when standDown lands.
+		held.hold()
+		const delivering = b.node.ingest({ liftRef: liftX, facts: [await signFact(ring2, liftX, 'A', { kind: 'promise', key: 'routine' })] })
+		await held.reached
+		let stoodDown = false
+		const standingDown = b.node.standDown(txX).then(() => { stoodDown = true })
+		expect(clock.pendingTimers).toBe(2) // X's timers cancelled at once
+		await new Promise((resolve) => setTimeout(resolve, 0))
+		expect(stoodDown).toBe(false)
+		held.release()
+		await standingDown
+		// The owed push has reached A: A's own promise came back to it only in B's push.
+		expect((await a.store.getFacts(txX)).some((pf) => pf.fact.signer === keyA)).toBe(true)
+		await delivering
+		expect(clock.pendingTimers).toBe(2) // the held step, finishing after the mark, armed nothing for X
+
+		// X is inert: a fresh delivery traces and stores nothing, abort throws.
+		const tracesBefore = b.traces.length
+		const factsBefore = await factsJson(b.store, txX)
+		const late = await b.node.ingest({ liftRef: liftX, facts: [await signFact(ring2, liftX, 'A', { kind: 'vote.void', key: 'routine' })] })
+		expect(late.facts).toHaveLength(0)
+		expect(b.traces.length).toBe(tracesBefore)
+		expect(await factsJson(b.store, txX)).toBe(factsBefore)
+		await expect(b.node.abort(txX)).rejects.toThrow('stood down')
+
+		// Y still acts: its delivery is merged and relayed to A.
+		await b.node.ingest({ liftRef: liftY, facts: [await signFact(ring2, liftY, 'A', { kind: 'promise', key: 'routine' })] })
+		expect((await a.store.getFacts(txY)).some((pf) => pf.fact.signer === keyA)).toBe(true)
+
+		// resume(X) re-arms X's two timers — so the two left armed above were Y's.
+		await b.node.resume(txX)
+		expect(clock.pendingTimers).toBe(4)
+	})
 })
