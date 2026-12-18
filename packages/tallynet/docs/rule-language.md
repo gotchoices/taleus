@@ -249,8 +249,7 @@ negation over others' facts. Arity/args and the `app` `op` are given.
 |---|---|---|---|---|
 | `all(fact, role)` | `all` | fact: sym, role | bool | Every member of the role signed `fact`. |
 | `any(fact, role)` | `any` | fact: sym, role | bool | Some member of the role signed `fact`. |
-| `count(fact, role)` | `count` | fact: sym, role | int | Number of distinct members of the role that signed `fact` (used as `count(...) >= expr`). |
-| `countx(fact, role)` | `countx` | fact: sym, role | int | Like `count`, but **excludes** any signer who signed both faces of a conflicting pair (TallyNet's `neither` rule). |
+| `count(fact, role)` | `count` | fact: sym, role | int | Number of distinct members of the role that signed `fact` (used as `count(...) >= expr`). A member who signed both faces of a conflicting pair counts toward each, so a count only grows as facts arrive; in `deciders`, rule 21 ([§ 4](#4-well-formedness-rules)) keeps two such counts from both deciding. |
 | `present(fact)` | `present` | fact | bool | The fact is present in the set held. |
 | `holds(member, fact)` | `holds` | member, fact | bool | That member has the fact in hand (never "exists somewhere"). `fact` may be a condition (e.g. `holds(self, decided(commit))`). |
 | `double(role)` | `double` | role | bool | A member of the role holds both facts of a conflicting pair (proof of equivocation). |
@@ -462,6 +461,30 @@ is the code resolve an Open item in `lift-rules.md` and are noted as such.
     person-signed fact ([§ 3 Facts](#facts-lift-rulesmd--facts)): the one admission rule (`countedFacts`,
     `src/ruleset/confirmation.ts`) drops every `vouch` fact, so a licensed one would never count. *Enforced*
     (`src/ruleset/canonicalize.ts`).
+21. **Quorum-safe counts.** In `deciders.conditions`, a `count` of either face of a conflicting pair (the
+    implicit vote pair of rule 17, or a declared `conflicts` pair) appears only as a *count threshold*
+    `count(F, R) >= X` — any other spelling (`>`, a flipped `<=`, `=`) is rejected, so it cannot slip past the
+    pairing below. For every two count thresholds in **two different outcomes** on the two faces of one pair,
+    `count(F1, R1) >= X1` and `count(F2, R2) >= X2`:
+    - `R1` and `R2` are the same role expression (the quorum argument needs one voter set);
+    - `constraints` holds `X1 + X2 > card(R1) + T` (either operand order of each `+`), where `T` is a declared
+      `int` parameter: the number of two-way voters the thresholds tolerate;
+    - `constraints` holds `T >= 0` (a negative tolerance would loosen the bound below plain exclusivity).
+
+    Why: `count` counts a two-way voter on both faces, so counts never fall — but then a commit quorum of `X1`
+    and a void quorum of `X2` over `card(R)` voters overlap in at least `X1 + X2 − card(R)` voters, and only a
+    two-way voter can sit in that overlap. Under the constraint the overlap exceeds `T`, so the two thresholds
+    cannot both be met — in one view or across two — unless more than `T` voters signed both faces. Past `T`
+    the union view can hold both outcomes, the tie-break of [§ 5](#5-evaluation-outputs) (`order`, else
+    alphabetical) picks one deterministically, and each two-way voter raises a `double-signer` alarm. Source:
+    `formal/findings/voting-rules.md` § 13.41 bound 2 (proved there under exclusion counting, where it is the
+    no-split bound; under plain counting it is also the single-view bound). *Enforced* (`validateWellFormed`,
+    `src/ruleset/evaluator.ts`) — deliberately not in `src/ruleset/canonicalize.ts`, so a document that breaks
+    it still encodes and keeps its CID, and a node's acceptance policy refuses it. Not checked: two faces
+    counted in the **same** outcome, and counts in `ship`, `expects` or `rank` (a rank rule is first-match per
+    tally; no catalog rank rule counts both faces). ChipNet's fixture (`chipnetRuleSet`,
+    `src/ruleset/examples.ts`) is deliberately **not** well formed under this rule: it counts both vote faces
+    against `ceil(|voter| / 2)` with no tolerance constraint — exactly its known even-voter split.
 
 ---
 
@@ -473,7 +496,7 @@ evaluator ticket's to build; the constraint evaluator (which checks a proposer's
 
 | Output | From | Definition |
 |---|---|---|
-| **Lift outcome** | `deciders` | The outcome whose condition holds over the facts present; when several hold, `deciders.order` breaks the tie (first listed wins). With no `order`, the conditions are expected to be mutually exclusive in any one view. |
+| **Lift outcome** | `deciders` | The outcome whose condition holds over the facts present; when several hold, `deciders.order` breaks the tie (first listed wins). With no `order`, the conditions are expected to be mutually exclusive in any one view (rule 21 guarantees it for vote counts within the declared tolerance); if several still hold, the alphabetically first wins and the outcome is flagged a tie. |
 | **Per-tally value** | `rank` | The `then` value of the first rank rule whose `if` holds (or the catch-all): `value`, `none`, `lift-outcome` (take the lift outcome), or `void`. |
 | **Licence validity** | `licences`, § Validity | For a signed fact carrying its proof, whether its licence `requires` holds over the facts present. `expects` is never checked by a validator. An honest engine never signs a chit whose proof fails this, and every reader re-checks on arrival, so a chit that fails it anyway is a detectable, attributable **alarm** (§ Validity in `lift-rules.md`) — not something the tally schema blocks, since the schema checks only authenticity (§ 8), never `requires`. |
 | **Finality class** | § Facts form a set (Finality) | Whether any fact that outranks the current value can still legally be signed by anyone. Acting on a value (releasing credit, shipping) is safe only once it is final. Nothing ranked below a double-signature proof is strictly final (a double signature can always still appear); an `agreed` outcome stays put. |
@@ -630,8 +653,9 @@ for the developer.
    **false** (`lift-rules.md` § Route terms). Adopted as stated; no term here is invented.
 
 8. **`order` tie-break vs A1's exclusivity constraint.** The `commit-wins` / `void-wins` fixtures add
-   `deciders.order` to A1's conditions, but A1's constraint `commitNeed + voidNeed > |voter|` makes the order
-   inert within any single view (it breaks ties only across views that hold different facts). The summary
+   `deciders.order` to A1's conditions, but A1's constraint `commitNeed + voidNeed > |voter| + equivocators`
+   makes the order inert within any single view while at most `equivocators` voters signed both ways (it
+   breaks ties only past that tolerance, or across views that hold different facts). The summary
    table's "a proven commit flips a provisional void" reading would instead drop that first constraint.
    **Reading** (from `src/ruleset/catalog.ts`, "report, do not decide"): keep the literal appendix form and
    record the tension rather than resolving it.
@@ -697,7 +721,7 @@ voter-majority schema gate (below) already uses.
 **What a schema-side sufficiency check would have had to cover.** Across the whole catalog
 (`src/ruleset/catalog.ts`), licence `by`/`requires` expressions use only these operators:
 
-`and or not > >= = + - position holds present double decided state all any count countx card ceil / exists
+`and or not > >= = + - position holds present double decided state all any count card ceil / exists
 seat anchor by giver receiver partners give receive prev next slot arc set`
 
 plus fact-kind symbols (`promise`, `vote.commit`, `release`, …) and the **opaque** `pivotal` (A3's

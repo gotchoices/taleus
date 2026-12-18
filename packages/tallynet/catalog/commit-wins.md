@@ -3,8 +3,8 @@ name: Commit wins
 slug: commit-wins
 status: explored
 base: corrected-majority
-short-name: tr0:d5qa-2spd
-cid: bafyreigcldsz33adrhq7rabzrya4cy5llbxaoqcvge4ow5phoruw5ilgzu
+short-name: tr0:h0n6-eq5t
+cid: bafyreief2gvziva7firximsjilkfhe4nxcbuwyugluppeu5cloecuz24xi
 evidence: complete
 profile:
   honest-short: "Only parties the commit proof cannot reach; everyone the proof reaches heals to commit (complete on a 2-party kernel)"
@@ -28,7 +28,7 @@ provisional**. A party that recorded void moves to commit when it later sees a v
 promise set plus a deciding count of commit votes) — the one un-freeze in the model, strictly void→commit. In
 the rule language this is the corrected rule's conditions plus `order: [commit, void]`, "commit outranks void".
 
-Short name **`tr0:d5qa-2spd`** · CID `bafyreigcldsz33adrhq7rabzrya4cy5llbxaoqcvge4ow5phoruw5ilgzu`. This is
+Short name **`tr0:h0n6-eq5t`** · CID `bafyreief2gvziva7firximsjilkfhe4nxcbuwyugluppeu5cloecuz24xi`. This is
 expressible today; the typed rule set is `commitWinsRuleSet` in
 [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts).
 
@@ -74,9 +74,10 @@ topologies; value/timing costs are reasoning, not measured (the model tracks sig
 
 ## Open questions
 
-- **Does `order` do real work here?** The pinned fixture keeps the corrected rule's exclusivity constraint
-  (`commitNeed + voidNeed > |voter|`), under which no single consistent view can support both outcomes, so the
-  added `order` only breaks ties *across* views that hold different facts — it is inert within one view. The
+- **Does `order` do real work here?** The pinned fixture keeps the corrected rule's quorum constraint
+  (`commitNeed + voidNeed > |voter| + equivocators`), under which no view can support both outcomes while at
+  most `equivocators` voters signed both ways, so the added `order` only breaks ties past that tolerance or
+  *across* views that hold different facts — it is inert within one view inside the tolerance. The
   summary table's reading "a proven commit flips a provisional void" would instead drop that constraint. The
   fixture takes the literal appendix reading ("corrected rule + order") and reports the tension rather than
   resolving it; changing it would rename the rule set (a new CID). This is a developer choice, recorded not

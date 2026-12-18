@@ -2,8 +2,8 @@
 name: Closed step
 slug: closed-step
 status: explored
-short-name: tr0:rm7e-j3qr
-cid: bafyreibce4hzm6ajufnstxg7v4lvkdnmrhoe7vxskmov62x7zdcq52io7a
+short-name: tr0:yyjb-ktce
+cid: bafyreiao7qpyo4kw7ub3ti2euphvhlrw2qdyoh4kfnpz2szb2p32jopjry
 evidence: complete
 profile:
   honest-short: "No value layer modelled; adds a permanent honest split if an agreed closure is ranked above a later fraud proof"
@@ -27,7 +27,7 @@ multi-party form of the two-partner timeout.
 
 ## Expressible
 
-Short name **`tr0:rm7e-j3qr`** · CID `bafyreibce4hzm6ajufnstxg7v4lvkdnmrhoe7vxskmov62x7zdcq52io7a`.
+Short name **`tr0:yyjb-ktce`** · CID `bafyreiao7qpyo4kw7ub3ti2euphvhlrw2qdyoh4kfnpz2szb2p32jopjry`.
 Expressible in today's draft language; the typed rule set is
 `closedStepRuleSet` in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts), built on
 [commit wins](commit-wins.md). The term this entry used to wait for — the **shared ranking tag** —

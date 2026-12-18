@@ -3,8 +3,8 @@ name: Recovery (equiv-submajority)
 slug: recovery-equiv-submajority
 status: explored
 base: recovery
-short-name: tr0:1h91-k0gv
-cid: bafyreidzttmjex6rilnw4ilcjzjywd2trdukx5zwoogisl7734gfegmcdm
+short-name: tr0:r0ww-dy9m
+cid: bafyreifi5eathvthq3uo4d3jf4r3h34e6u6a5cm2eb5xd4wjjladtrxzgq
 evidence: bounded
 profile:
   honest-short: "Blocks the sound-undo exactly (closed-form), but a stranded half-run unwind can leave reversals half-applied"
@@ -32,7 +32,7 @@ chooses.
 
 ## Expressible
 
-Short name **`tr0:1h91-k0gv`** · CID `bafyreidzttmjex6rilnw4ilcjzjywd2trdukx5zwoogisl7734gfegmcdm`.
+Short name **`tr0:r0ww-dy9m`** · CID `bafyreifi5eathvthq3uo4d3jf4r3h34e6u6a5cm2eb5xd4wjjladtrxzgq`.
 Expressible in today's draft language; the typed rule set is
 `recoveryEquivSubmajorityRuleSet` in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts). The
 reversal licence is the family's shared core plus one conjunct: `pivotal(x)`. **That conjunct is the

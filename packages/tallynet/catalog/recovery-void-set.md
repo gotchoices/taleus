@@ -3,8 +3,8 @@ name: Recovery (void-set)
 slug: recovery-void-set
 status: explored
 base: recovery
-short-name: tr0:myp9-5xdh
-cid: bafyreifi5oxtelkeqdwmn5626pfbinoogqmhbd3cfuila6vcxkt2zexvwe
+short-name: tr0:2tx3-zgn0
+cid: bafyreibarht72hc5rsqqeptepaytwzpv6rxrxbpqzs254y4exillup6cua
 evidence: bounded
 profile:
   honest-short: "As the family where the licence fires; but plain withheld-vote cheats go un-repaired"
@@ -32,7 +32,7 @@ mechanics; this file records only what this variant chooses.
 
 ## Expressible
 
-Short name **`tr0:myp9-5xdh`** · CID `bafyreifi5oxtelkeqdwmn5626pfbinoogqmhbd3cfuila6vcxkt2zexvwe`.
+Short name **`tr0:2tx3-zgn0`** · CID `bafyreibarht72hc5rsqqeptepaytwzpv6rxrxbpqzs254y4exillup6cua`.
 Expressible in today's draft language; the typed rule set is
 `recoveryVoidSetRuleSet` in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts). The reversal
 licence is the family's shared core conjoined with the decided void:

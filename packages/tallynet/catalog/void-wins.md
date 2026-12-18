@@ -3,8 +3,8 @@ name: Void wins
 slug: void-wins
 status: explored
 base: corrected-majority
-short-name: tr0:9mp1-x8f2
-cid: bafyreif4sj6njfztwg2cpcqrs4ig7mrlsnfhgqd7hbgaddkd6zgsyhvb4i
+short-name: tr0:99eh-spgh
+cid: bafyreie3bzp6inzxcbvps5fearcszqc2c4xagub43gksljivezff2hg2ce
 evidence: complete
 profile:
   honest-short: "The mirror of commit wins: only parties the void proof cannot reach; everyone reached heals to void (complete on a 2-party kernel)"
@@ -27,7 +27,7 @@ void when a self-proving void count reaches it. It is a **duality check, never p
 exists so the model can confirm that the asymmetry in commit wins is the *rule's*, not an artefact of the
 model.
 
-Short name **`tr0:9mp1-x8f2`** · CID `bafyreif4sj6njfztwg2cpcqrs4ig7mrlsnfhgqd7hbgaddkd6zgsyhvb4i`. This is
+Short name **`tr0:99eh-spgh`** · CID `bafyreie3bzp6inzxcbvps5fearcszqc2c4xagub43gksljivezff2hg2ce`. This is
 expressible today; the typed rule set is `voidWinsRuleSet` in
 [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts) — a trivial order flip of `commitWinsRuleSet`, cheap
 to pin.

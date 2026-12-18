@@ -34,7 +34,11 @@ exactly what the model found splits the rule.
 
 Short name **`tr0:w7et-9vmm`** · CID `bafyreidsqeb57kdj2r5i7f2laon5k6gmnemnyp4sbdvbz3oozlq53jhosq`. This is
 expressible in today's draft language; the typed rule set is `chipnetRuleSet`, re-exported into
-the catalog registry as `chipnet-today`, in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts).
+the catalog registry as `chipnet-today`, in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts). It encodes
+and keeps its CID but is deliberately **not well formed**: it counts both vote faces against `ceil(|voter| / 2)`
+with no tolerance constraint, which the language's quorum-safe counts rule
+([`../docs/rule-language.md`](../docs/rule-language.md) § 4, rule 21) rejects — so a node refuses to take part
+in a lift under it.
 
 ## Why it is parked
 

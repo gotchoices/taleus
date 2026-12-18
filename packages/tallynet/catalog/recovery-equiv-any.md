@@ -3,8 +3,8 @@ name: Recovery (equiv-any)
 slug: recovery-equiv-any
 status: explored
 base: recovery
-short-name: tr0:s33k-2yqy
-cid: bafyreigw2st7vw5qavbi4caayg6dvke7vvzbjz2vgqamjbjvfdemoml27y
+short-name: tr0:jd1v-7j7n
+cid: bafyreihkjszqxdjmj5xfqor3de35nl2lbcfkgbkpnk4zch3z5sjuhm6i6u
 evidence: bounded
 profile:
   honest-short: "No, once the reversals run (bounded; audit complete at 4–5 parties); except whoever nominated a cheating referee"
@@ -32,7 +32,7 @@ preconditions); this file records only what this variant chooses.
 
 ## Expressible
 
-Short name **`tr0:s33k-2yqy`** · CID `bafyreigw2st7vw5qavbi4caayg6dvke7vvzbjz2vgqamjbjvfdemoml27y`.
+Short name **`tr0:jd1v-7j7n`** · CID `bafyreihkjszqxdjmj5xfqor3de35nl2lbcfkgbkpnk4zch3z5sjuhm6i6u`.
 Expressible in today's draft language; the typed rule set is
 `recoveryEquivAnyRuleSet` in [`../src/ruleset/catalog.ts`](../src/ruleset/catalog.ts). The reversal
 licence is the family's shared core with no extra conjunct: *some voter `x` provably double-signed, and

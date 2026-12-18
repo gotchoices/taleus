@@ -115,17 +115,17 @@ describe('release finality (leading candidate vs repairable release)', () => {
 	})
 })
 
-/* ── commit wins: A21 (nothing below a double proof is strictly final) ──────────────────── */
+/* ── commit wins: a monotone count under commit-first order ─────────────────────────────── */
 
 describe('commit-wins (A2)', () => {
-	it('a counted commit is final-unless-double: a byzantine double vote un-decides it', () => {
+	it('a counted commit is final: counts only grow, and a double vote that also decides void loses to order', () => {
 		const c = ctx(
 			commitWinsRuleSet,
 			[...promises, fact('vote.commit', 'E'), fact('vote.commit', 'B')],
 			{ voter: ['E', 'B', 'A'], commitNeed: 2, voidNeed: 2 },
 		)
-		expect(tallyFinality(c, 't0')).toBe('final-unless-double')
-		expect(tallyFinality(c, 't1')).toBe('final-unless-double')
+		expect(tallyFinality(c, 't0')).toBe('final')
+		expect(tallyFinality(c, 't1')).toBe('final')
 	})
 })
 

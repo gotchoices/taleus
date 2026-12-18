@@ -36,8 +36,9 @@ design with no standalone fixture pinned), and the cases are listed here as para
 
 - **One referee** — `voter = {R}`, `commitNeed = voidNeed = 1`. Exactly corrected majority at a one-voter
   sweet spot.
-- **Two referees, unanimity** — `voter = {R1, R2}`, `commitNeed = voidNeed = 2`. Corrected majority at
-  two-voter unanimity. This is the **only** two-referee rule tallynet as built can express, because its
+- **Two referees, unanimity** — `voter = {R1, R2}`, `commitNeed = voidNeed = 2`, `equivocators = 1` (the
+  corrected rule pins the needs' sum to `|voter| + equivocators + 1`). Corrected majority at two-voter
+  unanimity. This is the **only** two-referee rule tallynet as built can express, because its
   configurable voting rule imposes a strict-majority floor (which over two voters forces counts of 2).
 - **Two referees, asymmetric `(2,1)` or sub-majority `(1,1)`** — well-defined in the model but **outside**
   tallynet's current configurable space; whether to widen it is a developer decision, recorded not decided.

@@ -33,17 +33,20 @@ import { parseEntry } from './catalog-index.js'
  * here (asserted below to be the very same objects) so the two pins cannot diverge.
  */
 const PINS: Record<string, { cid: string; short: string }> = {
+	// Repinned this ticket (13.93): A1 counts with plain `count` and declares the `equivocators` tolerance
+	// with its quorum constraints, so its bytes changed on purpose — and with them every fixture that
+	// spreads A1: commit-wins, void-wins, the recovery trio (via commit-wins) and closed-step.
 	'corrected-majority': {
-		cid: 'bafyreie7v6suyeplkocc46piy6mnxnisv5haq4fc4bxqktokihozq7ic6i',
-		short: 'tr0:vpc7-t0qj',
+		cid: 'bafyreigen3v6alwlpbxkhjf3pekdfwio52wuprc2iwokbkv3ld2qiskeue',
+		short: 'tr0:ym24-jh51',
 	},
 	'commit-wins': {
-		cid: 'bafyreigcldsz33adrhq7rabzrya4cy5llbxaoqcvge4ow5phoruw5ilgzu',
-		short: 'tr0:d5qa-2spd',
+		cid: 'bafyreief2gvziva7firximsjilkfhe4nxcbuwyugluppeu5cloecuz24xi',
+		short: 'tr0:h0n6-eq5t',
 	},
 	'void-wins': {
-		cid: 'bafyreif4sj6njfztwg2cpcqrs4ig7mrlsnfhgqd7hbgaddkd6zgsyhvb4i',
-		short: 'tr0:9mp1-x8f2',
+		cid: 'bafyreie3bzp6inzxcbvps5fearcszqc2c4xagub43gksljivezff2hg2ce',
+		short: 'tr0:99eh-spgh',
 	},
 	// Repinned this ticket: shortlist A gained its measured unwind (reverse fact + licence + rank
 	// rule), so the bytes — and hence the name — changed on purpose.
@@ -106,16 +109,16 @@ const PINS: Record<string, { cid: string; short: string }> = {
 		short: 'tr0:wr4q-8jq4',
 	},
 	'recovery-equiv-any': {
-		cid: 'bafyreigw2st7vw5qavbi4caayg6dvke7vvzbjz2vgqamjbjvfdemoml27y',
-		short: 'tr0:s33k-2yqy',
+		cid: 'bafyreihkjszqxdjmj5xfqor3de35nl2lbcfkgbkpnk4zch3z5sjuhm6i6u',
+		short: 'tr0:jd1v-7j7n',
 	},
 	'recovery-equiv-submajority': {
-		cid: 'bafyreidzttmjex6rilnw4ilcjzjywd2trdukx5zwoogisl7734gfegmcdm',
-		short: 'tr0:1h91-k0gv',
+		cid: 'bafyreifi5eathvthq3uo4d3jf4r3h34e6u6a5cm2eb5xd4wjjladtrxzgq',
+		short: 'tr0:r0ww-dy9m',
 	},
 	'recovery-void-set': {
-		cid: 'bafyreifi5oxtelkeqdwmn5626pfbinoogqmhbd3cfuila6vcxkt2zexvwe',
-		short: 'tr0:myp9-5xdh',
+		cid: 'bafyreibarht72hc5rsqqeptepaytwzpv6rxrxbpqzs254y4exillup6cua',
+		short: 'tr0:2tx3-zgn0',
 	},
 	'payee-timekeeper-referee': {
 		cid: 'bafyreidgrknmyek2h3ndw72l7zbeua7yt2sfawzanxbt4363uhqtwo56qi',
@@ -130,8 +133,8 @@ const PINS: Record<string, { cid: string; short: string }> = {
 		short: 'tr0:erq9-m8ze',
 	},
 	'closed-step': {
-		cid: 'bafyreibce4hzm6ajufnstxg7v4lvkdnmrhoe7vxskmov62x7zdcq52io7a',
-		short: 'tr0:rm7e-j3qr',
+		cid: 'bafyreiao7qpyo4kw7ub3ti2euphvhlrw2qdyoh4kfnpz2szb2p32jopjry',
+		short: 'tr0:yyjb-ktce',
 	},
 	'sequential-signing': {
 		cid: 'bafyreiawnlkcszywvhal6uq54jfzc2hoh4wacjiw4uu7ytgyotoovdxvb4',
