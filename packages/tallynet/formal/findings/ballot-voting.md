@@ -350,3 +350,287 @@ it governed one-vote rules.
   side by side: over budget a split need not leave a double signature (NoDouble); with the citation
   unchecked it need not leave ANY provable fault (Unchecked); with it checked, liars that sign neither
   fault cannot split at all (Checked).
+
+---
+
+# Liveness (13.92): once messages arrive on time, does the lift always finish — and who can still hold it up?
+
+**Question.** The sections above show ballots keep the lift *safe* within the budget. This study tests what
+they buy in *liveness*: with ballots timely from some point on, does voting in numbered ballots always reach
+a decision, and exactly who can still stall it — a silent voter, a lying voter, or too many of either? The
+ticket posed seven hypotheses; five are confirmed, one is confirmed with its mechanism corrected, and one —
+that the proposer variant decides at the *first* timely ballot with an honest live proposer — is **refuted**
+and replaced by a measured amendment. The runs also forced one correction to the 13.91 record.
+
+**Setup.**
+
+- `LiveBallot.tla` **extends** `Ballot.tla`; the base module and every 13.91 config are untouched
+  (byte-identical, `git`-clean). Each live action is its base action **plus a guard** (`LiveX == X /\ G`),
+  so `LiveNext => Next` and `LiveSpec => Spec`: every live behaviour is a base behaviour and every 13.91
+  safety verdict carries over to every live config. Six 13.91 configs were re-run as a regression gate:
+  identical verdicts, and identical state counts on the five that hold (`BallotDarkLiar` 40,563 / 11,753;
+  `BallotOneShot` 17,103 / 2,627; `BallotTwoLiars` 26,515 / 6,757; `BallotTwoLiarsChecked` 2,541 / 822;
+  `BallotTwoLiarsNoDouble` 5,743 / 1,657; `BallotThinQuorum` still violates `Agreement`).
+- **Timeliness** is one constant, `SyncFrom`: ballots numbered `SyncFrom` and above are timely
+  (`MaxBallot + 1` = never). In a timely ballot an honest, non-dark voter *leaves* only when every live
+  voter has reached and voted in it, it has seen the highest vote quorum existing at ballots ≤ its own, and
+  it has confirmed any quorum in its own ballot; a *proposer* first sees the highest quorum at earlier
+  ballots; a leaderless *voter* first sees the highest quorum at ballots strictly below its own; and in the
+  proposer variant the fallback (lock) vote is disabled under a live proposer **until that proposer's
+  proposal is visible and this voter cannot follow it** (unjustified, or forbidden by the voter's lock) —
+  the voter waits *for* the proposal, not *on* it. A liar or dark proposer is not live, so voters can
+  always time out of its ballot. (A first version of this guard dropped the fallback whenever the proposer
+  was live; TLC turned that into a genuine deadlock — see hypothesis 3 below.)
+- **Fairness**: weak fairness on every live voter's `Learn`, `GiveUp`, `Vote0`, live vote, live propose,
+  `FollowProposal`, `Observe`, `Confirm` and live advance. **None** on `ByzSign` — a liar may stay silent
+  forever or reveal any menu fact at any moment — and none on `EvidenceAppears`; `EvidenceMay = FALSE`
+  removes that action entirely (the promise set never completes). Fairness on `GiveUp` means every live
+  voter's ballot-0 deadline eventually passes — that is what frees a voter stuck in ballot 0, and no config
+  below passes or fails for want of it.
+- **The 13.91 flood is unsound here**: the live guards test the *absence* of unseen quorums, which flooded
+  facts falsify — the flood would disable honest actions a staged reveal leaves enabled. Every live config
+  runs `ByzFlood = FALSE` with a small **named-strategy** menu revealed through `ByzSign`; liar-config
+  "holds" verdicts are against those named strategies, not against every menu.
+- Properties: `Terminates == <>(Decided("yes") \/ Decided("no"))`; where the evidence never appears, also
+  `EventuallyVoid == <>Decided("no")`. Model-checking mode only; no constraint, no symmetry, no flood.
+  Probes run under `LiveReachSpec` (the live actions without fairness — same reachable states).
+- **`Terminates` as an invariant, where TLC's temporal search is out of reach.** The live state graph is a
+  DAG — every action strictly grows facts, ballot or seen, or flips a one-way flag — so every fair
+  behaviour ends stuttering at a state where no fair action is enabled, and `Terminates` is equivalent to
+  the invariant `QuiescentDecided`: *every reachable state where no fair honest action is enabled is
+  decided* (argument in `LiveBallot.tla`). The two forms agree everywhere both ran (`LiveBallotLiar-`
+  `Leaderless` both-form at `MaxBallot = 2` implicitly — the temporal violation's final state is exactly a
+  quiescent undecided state — and `LiveBallotLiarProposer`, where both report the waste). The plain BFS
+  completes carriers the SCC search cannot.
+
+**Results.** Search strengths per the [summary legend](summary.md). A temporal/invariant *violation* is a
+complete verdict (the counterexample is the result) even where exploration stopped at it; "complete
+exploration" means the queue had emptied.
+
+| Hypothesis / claim (plain words) | Result | How searched | Config |
+|---|---|---|---|
+| 1. 4 honest, Q = 3, leaderless: a divided ballot 0 is always resolved by a later ballot | **holds** | complete as `QuiescentDecided` (147.3 M gen / 23.3 M distinct / depth 42, 30 min; the temporal SCC search was stopped out of reach at 5.2 M distinct) | `LiveBallotHonest(Quiescent)` |
+| 1. One silent voter (3 honest + 1 dark): still always resolves | **holds** | complete, temporal (348,691 / 78,275 / depth 32, 40 s) | `LiveBallotDark` |
+| 2. Leaderless, one liar: undecided to the last ballot, no provable fault | **fails — as hypothesised**; `LiarNoFault` and `AllLiarVotesCount` held | temporal violation (28-state trace; 2.80 M gen / 572 k distinct explored, 4 min 42 s) | `LiveBallotLiarLeaderless` |
+| 2. Same at the raised bound (`MaxBallot = 3`) | **fails — as hypothesised**; all three liar votes count in the witness, `LiarNoFault` held | `QuiescentDecided` violation (36-step witness; 11.84 M / 2.47 M explored to depth 37, 17 min 38 s; the temporal run was stopped as redundant at 2.1 M) | `LiveBallotLiarLeaderless3(Quiescent)` |
+| 3. Proposer variant: the FIRST timely honest-proposer ballot decides | **fails — hypothesis REFUTED**: the liar wastes that ballot (below) | violations in both forms, agreeing: `QuiescentDecided` (28-step waste witness; 24.5 M / 3.49 M explored, 5 min 22 s) and temporal `Terminates` (29-state trace; 25.9 M / 3.71 M, 55 min 13 s) | `LiveBallotLiarProposer(Quiescent)` |
+| 3 (amended). One waste is all this strategy buys: the NEXT honest-proposer ballot decides | **holds** — against the named strategies | complete as `QuiescentDecided` (48.4 M / 7.19 M / depth 48, 11 min 34 s) | `LiveBallotLiarProposer3` |
+| 4. Two dark voters (2 of 4): stall for everyone (lift-model C6) | **fails — expected** | temporal violation (15-step stutter; complete exploration, 1,502 / 605, 1 s) | `LiveBallotDarkQuorum` |
+| 4. One dark + one liar: SAFE but over budget for finishing | **fails — expected**; safety invariants held | temporal violation (16-step stutter; 10.7 k / 3.5 k explored, 5 s) | `LiveBallotLiarDark` |
+| 5. Promise set never completes: ends void with no person involved | **holds** (`EventuallyVoid` and `Terminates`) | complete, temporal (202,609 / 40,288 / depth 32, 85 s) | `LiveBallotNoEvidence` |
+| 6. No timely ballot: nothing guaranteed to finish; safety untouched (C11) | **fails — expected**; safety invariants held | temporal violation (20-step stutter; complete exploration, 132,713 / 28,951, 24 s) | `LiveBallotNeverTimely` |
+| 7. Three participants, all must agree: ballots end the honest unanimity stalemate | **holds**, with the full safety set (no 13.91 config has this 3-of-3 shape) | complete, temporal (348,691 / 78,275 / depth 32, 44 s) | `LiveBallotThree` |
+| 7. ...but one silent participant stalls it | **fails — expected** | temporal violation (15-step stutter; complete exploration, 1,502 / 605, 1 s) | `LiveBallotThreeDark` |
+| **Correction to 13.91**: `HonestNeverBreaksLock` is FALSE in the proposer variant | **refuted** (witness below) | witness under `LiveSpec` (19 steps), reproduced under plain `Spec` by simulation (42.7 k states, 2 s) | `scratch-LiveBallotProposerLockBreakBase` |
+| Non-vacuity: both outcomes reached; ballot 0 divided then a later ballot decides (each way); an honest lock formed in the liar-led ballot while undecided; the unanimous 3-of-3 fast path | all witnessed | BFS under `LiveReachSpec`, 2 s – 5 min 47 s each | 13 `scratch-LiveBallot*` probes |
+
+**Hypothesis 2, in plain words** (`LiveBallotLiarLeaderless`, the 28-state trace: honest A, B, C, liar D,
+Q = 3, ballots timely from 1, liar menu `vote(0, yes, −1)` and `vote(1, no, −1)` — one vote per ballot,
+each always-counting, no confirm):
+
+1. C gives up early; D reveals its ballot-0 yes vote **early**. B (holding the evidence) votes yes at
+   ballot 0, gives up, advances, and — no quorum existing anywhere yet — votes `(no, −1)` at ballot 1; C
+   advances and does the same.
+2. A then votes yes at ballot 0, completing the yes quorum {A, B, D} *while still in ballot 0*: A confirms
+   it and locks `(0, yes)`. B and C have already left ballot 0 — too late for them to confirm.
+3. A advances, voting `(yes, 0)` at ballots 1 and 2 (the quorum it holds). D now reveals its ballot-1 no
+   vote, completing the no quorum {B, C, D} at ballot 1 — after A left ballot 1, while B and C still sit
+   there: they confirm `(1, no)`, lock, advance, and vote `(no, 1)` at ballot 2.
+4. Final state: ballot 2 holds one yes and two no votes; the confirms are one `(0, yes)` and two `(1, no)`;
+   nothing reaches Q anywhere; no action is enabled. Undecided at the last ballot.
+
+The liar signed exactly two votes, both counting (`AllLiarVotesCount` held as an invariant), no confirm, no
+same-slot double, no lock break (`LiarNoFault` held): the stall leaves **no provable fault** — the delay is
+unattributable (lift-model C9). Both quorums completed **after** some voters had left their ballots,
+changing what later voters must *see* while locking nobody who had left — the exact gap the proposer
+variant exists to close. The engine is a *split lock*: one honest voter parked on a yes lock, two on a no
+lock, rather than the ticket's predicted strict per-ballot alternation — the same late-reveal mechanism in
+a cheaper shape. At `MaxBallot = 3` the witness is the same mechanism one reveal longer (B parked on
+`(1, no)`, A and C parked on `(2, yes)` by the liar's third vote `(2, yes, 0)` — a *justified citation*,
+counting through the ballot-0 quorum — with ballot 3 divided 2–1 and every liar vote counting).
+
+**Reading the failure at the bound, and the unbounded argument.** `MaxBallot` is a model bound, so TLC
+reports "undecided at the last ballot", not an infinite run, and a bound-limited witness may even be
+unsustainable (the `MaxBallot = 3` witness would decide at a hypothetical ballot 4 — all three voters'
+seen converges on `(2, yes)`). The same undecided-at-the-bound shape appears at bounds 2 and 3; the
+**unbounded** stall is argued from this sustainable period-2 schedule, read directly off the
+`MaxBallot = 2` trace's engine. Keep the honest voters as a pair (A, B) and a third (C). In each ballot b:
+the pair votes first, citing the highest quorum existing at that moment — which is the two-ballot-old
+quorum of their own previous pair of votes; the liar then reveals exactly one vote, completing the quorum
+formed by the pair's two votes **in the previous ballot** plus its own (the value *opposite* what the pair
+just voted) — too late for anyone to confirm it, since everyone has left that ballot; the third voter,
+obliged to see this newest quorum before voting, votes that opposite value. Every ballot ends two against
+one, with the majority value alternating, so no ballot ever holds Q same-value votes and no confirm is ever
+signed. The liar spends one vote per ballot, each justified (its no votes cite −1, its yes votes cite the
+previous yes quorum), never two in one slot, never a confirm — the fault-free menu grows one vote per
+ballot, exactly the `LiveBallotLiarLeaderless3` menu extended. Argued, not model-checked: TLC cannot check
+an unbounded ballot sequence.
+
+**Hypothesis 3, refuted and amended** (`LiveBallotLiarProposer`, rotation `<<D, A, B, C>>`: liar D proposes
+ballot 1, honest A ballot 2, honest B ballot 3). The ticket expected the first timely ballot with an honest
+live proposer to decide. It does not — the liar can **waste** it:
+
+1. B and C vote yes at ballot 0; D's early ballot-0 yes vote completes the yes quorum; A confirms it (lock
+   `(0, yes)`). All time out of liar D's ballot 1 (B, C unlocked vote `(no, −1)`; A votes its lock).
+2. A — now at ballot 2, its *seen* still `(0, yes)`, the highest quorum existing at that moment — proposes
+   `(yes, 0)` and votes for it. **Then** D reveals its ballot-1 no vote: the no quorum {B, C, D} completes
+   at ballot 1, and B and C, still there, confirm it and lock `(1, no)`.
+3. B and C arrive at ballot 2 holding locks *above* A's proposal citation and for the other value: the lock
+   guard forbids following, so they fall back to their lock votes `(no, 1)`. Ballot 2 ends one yes against
+   two no — the honest proposer's ballot is spent, no quorum, undecided at the `MaxBallot = 2` bound.
+
+One ballot is all this buys: wasting a ballot needs the liar to complete a quorum for the value *opposite*
+the proposal, citable above the proposal's citation, in the window between the proposal and the followers'
+votes — and after the waste the honest votes sit one against two, so no opposite quorum can ever complete
+again. At `MaxBallot = 3`, B's ballot-3 proposal cites the new highest quorum, every lock permits it, and
+the lift decides: **complete** (as `QuiescentDecided`, 7.19 M distinct). So the proposer variant converts
+the leaderless *unbounded* unattributable delay into a *bounded* one — here one wasted ballot per such
+reveal, each costing the liar a counted vote on the eventually-winning side's opposite — at the price of
+the rotation machinery. Note the waste is also unattributable: the liar's facts in it are the same
+justified, never-doubled votes.
+
+**A modelling rule the runs enforced.** The first version of the live voting guard read the ticket's
+"a voter waits for its proposal (no timeout vote)" literally — fallback disabled whenever the ballot's
+proposer is live. TLC found the liar weaponising that: the same waste trace, but with B and C able neither
+to follow (lock-forbidden) nor to fall back — a **genuine deadlock** of ballot 2, permanent even with more
+ballots (leaving a timely ballot requires everyone to have voted in it). The 13.91 base model already
+documents `TimeoutVote` as covering "a timeout, or an unjustified / lock-forbidden proposal", so the guard
+was corrected to disable the fallback only *until the live proposer's proposal is visible and unfollowable
+by this voter*; the deadlock disappears and the waste remains. Recorded because the distinction matters
+beyond the model: an implementation that waits unconditionally on a live proposer's proposal can be
+deadlocked by this reveal schedule; the fallback-on-forbidden-proposal is load-bearing for liveness.
+
+**The over-budget stall, in plain words** (`LiveBallotLiarDark`: honest A, B, dark C, liar D, proposer
+variant, dark C the scheduled proposer of ballot 1 — the dark-proposer edge case: not live, so voters time
+out of its ballot; no deadlock). A and B time out of ballot 1 voting `(no, −1)`; D's ballot-1 no vote
+completes the no quorum; A and B confirm it — two confirms, and the certificate needs three. Ballot 2's
+honest proposer proposes `(no, 1)`, both follow, and the ballot-2 quorum again needs D. The lift is
+**safe** (all 13.91 invariants held) but can never finish: with only two live honest voters, *quorums* can
+form — the liar's votes count — but *certificates* cannot, because a certificate needs Q **confirms** and a
+liar never owes one. "Safe" and "finishes" come apart exactly here: finishing needs Q live honest voters
+(the budget arithmetic), a strictly tighter budget than safety's `|Byz| < 2Q − N`.
+
+**No timeliness, in plain words** (`LiveBallotNeverTimely`, shrunk — see caveats): all three voters vote
+yes at ballot 0 and the yes quorum exists (one even confirms it), but another advances and votes `(no, −1)`
+at ballot 1 *without ever observing it* — nothing obliges a voter to look when no ballot is timely. Divided
+1–2 at the last ballot, it stops. Side by side with `LiveBallotThree` (same voters and rules,
+`SyncFrom = 1`, holds complete), timeliness is the one difference; and the safety invariants held in the
+free-running config, so losing all timeliness costs liveness only (lift-model C11).
+
+**Three participants voting for themselves** (hypothesis 7, `LiveBallotThree` / `LiveBallotThreeDark`).
+With the voters just the lift's own three participants and unanimity required, voting again in later
+ballots ends the honest deadline stalemate that stalls the one-vote unanimity rule forever
+(`LiveStalemate`, and the "unanimity" rows of [voting-rules](voting-rules.md)): a divided ballot 0 can only
+end void — a yes needs all three at ballot 0 — but it **ends** (complete, 78 k states). The probes show
+both shapes: ballot 0 unanimous with the certificate forming *at* ballot 0, and ballot 0 divided with a
+later ballot deciding void. One silent participant, though, stalls the lift forever (`LiveBallotThreeDark`:
+a 3-of-3 quorum can never form) — where payee-decides is stalled only by the payee's own silence
+(`LivePayeeSilent`, [payee-decides](payee-decides.md)). That no number of liars short of all three can
+*split* such a lift is arithmetic (any two 3-of-3 quorums share every voter) — **argued**, since no run
+here puts a liar among three. So the two things ballots buy come apart: ending the honest stalemate needs
+no outside voter; surviving one silence or one liar needs at least four voters — and trust in them.
+
+**Correction to the 13.91 record: `HonestNeverBreaksLock` is false in the proposer variant.** The 13.91
+section above carries this invariant on the big carriers by a structural argument ("every honest later vote
+cites seen ≥ lock; the lock fallback votes the lock's own value; a followed proposal's citation passes the
+lock guard"). The 13.92 runs refute it. Witness (first found under `LiveSpec`, whose every step is a base
+action; reproduced on the base `Spec` in 2 s of simulation, `scratch-LiveBallotProposerLockBreakBase`):
+honest C confirms the ballot-0 yes quorum and locks `(0, yes)`; the liar's ballot-1 no vote beside two
+honest timeout votes completes a no quorum at ballot 1; C — still in ballot 1 — **confirms that quorum
+too** (`Confirm` carries no lock guard: seeing a quorum in your current ballot re-locks you, the lock rule
+working as designed) and then follows the liar's justified `(no, −1)` proposal, which the lock guard admits
+through its `lockV = x` disjunct. C now holds `confirm(0, yes)` beside `vote(1, no, −1)` — **exactly fault
+(b)'s shape** — having followed every honest rule. The structural argument's hole: it covers the vote
+rules but misses that a later `Confirm` *replaces* the lock, stranding the older confirm as half of a
+lock-break pair. Consequences, reported and not resolved here:
+
+- Fault (b) as defined **can accuse an honest voter**: a bare lock-break pair is not sound evidence of
+  dishonesty (A20). An exculpation clause suggests itself — the pair is void when the voter also signed a
+  confirm at some ballot in `[c.b, f.b)` for the vote's value, which C did — but that is a fault-predicate
+  design decision for the developer.
+- `SplitAttributable` is **untouched**: it claims only that *some* voter shows a fault at a split, held in
+  every run here, and the 13.91 over-budget results stand. What weakens is reading the fault as *naming the
+  cheater*.
+- No recorded 13.91 **run** is invalidated: the complete checks of this invariant were on leaderless or
+  second-quorum-free carriers (where it is structurally immune — leaderless later votes follow *seen*,
+  which never falls below the lock), and the flooded proposer run checked `SafetyAll`, which never
+  contained it. Only the argued proposer-variant claim falls.
+
+**What the timeliness abstraction assumes and hides.** `SyncFrom` says: from some ballot on, every honest
+voter waits for what a timely network would have delivered before voting, proposing or moving on — an
+abstraction of a synchrony bound (a known delay after some global stabilisation, in Paxos/PBFT terms), not
+of any clock. It hides *how* a voter knows a ballot is timely (locally measured timeouts; nothing compares
+clocks across voters, so C11 keeps holding); it hides retransmission (the grow-only fact set plus fairness
+on `Observe` stand in for "what exists is eventually seen"); and it gives the liar a global reveal switch —
+a revealed fact is visible to all, so the liar can only *order* its reveals between honest steps, not show
+two voters different worlds at one moment. A per-voter-visibility refinement could only help the liar, so
+the leaderless and proposer **fails** here are conservative; the **holds** (`LiveBallotLiarProposer3`,
+`LiveBallotNoEvidence`) additionally assume reveals reach everyone promptly once made.
+
+**Lift-model statements touched** (reported; the documents are the developer's):
+
+- **R24** — the question it leaves open is answered for this design: the deadline race divides a *ballot*,
+  and with ballots timely from any point on, 4 honest voters — or 3 + 1 dark, or the lift's own 3 under
+  unanimity — always re-converge (complete), where the hardened one-vote rule stalls forever
+  (`LiveStalemate`).
+- **C6** — confirmed unchanged (`LiveBallotDarkQuorum`, `LiveBallotThreeDark`), with a refinement: the
+  budget for *finishing* is Q live honest voters, strictly tighter than the safety budget
+  (`LiveBallotLiarDark` is safe yet never finishes — quorums form, certificates cannot, because a
+  certificate needs confirms and a liar never owes one).
+- **C9** — sharpened in both directions: the leaderless liar's indefinite delay leaves *no* provable fault,
+  and the lock-break fault shape can accuse an *honest* voter (the correction above). Silence and timing
+  prove nothing, and the fault predicates need the developer's attention before they are used to accuse.
+- **C11** — losing all timeliness costs liveness only; every safety invariant held in the free-running
+  config.
+- **C13** — the positive half holds under timeliness within the budget (five complete holds); but its named
+  stall causes do not include the two measured here: the leaderless single liar's unattributable delay
+  (unbounded, argued) and the proposer-variant single liar's one-ballot waste (bounded, complete at the
+  carrier size). Its "votes cast cannot reach a deciding count" wording also misses the
+  `LiveBallotLiarDark` shape, where the deciding count that fails is *confirms*, not votes.
+
+**Caveats.**
+
+- One carrier size (N = 4, Q = 3, plus the 3-of-3 shape); `MaxBallot` 2 and 3. The unbounded leaderless
+  stall is argued from the repeating step, not model-checked, and the TLC witnesses at a bound need not be
+  sustainable schedules (the `MaxBallot = 3` one is not — noted above).
+- Liar menus are small named strategies (2–5 facts, listed in the companion modules). Fails stand at full
+  strength (a witness is a witness); the liar-config holds (`LiveBallotLiarProposer3`,
+  `LiveBallotNoEvidence`) are against those strategies only — the flood that made 13.91's holds maximal is
+  unsound under the live guards, and a full staged menu is out of search reach.
+- Two holds (`LiveBallotHonest`, `LiveBallotLiarProposer3`) and one fail (`LiveBallotLiarLeaderless3`) rest
+  on the `QuiescentDecided` equivalence (DAG + weak fairness, argued in `LiveBallot.tla`) rather than TLC's
+  own temporal verdict — their graphs defeated the SCC search. The two forms agreed wherever both ran.
+- `LiveBallotNeverTimely` was shrunk twice (4 honest / `MaxBallot = 2` → 3 honest / `MaxBallot = 1`): the
+  unguarded free-run space passed 1.9 M and 2.3 M distinct states respectively with queues still growing.
+  The hypothesis (a stall exists without timeliness) needs only the small carrier; its timeliness pair is
+  `LiveBallotThree`.
+- Verdicts rest on the stated fairness; `Observe` fairness stands in for the real gossip/retry loop, which
+  is not modelled. In failing configs the safety invariants are verified only over the states explored up
+  to the violation (complete exploration where a row says so).
+- `LiveBallotDark` and `LiveBallotThree` explore byte-identical state counts (348,691 / 78,275): a dark
+  voter contributes nothing but its name — a coincidence to expect, not an error.
+
+## Configurations (13.92)
+
+Each is a companion `<Name>.tla` + `<Name>.cfg`; `<Name>Quiescent.cfg` is a second configuration of the
+same module checking `QuiescentDecided` under `LiveReachSpec`; `scratch-LiveBallot*.cfg` are the probes
+(one per file), run as `./bin/tlc -config scratch-<X>.cfg <Module>.tla`. Every run is listed in
+[runs.md](runs.md).
+
+- `LiveBallotHonest` (+ `Quiescent`) — 4 honest, Q = 3, leaderless, `SyncFrom = 1`, `MaxBallot = 2`.
+- `LiveBallotDark` — 3 honest + 1 dark, otherwise the same.
+- `LiveBallotLiarLeaderless` / `...3` (+ `3Quiescent`) — 3 honest + 1 liar, leaderless, menu of one
+  always-counting vote per ballot (plus one justified citing vote at the raised bound), `MaxBallot` 2 / 3.
+- `LiveBallotLiarProposer` (+ `Quiescent`) — proposer variant, rotation `<<D, A, B, C>>` (liar proposes
+  ballot 1, honest A ballot 2), 5-fact menu incl. a double proposal (the liar-proposer edge case) and an
+  unjustified-when-early proposal. `LiveBallotLiarProposer3` — the same at `MaxBallot = 3` (honest B
+  proposes ballot 3), the amended hypothesis-3 carrier.
+- `LiveBallotDarkQuorum` — 2 honest + 2 dark. `LiveBallotLiarDark` — 2 honest + 1 dark + 1 liar, proposer
+  variant, rotation `<<C, A, D, B>>` (the dark voter proposes ballot 1 — the dark-proposer edge case).
+- `LiveBallotNoEvidence` — 3 honest + 1 liar, proposer variant, `EvidenceMay = FALSE`.
+- `LiveBallotNeverTimely` — 3 honest, Q = 3, `MaxBallot = 1`, `SyncFrom = 2` (shrunk twice).
+- `LiveBallotThree` / `LiveBallotThreeDark` — the lift's own three participants, Q = 3.
+- Probes: `scratch-LiveBallotHonest{Yes,No,DivideYes,DivideNo}`, `scratch-LiveBallotDark{Yes,No,DivideNo}`,
+  `scratch-LiveBallotProposer{Yes,No,DivideNo,LiarLock}`, `scratch-LiveBallotThree{FastYes,DivideNo}`, and
+  `scratch-LiveBallotProposerLockBreakBase` (the 13.91 correction's witness under plain `Spec`,
+  `-simulate -depth 60`).

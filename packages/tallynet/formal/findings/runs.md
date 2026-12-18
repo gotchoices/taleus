@@ -808,3 +808,36 @@ The queues still grow (none has peaked), so a complete search of any of these is
 | `BallotTwoLiarsUnchecked` | Fault-free menu, citation UNCHECKED: the split leaves no provable fault | fails — expected (SplitAttributable, 10-step trace) | witness found (BFS, <1 s) |  |
 | `scratch-BallotUncheckedSplit` | Agreement on the same carrier | fails — expected (9-step trace) | witness found (BFS, <1 s) |  |
 | `BallotTwoLiarsChecked` | Same menu, citation CHECKED: the liars cannot split | holds | complete (2.5 k / 822 / depth 14) |  |
+
+## [ballot-voting](ballot-voting.md) — voting in numbered ballots, liveness (13.92)
+
+Temporal configs run `SPECIFICATION LiveSpec` with `PROPERTY Terminates` (plus `EventuallyVoid` where
+noted); the `*Quiescent` configs check the equivalent invariant `QuiescentDecided` under `LiveReachSpec`
+(DAG + weak-fairness argument in `LiveBallot.tla`), and the probes also run under `LiveReachSpec`. A
+violation ends the search, so its counts are the exploration at the hit; "complete exploration" means the
+queue had emptied. No flood, no symmetry, no constraint in any live config.
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `LiveBallotHonest` | Hypothesis 1: 4 honest, Q = 3, leaderless, SyncFrom = 1, MaxBallot = 2 — Terminates | holds (via the Quiescent row; the temporal SCC search was out of reach — stopped at 5.2 M distinct, depth 24, queue growing, ~85 min) | see next row |  |
+| `LiveBallotHonestQuiescent` | The same verdict as the invariant QuiescentDecided (+ TypeOK, SafetyAll, HonestNeverBreaksLock) | holds | complete (147.3 M gen / 23.27 M distinct / depth 42, 30 min 17 s, 12 workers) |  |
+| `scratch-LiveBallotHonestYes` / `HonestNo` | Each outcome really reached | fails — expected (both) | witnesses found (BFS, 23.6 k / 19.9 k distinct, 4 s) |  |
+| `scratch-LiveBallotHonestDivideYes` / `DivideNo` | Ballot 0 really divided, a later ballot decides — each way | fails — expected (both) | witnesses found (BFS, 6.14 M in 5 min 47 s / 666 k in 28 s) |  |
+| `LiveBallotDark` | Hypothesis 1: 3 honest + 1 dark — Terminates | holds | complete (348,691 / 78,275 / depth 32, 40 s) |  |
+| `scratch-LiveBallotDarkYes` / `DarkNo` / `DarkDivideNo` | Both outcomes + divide-then-void beside a dark voter | fails — expected (all) | witnesses found (BFS, 3.4–20 k, 7–8 s each) |  |
+| `LiveBallotLiarLeaderless` | Hypothesis 2: 3 honest + 1 liar, leaderless, staged 2-vote menu, MaxBallot = 2 — Terminates; LiarNoFault + AllLiarVotesCount alongside | fails — as hypothesised (28-state trace; invariants held) | temporal violation (2.80 M gen / 571.7 k distinct explored, 4 min 42 s) |  |
+| `LiveBallotLiarLeaderless3` | Same at MaxBallot = 3 (menu + one justified citing vote) | fails — as hypothesised (36-step witness; every liar vote counts, LiarNoFault held) | QuiescentDecided violation (11.84 M / 2.47 M explored to depth 37, 17 min 38 s); the temporal run was stopped as redundant at 2.1 M distinct |  |
+| `LiveBallotLiarProposer` | Hypothesis 3 as stated: proposer variant, liar proposes ballot 1, honest A ballot 2, MaxBallot = 2 — Terminates | fails — hypothesis REFUTED (the liar wastes the honest-proposer ballot; 28-step witness) | QuiescentDecided violation (24.5 M / 3.49 M explored, 5 min 22 s); temporal form agrees — Terminates violated, 29-state trace (25.9 M / 3.71 M explored, 55 min 13 s) |  |
+| `LiveBallotLiarProposer3` | Hypothesis 3 amended: MaxBallot = 3 — the ballot after the wasted one decides (named strategies) | holds | complete as QuiescentDecided (48.4 M / 7.19 M / depth 48, 11 min 34 s, 12 workers) |  |
+| `scratch-LiveBallotProposerYes` / `ProposerNo` / `ProposerDivideNo` | Both outcomes + divide-then-void beside the liar | fails — expected (all) | witnesses found (BFS, 28.0 k / 49.2 k / 576 k; 4–33 s) |  |
+| `scratch-LiveBallotProposerLiarLock` | An honest lock really forms in the liar-led ballot 1 while undecided | fails — expected | witness found (BFS, 21.6 k, 2 s) |  |
+| `scratch-LiveBallotProposerLockBreakBase` | **13.91 correction:** HonestNeverBreaksLock is FALSE in the proposer variant, under plain Spec | fails — refutes the 13.91 argued claim | witness found (simulation depth 60, 42.7 k states, 2 s) |  |
+| `LiveBallotDarkQuorum` | Hypothesis 4: 2 honest + 2 dark — Terminates | fails — expected (15-step stutter) | temporal violation (complete exploration, 1,502 / 605, 1 s) |  |
+| `LiveBallotLiarDark` | Hypothesis 4: 2 honest + 1 dark + 1 liar, proposer (dark proposes ballot 1): safe but never finishes | fails — expected (16-step stutter; safety invariants held) | temporal violation (10.7 k / 3.5 k explored, 5 s) |  |
+| `LiveBallotNoEvidence` | Hypothesis 5: EvidenceMay = FALSE, proposer variant — EventuallyVoid + Terminates | holds | complete (202,609 / 40,288 / depth 32, 85 s) |  |
+| `LiveBallotNeverTimely` | Hypothesis 6: no timely ballot (3 honest, MaxBallot = 1, shrunk twice from 4 honest / MaxBallot = 2) — Terminates | fails — expected (20-step stutter; safety invariants held) | temporal violation (complete exploration, 132,713 / 28,951, 24 s) |  |
+| `LiveBallotThree` | Hypothesis 7: the lift's own 3 participants, Q = 3, leaderless — Terminates + TypeOK, SafetyAll, HonestNeverBreaksLock | holds | complete (348,691 / 78,275 / depth 32, 44 s) |  |
+| `scratch-LiveBallotThreeFastYes` | Unanimous ballot 0 decides commit at once | fails — expected | witness found (BFS, 4.4 k, 3 s) |  |
+| `scratch-LiveBallotThreeDivideNo` | Divided ballot 0, a later ballot decides void | fails — expected | witness found (BFS, 18.3 k, 4 s) |  |
+| `LiveBallotThreeDark` | Hypothesis 7: one silent participant stalls the 3-of-3 lift | fails — expected (15-step stutter) | temporal violation (complete exploration, 1,502 / 605, 1 s) |  |
+| (13.91 regression re-runs) | `BallotDarkLiar`, `BallotOneShot`, `BallotTwoLiars`, `BallotTwoLiarsChecked`, `BallotTwoLiarsNoDouble`, `BallotThinQuorum` — Ballot.tla byte-identical | identical verdicts; identical state counts on the five holds; ThinQuorum still violates Agreement | complete, 2–22 s each |  |

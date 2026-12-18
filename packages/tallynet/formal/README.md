@@ -65,7 +65,16 @@ of freedom the 13.41 voting-rules sweep uses to exhibit a rule that fails `Atomi
     (the flooded maximal adversary — sound for safety only, argument in the module header) and
     `CountUnjustified` (the control that disables the citation check). The big configs check `SafetyAll` (the
     LET-factored conjunction of the nine named invariants — same semantics, far cheaper; diagnose a violation
-    by re-running with the named list). [ballot voting](findings/ballot-voting.md).
+    by re-running with the named list). `LiveBallot.tla` (`EXTENDS Ballot`) is the 13.92 liveness layer:
+    each live action is its base action plus a timeliness guard (`SyncFrom` — ballots from that number on are
+    timely; `EvidenceMay = FALSE` removes the promise set entirely), so `LiveSpec` refines `Spec` and the
+    13.91 safety verdicts carry over; checked with `PROPERTY Terminates` under weak fairness on honest actions
+    only (none on `ByzSign`), or — on carriers whose graph defeats TLC's SCC search — as the equivalent plain
+    invariant `QuiescentDecided` (the live graph is a DAG, so fair behaviours end at honest-quiescent states;
+    argument in the module). The live guards test the absence of unseen quorums, so `ByzFlood` is **unsound**
+    in live configs — liars reveal by staged `ByzSign`, usually a small named-strategy menu.
+    [ballot voting](findings/ballot-voting.md) (§ liveness, incl. a correction to the 13.91
+    `HonestNeverBreaksLock` record).
   - Each checked configuration is a companion `<Name>.tla` + `<Name>.cfg` (TLC configs cannot express tuples, so
     route constants are defined in the companion module). `scratch-*.cfg` files are probes. Every configuration,
     with its result, is listed in [`findings/runs.md`](findings/runs.md).
