@@ -104,9 +104,10 @@ test('attention items carry no prose and every amount carries its unit', async (
 
 test('spending power carries its unit rather than leaving a screen to guess', async () => {
 	const result = await readPosition()
-	expect(result.ok).toBe(true)
-	if (result.ok && result.value.spendingPower) {
-		expect(result.value.spendingPower.heldByOthers.denom).toBeTruthy()
-		expect(result.value.spendingPower.creditExtendedToMe.divisor).toBeDefined()
+	expect(result.ok && result.value.spendingPower.length).toBeGreaterThan(0)
+	for (const power of result.ok ? result.value.spendingPower : []) {
+		expect(power.heldByOthers.denom).toBeTruthy()
+		expect(power.creditExtendedToMe.denom).toBe(power.heldByOthers.denom)
+		expect(power.creditExtendedToMe.divisor).toBeDefined()
 	}
 })

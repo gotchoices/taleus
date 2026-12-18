@@ -105,3 +105,33 @@ test('position shows how the estimate was worked out, and names what it left out
 	expect(view.getAllByText('Give up').length).toBe(2)
 	expect(view.getByText('Leaves out: Dave-hours — no price set.')).toBeTruthy()
 })
+
+test('position says who owes it, so one partner holding most of it is plain (path D)', async () => {
+	const view = await renderScreen(<Position {...screenProps('Position', undefined)} />)
+	await waitFor(() => expect(view.getByText('Who owes it')).toBeTruthy())
+	// Sam owes $180.00 of the $222.00 in dollars.
+	expect(view.getByText('Sam Ortiz')).toBeTruthy()
+	expect(view.getByText('81% of it')).toBeTruthy()
+})
+
+test('position keeps movement not yet settled apart from the figures (path E)', async () => {
+	const view = await renderScreen(<Position {...screenProps('Position', undefined)} />)
+	await waitFor(() => expect(view.getByText('On its way')).toBeTruthy())
+	expect(view.getByText(/not counted above until it lands/)).toBeTruthy()
+	expect(view.getByText(/you sent that has not reached them yet/)).toBeTruthy()
+})
+
+test('position shows how it moved, month by month (step 7)', async () => {
+	const view = await renderScreen(<Position {...screenProps('Position', undefined)} />)
+	await waitFor(() => expect(view.getByText('Over time')).toBeTruthy())
+	expect(view.getAllByText('Dec 2026').length).toBe(2)
+	// Dollars rose $12.00 from November to December.
+	expect(view.getAllByText('+$12.00 on the month before').length).toBeGreaterThan(0)
+})
+
+test('what could be spent is per unit, held and extended kept apart (path C)', async () => {
+	const view = await renderScreen(<Position {...screenProps('Position', undefined)} />)
+	await waitFor(() => expect(view.getByText('What you could spend')).toBeTruthy())
+	expect(view.getAllByText('Held for you by others').length).toBe(2)
+	expect(view.getAllByText('Credit extended to you').length).toBe(2)
+})

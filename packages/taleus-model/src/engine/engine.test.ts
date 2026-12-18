@@ -19,7 +19,8 @@ function must<T>(result: Result<T>): T {
 	return result.value
 }
 
-async function openTally() {
+/** A tally Jan offered and Sam took up, Sam letting Jan owe up to `samExtends` (in cents). */
+async function openTally(samExtends = 0) {
 	const world = await createLocalWorld({ now: NOW, documents: CONTRACT.cache, fetch: offline })
 	const me = world.me.model
 	expect(must(await me.party.readParty())).toBeNull()
@@ -44,7 +45,7 @@ async function openTally() {
 	expect(read.inviter.disclosed).toEqual({ name: 'Jan' })
 	// The invitee is asked for a name: it is how the inviter will see them.
 	expect(read.asks).toEqual([{ field: 'name', required: true }])
-	must(await them.invitations.respondToInvitation(invitation.token, 'accept', { disclose: {}, creditLimit: usd(0), noticeDays: 21 }))
+	must(await them.invitations.respondToInvitation(invitation.token, 'accept', { disclose: {}, creditLimit: usd(samExtends), noticeDays: 21 }))
 	await world.settled()
 	return { world, me, them, token: invitation.token }
 }
@@ -124,6 +125,51 @@ describe('a tally made through the model, with a simulated counterparty', () => 
 		expect(perUnit).toEqual([expect.objectContaining({ denom: USD.denom, owedToMe: usd(1800), owedByMe: usd(0) })])
 		expect(estimate).toMatchObject({ unit: CHIP.denom, divisor: 1000, owedToMe: { units: 12329 }, owedByMe: { units: 0 }, covers: [USD.denom] })
 		expect(estimate?.converted).toEqual([expect.objectContaining({ unit: USD, prices: [expect.objectContaining({ give: USD, receive: CHIP })] })])
+	})
+
+	it('says who owes the party, what it could spend, and how it got there', async () => {
+		const { world, me, them } = await openTally()
+		const [{ id }] = must(await me.tallies.listTallies())
+		must(await them.entries.recordEntry(id, { actId: 'act:1', amount: usd(1800) }))
+		await world.settled()
+		const { perUnit, spendingPower } = must(await me.position.readPosition())
+		expect(perUnit).toEqual([
+			expect.objectContaining({
+				owedToMeBy: [{ counterparty: 'Sam (simulated)', owed: usd(1800) }],
+				pledged: usd(0),
+				undelivered: usd(0),
+			}),
+		])
+		// Sam extends Jan no credit: all Jan could spend with Sam is what Sam owes.
+		expect(spendingPower).toEqual([
+			{ heldByOthers: expect.objectContaining(usd(1800)), creditExtendedToMe: expect.objectContaining(usd(0)) },
+		])
+		// A second entry the same day: the month ends on the newer.
+		must(await them.entries.recordEntry(id, { actId: 'act:2', amount: usd(200) }))
+		await world.settled()
+		const history = must(await me.position.readHistory())
+		expect(history.unread).toBe(0)
+		const [dollars] = history.perUnit
+		expect(dollars?.months).toHaveLength(12)
+		expect(dollars?.months.at(-1)).toEqual({ month: NOW().toISOString().slice(0, 7), owedToMe: usd(2000), owedByMe: usd(0) })
+		expect(dollars?.months.at(-2)?.owedToMe).toEqual(usd(0))
+	})
+
+	it('keeps credit extended apart from what is owed, in what the party could spend', async () => {
+		const { world, me, them } = await openTally(30000)
+		const [{ id }] = must(await me.tallies.listTallies())
+		must(await them.entries.recordEntry(id, { actId: 'act:1', amount: usd(1800) }))
+		await world.settled()
+		// Jan could send $318.00 to Sam: $18.00 Sam owes, and $300.00 of Sam's willingness.
+		expect(must(await me.position.readPosition()).spendingPower).toEqual([
+			{ heldByOthers: expect.objectContaining(usd(1800)), creditExtendedToMe: expect.objectContaining(usd(30000)) },
+		])
+		must(await me.entries.recordEntry(id, { actId: 'act:2', amount: usd(5000) }))
+		await world.settled()
+		// Jan now owes $32.00 of it: nothing held, $268.00 of credit left.
+		expect(must(await me.position.readPosition()).spendingPower).toEqual([
+			{ heldByOthers: expect.objectContaining(usd(0)), creditExtendedToMe: expect.objectContaining(usd(26800)) },
+		])
 	})
 
 	it('puts a request on the attention list of the party asked, and takes it off when paid', async () => {

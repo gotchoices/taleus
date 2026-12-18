@@ -675,6 +675,7 @@ export interface Tally {
 	/** A document the tally holds (a contract or a part of one), as stored; undefined if it holds none by that CID. */
 	document(cid: string): Promise<StoredDocument | undefined>
 	balances(): Promise<Balances>
+	/** The tally's entries, newest first: by date, then by the instant each was made. */
 	history(query?: HistoryQuery): Promise<Entry[]>
 	/** This party's own acts the network refused after they were saved here, until acknowledged. */
 	unrecorded(): Promise<UnrecordedAct[]>

@@ -9,6 +9,9 @@ const holding = (unit: typeof USD & { label?: string }, owedToMe: number, owedBy
 	...unit,
 	owedToMe: { units: owedToMe },
 	owedByMe: { units: owedByMe },
+	owedToMeBy: [],
+	pledged: { units: 0 },
+	undelivered: { units: 0 },
 })
 const price = (give: typeof USD, receive: typeof USD, giveUnits: number, receiveUnits: number, expires = '2026-12-31T00:00:00Z'): Price => ({
 	give,

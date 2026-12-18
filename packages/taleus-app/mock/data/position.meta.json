@@ -6,9 +6,11 @@
   ],
   "shape": "design/specs/domain/interfaces.md \u00a7 What the apps ask of the engine",
   "notes": [
-    "The estimate is not in the fixture: the mock makes it from the mock's prices (rates.*) with estimatePosition, as the engine does, so pricing a unit folds it in",
+    "The estimate is not in the fixture: the mock makes it from the mock's prices (rates.*) with estimatePosition, as the engine does, so pricing a unit folds it in. owedToMeBy and undelivered are read off the mock's tallies (tallies.*), so they agree with the tally list",
     "estimate.covers and estimate.excluded are load-bearing: story 40 requires the figure to name what it leaves out",
     "estimate.converted traces each unit valued: the prices used (one direction, or both averaged) and its figures in the display unit",
+    "pledged is movement in flight (open lift pledges, in less out), kept out of owedToMe/owedByMe (story 40 path E); happy has $15.00 on its way in",
+    "spendingPower is per unit; heldByOthers matches the open tallies' owed-to-me, creditExtendedToMe is what others' limits leave undrawn",
     "spendingPower is never folded into net; heldByOthers is the party's, creditExtendedToMe is somebody's willingness"
   ]
 }

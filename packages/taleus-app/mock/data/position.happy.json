@@ -8,6 +8,9 @@
       },
       "owedByMe": {
         "units": 4250
+      },
+      "pledged": {
+        "units": 1500
       }
     },
     {
@@ -21,7 +24,10 @@
       },
       "divisor": 60,
       "code": "DVH",
-      "mark": "DH"
+      "mark": "DH",
+      "pledged": {
+        "units": 0
+      }
     },
     {
       "denom": "CHIP",
@@ -31,19 +37,42 @@
       },
       "owedByMe": {
         "units": 0
+      },
+      "pledged": {
+        "units": 0
       }
     }
   ],
-  "spendingPower": {
-    "heldByOthers": {
-      "units": 22200,
-      "denom": "iso4217:USD",
-      "divisor": 100
+  "spendingPower": [
+    {
+      "heldByOthers": {
+        "units": 18000,
+        "denom": "iso4217:USD",
+        "divisor": 100
+      },
+      "creditExtendedToMe": {
+        "units": 15750,
+        "denom": "iso4217:USD",
+        "divisor": 100
+      }
     },
-    "creditExtendedToMe": {
-      "units": 15750,
-      "denom": "iso4217:USD",
-      "divisor": 100
+    {
+      "heldByOthers": {
+        "units": 367,
+        "denom": "cid:bafy-dave-hours",
+        "divisor": 60,
+        "code": "DVH",
+        "mark": "DH",
+        "label": "Dave-hours"
+      },
+      "creditExtendedToMe": {
+        "units": 600,
+        "denom": "cid:bafy-dave-hours",
+        "divisor": 60,
+        "code": "DVH",
+        "mark": "DH",
+        "label": "Dave-hours"
+      }
     }
-  }
+  ]
 }

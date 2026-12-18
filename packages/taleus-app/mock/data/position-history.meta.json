@@ -1,0 +1,11 @@
+{
+  "namespace": "position",
+  "variants": [
+    "happy"
+  ],
+  "shape": "taleus-model position.ts PositionHistory",
+  "notes": [
+    "Settled owed and owing at each month's end, oldest first, the current month last; the last month matches position.happy",
+    "The empty variant is answered in code: no units"
+  ]
+}

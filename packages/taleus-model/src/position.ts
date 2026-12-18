@@ -8,8 +8,24 @@ export interface PerUnitPosition {
 	code?: string
 	mark?: string
 	label?: string
+	/** Settled: signed, done. Movement not yet complete is kept apart, below (path E). */
 	owedToMe: Amount
 	owedByMe: Amount
+	/** Who owes `owedToMe`, largest first (path D). */
+	owedToMeBy: Holding[]
+	/**
+	 * Open lift pledges on these tallies, in less out: where the balance moves if they resolve.
+	 * Not in `owedToMe` or `owedByMe` (path E).
+	 */
+	pledged: Amount
+	/** Of the settled figures, what the party's own entries moved that has not reached the other side yet. */
+	undelivered: Amount
+}
+
+/** One counterparty's part of what the party is owed in a unit. */
+export interface Holding {
+	counterparty: string
+	owed: Amount
 }
 
 export interface Estimate {
@@ -36,9 +52,14 @@ export interface Conversion {
 	owedByMe: Amount
 }
 
-/** Both figures carry their own unit; the screen must never guess one. */
+/**
+ * Path C, per unit: what the party could spend, in two parts kept apart. Both figures carry their
+ * own unit; the screen must never guess one.
+ */
 export interface SpendingPower {
+	/** Value others already owe the party: theirs. */
 	heldByOthers: UnitAmount
+	/** Credit others extend the party, not yet drawn: somebody's willingness. */
 	creditExtendedToMe: UnitAmount
 }
 
@@ -46,14 +67,40 @@ export interface PositionSummary {
 	displayUnit: string
 	perUnit: PerUnitPosition[]
 	estimate: Estimate | null
-	spendingPower: SpendingPower | null
+	/** Per unit, over the tallies open to spending; empty where there are none. */
+	spendingPower: SpendingPower[]
+}
+
+/** Step 7: how the party's position moved, month by month. */
+export interface PositionHistory {
+	perUnit: UnitHistory[]
+	/** Tallies that could not be read just now, so are not in the history. */
+	unread: number
+}
+
+export interface UnitHistory {
+	unit: Unit
+	/** Oldest first, the current month last: settled figures at each month's end (so far, for the last). */
+	months: MonthFigures[]
+}
+
+export interface MonthFigures {
+	/** `YYYY-MM`. */
+	month: string
+	owedToMe: Amount
+	owedByMe: Amount
 }
 
 /** What a screen can read and do about position. Both the mock and the engine implement it. */
 export interface PositionModel {
 	/** The party's position: per unit, an estimate, and spending power (story 40). */
 	readPosition(): Promise<Result<PositionSummary>>
+	/** How it got there (story 40 step 7): read apart, as it reads every entry of every tally. */
+	readHistory(): Promise<Result<PositionHistory>>
 }
+
+/** How many months a history reaches back, the current one included. */
+export const HISTORY_MONTHS = 12
 
 /** Why a unit is left out of an estimate. */
 export const UNPRICED = 'no price'
@@ -98,7 +145,13 @@ function displayUnitOf(perUnit: readonly PerUnitPosition[], prices: readonly Pri
 }
 
 function conversionOf(row: PerUnitPosition, prices: readonly Price[], display: Unit): Conversion[] {
-	const { owedToMe: _owedToMe, owedByMe: _owedByMe, ...unit } = row
+	const unit: Unit = {
+		denom: row.denom,
+		divisor: row.divisor,
+		...(row.code ? { code: row.code } : {}),
+		...(row.mark ? { mark: row.mark } : {}),
+		...(row.label ? { label: row.label } : {}),
+	}
 	const joining = pricesJoining(prices, unit, display)
 	if (joining.length === 0) return []
 	const valued = (units: number) => ({ units: estimate(joining, units, unit, display) ?? 0 })

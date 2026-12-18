@@ -31,7 +31,7 @@ Told what this will show, rather than shown empty totals.
 
 ## Not shown
 
-The rates behind the estimate now open from here — see
-[what units are worth to me](41-my-exchange-rates.md). Still unshown: position over time,
-concentration by counterparty, and settled value distinguished from movement not yet complete
-(paths C to E).
+The prices behind the estimate open from here — see
+[what units are worth to me](41-my-exchange-rates.md). Who owes it (path D), movement not yet
+complete (path E), how it moved month by month (step 7) and what could be spent per unit (path C)
+are on the screen; their images are yet to be taken.

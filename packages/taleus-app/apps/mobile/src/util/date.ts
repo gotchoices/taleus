@@ -27,3 +27,8 @@ export function formatInstantTime(when: Instant, locale = getLocale()): string {
 		new Date(when),
 	)
 }
+
+/** A calendar month, `YYYY-MM`, as "Dec 2026". Read in UTC, as a civil date is. */
+export function formatMonth(month: string, locale = getLocale()): string {
+	return new Intl.DateTimeFormat(locale, { month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${month}-15T12:00:00Z`))
+}

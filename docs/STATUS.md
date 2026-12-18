@@ -795,7 +795,12 @@ Found during the 2026-11-29 regeneration and phone tests, roughly in order.
     each unit's owed and owing in the display unit at the average where both directions are priced,
     expired and unsigned prices included, names what no price joins, and traces each conversion;
     Position shows it as "How it was worked out". A tally not readable just now counts at its
-    last-read balance. Spending power (path C) is still unanswered by the engine;
+    last-read balance;
+  - the rest of story 40 (2026-12-18): who owes what (path D), lift pledges and undelivered entries
+    kept apart from the settled figures (path E), spending power per unit, credit apart from what is
+    owed (path C), and month-end figures over twelve months (`readHistory`, step 7; read apart, as
+    it reads every entry). `Tally.history` is documented newest first; the month-end read relies
+    on it (a day's entries share a date);
   - tried on the S7 (2026-12-18): a dollars-for-CHIP price set through the dev bridge and a
     CHIP-for-dollars one on the screen, both signed by the phone's owner key, verified, and still
     signed after a restart. Found and fixed there: a tally not readable just now no longer drops its

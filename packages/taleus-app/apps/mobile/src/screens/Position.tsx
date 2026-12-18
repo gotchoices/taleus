@@ -1,8 +1,16 @@
 import { useCallback } from 'react'
 import { ScrollView, Text, View } from 'react-native'
 
-import { Action, Amount, Card, Empty, Failed, Loading, PriceLine, Row } from '../components'
-import { readPosition, type Conversion, type Estimate, type PerUnitPosition } from '../data/position'
+import { Action, Amount, amountText, Card, Empty, Failed, Loading, PriceLine, Row } from '../components'
+import {
+	readHistory,
+	readPosition,
+	type Conversion,
+	type Estimate,
+	type MonthFigures,
+	type PerUnitPosition,
+	type SpendingPower,
+} from '../data/position'
 import { priceState } from '../data/rates'
 import { unitOf, type Perspective, type Unit } from '../data/types'
 import { useLoad } from '../hooks/useLoad'
@@ -10,6 +18,7 @@ import { t } from '../i18n'
 import type { ScreenProps } from '../navigation/routes'
 import { useStyles, spacing, type as typography, type Tokens } from '../theme'
 import { unitLabel } from '../util/amount'
+import { formatMonth } from '../util/date'
 
 type Props = ScreenProps<'Position'>
 
@@ -53,27 +62,8 @@ export function Position({ navigation }: Props): React.JSX.Element {
 				secondary
 			/>
 
-			{value.spendingPower ? (
-				<Card
-					title={t('screens.position.spending-title')}
-					icon="wallet-outline"
-					footnote={t('screens.position.spending-note')}
-				>
-					<Row
-						label={t('screens.position.spending-held')}
-						value={<Amount value={value.spendingPower.heldByOthers} unit={unitOf(value.spendingPower.heldByOthers)} />}
-					/>
-					<Row
-						label={t('screens.position.spending-credit')}
-						value={
-							<Amount
-								value={value.spendingPower.creditExtendedToMe}
-								unit={unitOf(value.spendingPower.creditExtendedToMe)}
-							/>
-						}
-					/>
-				</Card>
-			) : null}
+			<OverTime />
+			{value.spendingPower.length > 0 ? <SpendingCard spending={value.spendingPower} /> : null}
 		</ScrollView>
 	)
 }
@@ -96,7 +86,55 @@ function UnitCard({ position }: { position: PerUnitPosition }): React.JSX.Elemen
 				label={t('screens.position.owed-by-me')}
 				value={<Amount value={position.owedByMe} unit={unit} perspective={sideOf(position.owedByMe.units, 'owed-by-me')} />}
 			/>
+			<OwedBy position={position} unit={unit} />
+			<InFlight position={position} unit={unit} />
 		</Card>
+	)
+}
+
+/** How many of those who owe the party a unit are named; the rest are counted. */
+const NAMED_HOLDERS = 3
+
+/** Path D: who owes it, so one partner holding most of it is plain to see. */
+function OwedBy({ position, unit }: { position: PerUnitPosition; unit: Unit }): React.JSX.Element | null {
+	const styles = useStyles(make)
+	const { owedToMeBy, owedToMe } = position
+	if (owedToMeBy.length < 2 || owedToMe.units === 0) return null
+	const rest = owedToMeBy.length - NAMED_HOLDERS
+	return (
+		<View style={styles.block}>
+			<Text style={styles.heading}>{t('screens.position.owed-by-title')}</Text>
+			{owedToMeBy.slice(0, NAMED_HOLDERS).map(holding => (
+				<Row
+					key={holding.counterparty}
+					label={holding.counterparty}
+					note={t('screens.position.owed-by-share', { percent: Math.round((holding.owed.units / owedToMe.units) * 100) })}
+					value={<Amount value={holding.owed} unit={unit} size="small" />}
+				/>
+			))}
+			{rest > 0 ? <Text style={styles.caption}>{t('screens.position.owed-by-rest', { count: rest })}</Text> : null}
+		</View>
+	)
+}
+
+/** Path E: what is moving but not settled, kept out of the figures above and said apart. */
+function InFlight({ position, unit }: { position: PerUnitPosition; unit: Unit }): React.JSX.Element | null {
+	const styles = useStyles(make)
+	const { pledged, undelivered } = position
+	if (pledged.units === 0 && undelivered.units === 0) return null
+	return (
+		<View style={styles.block}>
+			{pledged.units !== 0 ? (
+				<Row
+					label={t('screens.position.pledged')}
+					note={t('screens.position.pledged-note')}
+					value={<Amount value={{ units: Math.abs(pledged.units) }} unit={unit} perspective={pledged.units > 0 ? 'owed-to-me' : 'owed-by-me'} size="small" />}
+				/>
+			) : null}
+			{undelivered.units > 0 ? (
+				<Text style={styles.caption}>{t('screens.position.undelivered', { amount: amountText(undelivered, unit) })}</Text>
+			) : null}
+		</View>
 	)
 }
 
@@ -163,6 +201,69 @@ function ConversionBlock({ conversion, display }: { conversion: Conversion; disp
 			{expired ? <Text style={styles.caption}>{t('screens.position.worked-expired')}</Text> : null}
 		</View>
 	)
+}
+
+/**
+ * Path C: what the party could spend, per unit, in two parts kept apart -- what others owe them,
+ * and credit others extend them -- neither added to what they hold.
+ */
+function SpendingCard({ spending }: { spending: readonly SpendingPower[] }): React.JSX.Element {
+	const styles = useStyles(make)
+	return (
+		<Card title={t('screens.position.spending-title')} icon="wallet-outline" footnote={t('screens.position.spending-note')}>
+			{spending.map(({ heldByOthers, creditExtendedToMe }) => (
+				<View key={heldByOthers.denom} style={styles.block}>
+					{spending.length > 1 ? <Text style={styles.heading}>{unitLabel(heldByOthers.denom, heldByOthers.label)}</Text> : null}
+					<Row label={t('screens.position.spending-held')} value={<Amount value={heldByOthers} unit={unitOf(heldByOthers)} />} />
+					<Row label={t('screens.position.spending-credit')} value={<Amount value={creditExtendedToMe} unit={unitOf(creditExtendedToMe)} />} />
+				</View>
+			))}
+		</Card>
+	)
+}
+
+/** How many months "Over time" shows, the current one included. */
+const MONTHS_SHOWN = 6
+
+/**
+ * Step 7: whether the party has been building up or drawing down, over months. Read apart from
+ * the rest, since it reads every entry of every tally: the figures above do not wait for it.
+ */
+function OverTime(): React.JSX.Element | null {
+	const styles = useStyles(make)
+	const { state, value } = useLoad(useCallback(() => readHistory(), []))
+	if (state !== 'ready' || !value || value.perUnit.length === 0) return null
+	return (
+		<Card title={t('screens.position.history-title')} icon="trending-up-outline">
+			{value.perUnit.map(history => (
+				<View key={history.unit.denom} style={styles.block}>
+					{value.perUnit.length > 1 ? <Text style={styles.heading}>{unitLabel(history.unit.denom, history.unit.label)}</Text> : null}
+					{monthRows(history.months).map(({ month, net, change }) => (
+						<Row
+							key={month}
+							label={formatMonth(month)}
+							note={change ? t('screens.position.history-change', { amount: signedText(change, history.unit) }) : undefined}
+							value={<Amount value={{ units: Math.abs(net) }} unit={history.unit} perspective={sideOf(net, net > 0 ? 'owed-to-me' : 'owed-by-me')} size="small" />}
+						/>
+					))}
+				</View>
+			))}
+			{value.unread > 0 ? <Text style={styles.caption}>{t('screens.position.history-unread', { count: value.unread })}</Text> : null}
+		</Card>
+	)
+}
+
+/** The last months shown, newest first: each month's net, and how it moved from the month before. */
+function monthRows(months: readonly MonthFigures[]): { month: string; net: number; change?: number }[] {
+	const nets = months.map(m => ({ month: m.month, net: m.owedToMe.units - m.owedByMe.units }))
+	return nets
+		.map((m, i) => ({ ...m, ...(i > 0 ? { change: m.net - (nets[i - 1]?.net ?? 0) } : {}) }))
+		.slice(-MONTHS_SHOWN)
+		.reverse()
+}
+
+function signedText(units: number, unit: Unit): string {
+	return `${units < 0 ? '−' : '+'}${amountText({ units: Math.abs(units) }, unit)}`
 }
 
 /**

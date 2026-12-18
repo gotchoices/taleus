@@ -27,6 +27,7 @@ const FIXTURES: Record<string, () => unknown> = {
 	'party.happy': () => require('../../mock/data/party.happy.json'),
 	'party.naming': () => require('../../mock/data/party.naming.json'),
 	'party.single-device': () => require('../../mock/data/party.single-device.json'),
+	'position-history.happy': () => require('../../mock/data/position-history.happy.json'),
 	'position.empty': () => require('../../mock/data/position.empty.json'),
 	'position.happy': () => require('../../mock/data/position.happy.json'),
 	'profile.empty': () => require('../../mock/data/profile.empty.json'),
