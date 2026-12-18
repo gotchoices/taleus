@@ -109,7 +109,8 @@ Under the three shortlisted (driver-backed) rule sets the same spine specializes
 
 - **`payeeDecidesRuleSet`** (label `payee-decides`, catalog `payee-decides.md`) — once every
   participant has promised, the payee's single `vote.commit`/`vote.void` decides. No `ship` signal is
-  declared, so deciding is settling. The payee votes only once every promise is in, and its vote travels
+  declared, so deciding is settling, and after a commit the payee and its tally partner read
+  `ship: 'safe'` (only the payee's own double vote could undo it, § 6). The payee votes only once every promise is in, and its vote travels
   in the same delivery as those promises, so a node normally reads `promised` and then `settled`, never
   `deciding` or `decided`. No human steps. The documented known flaw is carried, not fixed: a silent
   payee stalls everyone (no autonomous cancel).
@@ -163,7 +164,8 @@ Under the three shortlisted (driver-backed) rule sets the same spine specializes
   tally if the lift never commits; a late commit proof authorises `reassert(e)`, which **outranks** the
   earlier release and revives the tally's value. The payee's own tally (position 0) has no release: it
   stays held at both ends until the outcome is decided — past the recovery give-up if it never is. No
-  `ship` declared. This is the one shortlist rule set whose driver arms real timers. The originator must
+  `ship` declared; as under payee-decides, a decided commit reads `ship: 'safe'` for the payee and its
+  tally partner (§ 6). This is the one shortlist rule set whose driver arms real timers. The originator must
   supply `expiry`, `step` and `deliveryBound` (no defaults; `step > deliveryBound`); only `grace` has a
   `node`-scoped default. `expiry` is an absolute time on the host's `Clock` (epoch ms under `realClock`),
   not a duration. A late commit — the payee's own late `vote.commit` included — is possible only when
@@ -701,16 +703,17 @@ API and the `taleus-model` surface are built from.
 | `outcome`, `tie` | `liftOutcome(ctx)` (`null` while undecided); `tie` when several outcomes held and `order` did not resolve them. |
 | `alarms` | `alarms(ctx)` unfiltered — every contradiction the fact set raises. |
 | `tallies` | the MEMBER's own tallies, position-sorted `TallyPosition[]`: the evaluator's `effect` and `finality` passed through unchanged, plus the member-facing `disposition`, which stays *held* until the reading is one a node would release (§ 2 *When value releases*). Held: `pending` (the member has not signed its lift-wide promise) or `set-aside` (the member has promised: value reserved — effect `pending`, or an undecided lift's catch-all reading). Released: `uneven` (effect `moves`: a real balance shift stands, at any finality), `cleared` (effect `none`: nothing moved — what every tally of a voided lift reads), `void` (effect `void`, only where a rank rule says `then: 'void'`, as the closed-step design's does). The read-out sees facts, not the node's release lock: a tally whose reading moves after the node released it (a late commit reviving it) shows the new value here while the hold kept the old one (§ 7, `tally-release-conflict`). Amounts are **not** here (§ 1): the engine attaches them by `tally` id. |
-| `ship` | this member's `ShipState`: `safe` / `not-yet` / `failed` / `n/a` — "is it safe to act on the outside world". Under a rule set that declares a `ship` signal every participant and referee reads it. Under one that declares none, the payee and its tally partner read the payee's incoming tally instead, and `safe` needs its `moves` to be strictly `final`; everyone else reads `n/a`. A non-member always reads `n/a`. `failed` — shipping never becomes safe: the ship signal does not hold and the outcome is a decided non-commit or the lift has ended (every tally agreed, § 2; outcome `null` included); with no `ship` declared, the payee's tally reads `none`/`void` once the outcome is decided or the lift has ended. |
+| `ship` | this member's `ShipState`: `safe` / `not-yet` / `failed` / `n/a` — "is it safe to act on the outside world". Under a rule set that declares a `ship` signal every participant and referee reads it. Under one that declares none, the payee and its tally partner read the payee's incoming tally instead: `safe` once it reads `moves` and is either `final`, or `final-unless-double` with every path that could still undo it needing a new double signature by the payee itself — a value only the payee's own equivocation could undo is final for an honest payee, so under payee-decides and repairable release both read `safe` from the decided commit. A path someone else's double signature opens (a timekeeper referee's), or one with no double signature at all (an honest unwind such as partition-unwind's, a two-signed reversal), keeps it `not-yet`, as does a payee that is already a proven double signer. Everyone else reads `n/a`. A non-member always reads `n/a`. `failed` — shipping never becomes safe: the ship signal does not hold and the outcome is a decided non-commit or the lift has ended (every tally agreed, § 2; outcome `null` included); with no `ship` declared, the payee's tally reads `none`/`void` once the outcome is decided or the lift has ended. |
 | `canFinish` | `canFinishByItself(ctx)` — lift-wide: can machines alone still finish it? `true` (an ended lift, every tally agreed, reads `true`: it has finished), `false`, or `'unknown'`: the bounded search could not decide — not an alarm (only `false` raises `stalled`). |
 | `actions` | this member's `LiftAction[]` — see below. |
 | `roster`, `silent` | every participant and referee (`LiftMember`: roles, seat = hops from payee, `heardFrom`), and the members not yet heard from. |
 
-> NOTE: a rule set with a `reverse` path and no `agreed` rank rule for a committed tally grades it
-> `final-unless-double`, never `final`, so under payee-decides (no `ship` declared) the payee reads
-> `ship: 'not-yet'` even after a settled commit, and `failed` after a void. While that holds (tracked by
-> `tallynet-ship-no-ship-designs`), an app on payee-decides takes "safe to ship" from
-> `phase === 'settled'` with `outcome === 'commit'`, not from `ship`.
+> NOTE: accepted tradeoff — the no-`ship` reading is per member (`docs/lift-rules.md` § Finality reads
+> "final" lift-wide): the tally's own `finality` still reports `final-unless-double`, and only the payee's
+> `ship` treats a value only it could undo as safe. Declined: giving payee-decides and repairable release an
+> explicit `ship` (each rule set's CID and catalog pins change, and a voided lift would never settle), and
+> leaving `ship` never-`safe` under them. Revisit if a no-`ship` design should read `safe` on a path that
+> needs only the payee's honest consent (a two-signed reversal).
 
 > NOTE: `canFinish` first walks one honest machine path, so a healthy lift reads `true` in milliseconds.
 > A lift that is genuinely stuck (under the escalation ladder: from the first `abandon`, or from the payee's
