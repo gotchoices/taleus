@@ -13,7 +13,7 @@
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import type { FarmJob, FarmSpec, JobOutcome, SweepSpec } from '../index.js'
 import { parseArgs, parseHostFile, resolveHosts, runFarmToOutputs } from './farm.js'
 import { RemoteWorker, parseCoreCount, parseNodeMajor, type RemoteCommand, type RemoteResult, type RemoteRunner, type RemoteWorkerConfig } from './farm-remote.js'
@@ -301,11 +301,17 @@ describe('RemoteWorker', () => {
 
 	it('pushes an out-of-tree spec into the scratch dir and rewrites its argv path', async () => {
 		const { worker, calls } = mkWorker(ok)
-		const adhoc: FarmJob = { id: 'seed-9', argv: ['/elsewhere/adhoc.json', '--seed', '9'] }
+		// An absolute spec path OUTSIDE the repo tree, resolved to the host OS's native absolute form
+		// (POSIX `/elsewhere/adhoc.json`, win32 `C:\elsewhere\adhoc.json`) so the local rsync SOURCE is a
+		// valid local path on either platform — the farm driver runs wherever the dev sits, not only on POSIX.
+		const adhocSpec = resolve('/elsewhere/adhoc.json')
+		const adhoc: FarmJob = { id: 'seed-9', argv: [adhocSpec, '--seed', '9'] }
 		const outcome = await run(worker, adhoc)
 		expect(outcome.kind).toBe('ok')
 		// The first command is the per-job push of the one out-of-tree spec file into <scratch>/specs/.
-		expect(calls[0]).toEqual({ tool: 'rsync', argv: ['-a', '/elsewhere/adhoc.json', 'kyle@box-a:~/.tallysim-farm/run-test/specs/seed-9.json'] })
+		// The already-absolute spec path passes through verbatim as the rsync source; only the remote dest
+		// (and the rewritten argv below) is normalised to the scratch-relative POSIX path.
+		expect(calls[0]).toEqual({ tool: 'rsync', argv: ['-a', adhocSpec, 'kyle@box-a:~/.tallysim-farm/run-test/specs/seed-9.json'] })
 		// …and the ssh command runs the CLI against that pushed path, not the local one.
 		expect(sshCall(calls)?.argv.at(-1)).toContain("'specs/seed-9.json' '--seed' '9'")
 	})
