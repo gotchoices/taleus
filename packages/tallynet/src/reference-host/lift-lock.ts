@@ -4,11 +4,14 @@
  * share one key vault, so the vault alone cannot say which of them may act; this table can.
  *
  * A seat is free until a device first acts in it (`claim`, through the host's `selfIn`), then held by
- * that device's `nodeId`. Takeover is the seat moving between devices: the first lets go (`release`) and
- * the seat sits in hand-over until the second `acquire`s it. Meanwhile the table's stand-in host — one
- * registered on the transport per table — holds exactly the seats in hand-over: a push landing for one
- * is parked, not lost, and handed to the device that acquires it; a pull toward one fails, as toward an
- * offline host. So the transport stays a plain wire: a delivery is lost only when nothing holds its key.
+ * that device's `nodeId`. Every live device of a person could receive for a free seat, since they share
+ * the vault; only the person's primary device does (`mayHold`), so a lift's first delivery has exactly one
+ * holder and first contact claims the seat there. Takeover is the seat moving between devices: the first
+ * lets go (`release`) and the seat sits in hand-over until the second `acquire`s it — the whole device at
+ * once, or one lift between two live devices. Meanwhile the table's stand-in host — one registered on
+ * the transport per table — holds exactly the seats in hand-over: a push landing for one is parked, not
+ * lost, and handed to the device that acquires it; a pull toward one fails, as toward an offline host.
+ * So the transport stays a plain wire: a delivery is lost only when nothing holds its key.
  *
  * Member keys are fresh per lift, so one table serves every person on the network.
  */
@@ -19,6 +22,13 @@ export interface Seat {
 	readonly transactionCode: string
 	readonly memberKey: string
 }
+
+/**
+ * Which seats a device receives for besides the ones it holds:
+ * - `primary` — the person's device that receives for free seats too (first contact claims them there);
+ * - `alongside` — a device added beside the primary over the same vault, receiving only for seats it holds.
+ */
+export type DeviceRole = 'primary' | 'alongside'
 
 /** A push that landed on a seat in hand-over, kept for the device that acquires it. */
 export interface ParkedDelivery {
@@ -65,10 +75,15 @@ export class LiftLocks {
 		else if (state.nodeId !== nodeId) throw new Error(`${nodeId} acted in ${describe(seat)}, which ${state.nodeId} holds`)
 	}
 
-	/** Whether device `nodeId` may receive for `seat`: the seat is free or its own. */
-	mayHold(seat: Seat, nodeId: string): boolean {
+	/**
+	 * Whether device `nodeId`, in `role`, may receive for `seat`: a seat it holds, or a free one when it is
+	 * the person's primary device. An alongside device matching free seats too would give a free seat two
+	 * holders, and the transport loses a delivery it cannot resolve to one.
+	 */
+	mayHold(seat: Seat, nodeId: string, role: DeviceRole): boolean {
 		const state = this.stateOf(seat)
-		return state === undefined || (state.kind === 'held' && state.nodeId === nodeId)
+		if (state === undefined) return role === 'primary'
+		return state.kind === 'held' && state.nodeId === nodeId
 	}
 
 	/** The seats device `nodeId` holds. */

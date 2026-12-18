@@ -6,8 +6,9 @@
  * the scenario's one clock. Discovery and the lifts themselves are wired by the scenarios.
  *
  * The store, keys and hold are the device's {@link DurableState}, handed in: a restart wires a fresh host
- * over the state the crashed one left behind, and a person's second device takes a lift over by wiring a
- * host over the first device's state once the per-lift lock lets it (`lift-lock.ts`).
+ * over the state the crashed one left behind; a person's second device takes the first's seats over by
+ * wiring a host over the same state once the per-lift lock lets it (`lift-lock.ts`), or runs beside the
+ * first over that state and takes one lift at a time from it ({@link moveLift}).
  */
 import {
 	SettlementNode,
@@ -26,7 +27,7 @@ import { MemorySettlementStore } from 'tallynet/testing'
 import { nodeFactSigner, personFactSigner } from './fact-signers.js'
 import { InstanceClock, type InstanceTimers } from './instance-clock.js'
 import { LiftKeyVault } from './key-vault.js'
-import type { LiftLocks, ParkedDelivery, Seat } from './lift-lock.js'
+import type { DeviceRole, LiftLocks, ParkedDelivery, Seat } from './lift-lock.js'
 import { PersonKeyring } from './person-keyring.js'
 import type { HostRecorder, LogEntry } from './recorder.js'
 import { RecordingHold } from './recording-hold.js'
@@ -79,6 +80,19 @@ export function freshDurableState(random: RandomSource, personRandom: RandomSour
 	}
 }
 
+/**
+ * How a device comes up over its durable state, before it registers on the transport (§ 3 start-up duty):
+ * - `start` — a first start or a restart: resume every stored lift (the blanket `resume()`);
+ * - `take-over` — the person's other device handed these seats over: acquire them, resume those lifts
+ *   alone, then ingest what the lock parked meanwhile;
+ * - `alongside` — added beside the person's live device over the same store: resume nothing; it acts in a
+ *   lift only once one is moved to it ({@link moveLift}), and receives only for seats it holds.
+ */
+export type StartUp =
+	| { readonly kind: 'start' }
+	| { readonly kind: 'take-over'; readonly seats: readonly Seat[] }
+	| { readonly kind: 'alongside' }
+
 export interface MemberHostOptions {
 	readonly nodeId: string
 	readonly clock: Clock
@@ -89,8 +103,8 @@ export interface MemberHostOptions {
 	readonly transport: InProcessTransport
 	/** The network's per-lift lock table: which device may act in each seat. */
 	readonly locks: LiftLocks
-	/** Seats another device of this person handed over, acquired before `resume` (a takeover). */
-	readonly takeOver?: readonly Seat[]
+	/** Default `start`. */
+	readonly startUp?: StartUp
 	/** Default: the three driver-backed rule sets with default driver options. */
 	readonly ruleSets?: DriverRuleSets<ReferenceTerms, ReferencePayload>
 	readonly tuning?: NodeTuning
@@ -103,6 +117,11 @@ export interface MemberHost extends DurableState {
 	readonly selfIn: (liftRef: LiftRef) => Promise<Address | undefined>
 	/** The signer a person confirms a `human: true` step with (§ 6 action flow); both key classes. */
 	readonly personSigner: FactSigner
+	/**
+	 * Hand the node a delivery as the transport does: an ingest failure is logged, never thrown. What a
+	 * takeover replays parked deliveries through.
+	 */
+	receive(delivery: FactDelivery, from: Address | undefined): Promise<void>
 	/** Every event this host instance's node traced — not a restarted instance's under the same `nodeId`. */
 	events(): readonly TraceEvent[]
 	/** This node instance's own timers on the shared clock. */
@@ -150,13 +169,12 @@ export async function wireMemberHost(options: MemberHostOptions): Promise<Member
 			() => undefined,
 			(error: unknown) => log(`ingest of a delivery for ${delivery.liftRef.transactionCode} failed`, error),
 		)
-	// Takeover (§ 3): the seats first, since `resume` reaches `selfIn`, which claims them.
-	const parked = acquireSeats(options.locks, options.takeOver ?? [], nodeId)
-	// Start-up duty (§ 3): resume stored lifts before any inbound delivery can reach `ingest`.
-	await node.resume()
+	const startUp: StartUp = options.startUp ?? { kind: 'start' }
+	const role: DeviceRole = startUp.kind === 'alongside' ? 'alongside' : 'primary'
+	const parked = await comeUp(node, options.locks, startUp, nodeId)
 	transport.register({
 		nodeId,
-		holds: (memberKey, transactionCode) => vault.holds(memberKey) && options.locks.mayHold({ transactionCode, memberKey }, nodeId),
+		holds: (memberKey, transactionCode) => vault.holds(memberKey) && options.locks.mayHold({ transactionCode, memberKey }, nodeId, role),
 		receive,
 		serve: (transactionCode) => node.serveFacts(transactionCode),
 	})
@@ -171,6 +189,7 @@ export async function wireMemberHost(options: MemberHostOptions): Promise<Member
 		ruleSets,
 		selfIn,
 		personSigner: personFactSigner(vault, keyring, log),
+		receive,
 		events: () => traced,
 		timers: clock,
 		logs: () => recorder.logsOf(nodeId),
@@ -180,8 +199,9 @@ export async function wireMemberHost(options: MemberHostOptions): Promise<Member
 /**
  * The `selfIn` port: this host's member in the lift, from its vault, with the seat claimed for this
  * device. Every node path that acts as a member goes through here (start, ingest, advance, resume, the
- * transport's `from`, a status read), which is what § 3 ties the per-lift lock to. A seat another
- * device holds, or one in hand-over, throws: `undefined` would turn this member relay-only mid-lift.
+ * transport's `from`), which is what § 3 ties the per-lift lock to; a status read takes the member from
+ * the vault without the lock. A seat another device holds, or one in hand-over, throws: `undefined`
+ * would turn this member relay-only mid-lift.
  */
 function lockedSelfIn(vault: LiftKeyVault, locks: LiftLocks, nodeId: string): (liftRef: LiftRef) => Promise<Address | undefined> {
 	return (liftRef) =>
@@ -190,6 +210,53 @@ function lockedSelfIn(vault: LiftKeyVault, locks: LiftLocks, nodeId: string): (l
 			if (self) locks.claim({ transactionCode: liftRef.transactionCode, memberKey: self.key }, nodeId)
 			return self
 		})
+}
+
+/**
+ * The per-lift takeover recipe (guide § 3) between two live devices of one person over one store: `from`
+ * stands the lift down — the push its last step owes goes out while it still holds the seat — and only
+ * then lets go; `to` acquires the seat, takes the lift up, and ingests whatever the lock parked in between.
+ * Returns those parked deliveries. Throws when `from` holds no seat in the lift.
+ */
+// NOTE: on the virtual clock nothing lands while `standDown` awaits. On a real transport a delivery landing
+// between `standDown` and `release` reaches the stood-down node and is dropped; such a host parks from the
+// stand-down on, or has `to` pull the lift (`pullFacts`) once it has resumed it.
+export async function moveLift(locks: LiftLocks, transactionCode: string, from: MemberHost, to: MemberHost): Promise<ParkedDelivery[]> {
+	const seats = locks.heldBy(from.nodeId).filter((seat) => seat.transactionCode === transactionCode)
+	if (seats.length === 0) throw new Error(`${from.nodeId} holds no seat in lift ${transactionCode}`)
+	await from.node.standDown(transactionCode)
+	for (const seat of seats) locks.release(seat, from.nodeId)
+	const parked = acquireSeats(locks, seats, to.nodeId)
+	await to.node.resume(transactionCode)
+	for (const { delivery, from: sender } of parked) await to.receive(delivery, sender)
+	return parked
+}
+
+/**
+ * The start-up duty (§ 3) for how this device comes up, run before it registers on the transport so no
+ * inbound delivery reaches `ingest` ahead of it. Returns the deliveries parked for seats it took over, to
+ * ingest once registered.
+ */
+async function comeUp(
+	node: SettlementNode<ReferenceTerms, ReferencePayload>,
+	locks: LiftLocks,
+	startUp: StartUp,
+	nodeId: string,
+): Promise<ParkedDelivery[]> {
+	switch (startUp.kind) {
+		case 'start':
+			await node.resume()
+			return []
+		case 'take-over': {
+			// The seats first, since `resume` reaches `selfIn`, which claims them. Only those lifts: the
+			// store is the person's, and a lift no seat here covers is not this device's to take up.
+			const parked = acquireSeats(locks, startUp.seats, nodeId)
+			for (const transactionCode of new Set(startUp.seats.map((seat) => seat.transactionCode))) await node.resume(transactionCode)
+			return parked
+		}
+		case 'alongside':
+			return []
+	}
 }
 
 /** Take each handed-over seat for `nodeId`; the deliveries parked for them, in landing order per seat. */
