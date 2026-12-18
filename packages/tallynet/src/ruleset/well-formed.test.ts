@@ -3,8 +3,9 @@
  * single-sourcing drift guard (`WELL_FORMED_OPS` vs the ops `evalApp` actually switches on).
  *
  * The pass mirrors `evalApp`'s **structural** throw sites (arity/shape) plus the `decided(...)` cycle
- * guard, and NOTHING else: an unknown op and a `decided(undeclaredOutcome)` are accepted (the
- * operator vocabulary is open; see `accept.ts` for the settled decision on operand-kind mismatches).
+ * guard, plus one safety rule — quorum-safe counts (rule 21) — and NOTHING else: an unknown op and a
+ * `decided(undeclaredOutcome)` are accepted (the operator vocabulary is open; see `accept.ts` for the
+ * settled decision on operand-kind mismatches).
  */
 
 import { readFileSync } from 'node:fs'
@@ -12,12 +13,11 @@ import { join } from 'node:path'
 import { app, boolLit, intLit, sym, type Expr } from './expr.js'
 import type { RuleSet } from './model.js'
 import { validateWellFormed, WELL_FORMED_OPS } from './evaluator.js'
-import { catalogFixtures } from './catalog.js'
-import { chipnetRuleSet } from './examples.js'
+import { catalogFixtures, correctedMajorityRuleSet, payeeDecidesRuleSet } from './catalog.js'
 
-/** A fresh, well-formed rule set to mutate per test (JSON clone of the ChipNet fixture). */
+/** A fresh, well-formed rule set to mutate per test (JSON clone of the payee-decides fixture). */
 function base(): RuleSet {
-	return JSON.parse(JSON.stringify(chipnetRuleSet)) as RuleSet
+	return JSON.parse(JSON.stringify(payeeDecidesRuleSet)) as RuleSet
 }
 
 /** The base rule set with one expression spliced into `constraints` (a slot the pass walks). */
@@ -26,10 +26,27 @@ function withConstraint(expr: Expr): RuleSet {
 }
 
 describe('validateWellFormed', () => {
-	it('accepts every catalog fixture (no violations)', () => {
+	it('accepts every catalog fixture except ChipNet, whose only violation is quorum safety', () => {
 		for (const [slug, rs] of Object.entries(catalogFixtures)) {
-			expect({ slug, violations: validateWellFormed(rs) }).toEqual({ slug, violations: [] })
+			const messages = validateWellFormed(rs).map((v) => v.message)
+			if (slug === 'chipnet-today') {
+				expect(messages).toEqual([expect.stringContaining('quorum-safe counts: constraints must hold')])
+			} else {
+				expect({ slug, messages }).toEqual({ slug, messages: [] })
+			}
 		}
+	})
+
+	it('reports a vote-counting rule set missing its quorum or tolerance constraint', () => {
+		const constraints = correctedMajorityRuleSet.constraints ?? []
+		const [quorum, , nonNegative] = constraints
+		const without = (dropped: Expr): RuleSet => ({ ...correctedMajorityRuleSet, constraints: constraints.filter((c) => c !== dropped) })
+		expect(validateWellFormed(without(quorum)).map((v) => v.message)).toEqual([
+			expect.stringContaining('((commitNeed + voidNeed) > (card(voter) + T))'),
+		])
+		expect(validateWellFormed(without(nonNegative)).map((v) => v.message)).toEqual([
+			expect.stringContaining('(equivocators >= 0)'),
+		])
 	})
 
 	it('rejects a malformed op in the ship slot (not just constraints — every walked slot is checked)', () => {
@@ -130,7 +147,7 @@ describe('WELL_FORMED_OPS single-sourcing', () => {
 		expect([...evalAppCaseOps()].sort()).toEqual(Object.keys(WELL_FORMED_OPS).sort())
 	})
 
-	it('names the expected 43 ops', () => {
-		expect(Object.keys(WELL_FORMED_OPS).length).toBe(43)
+	it('names the expected 42 ops', () => {
+		expect(Object.keys(WELL_FORMED_OPS).length).toBe(42)
 	})
 })

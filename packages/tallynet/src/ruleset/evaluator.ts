@@ -26,7 +26,7 @@
  *   `validateValues`'s job (`values.ts`); this module just reads them.
  */
 
-import type { Expr } from './expr.js'
+import { app, intLit, param, type Expr } from './expr.js'
 import type { Licence, ParamValue, RankRule, RuleSet } from './model.js'
 import type { ParameterValues } from './values.js'
 import { isPerPositionArray, isRatioPair, isStringArray, render } from './eval.js'
@@ -580,13 +580,186 @@ function checkDecidedCycles(rs: RuleSet, report: WellFormedReport): void {
 	}
 }
 
+/* ── quorum-safe counts (rule 21) ──────────────────────────────────────────────────────── */
+
+/** Structural equality of two expressions (same node kinds, values, ops and argument lists). */
+function exprEquals(a: Expr, b: Expr): boolean {
+	switch (a.k) {
+		case 'int':
+		case 'bool':
+		case 'sym':
+		case 'param':
+			return a.k === b.k && a.v === b.v
+		case 'ratio':
+			return b.k === 'ratio' && a.v[0] === b.v[0] && a.v[1] === b.v[1]
+		case 'app':
+			return b.k === 'app' && a.op === b.op && a.args.length === b.args.length && a.args.every((x, i) => exprEquals(x, b.args[i]))
+	}
+}
+
+/** `+(x, y)` in either operand order. */
+function isSumOf(expr: Expr, x: Expr, y: Expr): boolean {
+	return (
+		expr.k === 'app' && expr.op === '+' && expr.args.length === 2 &&
+		((exprEquals(expr.args[0], x) && exprEquals(expr.args[1], y)) || (exprEquals(expr.args[0], y) && exprEquals(expr.args[1], x)))
+	)
+}
+
+/** The kind a fact term names, statically (`sym(k)`, `k(binding)`, `by(term, m)`), or null. */
+function staticFactKind(expr: Expr): string | null {
+	if (expr.k === 'sym') {
+		return expr.v
+	}
+	if (expr.k !== 'app') {
+		return null
+	}
+	if (expr.op === 'by' && expr.args.length === 2) {
+		return staticFactKind(expr.args[0])
+	}
+	return expr.args.length === 1 && !CONDITION_OPS.has(expr.op) ? expr.op : null
+}
+
+/** One `>=(count(F, R), X)` atom in a deciders condition, on a conflict-pair face. */
+interface CountThreshold {
+	outcome: string
+	kind: string
+	role: Expr
+	need: Expr
+	/** Path of the `count` node. */
+	path: string
+}
+
+/** The face kinds of each conflict pair, by pair index (the implicit vote pair included). */
+function conflictFaceKinds(rs: RuleSet): readonly [string, string][] {
+	return conflictPairs(rs).map(([a, b]) => [parseFace(a).kind, parseFace(b).kind])
+}
+
+/**
+ * Every count threshold over a conflict face in `deciders`, reporting any count of a face that is
+ * not spelled `>=(count(F, R), X)` — another spelling (`>`, `<=` flipped, `=`) would slip past the
+ * quorum pairing below.
+ */
+function collectCountThresholds(rs: RuleSet, faceKinds: ReadonlySet<string>, report: WellFormedReport): CountThreshold[] {
+	const thresholds: CountThreshold[] = []
+	for (const [outcome, cond] of Object.entries(rs.deciders.conditions)) {
+		const spelled = new Set<string>()
+		walkExpr(cond, `$.deciders.conditions.${outcome}`, (node, path) => {
+			if (node.k !== 'app' || node.args.length !== 2) {
+				return
+			}
+			const [lhs, rhs] = node.args
+			if (node.op === '>=' && lhs.k === 'app' && lhs.op === 'count' && lhs.args.length === 2) {
+				const kind = staticFactKind(lhs.args[0])
+				if (kind !== null && faceKinds.has(kind)) {
+					const countPath = `${path}.args[0]`
+					spelled.add(countPath)
+					thresholds.push({ outcome, kind, role: lhs.args[1], need: rhs, path: countPath })
+				}
+				return
+			}
+			if (node.op === 'count' && !spelled.has(path)) {
+				const kind = staticFactKind(lhs)
+				if (kind !== null && faceKinds.has(kind)) {
+					report(path, `a count of conflict face '${kind}' in deciders must be spelled count(${kind}, role) >= need (quorum-safe counts)`)
+				}
+			}
+		})
+	}
+	return thresholds
+}
+
+/** True when `a` and `b` count the two opposite faces of one conflict pair. */
+function opposingFaces(pairs: readonly [string, string][], a: string, b: string): boolean {
+	return pairs.some(([x, y]) => (x === a && y === b) || (x === b && y === a))
+}
+
+/** The declared `int` parameters T for which `constraints` holds `X1 + X2 > card(R) + T`. */
+function quorumTolerances(rs: RuleSet, t1: CountThreshold, t2: CountThreshold): string[] {
+	const card = app('card', t1.role)
+	const found: string[] = []
+	for (const c of rs.constraints ?? []) {
+		if (c.k !== 'app' || c.op !== '>' || c.args.length !== 2 || !isSumOf(c.args[0], t1.need, t2.need)) {
+			continue
+		}
+		const rhs = c.args[1]
+		if (rhs.k !== 'app' || rhs.op !== '+' || rhs.args.length !== 2) {
+			continue
+		}
+		for (const t of rhs.args) {
+			if (t.k === 'param' && rs.params[t.v]?.type === 'int' && isSumOf(rhs, card, t)) {
+				found.push(t.v)
+			}
+		}
+	}
+	return found
+}
+
+/** `constraints` holds `T >= 0`. */
+function declaresNonNegative(rs: RuleSet, tolerance: string): boolean {
+	const expected = app('>=', param(tolerance), intLit(0))
+	return (rs.constraints ?? []).some((c) => exprEquals(c, expected))
+}
+
+/** Check one pair of count thresholds on opposite faces in two different outcomes. */
+function checkThresholdPair(rs: RuleSet, t1: CountThreshold, t2: CountThreshold, report: WellFormedReport): void {
+	if (!exprEquals(t1.role, t2.role)) {
+		report(
+			`${t2.path}.args[1]`,
+			`quorum-safe counts: ${t1.outcome}'s count(${t1.kind}, ${render(t1.role)}) and ${t2.outcome}'s count(${t2.kind}, ${render(t2.role)}) must count one role`,
+		)
+		return
+	}
+	const tolerances = quorumTolerances(rs, t1, t2)
+	if (tolerances.length === 0) {
+		const wanted = app('>', app('+', t1.need, t2.need), app('+', app('card', t1.role), param('T')))
+		report('$.constraints', `quorum-safe counts: constraints must hold ${render(wanted)} for a declared int parameter T (the tolerated two-way voters)`)
+		return
+	}
+	if (!tolerances.some((t) => declaresNonNegative(rs, t))) {
+		report('$.constraints', `quorum-safe counts: constraints must hold (${tolerances[0]} >= 0)`)
+	}
+}
+
+/**
+ * Rule 21, quorum-safe counts (`docs/rule-language.md` § 4; `formal/findings/voting-rules.md`
+ * § 13.41 bound 2). `count` is monotone — a two-way voter counts on both sides — so two outcomes
+ * deciding on the two faces of one conflict pair stay exclusive, in one view or across two, only when
+ * their needs overlap by more than the declared tolerance T of two-way voters:
+ * `X1 + X2 > card(R) + T`, `T >= 0`. Each such pair of thresholds in two different outcomes must count
+ * one role and carry those constraints. Two faces counted in the same outcome are not checked.
+ *
+ * NOTE: deciders only. Rank rules are first-match per tally, so no rank rule counts both faces today
+ * (the ladder counts only `abandon`); if one ever does across two `then`s, extend this check to rank
+ * `if` conditions.
+ */
+function checkQuorumSafety(rs: RuleSet, report: WellFormedReport): void {
+	const pairs = conflictFaceKinds(rs)
+	const thresholds = collectCountThresholds(rs, new Set(pairs.flat()), report)
+	const seen = new Set<string>()
+	const dedupe: WellFormedReport = (path, message) => {
+		if (!seen.has(path + message)) {
+			seen.add(path + message)
+			report(path, message)
+		}
+	}
+	thresholds.forEach((t1, i) => {
+		for (const t2 of thresholds.slice(i + 1)) {
+			if (t1.outcome !== t2.outcome && opposingFaces(pairs, t1.kind, t2.kind)) {
+				checkThresholdPair(rs, t1, t2, dedupe)
+			}
+		}
+	})
+}
+
 /**
  * Return every way `rs` is NOT well formed for evaluation — empty means the evaluator can never throw
- * a **structural** error on it (`docs/lift-rules.md` § How a node decides to take part). Never throws
- * itself (the acceptance policy runs it). It walks the same expression slots as `canonicalize.ts`
- * (`expects` and `ship` included — a malformed op there would still be reachable through an engine
- * that evaluates them) and checks each known op's arity/shape against {@link WELL_FORMED_OPS}, plus
- * the `decided(...)` cycle check.
+ * a **structural** error on it (`docs/lift-rules.md` § How a node decides to take part), and its
+ * deciders' counts are quorum-safe. Never throws itself (the acceptance policy runs it). It walks the
+ * same expression slots as `canonicalize.ts` (`expects` and `ship` included — a malformed op there
+ * would still be reachable through an engine that evaluates them) and checks each known op's
+ * arity/shape against {@link WELL_FORMED_OPS}, plus the `decided(...)` cycle check, plus the one
+ * safety rule that is not structural: quorum-safe counts ({@link checkQuorumSafety}), kept here and
+ * not in `canonicalize.ts` so a rule set that fails it still encodes and keeps its CID.
  *
  * It does NOT catch binding-dependent operand-*kind* mismatches (`and(card(voter), x)` throwing only
  * where `voter` is present): those cannot be decided soundly statically — see `accept.ts` and the
@@ -603,6 +776,7 @@ export function validateWellFormed(rs: RuleSet): RuleSetViolation[] {
 		})
 	})
 	checkDecidedCycles(rs, report)
+	checkQuorumSafety(rs, report)
 	return violations
 }
 

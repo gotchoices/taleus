@@ -30,7 +30,7 @@ interface FactRead {
 }
 
 /** The readers whose first argument is a fact term and second the signer scope. */
-const SCOPED_READERS = new Set(['all', 'any', 'count', 'countx'])
+const SCOPED_READERS = new Set(['all', 'any', 'count'])
 
 /** The faces `double(role, phase)` reads for its two named phases (`evaluator.ts` `evalDouble`). */
 const DOUBLE_PHASES: Record<string, readonly string[]> = {
@@ -101,12 +101,6 @@ function collectReads(expr: Expr, rs: RuleSet, kinds: ReadonlySet<string>, out: 
 		if (term !== null) {
 			// A `by` qualifier narrows to its member (narrower than the role, so still conservative).
 			out.push({ kind: term.kind, scope: term.signer ?? expr.args[1] })
-			if (expr.op === 'countx') {
-				// countx's double-signer exclusion reads every conflict-pair face from the role.
-				for (const [a, b] of conflictPairs(rs)) {
-					out.push({ kind: parseFace(a).kind, scope: expr.args[1] }, { kind: parseFace(b).kind, scope: expr.args[1] })
-				}
-			}
 			recurse([expr.args[1], ...term.inner])
 			return
 		}

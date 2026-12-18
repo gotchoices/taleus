@@ -80,14 +80,6 @@ function fact(kind: string, signer: string, extra: Partial<SignedFact> = {}): Si
 
 const promises: SignedFact[] = ['E', 'B', 'A'].map((m) => fact('promise', m))
 
-/** Deep-copy an expression swapping one op for another (used to contrast countx with count). */
-function swapOp(e: Expr, from: string, to: string): Expr {
-	if (e.k !== 'app') {
-		return e
-	}
-	return { k: 'app', op: e.op === from ? to : e.op, args: e.args.map((a) => swapOp(a, from, to)) }
-}
-
 /* ── mergeFacts: the set model ──────────────────────────────────────────────────────────── */
 
 describe('mergeFacts', () => {
@@ -151,7 +143,7 @@ describe('convergence', () => {
 	})
 })
 
-/* ── liftOutcome: deciders, order, countx ───────────────────────────────────────────────── */
+/* ── liftOutcome: deciders, order ───────────────────────────────────────────────────────── */
 
 describe('liftOutcome', () => {
 	const voters = { voter: ['E', 'B', 'A'] }
@@ -161,27 +153,6 @@ describe('liftOutcome', () => {
 		expect(liftOutcome(commitView)).toBe('commit')
 		const voidView = ctx(chipnetRuleSet, [...promises, fact('refuse', 'A')], voters)
 		expect(liftOutcome(voidView)).toBe('void')
-	})
-
-	it('corrected-majority: countx excludes a double signer where count would not', () => {
-		const values = { ...voters, commitNeed: 2, voidNeed: 2 }
-		// E double-votes: countx drops E from both counts, so neither need is met.
-		const facts = [...promises, fact('vote.commit', 'E'), fact('vote.commit', 'B'), fact('vote.void', 'E')]
-		expect(liftOutcomeDetail(ctx(correctedMajorityRuleSet, facts, values))).toEqual({
-			outcome: null,
-			held: [],
-			tie: false,
-		})
-		// The same deciders with countx swapped for plain count would have committed on E's vote.
-		const counted: RuleSet = {
-			...correctedMajorityRuleSet,
-			deciders: {
-				conditions: Object.fromEntries(
-					Object.entries(correctedMajorityRuleSet.deciders.conditions).map(([k, v]) => [k, swapOp(v, 'countx', 'count')]),
-				),
-			},
-		}
-		expect(liftOutcome(ctx(counted, facts, values))).toBe('commit')
 	})
 
 	it('order is inert over one consistent fact set', () => {
@@ -267,7 +238,7 @@ describe('licenceValid', () => {
 		const c = ctx(recoveryEquivSubmajorityRuleSet, facts, values)
 		// All grounded conjuncts hold for x = E, but pivotal(x) is unknown → none → never shown.
 		expect(licenceValid(c, fact('reverse', 'A', { tally: 't1' }))).toBe(false)
-		// The lift outcome still computes over the same context (countx drops E: nothing decides).
+		// The lift outcome still computes over the same context (one vote each way: nothing decides).
 		expect(liftOutcomeDetail(c)).toEqual({ outcome: null, held: [], tie: false })
 	})
 
@@ -325,7 +296,7 @@ describe('degenerate inputs', () => {
  *
  * One suite per catalog fixture, replaying the fact shapes of that design's named witness from
  * `formal/findings/summary.md`. Where the smoke suite above already pins a fixture's headline
- * scenario (chipnet split, corrected-majority countx, commit/void-wins order, ladder agreed rules,
+ * scenario (chipnet split, commit/void-wins order, ladder agreed rules,
  * partition-unwind prev(e), local-lift-l1 any-of, recovery-equiv-submajority pivotal) these
  * describes extend it rather than repeat it. The `witnesses` table at the end feeds the
  * whole-catalog convergence loop and is checked for exhaustiveness against `catalogFixtures`.
@@ -378,16 +349,17 @@ describe('leading-mix-final (the leading candidate)', () => {
 })
 
 describe('corrected-majority (beyond the smoke suite)', () => {
-	it('CorrectedVoteEquiv: the equivocator is struck from both counts and nothing decides', () => {
+	it('CorrectedVoteEquiv: one equivocator past a tolerance of 0 makes both outcomes held, tie-broken', () => {
 		const facts = [...promises, fact('vote.commit', 'E'), fact('vote.void', 'E'), fact('vote.commit', 'B'), fact('vote.void', 'A')]
 		const c = ctx(correctedMajorityRuleSet, facts, NEEDS22)
+		// E counts on both sides, so both needs of 2 are met; with no `order`, the alphabetical pick.
 		expect(liftOutcomeDetail(c)).toEqual({
-			outcome: null,
-			held: [],
-			tie: false,
+			outcome: 'commit',
+			held: ['commit', 'void'],
+			tie: true,
 		})
-		// The equivocator is not merely dropped from the counts — it is visibly convicted: the implicit
-		// vote pair raises one double-signer alarm naming E (the evidence a remedy acts on).
+		// The equivocator is visibly convicted: the implicit vote pair raises one double-signer alarm
+		// naming E (the evidence a remedy acts on).
 		expect(alarms(c)).toEqual([
 			{ kind: 'double-signer', signers: ['E'], detail: "E signed both 'vote.commit' and 'vote.void'" },
 		])
@@ -398,6 +370,71 @@ describe('corrected-majority (beyond the smoke suite)', () => {
 		expect(liftOutcomeDetail(commitView)).toEqual({ outcome: 'commit', held: ['commit'], tie: false })
 		const voidView = ctx(correctedMajorityRuleSet, [fact('vote.void', 'B'), fact('vote.void', 'A')], NEEDS22)
 		expect(liftOutcomeDetail(voidView)).toEqual({ outcome: 'void', held: ['void'], tie: false })
+	})
+})
+
+/* ── delivery order: counts only grow, so no order decides a second outcome ─────────────── */
+
+/** Every ordering of `xs` (callers keep n ≤ 5: at most 120). */
+function permutations<T>(xs: readonly T[]): T[][] {
+	if (xs.length === 0) {
+		return [[]]
+	}
+	return xs.flatMap((x, i) => permutations([...xs.slice(0, i), ...xs.slice(i + 1)]).map((rest) => [x, ...rest]))
+}
+
+const VOTE_COUNTS = [app('count', sym('vote.commit'), param('voter')), app('count', sym('vote.void'), param('voter'))]
+
+/**
+ * Deliver `votes` to one node in every order (promises always held) and read every prefix: the
+ * outcomes ever decided, whether some order saw a decided outcome change, and whether a vote count
+ * ever went down.
+ */
+function deliveryOrders(
+	rs: RuleSet,
+	votes: readonly SignedFact[],
+	values: Record<string, ParamValue>,
+): { decided: string[]; changed: boolean; countDropped: boolean } {
+	const decided = new Set<string>()
+	let changed = false
+	let countDropped = false
+	for (const order of permutations(votes)) {
+		let outcome: string | null = null
+		let counts = [0, 0]
+		for (let n = 0; n <= order.length; n++) {
+			const c = ctx(rs, [...promises, ...order.slice(0, n)], values)
+			const now = liftOutcome(c)
+			const nowCounts = VOTE_COUNTS.map((e) => evalNumeric(c, e) ?? -1)
+			changed = changed || (outcome !== null && now !== outcome)
+			countDropped = countDropped || nowCounts.some((k, i) => k < counts[i])
+			if (now !== null) {
+				decided.add(now)
+			}
+			outcome = now
+			counts = nowCounts
+		}
+	}
+	return { decided: [...decided].sort(), changed, countDropped }
+}
+
+describe('corrected-majority: delivery-order convergence', () => {
+	const steady = { decided: [], changed: false, countDropped: false }
+
+	it('within the declared tolerance, every order decides the same single outcome and keeps it', () => {
+		// The non-monotone-count split: E and B commit, then B also voids. Needs 2/2, f = 0.
+		const split = [fact('vote.commit', 'E'), fact('vote.commit', 'B'), fact('vote.void', 'B')]
+		expect(deliveryOrders(correctedMajorityRuleSet, split, NEEDS22)).toEqual({ ...steady, decided: ['commit'] })
+		// One two-way voter (B) against a declared f = 1: needs 3/2.
+		const oneEquivocator = [...split, fact('vote.void', 'A')]
+		const tolerant = { ...VOTERS, commitNeed: 3, voidNeed: 2, equivocators: 1 }
+		expect(deliveryOrders(correctedMajorityRuleSet, oneEquivocator, tolerant)).toEqual({ ...steady, decided: ['void'] })
+	})
+
+	it('past the declared tolerance, different orders decide opposite outcomes (the alarm case)', () => {
+		const oneEquivocator = [fact('vote.commit', 'E'), fact('vote.commit', 'B'), fact('vote.void', 'B'), fact('vote.void', 'A')]
+		const { decided, countDropped } = deliveryOrders(correctedMajorityRuleSet, oneEquivocator, NEEDS22)
+		expect(decided).toEqual(['commit', 'void'])
+		expect(countDropped).toBe(false)
 	})
 })
 
@@ -599,7 +636,7 @@ describe('recovery-void-set', () => {
 		const doubledB = [...promises, fact('vote.commit', 'B'), fact('vote.void', 'B')]
 		const reverse = fact('reverse', 'A', { tally: 't1' })
 		expect(licenceValid(ctx(recoveryVoidSetRuleSet, doubledB, NEEDS22), reverse)).toBe(false)
-		// Two non-equivocating voiders decide void (countx strikes B), and the reverse is licensed.
+		// Two more voiders make void's count 3 (B counts too) and decide void: the reverse is licensed.
 		const voided = [...doubledB, fact('vote.void', 'E'), fact('vote.void', 'A')]
 		expect(licenceValid(ctx(recoveryVoidSetRuleSet, voided, NEEDS22), reverse)).toBe(true)
 	})

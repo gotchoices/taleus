@@ -66,9 +66,9 @@ function payeeDecidesConditions(): Record<string, Expr> {
 
 /* ── A1/A2: the vote-counting family (baseline: chipnetRuleSet) ─────────────────────────── */
 
-/** `countx(fact, voter) >= need` — distinct signers excluding double signers, vs an int parameter. */
-function countxAtLeast(fact: string, need: string): Expr {
-	return app('>=', app('countx', sym(fact), param('voter')), param(need))
+/** `count(fact, voter) >= need` — distinct voters who signed `fact`, vs an int parameter. */
+function countAtLeast(fact: string, need: string): Expr {
+	return app('>=', app('count', sym(fact), param('voter')), param(need))
 }
 
 /** `commitNeed + voidNeed` (left-associated). */
@@ -76,12 +76,22 @@ function needSum(): Expr {
 	return app('+', param('commitNeed'), param('voidNeed'))
 }
 
+/** `|voter| + equivocators` — the voters plus the declared tolerance of two-way voters. */
+function votersPlusTolerance(): Expr {
+	return app('+', app('card', param('voter')), param('equivocators'))
+}
+
 /**
  * A1. Corrected majority (`docs/lift-rules.md` § Appendix A1): a refusal is grounds to vote void;
- * settle on a `countx` count that excludes double signers. Order-free — A1 explicitly has no
- * `order`, and its two constraints guarantee no single view supports both outcomes, so none is
- * needed. ChipNet is the stated baseline, so `requires`/`facts`/`rank`/the `voter`+`expiry` params
- * are inherited from it; A1 adds the two `int` needs and the two constraints.
+ * settle on a plain `count` of voters, made quorum-safe for a declared number of two-way voters
+ * (`equivocators`, the tolerance `f`). A two-way voter counts on both sides, so the counts only grow
+ * as facts arrive; the needs' sum is pinned to exactly `|voter| + f + 1` — more than `|voter| + f`
+ * (no two views hold opposite outcomes unless more than `f` voters signed both ways:
+ * `formal/findings/voting-rules.md` § 13.41 bound 2) and no more, so `f` is the whole tolerance the
+ * needs buy, and at `f = 0` a full honest turnout always decides (bound 3). Order-free — A1
+ * explicitly has no `order`. ChipNet is the stated baseline, so `requires`/`facts`/`rank`/the
+ * `voter`+`expiry` params are inherited from it; A1 adds the two `int` needs, `equivocators` and the
+ * three constraints.
  */
 export const correctedMajorityRuleSet: RuleSet = {
 	language: 'tallynet.rules/0',
@@ -90,8 +100,8 @@ export const correctedMajorityRuleSet: RuleSet = {
 	facts: ['promise', 'refuse', 'vote.commit', 'vote.void'],
 	deciders: {
 		conditions: {
-			commit: and(all('promise', 'participant'), countxAtLeast('vote.commit', 'commitNeed')),
-			void: countxAtLeast('vote.void', 'voidNeed'),
+			commit: and(all('promise', 'participant'), countAtLeast('vote.commit', 'commitNeed')),
+			void: countAtLeast('vote.void', 'voidNeed'),
 		},
 		// No `order`: A1 is the order-free form.
 	},
@@ -101,12 +111,15 @@ export const correctedMajorityRuleSet: RuleSet = {
 		expiry: { type: 'duration', scope: 'lift', from: 'originator' },
 		commitNeed: { type: 'int', scope: 'lift', from: 'originator' },
 		voidNeed: { type: 'int', scope: 'lift', from: 'originator' },
+		equivocators: { type: 'int', scope: 'lift', from: 'originator', default: 0 },
 	},
 	constraints: [
-		// commitNeed + voidNeed > |voter|        (no single view holds both outcomes)
-		app('>', needSum(), app('card', param('voter'))),
-		// commitNeed + voidNeed <= |voter| + 1   (a full honest turnout always decides)
-		app('<=', needSum(), app('+', app('card', param('voter')), intLit(1))),
+		// commitNeed + voidNeed > |voter| + equivocators       (quorum safety within the tolerance)
+		app('>', needSum(), votersPlusTolerance()),
+		// commitNeed + voidNeed <= |voter| + equivocators + 1  (no slack beyond f; at f = 0 a full honest turnout decides)
+		app('<=', needSum(), app('+', votersPlusTolerance(), intLit(1))),
+		// equivocators >= 0                                    (a negative tolerance would loosen the bound)
+		app('>=', param('equivocators'), intLit(0)),
 	],
 	prose: placeholderCid('corrected-majority prose contract'),
 }
@@ -116,11 +129,12 @@ export const correctedMajorityRuleSet: RuleSet = {
  * — "commit outranks void". Transcribed literally as "A1 + order" (the appendix restates only
  * `deciders`), so A1's constraints are inherited unchanged.
  *
- * NOTE: with A1's `commitNeed + voidNeed > |voter|` constraint in force, no single consistent view
- * can support both outcomes at once, so this `order` is inert in a single view — it breaks ties only
- * across views that hold different facts. The summary table's "a proven commit flips a provisional
- * void" reading would instead want that first constraint dropped. The appendix shows "as A1", so we
- * keep it and report the tension rather than deciding it (review handoff). Same for `voidWinsRuleSet`.
+ * NOTE: with A1's `commitNeed + voidNeed > |voter| + equivocators` constraint in force, no single
+ * view can support both outcomes at once while at most `equivocators` voters signed both ways, so
+ * this `order` is inert in a single view within that tolerance — it breaks ties only past it. The
+ * summary table's "a proven commit flips a provisional void" reading would instead want that first
+ * constraint dropped. The appendix shows "as A1", so we keep it and report the tension rather than
+ * deciding it (review handoff). Same for `voidWinsRuleSet`.
  */
 export const commitWinsRuleSet: RuleSet = {
 	...correctedMajorityRuleSet,

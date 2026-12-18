@@ -4,33 +4,33 @@
  * contract. Each refusal carries a distinct, named reason.
  */
 
-import { defaultAcceptancePolicy, escalationLadderRuleSet, type RuleSetResolver } from './index.js'
+import { correctedMajorityRuleSet, defaultAcceptancePolicy, escalationLadderRuleSet, type RuleSetResolver } from './index.js'
 import { app, param, sym } from './expr.js'
 import { cidOf } from './encode.js'
 import { chipnetRuleSet, leadingCandidateRuleSet } from './examples.js'
 import type { ParameterValues } from './values.js'
 import type { RuleSet } from './model.js'
 
-const CHIPNET_CID = cidOf(chipnetRuleSet)
+const CORRECTED_CID = cidOf(correctedMajorityRuleSet)
 const LEADING_CID = cidOf(leadingCandidateRuleSet)
 
-/** Legal values for the ChipNet rule set (both required params supplied, in range). */
-function chipnetValues(cid: string = CHIPNET_CID): ParameterValues {
-	return { cid, values: { voter: ['E', 'B', 'A'], expiry: 60000 } }
+/** Legal values for the corrected-majority rule set (`equivocators` takes its default, 0). */
+function correctedValues(cid: string = CORRECTED_CID): ParameterValues {
+	return { cid, values: { voter: ['E', 'B', 'A'], expiry: 60000, commitNeed: 2, voidNeed: 2 } }
 }
 
 describe('defaultAcceptancePolicy', () => {
 	it('refuses an unknown CID (not in the accepted set), without resolving', () => {
 		const policy = defaultAcceptancePolicy({ knownCids: [] })
-		const result = policy.accepts(CHIPNET_CID, chipnetValues())
+		const result = policy.accepts(CORRECTED_CID, correctedValues())
 		expect(result.accepted).toBe(false)
 		expect(result.reason).toContain('unknown rule set')
 		expect(result.ruleSet).toBeUndefined()
 	})
 
 	it('accepts a known, resolvable, well-formed CID with legal values, returning the rule set', () => {
-		const policy = defaultAcceptancePolicy({ knownCids: [CHIPNET_CID] })
-		const result = policy.accepts(CHIPNET_CID, chipnetValues())
+		const policy = defaultAcceptancePolicy({ knownCids: [CORRECTED_CID] })
+		const result = policy.accepts(CORRECTED_CID, correctedValues())
 		expect(result.accepted).toBe(true)
 		expect(result.reason).toBeUndefined()
 		expect(result.ruleSet?.language).toBe('tallynet.rules/0')
@@ -58,9 +58,9 @@ describe('defaultAcceptancePolicy', () => {
 	})
 
 	it('refuses well-formed rule set with illegal values (a value failure, not well-formedness)', () => {
-		const policy = defaultAcceptancePolicy({ knownCids: [CHIPNET_CID] })
+		const policy = defaultAcceptancePolicy({ knownCids: [CORRECTED_CID] })
 		// Missing the required 'expiry' parameter.
-		const result = policy.accepts(CHIPNET_CID, { cid: CHIPNET_CID, values: { voter: ['E', 'B'] } })
+		const result = policy.accepts(CORRECTED_CID, { cid: CORRECTED_CID, values: { voter: ['E', 'B', 'A'], commitNeed: 2, voidNeed: 2 } })
 		expect(result.accepted).toBe(false)
 		expect(result.reason).toContain('parameter values are not legal')
 		expect(result.reason).toContain('expiry')
@@ -68,9 +68,9 @@ describe('defaultAcceptancePolicy', () => {
 	})
 
 	it('refuses — without throwing — values bound to a different rule set', () => {
-		const policy = defaultAcceptancePolicy({ knownCids: [CHIPNET_CID] })
-		// Values bound to the leading-candidate CID handed to the ChipNet rule set.
-		const result = policy.accepts(CHIPNET_CID, chipnetValues(LEADING_CID))
+		const policy = defaultAcceptancePolicy({ knownCids: [CORRECTED_CID] })
+		// Values bound to the leading-candidate CID handed to the corrected-majority rule set.
+		const result = policy.accepts(CORRECTED_CID, correctedValues(LEADING_CID))
 		expect(result.accepted).toBe(false)
 		expect(result.reason).toContain('bound to a different rule set')
 		expect(result.ruleSet).toBeDefined()
@@ -79,9 +79,9 @@ describe('defaultAcceptancePolicy', () => {
 	it('accepts a CID via a trusted review even when it is not on the allowlist', () => {
 		const policy = defaultAcceptancePolicy({
 			knownCids: [],
-			reviews: { acceptedByReview: (c) => c === CHIPNET_CID },
+			reviews: { acceptedByReview: (c) => c === CORRECTED_CID },
 		})
-		const result = policy.accepts(CHIPNET_CID, chipnetValues())
+		const result = policy.accepts(CORRECTED_CID, correctedValues())
 		expect(result.accepted).toBe(true)
 		expect(result.ruleSet?.language).toBe('tallynet.rules/0')
 	})
@@ -98,17 +98,17 @@ describe('defaultAcceptancePolicy', () => {
 	})
 
 	it('accepts an otherwise-legal rule set whose value constraint reads a route term (position(e)), deferring it rather than refusing', () => {
-		// A ChipNet clone carrying one extra value constraint that reads `position(e)` — a route term
-		// undecidable until a route is chosen. At acceptance (no route) it must be deferred, not refused.
+		// A corrected-majority clone carrying one extra value constraint that reads `position(e)` — a route
+		// term undecidable until a route is chosen. At acceptance (no route) it must be deferred, not refused.
 		const routeConstrained: RuleSet = {
-			...(JSON.parse(JSON.stringify(chipnetRuleSet)) as RuleSet),
+			...correctedMajorityRuleSet,
 			label: 'route-constrained-acceptance-test',
-			constraints: [app('>', param('expiry'), app('position', sym('e')))],
+			constraints: [...(correctedMajorityRuleSet.constraints ?? []), app('>', param('expiry'), app('position', sym('e')))],
 		}
 		const cid = cidOf(routeConstrained)
 		const resolver: RuleSetResolver = { resolve: (c) => (c === cid ? routeConstrained : undefined) }
 		const policy = defaultAcceptancePolicy({ knownCids: [cid], resolver })
-		const result = policy.accepts(cid, { cid, values: { voter: ['E', 'B', 'A'], expiry: 60000 } })
+		const result = policy.accepts(cid, correctedValues(cid))
 		expect(result.accepted).toBe(true)
 		expect(result.reason).toBeUndefined()
 	})

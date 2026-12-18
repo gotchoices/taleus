@@ -33,6 +33,10 @@ function ceilHalfVoters(): Expr {
  * ChipNet's order-free rule (`docs/lift-rules.md` § Examples, `label: chipnet-settlement`): any
  * refusal voids, outcomes are counted over the facts held, and `void` outranks `commit` when both
  * are supported. The doc's bare `rank: [lift-outcome]` is the single catch-all rule.
+ *
+ * NOTE: deliberately NOT well-formed under rule 21 (quorum-safe counts, `validateWellFormed`): its
+ * two `ceil(|voter| / 2)` thresholds carry no tolerance constraint — ChipNet's known even-voter
+ * split. Kept as the faithful transcription (its CID is pinned); a node's acceptance policy refuses it.
  */
 export const chipnetRuleSet: RuleSet = {
 	language: 'tallynet.rules/0',
