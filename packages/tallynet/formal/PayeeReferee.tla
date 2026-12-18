@@ -117,6 +117,22 @@
 (* nominator that differs from the payee (backlog                          *)
 (* feat-tallynet-formal-nominator-not-payee).                              *)
 (*                                                                         *)
+(* 13.93: THE UNTIMED, SINGLE-ANSWER REFEREE (additive, switch-gated on    *)
+(* UntimedRefOn, FALSE by default — no pre-13.93 cfg names it).  Half 2 of *)
+(* the group-of-timekeepers study (findings/ballot-voting.md § 13.93): a   *)
+(* referee standing in for a QUORUM of timekeepers signs at most one of    *)
+(* receipt and expired, signs a receipt only having seen the payee's       *)
+(* commit, but is NOT BOUND TO ANY CLOCK — a certificate assembled by      *)
+(* ballot voting completes whenever the quorum completes it, not inside    *)
+(* either wall-clock window.  SignReceiptUntimed / SignExpiredUntimed are  *)
+(* SignReceipt / SignExpired with the now guard dropped and every other    *)
+(* guard kept.  Expected in PayeeRefereeUntimed.cfg: the whole honest      *)
+(* holding set holds (the mutual ~receipt/~rexpired guards carry what the  *)
+(* clock windows carried), and the remaining price is witnessed by the     *)
+(* scratch probes — an expired may now land BEFORE the deadline (a state   *)
+(* no timed honest referee can produce), and a committed lift still        *)
+(* unwinds when the expired beats the commit's receipt.                    *)
+(*                                                                         *)
 (* Checked (SPECIFICATION PRSpec): INVARIANTS TypeInvariantPR,             *)
 (* SettledNoHonestShortPR, FullUnwindEvenPR, ReceiptBranchPaid,            *)
 (* ReceiptNoReversal, RecoStaysExpiredReversible, RecovOnlyByExpired,      *)
@@ -430,6 +446,53 @@ AttachExpiredOrderFree(n) ==
     /\ UNCHANGED <<held, decision, net, now, down, edge, receipt, rexpired>>
 
 --------------------------------------------------------------------------------
+(* 13.93: the untimed single-answer referee (the group-of-timekeepers       *)
+(* stand-in).  Switch-gated on UntimedRefOn (FALSE by default — no          *)
+(* pre-13.93 cfg names it, so the switch-OFF next-state relation is         *)
+(* unchanged: each action's first conjunct is a FALSE constant, zero        *)
+(* transitions).  Each action is its timed original MINUS the now guard,    *)
+(* every other guard kept and every variable it does not write held         *)
+(* UNCHANGED (the add-a-variable trap; scratch-PayeeRefereePinned is the    *)
+(* regression).  The timed actions stay live beside them: their steps are   *)
+(* strict subsets of the untimed ones (the booleans' writes are             *)
+(* idempotent-by-guard — each fires at most once), so the pair never races. *)
+--------------------------------------------------------------------------------
+
+(* Per-config switch, FALSE by default like ByzRefBothOn /                  *)
+(* FinishFrozenWaveOn / OrderFreeReverseOn; the untimed cfgs override it    *)
+(* with <- SwitchOn. *)
+UntimedRefOn == FALSE
+
+(* SignReceipt without "now < Expire": the quorum's receipt certificate may *)
+(* complete at any time — even after every wall clock's deadline — but      *)
+(* still only on sight of the payee's commit (PayeeHasCommitted) and only   *)
+(* if the group has not produced expired (~rexpired: Half 1's Agreement).   *)
+SignReceiptUntimed ==
+    /\ UntimedRefOn
+    /\ Ref \in Honest
+    /\ Ref \notin down
+    /\ PayeeHasCommitted
+    /\ ~receipt
+    /\ ~rexpired
+    /\ receipt' = TRUE
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, rexpired>>
+
+(* SignExpired without "now >= Expire": the quorum's expired certificate    *)
+(* may complete at any time — "the deadline" is now a quorum of the         *)
+(* timekeepers' OWN deadlines (Half 1's VoidHasCause), which no party's     *)
+(* wall clock gates — but never beside a receipt (~receipt: Agreement       *)
+(* again).  The remaining price lives here: an expired may land before the  *)
+(* payee's commit was seen, and the payee forfeits (the scratch witnesses). *)
+SignExpiredUntimed ==
+    /\ UntimedRefOn
+    /\ Ref \in Honest
+    /\ Ref \notin down
+    /\ ~receipt
+    /\ ~rexpired
+    /\ rexpired' = TRUE
+    /\ UNCHANGED <<held, decision, net, now, down, edge, recov, receipt>>
+
+--------------------------------------------------------------------------------
 (* Recovery's actions wrapped to pin the two new booleans (the              *)
 (* add-a-variable trap, twice: one missing UNCHANGED and TLC flips          *)
 (* receipt/rexpired freely on that action, silently voiding every property; *)
@@ -476,6 +539,8 @@ PRNext ==
            \/ FinishFrozenWave(n) \/ AttachExpiredOrderFree(n)
     \/ SignReceipt
     \/ SignExpired
+    \/ SignReceiptUntimed
+    \/ SignExpiredUntimed
     \/ ByzRefBoth
     \/ ByzRefExpiredOnly
     \/ DeliverPR
@@ -754,5 +819,22 @@ ProbeNoEarlyExpiredForfeit ==
    (ReceiptBlocksExpired) and the completion licence is dead code. *)
 ProbeNoWaveCompletion ==
     [][~(receipt /\ ~recov[{C, D}] /\ recov'[{C, D}])]_varsPR
+
+(* 13.93 untimed witnesses — ACTION properties (PROPERTIES section), each
+   deliberately FALSE in its untimed scratch cfg.  Stated on the STEP, not
+   the state, because both booleans are monotone and now ticks: "receipt
+   while now >= Expire" is a reachable STATE even in the timed model (sign
+   at now = 0, then tick), so only the signing step itself tells the
+   untimed action apart.  ProbeNoUntimedReceiptStep's violation is a
+   receipt SIGNED at/after the deadline (only SignReceiptUntimed can take
+   that step — SignReceipt is gated now < Expire); ProbeNoUntimedExpired-
+   Step's violation is an expired SIGNED before the deadline (only
+   SignExpiredUntimed can — SignExpired is gated now >= Expire; in the
+   abuse cfgs ByzRefBoth/ByzRefExpiredOnly could also take it, so these
+   probes are meaningful in honest-referee cfgs only). *)
+ProbeNoUntimedReceiptStep ==
+    [][~(~receipt /\ receipt' /\ now >= Expire)]_varsPR
+ProbeNoUntimedExpiredStep ==
+    [][~(~rexpired /\ rexpired' /\ now < Expire)]_varsPR
 
 ================================================================================

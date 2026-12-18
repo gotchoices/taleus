@@ -634,3 +634,238 @@ same module checking `QuiescentDecided` under `LiveReachSpec`; `scratch-LiveBall
   `scratch-LiveBallotProposer{Yes,No,DivideNo,LiarLock}`, `scratch-LiveBallotThree{FastYes,DivideNo}`, and
   `scratch-LiveBallotProposerLockBreakBase` (the 13.91 correction's witness under plain `Spec`,
   `-simulate -depth 60`).
+
+---
+
+# A group of timekeepers (13.93): does replacing the one trusted timekeeper with a quorum remove the single point of trust?
+
+**Question.** The "payee decides + timekeeper referee" candidate
+([payee-decides](payee-decides.md) § 13.4891, § 13.4892, § 13.61; `lift-rules.md` Appendix A5) lets the payee
+alone commit, and one referee sign a **receipt** (it saw the payee's commit before the deadline) or an
+**expired** (the deadline passed with no receipt); a commit without a receipt gives way to expired and the
+route unwinds at the payee's cost. Every measured weakness of that design comes from the referee being one
+party: a lying referee signs a bogus expired and the payee forfeits a good lift (`PayeeRefereeAbuse`); a
+referee colluding with the payee signs expired first and a receipt later, freezing the unwind half-way and
+leaving an honest relay short (closed by the § 13.48954 fix and, independently, by A5's order-free licence,
+§ 13.61); a silent referee leaves the design no better than plain payee decides, where a silent payee stalls
+everyone (`PayeeRefereeSilent`, `LivePayeeSilent`). This study tests the replacement: a **group of four
+timekeepers** produces the receipt or the expired **by ballot voting** (the machinery of the two sections
+above), so the deadline stops being one party's reading of its own clock and becomes "a quorum did not see the
+payee's commit in ballot 0". The payee stays the only party that can commit, so a cheating payee still hurts
+only itself.
+
+**Approach: two halves, each checked, joined by a stated argument.** One model composing timekeeper ballots
+with the balance layer of `PayeeReferee.tla` is far out of search reach (`PayeeReferee` alone is bounded-only
+at 17.9 M distinct states), so:
+
+- **Half 1 — the group behaves like one referee that cannot lie about both.** `Ballot.tla` read as
+  timekeeping, no module change, new configs only: the evidence = the payee's commit; `hasEvidence[w]` = w saw
+  it; `gaveUp[w]` = w's own deadline passed; a `yes` vote/certificate = the receipt side; a `no`
+  vote/certificate = the expired side.
+- **Half 2 — such a referee keeps everyone but the payee whole, whatever its timing.** `PayeeReferee.tla` with
+  a referee that signs at most one of receipt and expired, signs a receipt only having seen the payee's
+  commit, but is **not bound to any clock** (new switch-gated actions, below).
+- **The join (argued).** Half 1's guarantees are exactly Half 2's assumptions — the obligation-by-obligation
+  mapping is stated below, each with the run that discharges it.
+
+**The reading modelled, and the one described.** Two readings of "a group produces the certificate" exist.
+The one **modelled** here keeps the payee's commit standing on its own, with the group only timekeeping, as
+in the single-referee design: value flows on the commit, and an expired certificate claws it back. The other
+reading — tallies settle **only on the group's certificate**, the payee's commit being part of the evidence
+the timekeepers vote on — is not modelled again, because it *is* the plain ballot-voters design of 13.91/13.92
+with the payee holding a veto (no commit, no evidence, no yes certificate). For the profile ticket, its row
+reads (**argued**, from the 13.91/13.92 runs re-read with evidence = the payee's commit): a tally waits for
+the decision certificate and nothing settles before it, so there is **no unwind at all** — an expired
+certificate means the lift never settled, the walk-away default with no reversal wave; there is **no payee
+that commits on time yet forfeits** — a receipt certificate contains the proof the commit was seen, and
+without one no value ever moved; its failure budget is the ballot budget — a corrupt quorum's worth of liars
+(2 of 4) **splits the lift** (`TimekeeperTwoLiars`, and every over-budget 13.91 control); and the 13.91/13.92
+runs carry over wholesale — `BallotLiar`/`TimekeeperLiar` (safety with one liar, flooded),
+`LiveTimekeeperDarkPayee` (a silent payee's lift ends void with no person involved),
+`LiveTimekeeperDark`/`LiveBallotDarkQuorum` (one silent timekeeper harmless, two stall), the proposer-variant
+delay results of 13.92. Its cost relative to the modelled reading: every lift pays the voting round-trips
+before any value is final, not only the hung ones.
+
+**Setup, Half 1** (new configs of `Ballot.tla` / `LiveBallot.tla`; both modules untouched — `git`-clean):
+
+- `TimekeeperLiar` — 3 honest timekeepers + 1 liar, Q = 3, **proposer variant** (the variant 13.92 showed
+  bounds a liar's stalling), the liar proposing ballot 1, `ByzFlood` over the liar's full menu, proposals
+  included. `MaxBallot = 1` so the search completes; the same carrier at `MaxBallot = 2` is
+  `BallotLiarProposer` (bounded + simulation over `SafetyAll`, a superset of the three invariants here), and
+  the leaderless `MaxBallot = 2` headline `BallotLiar` is complete.
+- `TimekeeperTwoLiars` — the over-budget control: 2 honest + 2 liars, Q = 3 of 4, leaderless,
+  `MaxBallot = 1`, flooded vote-and-confirm menus (the `BallotTwoLiars` carrier as its own recorded run).
+- `LiveTimekeeperDarkPayee` — the silent payee: `EvidenceMay = FALSE` (the payee's commit never exists),
+  3 honest + 1 liar, proposer variant, `SyncFrom = 1`, `MaxBallot = 2` — `LiveBallotNoEvidence`'s exact
+  carrier re-read as timekeeping.
+- `LiveTimekeeperDark` — one silent timekeeper holding the hardest seat: 3 honest + 1 dark, **proposer
+  variant with the dark timekeeper the scheduled proposer of ballot 1**, `SyncFrom = 1`, `MaxBallot = 2`
+  (a dark proposer is not live, so the live guards let honest voters time out of its ballot — the
+  `LiveBallotLiarDark` edge case, here within the liveness budget). `HonestNeverBreaksLock` is deliberately
+  not checked in the proposer configs (the 13.92 correction: it is not a sound invariant of that variant).
+
+**Setup, Half 2** (`PayeeReferee.tla`, additive and switch-gated in the module's own style): one new switch
+`UntimedRefOn` (FALSE by default — no pre-13.93 cfg names it, so every existing config's state graph is
+unchanged by construction) and two new `PRNext` disjuncts, `SignReceiptUntimed` (= `SignReceipt` without
+`now < Expire`; keeps `PayeeHasCommitted`, `~receipt`, `~rexpired`) and `SignExpiredUntimed` (= `SignExpired`
+without `now >= Expire`; keeps `~receipt`, `~rexpired`), every variable they do not write held `UNCHANGED`
+(the module's add-a-variable trap). New config `PayeeRefereeUntimed.cfg`: everyone honest, the timed actions
+still live beside the untimed ones (their steps are strict subsets — each boolean fires at most once, so the
+pair never races). Two new action-property probes, `ProbeNoUntimedReceiptStep` / `ProbeNoUntimedExpiredStep`
+(stated on the signing **step**, not the state: the booleans are monotone and `now` ticks, so "receipt while
+`now >= Expire`" is a reachable *state* even in the timed model — only the step tells the untimed action
+apart).
+
+**Results.** Search strengths per the [summary legend](summary.md). All runs TLC 2026-12-17/18, 12 workers
+except the two-liar control (4), `-fpmem 0.5`, local-disk `-metadir` (deleted after recording); "bounded" is
+a BFS chunk stopped on a timer with the frontier depth noted; "sim" a `-simulate -depth 80` sweep.
+
+| Claim tested (plain words) | Result | How searched | Config |
+|---|---|---|---|
+| Half 1: one lying timekeeper of four, flooded full menu, liar proposing ballot 1 — receipt and expired never both (`Agreement`), receipt only if the payee committed (`Validity`), expired only with ≥ 2 honest timekeepers' deadlines passed (`VoidHasCause`) | **holds** | **complete** (4.20 M gen / 581 k distinct / depth 23, 25 s) | `TimekeeperLiar` |
+| Half 1, over budget: two lying timekeepers — both certificates form (the frozen-unwind theft's precondition) | **fails — expected** (`Agreement`, 8-step trace) | witness found (BFS, 2.3 k gen / 940 distinct, <1 s) | `TimekeeperTwoLiars` |
+| Half 1, liveness: a silent payee's lift ends EXPIRED with no person involved (`EventuallyVoid`), beside one lying timekeeper | **holds** (+ `Terminates`, `TypeOK`, `SafetyAll`) | complete, temporal (202,609 / 40,288 / depth 32, 20 s — byte-identical counts to its `LiveBallotNoEvidence` twin, as expected) | `LiveTimekeeperDarkPayee` |
+| Half 1, liveness: one silent timekeeper — even as scheduled proposer of ballot 1 — stops nothing (`Terminates`) | **holds** (+ `TypeOK`, `SafetyAll`) | complete, temporal (208,024 / 44,528 / depth 33, 11 s) | `LiveTimekeeperDark` |
+| Half 2: byte-identity gate — the two single-worker violation-terminated probes give identical counts on the module at HEAD and edited (40 gen / 30 distinct; 231 / 132 — also equal to the 13.61 recorded values) | **passed** | single-worker BFS ×2 ×2 | `scratch-PayeeReferee{Expired,Reversal}Probe` |
+| Half 2: regression re-runs after the edit — honest, abuse, pinned configs, verdicts unchanged | **no violation** (all three) | bounded chunks, 12 workers, ~2.5 min each (honest 56.3 M gen / 12.4 M distinct, depth-15 frontier; abuse 56.6 M / 11.7 M, depth 14; pinned 91.2 M / 18.5 M, depth 16) | `PayeeReferee`, `PayeeRefereeAbuse`, `scratch-PayeeRefereePinned` |
+| Half 2: the untimed, single-answer, commit-sighted referee — the whole honest holding set (headlines `SettledNoHonestShortPR`, `FullUnwindEvenPR`; `ReceiptBranchPaid`, `ReceiptNoReversal`, `ReceiptBlocksExpired`, `ReceiptOnlyWithCommit`, `RecovOnlyByExpired`, `Atomicity`, `EdgeAtomicity`, `VoidSafety`, the rest of the § 13.4891 list; PROPERTIES `RecoveryStable`, `CommitStable`, `MonotonePR`) | **holds as far as searched** | bounded (276.1 M gen / 53.9 M distinct, depth-17 frontier, 8.5 min) + sim (43.2 M states, 4 min, 0 violations) | `PayeeRefereeUntimed` |
+| Half 2: `PayeeNeverShortOnGoodLift` — the ticket predicted it FAILS untimed | **holds — prediction wrong, see the divergence note** | same runs | `PayeeRefereeUntimed` |
+| Witness: an expired really signed BEFORE the deadline (`now < Expire`) — a step no timed honest referee can take | **violated — expected** | BFS, 27 / 24, depth 3, <1 s | `scratch-PayeeRefereeUntimedExpiredStep` |
+| Witness: a receipt really signed AT/AFTER the deadline (`Expire = 0`: the deadline pre-passed, the timed receipt dead) — the late-forming certificate | **violated — expected** (15-state trace ending in `SignReceiptUntimed`) | BFS, 191.3 M gen / 38.0 M distinct, depth 15, 4.5 min | `scratch-PayeeRefereeUntimedReceiptStep` |
+| Witness: the full expired unwind really runs under the untimed referee | **violated — expected** | `-simulate`, 276 k states | `scratch-PayeeRefereeUntimedFullUnwind` |
+| Witness — **the remaining price**: the payee's tally committed AND reversed at `now < Expire`, everyone honest (40-state trace, whole prefix at `now = 0`) | **violated — expected** | `-simulate`, 893 k states | `scratch-PayeeRefereeUntimedEarlyForfeit` |
+
+**The counting table.** How many of the 4 timekeepers must misbehave before each single-referee abuse becomes
+possible (Q = 3; the split budget is `|Byz| < 2Q − N = 2`):
+
+| Single-referee abuse (§ 13.4891/13.4892) | Liars/silent needed of 4 | Backed by |
+|---|---|---|
+| Receipt and expired both exist (the frozen-unwind theft's precondition, `PayeeRefereeBoth` / the § 13.4892 ordering finding) | **2 liars** | `TimekeeperTwoLiars` (fails at 2); `TimekeeperLiar`, `BallotLiar`, `BallotLiarProposer` (holds at 1) |
+| An expired with NO honest timekeeper's deadline passed (the `PayeeRefereeAbuse` bogus expired) | **3 liars** | stated count from `VoidHasCause` (checked at |Byz| = 1): an expired certificate needs ≥ Q − |Byz| honest gave-ups, so zero honest cause needs |Byz| ≥ 3 — a liars-only quorum and certificate |
+| An expired with only ONE honest timekeeper's deadline passed | **2 liars** | the same count: Q − |Byz| ≤ 1 needs |Byz| ≥ 2 |
+| Stalling the lift by silence (the `PayeeRefereeSilent` floor) | **2 silent** | `LiveBallotDarkQuorum` (2 dark of 4 stall — 13.92); `LiveTimekeeperDark` / `LiveBallotDark` (1 dark stops nothing); `LiveBallotLiarDark` (1 dark + 1 liar: safe but never finishes) |
+| Any of the above with **one** liar or one silent timekeeper | **none possible** | `TimekeeperLiar` (complete, flooded), `LiveTimekeeperDark`, `LiveTimekeeperDarkPayee` |
+
+One honest qualification from 13.92 carries over: one lying timekeeper, while unable to stall the lift
+forever under the proposer variant with timely ballots, can still **delay** it — one wasted ballot per
+well-timed reveal (`LiveBallotLiarProposer`, bounded; the leaderless variant's delay is unbounded, argued).
+Delay is the one single-party nuisance the group does not remove; it removes the splits, the bogus expired
+and the permanent stall.
+
+**The join, stated** (argued — the two halves are separate models; each obligation is named with the run
+that discharges it):
+
+1. *The referee signs at most one of receipt and expired.* Group form: `Agreement` — no receipt certificate
+   and expired certificate ever both exist (`TimekeeperLiar` complete at the flooded carrier;
+   `BallotLiar` complete at `MaxBallot = 2`). Half 2 assumes exactly this in the untimed actions' mutual
+   `~receipt`/`~rexpired` guards.
+2. *A receipt only on sight of the payee's commit.* Group form: `Validity` — a yes certificate implies the
+   evidence (= the payee's commit) exists (`TimekeeperLiar`). Half 2 keeps `PayeeHasCommitted` on
+   `SignReceiptUntimed`.
+3. *An expired only for cause.* Group form: `VoidHasCause` — an expired certificate needs at least
+   `Q − |Byz|` = 2 honest timekeepers' own deadlines passed (`TimekeeperLiar`). Half 2 has no analogue guard
+   to carry — this is what replaces the single referee's `now >= Expire`, and is why the untimed referee may
+   sign expired "at any time": the time is the group's, not any one party's.
+4. *Certificates are monotone facts.* Counting in `Ballot.tla` is defined by existence and never revokes
+   (the 13.91 setup; `scratch-BallotLiarLateCount`), matching Half 2's monotone booleans (`MonotonePR`).
+5. *The referee is bound to no clock.* The group's certificate completes whenever the quorum completes it —
+   which is why Half 2 drops both `now` guards and must still keep everyone but the payee whole
+   (`PayeeRefereeUntimed`, the holding set).
+
+**Does the join depend on delivery order?** `PayeeReferee.tla` reads `receipt`/`rexpired` god's-eye (the
+`NOTE:` at their declaration), and a certificate assembled from four signers reaches parties at different
+times, so the question is sharper here than for one signer. Within the budget it does **not** depend on
+order, by this argument: the unwind licence `TimekeeperReverses == rexpired ∧ ¬receipt` tests one existence
+and one absence. The existence half is delivery-sound as always (a party acting on a certificate it holds
+acts on a monotone fact). The absence half is discharged by `Agreement` + monotonicity: once an expired
+certificate exists, a receipt certificate can never exist (never both, and facts never uncount), so
+`¬receipt` is **stable** the moment `rexpired` holds, and a stale view of `receipt` can never license a
+reversal that a fresh view forbids. In effect the licence degenerates, within budget, to "the expired
+certificate exists" — A5's order-free form (§ 13.61), whose whole point was removing the absence test. Over
+budget (2 liars) both certificates can exist (`TimekeeperTwoLiars`) and delivery order matters again —
+exactly the single-referee both-signed geometry, measured in § 13.4892 and healed two ways (§ 13.48954,
+§ 13.61). **Limit:** this is an argument over the god's-eye abstraction, not a run with per-party views; a
+config where certificate *delivery schedules* matter must first move the facts into the `held`/`Signature`
+layer (the module's standing `NOTE:`).
+
+**A certificate that forms late** (edge case, confirmed). A receipt certificate may complete long after any
+wall-clock deadline — `scratch-PayeeRefereeUntimedReceiptStep` witnesses the signing step with the deadline
+already passed (`Expire = 0`, the timed receipt action structurally dead). No unwind can then have started:
+the unwind is licensed only by an expired certificate, which `Agreement` (Half 1) / the `~receipt` guard
+(Half 2) says can then never form — pinned by `ReceiptNoReversal` holding in `PayeeRefereeUntimed`.
+
+**The remaining price, in plain words.** What the group does *not* remove: an expired certificate that
+completes before the quorum saw the payee's commit still costs the payee its payment.
+`scratch-PayeeRefereeUntimedEarlyForfeit`'s 40-state witness prices it sharply — the payee's tally committed
+**and** reversed while `now < Expire`, with **everyone honest**: the payee committed on time by its own
+clock, but a quorum of timekeepers' own deadlines had already passed. In the single-referee design this
+state was reachable only through a byzantine referee (`scratch-PayeeRefereeEarlyForfeitProbe`); here it is
+honest behaviour, because the deadline is now the group's and no single clock — the payee's included —
+gates it. By `VoidHasCause` this is no longer one party's lie: it takes a **quorum** (at least 2 honest
+timekeepers of 4 past their deadlines, or over-budget lying). It is the group form of "the prudent payee
+waits for the receipt" (§ 13.4891's C12 discipline, unchanged): commit, then wait for the receipt
+certificate, then rely on the payment.
+
+**Divergence from the ticket, recorded.** The ticket predicted `PayeeNeverShortOnGoodLift` **fails** in
+`PayeeRefereeUntimed.cfg`. It holds, and should: its antecedent carries `¬(Ref ∈ Honest ∧ rexpired)`, which
+with an honest referee excludes every expired — and without an expired no reversal is ever licensed
+(`RecovOnlyByExpired`), so a fully committed, unreversed lift pays the payee. The invariant was built
+(§ 13.4892) to isolate a *byzantine* expired; an honest-but-untimed expired is exempt by its wording. The
+price the ticket meant is real and is witnessed by the two probes above instead
+(`scratch-PayeeRefereeUntimedEarlyForfeit`, `scratch-PayeeRefereeUntimedFullUnwind`); reported at that
+strength rather than forced into an invariant violation.
+
+**Who learns the outcome** (not re-modelled). A certificate held by the timekeepers still has to reach the
+route's parties; that is the delivery study's subject (lift-model R28, R31 — pull from a referee or a
+published contact point), unchanged by making the timekeeper plural. The delivery runs
+([delivery](delivery.md)) carry over with "the referee" read as "any of the four timekeepers", which can
+only widen the set of pull sources.
+
+**Over budget.** With 2 lying timekeepers of 4 both certificates form (`TimekeeperTwoLiars`), and from there
+the single-referee results apply unchanged: the both-signed state is self-defeating alone
+(`PayeeRefereeBoth`), sequenced around a running wave it is the frozen-unwind theft, closed by the
+§ 13.48954 completion licence or by A5's order-free licence (§ 13.61). **The worst a fully corrupt group can
+do is what one corrupt referee could already do** — and it now costs two colluding parties instead of one,
+leaves ballot signatures behind (`SplitAttributable`, complete over budget in 13.91), and the repairs built
+for the single referee already cover it.
+
+**The nominator (open).** In the single-referee study the referee's cost geometry falls on its nominator,
+and under candidate 2 the payee *is* the nominator (§ 13.61 scope note). With a group, who answers for one
+lying timekeeper — whoever nominated that member, the payee who accepted the panel, or nobody — is **not
+modelled** here; no run assigns a lying timekeeper's cost to anyone (within budget there is no cost to
+assign, and over budget the single-referee geometry bills the payee/nominator as before). Open, as it was
+for the single referee.
+
+**Caveats.**
+
+- The join is **argued**, not model-checked: no composed model exists, and the two halves abstract each
+  other (Half 1 has no balances; Half 2's group is one referee variable). The mapping above is the full
+  obligation list as understood; a composed model would be the check.
+- Half 2 is **bounded + simulation**, like every `PayeeReferee` verdict — no complete search exists at this
+  carrier size. Half 1's `TimekeeperLiar` is complete at `MaxBallot = 1`; its `MaxBallot = 2` strength is
+  inherited from `BallotLiar` (complete, leaderless) and `BallotLiarProposer` (bounded + simulation,
+  proposer).
+- One carrier size throughout (4 timekeepers, Q = 3; the N = 4 route). Other sizes are the voting-rules
+  closed forms (`f < 2Q − N` to split; Q live honest to finish), not runs.
+- The liveness holds are against the 13.92 named-strategy menus (the flood is unsound under live guards);
+  the single-liar delay nuance above is 13.92's, restated.
+- `Expire = 0` in the receipt-step scratch changes the carrier (the deadline pre-passed); it witnesses the
+  signing step, not the `Expire = 1` state space — the other three untimed witnesses run the unmodified
+  carrier.
+- The timekeeper reading renames model parts, not rules: nothing in `Ballot.tla` changed, so the 13.91/13.92
+  caveats (MaxBallot bounds, menu scope, `QuiescentDecided` equivalence) apply verbatim under the new names.
+
+## Configurations (13.93)
+
+Run from `packages/tallynet/formal/`; every run is listed in [runs.md](runs.md).
+
+- `TimekeeperLiar` — Half 1 headline: 3 honest + 1 liar, Q = 3, proposer (liar proposes ballot 1),
+  `MaxBallot = 1`, flooded full menu. `./bin/tlc TimekeeperLiar.tla`.
+- `TimekeeperTwoLiars` — over budget: 2 + 2, leaderless, `MaxBallot = 1`, flooded. Expected `Agreement`
+  violation.
+- `LiveTimekeeperDarkPayee` — the silent payee (`EvidenceMay = FALSE`), proposer, `SyncFrom = 1`.
+- `LiveTimekeeperDark` — one dark timekeeper as ballot-1 proposer, `SyncFrom = 1`.
+- `PayeeRefereeUntimed.cfg` — Half 2: `UntimedRefOn`, everyone honest, on `PayeeReferee.tla`
+  (`-config PayeeRefereeUntimed.cfg PayeeReferee.tla`; `-simulate -depth 80` for the sim leg).
+- `scratch-PayeeRefereeUntimed{ExpiredStep,ReceiptStep,FullUnwind,EarlyForfeit}.cfg` — the four witnesses
+  (ReceiptStep overrides `Expire = 0`; FullUnwind and EarlyForfeit need `-simulate`).

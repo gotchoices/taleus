@@ -841,3 +841,24 @@ queue had emptied. No flood, no symmetry, no constraint in any live config.
 | `scratch-LiveBallotThreeDivideNo` | Divided ballot 0, a later ballot decides void | fails — expected | witness found (BFS, 18.3 k, 4 s) |  |
 | `LiveBallotThreeDark` | Hypothesis 7: one silent participant stalls the 3-of-3 lift | fails — expected (15-step stutter) | temporal violation (complete exploration, 1,502 / 605, 1 s) |  |
 | (13.91 regression re-runs) | `BallotDarkLiar`, `BallotOneShot`, `BallotTwoLiars`, `BallotTwoLiarsChecked`, `BallotTwoLiarsNoDouble`, `BallotThinQuorum` — Ballot.tla byte-identical | identical verdicts; identical state counts on the five holds; ThinQuorum still violates Agreement | complete, 2–22 s each |  |
+
+## [ballot-voting](ballot-voting.md) — a group of timekeepers (13.93)
+
+Half 1 re-reads `Ballot.tla`/`LiveBallot.tla` as timekeeping (yes = receipt, no = expired, evidence = the
+payee's commit) — both modules untouched. Half 2 adds the switch-gated untimed referee actions to
+`PayeeReferee.tla` (`UntimedRefOn`, FALSE by default); the `PayeeRefereeUntimed*` rows run
+`-config <cfg> PayeeReferee.tla`.
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `TimekeeperLiar` | Half 1 headline: 3 honest timekeepers + 1 liar, Q = 3, proposer (liar proposes ballot 1), MaxBallot = 1, flooded full menu — Agreement, Validity, VoidHasCause | holds | complete (4.20 M gen / 581 k distinct / depth 23, 25 s, 12 workers) |  |
+| `TimekeeperTwoLiars` | Over budget: 2 honest + 2 liars, leaderless, MaxBallot = 1, flooded — both certificates form | fails — expected (Agreement, 8-step trace) | witness found (BFS, 2.3 k / 940, <1 s) |  |
+| `LiveTimekeeperDarkPayee` | Silent payee (EvidenceMay = FALSE) + 1 liar, proposer, SyncFrom = 1 — EventuallyVoid + Terminates (+ TypeOK, SafetyAll) | holds | complete, temporal (202,609 / 40,288 / depth 32, 20 s) |  |
+| `LiveTimekeeperDark` | 3 honest + 1 dark timekeeper as ballot-1 proposer, SyncFrom = 1 — Terminates (+ TypeOK, SafetyAll) | holds | complete, temporal (208,024 / 44,528 / depth 33, 11 s) |  |
+| `PayeeRefereeUntimed` | Half 2: untimed single-answer honest referee (UntimedRefOn) — the full § 13.4891 honest holding set + PayeeNeverShortOnGoodLift (ticket predicted that one fails; it holds — see the divergence note) | holds as far as searched | bounded (276.1 M / 53.9 M, depth-17 frontier, 8.5 min, 12 workers) + sim (43.2 M states) |  |
+| `scratch-PayeeRefereeUntimedExpiredStep` | An expired really SIGNED before the deadline (action property) | fails — expected | witness found (BFS, 27 / 24, depth 3, <1 s) |  |
+| `scratch-PayeeRefereeUntimedReceiptStep` | A receipt really SIGNED at/after the deadline (Expire = 0 override; the late-forming certificate) | fails — expected (15-state trace ending in SignReceiptUntimed) | witness found (BFS, 191.3 M / 38.0 M, depth 15, 4.5 min, 12 workers) |  |
+| `scratch-PayeeRefereeUntimedFullUnwind` | The full expired unwind really runs untimed | fails — expected (ProbeNoFullExpiredUnwind) | witness found (-simulate, 276 k states) |  |
+| `scratch-PayeeRefereeUntimedEarlyForfeit` | THE REMAINING PRICE: payee tally committed AND reversed at now < Expire, everyone honest | fails — expected (ProbeNoEarlyExpiredForfeit, 40-state trace at now = 0) | witness found (-simulate, 893 k states) |  |
+| (byte-identity gate) | `scratch-PayeeReferee{Expired,Reversal}Probe` single-worker at HEAD and after the edit | identical counts both sides (40 / 30 depth 3; 231 / 132 depth 4 — equal to the 13.61 record) | single-worker BFS ×4 |  |
+| (13.93 regression re-runs) | `PayeeReferee`, `PayeeRefereeAbuse`, `scratch-PayeeRefereePinned` after the edit | no violation, verdicts unchanged | bounded chunks ~2.5 min, 12 workers (56.3 M / 12.4 M d15; 56.6 M / 11.7 M d14; 91.2 M / 18.5 M d16) |  |
