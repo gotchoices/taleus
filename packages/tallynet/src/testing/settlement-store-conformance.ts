@@ -208,7 +208,7 @@ function proofFact(fact: SignedFact, sig: string, signerKey?: string): ProofFact
 	return signerKey === undefined ? { fact, sig } : { fact, sig, signerKey }
 }
 
-/** Bob's person-signed release on `tally` — the statement a partner's `confirm` names. */
+/** Bob's person-signed release on `tally` — the statement a partner's `vouch` names. */
 function bobReleaseHigh(tally: string): SignedFact {
 	return { kind: 'release', signer: BOB, key: 'high', tally }
 }

@@ -27,6 +27,7 @@
 
 import { CID } from 'multiformats/cid'
 import { canonicalEncode } from '../digest.js'
+import { VOUCH_KIND } from './confirmation.js'
 import type { Expr } from './expr.js'
 import type {
 	Deciders, FactEntry, FactExtras, Licence, ParamDecl, ParamType, RangeBound, ParamValue, RankRule, RuleSet,
@@ -375,7 +376,8 @@ function collectRoot(value: unknown, path: string, report: Report): void {
 /**
  * `facts` is a list of bare fact-name strings and single-key maps. Two entries naming the same fact
  * must be identical once a no-extras map collapses to the bare string — a duplicate key carrying
- * different extras would make de-duplication silently drop meaning, so it is rejected instead.
+ * different extras would make de-duplication silently drop meaning, so it is rejected instead. The
+ * partner-confirmation kind ({@link VOUCH_KIND}) is reserved.
  */
 function validateFacts(value: unknown, path: string, report: Report): void {
 	const facts = expectArray(value, path, report)
@@ -388,6 +390,10 @@ function validateFacts(value: unknown, path: string, report: Report): void {
 		const key = validateFactEntry(entryValue, entryPath, report)
 		if (key === undefined) {
 			return
+		}
+		if (key === VOUCH_KIND) {
+			// The admission rule (`countedFacts`) drops every fact of this kind, so a licensed one would never count.
+			report(entryPath, `'${VOUCH_KIND}' is reserved for a tally partner's confirmation of a person-signed fact`)
 		}
 		const bytes = toHex(canonicalEncode(collapseFactEntry(entryValue as FactEntry) as never))
 		const prior = seen.get(key)

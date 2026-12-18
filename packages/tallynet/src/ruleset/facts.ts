@@ -40,11 +40,11 @@ export interface SignedFact {
 	/** The {@link factId} of the predecessor this fact extends (chained facts, `link(i)` → `link(i-1)`). */
 	extends?: string
 	/**
-	 * The person-signed statement this fact confirms — set ONLY on a `confirm` fact, which a tally
+	 * The person-signed statement this fact confirms — set ONLY on a `vouch` fact, which a tally
 	 * partner signs (routine key) after checking that the statement's `key: high` signature came from a
 	 * person key the signer registered on their shared tally (`./confirmation.js`). The statement keeps
 	 * the high fact's `kind`, `signer`, `key: 'high'` and bindings; `names` is stripped and it is never
-	 * itself a `confirm`. Bound into both {@link factId} and the signed bytes ({@link chitFactDigest}'s
+	 * itself a `vouch`. Bound into both {@link factId} and the signed bytes ({@link chitFactDigest}'s
 	 * `confirmsRoot`), so a confirmation cannot be re-pointed at another statement after signing.
 	 */
 	confirms?: SignedFact

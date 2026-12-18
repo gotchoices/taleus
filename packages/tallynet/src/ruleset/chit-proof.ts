@@ -132,7 +132,7 @@ export function proofFactPreimage(liftRef: LiftRef, fact: SignedFact): Uint8Arra
  *   the set is then `high-key-unresolved`.
  *
  * Only the signer's tally partner holds a member's person keys; every other caller answers `undefined`
- * for `high` and counts the partner's `confirm` fact instead (`./confirmation.js`).
+ * for `high` and counts the partner's `vouch` fact instead (`./confirmation.js`).
  */
 export type KeyResolver = (member: string, keyClass: KeyClass, claimedKey: string | undefined) => string | undefined
 
@@ -173,7 +173,7 @@ async function checkProofFact(verifier: Verifier, liftRef: LiftRef, pf: ProofFac
  * For a routine fact it answers the member's node (topology) key. For a **high** fact only the signer's
  * tally partner can answer — it holds the person keys the signer registered on their shared tally, and
  * answers the fact's claimed key iff it is one of them; every other reader checks the partner's
- * `confirm` fact instead, so the settlement node's resolver answers routine keys only
+ * `vouch` fact instead, so the settlement node's resolver answers routine keys only
  * (`../settlement/node.js` `keyResolver`). This read-out never guesses: a high signer whose key the
  * resolver does not answer is `high-key-unresolved`.
  */
@@ -199,7 +199,7 @@ export async function chitProofAuthentic(verifier: Verifier, liftRef: LiftRef, b
  *
  * What it does NOT prove: that `signerKey` actually belongs to `fact.signer`. Only the signer's tally
  * partner can answer that — from the person keys registered on their shared tally — and it records its
- * answer as a routine `confirm` fact (`./confirmation.js`). A raw high fact never counts by itself.
+ * answer as a routine `vouch` fact (`./confirmation.js`). A raw high fact never counts by itself.
  *
  * - no `signerKey` → `high-key-unclaimed:<signer>` (a well-formed high fact must name its key — see
  *   the {@link ProofFact} contract);
@@ -234,7 +234,7 @@ export type ChitLiftContext = Omit<LiftContext, 'facts'>
  *
  * It evaluates `licenceValid` for `chit` over `countedFacts(mergeFacts(proof, tallyFacts ?? []), ctx.tallies)`
  * — the signed facts the chit presents as its proof, unioned with any facts the tally already holds, read
- * through the one admission rule: a raw `key: high` fact in a proof never counts, its partner's `confirm`
+ * through the one admission rule: a raw `key: high` fact in a proof never counts, its partner's `vouch`
  * does (`./confirmation.js`). `chit` is the fact being checked and need NOT be a member of that set (the
  * evaluator binds `e`/`self`/… from `chit` itself, and checks its key class directly).
  *

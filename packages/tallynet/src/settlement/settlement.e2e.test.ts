@@ -2,7 +2,7 @@ import { bytesToBase64url } from '../base64url.js'
 import { proofFactPreimage, type LiftRef, type ProofFact } from '../ruleset/chit-proof.js'
 import { liftOutcome, type LiftContext } from '../ruleset/evaluator.js'
 import { factId, type SignedFact } from '../ruleset/facts.js'
-import { confirmationOf } from '../ruleset/confirmation.js'
+import { VOUCH_KIND, confirmationOf } from '../ruleset/confirmation.js'
 import type { Driver, SignRequest } from './driver.js'
 import { payeeDecidesDriver } from './drivers/payee-decides.js'
 import { escalationLadderDriver } from './drivers/escalation-ladder.js'
@@ -1057,7 +1057,7 @@ describe('SettlementNode e2e — a person-signed fact counts once the signer’s
 	it('partner-confirmed convene + majority abandon voids a jammed lift everywhere; an unregistered-key claim is refused by the partner and never counts', async () => {
 		// Each person signs at their own node, which pushes the raw step to its link partners alone; a
 		// partner that finds the key among those the member registered on their shared tally signs a
-		// routine `confirm`, and that confirmation is what diffuses and counts.
+		// routine `vouch`, and that confirmation is what diffuses and counts.
 		const { net, liftRef, nodes } = await jammedLadder()
 		const tx = liftRef.transactionCode
 		const [a, b, c] = nodes
@@ -1115,7 +1115,7 @@ describe('SettlementNode e2e — a person-signed fact counts once the signer’s
 		expect(await rawHigh(b)).toEqual(['abandon@A', 'abandon@B', 'convene@A'])
 		expect(await rawHigh(c)).toEqual(['abandon@B', 'abandon@C'])
 		const confirmations = (await a.store.getFacts(tx))
-			.filter((pf) => pf.fact.kind === 'confirm')
+			.filter((pf) => pf.fact.kind === VOUCH_KIND)
 			.map((pf) => `${labelOf(pf.fact.signer)}/${pf.fact.tally}: ${named(pf.fact.confirms!)}`)
 			.sort()
 		expect(confirmations).toEqual(['A/n0: abandon@B', 'B/n0: abandon@A', 'B/n0: convene@A', 'C/n1: abandon@B'])
@@ -1135,7 +1135,7 @@ describe('SettlementNode e2e — a person-signed fact counts once the signer’s
 		expect(tracesOfType(b.traces, 'fact-rejected').map((r) => r.reason)).toContain(`person-key-unchecked:${ring3.key('A')}`)
 		for (const n of nodes) {
 			expect(await countedHigh(n, tx, named)).toEqual({ node: n.label, counted: [] })
-			expect((await n.store.getFacts(tx)).filter((pf) => pf.fact.kind === 'confirm')).toEqual([])
+			expect((await n.store.getFacts(tx)).filter((pf) => pf.fact.kind === VOUCH_KIND)).toEqual([])
 		}
 	})
 
@@ -1151,7 +1151,7 @@ describe('SettlementNode e2e — a person-signed fact counts once the signer’s
 		await net.clock.runUntilIdle()
 
 		expect(await countedHigh(c, tx, named)).toEqual({ node: 'C', counted: ['abandon@A'] })
-		const evidence = (await c.store.getFacts(tx)).filter((pf) => pf.fact.kind === 'confirm').map((pf) => pf.fact.signer)
+		const evidence = (await c.store.getFacts(tx)).filter((pf) => pf.fact.kind === VOUCH_KIND).map((pf) => pf.fact.signer)
 		expect(evidence).toEqual([ring3.key('B')])
 		expect(tracesOfType(a.traces, 'confirmation-unbacked').map(({ signer, member }) => ({ signer, member }))).toEqual([
 			{ signer: ring3.key('B'), member: ring3.key('A') },
@@ -1196,7 +1196,7 @@ describe('SettlementNode e2e — person steps settle the same in every arrival o
 			}
 			// A's two signings of one abandon are one step, confirmed once; with B's it is a majority.
 			expect(await countedHigh(b, tx, named)).toEqual({ node: 'B', counted: ['abandon@A', 'abandon@B', 'convene@A'] })
-			expect((await b.store.getFacts(tx)).filter((pf) => pf.fact.kind === 'confirm')).toHaveLength(3)
+			expect((await b.store.getFacts(tx)).filter((pf) => pf.fact.kind === VOUCH_KIND)).toHaveLength(3)
 			const release = { n0: await b.store.getReleaseDecision(tx, 'n0'), n1: await b.store.getReleaseDecision(tx, 'n1') }
 			expect(release).toEqual({ n0: 'none', n1: 'none' })
 			const settled = JSON.stringify({

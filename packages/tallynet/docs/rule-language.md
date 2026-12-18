@@ -219,6 +219,13 @@ column gives the role the vocabulary intends). `(e)` = carries a tally argument;
 | `secede(arc)` | arc | member of arc | A member of a stretch of the route agrees to leave a stuck lift. |
 | `link(i)` | lift | slot(i) | The slot-`i` signature in a sequential signing order. |
 
+One more kind travels in a lift's facts but is **not** vocabulary: `vouch`, a tally partner's routine-signed
+confirmation that a person-signed (`key: high`) fact of its neighbour's was signed with a person key registered
+on their shared tally (`docs/integration.md` § 5 *Which check the settlement node runs*). The settlement node
+produces it; no rule set licenses it. A `vouch` never counts as itself — it counts its confirmed statement in the
+signer's name — so the name is **reserved** ([§ 4](#4-well-formedness-rules) rule 20). It is distinct from the
+payer's own `confirm` above.
+
 **Fact-entry fields** (`lift-rules.md` § Facts). A `facts` entry that carries them is a **single-key map** —
 the key is the fact name, the value the extras: `{ "link(i)": { extends: "link(i-1)" } }`,
 `{ "secede(arc)": { names: "member" } }`. A map entry with no extras canonicalises back to the bare string, so
@@ -446,6 +453,10 @@ is the code resolve an Open item in `lift-rules.md` and are noted as such.
     fact names, not states. *Enforced* (`src/ruleset/canonicalize.ts`): an `=`/`!=` comparing a `state(…)` app
     to the symbol `released` or `reversed` is rejected in every validator-read slot (`expects` and `ship`
     exempt, as in rule 14) — the rewrite is `present(release(…))` / `present(reverse(…))`.
+20. **`vouch` reserved.** `facts` never lists `vouch`, the kind of a tally partner's confirmation of a
+    person-signed fact ([§ 3 Facts](#facts-lift-rulesmd--facts)): the one admission rule (`countedFacts`,
+    `src/ruleset/confirmation.ts`) drops every `vouch` fact, so a licensed one would never count. *Enforced*
+    (`src/ruleset/canonicalize.ts`).
 
 ---
 

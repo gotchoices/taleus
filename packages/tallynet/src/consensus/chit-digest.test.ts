@@ -11,7 +11,7 @@ const b64 = (bytes: Uint8Array): string => bytesToBase64url(bytes)
 /** A shared base lift-ref + fact the field-binding tests vary one field at a time against. */
 const baseRef: ChitLiftRef = { transactionCode: 'tx-A', sessionCode: 'sc-A', ruleSet: 'bafyRS1', ruleSetValues: {} }
 const baseFact: ChitFact = { kind: 'release', key: 'routine', tally: 'e0' }
-/** A person-signed statement a `confirm` fact names. */
+/** A person-signed statement a `vouch` fact names. */
 const STATEMENT: NonNullable<ChitFact['confirms']> = { kind: 'abandon', signer: 'M', key: 'high', tally: 'e1' }
 const digestOf = (ref: ChitLiftRef, fact: ChitFact): string => b64(chitFactDigest(ref, fact))
 

@@ -24,7 +24,7 @@
  *   - **A person-signed (`key: high`) fact counts only once the signer's tally partner confirms it.**
  *     Only that partner holds the person keys the signer registered on their shared tally, so only it
  *     can tell a person key from any other: it asks the {@link PersonKeyCheck} port and, on yes, signs a
- *     routine `confirm` fact (`../ruleset/confirmation.js`) that diffuses like any routine fact. The raw
+ *     routine `vouch` fact (`../ruleset/confirmation.js`) that diffuses like any routine fact. The raw
  *     high fact stays on the signer's and its partners' nodes — never pushed past a link partner, never
  *     served to a pull — and never counts anywhere; {@link liftContext} counts the confirmed statement
  *     (`countedFacts`). Admission only grows as facts arrive, so it cannot depend on arrival order.
@@ -59,7 +59,7 @@ import type { OurLink, ResourceContext, TrxParticipantResource } from '../consen
 import { defaultSessionCodeValidators, type SessionCodeValidators } from '../discovery/participant.js'
 import { chitProofAuthentic, proofFactSelfAuthentic, type KeyResolver, type LiftRef, type ProofFact } from '../ruleset/chit-proof.js'
 import { factId, mergeFacts, signedUnbound, type KeyClass, type SignedFact } from '../ruleset/facts.js'
-import { CONFIRM_KIND, confirmationOf, countedFacts, wellPlacedStatement } from '../ruleset/confirmation.js'
+import { VOUCH_KIND, confirmationOf, countedFacts, wellPlacedStatement } from '../ruleset/confirmation.js'
 import { authorisations, evalConditionBool, evalNumeric, liftOutcome, releasableReading, tallyValue, type EffectiveValue, type LiftContext, type TallyRef } from '../ruleset/evaluator.js'
 import type { Expr } from '../ruleset/expr.js'
 import type { RuleSetResolver } from '../ruleset/resolver.js'
@@ -531,7 +531,7 @@ export class SettlementNode<TTerms, TPayload> {
 		// re-resolves — a benign double-resolve, since the host answers stably for a lift's lifetime.
 		const selfKey = (await this.selfIn(liftRef))?.key
 		// Verify each incoming fact's authenticity in isolation (a singleton bundle per fact, so one
-		// forgery drops only itself, never its honest neighbours). A routine fact — a partner's `confirm`
+		// forgery drops only itself, never its honest neighbours). A routine fact — a partner's `vouch`
 		// included — verifies against the member's topology key. A high fact is kept only on the
 		// signer's own node and its link partners' (admitHigh), where the partner confirms it; it never
 		// counts by itself (liftContext reads through countedFacts). Ordering within a delivery carries
@@ -589,7 +589,7 @@ export class SettlementNode<TTerms, TPayload> {
 	 * - our own member's step → kept when it came from our own person (`from` absent); from a peer →
 	 *   rejected (`high-own-from-peer`): no honest peer ever sends us our own raw high fact, and keeping
 	 *   one would let any peer plant steps in our name that we re-push and our driver reads;
-	 * - a link partner's step → kept with our `confirm` once the person-key port vouches for its key
+	 * - a link partner's step → kept with our `vouch` once the person-key port vouches for its key
 	 *   ({@link confirmHigh}); kept alone when `held` already has our confirmation of it;
 	 * - anyone else's, or any high fact at a relay-only node → rejected (`high-not-partner`): we could
 	 *   not check its key, and holding it would only invite relaying it.
@@ -627,7 +627,7 @@ export class SettlementNode<TTerms, TPayload> {
 
 	/**
 	 * Ask the person-key port about a partner's high fact over each tally joining us (first yes wins),
-	 * and on yes sign our routine `confirm` of it. Returns the raw fact with the confirmation, so the
+	 * and on yes sign our routine `vouch` of it. Returns the raw fact with the confirmation, so the
 	 * two land in one save — a crash leaves neither, and the member's next push re-delivers.
 	 */
 	private async confirmHigh(liftRef: LiftRef, pf: ProofFact, signerKey: string, selfKey: string, nonces: readonly string[]): Promise<Admitted> {
@@ -660,7 +660,7 @@ export class SettlementNode<TTerms, TPayload> {
 			this.rejectFact(liftRef, `confirm-unsigned:${pf.fact.signer}`, pf.fact.signer)
 			return []
 		}
-		this.traceSink({ ...this.traceBase(liftRef), type: 'fact-signed', transactionCode: liftRef.transactionCode, kind: CONFIRM_KIND, keyClass: 'routine' })
+		this.traceSink({ ...this.traceBase(liftRef), type: 'fact-signed', transactionCode: liftRef.transactionCode, kind: VOUCH_KIND, keyClass: 'routine' })
 		return [pf, signed]
 	}
 
@@ -680,7 +680,7 @@ export class SettlementNode<TTerms, TPayload> {
 		const priorIds = new Set(prior.map((pf) => `${factId(pf.fact)}|${pf.fact.key}`))
 		const ownHigh = new Set(merged.filter((pf) => pf.fact.key === 'high' && pf.fact.signer === selfKey).map((pf) => factId(pf.fact)))
 		for (const { fact } of verified) {
-			const statement = fact.kind === CONFIRM_KIND ? wellPlacedStatement(fact, tallies) : undefined
+			const statement = fact.kind === VOUCH_KIND ? wellPlacedStatement(fact, tallies) : undefined
 			if (!statement || statement.signer !== selfKey || ownHigh.has(factId(statement)) || priorIds.has(`${factId(fact)}|${fact.key}`)) {
 				continue
 			}
@@ -1137,7 +1137,7 @@ export class SettlementNode<TTerms, TPayload> {
 	 *   - `params` = the signed `ruleSetValues` overlaid with this node's own `nodeParams`
 	 *     (node-scoped values are node-local, never signed);
 	 *   - `facts` = the stored facts' `SignedFact` projection read through `countedFacts`: no raw high
-	 *     fact, no `confirm` fact, and each well-placed confirmation's statement in its place (see the
+	 *     fact, no `vouch` fact, and each well-placed confirmation's statement in its place (see the
 	 *     body comment).
 	 */
 	async liftContext(transactionCode: string): Promise<LiftContext | undefined> {
@@ -1172,7 +1172,7 @@ export class SettlementNode<TTerms, TPayload> {
 		}
 		// THE single chokepoint deciding which stored facts count (the evaluator, status readings and
 		// driverView all build from this context): countedFacts drops every raw high fact and counts a
-		// high step only through its signer's tally partner's well-placed `confirm`. Pure in the stored
+		// high step only through its signer's tally partner's well-placed `vouch`. Pure in the stored
 		// set and the route, so two nodes holding the same facts always count the same ones, and
 		// monotone, so no later fact un-counts an earlier one. The evaluator's own keyClassLicensed
 		// filter is independent and composes.
@@ -1963,7 +1963,7 @@ function linksJoining(liftRef: LiftRef, a: string, b: string): string[] {
 
 /** Whether `fact` is `confirmer`'s confirmation of `statement` (same statement identity, `names` aside). */
 function confirmsAs(fact: SignedFact, confirmer: string, statement: SignedFact): boolean {
-	return fact.kind === CONFIRM_KIND && fact.signer === confirmer && fact.confirms !== undefined
+	return fact.kind === VOUCH_KIND && fact.signer === confirmer && fact.confirms !== undefined
 		&& fact.confirms.key === 'high' && factId(fact.confirms) === factId(statement)
 }
 

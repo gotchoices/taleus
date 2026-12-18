@@ -2,7 +2,7 @@ import { bytesToBase64url } from '../../base64url.js'
 import { VirtualClock } from '../../testing/clock.js'
 import { proofFactPreimage, type LiftRef, type ProofFact } from '../../ruleset/chit-proof.js'
 import { canonicalFactJson, type SignedFact } from '../../ruleset/facts.js'
-import { CONFIRM_KIND, confirmationOf } from '../../ruleset/confirmation.js'
+import { VOUCH_KIND, confirmationOf } from '../../ruleset/confirmation.js'
 import { alarms, authorisations, liftOutcome, tallyValue } from '../../ruleset/evaluator.js'
 import type { DriverView } from '../driver.js'
 import {
@@ -182,7 +182,7 @@ describe('escalationLadderDriver — convene + majority abandon voids the whole 
 		// No node ever auto-signed a high/human fact: the only node signatures are promises and partner
 		// confirmations (A's promise was test-seeded). Every confirmation was backed by its signer's own node.
 		for (const n of [a, b, c]) {
-			expect(signedKinds(n).filter((k) => k !== 'promise' && k !== CONFIRM_KIND)).toEqual([])
+			expect(signedKinds(n).filter((k) => k !== 'promise' && k !== VOUCH_KIND)).toEqual([])
 			expect(tracesOfType(n.traces, 'confirmation-unbacked')).toEqual([])
 		}
 		// Raw person steps sit only on their signer's node and its partners' (C never holds A's), so the
@@ -190,7 +190,7 @@ describe('escalationLadderDriver — convene + majority abandon voids the whole 
 		// and C of B's abandon) — and on what they count: the promises and the 3 confirmed person steps.
 		const routine = (await a.store.getFacts(tx)).filter((pf) => pf.fact.key !== 'high')
 		expect(routine).toHaveLength(7)
-		expect(routine.filter((pf) => pf.fact.kind === CONFIRM_KIND)).toHaveLength(4)
+		expect(routine.filter((pf) => pf.fact.kind === VOUCH_KIND)).toHaveLength(4)
 		expect(ctx.facts).toHaveLength(6)
 		for (const n of [b, c]) {
 			expect(await routineJson(n, tx)).toBe(await routineJson(a, tx))
@@ -553,7 +553,7 @@ describe('escalationLadderDriver — order-independence of the settled void set'
 			// The 7 seeded + B's 2 confirmations (A's convene and abandon).
 			const stored = await b.store.getFacts(tx)
 			expect(stored).toHaveLength(9)
-			expect(stored.filter((pf) => pf.fact.kind === CONFIRM_KIND)).toHaveLength(3)
+			expect(stored.filter((pf) => pf.fact.kind === VOUCH_KIND)).toHaveLength(3)
 			expect(sortedReleases(b)).toEqual([
 				{ tally: 'n0', success: false },
 				{ tally: 'n1', success: false },

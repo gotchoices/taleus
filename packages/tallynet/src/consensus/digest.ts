@@ -164,7 +164,7 @@ export const CHIT_FACT_DOMAIN = 'taleus/lift-chit-fact/v1'
  *   - **`arcRoot`** — the `secede(arc)` binding: an **order-preserving**, length-framed `digest` of the
  *     arc members (NOT a sorting `set_commit` like `votersRoot` — an arc is a route-ordered member list,
  *     so `[a,b,c]` and `[c,b,a]` must differ); `''` when the fact has no arc.
- *   - **`confirmsRoot`** — for a `confirm` fact, a length-framed `digest` of the confirmed statement's
+ *   - **`confirmsRoot`** — for a `vouch` fact, a length-framed `digest` of the confirmed statement's
  *     `[signer, kind, key, tally, slotField, extends, arcRoot]` (the same field encodings as above), bound
  *     so a partner's confirmation cannot be re-pointed at another statement after signing; `''` on every
  *     other fact kind (which carry no `confirms`). The 12th and last field.

@@ -16,6 +16,11 @@ describe('countedFacts — partner confirmation is the one admission rule for pe
 		expect(countedFacts([abandon, promise], tallies)).toEqual([promise])
 	})
 
+	it("the payer's own `confirm` (a vocabulary fact) is not a partner confirmation and counts", () => {
+		const payerConfirm: SignedFact = { kind: 'confirm', signer: 'P', key: 'routine' }
+		expect(countedFacts([payerConfirm, promise], tallies)).toEqual(expect.arrayContaining([payerConfirm, promise]))
+	})
+
 	it('a well-placed confirmation counts its statement, never itself', () => {
 		expect(countedFacts([confirmationOf('P', 'n0', abandon)], tallies)).toEqual([abandon])
 	})

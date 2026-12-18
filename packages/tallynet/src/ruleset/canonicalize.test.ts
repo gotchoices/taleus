@@ -214,6 +214,12 @@ describe('validateStructure rejections', () => {
 		expect(() => validateStructure(rs)).toThrow(/'order' is a reserved outcome name/)
 	})
 
+	it("rejects the reserved fact name 'vouch' (a tally partner's confirmation)", () => {
+		const rs = base()
+		rs.facts = [...rs.facts, 'vouch']
+		expect(() => validateStructure(rs)).toThrow(/'vouch' is reserved.*\$\.facts\[\d+\]/)
+	})
+
 	it('rejects an unparseable CID string instead of keeping it', () => {
 		const rs = base()
 		rs.prose = 'not-a-cid'
