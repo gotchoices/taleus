@@ -33,6 +33,15 @@ export type TrustReading = 'partners' | 'partners-of-partners' | 'well-known' | 
 const WELL_KNOWN_READINGS: ReadonlySet<TrustReading> = new Set<TrustReading>(['well-known', 'partners+well-known'])
 
 /**
+ * Whether a trust reading consults the well-known hub set — i.e. needs a `wellKnownFraction`. The sweep runner
+ * (`runner.ts`) reads this to decide which readings sweep the fraction ladder and which run once with no
+ * fraction, so the "which readings use well-known" fact lives in this one module, not duplicated at the runner.
+ */
+export function readingUsesWellKnown(reading: TrustReading): boolean {
+	return WELL_KNOWN_READINGS.has(reading)
+}
+
+/**
  * Direct-partner adjacency: for each entity, the **set** of far endpoints it holds a tally with. Building it
  * through a `Set` per entity dedupes parallel tallies (two tallies between the same pair ⇒ one partner) and a
  * self-loop (`stock === foil`) contributes no partner. Built once per network; the per-party trust accessors

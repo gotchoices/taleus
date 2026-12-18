@@ -29,6 +29,7 @@
 		"trade": "node dist/cli/trade.js",
 		"consensus": "node dist/cli/consensus.js",
 		"late-commit": "node dist/cli/late-commit.js",
+		"voter-set": "node dist/cli/voter-set.js",
 		"farm": "node dist/cli/farm.js",
 		"trace": "node dist/cli/trace.js",
 		"world": "node dist/cli/world.js",
