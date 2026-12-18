@@ -869,3 +869,301 @@ Run from `packages/tallynet/formal/`; every run is listed in [runs.md](runs.md).
   (`-config PayeeRefereeUntimed.cfg PayeeReferee.tla`; `-simulate -depth 80` for the sim leg).
 - `scratch-PayeeRefereeUntimed{ExpiredStep,ReceiptStep,FullUnwind,EarlyForfeit}.cfg` — the four witnesses
   (ReceiptStep overrides `Expire = 0`; FullUnwind and EarlyForfeit need `-simulate`).
+
+---
+
+# Ballot voting beside the other candidates (13.94): is the idea worth carrying further?
+
+**Synthesis only — no new modelling and no new runs.** This closing section gathers what the three sections
+above found and sets the round-based voting idea beside the settlement candidates already in
+[`summary.md`](summary.md), so a developer who has not run the model checker can weigh it. It **reports; it does
+not decide**. Every cell carries its search strength — *complete* / *bounded* / *simulation* / *argued* (the
+[summary legend](summary.md)); a bounded or simulated pass is never written as a proof. Three vocabulary terms
+are fixed on first use: a **ballot** is a numbered round of voting; a **quorum** (written `Q`) is `Q` votes for
+one value in one ballot; a **decision certificate** is `Q` matching **confirms** in one ballot — the
+self-proving block that settles the lift. Direction words are "toward the payer" / "toward the payee".
+
+## Where this leaves the idea
+
+Under ballots the **headline held at full strength**: with four voters and a quorum of three, one lying voter
+can no longer split the lift even when the honest voters are divided by the deadline race (`BallotLiar`,
+**complete**). This is the **first several-voter design in these findings that one lying voter cannot split** —
+where the one-vote strict-majority rule splits under the same race and the same liar (`CorrectedVoteEquiv`,
+[voting-rules](voting-rules.md), simulation). **Liveness held too**, within the liar budget and with ballots
+timely from some point on: a divided ballot always re-converges (`LiveBallotHonest`, `LiveBallotDark`,
+**complete** as `QuiescentDecided`), and a single lying voter can then only **delay** the finish, never force a
+wrong outcome.
+
+What **failed** was in every case a deliberate control or an over-budget case, not a finding against the idea:
+two lying voters of four split (`BallotTwoLiars`, witness), a thin quorum of two-of-three splits
+(`BallotThinQuorum`, witness), two silent voters stall everyone (`LiveBallotDarkQuorum`, witness). What is
+**only argued** must be read as argued: the *unbounded* leaderless delay (read off a repeating period-2
+schedule, since TLC cannot check an unbounded ballot sequence); the join between the two timekeeper
+half-models (no composed model exists); and **everything about value** in the two voter-only designs below,
+because no balance layer was ever built for them — only the timekeeper design's Half 2 modelled balances.
+
+Three distinct designs came out of the four tickets, and they must be stated separately because they trust
+different parties and fail in different ways:
+
+- **(a) Ballot voters** — a group of voters decides commit or void in numbered ballots. This is the design the
+  safety (13.91) and liveness (13.92) sections modelled directly.
+- **(b) Payee decides + a group of timekeepers** — the payee's commit settles the tallies by itself; the
+  group's **expired** certificate unwinds a commit that has no **received** certificate, at the payee's cost.
+  This is the reading the timekeeper section (13.93) modelled (Half 1 = the certificate as ballot voting; Half
+  2 = the balance consequences on `PayeeReferee.tla`).
+- **(c) Payee decides, certificate-gated** — the payee's commit is only *part* of what the group must see.
+  **Nothing settles without the group's received certificate, and nothing is released without its expired
+  certificate.** The timekeeper section named this reading and did **not** model it. It is **design (a) with the
+  payee's commit added to the evidence** (no commit → no evidence → no received certificate), so its voting
+  results simply *are* design (a)'s runs re-read with "evidence = the payee's commit" (`BallotLiar`,
+  `TimekeeperTwoLiars`, `LiveTimekeeperDarkPayee`, `LiveTimekeeperDark`, the proposer-variant delay results).
+  Design (c) earns its own row because it is the form in which a group's certificate would **replace the
+  per-tally deadlines** of the four current candidates in `summary.md` § "Where we stand".
+
+**Designs (b) and (c), set against each other plainly.** Design (c) has **no unwind** (an expired certificate
+means the lift simply never settled — the walk-away default, no reversal wave toward the payee) and **no payee
+who commits on time yet forfeits** (a received certificate *contains* the proof the commit was seen, and
+without one no value ever moved) — but **two lying voters of four can split the lift** (`TimekeeperTwoLiars`,
+witness). Design (b) **keeps the unwind and keeps the forfeit** (a payee that commits on time can still lose its
+payment when a quorum of timekeeper deadlines passed first — `scratch-PayeeRefereeUntimedEarlyForfeit`,
+witness), but with two lying timekeepers it is **no worse than one corrupt referee already was** — one unit from
+an honest relay toward the payee, closed by the § 13.48954 fix / A5's order-free licence. Design (c) trades the
+forfeit away for a lower split budget; design (b) keeps the single-decider split-immunity and pays for it with
+the forfeit and the unwind.
+
+## The three designs in the two `summary.md` formats
+
+Rows a developer can lift into `summary.md`. **Balances were modelled only in design (b)'s Half 2**
+(`PayeeRefereeUntimed`, bounded + simulation, marked `[run]`); every value claim for designs (a) and (c) is
+**reasoning** over the signature model and is marked so. "not modelled" means a quantity the earlier tickets
+did not measure, not a guess.
+
+### The candidate designs side by side (columns as `summary.md` § "The candidate designs side by side")
+
+| Design | Can an honest party end short? | Most a cheater gains | Evidence left behind | What can stay stuck | Must be trusted / online |
+|---|---|---|---|---|---|
+| **(a) Ballot voters** (a group decides commit/void in numbered ballots) | No **decision** split within the liar budget (`\|Byz\| < 2Q − N` = 1 of 4): two honest voters never lock opposite certificates (`BallotLiar`, **complete**). Over budget (2 of 4) a split exists (`BallotTwoLiars`, witness). Value shorting **not modelled** — no balance layer; a split is a disagreement, not a transfer (**reasoning**) | Within budget, only **delay** — one wasted ballot per well-timed reveal under the proposer variant (`LiveBallotLiarProposer`, bounded; the next ballot decides, `...3` **complete**), **unbounded** under leaderless (**argued** from a period-2 schedule). Over budget, a split. No value taken at this layer (**reasoning**) | A within-budget delay leaves **no provable fault** (`LiarNoFault` held; C9) — the liar's votes are all justified and never doubled. The certificate is self-proving (`ConfirmsImplyQuorum`, **complete**, even at 2 liars). Over budget every split stays provable — a same-slot double or a lock-break pair (`SplitAttributable`, **complete**) — **but only while each vote's citation is checked** (`BallotTwoLiarsChecked`/`Unchecked`, complete/witness) | With ballots timely from some point, a divided ballot always re-converges (`LiveBallotHonest`/`LiveBallotDark`, **complete**). Two silent voters of four stall everyone (`LiveBallotDarkQuorum`, **complete**, C6); one silent + one liar is safe but never finishes (`LiveBallotLiarDark`); with no timely ballot nothing is guaranteed to finish (`LiveBallotNeverTimely`). Credit held while pending (**reasoning**, H1) | Every participant must trust that **fewer than a third** of the voters lie (< 2 of 4); **finishing** needs `Q` = 3 live honest voters and timeliness from some point on. No single decider |
+| **(b) Payee decides + group of timekeepers** (payee's commit settles; the group's expired certificate unwinds a receipt-less commit at the payee's cost) | Only the **payee**, by design (`SettledNoHonestShortPR`/`FullUnwindEvenPR`, **bounded + simulation** `[run]`). **Remaining price:** a payee that commits on time still forfeits when a *quorum* of timekeeper deadlines passed before the quorum saw its commit — now reachable with **everyone honest** (`scratch-PayeeRefereeUntimedEarlyForfeit`, witness `[run]`). No honest **relay** short within budget | Within budget (one lying timekeeper), only **delay** (the 13.92 proposer result, carried over) — no bogus expired, no split, no frozen-wave theft. A bogus expired with no honest cause needs **3** liars; a split / frozen-wave theft needs **2** (`TimekeeperTwoLiars`, witness). Over budget the worst is one corrupt referee's worst — one unit from an honest relay toward the payee — now costing **two** colluding parties, closed by the § 13.48954 fix / A5's order-free licence (**bounded** `[run]`) | Receipt/expired are self-proving certificates (`Q` confirms; `ConfirmsImplyQuorum`). Over budget a split leaves ballot signatures (`SplitAttributable`, **complete**). A within-budget delay leaves none (C9) | A **silent payee's lift ends expired with no person involved** (`LiveTimekeeperDarkPayee`, **complete**, temporal) — unlike plain payee-decides, where a silent payee stalls everyone forever (`LivePayeeSilent`). One silent timekeeper stops nothing (`LiveTimekeeperDark`, **complete**); two stall (`LiveBallotDarkQuorum`); one silent + one liar is safe but never finishes (`LiveBallotLiarDark`) | The **payee** (sole committer) and the **group of timekeepers**, trusting fewer than a third lie; finishing needs `Q` live honest timekeepers. Who answers for a lying timekeeper is **open** (the nominator question; **argued** = single-referee geometry) |
+| **(c) Payee decides, certificate-gated** (nothing settles without the received certificate, nothing releases without the expired one) — **not modelled**; = design (a) + the payee's commit as evidence | No **decision** split within budget (**argued**, = `BallotLiar` re-read with evidence = the payee's commit); two lying voters of four split (`TimekeeperTwoLiars` + 13.91 over-budget controls). **No payee-forfeit** — a received certificate contains the proof the commit was seen, without one no value moved (**argued**). Value shorting **not modelled** | Within budget, **delay**; over budget, a split (**argued** from (a)). No value taken (**reasoning**) | As (a): over budget `SplitAttributable` (**complete**), within budget none (C9); certificate self-proving (**argued** under the new names) | As (a). A payee that never commits yields no evidence and no received certificate, so the lift ends on the expired/void side with no person (`LiveTimekeeperDarkPayee`). **No unwind at all** (**argued**). Every lift pays the voting round-trips before any value is final (**reasoning**) | The **payee** (holds a veto: no commit → no received certificate) and the **group**, trusting fewer than a third lie; finishing needs `Q` live honest voters **and** the payee's commit |
+
+### The shorter format (columns as `summary.md` § "Where we stand")
+
+| Design | When a commit arrives late | What stays locked | Needs a person | Known flaw |
+|---|---|---|---|---|
+| **(a) Ballot voters** | A late or withheld vote divides a *ballot*, not the lift; a later ballot re-decides (`DividedAtZero` probes; `LiveBallotHonest`, complete). Nobody short at this layer — **not modelled** (no balances) | Everyone's credit while the lift is pending; nothing is locked *wrong* within budget (**reasoning**) | No — "expired" is a signed ballot-0 fact ("ballot 0 ended without a quorum"), never a clock or an absence (C9/C11) | Two lying voters of four split (`BallotTwoLiars`); one liar can still **delay** — unbounded leaderless (**argued**), one wasted ballot proposer (`LiveBallotLiarProposer`) |
+| **(b) Payee + group of timekeepers** | A commit later than the quorum's deadline gives way to the expired certificate and the route unwinds at the **payee's** cost (`scratch-PayeeRefereeUntimedEarlyForfeit`, witness); no honest relay short within budget | Until the receipt/expired certificate forms; a divided ballot re-decides | No, within budget — the deadline is the *group's*, not any one clock; the nominator-for-a-lying-timekeeper question is **open** | The payee that commits on time yet forfeits (now honest-reachable); two lying timekeepers → the single-referee frozen-wave theft (closed by its fix) |
+| **(c) Payee decides, certificate-gated** | Nothing settles until the received certificate forms, so a late commit only delays settlement; **no unwind, no forfeit** (**argued**) | Everyone's credit until the certificate forms — on **every** lift, not only hung ones (**reasoning**) | No | Two lying voters of four split (`TimekeeperTwoLiars`); every lift pays the voting round-trips before any value is final |
+
+## The trade against the single-decider family
+
+The current leading candidates in `summary.md` are the **single-decider family**: the payee alone votes, and a
+cheating payee hurts only itself — **no participant has to trust any voter**. Ballot voters give that up. Every
+form above needs each participant to trust that **fewer than a third of the voters lie** — precisely the split
+budget `f < 2Q − N` (at `N = 4`, `Q = 3` that is `f < 2`, i.e. at most one liar; for a PBFT-shaped
+`N = 3f + 1`, `Q = 2f + 1` it is the familiar "fewer than a third").
+
+**What lift-model C7's test becomes under a 3-of-4 quorum.** C7 says a prudent participant refuses a voter set
+in which voters *it does not trust* could form a deciding majority without any voter it does trust. Under a
+quorum rule the sharper test is the **split budget**, not the deciding-majority count: two lying voters of four
+can split the lift (`BallotTwoLiars`), so **a prudent participant refuses any voter set in which the voters it
+does not trust number 2 or more.** The trust is per-participant — **different participants trust different
+voters** (C7's "voters *it* does not trust") — so a set one participant accepts another may refuse, and the
+route needs a set every participant can accept.
+
+**Whether such a voter set can usually be found for a real route is not measured.** That is the subject of the
+simulator study **`tallysim-voter-set-acceptance`**; `packages/tallysim/experiments/voter-set-acceptance/` does
+not exist (the study is still only the plan ticket `13.95-tallysim-voter-set-acceptance`), so the headline
+"how often a route admits a voter set every participant accepts" is **not measured** here.
+
+**What the idea buys in return — two separate gains, each with its run:**
+
+1. **Ending the stalemate of honest voters divided by the deadline.** This needs **no outside voter**: with the
+   lift's own three participants as the voters and unanimity required, voting again in later ballots ends the
+   honest deadline stalemate that stalls a one-vote unanimity rule forever (`LiveBallotThree`, **complete** —
+   a divided ballot 0 ends void but it *ends*; where the one-vote rule's `LiveStalemate` is a permanent lasso).
+2. **Surviving one lying or one silent voter.** This needs **at least four voters** and the trust above. One
+   liar is survived safely (`BallotLiar`, **complete**); one silent voter is survived (`LiveBallotDark`,
+   **complete** — 3 honest + 1 dark still resolves).
+
+**Which silences each form survives that a single decider does not.** The four-voter form survives **one silent
+voter** (`LiveBallotDark`), where a single decider does not — the payee's own silence stalls everyone
+(`LivePayeeSilent`). But the three-participant unanimity form is **worse** on silence, not better: it stalls on
+**any one** silent participant (`LiveBallotThreeDark`, witness — a 3-of-3 quorum can never form), where payee
+decides stalls only on the **payee**. So the two gains come apart: ending the honest stalemate needs no outside
+voter; surviving a silence or a liar needs four voters *and* the voter trust — and buying that trust is the
+whole cost the single-decider family avoids.
+
+## What it does not fix
+
+Each with the run or the argument behind it:
+
+- **More liars or silent voters than the budget.** Two lying voters of four split (`BallotTwoLiars`, witness;
+  `TimekeeperTwoLiars` under the timekeeper reading). Two silent voters of four stall everyone
+  (`LiveBallotDarkQuorum`, witness, C6). These are the controls; they bound the claim, they are not findings
+  against it.
+- **A participant cut off from the outcome.** Who *learns* the result is the delivery question (lift-model
+  R27–R32), **not re-modelled** here and unchanged by making the decider plural; the delivery runs
+  ([delivery](delivery.md)) carry over with "the referee" read as "any of the voters/timekeepers", which only
+  widens the set of pull sources (**argued**).
+- **Credit held while the lift is pending.** Reserved capacity is outside every model here (H1,
+  **reasoning**); design (c) makes this worse by paying the voting round-trips on **every** lift, not only hung
+  ones.
+- **A late payee forfeiting under the timekeeper form (design (b)).** A payee that commits on time still
+  forfeits when a quorum of timekeeper deadlines passed first — honest-reachable
+  (`scratch-PayeeRefereeUntimedEarlyForfeit`, witness). The group form of "the prudent payee waits for the
+  received certificate" (§ 13.4891's C12 discipline).
+- **Whether silence can be told from an outage (lift-model C9).** It cannot: a within-budget delay leaves no
+  provable fault (`LiarNoFault` held), and the leaderless liar's indefinite delay is unattributable — silence
+  and timing prove nothing, exactly as C9 says.
+
+## Evidence left by a split, and how it compares
+
+**Does an over-budget split always leave signatures that prove a fault *by being present*?** The safety section
+(13.91) checked two fault shapes — a **same-slot double** (one voter's two votes in one ballot/value slot) and a
+**lock-break pair** (a confirm of one value beside a later vote of the other that cites below the lock) — and
+three two-liar runs:
+
+- A split with **no same-slot double** anywhere (`BallotTwoLiarsNoDouble`): the split is still reached, and
+  `SplitAttributable` holds **complete** through the lock-break fault alone — a split need not leave a double,
+  but it leaves *a* fault.
+- The **same two liars unable to split while the citation is checked** (`BallotTwoLiarsChecked`, **complete**):
+  their fake-citing votes never count, the opposing quorum never reaches `Q`.
+- A split with **no provable fault at all once the citation is not checked** (`BallotTwoLiarsUnchecked`,
+  `SplitAttributable` violated, witness).
+
+Read together these three are the controlled experiment: **the citation is what makes a fault present at every
+over-budget split.** What a party must *carry* to show the fault is the certificate-size reasoning (13.91,
+**reasoning**): within budget the `Q` confirms are the whole proof (`ConfirmsImplyQuorum`), `O(Q)` signatures;
+to prove a fault after an over-budget split, both certificates' vote quorums plus, for every vote at a ballot
+`≥ 1`, the quorum it cites, down to ballot 0 — `O(Q·b)` signatures per side for a split at ballot `b`, growing
+**linearly in the number of divided ballots**.
+
+**Against the one-vote designs and lift-model A20.** In the one-vote designs every split was attributable
+through a double signature — the equivocator's `C` and `NC` held by the splitting nodes
+(`CorrectedVoteEquiv`, `ContainN5Equiv`; summary.md § "Split"). The ballot design keeps attributability but
+widens the fault menu (a double *or* a lock-break) and makes it conditional on the citation check. One A20
+caveat must travel with this: 13.91's A20 bullet reads "every over-budget split leaves a provable fault", and
+read alone it overstates the *consequence* — 13.92's correction showed the **lock-break pair can accuse an
+honest voter** (`scratch-LiveBallotProposerLockBreakBase`), so the fault names *a fault*, not necessarily *the
+cheater*, until the developer settles the exculpation clause. `SplitAttributable` itself is untouched (it
+claims only that *some* voter shows a fault at a split, and that held in every run).
+
+## The `summary.md` claim this bears on
+
+`summary.md` § "Where we stand" opens: *"Every design that lets several voters decide can be split by one lying
+voter."* The ballot runs **contradict that sentence as written**: `BallotLiar` (**complete**, one liar, Q = 3 of
+4) is a several-voter design that one lying voter cannot split, where the one-vote strict-majority rule under the
+same race splits (`CorrectedVoteEquiv`, simulation). The runs therefore **support adding a qualifier** — for
+example "Every *one-vote* design that lets several voters decide…", or "…with a strict-majority or single-vote
+rule…". The exact wording is the developer's; this section only reports that the unqualified sentence no longer
+matches the runs, and names the two runs that bear on it. (`summary.md` is developer-owned; flagged in the
+handoff, not edited.)
+
+## Vocabulary the rule-set language would need
+
+[`lift-rules.md`](../../docs/lift-rules.md) is the draft language every candidate is written in. Below, designs
+(a) and (b) are written in it **as far as it goes** (here, in this findings file, **not** in `lift-rules.md`),
+and design (c) as its difference from (a); then what the language lacks. Each expected item is checked against
+`lift-rules.md` § Vocabulary and § "Facts form a set" (nothing below may depend on arrival order) before being
+called missing.
+
+**Design (a), sketch** (exceeds the current language — see "what it lacks"):
+
+```yaml
+facts:
+  vote(b):    { ballot: int, value: [commit, void], cites: ballot }   # (new) ballot-indexed, self-citing
+  confirm(b): { ballot: int, value: [commit, void] }                  # (new) ballot-indexed
+deciders:
+  commit: exists b: count(confirm(b).commit, voter) >= Q   # Q confirms of one value in one ballot
+  void:   exists b: count(confirm(b).void,   voter) >= Q
+# a vote(b) counts only if the quorum its `cites` names exists (defined ballot-by-ballot from 0 up)
+```
+
+**Design (b)** = A5 (payee decides + timekeeper referee) with the single `receipt`/`expired` facts replaced by
+design (a)'s certificate — `yes` certificate = `receipt`, `no` certificate = `expired`, evidence = the payee's
+`vote.commit` — plus the reversal `reverse(e)` (already A3). So (b) needs **A5's vocabulary (present) and design
+(a)'s ballot/citation vocabulary (the gap below).**
+
+**Design (c)** = design (a) **plus the payee's commit as a gate on the received side**:
+`and(any(vote.commit, payee), <design-(a) received certificate>)`. The `any(vote.commit, payee)` gate is already
+in A4 (payee decides), so **(c) adds nothing to (a)'s vocabulary gap** beyond that gate, which is expressible.
+
+**The five expected items, confirmed or dropped:**
+
+1. **Facts indexed by a ballot number** — **partly present.** `slot(i)` / `link(i)` already index a *fixed*
+   signing order, and `abandon(e)` keys a fact by a tally; what is **new** is a fact keyed by an *unbounded,
+   growing* ballot counter. Order-free (a ballot number is data in the fact, not arrival order).
+2. **A decider that counts signers of the same ballot and value** — **mostly present.** `count(fact, role) >=
+   expr` exists and already counts distinct signers (`countx` excludes double signers); what is new is scoping
+   the count to one `(ballot, value)` — a grouped count, a mild extension of `count`.
+3. **A per-ballot proposer role taken from a fixed order** — **present.** `slot(i)` is exactly "the member at
+   position `i` of a signing order the rule set fixes", and § Time and parameter expressions gives the integer
+   arithmetic, so `slot(ballot mod size(voter))` expresses the rotation. Confirm — not new.
+4. **A licence condition that reads the signer's own earlier facts (the lock)** — **present.** `holds(self,
+   fact)` is in § Conditions (`self` = the signing member; `holds(member, fact)` = what a member holds, never
+   "exists somewhere"), and A3/A6 already use `holds(self, …)` in `requires`. The lock — a later vote must
+   match the signer's own earlier confirm — is `holds(self, confirm(b, x))`. Confirm — not new.
+5. **A fact that cites an earlier ballot and counts only if the quorum it cites exists, with a decider that
+   counts only such facts (a definition that refers to itself one ballot down)** — **missing, and
+   load-bearing.** `extends:` chains a fact to a *single* predecessor by hash, but the ballot citation is
+   "count this vote only if the *quorum* it names (Q votes for one value) exists" — a decider defined
+   **ballot-by-ballot from 0 upward**, each ballot's count referring to the count one ballot down (a stratified
+   recursion). The current `deciders` and § Conditions are **flat** (`count`, `all`, `any`, `present`, `holds`,
+   `decided`, `state`); there is no recursive or stratified count. It is order-free (counting is by existence,
+   defined 0-upward, so it respects § Facts form a set), but it is genuinely new — and the 13.91 runs show it is
+   what keeps a fault present at an over-budget split (`BallotTwoLiarsUnchecked` loses the proof without it).
+
+So of the five, three are present (items 2–4, with item 2 a mild extension), one is partly present (item 1 —
+the index shape exists, the unbounded ballot counter is new), and one is missing (item 5 — a stratified,
+self-citing count). The missing one is the whole mechanism the design rests on.
+
+## What it would cost to build (reasoning — no code changes in this ticket)
+
+From [`design.md`](../../docs/design.md) § Canonical encoding and § "Lift proposal and
+settlement", the present implementation assumes:
+
+- **each voter signs once per face** over one **record digest** a tally's database check (`CHECK`) can recompute
+  (the framed digest + salted set commitments);
+- the record **merges by union**;
+- **settlement is a count of one face** — a strict majority of `C` over the digest.
+
+The idea changes all three (**reasoning**):
+
+- a voter signs **many** facts, not once per face — a **vote and a confirm per ballot** — each vote carrying a
+  ballot index and a citation; the recomputable digest would have to cover a *growing, ballot-indexed,
+  self-citing* fact set, a different shape from today's flat field list a `CHECK` rebuilds;
+- settlement becomes **`Q` confirms of one value in one ballot** (a decision certificate), not a single count of
+  one face.
+
+**Message cost, normal case vs today.** Today: one face (`C`) per voter, `~N` signed messages to settle. Ballot
+fast path (ballot 0 undivided): a vote **and** a confirm per voter — `~2` signed facts per voter, roughly
+**twice** today's, plus the extra round-trip to gather the confirms. **A divided ballot 0** adds a whole ballot
+(another vote + confirm per voter per extra ballot), so the cost grows by **one round per division** — and a
+lying voter can force one extra round per ballot (the delay above), bounded under the proposer variant,
+unbounded in principle under leaderless.
+
+**Size of the block a tally must store and check.** Within the liar budget, the `Q` confirms **alone**
+(self-proving — `ConfirmsImplyQuorum`): `O(Q)`. If a fault must stay provable (over budget), the confirms
+**plus the chain of cited quorums behind them**: `O(Q · b)` signatures for a split at ballot `b` (the
+certificate-size reasoning above). All of this is reasoning, not a run.
+
+## Open questions for the developer
+
+Each one line, with a recommended default where one is defensible:
+
+- **Leaderless or proposer variant?** *Default: proposer* — it bounds a lying voter's delay to one wasted
+  ballot (`LiveBallotLiarProposer`) where leaderless is unbounded (argued), **but** only after the
+  fault-predicate exculpation clause is settled (13.92's correction: a bare lock-break pair can accuse an honest
+  voter in the proposer variant).
+- **Which of designs (a), (b), (c), if any, joins the candidates in `summary.md`?** *Default: none yet* — the
+  whole family needs voter trust the single-decider candidates do not, and whether a trustworthy voter set
+  exists for a real route is unmeasured until `tallysim-voter-set-acceptance` (13.95) runs; if one is adopted
+  after that, **(c)** is the cleanest competitor to the four current candidates (it replaces their per-tally
+  deadlines, with no unwind and no forfeit), at the price of voting round-trips on every lift.
+- **Are the `Settlement.tla` embedding and a balance layer for designs (a) and (c) worth a further study?**
+  *Default: defer* — every value claim for (a)/(c) is currently reasoning; a balance layer is worth building
+  only once the developer puts (a) or (c) forward as a serious candidate.
+- **Who answers for a lying timekeeper in a group?** *Default: the single-referee geometry* — bill whoever
+  nominated the member (under candidate 2 the payee *is* the nominator, § 13.61); within budget there is no cost
+  to assign, over budget it is the frozen-wave theft the existing fix already covers. A composed model would be
+  the check; **open**.
