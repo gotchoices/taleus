@@ -108,12 +108,36 @@ Further evidence either side named:
   out FOR's strongest availability figures (`3-of-4` 49 % split and `all-participants` 77.1 % split, both
   partners-of-partners). Two readings remain: partners-only, where fixed-size sets fail on typical routes and
   `all-participants` reaches 12.8 % split, or a well-known/notary tier. Gate 2 is to be measured under those
-  readings only. The one partners-only figure still unknown is the profiled population (realistic limits,
-  short routes) under the **split** test: the README gives only its C7 figure (99 %).
+  readings only. The profiled population (realistic limits, short routes) was the last partners-only hope, since
+  the README gives only its C7 figure (99 %). Recomputed from `out/profiled.jsonl` (partners trust,
+  routed-weighted, 289 routed payments), **split** acceptance is: `3-of-4` **4.5 %**, `5-of-7` 0.3 %,
+  `all-participants` 21.8 %, single referee 21.8 %. **Partners-only trust does not support ballot voting under
+  the split test, even on the profiled population.** What remains is a deliberate notary tier (hub voters),
+  which is a developer decision.
 - Whether hub voters are acceptable as a deliberate, accountable notary tier. If they are, the honest comparison
   narrows to ballot-of-hubs against single-hub referee, which is mainly a cost argument.
 
-## 6. What 13.96 can and cannot change
+## 6. 13.96 result (added after the debate)
+
+From [ballot-voting.md § Exculpation clause (13.96)](ballot-voting.md):
+
+- **Honest-safety holds.** With a quorum-backed exculpating confirm in `(lock ballot, vote ballot]`, no honest
+  voter is ever faulted. `BallotLiarProposerOne` is complete. The 13.92 witness is now an exculpated raw pair,
+  not a fault.
+- **Over-budget attribution is lost.** Two liars that avoid same-slot doubles can split the lift and leave no
+  convictable fault (`scratch-BallotNoDoubleLaunder`, witness). The laundering liar's signatures are
+  **byte-identical** to the honest re-lock, so *no* signature-level predicate can clear one without clearing
+  the other. Attribution over budget survives only when liars double-sign (`BallotTwoLiars`, complete).
+- **What it means:** the debate's "clause holds" branch only half-happened. The proposer variant gets bounded
+  delay and no false accusation, but A20's "a split names the cheater" holds only within budget, where no split
+  happens. `summary.md` says "every split is attributable" without that qualifier (lines ~287, 527; flagged by
+  the 13.96 review, developer-owned).
+- **Open, by reasoning only:** the leaderless variant never produces the honest raw pair (structural), so it
+  might keep the *unamended* predicate and with it over-budget attribution, at the price of unbounded delay. No
+  run checks this. The `BallotTwoLiarsNoDouble` launder would need re-checking under the raw predicate in a
+  leaderless config.
+
+## 7. What 13.96 could and could not change (as argued before the result)
 
 - **The clause holds** (`HonestNeverFaulted` passes and no laundering trace is found). The proposer variant gets
   bounded delay (one wasted ballot, complete against named menus) *and* fault evidence that names the cheater.
