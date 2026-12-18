@@ -776,3 +776,35 @@ Fresh starts (the 2026-12-11 checkpoints predate later `Local.tla` edits). Each 
 | `LocalMix4Ladder` (long run) | Same holding set as the 13.681 row | holds as far as searched | bounded (6 h BFS: clean through depth 15, 1.58 G gen / 238.3 M distinct, queue 148.4 M — checkpoint at `/var/tmp/tlc/oob-ladder4/`) |  |
 
 The queues still grow (none has peaked), so a complete search of any of these is out of reach on this box at these sizes.
+
+## [ballot-voting](ballot-voting.md) — voting in numbered ballots, safety (13.91)
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `BallotHonest` | 4 honest, Q = 3, MaxBallot = 2, leaderless: the full safety set under the deadline race alone | holds as far as searched | bounded (2 h BFS + recovery: clean through depth 33, 854.5 M gen / 128.0 M distinct at the cap, continued to 145.7 M distinct, queue still growing — checkpoint `states/26-12-17-16-40-44`) + simulation (depths 60/100, 15.3 M states, 0 violations) |  |
+| `scratch-BallotHonestFastCert` | A ballot-0 certificate really forms (the fast path) | fails — expected | witness found (simulation, 4.2 k states) |  |
+| `scratch-BallotHonestDivideYes` | Honest voters really divide at ballot 0 and a later ballot decides YES | fails — expected | witness found (simulation, 1.6 k states) |  |
+| `scratch-BallotHonestDivideNo` | Same division, a later ballot decides NO | fails — expected | witness found (simulation, 405 states) |  |
+| `scratch-BallotHonestDecidedUnseen` | A certificate coexists with an honest later vote the other way (C8/C9 decided-but-unseen) | fails — expected | witness found (simulation, 93 k states) |  |
+| `scratch-BallotHonestMaxUndecided` | The model really reaches MaxBallot undecided (model bound, not protocol stalemate) | fails — expected | witness found (simulation, 164 states) |  |
+| `scratch-BallotHonestYesThenNo` | Voted-yes-never-confirmed stays unlocked and votes no later | fails — expected | witness found (simulation, 211 states) |  |
+| `BallotLiar` | **Headline:** 3 honest + 1 liar, Q = 3, MaxBallot = 2, flooded vote+confirm menu: no split | holds | complete (35.6 M gen / 6.28 M distinct / depth 32, 23 min) |  |
+| `scratch-BallotLiarBothSides` | Real quorums count the liar on both sides | fails — expected | witness found (simulation, 18.4 k states) |  |
+| `scratch-BallotLiarUncounted` | A liar vote citing a missing quorum is left out (violated in the flooded init, by design) | fails — expected | witness found (initial state) |  |
+| `scratch-BallotLiarLateCount` | That vote starts to count the moment its cited quorum appears | fails — expected | witness found (simulation, 25 states) |  |
+| `BallotLiarProposer` | Proposer variant, liar proposes ballot 1, flooded full menu incl. lying proposals | holds as far as searched | bounded (checkpointed BFS + recovery: clean through depth 23, 47.0 M distinct, queue still growing — checkpoint `states/26-12-17-16-40-47`) + simulation (depths 60/80/120, 3.15 M states, 0 violations) |  |
+| `scratch-BallotProposerFollow` | An honest voter really follows a justified proposal | fails — expected | witness found (simulation, 9 states) |  |
+| `scratch-BallotProposerLockReject` | An honest voter really rejects a justified proposal over its lock | fails — expected | witness found (simulation, 182 states) |  |
+| `BallotDarkLiar` | 2 honest + 1 dark + 1 liar, Q = 3: safety with a silent voter | holds | complete (40.6 k gen / 11.8 k distinct / depth 22) |  |
+| `BallotOneShot` | MaxBallot = 0 control: the hardened one-vote rule | holds | complete (17.1 k / 2.6 k / depth 18) |  |
+| `scratch-BallotOneShotStalemate` | The voting-rules bound-3 honest stalemate state, in ballot terms | fails — expected | witness found (BFS, 10-step trace) |  |
+| `BallotThinQuorum` | Q = 2 of 3, 1 liar: quorums overlap in the liar only | fails — expected (Agreement, 8-step trace) | witness found (BFS, <1 s) |  |
+| `BallotTwoLiars` | Over budget (2 liars, Q = 3 of 4): the SURVIVING set — SplitAttributable + regressions | holds | complete (26.5 k / 6.8 k / depth 16) |  |
+| `scratch-BallotTwoLiarsSplit` | Agreement really fails over budget | fails — expected (8-step trace) | witness found (BFS, <1 s) |  |
+| `scratch-BallotTwoLiarsConfirms` | ConfirmsImplyQuorum over budget — ticket hypothesis said FAIL; it HOLDS (needs Byz < Q, not the split budget) | holds — hypothesis contradicted | complete (52.7 k / 13.4 k / depth 16) |  |
+| `BallotTwoLiarsNoDouble` | Liar menu without same-slot doubles: every split attributable through fault (b) only | holds | complete (5.7 k / 1.7 k / depth 15) |  |
+| `scratch-BallotTwoLiarsNoDoubleSplit` | The split with NO double signature anywhere | fails — expected (9-step trace) | witness found (BFS, <1 s) |  |
+| `scratch-BallotNoDoubleLockBreak` | A full split reached while no same-slot double exists (fault (b) the only proof) | fails — expected | witness found (BFS, <1 s) |  |
+| `BallotTwoLiarsUnchecked` | Fault-free menu, citation UNCHECKED: the split leaves no provable fault | fails — expected (SplitAttributable, 10-step trace) | witness found (BFS, <1 s) |  |
+| `scratch-BallotUncheckedSplit` | Agreement on the same carrier | fails — expected (9-step trace) | witness found (BFS, <1 s) |  |
+| `BallotTwoLiarsChecked` | Same menu, citation CHECKED: the liars cannot split | holds | complete (2.5 k / 822 / depth 14) |  |
