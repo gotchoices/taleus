@@ -16,9 +16,9 @@ import { chain, expectDispositions, expectPhasesMonotone, expectSeamsHold, signe
 // Three parties, not four (question 49): a healthy lift's status read-out is milliseconds at any size, but a
 // stuck one — here, from the first abandon until the majority ends the lift — pays the whole bounded
 // can-finish search on every read: ≈ 0.2 s per read at three parties, ≈ 0.8–1.4 s at four. At four the
-// human-step test measured ≈ 20 s of its 30 s timeout (the seal path ≈ 4 s), too close to keep. `abandonNeed: 2` is the smaller of the two
-// legal values for three (`2 × abandonNeed > 3`, `abandonNeed <= 3`); B partners two tallies, so
-// `abandon(e)` is offered twice there.
+// human-step test measured ≈ 20 s of its 30 s timeout (the seal path ≈ 4 s), too close to keep.
+// `abandonNeed: 2` is the smaller of the two legal values for three (`2 × abandonNeed > 3`,
+// `abandonNeed <= 3`); B partners two tallies, so `abandon(e)` is offered twice there.
 
 const PAYMENT = '5'
 const ABANDON_NEED = { abandonNeed: 2 }

@@ -89,7 +89,7 @@ The five phases are exactly `LiftPhase` (§ 6):
 | `promised` | every participant has promised; no vote face seen, no outcome |
 | `deciding` | outcome still `null`, but a `vote.commit`/`vote.void` fact is present |
 | `decided` | `liftOutcome(ctx) !== null`, but the rule set's declared `ship` signal does not hold yet |
-| `settled` | outcome decided AND the ship signal holds — or the rule set declares no `ship`, in which case deciding **is** settling — or every tally reads from an `agreed` rank rule: the lift has ended, outcome possibly `null` |
+| `settled` | outcome decided AND the ship signal holds — or the rule set declares no `ship`, in which case deciding **is** settling — or every tally reads from an `agreed` rank rule: the lift has ended, whatever `outcome` reads (`null`, or a `commit` nothing carried out — whether value moved is `ship` and the tallies' reading) |
 
 A phase is a pure function of the facts a node holds at the moment it asks — no event log stands behind
 it — so a node may pass through a phase without ever reading it (one delivery can carry several steps),
@@ -131,10 +131,13 @@ Under the three shortlisted (driver-backed) rule sets the same spine specializes
   `needs-attention`, then `cleared` and `settled` together; a member whose own seal is the last one in
   (on the reference host, the originator) may read no status inside the window and see only `settled`.
   A voided lift has no seal to complete, so there `convene` stays offered until a majority abandons. A
-  lift a majority abandons has no outcome: every tally releases `cleared` and reads an agreed `none`, so
-  no person is offered a step any more and the lift has ended — it reads `settled` with `outcome: null`,
-  `ship: 'failed'`, `canFinish: true` and attention quiet (the `settled` event closes its inbox item). Its
-  recovery loop still polls on to the give-up.
+  lift a majority abandons moves nothing: every tally releases `cleared` and reads an agreed `none`, so
+  no person is offered a step any more and the lift has ended — it reads `settled` with `ship: 'failed'`,
+  `canFinish: true` and attention quiet (the `settled` event closes its inbox item). The abandon does not
+  erase the deciders' reading, so `outcome` is `null` only if the payee never voted; a payee that voted
+  commit before the seal stalled leaves `outcome: 'commit'` on a lift that moved nothing. An app reads
+  whether value moved from `ship` and the tallies' dispositions, never from `outcome`. Its recovery loop
+  still polls on to the give-up.
 
   > NOTE: a voided lift nobody abandons reads `decided` for good with `convene` still offered — whether
   > a void should end the ladder lift by itself is open, tracked by `tallynet-ladder-void-terminal`.

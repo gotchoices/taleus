@@ -1362,9 +1362,9 @@ export class SettlementNode<TTerms, TPayload> {
 	/**
 	 * Terminal for recovery: outcome decided AND every one of our tallies locked (no context = nothing to do).
 	 * NOTE: a lift fully released on agreed rank rungs with the outcome still null (the escalation
-	 * ladder's majority void) never satisfies this, so its recovery loop polls to the give-up ceiling
-	 * before going quiet — bounded and harmless now; if that idle polling ever matters, also treat
-	 * "every own tally locked" as settled.
+	 * ladder's majority abandon) never satisfies this, so its recovery loop polls to the give-up ceiling
+	 * before going quiet — bounded and harmless now; if that idle polling ever matters, also treat an
+	 * ended lift (`everyTallyAgreed`, the status read-out's `settled`) with every own tally locked as settled.
 	 */
 	private async settled(transactionCode: string, selfKey: string): Promise<boolean> {
 		const ctx = await this.liftContext(transactionCode)

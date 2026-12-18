@@ -105,12 +105,15 @@ describe('phase', () => {
 		expect(liftStatus(c, 'E').phase).toBe('settled')
 	})
 
-	it('settled: every tally reads an agreed value — the lift has ended, no outcome, ship failed, nobody stalled (ladder majority abandon)', () => {
-		const abandoned = ['A', 'B'].map((m) => fact('abandon', m, { key: 'high' }))
-		const c = ctx(escalationLadderRuleSet, [...promises, fact('convene', 'A', { key: 'high' }), ...abandoned], { abandonNeed: 2 })
-		for (const m of ['E', 'B', 'A']) {
-			expect(liftStatus(c, m)).toMatchObject({ phase: 'settled', outcome: null, ship: 'failed', canFinish: true })
-			expect(attentionState(c, m)).toMatchObject({ needsAttention: false, reasons: [], settled: true })
+	it('settled: every tally reads an agreed value — the lift has ended, ship failed, nobody stalled (ladder majority abandon)', () => {
+		const abandoned = [fact('convene', 'A', { key: 'high' }), ...['A', 'B'].map((m) => fact('abandon', m, { key: 'high' }))]
+		// The payee's earlier commit vote survives as `outcome`, though nothing moved: `ship` says so.
+		for (const [votes, outcome] of [[[], null], [[fact('vote.commit', 'E')], 'commit']] as const) {
+			const c = ctx(escalationLadderRuleSet, [...promises, ...votes, ...abandoned], { abandonNeed: 2 })
+			for (const m of ['E', 'B', 'A']) {
+				expect(liftStatus(c, m)).toMatchObject({ phase: 'settled', outcome, ship: 'failed', canFinish: true })
+				expect(attentionState(c, m)).toMatchObject({ needsAttention: false, reasons: [], settled: true })
+			}
 		}
 	})
 })

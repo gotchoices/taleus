@@ -59,7 +59,7 @@ export type LiftPhase =
 	| 'deciding' //  outcome still null but a vote-face fact (vote.commit / vote.void) is present
 	| 'decided' //   liftOutcome(ctx) !== null, but the payee's ship signal does not hold yet
 	| 'settled' //   outcome decided AND the ship signal holds (or the rule set declares none) — or
-	//               every tally reads an agreed value: the lift has ended, outcome possibly `null`
+	//               every tally reads an agreed value: the lift has ended, whatever the outcome reads
 
 /** The payee's "safe to act on the outside world" state, for the member asked. */
 export type ShipState =
@@ -198,8 +198,8 @@ function validlyPromisedBy(ctx: LiftContext, m: string): boolean {
 
 /** Derive the one-word {@link LiftPhase} headline — see the union's per-value comments. */
 function liftPhase(ctx: LiftContext): LiftPhase {
-	// An ended lift reuses `settled` so an inbox closes on the `settled` event; `outcome === null`
-	// tells "ended without an outcome" apart.
+	// An ended lift reuses `settled` so an inbox closes on the `settled` event. Its `outcome` may still
+	// read `commit` (the ladder payee voted, then a majority abandoned): what moved is `ship`'s answer.
 	if (everyTallyAgreed(ctx)) {
 		return 'settled'
 	}
