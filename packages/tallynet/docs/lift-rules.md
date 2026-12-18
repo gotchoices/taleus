@@ -123,7 +123,7 @@ needs several people is one fact per signer, counted: "both partners agreed" is 
 
 | Fact | Phase | Notes |
 |---|---|---|
-| `promise`, `refuse` | lift | a participant joins or declines; a promise also names the signer's high key (§ Licences) |
+| `promise`, `refuse` | lift | a participant joins or declines |
 | `vote.commit`, `vote.void` | lift | a voter's decision |
 | `seal` | lift | "I hold the full commit proof"; all participants' seals together are the lift's ship signal |
 | `convene` | lift | a participant asks the others to settle a stuck lift by hand (the roll call) |
@@ -133,6 +133,7 @@ needs several people is one fact per signer, counted: "both partners agreed" is 
 | `reverse(e)` | tally | a committed tally's value is undone (recovery) |
 | `reassert(e)` | tally | a released/reversed tally moves value again |
 | `confirm` | lift | the payer confirms its own give is good |
+| `vouch` | lift | reserved: a tally partner confirms its neighbour's `high` fact (§ Licences); never named by a rule set |
 | `receipt`, `expired` | lift | a timekeeper's dated statements |
 | `release-request` | lift | the payer asks the route to release (signed once; `release(e)` licences may require it) |
 | `timeout(e)` | tally | the giver times out a pending tally |
@@ -154,7 +155,7 @@ fact:
 Used in `deciders`, `licences` and `rank`. Deliberately small and decidable. Every condition is about facts
 **present** in a set; there is no negation over others' facts.
 
-- `all(fact, role)`, `any(fact, role)`, `count(fact, role) >= expr`, `countx(…)` (excluding double signers)
+- `all(fact, role)`, `any(fact, role)`, `count(fact, role) >= expr` (a double signer counts on both sides)
 - `present(fact)`, `holds(member, fact)` — what a member has in hand (never "exists somewhere")
 - `double(role)` — a member of the role holds both facts of a conflicting pair (proof of equivocation);
   `double(role, phase)` narrows it to the two faces of one phase
@@ -180,9 +181,16 @@ A licence says who may sign a fact, with which key, and when:
 | `requires?` | checked by every validator (the writer's engine, every reader's engine, any observer): signed facts present in the set |
 | `expects?` | checked only by the signer before it signs, on its own knowledge: its clock (`after(t)`, `before(t)`), the absence of something, its own risk. Validators never evaluate these; with no master clock they couldn't |
 
-- **Checking a high key.** A validator can only check a signature against a key it has, so when any licence in
-  the rule set says `key: high`, every participant's `promise` names its high public key, and a `high` fact is
-  valid only under the key its signer's promise named. A promise without one is malformed for that rule set.
+- **Checking a high key.** A validator can only check a signature against a key it has, and only a member's
+  tally partner holds the person keys registered on their tally. So a `high` fact is checked by the signer's
+  tally partner on the route, which relays a signed `vouch` naming the member, the fact and the tally; every
+  other node counts the fact iff such a `vouch` is present. A member may hold several registered keys. A false
+  `vouch` is attributable to the partner that signed it, and a partner can only vouch for facts of its own
+  neighbour. As an accepted property, a partner's `vouch` alone makes its neighbour's person step count — a
+  colluding partner can complete its neighbour's `abandon(e)` without any stolen key (the neighbour's only
+  signal is the `confirmation-unbacked` trace on its own node), and a partner can block every person step of a
+  member whose only route tally is with it, by never vouching. Both stay confined to the partner's own
+  neighbour (`design.md` principle 5).
 - **`key` and `human` are separate.** A step can be a person's choice under the routine key (a two-party
   agreement on a small tally), and a high key can guard a step software takes on the person's prior instruction.
 
@@ -515,19 +523,20 @@ other gaps at the end.
 
 ```yaml
 deciders:
-  commit: and(all(promise, participant), countx(vote.commit, voter) >= commitNeed)
-  void:   countx(vote.void, voter) >= voidNeed
+  commit: and(all(promise, participant), count(vote.commit, voter) >= commitNeed)
+  void:   count(vote.void, voter) >= voidNeed
 params:
-  commitNeed: { type: int, scope: lift, from: originator }
-  voidNeed:   { type: int, scope: lift, from: originator }
+  commitNeed:   { type: int, scope: lift, from: originator }
+  voidNeed:     { type: int, scope: lift, from: originator }
+  equivocators: { type: int, default: 0 }
 constraints:
-  - commitNeed + voidNeed > |voter|          # no single view holds both outcomes
-  - commitNeed + voidNeed <= |voter| + 1     # a full honest turnout always decides
+  - equivocators >= 0
+  - commitNeed + voidNeed > |voter| + equivocators       # no view holds both outcomes
+  - commitNeed + voidNeed <= |voter| + equivocators + 1  # a full honest turnout always decides
 ```
 
-- `countx`: count distinct signers, **excluding** any who signed both faces (TallyNet's `'neither'` rule).
-- Tolerance to `f` lying voters is `commitNeed + voidNeed − |voter| > f`. It's a property a review reports, not a
-  constraint, since `f` is not a parameter anyone sets.
+- A two-way voter counts on both sides, so counts only grow; the constraint keeps both outcomes from deciding
+  unless more than `equivocators` voters signed both ways (rule-language rule 21).
 - The order-free form: the outcome is whatever the facts held decide, with no "first to settle stands". Two nodes
   holding different facts can disagree for a while (a liar's split); once they hold the same facts they agree.
   The harm the model found comes from acting before the value is final.
@@ -756,7 +765,7 @@ rank:
      two-signed `reverse` or `stall`, a joint `override`, the ladder's halves);
    - counting: `size(role)` for a fixed strict majority; `decided(outcome)` for the full commit proof
      (§ Conditions);
-   - licences: key classes, high keys named in `promise`, the human-action marker (§ Licences);
+   - licences: key classes, partner-vouched `high` facts, the human-action marker (§ Licences);
    - ranking: declared conflicting pairs, the shared `agreed` tag and the alarm (§ Conflicts and alarms);
    - the `ship` condition (§ The rule set document) and the healing lift's `heals` reference (§ Lift
      references; its effect was not modelled).

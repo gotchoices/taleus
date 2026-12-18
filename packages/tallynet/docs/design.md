@@ -160,7 +160,7 @@ The voter-majority settlement above is the legacy model: `taleus-core` still set
 One driver exists per shortlisted rule set (`catalog/README.md`):
 
 - **A — payee decides** (`drivers/payee-decides.ts`). The payee's signature decides; a giver signs `reverse(e)` when the payee double-signs. Nothing cancels autonomously: a silent payee stalls the lift.
-- **B — seal and escalation ladder** (`drivers/escalation-ladder.ts`). Payee-decides plus a seal; a stalled lift escalates through human rungs (`convene`, `abandon`, `abandon(e)`) that need the member's high-security key, never the node's routine key.
+- **B — seal and escalation ladder** (`drivers/escalation-ladder.ts`). Payee-decides plus a seal; a stalled lift escalates through human rungs (`convene`, `abandon`, `abandon(e)`) that need the member's high-security key, never the node's routine key, and count once the member's tally partner vouches for them.
 - **C — repairable release** (`drivers/repairable-release.ts`). Stepped timers release a quiet hop; a late commit's `reassert` outranks the `release`, so the release is repairable rather than final.
 
 Every deadline in a rule set is a parameter expression. One seam evaluates them, `evalNumeric` (`src/ruleset/evaluator.ts`): the node's `after`/`before` fold uses it, and so does each driver's timer, so a deadline means the same instant everywhere. An undecided lift releases only readings selected by a positive rank rule; the catch-all over an undecided lift is provisional and never locks.

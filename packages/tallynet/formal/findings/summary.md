@@ -349,6 +349,13 @@ signatures?) — is the lens for **Four questions per failure** below.
   - *When do honest voters stalemate?* Exactly when `CommitNeed + VoidNeed ≥ V + 2` — the hardening past the
     sweet spot that buys `f ≥ 1` tolerance. Witnessed reachable (`CorrectedAsymmetric` `ProbeStalemate`,
     simulation) and as a permanent lasso (`LiveStalemate`, complete).
+  - *How the code expresses it.* The shipped corrected-majority rule set (A1) counts a two-way voter on both
+    sides (a plain, monotone `count`) and declares its tolerance `equivocators`, with
+    `CommitNeed + VoidNeed > V + equivocators`. The TLC confirmations above ran under `"neither"` counting (a
+    two-way voter dropped from both tallies); the closed-form bounds do not depend on the counting mode
+    (backlog `debt-tallynet-formal-corrected-plain-count` re-confirms them). Commit-wins' code fixture also
+    differs from the formal `CommitCountCW`/`VoidCountCW` pair: it counts an equivocator's void face, and its
+    counted commit grades `final` rather than `final-unless-double`.
 
   The three bounds, in words: a rule is **exclusive** iff `CommitNeed + VoidNeed > V`; it tolerates `f`
   equivocating voters without a split iff `CommitNeed + VoidNeed − V > f`; a full honest turnout always decides
