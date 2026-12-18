@@ -558,9 +558,9 @@ it; clock terms read false). The payee's three states (the lift view's Alternati
 `packages/taleus-app/design/stories/mobile/32-a-lift-needs-me.md`) compose from these outputs: **safe to
 ship** = outcome decided `commit` and the ship test holds; **not yet** = outcome undecided or the ship test
 not yet met; **failed, do not ship** = outcome decided `void` (the tally value moves nothing). A rule set
-that declares no `ship` makes the test `null`; the consumer's fallback is then the committed value's
-finality — and under any double-repair design that grade tops out at `final-unless-double`, a presentation
-choice left to the consumer.
+that declares no `ship` makes the test `null`; the lift status's fallback then reads the payee's incoming
+tally — safe once its `moves` is `final`, or `final-unless-double` with every undo path needing a new double
+signature by the payee itself (`tallyFinalityDetail`'s `undoNeeds`; `integration.md` § 6, the `ship` row).
 
 ### State derivation
 

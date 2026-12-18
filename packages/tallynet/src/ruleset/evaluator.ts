@@ -1462,8 +1462,9 @@ function doubleSignerInfo(ctx: LiftContext): DoubleSignerInfo {
  * Every member some `double(...)` form would convict over the fact set — `evalDouble`'s three branches
  * over the key-class-filtered view `double(role)` reads through `rootEnv`: the shared scan (declared
  * `conflicts` pairs + the implicit vote pair), the timekeeping pair, and a double at one slot of any
- * slotted kind. Finality attributes an undo to whoever this set newly names, so it must never
- * undercount: a double only one branch sees would otherwise go unattributed.
+ * slotted kind. Finality attributes an undo to whoever this set newly names, so it must convict exactly
+ * whom `evalDouble` would: an overcount pins an undo on an honest member (the payee's no-`ship` fallback
+ * then reads `safe` early); an undercount only reads `not-yet`.
  */
 export function provenDoubleSigners(ctx: LiftContext): ReadonlySet<string> {
 	const facts = ctx.facts.filter((f) => keyClassLicensed(ctx.ruleSet, f))
