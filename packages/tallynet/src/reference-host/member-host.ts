@@ -220,7 +220,8 @@ function lockedSelfIn(vault: LiftKeyVault, locks: LiftLocks, nodeId: string): (l
  */
 // NOTE: on the virtual clock nothing lands while `standDown` awaits. On a real transport a delivery landing
 // between `standDown` and `release` reaches the stood-down node and is dropped; such a host parks from the
-// stand-down on, or has `to` pull the lift (`pullFacts`) once it has resumed it.
+// stand-down on, or has `to` pull the lift (`pullFacts`) once it has resumed it. Likewise if `to`'s
+// `resume` throws (the memory store never does), the parked deliveries are already out of the lock.
 export async function moveLift(locks: LiftLocks, transactionCode: string, from: MemberHost, to: MemberHost): Promise<ParkedDelivery[]> {
 	const seats = locks.heldBy(from.nodeId).filter((seat) => seat.transactionCode === transactionCode)
 	if (seats.length === 0) throw new Error(`${from.nodeId} holds no seat in lift ${transactionCode}`)

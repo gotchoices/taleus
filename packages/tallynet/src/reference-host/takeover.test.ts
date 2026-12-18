@@ -32,9 +32,10 @@ function describe(event: TraceEvent): string {
 	return `${event.type} ${event.time}`
 }
 
-async function memberKey(member: ReferenceMember, liftRef: LiftRef): Promise<string> {
-	const self = await member.selfIn(liftRef)
-	if (!self) throw new Error(`${member.nodeId} holds no member key in lift ${liftRef.transactionCode}`)
+/** `device`'s person's member key in the lift, from key custody — no seat claimed. */
+function keyIn(device: ReferenceDevice, liftRef: LiftRef): string {
+	const self = device.vault.memberIn(liftRef)
+	if (!self) throw new Error(`${device.nodeId} holds no member key in lift ${liftRef.transactionCode}`)
 	return self.key
 }
 
@@ -58,8 +59,8 @@ test('the payee hands a waiting lift to a second device, which votes under the s
 	const hop = net.latencyMs
 	const watch = new LiftWatch(net, liftRef)
 	const phone = net.member('D')
-	const seat: Seat = { transactionCode: code, memberKey: await memberKey(phone, liftRef) }
-	const cKey = await memberKey(net.member('C'), liftRef)
+	const seat: Seat = { transactionCode: code, memberKey: keyIn(phone, liftRef) }
+	const cKey = keyIn(net.member('C'), liftRef)
 
 	// D's phone promises at t0+30 and waits; its push reaches C at t0+40, and C — already holding
 	// everything D sent — has nothing to send back. The second device cannot take the seat while the
@@ -107,7 +108,8 @@ test('the payee hands a waiting lift to a second device, which votes under the s
 	const laptop = await net.takeOver('D', 'D-laptop')
 	expect(net.locks.holderOf(seat)).toBe('D-laptop')
 	expect(laptop.vault.held()).toEqual(keys)
-	expect(await memberKey(laptop, liftRef)).toBe(seat.memberKey)
+	// Through `selfIn`, so the lock lets the laptop act in the seat.
+	expect((await laptop.selfIn(liftRef))?.key).toBe(seat.memberKey)
 	const ingested = [`facts-received ${takeOverAt} ${cKey}`]
 	expect(instanceTrace(laptop)).toEqual(ingested)
 	await watch.read()
@@ -196,13 +198,6 @@ function phaseOf(watch: LiftWatch, nodeId: string): string {
 /** `nodeId`'s trace for lift `code`, every type, as {@link describe} renders it. */
 function liftTrace(net: ReferenceNetwork, nodeId: string, code: string): string[] {
 	return net.recorder.eventsOf(nodeId).filter((event) => 'transactionCode' in event && event.transactionCode === code).map(describe)
-}
-
-/** `device`'s person's member key in the lift, from key custody — no seat claimed. */
-function keyIn(device: ReferenceDevice, liftRef: LiftRef): string {
-	const self = device.vault.memberIn(liftRef)
-	if (!self) throw new Error(`${device.nodeId} holds no member key in lift ${liftRef.transactionCode}`)
-	return self.key
 }
 
 /**

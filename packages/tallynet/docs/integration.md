@@ -388,7 +388,9 @@ fall on the host that TallyNet does not police:
   two devices can show the same payment. The reference host's `takeover.test.ts` moves one lift between
   two live devices over one shared store (`moveLift`), and hands a whole device over
   (`handOver`/`takeOver`); its lock (`src/reference-host/lift-lock.ts`) parks by seat, so it covers only
-  lifts the old device had already seen.
+  lifts the old device had already seen. With two live devices over one vault, only the person's primary
+  device receives for a seat no device holds yet (`LiftLocks.mayHold`), so a lift's first delivery has
+  exactly one holder and is claimed there.
 - **Two devices answering one proposal must not mint two keys for one member position.** If a person's
   phone and laptop both answer the same lift proposal, they must converge on **one** per-(lift, member
   position) key record — e.g. a unique key record the loser adopts from the winner — never two keys for
