@@ -533,7 +533,9 @@ is off.
 **Pure, platform-neutral** serialisers: a record → one **JSON-lines** string (the full nested record), and a
 set of records → a **CSV summary** (one row per run; columns = `generator`, `capacity`, the varied param paths,
 `seed`, then the scalar metrics, each `DistributionSummary` expanded to `count/mean/min/max/p50/p90/p99`
-columns, each nested numeric object — e.g. the discovery sweep's `pruneReasons` — to `object.key` columns).
+columns, each nested numeric object expanded **recursively** to dotted columns — one level for the discovery
+sweep's `pruneReasons` (`pruneReasons.<reason>`), two for the voter-set sweep's composition
+(`composition.<dist>.<stat>`); arrays are skipped).
 Non-finite numbers (an unbounded max-flow is `Infinity`) serialise as JSON `null` / an empty CSV cell, matching
 the model's `Infinity ↔ null` convention; finite records round-trip through JSON-lines exactly. A streaming
 `CsvAccumulator` lets the CLI build the CSV on the **same pass** it writes JSON-lines, keeping only lightweight
@@ -559,8 +561,18 @@ order (the run scalars `deliveryBound` / `attemptedLiftCount`, `committedLiftCou
 `darkParticipantFraction` / `darkLiftFraction` scalars, then the two named-`step` late-rate views `subFloor.*`
 and `atFloor.*`). Its one departure from the shared provenance shape: each record also carries a raw per-lift
 `timings` list, which rides on the JSON-lines (so a downstream analysis can slice by route length / position
-without re-running the sweep) but is **not** flattened into the CSV — the flattener descends one level and skips
-arrays, so the nested `bySetting` deadline grid and the `timings` list are JSON-lines-only.
+without re-running the sweep) but is **not** flattened into the CSV — the flattener recurses through nested
+objects but **skips arrays**, so the nested `bySetting` deadline grid and the `timings` list are JSON-lines-only.
+
+`serialize-voter-set-records.ts` adds the **voter-set-acceptance-sweep** counterpart
+(`voterSetRecordToJsonLine`, `createVoterSetCsvAccumulator`, …) — the per-route acceptance engine swept across
+networks and voting choices. Besides its own column order (the `routedCount` / `noRouteCount` /
+`routeExistsShare` / `shareAcceptable` run scalars, the three `composition.<dist>.<stat>` distributions, then
+the `concentration.*` scalars), it is the first record to carry **non-metric matrix coordinates** — `rule`,
+`test`, `trust`, `wellKnownFraction` — which it emits via the generic machinery's optional `ExtraColumns`,
+pinned between `seed` and the metric columns (a `null` `wellKnownFraction`, for a fraction-ignoring reading,
+renders as an empty cell). Its per-length `acceptableByLength` array rides on the JSON-lines only (an array, so
+the flattener skips it).
 
 The **CLIs** (`src/cli/`) are the **only Node-specific files** in the package — they do file I/O, so they live
 outside the neutral core, are excluded from the `no-node-globals` guard and the neutral `tsconfig.build.json`,
@@ -568,7 +580,8 @@ and are compiled with node types by `tsconfig.cli.json`. `cli/sweep.ts` drives t
 drives the discovery sweep (iterating the **`async`** `runSimSweep` with `for await`); `cli/consensus.ts` drives
 the consensus sweep (iterating `runConsensusSweep`); `cli/late-commit.ts` drives the late-commit sweep (iterating
 `runLateCommitSweep` — see § *Late-commit rate*; like `consensus`, it registers the real entity so a dark-party
-spec resolves `entity: "real"`); `cli/trade.ts` drives the trading run — a time **series** of
+spec resolves `entity: "real"`); `cli/voter-set.ts` drives the voter-set-acceptance sweep (iterating
+`runVoterSetSweep`); `cli/trade.ts` drives the trading run — a time **series** of
 one run, not a sweep, so it reads a single `SimScenario` (not a sweep spec) and takes a `--seed` (see
 § *Measuring*). Each CLI reads its spec (or scenario) JSON file, **streams** the JSON-lines
 records to stdout (or `--jsonl <path>`) as each is produced, and writes the CSV summary to `--csv <path>`:
@@ -579,6 +592,7 @@ yarn workspace tallysim simulate <spec.json> [--jsonl <out.jsonl>] [--csv <out.c
     [--trace <trace.ndjson> [--query <i> ...] [--seed <n>]]
 yarn workspace tallysim consensus <spec.json> [--jsonl <out.jsonl>] [--csv <out.csv>]
 yarn workspace tallysim late-commit <spec.json> [--jsonl <out.jsonl>] [--csv <out.csv>]
+yarn workspace tallysim voter-set <spec.json> [--jsonl <out.jsonl>] [--csv <out.csv>]
 yarn workspace tallysim trade <scenario.json> [--jsonl <out.jsonl>] [--csv <out.csv>] [--seed <n>]
 ```
 

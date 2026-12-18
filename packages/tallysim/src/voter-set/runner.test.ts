@@ -1,3 +1,4 @@
+import type { Network } from '../model.js'
 import { voterSetRecordsToJsonLines } from '../serialize-voter-set-records.js'
 import { runVoterSetSweep, runVoterSetSweepToArray, type VoterSetSpec } from './runner.js'
 
@@ -116,5 +117,59 @@ describe('runVoterSetSweep — validation', () => {
 			vary: [{ path: 'network.params.meanDegree', values: [1] }],
 		}
 		expect(() => runVoterSetSweepToArray(materialized)).toThrow(/workload\.\*/)
+	})
+})
+
+describe('runVoterSetSweep — materialized network source', () => {
+	/** A small hand-wired line + chord so some drawn pairs route and some do not (unbounded capacity, balance 0). */
+	function lineNetwork(): Network {
+		const edges: [number, number][] = [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [0, 3]]
+		const tallies = edges.map(([stock, foil]) => ({
+			stock,
+			foil,
+			balance: 0,
+			stockCreditLimit: Infinity,
+			foilCreditLimit: Infinity,
+		}))
+		return { entityCount: 6, tallies, meta: { generator: 'handwired', params: {}, seed: 0, formatVersion: 1 } }
+	}
+
+	it('runs the matrix over a materialized network and labels it generator / capacity "materialized"', () => {
+		const spec: VoterSetSpec = {
+			base: { network: { materialized: lineNetwork() }, workload: baseSpec().base.workload },
+			vary: [{ path: 'workload.depth', values: [3, 6] }], // a permitted workload.* path on a materialized base
+			seeds: [1],
+			rules: [{ n: 1, Q: 1, label: 'single-referee' }, { label: 'all-participants' }],
+			tests: ['c7'],
+			trust: ['partners', 'well-known'],
+			wellKnownFractions: [0.2],
+		}
+		const records = runVoterSetSweepToArray(spec)
+		// 2 cells × 1 seed × 2 rules × 1 test × (partners[null] + well-known[1] = 2) = 8.
+		expect(records).toHaveLength(8)
+		for (const r of records) {
+			expect(r.generator).toBe('handwired')
+			expect(r.capacity).toBe('materialized')
+			expect(r.metrics.routedCount + r.metrics.noRouteCount).toBe(spec.base.workload.queries)
+			expect(r.metrics.shareAcceptable).toBeGreaterThanOrEqual(0)
+			expect(r.metrics.shareAcceptable).toBeLessThanOrEqual(1)
+		}
+		// The line + chord routes at least one drawn pair, so the shared provenance is not an all-no-route cell.
+		expect(records.some((r) => r.metrics.routedCount > 0)).toBe(true)
+	})
+
+	it('is deterministic over a materialized source (byte-identical JSON-lines, empty vary = one cell)', () => {
+		const makeSpec = (): VoterSetSpec => ({
+			base: { network: { materialized: lineNetwork() }, workload: baseSpec().base.workload },
+			vary: [],
+			seeds: [1, 2],
+			rules: [{ label: 'all-participants' }],
+			tests: ['c7', 'stall'],
+			trust: ['partners-of-partners'],
+			wellKnownFractions: [],
+		})
+		expect(voterSetRecordsToJsonLines(runVoterSetSweepToArray(makeSpec()))).toBe(
+			voterSetRecordsToJsonLines(runVoterSetSweepToArray(makeSpec())),
+		)
 	})
 })

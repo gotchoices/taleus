@@ -16,7 +16,7 @@
  *   reference latencies (`references.max` = `deliveryBound`, `references.median`, `references.p95` — the typical
  *   delays the reference `step` grid is keyed to), which the generic flattener emits as `object.key` columns.
  *   The nested `bySetting` array, the `referenceGrid` array and the per-lift `timings` list are NOT in the CSV
- *   (the flattener descends one level and skips arrays) — read the JSON-lines for those.
+ *   (the flattener recurses through nested objects but skips arrays) — read the JSON-lines for those.
  *
  * Non-finite numbers serialise as JSON `null` / an empty CSV cell (the package `Infinity ↔ null` convention);
  * finite records round-trip through JSON-lines exactly.

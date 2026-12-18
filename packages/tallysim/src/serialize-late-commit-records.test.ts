@@ -194,8 +194,8 @@ describe('CSV summary', () => {
 
 	it('does NOT expand the nested bySetting / referenceGrid grids or the raw timings into columns', () => {
 		const { header } = parseCsv(lateCommitRecordsToCsv([record]))
-		// The flattener descends exactly one level and skips arrays, so neither the per-setting deadline grid, the
-		// reference late-rate grid, nor the per-lift timings leak into the CSV — all three are JSON-lines-only.
+		// The flattener recurses through nested objects but skips arrays, so neither the per-setting deadline grid,
+		// the reference late-rate grid, nor the per-lift timings leak into the CSV — all three are JSON-lines-only.
 		for (const column of header) {
 			expect(column.startsWith('bySetting')).toBe(false)
 			expect(column.startsWith('referenceGrid')).toBe(false)
