@@ -375,6 +375,13 @@ Each algorithm is a small, separately-tested method:
   at `maxDepth`. Returns `{ exists, shortestLength }`, where `shortestLength` is the BFS level at which `to`
   is first reached (BFS gives the shortest hop count for free). `maxDepth` **counts hops**: a 1-hop path is
   length 1, and a `to` reachable only at `maxDepth + 1` reports `exists: false`.
+- **Shortest route path** (`shortestRoute(from, to, amount, maxDepth)`) — the entity-id path `[from, …, to]`
+  (length = hops + 1) of the shortest capacity-feasible route, or `undefined` when none exists. An
+  **additive** companion to `routeExistence`: it runs the same bounded BFS (same `capacity ≥ amount` filter,
+  same CSR neighbour order, same first-reach detection) plus a predecessor buffer it walks back from `to`, so
+  `shortestRoute(…)?.length − 1` always equals `routeExistence(…).shortestLength`. `from === to` is a cycle,
+  not a path, and returns `undefined` (see self-payment). Used by the voter-set runner to materialise the
+  route whose parties the acceptance engine judges.
 - **Self-payment / circular clearing** (`selfPayment(node, amount, maxDepth)`, and
   `routeExistence(X, X, …)` which delegates to it) — a payment to oneself is a **cycle**, not a zero-length
   path. Shortest directed cycle through `node` with every edge `capacity ≥ amount`, bounded by `maxDepth`.

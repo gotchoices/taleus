@@ -344,6 +344,28 @@ describe('evaluateRoute — edge cases', () => {
 		expect(decision.wellKnownCount).toBe(wk)
 	})
 
+	it('materialises the lowest-id candidates of an over-supplied, non-contiguous signature type', () => {
+		// The softest tie-break claim: among subsets with the same per-signature count vector, the solver's
+		// "lowest-id candidates per mask" must equal the lex-min sorted id list. Stress it where a single mask
+		// holds MORE than n candidates spread across non-contiguous ids — the case where picking anything but
+		// the lowest ids would break the claim.
+		const trustedFor: TrustFor = (p) => {
+			if (p === 0) {
+				return new Set([0, 3, 5, 7, 9, 11]) // party 0 trusts these
+			}
+			return new Set([1, 3, 5, 7, 9, 11]) // party 1 trusts these
+		}
+		// Both parties trust {3,5,7,9,11} (mask 0b11, five candidates > n=4, non-contiguous ids).
+		const route = [0, 1]
+		const rule = votingRule('3-of-4', 2) // n=4, Q=3 ⇒ c7 t=2, need = n − t = 2
+		const decision = evaluateRoute(route, trustedFor, rule, 'c7', new Set(), 12)
+		expect(decision.exists).toBe(true)
+		// Lowest four of the over-supplied both-trusted type — not {3,5,7,11} or any higher-id selection.
+		expect(decision.chosen).toEqual([3, 5, 7, 9])
+		// And it agrees with the independent exhaustive tie-break.
+		expect(decision.chosen).toEqual(bruteChoose(12, rule.n, route, trustedFor, acceptanceThreshold(rule, 'c7')))
+	})
+
 	it('is deterministic: identical inputs give an identical chosen set', () => {
 		const trustedFor: TrustFor = (p) => {
 			const s = new Set<number>([p])

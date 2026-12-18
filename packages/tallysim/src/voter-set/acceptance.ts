@@ -182,6 +182,9 @@ export function evaluateRoute(
 	wellKnown: Set<number>,
 	entityCount: number,
 ): VoterSetDecision {
+	// NOTE: assumes a simple route (distinct parties). Oracle.shortestRoute always returns a simple BFS-tree
+	// path, so the study's call path is safe; a hand-built caller passing a repeated party would OR the same
+	// signature bit twice (harmless) but an all-participants chosen.length could then differ from n.
 	const L = route.length
 	const t = acceptanceThreshold(rule, test)
 	const routeSet = new Set(route)
