@@ -91,7 +91,8 @@ The language is order-free, in the style of a CRDT:
 fact that outranks it can still legally be signed by anyone. Acting on a value (releasing held credit, shipping
 goods) is safe only once it is final. Finality is derived from the rule set's own licences and rank, so the
 language can report it. Anything ranked below a double-signature proof is never strictly final, because a double
-signature can always still appear; that is A21's repairability, visible in the rules. A rule set that wants an
+signature can always still appear; that is A21's repairability, visible in the rules. Finality is read per
+member: a value only the reader's own double signature could change is final for an honest reader. A rule set that wants an
 outcome to stay put once the parties have agreed it tags that rank rule `agreed`; a later proof then raises an
 alarm for people instead of changing the value (§ Conflicts and alarms).
 
