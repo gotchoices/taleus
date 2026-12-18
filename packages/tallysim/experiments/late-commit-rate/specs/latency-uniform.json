@@ -1,0 +1,16 @@
+{
+	"_note": "Late-commit-rate LATENCY-UNIFORM sweep (a spread of link speeds, the widening tail): scale-free edgesPerNode=3 (mean degree ~6), UNLIMITED capacity, 50 queries, N=100, depth D=6, FAST entity, self-voting originator, NO drops / sleeping / bad actors. Unlike the constant-latency `latency` anchor, each link draws its own latency from a UNIFORM distribution conditions.latency = {min:50, max:M}, so a cell has a real spread of per-link delays - and the deadline-step grid is keyed to a REFERENCE latency a deployment could actually observe (the median and 95th-percentile per-link latency, nearest-rank over the delivering links), not the slowest link. Sweeps conditions.latency.max over {100, 200, 500} at fixed min=50 (min/max ratios ~2, 4, 10 - the tail widens). deliveryBound (the observed MAX) rises with M, but the median stays near (50+M)/2 and p95 sits well below M. Question: when step is set from a TYPICAL delay (median or p95) rather than from the worst link, what late rate (per lift and per participant) falls out of the tail beyond that typical value, across the reference-step multiples {1, 1.5, 2, 3, 5, 10}? This is the number the formal settlement studies' costs multiply against on a network with a slow tail. Ground rule (as in 13.69): MEASURE, do not decide - no recommended setting. Delivery timing only, rule-independent. Per-link latency is drawn ONCE per cell (per-message jitter is future work, backlog feat-tallysim-late-commit-per-message-jitter). Keep max well under the 600000ms code TTL (see ../README.md). See ../README.md, ../findings.md and packages/tallysim/docs/design.md.",
+	"base": {
+		"network": { "generator": "scale-free", "params": { "entityCount": 100, "edgesPerNode": 3 }, "capacity": { "kind": "unlimited" }, "seed": 1000 },
+		"workload": { "kind": "payment", "queries": 50, "amount": { "dist": "constant", "params": { "value": 10 } }, "depth": 6, "seed": 2000 },
+		"conditions": { "latency": { "kind": "uniform", "min": 50, "max": 150 } },
+		"budget": { "initialBudgetMs": 10000, "perHopBudgetMs": 10000 },
+		"conditionsSeed": 3000,
+		"consensus": { "voterNomination": "self" },
+		"consensusSeed": 4000
+	},
+	"vary": [
+		{ "path": "conditions.latency.max", "values": [100, 200, 500] }
+	],
+	"seeds": [1, 2]
+}

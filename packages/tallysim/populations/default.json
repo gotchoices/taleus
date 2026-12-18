@@ -1,0 +1,14 @@
+{
+	"size": 1000,
+	"mix": [
+		{ "profile": "worker", "share": 0.6 },
+		{ "profile": "employer", "share": 0.08 },
+		{ "profile": "retailer", "share": 0.1 },
+		{ "profile": "supplier", "share": 0.02 },
+		{ "profile": "professional", "share": 0.05 },
+		{ "profile": "executive", "share": 0.03 },
+		{ "profile": "retiree", "share": 0.1 },
+		{ "profile": "student", "share": 0.015 },
+		{ "profile": "connector", "share": 0.005 }
+	]
+}

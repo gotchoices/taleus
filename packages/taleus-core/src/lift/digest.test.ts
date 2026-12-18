@@ -1,5 +1,5 @@
 import { digest as stackDigest } from '@optimystic/quereus-plugin-crypto'
-import { generateKeyPair, sign, verify } from '../crypto/index.js'
+import { generateKeyPair, sign } from '../crypto/index.js'
 import {
 	bytesToHex,
 	fromText,
@@ -7,19 +7,15 @@ import {
 	digest,
 	hexToBytes,
 	liftTermsDigest,
-	liftVoidDigest,
 	publicKeyText,
 	signLiftTerms,
-	signLiftVoid,
 	verifyLiftTerms,
-	verifyLiftVoid,
 	type LiftEdgeTerms,
 } from './digest.js'
 
 const terms: LiftEdgeTerms = {
 	cid: 'tally-cid-1',
 	liftId: 'L1',
-	refereeKey: 'referee-key',
 	issuer: 'F',
 	units: 1500n,
 	date: '2026-07-13',
@@ -73,62 +69,31 @@ describe('hex codec', () => {
 	})
 })
 
-describe('lift-terms digest byte-parity with the schema constraint form', () => {
-	// The make-or-break: the digest the referee signs here must be byte-identical to what the
-	// schema's Digest(Cid, LiftId, RefereeKey, Issuer, Units, Date, Expiry) recomputes.
+describe('lift-terms (pledge) digest byte-parity with the schema constraint form', () => {
+	// The make-or-break: the pledge digest the issuer signs here must be byte-identical to what the
+	// schema's digest(Cid, LiftId, Issuer, Units, Date, Expiry) recomputes in PendingLift.SignatureValid.
+	// (The retired single-referee commit/void digests are gone — settlement is now a voter majority over
+	// tallynet's record digest, pinned separately by digest-parity.test.ts.)
 	it('equals an explicit schema-order field digest', () => {
-		const schemaForm = digest([terms.cid, terms.liftId, terms.refereeKey, terms.issuer, terms.units, terms.date, terms.expiry])
+		const schemaForm = digest([terms.cid, terms.liftId, terms.issuer, terms.units, terms.date, terms.expiry])
 		expect(bytesToHex(liftTermsDigest(terms))).toBe(bytesToHex(schemaForm))
 	})
 
-	it('a referee signature verifies against the schema constraint form (Ledger.LiftFinalize)', () => {
+	it('an issuer pledge signature verifies against the schema constraint form (PendingLift.SignatureValid)', () => {
 		const { publicKey, secretKey } = generateKeyPair()
-		const refKey = publicKeyText(publicKey)
-		const t = { ...terms, refereeKey: refKey }
-		// Referee signs the lift-terms digest; the schema's LiftFinalize recomputes it and verifies.
-		const refereeSig = signLiftTerms(secretKey, t)
-		expect(verifyLiftTerms(refKey, t, refereeSig)).toBe(true)
-	})
-
-	it('the issuer pledge signature and the referee commit signature are over the SAME digest', () => {
-		// PendingLift.SignatureValid (issuer key) and Ledger.LiftFinalize (referee key) verify the
-		// identical digest — two signatures, one digest, different keys.
-		const issuer = generateKeyPair()
-		const refereeKp = generateKeyPair()
-		const refKey = publicKeyText(refereeKp.publicKey)
-		const t = { ...terms, refereeKey: refKey }
-		const issuerSig = signLiftTerms(issuer.secretKey, t)
-		const refereeSig = signLiftTerms(refereeKp.secretKey, t)
-		expect(verifyLiftTerms(publicKeyText(issuer.publicKey), t, issuerSig)).toBe(true)
-		expect(verifyLiftTerms(refKey, t, refereeSig)).toBe(true)
+		const issuerKey = publicKeyText(publicKey)
+		// The issuer signs the pledge digest; the schema's PendingLift.SignatureValid recomputes it and verifies.
+		const issuerSig = signLiftTerms(secretKey, terms)
+		expect(verifyLiftTerms(issuerKey, terms, issuerSig)).toBe(true)
 	})
 
 	it('a signature over a permuted field order does NOT verify (drift is caught)', () => {
 		const { publicKey, secretKey } = generateKeyPair()
-		const refKey = publicKeyText(publicKey)
-		const t = { ...terms, refereeKey: refKey }
+		const issuerKey = publicKeyText(publicKey)
 		// Sign a wrong-order digest (Issuer/Units swapped) and confirm the schema form rejects it.
-		const wrong = digest([t.cid, t.liftId, t.refereeKey, t.units, t.issuer, t.date, t.expiry])
+		const wrong = digest([terms.cid, terms.liftId, terms.units, terms.issuer, terms.date, terms.expiry])
 		const badSig = toText(sign(secretKey, wrong))
-		expect(verifyLiftTerms(refKey, t, badSig)).toBe(false)
-	})
-})
-
-describe('void digest is distinct from the commit digest (no cross-replay)', () => {
-	it('a commit signature does not verify as a void, and vice versa', () => {
-		const { publicKey, secretKey } = generateKeyPair()
-		const refKey = publicKeyText(publicKey)
-		const t = { ...terms, refereeKey: refKey }
-		const commitSig = signLiftTerms(secretKey, t)
-		const voidSig = signLiftVoid(secretKey, t.cid, t.liftId)
-
-		// Commit signature cannot satisfy the void check…
-		expect(verifyLiftVoid(refKey, t.cid, t.liftId, commitSig)).toBe(false)
-		// …and the void signature cannot satisfy the finalize check.
-		expect(verifyLiftTerms(refKey, t, voidSig)).toBe(false)
-		// Each verifies against its own form.
-		expect(verify(publicKey, liftTermsDigest(t), fromText(commitSig))).toBe(true)
-		expect(verify(publicKey, liftVoidDigest(t.cid, t.liftId), fromText(voidSig))).toBe(true)
+		expect(verifyLiftTerms(issuerKey, terms, badSig)).toBe(false)
 	})
 })
 

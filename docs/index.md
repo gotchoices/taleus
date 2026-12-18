@@ -27,9 +27,27 @@ system) and flags its own open questions.
 - **[tally-lifecycle.md](tally-lifecycle.md)** — the negotiation state machine (draft → offer → open →
   closing → closed) and the **rights invariant** that governs every state transition, plus the
   taxonomy of ways a tally can (and cannot) get wedged.
+- **[lift-model.md](lift-model.md)** — the informal model of tallies and lifts: participants and voters,
+  deciding majorities, how a result spreads, the rules for harm, the claims the lift formal model (TLA+)
+  checks, and (provisionally) healing a broken lift.
 - **[timestamps.md](timestamps.md)** — why every dated record carries a time its creator asserted and
   signed, what backdating and postdating can buy a byzantine party on a direct chit, and what bounds
   the damage.
+- **[../packages/tallynet/docs/design.md](../packages/tallynet/docs/design.md)** — TallyNet, the in-repo port
+  of ChipNet that runs lift discovery and commit; its boundary with `taleus-core` and the multi-denomination
+  extension. Upstream assessment: [chipnet-review.md](../packages/tallynet/docs/chipnet-review.md). Status and development sequence: [STATUS.md](../packages/tallynet/docs/STATUS.md).
+- **[../packages/tallynet/docs/lift-rules.md](../packages/tallynet/docs/lift-rules.md)** — the lift rule-set
+  language (the per-lift settlement rules): design rationale, examples and the analysed designs. Its normative
+  reference — every key, term, condition and encoding — is
+  [rule-language.md](../packages/tallynet/docs/rule-language.md).
+- **[../packages/tallysim/docs/spec.md](../packages/tallysim/docs/spec.md)** — TallySim functional spec: what the simulator does from the user's side (real taleus-core + tallynet, simulated world; profiles and populations; long-run and single-payment modes).
+- **[../packages/tallysim/docs/design.md](../packages/tallysim/docs/design.md)** — TallySim, the platform-neutral
+  tally-network simulator: seeded network generators, a whole-graph oracle (the routing ground truth), and an
+  experiment runner that sweeps connectivity and records findings (e.g. how connected a network must be before
+  payments usually route).
+- **[../packages/tallysim-viewer/docs/design.md](../packages/tallysim-viewer/docs/design.md)** — TallySim Viewer,
+  a static, server-less browser dev tool that draws a simulated tally network and animates a payment search
+  spreading across it, lighting up the edges it explores and the routes it finds.
 - **[concurrency-model.md](concurrency-model.md)** — why a signature-gated, insert-only schema stays safe
   on the Sereus/Optimystic substrate: the CRDT lens and the two load-bearing platform assumptions.
 
@@ -58,5 +76,5 @@ Design intentions still under analysis; not yet timeless. See [`drafts/`](drafts
   in-progress/uncertain design goes in `drafts/` or `STATUS.md`, not in doc TODO sections.
 - **Nomenclature stays MyCHIPs-compatible** where it carries over (stock/foil, chit, lift, tally,
   trading variables). Note the reframings: *stock/foil* are role labels on one shared record (Party S =
-  expected creditor, Party F = expected debtor), **not** two database halves; and **ChipNet** is expected
-  to be rebranded **tallyNet** (see STATUS).
+  expected creditor, Party F = expected debtor), **not** two database halves; and the lift protocol
+  Taleus runs is **TallyNet** (Taleus's in-repo port of ChipNet).

@@ -1,0 +1,8 @@
+{
+	"network": { "generator": "scale-free", "params": { "entityCount": 30, "edgesPerNode": 2 }, "capacity": { "kind": "lognormal", "mu": 3, "sigma": 0.8 }, "seed": 1000 },
+	"workload": { "kind": "payment", "queries": 20, "amount": { "dist": "constant", "params": { "value": 10 } }, "depth": 6, "seed": 2000 },
+	"conditions": { "latency": { "kind": "constant", "value": 200 } },
+	"conditionsSeed": 5000,
+	"consensus": { "refuserFraction": 0 },
+	"consensusSeed": 4000
+}

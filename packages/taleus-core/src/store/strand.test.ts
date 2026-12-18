@@ -33,10 +33,13 @@ describe('the schema calls only what every Sereus node has', () => {
 	// planned lazily, so a missing one is invisible until the first insert into that table;
 	// read the schema, not memory.
 
-	/** Quereus built-ins the schemas call. */
-	const BUILTIN_SCALARS = ['IsISODate', 'IsISODateTime', 'length', 'substr', 'glob', 'date', 'timespan', 'Greatest', 'Least']
-	/** The stack's, from `@optimystic/quereus-plugin-crypto`, which Sereus registers itself. */
-	const STACK_SCALARS = ['digest', 'verify']
+	/** Quereus built-ins the schemas call. `json_each` (table-valued) and `json_valid` are the
+	 *  SQLite-compatible JSON surface Ledger.LiftFinalize / LiftVoid.VoidMajority use to walk the
+	 *  voter-set and signature arrays. */
+	const BUILTIN_SCALARS = ['IsISODate', 'IsISODateTime', 'length', 'substr', 'glob', 'date', 'timespan', 'Greatest', 'Least', 'json_each', 'json_valid']
+	/** The stack's, from `@optimystic/quereus-plugin-crypto`, which Sereus registers itself.
+	 *  `set_verify` proves a disclosed voter/leg set reconstructs a signed root (voter-majority settlement). */
+	const STACK_SCALARS = ['digest', 'verify', 'set_verify']
 
 	it.each(['draft1', 'portfolio'] as const)('%s.qsql calls nothing a Sereus node lacks', name => {
 		for (const fn of functionsCalledBy(readSchema(name))) {

@@ -5,6 +5,44 @@ items (Sereus / Optimystic / Quereus) that Taleus depends on but cannot fix itse
 **not timeless** — prune entries as they land. Timeless design lives in [`docs/`](.); discrete work
 items live in [`tickets/`](../tickets/).
 
+## Work plan: ticket groups and order (2026-12-04)
+
+Open tickets grouped by purpose, in the order we intend to take them. Re-sort as groups land; slugs are
+ticket names (numbered when queued).
+
+1. **A. Lift correctness — done (batch 1, 10.x, 2026-12-05).** Leftover: `tallynet-evidence-rerouting`
+   (does stalled recovery already cover a dark edge? measure, then decide).
+2. **B. Proof — phase 1 done (13.x, 2026-12-09).** Results and where we stand:
+   `packages/tallynet/formal/findings/summary.md`. Next: `13.6` the leading candidate as one model, `13.61`
+   timekeeper order-free, `13.62` release spacing; then `tallynet-formal-untested-settlement-ideas` (sequential
+   signing, a "closed" step, secession). Rule-set language: `packages/tallynet/docs/lift-rules.md`
+   (`feat-tallynet-lift-rule-sets`, developer-led). Code change to settlement waits for the design decision.
+3. **C. Economy simulation — batch 2 done (11.x, 2026-12-05); pilot result in tallysim design.md § Trading run.** Next: the out-of-band showcase run (500 × 365, hours), then the follow-ups batch 2 filed (`feat-tallysim-clearing-trace`, `-clearing-experiment`, `-population-income-closure`, `debt-tallysim-clearing-real-fast-parity`, `-trading-multihop-oneoff-test`, `-generator-property-stream-isolation`, `-population-setup-e2e-spawn`); `feat-tallysim-evolving-graph` waits (static graph agreed). Scaling: batch 3 = `12.1` memory profile, `12.2` LAN sweep runner; `feat-tallysim-distributed-world` deferred until asked. `feat-tallysim-clearing-discovery` → `feat-tallysim-trading-model` (brainstorm
+   settled; defaults agreed); then `feat-tallysim-service-generate-conditions`,
+   housekeeping `debt-tallysim-experiment-drift-guard`,
+   `debt-tallysim-sweep-clone-extraction`.
+4. **D. Hostile actors — re-scoped (2026-12-09).** The multi-voter experiments were retired; the formal model
+   answered them. Remaining: `feat-tallynet-hostile-peers` (re-scope around the rule-set evidence model),
+   `feat-tallysim-false-capacity-advertising`, `feat-tallysim-hostile-query-flooding`.
+5. **E. Simulator/viewer tooling — filler for any run.** `feat-tallysim-server-mcp-play-on-fault-rerun`,
+   `feat-tallysim-server-event-subscription`, `feat-tallysim-multi-world`, viewer debt
+   (`debt-tallysim-viewer-legend-swatch-colour-test`, `-step-panel-leftovers`, `-lift-helpers-to-core`,
+   `-focus-fold-test`, `-headless-webgl-smoke`), `feat-tallysim-viewer-3d`.
+6. **F. Discovery evolution — design talk first, guided by C's results.** `feat-tallynet-adaptive-budget`,
+   `-bidirectional-search`, `-routing-hints`, `-discovery-caching`, `debt-tallynet-query-economics`,
+   `feat-tallynet-trust-query`, `feat-tallynet-multi-path-lift`, `feat-lift-lading-directional-advertise`;
+   identity `feat-tallynet-identity-verification`, `-lift-identity-options`; currencies
+   `feat-tallynet-multi-denomination`, `feat-tallysim-multi-denomination`.
+7. **G. Settlement into code and the app (plan 2026-12-12).** Catalog → complete the draft rule language → evaluator → drivers →
+   app API → app wiring; order and owners in `packages/tallynet/docs/STATUS.md` § 6.
+8. **H. Taleus app, engine, Sereus — off the tallynet branch's focus.** `feat-engine-tally-api` chain
+   (run modes, attention, devices, disclosure, position), formation/invoice/offer/portfolio lifecycles,
+   `feat-schema-rich-credit-terms`, `debt-tally-close-no-reopen`, cadre (`feat-engine-cadre-cli`,
+   `-cadre-mode`, `feat-sereus-cadre-plugin-exploration`, `feat-tallysim-external-node`),
+   `debt-contracts-readme-publish-state`. `feat-taleus-node-service` straddles H and the lift work
+   (always-online voters make silent majorities rare).
+
+
 ## Cross-repo: stack hardening Taleus depends on
 
 Taleus's entire safety model rests on the Sereus/Optimystic/Quereus substrate enforcing signature-
@@ -441,8 +479,9 @@ module keeps its in-process suite against doubles until direct chits work on a r
 
 ## Taleus open decisions / small items
 
-- [ ] **Rename `chipnet` → `tallyNet`** (or similar): branding sweep across docs, code (`src/lift/`,
-  `src/transport/`, `/taleus/chipnet/1.0.0`), and tickets. (Noted in `docs/index.md`; sweep not yet done.)
+- [x] **Rename `chipnet` → `TallyNet`** (done in `9.1-tallynet-rename-sweep`): branding sweep across docs and
+  code (`src/lift/`, `src/transport/`, protocol id now `/tallynet/1.0.0`). Surviving `ChipNet` mentions are
+  deliberate upstream-origin references — the `tallynet` package is a port of gotchoices/chipnet.
 - [x] **Offline mode (plan in order; the CLI stays synchronous).** (1) Ledger as a set: done, below.
   (2) **Delivery marks, done (2026-11-03):** a single-row act runs as one `insert ... returning
   StampId() as Tx`; the store reports `delivery(tx)` from `commitDurability` (`here-only` /
@@ -1010,6 +1049,6 @@ Found in the app design pass, not built yet:
   Design space in `docs/drafts/credit-terms.md`.
 - [ ] **A close cannot be undone:** `CloseRequest` is insert-only and `TallyClosed` terminal, so a
   mistaken final payment cannot be reversed by reopening.
-- `tickets/backlog/feat-lift-healing.md` — repair a half-broken lift (partition / refuser / silent referee). **Speculative** — needs a dedicated design pass before implementation.
+- `feat-lift-healing` (since folded into `tickets/backlog/feat-lift-timeout-release.md` as the repair lift) — repair a half-broken lift (partition / refuser / silent referee). **Speculative** — needs a dedicated design pass before implementation.
 - Existing, re-scoped by this analysis: `feat-lift-timeout-release.md` (stuck pending lift),
-  `feat-multi-referee-consensus.md` (single-referee third-party value-loss).
+  `9.2-tallynet-bind-and-settle` — since split and landed as `9.21`–`9.28` (single-referee third-party value-loss).

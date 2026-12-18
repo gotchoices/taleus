@@ -4,8 +4,8 @@ Every dated record in Taleus carries a time its **creator asserted and signed**.
 authority, no notary, and no consensus on "now". This page says why that is the only workable answer
 for direct chits, what it costs, and what bounds the cost.
 
-Lifts are out of scope here: a distributed lift has a referee already, and time-bounding a lift is
-that referee's problem ([`architecture.md` § Referee model](architecture.md#referee-model-and-the-commit-seam)).
+Lifts are out of scope here: a distributed lift has a voter set already, and time-bounding a lift is
+that consensus layer's problem ([`architecture.md` § Settlement model](architecture.md#settlement-model-and-the-commit-seam)).
 
 ## Why the creator asserts the time
 

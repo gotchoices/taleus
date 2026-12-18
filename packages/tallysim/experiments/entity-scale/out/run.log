@@ -1,0 +1,46 @@
+[entity-scale] sizes=10000,50000 queries=20,12 edgesPerNode=3 depth=6
+
+[entity-scale] N=10000: generating scale-free network (edgesPerNode=3, seed=1000) ...
+[entity-scale] N=10000: built network with 29991 tallies in 40.1ms; wiring discovery network ...
+[entity-scale] N=10000: running 20 discovery-only payment queries at depth=6, amount=10 ...
+[entity-scale] N=10000: query 1/20 738.0ms found=true rssMb=173.0
+[entity-scale] N=10000: query 2/20 80.4ms found=true rssMb=174.0
+[entity-scale] N=10000: query 3/20 2625.6ms found=true rssMb=253.3
+[entity-scale] N=10000: query 4/20 3835.7ms found=true rssMb=371.6
+[entity-scale] N=10000: query 5/20 3252.3ms found=true rssMb=402.5
+[entity-scale] N=10000: query 6/20 873.6ms found=true rssMb=405.1
+[entity-scale] N=10000: query 7/20 10667.3ms found=true rssMb=703.1
+[entity-scale] N=10000: query 8/20 158.0ms found=true rssMb=707.6
+[entity-scale] N=10000: query 9/20 558.2ms found=true rssMb=724.3
+[entity-scale] N=10000: query 10/20 10679.3ms found=true rssMb=885.0
+[entity-scale] N=10000: query 11/20 1426.9ms found=true rssMb=886.0
+[entity-scale] N=10000: query 12/20 783.7ms found=true rssMb=888.8
+[entity-scale] N=10000: query 13/20 3199.5ms found=true rssMb=955.2
+[entity-scale] N=10000: query 14/20 2581.8ms found=true rssMb=1018.8
+[entity-scale] N=10000: query 15/20 126.9ms found=true rssMb=1021.9
+[entity-scale] N=10000: query 16/20 445.3ms found=true rssMb=1034.0
+[entity-scale] N=10000: query 17/20 1392.2ms found=true rssMb=1078.0
+[entity-scale] N=10000: query 18/20 322.3ms found=true rssMb=1086.6
+[entity-scale] N=10000: query 19/20 2280.1ms found=true rssMb=1148.4
+[entity-scale] N=10000: query 20/20 832.8ms found=true rssMb=1170.7
+
+[entity-scale] N=50000: generating scale-free network (edgesPerNode=3, seed=1000) ...
+[entity-scale] N=50000: built network with 149991 tallies in 118.4ms; wiring discovery network ...
+[entity-scale] N=50000: running 12 discovery-only payment queries at depth=6, amount=10 ...
+[entity-scale] N=50000: query 1/12 39568.0ms found=true rssMb=2065.8
+[entity-scale] N=50000: query 2/12 395.5ms found=true rssMb=2065.8
+[entity-scale] N=50000: query 3/12 268374.6ms found=true rssMb=5696.4
+[entity-scale] N=50000: query 4/12 565.2ms found=true rssMb=5696.4
+[entity-scale] N=50000: query 5/12 167.0ms found=true rssMb=5696.4
+[entity-scale] N=50000: query 6/12 9567.2ms found=true rssMb=5836.7
+[entity-scale] N=50000: query 7/12 233.3ms found=true rssMb=5840.5
+[entity-scale] N=50000: query 8/12 2140.0ms found=true rssMb=5880.6
+[entity-scale] N=50000: query 9/12 6008.3ms found=true rssMb=6006.4
+[entity-scale] N=50000: query 10/12 20482.5ms found=true rssMb=6296.2
+[entity-scale] N=50000: query 11/12 9349.3ms found=true rssMb=6296.2
+[entity-scale] N=50000: query 12/12 2363.4ms found=true rssMb=6296.2
+
+[entity-scale] summary:
+entityCount	tallyCount	queries	found	genMs	buildMs	meanQueryMs	p50QueryMs	p90QueryMs	minQueryMs	maxQueryMs	batchMs	rssMb
+10000	29991	20	20	40.1	164.0	2343.0	1132.9	4518.9	80.4	10679.3	46867.4	1170.7
+50000	149991	12	12	118.4	670.2	29934.5	4185.8	37659.5	167.0	268374.6	359216.3	6296.2

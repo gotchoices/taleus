@@ -1,4 +1,3 @@
-----
 description: Explore folding the taleus-node trading service into the Sereus cadre process as a cadre plugin, instead of running it as a separate client of the cadre. Design spike — decide whether Sereus should grow an app-plugin runtime and whether Taleus should use it.
 files: docs/architecture.md
 ----

@@ -1,20 +1,16 @@
+// The TallyNet message types (`Address`, `QueryRequest`, `QueryResponse`, `TrxRecord`) and the comms
+// callback shapes (`QueryPeerFunc`, `UpdatePeerFunc`) are tallynet's own — import them from `tallynet`,
+// not through here. This barrel exposes only the transport-owned surface.
 export {
-	CHIPNET_PROTOCOL,
-	ChipNetTransport,
-	computeNonce,
-	type Address,
-	type ChipNetTransportHost,
-	type ChipNetTransportOptions,
+	TALLYNET_PROTOCOL,
+	TallyNetTransport,
+	type TallyNetTransportHost,
+	type TallyNetTransportOptions,
 	type DialTarget,
 	type PushWakeResult,
-	type QueryPeerFunc,
-	type QueryRequest,
 	type QueryResponder,
-	type QueryResponse,
 	type RecordParticipant,
-	type TrxRecord,
-	type UpdatePeerFunc,
-} from './chipnet-protocol.js'
+} from './tallynet-protocol.js'
 export {
 	writeFrame,
 	readFrame,

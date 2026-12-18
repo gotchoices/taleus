@@ -1,8 +1,8 @@
 /**
  * Intent-term shapes and their population for denomination-aware lift discovery
- * (see docs/architecture.md § Denomination-aware discovery). ChipNet tags each
+ * (see docs/architecture.md § Denomination-aware discovery). TallyNet tags each
  * edge (link) with **intents** — `C` (communications, on every link) and `L`
- * (lift) — whose **terms** are an opaque `Record<string, unknown>` ChipNet never
+ * (lift) — whose **terms** are an opaque `Record<string, unknown>` TallyNet never
  * interprets. This module builds those term records from the three Taleus data
  * sources a hop draws on:
  *
@@ -16,19 +16,18 @@
  * commit ticket (`feat-lift-referee-commit`) consumes, so the selected route is not
  * re-derived downstream.
  *
- * ── Scope & the ChipNet binding ──────────────────────────────────────────────
- * NOTE: `chipnet`/`chipcryptbase` are not installable yet (unpublished; see
- * tickets/blocked/chipnet-npm-publish-needed.md), so — exactly as
- * src/transport/chipnet-protocol.ts did for the wire types — the ChipNet
- * discovery types this half fills are a LOCAL PORT (src/lift/discovery.ts). This
+ * ── Scope & the TallyNet binding ──────────────────────────────────────────────
+ * NOTE: exactly as src/transport/tallynet-protocol.ts does for the wire types, the
+ * TallyNet discovery types this half fills are a LOCAL PORT (src/lift/discovery.ts),
+ * bound to the real `tallynet` package by `src/lift/discovery-adapter.ts`. This
  * module produces the *content* that rides inside an `L`/`C` intent's opaque
  * terms; the data sources below are injected ports so term population is testable
  * without a live Quereus strand or cadre.
  *
  * NOTE: WIRE SERIALIZATION. Capacities and units are `bigint` here (exact,
- * arbitrarily large — a route can cross large divisors). ChipNet frames the terms
+ * arbitrarily large — a route can cross large divisors). TallyNet frames the terms
  * as JSON (src/transport/comms.ts), and `JSON.stringify` throws on a `bigint`, so
- * when the real ChipNet engine lands these fields must be string-encoded at the
+ * when the real TallyNet engine lands these fields must be string-encoded at the
  * transport body boundary and parsed back here. No live engine sends these terms
  * today, so the encode/decode shim is deferred rather than built now.
  */
@@ -214,19 +213,23 @@ export interface LiftPlan {
 	kind: 'payment' | 'circular'
 	/** Ordered originator → payee (circular: originator → … → originator). */
 	edges: RouteEdge[]
-	/** Chosen referee: the agreed cadre node whose key every `PendingLift.RefereeKey` will name. */
+	/** The lift's settlement-anchor key (see {@link RefereeSlot}) — the value every `PendingLift.RefereeKey` pledge binds. */
 	referee: RefereeSlot
 	source: SourceCost
 }
 
 /**
- * The referee agreed during discovery — a ChipNet member address every participant
- * must accept in the promise phase. Reference default (§ Referee model and the
- * commit seam): the originator's own always-on agent. Ported minimally here (the
- * full `Address` lives in src/transport) to keep the handoff self-contained.
+ * The originator's **settlement-anchor key**, used only as the value the pledge digest's
+ * `RefereeKey` slot (the frozen schema column `PendingLift.RefereeKey`) binds — NOT a voting
+ * referee. Lift settlement is by **voter majority**: the voter set lives in the settled record's
+ * `topology.members` (`V` members), not here. Reference default: the originator's own always-on
+ * agent key (exact continuity with the retired single-referee default, which WAS the originator's
+ * agent). Ported minimally here (the full `Address` lives in src/transport) to keep the handoff
+ * self-contained. Dropping the pledge-digest field entirely is a schema-shape change parked in the
+ * blocked `lift-settlement-schema-enforcement` ticket.
  */
 export interface RefereeSlot {
-	/** The referee's signing key — what a `PendingLift.RefereeKey` names. */
+	/** The settlement-anchor signing key — the value a `PendingLift.RefereeKey` pledge binds. */
 	key: string
 	cuid?: string
 }

@@ -1,0 +1,31 @@
+{
+	"name": "executive",
+	"properties": {
+		"reach": { "min": 0.3, "max": 0.9 },
+		"creditGiven": { "min": 1000, "max": 5000 },
+		"creditTaken": { "min": 2000, "max": 10000 },
+		"incomePerPeriod": { "min": 1000, "max": 5000 },
+		"incomePattern": "steady",
+		"incomePeriod": { "min": 1, "max": 1 },
+		"spendPerPeriod": { "min": 800, "max": 4000 },
+		"savingShare": { "min": 0.2, "max": 0.5 },
+		"repeatShare": { "min": 0.3, "max": 0.7 },
+		"paymentSizeMean": { "min": 50, "max": 400 },
+		"paymentSizeSpread": { "min": 30, "max": 200 },
+		"timing": "debit",
+		"clearing": {
+			"target": { "min": 0, "max": 0 },
+			"bound": { "min": 1000, "max": 5000 },
+			"reward": { "min": 0, "max": 3000 },
+			"clutch": { "min": 0, "max": 0 },
+			"joinsOthers": true
+		},
+		"availabilityShare": { "min": 0.5, "max": 0.9 },
+		"voterRole": "self",
+		"hostility": "none"
+	},
+	"partners": [
+		{ "withProfile": "retailer", "count": { "min": 3, "max": 10 }, "direction": "take" },
+		{ "withProfile": "professional", "count": { "min": 1, "max": 5 }, "direction": "take" }
+	]
+}

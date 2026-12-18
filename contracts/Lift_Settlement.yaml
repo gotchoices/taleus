@@ -1,0 +1,33 @@
+# New for Taleus: the settlement prose a Credit Lift runs under -- what Commit and Void mean, how a tie
+# is handled, and what the deadline implies. The machine parameters (Voter set, consensus method,
+# threshold, deadline) are enforced by the Taleus protocol; this clause states the meaning the protocol
+# does not encode. Draft; not yet published.
+stroc: '1.0'
+language: en
+title: Settlement of a Credit Lift
+author: sereus.org
+published: '2026-11-29'
+text: >-
+  A Credit Lift is settled by the vote of the Voters named in the Lift, not by any single Party.
+  Each Voter casts one signed vote, to Commit or to Void, over the Lift record, and the Lift settles when a deciding majority of the Voters -- a strict majority that also reaches the Lift's stated threshold -- votes one way.
+  The following states what each outcome obliges of the Parties, beyond the casting of those votes.
+sections:
+  - title: Commit
+    text: >-
+      When a deciding majority of the Voters Commits, the Lift is committed, and every Pledge the Parties made for this Lift becomes valid and enforceable at once, as a single atomic transaction across the whole route.
+      A Party that received a Pledge in the Lift is entitled to it as a Chit on the governing Tally, and a Party that issued one is bound by it on the same terms.
+      A committed Lift moves the agreed value along the route and, by design, creates neither a gain nor a loss for a Party that merely passes value through.
+  - title: Void
+    text: >-
+      When a deciding majority of the Voters Votes to Void, or when any Party declines to Pledge, the Lift is void and no value moves.
+      A void releases every Pledge the Parties made for this Lift: each Party is restored to the position it held before the Lift, owes nothing and is owed nothing on account of the Lift, and shall release any value it reserved for it.
+      To Vote to Void, or to decline a Lift, is not in itself a breach; the remedies in this Agreement reach only a Party that acts dishonestly.
+  - title: Tie
+    text: >-
+      A Lift settles only on a deciding majority; an even split of the Voters, or any division that reaches neither a strict majority nor the threshold, is not a settlement and commits nothing.
+      The Parties understand such a tie, or any vote that remains undecided, to mean that the Lift does not complete: it stays open only until its deadline, and at the deadline it Voids, releasing every Pledge as a Void provides.
+  - title: Deadline
+    text: >-
+      Every Lift carries a single deadline, recorded with the Lift, after which it can no longer commit.
+      A Lift that has not committed by its deadline Voids: a Voter that has not voted is understood to Vote to Void, and every Party that Pledged shall release what it reserved, so that no Party is left bound by a Lift that did not complete.
+      A Pledge becomes resolvable only once the deciding votes are attached; until the Lift commits or its deadline passes, a Party's Pledge is held, neither enforceable nor released.

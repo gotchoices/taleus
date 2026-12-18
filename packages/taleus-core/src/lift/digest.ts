@@ -1,19 +1,18 @@
 /**
- * The **cross-primitive digest contract** for lift commit (see docs/architecture.md
- * § Referee model and the commit seam, "Cross-primitive constraint"). The per-edge digest
- * the referee signs here MUST be byte-identical to what the schema's `digest()` recomputes,
- * so that a referee signature verifies under the schema's `verify(…, 'ed25519')`
- * (`Ledger.LiftFinalize` / `LiftVoid.RefereeVoidValid` in schema/draft1.qsql). A one-byte
- * divergence means every finalize silently fails to settle.
+ * The **issuer-pledge digest contract** for lift commit (see docs/architecture.md § Tally
+ * settlement). The per-edge pledge digest the issuer signs here MUST be byte-identical to what
+ * the schema's `digest()` recomputes in `PendingLift.SignatureValid` (schema/draft1.qsql), so the
+ * pledge signature verifies under the schema's `verify(…, 'ed25519')`. A one-byte divergence
+ * means every pledge is refused.
  *
- * Two digest forms are used, both defined by the schema:
- *   - lift-terms digest — `digest(Cid, LiftId, RefereeKey, Issuer, Units, Date, Expiry)`,
- *     signed by the issuer (`PendingLift.SignatureValid`) AND by the referee at commit
- *     (`Ledger.LiftFinalize`). The issuer pledge and the referee commit are two signatures
- *     over the *same* digest, verified against different keys.
- *   - void digest — `digest(Cid, LiftId, 'void')` (`LiftVoid.RefereeVoidValid`). Deliberately
- *     DISTINCT from the lift-terms digest, so a commit signature can never be replayed as a
- *     void or vice versa.
+ * There is ONE digest form here: the lift-terms (issuer pledge) digest —
+ * `digest(Cid, LiftId, Issuer, Units, Date, Expiry)`, signed by the issuing party and checked by
+ * `PendingLift.SignatureValid`. It binds the party to the amount/date/expiry it reserves on this
+ * edge; it is NOT a settlement proof. Settlement is now the VOTER MAJORITY recomputed in
+ * `Ledger.LiftFinalize` / `LiftVoid.VoidMajority` over a DIFFERENT (record) digest — tallynet's
+ * `recordDigest`, which the lift agent (`verifyVoterMajority` / `buildEvidenceRow` in commit.ts)
+ * builds and the schema recomputes from the finalize/void row's columns. No per-edge referee
+ * signature settles anything any more, so the old DISTINCT void digest is gone.
  *
  * ── The encoding is the stack's, not ours ─────────────────────────────────────
  * The schema's `digest()` and `verify()` are `@optimystic/quereus-plugin-crypto`'s, which
@@ -151,22 +150,20 @@ export function digest(fields: DigestField[]): Uint8Array {
 	return stackDigest(fields, 'sha256', 'bytes') as Uint8Array
 }
 
-/* ── the two lift digest forms ───────────────────────────────────────────────── */
+/* ── the lift pledge digest ───────────────────────────────────────────────────── */
 
 /**
- * The per-edge lift terms both the issuer and the referee sign over. Field NAMES and
- * ORDER mirror the schema's `Digest(Cid, LiftId, RefereeKey, Issuer, Units, Date,
- * Expiry)` exactly (`PendingLift.SignatureValid` / `Ledger.LiftFinalize`). Distinct from
- * `terms.ts`'s `LiftTerms` (the discovery `L`-intent terms) — this is the *settlement*
- * digest input, not the route-capacity advertisement.
+ * The per-edge lift terms the issuer signs over at pledge time. Field NAMES and ORDER mirror the
+ * schema's `digest(Cid, LiftId, Issuer, Units, Date, Expiry)` exactly (`PendingLift.SignatureValid`).
+ * Distinct from `terms.ts`'s `LiftTerms` (the discovery `L`-intent terms) — this is the *pledge*
+ * digest input, not the route-capacity advertisement. (`PendingLift.RefereeKey` is a frozen, inert
+ * anchor column that NO digest binds, so it is NOT a field here.)
  */
 export interface LiftEdgeTerms {
 	/** The tally CID (`TallyCore.Cid`) — per-strand, so each edge's digest is distinct. */
 	cid: string
 	/** The per-edge pledge id (`PendingLift.LiftId`, the strand's PK for this pledge). */
 	liftId: string
-	/** The agreed referee's public key text (`PendingLift.RefereeKey`). */
-	refereeKey: string
 	/** Pledging side on this edge. */
 	issuer: 'S' | 'F'
 	/** Edge amount in THIS tally's denomination smallest units (`PendingLift.Units`). */
@@ -177,14 +174,9 @@ export interface LiftEdgeTerms {
 	expiry: string
 }
 
-/** `Digest(Cid, LiftId, RefereeKey, Issuer, Units, Date, Expiry)` — issuer & referee-commit digest. */
+/** `digest(Cid, LiftId, Issuer, Units, Date, Expiry)` — the issuer pledge digest. */
 export function liftTermsDigest(t: LiftEdgeTerms): Uint8Array {
-	return digest([t.cid, t.liftId, t.refereeKey, t.issuer, t.units, t.date, t.expiry])
-}
-
-/** `Digest(Cid, LiftId, 'void')` — the DISTINCT referee-void digest. */
-export function liftVoidDigest(cid: string, liftId: string): Uint8Array {
-	return digest([cid, liftId, 'void'])
+	return digest([t.cid, t.liftId, t.issuer, t.units, t.date, t.expiry])
 }
 
 /* ── sign / verify at the text boundary (mirrors the schema's verify form) ──────── */
@@ -196,21 +188,11 @@ export function signLiftTerms(secretKey: Uint8Array, t: LiftEdgeTerms): string {
 
 /**
  * Verify a text-form signature over the lift-terms digest against a text-form public key —
- * the exact check `Ledger.LiftFinalize` (referee key) and `PendingLift.SignatureValid`
- * (issuer key) perform. This is the "schema constraint form" the byte-parity test asserts.
+ * the exact check `PendingLift.SignatureValid` (issuer key) performs. This is the "schema
+ * constraint form" the byte-parity test asserts.
  */
 export function verifyLiftTerms(publicKey: string, t: LiftEdgeTerms, signature: string): boolean {
 	return verifyText(publicKey, liftTermsDigest(t), signature)
-}
-
-/** Sign the DISTINCT void digest; returns the signature in text form. */
-export function signLiftVoid(secretKey: Uint8Array, cid: string, liftId: string): string {
-	return toText(sign(secretKey, liftVoidDigest(cid, liftId)))
-}
-
-/** Verify a text-form signature over the void digest — the check `LiftVoid.RefereeVoidValid` performs. */
-export function verifyLiftVoid(publicKey: string, cid: string, liftId: string, signature: string): boolean {
-	return verifyText(publicKey, liftVoidDigest(cid, liftId), signature)
 }
 
 /** A malformed key or signature is a failed check, not a crash -- as the schema's `verify` treats it. */

@@ -7,6 +7,14 @@
         "tess/scripts/mcp-search.mjs"
       ],
       "env": {}
+    },
+    "tallysim-server": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "packages/tallysim-server/dist/bin.js"
+      ],
+      "env": {}
     }
   }
 }

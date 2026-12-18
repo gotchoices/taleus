@@ -1,25 +1,26 @@
 /**
  * The lift agent's route-finding driver (see docs/architecture.md § Denomination-
- * aware discovery, § State mapping). It kicks off a **unidirectional** ChipNet
+ * aware discovery, § State mapping). It kicks off a **unidirectional** TallyNet
  * query from the originator toward the payee (a payment) or back to self (a circular
  * clearing lift), collects the candidate routes discovery returns, selects one, and
  * surfaces the exact source-denomination cost — stopping at "route selected, cost
  * known, not yet pledged". Pledge + commit are the next ticket
  * (`feat-lift-referee-commit`), which consumes the `LiftPlan` assembled here.
  *
- * ChipNet injects all discovery/correlation state, so the agent backs its
+ * TallyNet injects all discovery/correlation state, so the agent backs its
  * originator-state interface with the portfolio `LiftJournal` (schema/portfolio.qsql)
  * — no new store. State is correlated strictly by `liftId`, so concurrent lifts
  * sharing the transport and journal never cross-contaminate.
  *
  * ── The search engine is a port ──────────────────────────────────────────────
- * NOTE: ChipNet is not installable yet (tickets/blocked/chipnet-npm-publish-
- * needed.md), and its **bidirectional** search is unimplemented upstream regardless
- * (§ Why reuse — unidirectional suffices for v1). So the search itself is an
- * injected `DiscoveryEngine` port: in production it wraps ChipNet's unidirectional
- * search over the `/taleus/chipnet/1.0.0` transport, driving the negotiate callbacks
- * (src/lift/discovery.ts); in tests it is a scripted double. The agent's own logic —
- * begin/journal, select, cost, journal-again — is engine-agnostic and fully tested.
+ * NOTE: the search itself is an injected `DiscoveryEngine` port, bound to the real
+ * `tallynet` package by `src/lift/discovery-adapter.ts`: in production it wraps
+ * TallyNet's **unidirectional** search over the `/tallynet/1.0.0` transport, driving
+ * the negotiate callbacks (src/lift/discovery.ts); in tests it is a scripted double.
+ * (Bidirectional search was a ChipNet design-doc feature that was never built —
+ * unidirectional suffices for v1; see docs/architecture.md § Why reuse.) The agent's
+ * own logic — begin/journal, select, cost, journal-again — is engine-agnostic and
+ * fully tested.
  */
 
 import {
@@ -32,7 +33,7 @@ import {
 } from './discovery.js'
 import type { LiftPlan, RefereeSlot, RouteEdge, SourceCost } from './terms.js'
 
-/* ── Portfolio LiftJournal backing (ChipNet-injected originator state) ────────── */
+/* ── Portfolio LiftJournal backing (TallyNet-injected originator state) ────────── */
 
 /**
  * LiftJournal lifecycle states (schema/portfolio.qsql `LiftJournal.State`). Discovery drives
@@ -78,7 +79,7 @@ export interface LiftJournalStore {
 }
 
 /**
- * The originator-state interface ChipNet injects, backed by `LiftJournal`. Records
+ * The originator-state interface TallyNet injects, backed by `LiftJournal`. Records
  * a phase transition for one lift as a fresh journal revision; reads the current
  * row. Correlates strictly by `liftId` — two discoveries in flight write distinct
  * `liftId`s and never share accumulated state.
@@ -118,13 +119,12 @@ export class LiftJournalOriginatorState implements OriginatorState {
 /* ── Discovery engine port ───────────────────────────────────────────────────── */
 
 /**
- * The route search itself. Production impl wraps ChipNet's unidirectional search
- * over the `/taleus/chipnet/1.0.0` transport, calling the negotiate callbacks; it is
- * a port here because ChipNet is unbindable today and its bidirectional mode is
- * unimplemented upstream anyway.
+ * The route search itself. Production impl wraps TallyNet's unidirectional search
+ * over the `/tallynet/1.0.0` transport, calling the negotiate callbacks; it is a port
+ * here, bound to the real `tallynet` package by `src/lift/discovery-adapter.ts`.
  *
  * Contract the agent relies on: `discover` returns whatever candidates the bounded
- * search assembled — a sleeping (non-responding) edge is skipped by ChipNet's time
+ * search assembled — a sleeping (non-responding) edge is skipped by TallyNet's time
  * budget and simply absent, and any late response is folded in before return. A
  * partial round is therefore a normal (possibly empty) candidate list, NOT an error.
  */

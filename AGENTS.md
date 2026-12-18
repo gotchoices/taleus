@@ -1,10 +1,10 @@
-Focus: Taleus — MyCHIPs reboot on Sereus. Tallies (private credit relationships) as two-party Sereus strands; lifts via ChipNet over the tally graph.
+Focus: Taleus — MyCHIPs reboot on Sereus. Tallies (private credit relationships) as two-party Sereus strands; lifts via TallyNet (the in-repo port of ChipNet) over the tally graph.
 
 ## Repo orientation
 
 - `docs/` — design docs. [`docs/index.md`](docs/index.md) is the map (front door); [`docs/architecture.md`](docs/architecture.md) is the canonical system overview — read it before any non-trivial work. Topic deep-dives and [`docs/STATUS.md`](docs/STATUS.md) (open items) are linked from the index.
 - `docs/old/` — legacy docs from the pre-Sereus prototype (bespoke bootstrap protocol, chunk negotiation design). Reference only; do **not** treat as current design. The old `src/`/`test/` bootstrap module is retired — Sereus strand formation replaces it.
-- Yarn-workspaces monorepo under `packages/`: `taleus-core` (platform-neutral core library + Quereus sApp schema in `packages/taleus-core/schema/`, `draft1.qsql`), `taleus-model` (the Taleus apps' shared model: what screens read and do, behind one switch between mock fixtures and the engine; framework-free, consumed by every `taleus-app` target), `taleus-sereus` (Taleus on Sereus: each tally a strand, the `StoreProvider` every host hands the engine over a running cadre node), `taleus-node` (always-on trading service, a client of the cadre), `taleus-app` (client application(s); an [appeus](packages/taleus-app/appeus/README.md) project — design surface in `packages/taleus-app/design/`, generated targets in `packages/taleus-app/apps/<target>/`, framework TBD). Root scripts `yarn build` / `yarn test` / `yarn lint` delegate to workspaces.
+- Yarn-workspaces monorepo under `packages/`: `taleus-core` (platform-neutral core library + Quereus sApp schema in `packages/taleus-core/schema/`, `draft1.qsql`), `tallynet` (platform-neutral lift protocol: route discovery + atomic commit across tally strands; a port of ChipNet, depends on nothing in this repo — see `packages/tallynet/docs/design.md`), `taleus-model` (the Taleus apps' shared model: what screens read and do, behind one switch between mock fixtures and the engine; framework-free, consumed by every `taleus-app` target), `taleus-sereus` (Taleus on Sereus: each tally a strand, the `StoreProvider` every host hands the engine over a running cadre node), `taleus-node` (always-on trading service, a client of the cadre), `taleus-app` (client application(s); an [appeus](packages/taleus-app/appeus/README.md) project — design surface in `packages/taleus-app/design/`, generated targets in `packages/taleus-app/apps/<target>/`, framework TBD), `tallysim` (platform-neutral tally-network simulator: seeded network generators + whole-graph routing oracle + experiment runner/CLI; measures how connected a network must be before payments route — see `packages/tallysim/docs/design.md`; simulator behaviour can also be checked end-to-end through the `tallysim-server` MCP server — wired in `.mcp.json`, built by `yarn build` — where an agent can generate a network, drive a payment, inject faults and read the outcome one tool call at a time), `tallysim-viewer` (a static, server-less browser dev tool that draws a simulated tally network and animates a payment search spreading across it; headless core is unit-tested, rendering is Vite + graphology/sigma + uPlot — see `packages/tallysim-viewer/docs/design.md`). Root scripts `yarn build` / `yarn test` / `yarn lint` delegate to workspaces.
 - `web/` — static public site (`sereus.org/taleus`) + `publish.sh`; same shape as `../chat/web`.
 - `contracts/` — tally contract documents sereus.org publishes ([Stroc](../../stroc) format) + `publish.sh` into the shared sereus.org Stroc catalog. Tallies reference them by CID only.
 - Docs are timeless (describe the intended system); outstanding work lives in `tickets/`, not in doc TODO sections.
@@ -38,6 +38,11 @@ Focus: Taleus — MyCHIPs reboot on Sereus. Tallies (private credit relationship
 
 Start w/ [`docs/index.md`](docs/index.md) then [`docs/architecture.md`](docs/architecture.md) to come up to speed, then read + maintain docs along w/ work.
 
+## Editorial Comments
+The user may edit comments into markdown files for agent consumption using the form:
+<!--EC -->
+When present, follow the enclosed instructions and/or integrate relevant content into the document where appropriate and then remove the comment.
+
 ## Caveman
 
 Respond terse like smart caveman. All technical substance stay. Only fluff die.
@@ -58,9 +63,25 @@ Boundaries: code/commits/PRs written normal.
 
 ## Tickets (tess)
 
-This project uses [tess](tess/) for AI-driven ticket management.
+This project uses [tess](tess/) for AI-driven ticket management (unless an individual package is structured otherwise).
 Read and follow the ticket workflow rules in tess/agent-rules/tickets.md.
 Tickets are in the [tickets/](tickets/) directory.
+
+## Developer-owned files
+
+These state the developer's design or the developer's reading of results. Ticket agents **must not edit, move or
+delete** them, even when a ticket seems to call for it. Report a needed change in the ticket's output instead.
+
+- [`docs/lift-model.md`](docs/lift-model.md) — the lift model's assumptions, rules and claims (the spec under test)
+- [`packages/tallynet/docs/design.md`](packages/tallynet/docs/design.md) — while the settlement redesign is open
+- [`packages/tallynet/docs/lift-rules.md`](packages/tallynet/docs/lift-rules.md) — the lift rule-set language
+- [`packages/tallynet/formal/findings/summary.md`](packages/tallynet/formal/findings/summary.md) — the
+  reconciled findings, including the section written for ChipNet's author
+- [`packages/tallynet/formal/audit/`](packages/tallynet/formal/audit/) — the independent audit model
+- Backlog tickets marked **"Worked by the developer with the agent, not by the tess runner"**
+
+Formal-model tickets may **add** results to the topic files in `packages/tallynet/formal/findings/` and rows to
+`findings/runs.md`; they must not rewrite earlier sections.
 
 ## Code search (tess)
 

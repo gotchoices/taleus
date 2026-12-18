@@ -1,0 +1,16 @@
+{
+	"_note": "Late-commit-rate DROP sweep: scale-free edgesPerNode=3 (mean degree ~6), UNLIMITED capacity, 50 queries, N=100, depth D=6, FAST entity, self-voting originator, fixed per-link latency 100ms (so deliveryBound = 100 at every cell). Sweeps conditions.dropFraction - the fraction of links (not incident to a sleeping/late node) that drop EVERY delivery. KEY MECHANISM (confirmed by the data): a dropped link drops BOTH phases - the promise AND the commit - so a route that crosses a dropped link never completes its promise set, the self-voting originator votes NC at its deadline, and the lift VOIDS rather than committing. A voided lift makes no commit decision, so it is NOT in the committed denominator. The consequence is that drops do NOT create dark or late COMMITTED lifts; instead they SHRINK THE COMMITTED SAMPLE on two fronts: discovery loses routes (attemptedLiftCount falls below 50) and found routes void at the deadline (committedLiftCount falls below attemptedLiftCount). Among the lifts that DO commit, every link on the route delivered, so darkParticipantFraction stays 0 and the above-floor late rate stays 0 - they behave exactly like the clean anchor. Contrast the dark-party sweep, where a non-relayer PROMISES (so the lift commits) but drops only the COMMIT forward, stranding downstream seats dark. Question: as links drop, how far does committedLiftCount fall (the real cost) while dark/late rates on the survivors stay at the clean-anchor values? See ../README.md, ../findings.md and packages/tallysim/docs/design.md.",
+	"base": {
+		"network": { "generator": "scale-free", "params": { "entityCount": 100, "edgesPerNode": 3 }, "capacity": { "kind": "unlimited" }, "seed": 1000 },
+		"workload": { "kind": "payment", "queries": 50, "amount": { "dist": "constant", "params": { "value": 10 } }, "depth": 6, "seed": 2000 },
+		"conditions": { "latency": { "kind": "constant", "value": 100 }, "dropFraction": 0 },
+		"budget": { "initialBudgetMs": 10000, "perHopBudgetMs": 10000 },
+		"conditionsSeed": 3000,
+		"consensus": { "voterNomination": "self" },
+		"consensusSeed": 4000
+	},
+	"vary": [
+		{ "path": "conditions.dropFraction", "values": [0, 0.1, 0.2, 0.3] }
+	],
+	"seeds": [1, 2]
+}

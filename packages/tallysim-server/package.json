@@ -1,0 +1,48 @@
+{
+	"name": "tallysim-server",
+	"version": "0.1.0",
+	"description": "TallySim Server: the Node host around the platform-neutral tallysim World. It holds one running simulation and exposes the World command set as MCP tools over stdio, so an AI agent can generate a network, drive a payment, inject faults and read the result one tool call at a time. Owns disk and transport; the simulation logic lives in tallysim.",
+	"license": "MIT",
+	"private": true,
+	"type": "module",
+	"main": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"bin": "./dist/bin.js",
+	"files": [
+		"dist"
+	],
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		}
+	},
+	"engines": {
+		"node": ">=18"
+	},
+	"scripts": {
+		"build": "tsc -p tsconfig.build.json",
+		"start": "node dist/bin.js",
+		"sim": "node dist/bin.js --ws-port 8787 --no-stdio",
+		"test": "cross-env NODE_OPTIONS=--experimental-vm-modules jest",
+		"lint": "eslint ./src"
+	},
+	"dependencies": {
+		"@modelcontextprotocol/sdk": "^1.32.2",
+		"tallysim": "workspace:^",
+		"ws": "^8.18.3",
+		"zod": "^3.25.76"
+	},
+	"devDependencies": {
+		"@eslint/js": "10.0.1",
+		"@types/jest": "30.0.0",
+		"@types/node": "26.1.1",
+		"cross-env": "7.0.3",
+		"eslint": "10.7.0",
+		"globals": "17.7.0",
+		"jest": "30.4.2",
+		"ts-jest": "29.4.11",
+		"typescript": "6.0.3",
+		"typescript-eslint": "8.63.0"
+	}
+}

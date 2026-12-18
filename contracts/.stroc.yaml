@@ -5,7 +5,10 @@ endorse: []
 withdrawn: []
 
 # Named lists for apps (catalog 1.1). Taleus offers the current entries of `tally-contracts` as the
-# contracts a new tally can be made under; the clauses they include are in no collection. Listed by
-# file, so each published edit's new version is offered and earlier ones stay, marked superseded.
+# contracts a new tally can be made under, and of `lift-contracts` as the Lift contracts an originator
+# can run a Credit Lift under (TrxRecord.liftContract -- a Lift names its contract by CID only, exactly
+# as a tally does); the clauses they include are in no collection. Listed by file, so each published
+# edit's new version is offered and earlier ones stay, marked superseded.
 collections:
   tally-contracts: [Tally_Contract.yaml, Tally_Contract_Arbitration.yaml]
+  lift-contracts: [Lift_Contract.yaml]

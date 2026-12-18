@@ -603,11 +603,30 @@ table Ledger (
     SignerKey text null,   -- authorized PartyKey of the issuing party (Kind='direct' only; null for a finalize)
     Signature text null,   -- issuer chit signature (Kind='direct' only; null for a finalize)
     -- Lift chits (feat-schema-lift-chits). A direct chit is issuer-signed; a lift chit is a FINALIZE of a
-    -- PendingLift pledge, authorized by the referee's commit signature + the pre-signed pledge (no fresh
-    -- issuer signature). See KindColumnsConsistent for the per-Kind null pattern and LiftFinalize for the gate.
+    -- PendingLift pledge, authorized NOT by a single referee signature but by a VOTER MAJORITY: a strict
+    -- majority of the record's own voter set signed a commit (`C`) over TallyNet's record digest, and this
+    -- edge's leg is provably one of the legs those voters signed. All of that is recomputed from the columns
+    -- below (the record digest is byte-identical to tallynet's `recordDigest`; see digest-parity.test.ts).
+    -- See KindColumnsConsistent for the per-Kind null pattern and LiftFinalize for the gate.
     Kind text check (Kind in ('direct','lift')) default 'direct',  -- direct chit vs finalized lift chit
     LiftId text null,            -- Kind='lift' only: the PendingLift being finalized
-    RefereeSignature text null,  -- Kind='lift' only: referee commit signature over the lift-terms digest
+    -- Kind='lift' only: the settlement evidence a finalize carries, from which the schema recomputes the
+    -- voter-majority gate. These reconstruct exactly what the lift's voters signed (tallynet's `recordDigest`
+    -- over the record's immutable core) plus the proofs tying THIS edge to it:
+    TransactionCode text null,   -- the record's transaction code (replay-bound into the signed digest)
+    SessionCode text null,       -- the record's session code (replay-bound into the signed digest)
+    Weighting text null,         -- ConsensusMethod.weighting ('distinct-voter')
+    ThresholdNum integer null,   -- ConsensusMethod.thresholdNum (INTEGER affinity -- see digest-parity.test.ts)
+    ThresholdDen integer null,   -- ConsensusMethod.thresholdDen (INTEGER affinity)
+    Equivocation text null,      -- equivocationRule(method): 'neither' (default) or 'first-vote'
+    RuleSet text null,           -- the lift rule set's CID (required on the record; bound into the signed digest)
+    ValuesRoot text null,        -- set_commit over the proposer's rule-set parameter values (disclosed value)
+    VotersRoot text null,        -- set_commit over the voter set (bound into the signed digest, disclosed value)
+    VoterLeaves text null,       -- JSON [[key,key,key],...]: the full disclosed voter set (reconstructs VotersRoot)
+    LinksRoot text null,         -- set_commit over the route legs' settlement terms (bound into the signed digest)
+    LinkLeaf text null,          -- JSON [[nonce,"issuer|units|date|expiry",salt]]: THIS edge's disclosed leg leaf
+    HiddenLinks text null,       -- JSON [digest,...]: opaque leaf digests of the OTHER legs ('[]' for a one-leg route)
+    Signatures text null,        -- JSON [{a:voterKey,s:sigText,f:'C'|'NC'},...]: the voter signatures over the record
 
     -- Kind='direct' only: SignerKey resolves against the issuing party's own authorized set. A finalize
     -- (Kind='lift') carries no fresh issuer signature -- it is authorized by LiftFinalize (referee commit +
@@ -686,20 +705,46 @@ table Ledger (
             and not exists (select 1 from InvoiceDecline where InvoiceId = New.InvoiceId)
         )
     ),
-    -- Finalize gate (Kind='lift' only): a referee commit signature settles a PendingLift pledge as this
-    -- fresh Ledger row. The leading `exists` guard is LOAD-BEARING -- a Quereus CHECK passes when its
-    -- expression is NULL (only a definite FALSE rejects; see TallyContract.DenominationImmutable and
+    -- LEGACY SETTLEMENT MODEL: this gate recomputes a voter majority, mirroring src/lift/commit.ts
+    -- verifyVoterMajority. TallyNet settlement now runs through the rule-set-driven evaluator (fact-driven
+    -- settlement node + CID-selected driver); migrating this gate (and LiftVoid's) onto the evaluator
+    -- read-outs (liftOutcome/tallyValue, re-checking each chit with chitProofAuthentic/chitProofSufficient)
+    -- is engine work, written up in tallynet docs/integration.md section "What the engine must build".
+    -- Until then this recompute stays the schema's current, still-supported settle.
+    -- Finalize gate (Kind='lift' only): a VOTER MAJORITY -- not a single referee -- settles a PendingLift
+    -- pledge as this fresh Ledger row. The leading `exists` guard is LOAD-BEARING -- a Quereus CHECK passes
+    -- when its expression is NULL (only a definite FALSE rejects; see TallyContract.DenominationImmutable and
     -- quereus runtime/emit/constraint-check.ts). Without it, a finalize naming a non-existent LiftId leaves
-    -- every `pending.*` sub-select NULL and the whole check NULL -> ACCEPT; the guard forces a definite FALSE.
+    -- every `PendingLift.*` sub-select NULL and the whole check NULL -> ACCEPT; the guard forces a definite
+    -- FALSE. The gate recomputes, from this row's own columns, exactly what the lift's voters signed and that
+    -- this edge was one of the legs they signed:
     --   (a) a matching PendingLift pledge exists for New.LiftId;
-    --   (b) Issuer/Units/Date equal the pledge's, so the settled delta AND the referee digest match it;
-    --   (c) the referee commit signature verifies against the pledge's RefereeKey over the lift-terms digest
-    --       (field order per the PendingLift.SignatureValid protocol-contract NOTE) -- binding Cid + LiftId
-    --       makes a commit signed for another tally or another lift impossible to replay here;
-    --   (d) NotVoided: no LiftVoid for this LiftId (finalize-after-void rejected).
+    --   (b) Issuer/Units/Date equal the pledge's, so the settled delta matches what was pledged on this edge;
+    --   (c) VOTER MAJORITY: a strict majority of the record's voter set (Count/Total via `settlesUnder`'s
+    --       `Count*2 > Total and Count*ThresholdDen >= ThresholdNum*Total`, byte-for-byte tallynet's
+    --       discovery/types.ts settlesUnder) signed a verifying `C` commit over the record digest
+    --       `digest('taleus/lift-record/v1','C', TransactionCode, SessionCode, Weighting, ThresholdNum,
+    --       ThresholdDen, Equivocation, RuleSet, ValuesRoot, VotersRoot, LinksRoot)`. Under the 'neither'
+    --       equivocation rule a voter that ALSO cast a verifying `NC` is excluded from Count (its weight
+    --       stays in Total) -- the exact mirror of src/lift/commit.ts verifyVoterMajority. TransactionCode +
+    --       SessionCode bind the record to this transaction, so a signature for another lift cannot be replayed.
+    --   (d) ROUTE MEMBERSHIP: this edge's leg leaf (LinkLeaf) is provably in the voter-signed LinksRoot set
+    --       (set_verify over LinkLeaf + the other legs' HiddenLinks), and the disclosed leg's settlement terms
+    --       (`issuer|units|date|expiry`) equal this pledge's own terms -- so a different leg of the same route
+    --       cannot be substituted for this edge, and the terms the voters saw match what settles here.
+    --   (e) VOTER SET PROVEN: VoterLeaves reconstructs VotersRoot (set_verify, full disclosure) -- so the
+    --       Count voters are exactly the set bound into the signed digest, not an attacker-chosen list.
+    --   (f) NotVoided: no LiftVoid for this LiftId (finalize-after-void rejected).
+    -- NOTE: the schema does NOT recompute `makeNonce` (not a SQL scalar), so it does not itself re-derive the
+    -- leg nonce from the pledge's link id; it binds route identity via (d)'s set_verify (this leaf, with its
+    -- nonce, is in the signed LinksRoot) plus the (d) terms match, and trusts the agent's nonce check
+    -- (src/lift/commit.ts edgeInRecord) for nonce<->tally identity. See docs 9.153.
     -- One finalize per lift is the unique index `LedgerByLift`, not this CHECK: a direct chit's LiftId is
     -- null, so the index admits any number of those and exactly one row per lift -- race-safe, where the
     -- self-count it replaces was not. See the InvoiceLink note.
+    -- json_each over an attacker-supplied column THROWS (aborts the txn) on non-JSON, so every json_each over
+    -- Signatures/VoterLeaves is guarded by `case when json_valid(col) then (...) else 0 end` -- a definite 0,
+    -- never a NULL, so a malformed row is a definite FALSE reject, never a NULL accept.
     -- Isolation caveat on the cross-table NotVoided clause: see the InvoiceLink note.
     constraint LiftFinalize check on insert (
         New.Kind = 'direct'
@@ -708,20 +753,42 @@ table Ledger (
             and New.Issuer = (select Issuer from PendingLift where LiftId = New.LiftId)
             and New.Units  = (select Units  from PendingLift where LiftId = New.LiftId)
             and New.Date   = (select Date   from PendingLift where LiftId = New.LiftId)
-            and verify(
-                digest(
-                    (select Cid from TallyCore),
-                    New.LiftId,
-                    (select RefereeKey from PendingLift where LiftId = New.LiftId),
-                    New.Issuer,
-                    New.Units,
-                    New.Date,
-                    (select Expiry from PendingLift where LiftId = New.LiftId)
-                ),
-                New.RefereeSignature,
-                (select RefereeKey from PendingLift where LiftId = New.LiftId),
-                'ed25519'
+            -- (c) voter majority over 'C' (settlesUnder bit-for-bit)
+            and (
+                select Cnt * 2 > Tot and Cnt * New.ThresholdDen >= New.ThresholdNum * Tot
+                from (
+                    select
+                        case when json_valid(New.Signatures) and json_valid(New.VoterLeaves) then (
+                            select count(distinct Sig.value ->> '$.a')
+                            from json_each(New.Signatures) Sig
+                            where Sig.value ->> '$.f' = 'C'
+                              and (Sig.value ->> '$.a') in (select L.value ->> '$[0]' from json_each(New.VoterLeaves) L)
+                              and verify(
+                                  digest('taleus/lift-record/v1', 'C', New.TransactionCode, New.SessionCode, New.Weighting,
+                                         New.ThresholdNum, New.ThresholdDen, New.Equivocation, New.RuleSet, New.ValuesRoot,
+                                         New.VotersRoot, New.LinksRoot),
+                                  Sig.value ->> '$.s', Sig.value ->> '$.a', 'ed25519')
+                              and (New.Equivocation <> 'neither' or not exists (
+                                  select 1 from json_each(New.Signatures) Opp
+                                  where Opp.value ->> '$.f' = 'NC'
+                                    and (Opp.value ->> '$.a') = (Sig.value ->> '$.a')
+                                    and (Opp.value ->> '$.a') in (select L2.value ->> '$[0]' from json_each(New.VoterLeaves) L2)
+                                    and verify(
+                                        digest('taleus/lift-record/v1', 'NC', New.TransactionCode, New.SessionCode, New.Weighting,
+                                               New.ThresholdNum, New.ThresholdDen, New.Equivocation, New.RuleSet, New.ValuesRoot,
+                                               New.VotersRoot, New.LinksRoot),
+                                        Opp.value ->> '$.s', Opp.value ->> '$.a', 'ed25519')))
+                        ) else 0 end as Cnt,
+                        case when json_valid(New.VoterLeaves) then (select count(*) from json_each(New.VoterLeaves)) else 0 end as Tot
+                )
             )
+            -- (d) this edge's leg is in the voter-signed route, with matching terms
+            and set_verify(New.LinksRoot, New.LinkLeaf, New.HiddenLinks)
+            and (New.LinkLeaf ->> '$[0][1]')
+                = (select Issuer || '|' || Units || '|' || Date || '|' || Expiry from PendingLift where LiftId = New.LiftId)
+            -- (e) the disclosed voter set reconstructs the signed VotersRoot
+            and set_verify(New.VotersRoot, New.VoterLeaves, '[]')
+            -- (f) finalize-after-void rejected
             and not exists (select 1 from LiftVoid V where V.LiftId = New.LiftId)
         )
     ),
@@ -729,13 +796,31 @@ table Ledger (
     -- finalize carries the lift fields, no issuer signature, and never answers an invoice. Written as a
     -- disjunction so a NULL Kind (which the column-level `Kind in (...)` check would let pass, since a CHECK
     -- passes on NULL) makes BOTH arms FALSE -> definite reject; a malformed row of either kind is rejected.
+    -- Every lift evidence column is forced NOT NULL for a lift row (and NULL for a direct one). NOT NULL is
+    -- load-bearing: a NULL column makes its arm FALSE (definite reject), so the json_each / digest / set_verify
+    -- expressions in LiftFinalize never meet a NULL where they would otherwise yield NULL and risk a NULL
+    -- accept. RuleSet and ValuesRoot are forced NOT NULL too -- every lift record carries both (an empty
+    -- value map is set_commit([]), never NULL; see digest-parity.test.ts). `At` is left unconstrained for a
+    -- lift (a finalize carries no instant).
     constraint KindColumnsConsistent check on insert (
         (New.Kind = 'direct'
-            and New.LiftId is null and New.RefereeSignature is null
-            and New.SignerKey is not null and New.Signature is not null and New.At is not null)
+            and New.LiftId is null
+            and New.SignerKey is not null and New.Signature is not null and New.At is not null
+            and New.TransactionCode is null and New.SessionCode is null and New.Weighting is null
+            and New.ThresholdNum is null and New.ThresholdDen is null and New.Equivocation is null
+            and New.RuleSet is null and New.ValuesRoot is null
+            and New.VotersRoot is null and New.VoterLeaves is null
+            and New.LinksRoot is null and New.LinkLeaf is null and New.HiddenLinks is null
+            and New.Signatures is null)
         or (New.Kind = 'lift'
-            and New.LiftId is not null and New.RefereeSignature is not null
-            and New.SignerKey is null and New.Signature is null and New.InvoiceId is null)
+            and New.LiftId is not null
+            and New.SignerKey is null and New.Signature is null and New.InvoiceId is null
+            and New.TransactionCode is not null and New.SessionCode is not null and New.Weighting is not null
+            and New.ThresholdNum is not null and New.ThresholdDen is not null and New.Equivocation is not null
+            and New.RuleSet is not null and New.ValuesRoot is not null
+            and New.VotersRoot is not null and New.VoterLeaves is not null
+            and New.LinksRoot is not null and New.LinkLeaf is not null and New.HiddenLinks is not null
+            and New.Signatures is not null)
     ),
     constraint NotClosed check on insert (not exists (select 1 from TallyClosed)),  -- closed is terminal (TallyClosed)
     constraint InsertOnly check on delete, update (0)
@@ -756,15 +841,24 @@ table Ledger (
 -- referee-committed others finalize). Inherent to a referee-arbitrated, no-cross-strand-transaction model;
 -- referee reliability is the mitigation. A bounded party-driven release is parked in
 -- backlog/feat-lift-timeout-release -- do NOT add a unilateral party void here.
+-- NOTE (voter-majority settlement — NOW ENFORCED by the schema): a lift settles when a VOTER MAJORITY of
+-- the record's own voter set signs a commit over TallyNet's record digest, which Ledger.LiftFinalize
+-- recomputes from the finalize row's columns (the record digest is the framed tuple `recordDigest`, proven
+-- byte-identical to the schema's digest() by src/lift/digest-parity.test.ts -- NOT DAG-CBOR). This resolves
+-- the old "schema cannot recompute TallyNet's digest" blocker (design note schema-cannot-recompute-tallynet-digest).
+-- RefereeKey is now a FROZEN, INERT settlement-anchor column: its value is the originator's anchor key,
+-- bound only by the issuer's own pledge signature below; it is in NO settlement digest and gates nothing at
+-- finalize. The voter set, not any single key, authorizes settlement. (RefereeKey is kept rather than
+-- dropped so OpenPendingLift and the pledge wire shape stay stable; a later ticket may retire it.)
 table PendingLift (
     LiftId text,           -- globally-unique lift id (from the ChipNet route); one pending chit per lift per strand
-    RefereeKey text,       -- agreed referee's public key; every resolution signature verifies against THIS key
+    RefereeKey text,       -- INERT settlement-anchor key (originator's); bound only by the issuer pledge, in no settlement digest
     Issuer text check (Issuer in ('S','F')),  -- side pledging value on this edge (foil +Units, stock -Units, as in SettledBalance)
     Units integer check (Units > 0),           -- edge amount in THIS tally's denomination (per the committed route's rates)
     Date text check ((IsISODate(Date) and length(Date) = 10)),         -- pledge timestamp
     Expiry text check ((IsISODate(Expiry) and length(Expiry) = 10)),     -- advisory staleness bound + signed term; NOT a per-strand finalize gate (decision 2)
     SignerKey text,        -- authorized PartyKey of the issuing party
-    Signature text,        -- issuer signs digest(Cid, LiftId, RefereeKey, Issuer, Units, Date, Expiry)
+    Signature text,        -- issuer signs digest(Cid, LiftId, Issuer, Units, Date, Expiry)
 
     primary key (LiftId),
     -- SignerKey resolves against the issuing side's own authorized set (mirror Ledger.SignerAuthorized).
@@ -772,14 +866,14 @@ table PendingLift (
         select PublicKey from AuthorizedKey AK
         where AK.Sid = (select case when New.Issuer = 'S' then StockSid else FoilSid end from TallyCore)
     )),
-    -- Issuer pledge signature over the lift-terms digest.
-    -- NOTE (protocol contract): this digest field order -- Cid, LiftId, RefereeKey, Issuer, Units, Date,
-    -- Expiry -- is the SAME lift-terms digest the ChipNet referee signs at commit (see Ledger.LiftFinalize).
-    -- It is a cross-component contract: feat-chipnet-integration MUST NOT drift from this order, or a valid
-    -- referee commit will fail to verify against the pledge. The void digest is DISTINCT -- digest(Cid,
-    -- LiftId, 'void') (LiftVoid) -- so a commit signature can never be replayed as a void or vice versa.
+    -- Issuer pledge signature over the pledge-terms digest.
+    -- NOTE: the digest field order is Cid, LiftId, Issuer, Units, Date, Expiry -- RefereeKey is NO LONGER in
+    -- it (it is now inert; see the table header note). This is purely the issuer's own pledge: it binds this
+    -- party to the amount/date/expiry it reserves on this edge. It no longer doubles as a referee-commit
+    -- digest -- settlement is now the voter majority recomputed in Ledger.LiftFinalize, over a different
+    -- (record) digest entirely. The void path (LiftVoid) is likewise voter-NC-majority, not a referee void.
     constraint SignatureValid check on insert (verify(
-        digest((select Cid from TallyCore), LiftId, RefereeKey, Issuer, Units, Date, Expiry),
+        digest((select Cid from TallyCore), LiftId, Issuer, Units, Date, Expiry),
         Signature,
         New.SignerKey,
         'ed25519'
@@ -788,52 +882,126 @@ table PendingLift (
     constraint NotClosed check on insert (not exists (select 1 from TallyClosed)),  -- closed is terminal (TallyClosed)
     -- No credit gate: a pledge is a conditional chit, accepted when duly signed (see Ledger). Whether to
     -- pledge, and how much, is the issuer agent's trading-variable policy.
-    -- Closing gate: while any CloseRequest is filed, a new pledge may only move the RESERVED balance TOWARD
-    -- zero. Lifts are automated, so a closing tally must not be drawn into one that grows it; a direct
-    -- chit, a party's own promise, is not gated (see Ledger). ReservedBalance read with a plain ref already
-    -- includes this new pledge, so NR = reserved WITH this pledge, D = New.Units * (F:+1, S:-1) = this
-    -- pledge's delta, PR = NR - D = prior reserved. Same-sign / bounded form, no abs(): reduce a positive
-    -- reserved balance toward 0, or a negative one toward 0, and forbid a sign-flip overshoot.
-    -- NOTE: commit-time deferred CHECK reading `exists (select 1 from CloseRequest)` -- SAME open isolation
-    -- question already flagged for PartyKeyRevocation.NotLastKey; not re-solved here.
+    -- Closing gate: while any CloseRequest is filed, a new pledge may only move the balance TOWARD zero,
+    -- and may not overshoot (flip sign past zero). Lifts are automated, so a closing tally must not be
+    -- drawn into one that grows it; a direct chit, a party's own promise, is not gated (see Ledger).
+    -- DIRECTIONAL (feat-schema-directional-reserve): a pledge touches exactly one projection -- a foil-
+    -- issued pledge (delta +Units) can only move the ceiling, a stock-issued pledge (delta -Units) only
+    -- the floor -- so each pledge is gated on the ONE-SIDED worst case it moves, never the netted
+    -- ReservedBalance. Netting defeated the gate: an incoming (foil) pledge open from before the close
+    -- padded the netted number, so an oversized outgoing (stock) pledge could look like a reduction-to-
+    -- zero while actually setting up a sign-flip once the two resolve independently (one finalizes, one
+    -- voids). ProjectedCeiling / ProjectedFloor ignore the opposite direction, so that masking is gone.
+    -- Each projection, read with a plain ref, already includes this new pledge: NP = the projection WITH
+    -- this pledge, D = New.Units * (F:+1, S:-1) = this pledge's own delta, PP = NP - D = the prior
+    -- projection. Same-sign / bounded form, no abs(): reduce a positive projection toward 0, or a negative
+    -- one toward 0, and forbid a sign-flip overshoot. The foil branch (D = +Units) reads ProjectedCeiling,
+    -- so PP = ceiling - Units; the stock branch (D = -Units) reads ProjectedFloor, so PP = floor + Units.
+    -- NOTE: commit-time deferred CHECK reading `exists (select 1 from CloseRequest)` and the projections'
+    -- OpenPendingLift read -- SAME open isolation question already flagged for PartyKeyRevocation.NotLastKey;
+    -- not re-solved here.
     constraint ClosingReducesReserved check on insert (
         not exists (select 1 from CloseRequest)
-        or ((select Balance from ReservedBalance) - (New.Units * case when New.Issuer = 'F' then 1 else -1 end) > 0  -- PR > 0
-            and (select Balance from ReservedBalance) >= 0                                                           -- NR >= 0
-            and (select Balance from ReservedBalance) < (select Balance from ReservedBalance) - (New.Units * case when New.Issuer = 'F' then 1 else -1 end))  -- NR < PR
-        or ((select Balance from ReservedBalance) - (New.Units * case when New.Issuer = 'F' then 1 else -1 end) < 0  -- PR < 0
-            and (select Balance from ReservedBalance) <= 0                                                           -- NR <= 0
-            and (select Balance from ReservedBalance) > (select Balance from ReservedBalance) - (New.Units * case when New.Issuer = 'F' then 1 else -1 end))  -- NR > PR
+        -- Foil-issued pledge (delta +Units): gate on the upside projection alone, which ignores every
+        -- open stock-issued pledge. NP = ceiling WITH this pledge, PP = ceiling - Units = prior ceiling.
+        or (New.Issuer = 'F' and (
+            ((select Balance from ProjectedCeiling) - New.Units > 0                                 -- PP > 0
+                and (select Balance from ProjectedCeiling) >= 0                                     -- NP >= 0
+                and (select Balance from ProjectedCeiling) < (select Balance from ProjectedCeiling) - New.Units)  -- NP < PP
+            or ((select Balance from ProjectedCeiling) - New.Units < 0                              -- PP < 0
+                and (select Balance from ProjectedCeiling) <= 0                                     -- NP <= 0
+                and (select Balance from ProjectedCeiling) > (select Balance from ProjectedCeiling) - New.Units)  -- NP > PP
+        ))
+        -- Stock-issued pledge (delta -Units): gate on the downside projection alone, which ignores every
+        -- open foil-issued pledge. NP = floor WITH this pledge, PP = floor + Units = prior floor.
+        or (New.Issuer = 'S' and (
+            ((select Balance from ProjectedFloor) + New.Units > 0                                   -- PP > 0
+                and (select Balance from ProjectedFloor) >= 0                                       -- NP >= 0
+                and (select Balance from ProjectedFloor) < (select Balance from ProjectedFloor) + New.Units)  -- NP < PP
+            or ((select Balance from ProjectedFloor) + New.Units < 0                                -- PP < 0
+                and (select Balance from ProjectedFloor) <= 0                                       -- NP <= 0
+                and (select Balance from ProjectedFloor) > (select Balance from ProjectedFloor) + New.Units)  -- NP > PP
+        ))
     ),
     constraint InsertOnly check on delete, update (0)
 ) with tags ("optimystic.network_watch" = true);
 
--- Referee-signed void of a pending lift (feat-schema-lift-chits): an explicit abort OR a post-timeout void
--- -- the SAME mechanism (decision 2). The referee is the sole arbiter; parties NEVER unilaterally void, so
--- one referee signature resolves every strand the same way and cross-strand atomicity holds with no
--- cross-strand transaction. Voiding writes NO settled Ledger row -- the pledge simply drops out of
+-- Voter-majority void of a pending lift (feat-schema-lift-chits): an explicit abort OR a post-timeout void
+-- -- the SAME mechanism (decision 2). Voiding is NOT a single referee's act: it carries the SAME record
+-- evidence a finalize does, and settles when a VOTER MAJORITY signed the VOID face (`NC`) over the record
+-- digest (VoidMajority below), the exact mirror of Ledger.LiftFinalize's commit (`C`) majority. Parties
+-- NEVER unilaterally void; the voter set resolves every strand the same way and cross-strand atomicity holds
+-- with no cross-strand transaction. Voiding writes NO settled Ledger row -- the pledge simply drops out of
 -- OpenPendingLift, releasing its reserved capacity. Mutual exclusion with finalize is enforced both ways
--- (NotFinalized here; LiftFinalize.NotVoided there); double-void collides on the primary key.
+-- (NotFinalized here; LiftFinalize's (f) NotVoided there); double-void collides on the primary key.
+-- The commit (`C`) and void (`NC`) faces sign DISTINCT bytes (kind is in the record digest), so a commit
+-- majority can never settle a void or vice versa. The same json_valid / set_verify / NULL-safety reasoning
+-- as Ledger.LiftFinalize applies -- every clause here is a definite FALSE on a malformed row.
 table LiftVoid (
     LiftId text,             -- one void per lift; PK also blocks double-void
-    RefereeSignature text,   -- referee signs digest(Cid, LiftId, 'void') -- DISTINCT from the commit digest
+    -- The SAME record evidence a finalize carries (see Ledger's Kind='lift' columns), the void face only:
+    TransactionCode text,
+    SessionCode text,
+    Weighting text,
+    ThresholdNum integer,
+    ThresholdDen integer,
+    Equivocation text,
+    RuleSet text,            -- the lift rule set's CID (required on the record; bound into the signed digest)
+    ValuesRoot text,         -- set_commit over the proposer's rule-set parameter values (disclosed value)
+    VotersRoot text,
+    VoterLeaves text,        -- JSON [[key,key,key],...]
+    LinksRoot text,
+    LinkLeaf text,           -- JSON [[nonce,"issuer|units|date|expiry",salt]]: this edge's disclosed leg leaf
+    HiddenLinks text,        -- JSON [digest,...] of the other legs ('[]' for a one-leg route)
+    Signatures text,         -- JSON [{a,s,f},...]: the voter signatures (the NC face decides the void)
 
     primary key (LiftId),
     -- The pledge being voided must exist. `in (subquery)` over a non-null PK column yields a definite FALSE
-    -- (not NULL) when absent, so this rejects a void with no pledge and shields RefereeVoidValid's sub-select.
+    -- (not NULL) when absent, so this rejects a void with no pledge AND makes VoidMajority's pledge-terms
+    -- sub-select a definite value (a pledge-absent void is already rejected here, so VoidMajority's NULL
+    -- terms-compare in that case can never admit a row).
     constraint PendingExists check on insert (New.LiftId in (select LiftId from PendingLift)),
     -- Mutual exclusion with finalize: no settled lift row may already exist for this LiftId. Commit-time
     -- deferred CHECK; same Optimystic isolation caveat as Ledger.LiftFinalize / InvoiceLink / NotLastKey.
     constraint NotFinalized check on insert (not exists (select 1 from Ledger L where L.LiftId = New.LiftId and L.Kind = 'lift')),
-    -- Referee void signature over the DISTINCT void digest, verified against the pledge's RefereeKey. The
-    -- distinct digest is what makes a commit signature un-replayable as a void (and vice versa). PendingExists
-    -- guarantees the RefereeKey sub-select is a definite value here.
-    constraint RefereeVoidValid check on insert (verify(
-        digest((select Cid from TallyCore), New.LiftId, 'void'),
-        New.RefereeSignature,
-        (select RefereeKey from PendingLift where LiftId = New.LiftId),
-        'ed25519'
-    )),
+    -- VOTER MAJORITY over the VOID face ('NC'): the exact mirror of Ledger.LiftFinalize's (c)/(d)/(e), with
+    -- 'NC' as the deciding face and 'C' in the equivocation-exclusion digest. No `exists` guard is needed
+    -- inside -- PendingExists is a separate, always-evaluated constraint -- and each clause is a definite
+    -- FALSE on a malformed row (Count=0 -> 0*2>Total FALSE; set_verify FALSE on a NULL/garbage root).
+    constraint VoidMajority check on insert (
+        (
+            select Cnt * 2 > Tot and Cnt * New.ThresholdDen >= New.ThresholdNum * Tot
+            from (
+                select
+                    case when json_valid(New.Signatures) and json_valid(New.VoterLeaves) then (
+                        select count(distinct Sig.value ->> '$.a')
+                        from json_each(New.Signatures) Sig
+                        where Sig.value ->> '$.f' = 'NC'
+                          and (Sig.value ->> '$.a') in (select L.value ->> '$[0]' from json_each(New.VoterLeaves) L)
+                          and verify(
+                              digest('taleus/lift-record/v1', 'NC', New.TransactionCode, New.SessionCode, New.Weighting,
+                                     New.ThresholdNum, New.ThresholdDen, New.Equivocation, New.RuleSet, New.ValuesRoot,
+                                     New.VotersRoot, New.LinksRoot),
+                              Sig.value ->> '$.s', Sig.value ->> '$.a', 'ed25519')
+                          and (New.Equivocation <> 'neither' or not exists (
+                              select 1 from json_each(New.Signatures) Opp
+                              where Opp.value ->> '$.f' = 'C'
+                                and (Opp.value ->> '$.a') = (Sig.value ->> '$.a')
+                                and (Opp.value ->> '$.a') in (select L2.value ->> '$[0]' from json_each(New.VoterLeaves) L2)
+                                and verify(
+                                    digest('taleus/lift-record/v1', 'C', New.TransactionCode, New.SessionCode, New.Weighting,
+                                           New.ThresholdNum, New.ThresholdDen, New.Equivocation, New.RuleSet, New.ValuesRoot,
+                                           New.VotersRoot, New.LinksRoot),
+                                    Opp.value ->> '$.s', Opp.value ->> '$.a', 'ed25519')))
+                    ) else 0 end as Cnt,
+                    case when json_valid(New.VoterLeaves) then (select count(*) from json_each(New.VoterLeaves)) else 0 end as Tot
+            )
+        )
+        and set_verify(New.LinksRoot, New.LinkLeaf, New.HiddenLinks)
+        and (New.LinkLeaf ->> '$[0][1]')
+            = (select Issuer || '|' || Units || '|' || Date || '|' || Expiry from PendingLift where LiftId = New.LiftId)
+        and set_verify(New.VotersRoot, New.VoterLeaves, '[]')
+    ),
     constraint InsertOnly check on delete, update (0)
 ) with tags ("optimystic.network_watch" = true);
 
@@ -1170,6 +1338,34 @@ view ReservedPerspectiveBalance as
             * (case when P.Sid = (select StockSid from TallyCore) then 1 else -1 end) as Balance
     from (select StockSid as Sid from TallyCore union select FoilSid as Sid from TallyCore) P;
 
+-- One-sided projections of the stock-perspective balance (feat-schema-directional-reserve). Each is a
+-- WORST CASE in one direction, used by the close gate (ClosingReducesReserved) to measure a pledge
+-- against only the direction it can move. ReservedBalance (above) stays the EXPECTED landing point --
+-- settled netted with every open pledge -- and is the honest figure to show a person; it is NOT a gate
+-- input. These are gate inputs, not display values.
+--   ProjectedCeiling = settled + every OPEN foil-issued pledge; it IGNORES stock-issued pledges. The
+--       highest the stock-perspective balance could reach if every incoming pledge finalizes and every
+--       outgoing one voids.
+--   ProjectedFloor   = settled - every OPEN stock-issued pledge; it IGNORES foil-issued pledges. The
+--       lowest it could reach (every outgoing pledge finalizes, every incoming one voids).
+-- Invariant: ProjectedCeiling >= settled >= ProjectedFloor, and
+-- ReservedBalance = ProjectedCeiling + ProjectedFloor - settled (the netted middle). Single row
+-- (TallyCore is one row). Each coalesces the empty-pledge sum to 0, so with no open pledges each equals
+-- SettledBalance -- a non-null Balance, which keeps the gate a definite boolean (no NULL-accepts), the
+-- same single-row, coalesce-guarded shape as ReservedBalance.
+-- NOTE: these read OpenPendingLift at commit exactly as ReservedBalance does; the cross-row deferred-
+-- CHECK isolation question flagged for PartyKeyRevocation.NotLastKey / InvoiceLink is neither introduced
+-- nor closed here.
+view ProjectedCeiling as
+    select (select Balance from SettledBalance)
+         + coalesce((select sum(Units) from OpenPendingLift where Issuer = 'F'), 0) as Balance
+    from TallyCore;
+
+view ProjectedFloor as
+    select (select Balance from SettledBalance)
+         - coalesce((select sum(Units) from OpenPendingLift where Issuer = 'S'), 0) as Balance
+    from TallyCore;
+
 -- Lift lading: what a lift may move through this tally, per direction.
 -- A direction is named by its receiver -- the party whose perspective balance rises;
 -- the counterparty releases the same value (perspective balances are negatives of each
@@ -1184,6 +1380,10 @@ view ReservedPerspectiveBalance as
 -- bound, and the schema enforces neither -- this view is what agents read to size and price a lift.
 -- Balance here is the RESERVED perspective balance (settled + open pending lifts), so an open pledge
 -- already subtracts from advertised free capacity -- concurrent lifts do not double-advertise the same room.
+-- NOTE: advertised capacity nets opposite-direction pledges (it reads the netted ReservedPerspectiveBalance),
+-- so it over-advertises when an open incoming pledge pads the figure -- the same masking the close gate no
+-- longer has. The directional projections (ProjectedCeiling / ProjectedFloor) exist if a future tightening
+-- wants to advertise a one-sided worst case here; tracked in backlog/feat-lift-lading-directional-advertise.
 view LiftLading as
     select
         RV.Sid as ReceiverSid,

@@ -146,7 +146,7 @@ while claiming to prove an authorization rule.
 |---|---|---|
 | `src/crypto/` | key generation, sign, verify, sha256 | no |
 | `src/lift/` | discovery, agent, referee, commit, **the canonical digest and encodings** | no |
-| `src/transport/` | ChipNet protocol and comms | no |
+| `src/transport/` | TallyNet protocol and comms | no |
 | `src/store/` | the Quereus strand: host scalars, statement loading, row writes | no |
 | `src/store/schema-node.ts` | reading `.qsql` off a filesystem | **yes — only here** |
 | `src/tally/` | formation, keys, negotiation, chits — **schema-facing row builders** | no |

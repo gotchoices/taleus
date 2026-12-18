@@ -1,0 +1,12 @@
+{
+	"cli": "trade",
+	"outputs": ["jsonl", "csv"],
+	"outDir": "experiments/farm-demo/out",
+	"expand": {
+		"spec": "experiments/farm-demo/scenario.json",
+		"seeds": [1, 2, 3, 4]
+	},
+	"combine": {
+		"jsonl": "experiments/farm-demo/out/demo.jsonl"
+	}
+}

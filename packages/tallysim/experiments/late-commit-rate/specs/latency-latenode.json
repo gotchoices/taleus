@@ -1,0 +1,16 @@
+{
+	"_note": "Late-commit-rate LATENCY-LATENODE sweep (a slow-tail from a fraction of slow NODES): scale-free edgesPerNode=3 (mean degree ~6), UNLIMITED capacity, 50 queries, N=100, depth D=6, FAST entity (conditions.lateFraction is a network-conditions knob the fast entity declares - NOT a bad-actors knob), self-voting originator. Base per-link latency is constant 100ms; a fraction of entities are made LATE (both their incident links carry conditions.lateLatencyMs = 1000, a 10x slow tail). Sweeps conditions.lateFraction over {0, 0.1, 0.2}: at 0 every link is 100ms (median=p95=max=100, the clean anchor); as the fraction rises, most links stay 100 but a growing minority are 1000, which LIFTS p95 (and max) while the MEDIAN stays near 100. The deadline-step grid is keyed to a REFERENCE latency a deployment could observe - median and 95th-percentile per-link latency (nearest-rank over delivering links; late-node links ARE in the population by design, the heavy tail). Question: with the median pinned at ~100 and a widening slow-node tail, how does the late rate (per lift, per participant) differ when step is keyed to the median (ignores the tail) vs to p95 (sees it), across the reference-step multiples {1, 1.5, 2, 3, 5, 10}? MEASURE, do not decide. Delivery timing only, rule-independent. Per-link latency drawn ONCE per cell (per-message jitter is future work, backlog feat-tallysim-late-commit-per-message-jitter). lateLatencyMs=1000 is well under the 600000ms code TTL (see ../README.md). See ../README.md, ../findings.md and packages/tallysim/docs/design.md.",
+	"base": {
+		"network": { "generator": "scale-free", "params": { "entityCount": 100, "edgesPerNode": 3 }, "capacity": { "kind": "unlimited" }, "seed": 1000 },
+		"workload": { "kind": "payment", "queries": 50, "amount": { "dist": "constant", "params": { "value": 10 } }, "depth": 6, "seed": 2000 },
+		"conditions": { "latency": { "kind": "constant", "value": 100 }, "lateFraction": 0, "lateLatencyMs": 1000 },
+		"budget": { "initialBudgetMs": 10000, "perHopBudgetMs": 10000 },
+		"conditionsSeed": 3000,
+		"consensus": { "voterNomination": "self" },
+		"consensusSeed": 4000
+	},
+	"vary": [
+		{ "path": "conditions.lateFraction", "values": [0, 0.1, 0.2] }
+	],
+	"seeds": [1, 2]
+}

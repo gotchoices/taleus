@@ -1,0 +1,17 @@
+{
+	"extends": "../../tsconfig.base.json",
+	"compilerOptions": {
+		"rootDir": "./src",
+		"outDir": "./dist",
+		"types": ["jest", "node"],
+		// The reference host (src/reference-host/) imports TallyNet by package name, as a consumer
+		// would; these map those names to source so it type-checks without a fresh dist/.
+		"paths": {
+			"tallynet": ["./src/index.ts"],
+			"tallynet/testing": ["./src/testing/index.ts"],
+			"tallynet/ruleset": ["./src/ruleset/index.ts"]
+		}
+	},
+	"include": ["src/**/*.ts"],
+	"exclude": ["node_modules", "dist"]
+}

@@ -1,0 +1,26 @@
+# New for Taleus: the default Lift contract sereus.org publishes -- the human-readable rules a Credit
+# Lift runs under. A Lift names this Contract by content identifier only (the Taleus protocol carries
+# just the CID on the Lift record and the route query; see TrxRecord.liftContract and
+# UniQuery.liftContract). The document itself is published here and kept by the Parties' apps, never
+# written into the Lift record -- the same pattern Tally_Contract.yaml uses for a Tally. Equivocation
+# disputes defer to the governing Tally Agreement's dispute clause, so there is a single default Lift
+# contract; an explicit court/arbitration Lift variant, if ever wanted, is a clause swap exactly as the
+# Tally contracts do it. Draft; not yet published.
+stroc: '1.0'
+language: en
+title: Taleus Credit Lift Agreement
+author: sereus.org
+published: '2026-11-29'
+text: >-
+  This written Contract states the rules under which a Credit Lift among the Parties is conducted.
+  The Parties to this Contract are the participants whose Tallies the Lift moves; the Voters are those the Parties name to decide the Lift, and a Voter that is not itself a participant is a referee.
+  The content identifier of this Contract is recorded in the Taleus Lift record, alongside the Lift's Voter set, its consensus method and threshold, and its deadline -- the machine-enforced parameters of the Lift.
+  This Contract governs only the meaning those parameters do not themselves encode: what a committed Lift and a void Lift oblige of the Parties, how an undecided vote and a deadline are understood, and the remedy when a Voter equivocates.
+  It incorporates the documents below by reference, by their content identifiers, and together with the Lift record they form the complete Agreement for the Lift.
+  Each Party accepts this Contract by taking part in a Lift that names it; a Party's node declines a Lift whose Contract it does not recognise, and no value is pledged or moved in a Lift a Party declines.
+  This Contract governs the Lift for the life of the Lift and is not amended.
+sections:
+  - id: settlement
+    source: {/: baguqeeraf2vwlhfpxeo7thwxyclpxg2pguepp3fctm4xorn5gqrfy3vlzioq}
+  - id: equivocation
+    source: {/: baguqeerat773ui5pw74evxxofplksjwrrq6jwjoizpmjirqd5qwkfvgrd7pa}

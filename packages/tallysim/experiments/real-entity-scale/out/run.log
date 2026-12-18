@@ -1,0 +1,82 @@
+[real-entity-scale] sizes=100,1000,10000 queries=20,20,20 edgesPerNode=3 depth=6 capacity=unlimited
+
+[real-entity-scale] N=100: generating scale-free network (edgesPerNode=3, seed=1000) ...
+[real-entity-scale] N=100: built network with 291 tallies in 1.4ms; instantiating real entity + wiring consensus network ...
+[real-entity-scale] N=100: running 20 FULL real-entity payments (discover → lift → finalize) at depth=6, amount=10 ...
+[real-entity-scale] N=100: payment 1/20 140.1ms found=true committed=true rssMb=151.4
+[real-entity-scale] N=100: payment 2/20 74.1ms found=true committed=true rssMb=151.9
+[real-entity-scale] N=100: payment 3/20 128.3ms found=true committed=true rssMb=152.2
+[real-entity-scale] N=100: payment 4/20 112.8ms found=true committed=true rssMb=152.1
+[real-entity-scale] N=100: payment 5/20 68.1ms found=true committed=true rssMb=152.1
+[real-entity-scale] N=100: payment 6/20 70.4ms found=true committed=true rssMb=152.3
+[real-entity-scale] N=100: payment 7/20 105.4ms found=true committed=true rssMb=152.9
+[real-entity-scale] N=100: payment 8/20 107.0ms found=true committed=true rssMb=153.2
+[real-entity-scale] N=100: payment 9/20 112.4ms found=true committed=true rssMb=153.5
+[real-entity-scale] N=100: payment 10/20 69.1ms found=true committed=true rssMb=153.6
+[real-entity-scale] N=100: payment 11/20 106.1ms found=true committed=true rssMb=153.8
+[real-entity-scale] N=100: payment 12/20 106.8ms found=true committed=true rssMb=154.1
+[real-entity-scale] N=100: payment 13/20 104.0ms found=true committed=true rssMb=154.2
+[real-entity-scale] N=100: payment 14/20 177.1ms found=true committed=true rssMb=155.3
+[real-entity-scale] N=100: payment 15/20 66.4ms found=true committed=true rssMb=154.8
+[real-entity-scale] N=100: payment 16/20 113.6ms found=true committed=true rssMb=155.2
+[real-entity-scale] N=100: payment 17/20 207.7ms found=true committed=true rssMb=157.1
+[real-entity-scale] N=100: payment 18/20 105.1ms found=true committed=true rssMb=157.6
+[real-entity-scale] N=100: payment 19/20 106.3ms found=true committed=true rssMb=158.0
+[real-entity-scale] N=100: payment 20/20 105.3ms found=true committed=true rssMb=158.2
+[real-entity-scale] N=100: phase batch totals — discover=301.4ms lift=1625.4ms finalize=259.2ms (finalize ≈ 13.0ms/committed-payment — the real engine's distinctive cost over the fast store's decrement)
+
+[real-entity-scale] N=1000: generating scale-free network (edgesPerNode=3, seed=1000) ...
+[real-entity-scale] N=1000: built network with 2991 tallies in 3.3ms; instantiating real entity + wiring consensus network ...
+[real-entity-scale] N=1000: running 20 FULL real-entity payments (discover → lift → finalize) at depth=6, amount=10 ...
+[real-entity-scale] N=1000: payment 1/20 700.1ms found=true committed=true rssMb=179.0
+[real-entity-scale] N=1000: payment 2/20 127.7ms found=true committed=true rssMb=179.0
+[real-entity-scale] N=1000: payment 3/20 126.9ms found=true committed=true rssMb=179.3
+[real-entity-scale] N=1000: payment 4/20 131.3ms found=true committed=true rssMb=179.4
+[real-entity-scale] N=1000: payment 5/20 129.5ms found=true committed=true rssMb=179.5
+[real-entity-scale] N=1000: payment 6/20 144.7ms found=true committed=true rssMb=179.1
+[real-entity-scale] N=1000: payment 7/20 85.0ms found=true committed=true rssMb=179.1
+[real-entity-scale] N=1000: payment 8/20 84.9ms found=true committed=true rssMb=179.1
+[real-entity-scale] N=1000: payment 9/20 307.2ms found=true committed=true rssMb=180.3
+[real-entity-scale] N=1000: payment 10/20 166.7ms found=true committed=true rssMb=180.2
+[real-entity-scale] N=1000: payment 11/20 124.7ms found=true committed=true rssMb=180.6
+[real-entity-scale] N=1000: payment 12/20 221.0ms found=true committed=true rssMb=180.7
+[real-entity-scale] N=1000: payment 13/20 321.1ms found=true committed=true rssMb=183.3
+[real-entity-scale] N=1000: payment 14/20 135.0ms found=true committed=true rssMb=183.8
+[real-entity-scale] N=1000: payment 15/20 126.7ms found=true committed=true rssMb=184.1
+[real-entity-scale] N=1000: payment 16/20 492.6ms found=true committed=true rssMb=194.5
+[real-entity-scale] N=1000: payment 17/20 135.3ms found=true committed=true rssMb=195.2
+[real-entity-scale] N=1000: payment 18/20 105.8ms found=true committed=true rssMb=195.2
+[real-entity-scale] N=1000: payment 19/20 1126.6ms found=true committed=true rssMb=224.2
+[real-entity-scale] N=1000: payment 20/20 328.6ms found=true committed=true rssMb=229.0
+[real-entity-scale] N=1000: phase batch totals — discover=2522.0ms lift=2289.3ms finalize=310.1ms (finalize ≈ 15.5ms/committed-payment — the real engine's distinctive cost over the fast store's decrement)
+
+[real-entity-scale] N=10000: generating scale-free network (edgesPerNode=3, seed=1000) ...
+[real-entity-scale] N=10000: built network with 29991 tallies in 17.5ms; instantiating real entity + wiring consensus network ...
+[real-entity-scale] N=10000: running 20 FULL real-entity payments (discover → lift → finalize) at depth=6, amount=10 ...
+[real-entity-scale] N=10000: payment 1/20 1012.7ms found=true committed=true rssMb=356.8
+[real-entity-scale] N=10000: payment 2/20 421.2ms found=true committed=true rssMb=358.1
+[real-entity-scale] N=10000: payment 3/20 3020.5ms found=true committed=true rssMb=383.6
+[real-entity-scale] N=10000: payment 4/20 4338.2ms found=true committed=true rssMb=506.7
+[real-entity-scale] N=10000: payment 5/20 3802.9ms found=true committed=true rssMb=608.3
+[real-entity-scale] N=10000: payment 6/20 1294.4ms found=true committed=true rssMb=642.1
+[real-entity-scale] N=10000: payment 7/20 11434.5ms found=true committed=true rssMb=760.8
+[real-entity-scale] N=10000: payment 8/20 526.9ms found=true committed=true rssMb=765.9
+[real-entity-scale] N=10000: payment 9/20 951.3ms found=true committed=true rssMb=779.6
+[real-entity-scale] N=10000: payment 10/20 11480.4ms found=true committed=true rssMb=1078.7
+[real-entity-scale] N=10000: payment 11/20 1909.6ms found=true committed=true rssMb=1126.0
+[real-entity-scale] N=10000: payment 12/20 1227.5ms found=true committed=true rssMb=1153.7
+[real-entity-scale] N=10000: payment 13/20 3715.2ms found=true committed=true rssMb=1249.5
+[real-entity-scale] N=10000: payment 14/20 3069.9ms found=true committed=true rssMb=1328.3
+[real-entity-scale] N=10000: payment 15/20 503.5ms found=true committed=true rssMb=1336.5
+[real-entity-scale] N=10000: payment 16/20 876.2ms found=true committed=true rssMb=1362.8
+[real-entity-scale] N=10000: payment 17/20 1821.2ms found=true committed=true rssMb=1407.1
+[real-entity-scale] N=10000: payment 18/20 716.5ms found=true committed=true rssMb=1421.3
+[real-entity-scale] N=10000: payment 19/20 2788.5ms found=true committed=true rssMb=1492.0
+[real-entity-scale] N=10000: payment 20/20 1278.5ms found=true committed=true rssMb=1521.0
+[real-entity-scale] N=10000: phase batch totals — discover=48171.9ms lift=7605.3ms finalize=412.2ms (finalize ≈ 20.6ms/committed-payment — the real engine's distinctive cost over the fast store's decrement)
+
+[real-entity-scale] summary:
+entityCount	tallyCount	queries	found	committed	genMs	buildMs	discoverMs	liftMs	finalizeMs	meanPayMs	p50PayMs	p90PayMs	minPayMs	maxPayMs	batchMs	peakRssMb
+100	291	20	20	20	1.4	122.2	301.4	1625.4	259.2	109.3	106.2	143.8	66.4	207.7	2189.6	158.2
+1000	2991	20	20	20	3.3	498.1	2522.0	2289.3	310.1	256.1	135.2	513.4	84.9	1126.6	5124.0	229.0
+10000	29991	20	20	20	17.5	4807.3	48171.9	7605.3	412.2	2809.5	1557.8	5047.8	421.2	11480.4	56192.2	1521.0

@@ -1,0 +1,16 @@
+{
+	"_note": "Late-commit-rate SLEEPING sweep: scale-free edgesPerNode=3 (mean degree ~6), UNLIMITED capacity, 50 queries, N=100, depth D=6, FAST entity, self-voting originator, fixed per-link latency 100ms (deliveryBound = 100). Sweeps conditions.sleepingFraction - the fraction of entities that never answer (BOTH incident links drop). HONEST RECONCILIATION: a sleeping node does NOT mainly cause late commits. It severs discovery (a route through it is never found) and, when it IS the payee or a needed relay, voids the lift (the promise set never completes, so no commit decision is made). So on the COMMITTED lifts this sweep mostly SHRINKS THE SAMPLE (committedLiftCount falls) rather than adding dark/late seats - a committed lift by definition had a reachable, non-sleeping route. The point of including it is to show that offline nodes are a route-loss / void failure mode, NOT a late-commit mechanism: the dark/late rates on the surviving committed lifts stay near the clean-anchor values while the committed count drops. Report committedLiftCount per cell. Question: does committedLiftCount fall with sleepingFraction while darkParticipantFraction and the above-floor late rate stay ~0 on the survivors? See ../README.md, ../findings.md and packages/tallysim/docs/design.md.",
+	"base": {
+		"network": { "generator": "scale-free", "params": { "entityCount": 100, "edgesPerNode": 3 }, "capacity": { "kind": "unlimited" }, "seed": 1000 },
+		"workload": { "kind": "payment", "queries": 50, "amount": { "dist": "constant", "params": { "value": 10 } }, "depth": 6, "seed": 2000 },
+		"conditions": { "latency": { "kind": "constant", "value": 100 }, "sleepingFraction": 0 },
+		"budget": { "initialBudgetMs": 10000, "perHopBudgetMs": 10000 },
+		"conditionsSeed": 3000,
+		"consensus": { "voterNomination": "self" },
+		"consensusSeed": 4000
+	},
+	"vary": [
+		{ "path": "conditions.sleepingFraction", "values": [0, 0.1, 0.2] }
+	],
+	"seeds": [1, 2]
+}

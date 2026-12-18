@@ -1,6 +1,6 @@
 /**
- * Shared cadre-to-cadre stream primitives for the `/taleus/chipnet/1.0.0`
- * transport (see docs/architecture.md § Transport). ChipNet is a meta-protocol
+ * Shared cadre-to-cadre stream primitives for the `/tallynet/1.0.0`
+ * transport (see docs/architecture.md § Transport). TallyNet is a meta-protocol
  * that never opens a socket — it calls host callbacks to move messages. This
  * module is the byte-level plumbing beneath those callbacks: a minimal libp2p
  * stream surface, a 4-byte big-endian length-prefixed JSON frame codec, and
@@ -74,7 +74,7 @@ export interface TransportNode {
 /**
  * Write a value as a single 4-byte big-endian length-prefixed JSON frame.
  *
- * NOTE: `send()`'s backpressure return is ignored. Fine for ChipNet's small
+ * NOTE: `send()`'s backpressure return is ignored. Fine for TallyNet's small
  * discovery/commit frames (well under `maxFrameBytes`); if frames ever approach
  * that cap, honor the return (await drain) rather than over-buffering the stream.
  */

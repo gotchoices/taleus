@@ -14,6 +14,20 @@ the top-level agreement comes in variants a party chooses between when inviting:
 `Tally_Contract.yaml` (Courts) and `Tally_Contract_Arbitration.yaml`, which differ only in the
 `Disputes_*.yaml` clause they include. The contract is fixed for the life of a tally; what changes
 (chits, credit terms, trading variables) is recorded on the tally under it.
+
+Alongside the tally contracts, `Lift_Contract.yaml` is the default **lift contract** — the
+human-readable rules a Credit Lift (a multi-party credit-clearing transaction) runs under. A lift
+names its contract by CID only, on the TallyNet lift record (`TrxRecord.liftContract`) and the route
+query (`UniQuery.liftContract`), exactly as a tally names its `TallyContract`; the protocol carries
+only the CID and never fetches or parses the document. The lift contract states the meaning the
+protocol does not enforce — what commit and void oblige of the parties, how a tie is handled, what the
+deadline implies, and the remedy when a voter equivocates — and includes `Lift_Settlement.yaml`
+(commit/void/tie/deadline) and `Lift_Equivocation.yaml` (the equivocation remedy). Its equivocation
+disputes defer to the governing tally agreement's dispute clause, so there is a single default and no
+separate court/arbitration lift variant; one would be a clause swap just as the tally contracts do it.
+The default lift contract's CID is pinned as a node-acceptance policy in `taleus-core`
+(`src/lift/contract-policy.ts`); a Taleus node takes part in a lift only under a lift contract its
+policy accepts.
 Still a draft under review; nothing is published.
 
 ## Working on the documents
@@ -60,9 +74,11 @@ from then on, and never delete from the archive once a version has been publishe
 
 The catalog lists every document, clauses included. `.stroc.yaml`'s `tally-contracts` collection
 names the agreements Taleus offers for a new tally (catalog 1.1); the app lists that collection's
-current entries from each source it knows (`taleus-model` `offerableAgreements`). Add a new top-level
-agreement to the collection by file name; a clause belongs in none. An edit's new version is offered
-from the next publish, and the version it replaces stays in the collection, marked superseded.
+current entries from each source it knows (`taleus-model` `offerableAgreements`). The `lift-contracts`
+collection does the same for the lift contracts an originator can run a Credit Lift under. Add a new
+top-level agreement to the matching collection by file name; a clause belongs in none. An edit's new
+version is offered from the next publish, and the version it replaces stays in the collection, marked
+superseded.
 
 ## Publishing
 

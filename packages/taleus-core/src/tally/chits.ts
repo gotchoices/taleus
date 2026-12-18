@@ -88,7 +88,6 @@ export function issueChit(chit: Chit): RowWrite {
 			),
 			Kind: 'direct',
 			LiftId: null,
-			RefereeSignature: null,
 		},
 	}
 }

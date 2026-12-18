@@ -1,0 +1,6 @@
+{
+	"cli": "consensus",
+	"specs": ["payee-decides", "escalation-ladder", "repairable-release"],
+	"combined": "settlement-smoke.jsonl",
+	"byteStable": true
+}

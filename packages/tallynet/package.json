@@ -1,0 +1,59 @@
+{
+	"name": "tallynet",
+	"version": "0.1.0",
+	"description": "TallyNet: platform-neutral lift protocol for Taleus — route discovery and atomic promise/commit across tally strands. A port of ChipNet. Runs in Node, React Native and the browser.",
+	"license": "MIT",
+	"type": "module",
+	"main": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"files": [
+		"dist"
+	],
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		},
+		"./ruleset": {
+			"types": "./dist/ruleset/index.d.ts",
+			"default": "./dist/ruleset/index.js"
+		},
+		"./testing": {
+			"types": "./dist/testing/index.d.ts",
+			"default": "./dist/testing/index.js"
+		}
+	},
+	"engines": {
+		"node": ">=18"
+	},
+	"scripts": {
+		"build": "tsc -p tsconfig.build.json && yarn check:dist",
+		"check:dist": "tsc -p scripts/dist-check/tsconfig.json && tsx scripts/dist-check/smoke.ts",
+		"test": "cross-env NODE_OPTIONS=--experimental-vm-modules jest",
+		"typecheck": "tsc -p tsconfig.json --noEmit",
+		"lint": "yarn typecheck && eslint ./src",
+		"catalog:index": "tsx scripts/generate-catalog-index.ts"
+	},
+	"dependencies": {
+		"@ipld/dag-cbor": "^11.0.0",
+		"@noble/hashes": "^2.2.0",
+		"@optimystic/quereus-plugin-crypto": "^1.34.0",
+		"multiformats": "^14.0.5",
+		"yaml": "^2.9.1"
+	},
+	"devDependencies": {
+		"@eslint/js": "10.0.1",
+		"@noble/curves": "^2.4.0",
+		"@types/jest": "30.0.0",
+		"@types/node": "26.1.1",
+		"cross-env": "7.0.3",
+		"esbuild": "~0.28.0",
+		"eslint": "10.7.0",
+		"globals": "17.7.0",
+		"jest": "30.4.2",
+		"ts-jest": "29.4.11",
+		"tsx": "^4.20.6",
+		"typescript": "6.0.3",
+		"typescript-eslint": "8.63.0"
+	}
+}

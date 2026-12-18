@@ -1,36 +1,35 @@
 /**
  * The negotiate half of denomination-aware lift discovery (see
  * docs/architecture.md § Denomination-aware discovery, § Cross-denomination
- * conversion). ChipNet owns the unidirectional route search; Taleus fills the
+ * conversion). TallyNet owns the unidirectional route search; Taleus fills the
  * `L`/`C` intent terms (src/lift/terms.ts) and the negotiate callbacks that
  * accumulate, backward from the payee, the **conversion product** (per-edge ceiled
  * units + the exact source-denomination cost) and the composed **trading-variable
  * fee**, pruning any route it cannot cost.
  *
- * ── The ChipNet discovery port ───────────────────────────────────────────────
- * NOTE: `chipnet` is not installable yet (tickets/blocked/chipnet-npm-publish-
- * needed.md), so — mirroring src/transport/chipnet-protocol.ts — the discovery
- * types below (`Intent`, `NegotiateIntentFunc`, `NegotiatePlanFunc`, `LiftQuery`)
- * are a LOCAL PORT capturing only what these callbacks read/produce. When the
- * package lands, replace them with imports from `chipnet` and keep the callback
- * bodies. The negotiate logic itself needs ZERO ChipNet change — the conversion
- * product accumulates entirely in Taleus code; ChipNet never sees a rate.
+ * ── The TallyNet discovery port ───────────────────────────────────────────────
+ * NOTE: the discovery types below (`Intent`, `NegotiateIntentFunc`, `NegotiatePlanFunc`,
+ * `LiftQuery`) are a LOCAL PORT capturing only what these callbacks read/produce —
+ * mirroring src/transport/tallynet-protocol.ts. They are bound to the real `tallynet`
+ * package by `src/lift/discovery-adapter.ts`, keeping the callback bodies. The negotiate
+ * logic itself needs ZERO TallyNet change — the conversion product accumulates entirely
+ * in Taleus code; TallyNet never sees a rate.
  *
  * The accumulator (`accumulateRoute`) is a PURE function of a candidate route — no
- * network, no ChipNet, no strand — so the whole cost/prune surface is unit-testable
- * in isolation. The negotiate callbacks are thin wrappers ChipNet's search drives.
+ * network, no TallyNet, no strand — so the whole cost/prune surface is unit-testable
+ * in isolation. The negotiate callbacks are thin wrappers TallyNet's search drives.
  */
 
 import { convertBoundary } from './convert.js'
 import type { LiftTerms, RateQuote } from './terms.js'
 
-/* ── ChipNet discovery port (opaque terms) ───────────────────────────────────── */
+/* ── TallyNet discovery port (opaque terms) ───────────────────────────────────── */
 
-/** A ChipNet intent tag on an edge: `L` = lift-capable, `C` = comms/relay only. */
+/** A TallyNet intent tag on an edge: `L` = lift-capable, `C` = comms/relay only. */
 export type IntentCode = 'L' | 'C'
 
 /**
- * A ChipNet discovery query. The transport reads `sessionCode`; the rest steers the
+ * A TallyNet discovery query. The transport reads `sessionCode`; the rest steers the
  * Taleus negotiate callbacks. `amount` is in the payee's own denomination smallest
  * units — the payer's intent is "the payee receives `amount` on their end" — and
  * conversion accumulates upstream from there.
@@ -45,9 +44,16 @@ export interface LiftQuery {
 	/** Payee edge denomination + divisor (the downstream-most edge of every candidate). */
 	payeeDenom: string
 	payeeDivisor: number
+	/**
+	 * The payee's party key — the search target for a `payment`. Optional so the scripted engine (which
+	 * ignores the target) and `agent.test.ts` need not set it; the real TallyNet adapter requires it for
+	 * a `payment` and throws a clear error if absent. A `circular` lift ignores it (the target is the
+	 * originator's own node — the adapter supplies its own key).
+	 */
+	payeeKey?: string
 	/** Decision date: quote-validity cutoff and the pledge date the reserved-credit gate keys off. */
 	date: string
-	/** ChipNet depth/cost cut-off (advisory here; the real engine enforces query economics). */
+	/** TallyNet depth/cost cut-off (advisory here; the real engine enforces query economics). */
 	maxDepth?: number
 }
 
@@ -287,7 +293,7 @@ function roundRatioToPpm(num: bigint, den: bigint): number {
 /* ── Candidate routes + negotiate callbacks ──────────────────────────────────── */
 
 /**
- * A candidate route as ChipNet's search assembles it: the identity of each edge
+ * A candidate route as TallyNet's search assembles it: the identity of each edge
  * (anonymized `nonce`, plus `linkId`/`issuer` only for edges the originator owns)
  * alongside its accumulator math edge. Ordered originator → payee.
  */
@@ -305,8 +311,8 @@ export interface CandidateRoute {
 }
 
 /**
- * The Taleus negotiate callbacks ChipNet's search drives. Ported minimally (no live
- * ChipNet), these are the accept/reject-plus-accumulate seam:
+ * The Taleus negotiate callbacks TallyNet's search drives. Ported minimally (no live
+ * TallyNet), these are the accept/reject-plus-accumulate seam:
  *   - `negotiateIntent` accepts an `L` hop iff it has resolvable capacity to
  *     participate at all (a zero-capacity or unpriced-but-priceable hop is a
  *     candidate the plan step may still prune); a `C` hop is always acceptable.

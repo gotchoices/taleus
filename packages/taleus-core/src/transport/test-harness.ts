@@ -1,5 +1,5 @@
 /**
- * In-memory test doubles for the ChipNet transport: an async byte channel, a
+ * In-memory test doubles for the TallyNet transport: an async byte channel, a
  * duplex `CommsStream` pair, and a `TransportNode` that routes `dialProtocol`
  * to a peer's registered handler. No libp2p, no real cadre node — enough to
  * exercise framing, correlation, timeouts, and the dispatch seam in-process.

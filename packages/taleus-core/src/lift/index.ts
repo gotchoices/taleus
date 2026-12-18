@@ -1,4 +1,15 @@
+export {
+	defaultAcceptedRuleSetCids,
+	defaultLiftRuleSetPolicy,
+	LiftRuleSetPolicy,
+	type LiftRuleSetPolicyOptions,
+} from './contract-policy.js'
 export { convertBoundary, type ConversionBoundary } from './convert.js'
+export {
+	defaultVoterPolicy,
+	VoterPolicy,
+	type VoterPolicyOptions,
+} from './voter-policy.js'
 export {
 	buildCommsTerms,
 	buildLiftTerms,
@@ -32,6 +43,25 @@ export {
 	type RouteMathEdge,
 } from './discovery.js'
 export {
+	TallynetDiscoveryAdapter,
+	type StashedDiscovery,
+	type TallynetDiscoveryAdapterDeps,
+} from './discovery-adapter.js'
+export {
+	TallynetConsensusAdapter,
+	type TallynetConsensusAdapterDeps,
+	type TrxPayload,
+} from './consensus-adapter.js'
+export {
+	decodeLiftTerms,
+	decodeToMathEdge,
+	encodeLiftTerms,
+	encodeQueryTerms,
+	type WireCommsTerms,
+	type WireLiftTerms,
+	type WireTerms,
+} from './lift-wire-terms.js'
+export {
 	LiftAgent,
 	LiftJournalOriginatorState,
 	type DiscoveryEngine,
@@ -49,29 +79,34 @@ export {
 	digest,
 	hexToBytes,
 	liftTermsDigest,
-	liftVoidDigest,
 	publicKeyText,
 	signLiftTerms,
-	signLiftVoid,
 	verifyLiftTerms,
-	verifyLiftVoid,
 	type DigestField,
 	type LiftEdgeTerms,
 } from './digest.js'
 export {
-	SingleReferee,
-	type RecordDigest,
-	type RefereeCommit,
-	type RefereeEdge,
-	type RefereeResolution,
-	type RefereeVoidResult,
-} from './referee.js'
+	buildDisputeEvidence,
+	DisputeRecorder,
+	InMemoryDisputeStore,
+	recordDisputeSafely,
+	type DisputeEvidence,
+	type DisputeProofSource,
+	type DisputeStore,
+	type EquivocationProof,
+} from './dispute.js'
 export {
 	applyResolution,
+	buildEvidenceRow,
+	buildPledgeRow,
+	edgeInRecord,
+	encodeWirePledge,
 	LiftCommit,
 	LiftParticipant,
 	pledgeEdge,
+	pledgeFromEvidence,
 	rebuildEdgePhase,
+	verifyVoterMajority,
 	type CommitOutcome,
 	type ConsensusEngine,
 	type EdgeApplied,
@@ -83,7 +118,10 @@ export {
 	type LiftRecord,
 	type Logger,
 	type OwnedEdge,
+	type PledgeAttachment,
 	type PledgeRow,
 	type RecordEdge,
 	type SettleResult,
+	type VoterEvidence,
+	type WirePledge,
 } from './commit.js'

@@ -1,0 +1,33 @@
+{
+	"name": "worker",
+	"properties": {
+		"reach": { "min": 0.0, "max": 0.3 },
+		"creditGiven": { "min": 20, "max": 80 },
+		"creditTaken": { "min": 50, "max": 200 },
+		"incomePerPeriod": { "min": 80, "max": 150 },
+		"incomePattern": "steady",
+		"incomePeriod": { "min": 1, "max": 1 },
+		"spendPerPeriod": { "min": 50, "max": 120 },
+		"savingShare": { "min": 0.05, "max": 0.2 },
+		"repeatShare": { "min": 0.6, "max": 0.9 },
+		"paymentSizeMean": { "min": 5, "max": 20 },
+		"paymentSizeSpread": { "min": 2, "max": 8 },
+		"timing": "debit",
+		"clearing": {
+			"target": { "min": 0, "max": 0 },
+			"bound": { "min": 50, "max": 150 },
+			"reward": { "min": 0, "max": 0 },
+			"clutch": { "min": 0, "max": 0 },
+			"joinsOthers": false
+		},
+		"availabilityShare": { "min": 0.2, "max": 0.6 },
+		"voterRole": "self",
+		"hostility": "none"
+	},
+	"partners": [
+		{ "withProfile": "employer", "count": { "min": 1, "max": 2 }, "direction": "give" },
+		{ "withProfile": "retailer", "count": { "min": 2, "max": 4 }, "direction": "take" },
+		{ "withProfile": "professional", "count": { "min": 0, "max": 1 }, "direction": "take" },
+		{ "withProfile": "connector", "count": { "min": 0, "max": 1 }, "direction": "both" }
+	]
+}

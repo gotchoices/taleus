@@ -1,0 +1,6 @@
+{
+	"cli": "consensus",
+	"specs": ["drop-sweep"],
+	"combined": "commit-vs-found.jsonl",
+	"byteStable": true
+}

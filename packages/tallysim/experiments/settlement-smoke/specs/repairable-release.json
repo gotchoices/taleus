@@ -1,0 +1,15 @@
+{
+	"_note": "Settlement-path smoke: scale-free edgesPerNode=3 (mean degree ~5.4), UNLIMITED capacity, N=30, 15 queries, depth D=6, constant 200ms per-link latency, FAST entity, default 600000ms code lifetime. Varies conditions.dropFraction over {0, 0.2}: 0 is the clean path, 0.2 exercises the stuck-lift booking verdicts (held / void / unpromised). Rule set: repairable-release with expiryAfterMs=20000, step=1000, deliveryBound=200 (the per-link latency; the rule set requires step > deliveryBound). regenerate.sh fails unless some cell commits and no cell splits a tally.",
+	"base": {
+		"network": { "generator": "scale-free", "params": { "entityCount": 30, "edgesPerNode": 3 }, "capacity": { "kind": "unlimited" }, "seed": 1000 },
+		"workload": { "kind": "payment", "queries": 15, "amount": { "dist": "constant", "params": { "value": 10 } }, "depth": 6, "seed": 2000 },
+		"conditions": { "latency": { "kind": "constant", "value": 200 }, "dropFraction": 0 },
+		"conditionsSeed": 3000,
+		"consensus": { "path": "settlement", "ruleSet": { "name": "repairable-release", "values": { "expiryAfterMs": 20000, "step": 1000, "deliveryBound": 200 } } },
+		"consensusSeed": 4000
+	},
+	"vary": [
+		{ "path": "conditions.dropFraction", "values": [0, 0.2] }
+	],
+	"seeds": [1, 2]
+}

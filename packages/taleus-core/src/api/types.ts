@@ -655,7 +655,7 @@ export interface LiftSurface {
 	pending(): Promise<PendingLiftView[]>
 	/** What a lift could move through this tally right now, and what it would cost. */
 	capacity(): Promise<LiftCapacity>
-	/** Not built: `feat-lift-referee-commit`, `feat-chipnet-integration`. */
+	/** Not built: `feat-lift-referee-commit`, `feat-taleus-node-service`. */
 	propose(request: { amount: Amount; direction: 'in' | 'out' }): Promise<Result<never>>
 }
 

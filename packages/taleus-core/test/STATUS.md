@@ -247,13 +247,21 @@ Things the tests turned up that are design questions rather than test failures.
   nothing had ever executed. **Fixed** (two `null` markers). Found while probing the projected-
   balance question, not by a test — § 10 keeps lifts stubbed, so nothing in this suite finalizes
   one. Worth a test when `feat-lift-referee-commit` re-grounds that path.
-- **Opposite-direction lift pledges net, and the netting can breach a credit limit.** Sequentially,
-  with one writer: pledge 10000 out, pledge 25000 in, let the incoming one finalize (finalizes are
-  exempt from the credit gates by design) and the outgoing one void, and the settled balance lands
-  past the limit the counterparty granted. `ReservedBalance` is one signed number and both reserved
-  gates read it; a credit limit needs the one-sided worst case per direction instead. Filed as
-  `feat-schema-directional-reserve`. *Superseded:* the reserved gates were removed (nothing gates on
-  credit); netting still makes `LiftLading` over-advertise, which is agent policy.
+- **Opposite-direction lift pledges net, and the netting defeats the close gate.** `ReservedBalance`
+  is one signed number (settled + every open pledge's delta, foil-issued +, stock-issued −), and that
+  netting wrongly assumes opposite-direction pledges resolve together when they do not (two lifts, two
+  voter sets, finalizing or voiding independently). Reproduce with one writer: with settled 30000, pledge
+  25000 IN *before* any close (admitted, no pre-close gate), file the close, then pledge 55000 OUT. The
+  netted close gate saw "55000 reduced to exactly 0" and admitted it, but the incoming pledge voids and
+  the outgoing one finalizes, landing the settled balance at −25000 — a sign flip past zero, precisely
+  what the gate forbids. **Fixed** (`feat-schema-directional-reserve`): the gate is now directional —
+  an outgoing (stock-issued) pledge is measured against `ProjectedFloor` (settled − open stock pledges,
+  ignoring incoming), an incoming (foil-issued) pledge against `ProjectedCeiling` (settled + open foil
+  pledges, ignoring outgoing), so neither direction can borrow the other's headroom. `ReservedBalance`
+  stays the expected (netted) landing point for display and is untouched. *Credit part superseded:* the
+  earlier reserved **credit** gates were removed (nothing gates on credit); netting still makes
+  `LiftLading` over-advertise, which is agent policy, parked in
+  `backlog/feat-lift-lading-directional-advertise`.
 
 - **A `TallyContract` could not be completed by two separate parties.** The row carries both
   signatures over one digest and needs both at insert, but nothing in the schema carried the
@@ -565,6 +573,14 @@ is terminal.
 - [x] While closing, chits are accepted either way: toward zero, away from it, and past it
 - [x] While closing, a lift pledge toward zero is admitted (value can be lifted out); one that
       grows the reserved balance, or overshoots past zero, is refused (`ClosingReducesReserved`)
+- [x] The close gate is **directional** (`feat-schema-directional-reserve`): each pledge is gated on
+      the one-sided worst case it moves (`ProjectedFloor` for an outgoing stock pledge, `ProjectedCeiling`
+      for an incoming foil pledge), never the netted `ReservedBalance`. A pledge that only looked like a
+      reduction-to-zero because an opposite pledge opened *before* the close padded the netted figure is
+      now refused — tested both ways (a foil-in masking a stock-out, and the mirror stock-out masking a
+      foil-in), so the fix is not one-sided; a foil pledge lifting value out of a negative (foil-owed)
+      balance is admitted (symmetry); a second same-direction pledge is measured against the floor the
+      first already lowered
 - [x] `CloseState` reads `open` with no request, `closing` with one, `closed` once settled at zero
       with no open pledge; a settled zero with a pledge still open stays `closing` (the
       load-bearing clause — otherwise a later finalize would bump a "closed" tally off zero)
@@ -578,7 +594,7 @@ The pledge rows here are built by hand in the test — `src/tally/` has no lift 
 
 ## 9. Reading
 
-`src/tally/reading.test.ts` (8 tests). Every view is derived; nothing here writes state a later
+`src/tally/reading.test.ts` (9 tests). Every view is derived; nothing here writes state a later
 read depends on.
 
 - [x] `PerspectiveBalance` states the same figure oppositely to each party, and reads identically
@@ -588,6 +604,9 @@ read depends on.
       and a party who granted nothing reads zero
 - [x] `ReservedBalance` includes open pledges; `PerspectiveBalance` does not — an open pledge
       shrinks what a party can still commit without moving what it is owed
+- [x] `ProjectedCeiling` / `ProjectedFloor` bracket the netted `ReservedBalance` (the directional
+      worst cases the close gate reads): with a mix of open pledges, ceiling ≥ reserved ≥ floor and
+      reserved = ceiling + floor − settled
 - [x] Reading a tally with no activity returns a coherent zero, not an error: formation and nothing
       else, and every view still answers
 - [x] A zero balance reads as `-0` to the foil side (see § 0)
