@@ -109,6 +109,23 @@ describe('a tally made through the model, with a simulated counterparty', () => 
 		expect(entry).toMatchObject({ issuer: 'them', amount: usd(1800), memo: 'March hours' })
 	})
 
+	it('estimates the position in the display unit at the party’s prices, and shows how', async () => {
+		const { world, me, them } = await openTally()
+		const [{ id }] = must(await me.tallies.listTallies())
+		must(await them.entries.recordEntry(id, { actId: 'act:1', amount: usd(1800) }))
+		await world.settled()
+		must(await me.settings.writeSettings({ displayUnit: CHIP.denom }))
+		// Nothing prices dollars in CHIP yet: no figure, rather than a guess.
+		expect(must(await me.position.readPosition()).estimate).toBeNull()
+
+		// $1.46 to take in one CHIP: $18.00 is about 12.329 CHIP.
+		must(await me.rates.setPrice({ give: USD, receive: CHIP, giveUnits: 146, receiveUnits: 1000, expires: '2026-09-14T00:00:00Z' }))
+		const { perUnit, estimate } = must(await me.position.readPosition())
+		expect(perUnit).toEqual([expect.objectContaining({ denom: USD.denom, owedToMe: usd(1800), owedByMe: usd(0) })])
+		expect(estimate).toMatchObject({ unit: CHIP.denom, divisor: 1000, owedToMe: { units: 12329 }, owedByMe: { units: 0 }, covers: [USD.denom] })
+		expect(estimate?.converted).toEqual([expect.objectContaining({ unit: USD, prices: [expect.objectContaining({ give: USD, receive: CHIP })] })])
+	})
+
 	it('puts a request on the attention list of the party asked, and takes it off when paid', async () => {
 		const { world, me, them } = await openTally()
 		const [{ id }] = must(await me.tallies.listTallies())

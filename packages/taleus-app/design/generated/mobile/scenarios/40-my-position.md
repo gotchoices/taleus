@@ -16,7 +16,7 @@ real. Zero takes no colour: `0` in red would be a warning about nothing.
 One figure in the party's chosen unit, marked so it cannot be mistaken for a signed balance — a
 leading `≈` and the secondary colour, not just a caption. It names what it could not account for,
 and it shows owed and owing separately too: the rule above is not suspended because the figures are
-approximate. Where a rate runs both ways it takes the less favourable direction.
+approximate. Where both directions are priced it takes their average, and below it shows how each unit was valued and at what price.
 
 ## Step 3: What could be spent, kept apart from what is held
 

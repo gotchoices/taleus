@@ -1,5 +1,6 @@
 import { act, fireEvent, waitFor } from '@testing-library/react-native'
 
+import { readPosition } from '../src/data/position'
 import { clearPrice, readRates, resetRates, setPrice } from '../src/data/rates'
 import { resetSettings } from '../src/data/settings'
 import { setVariant } from '../src/mock/variant'
@@ -91,4 +92,14 @@ test('giving up the unit that was wanted moves what is wanted to another, so the
 	const set = page.ok ? page.value.prices.find(p => p.setAt >= started) : undefined
 	expect(set?.give.denom).toBe(USD.denom)
 	expect(set?.receive.denom).not.toBe(USD.denom)
+})
+
+test('pricing a unit left out of the estimate folds it in (story 40 path B)', async () => {
+	const before = await readPosition()
+	expect(before.ok && before.value.estimate?.excluded.map(unit => unit.denom)).toEqual([DVH.denom])
+	// An hour for $22, set already expired: for the party's figures only.
+	await setPrice({ give: DVH, receive: USD, giveUnits: 60, receiveUnits: 2200, expires: '1970-01-01T00:00:00.000Z' })
+	const after = await readPosition()
+	expect(after.ok && after.value.estimate?.excluded).toEqual([])
+	expect(after.ok && after.value.estimate?.covers).toContain(DVH.denom)
 })

@@ -91,7 +91,17 @@ test('position separates owed from owing in the estimate too, and marks it', asy
 	await waitFor(() => expect(view.getByText('Estimated overall')).toBeTruthy())
 	expect(view.getByText('Leaving you')).toBeTruthy()
 	expect(view.queryByText('Net')).toBeNull()
-	expect(view.getAllByText(/^≈/).length).toBe(3)
+	// Three in the estimate, and CHIP's two figures where it shows how it got there.
+	expect(view.getAllByText(/^≈/).length).toBe(5)
 	// Six hours and seven minutes, not six-and-seven-hundredths.
 	expect(view.getAllByText('60').length).toBeGreaterThan(0)
+})
+
+test('position shows how the estimate was worked out, and names what it left out', async () => {
+	const view = await renderScreen(<Position {...screenProps('Position', undefined)} />)
+	await waitFor(() => expect(view.getByText('How it was worked out')).toBeTruthy())
+	// CHIP is priced both ways in the mock: both prices shown, and averaged.
+	expect(view.getByText('At the average of your two prices:')).toBeTruthy()
+	expect(view.getAllByText('Give up').length).toBe(2)
+	expect(view.getByText('Leaves out: Dave-hours — no price set.')).toBeTruthy()
 })

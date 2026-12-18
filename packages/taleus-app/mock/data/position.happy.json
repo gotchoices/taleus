@@ -1,5 +1,4 @@
 {
-  "displayUnit": "iso4217:USD",
   "perUnit": [
     {
       "denom": "iso4217:USD",
@@ -35,31 +34,6 @@
       }
     }
   ],
-  "estimate": {
-    "unit": "iso4217:USD",
-    "divisor": 100,
-    "owedToMe": {
-      "units": 22200
-    },
-    "owedByMe": {
-      "units": 4250
-    },
-    "net": {
-      "units": 17950
-    },
-    "covers": [
-      "iso4217:USD",
-      "CHIP"
-    ],
-    "excluded": [
-      {
-        "denom": "cid:bafy-dave-hours",
-        "label": "Dave-hours",
-        "reason": "no rate set"
-      }
-    ],
-    "direction": "conservative"
-  },
   "spendingPower": {
     "heldByOthers": {
       "units": 22200,

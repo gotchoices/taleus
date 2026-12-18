@@ -76,27 +76,34 @@ export function priceRefusal(draft: PriceDraft): string | undefined {
 }
 
 /**
- * What `units` of `unit` come to in `display`, by the party's prices, expired ones included
- * (`rules.md` § Amounts): the price for giving `unit` up in `display`, or what the price for giving
- * `display` up for `unit` implies, or the average of the two where both are set. In `display`'s
- * smallest parts, rounded down; nothing where no price joins the two.
+ * The prices joining `unit` to `display`, for an estimate: the price for giving `unit` up in
+ * `display`, the price for giving `display` up for `unit`, or both. Expired and unsigned ones too
+ * (`rules.md` § Amounts): an estimate values, it converts nothing.
+ */
+export function pricesJoining(prices: readonly Price[], unit: Unit, display: Unit): Price[] {
+	const sell = prices.find(p => p.give.denom === unit.denom && p.receive.denom === display.denom)
+	const buy = prices.find(p => p.give.denom === display.denom && p.receive.denom === unit.denom)
+	return [...(sell ? [sell] : []), ...(buy ? [buy] : [])]
+}
+
+/**
+ * What `units` of `unit` come to in `display`, by the party's prices (`rules.md` § Amounts): at
+ * the one price joining the two, or the average of the two where both directions are priced. In
+ * `display`'s smallest parts, to the nearest; nothing where no price joins the two.
  */
 export function estimate(prices: readonly Price[], units: number, unit: Unit, display: Unit): number | undefined {
 	if (unit.denom === display.denom) return units
-	const sell = prices.find(p => p.give.denom === unit.denom && p.receive.denom === display.denom)
-	const buy = prices.find(p => p.give.denom === display.denom && p.receive.denom === unit.denom)
-	// Each as display parts per unit part: selling gives up `giveUnits` for `receiveUnits`; buying
-	// gives up `giveUnits` of display for `receiveUnits` of the unit.
-	const rates = [
-		...(sell ? [{ num: sell.receiveUnits, den: sell.giveUnits }] : []),
-		...(buy ? [{ num: buy.giveUnits, den: buy.receiveUnits }] : []),
-	]
+	// Each as display parts per unit part: selling gives up `giveUnits` of the unit for
+	// `receiveUnits` of display; buying gives up `giveUnits` of display for `receiveUnits` of the unit.
+	const rates = pricesJoining(prices, unit, display).map(p =>
+		p.give.denom === unit.denom ? { num: p.receiveUnits, den: p.giveUnits } : { num: p.giveUnits, den: p.receiveUnits },
+	)
 	if (rates.length === 0) return undefined
-	// Exactly: the average of units × num/den over the rates, as one fraction, floored once.
+	// Exactly: the average of units × num/den over the rates, as one fraction, rounded once.
 	const den = rates.reduce((product, rate) => product * BigInt(rate.den), 1n) * BigInt(rates.length)
 	const num = rates.reduce(
 		(total, rate) => total + BigInt(units) * BigInt(rate.num) * (den / BigInt(rates.length) / BigInt(rate.den)),
 		0n,
 	)
-	return Number(num / den)
+	return Number((2n * num + den) / (2n * den))
 }

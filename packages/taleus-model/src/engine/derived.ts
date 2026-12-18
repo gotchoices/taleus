@@ -3,8 +3,9 @@
  * party's position. Neither is stored anywhere -- both are recomputed from the tallies each time.
  */
 import type { AttentionItem, AttentionModel, PastItem } from '../attention.js'
-import type { PositionModel, PerUnitPosition } from '../position.js'
-import { daysSince } from '../types.js'
+import { estimatePosition, type PositionModel, type PerUnitPosition } from '../position.js'
+import type { Price } from '../rates.js'
+import { daysSince, type Unit } from '../types.js'
 import type { Session } from './session.js'
 import { amount, instantOf, nameOf, ok, requestStateOf } from './translate.js'
 import { situationOf } from './tallies.js'
@@ -128,22 +129,29 @@ export function attentionModel(session: Session): AttentionModel {
 	}
 }
 
-export function positionModel(session: Session, displayUnit: () => string): PositionModel {
+export function positionModel(session: Session, displayUnit: () => string, prices: () => Promise<Price[]>): PositionModel {
 	return {
 		async readPosition() {
 			const byDenom = new Map<string, PerUnitPosition>()
-			for (const { view } of await session.views()) {
-				if (view.state === 'forming') continue
-				const unit = session.unitOf(view)
+			const add = (unit: Unit, settled: number) => {
 				const row = byDenom.get(unit.denom) ?? { ...unit, owedToMe: amount(0, unit), owedByMe: amount(0, unit) }
-				const settled = view.balances.settled.units
 				if (settled > 0) row.owedToMe = amount(row.owedToMe.units + settled, unit)
 				if (settled < 0) row.owedByMe = amount(row.owedByMe.units - settled, unit)
 				byDenom.set(unit.denom, row)
 			}
-			// No estimate across units: that needs rates, and a single cross-unit total is the
-			// figure story 40 warns is a lie without them.
-			return ok({ displayUnit: displayUnit(), perUnit: [...byDenom.values()], estimate: null, spendingPower: null })
+			const read = new Set<string>()
+			for (const { view } of await session.views()) {
+				read.add(view.ref.id)
+				if (view.state !== 'forming') add(session.unitOf(view), view.balances.settled.units)
+			}
+			// A tally not readable just now counts as last read, as the tally list shows it.
+			for (const summary of Object.values(session.local.lastSummaries)) {
+				if (read.has(summary.id) || summary.state === 'Forming') continue
+				add(summary.unit, summary.balance.perspective === 'owed-by-me' ? -summary.balance.units : summary.balance.units)
+			}
+			const perUnit = [...byDenom.values()]
+			const display = displayUnit()
+			return ok({ displayUnit: display, perUnit, estimate: estimatePosition(perUnit, await prices(), display), spendingPower: null })
 		},
 	}
 }

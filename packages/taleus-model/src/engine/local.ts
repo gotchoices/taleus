@@ -10,7 +10,7 @@ import type { CadreMachine, CadrePort, Device, DevicesModel, RetirePlan } from '
 import type { Result } from '../types.js'
 import type { NotificationsModel } from '../notifications.js'
 import type { Delivery, Field, Profile, ProfileModel } from '../profile.js'
-import { priceRefusal, type RatesModel, type RatesPage } from '../rates.js'
+import { priceRefusal, type Price, type RatesModel, type RatesPage } from '../rates.js'
 import type { Recovery, RecoveryModel } from '../recovery.js'
 import type { HeldUnit, SettingsModel } from '../settings.js'
 import type { StandingModel } from '../standing.js'
@@ -29,6 +29,8 @@ export interface LocalAreas {
 	profile: ProfileModel
 	standing: StandingModel
 	displayUnit(): string
+	/** The party's prices, each with whether its owner signature holds. */
+	prices(): Promise<Price[]>
 }
 
 export function localAreas(session: Session): LocalAreas {
@@ -159,13 +161,16 @@ export function localAreas(session: Session): LocalAreas {
 	// The party's settings travel when the session keeps its records in the party's portfolio.
 	const readSettings = async () => ok({ ...local.settings, unitsHeld: await unitsHeld(), travels: session.recordsTravel() })
 	/** The party's prices, each signature checked against the party's owner keys as read. */
-	const readRates = async () => {
-		const held = await unitsHeld()
-		const prices = await Promise.all(local.prices.map(async ({ approval, ...price }) => ({
+	/** The party's prices, each with whether its owner signature holds. */
+	const prices = async (): Promise<Price[]> =>
+		await Promise.all(local.prices.map(async ({ approval, ...price }) => ({
 			...price,
 			signed: approval !== undefined && (await session.verifyRecord(PRICE_ACTION, priceFields(price), approval)),
 		})))
-		return ok({ prices, held, unpriced: held.filter(u => !u.priced), conversions: [] })
+
+	const readRates = async () => {
+		const held = await unitsHeld()
+		return ok({ prices: await prices(), held, unpriced: held.filter(u => !u.priced), conversions: [] })
 	}
 
 	async function readProfile() {
@@ -199,6 +204,7 @@ export function localAreas(session: Session): LocalAreas {
 
 	return {
 		displayUnit: () => local.settings.displayUnit,
+		prices,
 
 		settings: {
 			readSettings,

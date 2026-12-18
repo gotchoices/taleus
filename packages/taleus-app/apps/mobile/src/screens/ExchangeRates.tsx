@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 import { I18nManager, Text, View } from 'react-native'
 
-import { Action, Amount, AmountInput, Card, Chip, Explain, Failed, FormScroll, Loading, Options, SavingLine } from '../components'
+import { Action, Amount, AmountInput, Card, Chip, Explain, Failed, FormScroll, Loading, Options, PriceLine, SavingLine } from '../components'
 import {
 	clearPrice,
 	priceState,
@@ -164,12 +164,7 @@ function Prices({
 				const state = priceState(price)
 				return (
 					<View key={`${price.give.denom}>${price.receive.denom}`} style={styles.block}>
-						<View style={styles.conversion}>
-							<Text style={styles.body}>{t('screens.rates.give-up')}</Text>
-							<Amount value={{ units: price.giveUnits }} unit={price.give} size="small" />
-							<Text style={styles.body}>{t('screens.rates.for')}</Text>
-							<Amount value={{ units: price.receiveUnits }} unit={price.receive} size="small" />
-						</View>
+						<PriceLine price={price} />
 						<View style={styles.conversion}>
 							<Chip label={t(`screens.rates.state-${state}`)} urgent={state !== 'converts'} />
 							<Text style={styles.meta}>{stateNote(price, state)}</Text>

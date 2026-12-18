@@ -1,10 +1,14 @@
 {
   "namespace": "position",
-  "variants": ["happy", "empty"],
-  "shape": "design/specs/domain/interfaces.md § What the apps ask of the engine",
+  "variants": [
+    "happy",
+    "empty"
+  ],
+  "shape": "design/specs/domain/interfaces.md \u00a7 What the apps ask of the engine",
   "notes": [
+    "The estimate is not in the fixture: the mock makes it from the mock's prices (rates.*) with estimatePosition, as the engine does, so pricing a unit folds it in",
     "estimate.covers and estimate.excluded are load-bearing: story 40 requires the figure to name what it leaves out",
-    "estimate.direction is always conservative — the less favourable side of a two-way rate (rules.md § Amounts)",
+    "estimate.converted traces each unit valued: the prices used (one direction, or both averaged) and its figures in the display unit",
     "spendingPower is never folded into net; heldByOthers is the party's, creditExtendedToMe is somebody's willingness"
   ]
 }

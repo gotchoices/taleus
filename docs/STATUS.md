@@ -791,8 +791,11 @@ Found during the 2026-11-29 regeneration and phone tests, roughly in order.
   on any machine). `taleus-core` `quotesFrom` answers the lift's `TermSource.quote` from signed,
   current prices; `ExchangeRateQuote` is retired (still declared: dropping a table would make
   existing extension stores refuse to open). "My prices" replaces the exchange-rates screen. Open:
-  - the overall estimate in the engine (story 40) is not wired; `taleus-model` `estimate` implements
-    the rule (the average where both directions are priced; expired prices count);
+  - the overall estimate (story 40) is wired (2026-12-18): `taleus-model` `estimatePosition` values
+    each unit's owed and owing in the display unit at the average where both directions are priced,
+    expired and unsigned prices included, names what no price joins, and traces each conversion;
+    Position shows it as "How it was worked out". A tally not readable just now counts at its
+    last-read balance. Spending power (path C) is still unanswered by the engine;
   - tried on the S7 (2026-12-18): a dollars-for-CHIP price set through the dev bridge and a
     CHIP-for-dollars one on the screen, both signed by the phone's owner key, verified, and still
     signed after a restart. Found and fixed there: a tally not readable just now no longer drops its

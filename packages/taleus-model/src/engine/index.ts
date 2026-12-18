@@ -47,7 +47,7 @@ export async function createEngineModel(options: SessionOptions): Promise<Engine
 		entries: guarded(entriesModel(session)),
 		requests: guarded(requestsModel(session)),
 		attention: guarded(attentionModel(session)),
-		position: guarded(positionModel(session, () => local.displayUnit())),
+		position: guarded(positionModel(session, () => local.displayUnit(), () => local.prices())),
 		settings: local.settings,
 		notifications: local.notifications,
 		rates: local.rates,
