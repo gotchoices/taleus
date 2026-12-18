@@ -138,19 +138,20 @@ Under the three shortlisted (driver-backed) rule sets the same spine specializes
   whether value moved from `ship` and the tallies' dispositions, never from `outcome`. Its recovery loop
   still polls on to the give-up.
 
-  **A cancel is finished only once a majority abandons it.** The payee's `vote.void` decides the lift
-  `void` and every node releases its tallies `cleared` (above), but a void has no seal to complete, so the
-  lift reads `decided` with `ship: 'failed'` and `canFinish: false`, still offers every participant
-  `convene`, and keeps every participant's attention on `human-step`. That is the design: nothing below the
-  complete seal is final, the cancel included. The deciders' order ranks commit above void, so a payee
-  that later also signs `vote.commit` turns the outcome to `commit` (an alarm names it a double signer);
-  honest nodes then seal, rung 1 makes the moved value agreed, and the payer pays for a payment its payee
-  cancelled — while a node that already released its hold meets a `tally-release-conflict` (§ 7). The
-  majority `abandon` is what pins the cancel: once it lands every tally reads an agreed `none` and the
-  lift reads `settled` with `outcome: 'void'`; a later `vote.commit` from the payee then raises an alarm
-  and moves nothing (though `outcome` reads `commit` again — read `ship`). So closing a cancelled ladder
-  payment takes people — one participant convenes and a majority abandons — and every participant's
-  attention flag stays on until they do.
+  **A cancel is finished only once a majority abandons it.** The payee's `vote.void` decides the lift `void`
+  and every node releases its tallies `cleared` (above), but a void has no seal to complete, so the lift
+  reads `decided` with `ship: 'failed'` and `canFinish: false`, still offers every participant `convene`,
+  and keeps every participant's attention on `human-step`. That is the design: nothing below the complete
+  seal is final, the cancel included — its tallies read `final-unless-double`, not `final`, because only a
+  double signature can still change them. The deciders' order ranks commit above void, so a payee that later
+  also signs `vote.commit` turns the outcome to `commit` (an alarm names it a double signer); honest nodes
+  then seal, rung 1 makes the moved value agreed, and the payer pays for a payment its payee cancelled —
+  while a node that already released its hold meets a `tally-release-conflict` (§ 7). The majority `abandon`
+  is what pins the cancel: once it lands every tally reads an agreed `none` and the lift reads `settled`
+  with `outcome: 'void'`; a later `vote.commit` from the payee then raises an alarm and moves nothing
+  (though `outcome` reads `commit` again — read `ship`). So closing a cancelled ladder payment takes people
+  — one participant convenes and a majority abandons — and every participant's attention flag stays on until
+  they do.
 
   > NOTE: accepted tradeoff — a cancelled ladder lift stays `decided`, offering `convene`, until a
   > majority abandons. Reading it `settled` at the cancel was declined (the payee's later commit can
