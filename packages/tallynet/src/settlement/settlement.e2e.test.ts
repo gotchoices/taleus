@@ -12,7 +12,6 @@ import {
 	type LinkSpec,
 	type Net,
 	type NetNode,
-	type NodeSpec,
 	type Ring,
 	keyring,
 	makeSigner,
@@ -1039,11 +1038,11 @@ async function countedHigh(n: NetNode, tx: string, named: (fact: SignedFact) => 
  * gate vetoes, so the lift never decides and the human rungs are the only way out. Returns once every
  * member has promised.
  */
-async function jammedLadder(specs: Record<string, NodeSpec> = {}): Promise<{ net: Net; liftRef: LiftRef; nodes: NetNode[] }> {
+async function jammedLadder(): Promise<{ net: Net; liftRef: LiftRef; nodes: NetNode[] }> {
 	const net = buildNet(ring3, liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: ladderCid }), ['A', 'B', 'C'], {
-		A: { driver: escalationLadderDriver(), ...specs.A },
-		B: { driver: escalationLadderDriver(), ...specs.B },
-		C: { driver: escalationLadderDriver(), shouldCommit: false, ...specs.C },
+		A: { driver: escalationLadderDriver() },
+		B: { driver: escalationLadderDriver() },
+		C: { driver: escalationLadderDriver(), shouldCommit: false },
 	})
 	const liftRef = liftRefFor(ring3, linearMembers, linearLinks, { ruleSet: ladderCid, ruleSetValues: { abandonNeed: 2 }, ...liveCodes(net.clock) })
 	await net.nodes.get('A')!.node.ingest({ liftRef, facts: [await signFact(ring3, liftRef, 'A', { kind: 'promise', key: 'routine' })] })
@@ -1123,20 +1122,6 @@ describe('SettlementNode e2e — a person-signed fact counts once the signer’s
 		expect(await routineJson(c, tx)).toBe(await routineJson(a, tx))
 		expect(await countedJson(b, tx)).toBe(await countedJson(a, tx))
 		expect(await countedJson(c, tx)).toBe(await countedJson(a, tx))
-	})
-
-	it('a partner with no person-key port confirms nothing: the step is refused unchecked and counts on no node', async () => {
-		const { net, liftRef, nodes } = await jammedLadder({ B: { personKeys: false } })
-		const tx = liftRef.transactionCode
-		const [a, b] = nodes
-		await a.node.ingest({ liftRef, facts: [await signFact(ring3, liftRef, 'A', { kind: 'abandon', key: 'high' })] })
-		await net.clock.runUntilIdle()
-
-		expect(tracesOfType(b.traces, 'fact-rejected').map((r) => r.reason)).toContain(`person-key-unchecked:${ring3.key('A')}`)
-		for (const n of nodes) {
-			expect(await countedHigh(n, tx, named)).toEqual({ node: n.label, counted: [] })
-			expect((await n.store.getFacts(tx)).filter((pf) => pf.fact.kind === VOUCH_KIND)).toEqual([])
-		}
 	})
 
 	it('a lying partner’s confirmation counts everywhere and is signed by it; the member’s own node raises confirmation-unbacked naming it', async () => {

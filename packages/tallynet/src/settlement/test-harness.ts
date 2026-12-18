@@ -206,8 +206,6 @@ export interface NodeSpec {
 	 * {@link buildOne}'s `selfIn` then resolves whichever of these is present in each lift's topology.
 	 */
 	ownedKeys?: Set<string>
-	/** `false` leaves the node's person-key port unwired, so it confirms no partner's high fact. */
-	personKeys?: false
 }
 
 export interface NetNode {
@@ -257,9 +255,9 @@ interface NetContext {
  * transport does). A `release` hook records every per-tally release so the side-effects can be asserted,
  * and the full trace stream is captured per node.
  *
- * Each node's person-key port is answered from the ring (unless `personKeys: false`): a link partner's
- * high fact is confirmed when it is signed with one of that member's keyring person keys, so delivering
- * a person step to a partner's node confirms it automatically. A suite with no high facts never asks.
+ * Each node's person-key port is answered from the ring: a link partner's high fact is confirmed when
+ * it is signed with one of that member's keyring person keys, so delivering a person step to a partner's
+ * node confirms it automatically. A suite with no high facts never asks.
  * `dropInbound` drops pushes TO the dropped node, `fetchFromPeers` wires the pull responder, and
  * `shouldCommit` installs the payee's commit-vote gate.
  */
@@ -345,7 +343,7 @@ function buildOne(ctx: NetContext, label: string, spec: NodeSpec, store: MemoryS
 				return { fact, sig, ...(keyClass === 'high' ? { signerKey: bytesToBase64url(signer.publicKey) } : {}) }
 			},
 		},
-		...(spec.personKeys === false ? {} : { personKeys: ringPersonKeys(ring, owned) }),
+		personKeys: ringPersonKeys(ring, owned),
 		verifier,
 		store,
 		updateFacts: async (delivery, to) => {

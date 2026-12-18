@@ -232,7 +232,7 @@ function richFacts(): readonly ProofFact[] {
 
 /**
  * Facts that differ only in what a too-coarse row key drops: both faces of an equivocating signer,
- * two partners' confirmations of one statement, and one statement signed under both key classes.
+ * one partner's confirmations of two statements, and one statement signed under both key classes.
  * Eight distinct `factId|key` values — all must survive.
  */
 function equivocationFacts(): readonly ProofFact[] {
@@ -241,8 +241,8 @@ function equivocationFacts(): readonly ProofFact[] {
 		proofFact({ kind: 'refuse', signer: ALICE, key: 'routine' }, 'sig-alice-refuse'),
 		proofFact({ kind: 'vote.commit', signer: CAROL, key: 'routine' }, 'sig-carol-commit'),
 		proofFact({ kind: 'vote.void', signer: CAROL, key: 'routine' }, 'sig-carol-void'),
-		proofFact(confirmationOf(ALICE, TALLY_0, bobReleaseHigh(TALLY_1)), 'sig-alice-confirm'),
-		proofFact(confirmationOf(CAROL, TALLY_1, bobReleaseHigh(TALLY_1)), 'sig-carol-confirm'),
+		proofFact(confirmationOf(ALICE, TALLY_0, bobReleaseHigh(TALLY_0)), 'sig-alice-vouch-0'),
+		proofFact(confirmationOf(ALICE, TALLY_0, bobReleaseHigh(TALLY_1)), 'sig-alice-vouch-1'),
 		proofFact({ kind: 'release', signer: BOB, key: 'routine', tally: TALLY_1 }, 'sig-bob-release-routine'),
 		proofFact({ kind: 'release', signer: BOB, key: 'high', tally: TALLY_1 }, 'sig-bob-release-high', BOB_HIGH),
 	], [])

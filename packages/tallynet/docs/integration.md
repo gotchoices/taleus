@@ -817,8 +817,8 @@ the `taleus-model` surface on top of all of it are built from the status API (§
   (`docs/design.md` principle 5). *API:* `PersonKeyCheck` (§ 3) and `KeyResolver` (§ 5) on the checking
   side; `FactSigner` with `keyClass: 'high'` on the custody side. *Test:* `src/settlement/node.test.ts`
   (the high-fact routing and its refusals) and `src/settlement/settlement.e2e.test.ts` (partner-confirmed
-  steps void a jammed lift; an unregistered key and an absent port confirm nothing; a lying partner's
-  confirmation counts and its neighbour names it; person steps settle the same in all 120 arrival orders)
+  steps void a jammed lift; an unregistered key confirms nothing; a lying partner's confirmation counts and
+  its neighbour names it; person steps settle the same in all 120 arrival orders)
   prove the TallyNet half, with `drivers/escalation-ladder.test.ts`; (a) is engine validation against
   tally state, (b) extends `taleus-core`'s digest-parity tests.
 
@@ -985,8 +985,8 @@ describe('EngineSettlementStore conformance', () => {
 The contracts most easily broken by a database mapping:
 
 - **Fact row key at least `factId(fact) + '|' + fact.key`.** A coarser key — `(transaction, signer,
-  kind)`, or `factId` alone — silently collapses both faces of an equivocating signer, two partners'
-  confirmations of one statement, or one statement signed under both key classes.
+  kind)`, or `factId` alone — silently collapses both faces of an equivocating signer, one partner's
+  confirmations of two statements, or one statement signed under both key classes.
 - **Facts read back in merged order.** `getFacts` returns exactly the array last saved; a store that
   upserts the missing rows must read them back in `mergeProofFacts` order (e.g. `mergeProofFacts(rows,
   [])` on read), never in row-id order.
