@@ -2,3 +2,6 @@ states/
 *.toolbox/
 *.out
 *_TTrace_*
+# Scratch witnesses are local (README.md). Every scratch-*.cfg tracked before this rule is cited from
+# findings/ and stays tracked: an ignore rule never untracks a file, so no negations are needed.
+scratch-*.cfg

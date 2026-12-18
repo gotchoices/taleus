@@ -65,6 +65,9 @@ of freedom the 13.41 voting-rules sweep uses to exhibit a rule that fails `Atomi
   - Most configs also define `Probe*` operators: deliberately false invariants, checked from a `scratch-*.cfg`
     (usually `-simulate`), whose violation shows that an outcome really happens, so a pass is not for the wrong
     reason. The earliest studies did not keep their scratch configs; `runs.md` marks those `(no .cfg)`.
+    The `scratch-*.cfg` files already in the tree are each cited from `findings/` and stay. New scratch witnesses
+    are local and uncommitted (`.gitignore` skips them): a finding that needs one reproducible promotes it to a
+    named config (no `scratch-` prefix) and cites that; otherwise its `runs.md` row reads `(no .cfg)`.
 - `bin/tlc`, `bin/sany` — wrappers over `tla2tools.jar`. Set `TLA2TOOLS=/path/to/tla2tools.jar`
   or place the jar at `~/bin/tla2tools.jar`
   ([download](https://github.com/tlaplus/tlaplus/releases)). Dev-only; not wired into
