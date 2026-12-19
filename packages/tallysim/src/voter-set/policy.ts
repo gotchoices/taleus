@@ -94,6 +94,11 @@ export type PolicySelector = (
  * will process (known up front; `share-cap` derives its cap from it), and `rng` is the cell's seeded PRNG
  * (advanced by the seeded draws, in route order). The returned selector must then see the cell's routes in
  * their deterministic draw order — see the module docstring on state and order sensitivity.
+ *
+ * NOTE: one injected PRNG is advanced across the cell's routes in draw order, so a route's draw depends on how
+ * many draws earlier routes consumed — deterministic for a fixed route order, but not per-route-index
+ * independent. If the runner (13.97.2) ever needs seeding that is independent of earlier routes' consumption,
+ * give this factory a seed (or an rng-factory keyed by route index) instead of a single rng.
  */
 export function makePolicySelector(policy: SelectionPolicy, routedCount: number, rng: PolicyRng): PolicySelector {
 	if (!Number.isInteger(routedCount) || routedCount < 0) {
