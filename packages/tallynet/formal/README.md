@@ -87,6 +87,20 @@ of freedom the 13.41 voting-rules sweep uses to exhibit a rule that fails `Atomi
     untimed referee (`UntimedRefOn`).
     [ballot voting](findings/ballot-voting.md) (§ liveness, incl. a correction to the 13.91
     `HonestNeverBreaksLock` record; § group of timekeepers).
+  - `GatedBalance.tla` (`EXTENDS Recovery`) — the balance layer for design (c), "payee decides,
+    certificate-gated" (13.98): nothing settles without the group's **received** certificate, nothing is
+    released without its **expired** certificate.  The certificate is an ABSTRACT ORACLE — two monotone
+    god's-eye booleans (`received`/`expired`, the `PayeeReferee` `receipt`/`rexpired` idiom) whose guards
+    assume `Ballot.tla`'s checked guarantees (`Validity`, `Agreement`, `ConfirmsImplyQuorum`) rather than
+    re-derive them.  `RecoveryEnabled = FALSE` keeps the recovery layer dead (design (c) has no reversal),
+    and `edge` is written **only** by the certificate-gated `GatedCommit`/`GatedRelease` — base
+    `Finalize`/`Refinalize` are not `GBNext` disjuncts (settling on the payee's commit alone is design (b)).
+    The `OverBudget` switch (FALSE by default) models two lying timekeepers of four
+    (`TimekeeperTwoLiars`): both certificates can form and one honest party ends one unit short.
+    Run `./bin/tlc -fpmem 0.5 -metadir <local> -config GatedWithinBudget.cfg GatedBalance.tla` (every
+    `Gated*.cfg` / `scratch-Gated*.cfg` runs the same way).  No `ExploreFrontier` in any config (none is
+    needed — `edge` writes stop and nothing re-opens — and the discipline is kept anyway).
+    [ballot-voting § certificate-gated balance](findings/ballot-voting.md#certificate-gated-balance-1398-does-design-c-keep-every-honest-party-whole).
   - Each checked configuration is a companion `<Name>.tla` + `<Name>.cfg` (TLC configs cannot express tuples, so
     route constants are defined in the companion module). `scratch-*.cfg` files are probes. Every configuration,
     with its result, is listed in [`findings/runs.md`](findings/runs.md).

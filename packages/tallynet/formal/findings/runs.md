@@ -882,3 +882,29 @@ changes (invariant lists inspected; none checks the split conjunct over budget).
 | `LiveBallotLiarProposer` (+ HonestNeverFaulted) | The exact carrier that refuted HonestNeverBreaksLock (13.92) now passes the amended invariant | holds over the explored space (the run ends at the recorded, expected QuiescentDecided refutation — not a fault accusation) | model-checking via the Quiescent form: invariant checked on all states to the hit (23.9 M gen / 3.41 M distinct, 3 min 13 s, 12 workers); the temporal form (55 min on record) was time-capped undecided at ~18 min / 15.5 M gen / 2.18 M distinct, no violation |  |
 | `scratch-LiveBallotProposerLockBreakBase` (repointed) | The 13.92 witness under its 13.96 name: the honest RAW pair, now exculpated rather than a fault — ProbeNoHonestRawLockBreak | fails — expected | witness found (simulation depth 60, 63.5 k states, 1 s) |  |
 | (13.96 regression re-runs) | `BallotDarkLiar`, `BallotOneShot`, `BallotTwoLiarsChecked` (their lists still name `HonestNeverBreaksLock`, now the amended predicate), `BallotTwoLiarsUnchecked` | three holds with state counts byte-identical to the records; Unchecked still fails SplitAttributable — expected (9-step trace, one step earlier than the recorded 10: the weaker predicate exculpates sooner) | complete / witness, 1–7 s each |  |
+
+## [ballot-voting](ballot-voting.md) — certificate-gated balance, design (c) (13.98)
+
+`GatedBalance.tla` (new, `EXTENDS Recovery`): the balance layer for "payee decides, certificate-gated".
+The group's receipt/expired certificate is an abstract oracle (two monotone god's-eye booleans justified by
+`Ballot.tla`'s `Validity`/`Agreement`/`ConfirmsImplyQuorum`); `edge` is written only by the gated
+`GatedCommit`/`GatedRelease` (base `Finalize`/`Refinalize` not in `GBNext`); `RecoveryEnabled = FALSE`
+(no reversal layer).  Every row runs `-config <cfg> GatedBalance.tla`.  All runs TLC 2026-12-19, 8 workers
+(headline BFS leg 4), local-disk `-metadir`.
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `GatedWithinBudget` | THE HEADLINE: everyone honest, within the liar budget (Agreement kept) — NoHonestShortGated, NoValueWithoutReceived, NoReleaseWithoutExpired, AgreementGated, UniformSettlement, NoForfeit, GeometryInvGB, TypeInvariantGB; PROPERTIES MonotoneGB, RecoveryStable | holds as far as searched | bounded (BFS 432.3 M gen / 59.5 M distinct, depth-24 frontier, 23 min) + sim (-depth 80, 167.5 M states, 18 min, 0 violations) + argued (uniformity induction, findings); **complete finish deferred to a human/CI batch run** |  |
+| `GatedOverBudget` | Two liars of four (OverBudget): NoHonestShortGated — the priced split | fails — expected (16-step trace: {A,B} void beside {B,C}/{C,D} commit; Bal A 0, B −1, C 0, D +1 — one unit honest→honest across the seam) | witness found (BFS 5.80 M / 1.13 M, 16 s) |  |
+| `GatedSilentPayee` | Byzantine = {D} (silent payee — GBNext has no byzantine action): all-void, nobody short; ProbeNoReceived + ProbeNoCommitValue must HOLD (CertReceived never fires) | holds | complete (5.26 M / 626 k / depth 29, 15 s) |  |
+| `scratch-GatedPinned` | Add-a-variable regression: OracleOn off — ProbeNoReceived, ProbeNoExpired, ProbeNoCommitValue, ProbeNoRelease, GeometryInvGB all HOLD; MonotoneGB, RecoveryStable | holds | complete (324.4 M / 35.3 M / depth 40, 17 min 43 s) |  |
+| `scratch-GatedOverBudgetGates` | Over budget, the gates still hold: NoValueWithoutReceived, NoReleaseWithoutExpired (+ TypeInvariantGB, GeometryInvGB; MonotoneGB, RecoveryStable) | holds as far as searched | bounded (BFS 294.4 M gen / 42.8 M distinct, depth-23 frontier, 20 min) + sim (-depth 80, 124.2 M states, 16 min, 0 violations) |  |
+| `scratch-GatedOverBudgetAgreement` | Over budget: both certificates really form | fails — expected (AgreementGated, 14-step) | witness found (BFS 1.35 M / 286 k, 5 s) |  |
+| `scratch-GatedOverBudgetUniform` | Over budget: a fully-settled lift whose tallies disagree | fails — expected (UniformSettlement, 16-step) | witness found (BFS 5.93 M / 1.16 M, 15 s) |  |
+| `scratch-GatedOverBudgetMixed` | Over budget: the mixed terminal really reached | fails — expected (ProbeNoMixed, 16-step) | witness found (BFS 5.78 M / 1.13 M, 15 s) |  |
+| `scratch-GatedReceivedProbe` | A received certificate really forms | fails — expected (ProbeNoReceived, 13-step) | witness found (BFS 639 k / 148 k, 3 s) |  |
+| `scratch-GatedExpiredProbe` | An expired certificate really forms (instantly — the degenerate timing) | fails — expected (ProbeNoExpired, 2-step) | witness found (BFS 51 / 42, <1 s) |  |
+| `scratch-GatedCommitValueProbe` | Value really flows behind a received certificate | fails — expected (ProbeNoCommitValue, 14-step) | witness found (BFS 1.25 M / 281 k, 5 s) |  |
+| `scratch-GatedReleaseProbe` | Credit really releases behind an expired certificate | fails — expected (ProbeNoRelease, 3-step) | witness found (BFS 350 / 205, <1 s) |  |
+| `scratch-GatedAllCommitProbe` | The full PAID terminal really reached (every tally committed — NoForfeit's antecedent) | fails — expected (ProbeNoAllCommit, 15-step) | witness found (BFS 2.05 M / 448 k, 6 s) |  |
+| `scratch-GatedLateCommit` | THE (c)-vs-(b) CONTRAST: expired first, the payee commits anyway — all-void walk-away, every balance 0, no forfeit | fails — expected (ProbeNoLateCommitWalkAway, 15-step: CertExpired at step 7, the payee's C at step 15) | witness found (BFS 2.54 M / 544 k, 8 s) |  |

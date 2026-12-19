@@ -1303,3 +1303,196 @@ on the Quiescent (invariant) form, the convention the 13.92 record already uses 
   `HonestNeverFaulted`), `BallotTwoLiarsNoDouble` (same rename; `SplitAttributable` moved out to the
   launder probe), `LiveBallotLiarProposer` / `...Quiescent` (+`HonestNeverFaulted`),
   `scratch-LiveBallotProposerLockBreakBase` (repointed at `ProbeNoHonestRawLockBreak`).
+
+---
+
+# Certificate-gated balance (13.98): does design (c) keep every honest party whole?
+
+**Question.** Design (c) — "payee decides, certificate-gated" (§ 13.93 "the reading described", § 13.94) — lets
+only the payee commit, and a group of four timekeepers produce one of two self-proving certificates by ballot
+voting: **received** ("the group saw the payee's commit in time") or **expired** ("the deadline passed with no
+such sighting"). Its rule: **nothing settles without the received certificate, and nothing is released without
+the expired certificate** — the certificate is the only trigger for either transition. The design's selling
+points over the four `summary.md` candidates — no release race, no unwind wave, no forfeit for an on-time
+payee — were until now **argued only**; no balance layer existed for it (the
+[debate](ballot-voting-debate.md) § 5, gate 1: the case ends here if this check fails). This study builds that
+layer and answers: on a 4-party route, does any honest party ever end short — within the liar budget (one lying
+timekeeper of four), and, priced exactly, over it (two liars)?
+
+**Approach: the abstract certificate oracle** (`GatedBalance.tla`, new; every config a `-config` run on it).
+The module `EXTENDS Recovery` **only to borrow the tested value layer** (`Bal`, `Intended`, `Contribution`, the
+route geometry) with `RecoveryEnabled = FALSE`, so the recovery layer is dead and `Contribution` collapses to
+exactly design (c)'s no-reversal semantics: a committed tally transfers one unit giver → receiver, full stop.
+The route is the linear lift `<<A, B, C, D>>` (payer `A`, payee `D`), `Voters = {D}` — the payee is the sole
+base voter and there is **no referee node**: the certificate is the oracle, not a voting party. Two
+module-local monotone god's-eye booleans, `received` and `expired` (the `PayeeReferee.tla`
+`receipt`/`rexpired` idiom), stand for the group's two certificates; `edge` — the per-tally settlement
+record — is written **only** by two new actions, `GatedCommit(n)` (an honest endpoint holding the received
+certificate flips its incident pending tallies to commit) and `GatedRelease(n)` (the expired twin, to void),
+each first-write-wins in `Finalize`'s edge-write shape. The base `Finalize`/`Refinalize` are deliberately
+**not** `GBNext` disjuncts — settling on the payee's commit alone *is* design (b) — and `decision` stays
+`"pending"` everywhere (`GeometryInvGB` pins it). The base `Promise`/`Vote(D)`/`Push`/`Deliver` actions stay
+live (wrapped to pin the new booleans and `recov`), so the promise set and the payee's commit evidence are
+honest; `NetGC = TRUE`; no clock gates anything (`TimeLimit = 0` — the 13.93 untimed lesson: the deadline is
+the group's, not any one party's).
+
+**The oracle, justified against `Ballot.tla`.** The oracle **assumes** Half 1's checked guarantees instead of
+re-deriving them — the same "Half 1 guarantees are Half 2's assumptions" composition the 13.93 study uses:
+
+- `CertReceived` is guarded on the payee's commit existing (`PayeeHasCommitted`) ⟺ **`Validity`** (a yes
+  certificate implies the evidence — the payee's commit — exists; `TimekeeperLiar`, complete).
+- The mutual `~expired` / `~received` guards ⟺ **`Agreement`** (no received and expired certificate both
+  exist) — complete at one liar of four (`BallotLiar` 6.28 M distinct; `TimekeeperLiar`).
+- `CertExpired` carries **no** commit-evidence guard and no clock: the expired side is a quorum of the group's
+  own deadlines passing (**`VoidHasCause`**, abstracted), which may complete at any time — firing at depth 1
+  is the degenerate all-deadlines-passed timing.
+- The one switch **`OverBudget`** (FALSE by default) drops both mutual guards ⟺ the **`TimekeeperTwoLiars`**
+  witness: two liars of four make both certificates form (`Agreement` violated) — the budget boundary.
+- Reading a global certificate boolean god's-eye is sound because **`ConfirmsImplyQuorum`** holds complete
+  *even at two liars*: an assembled certificate proves itself, so a party acting on one it holds acts on sound
+  evidence without re-deriving the quorum. Within budget the 13.93 monotonicity argument adds: `~expired` is
+  **stable** the moment `received` holds (Agreement + monotone facts), so a stale view can never license a
+  settlement a fresh view forbids. A config where certificate **delivery schedules** differ per party (a
+  withheld or stale certificate) is out of scope — it would need the facts moved into the `held`/`Signature`
+  layer (the standing `PayeeReferee.tla` `NOTE:`). Over budget, the nondeterministic
+  `GatedCommit`/`GatedRelease` interleaving *is* the per-party delivery difference, for free.
+
+**Results.** Search strengths per the [summary legend](summary.md). All runs TLC 2026-12-19, 8 workers except
+the headline bounded leg (4), `-fpmem` 0.25–0.5, local-disk `-metadir`. The headline's complete finish is out
+of agent-runtime reach (the 10-minute output discipline; the space is a multi-hour batch job) and is
+**deferred to a human/CI** — recorded as bounded + simulation, with the structural argument below; every
+witness and the two smaller configs are complete verdicts.
+
+| Claim tested (plain words) | Result | How searched | Config |
+|---|---|---|---|
+| **The headline, within budget:** everyone honest, one certificate at most (Agreement kept) — once every tally settles, no honest party short (`NoHonestShortGated`), both gates (`NoValueWithoutReceived`, `NoReleaseWithoutExpired`), `AgreementGated`, `UniformSettlement`, `NoForfeit`, `GeometryInvGB`, `TypeInvariantGB`; PROPERTIES `MonotoneGB`, `RecoveryStable` | **holds as far as searched** | **bounded** (BFS 432.3 M gen / 59.5 M distinct, depth-24 frontier, 23 min, 4 workers — terminals reached from depth 14, so the settled antecedent is exercised massively) + **sim** (`-depth 80`, 167.5 M states, 18 min, 0 violations) + **argued** (the uniformity argument below); complete finish deferred | `GatedWithinBudget` |
+| The two gates, over budget: with both certificates able to form, value still moves only behind a received certificate and credit releases only behind an expired one | **holds as far as searched** | bounded (BFS 294.4 M gen / 42.8 M distinct, depth-23 frontier, 20 min) + sim (`-depth 80`, 124.2 M states, 16 min, 0 violations) | `scratch-GatedOverBudgetGates` |
+| **Over budget, the priced split:** two liars of four (`OverBudget`) — `NoHonestShortGated` | **VIOLATED — expected** (16-step trace; balances read off below) | witness found (BFS 5.80 M gen / 1.13 M distinct, 16 s) | `GatedOverBudget` |
+| Over budget: both certificates really form (`AgreementGated`) | **VIOLATED — expected** (14-step trace) | witness found (BFS 1.35 M / 286 k, 5 s) | `scratch-GatedOverBudgetAgreement` |
+| Over budget: a fully-settled lift whose tallies disagree (`UniformSettlement`) | **VIOLATED — expected** (16-step trace) | witness found (BFS 5.93 M / 1.16 M, 15 s) | `scratch-GatedOverBudgetUniform` |
+| Over budget: the mixed terminal really reached — a committed tally beside a voided one (`ProbeNoMixed`) | **VIOLATED — expected** (16-step trace) | witness found (BFS 5.78 M / 1.13 M, 15 s) | `scratch-GatedOverBudgetMixed` |
+| **The silent payee:** `Byzantine = {D}` (no byzantine action exists in `GBNext`, so a byzantine payee is a fully silent one) — no commit evidence, `CertReceived` never fires (`ProbeNoReceived` and `ProbeNoCommitValue` must HOLD), only expired forms, all-void, nobody short (the full within-budget invariant set) | **holds** | **complete** (5.26 M gen / 626 k distinct / depth 29, 15 s) | `GatedSilentPayee` |
+| **The late commit** — the (c)-vs-(b) contrast: expired forms first, the payee commits anyway (too late), the lift walks away all-void with **every balance 0: no value moved, no forfeit** (`ProbeNoLateCommitWalkAway`) | **VIOLATED — expected** (15-step trace: `CertExpired` at step 7, the payee's `C` at step 15, terminal all-void) | witness found (BFS 2.54 M / 544 k, 8 s) | `scratch-GatedLateCommit` |
+| Add-a-variable regression: oracle off (`OracleOn <- SwitchOff`) — `received`/`expired`/`edge`/`recov` never move (`ProbeNoReceived`, `ProbeNoExpired`, `ProbeNoCommitValue`, `ProbeNoRelease`, `GeometryInvGB` all HOLD; `MonotoneGB`, `RecoveryStable`) — every wrapped base action pins the new booleans | **holds** | **complete** (324.4 M gen / 35.3 M distinct / depth 40, 17 min 43 s) | `scratch-GatedPinned` |
+| Vacuity, within budget: a received certificate really forms | **VIOLATED — expected** (13-step) | witness found (BFS 639 k / 148 k, 3 s) | `scratch-GatedReceivedProbe` |
+| Vacuity: an expired certificate really forms | **VIOLATED — expected** (2-step: the degenerate instant deadline) | witness found (BFS 51 / 42, <1 s) | `scratch-GatedExpiredProbe` |
+| Vacuity: value really flows behind a received certificate | **VIOLATED — expected** (14-step) | witness found (BFS 1.25 M / 281 k, 5 s) | `scratch-GatedCommitValueProbe` |
+| Vacuity: credit really releases behind an expired certificate | **VIOLATED — expected** (3-step) | witness found (BFS 350 / 205, <1 s) | `scratch-GatedReleaseProbe` |
+| Vacuity: the full PAID terminal really reached — every tally committed, the exact state `NoForfeit` and the commit side of `NoHonestShortGated` condition on | **VIOLATED — expected** (15-step) | witness found (BFS 2.05 M / 448 k, 6 s) | `scratch-GatedAllCommitProbe` |
+
+**The within-budget headline, stated.** Within the budget, no honest party on the 4-party route ever ends
+short — `NoHonestShortGated` **holds as far as searched** (bounded + simulation; the complete finish is
+deferred, not skipped silently). The mechanism is uniformity, and it also gives the deferred complete run its
+expected outcome at **argued** strength: with `OverBudget = FALSE` each oracle action fires only while the
+other certificate is absent and both booleans are monotone, so `AgreementGated` holds by a one-step induction;
+with at most one certificate in existence, at most one of `GatedCommit`/`GatedRelease` is ever enabled, so a
+fully-settled lift is **all-commit** (payer −1 = its intention, relays 0, payee +1 — `ProbeNoAllCommit`'s
+witnessed terminal) or **all-void** (everyone 0 — `ProbeNoLateCommitWalkAway`'s and the silent-payee run's
+terminals). Nobody honest is short either way. The argument is why the runs were expected green; the runs are
+the mechanical check that the module says what the argument assumes.
+
+**The payee exemption hides no short.** `NoHonestShortGated` quantifies over `Honest \ {Payee}`, mirroring
+`NoHonestShortPR` (§ 13.4891's recorded deviation). On this route the payee is an endpoint only of `{C, D}`,
+where it is the **receiver**, so `Bal(Payee)` is structurally 0 or +1 — the payee never gives value and so can
+never be "short" in the checked sense (gave value and lost it). A payee denied payment is the walk-away
+non-outcome — no value moved anywhere — covered by the separate `NoForfeit` invariant (a lift settled with no
+expired certificate pays the payee in full, held in every run). Over budget the short always lands on a relay
+or the payer, both non-payee (the witness below lands it on relay `B`).
+
+**The over-budget split, priced.** With `OverBudget = TRUE` both certificates can form, the two gated actions
+race, and the 16-step `GatedOverBudget` witness ends at `{A,B} = void`, `{B,C} = {C,D} = commit`: the expired
+certificate formed first (a deadline race), `A`/`B` released their tally on it; the payee's commit then arrived,
+the received certificate formed (over budget — Agreement broken), and `C` settled both its tallies on it.
+Terminal balances: **payer `A` = 0** (its give-tally voided: it keeps its unit against an intention of −1),
+**relay `B` = −1** (it paid `C` on the received certificate but was never paid by `A`, whose shared tally
+released on the expired one — the seam), **relay `C` = 0**, **payee `D` = +1** (paid). The damage is **exactly
+one unit per lift, leaked honest→honest across the seam**; *which* honest party bears it depends on where the
+seam falls (a seam one edge further toward the payee lands it on `C`; at `{C,D}` on `C` with `B` the
+windfall). Meanwhile **both gates still hold over budget** (`scratch-GatedOverBudgetGates`): the split is two
+*valid* certificates driving contradictory settlements, never a gate failure — which is exactly why no
+signature-level fault need exist at the seam (the 13.96 launder lesson, carried over). This prices the number
+the debate left unpriced: design (c)'s failure mode at 2 of 4 liars is a one-unit honest→honest transfer per
+lift, plus the structural split itself.
+
+**The silent payee, and liveness.** A payee that never commits yields no evidence, so `CertReceived` never
+fires (`ProbeNoReceived` HOLDS — the silence pin), only the expired certificate can form, and the lift ends
+all-void with **every party at 0 and no person involved** — complete at this carrier. The *temporal*
+counterpart (the lift **eventually** reaches that terminal under fairness) is recorded as **argued** only:
+once `expired` holds, `GatedRelease` stays enabled while any pending tally has an honest endpoint, and `edge`
+writes are monotone toward settled, so any fair schedule drains the route; a checked version needs a fairness
+layer and a 3-node shrink per the README liveness budget ("shrink, never constrain") — not cheap, skipped. The
+decision-layer analogue was already checked complete in 13.93 (`LiveTimekeeperDarkPayee`).
+
+**The late commit — the (c)-vs-(b) contrast, witnessed.** In design (b) a payee that commits on time by its
+own clock still *forfeits a payment it was already owed* when a quorum of timekeeper deadlines passed first
+(`scratch-PayeeRefereeUntimedEarlyForfeit`, § 13.93 "the remaining price"). Here the same geometry —
+expired certificate first, the payee's commit after — ends in the all-void walk-away with **every balance 0**
+(`scratch-GatedLateCommit`'s witness): the late commit is inert evidence, no received certificate can ever
+form (within budget), no value ever moved, so there is nothing to claw back and nothing to forfeit. The payee
+loses the *sale*, never a *payment* — design (c) converts design (b)'s value-layer forfeit into a
+goods-layer non-event. (`NoForfeit` and `NoHonestShortGated` hold across these states in the headline run.)
+
+**Caveats.**
+
+- **The oracle abstracts the group.** No composed ballots-plus-balances model exists (the 13.93 caveat,
+  inherited): the mapping above is the full obligation list as understood, each obligation named with the
+  `Ballot.tla` run that discharges it. A composed model would be the check.
+- **God's-eye certificates.** Per-party certificate *delivery schedules* (withheld or stale certificates) are
+  not modelled — within budget the monotonicity argument covers them, over budget the action interleaving
+  stands in for them; a config where who-holds-what matters must move the facts into the `held`/`Signature`
+  layer. A dishonest relay withholding a certificate from its neighbour can therefore delay that neighbour's
+  settlement but — within budget — can never make it settle *wrong*: there is only one certificate, and
+  settlement on it is the same whenever it happens.
+- **The headline is bounded + simulation + argued, not complete.** The complete finish (est. multi-hour; the
+  oracle-off sub-space alone is 35.3 M distinct states, complete) is deferred to a human/CI batch run —
+  `./bin/tlc -workers <N> -fpmem 0.5 -metadir <local-disk> -config GatedWithinBudget.cfg GatedBalance.tla`.
+- **H1 (credit held while pending)** is unmodelled here as everywhere — and design (c) makes the exposure
+  *worse* in practice: every lift, not only a hung one, holds reserved credit through the voting round-trips
+  until a certificate forms (`NOTE:` at the oracle declaration).
+- One carrier (4 parties, 4 timekeepers, Q = 3) throughout; other sizes are the voting-rules closed forms.
+  Whether an acceptable voter set exists on real routes is the 13.95 result and the debate's gate 2 —
+  unchanged by this study.
+
+**Beside the four `summary.md` candidates** (rows as § "Where we stand"; their flaws quoted from the
+developer-owned table, this design's now `[run]`-backed):
+
+| Candidate and its known flaw | What design (c) does on the same point | Design (c)'s own price |
+|---|---|---|
+| **1 Final release** — an honest relay can lose a unit with no one to blame (the deadline race alone) | Within budget there is **no release race to lose**: release happens only behind the expired certificate, which cannot coexist with the received one — nobody short (`[run]` bounded + sim + argued) | Over budget (2 of 4 liars) the race returns as the seam: one unit, honest→honest (`GatedOverBudget`, witness) |
+| **2 Repairable release** — a released tally is never strictly final; the re-assert path overlifts the giver who re-lent by one unit | Nothing is provisional: a tally settles **once**, behind whichever certificate exists — no re-assert, no overlift at this layer (`[run]` within budget; `UniformSettlement`) | The finality now rests on the group: two liars make both certificates valid, and the settled states disagree (`scratch-GatedOverBudgetUniform`, witness) |
+| **3 Partition unwind** — at 4+ parties the payer pays for a failed sale and the confirmation is not a safe ship signal | **No unwind exists**: a failed (expired) lift moved no value on any tally, so there is no wave, no mid-route hole, and the payer keeps its unit (`[run]`: every expired terminal is all-void, everyone 0). The ship signal is the received certificate itself — self-proving (`ConfirmsImplyQuorum`), and value is already settled behind it (**argued** under the new names) | Every lift pays the certificate round-trips before any value is final (H1, **reasoning**) |
+| **4 Human stall** — a partner that won't co-sign leaves no stall, so no override is allowed; finality can hang on a person forever | **No person and no co-signature**: a quiet lift ends by the group's expired certificate with nobody involved (`GatedSilentPayee`, **complete**) — silence by any single party, payee included, cannot hold the lift | The group replaces the person: participants must trust that fewer than 2 of the 4 timekeepers lie, and finishing needs Q = 3 of them live (13.92/13.93 liveness, carried over) |
+
+**The `summary.md` sentences this bears on** (reported, not edited — `summary.md` is developer-owned; exact
+wording proposed in the review handoff): § "Where we stand" opens with *"Every design that lets several voters
+decide can be split by one lying voter"* — 13.94 already contradicted that at the decision layer
+(`BallotLiar`, complete); this study now backs design (c) at the **value** layer too, within budget
+(`[run]`, bounded + sim + argued), so the requested qualifier stands, reinforced. Design (c)'s rows in
+§ "The candidate designs side by side" / § "Where we stand" (drafted in § 13.94 as **argued**) can now cite
+runs for: no honest party short within budget, no forfeit, the all-void silent-payee ending, and the
+over-budget one-unit seam price.
+
+**Gate 1 of the [debate](ballot-voting-debate.md) § 5, answered.** The pass condition was *"no honest party
+ends short, bounded at 4 parties"*. **Design (c) survives it** — `NoHonestShortGated` holds at 4 parties at
+bounded + simulation strength (with the uniformity argument for the deferred complete finish), the two gates
+hold in every config including over budget, the silent-payee and pinned runs are complete, and the design's
+three argued selling points (no release race, no unwind, no forfeit) are now run-backed within budget. The
+budget itself is now priced: at 2 of 4 liars the lift splits and exactly one honest party ends exactly one
+unit short, the bearer set by where the seam falls. Gates 2–4 (voter-set policy, `all-participants` at 5–7,
+the 13.96 variant choice) are untouched by this study.
+
+## Configurations (13.98)
+
+Run from `packages/tallynet/formal/` as `-config <cfg> GatedBalance.tla`; every run is listed in
+[runs.md](runs.md). No `ExploreFrontier` in any config.
+
+- `GatedWithinBudget.cfg` — the headline: everyone honest, `OverBudget` off; the full invariant set.
+  Bounded + simulation here; the complete finish is the deferred batch run.
+- `GatedOverBudget.cfg` — `OverBudget <- SwitchOn`: `NoHonestShortGated` expected VIOLATED (the priced seam).
+- `GatedSilentPayee.cfg` — `Byzantine <- SilentPayeeValue` (= `{D}`; `GBNext` has no byzantine action, so a
+  byzantine payee is a silent one): all-void, nobody short, `ProbeNoReceived`/`ProbeNoCommitValue` HOLD.
+- `scratch-GatedPinned.cfg` — `OracleOn <- SwitchOff`: the add-a-variable regression (all four probes HOLD).
+- `scratch-GatedOverBudget{Gates,Agreement,Uniform,Mixed}.cfg` — over budget: the gates (hold), and the
+  expected `AgreementGated` / `UniformSettlement` / `ProbeNoMixed` violations, one per run.
+- `scratch-Gated{Received,Expired,CommitValue,Release,AllCommit}Probe.cfg`,
+  `scratch-GatedLateCommit.cfg` — the within-budget vacuity witnesses, each expected VIOLATED.
