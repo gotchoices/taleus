@@ -1,0 +1,146 @@
+[verify] covering 7 byte-stable experiment(s): commit-vs-found found-vs-oracle late-commit-rate route-existence trading-year voter-set-acceptance voter-set-policy
+[verify] (entity-cross-check is separately self-guarding; entity-scale / real-entity-scale are timing, not byte-stable)
+[verify] building the whole workspace (topological) so tallynet/taleus-core/tallysim dist/ are fresh ...
+taleus-app not scaffolded yet — see feat-taleus-app-shell
+[36mvite v6.4.2 [32mbuilding for production...[36m[39m
+transforming...
+[32m✓[39m 289 modules transformed.
+rendering chunks...
+computing gzip size...
+[2mdist/[22m[32mindex.html                [39m[1m[2m  0.32 kB[22m[1m[22m[2m │ gzip:   0.24 kB[22m
+[33m
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.[39m
+[2mdist/[22m[36massets/index-CvzuM1b9.js  [39m[1m[33m786.12 kB[39m[22m[2m │ gzip: 224.51 kB[22m
+[32m✓ built in 7.47s[39m
+Done in 1m 9s
+
+==================================================================================
+[verify] commit-vs-found — regenerate into temp dir, then byte-diff against committed data
+==================================================================================
+[regenerate] TALLYSIM_SKIP_BUILD set — skipping build (assuming a fresh dist/)
+[regenerate] consensus sweep: drop-sweep
+[regenerate] combining into commit-vs-found.jsonl
+[regenerate] done — 12 records in commit-vs-found.jsonl
+
+==================================================================================
+[verify] found-vs-oracle — regenerate into temp dir, then byte-diff against committed data
+==================================================================================
+[regenerate] TALLYSIM_SKIP_BUILD set — skipping build (assuming a fresh dist/)
+[regenerate] sim sweep: depth-sweep
+[regenerate] sim sweep: sleeping-sweep
+[regenerate] sim sweep: latency-sweep
+[regenerate] combining into found-vs-oracle.jsonl
+[regenerate] done — 42 records in found-vs-oracle.jsonl
+
+==================================================================================
+[verify] late-commit-rate — regenerate into temp dir, then byte-diff against committed data
+==================================================================================
+[regenerate] TALLYSIM_SKIP_BUILD set - skipping build (assuming a fresh dist/)
+[regenerate] late-commit sweep: latency
+[regenerate] late-commit sweep: drop
+[regenerate] late-commit sweep: sleeping
+[regenerate] late-commit sweep: dark-party
+[regenerate] late-commit sweep: dark-party-contact
+[regenerate] late-commit sweep: latency-uniform
+[regenerate] late-commit sweep: latency-lognormal
+[regenerate] late-commit sweep: latency-latenode
+[regenerate] late-commit sweep: tail-nonrelayer
+[regenerate] late-commit sweep: tail-contact
+[regenerate] combining into late-commit-rate.jsonl
+[regenerate] done - 54 records in late-commit-rate.jsonl
+
+==================================================================================
+[verify] route-existence — regenerate into temp dir, then byte-diff against committed data
+==================================================================================
+[regenerate] TALLYSIM_SKIP_BUILD set — skipping build (assuming a fresh dist/)
+[regenerate] sweep: uniform-unlimited
+[regenerate] sweep: uniform-realistic
+[regenerate] sweep: scalefree-unlimited
+[regenerate] sweep: scalefree-realistic
+[regenerate] combining into route-existence.jsonl
+[regenerate] done — 594 records in route-existence.jsonl
+
+==================================================================================
+[verify] trading-year — regenerate into temp dir, then byte-diff against committed data
+==================================================================================
+[regenerate] TALLYSIM_SKIP_BUILD set — skipping build (assuming a fresh dist/)
+[regenerate] trading pilot: specs/pilot.json (real entity, ~2 min) ...
+period 1/36: committed 39/54, cleared 1, called-due 0, stranded 0
+period 2/36: committed 39/57, cleared 2, called-due 0, stranded 0
+period 3/36: committed 38/55, cleared 8, called-due 0, stranded 0
+period 4/36: committed 44/63, cleared 11, called-due 0, stranded 0
+period 5/36: committed 38/53, cleared 10, called-due 0, stranded 0
+period 6/36: committed 40/60, cleared 9, called-due 0, stranded 80
+period 7/36: committed 38/57, cleared 10, called-due 0, stranded 180
+period 8/36: committed 39/58, cleared 8, called-due 0, stranded 80
+period 9/36: committed 39/57, cleared 8, called-due 0, stranded 0
+period 10/36: committed 41/57, cleared 8, called-due 0, stranded 180
+period 11/36: committed 39/58, cleared 7, called-due 1, stranded 80
+period 12/36: committed 39/56, cleared 6, called-due 0, stranded 160
+period 13/36: committed 32/56, cleared 7, called-due 0, stranded 160
+period 14/36: committed 32/53, cleared 9, called-due 0, stranded 160
+period 15/36: committed 33/60, cleared 8, called-due 1, stranded 320
+period 16/36: committed 32/57, cleared 2, called-due 0, stranded 400
+period 17/36: committed 36/60, cleared 1, called-due 1, stranded 160
+period 18/36: committed 37/58, cleared 4, called-due 2, stranded 280
+period 19/36: committed 32/57, cleared 3, called-due 0, stranded 280
+period 20/36: committed 32/58, cleared 5, called-due 0, stranded 280
+period 21/36: committed 29/60, cleared 6, called-due 0, stranded 360
+period 22/36: committed 35/60, cleared 2, called-due 1, stranded 380
+period 23/36: committed 32/55, cleared 4, called-due 2, stranded 220
+period 24/36: committed 31/56, cleared 7, called-due 3, stranded 160
+period 25/36: committed 36/62, cleared 1, called-due 2, stranded 80
+period 26/36: committed 35/54, cleared 2, called-due 3, stranded 0
+period 27/36: committed 37/58, cleared 4, called-due 2, stranded 0
+period 28/36: committed 40/61, cleared 6, called-due 0, stranded 160
+period 29/36: committed 39/60, cleared 5, called-due 2, stranded 120
+period 30/36: committed 37/53, cleared 7, called-due 0, stranded 80
+period 31/36: committed 38/62, cleared 8, called-due 1, stranded 360
+period 32/36: committed 33/59, cleared 7, called-due 0, stranded 360
+period 33/36: committed 38/55, cleared 7, called-due 0, stranded 340
+period 34/36: committed 33/59, cleared 5, called-due 3, stranded 480
+period 35/36: committed 36/59, cleared 8, called-due 2, stranded 500
+period 36/36: committed 39/56, cleared 7, called-due 2, stranded 320
+[regenerate] done — 37 lines in out/pilot.jsonl (1 header + one per period)
+
+==================================================================================
+[verify] voter-set-acceptance — regenerate into temp dir, then byte-diff against committed data
+==================================================================================
+[regenerate] TALLYSIM_SKIP_BUILD set — skipping build (assuming a fresh dist/)
+[regenerate] voter-set: uniform-100
+[regenerate] voter-set: uniform-1000
+[regenerate] voter-set: uniform-10000
+000
+[regenerate] voter-set: scalefree-100
+[regenerate] voter-set: scalefree-1000
+[regenerate] voter-set: scalefree-10000
+[regenerate] voter-set: profiled
+[regenerate] combining into voter-set-acceptance.jsonl
+[regenerate] done — 22032 records in voter-set-acceptance.jsonl
+[verify]   ok: voter-set-acceptance/out/uniform-100.jsonl reproduces byte-identically
+[verify]   ok: voter-set-acceptance/out/uniform-100.csv reproduces byte-identically
+[verify]   ok: voter-set-acceptance/out/uniform-1000.jsonl reproduces byte-identically
+[verify]   ok: voter-set-acceptance/out/uniform-1000.csv reproduces byte-identically
+[verify]   ok: voter-set-acceptance/out/uniform-10000.jsonl reproduces byte-identically
+[verify]   ok: voter-set-acceptance/out/uniform-10000.csv reproduces byte-identically
+[verify]   ok: voter-set-acceptance/out/scalefree-100.jsonl reproduces byte-identically
+[verify]   ok: voter-set-acceptance/out/scalefree-100.csv reproduces byte-identically
+[verify]   ok: voter-set-acceptance/out/scalefree-1000.jsonl reproduces byte-identically
+[verify]   ok: voter-set-acceptance/out/scalefree-1000.csv reproduces byte-identically
+[verify]   ok: voter-set-acceptance/out/scalefree-10000.jsonl reproduces byte-identically
+[verify]   ok: voter-set-acceptance/out/scalefree-10000.csv reproduces byte-identically
+[verify]   ok: voter-set-acceptance/out/profiled.jsonl reproduces byte-identically
+[verify]   ok: voter-set-acceptance/out/profiled.csv reproduces byte-identically
+[verify]   ok: voter-set-acceptance/voter-set-acceptance.jsonl reproduces byte-identically
+
+==================================================================================
+[verify] voter-set-policy — regenerate into temp dir, then byte-diff against committed data
+==================================================================================
+[regenerate] TALLYSIM_SKIP_BUILD set — skipping build (assuming a fresh dist/)
+[regenerate] voter-set-policy: uniform-100
+[regenerate] voter-set-policy: uniform-1000
+[regenerate] voter-set-policy: scalefree-100
+[regenerate] voter-set-policy: scalefree-1000
