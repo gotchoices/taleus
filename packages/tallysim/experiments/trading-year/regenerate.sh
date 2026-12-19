@@ -41,7 +41,7 @@ PKG_DIR="$(cd "$EXP_DIR/../.." && pwd)"
 # makes this read fail loudly under `set -euo pipefail`; that is the correct behaviour.
 SPECS=()
 while IFS= read -r _s; do SPECS+=("$_s"); done < <(
-	node -p "JSON.parse(require('fs').readFileSync('$EXP_DIR/manifest.json','utf8')).specs.join('\n')"
+	node -p "JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).specs.join('\n')" "$EXP_DIR/manifest.json"
 )
 
 # Output redirect — see the verify.sh-integration note in the header. Defaults to the committed out/. (No

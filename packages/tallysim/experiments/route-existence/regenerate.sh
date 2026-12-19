@@ -35,12 +35,12 @@ PKG_DIR="$(cd "$EXP_DIR/../.." && pwd)"
 # A malformed manifest makes this read fail loudly under `set -euo pipefail`; that is the correct behaviour.
 SPECS=()
 while IFS= read -r _s; do SPECS+=("$_s"); done < <(
-	node -p "JSON.parse(require('fs').readFileSync('$EXP_DIR/manifest.json','utf8')).specs.join('\n')"
+	node -p "JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).specs.join('\n')" "$EXP_DIR/manifest.json"
 )
 
 # The combined-artifact filename also lives in manifest.json (manifest.combined), so this script and the Layer
 # 1 guard (experiments-manifest.test.ts) read the one source for it and cannot name different files.
-COMBINED="$(node -p "JSON.parse(require('fs').readFileSync('$EXP_DIR/manifest.json','utf8')).combined")"
+COMBINED="$(node -p "JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).combined" "$EXP_DIR/manifest.json")"
 
 # Output redirect — see the verify.sh-integration note in the header. Default to the committed locations.
 OUT_DIR="${TALLYSIM_OUT_DIR:-$EXP_DIR/out}"
