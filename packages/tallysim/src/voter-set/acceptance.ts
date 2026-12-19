@@ -173,6 +173,11 @@ function classifyChosen(chosen: number[], routeSet: Set<number>, wellKnown: Set<
  * - `wellKnown` is the hub set used only for the `wellKnownCount` composition metric (independent of the trust
  *   reading).
  * - `entityCount` is the candidate universe size for the choosing rules (every entity `0 .. entityCount − 1`).
+ * - `isEligible` (optional) restricts which entities the choosing rules may **select**: an entity for which it
+ *   returns `false` is never grouped and never chosen, but still carries a trust signature (eligibility limits
+ *   selection, not trust). Omitted (or all-`true`) it reproduces the unrestricted search **byte-identically** —
+ *   the selection-policy tier (`policy.ts`) passes it for its `share-cap` policy. `all-participants` ignores it
+ *   (its voters are the route parties; there is nothing to choose).
  */
 export function evaluateRoute(
 	route: number[],
@@ -181,6 +186,7 @@ export function evaluateRoute(
 	test: AcceptanceTest,
 	wellKnown: Set<number>,
 	entityCount: number,
+	isEligible?: (id: number) => boolean,
 ): VoterSetDecision {
 	// NOTE: assumes a simple route (distinct parties). Oracle.shortestRoute always returns a simple BFS-tree
 	// path, so the study's call path is safe; a hand-built caller passing a repeated party would OR the same
@@ -192,7 +198,7 @@ export function evaluateRoute(
 	if (rule.label === ALL_PARTICIPANTS_LABEL) {
 		return evaluateAllParticipants(route, trustedFor, rule, t, routeSet, wellKnown)
 	}
-	return evaluateChoosingRule(route, trustedFor, rule, t, L, routeSet, wellKnown, entityCount)
+	return evaluateChoosingRule(route, trustedFor, rule, t, L, routeSet, wellKnown, entityCount, isEligible)
 }
 
 /**
@@ -225,7 +231,11 @@ function evaluateAllParticipants(
 
 /**
  * A choosing rule (`single-referee` / `3-of-4` / `5-of-7`): choose `n` voters from the whole entity universe.
- * Uses signature reduction + a pruned DFS (see the module docstring and {@link searchSignatures}).
+ * Uses signature reduction + a pruned DFS (see the module docstring and {@link searchSignatures}). An optional
+ * `isEligible` predicate removes entities from the **candidate** universe only (they are never grouped, so
+ * never chosen); the signature-building loop is untouched — an ineligible entity still carries trust bits, it
+ * just cannot be selected. With the predicate omitted the grouping, search order and chosen set are
+ * byte-identical to the unrestricted search.
  */
 function evaluateChoosingRule(
 	route: number[],
@@ -236,6 +246,7 @@ function evaluateChoosingRule(
 	routeSet: Set<number>,
 	wellKnown: Set<number>,
 	entityCount: number,
+	isEligible?: (id: number) => boolean,
 ): VoterSetDecision {
 	const { n } = rule
 	if (entityCount < n) {
@@ -266,6 +277,9 @@ function evaluateChoosingRule(
 	// voter's effect depends only on its signature, and we never need more than n of one type.
 	const idsByMask = new Map<number, number[]>()
 	for (let id = 0; id < entityCount; id++) {
+		if (isEligible !== undefined && !isEligible(id)) {
+			continue // ineligible: never grouped, so never chosen (it still carries a signature above)
+		}
 		const mask = signatureOf[id]
 		let ids = idsByMask.get(mask)
 		if (ids === undefined) {
