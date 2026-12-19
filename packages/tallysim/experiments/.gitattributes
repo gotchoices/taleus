@@ -1,3 +1,6 @@
+# Pin LF for the files the experiment drift guard byte-compares (experiments/verify.sh runs `cmp`
+# on these) and for the scripts Git Bash executes. Without this, a Windows checkout with
+# core.autocrlf=true rewrites them to CRLF, so a fresh LF regenerate falsely reports DRIFT.
 *.jsonl text eol=lf
 *.csv text eol=lf
 *.sh text eol=lf
