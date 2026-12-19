@@ -908,3 +908,21 @@ The group's receipt/expired certificate is an abstract oracle (two monotone god'
 | `scratch-GatedReleaseProbe` | Credit really releases behind an expired certificate | fails — expected (ProbeNoRelease, 3-step) | witness found (BFS 350 / 205, <1 s) |  |
 | `scratch-GatedAllCommitProbe` | The full PAID terminal really reached (every tally committed — NoForfeit's antecedent) | fails — expected (ProbeNoAllCommit, 15-step) | witness found (BFS 2.05 M / 448 k, 6 s) |  |
 | `scratch-GatedLateCommit` | THE (c)-vs-(b) CONTRAST: expired first, the payee commits anyway — all-void walk-away, every balance 0, no forfeit | fails — expected (ProbeNoLateCommitWalkAway, 15-step: CertExpired at step 7, the payee's C at step 15) | witness found (BFS 2.54 M / 544 k, 8 s) |  |
+
+## [ballot-voting](ballot-voting.md) — leaderless raw attribution (13.99)
+
+The leaderless variant keeps the UNAMENDED lock-break fault (`RawLockBreak`, the pre-13.96 `LockBreak`):
+honest voters structurally never produce the raw pair when `UseProposer = FALSE` (every honest later vote is
+`VoteLater`, which cites `seenB >= lockB`), so it stays honest-safe AND catches the launder the 13.96
+exculpation clause admits. New invariants `HonestNeverRawLockBreak`, `SplitAttributableRaw`,
+`SplitAttributableToLiarRaw` and probe `ProbeNoLiarRawAtSplit` in `Ballot.tla` (additive — no recorded
+verdict or state count changed). All runs TLC 2026-12-19, 4 workers, `-deadlock`.
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `BallotLiarOne` | **The cheapest complete 3-active-honest carrier:** BallotLiar at MaxBallot = 1 (3 honest + 1 liar, Q = 3, leaderless, flooded vote+confirm menu, symmetry {A,B,C}) — TypeOK, SafetyAll, HonestNeverRawLockBreak | holds | complete (295,933 gen / 56,003 distinct / depth 23, 6 s) |  |
+| `BallotTwoLiars` (13.99 set) | Over budget, full flooded menus: + HonestNeverRawLockBreak, SplitAttributableRaw, SplitAttributableToLiarRaw (all existing kept) | holds | complete (26,515 / 6,757 / depth 16, 4 s — counts byte-identical to the 13.91/13.96 record; pure invariant addition) |  |
+| `BallotTwoLiarsNoDouble` (13.99 set) | **The headline:** over budget, no-double menu — SplitAttributableRaw + SplitAttributableToLiarRaw (the attribution the 13.96 launder defeated under the amended predicate) + HonestNeverRawLockBreak + regressions | holds | complete (5,743 / 1,657 / depth 15, 1 s — counts byte-identical to the record) |  |
+| `BallotDarkLiar` (13.99 set) | The raised bound MaxBallot = 2 (2 active honest + 1 dark + 1 liar): + HonestNeverRawLockBreak | holds | complete (40,563 / 11,753 / depth 22, 6 s — counts byte-identical to the record) |  |
+| `scratch-BallotNoDoubleRawFault` | At a no-double split, some liar's raw lock-break pair really is present (the mirror of scratch-BallotNoDoubleLaunder) | fails — expected (ProbeNoLiarRawAtSplit, 9-step: yes cert ballot 0 {B,C,D}, no cert ballot 1 {A,C,D}; liars C, D each hold confirm(0,yes) + vote(1,no,−1)) | witness found (BFS 1,545 / 568, 1 s) |  |
+| `BallotLiar` + `HonestNeverRawLockBreak` (MaxBallot = 2, 3 active honest) | **Deferred (not agent-runnable, ~23 min):** the flip-flop bound at three active honest — add `HonestNeverRawLockBreak` to `BallotLiar.cfg` INVARIANTS, then `./bin/tlc BallotLiar.tla` | deferred — argued bound-independent (structural) + carried by `BallotDarkLiar` (complete MaxBallot = 2, 2 honest) and `BallotLiarOne` (complete 3 honest, MaxBallot = 1) | human/CI batch run; expected no violation at the recorded 35.6 M gen / 6.28 M distinct / depth 32 |  |

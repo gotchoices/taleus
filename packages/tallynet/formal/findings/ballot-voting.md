@@ -1496,3 +1496,141 @@ Run from `packages/tallynet/formal/` as `-config <cfg> GatedBalance.tla`; every 
   expected `AgreementGated` / `UniformSettlement` / `ProbeNoMixed` violations, one per run.
 - `scratch-Gated{Received,Expired,CommitValue,Release,AllCommit}Probe.cfg`,
   `scratch-GatedLateCommit.cfg` — the within-budget vacuity witnesses, each expected VIOLATED.
+
+---
+
+# Leaderless raw attribution (13.99): the unamended lock-break fault, honest-safe without exculpation
+
+**Question.** The 13.96 exculpation clause (§ above) made the lock-break fault honest-safe at a price:
+over budget, two liars **launder** their lock breaks past the amended predicate and a split leaves no
+convictable fault (`scratch-BallotNoDoubleLaunder`). But the honest voter that forced the amendment only
+exists in the **proposer** variant — the 13.92 defect was an honest proposer-follower re-locking and
+copying the proposer's citation below its own lock. The 13.96 debate (`ballot-voting-debate.md` § 6, last
+bullet) flagged, *by reasoning only, no run checking it*: the **leaderless** variant may never produce that
+honest raw pair, so it could keep the stricter **unamended** `RawLockBreak` predicate — catching the launder
+(a split over budget still names a liar) at the price of unbounded delay. This study runs that check.
+
+Here "raw pair" is the lock-break shape `RawLockBreak(w)` (`Ballot.tla`:436–442): voter `w` holds a
+`confirm(c.b, X)` beside a `vote(f.b, ¬X, f.pol)` for the *other* value at a later ballot (`f.b > c.b`)
+citing a ballot *below the lock* (`f.pol < c.b`). The amended `LockBreak` clears such a pair when the voter
+also signed a quorum-backed re-lock confirm for `¬X` in `(c.b, f.b]` (the exculpation); the **raw**
+predicate does not — it reads the pair alone.
+
+**The structural argument (confirmed by the runs).** A leaderless honest voter `w` signs votes only via
+`Vote0` (ballot 0, always `pol = −1`; `Ballot.tla`:225–231) and `VoteLater` (ballot ≥ 1;
+`Ballot.tla`:277–286). `RawLockBreak(w)` needs `confirm(c.b, X)` and `vote(f.b, ¬X, f.pol)` with
+`f.b > c.b` and `f.pol < c.b`.
+
+- The breaking vote cannot be a `Vote0` (`f.b = 0` cannot exceed `c.b ≥ 0`), so it is a `VoteLater`, whose
+  value is `seenV[w]` and whose citation is `f.pol = seenB[w]` at signing time.
+- `Confirm` (`Ballot.tla`:238–247) sets `lockB[w] = ballot[w]` and raises `seenB[w]` to the same; `ballot`
+  is non-decreasing (`Advance`, `Ballot.tla`:264–269) and `Confirm` fires only at the current ballot, so
+  once `w` confirms `X` at `c.b`, `lockB[w] ≥ c.b` forever. `LockBacked` (`Ballot.tla`:412–416) gives
+  `seenB[w] ≥ lockB[w] ≥ c.b`, and `seenB` never falls.
+- So any later `VoteLater` cites `f.pol = seenB[w] ≥ c.b`, contradicting `f.pol < c.b`. No honest leaderless
+  raw pair exists. ∎
+
+Contrast the proposer variant: `FollowProposal` (`Ballot.tla`:307–321) lets an honest voter copy the
+proposer's `(¬X, pol)` citation directly, which *can* sit below its lock — the 13.92 defect. Leaderless has
+no such action.
+
+**The configs run the leaderless rule (confirmed, not assumed).** Every 13.99 carrier sets
+`UseProposerValue == FALSE` (`BallotLiar.tla`:33 — the deferred carrier; `BallotLiarOne.tla`:32,
+`BallotTwoLiars.tla`:38, `BallotTwoLiarsNoDouble.tla`:45, `BallotDarkLiar.tla`:28), so `Propose` /
+`FollowProposal` / `TimeoutVote` — each guarded on `UseProposer` (`Ballot.tla`:292, 308, 329) — are
+disabled, and every later honest vote comes only from `VoteLater`. The structural argument therefore
+applies to each carrier as run.
+
+**The new predicates** (`Ballot.tla`, additive — nothing recorded was touched):
+
+- `HonestNeverRawLockBreak` (`Ballot.tla`:524) — `∀ w ∈ HonestVoters : ¬RawLockBreak(w)`. The invariant
+  form of the existing probe `ProbeNoHonestRawLockBreak` (`Ballot.tla`:509, same formula): the probe is the
+  expected-VIOLATED non-vacuity check on the proposer carrier (an honest raw pair really forms there); this
+  is the expected-HOLD invariant on the leaderless carriers (no honest raw pair can form).
+- `SplitAttributableRaw` (`Ballot.tla`:531) — at a split, *some* voter shows a same-slot double
+  (`SameSlotDouble`, `Ballot.tla`:428–430) or a raw lock break.
+- `SplitAttributableToLiarRaw` (`Ballot.tla`:536) — the stronger reading: the raw-attributable voter at a
+  split is a **liar**.
+- `ProbeNoLiarRawAtSplit` (`Ballot.tla`:678) — the expected-VIOLATED witness: at a no-double over-budget
+  split, some liar's raw pair really is present.
+
+**Results.** All runs TLC 2026-12-19, 4 workers, `-deadlock`. Search strengths per the
+[summary legend](summary.md).
+
+| Claim tested (plain words) | Result | How searched | Config |
+|---|---|---|---|
+| Three active honest voters, leaderless, at the cheapest complete bound: no honest voter ever shows the raw pair (`HonestNeverRawLockBreak`), plus `TypeOK`, `SafetyAll` | **holds** | **complete** (295,933 gen / 56,003 distinct / depth 23, 6 s) | `BallotLiarOne` |
+| Over budget, full flooded menus: `HonestNeverRawLockBreak`, `SplitAttributableRaw`, `SplitAttributableToLiarRaw` beside the existing must-pass set | **holds** | **complete** (26,515 / 6,757 / depth 16, 4 s — counts byte-identical to the record; pure invariant addition) | `BallotTwoLiars` (13.99 set) |
+| **The headline — over budget, no-double menu:** the raw split-attribution the launder defeated under the amended predicate (`SplitAttributableRaw`, `SplitAttributableToLiarRaw`), plus `HonestNeverRawLockBreak` and the regressions | **holds** | **complete** (5,743 / 1,657 / depth 15, 1 s — counts byte-identical to the record) | `BallotTwoLiarsNoDouble` (13.99 set) |
+| The raised bound `MaxBallot = 2`, 2 active honest + 1 dark + 1 liar: no honest raw pair (`HonestNeverRawLockBreak`) | **holds** | **complete** (40,563 / 11,753 / depth 22, 6 s — counts byte-identical to the record) | `BallotDarkLiar` (13.99 set) |
+| Over budget, no-double split: some liar's raw pair really is present there (`ProbeNoLiarRawAtSplit`) | **VIOLATED — expected** (9-step trace: yes certificate at ballot 0 {B,C,D}, no certificate at ballot 1 {A,C,D}; liars C and D each hold `confirm(0,yes)` + `vote(1,no,−1)` = the raw pair) | witness found (BFS 1,545 gen / 568 distinct, 1 s) | `scratch-BallotNoDoubleRawFault` |
+| `MaxBallot = 2`, **three** active honest, leaderless: no honest raw pair at the flip-flop bound | **deferred (argued + carried)** — not agent-runnable (~23 min) | see the deferral below | `BallotLiar` + `HonestNeverRawLockBreak` |
+
+The over-budget split antecedent is reachable (so the two `SplitAttributable*Raw` holds and the
+`SplitAttributableToLiarRaw` hold on `BallotTwoLiarsNoDouble` are non-vacuous): `Agreement` fails on this
+carrier by design (`scratch-BallotTwoLiarsNoDoubleSplit`, recorded), and `scratch-BallotNoDoubleRawFault`
+above makes the liar-raw-pair-at-split witness explicit. The launder split and this witness are the **same
+state** (`scratch-BallotNoDoubleLaunder`'s 9-step split, byte-for-byte): where the amended predicate finds
+no fault, the raw predicate finds a liar's raw pair.
+
+**The clean trade — stated for the developer as two options.** Over-budget attribution of a lock break is a
+**variant choice**; within budget no split occurs in either variant, so the choice only governs behaviour
+past the one-third-liar budget (where safety is already lost by design).
+
+- **Leaderless + raw fault** (`RawLockBreak`): honest-safe — `HonestNeverRawLockBreak` holds complete on the
+  carriers (`BallotLiarOne`, `BallotTwoLiars`, `BallotTwoLiarsNoDouble`, `BallotDarkLiar`) and is argued
+  bound-independent, carrying the one three-active-honest `MaxBallot = 2` case that is deferred. A split over
+  budget is attributable to a liar — `SplitAttributableToLiarRaw` holds complete on `BallotTwoLiarsNoDouble`
+  (the carrier where the raw pair is the *only* fault), and the liar's raw pair really is present there
+  (`scratch-BallotNoDoubleRawFault`). **Price: delay is unbounded** — a lone liar can stall the lift for
+  arbitrarily many ballots without ever deciding (the leaderless liveness result, § liveness hypothesis 2;
+  `LiveBallotLiarLeaderless`).
+- **Proposer + exculpated fault** (`LockBreak`): honest-safe — `HonestNeverFaulted` holds complete (13.96,
+  `BallotLiarProposerOne`). **Delay is bounded** to one wasted ballot (13.92 hypothesis 3 amended,
+  `LiveBallotLiarProposer3`). **Price: no attribution over budget** — two liars launder their lock breaks and
+  a split leaves no convictable fault (`scratch-BallotNoDoubleLaunder`), and no signature-level predicate can
+  avoid it (the laundering liar's signatures are byte-identical to the honest re-lock).
+
+So the two honest-safety requirements can each be met, but **honest-safety + bounded delay + over-budget
+attribution are not jointly achievable**: the proposer variant buys bounded delay by amending the fault,
+which costs attribution; the leaderless variant keeps attribution with the raw fault, which costs bounded
+delay. The same-slot double-signature fault (`SameSlotDouble`) is sound in both variants regardless
+(`HonestOneFace`), so a careless liar that double-signs is always caught; the trade is only about the
+lock-break shape.
+
+**The three-active-honest `MaxBallot = 2` case: deferred, argued, and carried.** The only `MaxBallot = 2`
+carrier with three *active* honest voters, leaderless, is `BallotLiar`, whose complete search is ~23 min —
+outside the agent-runnable window (the 10-minute output discipline). It was **not** re-run in-ticket. Its
+verdict rests on three legs: (a) the structural argument above, which is bound-independent — a re-lock
+flip-flop `X → ¬X → X` (the only new behaviour `MaxBallot = 2` opens over `MaxBallot = 1`) cannot help,
+because `VoteLater` still cites `seenB ≥ lockB`, so the argument holds unchanged at any bound; (b)
+`BallotDarkLiar` gives a *complete* `MaxBallot = 2` leaderless check at **two** active honest voters; (c)
+`BallotLiarOne` gives a *complete* **three**-active-honest check at `MaxBallot = 1` (a full single re-lock).
+The deferred complete finish is a human/CI batch run: add `HonestNeverRawLockBreak` to `BallotLiar.cfg`'s
+`INVARIANTS` list, then `./bin/tlc BallotLiar.tla` (the 13.98 precedent for deferred complete finishes). As
+a pure holding-invariant addition it does not change `BallotLiar`'s recorded state graph (35.6 M gen /
+6.28 M distinct / depth 32), so the expected outcome is no violation with those counts unchanged.
+
+**No surprises.** Every carrier held and the probe violated, exactly as the structural argument predicted
+(the raw predicate here *is* the pre-13.96 `LockBreak`, which held complete on these carriers — runs.md
+safety record). Had any carrier *not* held, or the probe *not* violated, the trade would be void and
+over-budget attribution unavailable in both variants; that branch did not occur.
+
+**Bearing on the developer's documents** (reported, not edited — `summary.md` and `docs/lift-model.md` are
+developer-owned; exact wording proposed in the review handoff): the unqualified claim "every split the model
+produces is attributable" (`summary.md` ~287, ~527) now has a precise qualifier — attribution over budget is
+a **variant choice**, kept by the leaderless variant (this study) at the cost of unbounded delay, traded
+away by the proposer variant (13.96) for bounded delay. Within budget no split occurs in either.
+
+## Configurations (13.99)
+
+- `BallotLiarOne` — `BallotLiar` at `MaxBallot = 1` (3 honest + 1 liar, Q = 3, leaderless, flooded
+  vote-and-confirm menu, symmetry over the three honest voters): the cheapest complete three-active-honest
+  carrier. Invariants `TypeOK`, `SafetyAll`, `HonestNeverRawLockBreak`.
+- `scratch-BallotNoDoubleRawFault` — `ProbeNoLiarRawAtSplit` on `BallotTwoLiarsNoDouble`: the liar's raw pair
+  at a no-double split (the mirror of `scratch-BallotNoDoubleLaunder`).
+- Changed configs (invariants added, all existing kept; state counts unchanged): `BallotTwoLiars`
+  (+`HonestNeverRawLockBreak`, `SplitAttributableRaw`, `SplitAttributableToLiarRaw`), `BallotTwoLiarsNoDouble`
+  (same three), `BallotDarkLiar` (+`HonestNeverRawLockBreak`).
+- Deferred: `BallotLiar` + `HonestNeverRawLockBreak` at `MaxBallot = 2` (three active honest) — the complete
+  finish is the human/CI batch run above.

@@ -21,6 +21,16 @@
 (* split-without-double witness is scratch-BallotNoDoubleLockBreak.cfg;    *)
 (* SplitAttributable's expected violation is                               *)
 (* scratch-BallotNoDoubleLaunder.cfg).                                     *)
+(*                                                                         *)
+(* 13.99 adds the UNAMENDED (raw) attribution invariants to this config:    *)
+(* HonestNeverRawLockBreak (honest-safe — structural in the leaderless      *)
+(* variant, UseProposerValue = FALSE below), SplitAttributableRaw and       *)
+(* SplitAttributableToLiarRaw.  Reading the RAW pair (no exculpation), the  *)
+(* split-attribution the launder defeated under the AMENDED predicate       *)
+(* SURVIVES here: the liar's raw lock-break pair is still present at the    *)
+(* split (witness scratch-BallotNoDoubleRawFault.cfg).  The leaderless      *)
+(* variant keeps over-budget attribution; the price is unbounded delay      *)
+(* (findings/ballot-voting.md § 13.99).                                    *)
 (***************************************************************************)
 
 EXTENDS Ballot, TLC

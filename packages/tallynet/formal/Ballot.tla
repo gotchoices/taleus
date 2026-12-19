@@ -502,8 +502,40 @@ SplitAttributableToLiar ==
 
 (* Non-vacuity: an honest voter really reaches the raw lock-break pair (so *)
 (* the exculpation is doing real work, not clearing an empty set).         *)
-(* Checked as a probe (expected VIOLATED) on the proposer carrier.         *)
+(* Checked as a probe (expected VIOLATED) on the proposer carrier.  Same   *)
+(* formula as HonestNeverRawLockBreak below — the expected-HOLD leaderless  *)
+(* invariant; two names by intent (expected-violated probe vs held         *)
+(* invariant).                                                             *)
 ProbeNoHonestRawLockBreak == ~(\E w \in HonestVoters : RawLockBreak(w))
+
+(* 13.99: the UNAMENDED fault, sound for the LEADERLESS variant only.       *)
+(* RawLockBreak is honest-reachable in the proposer variant (13.92) but     *)
+(* structurally impossible for honest voters when UseProposer = FALSE:      *)
+(* every honest later vote is VoteLater, which cites seenB[w] >= lockB[w]   *)
+(* (LockBacked), so an honest voter never votes the opposite value citing   *)
+(* pol below its lock.  Because these read the RAW pair (no exculpation), a *)
+(* liar that launders under ExculpatedBreak (13.96) is STILL caught — the   *)
+(* leaderless variant keeps over-budget attribution the proposer variant    *)
+(* trades away for honest-safety.                                           *)
+
+(* The invariant form of ProbeNoHonestRawLockBreak (same formula; that one  *)
+(* is the expected-VIOLATED probe on the proposer carrier, this the         *)
+(* expected-HOLD invariant on the leaderless carriers).                     *)
+HonestNeverRawLockBreak == \A w \in HonestVoters : ~RawLockBreak(w)
+
+(* If two conflicting certificates exist, some voter's signatures prove a   *)
+(* same-slot double or a RAW (unamended) lock break.  Honest-safe only      *)
+(* leaderless (see HonestNeverRawLockBreak); checked on the leaderless      *)
+(* carriers, where it survives the launder the amended SplitAttributable    *)
+(* cannot (13.96).                                                          *)
+SplitAttributableRaw ==
+    (Cert("yes") /\ Cert("no")) =>
+        \E w \in Voters : SameSlotDouble(w) \/ RawLockBreak(w)
+
+(* Stronger reading: the raw-attributable voter at a split is a LIAR.       *)
+SplitAttributableToLiarRaw ==
+    (Cert("yes") /\ Cert("no")) =>
+        \E w \in Byz : SameSlotDouble(w) \/ RawLockBreak(w)
 
 (* Q voters having signed confirm(b, x) — counted or not — implies the     *)
 (* vote quorum for x in b exists.  Within the liar budget a participant    *)
@@ -636,6 +668,15 @@ ProbeNoLockBreakPair == ~(\E w \in Voters : LockBreak(w))
 ProbeNoSplitWithoutDouble ==
     ~(/\ Cert("yes") /\ Cert("no")
       /\ ~(\E w \in Voters : SameSlotDouble(w)))
+
+(* 13.99: at a no-double over-budget split, SOME liar's raw lock-break pair *)
+(* is present — the fault the exculpation clause laundered away.  The       *)
+(* mirror of scratch-BallotNoDoubleLaunder: that shows the AMENDED          *)
+(* predicate finds no fault at the launder split; this shows the RAW        *)
+(* predicate finds a liar fault at that same split.  Expected VIOLATED on   *)
+(* BallotTwoLiarsNoDouble (scratch-BallotNoDoubleRawFault.cfg).             *)
+ProbeNoLiarRawAtSplit ==
+    ~((Cert("yes") /\ Cert("no")) /\ (\E w \in Byz : RawLockBreak(w)))
 
 (* The model really reaches MaxBallot undecided (the model bound — NOT a   *)
 (* protocol stalemate; see the findings).                                  *)

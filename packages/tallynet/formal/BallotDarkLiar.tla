@@ -9,6 +9,11 @@
 (* Run from packages/tallynet/formal/:  ./bin/tlc BallotDarkLiar.tla       *)
 (* Expected: NO violation.                                                 *)
 (* Symmetry over the two active honest voters is sound (leaderless).       *)
+(*                                                                         *)
+(* 13.99: this is the cheap COMPLETE MaxBallot = 2 leaderless carrier, so   *)
+(* it also checks HonestNeverRawLockBreak — no honest voter shows the raw   *)
+(* (unamended) lock-break pair at the raised bound (dark voters never sign, *)
+(* so are never faulted).                                                  *)
 (***************************************************************************)
 
 EXTENDS Ballot, TLC
