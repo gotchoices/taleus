@@ -32,7 +32,7 @@
  * runner. On top of those, each matrix cell builds a **fresh stateful selector** (so `share-cap`'s usage counts
  * and `rotating-panel`'s least-used ranking reset per cell), and the selector's seeded draws come from a
  * **per-route PRNG** whose seed is derived deterministically from the run seed, the full matrix-cell
- * coordinates and the route's index (see {@link derivePolicyRouteSeed}). Same spec + seed ⇒ byte-identical
+ * coordinates and the route's index (see {@link policyRouteSeedPrefix}). Same spec + seed ⇒ byte-identical
  * records — including `rotating-panel`'s random draws and `share-cap`'s order-dependent choices.
  *
  *   seed = FNV-1a-32( "vsp|<runSeed>|<coords>|<rule>|<n>|<Q>|<test>|<trust>|<fraction>|<policy-tag>|<routeIndex>" )
@@ -229,10 +229,13 @@ function* runCell(
 		// state accrues across the cell's routes in draw order.
 		const rng = new ReseedablePolicyRng()
 		const selector = makePolicySelector(toSelectionPolicy(policy), routedCount, rng)
+		// The per-route seed key's only per-route term is the route index; the rest is fixed for this matrix
+		// cell, so build the prefix once and hash prefix+index per route (not rebuild the whole key each route).
+		const seedPrefix = policyRouteSeedPrefix(runSeed, coords, rule, test, trust, fraction, policy)
 		const outcomes: RouteOutcome[] = []
 		for (let i = 0; i < routedRoutes.length; i++) {
 			const route = routedRoutes[i]
-			rng.reseed(derivePolicyRouteSeed(runSeed, coords, rule, test, trust, fraction, policy, i))
+			rng.reseed(fnv1a32(`${seedPrefix}${i}`))
 			const decision = selector(route, trustedFor, votingRule, test, wellKnown, entityCount)
 			outcomes.push({ length: route.length, decision })
 		}
@@ -277,6 +280,12 @@ type DrawnRoute = number[] | null
  * Draw `queries` payment routes from the workload stream, reconstructing each with `Oracle.shortestRoute`. A
  * verbatim copy of `runner.ts`'s private `drawRoutes` (same seed discipline) so the routes a policy cell sees
  * are byte-identical to the baseline sweep's — the `minimal` policy then matches the baseline exactly.
+ *
+ * NOTE: this and the other baseline echoes here (`applyVary`, `cloneBase`, `requireNonEmpty`, `DrawnRoute`, the
+ * per-cell accessor/well-known caches in `runCell`) are duplicated, not imported, on purpose: extracting a
+ * shared helper means editing the byte-frozen baseline (`runner.ts`) and re-verifying `voter-set-acceptance`.
+ * If the baseline freeze ever lifts (after the voter-set experiment series lands), fold these back into one
+ * shared module.
  */
 function drawRoutes(oracle: Oracle, entityCount: number, workload: VoterSetBase['workload'], runSeed: number): DrawnRoute[] {
 	const rng = new SeededRandom(workload.seed + runSeed)
@@ -315,11 +324,13 @@ class ReseedablePolicyRng implements PolicyRng {
 }
 
 /**
- * Derive the per-route PRNG seed (see the module docstring's seeds section). FNV-1a-32 over a canonical key
- * built from the run seed, the network-vary coordinates (sorted-key order), the full matrix-cell coordinates
- * and the route index — a pure function of values the record carries, so a run reproduces from its records.
+ * Build the per-route PRNG seed-key prefix (see the module docstring's seeds section): the canonical FNV-1a key
+ * minus its trailing route index, built from the run seed, the network-vary coordinates (sorted-key order) and
+ * the full matrix-cell coordinates. Everything here is fixed for one matrix cell, so the runner builds it once
+ * per cell and hashes `prefix + routeIndex` per route. A pure function of values the record carries (plus the
+ * route index, appended per route), so a run reproduces from its own records.
  */
-function derivePolicyRouteSeed(
+function policyRouteSeedPrefix(
 	runSeed: number,
 	coords: Record<string, number>,
 	rule: VoterSetChoosingRule,
@@ -327,15 +338,13 @@ function derivePolicyRouteSeed(
 	trust: TrustReading,
 	fraction: number | null,
 	policy: PolicyAxisSpec,
-	routeIndex: number,
-): number {
+): string {
 	const coordsKey = Object.keys(coords)
 		.sort()
 		.map((k) => `${k}=${coords[k]}`)
 		.join(',')
 	const fractionKey = fraction === null ? 'null' : String(fraction)
-	const key = `vsp|${runSeed}|${coordsKey}|${rule.label}|${rule.n}|${rule.Q}|${test}|${trust}|${fractionKey}|${policySeedTag(policy)}|${routeIndex}`
-	return fnv1a32(key)
+	return `vsp|${runSeed}|${coordsKey}|${rule.label}|${rule.n}|${rule.Q}|${test}|${trust}|${fractionKey}|${policySeedTag(policy)}|`
 }
 
 /** The policy's seed tag: the label plus the sub-parameter that distinguishes two entries of the same kind. */
