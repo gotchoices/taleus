@@ -13,9 +13,8 @@ The detailed reading of each experiment stays in its README § Finding and tally
 
 ## 2026-12-19 — voter-set policy trade-off (ticket `13.97.3-voter-set-policy-experiment`)
 
-- Commit: _this ticket's implement commit_ (in-band; output pinned in `voter-set-policy/out/*.{jsonl,csv}` + the
+- Commit: `058908c7` (in-band; output pinned in `voter-set-policy/out/*.{jsonl,csv}` + the
   combined `voter-set-policy/voter-set-policy.jsonl`). Recover a past run's files with `git show <commit>:<path>`.
-  (SHA filled at commit time, as the `13.95.3` baseline entry below was.)
 - What: whether **choosing** a lift's voter set (not just checking one exists) can spread the load across many
   hubs — the follow-on to voter-set acceptance. Adds a selection-**policy** axis (`minimal`, `share-cap` over
   `k ∈ {0.05,0.1,0.2,0.3,0.5}`, `rotating-panel` `uniform`/`least-used`, `mixed`) on top of `rule × test ×
