@@ -11,6 +11,33 @@ regenerated. Each entry: date, commit, experiment and spec, scale, headline numb
 
 The detailed reading of each experiment stays in its README § Finding and tallysim `docs/design.md`.
 
+## 2026-12-19 — voter-set policy trade-off (ticket `13.97.3-voter-set-policy-experiment`)
+
+- Commit: _this ticket's implement commit_ (in-band; output pinned in `voter-set-policy/out/*.{jsonl,csv}` + the
+  combined `voter-set-policy/voter-set-policy.jsonl`). Recover a past run's files with `git show <commit>:<path>`.
+  (SHA filled at commit time, as the `13.95.3` baseline entry below was.)
+- What: whether **choosing** a lift's voter set (not just checking one exists) can spread the load across many
+  hubs — the follow-on to voter-set acceptance. Adds a selection-**policy** axis (`minimal`, `share-cap` over
+  `k ∈ {0.05,0.1,0.2,0.3,0.5}`, `rotating-panel` `uniform`/`least-used`, `mixed`) on top of `rule × test ×
+  trust × well-known-fraction`, swept on `uniform` / `scale-free` (`N ∈ {100,1000}`, unlimited capacity) and the
+  capacity-aware `profiled` population (N=1000), at `D = 8`, 100 routes/cell, seeds `[1,2,3]`. Trust restricted
+  to `well-known` + `partners+well-known` (partners-of-partners ruled out; `partners` kept as a zero-hub floor);
+  `all-participants` dropped (no selection freedom). Answers debate gate 2.
+- Scale: 61,479 records across 69 `(cell × seed)` runs; 4,688 of 6,900 drawn payments routed (68 %), routes
+  2–9 parties long (67 % at L = 4–6, where the gate is read). `N = 10000` deliberately deferred (cost; see
+  README § Cost).
+- Headline (routed-weighted, split test, **acceptance restricted to L = 4–6**): **gate 2 is met with margin**,
+  but only on a well-known hub tier and only with a *rotating* panel. `rotating-panel least-used` at hub
+  fraction `f ≈ 0.1–0.2` holds split acceptance ≈ **1.00** while cutting top-voter share from the `minimal`
+  notary's **1.00** down to **0.03** (single-referee) / **0.11** (`3-of-4`) / **0.20** (`5-of-7`) — all well
+  below 0.5 — and cuts two/three-hub **collusion exposure** to **~0.055**. `share-cap` trades acceptance for
+  spread and gives no pair-collusion benefit (its pair exposure equals its single-voter share). Under
+  **`partners`** trust (no hubs) **every** policy gives **0 %** L = 4–6 split acceptance. Spread improves with
+  hub-pool size (`N × fraction`); network family barely matters.
+- Full trade-off curve, collusion, per-voter-load, the trust contrast, the honest left end (fewer than `n`
+  hubs), per-seed stability and the size effect: `voter-set-policy/README.md` § *Finding*. What the gate-2
+  verdict implies for the design is in the ticket's review handoff, not decided here.
+
 ## 2026-12-18 — voter-set acceptance (ticket `13.95.3-voter-set-experiment`)
 
 - Commit: `3e500c80` (in-band; output pinned in `voter-set-acceptance/out/*.{jsonl,csv}` + the combined

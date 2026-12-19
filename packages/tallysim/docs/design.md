@@ -879,6 +879,64 @@ finding are in [`../experiments/voter-set-acceptance/README.md`](../experiments/
 § *Finding*; what this suggests for lift-model C7 is a reading for the developer, carried in the ticket's review
 handoff, not decided here.
 
+### Voter-set policy — can the chosen set spread across many hubs?
+
+`experiments/voter-set-policy/` is the follow-on to voter-set acceptance. The acceptance experiment found that a
+well-known-hub trust reading makes almost every route acceptable under a fixed-size rule, but that the
+first-feasible (proposer-biased) set puts **one hub in essentially every route's voter group** — a
+concentration-of-power and collusion target. This experiment asks whether one can *choose* the voter set, among
+the many acceptable ones, to **spread the load across many hubs** while keeping acceptance high. Where the
+acceptance engine asks "does an acceptable set exist, and what is the first-feasible one?", this asks "which
+concrete set does a given selection *policy* pick?", then measures the spread and collusion of the chosen sets.
+It stays in the oracle tier (it never runs the protocol) and only measures.
+
+**The selection policies (`src/voter-set/policy.ts`, platform-neutral).** `makePolicySelector(policy,
+routedCount, rng)` returns one **stateful per-matrix-cell** selector, called once per route in draw order.
+Policies apply to the **choosing rules only** (`single-referee`, `3-of-4`, `5-of-7`); `all-participants` has no
+selection freedom and is rejected. The policies: `minimal` (the acceptance engine's first-feasible set — the
+concentrated baseline), `share-cap` (`k ∈ (0,1]`: no voter may sit in more than a fraction `k` of the chosen
+sets — the existence search re-runs per route with capped voters made ineligible, losing some acceptance as its
+price for spread), `rotating-panel` (`uniform` | `least-used`: draw the whole group from the pool of hubs
+**every** route party trusts, so every pick is universally trusted and costs no acceptance; `least-used`
+equalises usage), and `mixed` (one route party plus `n−1` pool hubs, verified against the test before use). The
+PRNG is injected; the runner re-seeds it per route so draws are independent of earlier routes' consumption.
+
+**The spread + collusion metrics (`src/voter-set/policy-metrics.ts`).** `summarizeVoterSetPolicyRun` extends the
+baseline `VoterSetRunMetrics` (delegating the shared share/length/composition/concentration fields to
+`summarizeVoterSetRun`, so the two never drift) with the **per-voter load** distribution (how many acceptable
+sets each distinct voter appears in) and the **collusion exposure** — the share of acceptable lifts the single
+worst smallest-splitting coalition of size `s = max(1, 2Q−n)` sits inside (`s = 1` for single-referee, `2` for
+`3-of-4`, `3` for `5-of-7`; at `s = 1` it equals the inherited `topVoterShare`). The existing
+`composition.onRoute` distribution already answers the hub-with-a-stake case (how often a chosen voter is itself
+on the route), so no extra metric is added for it.
+
+**The sweep (`voter-set/policy-runner.ts`, driven by `cli/voter-set-policy.ts`).** A dedicated
+`runVoterSetPolicySweep` generator mirrors the acceptance runner cell-for-cell (same network/workload seed
+streams, same draw-once discipline) and adds the policy axis innermost, so a `minimal` sweep reproduces the
+acceptance experiment's numbers exactly. It is a **separate** CLI, serialiser (`serialize-voter-set-policy-records.ts`)
+and experiment directory, so the acceptance experiment's code path and committed data stay byte-identical. The
+checked-in experiment sweeps five specs — `uniform` / `scale-free` at `N ∈ {100, 1000}` (unlimited capacity) and
+the `profiled` population — over `rule × test × trust × well-known-fraction × policy`, with trust restricted to
+`well-known` and `partners+well-known` (partners-of-partners ruled out, `partners` kept as a zero-hub floor), a
+short fraction ladder `[0.01 … 0.2]`, and `k ∈ {0.05 … 0.5}` on `share-cap`. `N = 10000` is deferred on cost
+(`share-cap` re-runs the search per `k` per route); the two-layer drift guard is the same as the other
+experiments.
+
+**What the data shows.** The debate's gate 2 — ≥ 80 % split acceptance at L = 4–6 with top-voter share well
+below 0.5 — is **reachable with margin, but only on a well-known-hub reading and only with a *rotating* panel**.
+A `rotating-panel` (best: `least-used`) at a hub fraction of ≈ 0.1–0.2 holds split acceptance ≈ 1.00 while
+cutting top-voter share from the `minimal` notary's ≈ 1.00 down to ≈ 0.03 / 0.11 / 0.20 (single-referee /
+`3-of-4` / `5-of-7`) and two/three-hub collusion exposure to ≈ 0.055 — because every hub it seats is universally
+trusted, so split and stall are as easy as C7. `share-cap` buys spread only by giving up acceptance and gives no
+*pair*-collusion benefit (its pair exposure equals its single-voter share, since the proposer bias keeps
+recombining the same capped pool). Under plain `partners` trust every policy gives 0 % L = 4–6 split acceptance,
+so the whole result rests on a recognised-hub tier; the spread improves with the hub-pool size (`N × fraction`)
+far more than with the network family. The full trade-off curve, collusion, per-voter load, the trust contrast,
+the honest left end (fewer than `n` hubs) and the per-seed stability are in
+[`../experiments/voter-set-policy/README.md`](../experiments/voter-set-policy/README.md) § *Finding*; what the
+gate-2 verdict implies for promoting the hub-voter design is a reading for the developer, carried in the ticket's
+review handoff, not decided here.
+
 ## Node / manager boundary
 
 The protocol tiers (discovery, consensus) exist to test the **per-node code Taleus will actually run**. That

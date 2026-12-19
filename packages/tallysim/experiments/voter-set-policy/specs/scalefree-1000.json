@@ -1,0 +1,32 @@
+{
+	"_note": "Voter-set-POLICY sweep: scale-free (Barabasi-Albert) networks, UNLIMITED capacity, N=1000. Same policy matrix as uniform-100.json (rules x tests x trust x short fraction ladder x policy); only the network size differs. Scale-free hubs make the panel pool well-populated at every fraction, so rotating-panel/mixed reach their n-voter floor at smaller fractions than the uniform specs. N pinned per spec file so each regenerate.sh step stays bounded. See uniform-100.json, scalefree-100.json, ../README.md and packages/tallysim/docs/design.md.",
+	"base": {
+		"network": { "generator": "scale-free", "params": { "entityCount": 1000, "edgesPerNode": 2 }, "capacity": { "kind": "unlimited" }, "seed": 1000 },
+		"workload": { "queries": 100, "amount": { "dist": "constant", "params": { "value": 10 } }, "depth": 8, "seed": 2000 }
+	},
+	"vary": [
+		{ "path": "network.params.edgesPerNode", "values": [1, 2, 3, 4] },
+		{ "path": "network.params.entityCount", "values": [1000] },
+		{ "path": "workload.depth", "values": [8] }
+	],
+	"seeds": [1, 2, 3],
+	"rules": [
+		{ "n": 1, "Q": 1, "label": "single-referee" },
+		{ "n": 4, "Q": 3, "label": "3-of-4" },
+		{ "n": 7, "Q": 5, "label": "5-of-7" }
+	],
+	"tests": ["c7", "split", "stall"],
+	"trust": ["partners", "well-known", "partners+well-known"],
+	"wellKnownFractions": [0.01, 0.02, 0.05, 0.1, 0.2],
+	"policies": [
+		{ "policy": "minimal" },
+		{ "policy": "share-cap", "k": 0.05 },
+		{ "policy": "share-cap", "k": 0.1 },
+		{ "policy": "share-cap", "k": 0.2 },
+		{ "policy": "share-cap", "k": 0.3 },
+		{ "policy": "share-cap", "k": 0.5 },
+		{ "policy": "rotating-panel", "mode": "uniform" },
+		{ "policy": "rotating-panel", "mode": "least-used" },
+		{ "policy": "mixed" }
+	]
+}
