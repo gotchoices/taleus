@@ -1455,6 +1455,9 @@ class TaleusEngine implements Taleus {
 		for (const store of await Promise.allSettled(stores)) {
 			if (store.status === 'fulfilled') await store.value.close()
 		}
+		// Quiesce the provider before the host stops the node: in-flight attaches drive disk I/O
+		// that must not outlive the stop, or a folder removed after it can crash on a live write.
+		await this.env.store.stop?.()
 	}
 }
 

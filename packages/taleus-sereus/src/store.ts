@@ -141,23 +141,60 @@ class CadreStoreProvider implements StoreProvider {
 	private readonly startedAt = Date.now()
 	/** Callers waiting for a strand that has not been offered yet. */
 	private readonly awaited = new Map<string, ((instance: Promise<StrandInstance>) => void)[]>()
+	/**
+	 * Each in-flight `node.addStrand` -- the disk-writing phase of an attach -- so `stop` can wait
+	 * for them to settle before the host stops the node and removes its folder (`attachWhenWritable`).
+	 */
+	private readonly launches = new Set<Promise<StrandInstance>>()
+	/** Set by `stop`: no new attach starts after this. */
+	private stopped = false
+
+	/**
+	 * The node event handlers this provider registered, kept as fields so `stop` can remove the exact
+	 * functions (`node.off`). Arrow fields: `this` is the provider wherever they are called.
+	 */
+	private readonly onDiscovered = ({ strand }: { strandId: string; strand: StrandRow }): void => {
+		if (this.stopped) return
+		void this.attach(strand).catch(err => console.warn(`taleus-sereus: attaching ${strand.Id} failed:`, err))
+	}
+	/**
+	 * A strand refused for an app older than its schema: launching it, or stopped while running.
+	 * The node won't relaunch it until the app claims it again; an update is what opens it.
+	 */
+	private readonly onStrandError = ({ strandId, error }: { strandId: string; error: Error }): void => {
+		if (appSchemaRefusalOf(error) instanceof AppSchemaOutdatedError) this.outdated.add(strandId)
+	}
+	private readonly onStrandStarted = ({ strandId }: { strandId: string }): void => {
+		this.outdated.delete(strandId)
+	}
 
 	constructor(private readonly options: CadreStoreOptions) {
 		this.tables = tablesIn(options.sApp.schema)
 		// Subscribe, then drain what was offered before this store existed: a strand offered
 		// between the two is attached once either way.
-		options.node.on('strand:discovered', ({ strand }) => {
-			void this.attach(strand).catch(err => console.warn(`taleus-sereus: attaching ${strand.Id} failed:`, err))
-		})
+		options.node.on('strand:discovered', this.onDiscovered)
 		for (const strand of options.node.getDiscoveredStrands().values()) {
+			if (this.stopped) break
 			void this.attach(strand).catch(err => console.warn(`taleus-sereus: attaching ${strand.Id} failed:`, err))
 		}
-		// A strand refused for an app older than its schema: launching it, or stopped while running.
-		// The node won't relaunch it until the app claims it again; an update is what opens it.
-		options.node.on('strand:error', ({ strandId, error }) => {
-			if (appSchemaRefusalOf(error) instanceof AppSchemaOutdatedError) this.outdated.add(strandId)
-		})
-		options.node.on('strand:started', ({ strandId }) => this.outdated.delete(strandId))
+		options.node.on('strand:error', this.onStrandError)
+		options.node.on('strand:started', this.onStrandStarted)
+	}
+
+	/**
+	 * Release what the provider holds of its own so the host can stop the node and remove its folder
+	 * with nothing in flight: stop starting new attaches (remove the node listeners; the discovered
+	 * handler no-ops once `stopped`), then wait for every in-flight `addStrand` to settle -- the
+	 * phase that writes blocks. A failed attach does not fail teardown (`allSettled`). The following
+	 * `node.stop` stops the now-registered strand instances and flushes them.
+	 */
+	async stop(): Promise<void> {
+		this.stopped = true
+		const { node } = this.options
+		node.off('strand:discovered', this.onDiscovered)
+		node.off('strand:error', this.onStrandError)
+		node.off('strand:started', this.onStrandStarted)
+		await Promise.allSettled([...this.launches])
 	}
 
 	list(): Promise<TallyRef[]> {
@@ -344,13 +381,27 @@ class CadreStoreProvider implements StoreProvider {
 	private async attachWhenWritable(config: Parameters<StrandNode['addStrand']>[0]): Promise<StrandInstance> {
 		const patience = { timeoutMs: this.options.firstSyncPatienceMs ?? 240_000 }
 		try {
-			const instance = await this.options.node.addStrand(config)
+			const instance = await this.tracked(this.options.node.addStrand(config))
 			// A strand the node already runs comes back as it is -- still syncing, after a restart.
 			return instance.database ? instance : await this.options.node.whenStrandWritable(config.strandRow.Id, patience)
 		} catch (err) {
 			if (!(err instanceof StrandAwaitingFirstSyncError)) throw err
 			return await this.options.node.whenStrandWritable(config.strandRow.Id, patience)
 		}
+	}
+
+	/**
+	 * Track the disk-writing phase of an attach -- `node.addStrand`, which drives Optimystic block
+	 * I/O -- so `stop` waits for it to settle before the host stops the node and removes its folder.
+	 * The `whenStrandWritable` wait that may follow writes no blocks and is a pure wait bounded by
+	 * `firstSyncPatienceMs` (up to 240 s), so it is deliberately *not* tracked: teardown must not
+	 * hang on a strand still syncing.
+	 */
+	private tracked(launch: Promise<StrandInstance>): Promise<StrandInstance> {
+		this.launches.add(launch)
+		const forget = (): boolean => this.launches.delete(launch)
+		launch.then(forget, forget)
+		return launch
 	}
 
 	private async storeFor(instance: StrandInstance): Promise<TallyStore> {

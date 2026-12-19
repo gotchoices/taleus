@@ -860,6 +860,12 @@ export interface StoreProvider {
 	create(request: { denomination: string }): Promise<{ ref: TallyRef; store: TallyStore }>
 	/** Redeem an invitation: join the strand and return a store bound to it. */
 	join(ticket: InvitationTicket): Promise<{ ref: TallyRef; store: TallyStore }>
+	/**
+	 * Release anything the provider is doing of its own -- in-flight attaches, event
+	 * subscriptions -- so the host can stop the node and remove its folder with nothing in flight.
+	 * Absent: the provider holds nothing to release.
+	 */
+	stop?(): Promise<void>
 }
 
 /**
