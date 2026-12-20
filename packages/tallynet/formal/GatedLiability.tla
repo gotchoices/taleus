@@ -375,4 +375,13 @@ ProbeNoChargedTerminal == ~(LiabSettled /\ NominatorCharged)
 (* The recovered terminal — CheatRecovered's exact antecedent. *)
 ProbeNoRecoveredTerminal == ~(LiabSettled /\ NominatorCharged /\ vrecov)
 
+(* The charge waving MORE THAN ONE HOP: a liability chit on both {B, C} and
+   {C, D} at once (B charges its giving tally, then the now-short C charges
+   its own, D bears).  The single-chit witnesses above show a charge FIRING;
+   this one shows it WAVING — the module's central "hop by hop toward the
+   proposer" claim, otherwise only covered in the aggregate NoHonestShortLiable
+   / NominatorBearsResidual space.  Over budget only
+   (scratch-GatedLiabilityWaveProbe.cfg). *)
+ProbeNoTwoHopWave == ~(liab[{B, C}] /\ liab[{C, D}])
+
 ================================================================================
