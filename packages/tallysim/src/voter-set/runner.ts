@@ -287,9 +287,16 @@ function evaluateRoutes(
 
 /**
  * The per-party trust accessor is unused by the `nomination-backed` branch of {@link evaluateRoute} (that
- * reading is route-level), but the signature still requires one. This stub satisfies it and is never called.
+ * reading is route-level), but the signature still requires one. This stub satisfies it and **must never be
+ * called**: {@link evaluateRoute} returns through its nomination branch before consulting `trustedFor`. It
+ * throws rather than returning an empty set so that a future refactor which accidentally routes nomination-backed
+ * through the per-party path fails loudly here instead of silently evaluating against empty trust sets.
  */
-const NOMINATION_TRUSTED_STUB = (_p: number): Set<number> => new Set<number>()
+const NOMINATION_TRUSTED_STUB = (p: number): Set<number> => {
+	throw new Error(
+		`nomination-backed is route-level: the per-party trust accessor must not be called (reached for party ${String(p)})`,
+	)
+}
 
 /**
  * Evaluate every shared route for one `nomination-backed` matrix cell. Each route's proposer is its chosen

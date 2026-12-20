@@ -11,6 +11,28 @@ regenerated. Each entry: date, commit, experiment and spec, scale, headline numb
 
 The detailed reading of each experiment stays in its README § Finding and tallysim `docs/design.md`.
 
+## 2026-12-19 — voter-set acceptance re-run, `nomination-backed` reading added (ticket `13.991.3-tallynet-nominator-liability-acceptance`)
+
+- Commit: `d395a0e2` (in-band; regenerated output pinned in `voter-set-acceptance/out/*.{jsonl,csv}` + the
+  combined `voter-set-acceptance/voter-set-acceptance.jsonl`, superseding the 2026-12-18 run below). Recover the
+  earlier four-reading run's files with `git show 3e500c80:<path>`.
+- What: adds a fifth trust reading, **`nomination-backed`** (the nominator-liability reading, parent question
+  5), to the acceptance engine and all seven committed specs, then regenerates the sweep. Under it a party
+  accepts any voter the route's **proposer** bonds for (the proposer's own tally partners), so acceptance turns
+  on the proposer's degree, not on every party's neighbourhood — no hubs, no route-length cliff. The four
+  earlier readings' records are byte-identical to the 2026-12-18 run (stripping the new lines reproduces the old
+  22,032-record artifact exactly).
+- Scale: **23,256 records** across the same 102 `(cell × seed)` runs (228 per cell × seed = the original 216 +
+  12 for `nomination-backed`, which has no fraction ladder); same 6,445 of 10,200 drawn payments routed (63 %).
+- Headline (routed-weighted mean `shareAcceptable`, whole sweep): `nomination-backed` `3-of-4`/split **0.74**
+  overall and still **0.67** at six parties, where `partners-of-partners` has already fallen to 0; it is the one
+  hub-free reading with no length cliff and the **lowest voter concentration of any reading** (top-voter share
+  0.09–0.17 vs the hub tier's 1.00). Payee-vs-payer proposer differ by ≤ 0.004 in aggregate.
+- Full tables (Table 5 onward, the L=4–6 comparison, concentration, endpoint mirror) and the plain-language
+  finding: `voter-set-acceptance/README.md` § *Finding*; indexed for the formal model in tallynet
+  `formal/findings/runs.md`. What it suggests for lift-model C7 is a reading for the developer, carried in the
+  ticket's review handoff.
+
 ## 2026-12-19 — voter-set policy trade-off (ticket `13.97.3-voter-set-policy-experiment`)
 
 - Commit: `058908c7` (in-band; output pinned in `voter-set-policy/out/*.{jsonl,csv}` + the
