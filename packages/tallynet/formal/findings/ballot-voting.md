@@ -1634,3 +1634,182 @@ away by the proposer variant (13.96) for bounded delay. Within budget no split o
   (same three), `BallotDarkLiar` (+`HonestNeverRawLockBreak`).
 - Deferred: `BallotLiar` + `HonestNeverRawLockBreak` at `MaxBallot = 2` (three active honest) — the complete
   finish is the human/CI batch run above.
+
+---
+
+# Nominator liability (13.991): transitive trust that carries its own risk
+
+**Prose only — no model and no runs in this section.** It states the chosen design for letting a party rely on
+a voter it has no tally with, written so a reader who has not followed 13.91–13.99 can follow it. The formal
+model (13.991.2) and the acceptance sweep (13.991.3) are its evidence and append their results beneath it. It
+is the canonical written answer to the parent plan's **question 1** — *what does a nomination promise, and to
+whom?* — and it closes out the question left open by § 13.93's "**The nominator (open)**" paragraph and
+§ 13.4883's referee finding (`findings/recovery.md`): **who answers for a lying voter?**
+
+**Terms used below.** A **lift** is a chained payment along a line of parties; the **payer** is one end, the
+**payee** the other, and the parties between them are **relays**. A **voter** (a **referee** when it sits off
+the route) is a party the lift asks to decide the outcome; the whole set of them is the **panel**. The
+**proposer** is the party that names the panel. A **split** is the over-budget failure mode where two lying
+voters of four make the group emit two contradictory certificates — one "received/commit", one
+"expired/void" — so the route settles inconsistently and one honest party ends short (the priced seam,
+`GatedOverBudget`, 13.98). **Within budget** means at most one lying voter of four, where — by `BallotLiar`,
+complete — no split can form.
+
+## The problem this solves
+
+Group voting on a lift is safe but almost never *available*.
+
+It is **safe**: with four voters and a three-of-four quorum, one lying voter cannot force a split — the first
+several-voter design in these findings to survive a liar (`BallotLiar`, complete, 6.28 M states; 13.91).
+
+It is almost never **available** because of A4: a party opens a tally only with someone it trusts, so a party
+trusts only its own tally partners, and a panel has to be acceptable to **every** party on the route. On
+routes of four or more hops almost no outsider is a tally partner of both ends, so almost no fixed panel
+clears. Measured on the realistic profiled population under partners-only trust, split acceptance is **4.5 %**
+for a fixed `3-of-4` panel and **21.8 %** for `all-participants` — the same 21.8 % a single referee reaches
+(debate § 5). Group voting buys a safety property that almost no real route can actually use.
+
+The two escapes already on the table were both unattractive. **Give up group voting** — and lose the
+one-liar-of-four safety. Or **add a recognised-hub tier** — let parties also accept a handful of
+well-connected "notary" nodes as voters, tally or not — which concentrates every lift on the same few hubs,
+lets two colluding hubs break every lift they sit on, and exposes route membership to those hubs (the
+recommendation's open problems; `ballot-voting-recommendation.md`).
+
+Plain **two-hop trust** — "trust my partner's partner" — was ruled out for a sound reason (debate § 5,
+*Decided: no*). A tally **caps and owns** its risk: a party chose its partner and chose the credit limit, so
+the worst a partner can do is bounded and lands where the party knowingly accepted it (C4). A voter a party
+has *no* tally with can cost it value with no limit and no recourse, and nothing ties the partner who
+suggested that voter to the harm. Transitive *trust* breaks the model. What follows keeps the **reach** of
+two-hop trust while keeping the **risk** where A4 and C4 require it.
+
+## The chosen shape: nomination is a bond that rides the route tallies
+
+A nomination is **not** a vouch — not "trust my friend". It is a **bond** — "I will pay for my friend's
+mistakes" — and the bond travels pairwise along the route, the way credit already does. Four rules.
+
+**1. Who may nominate, and what it promises.** The proposer names the panel (R17: participants may nominate
+voters as the route forms). By default the proposer is the **payee** — matching the single-referee precedent,
+where under candidate 2 the payee *is* the nominator (§ 13.93's "nominator (open)" paragraph; `Recovery.tla`'s
+`Nominator` map). The proposer may name **only voters it holds a tally with.** By nominating a panel, the
+proposer promises — along the route — to make whole any route party that panel leaves short.
+
+**2. The guarantee rides the route tallies, back-to-back.** When each party promises the lift, it extends to
+its route neighbour *on the side away from the proposer* a guarantee: "if the panel splits this lift and
+leaves you short, I cover it." That same party is itself covered by the identical guarantee from its route
+neighbour *on the side toward the proposer*. So the guarantee is a chain of back-to-back promises laid over
+the route tallies, and **every party's guarantee counterparty is one of its own two route-tally neighbours** —
+a party it already extends credit to and already trusts. An honest intermediary takes on no net-new
+counterparty and no net exposure: what it promises outward (away from the proposer) is exactly covered by what
+it holds inward (toward the proposer). The risk does not vanish — it flows along the chain and **collects at
+the proposer**, the one party that holds no inward guarantee.
+
+**3. Trust stays rooted in each party's own tallies (A4 holds).** Because a party's guarantee counterparty is
+its own tally neighbour, **no party need trust the voters at all** — it needs only the guarantee from the
+partner it already trusts. This is the whole point, and the crux of the design: it delivers the *reach* of
+two-hop trust (a party can rely on a voter it has no relationship with) without the *transitive trust* the
+debate ruled out (the party is not trusting the stranger — it is trusting its own partner's bond). A4 is
+satisfied exactly as before: every trust relationship a party leans on is still one of its own tallies.
+
+**4. Liability and recovery on a split.** A split is over-budget behaviour — two lying voters of four, past
+the budget where safety is guaranteed. The group emits two conflicting certificates and one honest relay ends
+exactly one unit short (the seam; on route ⟨A,B,C,D⟩ the `GatedOverBudget` witness comes to rest A 0,
+**B −1**, C 0, D +1; 13.98). On a **provable split** the harmed party claims up the guarantee chain toward the
+proposer — each hop a charge-back along an existing route tally, settled by the valid chits already in hand
+(A21: honest parties reach the same view of the facts, and valid chits carry the cost back toward the
+offender). The proposer, once the cost reaches it, recovers from the **specific** cheating voter along its own
+tally with that voter — *when the cheat is attributable*. Whether that last step is possible is the sharp
+point, next.
+
+## Enforceability: honest parties made whole in both variants; voter recovery only leaderless
+
+Two different proofs are at play, and they are not equally strong. This is the answer to the parent plan's
+**question 2** — *does liability force the leaderless variant?* — and the answer is **no**.
+
+**Making an honest party whole needs only a provable *split*** — that two conflicting certificates exist. That
+is `SplitAttributable`, which holds **complete over budget in both variants** (13.91). It does **not** require
+naming which voter lied. So the guarantee chain works under the **proposer variant too, with its bounded
+delay** (13.96): the harmed party shows its guarantor the two certificates and is made whole, and no per-voter
+fault is needed anywhere along the chain.
+
+**Pushing the residual onto the specific cheating voter needs per-voter attribution** — that some voter's
+signatures convict *it* of the double vote. That is `SplitAttributableToLiarRaw`, which holds in the
+**leaderless variant only** (13.99). In the proposer variant two liars can *launder* the split: their
+signatures at the seam are byte-identical to an honest re-lock, so no signature-level predicate can convict
+them (13.96, `scratch-BallotNoDoubleLaunder`). There the chain still makes every honest party whole, but the
+cost reaches the proposer and **stops** — there is no convictable voter to pass it to, so the **proposer bears
+the residual.**
+
+That residual is not a defect; it is the **incentive**. A proposer that must bear the cost of its panel's
+splits will nominate only voters it would stand behind — the same discipline a referee's nominator already
+accepts in the single-referee study, where the honest nominator bears the −1 (`NominatorBears`,
+`RecoveryReferee`, § 13.4883; C6: a referee "answers only to its reputation and to whoever nominated it").
+
+So liability forces the leaderless variant **only if** the design additionally insists the loss come to rest
+on the cheat rather than on the proposer. If the proposer bearing a laundered split's residual is acceptable —
+and it is the party that chose the panel — then the proposer variant's bounded delay is available, and
+honest-whole still holds. 13.991.2 checks both readings.
+
+## Is this just "payee decides" under another name?
+
+Partly, and it is worth saying plainly. When the proposer is the payee and names a panel it controls, it does
+effectively control the outcome: a quorum of its own voters can certify whatever it wants. In that case group
+voting adds no safety over plain "payee decides" — the panel is the payee's puppet.
+
+What the bond changes is the **externality**. Under plain payee-decides, a dishonest payee can split the lift
+and leave an honest relay holding the one-unit loss with no recourse — the payee keeps the upside and an
+honest stranger eats the downside. Under the bond, the chain charges every unit of that harm back to the
+proposer: it **cannot profit from a split and cannot externalise it.** So the shape is **payee-decides *plus* a
+proposer bonded for the outcome** — a real, reportable difference, not an alias.
+
+And when the panel is *not* the proposer's puppets — genuinely independent voters it merely named — group
+voting's one-liar-of-four safety is bought on top, at no cost to the trust model. The bond is what makes an
+independent panel *reachable* (parties accept it because they rely on their own partner's guarantee, not on
+the strangers); the independence is then what buys the safety.
+
+## Edge cases and interactions
+
+- **Proposer identity is a parameter.** This note fixes proposer = payee by default (the single-referee
+  precedent). The mirror — payer-as-proposer, with the guarantee chain running the other way — is equally
+  well-formed; 13.991.3 sweeps both. The only structural requirement is that the proposer be a route
+  *endpoint* (see the next point).
+
+- **The intermediary-nets-zero claim is checkable, not merely asserted.** Each honest relay has exactly two
+  route-tally neighbours. Its **inward** guarantee (from the neighbour toward the proposer) and its
+  **outward** guarantee (to the neighbour away from the proposer) are held with those two neighbours, and with
+  no one else. On a split the relay collects on the inward one and pays out on the outward one, so its net
+  guarantee balance is zero. 13.991.2's value question is precisely whether the model bears this out — whether
+  every honest, non-nominating party ends whole.
+
+- **Proposer-not-an-endpoint is out of scope here.** If a future design lets a *middle* party propose, the
+  guarantee chain has two arms — one running to each end — and the back-to-back argument has to be restated for
+  a party that holds *two* inward guarantees. This note covers only the **endpoint-proposer** case; the
+  middle-proposer case is flagged **unmodelled**.
+
+- **Within budget the bond is dormant.** With at most one lying voter of four, no split can form, so no party
+  is ever left short, so no guarantee ever fires and no charge-back ever happens. The bond is a standing
+  *promise*, not a standing *cost*: it adds nothing to the ordinary cost of a lift until the budget is
+  exceeded. It is not a per-lift fee.
+
+## Open questions handed to the evidence tickets
+
+- **Value (→ 13.991.2).** Does billing the proposer leave every honest, non-nominating party whole over
+  budget? And does the unit come to rest on the proposer (proposer variant) or on the specific voter
+  (leaderless variant)?
+
+- **Caps (→ 13.991.2).** Is the proposer's worst-case exposure exactly one lift-amount, or can a longer route
+  — or a non-contiguous split with two seams — multiply it? The answer sets how much credit a proposer must
+  reserve before it may nominate a panel.
+
+- **Availability (→ 13.991.3).** Under nomination-backed trust, acceptance depends on the *proposer's* tally
+  degree, not on every party's neighbourhood simultaneously. Measure split acceptance at 4–6 hops and the
+  resulting voter concentration, against partners-only, partners-of-partners, and the recognised-hub tier.
+
+- **Sybil (reported here, not resolved).** Nomination requires a *real* tally between the proposer and each
+  voter it names, and the proposer's exposure is capped by its own tally limits, so a puppet panel costs the
+  proposer real reserved credit — the same Sybil resistance the rest of the system already has (a fake
+  identity is only as useful as the real tallies standing behind it). The formal model's dishonest-proposer
+  probe (13.991.2) is the check; nothing new is opened here.
+
+- **Privacy (unchanged; cross-reference only).** `Vote0` still needs the complete promise set, so voters still
+  see route membership (debate § 3). Nomination-backed trust does not change this either way, and opens no new
+  work item — the existing debate note stands.
