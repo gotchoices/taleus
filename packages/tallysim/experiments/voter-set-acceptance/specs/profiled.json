@@ -1009,7 +1009,8 @@
 		"partners",
 		"partners-of-partners",
 		"well-known",
-		"partners+well-known"
+		"partners+well-known",
+		"nomination-backed"
 	],
 	"wellKnownFractions": [
 		0,

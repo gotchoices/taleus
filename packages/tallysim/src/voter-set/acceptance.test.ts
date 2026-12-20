@@ -5,9 +5,10 @@ import {
 	evaluateRoute,
 	votingRule,
 	type AcceptanceTest,
+	type NominationBacking,
 	type VotingRule,
 } from './acceptance.js'
-import { trustedVotersForReading } from './trust.js'
+import { proposerBackedVoters, trustedVotersForReading } from './trust.js'
 
 // ── Hand-built graph helpers ─────────────────────────────────────────────────────────────────────────
 
@@ -379,5 +380,98 @@ describe('evaluateRoute — edge cases', () => {
 		const first = evaluateRoute([0, 3, 6], trustedFor, votingRule('3-of-4', 3), 'c7', new Set(), 8)
 		const second = evaluateRoute([0, 3, 6], trustedFor, votingRule('3-of-4', 3), 'c7', new Set(), 8)
 		expect(first).toEqual(second)
+	})
+})
+
+// ── Nomination-backed reading (13.991): acceptance turns on the proposer's degree ─────────────────────
+
+describe('nomination-backed reading — acceptance turns on the proposer degree', () => {
+	// The per-party accessor is ignored under nomination-backed; this stub satisfies the signature (never called).
+	const STUB: TrustFor = () => new Set<number>()
+	const WK = new Set<number>()
+
+	/** A nomination with a proposer that bonds for `degree` distinct outsider voters (ids 10..10+degree−1). */
+	function pool(proposer: number, degree: number): NominationBacking {
+		return { proposer, backedPool: new Set(Array.from({ length: degree }, (_unused, i) => 10 + i)) }
+	}
+
+	it('a degree-2 proposer fails 3-of-4/split and /stall but passes single-referee and 3-of-4/c7', () => {
+		const route = [3, 4, 0] // proposer = payee = last party = 0
+		const nomination = pool(0, 2) // the proposer bonds for exactly two voters {10, 11}
+		// single-referee n=1, t=0: shortfall = 1 − 1 = 0 ≤ 0 ⇒ acceptable (any degree ≥ 1 clears a lone referee).
+		expect(evaluateRoute(route, STUB, votingRule('single-referee', 3), 'c7', WK, 20, undefined, nomination).exists).toBe(true)
+		// 3-of-4 c7 t=2: shortfall = 4 − 2 = 2 ≤ 2 ⇒ acceptable.
+		expect(evaluateRoute(route, STUB, votingRule('3-of-4', 3), 'c7', WK, 20, undefined, nomination).exists).toBe(true)
+		// 3-of-4 split/stall t=1: shortfall 2 > 1 ⇒ the real availability limit — a low-degree proposer cannot
+		// fill a split-safe panel.
+		expect(evaluateRoute(route, STUB, votingRule('3-of-4', 3), 'split', WK, 20, undefined, nomination)).toEqual({ exists: false })
+		expect(evaluateRoute(route, STUB, votingRule('3-of-4', 3), 'stall', WK, 20, undefined, nomination)).toEqual({ exists: false })
+	})
+
+	it('5-of-7/split needs proposer degree ≥ n − t = 5', () => {
+		const route = [0, 1] // proposer = 1
+		const rule = votingRule('5-of-7', 2) // n = 7; split t = 2 ⇒ need shortfall = 7 − degree ≤ 2 ⇒ degree ≥ 5
+		expect(evaluateRoute(route, STUB, rule, 'split', WK, 30, undefined, pool(1, 5)).exists).toBe(true)
+		expect(evaluateRoute(route, STUB, rule, 'split', WK, 30, undefined, pool(1, 4))).toEqual({ exists: false })
+	})
+
+	it('a proposer with ≥ n partners fills the panel from its pool alone (u = 0; chosen = lowest-id partners)', () => {
+		const route = [7, 8, 0] // proposer = 0, bonds for {10..14} (degree 5 ≥ n = 4)
+		const d = evaluateRoute(route, STUB, votingRule('3-of-4', 3), 'stall', WK, 20, undefined, pool(0, 5))
+		expect(d.exists).toBe(true)
+		expect(d.chosen).toEqual([10, 11, 12, 13]) // the four lowest-id bonded partners, no shortfall filler
+		expect(d).toMatchObject({ onRouteCount: 0, outsiderCount: 4 })
+	})
+
+	it('all-participants is acceptable on every route (u = 0 — the degenerate corner), even for an isolated proposer', () => {
+		const route = [0, 1, 2, 3, 4] // L = 5
+		const nomination: NominationBacking = { proposer: 4, backedPool: new Set() } // bonds for no one — still fine
+		for (const test of ['c7', 'split', 'stall'] as AcceptanceTest[]) {
+			const d = evaluateRoute(route, STUB, votingRule('all-participants', 5), test, WK, 5, undefined, nomination)
+			expect(d.exists).toBe(true)
+			expect(d.chosen).toEqual([0, 1, 2, 3, 4]) // the voters are the route parties themselves
+		}
+	})
+
+	it('shortfall slots fill route-locally first (route parties), then the lowest-id outsiders', () => {
+		const route = [0, 1] // proposer = 1, bonds for {20,21,22} (degree 3)
+		const rule = votingRule('5-of-7', 2) // n = 7; c7 t = 4 ⇒ shortfall = 7 − 3 = 4 ≤ 4 ⇒ acceptable
+		const d = evaluateRoute(route, STUB, rule, 'c7', WK, 30, undefined, { proposer: 1, backedPool: new Set([20, 21, 22]) })
+		expect(d.exists).toBe(true)
+		// pool {20,21,22} + the two route parties {0,1} + the two lowest remaining outsiders {2,3}.
+		expect(d.chosen).toEqual([0, 1, 2, 3, 20, 21, 22])
+		expect(d).toMatchObject({ onRouteCount: 2, outsiderCount: 5 })
+	})
+
+	it('is deterministic and id-orders the chosen set regardless of pool Set order', () => {
+		const route = [5, 6, 2] // proposer = 2
+		const nomination: NominationBacking = { proposer: 2, backedPool: new Set([9, 1, 4]) } // degree 3, unsorted
+		const rule = votingRule('3-of-4', 3) // n = 4, c7 t = 2 ⇒ shortfall 1, filled by the lowest route party (2)
+		const a = evaluateRoute(route, STUB, rule, 'c7', WK, 12, undefined, nomination)
+		const b = evaluateRoute(route, STUB, rule, 'c7', WK, 12, undefined, nomination)
+		expect(a).toEqual(b)
+		expect(a.chosen).toEqual([1, 2, 4, 9]) // lowest-id bonded partners {1,4,9} + route party 2 as the shortfall slot
+	})
+
+	it('proposer endpoint matters per route when the two endpoints have different degrees', () => {
+		// Same route [0, 1, 2]; 3-of-4/c7 needs proposer degree ≥ n − t = 2. Payee (2) bonds for one voter,
+		// payer (0) bonds for three — so flipping the endpoint flips the verdict on this very route.
+		const route = [0, 1, 2]
+		const rule = votingRule('3-of-4', 3)
+		const payee: NominationBacking = { proposer: 2, backedPool: new Set([1]) } // degree 1 ⇒ shortfall 3 > 2
+		const payer: NominationBacking = { proposer: 0, backedPool: new Set([1, 7, 8]) } // degree 3 ⇒ shortfall 1 ≤ 2
+		expect(evaluateRoute(route, STUB, rule, 'c7', WK, 10, undefined, payee)).toEqual({ exists: false })
+		expect(evaluateRoute(route, STUB, rule, 'c7', WK, 10, undefined, payer).exists).toBe(true)
+	})
+
+	it('agrees with proposerBackedVoters on a hand-built graph (end-to-end wiring)', () => {
+		// star: hub 0 joined to leaves 1,2,3. Proposer = hub 0 (degree 3). Route [1, 0] (payee = 0).
+		const backed = proposerBackedVoters(star(3))
+		const route = [1, 0]
+		const nomination: NominationBacking = { proposer: 0, backedPool: backed(0) } // {1,2,3}
+		// 3-of-4 c7 t=2: shortfall = 4 − 3 = 1 ≤ 2 ⇒ acceptable; pool {1,2,3} + one route-party filler.
+		const d = evaluateRoute(route, STUB, votingRule('3-of-4', 2), 'c7', WK, 4, undefined, nomination)
+		expect(d.exists).toBe(true)
+		expect(d.chosen).toEqual([0, 1, 2, 3])
 	})
 })

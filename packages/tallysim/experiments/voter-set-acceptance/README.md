@@ -26,17 +26,23 @@ Each record is one cell of a six-way matrix: **network × size × connectivity �
   - `split` — `u ≤ 2Q − n − 1` (too few to make two honest parties settle opposite ways);
   - `stall` — `u ≤ n − Q` (too few to withhold a quorum by going silent).
 - **Trust reading** — `partners` (`p` plus everyone it holds a tally with), `partners-of-partners` (one tally
-  further out), `well-known` (`p` plus the network's top-degree hubs), `partners+well-known` (the union). The
-  well-known readings sweep a **fraction** — what share of the network counts as a recognised hub — over the
-  ladder `0, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1`.
+  further out), `well-known` (`p` plus the network's top-degree hubs), `partners+well-known` (the union), and
+  `nomination-backed` (the nominator-liability reading, 13.991 — a party accepts any voter the route's
+  **proposer** bonds for, and the proposer may bond only its own tally partners, so acceptance turns on the
+  *proposer's* degree, not on every party's neighbourhood). The well-known readings sweep a **fraction** — what
+  share of the network counts as a recognised hub — over the ladder `0, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1`;
+  `nomination-backed` ignores the fraction (no hubs) and is evaluated once per cell.
 
 ## Specs (`specs/*.json`)
 
 Seven committed specs. All hold the payment amount at a constant 10, draw 100 routes per cell over seeds
 `[1, 2, 3]`, and use one depth bound `D = 8` — the most permissive route-existence bound, which puts the
 longest routes in play (a short route is easy; a long one is the test). The full acceptance matrix (4 rules × 3
-tests × the four trust readings, with the fraction ladder on the two well-known readings = **216 records per
-cell × seed**) is identical across all seven; only the network differs.
+tests × the five trust readings, with the eight-step fraction ladder on the two well-known readings and a single
+pass on `partners` / `partners-of-partners` / `nomination-backed` = **228 records per cell × seed**) is
+identical across all seven; only the network differs. (`nomination-backed`, added at 13.991.3, contributes
+`4 rules × 3 tests = 12` of those 228 — no fraction ladder, and cheaper than the well-known readings since it
+signs no hubs.)
 
 | spec | generator | capacity | size `N` | connectivity swept |
 |---|---|---|---|---|
@@ -90,15 +96,16 @@ independent runs). `yarn test` (`src/experiments-manifest.test.ts`, Layer 1) enf
 structural consistency at commit time; [`../verify.sh`](../verify.sh) (Layer 2, out-of-band) re-runs the engine
 and byte-diffs against the committed data.
 
-The whole sweep produced **22,032 records** across **102** `(network cell × seed)` runs. Of the 10,200 payments
-drawn, **6,445 (63 %) found a route** within `D = 8`; the rest have no route and are counted separately, never
-folded into a share. The routed payments run 2–9 parties long, concentrated at 4–6 parties (L=4 23 %, L=5 24 %,
+The whole sweep produced **23,256 records** across **102** `(network cell × seed)` runs (228 per cell × seed —
+216 for the original four trust readings plus 12 for `nomination-backed`, added at 13.991.3). Of the 10,200
+payments drawn, **6,445 (63 %) found a route** within `D = 8`; the rest have no route and are counted separately,
+never folded into a share. The routed payments run 2–9 parties long, concentrated at 4–6 parties (L=4 23 %, L=5 24 %,
 L=6 17 %), with a tail to the depth-bound maximum of 9.
 
 ## Finding (plain words)
 
 **Whether a route can be given a voter set everyone accepts depends almost entirely on the reading of trust, and
-secondarily on the rule — not much on the network.** Two pictures emerge, and they are very different:
+secondarily on the rule — not much on the network.** Three pictures emerge, and they are very different:
 
 1. **Trust only your direct partners, and most routes cannot be given a multi-party voter set.** No outsider is
    a partner of every party on a route, so an acceptable set has to be built from the route's own parties — and
@@ -112,6 +119,15 @@ secondarily on the rule — not much on the network.** Two pictures emerge, and 
    proposer just names hubs. But then **the same one hub sits in the chosen set of every acceptable route**
    (top-voter share 1.00; one voter covers 100 % of routes for single-referee; the top four hubs cover 100 %
    for 3-of-4). The design, under this reading, leans on a few notary-like parties.
+3. **Let the route's *proposer* bond for the panel (`nomination-backed`), and much of the hub tier's
+   availability comes back — with no hubs, no length cliff, and the *lowest* concentration of any reading.**
+   Because a party relies on its own partner's guarantee rather than on trusting the voter, the pool of
+   universally-acceptable voters is the proposer's partners, so acceptance turns on the **proposer's tally
+   degree** alone: a route clears when the proposer has at least `n − t` partners. This makes the strict
+   `split`/`stall` tests reachable on 5–6-hop routes (`3-of-4`/split 74 % overall and still 67 % at L=6, where
+   `partners-of-partners` has already fallen to 0 %), and because each proposer names its *own* partners the
+   voter load spreads across the graph (top-voter share 0.09–0.17, below even plain `partners`) — the structural
+   opposite of the hub tier's single notary. See the nomination-backed tables below (Table 5 onward).
 
 **`all-participants` is the one rule whose well-known acceptance rises *gradually* with the hub fraction** (it
 cannot name outsiders — its voters are the route itself — so it benefits only as route parties themselves come
@@ -180,6 +196,94 @@ every fixed-size rule.
 | all-participants / stall | 0.023 | 0.038 | 0.059 | 0.106 | 0.183 | 0.322 | 0.730 | 1.000 |
 
 This is the union of partners and hubs, so `f = 0` reproduces Table 1 and the first hub fills in the rest.
+
+### Table 5 — `nomination-backed` trust (routed-weighted mean `shareAcceptable`, whole sweep)
+
+The nominator-liability reading (parent **question 5**). A party accepts any voter the route's **proposer** bonds
+for, and the proposer may bond only its own tally partners, so acceptance turns on the **proposer's tally
+degree** alone: a route is acceptable exactly when the proposer has at least `n − t` partners (it fills the panel
+with bonded partners; any slot it cannot fill is one distrust for *every* party, so the whole route trips
+together). No hubs, no middle-party trust.
+
+| rule | `c7` | `split` | `stall` |
+|---|---|---|---|
+| single-referee | 1.000 | 1.000 | 1.000 |
+| 3-of-4 | 0.894 | 0.736 | 0.736 |
+| 5-of-7 | 0.736 | 0.401 | 0.401 |
+| all-participants | 1.000 | 1.000 | 1.000 |
+
+`single-referee` and `all-participants` are **1.000 at every length and every test**: a routed proposer always
+holds at least its route neighbour as a partner (degree ≥ 1), which is all `single-referee` ever needs; and
+under `all-participants` the voters *are* the route parties, every one already on the guarantee chain, so `u = 0`
+(the degenerate corner — acceptable on every route). `3-of-4`/split and `5-of-7`/c7 come out identical because
+both demand proposer degree ≥ 3 (`n − t = 3` for each). Unlike `partners`, there is **no `split`=`stall`
+coincidence of *rule*** here — the two happen to match because both thresholds give the same `n − t`.
+
+### The comparison parent question 5 asks for — `nomination-backed` vs the earlier readings at L = 4–6
+
+Nomination-backed trust exists to remove the **length cliff**: acceptance depends on the proposer's degree, not
+on the middle parties' neighbourhoods, so it should not collapse as the route lengthens. The sharpest view is the
+strict **split** test (the one `partners` almost never clears), share routed-weighted at each length:
+
+| rule / reading | L=4 | L=5 | L=6 | overall |
+|---|---|---|---|---|
+| **3-of-4 / split** | | | | |
+| `partners` | 0.000 | 0.000 | 0.000 | 0.039 |
+| `partners-of-partners` | 1.000 | 0.553 | 0.000 | 0.492 |
+| `nomination-backed` | 0.864 | 0.772 | 0.665 | 0.736 |
+| `well-known` f=0.1 | 1.000 | 1.000 | 1.000 | 1.000 |
+| **5-of-7 / split** | | | | |
+| `partners` | 0.000 | 0.000 | 0.000 | 0.009 |
+| `partners-of-partners` | 0.867 | 0.351 | 0.000 | 0.409 |
+| `nomination-backed` | 0.530 | 0.406 | 0.288 | 0.401 |
+| `well-known` f=0.1 | 1.000 | 1.000 | 1.000 | 1.000 |
+
+`partners-of-partners` *starts* higher at L=4 but **collapses to zero by L=6** — its two-hop reach runs out in the
+middle of a six-party route. `nomination-backed` degrades only gently (0.86 → 0.77 → 0.67 for `3-of-4`/split),
+because a longer route does not shrink the proposer's own degree; the mild decline is just the weak correlation
+between route length and endpoint degree. So **nomination-backed is the only hub-free reading that keeps a
+split-safe panel reachable on 5–6-hop routes.** The hub tier (`well-known`) still wins outright on raw
+acceptance — at the concentration cost in the next table. (Under the forgiving `c7` test the gap narrows:
+`partners-of-partners` already holds 1.00 through L=6 for `3-of-4`, so `split`/`stall` is where nomination-backed
+earns its place. For `c7`, `nomination-backed` `3-of-4` is 0.95 / 0.94 / 0.89 at L=4/5/6.)
+
+### Concentration — `nomination-backed` spreads the load; the hub tier does not (`c7`)
+
+Each proposer names voters from its **own** partners, so across many routes the voter load spreads over the whole
+graph rather than collecting on a few hubs. Over the acceptable routes (top-voter share is acceptable-route-
+weighted; the voter counts are a per-run mean):
+
+| case | top-voter share | distinct voters | covering 50 % | covering 90 % |
+|---|---|---|---|---|
+| single-referee, `nomination-backed` | 0.091 | 43.9 | 16.1 | 37.3 |
+| single-referee, `well-known` f=0.1 | 1.000 | 1.0 | 1.0 | 1.0 |
+| 3-of-4, `nomination-backed` | 0.170 | 158.7 | 11.9 | 50.1 |
+| 3-of-4, `well-known` f=0.1 | 1.000 | 4.0 | 1.0 | 1.0 |
+| 3-of-4, `partners` | 0.223 | 96.8 | 5.5 | 23.7 |
+
+**Nomination-backed has the *lowest* top-voter share of any reading** (0.09–0.17, below even plain `partners`),
+and spreads across dozens to ~160 distinct voters — the structural opposite of the hub tier's one notary in every
+set (top-voter share 1.00, 1–4 distinct voters). This is the availability-without-a-notary result the
+nominator-liability design set out to reach: it recovers group-voting availability on 4–6-hop routes, bounded by
+proposer degree, with far lower concentration than the recognised-hub tier.
+
+> NOTE: the engine fills a shortfall panel slot (when the proposer's degree is below `n`) **route-locally** — with
+> the route's own parties, not a fixed global-lowest id — precisely so this concentration measures the real
+> spread of proposers' partners. A future change that filled shortfall slots with fixed outsider ids would spike
+> top-voter share artificially; that is a code-site tripwire (`src/voter-set/acceptance.ts`,
+> `evaluateNominationBacked`), not a property of the reading.
+
+### Endpoint choice: payee vs payer proposer
+
+The design names the **payee** (the route's last party) as the proposer by default, but the payer (the first
+party) is an equally well-formed mirror. Because a drawn payment's two endpoints are both uniformly-random
+parties, payee-degree and payer-degree have the same distribution, so **in aggregate the two endpoints are
+indistinguishable**: the largest difference in routed-weighted `shareAcceptable` across every rule × test is
+**0.004** (and even on the hub-heavy profiled population the two track within ≈ 0.01). Endpoint choice can still
+flip an *individual* route when the two endpoints have very different degrees (demonstrated in the unit tests,
+`src/voter-set/acceptance.test.ts`), but it does not move the measured availability. The committed sweep uses
+payee-as-proposer; the payer mirror is reproducible by setting `"nominationProposer": "payer"` in a spec and
+re-running the sweep.
 
 ### Share by route length
 
@@ -273,7 +377,7 @@ because it cannot name an outsider hub. (Computed here from the swept cells, not
 
 ## Reading the data yourself
 
-- `voter-set-acceptance.jsonl` — all 22,032 records, self-describing. Each line carries `generator`, `capacity`,
+- `voter-set-acceptance.jsonl` — all 23,256 records, self-describing. Each line carries `generator`, `capacity`,
   the swept coords (`network.params.*`/`network.population.size`, `workload.depth`), `seed`, the four matrix
   coords, and the full `metrics` (including the per-length `acceptableByLength` array, which the CSV omits).
 - `out/<spec>.csv` — the flat per-run summary (one row per matrix cell); `acceptableByLength` is JSON-lines only.

@@ -30,6 +30,16 @@
  * are grouped by signature (count capped at `n`; never need more than `n` of one type), giving ≤ `2^L`
  * signature types. A bounded DFS over the types then decides whether `n` voters can be chosen so that every
  * party `j` is trusted by at least `n − t` of them (`u_p = n − trusted_p ≤ t`). See {@link evaluateRoute}.
+ *
+ * ── Nomination-backed trust (route-level, 13.991) ─────────────────────────────────────────────────────
+ * One trust reading — `nomination-backed` — is **not** per-party and so does not come in through `trustedFor`.
+ * Under the nominator-liability design (`tallynet` findings § *Nominator liability*) a party accepts any voter
+ * the route's **proposer** bonds for (its protection comes from its route-tally neighbour's guarantee, not from
+ * trusting the voter), and the proposer may bond only voters it holds a tally with. So the universally-accepted
+ * voter pool is the proposer's own partners (uniform across every party), and acceptance turns on the
+ * *proposer's* degree, not on every party's neighbourhood. This is handled as a route-level branch here (the
+ * same way `all-participants` is), selected by passing a {@link NominationBacking}; `trustedFor` is then ignored.
+ * See {@link evaluateNominationBacked}.
  */
 
 /** A voting rule: `n` voters, quorum `Q` (how many must agree to decide), and a human label. */
@@ -66,6 +76,18 @@ export interface VoterSetDecision {
 	outsiderCount?: number
 	/** Of the chosen voters, how many are in the `wellKnown` hub set. */
 	wellKnownCount?: number
+}
+
+/**
+ * The route-level inputs that select the `nomination-backed` reading (13.991): the route's proposer and the
+ * entities it bonds for (its direct tally partners, from {@link proposerBackedVoters}). When an evaluation is
+ * handed one of these, {@link evaluateRoute} ignores `trustedFor` and takes the nomination branch.
+ */
+export interface NominationBacking {
+	/** The proposer entity id — a route endpoint (payee = last party by default; payer = first for the mirror). */
+	proposer: number
+	/** The voters the proposer bonds for (its direct tally partners) — the pool every route party accepts. */
+	backedPool: Set<number>
 }
 
 /** The largest route length whose `L`-bit signatures fit a 32-bit integer mask (see the DFS tripwire). */
@@ -178,6 +200,9 @@ function classifyChosen(chosen: number[], routeSet: Set<number>, wellKnown: Set<
  *   selection, not trust). Omitted (or all-`true`) it reproduces the unrestricted search **byte-identically** —
  *   the selection-policy tier (`policy.ts`) passes it for its `share-cap` policy. `all-participants` ignores it
  *   (its voters are the route parties; there is nothing to choose).
+ * - `nomination` (optional) selects the route-level `nomination-backed` reading (13.991). When present,
+ *   `trustedFor` and `isEligible` are **ignored** and the decision comes from {@link evaluateNominationBacked}:
+ *   acceptance is judged against the proposer's bonded pool, not against each party's own trusted set.
  */
 export function evaluateRoute(
 	route: number[],
@@ -187,6 +212,7 @@ export function evaluateRoute(
 	wellKnown: Set<number>,
 	entityCount: number,
 	isEligible?: (id: number) => boolean,
+	nomination?: NominationBacking,
 ): VoterSetDecision {
 	// NOTE: assumes a simple route (distinct parties). Oracle.shortestRoute always returns a simple BFS-tree
 	// path, so the study's call path is safe; a hand-built caller passing a repeated party would OR the same
@@ -195,10 +221,96 @@ export function evaluateRoute(
 	const t = acceptanceThreshold(rule, test)
 	const routeSet = new Set(route)
 
+	if (nomination !== undefined) {
+		return evaluateNominationBacked(route, rule, t, routeSet, wellKnown, entityCount, nomination)
+	}
 	if (rule.label === ALL_PARTICIPANTS_LABEL) {
 		return evaluateAllParticipants(route, trustedFor, rule, t, routeSet, wellKnown)
 	}
 	return evaluateChoosingRule(route, trustedFor, rule, t, L, routeSet, wellKnown, entityCount, isEligible)
+}
+
+/**
+ * The `nomination-backed` reading (13.991): acceptance judged against the route proposer's bonded pool, not
+ * each party's own trusted set. The pool is `nomination.backedPool` — the proposer's direct tally partners —
+ * and **every** route party accepts a pool voter (its route-tally neighbour's guarantee covers it), so a pool
+ * voter costs no party a distrust. Any panel slot the pool cannot fill is a voter no party trusts through the
+ * proposer, so it costs **every** party exactly one distrust: `u = max(0, n − proposerDegree)`, uniform across
+ * the route. The route is acceptable iff that `u ≤ t`. Acceptance therefore depends on the *proposer's* degree
+ * alone — the clean structural fact this reading exists to measure.
+ *
+ * Two corners:
+ * - **`all-participants`** — the voters are fixed to the route parties, and under the chain guarantee every
+ *   route party is itself on the chain, so every party accepts every route-party voter (`u = 0`): acceptable on
+ *   every route (its threshold `t` is always ≥ 0). This is a correct degenerate, not a bug.
+ * - **The chosen set** — pool members first (lowest id, matching the engine's tie-break), then the lowest-id
+ *   **route parties** fill any shortfall (and only then outsiders, if the route is exhausted). Shortfall slots
+ *   are drawn route-locally on purpose: it keeps the chosen set spread across the graph (each proposer names its
+ *   own partners), so the concentration metric measures the real structural spread rather than a fixed filler.
+ *   The acceptance decision above does not depend on this pick — it is the composition/concentration witness.
+ */
+function evaluateNominationBacked(
+	route: number[],
+	rule: VotingRule,
+	t: number,
+	routeSet: Set<number>,
+	wellKnown: Set<number>,
+	entityCount: number,
+	nomination: NominationBacking,
+): VoterSetDecision {
+	if (rule.label === ALL_PARTICIPANTS_LABEL) {
+		if (rule.n !== route.length) {
+			throw new Error(
+				`evaluateRoute: all-participants rule n=${String(rule.n)} must equal route length ${String(route.length)}`,
+			)
+		}
+		// Voters are the route parties; the guarantee chain covers the whole route, so u = 0 for all. The guard
+		// is defensive — all-participants' threshold is always ≥ 0, so this branch is reached as `exists: true`.
+		if (t < 0) {
+			return { exists: false }
+		}
+		const chosen = [...routeSet].sort((a, b) => a - b)
+		return classifyChosen(chosen, routeSet, wellKnown)
+	}
+
+	const { n } = rule
+	if (entityCount < n) {
+		return { exists: false } // fewer candidate entities than the set needs ⇒ no size-n set exists
+	}
+	// Pool = the proposer's bonded partners, lowest id first. `u = shortfall` for every party (a pool voter
+	// costs no distrust; every shortfall slot costs one), so acceptance is simply `shortfall ≤ t`.
+	const poolMembers = [...nomination.backedPool].sort((a, b) => a - b)
+	const fromPool = Math.min(n, poolMembers.length)
+	const shortfall = n - fromPool
+	if (shortfall > t) {
+		return { exists: false } // u = shortfall exceeds the threshold, equally for every party
+	}
+
+	const chosen = poolMembers.slice(0, fromPool)
+	const chosenSet = new Set<number>(chosen)
+	// NOTE: shortfall slots fill route-locally first (route parties, lowest id), then the lowest-id remaining
+	// entities — NOT a fixed global-lowest id. This is deliberate: a fixed outsider filler would appear in every
+	// shortfall route's chosen set and spike the concentration metric artificially. Route-local filling keeps the
+	// chosen set spread with the route, so concentration measures the real spread of proposers' partners. If this
+	// is ever changed to a fixed filler, expect top-voter share to jump (see the experiment README's concentration
+	// NOTE). When shortfall > 0 the whole pool is already taken, so no filler double-counts a pool member.
+	for (const party of [...routeSet].sort((a, b) => a - b)) {
+		if (chosen.length >= n) {
+			break
+		}
+		if (!chosenSet.has(party)) {
+			chosen.push(party)
+			chosenSet.add(party)
+		}
+	}
+	for (let id = 0; id < entityCount && chosen.length < n; id++) {
+		if (!chosenSet.has(id)) {
+			chosen.push(id)
+			chosenSet.add(id)
+		}
+	}
+	chosen.sort((a, b) => a - b)
+	return classifyChosen(chosen, routeSet, wellKnown)
 }
 
 /**

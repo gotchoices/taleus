@@ -70,6 +70,60 @@ describe('runVoterSetSweep — matrix shape and coords', () => {
 	})
 })
 
+describe('runVoterSetSweep — nomination-backed reading', () => {
+	/** baseSpec with the route-level nomination-backed reading appended to the trust array. */
+	function nominationSpec(nominationProposer?: 'payee' | 'payer'): VoterSetSpec {
+		return {
+			...baseSpec(),
+			trust: ['partners', 'well-known', 'nomination-backed'],
+			nominationProposer,
+		}
+	}
+
+	it('emits nomination-backed records once per (cell × seed × rule × test) with a null fraction', () => {
+		const records = runVoterSetSweepToArray(nominationSpec())
+		const nomination = records.filter((r) => r.trust === 'nomination-backed')
+		// 2 cells × 2 seeds × 3 rules × 2 tests × 1 (no fraction ladder) = 24.
+		expect(nomination).toHaveLength(2 * 2 * 3 * 2)
+		for (const r of nomination) {
+			expect(r.wellKnownFraction).toBeNull()
+			expect(r.metrics.shareAcceptable).toBeGreaterThanOrEqual(0)
+			expect(r.metrics.shareAcceptable).toBeLessThanOrEqual(1)
+		}
+	})
+
+	it('leaves the other readings byte-identical whether or not nomination-backed is present (inert branch)', () => {
+		const withNomination = runVoterSetSweepToArray(nominationSpec())
+		const withoutNomination = runVoterSetSweepToArray({ ...baseSpec(), trust: ['partners', 'well-known'] })
+		const strip = (rs: typeof withNomination): string =>
+			voterSetRecordsToJsonLines(rs.filter((r) => r.trust !== 'nomination-backed'))
+		expect(strip(withNomination)).toBe(strip(withoutNomination))
+	})
+
+	it('defaults to payee-as-proposer and accepts an explicit payer mirror (both produce valid shares)', () => {
+		const payeeDefault = runVoterSetSweepToArray(nominationSpec())
+		const payeeExplicit = runVoterSetSweepToArray(nominationSpec('payee'))
+		const payer = runVoterSetSweepToArray(nominationSpec('payer'))
+		// Omitting nominationProposer is exactly payee-as-proposer.
+		expect(voterSetRecordsToJsonLines(payeeExplicit)).toBe(voterSetRecordsToJsonLines(payeeDefault))
+		// The payer mirror is a well-formed, valid run (it may or may not differ in aggregate on this network).
+		for (const r of payer.filter((r) => r.trust === 'nomination-backed')) {
+			expect(r.metrics.shareAcceptable).toBeGreaterThanOrEqual(0)
+			expect(r.metrics.shareAcceptable).toBeLessThanOrEqual(1)
+		}
+	})
+
+	it('rejects an unknown nominationProposer value', () => {
+		expect(() => runVoterSetSweepToArray({ ...nominationSpec(), nominationProposer: 'middle' as 'payee' })).toThrow(/nominationProposer/)
+	})
+
+	it('is deterministic over nomination-backed (byte-identical JSON-lines, payer mirror)', () => {
+		expect(voterSetRecordsToJsonLines(runVoterSetSweepToArray(nominationSpec('payer')))).toBe(
+			voterSetRecordsToJsonLines(runVoterSetSweepToArray(nominationSpec('payer'))),
+		)
+	})
+})
+
 describe('runVoterSetSweep — determinism', () => {
 	it('same spec + seeds ⇒ byte-identical JSON-lines', () => {
 		const a = voterSetRecordsToJsonLines(runVoterSetSweepToArray(baseSpec()))

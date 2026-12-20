@@ -1,5 +1,5 @@
 import { FORMAT_VERSION, type Network, type Tally } from '../model.js'
-import { trustedVotersForReading } from './trust.js'
+import { proposerBackedVoters, trustedVotersForReading } from './trust.js'
 
 /** A tally joining `a` and `b` (capacity irrelevant to trust — only the endpoints matter). */
 function link(a: number, b: number): Tally {
@@ -83,5 +83,23 @@ describe('trust readings — partners+well-known', () => {
 
 	it('throws when a fraction is not supplied', () => {
 		expect(() => trustedVotersForReading(star(3), 'partners+well-known')).toThrow()
+	})
+})
+
+describe('trust readings — nomination-backed (route-level)', () => {
+	it('has no per-party accessor: trustedVotersForReading rejects it', () => {
+		expect(() => trustedVotersForReading(star(3), 'nomination-backed')).toThrow(/route-level/)
+	})
+
+	it('proposerBackedVoters gives the proposer\'s direct partners, never the proposer itself', () => {
+		const backed = proposerBackedVoters(star(3)) // hub 0 — leaves 1,2,3
+		expect(sorted(backed(0))).toEqual([1, 2, 3]) // the hub bonds for every leaf, not for itself
+		expect(sorted(backed(1))).toEqual([0]) // a leaf bonds only for the hub
+	})
+
+	it('dedupes parallel tallies and ignores self-loops in the backed pool (matches `partners` adjacency)', () => {
+		const backed = proposerBackedVoters(net(3, [link(0, 1), link(0, 1), link(1, 0), link(2, 2)]))
+		expect(sorted(backed(0))).toEqual([1]) // two parallel 0–1 tallies + the reverse all count as one partner
+		expect(sorted(backed(2))).toEqual([]) // a self-loop adds no partner, so an isolated proposer bonds for no one
 	})
 })

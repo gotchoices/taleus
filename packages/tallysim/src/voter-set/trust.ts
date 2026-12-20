@@ -1,14 +1,21 @@
 /**
- * Trust readings for the voter-set acceptance engine: four different ways of asking "which other entities
- * does a party trust as voters?", derived purely from the graph's structure. A party's trust is **not**
- * assumed mutual or shared — each party has its own trusted set, and the acceptance test (`acceptance.ts`)
- * judges a candidate voter set against *every* party's own set.
+ * Trust readings for the voter-set acceptance engine: ways of asking "which other entities does a party trust
+ * as voters?", derived purely from the graph's structure. A party's trust is **not** assumed mutual or shared
+ * — each party has its own trusted set, and the acceptance test (`acceptance.ts`) judges a candidate voter set
+ * against *every* party's own set.
  *
- * Self-trust is universal: a party always trusts itself (every reading below includes `p` in
- * `trustedVotersForReading(…)(p)`), matching the acceptance rule that a voter which *is* `p` counts as
+ * Four of the readings are **per-party**: {@link trustedVotersForReading} returns a `(p) => Set<number>`
+ * accessor the acceptance search consults party by party. The fifth, `nomination-backed`, is **route-level** —
+ * a party's trust there depends on the route's *proposer*, not on `p` alone, so it has no per-party accessor
+ * and is handled by a dedicated branch inside `acceptance.ts` (the way `all-participants` is a route-level
+ * special case of the voting rule). This module only exports the partner adjacency it reuses, via
+ * {@link proposerBackedVoters}.
+ *
+ * Self-trust is universal for the per-party readings: a party always trusts itself (every one below includes
+ * `p` in `trustedVotersForReading(…)(p)`), matching the acceptance rule that a voter which *is* `p` counts as
  * trusted by `p`.
  *
- * ── The four readings ────────────────────────────────────────────────────────────────────────────────
+ * ── The readings ────────────────────────────────────────────────────────────────────────────────────
  * - **`partners`** — `p` plus every entity `p` holds a tally with. **Parallel tallies between the same pair
  *   count as one partner** (the far endpoint is deduped), and a self-loop tally (`stock === foil`, which the
  *   generators never produce) adds no partner.
@@ -17,8 +24,15 @@
  * - **`well-known`** — `p` itself plus the network's top `wellKnownFraction` entities by degree (reusing
  *   {@link wellKnownEntities}, so the degree math and its "ties → lower id" rule live in one place).
  * - **`partners+well-known`** — the union of the `partners` set and the `well-known` set.
+ * - **`nomination-backed`** (route-level, in `acceptance.ts`) — the nominator-liability reading (13.991). Under
+ *   the chain-guarantee design a party accepts any voter the route's *proposer* bonds for, and the proposer may
+ *   bond only voters it holds a tally with, so the universally-accepted voter pool is **the proposer's own
+ *   partners** — the same partner adjacency `partners` uses. Acceptance therefore turns on the *proposer's*
+ *   tally degree, not on every party's neighbourhood. Because that pool depends on the route's proposer, this
+ *   reading has no per-party accessor: {@link trustedVotersForReading} rejects it and the logic lives in
+ *   `acceptance.ts`; it ignores `wellKnownFraction` (no hubs involved).
  *
- * `wellKnownFraction` is required for the two well-known readings and ignored by the other two. This module
+ * `wellKnownFraction` is required for the two well-known readings and ignored by the others. This module
  * is platform-neutral (no Node globals) and deterministic: it reads only `network.tallies` (in array order)
  * and `wellKnownEntities`, never `Map`/`Set` iteration order for any decision.
  */
@@ -26,8 +40,11 @@
 import type { Network } from '../model.js'
 import { wellKnownEntities } from '../sim/well-known.js'
 
-/** Which of the four trust readings to build. See the module docstring for each one's meaning. */
-export type TrustReading = 'partners' | 'partners-of-partners' | 'well-known' | 'partners+well-known'
+/**
+ * Which trust reading to build. The first four are per-party (via {@link trustedVotersForReading}); the fifth,
+ * `nomination-backed`, is route-level and handled in `acceptance.ts` (see the module docstring).
+ */
+export type TrustReading = 'partners' | 'partners-of-partners' | 'well-known' | 'partners+well-known' | 'nomination-backed'
 
 /** The two readings that consult the well-known hub set (and therefore need a `wellKnownFraction`). */
 const WELL_KNOWN_READINGS: ReadonlySet<TrustReading> = new Set<TrustReading>(['well-known', 'partners+well-known'])
@@ -122,9 +139,35 @@ export function trustedVotersForReading(
 				return trusted
 			}
 		}
+		case 'nomination-backed': {
+			// Route-level: a party's trust depends on the route's proposer, not on `p` alone, so there is no
+			// per-party accessor to build here. `acceptance.ts` handles it directly, reading the proposer's backed
+			// pool via `proposerBackedVoters`. Reaching this is a wiring bug (the runner must branch earlier).
+			throw new Error(
+				'trustedVotersForReading: "nomination-backed" is route-level (depends on the route proposer); ' +
+					'use proposerBackedVoters(network) and evaluateRoute\'s nomination branch, not this per-party accessor',
+			)
+		}
 		default: {
 			// Exhaustiveness guard: a new TrustReading value must add its own case here.
 			throw new Error(`trustedVotersForReading: unknown reading ${String(reading)}`)
 		}
 	}
+}
+
+/**
+ * The nomination-backed voter pool accessor: `(proposer) => Set` of the entities the route's proposer bonds for
+ * — its **direct tally partners** — reusing the same {@link partnerAdjacency} the `partners` reading uses
+ * (parallel tallies dedupe to one partner, self-loops add none), so the proposer's degree matches the other
+ * readings exactly. Built once per network; `acceptance.ts`'s nomination-backed branch calls it per route.
+ *
+ * The proposer itself is **not** in its own pool (it holds no self-tally with itself, and under the "bond only
+ * voters you have a tally with" rule it names *others*). Self-trust still covers the proposer as a voter for its
+ * *own* acceptance under the existing engine, but that never helps a multi-party route — the other parties
+ * accept a voter only through the proposer's bond — so the universally-accepted pool is exactly the partners.
+ * Each call returns a fresh `Set` the caller may iterate or mutate freely.
+ */
+export function proposerBackedVoters(network: Network): (proposer: number) => Set<number> {
+	const adjacency = partnerAdjacency(network)
+	return (proposer) => new Set<number>(adjacency[proposer])
 }

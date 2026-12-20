@@ -952,3 +952,17 @@ human/CI batch run.**
 | `scratch-GatedLiabilityMixedProbe` | The mixed terminal still reachable UNDER the liability layer (inherited ProbeNoMixed re-run on this module) | fails — expected (ProbeNoMixed, 16-step) | witness found (BFS 5.45 M / 1.07 M, 16 s) |  |
 | `scratch-GatedLiabilityAllCommitProbe` | The full PAID terminal still reachable within budget under the layer (inherited ProbeNoAllCommit) | fails — expected (ProbeNoAllCommit, 15-step) | witness found (BFS 2.84 M / 601 k, 5 s) |  |
 | `scratch-GatedLiabilityWaveProbe` (added 13.991.2 review) | The charge WAVES more than one hop — liab on both {B,C} and {C,D} at once (B charges, the now-short C charges, D bears); trace: void/commit/commit, balances A 0, B 0, C 0, D 0 vs intended +1. The single-chit probes only show a charge firing; this shows it waving | fails — expected (ProbeNoTwoHopWave, 18-step) | witness found (BFS 22.18 M / 3.95 M, 76 s) |  |
+
+## tallysim voter-set-acceptance sweep — nomination-backed reading (13.991.3)
+
+Not a TLC run — the oracle-tier network-shape sweep in `packages/tallysim/experiments/voter-set-acceptance/`,
+indexed here because it supplies the availability evidence for nominator liability (parent **question 5**). A
+fifth trust reading, `nomination-backed`, was added to the acceptance engine (`src/voter-set/{trust,acceptance,
+runner}.ts`) and to all seven committed specs, then the sweep was regenerated. Under it a party accepts any voter
+the route's proposer bonds for (its own tally partners), so acceptance turns on the proposer's degree, not on
+every party's neighbourhood — no hubs, no route-length cliff. The committed artifact grew from **22,032 to 23,256
+records** (228 per cell × seed; `nomination-backed` adds 12 = 4 rules × 3 tests, no fraction ladder); the four
+earlier readings' records are byte-identical to before. Headline: `3-of-4`/split acceptance 0.74 overall and
+0.67 at six parties (where `partners-of-partners` is already 0), with the lowest top-voter share of any reading
+(0.09–0.17 vs the hub tier's 1.00). Full tables and the payee-vs-payer endpoint note are in the experiment's
+[README](../../../tallysim/experiments/voter-set-acceptance/README.md) § *Finding*.

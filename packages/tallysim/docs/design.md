@@ -820,11 +820,16 @@ exist that **every** party on the route accepts, and if so, which concrete set w
   (1/1), `3-of-4` (4/3), `5-of-7` (7/5), and `all-participants`, whose `n` is the route length `L` and `Q =
   floor(2L/3) + 1` (just over two thirds), and whose voter set is **fixed to the route parties themselves**
   (nothing to choose).
-- **Trust reading** (`voter-set/trust.ts`) — four structural readings of "whom does party `p` trust as a
-  voter?", each giving `p` its **own** set (never assumed mutual or shared, and always including `p` itself):
-  `partners` (`p` plus everyone it holds a tally with, parallel tallies deduped), `partners-of-partners` (one
-  tally further out), `well-known` (`p` plus the network's top-degree hubs, sized by a swept fraction — reusing
-  `wellKnownEntities`), and `partners+well-known` (the union).
+- **Trust reading** (`voter-set/trust.ts`) — five structural readings of "whom does party `p` trust as a
+  voter?". Four are **per-party**, each giving `p` its **own** set (never assumed mutual or shared, and always
+  including `p` itself): `partners` (`p` plus everyone it holds a tally with, parallel tallies deduped),
+  `partners-of-partners` (one tally further out), `well-known` (`p` plus the network's top-degree hubs, sized by
+  a swept fraction — reusing `wellKnownEntities`), and `partners+well-known` (the union). The fifth,
+  `nomination-backed` (the nominator-liability reading, 13.991), is **route-level**, not per-party, and lives in
+  `voter-set/acceptance.ts`: under the chain-guarantee design a party accepts any voter the route's **proposer**
+  bonds for, and the proposer may bond only its own tally partners, so the universally-accepted pool is the
+  proposer's partners and acceptance turns on the *proposer's* degree, not on every party's neighbourhood. It
+  ignores the well-known fraction and the proposer defaults to the payee (the payer mirror is a spec option).
 - **Acceptance test** (`voter-set/acceptance.ts`) — for party `p` and candidate set `V`, let `u` be how many
   voters in `V` that `p` does **not** trust (a voter that *is* `p` counts as trusted). The route is accepted iff
   **every** party satisfies a threshold `u ≤ t`: `c7` → `t = Q − 1` (the distrusted voters cannot form a quorum;
@@ -873,7 +878,12 @@ flips the fixed-size rules to near-universal acceptance with as little as 1 % of
 then **one hub sits in the chosen set of essentially every route** (maximal concentration: a hub-voter design is
 a notary design). `all-participants` is the one rule whose well-known acceptance rises gradually with the hub
 fraction and the one that stays spread across many voters, at the cost of needing much of the route online.
-Extending trust one hop (`partners-of-partners`) is the cheapest large gain without any hubs. The full tables
+Extending trust one hop (`partners-of-partners`) is the cheapest large gain without any hubs, but its reach runs
+out in the middle of a long route (it collapses to 0 % on the strict split test by six parties).
+`nomination-backed` is the one hub-free reading with **no length cliff** — acceptance tracks the proposer's tally
+degree, not the middle parties' neighbourhoods — so it keeps a split-safe panel reachable on 5–6-hop routes while
+spreading the voter load across the graph (the lowest top-voter share of any reading, the opposite of the hub
+tier's single notary). The full tables
 (one per trust reading, plus by-length / composition / concentration / fraction-needed) and the plain-language
 finding are in [`../experiments/voter-set-acceptance/README.md`](../experiments/voter-set-acceptance/README.md)
 § *Finding*; what this suggests for lift-model C7 is a reading for the developer, carried in the ticket's review

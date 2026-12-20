@@ -47,11 +47,15 @@ import {
 	evaluateRoute,
 	votingRule,
 	type AcceptanceTest,
+	type NominationBacking,
 	type VotingRule,
 	type VotingRuleLabel,
 } from './acceptance.js'
 import { summarizeVoterSetRun, type RouteOutcome, type VoterSetRunMetrics } from './metrics.js'
-import { readingUsesWellKnown, trustedVotersForReading, type TrustReading } from './trust.js'
+import { proposerBackedVoters, readingUsesWellKnown, trustedVotersForReading, type TrustReading } from './trust.js'
+
+/** Which route endpoint proposes (bonds for) the panel under the `nomination-backed` reading. Default: `payee`. */
+export type NominationProposer = 'payee' | 'payer'
 
 /**
  * One voting rule the sweep evaluates. Either a fully-specified fixed-size rule (`single-referee`, `3-of-4`,
@@ -103,6 +107,13 @@ export interface VoterSetSpec {
 	 * `wellKnownFraction: null`, never multiplied across this ladder.
 	 */
 	wellKnownFractions: number[]
+	/**
+	 * Which route endpoint proposes the panel under the `nomination-backed` reading — `payee` (the last route
+	 * party, the default and the design's canonical proposer) or `payer` (the first party, the mirror). Ignored
+	 * by every other reading. The committed sweep omits it (so it defaults to `payee`); set `payer` to reproduce
+	 * the endpoint-mirror numbers the README reports.
+	 */
+	nominationProposer?: NominationProposer
 }
 
 /**
@@ -183,10 +194,23 @@ function* runCell(
 		return set
 	}
 
+	// The nomination-backed pool accessor (proposer → its bonded partners) is route-level, so it is built lazily
+	// and once per cell — only when a nomination-backed reading is actually present in the matrix.
+	const proposerEndpoint: NominationProposer = spec.nominationProposer ?? 'payee'
+	let backedVotersAccessor: ((proposer: number) => Set<number>) | undefined
+	const backedVotersFor = (): ((proposer: number) => Set<number>) => {
+		if (backedVotersAccessor === undefined) {
+			backedVotersAccessor = proposerBackedVoters(network)
+		}
+		return backedVotersAccessor
+	}
+
 	const emit = (rule: VoterSetRuleSpec, test: AcceptanceTest, trust: TrustReading, fraction: number | null): VoterSetRunRecord => {
-		const trustedFor = accessorFor(trust, fraction)
 		const wellKnown = wellKnownFor(fraction)
-		const { outcomes, noRouteCount } = evaluateRoutes(routes, trustedFor, rule, test, wellKnown, entityCount)
+		const { outcomes, noRouteCount } =
+			trust === 'nomination-backed'
+				? evaluateRoutesNominationBacked(routes, backedVotersFor(), proposerEndpoint, rule, test, wellKnown, entityCount)
+				: evaluateRoutes(routes, accessorFor(trust, fraction), rule, test, wellKnown, entityCount)
 		return {
 			...labels,
 			params: coords,
@@ -261,6 +285,50 @@ function evaluateRoutes(
 	return { outcomes, noRouteCount }
 }
 
+/**
+ * The per-party trust accessor is unused by the `nomination-backed` branch of {@link evaluateRoute} (that
+ * reading is route-level), but the signature still requires one. This stub satisfies it and is never called.
+ */
+const NOMINATION_TRUSTED_STUB = (_p: number): Set<number> => new Set<number>()
+
+/**
+ * Evaluate every shared route for one `nomination-backed` matrix cell. Each route's proposer is its chosen
+ * endpoint (`payee` = last party, `payer` = first party); the proposer's bonded pool comes from
+ * `backedVotersFor`, and {@link evaluateRoute}'s nomination branch does the rest.
+ */
+function evaluateRoutesNominationBacked(
+	routes: readonly DrawnRoute[],
+	backedVotersFor: (proposer: number) => Set<number>,
+	proposerEndpoint: NominationProposer,
+	rule: VoterSetRuleSpec,
+	test: AcceptanceTest,
+	wellKnown: Set<number>,
+	entityCount: number,
+): { outcomes: RouteOutcome[]; noRouteCount: number } {
+	const outcomes: RouteOutcome[] = []
+	let noRouteCount = 0
+	for (const route of routes) {
+		if (route === null) {
+			noRouteCount++
+			continue
+		}
+		const proposer = proposerEndpoint === 'payer' ? route[0] : route[route.length - 1]
+		const nomination: NominationBacking = { proposer, backedPool: backedVotersFor(proposer) }
+		const decision = evaluateRoute(
+			route,
+			NOMINATION_TRUSTED_STUB,
+			resolveVotingRule(rule, route.length),
+			test,
+			wellKnown,
+			entityCount,
+			undefined,
+			nomination,
+		)
+		outcomes.push({ length: route.length, decision })
+	}
+	return { outcomes, noRouteCount }
+}
+
 /** Resolve a {@link VoterSetRuleSpec} to the engine's {@link VotingRule} for a route of `routeLength` parties. */
 function resolveVotingRule(rule: VoterSetRuleSpec, routeLength: number): VotingRule {
 	if ('n' in rule) {
@@ -280,6 +348,9 @@ function validateVoterSetSpec(spec: VoterSetSpec): void {
 	requireNonEmptyValues(spec.vary)
 	if (spec.trust.some(readingUsesWellKnown) && (!Array.isArray(spec.wellKnownFractions) || spec.wellKnownFractions.length === 0)) {
 		throw new Error('voter-set sweep: a well-known trust reading needs a non-empty `wellKnownFractions` array')
+	}
+	if (spec.nominationProposer !== undefined && spec.nominationProposer !== 'payee' && spec.nominationProposer !== 'payer') {
+		throw new Error(`voter-set sweep: nominationProposer must be "payee" or "payer", got ${String(spec.nominationProposer)}`)
 	}
 	// A materialised network is shared by reference across cells (cloneNetworkSource does not deep-clone it), so
 	// a vary path reaching into `network.*` would mutate that shared object — reject any non-workload path up
