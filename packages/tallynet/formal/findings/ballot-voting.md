@@ -1725,11 +1725,14 @@ point, next.
 Two different proofs are at play, and they are not equally strong. This is the answer to the parent plan's
 **question 2** — *does liability force the leaderless variant?* — and the answer is **no**.
 
-**Making an honest party whole needs only a provable *split*** — that two conflicting certificates exist. That
-is `SplitAttributable`, which holds **complete over budget in both variants** (13.91). It does **not** require
-naming which voter lied. So the guarantee chain works under the **proposer variant too, with its bounded
-delay** (13.96): the harmed party shows its guarantor the two certificates and is made whole, and no per-voter
-fault is needed anywhere along the chain.
+**Making an honest party whole needs only that the two conflicting certificates be *verifiable*** — not that
+any voter be convicted. Each certificate is self-proving on its face (`ConfirmsImplyQuorum`, **complete even at
+two liars**; 13.91), so once a split exists the harmed party shows its guarantor the two certificates and
+proves it settled short, without naming which voter lied. This does **not** rest on fault attribution — and
+must not, because `SplitAttributable` ("some voter is at fault") is itself *violated* over budget under the
+proposer variant's exculpation clause, where two liars launder the split (`scratch-BallotNoDoubleLaunder`,
+13.96). So the guarantee chain works under the **proposer variant too, with its bounded delay** (13.96): no
+per-voter fault is needed anywhere along the chain.
 
 **Pushing the residual onto the specific cheating voter needs per-voter attribution** — that some voter's
 signatures convict *it* of the double vote. That is `SplitAttributableToLiarRaw`, which holds in the
@@ -1748,6 +1751,13 @@ So liability forces the leaderless variant **only if** the design additionally i
 on the cheat rather than on the proposer. If the proposer bearing a laundered split's residual is acceptable —
 and it is the party that chose the panel — then the proposer variant's bounded delay is available, and
 honest-whole still holds. 13.991.2 checks both readings.
+
+Both legs are **arguments over the existing abstract value layer**: no composed model yet runs ballots,
+balances, and guarantee chits together (the standing 13.93/13.98 caveat). So *that every honest, non-nominating
+party nets to whole and the residual lands only on the proposer* is the claim 13.991.2 must establish — not a
+result already in hand. What is already run is narrower and is cited above: the one-unit `GatedOverBudget` seam
+(13.98), the self-proving certificates (`ConfirmsImplyQuorum`, 13.91), and the per-voter attribution split
+between the variants (13.96 / 13.99).
 
 ## Is this just "payee decides" under another name?
 
