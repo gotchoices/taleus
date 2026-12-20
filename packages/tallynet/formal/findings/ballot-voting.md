@@ -1823,3 +1823,84 @@ the strangers); the independence is then what buys the safety.
 - **Privacy (unchanged; cross-reference only).** `Vote0` still needs the complete promise set, so voters still
   see route membership (debate § 3). Nomination-backed trust does not change this either way, and opens no new
   work item — the existing debate note stands.
+
+## The liability chit, checked (13.991.2)
+
+The formal evidence for the section above (parent questions 2–4): `GatedLiability.tla` (new, `EXTENDS
+GatedBalance`) adds the guarantee chain and the recovery leg to the 13.98 certificate-gated value layer, and
+re-asks "who is short now?" on the exact carrier that priced the seam (`GatedOverBudget`). All runs in
+[runs.md](runs.md) § 13.991.2.
+
+**The model shape.** The guarantee chain is one monotone per-tally chit, `liab` — `Recovery.tla`'s `recov`
+construction with its direction swapped. Attaching `liab` to a committed route tally zeroes its value effect,
+which *is* the guarantee payment on that tally: the receiver (the neighbour on the proposer's side) hands the
+unit back to the giver. A settled-short honest party attaches the chit to its own committed giving tally; that
+makes it whole and moves the −1 one hop proposer-ward, so the charge waves toward the proposer — Recovery's
+wave pointed the other way — and stops at a party that is no longer short or at the proposer, which holds no
+inward guarantee (`Recovery.tla`'s `Nominator`/`BoundaryPos` anchoring — "the harm lands at the nominator's
+position" — restated as a chain terminus; the literal `AttachRecovery` machinery cannot carry it, because under
+the certificate oracle no equivocation face is ever produced). The licence is the *certificate pair*
+(`received ∧ expired`, each self-proving) plus the claimant's own settled shortfall — no per-voter fault
+anywhere along the chain, as the design note requires. The panel is one explicit voter `V` nominated by the
+payee/proposer `D`; the `{D,V}` tally is carried as a second monotone chit, `vrecov` (one unit `V`→`D`), gated
+on an `Attributable` switch that mirrors `SplitAttributableToLiarRaw` (13.99): on in the leaderless variant,
+off in the proposer variant, where the launder (13.96) convicts nobody.
+
+**Question 2 — does billing the proposer leave every honest, non-nominating party whole over budget? Yes
+(as far as searched).** `NoHonestShortLiable` — once every tally is settled and no claim is outstanding, no
+honest party other than the nominator ends below its bargain, *over budget included* — holds in both
+over-budget configs (bounded BFS to a depth-21 frontier, ~140 M generated / ~22 M distinct each, plus
+depth-80 simulation; the complete finish is deferred to CI like every Gated* over-budget green). The chain
+guarantee repairs the `GatedOverBudget` seam: the same carrier whose mixed terminal left B at −1 now ends with
+every honest non-nominator at or above its intention.
+
+**Question 3 — where does the unit come to rest? Proposer variant: on the proposer. Leaderless variant: on
+the cheating voter.** `NominatorBearsResidual`: at the fully-charged terminal with no recovery leg run, the
+nominator ends *exactly one unit* below its bargain (witness `scratch-GatedLiabilityResidualProbe`, 17 steps:
+tallies void/void/commit, `liab` on {C,D}; balances A 0, B 0, C 0, D 0 against D's intended +1 — the direct
+analogue of `RecoveryReferee`'s `NominatorBears`). `CheatRecovered`: in the leaderless config the nominator
+passes the unit on — after `vrecov` the nominator is whole and `V` ends at −1 (witness
+`scratch-GatedLiabilityRecoveredProbe`, 18 steps). Within budget the bond is **dormant**: `LiabilityDormant`
+holds in the within-budget config — no chit ever fires, because the licence needs both certificates and
+`AgreementGated` forbids exactly that — so the bond adds no per-lift cost, as the design note claims.
+
+**Question 4 — the cap. One lift-unit at L = 4, checked; ⌈(L−2)/2⌉ units on longer routes, extrapolated — not
+one.** `LiabilityWithinCap` (a state invariant, not just a terminal claim) holds in every config: the
+nominator is never more than one unit below its bargain at L = 4. The non-contiguous split
+(commit/void/commit) *is* reachable at L = 4 and does not break the cap: it has two commit-void boundaries but
+still only one short party (C), while B keeps a one-unit *windfall* — the payer's unit, which no guarantee
+claws back because nobody is short by it. The general bound does **not** stay at one: a relay is short exactly
+when its payer-side tally voided while its payee-side one committed, two consecutive relays cannot both
+satisfy that (they share the middle tally), so simultaneous shorts form an independent set among the L−2
+relays — worst case ⌈(L−2)/2⌉ units, reachable from L = 5 up (void/commit/void/commit leaves two relays short
+at once; windfall parties sitting between a short relay and the proposer absorb part of the charge, so the
+proposer's *net* exposure can be less, but the reserve must cover the worst case). **This k-unit bound is an
+argument, not a run** — the 4-party carrier cannot exhibit it — so: a proposer must reserve ⌈(L−2)/2⌉
+lift-amounts for a route of L parties, established by model check only at L = 4 (k = 1) and by the
+independent-set argument beyond.
+
+**The dishonest proposer cannot profit.** `NominatorNeverAhead` — `BalGL(D) ≤ Intended(D)` in *every reachable
+state*, both variants — holds. A proposer colluding with its own panel is exactly the `OverBudget` oracle
+nondeterminism (the two liars are its puppets, and `GLNext` gives D no further action), so the pin says:
+engineering a split never nets the proposer more than honest completion, and once the chain charges it,
+exactly one unit less. The Sybil note in the design section stands: a puppet panel costs real reserved credit
+and returns nothing.
+
+**Found while modelling, parked as tripwires:**
+
+- **The recovery leg needs capacity on the voter tally.** `vrecov` assumes the `{D,V}` tally has room for the
+  charge; an exhausted nominator↔voter tally leaves the residual stuck at the nominator *even in the
+  leaderless variant*. Folded into the cap: the nominator must reserve on **both** its route tally and its
+  voter tally before nominating (NOTE at the `vrecov` declaration in `GatedLiability.tla`).
+- **The windfall is real and uncompensated.** In every non-contiguous terminal some relay ends *above* its
+  bargain with the payer's unit while the proposer pays the short relay's unit; the guarantee chain makes the
+  short whole but moves no value off the windfall party. Fine now (no honest party is short; the proposer
+  chose the panel); if a future design wants the windfall clawed back toward the proposer, that is a new chit
+  direction, not this one.
+
+**Standing limits.** Same carrier and same abstractions as 13.98: the certificate pair is read god's-eye (the
+`GatedBalance` NOTE); `V` is a value-layer counterparty only — its voting stays abstracted inside the oracle,
+so "the panel" has no explicit members beyond the one recovery counterparty; proposer = payee (the exemptions
+are by the nominator's *name*, so a proposer ≠ payee config stays meaningful, but none is run); the
+middle-proposer case stays unmodelled, per the design note. The three headline configs are bounded + simulation
+with the complete finish deferred to CI (runs.md); the six witnesses are complete BFS to the hit.

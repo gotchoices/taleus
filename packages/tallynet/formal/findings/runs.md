@@ -926,3 +926,28 @@ verdict or state count changed). All runs TLC 2026-12-19, 4 workers, `-deadlock`
 | `BallotDarkLiar` (13.99 set) | The raised bound MaxBallot = 2 (2 active honest + 1 dark + 1 liar): + HonestNeverRawLockBreak | holds | complete (40,563 / 11,753 / depth 22, 6 s — counts byte-identical to the record) |  |
 | `scratch-BallotNoDoubleRawFault` | At a no-double split, some liar's raw lock-break pair really is present (the mirror of scratch-BallotNoDoubleLaunder) | fails — expected (ProbeNoLiarRawAtSplit, 9-step: yes cert ballot 0 {B,C,D}, no cert ballot 1 {A,C,D}; liars C, D each hold confirm(0,yes) + vote(1,no,−1)) | witness found (BFS 1,545 / 568, 1 s) |  |
 | `BallotLiar` + `HonestNeverRawLockBreak` (MaxBallot = 2, 3 active honest) | **Deferred (not agent-runnable, ~23 min):** the flip-flop bound at three active honest — add `HonestNeverRawLockBreak` to `BallotLiar.cfg` INVARIANTS, then `./bin/tlc BallotLiar.tla` | deferred — argued bound-independent (structural) + carried by `BallotDarkLiar` (complete MaxBallot = 2, 2 honest) and `BallotLiarOne` (complete 3 honest, MaxBallot = 1) | human/CI batch run; expected no violation at the recorded 35.6 M gen / 6.28 M distinct / depth 32 |  |
+
+## [ballot-voting](ballot-voting.md) — nominator liability, the liability chit (13.991.2)
+
+`GatedLiability.tla` (new, `EXTENDS GatedBalance`): the guarantee chain as a monotone per-tally liability chit
+(`liab` — Recovery's `recov` construction, direction swapped: a settled-short honest giver zeroes its own
+committed giving tally, waving the −1 proposer-ward) plus the leaderless recovery leg (`vrecov`, one unit
+V → D on the nominator↔voter tally, gated on `Attributable` ≈ `SplitAttributableToLiarRaw`).  The voter V is a
+value-layer counterparty only (not in `Voters` — the oracle already abstracts the panel's voting).  Every row
+runs `-config <cfg> GatedLiability.tla`.  All runs TLC 2026-12-19, 4 workers (`./bin/tlc` default), `-deadlock`,
+local-disk `-metadir`.  The three headline configs and the pinned regression are bounded BFS + simulation —
+the same deferral as `GatedWithinBudget` / `scratch-GatedOverBudgetGates` — **complete finishes deferred to a
+human/CI batch run.**
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `GatedLiabilityWithinBudget` | Budget kept, bond DORMANT: LiabilityDormant + the full GatedWithinBudget set (gates, AgreementGated, UniformSettlement, NoHonestShortGated, NoForfeit, GeometryInvGB) + NoHonestShortLiable, LiabilityWithinCap, NominatorNeverAhead, LiabJustified, VRecovJustified; PROPERTIES MonotoneGL, MonotoneGB, RecoveryStable | holds as far as searched | bounded (BFS 139.2 M gen / 22.0 M distinct, depth-21 frontier, 7.5 min) + sim (-depth 80, 48.3 M states, 5.5 min, 0 violations); **complete finish deferred to CI** |  |
+| `GatedLiabilityProposer` | **THE HEADLINE (question 2):** over budget, split laundered (Attributable off) — NoHonestShortLiable (the chain repairs the GatedOverBudget seam), NominatorBearsResidual (exactly one unit), LiabilityWithinCap, NominatorNeverAhead, both gates, LiabJustified, VRecovJustified | holds as far as searched | bounded (BFS 141.8 M gen / 22.1 M distinct, depth-21 frontier, 7.5 min) + sim (-depth 80, 24.4 M states, 5.5 min, 0 violations); **complete finish deferred to CI** |  |
+| `GatedLiabilityLeaderless` | Over budget + Attributable (SplitAttributableToLiarRaw's variant): CheatRecovered (nominator whole, V at −1) + the whole proposer set | holds as far as searched | bounded (BFS 119.4 M gen / 18.8 M distinct, depth-21 frontier, 7.5 min) + sim (-depth 80, 30.3 M states, 5.5 min, 0 violations); **complete finish deferred to CI** |  |
+| `scratch-GatedLiabilityPinned` | Add-a-variable regression: LiabilityOn off over budget — LiabilityDormant, GeometryInvGB, TypeInvariantGL HOLD; MonotoneGL, MonotoneGB, RecoveryStable — every wrapped action pins liab AND vrecov | holds as far as searched | bounded (BFS 215.2 M gen / 32.1 M distinct, depth-22 frontier, 7.5 min) + sim (-depth 80, 91.3 M states, 5.5 min, 0 violations); **complete finish deferred to CI** |  |
+| `scratch-GatedLiabilityChargedProbe` | The liability chit really fires over budget | fails — expected (ProbeNoLiabilityCharged, 17-step) | witness found (BFS 11.06 M / 2.06 M, 25 s) |  |
+| `scratch-GatedLiabilityResidualProbe` | The fully-CHARGED terminal really reached — NominatorBearsResidual's exact antecedent (trace: void/void/commit, liab on {C,D}; balances A 0, B 0, C 0, D 0 against intended +1 — the nominator one unit short) | fails — expected (ProbeNoChargedTerminal, 17-step) | witness found (BFS 10.83 M / 2.03 M, 17 s) |  |
+| `scratch-GatedLiabilityRecoveryProbe` | The nominator → voter recovery leg really fires (Attributable on) | fails — expected (ProbeNoVoterRecovery, 18-step) | witness found (BFS 22.19 M / 3.95 M, 36 s) |  |
+| `scratch-GatedLiabilityRecoveredProbe` | The RECOVERED terminal really reached — CheatRecovered's exact antecedent (nominator whole, V at −1) | fails — expected (ProbeNoRecoveredTerminal, 18-step) | witness found (BFS 22.45 M / 4.00 M, 34 s) |  |
+| `scratch-GatedLiabilityMixedProbe` | The mixed terminal still reachable UNDER the liability layer (inherited ProbeNoMixed re-run on this module) | fails — expected (ProbeNoMixed, 16-step) | witness found (BFS 5.45 M / 1.07 M, 16 s) |  |
+| `scratch-GatedLiabilityAllCommitProbe` | The full PAID terminal still reachable within budget under the layer (inherited ProbeNoAllCommit) | fails — expected (ProbeNoAllCommit, 15-step) | witness found (BFS 2.84 M / 601 k, 5 s) |  |
