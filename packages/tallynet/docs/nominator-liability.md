@@ -545,8 +545,9 @@ others it depends on the whole route, not on one party:
 - Proposer endpoint: `"nominationProposer": "payee"` by default, `"payer"` for the mirror.
 
 **Sweep.** 7 specs (uniform and scale-free at 100, 1,000 and 10,000 nodes, plus the profiled population), seeds
-1–3, 100 payments per cell, depth bound 8. The nomination-backed reading adds 1,224 records, for 23,256 in
-total. The earlier readings' records are byte-identical to before.
+1–3, 100 payments per cell, depth bound 8. The nomination-backed reading adds 1,224 records, bringing the committed
+artifact to 23,256 (the stall counterfactual of § 13.992.3 later added 1,224 more, for 24,480). The earlier
+readings' records are byte-identical to before.
 
 Routed-weighted mean share of routes with an acceptable panel:
 
