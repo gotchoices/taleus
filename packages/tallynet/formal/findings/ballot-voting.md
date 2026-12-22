@@ -1904,3 +1904,263 @@ so "the panel" has no explicit members beyond the one recovery counterparty; pro
 are by the nominator's *name*, so a proposer ≠ payee config stays meaningful, but none is run); the
 middle-proposer case stays unmodelled, per the design note. The three headline configs are bounded + simulation
 with the complete finish deferred to CI (runs.md); the six witnesses are complete BFS to the hit.
+
+# Nominator liability: bonding against stalls (13.992): paying for a panel that goes silent
+
+**Prose only — no model and no runs in this section.** § 13.991 made the proposer pay when its panel *lies*
+and the route *splits*. This section makes the proposer pay when its panel *goes silent* and the route
+*stalls* — a different harm that the split bond does nothing about. It is written so a reader who has not
+followed 13.91–13.991 can follow it. The formal model (13.992.2) and the stall-column re-read of the
+acceptance sweep (13.992.3) are its evidence and append their results beneath it; the user-facing explainer
+update is 13.992.4. It is the canonical written answer, for the *stall* bond, to the same four questions
+§ 13.991 answered for the *split* bond: its **shape**, its **licence** (what proves a claim), its **cap**, and
+which **ballot variant** it forces.
+
+**Terms used below** (building on § 13.991's terms, restated where they matter). A **lift** is a chained
+payment along a line of parties; the **payer** and **payee** are its two ends, the **relays** are the parties
+between them, and the route is written ⟨A, B, C, D⟩ with **L** the number of parties on it. A **voter** is a
+party the lift asks to decide the outcome; the whole set is the **panel**; the **proposer** (by default the
+payee) is the party that names the panel and bonds for it. The panel decides by emitting a self-proving
+**certificate** — *received* (the payee committed in time, so tallies may commit) or *expired* (the deadline
+passed with no commit, so tallies may release). A **split** is the over-budget failure where two lying voters
+of four make *both* certificates exist, so the route settles inconsistently and one honest party ends short
+(the seam the split bond repairs; `GatedOverBudget`, 13.98). New here:
+
+- **Stall** — the panel emits *neither* certificate (neither *received* nor *expired*). Nothing settles, so no
+  value moves, but every route party goes on holding the credit it reserved for the lift until the stall ends.
+- **Holding window** — the span, from the moment the panel first falls silent to the moment a party stops
+  reserving credit for the stuck chit, over which that party is kept out of its own credit.
+- **Stall rate** — the price per unit of (logical) time at which held credit is compensated. It is a term of
+  the lift (R17), not a protocol constant; its unit of value is itself a parameter this design does not fix.
+- **Stall compensation** — what a party is owed for a holding window: its stall rate times the window's length.
+- **Unreserve** (lift-model H1) — a party stops holding capacity for the stuck chit, accepting that a late
+  commit may push its balance past its own `Bound` for a while. Unreserving ends that party's holding window.
+- **Give-up attestation** — the signed ballot facts a voter already produces when its deadline passes and it
+  moves to the next ballot: "by my ballot `b` I had seen no deciding certificate." These are the positive
+  signatures a stall claim is built from.
+- **Rebuttable claim** — a claim that stands unless a specific counter-fact is produced. The stall claim is
+  rebuttable (by a certificate); it is **not** a settlement of the lift and never decides the lift itself.
+
+## Why a second bond — what a stall costs that a split does not
+
+A split and a stall are the two ways a panel can hurt the route, and they hurt it in opposite coin.
+
+A **split** moves value wrongly: both certificates exist, the route settles inconsistently, and one honest
+relay is left exactly one unit short — a **one-off** loss of a fixed size, charged back to the proposer by the
+split bond. A **stall** moves no value at all. With neither certificate, no tally settles (design (c): a tally
+commits only on *received*, releases only on *expired*), so — in lift-model C6's words — a stalled panel
+"cannot take value." What it *can* do, also C6, is "hold everyone's credit indefinitely": every party on the
+route has reserved capacity for this lift and must keep reserving it for as long as the panel stays silent.
+That is a cost too — the party cannot use that credit elsewhere — but it is a **rate over time**, not a unit,
+and it grows the longer the silence lasts (C6, and the H1 "credit held while pending" note). The split bond
+is sized and shaped for a one-off unit and does nothing for a cost that accrues. Closing that gap is this
+section.
+
+## Q1 — Shape: the harm is a rate, so the bond is a rate
+
+**The bond accrues per unit of time, and is owed to every route party except the proposer.** Where the split
+bond pays one fixed unit to the one short party, the stall bond pays each still-holding party its **stall
+compensation** — its **stall rate** times its **holding window**. On a route of L parties that is `L − 1`
+parties owed (everyone but the proposer, which bears the cost rather than collecting it).
+
+**The rate is a term of the lift, not a protocol constant.** Each party agrees the stall rate when it promises
+the lift, carried in the lift's terms the same way credit limits and the other trading variables are (R17;
+R18: each participant judges the terms before promising). Stating it as a per-lift term — rather than deriving
+it or fixing it in the protocol — is what makes the proposer's exposure *knowable before it nominates*, which
+is what Q3's reserve rule needs. How a party prices its own held credit, and in what unit of value, is left to
+the party and the terms; this design fixes only that a rate exists and is agreed up front.
+
+**It rides the route tallies back-to-back, inward toward the proposer — the same chain shape as the split
+bond, so trust stays in each party's own tallies (A4).** Each party claims its stall compensation from its
+**inward** neighbour, the one toward the proposer; that neighbour claims its *own* compensation plus the
+pass-through of everyone further out, from *its* inward neighbour; and so on until the wave reaches the
+proposer, which holds no inward guarantee and so pays the whole sum. As in § 13.991, every party's only
+counterparty is one of its two route-tally neighbours — a partner it already trusts — so no party ever has to
+trust the voters or any stranger (A4 unchanged, C4 respected).
+
+**The wave is additive, not cancelling — a relay keeps its own compensation.** This is the one place the stall
+bond's accounting differs from the split bond's, and it is worth stating exactly because the direction is easy
+to get backwards (the § 13.991 sign-error check). On a split, only *one* relay is genuinely short; a relay
+between it and the proposer collects on its inward guarantee and pays out the identical amount on its outward
+guarantee, netting to its bargain of **zero** — it is a conduit. On a stall, *every* party is genuinely harmed
+(all of them hold credit), so a relay is not a mere conduit: its inward charge equals what it must pay outward
+(the pass-through of the parties further from the proposer) **plus** its own compensation, so after it pays
+outward it **keeps exactly its own**. The sum therefore *grows* as it waves inward — additive — and terminates
+in full at the proposer. "Every honest, non-proposer party ends compensated for exactly its own holding, and
+the proposer bears the total" is the stall analogue of § 13.991's "intermediary nets zero," and the property
+the formal model (13.992.2) is asked to check.
+
+**What bounds the rate is H1 unreserve, not a second payment.** A rate with no end is an unbounded cost, which
+no reserve can cover. The bound is lift-model **H1**: after a deadline, a still-holding party may **unreserve**
+— stop holding capacity for the stuck chit, accepting that a late commit may push its balance past its own
+`Bound` for a while, a risk it chooses for itself like any trading-variable change. Unreserving closes that
+party's **holding window**, so the bond pays the rate only from stall-onset to the unreserve deadline, not
+forever. **H1 is provisional and unmodelled** (lift-model § "Healing a broken lift" is marked *Provisional*;
+the `GatedBalance` H1 note records that reserved capacity is not modelled anywhere in these findings). This
+section therefore names H1 as the mechanism that makes the exposure finite but treats it as an **assumption**:
+it does **not** design or implement unreserve or secession, which stay out of scope.
+
+## Q2 — Licence: a give-up attestation, rebuttable by any certificate
+
+A split proves itself: the two conflicting certificates are self-proving, so the split bond's claim needs no
+trusted witness. A stall has no such proof, because **a stall is the *absence* of a certificate**, and nothing
+in this system settles on an absence — C9 ("no party can safely conclude a lift is void from silence or from
+its deadline passing"), and the rule-set principle that facts only accumulate and *absence is agreed, never
+tested* (lift-rules § "Facts form a set"). So the stall bond is built to avoid ever testing an absence.
+
+**The stall bond is not a settlement of the lift.** The lift still settles only by certificate (design (c),
+unchanged); the stall claim is a **separate, rebuttable side-claim** on one bilateral tally, and it never
+decides the lift. This keeps the two mechanisms cleanly apart: the certificate decides the lift, the claim
+compensates for delay.
+
+**The claim is a signed give-up attestation.** A claimant does not assert "no certificate exists" (an untestable
+absence). It presents its own **give-up attestation** — the positive ballot facts it already signs when a
+deadline passes and it advances: "by my ballot `b` I had seen no deciding certificate" (the ordinary give-up /
+advance facts the ballot machinery emits, 13.91/13.92). Every test stays a **presence** test over signed facts,
+never a raw absence, exactly as C9 and the rule-set language require.
+
+**The inward guarantor rebuts by producing a certificate at a ballot ≤ `b`.** The claim is **rebuttable**: the
+party being claimed against can defeat it by showing *either* certificate dated at a ballot no later than `b`.
+If it can, the lift was *decided*, not stalled, through ballot `b` — the claim is void, and that same
+certificate settles the lift normally. "Later" here is the ballot's **logical clock, not wall-clock time**: a
+certificate at ballot **≤ `b`** rebuts a claim scoped to ballot `b`; a certificate at ballot **> `b`** does
+**not**, because the stall up to `b` genuinely happened and the compensation for that elapsed window stands.
+
+**A late certificate settles the lift but does not refund the delay.** Whenever a certificate eventually
+appears, the lift chit settles by it (C8: a lift's outcome is fixed the moment it exists in signatures; C9:
+only evidence settles). That happens **orthogonally** to any compensation already paid: a delay that actually
+occurred is not un-occurred by a late commit, so there is **no refund** of stall compensation and therefore no
+refund or reversal machinery to design. Compensation pays for time out of credit; the certificate decides the
+money; the two do not interact.
+
+**Safety against a withholding guarantor.** A guarantor that *holds* a ≤ `b` certificate to avoid paying gains
+nothing: withholding it only forfeits the free rebuttal and leaves the guarantor owing the stall compensation.
+Producing the certificate is always at least as good for it, so withholding is never profitable.
+
+**Safety against a hiding claimant, and the one residual limit.** A claimant that files a give-up attestation
+while itself holding a ≤ `b` certificate — and later relies on that certificate — has produced two facts that
+contradict each other: provable fraud, which reverses the payment. The only case left is a claimant that hides
+a certificate the guarantor *genuinely never received*. That is not new to the stall bond: it is the same
+**per-party delivery (god's-eye) limit** design (c) already carries — the `GatedBalance` module header records
+that a configuration where certificate *delivery schedules differ per party* (a withheld or stale certificate)
+is out of scope and would need the facts moved into the signature layer. Here, as there, the harm lands inside
+one bilateral tally the guarantor itself chose (A4/C4), and is recorded as a documented limit, not solved.
+
+## Q3 — Cap and reserve: a bounded pot, never drawn together with the split pot
+
+**The proposer's worst-case stall exposure is `rate × deadline × (L − 1)`.** The rate comes from the lift
+terms (Q1), the deadline is the H1 unreserve deadline (Q1), and `L − 1` is the number of parties owed. With no
+deadline the product is unbounded and no reserve could cover it — which is precisely why H1 is load-bearing
+here: it is the term that makes the cap finite.
+
+**A split and a stall are disjoint outcomes of the same lift, so the proposer never pays both for one lift.**
+A split is *received ∧ expired* (both certificates); a stall is *¬received ∧ ¬expired* (neither). The two
+certificate-oracle states are mutually exclusive, so a single lift is at most one of them. The proposer
+therefore holds **two separate reserve pots in different denominations** — the split reserve of
+⌈(L − 2)/2⌉ *lift-units* (§ 13.991.2) and the stall reserve of `rate × deadline × (L − 1)` *rate-units* — but
+it **draws at most one per lift.** State it as "one reserve or two": both pots are held before nominating,
+but only one can ever be spent on any given lift.
+
+**No voter-tally draw for a stall.** The split bond's optional recovery leg needs room on the proposer↔voter
+tally to push a convicted voter's unit back to it (§ 13.991.2). A stall is unattributable (Q4) — there is no
+convictable voter — so there is **no recovery leg** for a stall, and the proposer's voter tally is not drawn
+on for stalls at all.
+
+## Q4 — Variant: the stall bond forces the proposer variant (the split bond's trade reverses)
+
+§ 13.991 found that the *split* bond does **not** force a choice between the leaderless and proposer ballot
+variants: honest parties are made whole in both, and the variant matters only for whether a convicted voter
+can be made to bear the residual. The *stall* bond reverses that trade. **With a stall bond, the proposer
+variant is the only viable one** — and the reason is written directly into the 13.92 liveness runs.
+
+**Leaderless is non-viable with a stall bond.** In the leaderless variant a *single* lying voter can hold the
+lift open **without any bound and without leaving provable fault** (`LiveBallotLiarLeaderless`: the one-liar
+stall where `LiarNoFault` held, and the unbounded version argued from a sustainable period-2 reveal schedule).
+A single liar is *within* what safety tolerates (the budget is one liar), yet here it produces an unbounded
+stall. A stall bond would then fire on **ordinary, in-budget one-liar behaviour**, and — because the delay is
+unattributable (C9) — its cost could **never** be charged to a voter. A bond that routinely fires on tolerated
+behaviour and can convict no one is not a workable bond.
+
+**The proposer variant bounds a single liar to a few wasted ballots, not a stall.** In the proposer variant
+one liar can at worst **waste** a bounded number of ballots — one wasted ballot per well-timed reveal — after
+which the next ballot led by an honest proposer decides (`LiveBallotLiarProposer`, refuted-and-amended: the
+first honest-proposer ballot can be wasted, but the next one decides). A *true* stall under the proposer
+variant needs **two silent voters of four** (`LiveBallotDarkQuorum`: two dark voters stall everyone, C6) —
+which is **over the stall budget** (`n − Q = 1` for `3-of-4`). So within budget the stall bond is **dormant**,
+and it fires only when the panel is over budget, exactly as a bond should.
+
+**The stall cost is a pure proposer residual, and that is the incentive.** A stall is silence, and silence is
+unattributable (C9) — a dark-voter stall convicts no one, and even a leaderless single-liar stall leaves no
+fault to prove. So, just like a laundered split's residual in § 13.991, the stall cost reaches the proposer
+and **stops there**: it can be passed to no voter. That is acceptable, and intended, as the incentive. A panel
+that stalls is one whose picker chose two or more voters that then went silent; the proposer bears the delay
+it imposed on everyone by that choice, and will nominate only voters it would stand behind. This is the same
+discipline as the split residual (§ 13.991) and consistent with the proposer-by-default choice the design
+already carries (§ 13.94).
+
+## Edge cases and interactions
+
+- **Split and stall are disjoint per lift.** The two reserves are held together but never drawn together: a
+  lift is *received ∧ expired* (split) or *¬received ∧ ¬expired* (stall), never both. Nothing in this design
+  lets the proposer be charged for both a split and a stall on one lift.
+
+- **The wave is additive, not cancelling — get the direction right.** A relay claims on its **inward**
+  guarantee (from the neighbour toward the proposer) and pays on its **outward** one (to the neighbour away
+  from the proposer). On a stall its inward charge is its outward pass-through **plus** its own compensation,
+  so after paying outward it keeps its own. A relay with *both* neighbours stalled and claiming still keeps
+  only its own compensation and passes the rest inward; it does not net to zero as in the split case. This is
+  the § 13.991 sign-error check, re-run for an additive wave.
+
+- **A late certificate after compensation is paid changes nothing about the compensation.** A certificate at
+  ballot ≤ `b` rebuts the claim before it pays; a certificate at ballot > `b` arrives too late to rebut and
+  does not claw back compensation for a delay that already occurred. The lift chit settles by that late
+  certificate orthogonally (C8/C9) — there is no refund wave.
+
+- **Withholding guarantor, hiding claimant, and the one god's-eye limit.** Withholding a ≤ `b` certificate
+  only forfeits the free rebuttal and costs the guarantor the payment. A claimant that hides a certificate it
+  later relies on commits provable, reversible fraud. The residual case — a claimant hides a certificate the
+  guarantor truly never received — is the pre-existing per-party-delivery limit of design (c) (the
+  `GatedBalance` delivery note), landing inside a tally the guarantor chose; it is documented, not solved
+  here.
+
+- **Within budget the bond is dormant.** Under the proposer variant, one or fewer silent or lying voters of
+  four never produces a stall (only a few wasted ballots at most), so no holding window accrues and no
+  compensation is ever owed. The stall bond, like the split bond, is a standing *promise* that adds nothing to
+  the cost of an ordinary lift — it is not a per-lift fee.
+
+- **Proposer-not-an-endpoint stays unmodelled.** As with the split bond (§ 13.991), the guarantee chain is
+  argued only for a proposer at a route *endpoint*. A middle proposer would make the chain into two arms, one
+  toward each end, and both the additive-wave accounting and the cap would need restating for a party holding
+  two inward guarantees. This note covers only the endpoint-proposer case.
+
+- **H1 is an assumption, not something this design builds.** The cap rests entirely on the unreserve deadline
+  existing and being honoured. Unreserve and secession as protocol mechanisms are out of scope (lift-model
+  § "Healing a broken lift" is provisional); if H1 does not hold, the stall exposure is unbounded and the
+  reserve rule has nothing finite to reserve against.
+
+- **The rate's denomination is a parameter.** This section does not fix how a party prices a unit of held
+  credit, nor in what unit of value the rate is quoted. It fixes only that the rate is a term of the lift,
+  agreed before promising, from which the proposer's worst-case exposure is computable.
+
+## Open questions handed to the evidence tickets
+
+- **Value and cap (→ 13.992.2, formal).** Does charging the proposer leave every honest, non-proposer party
+  compensated for exactly its own holding window, with the additive wave terminating in full at the proposer?
+  And is the worst-case exposure exactly `rate × deadline × (L − 1)`, or can a route shape multiply it? These
+  are the stall analogues of § 13.991.2's value and cap questions, to be checked on a carrier that models the
+  stall oracle state (neither certificate) and the per-party holding window.
+
+- **Availability (→ 13.992.3, simulator).** The acceptance sweep's `stall` column (nomination-backed trust)
+  already counts bonded voters as trusted against stalls — that is, it *assumes* this bond. 13.992.3 re-reads
+  that column now that the bond is designed, confirming the assumption it was computed under is the one written
+  here, and reporting the `stall`-test acceptance it yields.
+
+- **User-facing synthesis and owner wording (→ 13.992.4).** The plain-language explainer
+  (`docs/nominator-liability.md`) currently lists "A stalled payment is not covered" as a known gap and marks
+  "Stall is not bonded" under *What is not yet established*. 13.992.4 synthesises this section into that
+  explainer and proposes any owner-facing wording; this note adds only the forward pointer.
+
+Forward pointer: the formal results for the stall bond (13.992.2) and the stall-column re-read (13.992.3)
+append their evidence beneath this section, as § 13.991.2 and § 13.991.3 did for the split bond; and the
+"Stall is not bonded" / "A stalled payment is not covered" items in `docs/nominator-liability.md` are resolved
+by the explainer update (13.992.4).
