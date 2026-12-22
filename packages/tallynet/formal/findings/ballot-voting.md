@@ -2096,7 +2096,8 @@ and **stops there**: it can be passed to no voter. That is acceptable, and inten
 that stalls is one whose picker chose two or more voters that then went silent; the proposer bears the delay
 it imposed on everyone by that choice, and will nominate only voters it would stand behind. This is the same
 discipline as the split residual (§ 13.991) and consistent with the proposer-by-default choice the design
-already carries (§ 13.94).
+already carries (§ 13.991, where the proposer is the payee by default; the ballot-voting candidate it rests
+on is § 13.94).
 
 ## Edge cases and interactions
 
