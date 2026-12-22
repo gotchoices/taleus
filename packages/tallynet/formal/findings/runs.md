@@ -966,3 +966,31 @@ earlier readings' records are byte-identical to before. Headline: `3-of-4`/split
 0.67 at six parties (where `partners-of-partners` is already 0), with the lowest top-voter share of any reading
 (0.09–0.17 vs the hub tier's 1.00). Full tables and the payee-vs-payer endpoint note are in the experiment's
 [README](../../../tallysim/experiments/voter-set-acceptance/README.md) § *Finding*.
+
+## [ballot-voting](ballot-voting.md) — nominator stall bond (13.992.2)
+
+`GatedStall.tla` (new, `EXTENDS GatedLiability`): the stall bond of § 13.992 — a bounded logical clock (every
+config sets `TimeLimit <- Dl` = 2 ticks, re-enabling the inherited `Tick` that `TimeLimitValue = 0` kept dead
+since 13.98), the dark-quorum stall oracle (`PanelDark`: two dark voters of four, no quorum on either side,
+NEITHER certificate can ever assemble — `LiveBallotDarkQuorum` imported as a switch, the `OverBudget`
+precedent), the additive stall-compensation chit `sliab` (a monotone accrued *amount* per route tally, inward
+party → outward party; each under-compensated honest non-proposer raises its own inward tally toward
+`rate × Dl`) and the monotone per-party H1 unreserve flag `unreserved`.  Every row runs
+`-config <cfg> GatedStall.tla`.  All runs TLC 2026-12-21, 4 workers (`./bin/tlc` default), `-deadlock`,
+local-disk `-metadir`.  The two holding configs and the pinned regression are bounded BFS + simulation — the
+same deferral as every large `Gated*` run — **complete finishes deferred to a human/CI batch run.**  Half B of
+13.992.2 (which variant can stall, within/over budget) adds **no new runs**: it is the argued join over the
+existing 13.92 rows (`LiveBallotDarkQuorum`, `LiveBallotLiarLeaderless`, `LiveBallotLiarProposer`) in
+[ballot-voting.md](ballot-voting.md) § 13.992.2.
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `GatedStallDormant` | Within budget, oracle live, CLOCK LIVE: StallDormant (no charge, no unreserve — the bond is a standing promise, not a per-lift fee) + the full inherited GatedLiabilityWithinBudget set under the re-enabled clock + StallWithinCap, StallProposerNeverAhead, SliabJustified, UnreservedJustified, StallSplitDisjoint; PROPERTIES MonotoneStall, MonotoneGL, MonotoneGB, RecoveryStable | holds as far as searched | bounded (BFS 127.5 M gen / 20.5 M distinct, depth-20 frontier, 9 min) + sim (-depth 80, 28.1 M states, 5.5 min, 0 violations); **complete finish deferred to CI** |  |
+| `GatedStallProposer` | **THE HEADLINE (Q1–Q3):** PanelDark (the dark-quorum stall — neither certificate, nothing settles) — ProposerBearsStall (D out exactly rate × Dl × (L−1) at the claims-run terminal), NoPartyUncompensatedStall (everyone else made whole for its own window), StallWithinCap, StallProposerNeverAhead, SliabJustified, UnreservedJustified, StallSplitDisjoint, LiabilityDormant (the SPLIT bond stays dormant in a stall), both gates, AgreementGated | holds as far as searched | bounded (BFS 206.9 M gen / 31.5 M distinct, depth-19 frontier, 9 min) + sim (-depth 80, 26.6 M states, 5.5 min, 0 violations); **complete finish deferred to CI** |  |
+| `scratch-GatedStallPinned` | Add-a-variable regression: StallOn off over the LEADERLESS over-budget base (OverBudget + Attributable on, clock live) — StallDormant, GeometryInvGB, TypeInvariantGS HOLD; MonotoneStall, MonotoneGL, MonotoneGB, RecoveryStable — every wrapped action (LiabCharge and VoterRecover included) pins unreserved AND sliab | holds as far as searched | bounded (BFS 241.5 M gen / 36.3 M distinct, depth-21 frontier, 9.5 min) + sim (-depth 80, 56.0 M states, 5.5 min, 0 violations); **complete finish deferred to CI** |  |
+| `scratch-GatedStallFiresProbe` | The stall chit really fires — the neither-certificate stall terminal is genuinely reachable | fails — expected (ProbeNoStallCharge, 4-step: Tick, Tick, StallCharge(A)) | witness found (BFS 755 / 362, <1 s) |  |
+| `scratch-GatedStallWaveProbe` | The charge WAVES more than one hop and ACCUMULATES — sliab on adjacent tallies {B,C} = 1 < {C,D} = 2, the inner strictly larger (the additive wave, § 13.992's central claim; the split bond's cancelling wave could never show it) | fails — expected (ProbeNoStallWave, 6-step) | witness found (BFS 9,533 / 3,459, <1 s) |  |
+| `scratch-GatedStallUnreserveProbe` | A party really unreserves at the deadline (the H1 flag is reachable, not decoration) | fails — expected (ProbeNoUnreserve, 4-step) | witness found (BFS 843 / 390, <1 s) |  |
+| `scratch-GatedStallResidualProbe` | The fully-charged stall terminal really reached — ProposerBearsStall's exact antecedent (trace: sliab = (2, 4, 6) = (Dl, 2Dl, 3Dl), every tally still PENDING — a stall settles nothing; StallBal A +2, B +2, C +2, D −6 = −(rate × Dl × 3)) | fails — expected (ProbeNoStallSettledTerminal, 15-step) | witness found (BFS 34.88 M / 5.80 M, 37 s) |  |
+| `scratch-GatedStallEarlyCertProbe` | A certificate really can form BEFORE the deadline under the live clock (StallDormant's non-vacuity branch in the dormant config) | fails — expected (ProbeNoEarlyCertificate, 2-step: CertExpired at now 0 — the degenerate timing) | witness found (BFS 24 / 21, <1 s) |  |
+| `scratch-GatedStallMixedProbe` | The two-LIAR mixed terminal (one tally committed beside one voided) still reachable UNDER the stall layer and the live clock — the inherited ProbeNoMixed re-run on this module (PanelDark off, OverBudget on) | fails — expected (ProbeNoMixed, 16-step) | witness found (BFS 11.00 M / 2.02 M, 12 s) |  |

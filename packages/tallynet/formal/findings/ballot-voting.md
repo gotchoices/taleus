@@ -2165,3 +2165,115 @@ Forward pointer: the formal results for the stall bond (13.992.2) and the stall-
 append their evidence beneath this section, as § 13.991.2 and § 13.991.3 did for the split bond; and the
 "Stall is not bonded" / "A stalled payment is not covered" items in `docs/nominator-liability.md` are resolved
 by the explainer update (13.992.4).
+
+## The stall bond, checked (13.992.2)
+
+The formal evidence for the section above (Q1–Q4): `GatedStall.tla` (new, `EXTENDS GatedLiability`) adds a
+bounded logical clock, the H1 unreserve flag and the stall-compensation chit to the 13.991.2 liability layer,
+and checks the value claims on the same four-party carrier. Like 13.93 and 13.991.2 the evidence is **two
+halves joined by a stated argument**, because no single model composes ballots + balances + a bounded clock +
+guarantee chits — the abstract certificate oracle has no voters in it to go dark. Half A (new runs) checks the
+*value* claims over an abstract stall oracle; Half B (no new runs) reads *who can cause a stall* — and which
+ballot variant survives the bond — off the existing 13.92 liveness runs. All runs in [runs.md](runs.md)
+§ 13.992.2.
+
+**The model shape.** Three additions over `GatedLiability`:
+
+- **A bounded logical clock.** Every config re-enables the inherited clock (dead since 13.98:
+  `TimeLimitValue = 0` killed `Tick`) with `TimeLimit = Dl = 2` ticks, `Dl` being the H1 unreserve deadline.
+  The clock is logical (ballot/exchange time, C11), and the bound is a model bound, not a protocol claim: the
+  clock stops at the deadline, so every holding window is exactly `Dl` ticks — H1 ("a party unreserves at the
+  deadline, ending its accrual") is built into the bound as an assumption, exactly as the design section
+  treats it.
+- **The stall oracle is a switch, `PanelDark`** — needed because a safety model cannot tell "the panel has not
+  decided *yet*" from "the panel can *never* decide": the oracle's two certificate actions are
+  nondeterministic disjuncts, so "no certificate at the deadline" is reachable even within budget (the oracle
+  simply has not fired), and a licence reading that bare state would charge a merely-slow panel in the
+  within-budget config. The distinction is liveness — Half B's content — imported as a switch the way
+  `OverBudget` imports `TimekeeperTwoLiars`: `PanelDark` is the `LiveBallotDarkQuorum` fact (two dark voters
+  of four leave no 3-of-4 quorum on either side, so *neither* certificate can ever assemble), under which both
+  certificate actions decline, nothing ever settles, and the licence is god's-eye like the certificates
+  themselves: `StallProven == PanelDark ∧ (now ≥ Dl) ∧ ¬received ∧ ¬expired`. Note the dark quorum is a
+  *different* over-budget fault than `OverBudget`'s two liars: two liars make both certificates (the split), a
+  dark quorum makes neither (the stall).
+- **The two stall variables, both monotone.** `sliab` — the stall-compensation chit, per route tally, an
+  accrued *amount* (rate 1 per tick) rather than `liab`'s boolean: `sliab[e]` is how much compensation has
+  moved across tally `e` from the inward party (nearer the proposer) to the outward one. An under-compensated
+  honest non-proposer raises `sliab` on its own inward tally one unit at a time while its net compensation is
+  below `rate × Dl`; the proposer holds no inward tally (it gives on no route tally), so it is the chain's
+  terminus, structurally and by name. `unreserved` — the per-party H1 flag, settable once the stall is proven.
+  Its accrual-ending effect is degenerate at this bound (the clock already stops at `Dl`), so what is checked
+  is its reachability, justification and monotonicity; the balance consequence of a late commit *after*
+  unreserve is not modelled (see the standing limits). The add-a-variable regression is
+  `scratch-GatedStallPinned`: stall layer off over the leaderless over-budget base with the live clock, so
+  every wrapped inherited action — `LiabCharge` and `VoterRecover` included — fires while provably pinning
+  both new variables.
+
+**Q1/Q2 (value) — the additive wave pays everyone and terminates in full at the proposer. Yes (as far as
+searched).** In the dark-quorum config (`GatedStallProposer`): `NoPartyUncompensatedStall` — at a proven-stall
+terminal with no claim outstanding, every honest non-proposer ends with stall compensation at least its own
+accrued holding cost — and `ProposerBearsStall` — at that terminal the proposer is out *exactly*
+`rate × Dl × (L − 1)` — together pin "each keeps exactly its own, the proposer pays the total" (the
+telescoping additive wave; both hold bounded + simulation, complete finish deferred to CI like every Gated*
+over-budget green). The wave is witnessed, not just aggregated: `scratch-GatedStallWaveProbe` reaches
+`sliab{B,C} = 1 < sliab{C,D} = 2` — two adjacent route tallies charged with the inner one strictly larger, the
+charge *accumulating* inward (the § 13.991 "intermediary nets zero" sign check, re-run for the additive
+direction) — and `scratch-GatedStallResidualProbe` reaches the full fixpoint terminal:
+`sliab = (Dl, 2Dl, 3Dl) = (2, 4, 6)`, every tally still pending (a stalled lift settles nothing — C6's
+"cannot take value"), balances A +2, B +2, C +2, D −6 = −(rate × Dl × 3).
+
+**Q3 (cap) — `rate × deadline × (L − 1)` holds as a state invariant; nothing at this carrier multiplies it.**
+`StallWithinCap` — the proposer never below −(rate × Dl × (L − 1)) at *any* reachable state — holds in every
+config, and `StallProposerNeverAhead` pins the incentive side: `StallBal(D) ≤ 0` everywhere, so a proposer
+colluding with silent voters (which *is* the `PanelDark` oracle — the model gives D no extra action) cannot
+profit from a stall it caused. The `L − 1` generalisation is argued, not run: every non-proposer route party
+holds credit and is owed, and the inward telescoping sum pays each exactly its own — the same status as the
+split cap's ⌈(L − 2)/2⌉, checked only at L = 4 (here L − 1 = 3). The disjointness Q3 needs ("one reserve or
+two" — never both drawn on one lift) is checked three ways: `StallSplitDisjoint` (no run ever carries both a
+`liab` and a `sliab` charge) in every config; `LiabilityDormant` holding *in the stall config* (a stall never
+wakes the split bond — `SplitProven` needs both certificates, a stall has neither); and `StallDormant` holding
+*in the within-budget config* (no stall, no charge, no unreserve: the bond is a standing promise, not a
+per-lift fee) — under the live clock, with `scratch-GatedStallEarlyCertProbe` witnessing that a certificate
+really can form before the deadline there.
+
+**Q4 (variant) — Half B, the argued join (no new runs).** Half A's value model does not distinguish the ballot
+variants: the oracle is variant-agnostic (a stall is a stall; `PanelDark` says nothing about who made the
+panel dark). Which variant can reach a stall, and inside or outside the budget, is read off the 13.92
+liveness rows:
+
+- **Proposer variant, within the stall budget (at most one silent or lying voter of four): no stall, bond
+  dormant.** `LiveBallotLiarProposer` (refuted-and-amended): one liar can at worst *waste* a bounded number of
+  ballots — the first honest-proposer ballot can be wasted, the next decides — so the lift always eventually
+  decides and `Stalled` is never reached. Half A's matching value verdict is `StallDormant`.
+- **Proposer variant, over budget (two silent voters of four): the stall forms, unattributably, and the cost
+  is a pure proposer residual.** `LiveBallotDarkQuorum`: two dark voters stall everyone (C6) — over the stall
+  budget `n − Q = 1`. Silence is unattributable (C9), so the cost can be passed to no voter; Half A's
+  `GatedStallProposer` headline is exactly this case's value accounting.
+- **Leaderless variant: non-viable with a stall bond.** `LiveBallotLiarLeaderless` (with `LiarNoFault`): a
+  *single* liar — within what safety tolerates — stalls the lift unbounded and leaves no provable fault. A
+  stall bond would fire on ordinary, in-budget one-liar behaviour, and — the delay being unattributable —
+  its cost could never be charged onward: the formal statement of the design section's Q4 verdict ("the stall
+  bond forces the proposer variant"). No Half A run differs by variant.
+
+The budget boundary per variant is Half B's argument over those existing runs, not a composed model — the
+standing caveat of 13.93 and 13.991.2.
+
+**Found while modelling.** A bare "deadline passed, no certificate" state does **not** license a charge. In
+the model that state is reachable within budget (the oracle just has not fired yet), and a licence built on it
+would tax a slow-but-live panel — the model needs the god's-eye `PanelDark` conjunct to stay sound. This
+sharpens Q2's reading for any implementation: the give-up-attestation / rebuttal exchange is not an
+optimisation on top of the claim, it is the only thing that separates *slow* from *stalled* — a claim must
+remain rebuttable for long enough for a live panel's certificate to arrive, or the bond charges proposers for
+ordinary latency. Recorded as a NOTE at `StallProven` in `GatedStall.tla`.
+
+**Standing limits.** Same carrier and abstractions as 13.98/13.991.2, plus the stall-specific ones: the oracle
+*and the stall licence* are god's-eye — the per-party give-up-attestation / rebuttal mechanics of Q2 are
+delivery-layer and unmodelled, so the late-certificate cases (a certificate at ballot > `b`, the no-refund
+rule) are not exercised (under `PanelDark` no certificate ever forms); H1 is assumed, not designed — the
+unreserve flag is justified, monotone and reachable, but its accrual-ending effect is carried by the clock
+bound (every holding window is exactly `Dl`), and a late commit after unreserve (a balance pushed past its own
+`Bound`) is unmodelled, as reserved capacity is everywhere in these findings; the cap's `L − 1` is argued,
+checked only at L = 4; the clock is a bounded *logical* clock (`Dl = 2` ticks), a model bound; and there is no
+composed model — Half A's oracle has no voters to go dark, so the variant/budget boundary is entirely Half B.
+The two holding configs and the pinned regression are bounded BFS + simulation with the complete finish
+deferred to CI (runs.md); the six witnesses are complete BFS to the hit.
