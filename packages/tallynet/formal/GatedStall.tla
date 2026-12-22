@@ -206,6 +206,12 @@ StallOwed(n) == StallRate * Dl
    direction) minus paid on its outward one (where n is the Receiver).  The
    proposer D is Receiver on {C, D} and Giver nowhere: pure payer of the
    accumulated total. *)
+\* NOTE: polyline-carrier assumption.  D being Giver on NO route tally — so
+\* StallBal(D) = -sliab[{C,D}] alone and the cap is rate*Dl*(L-1) — holds only
+\* because the carrier is a polyline with D at the payee terminus.  A CYCLE
+\* config would make D a Giver on the wrap edge and change this accounting.
+\* Inherited from GatedLiability (NominatorGL = D, Receiver-only) and shared by
+\* the whole Gated* family; every config here pins a polyline (IsCycle = FALSE).
 StallContribution(n, e) ==
     IF n = Giver(e) THEN sliab[e] ELSE IF n = Receiver(e) THEN -sliab[e] ELSE 0
 
