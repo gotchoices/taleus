@@ -1010,7 +1010,8 @@
 		"partners-of-partners",
 		"well-known",
 		"partners+well-known",
-		"nomination-backed"
+		"nomination-backed",
+		"nomination-backed-no-stall-bond"
 	],
 	"wellKnownFractions": [
 		0,

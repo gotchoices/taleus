@@ -475,3 +475,87 @@ describe('nomination-backed reading — acceptance turns on the proposer degree'
 		expect(d.chosen).toEqual([0, 1, 2, 3])
 	})
 })
+
+// ── No-stall-bond counterfactual (13.992): the stall test falls back to each party's own partner trust ────
+
+describe('nomination-backed-no-stall-bond — only the stall test differs from nomination-backed', () => {
+	const STUB: TrustFor = () => new Set<number>()
+	const WK = new Set<number>()
+
+	// The key case: a proposer with degree ≥ n (so nomination-backed/stall accepts, shortfall 0) but a middle
+	// route party that partners NONE of the proposer's bonded panel (so no-stall-bond/stall rejects — the bond it
+	// was leaning on is gone, and its own partnerships cover nothing of the panel).
+	const route = [1, 2, 0] // proposer = payee = last party = 0
+	const backedPool = new Set([10, 11, 12, 13]) // proposer 0 bonds for four voters (degree 4 ≥ n = 4)
+	const partnersOf: TrustFor = (p) => {
+		if (p === 0) {
+			return new Set([0, 10, 11, 12, 13]) // the proposer genuinely partners every panel voter
+		}
+		if (p === 2) {
+			return new Set([2]) // the middle party partners none of the panel — only itself
+		}
+		return new Set([1, 10, 11, 12, 13]) // party 1 happens to partner the panel; party 2 is the one that breaks it
+	}
+	const bonded: NominationBacking = { proposer: 0, backedPool } // stallBonded omitted ⇒ nomination-backed
+	const noBond: NominationBacking = { proposer: 0, backedPool, stallBonded: false, partnersOf }
+	const rule = votingRule('3-of-4', 3) // n = 4, Q = 3 ⇒ stall t = n − Q = 1
+
+	it('stall: bonded accepts (shortfall 0 ≤ t) but no-stall-bond rejects (a middle party distrusts the whole panel)', () => {
+		expect(evaluateRoute(route, STUB, rule, 'stall', WK, 20, undefined, bonded).exists).toBe(true)
+		expect(evaluateRoute(route, STUB, rule, 'stall', WK, 20, undefined, noBond)).toEqual({ exists: false })
+	})
+
+	it('c7 and split are byte-identical between the two readings (the bond covers them either way)', () => {
+		for (const test of ['c7', 'split'] as AcceptanceTest[]) {
+			const bondedDecision = evaluateRoute(route, STUB, rule, test, WK, 20, undefined, bonded)
+			const noBondDecision = evaluateRoute(route, STUB, rule, test, WK, 20, undefined, noBond)
+			expect(noBondDecision).toEqual(bondedDecision)
+		}
+	})
+
+	it('stall still accepts under no-stall-bond when every party genuinely partners the chosen panel (2-party route)', () => {
+		// line 0—1: direct partners. Proposer = 1, single-referee n=1/t=0, panel = {0} (1's lone partner). Both
+		// parties partner 0, so u = 0 for each ⇒ acceptable even with no stall bond — the bond was not load-bearing.
+		const partners = trustedVotersForReading(line(2), 'partners')
+		const backed = proposerBackedVoters(line(2))
+		const nb: NominationBacking = { proposer: 1, backedPool: backed(1), stallBonded: false, partnersOf: partners }
+		const d = evaluateRoute([0, 1], STUB, votingRule('single-referee', 2), 'stall', WK, 2, undefined, nb)
+		expect(d.exists).toBe(true)
+		expect(d.chosen).toEqual([0])
+	})
+
+	it('all-participants/stall: u = 0 both ways on a short route where every party partners the whole panel', () => {
+		// line 0—1, all-participants n=2/Q=2 ⇒ stall t = 0. Voters = {0,1}; each party partners the other ⇒ u = 0.
+		const partners = trustedVotersForReading(line(2), 'partners')
+		const backed = proposerBackedVoters(line(2))
+		const bondedAP: NominationBacking = { proposer: 1, backedPool: backed(1) }
+		const noBondAP: NominationBacking = { proposer: 1, backedPool: backed(1), stallBonded: false, partnersOf: partners }
+		expect(evaluateRoute([0, 1], STUB, votingRule('all-participants', 2), 'stall', WK, 2, undefined, bondedAP).exists).toBe(true)
+		const nb = evaluateRoute([0, 1], STUB, votingRule('all-participants', 2), 'stall', WK, 2, undefined, noBondAP)
+		expect(nb.exists).toBe(true)
+		expect(nb.chosen).toEqual([0, 1])
+	})
+
+	it('all-participants/stall collapses to partners-judged on a longer route (no-stall-bond), while bonded stays u = 0', () => {
+		// line 0—1—2—3—4: all-participants n=5/Q=4 ⇒ stall t = 1. Inner parties distrust the far route parties, so
+		// without a stall bond the corner reads exactly like partners/all-participants/stall — NOT the degenerate u=0.
+		const partners = trustedVotersForReading(line(5), 'partners')
+		const backed = proposerBackedVoters(line(5))
+		const route5 = [0, 1, 2, 3, 4]
+		const ruleAP = votingRule('all-participants', 5)
+		const bondedAP: NominationBacking = { proposer: 4, backedPool: backed(4) }
+		const noBondAP: NominationBacking = { proposer: 4, backedPool: backed(4), stallBonded: false, partnersOf: partners }
+		expect(evaluateRoute(route5, STUB, ruleAP, 'stall', WK, 5, undefined, bondedAP).exists).toBe(true) // u = 0, bonded
+		const noBondDecision = evaluateRoute(route5, STUB, ruleAP, 'stall', WK, 5, undefined, noBondAP)
+		const partnersDecision = evaluateRoute(route5, partners, ruleAP, 'stall', WK, 5) // per-party partners reading
+		expect(noBondDecision).toEqual(partnersDecision) // same accept/reject AND same classified chosen set
+		expect(noBondDecision).toEqual({ exists: false })
+	})
+
+	it('throws if the stall test is reached under no-stall-bond without a partnersOf accessor (wiring guard)', () => {
+		const noPartners: NominationBacking = { proposer: 0, backedPool, stallBonded: false } // partnersOf omitted
+		expect(() => evaluateRoute(route, STUB, rule, 'stall', WK, 20, undefined, noPartners)).toThrow(/partnersOf/)
+		// But c7/split never consult partnersOf, so they do NOT throw even when it is absent.
+		expect(() => evaluateRoute(route, STUB, rule, 'c7', WK, 20, undefined, noPartners)).not.toThrow()
+	})
+})

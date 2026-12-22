@@ -26,23 +26,28 @@ Each record is one cell of a six-way matrix: **network × size × connectivity �
   - `split` — `u ≤ 2Q − n − 1` (too few to make two honest parties settle opposite ways);
   - `stall` — `u ≤ n − Q` (too few to withhold a quorum by going silent).
 - **Trust reading** — `partners` (`p` plus everyone it holds a tally with), `partners-of-partners` (one tally
-  further out), `well-known` (`p` plus the network's top-degree hubs), `partners+well-known` (the union), and
+  further out), `well-known` (`p` plus the network's top-degree hubs), `partners+well-known` (the union),
   `nomination-backed` (the nominator-liability reading, 13.991 — a party accepts any voter the route's
   **proposer** bonds for, and the proposer may bond only its own tally partners, so acceptance turns on the
-  *proposer's* degree, not on every party's neighbourhood). The well-known readings sweep a **fraction** — what
-  share of the network counts as a recognised hub — over the ladder `0, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1`;
-  `nomination-backed` ignores the fraction (no hubs) and is evaluated once per cell.
+  *proposer's* degree, not on every party's neighbourhood), and `nomination-backed-no-stall-bond` (the 13.992
+  **counterfactual** — identical to `nomination-backed` on `c7`/`split`, but on the `stall` test it does **not**
+  count the proposer's bond: a party is trusted for a stall only if the voter is genuinely its own tally partner,
+  so stall acceptance is judged by each party's own `partners` set over the proposer's chosen panel). The
+  well-known readings sweep a **fraction** — what share of the network counts as a recognised hub — over the
+  ladder `0, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1`; both nomination readings ignore the fraction (no hubs) and are
+  evaluated once per cell.
 
 ## Specs (`specs/*.json`)
 
 Seven committed specs. All hold the payment amount at a constant 10, draw 100 routes per cell over seeds
 `[1, 2, 3]`, and use one depth bound `D = 8` — the most permissive route-existence bound, which puts the
 longest routes in play (a short route is easy; a long one is the test). The full acceptance matrix (4 rules × 3
-tests × the five trust readings, with the eight-step fraction ladder on the two well-known readings and a single
-pass on `partners` / `partners-of-partners` / `nomination-backed` = **228 records per cell × seed**) is
-identical across all seven; only the network differs. (`nomination-backed`, added at 13.991.3, contributes
-`4 rules × 3 tests = 12` of those 228 — no fraction ladder, and cheaper than the well-known readings since it
-signs no hubs.)
+tests × the six trust readings, with the eight-step fraction ladder on the two well-known readings and a single
+pass on `partners` / `partners-of-partners` / `nomination-backed` / `nomination-backed-no-stall-bond` = **240
+records per cell × seed**) is identical across all seven; only the network differs. (The two nomination readings
+each contribute `4 rules × 3 tests = 12` of those 240 — no fraction ladder, and cheaper than the well-known
+readings since they sign no hubs. `nomination-backed` was added at 13.991.3, the no-stall-bond counterfactual at
+13.992.3.)
 
 | spec | generator | capacity | size `N` | connectivity swept |
 |---|---|---|---|---|
@@ -96,8 +101,9 @@ independent runs). `yarn test` (`src/experiments-manifest.test.ts`, Layer 1) enf
 structural consistency at commit time; [`../verify.sh`](../verify.sh) (Layer 2, out-of-band) re-runs the engine
 and byte-diffs against the committed data.
 
-The whole sweep produced **23,256 records** across **102** `(network cell × seed)` runs (228 per cell × seed —
-216 for the original four trust readings plus 12 for `nomination-backed`, added at 13.991.3). Of the 10,200
+The whole sweep produced **24,480 records** across **102** `(network cell × seed)` runs (240 per cell × seed —
+216 for the original four trust readings, plus 12 for `nomination-backed` (13.991.3) and 12 for
+`nomination-backed-no-stall-bond` (13.992.3)). Of the 10,200
 payments drawn, **6,445 (63 %) found a route** within `D = 8`; the rest have no route and are counted separately,
 never folded into a share. The routed payments run 2–9 parties long, concentrated at 4–6 parties (L=4 23 %, L=5 24 %,
 L=6 17 %), with a tail to the depth-bound maximum of 9.
@@ -218,6 +224,46 @@ under `all-participants` the voters *are* the route parties, every one already o
 (the degenerate corner — acceptable on every route). `3-of-4`/split and `5-of-7`/c7 come out identical because
 both demand proposer degree ≥ 3 (`n − t = 3` for each). Unlike `partners`, there is **no `split`=`stall`
 coincidence of *rule*** here — the two happen to match because both thresholds give the same `n − t`.
+
+**What the `stall` column rests on (resolved at 13.992).** This reading counts the proposer's bonded voters as
+trusted for the `stall` test as well as `split`, so `stall` tracks `split` exactly (both 0.736 for `3-of-4`).
+That is only sound if the panel-picker's bond actually *pays out on a stall* — a vote that emits neither
+certificate, so nothing settles yet every party sits holding reserved credit. When this sweep was first written
+(13.991.3) that stall bond was not yet designed, so the `stall` figure was an assumption. The stall bond is now
+designed (§ 13.992, formal-model ticket 13.992.2): the chosen design **does** bond stalls (bonded voters are
+compensated for the credit they hold through the deadline), so **`nomination-backed` is the reading the chosen
+design supports**, and the `3-of-4`/stall = 0.736 figure above is the measured stall availability of that design
+— no longer a caveat. The next table measures the counterfactual: what stall availability would collapse to if
+stalls were left *uncovered*.
+
+### Table 5a — `nomination-backed-no-stall-bond`: the stall counterfactual (13.992)
+
+The same reading except the **`stall`** test does **not** lean on the proposer's bond: a party is trusted for a
+stall only if the voter is genuinely its own tally partner, so `stall` is judged by each party's own `partners`
+set over the proposer's (unchanged) chosen panel. `c7` and `split` are byte-identical to Table 5 (the bond still
+covers them); only `stall` moves. This isolates how much of Table 5's `stall` column is the stall bond's doing.
+
+| rule | `c7` | `split` | `stall` (no stall bond) | `stall` (bonded, Table 5) |
+|---|---|---|---|---|
+| single-referee | 1.000 | 1.000 | **0.052** | 1.000 |
+| 3-of-4 | 0.894 | 0.736 | **0.002** | 0.736 |
+| 5-of-7 | 0.736 | 0.401 | **0.001** | 0.401 |
+| all-participants | 1.000 | 1.000 | **0.023** | 1.000 |
+
+**The stall column collapses almost to nothing.** Without the bond, `3-of-4`/stall falls from **0.736 to 0.002**
+— the bond is essentially the *entire* reason group-voting stays available against a stall. The choosing-rule
+figures land even **below** their `partners`-trust counterparts (Table 1: `single-referee` 0.128, `3-of-4` 0.039,
+`5-of-7` 0.009), because the panel here is the *proposer's* partners — which the other route parties mostly do
+not hold tallies with — not a free-search optimum. `all-participants` is the exception and the consistency
+check: its voters *are* the route parties, so judging them by each party's own partners is exactly
+`partners`/`all-participants`/stall, and it reproduces that cell **to the record** (146 / 6445 = 0.023 either
+way). Collapsing by route length tells the same story — `3-of-4`/stall no-bond is 0.068 at L = 2, 0.009 at L = 3,
+and 0.000 from L = 4 on; the panel's partner-locality cannot survive a single middle party.
+
+**Reading the two together.** The chosen § 13.992 design bonds stalls, so the operative stall availability is
+Table 5's **0.736** (for `3-of-4`); Table 5a's **0.002** is the measured cost of *not* bonding stalls — the gap
+the stall bond buys back. The `split` bond alone (covering a bad split but not a silent stall) would have left
+stall availability at the 0.002 floor.
 
 ### The comparison parent question 5 asks for — `nomination-backed` vs the earlier readings at L = 4–6
 
@@ -377,7 +423,7 @@ because it cannot name an outsider hub. (Computed here from the swept cells, not
 
 ## Reading the data yourself
 
-- `voter-set-acceptance.jsonl` — all 23,256 records, self-describing. Each line carries `generator`, `capacity`,
+- `voter-set-acceptance.jsonl` — all 24,480 records, self-describing. Each line carries `generator`, `capacity`,
   the swept coords (`network.params.*`/`network.population.size`, `workload.depth`), `seed`, the four matrix
   coords, and the full `metrics` (including the per-length `acceptableByLength` array, which the CSV omits).
 - `out/<spec>.csv` — the flat per-run summary (one row per matrix cell); `acceptableByLength` is JSON-lines only.

@@ -91,6 +91,10 @@ describe('trust readings — nomination-backed (route-level)', () => {
 		expect(() => trustedVotersForReading(star(3), 'nomination-backed')).toThrow(/route-level/)
 	})
 
+	it('nomination-backed-no-stall-bond is also route-level: trustedVotersForReading rejects it', () => {
+		expect(() => trustedVotersForReading(star(3), 'nomination-backed-no-stall-bond')).toThrow(/route-level/)
+	})
+
 	it('proposerBackedVoters gives the proposer\'s direct partners, never the proposer itself', () => {
 		const backed = proposerBackedVoters(star(3)) // hub 0 — leaves 1,2,3
 		expect(sorted(backed(0))).toEqual([1, 2, 3]) // the hub bonds for every leaf, not for itself

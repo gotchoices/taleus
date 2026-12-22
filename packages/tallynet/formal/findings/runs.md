@@ -994,3 +994,25 @@ existing 13.92 rows (`LiveBallotDarkQuorum`, `LiveBallotLiarLeaderless`, `LiveBa
 | `scratch-GatedStallResidualProbe` | The fully-charged stall terminal really reached — ProposerBearsStall's exact antecedent (trace: sliab = (2, 4, 6) = (Dl, 2Dl, 3Dl), every tally still PENDING — a stall settles nothing; StallBal A +2, B +2, C +2, D −6 = −(rate × Dl × 3)) | fails — expected (ProbeNoStallSettledTerminal, 15-step) | witness found (BFS 34.88 M / 5.80 M, 37 s) |  |
 | `scratch-GatedStallEarlyCertProbe` | A certificate really can form BEFORE the deadline under the live clock (StallDormant's non-vacuity branch in the dormant config) | fails — expected (ProbeNoEarlyCertificate, 2-step: CertExpired at now 0 — the degenerate timing) | witness found (BFS 24 / 21, <1 s) |  |
 | `scratch-GatedStallMixedProbe` | The two-LIAR mixed terminal (one tally committed beside one voided) still reachable UNDER the stall layer and the live clock — the inherited ProbeNoMixed re-run on this module (PanelDark off, OverBudget on) | fails — expected (ProbeNoMixed, 16-step) | witness found (BFS 11.00 M / 2.02 M, 12 s) |  |
+
+## tallysim voter-set-acceptance sweep — nomination-backed-no-stall-bond re-read (13.992.3)
+
+Not a TLC run — the same oracle-tier network-shape sweep in `packages/tallysim/experiments/voter-set-acceptance/`
+as § 13.991.3, re-read to supply the **availability evidence for the stall bond** (§ 13.992, the *Availability*
+open question handed to 13.992.3 in [ballot-voting.md](ballot-voting.md)). The existing `nomination-backed`
+reading already counted a bonded voter as trusted for the `stall` test — it *assumed* a stall bond. The stall
+bond is now designed and model-checked (§ 13.992.2 above), and the chosen design **bonds stalls**, so
+`nomination-backed`'s stall column is the reading the design supports: `3-of-4`/stall **0.736** (identical to its
+split column; `single-referee` and `all-participants` 1.000, `5-of-7` 0.401), unchanged from 13.991.3 and now
+confirmed as a measured figure rather than an assumption.
+
+A sixth trust reading, `nomination-backed-no-stall-bond`, was added as the **counterfactual**: identical panel
+and identical `c7`/`split`, but the `stall` test is judged by each party's own `partners` set over the proposer's
+panel (no bond to lean on). Its stall column **collapses** — `3-of-4`/stall falls from 0.736 to **0.002**,
+`single-referee` to 0.052, `5-of-7` to 0.001, and `all-participants` to **0.023**, which reproduces
+`partners`/`all-participants`/stall to the record (146 / 6445, the consistency check). So the stall bond is
+essentially the *entire* reason group voting stays available against a stall; the split bond alone would leave it
+at the 0.002 floor. The committed artifact grew from **23,256 to 24,480 records** (240 per cell × seed; the new
+reading adds 12 = 4 rules × 3 tests, no fraction ladder); every earlier record — the four original readings and
+`nomination-backed` — is **byte-identical** to before (purely additive). Full tables (Table 5 and the new Table
+5a) are in the experiment's [README](../../../tallysim/experiments/voter-set-acceptance/README.md) § *Finding*.

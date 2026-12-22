@@ -40,6 +40,14 @@
  * *proposer's* degree, not on every party's neighbourhood. This is handled as a route-level branch here (the
  * same way `all-participants` is), selected by passing a {@link NominationBacking}; `trustedFor` is then ignored.
  * See {@link evaluateNominationBacked}.
+ *
+ * ── No-stall-bond counterfactual (route-level, 13.992) ────────────────────────────────────────────────
+ * The same {@link NominationBacking} with `stallBonded: false` selects `nomination-backed-no-stall-bond`: the
+ * proposer still picks the same panel and `c7`/`split` are judged by its bond exactly as above, but the `stall`
+ * test is instead judged by each party's **own `partners` set** over that panel — the reading in which the bond
+ * does *not* cover a stalled vote. It measures what group-voting availability would collapse to if stalls were
+ * left uncovered; the chosen § 13.992 design bonds stalls, so `nomination-backed` is the reading it supports and
+ * this is the measured "what if it did not". Also handled by {@link evaluateNominationBacked}.
  */
 
 /** A voting rule: `n` voters, quorum `Q` (how many must agree to decide), and a human label. */
@@ -79,15 +87,37 @@ export interface VoterSetDecision {
 }
 
 /**
- * The route-level inputs that select the `nomination-backed` reading (13.991): the route's proposer and the
+ * The route-level inputs that select a nomination reading (13.991 / 13.992): the route's proposer and the
  * entities it bonds for (its direct tally partners, from {@link proposerBackedVoters}). When an evaluation is
  * handed one of these, {@link evaluateRoute} ignores `trustedFor` and takes the nomination branch.
+ *
+ * Two readings share this input, differing only in how the **`stall`** test is judged (`c7`/`split` are the same
+ * for both — the proposer's bond covers them):
+ * - `stallBonded` omitted or `true` → **`nomination-backed`** (13.991): the proposer's bond also covers a stall,
+ *   so `stall` is judged by the proposer's bond like the other tests (uniform `u = max(0, n − proposerDegree)`).
+ * - `stallBonded: false` → **`nomination-backed-no-stall-bond`** (13.992 counterfactual): the bond does **not**
+ *   cover a stall, so the `stall` test is judged by each party's own `partners` set over the chosen panel
+ *   ({@link NominationBacking.partnersOf}). A party is then trusted for a stall only if the voter is genuinely its
+ *   own tally partner. The panel the proposer picks is identical to `nomination-backed`'s; only the verdict moves.
  */
 export interface NominationBacking {
 	/** The proposer entity id — a route endpoint (payee = last party by default; payer = first for the mirror). */
 	proposer: number
 	/** The voters the proposer bonds for (its direct tally partners) — the pool every route party accepts. */
 	backedPool: Set<number>
+	/**
+	 * Whether the proposer's bond also covers a **stall** (not just a split). Omitted or `true` is
+	 * `nomination-backed`; `false` is the `nomination-backed-no-stall-bond` counterfactual, where the `stall` test
+	 * falls back to each party's own partner trust. Affects only the `stall` test — `c7`/`split` are bond-judged
+	 * either way.
+	 */
+	stallBonded?: boolean
+	/**
+	 * Per-party `partners` trust accessor (`p` plus its direct tally partners). **Required only** when
+	 * `stallBonded` is `false` and the test is `stall`; never consulted otherwise. Lets the no-stall-bond reading
+	 * judge the chosen panel by each party's own partnerships instead of the proposer's bond.
+	 */
+	partnersOf?: (p: number) => Set<number>
 }
 
 /** The largest route length whose `L`-bit signatures fit a 32-bit integer mask (see the DFS tripwire). */
@@ -200,9 +230,11 @@ function classifyChosen(chosen: number[], routeSet: Set<number>, wellKnown: Set<
  *   selection, not trust). Omitted (or all-`true`) it reproduces the unrestricted search **byte-identically** —
  *   the selection-policy tier (`policy.ts`) passes it for its `share-cap` policy. `all-participants` ignores it
  *   (its voters are the route parties; there is nothing to choose).
- * - `nomination` (optional) selects the route-level `nomination-backed` reading (13.991). When present,
+ * - `nomination` (optional) selects a route-level nomination reading (13.991 / 13.992). When present,
  *   `trustedFor` and `isEligible` are **ignored** and the decision comes from {@link evaluateNominationBacked}:
- *   acceptance is judged against the proposer's bonded pool, not against each party's own trusted set.
+ *   acceptance is judged against the proposer's bonded pool, not against each party's own trusted set — except
+ *   the `stall` test under `nomination.stallBonded === false` (the no-stall-bond counterfactual), which is judged
+ *   against each party's own `partners` set (`nomination.partnersOf`) over the proposer's chosen panel.
  */
 export function evaluateRoute(
 	route: number[],
@@ -222,7 +254,7 @@ export function evaluateRoute(
 	const routeSet = new Set(route)
 
 	if (nomination !== undefined) {
-		return evaluateNominationBacked(route, rule, t, routeSet, wellKnown, entityCount, nomination)
+		return evaluateNominationBacked(route, rule, test, t, routeSet, wellKnown, entityCount, nomination)
 	}
 	if (rule.label === ALL_PARTICIPANTS_LABEL) {
 		return evaluateAllParticipants(route, trustedFor, rule, t, routeSet, wellKnown)
@@ -231,7 +263,7 @@ export function evaluateRoute(
 }
 
 /**
- * The `nomination-backed` reading (13.991): acceptance judged against the route proposer's bonded pool, not
+ * The two nomination readings (13.991 / 13.992): acceptance judged against the route proposer's bonded pool, not
  * each party's own trusted set. The pool is `nomination.backedPool` — the proposer's direct tally partners —
  * and **every** route party accepts a pool voter (its route-tally neighbour's guarantee covers it), so a pool
  * voter costs no party a distrust. Any panel slot the pool cannot fill is a voter no party trusts through the
@@ -239,10 +271,18 @@ export function evaluateRoute(
  * the route. The route is acceptable iff that `u ≤ t`. Acceptance therefore depends on the *proposer's* degree
  * alone — the clean structural fact this reading exists to measure.
  *
- * Two corners:
+ * `nomination.stallBonded === false` selects the **no-stall-bond counterfactual** (`nomination-backed-no-stall-
+ * bond`, 13.992): the panel the proposer picks is identical, and `c7`/`split` are judged by the bond exactly as
+ * above, but the **`stall`** test is judged by each party's own `partners` set (`nomination.partnersOf`) over
+ * that panel — a party is trusted for a stall only if the voter is genuinely its own tally partner. That is the
+ * reading in which the panel-picker's bond does not cover a held-credit stall. See the module docstring.
+ *
+ * Two corners (bonded reading):
  * - **`all-participants`** — the voters are fixed to the route parties, and under the chain guarantee every
  *   route party is itself on the chain, so every party accepts every route-party voter (`u = 0`): acceptable on
- *   every route (its threshold `t` is always ≥ 0). This is a correct degenerate, not a bug.
+ *   every route (its threshold `t` is always ≥ 0). This is a correct degenerate, not a bug. Under the no-stall-
+ *   bond reading the `stall` test instead judges the route-party panel by each party's own `partners` set — so
+ *   that corner collapses to exactly `partners`/`all-participants`/`stall`, not the degenerate `u = 0`.
  * - **The chosen set** — pool members first (lowest id, matching the engine's tie-break), then the lowest-id
  *   **route parties** fill any shortfall (and only then outsiders, if the route is exhausted). Shortfall slots
  *   are drawn route-locally on purpose: it keeps the chosen set spread across the graph (each proposer names its
@@ -252,24 +292,33 @@ export function evaluateRoute(
 function evaluateNominationBacked(
 	route: number[],
 	rule: VotingRule,
+	test: AcceptanceTest,
 	t: number,
 	routeSet: Set<number>,
 	wellKnown: Set<number>,
 	entityCount: number,
 	nomination: NominationBacking,
 ): VoterSetDecision {
+	// Only the `stall` test moves under the no-stall-bond reading; c7/split are bond-judged for both readings.
+	const noBondStall = nomination.stallBonded === false && test === 'stall'
+
 	if (rule.label === ALL_PARTICIPANTS_LABEL) {
 		if (rule.n !== route.length) {
 			throw new Error(
 				`evaluateRoute: all-participants rule n=${String(rule.n)} must equal route length ${String(route.length)}`,
 			)
 		}
-		// Voters are the route parties; the guarantee chain covers the whole route, so u = 0 for all. The guard
-		// is defensive — all-participants' threshold is always ≥ 0, so this branch is reached as `exists: true`.
+		const chosen = [...routeSet].sort((a, b) => a - b)
+		if (noBondStall) {
+			// No stall bond: judge the route-party panel by each party's own partners (⇒ partners/all-participants/
+			// stall), not the degenerate u = 0. Without a bond a route party is trusted for a stall only as a partner.
+			return acceptPanelByPartners(route, chosen, routeSet, wellKnown, t, nomination)
+		}
+		// Bonded: voters are the route parties; the guarantee chain covers the whole route, so u = 0 for all. The
+		// guard is defensive — all-participants' threshold is always ≥ 0, so this branch is reached as `exists: true`.
 		if (t < 0) {
 			return { exists: false }
 		}
-		const chosen = [...routeSet].sort((a, b) => a - b)
 		return classifyChosen(chosen, routeSet, wellKnown)
 	}
 
@@ -278,14 +327,36 @@ function evaluateNominationBacked(
 		return { exists: false } // fewer candidate entities than the set needs ⇒ no size-n set exists
 	}
 	// Pool = the proposer's bonded partners, lowest id first. `u = shortfall` for every party (a pool voter
-	// costs no distrust; every shortfall slot costs one), so acceptance is simply `shortfall ≤ t`.
+	// costs no distrust; every shortfall slot costs one), so the bonded acceptance is simply `shortfall ≤ t`.
 	const poolMembers = [...nomination.backedPool].sort((a, b) => a - b)
 	const fromPool = Math.min(n, poolMembers.length)
 	const shortfall = n - fromPool
-	if (shortfall > t) {
-		return { exists: false } // u = shortfall exceeds the threshold, equally for every party
-	}
 
+	if (noBondStall) {
+		// The proposer still builds the same panel, but without a stall bond each party judges it by its own
+		// partners — so a low-degree proposer's partner-heavy panel is distrusted by the far route parties.
+		const chosen = buildNominationPanel(poolMembers, fromPool, n, routeSet, entityCount)
+		return acceptPanelByPartners(route, chosen, routeSet, wellKnown, t, nomination)
+	}
+	if (shortfall > t) {
+		return { exists: false } // bonded: u = shortfall exceeds the threshold, equally for every party
+	}
+	const chosen = buildNominationPanel(poolMembers, fromPool, n, routeSet, entityCount)
+	return classifyChosen(chosen, routeSet, wellKnown)
+}
+
+/**
+ * Build the proposer's chosen panel: the `fromPool` lowest-id bonded partners first, then the lowest-id **route
+ * parties** fill any shortfall (and only then the lowest-id remaining entities). Identical for both nomination
+ * readings — only the accept/reject verdict over this panel differs. Returns the panel sorted ascending.
+ */
+function buildNominationPanel(
+	poolMembers: number[],
+	fromPool: number,
+	n: number,
+	routeSet: Set<number>,
+	entityCount: number,
+): number[] {
 	const chosen = poolMembers.slice(0, fromPool)
 	const chosenSet = new Set<number>(chosen)
 	// NOTE: shortfall slots fill route-locally first (route parties, lowest id), then the lowest-id remaining
@@ -310,6 +381,34 @@ function evaluateNominationBacked(
 		}
 	}
 	chosen.sort((a, b) => a - b)
+	return chosen
+}
+
+/**
+ * The no-stall-bond `stall`-test acceptance over an already-chosen panel: every route party must distrust at
+ * most `t` of the panel judged by its **own** `partners` set (`nomination.partnersOf`), exactly as the per-party
+ * readings do — the bond gives no cover in a stall. Returns the classified panel when every party clears `t`,
+ * else `{ exists: false }`. Requires `nomination.partnersOf` (a wiring bug if absent for this reading).
+ */
+function acceptPanelByPartners(
+	route: number[],
+	chosen: number[],
+	routeSet: Set<number>,
+	wellKnown: Set<number>,
+	t: number,
+	nomination: NominationBacking,
+): VoterSetDecision {
+	const partnersOf = nomination.partnersOf
+	if (partnersOf === undefined) {
+		throw new Error(
+			'evaluateRoute: nomination-backed-no-stall-bond needs a `partnersOf` accessor to judge the stall test; none was threaded in',
+		)
+	}
+	for (const p of route) {
+		if (untrustedCount(chosen, partnersOf(p)) > t) {
+			return { exists: false }
+		}
+	}
 	return classifyChosen(chosen, routeSet, wellKnown)
 }
 

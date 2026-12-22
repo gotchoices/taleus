@@ -194,8 +194,8 @@ function* runCell(
 		return set
 	}
 
-	// The nomination-backed pool accessor (proposer → its bonded partners) is route-level, so it is built lazily
-	// and once per cell — only when a nomination-backed reading is actually present in the matrix.
+	// The nomination pool accessor (proposer → its bonded partners) is route-level, so it is built lazily and
+	// once per cell — only when a nomination reading (`nomination-backed` or `-no-stall-bond`) is in the matrix.
 	const proposerEndpoint: NominationProposer = spec.nominationProposer ?? 'payee'
 	let backedVotersAccessor: ((proposer: number) => Set<number>) | undefined
 	const backedVotersFor = (): ((proposer: number) => Set<number>) => {
@@ -207,10 +207,24 @@ function* runCell(
 
 	const emit = (rule: VoterSetRuleSpec, test: AcceptanceTest, trust: TrustReading, fraction: number | null): VoterSetRunRecord => {
 		const wellKnown = wellKnownFor(fraction)
-		const { outcomes, noRouteCount } =
-			trust === 'nomination-backed'
-				? evaluateRoutesNominationBacked(routes, backedVotersFor(), proposerEndpoint, rule, test, wellKnown, entityCount)
-				: evaluateRoutes(routes, accessorFor(trust, fraction), rule, test, wellKnown, entityCount)
+		// Both nomination readings branch route-level; they differ only in how the `stall` test is judged. The
+		// `-no-stall-bond` reading judges stall by each party's own `partners` set over the proposer's panel, so
+		// it is handed the (cache-shared) `partners` accessor; `nomination-backed` never consults one.
+		const isNomination = trust === 'nomination-backed' || trust === 'nomination-backed-no-stall-bond'
+		const stallBonded = trust === 'nomination-backed'
+		const { outcomes, noRouteCount } = isNomination
+			? evaluateRoutesNominationBacked(
+					routes,
+					backedVotersFor(),
+					proposerEndpoint,
+					rule,
+					test,
+					wellKnown,
+					entityCount,
+					stallBonded,
+					stallBonded ? undefined : accessorFor('partners', null),
+				)
+			: evaluateRoutes(routes, accessorFor(trust, fraction), rule, test, wellKnown, entityCount)
 		return {
 			...labels,
 			params: coords,
@@ -299,9 +313,12 @@ const NOMINATION_TRUSTED_STUB = (p: number): Set<number> => {
 }
 
 /**
- * Evaluate every shared route for one `nomination-backed` matrix cell. Each route's proposer is its chosen
- * endpoint (`payee` = last party, `payer` = first party); the proposer's bonded pool comes from
- * `backedVotersFor`, and {@link evaluateRoute}'s nomination branch does the rest.
+ * Evaluate every shared route for one nomination matrix cell (`nomination-backed` or `-no-stall-bond`). Each
+ * route's proposer is its chosen endpoint (`payee` = last party, `payer` = first party); the proposer's bonded
+ * pool comes from `backedVotersFor`, and {@link evaluateRoute}'s nomination branch does the rest. `stallBonded`
+ * distinguishes the two readings: `true` is `nomination-backed`; `false` is the `-no-stall-bond` counterfactual,
+ * for which `partnersFor` (the per-party `partners` accessor) **must** be supplied — the `stall` test judges the
+ * proposer's panel by each party's own partners instead of the bond. `partnersFor` is unused when `stallBonded`.
  */
 function evaluateRoutesNominationBacked(
 	routes: readonly DrawnRoute[],
@@ -311,6 +328,8 @@ function evaluateRoutesNominationBacked(
 	test: AcceptanceTest,
 	wellKnown: Set<number>,
 	entityCount: number,
+	stallBonded: boolean,
+	partnersFor?: (p: number) => Set<number>,
 ): { outcomes: RouteOutcome[]; noRouteCount: number } {
 	const outcomes: RouteOutcome[] = []
 	let noRouteCount = 0
@@ -320,7 +339,7 @@ function evaluateRoutesNominationBacked(
 			continue
 		}
 		const proposer = proposerEndpoint === 'payer' ? route[0] : route[route.length - 1]
-		const nomination: NominationBacking = { proposer, backedPool: backedVotersFor(proposer) }
+		const nomination: NominationBacking = { proposer, backedPool: backedVotersFor(proposer), stallBonded, partnersOf: partnersFor }
 		const decision = evaluateRoute(
 			route,
 			NOMINATION_TRUSTED_STUB,
