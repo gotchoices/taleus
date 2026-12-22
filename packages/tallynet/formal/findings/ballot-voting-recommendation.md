@@ -112,6 +112,8 @@ because trust rests only on a party's own tallies.
 
 - [ballot-voting-debate.md](ballot-voting-debate.md): the for/against record and the gates.
 - [ballot-voting.md](ballot-voting.md): the full findings, sections 13.91–13.99.
+- [nominator-liability.md](../../docs/nominator-liability.md): the later (13.991) hub-free path to availability —
+  a bonded panel.
 - [runs.md](runs.md): every TLC run and its state counts.
 - `packages/tallysim/experiments/voter-set-acceptance/` and `voter-set-policy/`: the gate-2 data and READMEs.
 - Proposed wording in full: `tickets/complete/13.99-tallynet-formal-leaderless-raw-attribution.md`, and the
