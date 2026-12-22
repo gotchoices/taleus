@@ -5,11 +5,11 @@
  * against *every* party's own set.
  *
  * Four of the readings are **per-party**: {@link trustedVotersForReading} returns a `(p) => Set<number>`
- * accessor the acceptance search consults party by party. The fifth, `nomination-backed`, is **route-level** —
- * a party's trust there depends on the route's *proposer*, not on `p` alone, so it has no per-party accessor
- * and is handled by a dedicated branch inside `acceptance.ts` (the way `all-participants` is a route-level
- * special case of the voting rule). This module only exports the partner adjacency it reuses, via
- * {@link proposerBackedVoters}.
+ * accessor the acceptance search consults party by party. The other two — `nomination-backed` and its
+ * counterfactual `nomination-backed-no-stall-bond` — are **route-level**: a party's trust there depends on the
+ * route's *proposer*, not on `p` alone, so neither has a per-party accessor, and both are handled by a dedicated
+ * branch inside `acceptance.ts` (the way `all-participants` is a route-level special case of the voting rule).
+ * This module only exports the partner adjacency they reuse, via {@link proposerBackedVoters}.
  *
  * Self-trust is universal for the per-party readings: a party always trusts itself (every one below includes
  * `p` in `trustedVotersForReading(…)(p)`), matching the acceptance rule that a voter which *is* `p` counts as
@@ -50,8 +50,9 @@ import type { Network } from '../model.js'
 import { wellKnownEntities } from '../sim/well-known.js'
 
 /**
- * Which trust reading to build. The first four are per-party (via {@link trustedVotersForReading}); the fifth,
- * `nomination-backed`, is route-level and handled in `acceptance.ts` (see the module docstring).
+ * Which trust reading to build. The first four are per-party (via {@link trustedVotersForReading}); the last
+ * two, `nomination-backed` and `nomination-backed-no-stall-bond`, are route-level and handled in `acceptance.ts`
+ * (see the module docstring).
  */
 export type TrustReading =
 	| 'partners'
