@@ -167,6 +167,7 @@ The machines of a party write while apart, so each table gives every row **one w
 |---|---|
 | `PartyRecord` | One record of the party's (`Kind`, `Key`), as one machine (`Machine`, its control peer id) last set it, with `Value` (the app's encoding; null when removed) and `At`. Each machine replaces only its own row; the current value of a record is the row set latest. Kinds: `profile`, `setting`, `rate` (a price), `publisher`, `agreement`, `set-aside`, `invitation`. |
 | Task tables | `@serfab/cadre-task`'s tables (`TASK_TABLES`), which record which machine of the party is doing each piece of lift work and how it ended (§ [The cadre conducts a lift](#the-cadre-conducts-a-lift)). |
+| `LiftCore`, `LiftHeldFact`, `LiftPeerDelivery`, `LiftRelease` | The party's side of each lift as its settlement node keeps it (TallyNet's settlement store): the lift's core, the facts the party has verified, the delivery last exchanged with each member, and each tally's release decision (first decided governs). Rows keyed by the writing machine, folded on read, so whichever machine takes a lift's next step reads it. Only what the party's own node has checked: the tallies carry what partners record. |
 
 ### What stays on a device
 

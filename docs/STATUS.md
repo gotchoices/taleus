@@ -76,11 +76,10 @@ Plan (in order; lift code runs in-process until Sereus's sandbox exists):
     `ingest` on its next step, which verifies it; `lifts/hold.ts` is TallyNet's value port: a
     conditional chit (with the lift's core) on promise, a lift chit or release with its proof on
     release. All three read commit; each tally settles 5000 as a lift chit.
-  - [ ] The party's settlement store (verified facts, the lift core, release decisions) in the
-    portfolio, where every machine of the party reads it, passing TallyNet's
-    `settlementStoreConformance` with reopen. Rows the partner records on a tally are not
-    verified, so the store cannot simply read the tallies; the test still uses TallyNet's memory
-    store.
+  - [x] The party's settlement store in the portfolio (2026-12-25; portfolio schema 2:
+    `LiftCore`, `LiftHeldFact`, `LiftPeerDelivery`, `LiftRelease`, each keyed by machine).
+    `taleus-core` `lifts/settlement-store.ts` passes TallyNet's `settlementStoreConformance` with
+    reopen (a second machine reading the same data); the three-party lift runs on it.
   - [ ] Repairable-release (a timed release through the tallies), and a voided lift.
   - [ ] Route search over the tallies, then quotes from signed prices (`quotesFrom`).
 - [ ] **5. The lift code as a bundle in QuickJS**: no Node built-ins, stand-in host crypto; time

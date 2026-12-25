@@ -19,7 +19,7 @@ import type { Unsubscribe } from './types.js'
 export const PORTFOLIO_ID = 'taleus'
 
 /** The version `schema/portfolio.qsql` declares, on its `PartyRecord` table. */
-export const PORTFOLIO_SCHEMA_VERSION = 1
+export const PORTFOLIO_SCHEMA_VERSION = 2
 
 export type RecordKind = 'profile' | 'setting' | 'rate' | 'publisher' | 'agreement' | 'set-aside' | 'invitation'
 

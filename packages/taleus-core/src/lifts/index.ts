@@ -1,4 +1,5 @@
-export { decodeFact, decodeLift, encodeFact, encodeLift, factKeyOf } from './encoding.js'
+export { decodeFact, decodeLift, decodeValue, encodeFact, encodeLift, encodeValue, factKeyOf } from './encoding.js'
 export { tallyHold, type HoldOptions, type LiftLinkTerms } from './hold.js'
+export { PortfolioSettlementStore, type PortfolioSettlementOptions } from './settlement-store.js'
 export { runStep, type StepPorts, type StepResult } from './step.js'
 export { deliveryOn, factKeysOn, recordDelivery, tallyFor, talliesIn, type LiftTally } from './tally.js'

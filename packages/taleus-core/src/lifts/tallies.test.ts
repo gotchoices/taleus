@@ -11,18 +11,22 @@ import {
 	proofFactPreimage,
 	type LiftRef,
 } from 'tallynet'
-import { MemorySettlementStore } from 'tallynet/testing'
+import { Database } from '@quereus/quereus'
+import { PORTFOLIO_ID } from '../api/portfolio.js'
 import { toText } from '../crypto/digest.js'
+import { readSchema } from '../store/schema-node.js'
+import { applySchema, registerCrypto } from '../store/strand.js'
 import { newKey, type KeyPairText } from '../store/identity.js'
 import { newParty, type Party } from '../store/test-harness.js'
 import { TODAY, trading, type TradingTally } from '../tally/test-harness.js'
 import { tallyHold } from './hold.js'
+import { PortfolioSettlementStore } from './settlement-store.js'
 import { runStep, type StepPorts } from './step.js'
 import { deliveryOn, recordDelivery, tallyFor, type LiftTally } from './tally.js'
 
 /*
  * A lift whose only medium is the tallies: A pays C through B, over two real-schema tallies (A–B and
- * B–C). What a party's settlement node would send to a partner is recorded on the tally the two
+ * B–C), each party's settlement state in its portfolio. What a party's settlement node would send to a partner is recorded on the tally the two
  * share, and reaches the partner as its next step; value is set aside and settled in the tallies'
  * own rows. Every step runs on a node built for it alone.
  */
@@ -38,18 +42,22 @@ interface LiftParty {
 	readonly liftSecret: Uint8Array
 	readonly liftKey: string
 	readonly tallies: LiftTally[]
-	readonly store: MemorySettlementStore
+	/** Its settlement store, in its portfolio. */
+	readonly store: PortfolioSettlementStore
 }
 
-function liftParty(label: string): LiftParty {
+async function liftParty(label: string): Promise<LiftParty> {
 	const liftSecret = ed25519.utils.randomSecretKey()
+	const database = new Database()
+	await registerCrypto(database)
+	await applySchema(database, PORTFOLIO_ID, readSchema('portfolio'))
 	return {
 		party: newParty(label),
 		agent: newKey(),
 		liftSecret,
 		liftKey: toText(ed25519.getPublicKey(liftSecret)),
 		tallies: [],
-		store: new MemorySettlementStore(),
+		store: new PortfolioSettlementStore({ database, machine: `${label}-machine` }),
 	}
 }
 
@@ -175,7 +183,7 @@ async function start(world: World, a: LiftParty, b: LiftParty, c: LiftParty, ab:
 
 describe('a lift whose only medium is the tallies', () => {
 	it('A pays C through B: each tally sets the value aside, then settles it, and every party reads commit', async () => {
-		const [a, b, c] = ['A', 'B', 'C'].map(liftParty) as [LiftParty, LiftParty, LiftParty]
+		const [a, b, c] = (await Promise.all(['A', 'B', 'C'].map(liftParty))) as [LiftParty, LiftParty, LiftParty]
 		const ab = await tallyBetween(a, b)
 		const bc = await tallyBetween(b, c)
 		const world = new World([a, b, c])

@@ -11,9 +11,8 @@
 -- current answer. (LiftJournal and ExchangeRateQuote below predate the extension and keep their
 -- revisioned shape: the lift agent's machine is LiftJournal's one writer.)
 --
--- NOTE: no views. An extension's stored catalog keeps its tables but not its views, so on every
--- later open Sereus finds a view to create, judges the store not migratable, and refuses to open
--- it (`ExtensionStoreIncompatibleError`, seen with Sereus 2.5.0). A reader writes the query itself.
+-- No views: Sereus before 3.0 refused an extension's later opens when it declared one (sereus#94);
+-- a reader writes the query itself.
 
 -- One record of the party's, as one machine last set it: a profile field, a preference, an
 -- exchange rate, a trusted publisher or agreement, an item set aside, an invitation made. Each
@@ -27,7 +26,7 @@ table PartyRecord (
     Value text null,
     At text check (IsISODateTime(At)),                       -- when the writing machine set it
     primary key (Kind, Key, Machine)
-) with tags ("sereus.extensionSchemaVersion" = 1);
+) with tags ("sereus.extensionSchemaVersion" = 2);
 
 -- In-flight lift bookkeeping: the agent's cross-tally correlation of a lift in progress.
 -- The authoritative per-edge state is the pending lift chit in each tally strand's Ledger;
@@ -118,3 +117,52 @@ table ExchangeRateQuote (
 -- N sub-units of extra originator cost. Bounded and acceptable now; only matters if very long
 -- routes ever appear. If they do, revisit whether the dust should be redistributed rather than
 -- all borne by the originator.
+
+-- The party's side of its lifts, as TallyNet's settlement node keeps it (its SettlementStore): what
+-- the party has verified of each lift, kept here so whichever of the party's machines takes the
+-- lift's next step reads it (docs/architecture.md § The cadre conducts a lift). The tallies carry
+-- what partners record; these tables hold only what the party's own node has checked or decided.
+-- Each row is keyed by the machine that wrote it, so machines that were apart never conflict; a
+-- reader folds them.
+
+-- A lift's immutable core (TallyNet's canonical encoding, base64url), as each machine first saw it.
+table LiftCore (
+    TransactionCode text,
+    Machine text,
+    Core text not null,
+    primary key (TransactionCode, Machine)
+);
+
+-- A fact the party's node verified (TallyNet ProofFact, canonical encoding), keyed by the fact's
+-- identity and key class (factId|keyClass). A reader folds every machine's rows into one set.
+table LiftHeldFact (
+    TransactionCode text,
+    FactKey text,
+    Machine text,
+    Fact text not null,
+    primary key (TransactionCode, FactKey, Machine)
+);
+
+-- The delivery last exchanged with one member of a lift (so a node does not echo it back). The
+-- latest At across machines governs.
+table LiftPeerDelivery (
+    TransactionCode text,
+    Address text,
+    Machine text,
+    Delivery text not null,
+    At text check (IsISODateTime(At)),
+    primary key (TransactionCode, Address, Machine)
+);
+
+-- A tally's part of a lift, once released: what the party decided it moved. The first decision
+-- governs (a release is terminal): a machine records one only when none is held, and a reader takes
+-- the earliest At across machines.
+table LiftRelease (
+    TransactionCode text,
+    Tally text,              -- the nonce the lift names the tally by
+    Machine text,
+    Effect text check (Effect in ('moves', 'none', 'void')),
+    At text check (IsISODateTime(At)),
+    primary key (TransactionCode, Tally, Machine)
+);
+

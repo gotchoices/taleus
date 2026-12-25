@@ -29,3 +29,12 @@ export function decodeFact(text: string): ProofFact {
 export function factKeyOf(fact: ProofFact): string {
 	return `${factId(fact.fact)}|${fact.fact.key}`
 }
+
+/** Any value TallyNet carries (a delivery, say), the same way. */
+export function encodeValue(value: unknown): string {
+	return toText(canonicalEncode(value as Encodable))
+}
+
+export function decodeValue(text: string): unknown {
+	return decode(fromText(text))
+}
