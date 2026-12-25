@@ -32,11 +32,13 @@ Decided (developer, 2026-12-24/25):
 - TallyNet code that assumes messages is adapted here, asking first for any substantial change.
 
 Open:
-- [x] **What proves a cadron acts for the party** (decided 2026-12-25, option A): the tally strand's own
-  `MemberPeer` binding of the cadron's strand peer key to the party's member key; exactly two
-  members per tally strand. Needs a cadre-task signer for the strand peer key (noted for the
-  cadre-task context in `tmp/sereus-cadre-task-sandbox-suggestions.md`, addendum). Reconsider a
-  person-signed delegation row on the tally if this runs into trouble.
+- [x] **What proves a cadron acts for the party** (decided 2026-12-25): the party's trading variables on
+  the tally name its agents (authorized cadron identity keys), signed with a person key; the schema
+  requires a conditional chit to be signed by a current agent of its issuer. The lift's core carries
+  only the acting cadron's per-lift key; the conditional chit names the lift and that key. Sereus
+  keeps the owner's proof of each machine privately (`CadrePeer` vouch) and gives the schema no way
+  to reach it, so the tally records the grant itself. The UI offers to change the agents whenever
+  trading variables are recorded. Needs cadre-task's planned identity-key signer and made keys.
 - [ ] `docs/lift-model.md` (the developer's): R5, R17, R28 and R32 assume contact points or
   referees, which facts travelling only between tally partners do not have.
 - [ ] Sereus's sandbox for app code on cadrons (designed, not built; our suggestions in
