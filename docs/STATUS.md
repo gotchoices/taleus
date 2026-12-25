@@ -56,8 +56,13 @@ Plan (in order; lift code runs in-process until Sereus's sandbox exists):
 - [ ] **2. Schema.** `Lift`, `LiftFact`, route query and answer tables; a lift chit's validity claim
   and proof; exactly two members per tally strand; drop the legacy voter-majority
   `LiftFinalize`/`LiftVoid` recompute; raise `TALLY_SCHEMA_VERSION`.
-- [ ] **3. Delete the legacy lift code** (consensus adapter, libp2p transport, old agent and its
-  doubles).
+- [ ] **3. The simulator on the new lift code, then delete the legacy code.** `tallysim`'s opt-in real
+  entity (`src/sim/real-entity.ts`, `real-strand.ts`, registered by its CLIs, server and viewer)
+  books payments through the legacy settlement (`applyResolution`, the pledge helpers,
+  `verifyVoterMajority`). Developer (2026-12-25): the simulator uses its own abbreviated model or
+  the real lift code, and runs when we are done; order is free. So after item 4, the real entity
+  moves onto the new lift code (asking before changing `tallysim`), then the legacy lift code and
+  libp2p transport are deleted. The deletion is ready on local branch `delete-legacy-lift`.
 - [ ] **4. An in-memory lift across three parties**, every step a fact on in-memory tally strands and a
   separate call, TallyNet behind a strand adapter, a hand-built route; then route search over
   strands; then quotes from signed prices (`quotesFrom`).
