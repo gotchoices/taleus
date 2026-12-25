@@ -6,7 +6,7 @@ What TallyNet is ported from, what is sound in it, and what is broken or missing
 
 ## Summary
 
-ChipNet is a *meta-protocol*: it runs route discovery and a promise/commit consensus, but the host supplies messaging, persistence, the meaning of link terms and resource holds, all through callbacks. That shape is right for Taleus and is kept. The code itself is prototype grade:
+ChipNet is a *meta-protocol*: it runs route discovery and a promise/commit consensus, but the host supplies messaging, persistence, the meaning of link terms and resource holds, all through callbacks. The callback shape is kept; the messaging is not: a Taleus host records every step on a tally the two partners share. The code itself is prototype grade:
 
 - **Discovery** (unidirectional) works for its happy path, but several filters are no-ops and its time budget is pinned to a debug constant.
 - **Transaction/consensus** has no tests, and its signature verification does nothing (see [Transaction module defects](#transaction-module-defects)).
@@ -156,13 +156,13 @@ All three, like ChipNet, are CommonJS in practice (`"target": "module"` is a typ
 
 ## What is worth keeping
 
-- The callback boundary: host supplies `findAddress`, `queryPeer`, `updatePeer`, state stores, negotiation and resource hooks. Taleus's existing adapters were written against exactly these (see [design.md § The seam taleus-core already defines](design.md#the-seam-taleus-core-already-defines)).
+- The callback boundary: the host supplies state stores, negotiation and resource hooks. Not `queryPeer`/`updatePeer`: a Taleus host carries nothing between machines (design.md § Route search).
 - Nonce anonymisation of edges per session.
-- Step-wise BFS with per-node sub-query state and reentrance tickets, which keeps each node's fan-out local and private.
+- Each node's fan-out local and private, by its own policy. ChipNet's originator-driven rounds with reentrance tickets are kept only in the request/response `DiscoveryNode`.
 - Building the path outward and the member list on the return trip: the return trip is where each node knows both its in-edge and its chosen out-edge.
 - A self-describing record (payload + topology + signature lists) merged by union, so the protocol tolerates any delivery order.
 - The `RuleSet` helper for explainable validation.
-- The Pareto/histogram time-budget idea (once it is actually wired and its stats validated).
+- ~~The Pareto/histogram time-budget idea~~ — not kept: a record-driven search has no time budget.
 
 ## Regression check: TallyNet vs ChipNet, feature by feature
 
@@ -191,7 +191,7 @@ Status legend: **kept** (same behaviour), **improved** (TallyNet better, by desi
 | Late-answer folding / sleeping nodes across rounds | `participant.ts:101` (budget hard-coded `1000`) | `harvest` + `late-answer-folded` trace (`participant.ts:375`); real budget | kept (budget fixed) |
 | `budgetedStep` timer hygiene | leaks one `setTimeout` per step (`sequencing.ts:9`) | clears in `finally`, abort signal (`sequencing.ts`) | improved (fixed) |
 | Plan dedupe (by path) | none — can emit duplicates (`participant.ts:121`) | `foldPlans` `seen` set (`participant.ts:443,728`) | improved (new) |
-| Histogram/Pareto adaptive budget + trusting peer `QueryStats` | `originator.ts:62-112`, `validatedStats` stub trusts peers | linear budget; `QueryStats` informational-only (`types.ts:108`) | dropped-reason (design.md § Time budget; `feat-tallynet-adaptive-budget`) |
+| Histogram/Pareto adaptive budget + trusting peer `QueryStats` | `originator.ts:62-112`, `validatedStats` stub trusts peers | linear budget; `QueryStats` informational-only (`types.ts:108`) | dropped-reason (design.md § Route search; `feat-tallynet-adaptive-budget`) |
 | `recordGrowth`/`UniOriginatorState`, `reportOverhead`, `reportTimingViolation` | present but **dead/untrusted** (never wired into control flow) | dropped (`discovery/store.ts:16`) | dropped-reason |
 | Target-secret encryption inside `discover` | `originator.ts:27` (AsymmetricVault) | host pre-encrypts `Target.secret`, passed through | dropped-reason (seam moved host-side) |
 | `getNonceToLinkMap` (nonce→link for the commit engine) | `memory-participant-state.ts:78` | `discovery/store.ts:108` | kept |
@@ -228,17 +228,17 @@ From `../chipnet/doc/{discovery,cluster}.md` and the two `todo.md` files. Each i
 | Designed feature | What it is (plain language) | Owner |
 |---|---|---|
 | Bidirectional / omnidirectional search | Payer and payee both search; frontiers meet — far faster | `feat-tallynet-bidirectional-search` |
-| Ring/star propagation + convergence node | Promise/commit travels both ways around the loop, meeting at one node | Not adopted: push-to-reachable plus contact points and pull reach every member (design.md § Record availability) |
-| Pre-promise void on timeout; void-on-timeout at commit; timeout backoff | A party that waits too long signs void; deadline resolves a stuck tie | `tallynet-deadline-timeout-votes`, `tallynet-void-incomplete-promises` (done) |
-| Stalled-transaction recovery (periodic re-reach / fetch record) | Keep re-reaching peers until the record settles | `tallynet-stalled-recovery` (done; + partner-level remedies `feat-lift-timeout-release`) |
+| Ring/star propagation + convergence node | Promise/commit travels both ways around the loop, meeting at one node | Not adopted: facts travel hop by hop on the route's tallies (design.md § Settlement) |
+| Pre-promise void on timeout; void-on-timeout at commit; timeout backoff | A party that waits too long signs void; deadline resolves a stuck tie | done in the legacy voter engine; under rule sets, what ends a quiet lift is the rule set's, each deadline read on the party's own clock |
+| Stalled-transaction recovery (periodic re-reach / fetch record) | Keep re-reaching peers until the record settles | done in the legacy voter engine; unneeded over replicated tallies |
 | Dead referees / network splits | Majority of voters offline, or an island with a minority, stalls until a link returns | the accepted limit and partner-level remedies (bilateral unreserve, repair lift) in `feat-lift-timeout-release` |
 | Referee "extra votes" (require added peer voters as a term) | A node can demand extra voters to take part | `tallynet-voter-model` |
 | Lying referees (equivocation) + remedies | A voter commits to some, voids to others; keep proof, repair | `tallynet-voter-model` + `feat-tallynet-hostile-peers`; measured by `tallysim-hostile-actors` |
 | Query economics / policing / quotas; "don't escalate depth while all candidates in-flight" | Charge queries, cap fan-out, down-rank slow peers, rate-limit neighbours | `debt-tallynet-query-economics` + `feat-tallynet-hostile-peers` |
 | Advertising open balances to neighbours | Push open lift capacity so searches start warm | `debt-tallynet-query-economics` (names it) |
-| THIST time-sync / adaptive logical clock | Cross-node clock offsets; order-based clock for time-travel testing | adaptive budget → `feat-tallynet-adaptive-budget`; the logical clock is effectively **built** (`src/testing/clock.ts` `VirtualClock` + injected `Clock` port) |
+| THIST time-sync / adaptive logical clock | Cross-node clock offsets; order-based clock for time-travel testing | not adopted: no search budgets, each party reads a query's age by its own policy; the logical clock is effectively **built** (`src/testing/clock.ts` `VirtualClock` + injected `Clock` port) |
 | Verify the target's signature against its address; "whispering" identity checks | Confirm the party answering as the target actually holds that key; peer-of-peer identity confirmation | **unowned → `feat-tallynet-identity-verification` (new backlog)** |
-| Path / address caching | Cache disclosed addresses to shorten future searches | **unowned → `feat-tallynet-discovery-caching` (new backlog)** |
+| Path / address caching | Cache disclosed addresses to shorten future searches | adopted as route records left on tallies, which steer later searches (Taleus architecture § What a search leaves behind) |
 | Portals; comms-vs-lift intent priority; target anonymising nonce; stale-query GC; B+Tree state | Smaller discovery refinements | soft-adjacent to `feat-tallynet-bidirectional-search` / `feat-tallynet-lift-identity-options`; minor — no ticket until a step needs them |
 
 ### Tests ChipNet exercises that TallyNet's don't

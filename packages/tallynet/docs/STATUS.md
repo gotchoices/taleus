@@ -6,18 +6,18 @@ Where TallyNet and its simulator stand, as a checklist in the order the work fol
 
 TallyNet was developed and measured on its own first, with a simulator stand-in for the Taleus entity. That stand-in began to duplicate `taleus-core` (and once got shared-tally recording wrong), so the plan changed (2026-11-27):
 
-- **Bind now.** `taleus-core` is bound to TallyNet next, with voter sets from the start. What remains open in the protocol (consensus defaults, hostile tuning, the equivocation rule) is proposal parameters that don't reshape the bound code. Treat "what a tally must verify" (design.md § Lift proposal and settlement) as the binding contract.
-- **Simulate only the world.** The simulator runs real `tallynet` and, per run, either real `taleus-core` entities or a deliberately simple fast entity behind one interface; it builds the population, wires the transport and clock, injects faults and observes. Spec: [`packages/tallysim/docs/spec.md`](../../tallysim/docs/spec.md).
+- **Bind now.** `taleus-core` binds TallyNet's settlement node over the tally strands: every lift step a record on a shared tally, never a message (design.md; Taleus `docs/architecture.md` § Lifts and TallyNet). The binding contract is architecture § What a lift records on a tally.
+- **Simulate only the world.** The simulator runs real `tallynet` and, per run, either real `taleus-core` entities or a deliberately simple fast entity behind one interface; it builds the population, wires shared tallies and the clock, injects faults and observes. Spec: [`packages/tallysim/docs/spec.md`](../../tallysim/docs/spec.md).
 - **Every node decides alone.** No rule is global (design.md principle 0). The simulator may set up the world and watch it; every runtime transition is an entity acting on what it holds.
 - **Driven by agents too.** The simulator is a service with one command set used by MCP (agents, headless), the CLI and the browser viewer, so agents can run full end-to-end checks and the developer can watch.
 
 ### 1. Protocol core
 - [x] Shared pieces: crypto ports, session codes, nonces, canonical digest, step sequencing, rule engine; `Clock` and `TraceSink` ports; `tallynet/testing` (`tallynet-scaffold`, `tallynet-discovery-ports`)
 - [x] Discovery: one round per level, depth = hops, hooks for currencies (`tallynet-discovery`)
-- [x] Consensus: union merge, promise then vote, every signature verified, forged-vote side pool (`tallynet-consensus`, `debt-tallynet-forged-commit-shadows-vote`)
+- [x] Consensus (legacy voter engine): union merge, promise then vote, every signature verified on arrival (`tallynet-consensus`, `debt-tallynet-forged-commit-shadows-vote`)
 - [x] Regression check against ChipNet: no correctness regressions; push-echo fixed (`tallynet-chipnet-regression`, `bug-tallynet-push-echo-suppression`)
-- [x] Voter model: terms (participant / voter / referee), consensus method and lift contract as proposal parameters, acceptance and plan-scoring hooks, the originator's plan→record minting, record pull, equivocation proof (`tallynet-terms-and-proposal-params`, `tallynet-lift-policy-hooks`, `tallynet-originator-proceed`, `tallynet-record-availability`)
-- [x] Timeouts: deadline from the transaction code, voters void at the deadline, recovery loop (`tallynet-deadline-timeout-votes`, `tallynet-stalled-recovery`)
+- [x] Voter model: terms (participant / voter / referee), consensus method and lift contract as proposal parameters, acceptance and plan-scoring hooks, the originator's plan→record minting, record pull (legacy voter engine), equivocation proof (`tallynet-terms-and-proposal-params`, `tallynet-lift-policy-hooks`, `tallynet-originator-proceed`, `tallynet-record-availability`)
+- [x] Timeouts (legacy voter engine): deadline from the transaction code, voters void at the deadline, recovery loop (`tallynet-deadline-timeout-votes`, `tallynet-stalled-recovery`)
 - [x] Void when the promise set never completes: at the deadline a voter that hasn't committed votes void even without every promise, so a lift with a dead participant closes (`tallynet-void-incomplete-promises`)
 - [x] Per-node settings for the remaining hard-coded limits (pending-vote cap, proof cap, TTL ceiling), each defaulting to today's value (`tallynet-per-node-consensus-limits`)
 - [ ] Equivocation rule as a proposal parameter: first vote counts, or the equivocator counts in neither direction with the proof carried to every member (`tallynet-equivocation-rule`)
@@ -80,18 +80,23 @@ Order (R = tess runner, A = interactive agent, D = developer):
 7. [x] R: general evaluator (`13.83-tallynet-rule-set-evaluator`; `state(e)` from the decision only, `13.84`). In parallel, D + A: independent audit of the
    shortlist (`feat-tallynet-formal-shortlist-audit`).
 8. [x] R: proposal/acceptance (`13.85`), rule-set record fields (`13.852`), chit proofs checked off-database
-   by the evaluator with the schema checking authenticity only (`13.855`–`13.856`); shortlist drivers A/B/C,
+   by the evaluator (`13.855`–`13.856`; the schema now judges no lift at all); shortlist drivers A/B/C,
    retiring the interim classifier (`13.86`–`13.8614`); route constraints and non-default e2e (`13.865`,
    `13.866`); high-key facts counted only under the high key (`13.88`).
 9. [x] R: app-facing status API + `docs/integration.md` (`13.871`, `13.872`).
 10. [ ] R: algorithms head to head in tallysim (`feat-tallysim-settlement-comparison`); app wiring for
     stories 23/32 (`feat-lift-attention-wiring`, needs `feat-attention-signals`).
 
+### 7. Records, not messages (worked in the foreground with the developer, tracked in Taleus `docs/STATUS.md`)
+- [x] Settlement node run a step at a time over shared tallies (`taleus-core` `src/lifts/`); docs brought back to the record-based design
+- [ ] Route search as records: the per-party steps on a query and on an answer, over records a party holds, with targets of the payee's choosing, hints and answerable targets; `DiscoveryNode` kept for the long-lived hosts until tallysim moves over
+- [ ] tallysim on the new lift code, then the legacy voter engine (`src/consensus/`) and `taleus-core`'s `src/lift/` retired
+
 Parked: `feat-tallynet-formal-two-way-unwind`, `debt-tallynet-formal-ladder-timely-leg` (catalogued as
 unexplored/open).
 
 ### Deferred until a step needs them
-Protocol: `feat-tallynet-multi-path-lift`, `feat-tallynet-adaptive-budget`, `feat-tallynet-bidirectional-search`, `feat-tallynet-routing-hints`, `feat-tallynet-trust-query`, `feat-tallynet-lift-identity-options`, `feat-tallynet-identity-verification`, `feat-tallynet-discovery-caching`, `debt-tallynet-query-economics`.
+Protocol: `feat-tallynet-multi-path-lift`, `feat-tallynet-bidirectional-search`, `feat-tallynet-trust-query`, `feat-tallynet-identity-verification`, `debt-tallynet-query-economics`. Overtaken by the record-based design (§ 7), so obsolete: `feat-tallynet-adaptive-budget` (no budgets), `feat-tallynet-routing-hints` and `feat-tallynet-discovery-caching` (hints and old records steering are the design), `feat-tallynet-lift-identity-options` (per-lift keys are the design).
 Simulator: `feat-tallysim-viewer-3d` (only if phase 3 falls short), `feat-trace-plan-found-path`, `feat-tallysim-false-capacity-advertising`, `feat-tallysim-hostile-query-flooding`.
 Cleanups: `debt-tallynet-macrotask-callback-drop`, `debt-tallysim-sweep-clone-extraction`, `debt-tallysim-viewer-headless-webgl-smoke`, `debt-tallysim-experiment-drift-guard`.
 

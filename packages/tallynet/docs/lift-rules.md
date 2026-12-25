@@ -13,7 +13,7 @@ whether it can and will take part.
 |---|---|---|
 | Binds | the **parties** (people) | each party's **lift engine** |
 | Says | duties (honesty, competence, fidelity, good faith), remedies; that the parties adopt the rule set's outcomes | which signed facts exist, who may sign them and when, which one decides a tally's value, and the maximum times the parties sign up to |
-| Enforced by | the parties' agreement, reputation, dispute process | each party's engine, which checks every chit it writes or reads; the tally schema checks the signatures |
+| Enforced by | the parties' agreement, reputation, dispute process | each party's engine, which checks every chit it writes or reads; the tally schema checks only shape and that each conditional chit, lift chit and release is signed by an agent of its party |
 | Format | Stroc document | DAG-CBOR document (below) |
 
 - **The prose adopts the rule set.** A lift is carried out under the rule set named in the lift record, and the
@@ -98,7 +98,8 @@ alarm for people instead of changing the value (§ Conflicts and alarms).
 
 **Absence is agreed, never tested.** With no master clock, nobody can prove that something failed to arrive in
 time. A rule never acts on "X did not happen". Instead, the parties who would bear the consequence sign a positive
-fact ("we agree time is up"), or a delegate they all accepted in advance signs it (a timekeeper referee). That
+fact ("we agree time is up"), or a delegate they all accepted in advance signs it (a timekeeper referee; whether
+an outside delegate can fit is open, since it shares no route tally). That
 signed agreement is what rules act on, and it binds only those who signed it or delegated it. A fact signed by one
 side alone cannot outrank a fact both sides agreed, so a unilateral timeout stays overridable.
 
@@ -109,7 +110,9 @@ side alone cannot outrank a fact both sides agreed, so a unilateral timeout stay
 `payer`, `payee`, `participant`, `voter` (a member set named in the lift), `originator`, and per tally `e`:
 `giver(e)`, `receiver(e)`, `partners(e)` (both of them), `position(e)` (counted from 0: the payee's own tally is
 0, rising by one per tally toward the payer). `size(role)` is the number of members in a role, fixed when the lift
-forms (e.g. `size(participant)`).
+forms (e.g. `size(participant)`). The referee terms below (`referee`, `nominator`, `anchor`) are for study: whether
+voters outside the route can take part is open, since a referee shares no tally on the route to record or read a
+fact on.
 
 - `self` — in a licence, the member signing the fact being checked.
 - `nominator(x)` — for a referee `x`, the participant that proposed it; the lift record names it beside the
@@ -177,7 +180,7 @@ A licence says who may sign a fact, with which key, and when:
 | Field | Meaning |
 |---|---|
 | `by` | the role that may sign: one signature per member of it (`payee`, `participant`, `receiver(e)`, `partners(e)`, …) |
-| `key?` | `routine` (default: the node's everyday signing key) or `high` (a key the person keeps apart from the always-on node) |
+| `key?` | `routine` (default: the acting machine's per-lift key) or `high` (a person key the party registered on the tally, kept apart from its machines) |
 | `human?` | `true` if the step is a person's choice: the engine never signs it on its own; an app offers it to the person |
 | `requires?` | checked by every validator (the writer's engine, every reader's engine, any observer): signed facts present in the set |
 | `expects?` | checked only by the signer before it signs, on its own knowledge: its clock (`after(t)`, `before(t)`), the absence of something, its own risk. Validators never evaluate these; with no master clock they couldn't |
@@ -249,17 +252,19 @@ healed lift's facts do not change.
 
 A tally-level chit (release, reverse, reassert) carries its **proof**: the signed facts that satisfied its
 licence. The lift record carries the rule set CID. The proof is stored with the chit, so anyone holding the tally
-can evaluate it again. Validity is checked in two layers:
+can evaluate it again. The proof is the recorder's **validity claim**. Validity is checked in two layers, both by
+the engines — the writer's before it writes, the partner's as the chit arrives, any observer's from the stored
+rows — never by the tally schema, which checks only the shape of what is recorded and that its signer is an agent
+of its party:
 
-- **Authentic — the tally schema.** Each fact in the proof is signed by the key it names, and the proof is bound
-  to this lift, its rule set CID and this chit. These checks use only the platform's generic functions
-  (`digest`, `verify`), so the schema stays free of the rule language. Facts are signed over one of two
-  preimages: the consensus faces (`P`/`NP`/`C`/`NC`) over the record digest, every other fact over the chit-fact
-  digest (`docs/integration.md` § 5).
+- **Authentic.** Each fact in the proof is signed by the key it names, and the proof is bound to this lift, its
+  rule set CID and this chit. Facts are signed over one of two preimages: the consensus faces (`P`/`NP`/`C`/`NC`)
+  over the record digest, every other fact over the chit-fact digest (`docs/integration.md` § 5).
 - **Sufficient — the evaluator.** Does the proof satisfy the licence's `requires`, under the rule set and the
-  tally? One **general evaluator** for the rule language answers this; no rule set is hard-coded anywhere. It runs
-  in the writer's engine before it writes, in each reader's engine as the chit arrives, and in any observer
-  re-checking from the stored rows.
+  tally? One **general evaluator** for the rule language answers this; no rule set is hard-coded anywhere.
+
+A partner that finds a claim false raises an alarm with the signed evidence; the false claim is attributable to
+its recorder.
 
 - Software must be as capable as the *language*, not as every rule set. A new language version means a software
   upgrade, and the `requires` check tells a node when it needs one.
@@ -279,7 +284,7 @@ release request at its position. Parties sign up to them knowingly.
 
 Behaviour the guarantees depend on (the payee decides by the expiry, partners answer within their limits, facts
 are forwarded) is a duty of the parties, stated in the prose, not an order to software. It appears as **assumptions** in reviews: "no honest party ends
-short, provided neighbours answer within their declared limits and messages arrive within `deliveryBound`".
+short, provided neighbours answer within their declared limits and a fact recorded on a tally reaches the partner within `deliveryBound`".
 When a partner violates an assumption, its neighbour is the one harmed and the one with a remedy.
 
 ## Parameters
@@ -328,7 +333,7 @@ finding in route terms, so a rule set can state it as a constraint.
 2. Check every `requires` block is implemented; ignore unknown `optional` ones.
 3. Check the prose CID is acceptable.
 4. Check each proposed value is in range, within the node's own limits, and that all constraints hold.
-5. Decide whether it can live within the declared limits for this lift (e.g. stay online until its deadline).
+5. Decide whether it can live within the declared limits for this lift (e.g. keep a machine of its cadre reachable until its deadline).
 6. Promise, or refuse.
 
 **Policy for unknown rule sets.** A node keeps the CIDs it accepts, optionally with narrower ranges. By default it
@@ -410,7 +415,7 @@ checked: [<formal findings CID>]
 ```
 
 Findings: no honest party short under the assumptions (the payee decides by the expiry, partners answer
-within their limits, facts are forwarded, messages arrive within `deliveryBound`). A commit that reaches a relay
+within their limits, facts are forwarded, a recorded fact reaches the partner within `deliveryBound`). A commit that reaches a relay
 after that relay's own release deadline leaves it short permanently (release outranks commit). This needs both
 "not my give committed" and the chit carrying its proof; without them the loss has a second, spurious path.
 Barring the payee from releasing its own tally closes the payee's race against itself, which the repairable
@@ -749,9 +754,8 @@ rank:
 3. **State outside the lift.** Credit capacity, overlift and the silence cap count across tallies and lifts.
    They belong to the tally (trading variables, credit limit) and node policy, not to a lift rule set. A rule
    set can only *declare* that it relies on one: `requires: [capacity.cap]`.
-4. **Delivery is behaviour.** Push, pull, contact points and the closing link decide who *learns* an outcome,
-   not which facts are valid, so they fall outside the language. A rule set can still require something checkable
-   in the record's topology, e.g. "every voter publishes a contact point". Needs topology conditions **(new)**.
+4. **Carrying is behaviour.** Which tallies a party records a fact on decides who *learns* an outcome, not which
+   facts are valid, so it falls outside the language.
 5. **Proof-strength variants** (`equiv-any`, `equiv-submajority`, `void-set`) change the safety class
    (submajority can strand a half-run unwind). By the rule in § Parameters they belong inside the hash as
    distinct conditions, not an enum parameter. A3 should be split into three rule sets.

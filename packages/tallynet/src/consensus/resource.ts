@@ -133,8 +133,8 @@ export interface TrxParticipantResource<TTerms, TPayload> {
 	 * signed preimage (the commit digest drops each promise's `attachment` before hashing, see `digest.ts`),
 	 * so a promise-phase attachment changes no digest and is never signed either way. Taleus rides a debtor's
 	 * issuer-signed per-edge pledge here at promise time, so a cooperating tally partner can write that pledge
-	 * on their shared strand if the debtor went silent before writing its own (docs/design.md § Record
-	 * availability, principle 3). Default when omitted: no attachment.
+	 * on their shared strand if the debtor went silent before writing its own (docs/design.md § The legacy
+	 * voter-majority engine). Default when omitted: no attachment.
 	 */
 	resolveAttachment?(decision: 'P' | 'NP' | 'C' | 'NC', ctx: ResourceContext<TTerms, TPayload>): unknown
 }

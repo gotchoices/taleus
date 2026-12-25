@@ -293,13 +293,13 @@ A licence says who may sign a fact, with which key, and when. `licences` maps a 
 | Field | Type | Meaning |
 |---|---|---|
 | `by` | expression → role/member | Who may sign: one signature per member of the role (`payee`, `participant`, `receiver(e)`, `partners(e)`, …). |
-| `key` | `routine` \| `high` | `routine` (default: the node's everyday signing key) or `high` (a key the person keeps apart from the always-on node). The default is omitted at canonicalisation. |
+| `key` | `routine` \| `high` | `routine` (default: the acting machine's per-lift key) or `high` (a person key the party registered on the tally, kept apart from its machines). The default is omitted at canonicalisation. |
 | `human` | bool | `true` if the step is a person's choice: the engine never signs it on its own; an app offers it to the person. Default `false`, omitted at canonicalisation. |
-| `requires` | expression → bool | Checked by every validator — the writer's engine before it signs, each reader's engine as the chit arrives, any observer from the stored rows — against signed facts present in the set. The tally schema checks only the proof's signatures (the authentic layer, § 8); it never evaluates `requires`. |
+| `requires` | expression → bool | Checked by every validator — the writer's engine before it signs, each reader's engine as the chit arrives, any observer from the stored rows — against signed facts present in the set. The tally schema never evaluates `requires`, nor checks the proof's signatures (§ 8). |
 | `expects` | expression → bool | Checked **only by the signer** before it signs, on its own knowledge: its clock (`after(t)`, `before(t)`), the absence of something, its own risk, its own tally state (`my give …`). Validators **never** evaluate these; with no master clock they could not. |
 
 **Checking a high key.** A `high` fact is signed with a person key: one the person registered on a tally they
-hold, never the always-on node's key. A validator can check a signature only against a key it has, and only a
+hold, never a machine's per-lift key. A validator can check a signature only against a key it has, and only a
 member's tally partners hold the person keys registered on their tallies (a member may register several). So a
 raw `high` fact never counts, not even on its signer's own node. The signer's **tally partner** on the route
 checks the key against their shared tally and, when it is registered there, signs a routine `vouch` fact naming
@@ -499,7 +499,7 @@ evaluator ticket's to build; the constraint evaluator (which checks a proposer's
 |---|---|---|
 | **Lift outcome** | `deciders` | The outcome whose condition holds over the facts present; when several hold, `deciders.order` breaks the tie (first listed wins). With no `order`, the conditions are expected to be mutually exclusive in any one view (rule 21 guarantees it for vote counts within the declared tolerance); if several still hold, the alphabetically first wins and the outcome is flagged a tie. |
 | **Per-tally value** | `rank` | The `then` value of the first rank rule whose `if` holds (or the catch-all): `value`, `none`, `lift-outcome` (take the lift outcome), or `void`. |
-| **Licence validity** | `licences`, § Validity | For a signed fact carrying its proof, whether its licence `requires` holds over the facts present. `expects` is never checked by a validator. An honest engine never signs a chit whose proof fails this, and every reader re-checks on arrival, so a chit that fails it anyway is a detectable, attributable **alarm** (§ Validity in `lift-rules.md`) — not something the tally schema blocks, since the schema checks only authenticity (§ 8), never `requires`. |
+| **Licence validity** | `licences`, § Validity | For a signed fact carrying its proof, whether its licence `requires` holds over the facts present. `expects` is never checked by a validator. An honest engine never signs a chit whose proof fails this, and every reader re-checks on arrival, so a chit that fails it anyway is a detectable, attributable **alarm** (§ Validity in `lift-rules.md`) — not something the tally schema blocks, since the schema judges no lift (§ 8). |
 | **Finality class** | § Facts form a set (Finality) | Whether any fact that outranks the current value can still legally be signed by anyone. Acting on a value (releasing credit, shipping) is safe only once it is final. Nothing ranked below a double-signature proof is strictly final (a double signature can always still appear); an `agreed` outcome stays put. |
 | **Alarm** | § Conflicts and alarms | Raised when the set holds a contradiction (a double signer, or two `agreed` outcomes both present), naming the signers. Moves no value; it is the people-facing escalation and the evidence for the tally contract's remedy. |
 
@@ -509,8 +509,7 @@ signed-fact preimage; see § 8 *The authentic layer*.
 
 A chit proof is read through **two independent gates**, both pure and never-throwing read-outs in
 `src/ruleset/chit-proof.ts`. The engine runs both — in the writer's engine before it signs, in each
-reader's engine as the chit arrives, and in any observer; the tally schema runs only the **authentic**
-gate (§ 8), never the sufficient one:
+reader's engine as the chit arrives, and in any observer; the tally schema runs neither (§ 8):
 
 - **authentic** — `chitProofAuthentic`: every signed fact in the bundle really carries its signer's key
   over a preimage bound to this lift (§ 8 *The authentic layer*). A forged signature or a proof lifted from
@@ -701,23 +700,20 @@ same bytes and therefore the same CID.
 
 ---
 
-## 8. The schema's authentic-layer check, and why sufficiency stays in the evaluator
+## 8. Why validity stays in the engines
 
-The Quereus tally schema (`packages/taleus-core/schema/`) checks exactly one thing about a chit at
-append time: is it **authentically** signed (§ *The authentic layer* below)? It never implements licence
-matching, never evaluates a licence's `requires`, and never runs any other part of the rule-set language.
-**Sufficiency** — does the chit's carried proof satisfy its licence's `requires`? — is the rule-set
-**evaluator**'s job (`src/ruleset/evaluator.ts`): it runs in the writer's engine before the chit is
-written, in each reader's engine as the chit arrives, and in any observer re-checking from the stored
-rows (§ Validity in `lift-rules.md`). It is deliberately not a database function — the storage platform
-carries nothing app-specific, so a strand's checks are only those its generic functions (`digest`,
-`verify`) can express.
+The Quereus tally schema (`packages/taleus-core/schema/`) judges no lift. It checks the shape of what is
+recorded and that its signer is an agent of its party; it never verifies a lift fact's signature, never
+implements licence matching, never evaluates a licence's `requires`, and never runs any other part of the
+rule-set language. Both gates — **authentic** (§ *The authentic layer* below) and **sufficient** (does the
+chit's carried proof satisfy its licence's `requires`?) — are the engines': the writer's before the chit
+is recorded, its partner's as the chit arrives (the audit of the recorder's validity claim), and any
+observer's re-checking from the stored rows (§ Validity in `lift-rules.md`). A lift algorithm is code, and
+a database check cannot run it; the storage platform carries nothing app-specific.
 
-That split was not arbitrary: ticket `feat-tallynet-rule-set-proposal-acceptance` asked whether
-sufficiency could be ported into a Quereus `CHECK` the same way the authentic layer is, and found real
-limits. They are recorded below because they explain why sufficiency lives in the evaluator rather than
-the schema, and because the **counting core** they did prove out is exactly what the legacy
-voter-majority schema gate (below) already uses.
+Ticket `feat-tallynet-rule-set-proposal-acceptance` asked whether sufficiency could be ported into a
+Quereus `CHECK`, and found real limits. They are recorded below because they explain why it stays in
+code even where SQL could express part of it.
 
 **What a schema-side sufficiency check would have had to cover.** Across the whole catalog
 (`src/ruleset/catalog.ts`), licence `by`/`requires` expressions use only these operators:
@@ -738,17 +734,12 @@ semantics exactly (integer-pair rationals, exact `ceil`, division by zero is no-
 by rounding differently from the evaluator. The evaluator is the only implementation of it; there is no
 schema-side arithmetic that needs to stay in step with it.
 
-**What the Quereus feasibility spikes actually proved.** Ticket 9.15's spike proved a Quereus CHECK can
-recompute a voter majority with `set_verify` once the digest is a plugin-framed digest + `set_commit`
-(not DAG-CBOR); `draft1.qsql` used this to settle lifts on a recomputed voter majority (`json_each` +
-`verify` + `set_verify`, ticket 9.1521) rather than a referee signature. So the **counting core**
-(`all`/`any`/`count`/`card` over signer sets) has a proven SQL expression — but that recomputed majority
-is the **legacy settlement model**: it hard-codes one rule set, where settlement now runs through the
-rule-set-driven evaluator (fact-driven settlement node + CID-selected driver). Migrating the schema gate
-off that legacy majority recompute, back onto authentic-only, is engine work, written up in
-[docs/integration.md](integration.md) § What the engine must build.
+**What the Quereus feasibility spikes proved.** A Quereus CHECK can recompute a voter majority with
+`set_verify` once the digest is a plugin-framed digest + `set_commit` (not DAG-CBOR). So the **counting
+core** (`all`/`any`/`count`/`card` over signer sets) has a proven SQL expression — but a schema gate built
+on it hard-codes one algorithm, where a lift names its own.
 
-**Why full sufficiency stayed out of the schema regardless of that counting-core result:**
+**Why full sufficiency stays out of the schema regardless of that counting-core result:**
 
 - **`exists`** (bounded quantifier with a binding variable, A3's reverse licence) has no obvious SQL
   CHECK shape; correlated-subquery encodings exist but none is spiked. The evaluator implements it
@@ -762,16 +753,14 @@ off that legacy majority recompute, back onto authentic-only, is engine work, wr
 Everything above is the **sufficiency** check (do the facts satisfy the licence's `requires`?). It rests on
 a prior, simpler check — the **authentic** layer (`lift-rules.md` § Validity): *is each fact actually signed
 by the key it names, bound to this lift?* Sufficiency reasons over facts it trusts; authenticity is what makes
-them trustworthy. Authenticity is schema-checkable with only the platform's generic `digest(...)` and
-`verify(...)` — no rule-language evaluation — because every signed fact is made and checked over one of two
-flat, framed preimages, and the schema can rebuild either from the chit row's columns.
+them trustworthy. Authenticity needs only the platform's generic `digest(...)` and `verify(...)` — no
+rule-language evaluation — because every signed fact is made and checked over one of two flat, framed
+preimages, which an engine, or an auditor in SQL, can rebuild from stored columns.
 
 The in-memory engine runs this exact check as `chitProofAuthentic` (`src/ruleset/chit-proof.ts`): for the
 chit and each proof fact it picks the preimage by `consensusFace(kind)`, resolves the signer's key for the
 fact's key class (the `resolveKey` seam — see `docs/integration.md` § What the engine must build), and
-verifies the signature over the preimage, never throwing on a non-canonical base64url key or signature. The
-schema transcribes the same preimage families (this section) and must reach the same yes/no; the two are the
-authentic gate on either side of the database.
+verifies the signature over the preimage, never throwing on a non-canonical base64url key or signature.
 
 **Which preimage a fact uses is a pure function of its kind.** The mapping is `consensusFace(kind)`
 (`src/consensus/types.ts`):
@@ -786,13 +775,11 @@ authentic gate on either side of the database.
 
 A fact with a consensus face reuses `recordDigest` — the **12-field record preimage the lift's voters already
 sign** (§ 7 Settled encodings; `src/consensus/digest.ts`), so a chit that cites "the payee double-signed the
-vote" carries literally the payee's `C`/`NC` consensus signatures, byte-identical. The schema already
-recomputes that preimage (`taleus-core`'s `lift/digest-parity.test.ts`), so the authentic check for these
-kinds is the record digest it already has.
+vote" carries literally the payee's `C`/`NC` consensus signatures, byte-identical.
 
 **Every other kind is signed over `chitFactDigest`** — a new sibling preimage, built exactly like
-`recordDigest` (the same framed `digest()` from `@optimystic/quereus-plugin-crypto`, NOT DAG-CBOR), so a
-Quereus CHECK rebuilds it from columns. The fields, in order:
+`recordDigest` (the same framed `digest()` from `@optimystic/quereus-plugin-crypto`, NOT DAG-CBOR), so it
+can be rebuilt from columns. The fields, in order:
 
 ```
 [ CHIT_FACT_DOMAIN, transactionCode, sessionCode, ruleSet, valuesRoot(ruleSetValues),
@@ -800,12 +787,12 @@ Quereus CHECK rebuilds it from columns. The fields, in order:
 ```
 
 - `CHIT_FACT_DOMAIN` — the version/domain tag `'taleus/lift-chit-fact/v1'` (bump to re-key every chit-fact
-  signature; the schema bumps the same literal).
+  signature).
 - `transactionCode` + `sessionCode` — bind the fact to THIS lift (the replay / "proof from another lift"
   defence).
 - `ruleSet` — the rule-set CID.
 - `valuesRoot(ruleSetValues)` — the **same** salted set-commitment `recordDigest` binds (§ 7), reused
-  verbatim, so the schema rebuilds it with the SQL it already has for the record.
+  verbatim.
 - `kind` — the type-substitution defence (`release` relabelled `reverse` yields other bytes).
 - `keyClass` — `'routine'` or `'high'` (= the fact's `key`), so a routine fact cannot be relabelled a high
   one a licence demands.
@@ -822,10 +809,7 @@ Quereus CHECK rebuilds it from columns. The fields, in order:
   confirmation cannot be re-pointed at another statement after signing; `''` on every other kind (which carry
   no `confirms`). The 12th and last field.
 
-**Every field is TEXT affinity except `slotField`, which is INTEGER.** That one distinction is the whole
-reason a chit-row CHECK is a faithful *transcription* of this list rather than a fresh design: the schema
-binds `slotField` as an integer (sentinel `-1`) and everything else as text, and the bytes match. The signer
-is NOT in the preimage (as in `recordDigest`): `verify()` uses the signer's key, and the model checks the
-signing key against the claimed signer separately (the authentic read-out, the next ticket). The golden
-vectors a consumer's DB-parity test rebuilds live in `src/consensus/chit-digest-fixtures.ts`, exported from
-`tallynet/testing`; the transcription the consumer must copy is `docs/integration.md` § Chit proof encoding.
+**Every field is TEXT affinity except `slotField`, which is INTEGER** (sentinel `-1`), so a rebuild in SQL
+binds them that way and the bytes match. The signer is NOT in the preimage (as in `recordDigest`): `verify()`
+uses the signer's key, and the authentic read-out checks the signing key against the claimed signer
+separately. Golden vectors live in `src/consensus/chit-digest-fixtures.ts`, exported from `tallynet/testing`.

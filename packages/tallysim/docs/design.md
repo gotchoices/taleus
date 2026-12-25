@@ -1184,7 +1184,7 @@ round and so costs no extra round — an L-hop plan has `path.length = L ≤ max
 > under-draining discovery's per-level completion cascade, which folded instant answers one round late.
 > The clock now drains a full macrotask between fires — flushing a cascade of any length in one hop — so
 > the systematic 2× undercount is gone. See the drain docs atop `tallynet`'s `src/testing/clock.ts` and
-> `docs/design.md` § Protocol design.
+> `docs/design.md` § Route search.
 
 The robust, always-true guarantee remains **`found ⊆ oracle`** (every found `path.length ≤ depth`, every
 hop `capFwd ≥ amount`), **never `found iff oracle`**: the protocol is a greedy, distributed search, so it

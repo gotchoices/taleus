@@ -8,7 +8,7 @@
  *     the lift's settled voter record — so a payment is recorded exactly as the live system would record it; and
  *   - its consensus `resourceFor` carries each node's issued-edge pledges on its phase-1 promise (composed over
  *     the cooperative / fault-injected base), the seam a cooperating partner finalizes a silent partner's edge
- *     through (docs/design.md § Record availability, principle 3). `book()` finalizes each tally straight from the
+ *     through (docs/design.md § The legacy voter-majority engine, principle 3). `book()` finalizes each tally straight from the
  *     served record's carried pledge — the deadbeat fold in `taleus-core`'s `applyResolution` materialises a
  *     silent issuer's pledge and finalises in one call — so the OR-gate per tally (one cooperating endpoint
  *     suffices) books the cooperative route and the deadbeat / partial-commit route through the same path.

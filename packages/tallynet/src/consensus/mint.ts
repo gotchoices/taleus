@@ -1,6 +1,6 @@
 /**
  * Mint a transaction record from a discovered route: the pure step that turns the ONE chosen
- * {@link Plan} (design.md § "One plan per record (v1)") into the {@link TrxRecord} the whole network
+ * {@link Plan} (design.md § "One route per lift (v1)") into the {@link TrxRecord} the whole network
  * promises and votes on. The originator runs this once, at the moment it decides to proceed with a
  * found route; every downstream node then merges the same record by union and pushes it toward
  * settlement.

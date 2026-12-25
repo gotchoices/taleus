@@ -190,7 +190,7 @@ export interface InMemoryNetworkConfig<TTerms, TPayload> {
 	 * A non-cooperating member that **refuses to relay the commit phase**: it still delivers and receives
 	 * promise-phase records (so its own promise propagates and the promise phase completes), but drops every
 	 * commit-phase record it would send or forward, and serves no pulls. Models the interior refuser a pull
-	 * must route around (docs/design.md § Record availability). Default: every node cooperates.
+	 * must route around (docs/design.md § The legacy voter-majority engine). Default: every node cooperates.
 	 */
 	refuseRelay?: (nodeId: string) => boolean
 	/**
@@ -608,8 +608,8 @@ export class InMemoryNetwork<TTerms, TPayload> {
 	 * (kept distinct: `buildLift` assembles a record from a hand-written {@link LiftSpec}; this one folds
 	 * the name-keyed {@link Plan} a real `discover` returns). It (a) translates the plan's member keys
 	 * (and `dependsOn` addresses) from discovery NAME space into ed25519-key space, stamping the
-	 * originator a contact point so a voter-only referee's vote can return (docs/design.md § Contact
-	 * points); (b) runs Part 1's {@link mintRecord} over the translated plan with the query's reused
+	 * originator a contact point so a voter-only referee's vote can return (docs/design.md § The legacy
+	 * voter-majority engine); (b) runs Part 1's {@link mintRecord} over the translated plan with the query's reused
 	 * session code; and (c) re-derives and populates every involved node's live nonce→linkId map from the
 	 * graph edges, so each participant's resource context resolves real link ids. Feed the returned
 	 * `record` to `consensusNode(originatorName).start(record)` (or the originator's `proceed`).
@@ -691,7 +691,7 @@ export class InMemoryNetwork<TTerms, TPayload> {
 	 * `dependsOn` address is a node name a real `discover` emitted). With `stampOriginatorContact` (the default,
 	 * for {@link mintFromPlan}'s god-view mint) the originator is given a `physical` contact point when it lacks
 	 * one — so a voter-only referee, which rides no lift link, can still return its vote to the originator
-	 * (docs/design.md § Contact points). The node-driven {@link proceed} passes `false`: it (through its caller)
+	 * (docs/design.md § The legacy voter-majority engine). The node-driven {@link proceed} passes `false`: it (through its caller)
 	 * stamps contact points deliberately in name space, so the translation must not add one of its own. The
 	 * referee's own `physical` rides through from its nomination; path nonces are left untouched (they are
 	 * session-salted, already equal to the consensus link nonces, and carry no name/key).
@@ -764,7 +764,7 @@ export class InMemoryNetwork<TTerms, TPayload> {
 			}
 			// A refuser drops the commit phase it would forward; a silent-after-promise node neither sends nor
 			// receives it. Promise-phase records (no commits yet) always deliver, so every member's promise still
-			// propagates and only the commit evidence is withheld. See docs/design.md § Record availability.
+			// propagates and only the commit evidence is withheld. See docs/design.md § The legacy voter-majority engine.
 			const commitPhase = record.commits.length > 0
 			if (commitPhase && (this.refuseRelay(fromName) || this.silentAfterPromise(fromName) || this.silentAfterPromise(toName))) {
 				return Promise.resolve()

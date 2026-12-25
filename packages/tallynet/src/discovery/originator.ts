@@ -6,7 +6,7 @@
  * reentrance), or `maxDepth` is reached. The participant half (`participant.ts`) and the data model
  * (`types.ts`) are the previous ticket's; this module is the originator loop plus the budget rule.
  *
- * **Differences from ChipNet's `UniOriginator`** (docs/design.md § Protocol design):
+ * **Differences from ChipNet's `UniOriginator`** (docs/design.md § Route search):
  *
  *   - **No histogram budget.** ChipNet grew the per-round budget from peers' reported timing
  *     histograms (`sparstogram` + a Pareto quantile) with a `validatedStats` TODO that trusted peers

@@ -75,7 +75,7 @@ export type UpdatePeerFunc<TTerms, TPayload> = (record: TrxRecord<TTerms, TPaylo
  * Host port for the **pull**: ask `from` for its current record for `transactionCode`, returning its merged
  * copy or `undefined` if it holds none. The responder end is {@link TrxParticipant.serveRecord} (safe to
  * serve anyone — the record is self-authenticating); the requester end is {@link TrxParticipant.fetchOutcome}.
- * See docs/design.md § Record availability.
+ * See docs/design.md § The legacy voter-majority engine.
  *
  * @deprecated Legacy voter-majority settlement path, kept until `taleus-core` migrates; use `SettlementNode` (`src/settlement/`) — see docs/integration.md § 7.
  */
@@ -108,7 +108,7 @@ export interface TrxParticipantConfig<TTerms, TPayload> {
 	updatePeer: UpdatePeerFunc<TTerms, TPayload>
 	/**
 	 * Host port: pull the current record for a `transactionCode` from a reachable peer (the record-availability
-	 * requester, docs/design.md § Record availability). Default: a port that holds nothing (`undefined`), which
+	 * requester, docs/design.md § The legacy voter-majority engine). Default: a port that holds nothing (`undefined`), which
 	 * makes {@link TrxParticipant.fetchOutcome} a no-op beyond reading our own stored outcome.
 	 */
 	fetchRecord?: FetchRecordFunc<TTerms, TPayload>
@@ -174,7 +174,7 @@ export interface ProceedArgs<TTerms, TPayload> {
 
 /**
  * How the current record classifies for OUR member role. The two phases (promise, then commit) and
- * their outcomes, per docs/design.md § Protocol design (Consensus):
+ * their outcomes, per docs/design.md § The legacy voter-majority engine:
  *   - `ourPromiseNeeded` / `promising` — promise phase: we owe a promise, or we are waiting on others.
  *   - `ourCommitNeeded` / `propagating` — commit phase: we (a voter) owe a vote, or we are waiting on
  *     other voters / on a tie that cannot settle in-band (see the timeout seam below).
@@ -443,7 +443,7 @@ export class TrxParticipant<TTerms, TPayload> {
 	 * commit while we voided locally; under `'neither'` our `NP` would instead propagate and void a lift that
 	 * was heading to commit — both outcomes are the equivocation this guard exists to prevent. Since `proceed`
 	 * signs our `P` immediately, a `proceed`-then-`abort` is correctly refused; `abort` is only effective on a
-	 * record seeded without a promise from us. See docs/design.md § Protocol design.
+	 * record seeded without a promise from us. See docs/design.md § The legacy voter-majority engine.
 	 */
 	async abort(transactionCode: string): Promise<void> {
 		const record = await this.store.getRecord(transactionCode)
@@ -675,7 +675,7 @@ export class TrxParticipant<TTerms, TPayload> {
 	 * `equivocation-proof-kept`. Returns whether the incoming face verified and was kept — the promise branch
 	 * reads it to tell a genuine equivocation (keep both faces under `'neither'`) from a forged opposite face
 	 * (reject, first face stands); the commit caller verifies the incoming face itself and ignores the result.
-	 * See docs/design.md § Equivocation proof kept.
+	 * See docs/design.md § The legacy voter-majority engine.
 	 */
 	private async retainEquivocationProof(merged: TrxRecord<TTerms, TPayload>, existing: Signature, incoming: Signature): Promise<boolean> {
 		if (!(await verifySignature(this.verifier, incoming, merged))) {
@@ -887,7 +887,7 @@ export class TrxParticipant<TTerms, TPayload> {
 	 * `promise-signed` trace already carries the `'P'`/`'NP'` face, so the refusal is observable without
 	 * a new trace field. The host's opaque per-edge `attachment` (if any) rides along, exactly as
 	 * {@link castCommit} does — Taleus carries a debtor's issuer-signed pledge here so a cooperating tally
-	 * partner can write it on their shared strand (docs/design.md § Record availability). The attachment is
+	 * partner can write it on their shared strand (docs/design.md § The legacy voter-majority engine). The attachment is
 	 * never part of the signed preimage (`digest.ts` drops it from the commit promise set), so carrying one
 	 * changes no digest.
 	 */
@@ -1128,7 +1128,7 @@ export class TrxParticipant<TTerms, TPayload> {
 		// timer fires on its own schedule, so it can interleave with an in-flight `update` of the SAME
 		// transaction at an await boundary. The in-memory harness serializes deliveries (one callback at a
 		// time off the VirtualClock) so it never trips in-repo; a real host serializes recovery ticks through
-		// the same per-transaction queue as `update` (see engine.ts and docs/design.md § recovery loop).
+		// the same per-transaction queue as `update` (see engine.ts and docs/design.md § The legacy voter-majority engine).
 		const record = await this.store.getRecord(transactionCode)
 		if (!record || !this.memberByKey(record.topology, this.self.key) || (await this.store.isReleased(transactionCode))) {
 			this.clearRecoveryTimer(transactionCode)

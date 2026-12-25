@@ -2,7 +2,7 @@
  * The discovery data model: the request/response shapes and plan/member structures a unidirectional
  * route search passes between nodes. Ported from ChipNet's `address`/`member`/`intent`/`plan`/
  * `target`/`query-struct`/`reentrance` and `unidirectional/{query,find-result}.ts`, with the
- * corrections docs/design.md § Protocol design calls for:
+ * corrections docs/design.md § Route search calls for:
  *
  *   - **Generic over link terms and plan payload.** `TTerms` is whatever a host puts on a link for
  *     one intent code (a lift capacity, a comms descriptor, …); `TPayload` is whatever rides along a
@@ -224,7 +224,7 @@ export interface Reentrance {
 /**
  * Minimal, informational round timing. **NOT trusted for control flow** -- ChipNet drove its time
  * budget off a peer's self-reported stats (`originator.ts:62` never validated them); TallyNet does
- * not. Carried only so a simulator/viewer can show a round's shape. See docs/design.md § Time budget.
+ * not. Carried only so a simulator/viewer can show a round's shape. See docs/design.md § Route search.
  */
 export interface QueryStats {
 	/** ms from query receipt to the earliest sub-query answer this round (gross if none). */

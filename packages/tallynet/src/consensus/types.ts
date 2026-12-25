@@ -69,11 +69,11 @@ export function consensusFace(kind: string): SignatureType | null {
  * - `address` is the signer's key, base64url-encoded — it equals a topology member's `address.key`.
  * - `value` is the base64url signature bytes over the canonical preimage (see {@link recordDigest}).
  * - `attachment` is OPAQUE host data a signer may ride alongside its signature on any face (see
- *   docs/design.md § The commit attachment seam). TallyNet never inspects, digests, or validates
+ *   docs/design.md § The legacy voter-majority engine). TallyNet never inspects, digests, or validates
  *   `attachment`; it travels by
  *   union with the signature and is deliberately **not** part of the signed preimage. A promise may
  *   also carry one — Taleus rides a debtor's issuer-signed per-edge pledge on its phase-1 promise so a
- *   cooperating tally partner can write it (docs/design.md § Record availability); the preimage binds no
+ *   cooperating tally partner can write it (docs/design.md § The legacy voter-majority engine); the preimage binds no
  *   signature set at all (`digest.ts`), so neither a promise nor its `attachment` is ever signed. Omit the
  *   field rather than setting it to `undefined`.
  */

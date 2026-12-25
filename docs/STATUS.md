@@ -90,11 +90,14 @@ Plan (in order; lift code runs in-process until Sereus's sandbox exists):
   - [x] Route search designed as records (2026-12-25; `docs/architecture.md` § Route search): a query
     recorded on a tally, taken up by the partner's cadre task on its own policy, spread onward or
     answered; answers appended beside their queries and carried back; no timers, each party judging
-    age and hops itself; old records steer later searches. TallyNet's own docs describe route search
-    and settlement only as messages (`integration.md` § 3-4, `design.md` § Record availability).
+    age and hops itself; old records steer later searches.
+  - [x] TallyNet's docs brought back to the design (2026-12-25): records not messages, no timers,
+    validity claimed and audited rather than checked by the schema, per-lift keys, the voter engine
+    marked legacy (`design.md`, `integration.md` § 1-8, `lift-rules.md`, `rule-language.md` § 8,
+    TallyNet `STATUS.md`, README, `chipnet-review.md`).
   - [ ] TallyNet: a record-driven route search from its existing rules and hooks (two pure steps:
     consider a query, consider an answer), beside the message-driven `DiscoveryNode`, which goes once
-    the simulator moves over; `integration.md` rewritten for a host whose medium is records.
+    the simulator moves over.
   - [ ] Taleus: `LiftQuery`/`LiftAnswer` in the tally schema, the cadre-task wiring, the three-party
     test with a real route search; then quotes from signed prices (`quotesFrom`).
 - [x] **5. The lift code as a bundle in QuickJS** (2026-12-25, a scratch spike, not kept in the repo).
