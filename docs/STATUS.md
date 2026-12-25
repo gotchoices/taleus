@@ -80,7 +80,9 @@ Plan (in order; lift code runs in-process until Sereus's sandbox exists):
     `LiftCore`, `LiftHeldFact`, `LiftPeerDelivery`, `LiftRelease`, each keyed by machine).
     `taleus-core` `lifts/settlement-store.ts` passes TallyNet's `settlementStoreConformance` with
     reopen (a second machine reading the same data); the three-party lift runs on it.
-  - [ ] Repairable-release (a timed release through the tallies), and a voided lift.
+  - [x] A voided lift (every tally released, nothing settled) and repairable-release with a silent
+    payee (a recorded deadline releases the incoming tally; the payee's own stays held), through the
+    tallies (2026-12-25).
   - [ ] Route search over the tallies, then quotes from signed prices (`quotesFrom`).
 - [ ] **5. The lift code as a bundle in QuickJS**: no Node built-ins, stand-in host crypto; time
   TallyNet's expensive status read there.

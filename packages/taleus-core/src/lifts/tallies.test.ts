@@ -9,6 +9,9 @@ import {
 	payeeDecidesDriver,
 	payeeDecidesRuleSet,
 	proofFactPreimage,
+	repairableReleaseDriver,
+	repairableReleaseRuleSet,
+	type Driver,
 	type LiftRef,
 } from 'tallynet'
 import { Database } from '@quereus/quereus'
@@ -79,17 +82,23 @@ async function tallyBetween(stock: LiftParty, foil: LiftParty): Promise<TradingT
 	return t
 }
 
-class World {
-	private readonly queue: (() => Promise<void>)[] = []
-	private readonly ruleSet = cidOf(payeeDecidesRuleSet)
+const LATENCY_MS = 100
 
-	constructor(readonly parties: readonly LiftParty[]) {}
+class World {
+	now = 0
+	private readonly queue: { at: number; run: () => Promise<void> }[] = []
+
+	constructor(
+		readonly parties: readonly LiftParty[],
+		readonly ruleSet: string,
+		private readonly driverFor: (p: LiftParty) => Driver<unknown, unknown>,
+	) {}
 
 	ports(p: LiftParty): StepPorts<unknown, unknown> {
 		const registry = new MapDriverRegistry<unknown, unknown>()
-		registry.register(this.ruleSet, payeeDecidesDriver())
+		registry.register(this.ruleSet, this.driverFor(p))
 		return {
-			now: () => 0,
+			now: () => this.now,
 			nodeId: p.liftKey,
 			selfIn: ref => Promise.resolve(ref.topology.members.find(m => m.address.key === p.liftKey)?.address),
 			signer: {
@@ -114,9 +123,12 @@ class World {
 		}
 	}
 
-	/** One step for `p`. What it would send to a partner is recorded on their tally, and wakes the partner. */
+	/**
+	 * One step for `p`. What it would send to a partner is recorded on their tally and wakes the
+	 * partner; a deadline it set wakes `p` itself then.
+	 */
 	async step(p: LiftParty, act: Parameters<typeof runStep<unknown, unknown>>[1]): Promise<void> {
-		const { outgoing } = await runStep(this.ports(p), act)
+		const { outgoing, wakeAt } = await runStep(this.ports(p), act)
 		for (const { delivery, to } of outgoing) {
 			const nonce = Object.entries(delivery.liftRef.topology.links).find(
 				([, link]) => (link.source === p.liftKey && link.target === to.key) || (link.target === p.liftKey && link.source === to.key),
@@ -126,15 +138,28 @@ class World {
 			await recordDelivery(tally, delivery)
 			const partner = this.parties.find(q => q.liftKey === to.key)!
 			const theirs = partner.tallies.find(t => t.id === tally.id)!
-			this.queue.push(async () => {
+			this.later(this.now + LATENCY_MS, async () => {
 				const arrived = await deliveryOn(theirs, delivery.liftRef.transactionCode)
 				if (arrived) await this.step(partner, node => node.ingest(arrived))
 			})
 		}
+		// One lift here, so a wake-up resumes all of the party's lifts.
+		if (wakeAt !== undefined) this.later(wakeAt, () => this.step(p, node => node.resume()))
 	}
 
-	async drain(): Promise<void> {
-		while (this.queue.length > 0) await this.queue.shift()!()
+	private later(at: number, run: () => Promise<void>): void {
+		this.queue.push({ at, run })
+		this.queue.sort((x, y) => x.at - y.at)
+	}
+
+	/** Run queued work in time order until none is left or `until` is reached. */
+	async runUntil(until: number): Promise<void> {
+		while (this.queue.length > 0 && this.queue[0]!.at <= until) {
+			const next = this.queue.shift()!
+			this.now = Math.max(this.now, next.at)
+			await next.run()
+		}
+		this.now = Math.max(this.now, until)
 	}
 
 	async outcome(p: LiftParty, tx: string): Promise<string | null | undefined> {
@@ -146,8 +171,8 @@ class World {
 	}
 }
 
-async function start(world: World, a: LiftParty, b: LiftParty, c: LiftParty, ab: TradingTally, bc: TradingTally): Promise<LiftRef> {
-	const sessionCode = generate(TTL_MS, { now: 0 })
+async function start(world: World, a: LiftParty, b: LiftParty, c: LiftParty, ab: TradingTally, bc: TradingTally, values: Record<string, number> = {}): Promise<LiftRef> {
+	const sessionCode = generate(TTL_MS, { now: world.now })
 	const terms = { L: { units: UNITS } }
 	let started: LiftRef | undefined
 	await world.step(a, async node => {
@@ -169,8 +194,8 @@ async function start(world: World, a: LiftParty, b: LiftParty, c: LiftParty, ab:
 				intents: {},
 				maxDepth: 3,
 				method: DEFAULT_CONSENSUS_METHOD,
-				ruleSet: cidOf(payeeDecidesRuleSet),
-				ruleSetValues: {},
+				ruleSet: world.ruleSet,
+				ruleSetValues: values,
 				ttlMs: TTL_MS,
 			},
 			payload: null,
@@ -186,9 +211,9 @@ describe('a lift whose only medium is the tallies', () => {
 		const [a, b, c] = (await Promise.all(['A', 'B', 'C'].map(liftParty))) as [LiftParty, LiftParty, LiftParty]
 		const ab = await tallyBetween(a, b)
 		const bc = await tallyBetween(b, c)
-		const world = new World([a, b, c])
+		const world = new World([a, b, c], cidOf(payeeDecidesRuleSet), () => payeeDecidesDriver())
 		const lift = await start(world, a, b, c, ab, bc)
-		await world.drain()
+		await world.runUntil(60_000)
 
 		const tx = lift.transactionCode
 		for (const p of [a, b, c]) expect(await world.outcome(p, tx)).toBe('commit')
@@ -210,5 +235,49 @@ describe('a lift whose only medium is the tallies', () => {
 			{ LiftKey: a.liftKey, SignerKey: a.agent.publicKey },
 		])
 	})
-})
 
+	async function threeParties() {
+		const [a, b, c] = (await Promise.all(['A', 'B', 'C'].map(liftParty))) as [LiftParty, LiftParty, LiftParty]
+		return { a, b, c, ab: await tallyBetween(a, b), bc: await tallyBetween(b, c) }
+	}
+	const open = (t: TradingTally, p: LiftParty) => t.tally.sees(p.party, 'select LiftId from App.OpenPendingLift')
+	const settled = (t: TradingTally, p: LiftParty) => t.tally.seesOne(p.party, 'select Balance from App.SettledBalance')
+
+	it('the payee voids: every tally releases what was set aside, and nothing settles', async () => {
+		const { a, b, c, ab, bc } = await threeParties()
+		const world = new World([a, b, c], cidOf(payeeDecidesRuleSet), p =>
+			payeeDecidesDriver({ payeeVote: view => (p === c && view.ctx.participants.every(m => view.ctx.facts.some(f => f.kind === 'promise' && f.signer === m)) ? 'void' : 'wait') }),
+		)
+		const lift = await start(world, a, b, c, ab, bc)
+		await world.runUntil(60_000)
+
+		for (const p of [a, b, c]) expect(await world.outcome(p, lift.transactionCode)).toBe('void')
+		for (const [t, giver] of [
+			[ab, a],
+			[bc, b],
+		] as const) {
+			await expect(t.tally.sees(giver.party, 'select LiftId from App.LiftVoid')).resolves.toEqual([{ LiftId: lift.transactionCode }])
+			await expect(open(t, giver)).resolves.toEqual([])
+			await expect(settled(t, giver)).resolves.toEqual({ Balance: 0 })
+		}
+	})
+
+	it('repairable-release, the payee silent: B’s deadline releases what A set aside; the payee’s own tally stays held', async () => {
+		const values = { expiry: 10_000, step: 2_000, deliveryBound: 500 }
+		const { a, b, c, ab, bc } = await threeParties()
+		const world = new World([a, b, c], cidOf(repairableReleaseRuleSet), p =>
+			p === c ? repairableReleaseDriver({ payeeVote: () => 'wait' }) : repairableReleaseDriver(),
+		)
+		const lift = await start(world, a, b, c, ab, bc, values)
+		// B, receiving on A–B, may release it at expiry + grace + step × position = 10000 + 5000 + 2000.
+		await world.runUntil(16_000)
+		await expect(open(ab, a)).resolves.toEqual([{ LiftId: lift.transactionCode }])
+		await world.runUntil(30_000)
+		await expect(ab.tally.sees(a.party, 'select LiftId from App.LiftVoid')).resolves.toEqual([{ LiftId: lift.transactionCode }])
+		await expect(open(ab, a)).resolves.toEqual([])
+		await expect(settled(ab, a)).resolves.toEqual({ Balance: 0 })
+		// The payee's tally has no release: it stays held until the lift is decided.
+		await expect(open(bc, b)).resolves.toEqual([{ LiftId: lift.transactionCode }])
+		expect(await world.outcome(b, lift.transactionCode)).toBeNull()
+	})
+})
