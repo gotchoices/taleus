@@ -1,11 +1,8 @@
-import { digest as stackDigest } from '@optimystic/quereus-plugin-crypto'
 import { generateKeyPair, sign } from '../crypto/index.js'
 import {
 	bytesToHex,
-	fromText,
 	toText,
 	digest,
-	hexToBytes,
 	liftTermsDigest,
 	publicKeyText,
 	signLiftTerms,

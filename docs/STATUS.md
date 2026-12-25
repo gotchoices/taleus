@@ -46,10 +46,13 @@ Open:
 Plan (in order; lift code runs in-process until Sereus's sandbox exists):
 - [x] Design drafted and revised to the decisions above (2026-12-25).
 - [x] Stack: Sereus 3.0.2 (cadre-task), Optimystic 1.36.0, Quereus 6.4.0 (2026-12-24).
-- [ ] **1. TallyNet as one fresh call per step.** Prove a lift's settlement can run with nothing kept in
-  memory between steps (the sandbox runs one fresh instance per handler call): each step rebuilds
-  `SettlementNode` from stored facts, advances, writes, stops; a later step is a task with a later
-  not-before. If it cannot, decide how before building on it.
+- [x] **1. TallyNet as one fresh call per step** (2026-12-25). `taleus-core` `lifts/step.ts`
+  (`runStep`) builds `SettlementNode` for one step, records what it sent and the deadlines it set,
+  and disposes it; `lifts/step.test.ts` settles a payee-decides lift and a repairable-release lift
+  with a silent payee across three parties, every arrival and every deadline on a fresh node. What
+  survived between steps was each party's settlement store and its value holds, so on cadrons the
+  store must be derived from the tally strands, since a step that signs nothing may run on any
+  machine of the party (item 4).
 - [ ] **2. Schema.** `Lift`, `LiftFact`, route query and answer tables; a lift chit's validity claim
   and proof; exactly two members per tally strand; drop the legacy voter-majority
   `LiftFinalize`/`LiftVoid` recompute; raise `TALLY_SCHEMA_VERSION`.
