@@ -9,7 +9,7 @@
  * prices already checked: only a current, signed price converts.
  */
 import { verify } from '../crypto/index.js'
-import { fromText } from '../lift/digest.js'
+import { fromText } from '../crypto/digest.js'
 import type { RateQuote } from '../lift/terms.js'
 
 /** A unit as a price names it: its identifier and how many smallest parts make one. */

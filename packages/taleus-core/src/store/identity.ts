@@ -1,11 +1,11 @@
 import { generateKeyPair, sign } from '../crypto/index.js'
-import { fromText, publicKeyText, toText } from '../lift/digest.js'
+import { fromText, publicKeyText, toText } from '../crypto/digest.js'
 import { digest } from './functions.js'
 
 /**
  * Keys, signatures and party identity, in the text forms the schema stores.
  *
- * base64url throughout -- `toText` in `src/lift/digest.ts` -- because it is what the stack's
+ * base64url throughout -- `toText` in `src/crypto/digest.ts` -- because it is what the stack's
  * `digest` emits and its `verify` decodes. A second encoding would mean the same key is two
  * different strings depending on which path wrote it, and just as quiet a failure as a second
  * digest.

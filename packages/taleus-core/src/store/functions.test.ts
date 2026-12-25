@@ -1,7 +1,7 @@
 import { Database } from '@quereus/quereus'
 
 import { generateKeyPair, type KeyPair } from '../crypto/index.js'
-import { digest as canonicalDigest, publicKeyText, toText } from '../lift/digest.js'
+import { digest as canonicalDigest, publicKeyText, toText } from '../crypto/digest.js'
 import { digest } from './functions.js'
 import { signText } from './identity.js'
 import { registerCrypto, row } from './strand.js'

@@ -1,5 +1,5 @@
 import { sign as signBytes } from '../crypto/index.js'
-import { bytesToHex, fromText, toText } from '../lift/digest.js'
+import { bytesToHex, fromText, toText } from '../crypto/digest.js'
 import { newInvitation, newKey, sidFor, signText, type KeyPairText } from '../store/index.js'
 import { actKey, closeKey, declineKey, type RowWrite } from '../store/strand.js'
 import { publishCertificate } from '../tally/certificates.js'

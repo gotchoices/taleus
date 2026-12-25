@@ -1,6 +1,6 @@
 import { Database } from '@quereus/quereus'
 
-import { fromText } from '../lift/digest.js'
+import { fromText } from '../crypto/digest.js'
 import { digest } from '../store/functions.js'
 import { readSchema } from '../store/schema-node.js'
 import { newKey } from '../store/index.js'

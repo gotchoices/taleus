@@ -1,6 +1,6 @@
 import { digest as stackDigest } from '@optimystic/quereus-plugin-crypto'
 
-import type { DigestField } from '../lift/digest.js'
+import type { DigestField } from '../crypto/digest.js'
 
 /**
  * The tally schema calls only what every Sereus node already has: Quereus's built-ins and
