@@ -31,7 +31,14 @@ export interface TradingVariables {
 	reward: number
 	/** Charged on drops -- lifts reducing what this party has accumulated. Parts per million. */
 	clutch: number
+	/** The cadron keys this party authorizes to act for it in lifts on this tally. */
+	agents: readonly string[]
 	signer: KeyPairText
+}
+
+/** The agents as the row stores and signs them: a JSON array, sorted and without repeats. */
+export function agentsText(agents: readonly string[]): string {
+	return JSON.stringify([...new Set(agents)].sort())
 }
 
 export function publishTradingVariables(variables: TradingVariables): RowWrite {
@@ -44,6 +51,7 @@ export function publishTradingVariables(variables: TradingVariables): RowWrite {
 			Bound: variables.bound,
 			Reward: variables.reward,
 			Clutch: variables.clutch,
+			Agents: agentsText(variables.agents),
 			SignerKey: variables.signer.publicKey,
 			Signature: signText(
 				variables.signer,
@@ -55,6 +63,7 @@ export function publishTradingVariables(variables: TradingVariables): RowWrite {
 					variables.bound,
 					variables.reward,
 					variables.clutch,
+					agentsText(variables.agents),
 				),
 			),
 		},

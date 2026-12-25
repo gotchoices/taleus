@@ -4,9 +4,9 @@ Every test we can currently conceive for the core, whether written or not. This 
 checklist the build works down; it is **not timeless** — a line goes away when it is covered and the
 coverage is obvious from the suite itself.
 
-Scope for now: **tally negotiation, tally management, and direct payments.** Network queries and
-lifts are stubs; the lift module already has its own in-process suite (`src/lift/*.test.ts`) against
-test doubles, and re-grounding that on the real schema comes after direct chits work.
+Scope for now: **tally negotiation, tally management, and direct payments**, plus a lift's rows on a
+tally (`src/tally/lifts.test.ts`: who may record a conditional chit, and an outcome's proof). How a
+lift is decided is its algorithm's, tested where the lift code runs (`src/lifts/`).
 
 ## Roadmap — agreed sequencing
 
@@ -167,7 +167,7 @@ Things the tests turned up that are design questions rather than test failures.
 - **`DayNumber` and `Today()` are now separate scalars.** A gate calls `DayNumber(SomeColumn)` and is
   pure; a report calls `Today()` and is volatile. There is no spelling that lets a constraint read
   the clock by accident — which matters, because a CHECK that did would have replicas disagree.
-- **The store's `Digest` delegates to `src/lift/digest.ts`.** The first draft carried a second
+- **The store's `Digest` delegates to `src/crypto/digest.ts`.** The first draft carried a second
   encoding; that is precisely the divergence that file warns about, and it would have shown up as
   every signature failing to verify while looking like a permissions bug.
 - **A `Sid` is not held to being anything — now with an answer.** Nothing enforces what a `Sid` is;
@@ -431,7 +431,7 @@ Things the tests turned up that are design questions rather than test failures.
 - [x] Host scalars agree with the schema's expectations: `DayNumber` ordering and UTC reading,
       `ValidDate` rejects non-dates, `Digest` is injective across argument boundaries and across
       types, `SignatureValid` round-trips a real key pair and refuses the wrong key or content
-- [x] `Digest` here and `src/lift/digest.ts` produce identical bytes — the store scalar *delegates*
+- [x] `Digest` here and `src/crypto/digest.ts` produce identical bytes — the store scalar *delegates*
       to the lift module's canonical encoding rather than carrying a second one *(the first draft
       did carry a second one; the test caught it)*
 

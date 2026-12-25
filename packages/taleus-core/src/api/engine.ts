@@ -14,7 +14,7 @@ import {
 	adoptionClaim,
 	revokeKey as revokeKeyRow,
 } from '../tally/keys.js'
-import { publishTradingVariables } from '../tally/trading.js'
+import { agentsText, publishTradingVariables } from '../tally/trading.js'
 import {
 	proposeContract,
 	publishCreditTerms,
@@ -365,8 +365,9 @@ class TallyEngine implements Tally {
 			Bound: number
 			Reward: number
 			Clutch: number
+			Agents: string
 		}>(
-			`select Revision, Target, Bound, Reward, Clutch from App.TradingVariable
+			`select Revision, Target, Bound, Reward, Clutch, Agents from App.TradingVariable
 			 where Sid = ? order by Revision desc limit 1`,
 			[sid],
 		)
@@ -377,6 +378,7 @@ class TallyEngine implements Tally {
 			bound: amount(row.Bound, denomination),
 			reward: row.Reward,
 			clutch: row.Clutch,
+			agents: JSON.parse(row.Agents) as string[],
 		}
 	}
 
@@ -394,6 +396,7 @@ class TallyEngine implements Tally {
 				bound: change.bound ?? standing?.bound ?? amount(0, code),
 				reward: change.reward ?? standing?.reward ?? 0,
 				clutch: change.clutch ?? standing?.clutch ?? 0,
+				agents: JSON.parse(agentsText(change.agents ?? standing?.agents ?? [])) as string[],
 			}
 			await this.store.apply([
 				publishTradingVariables({
@@ -404,6 +407,7 @@ class TallyEngine implements Tally {
 					bound: next.bound.units,
 					reward: next.reward,
 					clutch: next.clutch,
+					agents: next.agents,
 					signer,
 				}),
 			])

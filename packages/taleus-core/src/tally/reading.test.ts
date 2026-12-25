@@ -1,5 +1,3 @@
-import { digest, newKey, signText } from '../store/index.js'
-import type { RowWrite } from '../store/strand.js'
 import { Tally, newInvitation, newParty, type Party } from '../store/test-harness.js'
 import { createTally, seatFoil, seatStock, tallyCid } from './formation.js'
 import { publishCreditTerms } from './negotiation.js'
@@ -42,30 +40,6 @@ const limitGrantedBy = (tally: Tally, reader: Party, grantor: Party) =>
 		reader,
 		`select CreditLimit from App.CurrentCreditLimit where Sid = '${grantor.sid}'`,
 	)
-
-/** An open, issuer-signed lift pledge, built by hand -- `src/tally/` has no lift surface yet (§ 10). */
-function openPledge(
-	cid: string,
-	over: { liftId: string; issuer: 'S' | 'F'; units: number; signer: Party },
-): RowWrite {
-	const expiry = '2026-04-01'
-	return {
-		table: 'PendingLift',
-		row: {
-			LiftId: over.liftId,
-			RefereeKey: newKey().publicKey,
-			Issuer: over.issuer,
-			Units: over.units,
-			Date: TODAY,
-			Expiry: expiry,
-			SignerKey: over.signer.keys[0].publicKey,
-			Signature: signText(
-				over.signer.keys[0],
-				digest(cid, over.liftId, over.issuer, over.units, TODAY, expiry),
-			),
-		},
-	}
-}
 
 describe('perspective', () => {
 	it('states one balance oppositely to each party', async () => {
@@ -148,29 +122,11 @@ describe('credit limits', () => {
 
 describe('settled versus reserved', () => {
 	it('keeps an open pledge out of the settled balance and inside the reserved one', async () => {
-		const { jan, sam, tally, cid, chit } = await trading()
+		const { jan, sam, tally, chit, conditional, authorizeAgents } = await trading()
+		await tally.propose(authorizeAgents())
 		await tally.propose([chit({ seq: 1, units: 18000 })])
 
-		const referee = newKey()
-		const expiry = '2026-04-01'
-		await tally.propose([
-			{
-				table: 'PendingLift',
-				row: {
-					LiftId: 'lift:1',
-					RefereeKey: referee.publicKey,
-					Issuer: 'S',
-					Units: 5000,
-					Date: TODAY,
-					Expiry: expiry,
-					SignerKey: jan.keys[0].publicKey,
-					Signature: signText(
-						jan.keys[0],
-						digest(cid, 'lift:1', 'S', 5000, TODAY, expiry),
-					),
-				},
-			},
-		])
+		await tally.propose(conditional({ liftId: 'lift:1', issuer: 'S', units: 5000 }))
 
 		// Jan has pledged 5000 away but nothing has settled: what he is owed is unchanged, what
 		// he can still commit is not.
@@ -183,10 +139,11 @@ describe('settled versus reserved', () => {
 		// ReservedBalance nets the two directions; ProjectedCeiling / ProjectedFloor are the one-sided
 		// worst cases the close gate reads. With a mix of open pledges the three must satisfy
 		// ceiling >= reserved >= floor, and reserved = ceiling + floor - settled (the netted middle).
-		const { jan, sam, tally, cid, chit } = await trading()
+		const { jan, tally, chit, conditional, authorizeAgents } = await trading()
+		await tally.propose(authorizeAgents())
 		await tally.propose([chit({ seq: 1, units: 18000 })]) // foil-issued -> settled +18000
-		await tally.propose([openPledge(cid, { liftId: 'lift:out', issuer: 'S', units: 5000, signer: jan })])
-		await tally.propose([openPledge(cid, { liftId: 'lift:in', issuer: 'F', units: 3000, signer: sam })])
+		await tally.propose(conditional({ liftId: 'lift:out', issuer: 'S', units: 5000 }))
+		await tally.propose(conditional({ liftId: 'lift:in', issuer: 'F', units: 3000 }))
 
 		const one = (sql: string) => tally.seesOne<{ Balance: number }>(jan, sql)
 		await expect(one('select Balance from App.SettledBalance')).resolves.toEqual({ Balance: 18000 })

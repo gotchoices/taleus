@@ -246,6 +246,11 @@ export interface TradingPolicy {
 	reward: Ppm
 	/** Charged on drops -- lifts that reduce what this party has accumulated. */
 	clutch: Ppm
+	/**
+	 * The party's agents here: the identity keys of the cadrons it authorizes to act for it in lifts on
+	 * this tally, sorted (docs/architecture.md § Keys). Empty authorizes none.
+	 */
+	agents: string[]
 }
 
 /**
@@ -258,6 +263,7 @@ export interface TradingPolicyChange extends ActOptions {
 	bound?: Amount
 	reward?: Ppm
 	clutch?: Ppm
+	agents?: string[]
 }
 
 /**

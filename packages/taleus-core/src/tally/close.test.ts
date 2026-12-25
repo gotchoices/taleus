@@ -1,5 +1,3 @@
-import { digest, newKey, signText } from '../store/index.js'
-import type { RowWrite } from '../store/strand.js'
 import { Tally, type Party } from '../store/test-harness.js'
 import { requestClose } from './close.js'
 import { publishCreditTerms } from './negotiation.js'
@@ -179,42 +177,18 @@ describe('direct chits while closing', () => {
 })
 
 /**
- * The lift half of the close story. `src/tally/` does not carry a lift surface yet (test/STATUS.md
- * § 10 keeps lifts stubbed), so the pledge row is built here by hand -- the minimum needed to
- * exercise closing, not the start of a lift API.
+ * The lift half of the close story: conditional chits, each signed by its issuer's agent, which the
+ * harness authorizes in each party's trading variables.
  */
-function pledge(
-	cid: string,
-	over: { liftId: string; issuer: 'S' | 'F'; units: number; signer: Party },
-): RowWrite {
-	const referee = newKey()
-	const expiry = '2026-04-01'
-	return {
-		table: 'PendingLift',
-		row: {
-			LiftId: over.liftId,
-			RefereeKey: referee.publicKey,
-			Issuer: over.issuer,
-			Units: over.units,
-			Date: TODAY,
-			Expiry: expiry,
-			SignerKey: over.signer.keys[0].publicKey,
-			Signature: signText(
-				over.signer.keys[0],
-				digest(cid, over.liftId, over.issuer, over.units, TODAY, expiry),
-			),
-		},
-	}
-}
-
 describe('lift pledges while closing (gated toward zero)', () => {
 	it('lets the value be lifted out rather than paid down', async () => {
 		// This is the other half of why a unilateral close cannot trap anyone: Sam does not
 		// need Jan to pay him, he can route the value away through the graph.
-		const { jan, sam, tally, cid, chit, close } = await trading()
+		const { sam, tally, chit, close, conditional, authorizeAgents } = await trading()
+		await tally.propose(authorizeAgents())
 		await tally.propose([chit({ seq: 1, units: 30000 })])
 		await tally.propose([close('S')])
-		await tally.propose([pledge(cid, { liftId: 'lift:1', issuer: 'S', units: 10000, signer: jan })])
+		await tally.propose(conditional({ liftId: 'lift:1', issuer: 'S', units: 10000 }))
 
 		await expect(tally.seesOne(sam, 'select Balance from App.ReservedBalance')).resolves.toEqual({
 			Balance: 20000,
@@ -222,20 +196,22 @@ describe('lift pledges while closing (gated toward zero)', () => {
 	})
 
 	it('refuses a pledge that grows the reserved balance -- lifts, unlike chits, are gated', async () => {
-		const { tally, cid, chit, close, sam } = await trading()
+		const { tally, chit, close, conditional, authorizeAgents } = await trading()
+		await tally.propose(authorizeAgents())
 		await tally.propose([chit({ seq: 1, units: 30000 })])
 		await tally.propose([close('S')])
 		await expect(
-			tally.refuses([pledge(cid, { liftId: 'lift:1', issuer: 'F', units: 5000, signer: sam })]),
+			tally.refuses(conditional({ liftId: 'lift:1', issuer: 'F', units: 5000 })),
 		).resolves.toMatch(/ClosingReducesReserved/)
 	})
 
 	it('refuses a pledge that overshoots past zero', async () => {
-		const { tally, cid, chit, close, jan } = await trading()
+		const { tally, chit, close, conditional, authorizeAgents } = await trading()
+		await tally.propose(authorizeAgents())
 		await tally.propose([chit({ seq: 1, units: 30000 })])
 		await tally.propose([close('S')])
 		await expect(
-			tally.refuses([pledge(cid, { liftId: 'lift:1', issuer: 'S', units: 35000, signer: jan })]),
+			tally.refuses(conditional({ liftId: 'lift:1', issuer: 'S', units: 35000 })),
 		).resolves.toMatch(/ClosingReducesReserved/)
 	})
 
@@ -248,12 +224,13 @@ describe('lift pledges while closing (gated toward zero)', () => {
 		// would land at 30000 - 55000 = -25000, a sign flip past zero. The directional gate measures
 		// the outgoing pledge against the FLOOR, which ignores Sam's incoming pledge: floor 30000 ->
 		// -25000, a sign-flip overshoot, refused.
-		const { tally, cid, chit, close, jan, sam } = await trading()
+		const { tally, chit, close, conditional, authorizeAgents } = await trading()
+		await tally.propose(authorizeAgents())
 		await tally.propose([chit({ seq: 1, units: 30000 })])
-		await tally.propose([pledge(cid, { liftId: 'lift:in', issuer: 'F', units: 25000, signer: sam })])
+		await tally.propose(conditional({ liftId: 'lift:in', issuer: 'F', units: 25000 }))
 		await tally.propose([close('S')])
 		await expect(
-			tally.refuses([pledge(cid, { liftId: 'lift:out', issuer: 'S', units: 55000, signer: jan })]),
+			tally.refuses(conditional({ liftId: 'lift:out', issuer: 'S', units: 55000 })),
 		).resolves.toMatch(/ClosingReducesReserved/)
 	})
 
@@ -266,12 +243,13 @@ describe('lift pledges while closing (gated toward zero)', () => {
 		// -30000 + 55000 = +25000, a sign flip past zero. The directional gate measures the incoming
 		// pledge against the CEILING, which ignores Jan's outgoing pledge: ceiling -30000 -> +25000, a
 		// sign-flip overshoot, refused.
-		const { tally, cid, chit, close, jan, sam } = await trading()
+		const { tally, chit, close, conditional, authorizeAgents } = await trading()
+		await tally.propose(authorizeAgents())
 		await tally.propose([chit({ seq: 1, issuer: 'S', units: 30000 })])
-		await tally.propose([pledge(cid, { liftId: 'lift:out', issuer: 'S', units: 25000, signer: jan })])
+		await tally.propose(conditional({ liftId: 'lift:out', issuer: 'S', units: 25000 }))
 		await tally.propose([close('F')])
 		await expect(
-			tally.refuses([pledge(cid, { liftId: 'lift:in', issuer: 'F', units: 55000, signer: sam })]),
+			tally.refuses(conditional({ liftId: 'lift:in', issuer: 'F', units: 55000 })),
 		).resolves.toMatch(/ClosingReducesReserved/)
 	})
 
@@ -279,10 +257,11 @@ describe('lift pledges while closing (gated toward zero)', () => {
 		// Symmetry: the gate is not accidentally stock-only. Jan (stock) issues 30000, so settled is
 		// -30000 (Sam the foil is owed). While closing, a foil-issued pledge lifts 10000 of that value
 		// out, moving the ceiling toward zero from below: ceiling -30000 -> -20000, admitted.
-		const { jan, sam, tally, cid, chit, close } = await trading()
+		const { jan, tally, chit, close, conditional, authorizeAgents } = await trading()
+		await tally.propose(authorizeAgents())
 		await tally.propose([chit({ seq: 1, issuer: 'S', units: 30000 })])
 		await tally.propose([close('S')])
-		await tally.propose([pledge(cid, { liftId: 'lift:1', issuer: 'F', units: 10000, signer: sam })])
+		await tally.propose(conditional({ liftId: 'lift:1', issuer: 'F', units: 10000 }))
 
 		await expect(tally.seesOne(jan, 'select Balance from App.ReservedBalance')).resolves.toEqual({
 			Balance: -20000,
@@ -294,26 +273,28 @@ describe('lift pledges while closing (gated toward zero)', () => {
 		// already open, not a fresh settled balance: settled 30000, first stock pledge takes the floor
 		// to 20000 (admitted), the second is measured from 20000 -> 10000 (admitted). A second pledge
 		// large enough to carry that already-lowered floor past zero is refused.
-		const { jan, tally, cid, chit, close } = await trading()
+		const { jan, tally, chit, close, conditional, authorizeAgents } = await trading()
+		await tally.propose(authorizeAgents())
 		await tally.propose([chit({ seq: 1, units: 30000 })])
 		await tally.propose([close('S')])
-		await tally.propose([pledge(cid, { liftId: 'lift:a', issuer: 'S', units: 10000, signer: jan })])
-		await tally.propose([pledge(cid, { liftId: 'lift:b', issuer: 'S', units: 10000, signer: jan })])
+		await tally.propose(conditional({ liftId: 'lift:a', issuer: 'S', units: 10000 }))
+		await tally.propose(conditional({ liftId: 'lift:b', issuer: 'S', units: 10000 }))
 		await expect(tally.seesOne(jan, 'select Balance from App.ReservedBalance')).resolves.toEqual({
 			Balance: 10000,
 		})
 		await expect(
-			tally.refuses([pledge(cid, { liftId: 'lift:c', issuer: 'S', units: 15000, signer: jan })]),
+			tally.refuses(conditional({ liftId: 'lift:c', issuer: 'S', units: 15000 })),
 		).resolves.toMatch(/ClosingReducesReserved/)
 	})
 
 	it('holds a settled zero at closing while a pledge is still open', async () => {
 		// The load-bearing clause in `CloseState`: without the open-pledge test, this tally
 		// would read `closed` and then a later finalize would bump it off zero.
-		const { jan, tally, cid, chit, close } = await trading()
+		const { jan, tally, chit, close, conditional, authorizeAgents } = await trading()
+		await tally.propose(authorizeAgents())
 		await tally.propose([chit({ seq: 1, units: 30000 })])
 		await tally.propose([close('S')])
-		await tally.propose([pledge(cid, { liftId: 'lift:1', issuer: 'S', units: 10000, signer: jan })])
+		await tally.propose(conditional({ liftId: 'lift:1', issuer: 'S', units: 10000 }))
 		await tally.propose([chit({ seq: 2, issuer: 'S', units: 30000 })])
 
 		await expect(balanceOf(tally, jan)).resolves.toEqual({ Balance: 0 })
@@ -321,10 +302,11 @@ describe('lift pledges while closing (gated toward zero)', () => {
 	})
 
 	it('refuses a pledge once closed', async () => {
-		const { sam, tally, cid, close } = await trading()
+		const { tally, close, conditional, authorizeAgents } = await trading()
+		await tally.propose(authorizeAgents())
 		await tally.propose([close('S')])
 		await expect(
-			tally.refuses([pledge(cid, { liftId: 'lift:late', issuer: 'F', units: 100, signer: sam })]),
+			tally.refuses(conditional({ liftId: 'lift:late', issuer: 'F', units: 100 })),
 		).resolves.toMatch(/NotClosed/)
 	})
 })

@@ -55,9 +55,13 @@ Plan (in order; lift code runs in-process until Sereus's sandbox exists):
   survived between steps was each party's settlement store and its value holds, so on cadrons the
   store must be derived from the tally strands, since a step that signs nothing may run on any
   machine of the party (item 4).
-- [ ] **2. Schema.** `Lift`, `LiftFact`, route query and answer tables; a lift chit's validity claim
-  and proof; exactly two members per tally strand; drop the legacy voter-majority
-  `LiftFinalize`/`LiftVoid` recompute; raise `TALLY_SCHEMA_VERSION`.
+- [x] **2. Schema** (2026-12-25; `TALLY_SCHEMA_VERSION` 2). `TradingVariable.Agents` (the party's
+  agents, signed with its limits; `CurrentAgent` view); `Lift` and `LiftFact`; `PendingLift` signed
+  by an agent of its issuer and naming the lift and the issuer's per-lift key; a lift chit and a
+  release each carry the recorder's signed claim and a proof whose every fact is on the tally; the
+  voter-majority recompute is gone. Row builders in `taleus-core` `tally/lifts.ts`, tested in
+  `tally/lifts.test.ts`. Deferred: the route query and answer tables (with route search, item 4);
+  the contract hash check (`Document.CidFormat` → `cid()`).
 - [ ] **3. The simulator on the new lift code, then delete the legacy code.** `tallysim`'s opt-in real
   entity (`src/sim/real-entity.ts`, `real-strand.ts`, registered by its CLIs, server and viewer)
   books payments through the legacy settlement (`applyResolution`, the pledge helpers,

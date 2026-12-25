@@ -1,10 +1,14 @@
+import { newKey, type KeyPairText } from '../store/identity.js'
+import type { RowWrite } from '../store/strand.js'
 import { Tally, newInvitation, newParty, type Party } from '../store/test-harness.js'
 import { issueChit, type Chit } from './chits.js'
 import { requestClose } from './close.js'
 import { storeDocument, type DocumentRow } from './documents.js'
 import { createTally, seatFoil, seatStock, tallyCid } from './formation.js'
 import { declineInvoice, requestPayment, type InvoiceRequest } from './invoices.js'
+import { conditionalChit, recordLift } from './lifts.js'
 import { proposeContract, publishCreditTerms, signContract, type Side } from './negotiation.js'
+import { publishTradingVariables } from './trading.js'
 
 /**
  * An open tally between two parties, ready to trade on -- the setup every ledger-level suite
@@ -46,6 +50,15 @@ export interface TradingTally {
 	decline: (invoiceId: string, declinedBy?: Side) => ReturnType<typeof declineInvoice>
 	/** A close request from whichever side is winding down. Jan by default. */
 	close: (requester?: Side, date?: string) => ReturnType<typeof requestClose>
+	/** Each party's one agent: the cadron key its trading variables authorize for lifts. */
+	agents: { jan: KeyPairText; sam: KeyPairText }
+	/** Each party names its agent in its trading variables (revision 1). */
+	authorizeAgents: () => RowWrite[]
+	/**
+	 * A lift recorded on the tally and the issuer's conditional chit for it, signed by the issuer's
+	 * agent (or `agent`, to try another key). Jan (stock) by default.
+	 */
+	conditional: (over: { liftId: string; units: number; issuer?: Side; agent?: KeyPairText }) => RowWrite[]
 }
 
 export async function trading({ janGrants = 50000, samGrants = 0 } = {}): Promise<TradingTally> {
@@ -109,6 +122,8 @@ export async function trading({ janGrants = 50000, samGrants = 0 } = {}): Promis
 	])
 
 	const sideParty = (side: Side) => (side === 'F' ? sam : jan)
+	const agents = { jan: newKey(), sam: newKey() }
+	const sideAgent = (side: Side) => (side === 'F' ? agents.sam : agents.jan)
 
 	return {
 		jan,
@@ -145,6 +160,34 @@ export async function trading({ janGrants = 50000, samGrants = 0 } = {}): Promis
 			declineInvoice({ tallyCid: cid, invoiceId, declinedBy, signer: sideParty(declinedBy).keys[0] }),
 		close: (requester = 'S', date = TODAY) =>
 			requestClose({ tallyCid: cid, requester, date, signer: sideParty(requester).keys[0] }),
+		agents,
+		authorizeAgents: () =>
+			(['S', 'F'] as const).map(side =>
+				publishTradingVariables({
+					sid: sideParty(side).sid,
+					tallyCid: cid,
+					revision: 1,
+					target: 0,
+					bound: 0,
+					reward: 0,
+					clutch: 0,
+					agents: [sideAgent(side).publicKey],
+					signer: sideParty(side).keys[0],
+				}),
+			),
+		conditional: ({ liftId, units, issuer = 'S', agent }) => [
+			recordLift({ transactionCode: liftId, ruleSet: 'rule-set-cid', core: 'core' }),
+			conditionalChit({
+				tallyCid: cid,
+				liftId,
+				liftKey: newKey().publicKey,
+				issuer,
+				units,
+				date: TODAY,
+				expiry: '2026-04-01',
+				agent: agent ?? sideAgent(issuer),
+			}),
+		],
 	}
 }
 

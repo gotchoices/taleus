@@ -19,4 +19,4 @@ export function taleusSApp(): SAppConfig {
  * (`AppSchemaOutdatedError`), so an older app cannot undo a newer schema's changes. Raise it with
  * every change to `taleus-core/schema/draft1.qsql`.
  */
-export const TALLY_SCHEMA_VERSION = 1
+export const TALLY_SCHEMA_VERSION = 2
