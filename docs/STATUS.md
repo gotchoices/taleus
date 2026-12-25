@@ -39,10 +39,10 @@ Open:
   keeps the owner's proof of each machine privately (`CadrePeer` vouch) and gives the schema no way
   to reach it, so the tally records the grant itself. The UI offers to change the agents whenever
   trading variables are recorded. Needs cadre-task's planned identity-key signer and made keys.
-- [ ] **What a route search's target is** (decides how much old search records can steer new ones):
-  a target minted for one payment (private, never matched again); a stable lift address a party
-  publishes (matchable across searches, and linkable); or a minted target plus hints, well-known
-  parties the payee is near, as MyCHIPs' linear lifts carried (searches steer by the hints).
+- [x] **What a route search's target is** (decided 2026-12-25): the payee's choice of a minted or a static
+  (even public) key, plus optional hints (static IDs it is near, "known to B" or just "B"); a party
+  records an answerable target on a tally so that partner can answer for it; a hinted party without
+  one drops the query; prudent policies relay hinted searches and give unhinted ones few hops.
 - [ ] `docs/lift-model.md` (the developer's): R5, R17, R28 and R32 assume contact points or
   referees, which facts travelling only between tally partners do not have.
 - [ ] Sereus's sandbox for app code on cadrons (designed, not built; our suggestions in
