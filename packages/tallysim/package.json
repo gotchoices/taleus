@@ -39,7 +39,7 @@
 	"dependencies": {
 		"@ipld/dag-cbor": "^11.0.0",
 		"@noble/curves": "^2.4.0",
-		"@optimystic/quereus-plugin-crypto": "^1.34.0",
+		"@optimystic/quereus-plugin-crypto": "^1.36.0",
 		"taleus-core": "workspace:^",
 		"tallynet": "workspace:^"
 	},

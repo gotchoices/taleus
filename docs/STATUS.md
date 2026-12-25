@@ -40,8 +40,10 @@ Findings that set the direction (2026-12-19):
   on the tally, the same keys that sign direct chits.
 
 Plan:
-- [ ] **Design (here).** Rewrite `docs/architecture.md` § Lifts and § Transport and `docs/lift-model.md`
-  for lifts on strands: lift fact tables in the tally strand under the schema's authenticity check;
+- [ ] **Design (here).** Drafted 2026-12-19 in `docs/architecture.md` (§ Lifts and TallyNet rewritten;
+  key classes on `PartyKey`; lift tables; portfolio `LiftLease`/`LiftKey`; prices in place of rate
+  quotes), awaiting developer review. `docs/lift-model.md` is the developer's: R5, R17, R28 and R32
+  (contact points, referees) read differently once facts travel only between tally partners. Covers: lift fact tables in the tally strand under the schema's authenticity check;
   pledge chains and the commit carried back; route search as written requests and answers; key
   classes and how a pledge is authorized; the cadre lease; per-lift key custody. Developer review
   before code.
@@ -116,11 +118,25 @@ Taleus's safety model rests on the Sereus/Optimystic/Quereus substrate enforcing
 existence-constraints on every write. These are dependencies to confirm or harden in the sibling
 repos, not Taleus bugs.
 
-- [x] **Stack: Sereus 2.5.0 / Optimystic 1.34.0 / Quereus 6.3.0** (2026-12-16). One copy each of
-  Quereus, `@libp2p/interface` and `@libp2p/crypto` on the phone. Every machine of a party must run
-  the same Quereus (the transaction engine id is `quereus@6.3.0`), so a party's phones and nodes
-  upgrade together. Not used yet: always-on machines waking phones (2.3), `@serfab/cadre-notifier`
-  (2.5), `contentref` columns (2.5), settable connection counts (2.5).
+- [x] **Stack: Sereus 3.0.2 / Optimystic 1.36.0 / Quereus 6.4.0** (2026-12-24). One copy each of
+  Quereus, `@libp2p/interface` (3.5.0) and `@libp2p/crypto` (5.2.2) in both lockfiles. What reaches
+  Taleus:
+  - **Every machine of a party moves together:** the transaction engine id is `quereus@6.4.0`, and
+    the control schema is version 7, which an older release refuses to open. The sereus.net node in
+    the S7's party must be upgraded with the phone.
+  - **The phone's LevelDB is `@optimystic/rn-leveldb`** (was `rn-leveldb`), which syncs a commit to
+    disk before it resolves. A native rebuild is needed: a JavaScript-only update cannot deliver it.
+    Existing phone data opens unchanged, by Sereus's reading of both packages' sources.
+  - **Strands hibernate 30 s after the app leaves the foreground** (`hibernateDelayMs`), not at once.
+  - **An extension may declare a view again** (sereus#94 fixed).
+  - **`claimNode` returns `{ holdsControlDatabase, actionId }`**; Taleus does not read it yet.
+  - Not used yet: action progress (`actionProgress`, `whenActionReaches`, cadre-client's
+    `settingsSavedStore`), which could replace the portfolio's own "Saving…" tracking;
+    `@serfab/cadre-task` (the lift work, § TallyNet integration); `@serfab/cadre-notifier`.
+
+  Checked: core 504, model 82, sereus 23, tallynet 1,263, CLI unit 13, mobile 227, tsc clean;
+  scenario loop 3 of 3 online (216-233 s a run, from 339-520 s on 2.5) and 3 of 3 offline (199-268 s).
+  Not yet on a phone: needs an APK built on 3.0.2, and the S7's sereus.net node upgraded with it.
 - [x] **Stack regression check:** `apps/cli/scenarios/stack.scenario.ts` and `yarn scenarios:loop`
   (`scripts/scenario-loop.sh`: every scenario file N times in each mode). Baseline before the
   TallyNet merge (2026-12-18, `c71cea5`): 3 of 3 online (339-520 s a run), 3 of 3 offline
@@ -131,8 +147,6 @@ repos, not Taleus bugs.
     rerun on the current release.
   - [gotchoices/sereus#59](https://github.com/gotchoices/sereus/issues/59): an app that has not
     upgraded cannot open a strand once a newer version added a column.
-  - [gotchoices/sereus#94](https://github.com/gotchoices/sereus/issues/94): an extension with a view
-    is refused on every open after a restart. The portfolio declares no views until it is fixed.
   - [gotchoices/sereus#96](https://github.com/gotchoices/sereus/issues/96): a strand founded before
     the current `Strand` schema cannot open while its partner is away. The S7's three "Cliff"
     tallies read "Needs their side" (`needs-partner`); re-check on the next release.
@@ -187,11 +201,11 @@ The dev bridge (`apps/mobile/scripts/dev-drive.mjs`) drives it without the UI.
 - [ ] **Opening or waking a strand waited ~20 s on the App schema version on the S7** with the partner
   away (`tmp/sereus-strand-open-with-partner-away.md`, finding 2). Not reproduced on loopback, direct
   or through a relay (2026-12-17). Re-time on the phone after the next release.
-- [ ] **Every trip to the background hibernates every strand** (`tmp/sereus-cadre-client-hibernate-grace.md`):
-  a link that opens the app, or the camera, costs a rebuild. A grace period is committed upstream
-  for the next release; reads already wait out a hibernate.
-- [ ] **Delivery while backgrounded.** A partner's act waits until the phone is opened. Options: the
-  grace period; a local-notification library (also story 43's check-in reminder); the party's own
+- [ ] **Hibernation after a short trip to the background:** Sereus 3 waits 30 s before hibernating, so
+  a link that opens the app, or the camera, should no longer cost a rebuild. Confirm on a phone with
+  an APK built on 3.0.2.
+- [ ] **Delivery while backgrounded.** A partner's act waits until the phone is opened. Options: a
+  local-notification library (also story 43's check-in reminder); the party's own
   always-on node.
 - [ ] **Confirm before a binding act.** Paying and accepting an offer sign in one tap;
   `navigation.md` § Route options asks for an in-screen confirmation.

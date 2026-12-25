@@ -36,17 +36,18 @@
 		"typescript-eslint": "8.63.0"
 	},
 	"resolutions": {
-		"@optimystic/db-core": "1.34.0",
-		"@optimystic/db-p2p": "1.34.0",
-		"@optimystic/db-p2p-storage-fs": "1.34.0",
-		"@optimystic/quereus-plugin-crypto": "1.34.0",
-		"@optimystic/quereus-plugin-optimystic": "1.34.0",
-		"@quereus/quereus": "6.3.0",
-		"@serfab/cadre-core": "2.5.0",
-		"@serfab/quereus-plugin-sereus": "2.5.0",
-		"@serfab/cadre-client": "2.5.0",
+		"@optimystic/db-core": "1.36.0",
+		"@optimystic/db-p2p": "1.36.0",
+		"@optimystic/db-p2p-storage-fs": "1.36.0",
+		"@optimystic/quereus-plugin-crypto": "1.36.0",
+		"@optimystic/quereus-plugin-optimystic": "1.36.0",
+		"@quereus/quereus": "6.4.0",
+		"@serfab/cadre-core": "3.0.2",
+		"@serfab/quereus-plugin-sereus": "3.0.2",
+		"@serfab/cadre-client": "3.0.2",
 		"p2p-fret": "1.3.0",
-		"@libp2p/interface": "3.4.0",
-		"@libp2p/peer-collections": "7.0.35"
+		"@libp2p/crypto": "5.2.2",
+		"@libp2p/interface": "3.5.0",
+		"@libp2p/peer-collections": "7.0.37"
 	}
 }

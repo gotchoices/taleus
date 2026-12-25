@@ -8,7 +8,7 @@
  * that hibernates its strands in the background, and manages the cadre the devices screens show.
  */
 import { AppState } from 'react-native'
-import { LevelDB, LevelDBWriteBatch } from 'rn-leveldb'
+import { LevelDB, LevelDBWriteBatch } from '@optimystic/rn-leveldb'
 import { LevelDBKVStore, openOptimysticRNDb } from '@optimystic/db-p2p-storage-rn'
 import { createBackgroundRunner } from '@serfab/cadre-client/lifecycle'
 import { SecureStoreKeyStore } from '@serfab/cadre-rn/key-store'
