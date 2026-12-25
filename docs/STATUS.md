@@ -43,25 +43,30 @@ Open:
   `tmp/sereus-cadre-task-sandbox-suggestions.md`). Until it exists, the lift work runs in-process
   (CLI, tests).
 
-Plan:
+Plan (in order; lift code runs in-process until Sereus's sandbox exists):
 - [x] Design drafted and revised to the decisions above (2026-12-25).
 - [x] Stack: Sereus 3.0.2 (cadre-task), Optimystic 1.36.0, Quereus 6.4.0 (2026-12-24).
-- [ ] **Core:**
-  - [ ] `TALLY_SCHEMA_VERSION` raised at the first schema change (TallyNet changed the schema at 1).
-  - [ ] Schema: `Lift`, `LiftFact`, route query and answer tables; a lift chit's validity claim and
-    proof; drop the legacy voter-majority `LiftFinalize`/`LiftVoid` recompute.
-  - [ ] An in-memory lift across three parties, every step a fact on in-memory tally strands, with
-    TallyNet's `SettlementNode` behind a strand adapter and a hand-built route first; then route
-    search over strands.
-  - [ ] Delete the legacy lift code (consensus adapter, libp2p transport, old agent and its doubles).
-  - [ ] Quotes from the party's signed prices (`quotesFrom`) in place of the retired
-    `CurrentExchangeRateQuote` (`lift/terms.ts`).
-  - [ ] Cadre tasks for the lift work, in-process; a three-party CLI scenario; then parties on
-    sereus.net.
-- [ ] **Model and app (appeus):** a lift section in the model over TallyNet's status
-  (`liftStatus`, `attentionState`, `attentionEvents`); lift items in Attention; stories 30 (pay
-  someone I'm not connected to), 31 (trading variables), 32 (a lift needs me); the screens
-  `PayChooser`, `PayThroughNetwork`, `TradingSettings`.
+- [ ] **1. TallyNet as one fresh call per step.** Prove a lift's settlement can run with nothing kept in
+  memory between steps (the sandbox runs one fresh instance per handler call): each step rebuilds
+  `SettlementNode` from stored facts, advances, writes, stops; a later step is a task with a later
+  not-before. If it cannot, decide how before building on it.
+- [ ] **2. Schema.** `Lift`, `LiftFact`, route query and answer tables; a lift chit's validity claim
+  and proof; exactly two members per tally strand; drop the legacy voter-majority
+  `LiftFinalize`/`LiftVoid` recompute; raise `TALLY_SCHEMA_VERSION`.
+- [ ] **3. Delete the legacy lift code** (consensus adapter, libp2p transport, old agent and its
+  doubles).
+- [ ] **4. An in-memory lift across three parties**, every step a fact on in-memory tally strands and a
+  separate call, TallyNet behind a strand adapter, a hand-built route; then route search over
+  strands; then quotes from signed prices (`quotesFrom`).
+- [ ] **5. The lift code as a bundle in QuickJS**: no Node built-ins, stand-in host crypto; time
+  TallyNet's expensive status read there.
+- [ ] **6. App (appeus):** story 31 (trading variables) in full; stories 30 and 32 designed and built in
+  mock mode; the model's lift section over TallyNet's status (`liftStatus`, `attentionState`,
+  `attentionEvents`); lift items in Attention.
+- [ ] **7. Phones on Sereus 3:** an APK on 3.0.2 and the sereus.net node upgraded with it; confirm the
+  30 s hibernate delay and the LevelDB swap on real data.
+- [ ] **Waits for the sandbox:** the lift code on cadrons (manifest, code rows, triggers, signers) and an
+  end-to-end lift on real machines.
 
 ## Work plan: TallyNet ticket groups (2026-12-04)
 
