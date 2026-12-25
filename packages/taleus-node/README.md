@@ -1,21 +1,8 @@
 # taleus-node
 
-The always-on side of a Taleus party: a headless process on one of the party's machines that watches
-the party's tallies and acts for it — finishing formation, answering route queries, judging and
-conducting lifts — continuously, where the phone does so only while its app is open. It plays the role
-MyCHIPs site servers played, now on the party's own machine ([`docs/architecture.md` § The cadre
-conducts a lift](../../docs/architecture.md#the-cadre-conducts-a-lift)).
-
-It needs no network protocol of its own: every lift step is a fact recorded on a tally strand, which
-its cadre node replicates ([§ The tally strand is the protocol](../../docs/architecture.md#the-tally-strand-is-the-protocol)).
-It acts for the party in a lift only while it holds that lift's lease in the party's portfolio, so any
-other machine of the party can take over.
-
-## Deployment
-
-Either a client of the machine's cadre node, or a Sereus extension package loaded into the node
-(sereus `docs/cadre/extensions.md`); which one is open.
-
-## Status
-
-Scaffolding stub. No behavior yet.
+**Superseded plan.** This package was to be the always-on side of a Taleus party, a client of the
+party's cadre node. The always-on side is instead Sereus's generic cadre-task extension package,
+which becomes able to do Taleus's lift work only by running the lift algorithm code the party
+consented to, in Sereus's sandbox ([`docs/architecture.md` § The cadre conducts a
+lift](../../docs/architecture.md#the-cadre-conducts-a-lift)). Nothing here is used; the package is
+kept only until that work decides whether any host-side Taleus code needs a home here.

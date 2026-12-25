@@ -4,8 +4,8 @@ Every dated record in Taleus carries a time its **creator asserted and signed**.
 authority, no notary, and no consensus on "now". This page says why that is the only workable answer
 for direct chits, what it costs, and what bounds the cost.
 
-Lifts are out of scope here: how a lift ends in time is its rule set's business, judged by each party's
-own clock ([`architecture.md` § Rule sets and settlement](architecture.md#rule-sets-and-settlement)).
+Lifts are out of scope here: how a lift ends in time is its algorithm's business, judged by each party's
+own clock ([`architecture.md` § Lift algorithms](architecture.md#lift-algorithms)).
 
 ## Why the creator asserts the time
 

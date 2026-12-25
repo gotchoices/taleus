@@ -86,11 +86,12 @@ deferred).
 
 ### A. Real wedges — value trapped, no bad actor, no way out (need a decision/fix)
 
-- **A1 — stuck pending lift (deciders silent).** A `PendingLift` reserves credit until its lift decides, and
-  only the lift's rule set says how a quiet lift ends. Under payee-decides a silent payee stalls every
-  pledge on the route (TallyNet's known flaw, carried, not fixed); under repairable-release each receiver
-  releases its incoming pledge on a stepped deadline, revivable by a late commit. Until a pledge is
-  released it holds capacity and blocks reaching `Closed`. → *lift domain*; the rule sets in
+- **A1 — stuck pending lift (deciders silent).** A conditional chit (`PendingLift`) reserves credit until its
+  lift is decided, and only the lift's algorithm says how a quiet lift ends. Under some algorithms a silent
+  decider stalls every conditional chit on the route (TallyNet's payee-decides rule set: carried, not
+  fixed); others release on a deadline (TallyNet's repairable-release: each receiver releases its incoming
+  chit on a stepped deadline, revivable by a late commit). Until a conditional chit is released it holds
+  capacity and blocks reaching `Closed`. → *lift domain*; TallyNet's rule sets in
   [`packages/tallynet/docs/lift-rules.md`](../packages/tallynet/docs/lift-rules.md), and
   [`feat-lift-timeout-release`](../tickets/backlog/feat-lift-timeout-release.md).
 - **A2 — terminal close, no reopen.** `Closed` becomes terminal the instant the balance hits zero; a
@@ -99,14 +100,15 @@ deferred).
 
 ### B. Byzantine wedges — require a bad actor; disputable under contract
 
-- **B1 — a decider signs both ways**: a lift's decider (the payee, under the rule sets Taleus accepts)
-  signs both commit and void, hoping some tallies settle one way and some the other. It cannot split the
-  lift: every tally reads the same facts under the same rule set, whose order ranks one outcome above the
-  other, so honest tallies settle alike; and the double signature is proof against its signer, which
-  every engine raises as an alarm. A tally whose release was already locked before the later face arrived
-  meets a release conflict, which reaches a person (§ *Lifts and TallyNet* in
-  [`architecture.md`](architecture.md#rule-sets-and-settlement)). Outside voters, where a colluding majority
-  could stall a lift for everyone, are not accepted for now. → *lift domain*;
+- **B1 — a decider signs both ways**: a party whose vote counts under the lift's algorithm signs both commit
+  and void, hoping some tallies settle one way and some the other. Every honest party reads the same facts
+  under the same algorithm, so honest tallies settle alike as long as the algorithm defines an outcome for
+  a double signature (TallyNet's rule sets rank one outcome above the other); and the double signature is
+  signed proof against its signer, which every engine raises as an alarm. A party that already recorded
+  the earlier outcome on its tally holds a lift chit or release the later facts contradict, which reaches
+  a person ([`architecture.md` § Lifts and TallyNet](architecture.md#lifts-and-tallynet)). Algorithms in
+  which a group of voters decides add the risk that a colluding majority stalls the lift for everyone
+  ([`lift-model.md`](lift-model.md) C6). → *lift domain*;
   [`feat-tallynet-hostile-peers`](../tickets/backlog/feat-tallynet-hostile-peers.md).
 - **B2 — malicious counterparty unilateral rekey** (total-loss recovery): inherent to a two-party
   human-trust root, documented, out of scope by design. Disputable.

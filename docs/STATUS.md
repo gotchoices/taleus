@@ -10,74 +10,57 @@ lives in appeus (`packages/taleus-app/design/`).
 
 TallyNet (`packages/tallynet`) merged into master on 2026-12-18. Taleus does not use it yet: core's
 lift code (`taleus-core/src/lift`, ~3,000 lines) is bound to TallyNet's deprecated `ConsensusNode`
-and a libp2p message transport (`/tallynet/1.0.0`), is wired to nothing running, and the model and
-app have no lifts. The integration rebuilds the lift on Taleus's own principle: **the tally strand
-is the protocol.** Each tally is one database shared by its two partners; lift facts (search
-interest, pledges, votes, completion) are rows the right party writes there and the other watches,
-not messages sent between machines. A lift is conducted by the party's **cadre** (any reachable
-machine of it), never a designated machine.
+and a libp2p message transport, is wired to nothing running, and the model and app have no lifts.
+The design is `docs/architecture.md` § Lifts and TallyNet: the tally strand is the protocol (every
+lift step a fact recorded on a tally, travelling only between partners); the lift algorithm is code,
+named by the lift, of which TallyNet's rule sets are the first family; the party's cadre conducts a
+lift through Sereus cadre tasks, each signing machine using its own ID key.
 
-Who does what: the design, `taleus-core`, `taleus-sereus`, the model and the app are worked here
-(the app through appeus). Work inside `packages/tallynet` is done by its own context, from tess
-tickets drafted here and approved by the developer.
+All of it is worked here in the foreground (the app through appeus). Changes inside
+`packages/tallynet` are made here as needed, asked of the developer first; no tess tickets.
 
-Findings that set the direction (2026-12-19):
-- TallyNet's docs describe lift communication only as messages (push/pull deliveries,
-  request/response route search, `physical` contact addresses); `docs/architecture.md` chose a
-  libp2p side channel, "not a strand write". Neither doc applies the shared database to lifts.
-- TallyNet's mechanism fits strands: a lift's facts are a signed set merged in any order, and with
-  no member publishing a contact address its settlement node already pushes only to tally partners
-  (`tallynet/src/settlement/node.ts` `reachablePeers`), which is hop by hop. Outside voters
-  (referees) and request/response route search are the parts that assume messaging.
-- Optimystic matchmaking is a discovery directory, not "elect one machine to act" (its own
-  non-goals, `optimystic/docs/matchmaking.md`); the notifier picks a sender by a staggered delay and
-  a re-read, accepting duplicates (`sereus/docs/cadre/notifier.md` § Exactly one sender). A lift
-  needs a claim with expiry (a lease) in the party's data, which needs an atomic claim Sereus does
-  not yet give extensions.
-- TallyNet's per-lift keys match the intent (minted when route search reaches a node, recorded on
-  the lift, signing without a person, checkable by anyone holding the record). The tally schema
-  does not: `PartyKey` has no key classes, and a `PendingLift` pledge must be signed by a party key
-  on the tally, the same keys that sign direct chits.
+Decided (developer, 2026-12-24/25):
+- Cadre tasks with pinned per-machine keys: the machine that joins a lift registers its own ID key
+  in it and signs that lift's steps; no private key is shared across the cadre; no lease.
+- Multiple lift algorithms, including ones not yet written, encoded as code (the sandbox bundle).
+- Validity is judged by the algorithm's code, not the schema: whoever records a lift chit records a
+  validity claim and its proof, and the partner audits it. Revisit if Quereus can run a full
+  validator in a transaction.
+- The always-on side is Sereus's generic cadre-task extension package, Taleus-aware only through the
+  sandbox code; no Taleus-specific package on a cadron (`taleus-node` is a superseded stub).
+- Legacy lift code in Taleus may be deleted.
+- TallyNet code that assumes messages is adapted here, asking first for any substantial change.
+
+Open:
+- [ ] **What proves a cadron acts for the party.** The tally partner must be able to check that the
+  party's owner authorized the cadron (and its ID key) to act on the party's signed trading
+  variables: ideally a lasting proof from Sereus's own chain from owner to machine, otherwise a row
+  recorded on the tally. Being researched (2026-12-25).
+- [ ] `docs/lift-model.md` (the developer's): R5, R17, R28 and R32 assume contact points or
+  referees, which facts travelling only between tally partners do not have.
+- [ ] Sereus's sandbox for app code on cadrons (designed, not built; our suggestions in
+  `tmp/sereus-cadre-task-sandbox-suggestions.md`). Until it exists, the lift work runs in-process
+  (CLI, tests).
 
 Plan:
-- [ ] **Design (here).** Drafted 2026-12-19 in `docs/architecture.md` (§ Lifts and TallyNet rewritten;
-  key classes on `PartyKey`; lift tables; portfolio `LiftLease`/`LiftKey`; prices in place of rate
-  quotes), awaiting developer review. `docs/lift-model.md` is the developer's: R5, R17, R28 and R32
-  (contact points, referees) read differently once facts travel only between tally partners. Covers: lift fact tables in the tally strand under the schema's authenticity check;
-  pledge chains and the commit carried back; route search as written requests and answers; key
-  classes and how a pledge is authorized; the cadre lease; per-lift key custody. Developer review
-  before code.
-- [ ] **Decisions (developer):**
-  - [ ] Key classes on a tally, and what authorizes a lift pledge (an agent key within the trading
-    variables, or a per-lift key that key vouches for).
-  - [ ] First accepted rule sets: payee-decides and repairable-release; leave the escalation ladder
-    (person-signed steps confirmed by a partner's `vouch`) and outside voters for later.
-  - [ ] Where a lift's private keys live so another machine of the party can finish it.
-- [ ] **TallyNet tickets** (drafted here, approved, run in TallyNet's context):
-  hop-by-hop / partner-only operation as a documented, tested host profile; route search over
-  asynchronous strand writes; settlement-node plumbing a strand host does not need (per-peer
-  delivery records, the re-push/pull recovery loop, the separate fact store) made optional; the
-  integration guide written for a Sereus host.
-- [ ] **Sereus request:** an atomic claim (conditional write) for extension databases, for the lease
-  (the notifier would use it too).
-- [ ] **Core (here):**
+- [x] Design drafted and revised to the decisions above (2026-12-25).
+- [x] Stack: Sereus 3.0.2 (cadre-task), Optimystic 1.36.0, Quereus 6.4.0 (2026-12-24).
+- [ ] **Core:**
   - [ ] `TALLY_SCHEMA_VERSION` raised at the first schema change (TallyNet changed the schema at 1).
-  - [ ] Schema: lift fact tables, TallyNet's chit-fact authenticity check (`chitFactDigest`,
-    integration.md § 5) and its DB-parity test, key classes; retire the legacy voter-majority
-    `LiftFinalize`/`LiftVoid` recompute.
-  - [ ] Settlement on `SettlementNode` and the three driver rule sets, over a strand adapter (facts
-    in, facts out); retire `consensus-adapter.ts` and `transport/tallynet-protocol.ts`.
-  - [ ] The lease and the per-lift key vault in the portfolio extension; `resume()` at start.
+  - [ ] Schema: `Lift`, `LiftFact`, route query and answer tables; a lift chit's validity claim and
+    proof; drop the legacy voter-majority `LiftFinalize`/`LiftVoid` recompute.
+  - [ ] An in-memory lift across three parties, every step a fact on in-memory tally strands, with
+    TallyNet's `SettlementNode` behind a strand adapter and a hand-built route first; then route
+    search over strands.
+  - [ ] Delete the legacy lift code (consensus adapter, libp2p transport, old agent and its doubles).
   - [ ] Quotes from the party's signed prices (`quotesFrom`) in place of the retired
     `CurrentExchangeRateQuote` (`lift/terms.ts`).
-  - [ ] A three-party CLI scenario, then parties on sereus.net.
-- [ ] **Model and app (here, appeus):** a lift section in the model over TallyNet's status
+  - [ ] Cadre tasks for the lift work, in-process; a three-party CLI scenario; then parties on
+    sereus.net.
+- [ ] **Model and app (appeus):** a lift section in the model over TallyNet's status
   (`liftStatus`, `attentionState`, `attentionEvents`); lift items in Attention; stories 30 (pay
   someone I'm not connected to), 31 (trading variables), 32 (a lift needs me); the screens
   `PayChooser`, `PayThroughNetwork`, `TradingSettings`.
-- Baseline before the merge: `taleus-core` 504 and `tallynet` 1,263 tests pass on Sereus 2.5 /
-  Optimystic 1.34 / Quereus 6.3 (2026-12-19); CLI scenario loop 3 of 3 online and offline
-  (2026-12-18, `c71cea5`).
 
 ## Work plan: TallyNet ticket groups (2026-12-04)
 
