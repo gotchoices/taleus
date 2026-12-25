@@ -69,9 +69,20 @@ Plan (in order; lift code runs in-process until Sereus's sandbox exists):
   the real lift code, and runs when we are done; order is free. So after item 4, the real entity
   moves onto the new lift code (asking before changing `tallysim`), then the legacy lift code and
   libp2p transport are deleted. The deletion is ready on local branch `delete-legacy-lift`.
-- [ ] **4. An in-memory lift across three parties**, every step a fact on in-memory tally strands and a
-  separate call, TallyNet behind a strand adapter, a hand-built route; then route search over
-  strands; then quotes from signed prices (`quotesFrom`).
+- [ ] **4. A lift through the tallies:**
+  - [x] Three parties over two real-schema tallies, a hand-built route, payee-decides, every step on a
+    fresh node (2026-12-25; `taleus-core` `lifts/tallies.test.ts`). What a party's node would send to a
+    partner is recorded on their shared tally (`lifts/tally.ts`) and reaches the partner as an
+    `ingest` on its next step, which verifies it; `lifts/hold.ts` is TallyNet's value port: a
+    conditional chit (with the lift's core) on promise, a lift chit or release with its proof on
+    release. All three read commit; each tally settles 5000 as a lift chit.
+  - [ ] The party's settlement store (verified facts, the lift core, release decisions) in the
+    portfolio, where every machine of the party reads it, passing TallyNet's
+    `settlementStoreConformance` with reopen. Rows the partner records on a tally are not
+    verified, so the store cannot simply read the tallies; the test still uses TallyNet's memory
+    store.
+  - [ ] Repairable-release (a timed release through the tallies), and a voided lift.
+  - [ ] Route search over the tallies, then quotes from signed prices (`quotesFrom`).
 - [ ] **5. The lift code as a bundle in QuickJS**: no Node built-ins, stand-in host crypto; time
   TallyNet's expensive status read there.
 - [ ] **6. App (appeus):** story 31 (trading variables) in full; stories 30 and 32 designed and built in

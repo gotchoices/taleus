@@ -61,9 +61,21 @@ export interface TradingTally {
 	conditional: (over: { liftId: string; units: number; issuer?: Side; agent?: KeyPairText }) => RowWrite[]
 }
 
-export async function trading({ janGrants = 50000, samGrants = 0 } = {}): Promise<TradingTally> {
-	const jan = newParty('jan')
-	const sam = newParty('sam')
+export async function trading({
+	janGrants = 50000,
+	samGrants = 0,
+	parties = {},
+	agentKeys = {},
+}: {
+	janGrants?: number
+	samGrants?: number
+	/** Parties already made elsewhere, for one party on several tallies. */
+	parties?: { jan?: Party; sam?: Party }
+	/** Their agents, likewise: one cadron key across the party's tallies. */
+	agentKeys?: { jan?: KeyPairText; sam?: KeyPairText }
+} = {}): Promise<TradingTally> {
+	const jan = parties.jan ?? newParty('jan')
+	const sam = parties.sam ?? newParty('sam')
 	const invitation = newInvitation()
 	const tally = await Tally.open([jan, sam])
 	await tally.propose(seatStock({ sid: jan.sid, genesis: jan.keys[0], invitation }))
@@ -122,7 +134,7 @@ export async function trading({ janGrants = 50000, samGrants = 0 } = {}): Promis
 	])
 
 	const sideParty = (side: Side) => (side === 'F' ? sam : jan)
-	const agents = { jan: newKey(), sam: newKey() }
+	const agents = { jan: agentKeys.jan ?? newKey(), sam: agentKeys.sam ?? newKey() }
 	const sideAgent = (side: Side) => (side === 'F' ? agents.sam : agents.jan)
 
 	return {

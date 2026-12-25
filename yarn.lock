@@ -8415,6 +8415,7 @@ __metadata:
   resolution: "taleus-core@workspace:packages/taleus-core"
   dependencies:
     "@eslint/js": "npm:10.0.1"
+    "@ipld/dag-cbor": "npm:^11.0.0"
     "@noble/curves": "npm:^2.4.0"
     "@noble/hashes": "npm:^2.2.0"
     "@optimystic/quereus-plugin-crypto": "npm:^1.36.0"
