@@ -2,7 +2,7 @@
 
 > **Status: draft / intention, not settled design.** This records a direction and its rationale so it is
 > not lost; it is **not** a spec. The *feature* is committed — tracked in
-> the "Rich credit terms" item in [`docs/STATUS.md`](../STATUS.md#tickets-spawned-from-the-mychips-comparison-analysis);
+> the "Rich credit terms" item in [`docs/STATUS.md`](../STATUS.md#negotiation-gaps);
 > the *design* below is still open and must be resolved before it is implemented. Timeless docs
 > describe the built system — this describes one we intend to build.
 
@@ -75,7 +75,7 @@ is where that generality either exists or does not.
 
 ## Ticket
 
-The committed work item is the "Rich credit terms" item in [`docs/STATUS.md`](../STATUS.md#tickets-spawned-from-the-mychips-comparison-analysis)
+The committed work item is the "Rich credit terms" item in [`docs/STATUS.md`](../STATUS.md#negotiation-gaps)
 (rich terms + maturity/vesting in scope). Resolve the open questions above first;
 on planning it will likely decompose into a rich-terms `CreditTerms` extension, an accrual/interest
 mechanism, and a chit-level maturity gate — each carrying the deterministic-gate and unilateral-signing

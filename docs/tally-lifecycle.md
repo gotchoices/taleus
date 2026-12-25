@@ -86,29 +86,28 @@ deferred).
 
 ### A. Real wedges — value trapped, no bad actor, no way out (need a decision/fix)
 
-- **A1 — stuck pending lift (voter set unreachable).** A `PendingLift` reserves credit but only the lift's
-  voter majority can resolve it (commit or void); `Expiry` is advisory. If no majority can ever form — the
-  voter set is permanently silent or unreachable — that capacity freezes forever and blocks reaching
-  `Closed`. There is currently **no mutual-rescind path** for the two edge parties. → *lift domain*;
-  [`feat-lift-timeout-release`](../tickets/backlog/feat-lift-timeout-release.md) (bilateral release is the
-  contract-aligned candidate).
+- **A1 — stuck pending lift (deciders silent).** A `PendingLift` reserves credit until its lift decides, and
+  only the lift's rule set says how a quiet lift ends. Under payee-decides a silent payee stalls every
+  pledge on the route (TallyNet's known flaw, carried, not fixed); under repairable-release each receiver
+  releases its incoming pledge on a stepped deadline, revivable by a late commit. Until a pledge is
+  released it holds capacity and blocks reaching `Closed`. → *lift domain*; the rule sets in
+  [`packages/tallynet/docs/lift-rules.md`](../packages/tallynet/docs/lift-rules.md), and
+  [`feat-lift-timeout-release`](../tickets/backlog/feat-lift-timeout-release.md).
 - **A2 — terminal close, no reopen.** `Closed` becomes terminal the instant the balance hits zero; a
   mistaken/uncompensated final payment cannot be reversed on that tally. → *direct-action*;
-  open item "A close cannot be undone" in [`STATUS.md`](STATUS.md#tickets-spawned-from-the-mychips-comparison-analysis).
+  open item "A close cannot be undone" in [`STATUS.md`](STATUS.md#negotiation-gaps).
 
 ### B. Byzantine wedges — require a bad actor; disputable under contract
 
-- **B1 — malicious voter majority half-commits**: a majority of a lift's voter set signs commit for some
-  edges and void for others → a non-atomic lift → an intermediary can lose value, possibly a **third
-  party** with no contract with any voter. A single equivocating voter can no longer cause this alone — it
-  is outvoted by the honest majority on both the agent and schema sides (the old "lying referee"
-  single-point-of-trust failure; see [`architecture.md`](architecture.md) § *Settlement model and the
-  commit seam*), and cross-delivery equivocation (a voter signing both faces) is detected and refused via
-  the dispute file. The residual risk is a **colluding voter majority** itself — still the one place the
-  two-party contract backstop does not reach, since an intermediary has no contract with the voters. →
-  *lift domain*; [`tallynet-dispute-file`](../tickets/complete/9.25-tallynet-dispute-file.md),
-  [`feat-tallynet-hostile-peers`](../tickets/backlog/feat-tallynet-hostile-peers.md), and (speculative)
-  the repair lift in [`feat-lift-timeout-release`](../tickets/backlog/feat-lift-timeout-release.md).
+- **B1 — a decider signs both ways**: a lift's decider (the payee, under the rule sets Taleus accepts)
+  signs both commit and void, hoping some tallies settle one way and some the other. It cannot split the
+  lift: every tally reads the same facts under the same rule set, whose order ranks one outcome above the
+  other, so honest tallies settle alike; and the double signature is proof against its signer, which
+  every engine raises as an alarm. A tally whose release was already locked before the later face arrived
+  meets a release conflict, which reaches a person (§ *Lifts and TallyNet* in
+  [`architecture.md`](architecture.md#rule-sets-and-settlement)). Outside voters, where a colluding majority
+  could stall a lift for everyone, are not accepted for now. → *lift domain*;
+  [`feat-tallynet-hostile-peers`](../tickets/backlog/feat-tallynet-hostile-peers.md).
 - **B2 — malicious counterparty unilateral rekey** (total-loss recovery): inherent to a two-party
   human-trust root, documented, out of scope by design. Disputable.
 - **B3 — backdated chit**: misstates when a debt arose (statements, and interest once rich terms land).

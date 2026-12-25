@@ -76,13 +76,14 @@ CHECK constraint. See the good-faith timing rule in [Contract governance](tally-
 a lift chit valid under the variables in force **when it was signed** stays valid even if the party
 records new variables microseconds later; the new policy binds only later lifts.
 
-## Trading variables live in the shared strand — exchange rates do not
+## Trading variables live in the shared strand — prices do not
 
 Trading variables are **signed, unilateral policy the counterparty must read** to advertise route
-capacity, so they live in the shared tally strand. **Exchange rates**, by contrast, span a party's
-multiple tallies and are private to its own agent — they live in the [portfolio](architecture.md#portfolio),
+capacity, so they live in the shared tally strand. **Prices**, by contrast, span a party's multiple
+tallies and are private to its own machines — they live in the [portfolio](architecture.md#portfolio),
 never in a tally strand. Do not conflate the two: a trading variable prices movement *within* one tally;
-an exchange rate prices crossing *between* two of a party's tallies' denominations.
+a price prices crossing *between* two of a party's tallies' units
+([architecture.md § Prices](architecture.md#prices)).
 
 ## Open questions
 
