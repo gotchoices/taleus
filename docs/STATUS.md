@@ -39,6 +39,10 @@ Open:
   keeps the owner's proof of each machine privately (`CadrePeer` vouch) and gives the schema no way
   to reach it, so the tally records the grant itself. The UI offers to change the agents whenever
   trading variables are recorded. Needs cadre-task's planned identity-key signer and made keys.
+- [ ] **What a route search's target is** (decides how much old search records can steer new ones):
+  a target minted for one payment (private, never matched again); a stable lift address a party
+  publishes (matchable across searches, and linkable); or a minted target plus hints, well-known
+  parties the payee is near, as MyCHIPs' linear lifts carried (searches steer by the hints).
 - [ ] `docs/lift-model.md` (the developer's): R5, R17, R28 and R32 assume contact points or
   referees, which facts travelling only between tally partners do not have.
 - [ ] Sereus's sandbox for app code on cadrons (designed, not built; our suggestions in
@@ -83,7 +87,16 @@ Plan (in order; lift code runs in-process until Sereus's sandbox exists):
   - [x] A voided lift (every tally released, nothing settled) and repairable-release with a silent
     payee (a recorded deadline releases the incoming tally; the payee's own stays held), through the
     tallies (2026-12-25).
-  - [ ] Route search over the tallies, then quotes from signed prices (`quotesFrom`).
+  - [x] Route search designed as records (2026-12-25; `docs/architecture.md` § Route search): a query
+    recorded on a tally, taken up by the partner's cadre task on its own policy, spread onward or
+    answered; answers appended beside their queries and carried back; no timers, each party judging
+    age and hops itself; old records steer later searches. TallyNet's own docs describe route search
+    and settlement only as messages (`integration.md` § 3-4, `design.md` § Record availability).
+  - [ ] TallyNet: a record-driven route search from its existing rules and hooks (two pure steps:
+    consider a query, consider an answer), beside the message-driven `DiscoveryNode`, which goes once
+    the simulator moves over; `integration.md` rewritten for a host whose medium is records.
+  - [ ] Taleus: `LiftQuery`/`LiftAnswer` in the tally schema, the cadre-task wiring, the three-party
+    test with a real route search; then quotes from signed prices (`quotesFrom`).
 - [x] **5. The lift code as a bundle in QuickJS** (2026-12-25, a scratch spike, not kept in the repo).
   `taleus-core` `runStep` with TallyNet and its drivers bundles to one 446 KB script (esbuild,
   browser platform, so multiformats takes its browser `sha2`; QuickJS also needed `TextEncoder`,
