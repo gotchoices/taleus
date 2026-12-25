@@ -84,8 +84,17 @@ Plan (in order; lift code runs in-process until Sereus's sandbox exists):
     payee (a recorded deadline releases the incoming tally; the payee's own stays held), through the
     tallies (2026-12-25).
   - [ ] Route search over the tallies, then quotes from signed prices (`quotesFrom`).
-- [ ] **5. The lift code as a bundle in QuickJS**: no Node built-ins, stand-in host crypto; time
-  TallyNet's expensive status read there.
+- [x] **5. The lift code as a bundle in QuickJS** (2026-12-25, a scratch spike, not kept in the repo).
+  `taleus-core` `runStep` with TallyNet and its drivers bundles to one 446 KB script (esbuild,
+  browser platform, so multiformats takes its browser `sha2`; QuickJS also needed `TextEncoder`,
+  `TextDecoder`, `btoa`/`atob` and `crypto.getRandomValues` supplied, and its stack limit lifted to
+  parse the bundle). A three-party payee-decides lift, a fresh node per step, settles in QuickJS
+  (`quickjs-emscripten` 0.32): quiet machine, 129 ms in Node, 499-555 ms in QuickJS (~4x), signature
+  checks by the host saving little (14 checks in a lift). TallyNet's expensive read, the status of a
+  stuck escalation-ladder lift, under load: 0.34 s vs 3.9 s at three participants, 3.5 s vs 24.6 s at
+  four. A lift's steps are fine sandboxed; that status read is a screen's, on the phone (Hermes), and
+  is slow enough there to matter for ladder lifts. Typed arrays did not cross the host boundary
+  (`getArrayBuffer` on a view hung); text did.
 - [ ] **6. App (appeus):** story 31 (trading variables) in full; stories 30 and 32 designed and built in
   mock mode; the model's lift section over TallyNet's status (`liftStatus`, `attentionState`,
   `attentionEvents`); lift items in Attention.
