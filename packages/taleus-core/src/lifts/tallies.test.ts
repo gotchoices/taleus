@@ -21,8 +21,10 @@ import { readSchema } from '../store/schema-node.js'
 import { applySchema, registerCrypto } from '../store/strand.js'
 import { newKey, type KeyPairText } from '../store/identity.js'
 import { newParty, type Party } from '../store/test-harness.js'
+import { answerableTarget } from '../tally/lifts.js'
 import { TODAY, trading, type TradingTally } from '../tally/test-harness.js'
 import { tallyHold } from './hold.js'
+import { routesFound, startSearch, takeAnswers, takeQuery, type Recorded, type SearchParty } from './search.js'
 import { PortfolioSettlementStore } from './settlement-store.js'
 import { runStep, type StepPorts } from './step.js'
 import { deliveryOn, recordDelivery, tallyFor, type LiftTally } from './tally.js'
@@ -67,7 +69,7 @@ async function liftParty(label: string): Promise<LiftParty> {
 /** A tally between two lift parties, each seeing it through its own replica. */
 async function tallyBetween(stock: LiftParty, foil: LiftParty): Promise<TradingTally> {
 	const t = await trading({ parties: { jan: stock.party, sam: foil.party }, agentKeys: { jan: stock.agent, sam: foil.agent } })
-	await t.tally.propose(t.authorizeAgents())
+	await t.tally.propose(t.authorizeAgents({ bound: 2 * UNITS }))
 	for (const [p, side] of [
 		[stock, 'S'],
 		[foil, 'F'],
@@ -83,6 +85,8 @@ async function tallyBetween(stock: LiftParty, foil: LiftParty): Promise<TradingT
 }
 
 const LATENCY_MS = 100
+/** Each case runs a world of real-schema tallies: seconds, more under a loaded run. */
+const WORLD_TIMEOUT_MS = 30_000
 
 class World {
 	now = 0
@@ -102,10 +106,12 @@ class World {
 			nodeId: p.liftKey,
 			selfIn: ref => Promise.resolve(ref.topology.members.find(m => m.address.key === p.liftKey)?.address),
 			signer: {
-				sign: async (ref, fact, keyClass) =>
-					fact.signer === p.liftKey && keyClass === 'routine'
-						? { fact, sig: toText(ed25519.sign(proofFactPreimage(ref, fact), p.liftSecret)) }
-						: undefined,
+				sign: (ref, fact, keyClass) =>
+					Promise.resolve(
+						fact.signer === p.liftKey && keyClass === 'routine'
+							? { fact, sig: toText(ed25519.sign(proofFactPreimage(ref, fact), p.liftSecret)) }
+							: undefined,
+					),
 			},
 			verifier: {
 				verify: (publicKey, digest, signature) => {
@@ -147,14 +153,14 @@ class World {
 		if (wakeAt !== undefined) this.later(wakeAt, () => this.step(p, node => node.resume()))
 	}
 
-	private later(at: number, run: () => Promise<void>): void {
+	later(at: number, run: () => Promise<void>): void {
 		this.queue.push({ at, run })
 		this.queue.sort((x, y) => x.at - y.at)
 	}
 
 	/** Run queued work in time order until none is left or `until` is reached. */
 	async runUntil(until: number): Promise<void> {
-		while (this.queue.length > 0 && this.queue[0]!.at <= until) {
+		while (this.queue.length > 0 && this.queue[0].at <= until) {
 			const next = this.queue.shift()!
 			this.now = Math.max(this.now, next.at)
 			await next.run()
@@ -234,7 +240,7 @@ describe('a lift whose only medium is the tallies', () => {
 		await expect(ab.tally.sees(b.party, 'select LiftKey, SignerKey from App.PendingLift')).resolves.toEqual([
 			{ LiftKey: a.liftKey, SignerKey: a.agent.publicKey },
 		])
-	})
+	}, WORLD_TIMEOUT_MS)
 
 	async function threeParties() {
 		const [a, b, c] = (await Promise.all(['A', 'B', 'C'].map(liftParty))) as [LiftParty, LiftParty, LiftParty]
@@ -260,7 +266,7 @@ describe('a lift whose only medium is the tallies', () => {
 			await expect(open(t, giver)).resolves.toEqual([])
 			await expect(settled(t, giver)).resolves.toEqual({ Balance: 0 })
 		}
-	})
+	}, WORLD_TIMEOUT_MS)
 
 	it('repairable-release, the payee silent: B’s deadline releases what A set aside; the payee’s own tally stays held', async () => {
 		const values = { expiry: 10_000, step: 2_000, deliveryBound: 500 }
@@ -279,5 +285,69 @@ describe('a lift whose only medium is the tallies', () => {
 		// The payee's tally has no release: it stays held until the lift is decided.
 		await expect(open(bc, b)).resolves.toEqual([{ LiftId: lift.transactionCode }])
 		expect(await world.outcome(b, lift.transactionCode)).toBeNull()
+	}, WORLD_TIMEOUT_MS)
+})
+
+describe('a route search whose only medium is the tallies', () => {
+	/** A party as its search steps see it: the payee answers for its own target (its per-lift key here). */
+	const searcher = (world: World, p: LiftParty, targets: string[] = []): SearchParty => ({
+		tallies: p.tallies,
+		agentOn: () => p.agent,
+		memberKey: () => p.liftKey,
+		targets,
+		now: () => world.now,
+		today: () => TODAY,
 	})
+
+	/** Each row a step records reaches the partner on that tally, which takes it up as its next step. */
+	function carry(world: World, parties: Map<LiftParty, SearchParty>, from: LiftParty, recorded: readonly Recorded[]): void {
+		for (const { tally, kind, sessionCode } of recorded) {
+			const partner = [...parties.keys()].find(q => q !== from && q.tallies.some(t => t.id === tally.id))!
+			const theirs = partner.tallies.find(t => t.id === tally.id)!
+			world.later(world.now + LATENCY_MS, async () => {
+				const next = kind === 'query' ? await takeQuery(parties.get(partner)!, theirs, sessionCode) : (await takeAnswers(parties.get(partner)!, theirs, sessionCode)).recorded
+				carry(world, parties, partner, next)
+			})
+		}
+	}
+
+	it('A finds C through B, B answering for C’s target, and the lift along that route commits', async () => {
+		const [a, b, c] = (await Promise.all(['A', 'B', 'C'].map(liftParty))) as [LiftParty, LiftParty, LiftParty]
+		const ab = await tallyBetween(a, b)
+		const bc = await tallyBetween(b, c)
+		const world = new World([a, b, c], cidOf(payeeDecidesRuleSet), () => payeeDecidesDriver())
+		// C hands A a target (its key in the lift) and lets B, its partner, answer for it.
+		await bc.tally.propose([answerableTarget({ tallyCid: bc.cid, target: c.liftKey, holder: 'F', agent: c.agent })])
+		const parties = new Map([a, b, c].map(p => [p, searcher(world, p, p === c ? [c.liftKey] : [])]))
+		const query = {
+			target: { address: { key: c.liftKey } },
+			sessionCode: generate(TTL_MS, { now: world.now }),
+			intents: { L: { units: UNITS } },
+			maxDepth: 4,
+			method: DEFAULT_CONSENSUS_METHOD,
+			ruleSet: world.ruleSet,
+			ruleSetValues: {},
+			ttlMs: TTL_MS,
+		}
+		const started = await startSearch(parties.get(a)!, query)
+		carry(world, parties, a, started.recorded)
+		await world.runUntil(10_000)
+
+		const [route] = await routesFound(parties.get(a)!, query)
+		expect(route.path.map(link => link.nonce)).toEqual([makeNonce(query.sessionCode, ab.cid), makeNonce(query.sessionCode, bc.cid)])
+		expect(route.members.map(m => [m.address.key, m.types])).toEqual([
+			[a.liftKey, ['P']],
+			[b.liftKey, ['P']],
+			[c.liftKey, ['P', 'V']],
+		])
+		// B answered on A–B without the query ever reaching C.
+		await expect(bc.tally.sees(b.party, 'select count(*) as N from App.LiftQuery')).resolves.toEqual([{ N: 0 }])
+
+		let lift: LiftRef | undefined
+		await world.step(a, async node => {
+			lift = await node.start({ plan: route, query, payload: null, linksRoot: '', ttlMs: TTL_MS })
+		})
+		await world.runUntil(60_000)
+		for (const p of [a, b, c]) expect(await world.outcome(p, lift!.transactionCode)).toBe('commit')
+	}, WORLD_TIMEOUT_MS)
 })

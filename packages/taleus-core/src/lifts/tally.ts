@@ -6,7 +6,7 @@
  * A lift names each tally by a per-session nonce (`makeNonce(sessionCode, linkId)`); a party knows
  * which of its tallies are in a lift by making the nonce for each and finding it in the lift's route.
  */
-import { makeNonce, type FactDelivery, type LiftRef, type ProofFact } from 'tallynet'
+import { makeNonce, type FactDelivery, type LiftRef } from 'tallynet'
 import type { RowWrite } from '../store/strand.js'
 import { recordLift, recordLiftFact } from '../tally/lifts.js'
 import { decodeFact, decodeLift, encodeFact, encodeLift, factKeyOf } from './encoding.js'
@@ -73,7 +73,7 @@ export async function deliveryOn(tally: LiftTally, transactionCode: string): Pro
 	const [lift] = await tally.read<{ Core: string }>('select Core from App.Lift where TransactionCode = ?', [transactionCode])
 	if (!lift) return undefined
 	const facts = await tally.read<{ Fact: string }>('select Fact from App.LiftFact where TransactionCode = ?', [transactionCode])
-	return { liftRef: decodeLift(lift.Core), facts: facts.map(row => decodeFact(row.Fact)) as ProofFact[] }
+	return { liftRef: decodeLift(lift.Core), facts: facts.map(row => decodeFact(row.Fact)) }
 }
 
 /** The keys of every fact of the lift on this tally: the proof an outcome recorded there cites. */

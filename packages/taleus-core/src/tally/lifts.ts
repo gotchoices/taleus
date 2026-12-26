@@ -105,3 +105,89 @@ export function liftRelease(outcome: LiftOutcome): RowWrite {
 		},
 	}
 }
+
+export interface RouteQueryRow {
+	tallyCid: string
+	/** The search (its session code). */
+	sessionCode: string
+	/** The side asking its partner to search onward. */
+	asker: 'S' | 'F'
+	/** TallyNet's route query, in its canonical encoding. */
+	query: string
+	/** The asker's own time, signed: what its partner judges the query's age by. */
+	at: string
+	/** One of the asker's current agents. */
+	agent: KeyPairText
+}
+
+/** "I am looking for a route to this target": a route query, one per search per side. */
+export function routeQuery(query: RouteQueryRow): RowWrite {
+	return {
+		table: 'LiftQuery',
+		row: {
+			SessionCode: query.sessionCode,
+			Asker: query.asker,
+			Query: query.query,
+			At: query.at,
+			SignerKey: query.agent.publicKey,
+			Signature: signText(query.agent, digest(query.tallyCid, 'lift-query', query.sessionCode, query.asker, query.query, query.at)),
+		},
+	}
+}
+
+export interface RouteAnswerRow {
+	tallyCid: string
+	sessionCode: string
+	/** The side answering the other side's query. */
+	answerer: 'S' | 'F'
+	/** The answerer's answers to this query, numbered from 1. */
+	number: number
+	/** TallyNet plans, in canonical encoding; an empty list when it found none. */
+	answer: string
+	at: string
+	agent: KeyPairText
+}
+
+/** "Through me there is a route": an answer appended beside the other side's query. */
+export function routeAnswer(answer: RouteAnswerRow): RowWrite {
+	return {
+		table: 'LiftAnswer',
+		row: {
+			SessionCode: answer.sessionCode,
+			Answerer: answer.answerer,
+			Number: answer.number,
+			Answer: answer.answer,
+			At: answer.at,
+			SignerKey: answer.agent.publicKey,
+			Signature: signText(
+				answer.agent,
+				digest(answer.tallyCid, 'lift-answer', answer.sessionCode, answer.answerer, answer.number, answer.answer, answer.at),
+			),
+		},
+	}
+}
+
+export interface AnswerableTargetRow {
+	tallyCid: string
+	/** The target key its holder handed a payer. */
+	target: string
+	/** The side holding the target; its partner may answer for it. */
+	holder: 'S' | 'F'
+	/** When a minted target stops standing; none for a static one. */
+	until?: string
+	agent: KeyPairText
+}
+
+/** "You may answer for this target": lets the holder's partner, and only it, answer a query for it. */
+export function answerableTarget(target: AnswerableTargetRow): RowWrite {
+	return {
+		table: 'AnswerableTarget',
+		row: {
+			Target: target.target,
+			Holder: target.holder,
+			Until: target.until ?? null,
+			SignerKey: target.agent.publicKey,
+			Signature: signText(target.agent, digest(target.tallyCid, 'answerable-target', target.target, target.holder, target.until ?? '')),
+		},
+	}
+}

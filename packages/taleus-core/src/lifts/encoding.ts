@@ -14,7 +14,7 @@ export function encodeLift(liftRef: LiftRef): string {
 }
 
 export function decodeLift(text: string): LiftRef {
-	return decode(fromText(text)) as LiftRef
+	return decode(fromText(text))
 }
 
 export function encodeFact(fact: ProofFact): string {
@@ -22,7 +22,7 @@ export function encodeFact(fact: ProofFact): string {
 }
 
 export function decodeFact(text: string): ProofFact {
-	return decode(fromText(text)) as ProofFact
+	return decode(fromText(text))
 }
 
 /** A fact's row key on the tally: its identity and key class, as TallyNet tells two facts apart. */

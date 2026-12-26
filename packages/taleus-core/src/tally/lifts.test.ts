@@ -1,5 +1,5 @@
 import { newKey } from '../store/index.js'
-import { conditionalChit, liftChit, liftRelease, recordLift, recordLiftFact } from './lifts.js'
+import { answerableTarget, conditionalChit, liftChit, liftRelease, recordLift, recordLiftFact, routeAnswer, routeQuery } from './lifts.js'
 import { TODAY, balanceOf, trading } from './test-harness.js'
 import { publishTradingVariables } from './trading.js'
 
@@ -51,7 +51,7 @@ describe('conditional chits', () => {
 			recordLift({ transactionCode: 'lift:1', ruleSet: 'rs', core: 'core' }),
 			conditionalChit({ tallyCid: cid, liftId: 'lift:1', liftKey: newKey().publicKey, issuer: 'S', units: 100, date: TODAY, expiry: '2026-04-01', agent: agents.jan }),
 		]
-		await tally.refuses([chitOnly!])
+		await tally.refuses([chitOnly])
 	})
 })
 
@@ -120,5 +120,49 @@ describe('agents in the trading variables', () => {
 		const bad = publishTradingVariables({ sid: jan.sid, tallyCid: cid, revision: 1, target: 0, bound: 0, reward: 0, clutch: 0, agents: [], signer: jan.keys[0] })
 		bad.row.Agents = '{"not":"a list"}'
 		await tally.refuses([bad])
+	})
+})
+
+describe('route search records', () => {
+	const AT = '2026-03-02T12:00:00.000Z'
+	async function authorized() {
+		const t = await trading()
+		await t.tally.propose(t.authorizeAgents())
+		return t
+	}
+
+	it('records one query per search per side, signed by an agent of the asker', async () => {
+		const { tally, cid, agents, jan } = await authorized()
+		const query = (asker: 'S' | 'F', agent = asker === 'S' ? agents.jan : agents.sam) =>
+			routeQuery({ tallyCid: cid, sessionCode: 'session:1', asker, query: 'q', at: AT, agent })
+		await tally.propose([query('S')])
+		// The same search may come back the other way; never twice the same way, and never in another's name.
+		await tally.refuses([query('S')])
+		await tally.refuses([query('F', agents.jan)])
+		await tally.propose([query('F')])
+		await expect(tally.sees(jan, 'select Asker from App.LiftQuery order by Asker')).resolves.toEqual([{ Asker: 'F' }, { Asker: 'S' }])
+	})
+
+	it('appends answers beside the other side’s query, and only there', async () => {
+		const { tally, cid, agents } = await authorized()
+		const answer = (number: number, answerer: 'S' | 'F' = 'F') =>
+			routeAnswer({ tallyCid: cid, sessionCode: 'session:1', answerer, number, answer: '[]', at: AT, agent: answerer === 'F' ? agents.sam : agents.jan })
+		await tally.refuses([answer(1)]) // no query yet
+		await tally.propose([routeQuery({ tallyCid: cid, sessionCode: 'session:1', asker: 'S', query: 'q', at: AT, agent: agents.jan })])
+		await tally.refuses([answer(1, 'S')]) // the asker does not answer itself
+		await tally.propose([answer(1)])
+		await tally.propose([answer(2)])
+		await tally.refuses([answer(2)])
+	})
+
+	it('records an answerable target by an agent of its holder, with or without an end', async () => {
+		const { tally, cid, agents, sam } = await authorized()
+		await tally.propose([answerableTarget({ tallyCid: cid, target: 'minted', holder: 'F', until: '2026-04-01', agent: agents.sam })])
+		await tally.propose([answerableTarget({ tallyCid: cid, target: 'static', holder: 'F', agent: agents.sam })])
+		await tally.refuses([answerableTarget({ tallyCid: cid, target: 'theirs', holder: 'F', agent: agents.jan })])
+		await expect(tally.sees(sam, 'select Target, Until from App.AnswerableTarget order by Target')).resolves.toEqual([
+			{ Target: 'minted', Until: '2026-04-01' },
+			{ Target: 'static', Until: null },
+		])
 	})
 })

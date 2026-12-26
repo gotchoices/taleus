@@ -41,8 +41,9 @@ export async function runStep<TTerms, TPayload>(
 	const node = new SettlementNode<TTerms, TPayload>({
 		...config,
 		clock: timers,
-		updateFacts: async (delivery, to) => {
+		updateFacts: (delivery, to) => {
 			outgoing.push({ delivery, to })
+			return Promise.resolve()
 		},
 	})
 	let wakeAt: number | undefined

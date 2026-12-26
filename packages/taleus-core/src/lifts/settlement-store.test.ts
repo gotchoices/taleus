@@ -37,7 +37,7 @@ describe('the portfolio settlement store meets TallyNet’s store contract', () 
 	}
 	const checks = settlementStoreConformance(async () => open(await portfolioDatabase(), 'machine-a'), {
 		// A restart, or the party's next step on another of its machines, reads the same data.
-		reopen: async store => open(databases.get(store as PortfolioSettlementStore)!, 'machine-b'),
+		reopen: store => Promise.resolve(open(databases.get(store)!, 'machine-b')),
 	})
 	for (const check of checks) it(check.name, check.run)
 })

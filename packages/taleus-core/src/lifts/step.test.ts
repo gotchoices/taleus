@@ -62,10 +62,10 @@ class World {
 			nodeId: p.key,
 			selfIn: (ref) => Promise.resolve(ref.topology.members.find((m) => m.address.key === p.key)?.address),
 			signer: {
-				sign: async (ref, fact, keyClass) => {
-					if (fact.signer !== p.key || keyClass !== 'routine') return undefined
-					return { fact, sig: toText(ed25519.sign(proofFactPreimage(ref, fact), p.secret)) }
-				},
+				sign: (ref, fact, keyClass) =>
+					Promise.resolve(
+						fact.signer === p.key && keyClass === 'routine' ? { fact, sig: toText(ed25519.sign(proofFactPreimage(ref, fact), p.secret)) } : undefined,
+					),
 			},
 			verifier: {
 				verify: (publicKey, digest, signature) => {
@@ -109,7 +109,7 @@ class World {
 
 	/** Run queued work in time order until none is left or `until` is reached. */
 	async runUntil(until: number): Promise<void> {
-		while (this.queue.length > 0 && this.queue[0]!.at <= until) {
+		while (this.queue.length > 0 && this.queue[0].at <= until) {
 			const next = this.queue.shift()!
 			this.now = Math.max(this.now, next.at)
 			await next.run()
@@ -198,7 +198,7 @@ describe('a lift settled one fresh step at a time', () => {
 		const lift = await startLinear(world, values)
 		// B's release of n0 falls due at expiry + grace + step × position(n0) = 10000 + 5000 + 2000.
 		await world.runUntil(16_000)
-		const b = parties[1]!
+		const b = parties[1]
 		expect(await b.store.getReleaseDecision(lift.transactionCode, 'n0')).toBeUndefined()
 		await world.runUntil(20_000)
 		expect(await b.store.getReleaseDecision(lift.transactionCode, 'n0')).toBe('none')

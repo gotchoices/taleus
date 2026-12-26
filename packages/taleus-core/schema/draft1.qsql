@@ -878,6 +878,91 @@ table LiftVoid (
     constraint InsertOnly check on delete, update (0)
 ) with tags ("optimystic.network_watch" = true);
 
+-- Route search (docs/architecture.md § Route search) is records too. A party asking its partner to search
+-- onward records a route query; the partner's cadre takes it up on its own policy and, when it can, appends
+-- answers beside it. Each row is signed by an agent of the side recording it, and dated by that side's own
+-- signed time (At), which is all anyone has to judge a query's age by: nothing here expires.
+
+-- "I am looking for a route to this target": TallyNet's route query (the searcher's query and the route so
+-- far, ending with this tally) in its canonical encoding. One query per search per side, never changed.
+table LiftQuery (
+    SessionCode text,      -- the search
+    Asker text check (Asker in ('S','F')),
+    Query text not null,
+    At text check ((IsISODateTime(At) and length(At) = 24 and substr(At, 24, 1) = 'Z')),
+    SignerKey text,        -- one of the asker's current agent keys
+    Signature text,        -- digest(Cid, 'lift-query', SessionCode, Asker, Query, At)
+
+    primary key (SessionCode, Asker),
+    constraint AgentOfAsker check on insert (New.SignerKey in (
+        select PublicKey from CurrentAgent
+        where Sid = (select case when New.Asker = 'S' then StockSid else FoilSid end from TallyCore)
+    )),
+    constraint SignatureValid check on insert (verify(
+        digest((select Cid from TallyCore), 'lift-query', SessionCode, Asker, Query, At),
+        Signature,
+        New.SignerKey,
+        'ed25519'
+    )),
+    constraint NotClosed check on insert (not exists (select 1 from TallyClosed)),  -- closed is terminal (TallyClosed)
+    constraint InsertOnly check on delete, update (0)
+) with tags ("optimystic.network_watch" = true);
+
+-- "Through me there is a route": routes answering the other side's query, in canonical encoding (TallyNet
+-- plans; an empty list when the answerer found none). Appended, never written over: an answerer may add
+-- more as more come back to it, numbered from 1.
+table LiftAnswer (
+    SessionCode text,
+    Answerer text check (Answerer in ('S','F')),
+    Number integer check (Number > 0),
+    Answer text not null,
+    At text check ((IsISODateTime(At) and length(At) = 24 and substr(At, 24, 1) = 'Z')),
+    SignerKey text,        -- one of the answerer's current agent keys
+    Signature text,        -- digest(Cid, 'lift-answer', SessionCode, Answerer, Number, Answer, At)
+
+    primary key (SessionCode, Answerer, Number),
+    constraint AnswersAQuery check on insert (exists (
+        select 1 from LiftQuery Q where Q.SessionCode = New.SessionCode and Q.Asker <> New.Answerer
+    )),
+    constraint AgentOfAnswerer check on insert (New.SignerKey in (
+        select PublicKey from CurrentAgent
+        where Sid = (select case when New.Answerer = 'S' then StockSid else FoilSid end from TallyCore)
+    )),
+    constraint SignatureValid check on insert (verify(
+        digest((select Cid from TallyCore), 'lift-answer', SessionCode, Answerer, Number, Answer, At),
+        Signature,
+        New.SignerKey,
+        'ed25519'
+    )),
+    constraint NotClosed check on insert (not exists (select 1 from TallyClosed)),  -- closed is terminal (TallyClosed)
+    constraint InsertOnly check on delete, update (0)
+) with tags ("optimystic.network_watch" = true);
+
+-- "You may answer for this target": a target key its holder handed a payer, recorded on a tally whose
+-- partner may then answer a route query for it, and only that partner. A minted target stands until the
+-- payment does (Until); a static one, recorded once, has none.
+table AnswerableTarget (
+    Target text,
+    Holder text check (Holder in ('S','F')),
+    Until text null check (Until is null or (IsISODate(Until) and length(Until) = 10)),
+    SignerKey text,        -- one of the holder's current agent keys
+    Signature text,        -- digest(Cid, 'answerable-target', Target, Holder, coalesce(Until, ''))
+
+    primary key (Target, Holder),
+    constraint AgentOfHolder check on insert (New.SignerKey in (
+        select PublicKey from CurrentAgent
+        where Sid = (select case when New.Holder = 'S' then StockSid else FoilSid end from TallyCore)
+    )),
+    constraint SignatureValid check on insert (verify(
+        digest((select Cid from TallyCore), 'answerable-target', Target, Holder, coalesce(Until, '')),
+        Signature,
+        New.SignerKey,
+        'ed25519'
+    )),
+    constraint NotClosed check on insert (not exists (select 1 from TallyClosed)),  -- closed is terminal (TallyClosed)
+    constraint InsertOnly check on delete, update (0)
+) with tags ("optimystic.network_watch" = true);
+
 -- Every key ever introduced for a party, revocation-agnostic: normal adds (PartyKey) plus
 -- counterparty-attested adoptions (PartyKeyAdoption, the key-counterparty-rekey ceremony).
 -- AuthorizedKey subtracts revocations from this; PartyKeyRevocation.TargetAuthorized reads THIS

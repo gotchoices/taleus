@@ -98,8 +98,12 @@ Plan (in order; lift code runs in-process until Sereus's sandbox exists):
   - [x] TallyNet: a record-driven route search from its existing rules and hooks
     (`considerQuery` / `considerAnswer`, `RouteHint` on the query; the rules shared with the
     message-driven `DiscoveryNode`, which goes once the simulator moves over; 2026-12-25).
-  - [ ] Taleus: `LiftQuery`/`LiftAnswer` in the tally schema, the cadre-task wiring, the three-party
-    test with a real route search; then quotes from signed prices (`quotesFrom`).
+  - [x] Taleus: `LiftQuery`/`LiftAnswer`/`AnswerableTarget` in the tally schema (agent-signed,
+    insert-only, one query per search per side), `lifts/search.ts` taking each arrival up with
+    `considerQuery`/`considerAnswer`, and the three-party test: A finds C through B, B answering for
+    C's target, and the lift along that route commits (2026-12-25).
+  - [ ] Taleus: the cadre-task wiring (joining derived, signing pinned to the per-lift key's machine);
+    then quotes from signed prices (`quotesFrom`) in the route's terms, and fees.
 - [x] **5. The lift code as a bundle in QuickJS** (2026-12-25, a scratch spike, not kept in the repo).
   `taleus-core` `runStep` with TallyNet and its drivers bundles to one 446 KB script (esbuild,
   browser platform, so multiformats takes its browser `sha2`; QuickJS also needed `TextEncoder`,
