@@ -95,9 +95,9 @@ Plan (in order; lift code runs in-process until Sereus's sandbox exists):
     validity claimed and audited rather than checked by the schema, per-lift keys, the voter engine
     marked legacy (`design.md`, `integration.md` § 1-8, `lift-rules.md`, `rule-language.md` § 8,
     TallyNet `STATUS.md`, README, `chipnet-review.md`).
-  - [ ] TallyNet: a record-driven route search from its existing rules and hooks (two pure steps:
-    consider a query, consider an answer), beside the message-driven `DiscoveryNode`, which goes once
-    the simulator moves over.
+  - [x] TallyNet: a record-driven route search from its existing rules and hooks
+    (`considerQuery` / `considerAnswer`, `RouteHint` on the query; the rules shared with the
+    message-driven `DiscoveryNode`, which goes once the simulator moves over; 2026-12-25).
   - [ ] Taleus: `LiftQuery`/`LiftAnswer` in the tally schema, the cadre-task wiring, the three-party
     test with a real route search; then quotes from signed prices (`quotesFrom`).
 - [x] **5. The lift code as a bundle in QuickJS** (2026-12-25, a scratch spike, not kept in the repo).

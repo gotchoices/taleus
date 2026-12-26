@@ -413,10 +413,29 @@ track its driver registry (§ 7).
 `docs/architecture.md` § Route search). The searcher records a query on a tally. The partner's cadre
 task takes it up and, by its own policy, records it onward on its other tallies, answers it, or drops it.
 Answers are recorded beside the queries and carried back the same way. Nothing in the search runs on a
-timer: each party reads a query's age and hop count against its own policy. TallyNet supplies what each
-party decides with — the per-party query rules (session code, consensus method, path consistency), the
-`DiscoveryHooks`, and plan scoring — as pure steps over the records a party holds (§ 7). Its
-`DiscoveryNode` is the same rules run request/response, for a long-lived host (the reference host and
+timer: each party reads a query's age and hop count against its own policy. TallyNet supplies the two
+steps a party takes, pure functions over the records it holds (`src/discovery/records.ts`):
+
+- **`considerQuery(ports, record, inLinkId?)`** — a `RouteQuery` (`{ query, plan }`, the route so far
+  ending with the tally it was recorded on) has arrived on tally `inLinkId`; the searcher calls it with an
+  empty route and no `inLinkId` to start. It runs the query rules (session code and its remaining life,
+  consensus method, route consistent with the tally it came in on), `acceptsQuery`, then the host's
+  `findAddress`, and returns `{ taken: false, reason }` or `{ taken: true, self, onward, answer }`:
+  routes to record as its answer on `inLinkId` (it is the target, or a partner is), else onward queries
+  to record on its other tallies while the query's `maxDepth` allows. A party a hint names with
+  `knowsTarget` (`ports.ownKeys`) that cannot answer drops the query (`hinted-unanswerable`).
+- **`considerAnswer(ports, onward, plans, inLinkId?)`** — routes have arrived answering `onward`, the
+  query this party recorded on that tally, which it spread from the query that came in on `inLinkId`
+  (none at the searcher). Each route that continues `onward`'s within the depth, with this party added
+  (`negotiatePlan`, `annotateReturn`), is its answer on `inLinkId`; at the searcher, a route found.
+  The searcher ranks what it has found with `rankPlans(plans, query, scorePlan?)`, whenever it chooses.
+
+The host records one query per search per tally, never changed: when one search reaches a party by
+several routes, it records an onward query only on a tally that carries none of that search yet. A query
+carries the payee's `hints` (`RouteHint`: a static key, and whether that party knows the target), which
+each relay's policy reads, with its own earlier records, to choose where to search. `findAddress` is
+where the host answers from its answerable targets and steers by those records. `DiscoveryNode` runs the
+same rules (`src/discovery/rules.ts`) request/response, for a long-lived host (the reference host and
 tallysim, § 8).
 
 - **Acceptance is the `acceptsQuery` hook**, a synchronous gate each party runs on a query reaching it:
@@ -753,8 +772,8 @@ engine's lift API and the `taleus-model` surface are built from the status API (
   is pinned to the machine holding the lift's per-lift key (§ 3).
 - **The partner's audit.** On each lift chit or release a partner records, run `chitVerdict` / the
   evaluator over the claimed proof and raise an alarm on `ok: false` (§ 5).
-- **Route search as records** (§ 4) — the per-party steps over query and answer rows, and the tables
-  that hold them.
+- **Route search as records** (§ 4) — query and answer rows on the tally, answerable targets, and a
+  cadre task taking each arrival up with `considerQuery` / `considerAnswer`.
 
 **Engine duties over TallyNet's API:**
 

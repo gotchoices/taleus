@@ -213,6 +213,22 @@ export interface UniQuery<TTerms> {
 	 * `SettlementNode.start` (and the legacy `proceed`) mints the code from it unless handed a `ttlMs`.
 	 */
 	ttlMs?: number
+	/**
+	 * The payee's hints about where its target can be found, carried unchanged. Omit when there are
+	 * none (never `undefined` — DAG-CBOR rejects it). See {@link RouteHint}.
+	 */
+	hints?: RouteHint[]
+}
+
+/**
+ * A payee's hint about where its target can be found: a party near it, named by a static key. With
+ * `knowsTarget`, the hinted party can answer for the target itself ("the target, known to B"); a hinted
+ * party that cannot drops the query. Without it, the hinted party is only a way toward the target ("B").
+ * Which way leads toward a hinted party is each relay's own judgement, from its own records.
+ */
+export interface RouteHint {
+	party: string
+	knowsTarget?: boolean
 }
 
 /** A ticket a node returns while a search through it can still go deeper; feed it back to reenter. */

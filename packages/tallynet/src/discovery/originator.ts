@@ -112,6 +112,24 @@ export function defaultScorePlan<TTerms, TPayload>(plan: Plan<TTerms, TPayload>,
 }
 
 /**
+ * Rank satisfying plans best-first by `scorePlan`, dropping any the score rejects. A plan is rejected
+ * when its score is not strictly greater than `-Infinity` — which drops both `-Infinity` ("never pick")
+ * and `NaN` (a `> -Infinity` test is false for `NaN`), while letting `+Infinity` through. Survivors sort
+ * by score **descending**; exact ties fall back to the original index (ascending), so the first plan
+ * found wins a tie deterministically (no reliance on sort stability).
+ */
+export function rankPlans<TTerms, TPayload>(
+	plans: readonly Plan<TTerms, TPayload>[],
+	query: UniQuery<TTerms>,
+	scorePlan: ScorePlan<TTerms, TPayload> = defaultScorePlan,
+): Plan<TTerms, TPayload>[] {
+	const scored = plans.map((plan, index) => ({ plan, index, score: scorePlan(plan, query) }))
+	const acceptable = scored.filter((entry) => entry.score > Number.NEGATIVE_INFINITY)
+	acceptable.sort((a, b) => (a.score !== b.score ? (a.score > b.score ? -1 : 1) : a.index - b.index))
+	return acceptable.map((entry) => entry.plan)
+}
+
+/**
  * The originator's one dependency on its node: a function that runs the node's **own** participant
  * `query` for a request (always with no inbound link -- the originator is the start of the route).
  * {@link DiscoveryNode} wires this to its local participant.
@@ -206,7 +224,7 @@ export class UniOriginator<TTerms, TPayload> {
 				// count equals `plans.length` (and `discover`'s returned count), in both live mode and a saved-trace
 				// replay. The originator's own local participant deliberately emits NO `plan-found` for these same
 				// plans (it has no inbound link; see `participant.ts`), so this count is not double-reported.
-				const ranked = this.rankPlans(satisfying, query)
+				const ranked = rankPlans(satisfying, query, this.scorePlan)
 				for (const plan of ranked) {
 					// The originator owns this plan, so attaching its own ordered link nonces + per-hop terms discloses
 					// nothing a relay did not already contribute (see `trace.ts`'s sanctioned-exception note). A viewer
@@ -227,20 +245,6 @@ export class UniOriginator<TTerms, TPayload> {
 			request = { reentrance: response.reentrance, budgetMs }
 		}
 		return { sessionCode, query, plans: [] }
-	}
-
-	/**
-	 * Rank the satisfying plans best-first via {@link ScorePlan}, dropping any the score rejects. A plan
-	 * is rejected when its score is not strictly greater than `-Infinity` — which drops both `-Infinity`
-	 * ("never pick") and `NaN` (a `> -Infinity` test is false for `NaN`), while letting `+Infinity`
-	 * through. Survivors sort by score **descending**; exact ties fall back to the original index
-	 * (ascending), so the first plan found wins a tie deterministically (no reliance on sort stability).
-	 */
-	private rankPlans(plans: Plan<TTerms, TPayload>[], query: UniQuery<TTerms>): Plan<TTerms, TPayload>[] {
-		const scored = plans.map((plan, index) => ({ plan, index, score: this.scorePlan(plan, query) }))
-		const acceptable = scored.filter((entry) => entry.score > Number.NEGATIVE_INFINITY)
-		acceptable.sort((a, b) => (a.score !== b.score ? (a.score > b.score ? -1 : 1) : a.index - b.index))
-		return acceptable.map((entry) => entry.plan)
 	}
 
 	private base(sessionCode: string): TraceBase {
