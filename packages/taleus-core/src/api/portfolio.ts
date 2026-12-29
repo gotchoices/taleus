@@ -1,6 +1,7 @@
 import { Database } from '@quereus/quereus'
 
 import { applySchema, registerCrypto, rows } from '../store/strand.js'
+import { PORTFOLIO_ID } from './portfolio-id.js'
 import type { PriceApproval } from './prices.js'
 import type { Unsubscribe } from './types.js'
 
@@ -15,8 +16,7 @@ import type { Unsubscribe } from './types.js'
  * latest. Its value is the app's own encoding, opaque here.
  */
 
-/** The extension's id, which is also its Quereus schema name. */
-export const PORTFOLIO_ID = 'taleus'
+export { PORTFOLIO_ID }
 
 /** The version `schema/portfolio.qsql` declares, on its `PartyRecord` table. */
 export const PORTFOLIO_SCHEMA_VERSION = 2

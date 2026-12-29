@@ -7,10 +7,9 @@
  * Each row carries the machine that wrote it (`schema/portfolio.qsql`), so the party's machines write
  * while apart and never conflict; every read folds the machines' rows.
  */
-import type { Database } from '@quereus/quereus'
 import { mergeProofFacts, type FactDelivery, type LiftRef, type ProofFact, type ReleaseEffect, type SettlementStore } from 'tallynet'
-import { PORTFOLIO_ID } from '../api/portfolio.js'
-import { rows } from '../store/strand.js'
+import { PORTFOLIO_ID } from '../api/portfolio-id.js'
+import type { SqlPort } from '../store/strand.js'
 import { decodeFact, decodeLift, decodeValue, encodeFact, encodeLift, encodeValue, factKeyOf } from './encoding.js'
 
 /** The portfolio's schema, which every table below is in. */
@@ -18,7 +17,7 @@ const P = PORTFOLIO_ID
 
 export interface PortfolioSettlementOptions {
 	/** The portfolio's database (the extension's, on a cadre). */
-	readonly database: Database
+	readonly sql: SqlPort
 	/** The writing machine: its control peer id on a cadre. */
 	readonly machine: string
 	readonly now?: () => Date
@@ -110,11 +109,11 @@ export class PortfolioSettlementStore implements SettlementStore {
 	}
 
 	private read<T>(sql: string, params: unknown[] = []): Promise<T[]> {
-		return rows<T>(this.options.database, sql, params)
+		return this.options.sql.read<T>(sql, params)
 	}
 
 	private async write(sql: string, params: unknown[]): Promise<void> {
-		await this.options.database.exec(sql, params as never)
+		await this.options.sql.exec(sql, params)
 	}
 
 	private at(): string {

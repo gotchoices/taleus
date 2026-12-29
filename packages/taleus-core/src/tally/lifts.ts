@@ -1,6 +1,7 @@
 import { fromText, toText } from '../crypto/digest.js'
 import { sign } from '../crypto/index.js'
-import { digest, type KeyPairText } from '../store/index.js'
+import { digest } from '../store/functions.js'
+import type { KeyPairText } from '../store/identity.js'
 import type { RowWrite } from '../store/strand.js'
 
 /**

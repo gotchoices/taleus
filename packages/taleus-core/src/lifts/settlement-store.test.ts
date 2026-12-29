@@ -2,7 +2,7 @@ import { Database } from '@quereus/quereus'
 import { settlementStoreConformance } from 'tallynet/testing'
 import { PORTFOLIO_ID } from '../api/portfolio.js'
 import { readSchema } from '../store/schema-node.js'
-import { applySchema, registerCrypto } from '../store/strand.js'
+import { applySchema, databaseSql, registerCrypto } from '../store/strand.js'
 import { PortfolioSettlementStore } from './settlement-store.js'
 
 /*
@@ -31,7 +31,7 @@ describe('the portfolio settlement store meets TallyNet’s store contract', () 
 	const clock = ticking()
 	const databases = new WeakMap<PortfolioSettlementStore, Database>()
 	const open = (database: Database, machine: string) => {
-		const store = new PortfolioSettlementStore({ database, machine, now: clock })
+		const store = new PortfolioSettlementStore({ sql: databaseSql(database), machine, now: clock })
 		databases.set(store, database)
 		return store
 	}
@@ -46,8 +46,8 @@ describe('across the party’s machines', () => {
 	it('folds what each machine verified into one fact set, and keeps the first release decided anywhere', async () => {
 		const database = await portfolioDatabase()
 		const clock = ticking()
-		const a = new PortfolioSettlementStore({ database, machine: 'a', now: clock })
-		const b = new PortfolioSettlementStore({ database, machine: 'b', now: clock })
+		const a = new PortfolioSettlementStore({ sql: databaseSql(database), machine: 'a', now: clock })
+		const b = new PortfolioSettlementStore({ sql: databaseSql(database), machine: 'b', now: clock })
 		await a.setReleased('tx', 'n0', 'moves')
 		await b.setReleased('tx', 'n0', 'none')
 		expect(await b.getReleaseDecision('tx', 'n0')).toBe('moves')

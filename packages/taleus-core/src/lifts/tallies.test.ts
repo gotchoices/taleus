@@ -18,7 +18,7 @@ import { Database } from '@quereus/quereus'
 import { PORTFOLIO_ID } from '../api/portfolio.js'
 import { toText } from '../crypto/digest.js'
 import { readSchema } from '../store/schema-node.js'
-import { applySchema, registerCrypto } from '../store/strand.js'
+import { applySchema, databaseSql, registerCrypto } from '../store/strand.js'
 import { newKey, type KeyPairText } from '../store/identity.js'
 import { newParty, type Party } from '../store/test-harness.js'
 import { answerableTarget, keyAgent } from '../tally/lifts.js'
@@ -62,7 +62,7 @@ async function liftParty(label: string): Promise<LiftParty> {
 		liftSecret,
 		liftKey: toText(ed25519.getPublicKey(liftSecret)),
 		tallies: [],
-		store: new PortfolioSettlementStore({ database, machine: `${label}-machine` }),
+		store: new PortfolioSettlementStore({ sql: databaseSql(database), machine: `${label}-machine` }),
 	}
 }
 

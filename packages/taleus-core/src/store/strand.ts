@@ -139,6 +139,25 @@ export async function row<T = Record<string, unknown>>(
 }
 
 /**
+ * One database as statements, the way code reaches it where it holds no database of its own: a
+ * lift step in a sandbox sends each statement to its host. A {@link Database} in hand is one too
+ * ({@link databaseSql}).
+ */
+export interface SqlPort {
+	read<T>(sql: string, params?: unknown[]): Promise<T[]>
+	exec(sql: string, params?: unknown[]): Promise<void>
+}
+
+export function databaseSql(db: Database): SqlPort {
+	return {
+		read: <T>(sql: string, params?: unknown[]) => rows<T>(db, sql, params),
+		exec: async (sql, params) => {
+			await db.exec(sql, params as never)
+		},
+	}
+}
+
+/**
  * Every scalar the schema calls, found by reading the schema rather than by memory.
  *
  * A function used only inside a column CHECK is not resolved when the table is created --
