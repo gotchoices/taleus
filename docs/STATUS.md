@@ -45,9 +45,13 @@ Open:
   one drops the query; prudent policies relay hinted searches and give unhinted ones few hops.
 - [ ] `docs/lift-model.md` (the developer's): R5, R17, R28 and R32 assume contact points or
   referees, which facts travelling only between tally partners do not have.
-- [ ] Sereus's sandbox for app code on cadrons (designed, not built; our suggestions in
-  `tmp/sereus-cadre-task-sandbox-suggestions.md`). Until it exists, the lift work runs in-process
-  (CLI, tests).
+- [ ] Sereus's sandbox for app code on cadrons: the engine is built (`@serfab/cadre-task-sandbox`,
+  SES in a worker, `host.sql` and crypto host functions; not yet wired into cadre-task's runner).
+  A three-party search and lift ran with every step in it (2026-12-29, spike in
+  `tmp/cadre-task-sandbox-lift/`, findings for Sereus in `tmp/cadre-task-sandbox-lift-findings.md`):
+  a lift step ≈ 115–140 ms against ≈ 57 ms in Node. Open with Sereus: a view's inputs must all be
+  exposed; `insert or replace` passes an insert-only exposure; strand writes through `host.sql`
+  skip waking, retry and batching; task row volume; recording which machine holds a per-lift key.
 
 Plan (in order; lift code runs in-process until Sereus's sandbox exists):
 - [x] Design drafted and revised to the decisions above (2026-12-25).
