@@ -126,7 +126,7 @@ describe('settled versus reserved', () => {
 		await tally.propose(authorizeAgents())
 		await tally.propose([chit({ seq: 1, units: 18000 })])
 
-		await tally.propose(conditional({ liftId: 'lift:1', issuer: 'S', units: 5000 }))
+		await tally.propose(await conditional({ liftId: 'lift:1', issuer: 'S', units: 5000 }))
 
 		// Jan has pledged 5000 away but nothing has settled: what he is owed is unchanged, what
 		// he can still commit is not.
@@ -142,8 +142,8 @@ describe('settled versus reserved', () => {
 		const { jan, tally, chit, conditional, authorizeAgents } = await trading()
 		await tally.propose(authorizeAgents())
 		await tally.propose([chit({ seq: 1, units: 18000 })]) // foil-issued -> settled +18000
-		await tally.propose(conditional({ liftId: 'lift:out', issuer: 'S', units: 5000 }))
-		await tally.propose(conditional({ liftId: 'lift:in', issuer: 'F', units: 3000 }))
+		await tally.propose(await conditional({ liftId: 'lift:out', issuer: 'S', units: 5000 }))
+		await tally.propose(await conditional({ liftId: 'lift:in', issuer: 'F', units: 3000 }))
 
 		const one = (sql: string) => tally.seesOne<{ Balance: number }>(jan, sql)
 		await expect(one('select Balance from App.SettledBalance')).resolves.toEqual({ Balance: 18000 })

@@ -21,7 +21,7 @@ import { readSchema } from '../store/schema-node.js'
 import { applySchema, registerCrypto } from '../store/strand.js'
 import { newKey, type KeyPairText } from '../store/identity.js'
 import { newParty, type Party } from '../store/test-harness.js'
-import { answerableTarget } from '../tally/lifts.js'
+import { answerableTarget, keyAgent } from '../tally/lifts.js'
 import { TODAY, trading, type TradingTally } from '../tally/test-harness.js'
 import { tallyHold } from './hold.js'
 import { routesFound, startSearch, takeAnswers, takeQuery, type Recorded, type SearchParty } from './search.js'
@@ -125,7 +125,7 @@ class World {
 			store: p.store,
 			registry,
 			resolver: catalogResolver(),
-			resource: tallyHold({ tallies: p.tallies, agentOn: () => p.agent, today: () => TODAY, expiryAfter: () => '2026-04-01' }),
+			resource: tallyHold({ tallies: p.tallies, agentOn: () => keyAgent(p.agent), today: () => TODAY, expiryAfter: () => '2026-04-01' }),
 		}
 	}
 
@@ -292,7 +292,7 @@ describe('a route search whose only medium is the tallies', () => {
 	/** A party as its search steps see it: the payee answers for its own target (its per-lift key here). */
 	const searcher = (world: World, p: LiftParty, targets: string[] = []): SearchParty => ({
 		tallies: p.tallies,
-		agentOn: () => p.agent,
+		agentOn: () => keyAgent(p.agent),
 		memberKey: () => p.liftKey,
 		targets,
 		now: () => world.now,
@@ -317,7 +317,7 @@ describe('a route search whose only medium is the tallies', () => {
 		const bc = await tallyBetween(b, c)
 		const world = new World([a, b, c], cidOf(payeeDecidesRuleSet), () => payeeDecidesDriver())
 		// C hands A a target (its key in the lift) and lets B, its partner, answer for it.
-		await bc.tally.propose([answerableTarget({ tallyCid: bc.cid, target: c.liftKey, holder: 'F', agent: c.agent })])
+		await bc.tally.propose([await answerableTarget({ tallyCid: bc.cid, target: c.liftKey, holder: 'F', agent: keyAgent(c.agent) })])
 		const parties = new Map([a, b, c].map(p => [p, searcher(world, p, p === c ? [c.liftKey] : [])]))
 		const query = {
 			target: { address: { key: c.liftKey } },

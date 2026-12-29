@@ -8,8 +8,7 @@
  * tally release it, so an outcome already recorded is left as it is: recording twice records once.
  */
 import type { TrxParticipantResource } from 'tallynet'
-import type { KeyPairText } from '../store/identity.js'
-import { conditionalChit, liftChit, liftRelease } from '../tally/lifts.js'
+import { conditionalChit, liftChit, liftRelease, type AgentSigner } from '../tally/lifts.js'
 import { factKeysOn, liftRefOf, liftRowsFor, tallyFor, type LiftTally } from './tally.js'
 
 /** What a lift's route says of one tally (its `L` terms): how much moves on it, in its own unit. */
@@ -21,7 +20,7 @@ export interface HoldOptions {
 	/** The party's tallies. */
 	readonly tallies: readonly LiftTally[]
 	/** The party's agent key on `tally`: one its trading variables there name. */
-	readonly agentOn: (tally: LiftTally) => KeyPairText
+	readonly agentOn: (tally: LiftTally) => AgentSigner
 	/** Today, as a tally dates its rows (`YYYY-MM-DD`). */
 	readonly today: () => string
 	/** How long a conditional chit stands before it is stale (advisory): the date it expires. */
@@ -42,7 +41,7 @@ export function tallyHold(options: HoldOptions): Hold {
 				// The conditional chit names the lift, so the lift's core goes on the tally with it.
 				await tally.write([
 					...(await liftRowsFor(tally, liftRefOf(ctx.record as never))),
-					conditionalChit({
+					await conditionalChit({
 						tallyCid: tally.id,
 						liftId,
 						liftKey: ctx.member.address.key,
@@ -73,7 +72,7 @@ export function tallyHold(options: HoldOptions): Hold {
 			if (ctx.success) {
 				const [contract] = await tally.read<{ Number: number }>('select max(Number) as Number from App.TallyContract')
 				await tally.write([
-					liftChit({
+					await liftChit({
 						tallyCid: tally.id,
 						liftId,
 						id: `lift:${liftId}`,
@@ -86,7 +85,7 @@ export function tallyHold(options: HoldOptions): Hold {
 					}),
 				])
 			} else {
-				await tally.write([liftRelease({ tallyCid: tally.id, liftId, proof, agent })])
+				await tally.write([await liftRelease({ tallyCid: tally.id, liftId, proof, agent })])
 			}
 		},
 	}

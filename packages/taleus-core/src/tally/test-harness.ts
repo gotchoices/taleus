@@ -6,7 +6,7 @@ import { requestClose } from './close.js'
 import { storeDocument, type DocumentRow } from './documents.js'
 import { createTally, seatFoil, seatStock, tallyCid } from './formation.js'
 import { declineInvoice, requestPayment, type InvoiceRequest } from './invoices.js'
-import { conditionalChit, recordLift } from './lifts.js'
+import { conditionalChit, keyAgent, recordLift } from './lifts.js'
 import { proposeContract, publishCreditTerms, signContract, type Side } from './negotiation.js'
 import { publishTradingVariables } from './trading.js'
 
@@ -59,7 +59,7 @@ export interface TradingTally {
 	 * A lift recorded on the tally and the issuer's conditional chit for it, signed by the issuer's
 	 * agent (or `agent`, to try another key). Jan (stock) by default.
 	 */
-	conditional: (over: { liftId: string; units: number; issuer?: Side; agent?: KeyPairText }) => RowWrite[]
+	conditional: (over: { liftId: string; units: number; issuer?: Side; agent?: KeyPairText }) => Promise<RowWrite[]>
 }
 
 export async function trading({
@@ -188,9 +188,9 @@ export async function trading({
 					signer: sideParty(side).keys[0],
 				}),
 			),
-		conditional: ({ liftId, units, issuer = 'S', agent }) => [
+		conditional: async ({ liftId, units, issuer = 'S', agent }) => [
 			recordLift({ transactionCode: liftId, ruleSet: 'rule-set-cid', core: 'core' }),
-			conditionalChit({
+			await conditionalChit({
 				tallyCid: cid,
 				liftId,
 				liftKey: newKey().publicKey,
@@ -198,7 +198,7 @@ export async function trading({
 				units,
 				date: TODAY,
 				expiry: '2026-04-01',
-				agent: agent ?? sideAgent(issuer),
+				agent: keyAgent(agent ?? sideAgent(issuer)),
 			}),
 		],
 	}

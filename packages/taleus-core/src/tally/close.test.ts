@@ -188,7 +188,7 @@ describe('lift pledges while closing (gated toward zero)', () => {
 		await tally.propose(authorizeAgents())
 		await tally.propose([chit({ seq: 1, units: 30000 })])
 		await tally.propose([close('S')])
-		await tally.propose(conditional({ liftId: 'lift:1', issuer: 'S', units: 10000 }))
+		await tally.propose(await conditional({ liftId: 'lift:1', issuer: 'S', units: 10000 }))
 
 		await expect(tally.seesOne(sam, 'select Balance from App.ReservedBalance')).resolves.toEqual({
 			Balance: 20000,
@@ -201,7 +201,7 @@ describe('lift pledges while closing (gated toward zero)', () => {
 		await tally.propose([chit({ seq: 1, units: 30000 })])
 		await tally.propose([close('S')])
 		await expect(
-			tally.refuses(conditional({ liftId: 'lift:1', issuer: 'F', units: 5000 })),
+			tally.refuses(await conditional({ liftId: 'lift:1', issuer: 'F', units: 5000 })),
 		).resolves.toMatch(/ClosingReducesReserved/)
 	})
 
@@ -211,7 +211,7 @@ describe('lift pledges while closing (gated toward zero)', () => {
 		await tally.propose([chit({ seq: 1, units: 30000 })])
 		await tally.propose([close('S')])
 		await expect(
-			tally.refuses(conditional({ liftId: 'lift:1', issuer: 'S', units: 35000 })),
+			tally.refuses(await conditional({ liftId: 'lift:1', issuer: 'S', units: 35000 })),
 		).resolves.toMatch(/ClosingReducesReserved/)
 	})
 
@@ -227,10 +227,10 @@ describe('lift pledges while closing (gated toward zero)', () => {
 		const { tally, chit, close, conditional, authorizeAgents } = await trading()
 		await tally.propose(authorizeAgents())
 		await tally.propose([chit({ seq: 1, units: 30000 })])
-		await tally.propose(conditional({ liftId: 'lift:in', issuer: 'F', units: 25000 }))
+		await tally.propose(await conditional({ liftId: 'lift:in', issuer: 'F', units: 25000 }))
 		await tally.propose([close('S')])
 		await expect(
-			tally.refuses(conditional({ liftId: 'lift:out', issuer: 'S', units: 55000 })),
+			tally.refuses(await conditional({ liftId: 'lift:out', issuer: 'S', units: 55000 })),
 		).resolves.toMatch(/ClosingReducesReserved/)
 	})
 
@@ -246,10 +246,10 @@ describe('lift pledges while closing (gated toward zero)', () => {
 		const { tally, chit, close, conditional, authorizeAgents } = await trading()
 		await tally.propose(authorizeAgents())
 		await tally.propose([chit({ seq: 1, issuer: 'S', units: 30000 })])
-		await tally.propose(conditional({ liftId: 'lift:out', issuer: 'S', units: 25000 }))
+		await tally.propose(await conditional({ liftId: 'lift:out', issuer: 'S', units: 25000 }))
 		await tally.propose([close('F')])
 		await expect(
-			tally.refuses(conditional({ liftId: 'lift:in', issuer: 'F', units: 55000 })),
+			tally.refuses(await conditional({ liftId: 'lift:in', issuer: 'F', units: 55000 })),
 		).resolves.toMatch(/ClosingReducesReserved/)
 	})
 
@@ -261,7 +261,7 @@ describe('lift pledges while closing (gated toward zero)', () => {
 		await tally.propose(authorizeAgents())
 		await tally.propose([chit({ seq: 1, issuer: 'S', units: 30000 })])
 		await tally.propose([close('S')])
-		await tally.propose(conditional({ liftId: 'lift:1', issuer: 'F', units: 10000 }))
+		await tally.propose(await conditional({ liftId: 'lift:1', issuer: 'F', units: 10000 }))
 
 		await expect(tally.seesOne(jan, 'select Balance from App.ReservedBalance')).resolves.toEqual({
 			Balance: -20000,
@@ -277,13 +277,13 @@ describe('lift pledges while closing (gated toward zero)', () => {
 		await tally.propose(authorizeAgents())
 		await tally.propose([chit({ seq: 1, units: 30000 })])
 		await tally.propose([close('S')])
-		await tally.propose(conditional({ liftId: 'lift:a', issuer: 'S', units: 10000 }))
-		await tally.propose(conditional({ liftId: 'lift:b', issuer: 'S', units: 10000 }))
+		await tally.propose(await conditional({ liftId: 'lift:a', issuer: 'S', units: 10000 }))
+		await tally.propose(await conditional({ liftId: 'lift:b', issuer: 'S', units: 10000 }))
 		await expect(tally.seesOne(jan, 'select Balance from App.ReservedBalance')).resolves.toEqual({
 			Balance: 10000,
 		})
 		await expect(
-			tally.refuses(conditional({ liftId: 'lift:c', issuer: 'S', units: 15000 })),
+			tally.refuses(await conditional({ liftId: 'lift:c', issuer: 'S', units: 15000 })),
 		).resolves.toMatch(/ClosingReducesReserved/)
 	})
 
@@ -294,7 +294,7 @@ describe('lift pledges while closing (gated toward zero)', () => {
 		await tally.propose(authorizeAgents())
 		await tally.propose([chit({ seq: 1, units: 30000 })])
 		await tally.propose([close('S')])
-		await tally.propose(conditional({ liftId: 'lift:1', issuer: 'S', units: 10000 }))
+		await tally.propose(await conditional({ liftId: 'lift:1', issuer: 'S', units: 10000 }))
 		await tally.propose([chit({ seq: 2, issuer: 'S', units: 30000 })])
 
 		await expect(balanceOf(tally, jan)).resolves.toEqual({ Balance: 0 })
@@ -306,7 +306,7 @@ describe('lift pledges while closing (gated toward zero)', () => {
 		await tally.propose(authorizeAgents())
 		await tally.propose([close('S')])
 		await expect(
-			tally.refuses(conditional({ liftId: 'lift:late', issuer: 'F', units: 100 })),
+			tally.refuses(await conditional({ liftId: 'lift:late', issuer: 'F', units: 100 })),
 		).resolves.toMatch(/NotClosed/)
 	})
 })

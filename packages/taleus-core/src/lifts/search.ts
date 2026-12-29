@@ -23,8 +23,7 @@ import {
 	type SearchPorts,
 	type UniQuery,
 } from 'tallynet'
-import type { KeyPairText } from '../store/identity.js'
-import { routeAnswer, routeQuery } from '../tally/lifts.js'
+import { routeAnswer, routeQuery, type AgentSigner } from '../tally/lifts.js'
 import { decodeValue, encodeValue } from './encoding.js'
 import type { LiftLinkTerms } from './hold.js'
 import type { LiftTally } from './tally.js'
@@ -37,7 +36,7 @@ type Query = RouteQuery<Terms, null>
 export interface SearchParty {
 	readonly tallies: readonly LiftTally[]
 	/** The party's agent key on `tally`: one its trading variables there name. */
-	readonly agentOn: (tally: LiftTally) => KeyPairText
+	readonly agentOn: (tally: LiftTally) => AgentSigner
 	/** The party's key in one search's lift: its per-lift key, made once per session. */
 	readonly memberKey: (sessionCode: string) => string
 	/** Target keys the party itself answers for (the payments it is to receive). */
@@ -163,7 +162,7 @@ async function recordOnward(party: SearchParty, onward: readonly OnwardQuery<Ter
 		const sessionCode = record.query.sessionCode
 		if (!tally || (await queryOn(tally, sessionCode, tally.side))) continue
 		await tally.write([
-			routeQuery({ tallyCid: tally.id, sessionCode, asker: tally.side, query: encodeValue(record), at: isoAt(party), agent: party.agentOn(tally) }),
+			await routeQuery({ tallyCid: tally.id, sessionCode, asker: tally.side, query: encodeValue(record), at: isoAt(party), agent: party.agentOn(tally) }),
 		])
 		recorded.push({ tally, kind: 'query', sessionCode })
 	}
@@ -178,7 +177,7 @@ async function recordAnswer(party: SearchParty, tally: LiftTally, sessionCode: s
 	if (fresh.length === 0) return []
 	const numbers = await tally.read<{ N: number }>('select count(*) as N from App.LiftAnswer where SessionCode = ? and Answerer = ?', [sessionCode, tally.side])
 	await tally.write([
-		routeAnswer({
+		await routeAnswer({
 			tallyCid: tally.id,
 			sessionCode,
 			answerer: tally.side,
