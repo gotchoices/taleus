@@ -20,7 +20,7 @@
 -- row with the latest At (then the greater Machine), and a null Value means it was removed.
 -- Value is the app's own encoding of the record (JSON, or plain text), opaque to this schema.
 table PartyRecord (
-    Kind text check (Kind in ('profile', 'setting', 'rate', 'publisher', 'agreement', 'set-aside', 'invitation')),
+    Kind text check (Kind in ('profile', 'setting', 'rate', 'publisher', 'agreement', 'set-aside', 'invitation', 'invoice')),
     Key text check (length(Key) between 1 and 200),
     Machine text check (length(Machine) between 1 and 200), -- the writing machine's control peer id
     Value text null,

@@ -106,6 +106,9 @@ function readInto(fields: PartyFields, { kind, key, value }: PartyRecord): void 
 		case 'invitation':
 			fields.madeInvitations.push(parsed(value) as MadeInvitation)
 			return
+		case 'invoice':
+			// An invoice the party issued: read by its lift work (answering a payer), not a party field.
+			return
 	}
 }
 

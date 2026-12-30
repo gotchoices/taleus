@@ -93,6 +93,16 @@ Open:
   route and the lift commits. To build: the payer-to-payee message (reachability in the invoice or
   QR, the payee recognizing its invoice), which is outside the tallies (Sereus messaging, or the
   app's).
+- [x] **Invoices, the record half** (2026-12-30): `taleus-core` `lifts/invoice.ts`: the code a payee hands
+  out (encode, decode, sign with a public ID), the node's answer to "ready to pay", issuing (answerable
+  targets on the chosen tallies; the invoice kept in the portfolio, record kind `invoice`).
+  `AnswerableTarget` names the payee's ID apart from the member key it is paid under; the payee is paid
+  only on tallies it recorded the ID on. Tested end to end: a QR with only a node and a token, the
+  node's answer, A's search for the ID, the lift commits.
+- [ ] **Invoices, the message half:** the "ready to pay" exchange between payer and payee (the phone
+  path in the app; a cadron path needs Sereus's inbound channel); several answering nodes each starting
+  a reverse search (a payee's tally partner starting one on its behalf); QR size (a payee-run invoice
+  server with a short URL is a possible later project, avoiding CA/DNS dependence if it can).
 - [ ] **Hints from the inside out** (developer's question): a hinted party able to answer for the
   target, reached by message at its static ID, could start a reverse search itself, toward the
   payer, from what it already knows of the route to the payee: the same join as a payee-started

@@ -21,7 +21,7 @@ export { PORTFOLIO_ID }
 /** The version `schema/portfolio.qsql` declares, on its `PartyRecord` table. */
 export const PORTFOLIO_SCHEMA_VERSION = 2
 
-export type RecordKind = 'profile' | 'setting' | 'rate' | 'publisher' | 'agreement' | 'set-aside' | 'invitation'
+export type RecordKind = 'profile' | 'setting' | 'rate' | 'publisher' | 'agreement' | 'set-aside' | 'invitation' | 'invoice'
 
 /** One record's current value. */
 export interface PartyRecord {

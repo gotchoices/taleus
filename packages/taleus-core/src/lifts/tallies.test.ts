@@ -23,6 +23,7 @@ import { newKey, type KeyPairText } from '../store/identity.js'
 import { newParty, type Party } from '../store/test-harness.js'
 import { quotesFrom, type Price } from '../api/prices.js'
 import { answerableTarget, keyAgent } from '../tally/lifts.js'
+import { answerReadyToPay, decodeInvoice, encodeInvoice, invoiceRecordValue, invoiceRows, mintInvoiceId, type IssuedInvoice } from './invoice.js'
 import { TODAY, trading, type TradingTally } from '../tally/test-harness.js'
 import { publishTradingVariables } from '../tally/trading.js'
 import type { Quote } from './amounts.js'
@@ -506,6 +507,44 @@ describe('a route search whose only medium is the tallies', () => {
 			const found = await search({ want: UNITS })
 			expect(found.routes[0].members.map(m => m.address.key)).toEqual([found.a.liftKey, found.b.liftKey, found.c.liftKey])
 			expect(found.routes[0].members.map(m => m.address.key)).not.toContain(found.c.publicId)
+		}, WORLD_TIMEOUT_MS)
+
+		it('an invoice: C issues it on B–C, its QR carries a node and a token, and A pays it from what the node answers', async () => {
+			const [a, b, c] = (await Promise.all(['A', 'B', 'C'].map(liftParty))) as [LiftParty, LiftParty, LiftParty]
+			await tallyBetween(a, b)
+			const bc = await tallyBetween(b, c)
+			const world = new World([a, b, c], cidOf(payeeDecidesRuleSet), () => payeeDecidesDriver())
+			// C issues: a minted ID, paid under its machine's key, on B–C only; it keeps the invoice in its portfolio.
+			const issued: IssuedInvoice = {
+				token: mintInvoiceId(),
+				details: { id: mintInvoiceId(), amount: { units: UNITS, denom: 'CHIP', divisor: 1 }, memo: 'two coffees', until: '2026-03-31' },
+				memberKey: c.liftKey,
+				tallies: [bc.cid],
+			}
+			for (const { tally, rows } of await invoiceRows(issued, c.tallies, () => keyAgent(c.agent), AT)) await tally.write(rows)
+			const portfolio = [invoiceRecordValue(issued)]
+			const qr = encodeInvoice({ token: issued.token, reach: ['/dns4/c-cadron.example/tcp/4001'] })
+
+			// A scans it, reaches C's node and says it is ready to pay; the node answers with the rest.
+			const answer = answerReadyToPay(portfolio, { token: decodeInvoice(qr).token! }, TODAY)
+			if (!('details' in answer)) throw new Error(answer.refused)
+			const query = {
+				target: { address: { key: answer.details.id } },
+				sessionCode: generate(TTL_MS, { now: world.now }),
+				intents: { L: answer.details.amount! },
+				maxDepth: 4,
+				method: DEFAULT_CONSENSUS_METHOD,
+				ruleSet: world.ruleSet,
+				ruleSetValues: {},
+				ttlMs: TTL_MS,
+			}
+			const parties = new Map([a, b, c].map(p => [p, searcher(world, p, p === c ? [issued.details.id] : [], [])]))
+			carry(world, parties, a, (await startSearch(parties.get(a)!, query)).recorded)
+			await world.runUntil(10_000)
+			const routes = await routesFound(parties.get(a)!, query)
+			expect(routes[0].members.map(m => m.address.key)).toEqual([a.liftKey, b.liftKey, c.liftKey])
+			const tx = await liftAlong({ world, a, routes, query })
+			for (const p of [a, b, c]) expect(await world.outcome(p, tx)).toBe('commit')
 		}, WORLD_TIMEOUT_MS)
 
 		/** C has two tallies, B–C and C–D, and records its ID on C–D only: that is where it will be paid. */
