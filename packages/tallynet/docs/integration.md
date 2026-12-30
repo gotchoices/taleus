@@ -430,7 +430,18 @@ steps a party takes, pure functions over the records it holds (`src/discovery/re
   (`negotiatePlan`, `annotateReturn`), is its answer on `inLinkId`; at the searcher, a route found.
   The searcher ranks what it has found with `rankPlans(plans, query, scorePlan?)`, whenever it chooses.
 
-The host records one query per search per tally, never changed: when one search reaches a party by
+- **`startReverse(ports, query)`** and **`considerReverse(ports, record, outLinkId, forward?)`** — the
+  search from the payee's end. The payee, handed the searcher's query (outside the tallies), records a
+  reverse query on each tally it would take the value in on; a party taking one up adds itself over
+  each tally it could take the value in on, with its exact amount there (the same return-path hooks as
+  on the way back: `annotateReturn` with the party's in-edge first), and spreads it upstream.
+  `findAddress` is called with `direction: 'reverse'`, so the host names those tallies. Where the party
+  also holds the searcher's query for the search (`forward`: the queries partners recorded, with their
+  tallies, or the searcher's own start, with none), it returns `joins` instead: whole routes to answer
+  that query with, or at the searcher, routes found. `considerQuery` takes the reverse queries a party
+  holds as its fourth argument and joins them the same way.
+
+The host records one query per search per tally each way, never changed: when one search reaches a party by
 several routes, it records an onward query only on a tally that carries none of that search yet. A query
 carries the payee's `hints` (`RouteHint`: a static key, and whether that party knows the target), which
 each relay's policy reads, with its own earlier records, to choose where to search. `findAddress` is

@@ -6,7 +6,8 @@ import { InMemoryNetwork, negateNumericTerms, randomGraph, type NetworkGraph } f
 import { SeededRandom } from '../testing/random.js'
 import { defaultHooks, type DiscoveryHooks } from './hooks.js'
 import { rankPlans } from './originator.js'
-import { considerAnswer, considerQuery, type RouteQuery, type SearchPorts } from './records.js'
+import { planKey } from './rules.js'
+import { considerAnswer, considerQuery, considerReverse, startReverse, type HeldQuery, type RouteQuery, type SearchPorts } from './records.js'
 import { DEFAULT_CONSENSUS_METHOD, MemberTypes, type FindAddressFunc, type Plan, type RouteHint, type UniQuery } from './types.js'
 
 /*
@@ -28,13 +29,25 @@ interface Edge {
 }
 
 /** What arrives on a tally: a query, or an answer to the query the receiver recorded there. */
-type Arrival = { kind: 'query'; record: RouteQuery<Terms, Payload> } | { kind: 'answer'; session: string; plans: Plan<Terms, Payload>[] }
+type Arrival =
+	| { kind: 'query' | 'reverse'; record: RouteQuery<Terms, Payload> }
+	| { kind: 'answer'; session: string; plans: Plan<Terms, Payload>[] }
+
+/** A party's policy here: how many tallies a route may have for it to spread a query onward, each way. */
+interface Spread {
+	forward?: number
+	reverse?: number
+}
 
 class World {
 	private readonly edges = new Map<string, Edge[]>()
 	/** The query each party recorded on each tally, by `party|tally|session`: what an answer there replies to. */
 	private readonly recorded = new Map<string, RouteQuery<Terms, Payload>>()
 	private readonly queue: { to: string; tally: string; arrival: Arrival }[] = []
+	/** The queries each party holds from its partners, by `direction|party|session`. */
+	private readonly held = new Map<string, HeldQuery<Terms, Payload>[]>()
+	/** The searcher's own start of its search. */
+	private start?: { party: string; record: RouteQuery<Terms, Payload> }
 	readonly found: Plan<Terms, Payload>[] = []
 	steps = 0
 
@@ -42,6 +55,7 @@ class World {
 		graph: NetworkGraph<Terms>,
 		private readonly hooksFor: (party: string) => DiscoveryHooks<Terms, Payload> = () => defaultHooks(),
 		private readonly ownKeysFor: (party: string) => string[] = (party) => [party],
+		private readonly spread: Spread = {},
 	) {
 		for (const node of graph.nodes) this.edges.set(node, [])
 		for (const link of graph.links) {
@@ -54,25 +68,59 @@ class World {
 		return { hooks: this.hooksFor(party), hasher: nobleHasher, findAddress: this.findAddress(party), now: () => NOW, ownKeys: this.ownKeysFor(party) }
 	}
 
-	/** The searcher starts, then every arrival is taken up in turn until nothing more is recorded. */
-	async search(from: string, query: UniQuery<Terms>): Promise<Plan<Terms, Payload>[]> {
-		const start = await considerQuery(this.ports(from), { query, plan: { path: [], members: [] } })
+	/**
+	 * The searcher starts, and with `payee` the payee starts from its own end too (handed the query, as
+	 * by a message); then every arrival is taken up in turn until nothing more is recorded.
+	 */
+	async search(from: string, query: UniQuery<Terms>, payee?: string): Promise<Plan<Terms, Payload>[]> {
+		const record = { query, plan: { path: [], members: [] } }
+		this.start = { party: from, record }
+		const start = await considerQuery(this.ports(from), record)
 		if (!start.taken) throw new Error(start.reason)
 		this.found.push(...start.answer)
-		this.recordOnward(from, start.onward)
+		this.recordOnward(from, start.onward, 'query')
+		if (payee) {
+			const reverse = await startReverse(this.ports(payee), query)
+			if (!reverse.taken) throw new Error(reverse.reason)
+			this.recordOnward(payee, reverse.onward, 'reverse')
+		}
 		while (this.queue.length > 0) {
 			const { to, tally, arrival } = this.queue.shift()!
 			this.steps++
-			await (arrival.kind === 'query' ? this.takeQuery(to, tally, arrival.record) : this.takeAnswer(to, tally, arrival.session, arrival.plans))
+			if (arrival.kind === 'answer') await this.takeAnswer(to, tally, arrival.session, arrival.plans)
+			else if (arrival.kind === 'query') await this.takeQuery(to, tally, arrival.record)
+			else await this.takeReverse(to, tally, arrival.record)
 		}
 		return rankPlans(this.found, query)
 	}
 
 	private async takeQuery(party: string, tally: string, record: RouteQuery<Terms, Payload>): Promise<void> {
-		const step = await considerQuery(this.ports(party), record, tally)
+		this.hold('query', party, { linkId: tally, record })
+		const step = await considerQuery(this.ports(party), record, tally, this.holding('reverse', party, record))
 		if (!step.taken) return
 		if (step.answer.length > 0) this.record(party, tally, { kind: 'answer', session: record.query.sessionCode, plans: [...step.answer] })
-		this.recordOnward(party, step.onward)
+		this.recordOnward(party, step.onward, 'query')
+	}
+
+	private async takeReverse(party: string, tally: string, record: RouteQuery<Terms, Payload>): Promise<void> {
+		this.hold('reverse', party, { linkId: tally, record })
+		const own = this.start?.party === party ? [{ record: this.start.record }] : []
+		const step = await considerReverse(this.ports(party), record, tally, [...own, ...this.holding('query', party, record)])
+		if (!step.taken) return
+		for (const join of step.joins) {
+			if (join.linkId === undefined) this.found.push(...join.plans)
+			else this.record(party, join.linkId, { kind: 'answer', session: record.query.sessionCode, plans: [...join.plans] })
+		}
+		this.recordOnward(party, step.onward, 'reverse')
+	}
+
+	private hold(direction: 'query' | 'reverse', party: string, held: HeldQuery<Terms, Payload>): void {
+		const key = `${direction}|${party}|${held.record.query.sessionCode}`
+		this.held.set(key, [...(this.held.get(key) ?? []), held])
+	}
+
+	private holding(direction: 'query' | 'reverse', party: string, record: RouteQuery<Terms, Payload>): HeldQuery<Terms, Payload>[] {
+		return this.held.get(`${direction}|${party}|${record.query.sessionCode}`) ?? []
 	}
 
 	private async takeAnswer(party: string, tally: string, session: string, plans: Plan<Terms, Payload>[]): Promise<void> {
@@ -92,12 +140,14 @@ class World {
 		return this.edges.get(party)!.find((edge) => makeNonce(onward.query.sessionCode, edge.id, nobleHasher) === nonce)?.id
 	}
 
-	private recordOnward(party: string, onward: readonly { linkId: string; record: RouteQuery<Terms, Payload> }[]): void {
+	private recordOnward(party: string, onward: readonly { linkId: string; record: RouteQuery<Terms, Payload> }[], kind: 'query' | 'reverse'): void {
+		const limit = (kind === 'query' ? this.spread.forward : this.spread.reverse) ?? Infinity
 		for (const { linkId, record } of onward) {
-			const key = `${party}|${linkId}|${record.query.sessionCode}`
-			if (this.recorded.has(key)) continue // one query per search per tally, never changed
+			if (record.plan.path.length > limit) continue // this party's policy: no further this way
+			const key = `${kind === 'query' ? '' : 'reverse|'}${party}|${linkId}|${record.query.sessionCode}`
+			if (this.recorded.has(key)) continue // one query per search per tally each way, never changed
 			this.recorded.set(key, record)
-			this.record(party, linkId, { kind: 'query', record })
+			this.record(party, linkId, { kind, record })
 		}
 	}
 
@@ -203,6 +253,42 @@ describe('route search over records', () => {
 		expect(await new World(chain('A', 'B', 'C', 'D')).search('A', queryFor('D', 5, [hint]))).toHaveLength(0)
 		expect(await new World(chain('A', 'B', 'C', 'D')).search('A', queryFor('D', 5, [{ party: 'B' }]))).toHaveLength(1)
 		expect(await new World(chain('A', 'B', 'C')).search('A', queryFor('C', 5, [hint]))).toHaveLength(1)
+	})
+})
+
+describe('a search from both ends', () => {
+	const chain5 = () => chain('A', 'B', 'C', 'D', 'E')
+
+	it('meets in the middle: neither end alone reaches two tallies in, together they find the route', async () => {
+		const spread = { forward: 2, reverse: 2 }
+		expect(await new World(chain5(), undefined, undefined, spread).search('A', queryFor('E', 4))).toHaveLength(0)
+		const routes = await new World(chain5(), undefined, undefined, spread).search('A', queryFor('E', 4), 'E')
+		expect(routes).toHaveLength(1)
+		expect(routes[0].path).toHaveLength(4)
+		expect(keysOf(routes[0])).toEqual(['A', 'B', 'C', 'D', 'E'])
+	})
+
+	it('finds the same route a one-ended search finds', async () => {
+		const query = queryFor('E', 4)
+		const one = await new World(chain5()).search('A', query)
+		const both = await new World(chain5()).search('A', query, 'E')
+		expect(both.map(planKey)).toContain(planKey(one[0]))
+		expect(keysOf(both[0])).toEqual(keysOf(one[0]))
+	})
+
+	it('meets at the searcher itself when the payee’s end reaches all the way back', async () => {
+		const routes = await new World(chain('A', 'B', 'C'), undefined, undefined, { forward: 0 }).search('A', queryFor('C', 3), 'C')
+		expect(routes).toHaveLength(1)
+		expect(keysOf(routes[0])).toEqual(['A', 'B', 'C'])
+	})
+
+	it('drops a reverse query that does not start on the tally it arrived by', async () => {
+		const world = new World(chain('A', 'B', 'C'))
+		const query = queryFor('C', 3)
+		const started = await startReverse(world.ports('C'), query)
+		if (!started.taken) throw new Error(started.reason)
+		const step = await considerReverse(world.ports('A'), started.onward[0].record, 't0')
+		expect(step).toEqual({ taken: false, reason: 'Inbound link does not match the plan' })
 	})
 })
 

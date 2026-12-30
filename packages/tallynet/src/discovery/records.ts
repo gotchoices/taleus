@@ -16,10 +16,14 @@ import type { Hasher } from '../crypto.js'
 import { makeNonce } from '../nonce.js'
 import type { DiscoveryHooks } from './hooks.js'
 import { defaultParticipantOptions, defaultSessionCodeValidators, type SessionCodeValidators } from './participant.js'
-import { matchPlans, planKey, queryRules, returnPlan, routeCandidates } from './rules.js'
-import { appendPath, type FindAddressFunc, type FindResult, type Match, type Plan, type UniQuery } from './types.js'
+import { matchPlans, negotiateLinkIntents, planKey, queryRules, returnPlan, routeCandidates } from './rules.js'
+import { appendPath, consensusMethodError, type FindAddressFunc, type FindResult, type Match, type Plan, type UniQuery } from './types.js'
 
-/** A route query as recorded on a tally: the searcher's query, and the route so far. */
+/**
+ * A route query as recorded on a tally: the searcher's query, and the route so far. A **reverse**
+ * query, spreading from the payee toward the searcher, carries the route from the tally it is recorded
+ * on to the payee instead, with its members and exact amounts.
+ */
 export interface RouteQuery<TTerms, TPayload> {
 	/** The searcher's query, unchanged at every hop. */
 	readonly query: UniQuery<TTerms>
@@ -68,6 +72,33 @@ export type QueryStep<TTerms, TPayload> =
 			readonly answer: readonly Plan<TTerms, TPayload>[]
 	  }
 
+/**
+ * A query of one search the party holds: one a partner recorded, with the tally it arrived on, or, with
+ * no tally, the party's own start of a search it made itself.
+ */
+export interface HeldQuery<TTerms, TPayload> {
+	readonly linkId?: string
+	readonly record: RouteQuery<TTerms, TPayload>
+}
+
+/** Routes to record as the party's answer on the tally a searcher-side query arrived on; with no tally, routes its own search has found. */
+export interface Join<TTerms, TPayload> {
+	readonly linkId?: string
+	readonly plans: readonly Plan<TTerms, TPayload>[]
+}
+
+/** What a party does with a reverse query: nothing (and why), or join the search from the payee's end. */
+export type ReverseStep<TTerms, TPayload> =
+	| { readonly taken: false; readonly reason: string }
+	| {
+			readonly taken: true
+			readonly self: Match
+			/** Reverse queries to record on its other tallies, upstream; none once it joins the two ends, or the depth is spent. */
+			readonly onward: readonly OnwardQuery<TTerms, TPayload>[]
+			/** Where it also holds the searcher's query: whole routes, to answer it with. */
+			readonly joins: readonly Join<TTerms, TPayload>[]
+	  }
+
 /** What a party does with an answer to its query: nothing (and why), or answer on in its turn. */
 export type AnswerStep<TTerms, TPayload> =
 	| { readonly taken: false; readonly reason: string }
@@ -86,6 +117,7 @@ export async function considerQuery<TTerms, TPayload>(
 	ports: SearchPorts<TTerms, TPayload>,
 	record: RouteQuery<TTerms, TPayload>,
 	inLinkId?: string,
+	reverse: readonly HeldQuery<TTerms, TPayload>[] = [],
 ): Promise<QueryStep<TTerms, TPayload>> {
 	const { query, plan } = record
 	const refused = await ruleFailure(ports, record, inLinkId)
@@ -97,7 +129,9 @@ export async function considerQuery<TTerms, TPayload>(
 	}
 	const found = await ports.findAddress(query, inLinkId)
 	const inboundNonce = inLinkId === undefined ? undefined : makeNonce(query.sessionCode, inLinkId, ports.hasher)
-	const answer = withinDepth(matchPlans(ports.hooks, ports.hasher, found, plan, inboundNonce, query), query)
+	const matched = matchPlans(ports.hooks, ports.hasher, found, plan, inboundNonce, query)
+	const joined = reverse.flatMap(held => joinedRoute(ports, plan, held.record.plan, found.self, inboundNonce, query))
+	const answer = withinDepth([...matched, ...joined], query)
 	if (answer.length === 0 && hintedAtUs(ports, query)) {
 		return { taken: false, reason: 'hinted-unanswerable' }
 	}
@@ -142,6 +176,111 @@ export async function considerAnswer<TTerms, TPayload>(
 	}
 	return { taken: true, answer }
 }
+
+/**
+ * The payee, handed a search's query by its searcher, starts the search from its own end: a reverse
+ * query on each of its tallies it would take the value in on, with itself as the route's last member.
+ */
+export async function startReverse<TTerms, TPayload>(ports: SearchPorts<TTerms, TPayload>, query: UniQuery<TTerms>): Promise<QueryStep<TTerms, TPayload>> {
+	const sessionCodes = ports.sessionCodes ?? defaultSessionCodeValidators
+	if (!sessionCodes.isValid(query.sessionCode, ports.now())) return { taken: false, reason: 'Invalid or expired session code' }
+	if (!(ports.hooks.acceptsQuery?.(query) ?? true)) return { taken: false, reason: 'declined' }
+	const found = await ports.findAddress(query, undefined, 'reverse')
+	return { taken: true, self: found.self, onward: upstreamQueries(ports, found, { query, plan: { path: [], members: [] } }), answer: [] }
+}
+
+/**
+ * A reverse query has arrived on `outLinkId`, a tally the party would give value on toward the payee.
+ * Check it, and either decline or join the search from the payee's end: where the party also holds
+ * the searcher's query (`forward`), answer it with the whole route; otherwise add itself over each of
+ * its tallies it could take the value in on, with its exact amount there (the return-path hooks, as
+ * on the way back), and spread the reverse query onward while the depth allows. It passes the same
+ * session-code, consensus-method and acceptance checks as a forward query.
+ */
+export async function considerReverse<TTerms, TPayload>(
+	ports: SearchPorts<TTerms, TPayload>,
+	record: RouteQuery<TTerms, TPayload>,
+	outLinkId: string,
+	forward: readonly HeldQuery<TTerms, TPayload>[] = [],
+): Promise<ReverseStep<TTerms, TPayload>> {
+	const { query, plan } = record
+	const refused = reverseFailure(ports, record, outLinkId)
+	if (refused) {
+		return { taken: false, reason: refused }
+	}
+	if (!(ports.hooks.acceptsQuery?.(query) ?? true)) {
+		return { taken: false, reason: 'declined' }
+	}
+	const found = await ports.findAddress(query, outLinkId, 'reverse')
+	const joins = forward
+		.map(held => ({
+			...(held.linkId === undefined ? {} : { linkId: held.linkId }),
+			plans: withinDepth(joinedRoute(ports, held.record.plan, plan, found.self, nonceOf(ports, query, held.linkId), query), query),
+		}))
+		.filter(join => join.plans.length > 0)
+	const onward = joins.length > 0 || plan.path.length >= query.maxDepth ? [] : upstreamQueries(ports, found, record)
+	return { taken: true, self: found.self, onward, joins }
+}
+
+/**
+ * The searcher's route so far (ending with the tally it arrived on) and a reverse route from the party
+ * to the payee, joined and returned through the party: the hooks set its incoming amount from what it
+ * gives on the reverse route's first tally, and it is added. None where the two share a tally.
+ */
+function joinedRoute<TTerms, TPayload>(
+	ports: SearchPorts<TTerms, TPayload>,
+	searcherSide: Plan<TTerms, TPayload>,
+	payeeSide: Plan<TTerms, TPayload>,
+	self: Match,
+	inboundNonce: string | undefined,
+	query: UniQuery<TTerms>,
+): Plan<TTerms, TPayload>[] {
+	const nonces = new Set(searcherSide.path.map(link => link.nonce))
+	if (payeeSide.path.some(link => nonces.has(link.nonce))) return []
+	const whole: Plan<TTerms, TPayload> = { ...payeeSide, path: [...searcherSide.path, ...payeeSide.path] }
+	if (!ports.hooks.planSatisfies(query, whole)) return []
+	const returned = returnPlan(ports.hooks, whole, self, inboundNonce)
+	return returned ? [returned] : []
+}
+
+/** One reverse query per tally the party could take the value in on: the route extended back over it, through the party. */
+function upstreamQueries<TTerms, TPayload>(
+	ports: SearchPorts<TTerms, TPayload>,
+	found: FindResult<TTerms, TPayload>,
+	record: RouteQuery<TTerms, TPayload>,
+): OnwardQuery<TTerms, TPayload>[] {
+	const { query, plan } = record
+	const onward: OnwardQuery<TTerms, TPayload>[] = []
+	for (const link of found.candidates ?? []) {
+		const nonce = makeNonce(query.sessionCode, link.id, ports.hasher)
+		if (plan.path.some(existing => existing.nonce === nonce)) continue // a cycle
+		const intents = negotiateLinkIntents(ports.hooks, link.intents, plan.path[0], query)
+		if (Object.keys(intents).length === 0) continue
+		const extended = returnPlan(ports.hooks, { ...plan, path: [{ nonce, intents }, ...plan.path] }, found.self, nonce)
+		if (extended) onward.push({ linkId: link.id, record: { query, plan: extended } })
+	}
+	return onward
+}
+
+/** Why a reverse query is refused: a dead session code, a method this party cannot honour, or a route not starting on the tally it came by. */
+function reverseFailure<TTerms, TPayload>(ports: SearchPorts<TTerms, TPayload>, record: RouteQuery<TTerms, TPayload>, outLinkId: string): string | undefined {
+	const { query, plan } = record
+	const sessionCodes = ports.sessionCodes ?? defaultSessionCodeValidators
+	const minSessionMs = ports.minSessionMs ?? defaultParticipantOptions.minSessionMs
+	const now = ports.now()
+	if (!sessionCodes.isValid(query.sessionCode, now) || sessionCodes.expiresAt(query.sessionCode) < now + minSessionMs) {
+		return 'Invalid or expired session code'
+	}
+	const method = consensusMethodError(query.method)
+	if (method) return method
+	if (plan.path[0]?.nonce !== makeNonce(query.sessionCode, outLinkId, ports.hasher)) {
+		return 'Inbound link does not match the plan' // discloses no link id
+	}
+	return undefined
+}
+
+const nonceOf = <TTerms, TPayload>(ports: SearchPorts<TTerms, TPayload>, query: UniQuery<TTerms>, linkId: string | undefined) =>
+	linkId === undefined ? undefined : makeNonce(query.sessionCode, linkId, ports.hasher)
 
 /** The failed query rules' messages, joined, or `undefined` when the query passes. */
 async function ruleFailure<TTerms, TPayload>(
