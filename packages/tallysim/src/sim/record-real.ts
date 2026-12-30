@@ -296,8 +296,12 @@ class RealRecordParty implements RecordParty {
 		}
 	}
 
+	/** A search from the payer's end only records queries and answers; a reverse query here is a host bug. */
 	private simRecorded(recorded: readonly CoreRecorded[]): Recorded[] {
-		return recorded.map((record) => ({ tally: this.indexOf(record.tally), kind: record.kind, code: record.sessionCode }))
+		return recorded.map((record) => {
+			if (record.kind === 'reverse') throw new Error(`entity ${this.name}: a reverse query in a search started from the payer's end`)
+			return { tally: this.indexOf(record.tally), kind: record.kind, code: record.sessionCode }
+		})
 	}
 
 	private indexOf(tally: LiftTally): number {
