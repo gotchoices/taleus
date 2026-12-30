@@ -49,9 +49,50 @@ Open:
   SES in a worker, `host.sql` and crypto host functions; not yet wired into cadre-task's runner).
   A three-party search and lift ran with every step in it (2026-12-29, spike in
   `tmp/cadre-task-sandbox-lift/`, findings for Sereus in `tmp/cadre-task-sandbox-lift-findings.md`):
-  a lift step ≈ 115–140 ms against ≈ 57 ms in Node. Open with Sereus: a view's inputs must all be
-  exposed; `insert or replace` passes an insert-only exposure; strand writes through `host.sql`
-  skip waking, retry and batching; task row volume; recording which machine holds a per-lift key.
+  a lift step ≈ 115–140 ms against ≈ 57 ms in Node. What we still need from it is listed below.
+
+**When the next Sereus arrives, check** (each raised with Sereus, answer pending):
+- [ ] The sandbox wired into cadre-task's runner: the manifest, code rows, data triggers that derive a
+  lift step's task from an arrival on a tally, and pinned tasks.
+- [ ] **Task row volume:** each arrival (a route query, an answer, a lift fact) is a task, and each task
+  writes `TaskAttempt` and `TaskDone` to the control network, which every machine stores. Route search
+  spreads one per arrival per party; the doc says tasks suit "a few an hour". Its open question,
+  whether a short task needs a `TaskAttempt` row, is the fix that matters.
+- [ ] **Which machine holds a per-lift key:** signing steps must be pinned to the machine whose key
+  store holds the handle. Proposed: a portfolio table naming the machine for each per-lift key,
+  written by the machine that made it; all of a party's tasks for one search share an affinity.
+- [ ] **Strand writes from `host.sql`:** they skip what taleus-sereus does on a write (wake a
+  hibernating strand, retry a write short of a super-majority, its write log, several rows as one
+  `exec(…, { transaction: true })`). Also: our `store/strand.ts` says Sereus calls a hand-rolled
+  `begin … commit` not equivalent on a strand, while the sandbox README advises exactly that around a
+  call; which holds?
+- [ ] **Exposure of views:** reading `LiftLading` needed its six inputs exposed too; a view the
+  exposure names could carry its own reads, as a table's checks do.
+- [ ] **`insert or replace` under an insert-only exposure** replaced rows (4 of 8 writes in the spike):
+  an update and delete the exposure did not grant (sandbox authorizer or quereus#41).
+- [ ] The identity signer's domain separation (signing exactly what the tally schema checks, for now).
+- [ ] Until the runner is wired: run the lift handlers in-process (an app's own runner; a package on a
+  cadron), though that breaks "cadrons know Taleus only through the sandbox" for a while? (developer)
+
+**Taleus design questions open** (developer):
+- [ ] **Fees** (no algorithm decided). Proposed 2026-12-30, in the return pass, from each party's own
+  trading variables, nothing disclosed beyond the amounts: on its incoming tally a party takes in free
+  up to its target and charges `Reward` on the rest; on its outgoing tally it gives free while its
+  balance stays at or above its target and charges `Clutch` on the rest; so an IOU paid back toward
+  zero is never charged. More goes in at the payer, stripped off where fees are charged; the payer
+  compares routes by its cost on its first tally; each party checks its own amounts again before it
+  promises. To confirm: clutch charged only past the target (MyCHIPs and `LiftLading` charge it on the
+  whole amount).
+- [ ] **Search from both ends:** search is one-way today (payer toward the target). A payee-side search
+  would carry exact amounts (conversion runs backward from the payee) and meet the payer's at a party
+  holding both; it needs a reverse query, its own capacity direction, and joining at the meeting party.
+  TallyNet backlog `feat-tallynet-bidirectional-search`.
+- [ ] TallyNet `design.md` (the developer's) lists the outward-pass capacity check as open; the code
+  now does "coarse on the way out, exact on the way back". Mark it decided?
+- [ ] **The simulator (item 3):** tallysim's discovery runs on `InMemoryNetwork` and its settlement on
+  long-lived `SettlementNode`s (`sim/settlement-host.ts`) plus the legacy voter engine. Proposed: move
+  its fast entity to the record medium (the shape of `lifts/tallies.test.ts`), then the real entity
+  becomes `taleus-core`'s new lift code over real-schema tallies and the legacy code can go.
 
 Plan (in order; lift code runs in-process until Sereus's sandbox exists):
 - [x] Design drafted and revised to the decisions above (2026-12-25).
