@@ -26,6 +26,7 @@ import {
 // `resolveEntity('real')` resolves, and emitting `register-real.ts` → `real-entity.ts` → `real-strand.ts` into the
 // CLI build. The barrel must NOT re-export these, or taleus-core would leak into the browser bundle.
 import { registerRealEntity } from '../sim/register-real.js'
+import { applyOverrides, parseMedium, type BaseOverrides } from './overrides.js'
 
 registerRealEntity()
 
@@ -33,14 +34,17 @@ export interface CliArgs {
 	specPath: string
 	jsonlPath?: string
 	csvPath?: string
+	/** Overrides the spec's base medium and entity (`--medium`, `--entity`). */
+	overrides: BaseOverrides
 }
 
-const USAGE = 'usage: consensus <spec.json> [--jsonl <out.jsonl>] [--csv <out.csv>]'
+const USAGE = 'usage: consensus <spec.json> [--jsonl <out.jsonl>] [--csv <out.csv>] [--medium <message|record>] [--entity <fast|real>]'
 
 export function parseArgs(argv: string[]): CliArgs {
 	let specPath: string | undefined
 	let jsonlPath: string | undefined
 	let csvPath: string | undefined
+	const overrides: BaseOverrides = {}
 	const takeValue = (flag: string, value: string | undefined): string => {
 		if (value === undefined) {
 			throw new Error(`${flag} needs a value`)
@@ -53,6 +57,10 @@ export function parseArgs(argv: string[]): CliArgs {
 			jsonlPath = takeValue(arg, argv[++i])
 		} else if (arg === '--csv') {
 			csvPath = takeValue(arg, argv[++i])
+		} else if (arg === '--medium') {
+			overrides.medium = parseMedium(takeValue(arg, argv[++i]))
+		} else if (arg === '--entity') {
+			overrides.entity = takeValue(arg, argv[++i])
 		} else if (arg.startsWith('--')) {
 			throw new Error(`unknown flag "${arg}"`)
 		} else if (specPath === undefined) {
@@ -64,7 +72,7 @@ export function parseArgs(argv: string[]): CliArgs {
 	if (specPath === undefined) {
 		throw new Error('missing <spec.json>')
 	}
-	return { specPath, jsonlPath, csvPath }
+	return { specPath, jsonlPath, csvPath, overrides }
 }
 
 /** Injectable sinks so the run-to-outputs path is unit-testable without the filesystem (like simulate.ts). */
@@ -130,7 +138,7 @@ async function main(): Promise<void> {
 		process.stderr.write(`consensus: ${(error as Error).message}\n${USAGE}\n`)
 		process.exit(1)
 	}
-	const spec = JSON.parse(readFileSync(args.specPath, 'utf8')) as SimSweepSpec
+	const spec = applyOverrides(JSON.parse(readFileSync(args.specPath, 'utf8')) as SimSweepSpec, args.overrides)
 	const { sinks, close } = fileSinks(args)
 	try {
 		await runToOutputs(spec, sinks)

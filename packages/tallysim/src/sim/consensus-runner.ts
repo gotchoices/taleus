@@ -59,6 +59,7 @@ import {
 	settlementTtlMs,
 	trustedVotersForNetwork,
 	validateConsensusSpec,
+	validateMedium,
 	type ConsensusSpec,
 	type RouteShape,
 	type SimScenario,
@@ -86,6 +87,7 @@ import { resolveEntity, type TallyStore } from './entity.js'
 import { entityName, linkIdForTally } from './naming.js'
 import { buildCircularOutcome } from './route.js'
 import { voterAwareScorePlan } from './plan-select.js'
+import { assertNoStepErrors, buildRecordHost, logInto } from './record-host.js'
 import { buildSettlementSim, ruleSetChoiceOf, type SettlementBooking } from './settlement-host.js'
 import type { LiftTerms } from './terms.js'
 import { makeNomineesFor } from './well-known.js'
@@ -150,6 +152,7 @@ export async function runConsensusSweepToArray(spec: SimSweepSpec): Promise<Cons
 async function runOne(scenario: SimScenario, coords: Record<string, number>, runSeed: number, log?: Logger): Promise<ConsensusRunRecord> {
 	// Before the gate: the gate maps a legacy-only knob on a settlement spec to a capability the validator names better.
 	validateConsensusSpec(scenario.consensus)
+	validateMedium(scenario)
 	// Capability gate: refuse (throw) before any network is built when the chosen entity cannot answer a question
 	// this scenario needs (e.g. a consensus/bad-actor run on a discovery-only entity). Inert with the fast entity.
 	assertScenarioRunnable(resolveEntity(scenario.entity), scenario)
@@ -208,6 +211,9 @@ async function runConsensusQueries(
 	runSeed: number,
 	log?: Logger,
 ): Promise<QueryRunResult> {
+	if (scenario.medium === 'record' && scenario.consensus !== undefined) {
+		return runRecordQueries(network, scenario, scenario.consensus, queries, runSeed, log)
+	}
 	if (scenario.consensus?.path === 'settlement') {
 		return runSettlementQueries(network, scenario, scenario.consensus, queries, runSeed, log)
 	}
@@ -289,6 +295,54 @@ async function runSettlementQueries(
 	return { liftMetrics, planRefusalCount: 0, settlement }
 }
 
+/**
+ * The record medium's query loop: every query searches and lifts as records on tallies ({@link buildRecordHost}, one
+ * host and one population per run, so balances carry from lift to lift), under the scenario's one rule set. Metrics
+ * read as the settlement path's: the booking reaches {@link analyzeLift} only on `commit`, every settled lift's tally
+ * verdicts sum into the settlement block, and a route the values are illegal for is counted there. A step that threw
+ * fails the run.
+ */
+async function runRecordQueries(
+	network: Network,
+	scenario: SimScenario,
+	consensus: ConsensusSpec,
+	queries: readonly QuerySpec[],
+	runSeed: number,
+	log?: Logger,
+): Promise<QueryRunResult> {
+	const settlement = zeroSettlementRunMetrics()
+	const events: TraceEvent[] = []
+	const lines: string[] = []
+	const host = await buildRecordHost(network, resolveEntity(scenario.entity), {
+		identitySeed: (consensus.identitySeed ?? DEFAULT_CONSENSUS_IDENTITY_SEED) + runSeed,
+		log: logInto(lines, (message, ...args) => {
+			settlement.logLineCount++
+			log?.(message, ...args)
+		}),
+		trace: (event) => {
+			events.push(event)
+		},
+		...(scenario.conditions ? { conditions: scenario.conditions } : {}),
+		conditionsSeed: (scenario.conditionsSeed ?? 0) + runSeed,
+		...(consensus.recoveryGiveupMs !== undefined ? { recoveryGiveupMs: consensus.recoveryGiveupMs } : {}),
+	})
+	const choice = ruleSetChoiceOf(requireRuleSet(consensus))
+	const liftOptions = { ttlMs: settlementTtlMs(consensus) }
+	const liftMetrics: ConsensusLiftMetrics[] = []
+	for (const query of queries) {
+		events.length = 0
+		const result = await host.runLift(query, choice, liftOptions)
+		if (result.kind === 'values-illegal-for-route') {
+			settlement.valuesIllegalForRouteCount++
+		} else if (result.kind === 'settled') {
+			addTallyVerdicts(settlement, result.booking)
+			liftMetrics.push(analyzeLift(events, result.lift, result.lift.outcome === 'commit' ? result.booking : undefined))
+		}
+	}
+	assertNoStepErrors(host, lines)
+	return { liftMetrics, planRefusalCount: 0, settlement }
+}
+
 /** The settlement spec's rule set; {@link validateConsensusSpec} has already refused a settlement spec without one. */
 function requireRuleSet(consensus: ConsensusSpec): NonNullable<ConsensusSpec['ruleSet']> {
 	if (consensus.ruleSet === undefined) {
@@ -365,7 +419,7 @@ export interface PersistentLiftContext {
  * trading driver's trace tap. Omitted ⇒ the sink is byte-identical to the pre-extraction closure.
  */
 export function buildPersistentLiftContext(scenario: SimScenario, network: Network, runSeed: number, extraSink?: TraceSink): PersistentLiftContext {
-	assertLegacyConsensusPath(scenario.consensus, 'persistent lift context')
+	assertLegacyConsensusPath(scenario, 'persistent lift context')
 	const conditions = scenario.conditions ?? {}
 	const conditionsSeed = (scenario.conditionsSeed ?? 0) + runSeed
 	const compiled = compileConsensusConditions(network, scenario.consensus ?? {}, (scenario.consensusSeed ?? 0) + runSeed)
@@ -538,7 +592,7 @@ async function resolveOutcome(
  * identities + refusers for a given `(scenario, runSeed)`.
  */
 export function consensusConfigFor(scenario: SimScenario, network: Network, runSeed: number): ConsensusConfig {
-	assertLegacyConsensusPath(scenario.consensus, 'consensus config')
+	assertLegacyConsensusPath(scenario, 'consensus config')
 	const refuserSeed = (scenario.consensusSeed ?? 0) + runSeed
 	const compiled = compileConsensusConditions(network, scenario.consensus ?? {}, refuserSeed)
 	return consensusWiring(scenario, network, compiled, runSeed).config

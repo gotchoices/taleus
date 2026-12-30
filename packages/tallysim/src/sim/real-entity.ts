@@ -61,6 +61,7 @@ import type { ConsensusConfig } from './harness.js'
 import { signerForSeed, simVerifier } from './identity.js'
 import { entityId, entityName, linkIdForTally } from './naming.js'
 import { RealStrand } from './real-strand.js'
+import { realRecordPopulation } from './record-real.js'
 import { finiteCap, makeCapacityHooks, type LiftTerms } from './terms.js'
 
 /** The single lift intent code this tier books on (single-denomination; matches `harness.ts` / `ledger.ts`). */
@@ -437,6 +438,7 @@ const CAPABILITIES = new Set<EntityCapability>([
 	'bad-actors',
 	'deadbeat',
 	'voter-nomination',
+	'record-medium',
 ])
 
 /**
@@ -464,4 +466,6 @@ export const realEntity: SimEntity = {
 			buildPayload: buildEdges,
 		}
 	},
+	// The record medium runs taleus-core's own lift code (record-real.ts), none of the legacy machinery above.
+	records: realRecordPopulation,
 }

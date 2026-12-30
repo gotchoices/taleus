@@ -19,7 +19,6 @@ import type { DependentMember, Plan } from 'tallynet'
 import type { Network } from '../model.js'
 import type { QueryOutcome } from './harness.js'
 import { entityName, linkIdForTally } from './naming.js'
-import type { LiftTerms } from './terms.js'
 
 const PART = MemberTypes.participant
 const VOTER = MemberTypes.voter
@@ -34,12 +33,19 @@ export interface LiftRoute {
 
 /**
  * Walk `plan.path`'s nonces back to a concrete {@link LiftRoute} over `network`, starting at entity `from`
- * (the discovery originator). Throws if a path nonce resolves to no tally for `sessionCode`, or if a tally
+ * (the discovery originator); `linkIdOf` names each tally's link (the sim's `T<i>` unless the entity names its
+ * tallies otherwise, as the real record entity does by CID). Throws if a path nonce resolves to no tally for `sessionCode`, or if a tally
  * is not incident to the current entity (a non-contiguous walk) — either signals a route-reconstruction
  * bug, since the sim built this network and ran this very discovery.
  */
-export function reconstructRoute(network: Network, sessionCode: string, from: number, plan: Plan<LiftTerms, unknown>): LiftRoute {
-	const nonceToTally = buildNonceToTally(network, sessionCode)
+export function reconstructRoute<TTerms, TPayload>(
+	network: Network,
+	sessionCode: string,
+	from: number,
+	plan: Plan<TTerms, TPayload>,
+	linkIdOf: (tally: number) => string = linkIdForTally,
+): LiftRoute {
+	const nonceToTally = buildNonceToTally(network, sessionCode, linkIdOf)
 	const tallyPath: number[] = []
 	const route: number[] = [from]
 	let current = from
@@ -63,10 +69,10 @@ export function reconstructRoute(network: Network, sessionCode: string, from: nu
 }
 
 /** The `nonce → tally index` map for one session, recomputed from every tally's `linkIdForTally`. */
-function buildNonceToTally(network: Network, sessionCode: string): Map<string, number> {
+function buildNonceToTally(network: Network, sessionCode: string, linkIdOf: (tally: number) => string): Map<string, number> {
 	const map = new Map<string, number>()
 	for (let i = 0; i < network.tallies.length; i++) {
-		map.set(makeNonce(sessionCode, linkIdForTally(i)), i)
+		map.set(makeNonce(sessionCode, linkIdOf(i)), i)
 	}
 	return map
 }

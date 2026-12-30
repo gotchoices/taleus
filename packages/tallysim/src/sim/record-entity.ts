@@ -1,0 +1,97 @@
+/**
+ * The entity interface on the **record medium** (docs/design.md § Record medium): what the record host drives
+ * for each party, and what it reads of the tallies. Every lift step is a record on a tally two partners share,
+ * never a message (docs/architecture.md § The tally strand is the protocol): a party takes a step when
+ * something arrives on a tally it holds, builds what it needs from records, acts, records its results and
+ * keeps nothing in memory. Each step a party takes returns what it recorded; the host carries each record to
+ * the partner on that tally, which takes it up as its own next step.
+ *
+ * Both entities implement it: the fast one over plain per-tally records (`record-fast.ts`), the real one over
+ * `taleus-core`'s lift code on real-schema tallies (`record-real.ts`). Terms are each entity's own, so the host
+ * sees plans and queries as opaque values it hands back to the party that made them.
+ */
+import type { Logger, Plan, TraceSink, UniQuery } from 'tallynet'
+import type { BalanceState } from '../capacity.js'
+import type { Network } from '../model.js'
+import type { TallyVerdict } from './settlement-host.js'
+
+/** A record a step made on one of the party's tallies: it arrives at the partner there. */
+export interface Recorded {
+	/** The tally index (`network.tallies`). */
+	readonly tally: number
+	/** A route query, a route answer, or a lift's core and facts. */
+	readonly kind: 'query' | 'answer' | 'lift'
+	/** The search's session code (query, answer) or the lift's transaction code (lift). */
+	readonly code: string
+}
+
+/** A search step's records, and at the searcher the complete routes that came back. */
+export interface SearchStep {
+	readonly recorded: readonly Recorded[]
+	readonly routes: readonly Plan<unknown, unknown>[]
+}
+
+/** What the searcher asks for: a payment of `amount` to the party whose member key is `target`. */
+export interface SearchSpec {
+	readonly target: string
+	readonly amount: number
+	readonly maxDepth: number
+	readonly sessionCode: string
+	/** The rule set's CID and the values the originator proposes for it. */
+	readonly ruleSet: string
+	readonly ruleSetValues: UniQuery<unknown>['ruleSetValues']
+	/** The transaction code's lifetime the search proposes. */
+	readonly ttlMs: number
+}
+
+/** A settlement step's records, and when the party needs to wake for a deadline. */
+export interface LiftStep {
+	readonly recorded: readonly Recorded[]
+	readonly wakeAt?: number
+}
+
+/** One party on the record medium. */
+export interface RecordParty {
+	readonly entity: number
+	/** The party's key in a lift, and the target a payer searches for. */
+	readonly memberKey: string
+	/** Start a search: record a query on each tally worth one. */
+	startSearch(spec: SearchSpec): Promise<SearchStep & { readonly query: UniQuery<unknown> }>
+	/** The partner's query on `tally` has arrived. */
+	takeQuery(tally: number, sessionCode: string): Promise<SearchStep>
+	/** The partner's answers to this party's query on `tally` have arrived. */
+	takeAnswers(tally: number, sessionCode: string): Promise<SearchStep>
+	/** Start a lift along a route this party's search found. */
+	startLift(plan: Plan<unknown, unknown>, query: UniQuery<unknown>, ttlMs: number): Promise<LiftStep & { readonly transactionCode: string }>
+	/** What the partner recorded of a lift on `tally` has arrived. */
+	takeLift(tally: number, transactionCode: string): Promise<LiftStep>
+	/** A deadline has come: wake every lift the party holds. */
+	resume(): Promise<LiftStep>
+	/** The party's decided outcome of a lift: its outcome name, `null` while undecided, `undefined` if unheard of. */
+	outcome(transactionCode: string): Promise<string | null | undefined>
+}
+
+/** One run's parties and their tallies on the record medium. */
+export interface RecordPopulation {
+	party(entity: number): RecordParty
+	/** The link id a lift's nonces for `tally` are made from (`makeNonce(sessionCode, linkId)`). */
+	linkIdOf(tally: number): string
+	/** What `tally`'s shared record holds of a lift. */
+	verdictOf(tally: number, transactionCode: string): Promise<TallyVerdict>
+	/** `tally`'s settled balance and credit limits, as the shared record holds them. */
+	balanceOf(tally: number): Promise<BalanceState>
+}
+
+/** Everything a record population is built from, "as if handed out at birth". */
+export interface RecordSetup {
+	readonly network: Network
+	/** Seeds every party's settlement key and transaction-code stream. */
+	readonly identitySeed: number
+	/** The current time on the run's clock. */
+	readonly now: () => number
+	/** Receives every node's and step's log line. */
+	readonly log: Logger
+	readonly trace?: TraceSink
+	/** How long past a lift's expiry a node keeps waking before it gives up. */
+	readonly recoveryGiveupMs?: number
+}

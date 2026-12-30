@@ -225,11 +225,11 @@ function joiningNonce(liftRef: LiftRef, a: string, b: string): string | undefine
  * `FactDelivery` is a plain DAG-CBOR shape but its interfaces are not assignable to `DigestValue`'s index
  * signature, so the cast is unavoidable; `canonicalEncode` still throws on a non-encodable value.
  */
-function encodeDelivery(delivery: FactDelivery): Uint8Array {
+export function encodeDelivery(delivery: FactDelivery): Uint8Array {
 	return canonicalEncode(delivery as unknown as DigestValue)
 }
 
 /** TallyNet exports an encoder but no decoder; its own DAG-CBOR dependency decodes. */
-function decodeDelivery(bytes: Uint8Array): FactDelivery {
+export function decodeDelivery(bytes: Uint8Array): FactDelivery {
 	return decode<FactDelivery>(bytes)
 }

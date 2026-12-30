@@ -206,7 +206,7 @@ export function runTradingRun(scenario: SimScenario, runSeed: number, trace?: Tr
 	}
 	// Eager, before the lazy generator: refuse a settlement scenario at the call, not at the first period.
 	validateConsensusSpec(scenario.consensus)
-	assertLegacyConsensusPath(scenario.consensus, 'trading run')
+	assertLegacyConsensusPath(scenario, 'trading run')
 	assertScenarioRunnable(resolveEntity(scenario.entity), scenario, [{ capability: 'consensus-commit', knob: 'trading' }])
 	return generatePeriods(scenario, trading, runSeed, trace)
 }

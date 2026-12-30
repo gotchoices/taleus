@@ -171,14 +171,14 @@ export interface SettlementSimSettings {
 	readonly faults?: SimFaultWiring
 }
 
-interface SimRuleSets {
+export interface SimRuleSets {
 	readonly registry: MapDriverRegistry<LiftTerms, unknown>
 	readonly resolver: RuleSetResolver
 	readonly acceptance: AcceptancePolicy
 }
 
 /** The three catalog rule sets that ship a settlement driver, by the name a scenario gives. */
-const RULE_SETS: Readonly<Record<RuleSetName, RuleSet>> = {
+export const RULE_SETS: Readonly<Record<RuleSetName, RuleSet>> = {
 	'payee-decides': payeeDecidesRuleSet,
 	'escalation-ladder': escalationLadderRuleSet,
 	'repairable-release': repairableReleaseRuleSet,
@@ -417,7 +417,7 @@ function wireMember(entity: number, { settings, ruleSets, clock, transport }: Me
 }
 
 /** The three driver-backed rule sets: registry, catalog resolver, and an acceptance policy for exactly these (guide § 4). */
-function simRuleSets(): SimRuleSets {
+export function simRuleSets(): SimRuleSets {
 	const registry = new MapDriverRegistry<LiftTerms, unknown>()
 	registry.register(cidOf(payeeDecidesRuleSet), payeeDecidesDriver<LiftTerms, unknown>())
 	registry.register(cidOf(escalationLadderRuleSet), escalationLadderDriver<LiftTerms, unknown>())
@@ -435,16 +435,21 @@ function acceptingHooks(
 ): (nodeName: string) => DiscoveryHooks<LiftTerms, unknown> {
 	return (nodeName) => ({
 		...(typeof hooks === 'function' ? hooks(nodeName) : hooks),
-		acceptsQuery: (query) => {
-			const verdict = acceptance.accepts(query.ruleSet, { cid: query.ruleSet, values: query.ruleSetValues })
-			if (!verdict.accepted) log(`entity ${nodeName}: declined search ${query.sessionCode}: ${verdict.reason ?? 'no reason given'}`)
-			return verdict.accepted
-		},
+		acceptsQuery: acceptsRuleSetOf(acceptance, log, nodeName),
 	})
 }
 
+/** The discovery-time gate for node `nodeName`: accept a search only under a rule set `acceptance` accepts; a decline is logged. */
+export function acceptsRuleSetOf(acceptance: AcceptancePolicy, log: Logger, nodeName: string): <TTerms>(query: UniQuery<TTerms>) => boolean {
+	return (query) => {
+		const verdict = acceptance.accepts(query.ruleSet, { cid: query.ruleSet, values: query.ruleSetValues })
+		if (!verdict.accepted) log(`entity ${nodeName}: declined search ${query.sessionCode}: ${verdict.reason ?? 'no reason given'}`)
+		return verdict.accepted
+	}
+}
+
 /** The values the originator proposes for `choice` at time `now`. */
-function valuesFor(choice: RuleSetChoice, now: number): Record<string, ParamValue> {
+export function valuesFor(choice: RuleSetChoice, now: number): Record<string, ParamValue> {
 	switch (choice.name) {
 		case 'payee-decides':
 			return {}
@@ -459,13 +464,13 @@ function valuesFor(choice: RuleSetChoice, now: number): Record<string, ParamValu
  * The plans whose route makes `values` legal. The node re-runs the route-dependent constraints at `start` and
  * throws on a violation, so a plan is checked here first, with the route the node will derive from it.
  */
-function legalPlans(plans: Plan<LiftTerms, unknown>[], ruleSet: RuleSet, values: Record<string, ParamValue>): Plan<LiftTerms, unknown>[] {
+export function legalPlans<TTerms, TPayload>(plans: readonly Plan<TTerms, TPayload>[], ruleSet: RuleSet, values: Record<string, ParamValue>): Plan<TTerms, TPayload>[] {
 	const cid = cidOf(ruleSet)
 	return plans.filter((plan) => validateValues(ruleSet, { cid, values }, constraintRouteOf(plan)).length === 0)
 }
 
 /** The node's own route reading (`constraintRouteFrom`): one link per hop, participants by member type. */
-function constraintRouteOf(plan: Plan<LiftTerms, unknown>): ConstraintRoute {
+function constraintRouteOf<TTerms, TPayload>(plan: Plan<TTerms, TPayload>): ConstraintRoute {
 	const participants = plan.members.filter((member) => member.types.includes(MemberTypes.participant)).length
 	return { routeLength: plan.path.length, roleSizes: { participant: participants } }
 }
@@ -494,7 +499,7 @@ function keyedPlan(plan: Plan<LiftTerms, unknown>, keyOf: (name: string) => stri
  * The entity's `FactSigner`: routine facts under its own key only. A `key: high` fact is never machine-signed —
  * no person exists in the sim, so the ladder's human rungs never fire here.
  */
-function simFactSigner(key: string, secret: Uint8Array, log: Logger): FactSigner {
+export function simFactSigner(key: string, secret: Uint8Array, log: Logger): FactSigner {
 	return {
 		sign: (liftRef, fact, keyClass) => Promise.resolve(signRoutine(key, secret, liftRef, fact, keyClass, log)),
 	}
@@ -512,11 +517,11 @@ function signRoutine(key: string, secret: Uint8Array, liftRef: LiftRef, fact: Si
 }
 
 /** A 32-bit `SeededRandom` seed from the first four bytes of a derived secret. */
-function seedOf(bytes: Uint8Array): number {
+export function seedOf(bytes: Uint8Array): number {
 	return new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0)
 }
 
-function legacyOutcome(outcome: string | null): LiftResult['outcome'] {
+export function legacyOutcome(outcome: string | null): LiftResult['outcome'] {
 	if (outcome === null) return 'pending'
 	if (outcome === 'commit' || outcome === 'void') return outcome
 	throw new Error(`settlement host: unexpected lift outcome ${outcome}`)
@@ -543,7 +548,7 @@ function verdictOf(ends: readonly TallyEnd[]): TallyVerdict {
 }
 
 /** The report for `verdicts`; `committedEnd[i]` says an end of tally `i` released it with `success: true`. */
-function bookingOf(verdicts: readonly TallyVerdict[], committedEnd: readonly boolean[]): SettlementBooking {
+export function bookingOf(verdicts: readonly TallyVerdict[], committedEnd: readonly boolean[]): SettlementBooking {
 	const count = (verdict: TallyVerdict): number => verdicts.filter((each) => each === verdict).length
 	const pending = (verdict: TallyVerdict): boolean => verdict === 'held' || verdict === 'split' || verdict === 'unpromised'
 	const pendingCount = verdicts.filter(pending).length

@@ -16,6 +16,7 @@ import type { InMemoryNetworkConfig } from 'tallynet/testing'
 import type { BalanceState } from '../capacity.js'
 import type { Network } from '../model.js'
 import type { ConsensusConfig } from './harness.js'
+import type { RecordPopulation, RecordSetup } from './record-entity.js'
 import type { LiftTerms } from './terms.js'
 import { fastEntity } from './fast-entity.js'
 
@@ -35,6 +36,7 @@ export type EntityCapability =
 	| 'deadbeat' // promise-then-offline-until-after-deadline (real entity only; `real-entity.ts`)
 	| 'trading' // hostile/degraded long-run trading behaviours; the cooperative trading driver (sim/trading-run.ts) deliberately gates on 'consensus-commit' instead (see world/capability.ts)
 	| 'voter-nomination' // nominated / well-known voter sets or a non-default consensus threshold, beyond the originator's self-vote
+	| 'record-medium' // route search and settlement as records on tallies, one step at a time (`medium: 'record'`; sim/record-host.ts)
 
 /**
  * Everything handed to the entity "as if at birth" (manager world setup). Omitting `consensus` is a
@@ -184,6 +186,11 @@ export interface SimEntity {
 	readonly capabilities: ReadonlySet<EntityCapability>
 	/** Called once per run (persistent nodes); reads the whole-graph setup, returns node-local runtime ports. */
 	instantiate(setup: EntitySetup): EntityPopulation
+	/**
+	 * Build the population on the record medium (docs/design.md § Record medium): one party per entity over the
+	 * tallies' shared records. Present on an entity that declares `record-medium`.
+	 */
+	records?(setup: RecordSetup): Promise<RecordPopulation>
 }
 
 /** The default entity name when a run does not name one. */

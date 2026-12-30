@@ -64,6 +64,7 @@ const NODE_RUNTIME: Record<string, string> = {
 	'naming.ts': 'the pure node↔entity-name bijection and tally→link-id naming — plain string math, no state at all',
 	'identity.ts': "a node's deterministic ed25519 signer/verifier derived from (identitySeed, name) only — the key a node signs records with at runtime, never a graph read",
 	'settlement-hold.ts': "a settlement node's own resource port: records its own holds and releases from the context the node hands it, never a graph read",
+	'record-step.ts': "a party's one settlement step on a fresh SettlementNode over its own stored state: what it would send and when it next wakes, never a graph read",
 }
 
 /**
@@ -99,6 +100,12 @@ const OBSERVER_SETUP: Record<string, string> = {
 	'trading-metrics.ts': "observer: aggregates a trading period's classified payment attempts + the store's balances into period metrics",
 	'settlement-transport.ts': "the settlement path's in-process fact wire (the world, like InMemoryNetwork): delivers between entities under the run's link conditions, and builds each entity's nonce→tally lookup from the whole Network at setup",
 	'settlement-host.ts': "observer/driver for the settlement path: wires every entity's SettlementNode, chooses the plan, reconstructs the route (reconstructRoute) and books each tally from the holds",
+	'record-entity.ts': 'the record-medium entity interface types; RecordSetup references the whole-graph Network, so observer/setup (like entity.ts)',
+	'record-medium.ts': "the record medium (the world): carries a record across a tally to its partner on the run's clock under the link conditions, reading tally endpoints off the Network",
+	'record-fast.ts': "the fast entity's record population: reads the whole Network at setup to build one shared record per tally and each party's own tally list; each party's steps then read only its own tallies",
+	'record-real.ts': "the real entity's record population: forms every tally between its parties' engines from the whole Network at setup, and imports taleus-core, which the node-runtime import allow-list forbids — so observer/setup",
+	'record-cross-check.ts': 'the fast↔real cross-check on the record medium (manager): drives whole runs of two entities over one network and diffs each payment — takes SimEntity instances, never imports the real entity',
+	'record-host.ts': 'observer/driver for the record medium: starts searches and lifts, carries every record to its partner, reconstructs the route (reconstructRoute) and reads each tally\'s verdict',
 	'index.ts': 'the barrel re-exporting the whole tier',
 }
 

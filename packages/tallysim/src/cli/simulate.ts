@@ -38,6 +38,7 @@ import {
 	type LineSink,
 	type SimSweepSpec,
 } from '../index.js'
+import { applyOverrides, parseMedium, type BaseOverrides } from './overrides.js'
 import { packageVersions, recordTrace } from './trace.js'
 
 export interface CliArgs {
@@ -52,11 +53,13 @@ export interface CliArgs {
 	traceSeed: number
 	/** The 0-based query indices to trace; empty ⇒ trace every query. */
 	traceQueries: number[]
+	/** Overrides the spec's base medium (`--medium`). */
+	overrides: BaseOverrides
 }
 
 const USAGE =
 	'usage: simulate <spec.json> [--jsonl <out.jsonl>] [--csv <out.csv>] [--concurrent]' +
-	' [--trace <trace.ndjson> [--query <i> ...] [--seed <n>]]'
+	' [--trace <trace.ndjson> [--query <i> ...] [--seed <n>]] [--medium <message|record>]'
 
 /** Parse `argv` (without the leading `node script` entries). Throws with a usage message on bad input. */
 export function parseArgs(argv: string[]): CliArgs {
@@ -67,6 +70,7 @@ export function parseArgs(argv: string[]): CliArgs {
 	let tracePath: string | undefined
 	let traceSeed = 0
 	const traceQueries: number[] = []
+	const overrides: BaseOverrides = {}
 	const takeValue = (flag: string, value: string | undefined): string => {
 		if (value === undefined) {
 			throw new Error(`${flag} needs a value`)
@@ -88,6 +92,8 @@ export function parseArgs(argv: string[]): CliArgs {
 			csvPath = takeValue(arg, argv[++i])
 		} else if (arg === '--concurrent') {
 			concurrent = true
+		} else if (arg === '--medium') {
+			overrides.medium = parseMedium(takeValue(arg, argv[++i]))
 		} else if (arg === '--trace') {
 			tracePath = takeValue(arg, argv[++i])
 		} else if (arg === '--seed') {
@@ -109,7 +115,7 @@ export function parseArgs(argv: string[]): CliArgs {
 	if (specPath === undefined) {
 		throw new Error('missing <spec.json>')
 	}
-	return { specPath, jsonlPath, csvPath, concurrent, tracePath, traceSeed, traceQueries }
+	return { specPath, jsonlPath, csvPath, concurrent, tracePath, traceSeed, traceQueries, overrides }
 }
 
 /**
@@ -195,7 +201,7 @@ async function main(): Promise<void> {
 		process.stderr.write(`simulate: ${(error as Error).message}\n${USAGE}\n`)
 		process.exit(1)
 	}
-	const spec = JSON.parse(readFileSync(args.specPath, 'utf8')) as SimSweepSpec
+	const spec = applyOverrides(JSON.parse(readFileSync(args.specPath, 'utf8')) as SimSweepSpec, args.overrides)
 	const { sinks, close } = fileSinks(args)
 	try {
 		await runToOutputs(spec, sinks, {
