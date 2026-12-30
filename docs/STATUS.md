@@ -80,12 +80,16 @@ Open:
   the giver's clutch on the whole amount; set on the way back with the amounts (`lifts/fees.ts`).
   Tested: B's 1% clutch and 2% reward make A pay 5134 for 5000; with B owing A 3000 on A–B, 5073; a
   refusing clutch, no route.
-- [ ] **Search from both ends:** search is one-way today (payer toward the target). A payee-side search
-  would carry exact amounts (conversion runs backward from the payee) and meet the payer's at a party
-  holding both; it needs a reverse query, its own capacity direction, and joining at the meeting party.
-  TallyNet backlog `feat-tallynet-bidirectional-search`.
-- [ ] TallyNet `design.md` (the developer's) lists the outward-pass capacity check as open; the code
-  now does "coarse on the way out, exact on the way back". Mark it decided?
+- [ ] **Search from both ends** (developer 2026-12-30: enable wherever possible; designed in
+  `docs/architecture.md` § Route search and TallyNet `design.md`, not built). The payer messages the
+  payee once, outside the tallies, at reachability the payee's invoice or QR carries; the payee
+  records reverse queries that spread upstream with exact amounts; a party holding both ends answers
+  the payer's query. To build: the message and its handling (Sereus messaging, or the app's), a
+  direction on `LiftQuery`, TallyNet steps for a reverse query and the join, capacity in reverse.
+- [ ] **Hints from the inside out** (developer's question): a hinted party able to answer for the
+  target, reached by message at its static ID, could start a reverse search itself, toward the
+  payer, from what it already knows of the route to the payee: the same join as a payee-started
+  reverse search.
 - [ ] **The simulator (item 3):** tallysim's discovery runs on `InMemoryNetwork` and its settlement on
   long-lived `SettlementNode`s (`sim/settlement-host.ts`) plus the legacy voter engine. Proposed: move
   its fast entity to the record medium (the shape of `lifts/tallies.test.ts`), then the real entity
