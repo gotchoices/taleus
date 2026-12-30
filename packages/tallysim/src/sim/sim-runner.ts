@@ -53,7 +53,15 @@ import { buildGraphView } from '../graph-view.js'
 import { type StructuralMetrics } from '../metrics.js'
 import type { Network } from '../model.js'
 import { Oracle } from '../oracle.js'
-import { networkSourceLabels, type SimScenario, type SimSweepSpec, type WorkloadSpec } from '../scenario.js'
+import {
+	DEFAULT_CONSENSUS_IDENTITY_SEED,
+	DEFAULT_SETTLEMENT_TTL_MS,
+	networkSourceLabels,
+	validateMedium,
+	type SimScenario,
+	type SimSweepSpec,
+	type WorkloadSpec,
+} from '../scenario.js'
 import { connectedComponents, meanDegree } from '../structure.js'
 import { cartesian, coordsOf } from '../sweep-vary.js'
 import { materializeNetwork } from '../workload.js'
@@ -61,6 +69,7 @@ import { applyVary, validateSweepSpec } from './sweep-clone.js'
 import { assertScenarioRunnable } from '../world/capability.js'
 import { resolveEntity } from './entity.js'
 import { drawCircularOrigins, drawPaymentQueries, issueQuery, type QueryOutcome, type QuerySpec } from './harness.js'
+import { assertNoStepErrors, buildRecordHost, logInto, type RecordSearch } from './record-host.js'
 import { buildSim } from './sim-build.js'
 import {
 	analyzeQuery,
@@ -126,6 +135,7 @@ async function runOne(
 ): Promise<SimRunRecord> {
 	// Capability gate: refuse (throw) before any network is materialised when the chosen entity cannot answer a
 	// question this scenario needs. Inert with the fast entity today; keeps the sweep on the one source of truth.
+	validateMedium(scenario)
 	assertScenarioRunnable(resolveEntity(scenario.entity), scenario)
 	const network = materializeNetwork(scenario.network, runSeed)
 	// Oracle on the FULL, undegraded network: conditions degrade only the protocol run, never ground truth.
@@ -152,7 +162,9 @@ async function runOne(
 				// same guard the oracle runner uses for a sub-two-entity network — kind-agnostic, since both
 				// draws return [] here).
 				Array.from({ length: workload.queries }, () => degenerateResult())
-			: await runProtocolQueries(network, scenario, queries, oracleVerdict(oracle, workload.kind), runSeed, concurrent)
+			: scenario.medium === 'record'
+				? await runRecordSearches(network, scenario, queries, oracleVerdict(oracle, workload.kind), runSeed)
+				: await runProtocolQueries(network, scenario, queries, oracleVerdict(oracle, workload.kind), runSeed, concurrent)
 
 	return {
 		...networkSourceLabels(scenario.network, network),
@@ -238,6 +250,56 @@ async function runProtocolQueries(
 		const { outcome, startMs, endMs } = windows[index]
 		return analyzeQuery(events, outcome, verdict(query), { startMs, endMs })
 	})
+}
+
+/**
+ * The record medium's query loop: every search runs to idle on one record host built for the run, in query order
+ * (a search's records never touch balances, so order matters only to the clock). Each search proposes the default
+ * rule set, as a discovery-only run on the message medium does. Its cost reads onto the message medium's metrics:
+ * `messages` = route queries recorded, `nodesTouched` = parties that took a step, `roundsUsed` = the most tallies a
+ * query travelled; no candidate is pruned by a reason the trace names, so the prune reasons stay zero.
+ */
+async function runRecordSearches(
+	network: Network,
+	scenario: SimScenario,
+	queries: readonly QuerySpec[],
+	verdict: (query: QuerySpec) => boolean,
+	runSeed: number,
+): Promise<ProtocolQueryResult[]> {
+	const logs: string[] = []
+	const host = await buildRecordHost(network, resolveEntity(scenario.entity), {
+		identitySeed: DEFAULT_CONSENSUS_IDENTITY_SEED + runSeed,
+		log: logInto(logs),
+		...(scenario.conditions ? { conditions: scenario.conditions } : {}),
+		conditionsSeed: (scenario.conditionsSeed ?? 0) + runSeed,
+	})
+	const results: ProtocolQueryResult[] = []
+	for (const query of queries) {
+		const search = await host.search(query, RECORD_SEARCH_RULE_SET, { ttlMs: DEFAULT_SETTLEMENT_TTL_MS })
+		results.push(recordQueryResult(search, verdict(query)))
+	}
+	assertNoStepErrors(host, logs)
+	return results
+}
+
+/** The rule set a discovery-only search on the record medium proposes. */
+const RECORD_SEARCH_RULE_SET = { name: 'payee-decides' } as const
+
+function recordQueryResult(search: RecordSearch, routeExists: boolean): ProtocolQueryResult {
+	const { cost, routes } = search
+	const found = routes.length > 0
+	return {
+		routeExists,
+		found,
+		plansFound: routes.length,
+		...(found ? { foundShortestPathLength: Math.min(...routes.map((route) => route.path.length)) } : {}),
+		...(cost.firstRouteMs !== undefined ? { timeToFirstPlanMs: cost.firstRouteMs - cost.startMs } : {}),
+		timeToCompletionMs: cost.endMs - cost.startMs,
+		messages: cost.queries,
+		nodesTouched: cost.partiesTouched,
+		roundsUsed: cost.deepestQuery,
+		pruneReasons: zeroPruneReasons(),
+	}
 }
 
 /** A degenerate result for a sub-two-entity network: everything zeroed, no first-plan time, no throw. */

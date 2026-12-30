@@ -54,6 +54,8 @@ export interface RequiredCapability {
  *   a discovery-only scenario must NOT require it).
  * - **settlement**: instead of consensus-commit when `consensus.path` is `'settlement'` (knob `consensus.path`)
  *   — the lifts run through TallyNet's `SettlementNode`, which only the fast entity declares.
+ * - **record-medium**: in place of both when `medium` is `'record'` (knob `medium`) — search and settlement run
+ *   as records on tallies (`sim/record-host.ts`), which both entities declare.
  * - **network-conditions**: when a scenario degrades nodes/links — `conditions.sleepingFraction`,
  *   `conditions.lateFraction`, or `conditions.dropFraction` `> 0`. Plain base `conditions.latency` alone does not.
  * - **bad-actors**: when `consensus` injects hostile behaviour — `refuserFraction`, `nonRelayerFraction`,
@@ -80,7 +82,10 @@ export function requiredCapabilityReasons(scenario: SimScenario): RequiredCapabi
 		reasons.push({ capability: 'discovery-cost', knob: 'workload.metrics (discovery-cost)' })
 	}
 
-	if (scenario.consensus !== undefined) {
+	if (scenario.medium === 'record') {
+		// The record medium runs search and settlement itself: it needs neither message-medium capability.
+		reasons.push({ capability: 'record-medium', knob: 'medium' })
+	} else if (scenario.consensus !== undefined) {
 		reasons.push(
 			scenario.consensus.path === 'settlement'
 				? { capability: 'settlement', knob: 'consensus.path' }

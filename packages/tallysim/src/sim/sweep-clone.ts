@@ -71,6 +71,9 @@ export function cloneSimScenario(scenario: SimScenario): SimScenario {
 	if (scenario.entity !== undefined) {
 		clone.entity = scenario.entity
 	}
+	if (scenario.medium !== undefined) {
+		clone.medium = scenario.medium
+	}
 	if (scenario.trading !== undefined) {
 		clone.trading = { ...scenario.trading, ...(scenario.trading.callDue ? { callDue: { ...scenario.trading.callDue } } : {}) }
 	}

@@ -157,6 +157,13 @@ export const DEFAULT_CONSENSUS_IDENTITY_SEED = 1
 export type RouteShape = 'linear' | 'circular'
 
 /**
+ * How a run's parties reach each other (docs/design.md § Record medium). `'message'` (the default) is TallyNet's
+ * request/response discovery and pushed settlement facts; `'record'` makes every search and lift step a record on a
+ * tally the two partners share, each party taking a step when a record arrives on one of its tallies.
+ */
+export type Medium = 'message' | 'record'
+
+/**
  * Which settlement machinery a consensus run's lifts go through. `'legacy'` (the default) is the voting
  * consensus every earlier scenario runs; `'settlement'` drives each lift through TallyNet's `SettlementNode`
  * under one catalog rule set ({@link ScenarioRuleSet}, host in `sim/settlement-host.ts`), so rule sets can be
@@ -354,14 +361,47 @@ export function validateConsensusSpec(consensus: ConsensusSpec | undefined): voi
 }
 
 /**
- * Throw when `consensus` takes the settlement path: only the consensus sweep drives TallyNet's settlement node, and
- * `who` (a runner or seam built on the legacy voting consensus) would otherwise run the scenario as something it is
- * not. Call it after {@link validateConsensusSpec}, so a malformed settlement spec reports its own problems first.
+ * Throw when `scenario` runs on the record medium or takes the settlement path: only the two sweeps drive those, and
+ * `who` (a runner or seam built on the legacy voting consensus over messages) would otherwise run the scenario as
+ * something it is not. Call it after {@link validateConsensusSpec}, so a malformed spec reports its own problems first.
  */
-export function assertLegacyConsensusPath(consensus: ConsensusSpec | undefined, who: string): void {
-	if (consensus?.path === 'settlement') {
+export function assertLegacyConsensusPath(scenario: Pick<SimScenario, 'consensus' | 'medium'>, who: string): void {
+	if (scenario.medium === 'record') {
+		throw new Error(`${who}: medium "record" is run by the discovery and consensus sweeps only — ${who} drives the message medium`)
+	}
+	if (scenario.consensus?.path === 'settlement') {
 		throw new Error(`${who}: consensus.path "settlement" is run by the consensus sweep only — ${who} drives the legacy voting consensus`)
 	}
+}
+
+/**
+ * Throw one error naming every problem with the scenario's medium, or do nothing when it is sound. The record medium
+ * runs TallyNet's settlement only (so a consensus block must take the settlement path), linear payments only (a
+ * clearing loop closes on its own searcher, whom one static member key cannot hold twice), and has no round
+ * budget (a search runs until its records stop arriving).
+ */
+export function validateMedium(scenario: SimScenario): void {
+	const problems = mediumProblems(scenario)
+	if (problems.length > 0) {
+		throw new Error(`invalid medium:\n  - ${problems.join('\n  - ')}`)
+	}
+}
+
+function mediumProblems(scenario: SimScenario): string[] {
+	const medium: unknown = scenario.medium ?? 'message'
+	if (medium === 'message') return []
+	if (medium !== 'record') return [`medium must be "message" or "record", got ${JSON.stringify(medium)}`]
+	const problems: string[] = []
+	if (scenario.consensus !== undefined && scenario.consensus.path !== 'settlement') {
+		problems.push('medium "record" runs TallyNet\'s settlement only — set consensus.path "settlement"')
+	}
+	if (scenario.workload.kind !== 'payment') {
+		problems.push(`medium "record" runs payment workloads only, got workload.kind ${JSON.stringify(scenario.workload.kind)}`)
+	}
+	if (scenario.budget !== undefined) {
+		problems.push('budget is the message medium\'s discovery round budget — a search on the record medium runs until its records stop arriving')
+	}
+	return problems
 }
 
 function consensusProblems(consensus: ConsensusSpec): string[] {
@@ -571,6 +611,11 @@ export interface SimScenario {
 	 * it. Optional and absent elsewhere, so it round-trips through a trace header unchanged.
 	 */
 	trading?: TradingSpec
+	/**
+	 * How the run's parties reach each other (see {@link Medium}). Omitted ⇒ `'message'`. `'record'` is run by the
+	 * discovery and consensus sweeps, on an entity that declares `record-medium` ({@link validateMedium}).
+	 */
+	medium?: Medium
 }
 
 /**

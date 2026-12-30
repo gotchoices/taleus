@@ -222,6 +222,21 @@ export class RecordHost {
 	}
 }
 
+/** A logger that keeps each line, its arguments rendered, in `lines`; `forward` sees every line too. */
+export function logInto(lines: string[], forward?: Logger): Logger {
+	return (message, ...args) => {
+		lines.push([message, ...args.map((arg) => (arg instanceof Error ? arg.stack ?? arg.message : String(arg)))].join(' '))
+		forward?.(message, ...args)
+	}
+}
+
+/** A step that threw is a host or entity bug: fail the run, quoting the log. */
+export function assertNoStepErrors(host: RecordHost, logs: readonly string[]): void {
+	if (host.stats.stepErrors > 0) {
+		throw new Error(`record medium: ${host.stats.stepErrors} step(s) failed:\n${logs.slice(0, 5).join('\n')}`)
+	}
+}
+
 /** Lexicographic order of two equal-length tally paths. */
 function compareTallyPaths(a: readonly number[], b: readonly number[]): number {
 	for (let i = 0; i < a.length; i++) {

@@ -174,7 +174,7 @@ export async function recordTrace(
 	open: () => { out: LineSink; close: () => void },
 ): Promise<{ lines: number; bytes: number }> {
 	validateConsensusSpec(scenario.consensus)
-	assertLegacyConsensusPath(scenario.consensus, 'trace')
+	assertLegacyConsensusPath(scenario, 'trace')
 	const runSeed = args.seed
 	const network = materializeNetwork(scenario.network, runSeed)
 	const conditions = scenario.conditions ?? {}
