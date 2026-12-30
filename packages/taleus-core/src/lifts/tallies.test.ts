@@ -400,7 +400,7 @@ describe('a route search whose only medium is the tallies', () => {
 	it('converts one denomination between two divisors without a price', async () => {
 		// C wants 5 CHIP as 5000 milliCHIPs; A–B counts whole CHIP, so A pays 5.
 		const found = await search({ bc: MILLICHIP, want: 5000 })
-		expect(found.routes[0]!.path.map(link => link.intents.L!.units)).toEqual([5, 5000])
+		expect(found.routes[0].path.map(link => link.intents.L.units)).toEqual([5, 5000])
 	}, WORLD_TIMEOUT_MS)
 
 	it('finds no route across units where the party between holds no price for them', async () => {
