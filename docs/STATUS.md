@@ -106,8 +106,15 @@ Plan (in order; lift code runs in-process until Sereus's sandbox exists):
     insert-only, one query per search per side), `lifts/search.ts` taking each arrival up with
     `considerQuery`/`considerAnswer`, and the three-party test: A finds C through B, B answering for
     C's target, and the lift along that route commits (2026-12-25).
-  - [ ] Taleus: the cadre-task wiring (joining derived, signing pinned to the per-lift key's machine);
-    then quotes from signed prices (`quotesFrom`) in the route's terms, and fees.
+  - [x] Routes across units (2026-12-29): route terms carry the tally's unit; on the way out a tally
+    in the landing unit is checked exactly, another only coarsely (some room, and the party can
+    convert into it); on the way back each party sets its incoming amount from its outgoing one at
+    its signed price (`quotesFrom`, `convertBoundary`, now `lifts/convert.ts`) and drops a route it
+    has no room for. Tested: A pays C 5 CHIP through B at $2/CHIP, $10 on A–B; no price, no route;
+    too little room on A–B, dropped on the way back.
+  - [ ] Fees (trading-variable `Reward`/`Clutch`) in the route's amounts; a cross-unit circular lift's
+    acceptance at its originator's own price.
+  - [ ] Taleus: the cadre-task wiring (joining derived, signing pinned to the per-lift key's machine).
 - [x] **5. The lift code as a bundle in QuickJS** (2026-12-25, a scratch spike, not kept in the repo).
   `taleus-core` `runStep` with TallyNet and its drivers bundles to one 446 KB script (esbuild,
   browser platform, so multiformats takes its browser `sha2`; QuickJS also needed `TextEncoder`,

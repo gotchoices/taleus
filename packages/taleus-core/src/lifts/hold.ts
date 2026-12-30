@@ -14,6 +14,9 @@ import { factKeysOn, liftRefOf, liftRowsFor, tallyFor, type LiftTally } from './
 /** What a lift's route says of one tally (its `L` terms): how much moves on it, in its own unit. */
 export interface LiftLinkTerms {
 	units: number
+	/** The tally's unit of account, and how many of `units` make one of it. */
+	denom: string
+	divisor: number
 }
 
 export interface HoldOptions {

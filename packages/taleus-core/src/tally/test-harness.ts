@@ -67,6 +67,7 @@ export async function trading({
 	samGrants = 0,
 	parties = {},
 	agentKeys = {},
+	unit,
 }: {
 	janGrants?: number
 	samGrants?: number
@@ -74,7 +75,10 @@ export async function trading({
 	parties?: { jan?: Party; sam?: Party }
 	/** Their agents, likewise: one cadron key across the party's tallies. */
 	agentKeys?: { jan?: KeyPairText; sam?: KeyPairText }
+	/** The tally's unit of account; CHIP at divisor 1 when omitted. */
+	unit?: { denomination: string; divisor: number }
 } = {}): Promise<TradingTally> {
+	const denominated = unit ? { denomination: unit.denomination, denominationDivisor: unit.divisor } : {}
 	const jan = parties.jan ?? newParty('jan')
 	const sam = parties.sam ?? newParty('sam')
 	const invitation = newInvitation()
@@ -118,6 +122,7 @@ export async function trading({
 		stockCreditTermsRevision: 1,
 		foilCreditTermsRevision: 1,
 		signer: jan.keys[0],
+		...denominated,
 	})
 	await tally.propose([offer])
 	await tally.propose([
@@ -128,6 +133,7 @@ export async function trading({
 			stockCreditTermsRevision: 1,
 			foilCreditTermsRevision: 1,
 			proposer: 'S',
+			...denominated,
 			proposerSignerKey: jan.keys[0].publicKey,
 			proposerSignature: offer.row.ContractSignature as string,
 			accepter: sam.keys[0],

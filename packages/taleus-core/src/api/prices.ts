@@ -10,7 +10,7 @@
  */
 import { verify } from '../crypto/index.js'
 import { fromText } from '../crypto/digest.js'
-import type { RateQuote } from '../lift/terms.js'
+import type { RateQuote } from '../lifts/convert.js'
 
 /** A unit as a price names it: its identifier and how many smallest parts make one. */
 export interface PriceUnit {

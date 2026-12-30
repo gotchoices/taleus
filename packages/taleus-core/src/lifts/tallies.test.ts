@@ -21,6 +21,7 @@ import { readSchema } from '../store/schema-node.js'
 import { applySchema, databaseSql, registerCrypto } from '../store/strand.js'
 import { newKey, type KeyPairText } from '../store/identity.js'
 import { newParty, type Party } from '../store/test-harness.js'
+import { quotesFrom, type Price } from '../api/prices.js'
 import { answerableTarget, keyAgent } from '../tally/lifts.js'
 import { TODAY, trading, type TradingTally } from '../tally/test-harness.js'
 import { tallyHold } from './hold.js'
@@ -67,9 +68,9 @@ async function liftParty(label: string): Promise<LiftParty> {
 }
 
 /** A tally between two lift parties, each seeing it through its own replica. */
-async function tallyBetween(stock: LiftParty, foil: LiftParty): Promise<TradingTally> {
-	const t = await trading({ parties: { jan: stock.party, sam: foil.party }, agentKeys: { jan: stock.agent, sam: foil.agent } })
-	await t.tally.propose(t.authorizeAgents({ bound: 2 * UNITS }))
+async function tallyBetween(stock: LiftParty, foil: LiftParty, unit?: { denomination: string; divisor: number }, bound = 2 * UNITS): Promise<TradingTally> {
+	const t = await trading({ parties: { jan: stock.party, sam: foil.party }, agentKeys: { jan: stock.agent, sam: foil.agent }, ...(unit ? { unit } : {}) })
+	await t.tally.propose(t.authorizeAgents({ bound }))
 	for (const [p, side] of [
 		[stock, 'S'],
 		[foil, 'F'],
@@ -179,7 +180,7 @@ class World {
 
 async function start(world: World, a: LiftParty, b: LiftParty, c: LiftParty, ab: TradingTally, bc: TradingTally, values: Record<string, number> = {}): Promise<LiftRef> {
 	const sessionCode = generate(TTL_MS, { now: world.now })
-	const terms = { L: { units: UNITS } }
+	const terms = { L: { units: UNITS, denom: 'CHIP', divisor: 1 } }
 	let started: LiftRef | undefined
 	await world.step(a, async node => {
 		started = await node.start({
@@ -289,15 +290,22 @@ describe('a lift whose only medium is the tallies', () => {
 })
 
 describe('a route search whose only medium is the tallies', () => {
+	const USD = { denomination: 'iso4217:USD', divisor: 100 }
+	const MILLICHIP = { denomination: 'CHIP', divisor: 1000 }
+
 	/** A party as its search steps see it: the payee answers for its own target (its per-lift key here). */
-	const searcher = (world: World, p: LiftParty, targets: string[] = []): SearchParty => ({
-		tallies: p.tallies,
-		agentOn: () => keyAgent(p.agent),
-		memberKey: () => p.liftKey,
-		targets,
-		now: () => world.now,
-		today: () => TODAY,
-	})
+	const searcher = (world: World, p: LiftParty, targets: string[], quotes: Price[]): SearchParty => {
+		const quote = quotesFrom(quotes, () => new Date('2026-03-02T12:00:00Z'))
+		return {
+			tallies: p.tallies,
+			agentOn: () => keyAgent(p.agent),
+			memberKey: () => p.liftKey,
+			targets,
+			now: () => world.now,
+			today: () => TODAY,
+			quote: (fromDenom, toDenom) => quote(fromDenom, toDenom, TODAY),
+		}
+	}
 
 	/** Each row a step records reaches the partner on that tally, which takes it up as its next step. */
 	function carry(world: World, parties: Map<LiftParty, SearchParty>, from: LiftParty, recorded: readonly Recorded[]): void {
@@ -311,18 +319,23 @@ describe('a route search whose only medium is the tallies', () => {
 		}
 	}
 
-	it('A finds C through B, B answering for C’s target, and the lift along that route commits', async () => {
+	/**
+	 * A searches for C's target, which B may answer for, C wanting `units` in B–C's unit; `prices` are
+	 * B's. Returns the routes A found and the world to lift in.
+	 */
+	async function search(units: { ab?: typeof USD; bc?: typeof USD; want: number; abBound?: number }, prices: Price[] = []) {
 		const [a, b, c] = (await Promise.all(['A', 'B', 'C'].map(liftParty))) as [LiftParty, LiftParty, LiftParty]
-		const ab = await tallyBetween(a, b)
-		const bc = await tallyBetween(b, c)
+		const ab = await tallyBetween(a, b, units.ab, units.abBound)
+		const bc = await tallyBetween(b, c, units.bc)
 		const world = new World([a, b, c], cidOf(payeeDecidesRuleSet), () => payeeDecidesDriver())
 		// C hands A a target (its key in the lift) and lets B, its partner, answer for it.
 		await bc.tally.propose([await answerableTarget({ tallyCid: bc.cid, target: c.liftKey, holder: 'F', agent: keyAgent(c.agent) })])
-		const parties = new Map([a, b, c].map(p => [p, searcher(world, p, p === c ? [c.liftKey] : [])]))
+		const parties = new Map([a, b, c].map(p => [p, searcher(world, p, p === c ? [c.liftKey] : [], p === b ? prices : [])]))
+		const landing = units.bc ?? { denomination: 'CHIP', divisor: 1 }
 		const query = {
 			target: { address: { key: c.liftKey } },
 			sessionCode: generate(TTL_MS, { now: world.now }),
-			intents: { L: { units: UNITS } },
+			intents: { L: { units: units.want, denom: landing.denomination, divisor: landing.divisor } },
 			maxDepth: 4,
 			method: DEFAULT_CONSENSUS_METHOD,
 			ruleSet: world.ruleSet,
@@ -332,8 +345,22 @@ describe('a route search whose only medium is the tallies', () => {
 		const started = await startSearch(parties.get(a)!, query)
 		carry(world, parties, a, started.recorded)
 		await world.runUntil(10_000)
+		return { a, b, c, ab, bc, world, query, routes: await routesFound(parties.get(a)!, query) }
+	}
 
-		const [route] = await routesFound(parties.get(a)!, query)
+	async function liftAlong(found: Awaited<ReturnType<typeof search>>): Promise<string> {
+		let lift: LiftRef | undefined
+		await found.world.step(found.a, async node => {
+			lift = await node.start({ plan: found.routes[0], query: found.query, payload: null, linksRoot: '', ttlMs: TTL_MS })
+		})
+		await found.world.runUntil(60_000)
+		return lift!.transactionCode
+	}
+
+	it('A finds C through B, B answering for C’s target, and the lift along that route commits', async () => {
+		const found = await search({ want: UNITS })
+		const { a, b, c, ab, bc, query } = found
+		const [route] = found.routes
 		expect(route.path.map(link => link.nonce)).toEqual([makeNonce(query.sessionCode, ab.cid), makeNonce(query.sessionCode, bc.cid)])
 		expect(route.members.map(m => [m.address.key, m.types])).toEqual([
 			[a.liftKey, ['P']],
@@ -342,12 +369,44 @@ describe('a route search whose only medium is the tallies', () => {
 		])
 		// B answered on A–B without the query ever reaching C.
 		await expect(bc.tally.sees(b.party, 'select count(*) as N from App.LiftQuery')).resolves.toEqual([{ N: 0 }])
+		const tx = await liftAlong(found)
+		for (const p of [a, b, c]) expect(await found.world.outcome(p, tx)).toBe('commit')
+	}, WORLD_TIMEOUT_MS)
 
-		let lift: LiftRef | undefined
-		await world.step(a, async node => {
-			lift = await node.start({ plan: route, query, payload: null, linksRoot: '', ttlMs: TTL_MS })
-		})
-		await world.runUntil(60_000)
-		for (const p of [a, b, c]) expect(await world.outcome(p, lift!.transactionCode)).toBe('commit')
+	/** B gives up 1 CHIP (1000 milliCHIPs) for $2 (200 cents). */
+	const price: Price = {
+		give: { denom: 'CHIP', divisor: 1000 },
+		receive: { denom: 'iso4217:USD', divisor: 100 },
+		giveUnits: 1000,
+		receiveUnits: 200,
+		expires: '2026-12-31T00:00:00Z',
+		setAt: '2026-03-01T00:00:00Z',
+		approval: { ownerKey: 'owner', signature: 'checked elsewhere' },
+	}
+
+	it('crosses units at B’s signed price: C gets 5 CHIP, A pays the dollars B asks for them', async () => {
+		const found = await search({ ab: USD, bc: MILLICHIP, want: 5000 }, [price])
+		const [route] = found.routes
+		expect(route.path.map(link => link.intents.L)).toEqual([
+			{ units: 1000, denom: 'iso4217:USD', divisor: 100 },
+			{ units: 5000, denom: 'CHIP', divisor: 1000 },
+		])
+		const tx = await liftAlong(found)
+		for (const p of [found.a, found.b, found.c]) expect(await found.world.outcome(p, tx)).toBe('commit')
+		await expect(found.ab.tally.sees(found.a.party, "select Units from App.Ledger where Kind = 'lift'")).resolves.toEqual([{ Units: 1000 }])
+		await expect(found.bc.tally.sees(found.b.party, "select Units from App.Ledger where Kind = 'lift'")).resolves.toEqual([{ Units: 5000 }])
+	}, WORLD_TIMEOUT_MS)
+
+	it('finds no route across units where the party between holds no price for them', async () => {
+		const found = await search({ ab: USD, bc: MILLICHIP, want: 5000 })
+		expect(found.routes).toEqual([])
+	}, WORLD_TIMEOUT_MS)
+
+	it('drops the route on the way back where the converted amount is more than B can take in', async () => {
+		// On the way out A–B passes on room alone (its amount is not known in dollars yet); on the way
+		// back B needs 1000 cents there, and its trading variables let it take in 500.
+		expect((await search({ ab: USD, bc: MILLICHIP, want: 5000, abBound: 500 }, [price])).routes).toEqual([])
+		// With room for exactly the 1000 cents, the route stands.
+		expect((await search({ ab: USD, bc: MILLICHIP, want: 5000, abBound: 1000 }, [price])).routes).toHaveLength(1)
 	}, WORLD_TIMEOUT_MS)
 })

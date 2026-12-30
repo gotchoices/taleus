@@ -1,5 +1,5 @@
 import { generateKeyPair, sign } from '../crypto/index.js'
-import { convertBoundary } from '../lift/convert.js'
+import { convertBoundary } from '../lifts/convert.js'
 import { toText } from '../crypto/digest.js'
 import { approvalSignatureHolds, priceConverts, priceFields, quoteOf, quotesFrom, type Price } from './prices.js'
 

@@ -1,3 +1,5 @@
+import type { RateQuote } from '../lifts/convert.js'
+
 /**
  * Intent-term shapes and their population for denomination-aware lift discovery
  * (see docs/architecture.md § Denomination-aware discovery). TallyNet tags each
@@ -40,14 +42,7 @@
  * the quote is independent of any tally's per-contract divisor; divisors enter only at
  * conversion time (src/lift/convert.ts).
  */
-export interface RateQuote {
-	/** Convert-FROM denomination = `D_in`, the upstream edge (nearer the payer) the quoting party receives on. */
-	fromDenom: string
-	/** Convert-TO denomination = `D_out`, the downstream edge (nearer the payee) the quoting party releases on. */
-	toDenom: string
-	rateNum: bigint
-	rateDen: bigint
-}
+export type { RateQuote }
 
 /**
  * The `L`-intent terms for one lift-capable edge (a single tally). Built by
