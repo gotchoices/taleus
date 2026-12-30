@@ -155,7 +155,12 @@ Plan (in order; lift code runs in-process until Sereus's sandbox exists):
     over `lifts/amounts.ts`, which the search shares): a party in the middle must be offered at least
     what it would charge now, the payee must have room; its own lift's pledge, already reserved by
     its upstream partner, is left out. Tested: a reward raised after the search refuses the promise.
-  - [ ] A cross-unit circular lift's acceptance at its originator's own price.
+  - [x] A circular lift across units (2026-12-30; developer: fine where the parties' policies allow
+    it): its originator, acting on its own, is checked as a party in the middle of its own loop, so it
+    holds to its signed prices and trading variables. Tested on a ring A → B → C → A with C converting
+    CHIP to dollars: accepted at A's matching price, refused where A's price asks more.
+  - [ ] A manual clearing lift: a person moving value from one tally to another, accepting its cost
+    (the app; a "manual" originator that skips the automatic check).
   - [ ] Taleus: the cadre-task wiring (joining derived, signing pinned to the per-lift key's machine).
 - [x] **5. The lift code as a bundle in QuickJS** (2026-12-25, a scratch spike, not kept in the repo).
   `taleus-core` `runStep` with TallyNet and its drivers bundles to one 446 KB script (esbuild,

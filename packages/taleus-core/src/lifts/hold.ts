@@ -4,7 +4,8 @@
  * Before the party promises, it checks the route's amounts on its own tallies against its trading
  * variables and prices as they stand now (`amounts.ts`): a party in the middle must be offered at least
  * what it would charge to carry the lift, and a payee must have room for what it is to receive. The
- * route was priced on the way back of its search, and either may have moved since.
+ * route was priced on the way back of its search, and either may have moved since. The originator of
+ * a circular lift is checked as a party in the middle of its own loop.
  *
  * When the party promises in a lift, it sets value aside on each tally where it gives: a conditional
  * chit, signed by its agent and naming its per-lift key, recorded with the lift's core. When a tally's part of the lift is decided,
@@ -43,8 +44,11 @@ type Hold = Required<Pick<TrxParticipantResource<unknown, unknown>, 'shouldPromi
 export function tallyHold(options: HoldOptions): Hold {
 	return {
 		async shouldPromise(ctx) {
-			// The originator chose its route and pays what it says; the others check their own two tallies.
-			if (ctx.record.topology.members[0]?.address.key === ctx.member.address.key) return true
+			// A payer chose its route and pays what it says. The originator of a circular lift is in the
+			// middle of its own loop, and acting on its own it holds to its prices and trading variables
+			// like any party there: what comes back must cover what it gives.
+			const originator = ctx.record.topology.members[0]?.address.key === ctx.member.address.key
+			if (originator && ctx.inLinks.length === 0) return true
 			const [inLink] = ctx.inLinks
 			const inTally = inLink && tallyFor(options.tallies, ctx.record, inLink.nonce)
 			if (!inTally || ctx.inLinks.length > 1 || ctx.outLinks.length > 1) return false
@@ -52,7 +56,7 @@ export function tallyHold(options: HoldOptions): Hold {
 			// What the party can take in for this lift: its upstream partner's chit has reserved it already.
 			const intake = intakeOf(await standingOn(inTally, inTally.side, ctx.record.transactionCode))
 			const [outLink] = ctx.outLinks
-			if (!outLink) return payeeIntake(incoming.units, intake) !== undefined
+			if (!outLink) return !originator && payeeIntake(incoming.units, intake) !== undefined
 			const outTally = tallyFor(options.tallies, ctx.record, outLink.nonce)
 			if (!outTally) return false
 			const clutch = (await standingOn(outTally, outTally.side)).clutch

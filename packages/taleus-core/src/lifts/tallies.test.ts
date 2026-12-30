@@ -368,7 +368,7 @@ describe('a route search whose only medium is the tallies', () => {
 		return { a, b, c, ab, bc, world, query, routes: await routesFound(parties.get(a)!, query) }
 	}
 
-	async function liftAlong(found: Awaited<ReturnType<typeof search>>): Promise<string> {
+	async function liftAlong(found: Pick<Awaited<ReturnType<typeof search>>, 'world' | 'a' | 'routes' | 'query'>): Promise<string> {
 		let lift: LiftRef | undefined
 		await found.world.step(found.a, async node => {
 			lift = await node.start({ plan: found.routes[0], query: found.query, payload: null, linksRoot: '', ttlMs: TTL_MS })
@@ -489,4 +489,68 @@ describe('a route search whose only medium is the tallies', () => {
 		// With room for exactly the 1000 cents, the route stands.
 		expect((await search({ ab: USD, bc: MILLICHIP, want: 5000, abBound: 1000 }, [price])).routes).toHaveLength(1)
 	}, WORLD_TIMEOUT_MS)
+
+	describe('a circular lift across units', () => {
+		/** `seller` gives up `give` (whole units) for `receive`, as a price. */
+		const priced = (give: { denom: string; divisor: number }, giveUnits: number, receive: { denom: string; divisor: number }, receiveUnits: number): Price => ({
+			give,
+			receive,
+			giveUnits,
+			receiveUnits,
+			expires: '2026-12-31T00:00:00Z',
+			setAt: '2026-03-01T00:00:00Z',
+			approval: { ownerKey: 'owner', signature: 'checked elsewhere' },
+		})
+		const CHIP = { denom: 'CHIP', divisor: 1000 }
+		const DOLLAR = { denom: 'iso4217:USD', divisor: 100 }
+
+		/**
+		 * A ring A → B → C → A: CHIP on A–B and B–C, dollars on C–A. C converts at $2 a CHIP; A searches
+		 * for its own target, $10 back on C–A, and holds `aPrice` for the CHIP it gives.
+		 */
+		async function ring(aPrice: Price) {
+			const [a, b, c] = (await Promise.all(['A', 'B', 'C'].map(liftParty))) as [LiftParty, LiftParty, LiftParty]
+			const ab = await tallyBetween(a, b, MILLICHIP)
+			await tallyBetween(b, c, MILLICHIP)
+			const ca = await tallyBetween(c, a, USD)
+			const world = new World([a, b, c], cidOf(payeeDecidesRuleSet), () => payeeDecidesDriver())
+			const parties = new Map([
+				[a, searcher(world, a, [a.liftKey], [aPrice])],
+				[b, searcher(world, b, [], [])],
+				[c, searcher(world, c, [], [priced(DOLLAR, 200, CHIP, 1000)])],
+			])
+			const query = {
+				target: { address: { key: a.liftKey } },
+				sessionCode: generate(TTL_MS, { now: world.now }),
+				intents: { L: { units: 1000, ...DOLLAR } },
+				maxDepth: 4,
+				method: DEFAULT_CONSENSUS_METHOD,
+				ruleSet: world.ruleSet,
+				ruleSetValues: {},
+				ttlMs: TTL_MS,
+			}
+			carry(world, parties, a, (await startSearch(parties.get(a)!, query)).recorded)
+			await world.runUntil(10_000)
+			return { a, b, c, ab, ca, world, query, routes: await routesFound(parties.get(a)!, query) }
+		}
+
+		it('closes on its originator: A gives 5 CHIP and gets $10 back, which its own price allows', async () => {
+			const found = await ring(priced(CHIP, 1000, DOLLAR, 200))
+			expect(found.routes[0].path.map(link => link.intents.L)).toEqual([
+				{ units: 5000, ...CHIP },
+				{ units: 5000, ...CHIP },
+				{ units: 1000, ...DOLLAR },
+			])
+			const tx = await liftAlong(found)
+			for (const p of [found.a, found.b, found.c]) expect(await found.world.outcome(p, tx)).toBe('commit')
+			await expect(found.ca.tally.sees(found.a.party, "select Units from App.Ledger where Kind = 'lift'")).resolves.toEqual([{ Units: 1000 }])
+		}, WORLD_TIMEOUT_MS)
+
+		it('A, acting on its own, will not start a loop its own price says loses: $10 back for CHIP it values at $12.50', async () => {
+			const found = await ring(priced(CHIP, 1000, DOLLAR, 250))
+			expect(found.routes).toHaveLength(1)
+			await expect(liftAlong(found)).rejects.toThrow()
+			await expect(found.ab.tally.sees(found.a.party, 'select LiftId from App.PendingLift')).resolves.toEqual([])
+		}, WORLD_TIMEOUT_MS)
+	})
 })
