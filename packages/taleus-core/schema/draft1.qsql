@@ -884,22 +884,25 @@ table LiftVoid (
 -- signed time (At), which is all anyone has to judge a query's age by: nothing here expires.
 
 -- "I am looking for a route to this target": TallyNet's route query (the searcher's query and the route so
--- far, ending with this tally) in its canonical encoding. One query per search per side, never changed.
+-- far, ending with this tally) in its canonical encoding. A REVERSE query spreads from the payee's end
+-- toward the searcher: "route the value to me from here", carrying the route from this tally to the payee.
+-- One query per search per side each way, never changed.
 table LiftQuery (
     SessionCode text,      -- the search
     Asker text check (Asker in ('S','F')),
+    Reverse integer not null default 0 check (Reverse in (0, 1)),
     Query text not null,
     At text check ((IsISODateTime(At) and length(At) = 24 and substr(At, 24, 1) = 'Z')),
     SignerKey text,        -- one of the asker's current agent keys
-    Signature text,        -- digest(Cid, 'lift-query', SessionCode, Asker, Query, At)
+    Signature text,        -- digest(Cid, 'lift-query', SessionCode, Asker, Reverse, Query, At)
 
-    primary key (SessionCode, Asker),
+    primary key (SessionCode, Asker, Reverse),
     constraint AgentOfAsker check on insert (New.SignerKey in (
         select PublicKey from CurrentAgent
         where Sid = (select case when New.Asker = 'S' then StockSid else FoilSid end from TallyCore)
     )),
     constraint SignatureValid check on insert (verify(
-        digest((select Cid from TallyCore), 'lift-query', SessionCode, Asker, Query, At),
+        digest((select Cid from TallyCore), 'lift-query', SessionCode, Asker, Reverse, Query, At),
         Signature,
         New.SignerKey,
         'ed25519'
@@ -908,7 +911,7 @@ table LiftQuery (
     constraint InsertOnly check on delete, update (0)
 ) with tags ("optimystic.network_watch" = true);
 
--- "Through me there is a route": routes answering the other side's query, in canonical encoding (TallyNet
+-- "Through me there is a route": routes answering the other side's (forward) query, in canonical encoding (TallyNet
 -- plans; an empty list when the answerer found none). Appended, never written over: an answerer may add
 -- more as more come back to it, numbered from 1.
 table LiftAnswer (
@@ -922,7 +925,7 @@ table LiftAnswer (
 
     primary key (SessionCode, Answerer, Number),
     constraint AnswersAQuery check on insert (exists (
-        select 1 from LiftQuery Q where Q.SessionCode = New.SessionCode and Q.Asker <> New.Answerer
+        select 1 from LiftQuery Q where Q.SessionCode = New.SessionCode and Q.Asker <> New.Answerer and Q.Reverse = 0
     )),
     constraint AgentOfAnswerer check on insert (New.SignerKey in (
         select PublicKey from CurrentAgent

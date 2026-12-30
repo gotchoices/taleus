@@ -133,6 +133,8 @@ export interface RouteQueryRow {
 	sessionCode: string
 	/** The side asking its partner to search onward. */
 	asker: 'S' | 'F'
+	/** A reverse query: from the payee's end, toward the searcher. */
+	reverse?: boolean
 	/** TallyNet's route query, in its canonical encoding. */
 	query: string
 	/** The asker's own time, signed: what its partner judges the query's age by. */
@@ -148,10 +150,11 @@ export async function routeQuery(query: RouteQueryRow): Promise<RowWrite> {
 		row: {
 			SessionCode: query.sessionCode,
 			Asker: query.asker,
+			Reverse: query.reverse ? 1 : 0,
 			Query: query.query,
 			At: query.at,
 			SignerKey: query.agent.publicKey,
-			Signature: await signedBy(query.agent, digest(query.tallyCid, 'lift-query', query.sessionCode, query.asker, query.query, query.at)),
+			Signature: await signedBy(query.agent, digest(query.tallyCid, 'lift-query', query.sessionCode, query.asker, query.reverse ? 1 : 0, query.query, query.at)),
 		},
 	}
 }

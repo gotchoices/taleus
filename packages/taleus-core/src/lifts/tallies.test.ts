@@ -27,7 +27,7 @@ import { TODAY, trading, type TradingTally } from '../tally/test-harness.js'
 import { publishTradingVariables } from '../tally/trading.js'
 import type { Quote } from './amounts.js'
 import { tallyHold } from './hold.js'
-import { routesFound, startSearch, takeAnswers, takeQuery, type Recorded, type SearchParty } from './search.js'
+import { routesFound, startReverseSearch, startSearch, takeAnswers, takeQuery, takeReverseQuery, type Recorded, type SearchParty } from './search.js'
 import { PortfolioSettlementStore } from './settlement-store.js'
 import { runStep, type StepPorts } from './step.js'
 import { deliveryOn, recordDelivery, tallyFor, type LiftTally } from './tally.js'
@@ -328,7 +328,13 @@ describe('a route search whose only medium is the tallies', () => {
 			const partner = [...parties.keys()].find(q => q !== from && q.tallies.some(t => t.id === tally.id))!
 			const theirs = partner.tallies.find(t => t.id === tally.id)!
 			world.later(world.now + LATENCY_MS, async () => {
-				const next = kind === 'query' ? await takeQuery(parties.get(partner)!, theirs, sessionCode) : (await takeAnswers(parties.get(partner)!, theirs, sessionCode)).recorded
+				const them = parties.get(partner)!
+				const next =
+					kind === 'query'
+						? await takeQuery(them, theirs, sessionCode)
+						: kind === 'reverse'
+							? (await takeReverseQuery(them, theirs, sessionCode)).recorded
+							: (await takeAnswers(them, theirs, sessionCode)).recorded
 				carry(world, parties, partner, next)
 			})
 		}
@@ -489,6 +495,59 @@ describe('a route search whose only medium is the tallies', () => {
 		// With room for exactly the 1000 cents, the route stands.
 		expect((await search({ ab: USD, bc: MILLICHIP, want: 5000, abBound: 1000 }, [price])).routes).toHaveLength(1)
 	}, WORLD_TIMEOUT_MS)
+
+	describe('from both ends', () => {
+		/**
+		 * A pays C through B, C wanting 5 CHIP on B–C, B converting from dollars on A–B at its price. C,
+		 * handed A's query (as by the one message of a lift), searches from its own end; A searches from
+		 * its end only if `forward`.
+		 */
+		async function bothEnds(forward: boolean) {
+			const [a, b, c] = (await Promise.all(['A', 'B', 'C'].map(liftParty))) as [LiftParty, LiftParty, LiftParty]
+			const ab = await tallyBetween(a, b, USD)
+			const bc = await tallyBetween(b, c, MILLICHIP)
+			const world = new World([a, b, c], cidOf(payeeDecidesRuleSet), () => payeeDecidesDriver())
+			const query = {
+				target: { address: { key: c.liftKey } },
+				sessionCode: generate(TTL_MS, { now: world.now }),
+				intents: { L: { units: 5000, denom: 'CHIP', divisor: 1000 } },
+				maxDepth: 4,
+				method: DEFAULT_CONSENSUS_METHOD,
+				ruleSet: world.ruleSet,
+				ruleSetValues: {},
+				ttlMs: TTL_MS,
+			}
+			const parties = new Map([
+				[a, { ...searcher(world, a, [], []), searchOf: (session: string) => (session === query.sessionCode ? query : undefined) }],
+				[b, searcher(world, b, [], [price])],
+				[c, searcher(world, c, [c.liftKey], [])],
+			])
+			if (forward) carry(world, parties, a, (await startSearch(parties.get(a)!, query)).recorded)
+			carry(world, parties, c, await startReverseSearch(parties.get(c)!, query))
+			await world.runUntil(10_000)
+			return { a, b, c, ab, bc, world, query, routes: await routesFound(parties.get(a)!, query) }
+		}
+
+		it('the payee’s end alone reaches back to the searcher, with exact amounts all the way', async () => {
+			const found = await bothEnds(false)
+			expect(found.routes).toHaveLength(1)
+			expect(found.routes[0].path.map(link => link.intents.L)).toEqual([
+				{ units: 1000, denom: 'iso4217:USD', divisor: 100 },
+				{ units: 5000, denom: 'CHIP', divisor: 1000 },
+			])
+			// Only reverse queries were recorded: the payee's on B–C, B's on A–B.
+			await expect(found.ab.tally.sees(found.a.party, 'select Reverse from App.LiftQuery')).resolves.toEqual([{ Reverse: 1 }])
+			await expect(found.bc.tally.sees(found.b.party, 'select Reverse from App.LiftQuery')).resolves.toEqual([{ Reverse: 1 }])
+		}, WORLD_TIMEOUT_MS)
+
+		it('both ends together find the route one end finds, and the lift along it commits', async () => {
+			const found = await bothEnds(true)
+			expect(found.routes[0].path.map(link => link.intents.L.units)).toEqual([1000, 5000])
+			expect(found.routes[0].members.map(m => m.address.key)).toEqual([found.a.liftKey, found.b.liftKey, found.c.liftKey])
+			const tx = await liftAlong(found)
+			for (const p of [found.a, found.b, found.c]) expect(await found.world.outcome(p, tx)).toBe('commit')
+		}, WORLD_TIMEOUT_MS)
+	})
 
 	describe('a circular lift across units', () => {
 		/** `seller` gives up `give` (whole units) for `receive`, as a price. */

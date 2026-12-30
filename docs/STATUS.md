@@ -80,12 +80,14 @@ Open:
   the giver's clutch on the whole amount; set on the way back with the amounts (`lifts/fees.ts`).
   Tested: B's 1% clutch and 2% reward make A pay 5134 for 5000; with B owing A 3000 on A–B, 5073; a
   refusing clutch, no route.
-- [ ] **Search from both ends** (developer 2026-12-30: enable wherever possible; designed in
-  `docs/architecture.md` § Route search and TallyNet `design.md`, not built). The payer messages the
-  payee once, outside the tallies, at reachability the payee's invoice or QR carries; the payee
-  records reverse queries that spread upstream with exact amounts; a party holding both ends answers
-  the payer's query. To build: the message and its handling (Sereus messaging, or the app's), a
-  direction on `LiftQuery`, TallyNet steps for a reverse query and the join, capacity in reverse.
+- [ ] **Search from both ends** (developer 2026-12-30: enable wherever possible; `docs/architecture.md`
+  § Route search, TallyNet `design.md`). Built (2026-12-30): TallyNet `startReverse`/`considerReverse`
+  and the join in `considerQuery`; `LiftQuery.Reverse`; `taleus-core` `startReverseSearch`,
+  `takeReverseQuery`, joins in `takeQuery` and at the searcher in `routesFound`. Tested: the payee's
+  end alone reaches back to the searcher with exact amounts across units; both ends together find the
+  route and the lift commits. To build: the payer-to-payee message (reachability in the invoice or
+  QR, the payee recognizing its invoice), which is outside the tallies (Sereus messaging, or the
+  app's).
 - [ ] **Hints from the inside out** (developer's question): a hinted party able to answer for the
   target, reached by message at its static ID, could start a reverse search itself, toward the
   payer, from what it already knows of the route to the payee: the same join as a payee-started
