@@ -40,9 +40,8 @@
  * CID-selected driver + generic evaluator), where the voter-majority decision is just one pluggable
  * rule set among several. This participant's route-discovery / promise-collection plumbing stays
  * regardless — the settlement node reuses it — but its settlement role is kept whole only because
- * `taleus-core`'s `consensus-adapter.ts` (and `tallysim`'s consensus harness) still drive it
- * end-to-end. Remove the legacy path once taleus-core migrates onto the settlement node
- * (`docs/integration.md` § What the engine must build).
+ * `tallysim`'s message-medium consensus harness and its legacy-engine experiments still drive it
+ * end-to-end. Remove the legacy path with them (`docs/design.md` § The legacy voter-majority engine).
  */
 
 import { bytesToBase64url } from '../base64url.js'
@@ -61,7 +60,7 @@ import type { OurLink, ResourceContext, TrxParticipantResource } from './resourc
 import type { TrxStore } from './store.js'
 import type { Signature, SignatureRejectReason, SignatureType, TrxRecord, TrxTopology } from './types.js'
 
-/** A plain logger — `(message, ...args) => void`, matching `taleus-core`'s `lift/commit.ts`. */
+/** A plain logger — `(message, ...args) => void`. */
 export type Logger = (message: string, ...args: unknown[]) => void
 
 /**
@@ -693,10 +692,9 @@ export class TrxParticipant<TTerms, TPayload> {
 	 * Classify the record for our member role across the two phases (strict-majority rule, docs/design.md
 	 * § Protocol design (Consensus)).
 	 */
-	// NOTE: legacy voter-majority settlement classifier — remove when taleus-core migrates (settlement
-	// now runs through src/settlement/: the fact-driven node + CID-selected driver, where this majority
-	// count is just one pluggable rule set). Kept whole because taleus-core's consensus-adapter.ts and
-	// tallysim still drive it; see the module TSDoc above.
+	// NOTE: legacy voter-majority settlement classifier (settlement now runs through src/settlement/:
+	// the fact-driven node + CID-selected driver, where this majority count is just one pluggable rule
+	// set). Kept whole because tallysim's legacy-engine runs still drive it; see the module TSDoc above.
 	private async getRecordState(record: TrxRecord<TTerms, TPayload>): Promise<RecordState> {
 		// A participant's refusal (`NP`) is NOT an instant void. It is grounds for a voter to vote `NC`: a
 		// voter that holds a verified refusal votes `NC` (see the voter-void branch below and {@link castCommit}),
@@ -1425,7 +1423,7 @@ export class TrxParticipant<TTerms, TPayload> {
 	 * longer encodes `payload` (its settlement terms ride `linksRoot`), so this rule now checks payload
 	 * encodability EXPLICITLY — `canonicalEncode` throws on anything DAG-CBOR cannot persist (a `Date`, a
 	 * function, `undefined`, a non-finite number), which the durable store must still reject and which the
-	 * Taleus adapter (`consensus-adapter.ts`) relies on `proceed` throwing for. The `recordDigest('P', …)`
+	 * legacy callers rely on `proceed` throwing for. The `recordDigest('P', …)`
 	 * call additionally catches a malformed signed core (e.g. a bad `linksRoot` the framing refuses).
 	 */
 	private coreEncodable(record: TrxRecord<TTerms, TPayload>): RuleResponse {

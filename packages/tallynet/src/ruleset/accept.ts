@@ -1,9 +1,9 @@
 /**
  * Whether a node takes part in a lift under a given rule set and parameter values
  * (`docs/lift-rules.md` § How a node decides to take part). This is TallyNet's **generic**
- * acceptance mechanism — a platform-neutral pure function, no engine binding, no wire change. The
- * engine binds it in a later ticket (`contract-policy.ts` becomes the node's rule-set policy over
- * {@link AcceptancePolicy}, supplying the node's own `knownCids`/reviews and resolver).
+ * acceptance mechanism — a platform-neutral pure function, no engine binding, no wire change. A host
+ * binds it as its node's rule-set policy over {@link AcceptancePolicy}, supplying the node's own
+ * `knownCids`/reviews and resolver.
  *
  * The default policy ({@link defaultAcceptancePolicy}) runs the six-step sequence the doc lays out.
  * The sixth step (legal values) runs with **route-dependent constraints deferred**: no route exists

@@ -1,8 +1,6 @@
 /**
  * The one canonical preimage a transaction-record signature is made and checked over, for EVERY face
- * (`P`/`NP`/`C`/`NC`). Exported for the Taleus voter too: `packages/taleus-core/src/lift/commit.ts`
- * verifies the voter majority over this exact preimage, so a vote signs precisely what the strand later
- * checks.
+ * (`P`/`NP`/`C`/`NC`). Exported so a host or an auditor can rebuild exactly what a vote signed.
  *
  * This is the heart of the two-bug fix from docs/chipnet-review.md § Transaction module defects. In
  * ChipNet:

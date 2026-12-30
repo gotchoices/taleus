@@ -79,8 +79,8 @@ export function mintRecord<TTerms, TPayload>(args: MintRecordArgs<TTerms, TPaylo
 		// docs/design.md principle 5) — every node still settles convergently on the signed `method`.
 		ruleSet: query.ruleSet,
 		ruleSetValues: query.ruleSetValues,
-		// The Taleus layer (consensus-adapter.ts) computes the real root over the payload's settlement terms
-		// and passes it in; a generic TallyNet originator with no Taleus payload carries the `''` sentinel.
+		// A host that commits to its settlement terms computes the real root and passes it in; a generic
+		// TallyNet originator with no such payload carries the `''` sentinel.
 		linksRoot: args.linksRoot ?? '',
 		promises: [],
 		commits: [],

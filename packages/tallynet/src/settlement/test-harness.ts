@@ -25,7 +25,7 @@ import { SettlementNode, type PersonKeyCheck } from './node.js'
  * in-memory network of settlement nodes passing signed facts to each other on one shared virtual
  * clock (`buildNet` and its `NodeSpec`/`NetNode`/`Net` types).
  *
- * Named `test-harness.ts` (matching the package convention, e.g. `taleus-core/src/lift/test-harness.ts`)
+ * Named `test-harness.ts` (matching the package convention)
  * so the `test-*.ts` basename (matched by `tsconfig.build.json`'s exclude) keeps it out of the shipped `dist/` build. It
  * is scanned by `containment.test.ts` (a non-`.test.ts` source under `src/settlement`) and so imports
  * nothing from the legacy consensus settlement path (`consensus/engine.js` / the disallowed

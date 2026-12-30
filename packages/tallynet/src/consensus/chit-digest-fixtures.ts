@@ -2,7 +2,7 @@
  * Golden fixtures pinning the two authentic-layer preimages (`docs/lift-rules.md` § Validity): the
  * exact base64url digest each sampled fact is signed over. These vectors are the **source of truth** a
  * consumer's database-parity test rebuilds (see `docs/integration.md` § Chit proof encoding) — the same
- * role `recordDigest`'s 12-field preimage already plays in `taleus-core`'s `lift/digest-parity.test.ts`.
+ * role `recordDigest`'s own golden vectors play for the 12-field preimage.
  *
  * ── Why the `expectedDigest`s are hardcoded literals, not computed here ──────────────────────────────
  * Each `expectedDigest` is a **frozen golden literal**, NOT a value computed by `chitFactDigest` /

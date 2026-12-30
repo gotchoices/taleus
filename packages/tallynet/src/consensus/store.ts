@@ -10,8 +10,8 @@
  *     the store is pure persistence.
  *   - **Loggers.** ChipNet kept three loggers inside `TrxParticipantState`. As discovery moved
  *     `reportCycles`/timing off the store and onto the `TraceSink`, logging here rides the `TraceSink`
- *     (`../trace.js`) plus an injected `Logger` (the same `(message, ...args) => void` shape as
- *     `taleus-core/src/lift/commit.ts`) in the participant ticket — never the store.
+ *     (`../trace.js`) plus an injected `Logger` (`(message, ...args) => void`) in the participant —
+ *     never the store.
  *
  * The peer-record methods back the reachability skip test the participant adds next ticket: before
  * pushing to `address`, compare the record against the last copy we pushed there and skip an identical
