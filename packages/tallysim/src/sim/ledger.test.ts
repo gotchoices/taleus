@@ -99,7 +99,7 @@ describe('TallyStore.book — conservation', () => {
 describe('TallyStore.book — the fast entity refuses a partial commit', () => {
 	// The fast entity books only fully-cooperative routes. A partial (some member did not commit) arises only
 	// from a hostile non-relayer case the dropped `bad-actors` capability now refuses up front, so `book` throws
-	// loudly rather than silently booking a subset — the partial-aware booking is the real entity's job (9.4).
+	// loudly rather than silently booking a subset.
 	it('throws when the gate reports no member committed', () => {
 		const network = line(3)
 		const store = buildTallyStore(network)

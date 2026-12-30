@@ -14,18 +14,18 @@
  * NOTE: `deadbeat` now HAS a `SimScenario` knob — `consensus.deadbeatFraction` — so the scenario-derived
  * required set names it whenever that fraction is `> 0` (mapped below, to the `deadbeat` capability, NOT
  * `bad-actors`). `trading` now has a scenario field too — `scenario.trading` (the trading driver's block) —
- * but it deliberately does NOT trip the gate: NEITHER entity declares the `trading` capability, and the
- * cooperative trading economy must run on both fast and real, so the driver (`sim/trading-run.ts`) instead
+ * but it deliberately does NOT trip the gate: no entity declares the `trading` capability, and the cooperative
+ * trading economy runs on the fast entity, so the driver (`sim/trading-run.ts`) instead
  * asks the gate for `consensus-commit` via the `extra` parameter (knob `'trading'`). The `trading` capability
  * itself is reached only through the fault path (none maps to it yet) and the unit test's explicit reasons —
  * a future hostile-profile trading tier is where it would start gating. `bad-actors` and `voter-nomination`
- * DO have scenario knobs (below), and the fast entity declares none of these four — so a bad-actors,
- * voter-nomination, trading(-capability) or deadbeat scenario/fault on the fast entity is exactly what the
- * gate refuses, deferring it to the real `taleus-core` entity (`real-entity.ts`), which declares `deadbeat`.
+ * DO have scenario knobs (below), and no entity declares any of these four — so a bad-actors, voter-nomination,
+ * trading(-capability) or deadbeat scenario/fault is exactly what the gate refuses, until the record medium models
+ * them.
  *
- * `settlement` runs the other way round: `consensus.path: 'settlement'` maps to it in place of
- * `consensus-commit`, and only the FAST entity declares it — the real entity's booking reads legacy lift
- * records (backlog `feat-tallysim-real-entity-settlement`), so the gate refuses a settlement scenario there.
+ * The medium is a capability too: `message-medium` (absent `medium`, or `'message'`) or `record-medium`. The fast
+ * entity declares both; the real `taleus-core` entity declares `record-medium` only, so the gate refuses it any
+ * message-medium scenario, naming `medium`.
  */
 
 import type { EntityCapability, SimEntity } from '../sim/entity.js'
@@ -62,8 +62,7 @@ export interface RequiredCapability {
  *   `silentAfterPromiseFraction`, or `stackedVoters` `> 0`. (`stackedVoters` is the hostile discovery-time
  *   padding attack; a judgment call to include it here — the cross-check ticket can confirm or drop it.)
  * - **deadbeat**: when `consensus.deadbeatFraction` `> 0`. A deadbeat (promise-then-offline-until-past-deadline,
- *   then returns) is NOT a bad actor — it needs the real recovery/carried-pledge path a hostile resource port
- *   does not, so it maps to its own `deadbeat` capability, which only the real entity declares.
+ *   then returns) is NOT a bad actor, so it maps to its own `deadbeat` capability, which no entity declares today.
  * - **voter-nomination**: when `consensus` nominates a non-self voter set (`voterNomination` present and ≠
  *   `'self'`) or overrides the default voting rule (a `consensusMethod` block present). The default self-vote
  *   (`'self'` / omitted, no `consensusMethod`) does NOT require it — that is the cooperative originator path.

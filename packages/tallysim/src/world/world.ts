@@ -184,7 +184,7 @@ export class World {
 	 *   overrides it per setup (see {@link setupEntity}). Resolved lazily per use (`resolveEntity(this.setupEntity)`),
 	 *   NOT in the constructor, so a test that registers the real entity after constructing the World still works —
 	 *   matching how the sweep runner resolves per run. The World stays platform-neutral: it never imports the
-	 *   node-only real entity; the host/CLI/test registers it.
+	 *   node-only real entity.
 	 */
 	constructor(
 		private readonly versions: WorldVersions,
@@ -294,8 +294,8 @@ export class World {
 
 	/**
 	 * Install a network (from `generate` or `load`), set the active setup entity + network conditions, and clear all
-	 * attempt state. `entity` is the command's explicit choice (`'real'`/`'fast'`) or `undefined` to fall back to the
-	 * constructor default; it is resolved into {@link setupEntity} BEFORE `resetStore` so the pre-discover store reads
+	 * attempt state. `entity` is the command's explicit choice or `undefined` to fall back to the constructor
+	 * default (an entity without a message-medium population is refused here); it is resolved into {@link setupEntity} BEFORE `resetStore` so the pre-discover store reads
 	 * use it. `build` carries the command's {@link BuildConditions} fragment — the three values are stored verbatim,
 	 * overwriting whatever a prior setup left (so a bare `generate` with no conditions resets to the default).
 	 */
@@ -678,8 +678,7 @@ export class World {
 	 * It is a throwaway, NOT the finalise target — `discover` REASSIGNS `this.store` to its single-instantiate
 	 * population store (which shares strands with the consensus ports) before any `proceed` books, so a commit is
 	 * always booked into the port-sharing store, never this one. For the fast entity the two stores are identical
-	 * in content (the fast store is consensus-independent), so no byte drift; resolving with `this.setupEntity`
-	 * keeps a real-entity World's pre-discover reads on the real store too.
+	 * in content (the fast store is consensus-independent), so no byte drift.
 	 */
 	private resetStore(): void {
 		this.store = this.network !== undefined ? messagePopulation(resolveEntity(this.setupEntity), { network: this.network }).store : undefined

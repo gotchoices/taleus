@@ -10,8 +10,8 @@
  * set is trimmed (it no longer claims `bad-actors` or `voter-nomination`) and its tally store books only
  * fully-cooperative commits (`ledger.ts`'s `bookInto` throws loudly on a partial). The hostile / voter port
  * wiring below stays — the hand-driven protocol-defence tests god-mint those records through `buildSimNetwork`,
- * bypassing the capability gate — but the gate now refuses any scenario or fault that needs those capabilities on
- * the fast entity, deferring it to the real `taleus-core` entity (`real-entity.ts`).
+ * bypassing the capability gate — but the gate refuses any scenario or fault that needs those capabilities. No entity
+ * declares them on the message medium; the real `taleus-core` entity runs on the record medium only.
  */
 
 import type { DiscoveryHooks } from 'tallynet'
@@ -68,11 +68,10 @@ function consensusPorts(consensus: ConsensusConfig | undefined): ConsensusPorts 
 /**
  * The fast stand-in. Its capability set is only what it can honestly answer: routing, capacity, the discovery
  * metrics, cooperative consensus-commit, network-conditions degradation, and `settlement` (the settlement host
- * drives TallyNet's `SettlementNode` over this entity's discovery hooks and keeps its own tally store; the real
- * entity's booking reads legacy records, so only this one declares it). It does NOT declare `bad-actors`
- * (hostile resource ports), `voter-nomination` (nominated / non-default voter policy), `deadbeat` (needs the
- * real recovery loop) or `trading` (the long-run balance model) — the capability gate refuses any scenario or
- * fault that needs one, deferring it to the real entity (`real-entity.ts`).
+ * drives TallyNet's `SettlementNode` over this entity's discovery hooks and keeps its own tally store), on the message
+ * medium, plus the whole record medium (`record-fast.ts`). It does NOT declare `bad-actors` (hostile resource ports),
+ * `voter-nomination` (nominated / non-default voter policy), `deadbeat` or `trading` (the long-run balance model) —
+ * the capability gate refuses any scenario or fault that needs one.
  */
 export const fastEntity: SimEntity = {
 	name: 'fast',

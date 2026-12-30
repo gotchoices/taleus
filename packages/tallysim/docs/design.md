@@ -563,8 +563,7 @@ outside the neutral core, are excluded from the `no-node-globals` guard and the 
 and are compiled with node types by `tsconfig.cli.json`. `cli/sweep.ts` drives the oracle sweep; `cli/simulate.ts`
 drives the discovery sweep (iterating the **`async`** `runSimSweep` with `for await`); `cli/consensus.ts` drives
 the consensus sweep (iterating `runConsensusSweep`); `cli/late-commit.ts` drives the late-commit sweep (iterating
-`runLateCommitSweep` — see § *Late-commit rate*; like `consensus`, it registers the real entity so a dark-party
-spec resolves `entity: "real"`); `cli/trade.ts` drives the trading run — a time **series** of
+`runLateCommitSweep` — see § *Late-commit rate*); `cli/trade.ts` drives the trading run — a time **series** of
 one run, not a sweep, so it reads a single `SimScenario` (not a sweep spec) and takes a `--seed` (see
 § *Measuring*). Each CLI reads its spec (or scenario) JSON file, **streams** the JSON-lines
 records to stdout (or `--jsonl <path>`) as each is produced, and writes the CSV summary to `--csv <path>`:
@@ -742,9 +741,8 @@ not necessity. `regenerate.sh` rebuilds and reproduces the committed `out/*.{jso
 >   files. This is the only layer that catches *the engine's output changed but `out/` was not regenerated* —
 >   the staleness mode Layer 1 is blind to. It takes ~5-7 min and is **not** part of `yarn test`; there is no CI
 >   in this repo yet, so it is run deliberately by a human/agent (and is the natural thing to wire into CI once
->   CI lands). The timing harnesses (`entity-scale`, `real-entity-scale`) are deliberately excluded — their
->   `out/run.log` is wall-clock, not byte-stable — and `entity-cross-check` is separately self-guarding (its own
->   `regenerate.sh` exits non-zero on disagreement).
+>   CI lands). The timing harness (`entity-scale`) is deliberately excluded — its `out/run.log` is wall-clock,
+>   not byte-stable — and so is any spec a manifest declares `outOfBand`.
 >
 > **Results log.** Regenerating overwrites an experiment's `out/`, so `experiments/RESULTS.md` keeps one dated
 > entry per notable run (commit, spec, scale, headline numbers, output location); out-of-band runs write dated
@@ -872,167 +870,85 @@ either gap, tighten it to an AST/type-level dependency check.
 
 One simulated participant — a party plus the tallies it holds — sits behind a single interface, `SimEntity`
 (`sim/entity.ts`), with interchangeable implementations chosen per run by name through `resolveEntity(name)`
-(default `fast`). So the same scenarios, traces and metrics run against either the real `taleus-core`-backed
-entity or a fast stand-in without touching the rest of the simulator (spec.md § *What is real*). An entity is
-constructed once per run: `instantiate(EntitySetup)` reads the whole-graph `Network` handed in "as if at birth"
-and returns an `EntityPopulation` — the discovery `hooks`, the optional `consensusPorts`, and the shared
-`TallyStore` (one record per tally; § *Moving money on commit*). Because the setup reads the whole graph, the
-entity modules are **observer/setup** under the isolation guard; the runtime ports they return delegate to the
-node-local producers (`terms.ts`'s capacity hooks, `identity.ts`'s signer), so no node decision is inlined.
+(default `fast`; an unknown name throws, since running another entity would answer a different question). So the
+same scenarios, traces and metrics run against either entity without touching the rest of the simulator (spec.md
+§ *What is real*). An entity builds its population once per run, on each medium it runs on: `instantiate(EntitySetup)`
+for the message medium (reached through `messagePopulation`, which refuses an entity without one), returning the
+discovery `hooks`, the optional `consensusPorts` and the shared `TallyStore` (one record per tally; § *Moving money
+on commit*); and `records(RecordSetup)` for the record medium (§ *Record medium*). Because a population reads the
+whole graph at setup, the entity modules are **observer/setup** under the isolation guard; the runtime ports they
+return delegate to the node-local producers (`terms.ts`'s capacity hooks, `identity.ts`'s signer), so no node
+decision is inlined.
 
-The **fast** entity (`fast-entity.ts`) is the deliberately-simple stand-in; the **real** entity
-(`real-entity.ts`) is the `taleus-core`-backed one described below. The fast entity
-owns the discovery/consensus port construction (`consensusHooks` / `consensusPorts`, lifted out of `harness.ts`
-and now module-private, invoked only by its `instantiate`) and backs the store with a plain in-memory map. Each implementation declares the `EntityCapability` set it can
-answer; the fast entity declares only what it honestly answers — `route-existence`, `capacity`,
+The **fast** entity (`fast-entity.ts`) is the deliberately-simple stand-in, on both media. On the message medium
+it owns the discovery/consensus port construction (`consensusHooks` / `consensusPorts`, module-private, invoked only
+by its `instantiate`) and backs the store with a plain in-memory map; on the record medium it keeps one plain shared
+record per tally (`record-fast.ts`). It declares only what it honestly answers — `route-existence`, `capacity`,
 `discovery-reach`, `discovery-cost`, `consensus-commit` (cooperative sign-and-settle), `network-conditions`
-(sleeping / late / dropped-link degradation) and `settlement` (lifts run through TallyNet's `SettlementNode` by
-`settlement-host.ts`, over this entity's discovery hooks; § *The settlement path*). It does **not** declare `bad-actors` (hostile resource ports),
-`voter-nomination` (nominated / non-default voter policy), `deadbeat` (needs the real recovery loop) or
-`trading` (needs a long-run balance model). Shaping it to this honest set was `tallysim-fast-entity`; the real
-`taleus-core` entity that carries the refused scenarios is `real-entity.ts`, described next.
+(sleeping / late / dropped-link degradation), `settlement` (lifts run through TallyNet's `SettlementNode` by
+`settlement-host.ts`; § *The settlement path*), `message-medium` and `record-medium`. It does **not** declare
+`bad-actors` (hostile resource ports), `voter-nomination` (nominated / non-default voter policy), `deadbeat` or
+`trading`.
 
-The real entity backs its shared record with `real-strand.ts`, a schema-emulating in-memory `EdgeStrand`
-modelled line-for-line on `taleus-core`'s build-excluded, non-exported `InMemoryTally`: it reproduces the tally
-schema's lift gates (PK collision, single-finalize, finalize/void exclusion, the settled balance) and verifies
-settlement through the exported `verifyVoterMajority` + `edgeInRecord`, so a committed lift moves real settled
-balance under the real finalize rules rather than a direct decrement. It is deliberately **not** a Quereus DB
-per tally — that is far too heavy for a large simulated network, and genuine async I/O would risk draining the
-virtual clock (every strand method settles within microtasks). It imports `taleus-core`, so it is node-only:
-held out of the platform-neutral build and the browser bundle (`tsconfig.build.json` excludes it, and both the
-`no-node-globals` and node-isolation guards classify it as node-only / observer-setup). _Tripwire:_ the
-authoritative lift gate is Quereus; this strand is agent-layer behavioural parity while no live Quereus
-lift-runner exists — if one ever lands in taleus-core, swap this strand for a thin adapter over it.
+The **real** entity (`real-entity.ts`) is `taleus-core`'s own lift code over real-schema tallies, and runs on the
+record medium only (`record-real.ts`; § *Record medium*). It declares `route-existence`, `capacity`,
+`discovery-reach`, `discovery-cost`, `network-conditions` and `record-medium`, and has no message-medium population,
+so the capability gate refuses it any message-medium scenario, naming `medium`. It imports `taleus-core`, so it is
+node-only: excluded from the neutral build and the browser bundle (`tsconfig.build.json`, the `no-node-globals`
+guard), and registered through `registerRealEntity()` (`register-real.ts`, reached from a Node host through the
+`tallysim/node` subpath) rather than a static barrel import, so the neutral barrel never pulls `taleus-core` into
+the viewer.
 
-The **real entity** (`real-entity.ts`) swaps exactly the two things the fast entity fakes. Its `TallyStore`
-holds one shared `RealStrand` per tally (seeded from the network's setup balance) and books a committed hop by
-running `taleus-core`'s exported `applyResolution` — finalize the hop's owned edge onto the shared strand straight
-from the lift's settled voter record, whose `applyResolution` deadbeat fold materialises the issuer's carried
-pledge (which rode its phase-1 promise) when the strand is un-pledged and then finalises — so a payment moves
-settled balance under the real finalize gates, not a direct decrement. The issuer direction (`payer = stock ⇒ 'S'`, `payer = foil ⇒ 'F'`) is
-chosen so the strand's signed delta equals the fast store's `applyLiftToBalance` move exactly; `record()` reads
-the strand's settled balance back and `project()` is byte-identical to the fast store's projection, so discovery
-sees the same changed capacity. Its consensus `resourceFor` carries each node's issued-edge pledges on its
-phase-1 promise (composed over the cooperative / fault-injected base) — the seam a cooperating partner finalizes
-a silent partner's edge through; `book` now depends on it for every hop (no local pre-pledge), so the cooperative
-and the deadbeat / partial-commit routes book through the same carried-pledge path (the deadbeat *behaviour* knob
-— `consensus.deadbeatFraction` — and its end-to-end tests now live in `real-entity.test.ts`). Two mechanics are worth pinning: **(1)** the
-originator supplies the mint payload — the real entity returns `{ edges: RecordEdge[] }` from `buildPayload`
-(threaded onto the lift options), which rides **unhashed** into `mintRecord`, so the served record carries the
-Taleus edges the strands finalize from (each edge's nonce is `makeNonce(sessionCode, linkIdForTally(t))`, which
-matches both the plan's topology nonce and the owned edge's `edgeInRecord` recomputation; a per-edge `liftId` of
-`sessionCode:tally` is the one id available to the payload, the carried pledge and the booking alike, since the
-transaction code is not minted until after `buildPayload` runs). **(2)** on commit, `bookCommittedLift` serves the
-settled record from EACH committed partner (keyed by entity id in `servedByEntity`) and hands them to `book`, which
-runs an **OR-gate** per tally: it finalises a tally from EITHER endpoint's served copy (one cooperating endpoint
-suffices — the silent partner's pledge rode its phase-1 promise and is carried in the live partner's merged
-record), and leaves a tally pending only when neither endpoint served. `bookCommittedLift` returns a
-`BookingReport` classifying each tally — booked ⇒ recorded; pending-yet-an-endpoint-committed ⇒
-`pendingProtocolFailure` (the bug surface a healthy run keeps at 0); pending-with-neither-online ⇒
-`pendingBothAbsent` (the only acceptable pend) — which `analyzeLift` folds into four per-lift Records fields summed
-to run totals and four CSV columns. The real entity imports `taleus-core`, so like the strand it
-is node-only: excluded from the neutral build + browser bundle, classified observer/setup by the isolation
-guard, and registered through `registerRealEntity()` (`register-real.ts`, wired into the consensus CLI) rather
-than a static barrel import, so the neutral barrel never pulls `taleus-core` into the viewer. `real-entity.test.ts`
-drives both entities directly to prove cooperative parity (line / ring / mesh, per-tally balances, circular
-conservation, capacity bounds). The detailed-metric and fault end-to-end suites now run on the real entity: the
-fast entity's refusal asserts are kept as the gate pin (selecting `'fast'` throws, naming the entity, the missing
-capability and the knob), while the real entity carries the bad-actor / voter sweeps in `consensus-runner.test.ts`
-(the `recoveredTotal`, `cooperatingCompletion`, hostile `voidReasons` and Records totals those sweeps exercise)
-and the fault end-to-end runs in `world/fault.test.ts` + `cli/world.test.ts` (a `refuse` ⇒ `refused-promise` void,
-an off-route `refuse` as a byte-identical no-op, a `non-relay` healed by contact points, a `slow-link` + `refuse`
-compose, and a `vote-void` ⇒ `voted-no-commit`). _Capability set:_ the fast set **plus** `bad-actors`, `deadbeat`
-and `voter-nomination` (not `trading`, and not `settlement`: its booking reads legacy lift records). Everything in
-this paragraph is the real entity on the **message** medium, built on `taleus-core`'s legacy lift code; on the
-record medium the real entity is `taleus-core`'s own lift code over real-schema tallies (§ *Record medium*), and
-both entities declare `record-medium`.
+No entity declares `bad-actors`, `deadbeat`, `voter-nomination` or `trading`. The message medium's legacy voting
+engine models those behaviours, but the fast entity does not answer them, and the record medium — the real entity's
+only medium — does not model them yet; until it does, every scenario or World fault that needs one is refused.
 
-**Standing cross-check.** The fast entity is trusted on large networks only because it is proven to match the
-real engine on small ones. A **standing cross-check** runs the SAME cooperative setup and payment sequence on
-both entities over the SAME generated network — line, ring and scale-free, across several seeds — and diffs every
-metric in the fast entity's declared scope, per payment: route existence (route + tally path), the consensus
-outcome and booked tally counts, the discovery reach / cost metrics, the simulated discovery timing, and (the
-crux across a depleting sequence) every tally's balance after each payment. It lives in two halves that share one
-comparison core (`crossCheckScenario` / `diffCrossChecks` in `src/sim/entity-cross-check.ts`, so they compare
-identically and cannot drift apart): the jest test `src/sim/entity-cross-check.test.ts` (inside `yarn test`), and
-the committed, regenerable `experiments/entity-cross-check/` (a standing guard that fails loudly on any
-disagreement, else writes a byte-pinned `out/summary.json`; it reaches a few larger scale-free sizes the test
-does not, up to 1,000 entities). **Finding: full agreement** — fast ≡ real on every declared-scope metric of
-every cooperative payment, over line / ring / scale-free × seeds × small-to-medium sizes, with **no** narrowing
-of the fast entity's capability set required. (Were a future divergence found, the fix is to narrow the fast
-entity's declared capabilities and record here exactly what was narrowed and **why** — not to loosen the
-comparison or suppress the failure.)
+**Standing cross-check.** The fast entity is trusted on large networks only because it is proven to match the real
+entity on small ones. `record-cross-check.ts` runs the same payment sequence over the same network on both
+entities' record populations and diffs each payment: the kind of result, routes found, queries and answers
+recorded, the route taken, every member's outcome, each tally's verdict and every tally's balance afterwards. The
+jest test `record-cross-check.test.ts` runs it on a line that spends a tally down, a ring with opening balances and a
+small scale-free network over a drawn sequence. **Finding: full agreement**, with no narrowing of the fast entity's
+capability set. (Were a divergence found, the fix is to narrow the fast entity's declared capabilities and record
+here what was narrowed and why — not to loosen the comparison.)
 
 **Entity selection.** A run names its entity by string, defaulting to `'fast'`. A scenario carries the name on
-`SimScenario.entity` (optional, so it round-trips through a trace header unchanged; absent ⇒ `'fast'`), and both
-sweep runners resolve per run with `resolveEntity(scenario.entity)` — the shared per-cell clone
-(`cloneSimScenario` in `sim/sweep-clone.ts`) copies `entity` onto every swept cell, so a sweep does not silently
-drop back to the fast entity. The
-World takes the name as a second constructor argument (`new World(versions, 'real')`) — the **default** when a
-setup command names none. A `generate`/`load` carries an optional `entity` field that overrides it **per setup**
-(stored as `this.setupEntity`, `command.entity ?? this.entityName`), so one long-lived World (the service holds one
-per process) can run some networks real and others fast without reconstruction. Both the constructor default and
-the per-setup override resolve lazily at each use (`resolveEntity(this.setupEntity)`) rather than in the
-constructor, so a test that calls `registerRealEntity()` after constructing the World still resolves `'real'`.
-`scenario()` stamps the active `setupEntity` into the saved trace header, so a replay / Run-it-live rebuilds the
-same kind. The capability gate always runs on the **resolved** entity, so selecting `'real'` still refuses a
-scenario needing a capability even the real entity lacks (e.g. `trading`), and `'fast'` still refuses bad-actors.
-The neutral build never imports the node-only real entity: a host/CLI/test calls `registerRealEntity()` to make
-`'real'` resolvable (the consensus CLI, the simulator CLI, and the `tallysim-server` host each do so at startup,
-the host via the `tallysim/node` subpath; the node hosts then default the World to `'real'`, and the MCP
-`generate`/`load` tools accept a per-setup `entity`). _Deferred:_ a CLI `--entity` flag is a later nicety. The
-fast↔real cross-check suite the spec asks for is **done** — see *Standing cross-check* above (the jest test
-`src/sim/entity-cross-check.test.ts` and the regenerable `experiments/entity-cross-check/`).
+`SimScenario.entity` (optional, so it round-trips through a trace header unchanged), and both sweep runners resolve
+per run with `resolveEntity(scenario.entity)` — the shared per-cell clone (`cloneSimScenario` in
+`sim/sweep-clone.ts`) copies `entity` onto every swept cell. The `consensus` CLI takes `--entity` (and `--medium`)
+to override a spec's base. The World runs the message medium, so it runs the fast entity: its constructor default is
+`'fast'`, and a `generate`/`load` naming an entity without a message-medium population (`'real'`) is refused at
+setup with the reason. `scenario()` stamps the active entity into the saved trace header, so a replay / Run-it-live
+rebuilds the same kind.
 
 Because it books only cooperative commits, the fast store is simplified to match: `ledger.ts`'s `bookInto`
 decrements directed capacity along every hop of a fully-cooperative route — the sole shape its declared set can
 produce (a partial commit, where a `commit` outcome leaves some member un-committed, arises only from a hostile
-non-relayer-with-contact-points case, which the dropped `bad-actors` capability now refuses up front) — and
-**throws loudly** if ever handed a partial, rather than silently booking a subset. The `TallyStore.book`
-interface keeps its `committed` parameter so the real entity implements the partial-aware per-hop booking without
-interface churn.
+non-relayer-with-contact-points case, which the absent `bad-actors` capability refuses up front) — and **throws
+loudly** if ever handed a partial, rather than silently booking a subset.
 
 **Capability gate.** Before a run builds any node, the simulator checks that the chosen entity can answer every
 question the scenario asks. `src/world/capability.ts` is the one place this mapping lives: `requiredCapabilities`
-reads the plain scenario data and returns the capability set it needs (`route-existence` + `capacity` always;
-`consensus-commit` when a `consensus` block is present, or `settlement` in its place when `consensus.path` is
-`'settlement'`, or `record-medium` in place of both when `medium` is `'record'`; `network-conditions` when a run makes nodes sleep, answer
-late, or links drop; `bad-actors` when `consensus` injects refusers, non-relayers, silent-after-promise nodes, or
-stacked voters; `deadbeat` when `consensus.deadbeatFraction` `> 0` (a deadbeat is a cooperative party offline
-until past the deadline, not a hostile actor, so it maps to its own capability — which only the real entity
-declares — not `bad-actors`); `voter-nomination` when `consensus` nominates a non-self voter set (`voterNomination` ≠ `'self'`)
-or overrides the consensus threshold (a `consensusMethod` block); the opt-in `discovery-reach` / `discovery-cost`
-metrics when a workload names them). The World and both sweep runners refuse up front — before `buildSimNetwork`
-— naming the entity, every missing capability, and the knob that needed each. A World's injected faults map
-through the same source of truth (`capabilitiesForFaults`: behaviour faults need `bad-actors`, link faults need
-`network-conditions`). Because the fast entity no longer declares `bad-actors` or `voter-nomination`, the gate
-now refuses those scenarios **end-to-end on the fast entity, not merely in unit tests**: every bad-actors sweep
-(refuser / non-relayer / silent-after-promise / stacked-voter) and bad-actors World fault (`refuse` / `vote-void`
-/ `non-relay`), and every voter-nomination scenario, is refused before any node is built. A
-`consensus.deadbeatFraction` scenario is refused the same way — the `deadbeat` capability now HAS a scenario knob,
-and only the real entity declares it. `trading` is refused the same way too (it still has no scenario knob yet;
-it is reached through the real entity or a future fault kind).
+reads the plain scenario data and returns the capability set it needs (`route-existence` + `capacity` always; the
+medium — `message-medium`, or `record-medium` when `medium` is `'record'`; on the message medium, `consensus-commit`
+when a `consensus` block is present, or `settlement` in its place when `consensus.path` is `'settlement'`;
+`network-conditions` when a run makes nodes sleep, answer late, or links drop; `bad-actors` when `consensus` injects
+refusers, non-relayers, silent-after-promise nodes, or stacked voters; `deadbeat` when `consensus.deadbeatFraction`
+`> 0` (a deadbeat is a cooperative party offline until past the deadline, not a hostile actor, so it maps to its own
+capability); `voter-nomination` when `consensus` nominates a non-self voter set (`voterNomination` ≠ `'self'`) or
+overrides the consensus threshold (a `consensusMethod` block); the opt-in `discovery-reach` / `discovery-cost`
+metrics when a workload names them). The World and both sweep runners refuse up front — before `buildSimNetwork` —
+naming the entity, every missing capability, and the knob that needed each. A World's injected faults map through the
+same source of truth (`capabilitiesForFaults`: behaviour faults need `bad-actors`, link faults need
+`network-conditions`), so the World refuses a `refuse` / `vote-void` / `non-relay` fault at inject time.
 
-**What runs where.** The hand-driven protocol-defence tests (forgery rejection, equivocation detection,
-junk-commit flood rejection, the recovery loop, non-relayer stranding, multi-voter / nominated-referee folding) are
-white-box `tallynet` tests driven through `buildSimNetwork`, which bypasses the capability gate — they run
-identically no matter which entity backs the store, so they live once at the engine level
-(`hostile-scenarios.test.ts`, `voter-harness.test.ts`, `consensus-timeout.test.ts`) and are never duplicated per
-entity. The scenarios the capability gate refuses on the fast entity instead run on the **real** entity, in the
-files that now hold them: the `consensus-runner.test.ts` bad-actor **sweep** tests (refuser / non-relayer /
-stacked-voter metric aggregation — `recoveredTotal`, `cooperatingCompletion`, `voidReasons`; see § *Commit vs.
-found* for the refuser sweep's floor-property pin); the `world/fault.test.ts` and `cli/world.test.ts` `refuse` /
-`non-relay` / `vote-void` **end-to-end fault** tests (a `refused-promise` void, non-relay recovery via contact
-points, a voted-no-commit by a gated self-voter); the `deadbeat` scenario and the
-partial-commit-via-shared-record balance assertion (`real-entity.test.ts`'s deadbeat / partial-commit suite);
-and the timeout + hostile-actor scenarios re-run through the real accounting engine and read off its own live
-store balances to pin **principle 5** directly — a byzantine actor hurts only itself and perhaps its direct
-partners, never a remote party (`real-entity-scenarios.test.ts`).
-
-The real entity's emitted trace is pinned structurally identical to the fast entity's — same `TraceSink` event
-stream, same `buildSimNetwork` path — and a trace recorded from it parses with tallysim's own `parseTrace`, the
-same headless parser `tallysim-viewer` imports and replays with, so a recorded real-entity run replays in the
-viewer with **no viewer change** (`real-entity-trace-parity.test.ts`; see § *Trace & replay format*).
+**What runs where.** The hand-driven protocol-defence tests (forgery rejection, equivocation detection, junk-commit
+flood rejection, the recovery loop, non-relayer stranding, multi-voter / nominated-referee folding) are white-box
+`tallynet` tests driven through `buildSimNetwork`, which bypasses the capability gate — they run identically no matter
+which entity backs the store, so they live once at the engine level (`hostile-scenarios.test.ts`,
+`voter-harness.test.ts`, `consensus-timeout.test.ts`). The sweep- and World-level runs of those behaviours are refused
+by the gate, pinned in `consensus-runner.test.ts`, `late-commit-runner.test.ts`, `trading-run.test.ts`,
+`world/fault.test.ts` and `cli/world.test.ts`.
 
 ### Scale
 
@@ -1075,59 +991,6 @@ count alone — the smaller, off-threshold `found-vs-oracle` grids (§ Discovery
 at both sizes, writes `out/run.log`); see that directory's README for the sweep-grid-cost convention this
 follows. `scale-timing.mjs`'s sizes/queries/degree/depth/seeds are all CLI flags (its header comment documents
 them) for measuring other points.
-
-#### Real entity — the full-payment cost (why "small networks")
-
-The table above times the fast entity's **discovery only**. The real (`taleus-core`-backed) entity is "for small
-networks" (spec.md § *What is real*); ticket 9.441 puts a number on *that* claim the same way, but times a WHOLE
-committed payment — discover → drive the sign-and-settle lift → **finalize** the record onto the shared strands
-(`runQuery` → `runLiftForOutcome` → `bookCommittedLift`, the path `real-entity.test.ts` drives) — because the
-real entity's extra cost over the fast one is the per-committed-tally finalize (`RealStrand` + `applyResolution`)
-in booking, not discovery. Same `scale-free`, `edgesPerNode = 3`, unlimited capacity, `D = 6`, fixed seeds;
-sizes `{100, 1,000, 10,000}` (each payment found and committed). Measured on the same machine as above:
-
-| entityCount | tallies | payments | mean/payment | p50 | p90 | max | peak RSS |
-|---|---|---|---|---|---|---|---|
-| 100 | 291 | 20 | ≈ 0.11 s | ≈ 0.11 s | ≈ 0.14 s | ≈ 0.21 s | ≈ 0.16 GB |
-| 1,000 | 2,991 | 20 | ≈ 0.26 s | ≈ 0.14 s | ≈ 0.51 s | ≈ 1.1 s | ≈ 0.23 GB |
-| 10,000 | 29,991 | 20 | ≈ 2.8 s | ≈ 1.6 s | ≈ 5.0 s | ≈ 11.5 s | ≈ 1.5 GB |
-
-**The honest decomposition refines the "real is heavy" intuition.** The harness sums each phase per size (the
-discover / lift / finalize totals in `out/run.log`), and the split shows the real engine's cost is **narrow and
-specific**, not pervasive:
-
-- **Discovery dominates at scale, exactly as it does for the fast entity** (≈ 86 % of the 10,000 batch is the
-  `runQuery` fan-out — the *same* distributed search the fast-entity table above times), so the real entity's
-  end-to-end *cooperative* payment is only marginally slower than a fast full payment and sustains the same
-  sizes. The one-time setup (`buildSimNetwork` wiring the consensus network, ≈ 5 s at 10,000) is paid by
-  **both** entities; building one `RealStrand` per tally adds negligibly on top. What the fast entity actually
-  saves at scale is that the **discovery-only** sweeps — the simulator's bulk work — wire *no* consensus ports at
-  all, making their `buildSimNetwork` ≈ 30× cheaper (≈ 0.16 s vs ≈ 5 s at 10,000).
-- **The real engine's distinctive cost is the finalize** (`bookCommittedLift` → `applyResolution` onto the shared
-  strand): ≈ 13–21 ms per committed payment, growing slowly with network size as hub nodes carry more tallies for
-  `issuedWirePledges` to scan — versus essentially zero (a balance decrement, ≈ 1 ms per *whole batch*) for the
-  fast store. *Per committed tally* that is the ~100× "far heavier than a decrement" the real strand is built to
-  be — but a cooperative payment commits only a short route, so in absolute terms it adds milliseconds, not
-  seconds, to a payment otherwise dominated by discovery. It is where tallies-per-payment or payments-per-run grow
-  (long routes, or a full real-entity sweep) that this term, and the per-tally strand memory, decide the ceiling.
-
-So **when to pick each**: the fast entity for large **discovery** work (no consensus machinery, cheapest to build
-at scale); the real entity for real **accounting behaviour** — the finalize gates, carried pledges, deadbeat
-recovery and voter nomination that are its exclusive capabilities — on **small** networks, where the per-tally
-finalize and per-tally shared strand are affordable and the shared discovery ceiling isn't hit.
-
-**Ceiling.** 10,000 entities is the comfortable agent-runnable real-entity ceiling (≈ 1–2 min batch, peak RSS
-≈ 1.5 GB on the default heap). A 50,000-entity point is **not agent-runnable**: it inherits the *same* discovery
-ceiling the fast entity hits at 50,000 (default-heap OOM + minutes-long worst-case queries at the `degree^D ≈ N`
-threshold, above) **plus** the real store's per-tally strand memory, so it needs a raised heap and human/CI time
-(`NODE_OPTIONS=--max-old-space-size=12288 node real-scale-timing.mjs --sizes 50000 --queries 12`). The ceiling is
-a property of the distributed discovery search at the threshold, not of the accounting engine, which adds only
-milliseconds per payment.
-
-**Reproduce:** `packages/tallysim/experiments/real-entity-scale/regenerate.sh` (rebuilds tallysim, runs the
-full-payment harness at all three sizes, writes `out/run.log`); its README carries the decomposition table and
-the same representative-sample (not byte-pinned) convention the fast entity's log follows.
-`real-scale-timing.mjs`'s sizes/queries/degree/depth/seeds are all CLI flags for other points.
 
 ## Discovery simulation
 
@@ -1650,26 +1513,14 @@ promise phase always propagates, through and to a silent node, so the voter set 
 still commits at the voter level — then goes **offline for the commit phase**: it neither sends nor receives a
 commit-phase record and serves no pulls, exactly like a silent-after-promise node, until it comes back past the
 deadline. Mechanically it is therefore folded into the **same** `silentAfterPromiseFor` port as the plain silent
-set. The headline guarantee this proves (`real-entity.test.ts` § *deadbeat / partial-commit behaviour*): **a
-partner who promises then goes silent never blocks a payment.** Each shared tally a deadbeat touches is finalised
-by its *cooperating* partner, straight from the deadbeat's **carried phase-1 pledge** — the issuer-signed pledge
-that rode the deadbeat's promise `attachment` and survived the merge into the live partner's record, which
-`applyResolution`'s deadbeat fold materialises when the shared strand is un-pledged (§ *The entity interface*,
-the OR-gate). So one cooperating endpoint per tally suffices to record it; the deadbeat finds its tallies already
-settled when it returns (idempotent, a `skipped-idempotent` re-book that moves no balance). The containment
-boundary (principle 5) is **both ends silent**: the one tally whose *both* parties are deadbeats has no
-cooperating endpoint to finalise it, so that single edge stays unrecorded — the harm contained strictly between
-the two silent parties, every other tally on the route still clearing. A deadbeat differs from a plain silent
-node in exactly **one** way: because it is expected to come back, it stays **IN** the cooperating-completion
-denominator — folded into `silentAfterPromiseFor` but deliberately **NOT** into the per-lift `nonCooperating`
-exclusion (which stays `nonRelayers ∪ silent`), whereas a plain silent node is excluded as permanently stranded
-(`consensus-runner.ts` `consensusConfigFromCompiled`). The deadbeat behaviour is the real entity's alone: it maps
-to the `deadbeat` capability (§ *The entity interface*, capability gate), which only the real entity declares, so
-a `consensus.deadbeatFraction` scenario is refused up front on the fast entity. The four Records metrics
-(`recordedCount` / `pendingCount` / `pendingProtocolFailure` / `pendingBothAbsent` per lift, summed to the four
-CSV columns — § *Consensus metrics*) are what measure all of this: a both-ends-silent tally lands in
-`pendingBothAbsent` (the only acceptable pend), and a cooperating-endpoint tally that nonetheless failed to
-finalise would land in `pendingProtocolFailure` — the bug surface a healthy deadbeat run keeps at 0.
+set. A deadbeat differs from a plain silent node in exactly **one** way: because it is expected to come back, it
+stays **IN** the cooperating-completion denominator — folded into `silentAfterPromiseFor` but deliberately **NOT**
+into the per-lift `nonCooperating` exclusion (which stays `nonRelayers ∪ silent`), whereas a plain silent node is
+excluded as permanently stranded (`consensus-runner.ts` `consensusConfigFromCompiled`). The question it asks — does a
+partner who promises then goes silent ever block a payment, and is the harm contained to the tallies whose both ends
+are silent — needs an entity that settles each tally from its cooperating partner. No entity declares the `deadbeat`
+capability today (§ *The entity interface*), so a `consensus.deadbeatFraction` scenario is refused up front; it waits
+on the record medium modelling a party that takes up nothing until past the deadline.
 
 ### Voter model
 
@@ -2054,13 +1905,9 @@ effect, never a depleted tally), 50 queries, seeds `[1, 2]`, consensus enabled. 
 `commit-vs-found.jsonl` byte-identically and runs in ≈ 1 minute.
 
 It runs on the **fast entity**, which declares no `bad-actors` — so the experiment measures only *cooperative*
-degradation (the network drops messages), not misbehaving participants. The earlier **refuser sweep**
-(`consensus.refuserFraction`, a `bad-actors` dial) is refused by the capability gate on the fast entity, so it
-runs on the real (`taleus-core`-backed) entity instead — `consensus-runner.test.ts`'s `runConsensusSweep —
-real-entity bad-actor + voter sweeps` suite drives it there, asserting a refuser on a taken route voids with
-`refused-promise` and that `cooperatingCompletion` stays a well-formed fraction in `[0, 1]`. That pins the
-mechanism as a unit-test floor property; no checked-in experiment yet reproduces the full 0–50 % refuser-fraction
-`pCommitGivenFound` curve on the real entity the way the fast entity's drop-fraction sweep below does.
+degradation (the network drops messages), not misbehaving participants. A **refuser sweep**
+(`consensus.refuserFraction`, a `bad-actors` dial) is refused by the capability gate: no entity declares
+`bad-actors` today (§ *The entity interface*).
 
 **What the data shows** (averaged over seeds): **dropped links cost twice — fewer routes found, and found routes
 void at the deadline.** Sweeping `conditions.dropFraction ∈ {0..0.5}` (the shared conditions map, degrading both
@@ -2085,9 +1932,7 @@ itself at its deadline** (`voted-no-commit`) rather than hanging — credit is f
 *permanently* `pending` only when the needed **voter** (not merely a participant) is also cut off — the
 dead-voter case, which this self-voting sweep never hits (`permanentlyPendingCount` = 0 throughout). What would
 still improve the dropped-edge outcome is self-*re-routing* around the dark link so the lift commits instead of
-deadline-voiding — the deferred `tallynet-evidence-rerouting` work. The hostile counterpart — refusing nodes
-that abandon a lift cleanly and promptly (`refused-promise`) — runs on the real entity instead, per the refuser
-sweep above.
+deadline-voiding — the deferred `tallynet-evidence-rerouting` work.
 
 ### Late-commit rate — the delivery-timing experiment
 
@@ -2098,7 +1943,7 @@ conditions. Its runner, `sim/late-commit-runner.ts` (`runLateCommitSweep(spec)` 
 streams are byte-identical and it cannot drift on how a payment discovers and settles. Two deliberate departures:
 **booking is skipped** (late/dark timing is read from the trace produced *inside* `runLiftForOutcome`, before any
 booking, and the sweeps are unlimited-capacity so nothing depletes — which makes it cheaper than the consensus
-sweep and drops the real entity's finalize cost), and **circular routes are refused** (position is ambiguous when
+sweep), and **circular routes are refused** (position is ambiguous when
 the origin sits at both ends; linear routes only). Per lift it inverts `result.route` to the positional member
 keys (index === position, `route[0]` = the deciding self-voting originator) and calls `analyzeLiftTiming`; at run
 end `summarizeLateCommit` classifies over a **deadline grid** of `step` = `{0.5, 1, 1.5, 2, 3} × deliveryBound`
@@ -2225,7 +2070,7 @@ object reference passes between parties. Its search terms are the message medium
 every link a party offers, and the value port sets aside on a tally what its own link names. Between steps a
 party keeps its `MemorySettlementStore` and its random stream, nothing else.
 
-**The real entity on records** (`sim/record-real.ts`, node-only like the message medium's real entity) forms every
+**The real entity on records** (`sim/record-real.ts`, node-only) forms every
 tally as Taleus does, between the two parties' own engines (`openTaleus`) over `taleus-core`'s in-memory strand
 fabric — invitation, seating, naming, credit, contract, trading variables naming each party's agent key — so
 every row a lift writes is validated by both replicas against the real schema. A sim tally maps onto it so the two
@@ -2274,9 +2119,9 @@ step also pushes more facts per lift than a long-lived one, which remembers what
 counterpart, by design: `commit-vs-found` as checked in (legacy voting; its settlement-path variant does run),
 `late-commit-rate` (commit-push delivery timing to voters and contact points), the hostile-voter, stacked-voter,
 voter-nomination, refuser, non-relayer, silent-after-promise and deadbeat scenarios (`bad-actors`, `deadbeat`,
-`voter-nomination`; refused as legacy-only knobs), circular lifts, the message-medium entity cross-check and the
-real-entity scale timings (both of the legacy real entity), and the trading run (built on the persistent legacy
-lift context). On records the fault models would be re-expressed as behaviour on a tally — a party that does not
+`voter-nomination`; refused as legacy-only knobs), circular lifts, and the trading run (built on the persistent
+legacy lift context). With the real entity on the record medium only, those scenarios have no entity on either
+medium: they are refused until the record medium models them. On records the fault models would be re-expressed as behaviour on a tally — a party that does not
 take up what arrives, or records a refusal — which is later work. The viewer draws message-medium trace events
 (queries sent, rounds, legacy consensus records); to animate a record-medium run it would need the host to trace
 each record made (`{ tally, kind, from, to, at }`) and each step taken, a header naming each lift's route and its
@@ -2426,8 +2271,7 @@ sweep never races the booker — the sequential-lift invariant), each side's con
 otherwise reset to 0. At `callDue.periods` consecutive periods (default `{ balanceFraction: 0.8, periods:
 30 }`) the creditor calls the **whole** debt due: the balance moves to exactly zero on the shared record via
 a **direct settle** — the sim's stand-in for a **direct chit**, a duly signed pledge outside any lift, which
-the schema accepts with none of the lift gates (`RealStrand.chit`; the fast store decrements the one shared
-record) — the changed capacity is projected into discovery exactly as a booked hop is, the value counts in
+the schema accepts with none of the lift gates (the fast store decrements the one shared record) — the changed capacity is projected into discovery exactly as a booked hop is, the value counts in
 `debtsCalledDue` / `valueCalledDue`, and the counter resets. The period's metrics snapshot is taken **after**
 the sweep, so a record reflects its own period's calls.
 
@@ -2519,12 +2363,11 @@ and reports the full time series: payment success and success-*given-route*, cap
 **stranded**, self-**clearing** vs debt **called due**, balances **by profile**, **clogs**, and **bad actors**
 over time.
 
-Because a whole real-entity trading **year** at the developer's defaults (500 entities × ~365 periods) runs for
-**hours** — the real engine's tens-of-ms-per-committed-payment cost (§ *Scale*) times the hundreds of thousands
-of payments a year dispatches — it is **not agent-runnable** and ships as **two configs of one closed economy**,
-mirroring how the tier splits agent-runnable sweeps from out-of-band scale runs:
+The trading-year experiment ships **two configs of one closed economy** with injected refusers. The trading run
+drives the message medium, where no entity declares `bad-actors` (the real entity runs on the record medium only),
+so both configs are refused and declared `outOfBand`; their committed outputs are the last runs made. The configs:
 
-- **The pilot** (committed, byte-pinned, `regenerate.sh`) — a **40-entity × 36-period** real-entity run of a
+- **The pilot** (committed, `regenerate.sh` while it ran) — a **40-entity × 36-period** run of a
   minimal **closed supply-chain ring** (household → shop → distributor → firm → household, plus a hub), clean
   flow closure, fixed **integer** credit limits (so the exact-pin stranding/clog metrics actually fire — see
   the `strandedCapacity` NOTE on why float-limit populations read ~0), and two injected refusers. It
@@ -2658,9 +2501,8 @@ dispatched command (and an `error` when `!ok`). Entities are addressed by intege
   stand-in (`buildCircularOutcome`); wiring the protocol-found loop the discovery sweep already measures into
   this trace path is the follow-on `feat-tallysim-clearing-trace`. `discover`
   **instantiates the entity once** for the attempt — it inlines `instantiate` + `buildSimNetwork` (rather than
-  calling `buildSim`) so the discovery hooks, consensus ports, the shared tally **store** and the entity's
-  `buildPayload` all come from that one `instantiate`: the store a later `proceed` books into shares its strands
-  with the ports that pledged them (the real-entity correctness). The pre-discover store a `query` reads (seeded
+  calling `buildSim`) so the discovery hooks, consensus ports and the shared tally **store** all come from that one
+  `instantiate`. The pre-discover store a `query` reads (seeded
   by `resetStore` at `setup` / `startPayment`) is a throwaway that `discover` then reassigns — not the finalise
   target — so there is no second finalise-time instantiate.
 - **`listPlans`** — each found plan's **path** (its ordered link **nonces**, which a client walks through a
@@ -2671,10 +2513,7 @@ dispatched command (and an `error` when `!ok`). Entities are addressed by intege
   Index order is discovery order — what `proceed` addresses.
 - **`proceed`** `{ planIndex? }` — settle the **caller-chosen** plan (omit `planIndex` ⇒ the originator's
   `shortest` policy pick), booking a commit into the shared tally store + projecting capacity exactly as the
-  consensus sweep runner does (it reuses that runner's exported `bookCommittedLift`). It threads the discover-phase
-  entity's `buildPayload` into the lift options when present, so the real entity's minted record carries the
-  `{ edges }` its store finalises from (the fast entity supplies none, leaving the options byte-identical). An
-  empty-plan outcome is skipped (`outcome: 'skipped'`, lift left unset). Settles
+  consensus sweep runner does (it reuses that runner's exported `bookCommittedLift`). An empty-plan outcome is skipped (`outcome: 'skipped'`, lift left unset). Settles
   **once** per attempt: a second `proceed` fails rather than re-booking — `startPayment` again to settle differently.
 - **`step`** `{ by: 'event' | 'phase' }` / **`run`** — advance a presentation cursor over the recorded trace.
 

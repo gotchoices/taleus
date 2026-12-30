@@ -12,9 +12,8 @@
  * {@link cloneSimScenario} clones **every** optional {@link SimScenario} field unconditionally. For the
  * discovery runner that is harmless and, for `entity`, a fix: `consensus`/`consensusSeed`/`trading` are absent
  * on its scenarios (and ignored by its `runOne` even if present), and copying `entity` means a discovery sweep
- * whose base set a non-default `entity` no longer silently reverts to the fast default for every cell (that
- * revert was a dormant latent divergence — harmless today only because real-entity discovery is byte-identical
- * to fast-entity discovery and no discovery spec sets `entity`). The consensus runner already cloned every
+ * whose base set a non-default `entity` (the record-medium `'real'`) never silently reverts to the fast default for
+ * a cell. The consensus runner already cloned every
  * field, so for it this is its current behaviour verbatim.
  *
  * The per-field clone helpers (`cloneConditions`, `cloneConsensus`) stay module-private. The runners import

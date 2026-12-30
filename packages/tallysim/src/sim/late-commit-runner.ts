@@ -37,7 +37,7 @@
  * The consensus runner books each committed lift into the shared tally store so the NEXT query sees depleted
  * capacity. This runner does **not** book: late/dark timing is read from the trace produced inside
  * {@link runLiftForOutcome} (before any booking), the sweeps run **unlimited** capacity so nothing depletes,
- * and the real entity's distinctive finalize cost falls away. The node set still persists and its code streams
+ * and booking would only cost time. The node set still persists and its code streams
  * advance per lift exactly as in the consensus runner (fresh unique codes), so the run stays deterministic.
  *
  * ── Sequential only; seeds mirror the consensus runner ───────────────────────────────────────────────────
@@ -209,8 +209,8 @@ export async function runLateCommitSweepToArray(spec: SimSweepSpec): Promise<Lat
 async function runOne(scenario: SimScenario, coords: Record<string, number>, runSeed: number): Promise<LateCommitRunRecord> {
 	validateConsensusSpec(scenario.consensus)
 	assertLegacyConsensusPath(scenario, 'late-commit sweep')
-	// Capability gate before any network is built (a dark-party / non-relayer run needs the real entity's
-	// `bad-actors`; a plain latency/drop/sleeping run runs on the fast entity). Inert on a runnable scenario.
+	// Capability gate before any network is built (a dark-party / non-relayer run needs `bad-actors`, which no
+	// message-medium entity declares; a plain latency/drop/sleeping run runs on the fast entity).
 	assertScenarioRunnable(resolveEntity(scenario.entity), scenario)
 	if (scenario.consensus?.routeShape === 'circular') {
 		// Circular / clearing routes put the origin at both ends, so a seat's position is ambiguous — out of scope
