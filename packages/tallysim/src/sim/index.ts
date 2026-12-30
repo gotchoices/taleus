@@ -33,6 +33,7 @@
  * - `record-step.ts` — one settlement step on a fresh `SettlementNode`: what it records, when it wakes.
  * - `record-fast.ts` — the fast entity on the record medium: one plain shared record per tally.
  * - `record-host.ts` — drive searches and lifts on the record medium; read outcomes and tally verdicts.
+ * - `record-cross-check.ts` — run one payment sequence on two entities' record populations and diff them.
  */
 
 export * from './naming.js'
@@ -64,3 +65,4 @@ export * from './record-medium.js'
 export * from './record-step.js'
 export * from './record-fast.js'
 export * from './record-host.js'
+export * from './record-cross-check.js'

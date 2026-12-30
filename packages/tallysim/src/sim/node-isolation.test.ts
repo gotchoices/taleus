@@ -103,6 +103,8 @@ const OBSERVER_SETUP: Record<string, string> = {
 	'record-entity.ts': 'the record-medium entity interface types; RecordSetup references the whole-graph Network, so observer/setup (like entity.ts)',
 	'record-medium.ts': "the record medium (the world): carries a record across a tally to its partner on the run's clock under the link conditions, reading tally endpoints off the Network",
 	'record-fast.ts': "the fast entity's record population: reads the whole Network at setup to build one shared record per tally and each party's own tally list; each party's steps then read only its own tallies",
+	'record-real.ts': "the real entity's record population: forms every tally between its parties' engines from the whole Network at setup, and imports taleus-core, which the node-runtime import allow-list forbids — so observer/setup",
+	'record-cross-check.ts': 'the fast↔real cross-check on the record medium (manager): drives whole runs of two entities over one network and diffs each payment — takes SimEntity instances, never imports the real entity',
 	'record-host.ts': 'observer/driver for the record medium: starts searches and lifts, carries every record to its partner, reconstructs the route (reconstructRoute) and reads each tally\'s verdict',
 	'index.ts': 'the barrel re-exporting the whole tier',
 }

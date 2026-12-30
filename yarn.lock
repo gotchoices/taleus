@@ -8617,6 +8617,7 @@ __metadata:
     "@ipld/dag-cbor": "npm:^11.0.0"
     "@noble/curves": "npm:^2.4.0"
     "@optimystic/quereus-plugin-crypto": "npm:^1.36.0"
+    "@quereus/quereus": "npm:^6.4.0"
     "@types/jest": "npm:30.0.0"
     "@types/node": "npm:26.1.1"
     cross-env: "npm:7.0.3"
