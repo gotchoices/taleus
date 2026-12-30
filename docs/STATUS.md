@@ -70,6 +70,11 @@ Open:
   exposure names could carry its own reads, as a table's checks do.
 - [ ] **`insert or replace` under an insert-only exposure** replaced rows (4 of 8 writes in the spike):
   an update and delete the exposure did not grant (sandbox authorizer or quereus#41).
+- [ ] **cadre-task (the developer's other context): a task's eligible machines as a set,** not one pinned
+  machine, so a lift step goes only to the party's agents on its tally. Until then each lift step checks
+  its own machine is an agent there (`taleus-core` `lifts/agents.ts`) and declines, which cadre-task
+  hands on at once (the next machine's turn starts when the failure is recorded; no slot is waited).
+  Agents are named by identity key, cadre-task works in peer ids.
 - [ ] The identity signer's domain separation (signing exactly what the tally schema checks, for now).
 - [ ] Until the runner is wired: run the lift handlers in-process (an app's own runner; a package on a
   cadron), though that breaks "cadrons know Taleus only through the sandbox" for a while? (developer)

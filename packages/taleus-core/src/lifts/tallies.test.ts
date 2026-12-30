@@ -26,6 +26,7 @@ import { answerableTarget, keyAgent } from '../tally/lifts.js'
 import { TODAY, trading, type TradingTally } from '../tally/test-harness.js'
 import { publishTradingVariables } from '../tally/trading.js'
 import type { Quote } from './amounts.js'
+import { NotAnAgent } from './agents.js'
 import { tallyHold } from './hold.js'
 import { routesFound, startReverseSearch, startSearch, takeAnswers, takeQuery, takeReverseQuery, type Recorded, type SearchParty } from './search.js'
 import { PortfolioSettlementStore } from './settlement-store.js'
@@ -495,6 +496,33 @@ describe('a route search whose only medium is the tallies', () => {
 		// With room for exactly the 1000 cents, the route stands.
 		expect((await search({ ab: USD, bc: MILLICHIP, want: 5000, abBound: 1000 }, [price])).routes).toHaveLength(1)
 	}, WORLD_TIMEOUT_MS)
+
+	describe('only an agent of its party acts on a tally', () => {
+		it('a machine of B not named in its trading variables declines B’s part, and one that is named takes it', async () => {
+			const [a, b, c] = (await Promise.all(['A', 'B', 'C'].map(liftParty))) as [LiftParty, LiftParty, LiftParty]
+			const ab = await tallyBetween(a, b)
+			await tallyBetween(b, c)
+			const world = new World([a, b, c], cidOf(payeeDecidesRuleSet), () => payeeDecidesDriver())
+			const query = {
+				target: { address: { key: c.liftKey } },
+				sessionCode: generate(TTL_MS, { now: world.now }),
+				intents: { L: { units: UNITS, denom: 'CHIP', divisor: 1 } },
+				maxDepth: 4,
+				method: DEFAULT_CONSENSUS_METHOD,
+				ruleSet: world.ruleSet,
+				ruleSetValues: {},
+				ttlMs: TTL_MS,
+			}
+			await startSearch(searcher(world, a, [], []), query)
+			const theirs = b.tallies.find(t => t.id === ab.cid)!
+			// Another machine of B's cadre, which B's trading variables do not name.
+			const stranger = { ...searcher(world, b, [], []), agentOn: () => keyAgent(newKey()) }
+			await expect(takeQuery(stranger, theirs, query.sessionCode)).rejects.toBeInstanceOf(NotAnAgent)
+			await expect(ab.tally.sees(a.party, 'select count(*) as N from App.LiftAnswer')).resolves.toEqual([{ N: 0 }])
+			const recorded = await takeQuery(searcher(world, b, [], []), theirs, query.sessionCode)
+			expect(recorded.length).toBeGreaterThan(0)
+		}, WORLD_TIMEOUT_MS)
+	})
 
 	describe('from both ends', () => {
 		/**

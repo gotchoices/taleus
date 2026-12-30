@@ -15,6 +15,7 @@
  */
 import type { TrxParticipantResource } from 'tallynet'
 import { conditionalChit, liftChit, liftRelease, type AgentSigner } from '../tally/lifts.js'
+import { isAgentOn, mustBeAgentOn } from './agents.js'
 import { carried, intakeOf, payeeIntake, standingOn, type Quote } from './amounts.js'
 import { factKeysOn, liftRefOf, liftRowsFor, tallyFor, type LiftTally } from './tally.js'
 
@@ -48,7 +49,7 @@ export function tallyHold(options: HoldOptions): Hold {
 			// middle of its own loop, and acting on its own it holds to its prices and trading variables
 			// like any party there: what comes back must cover what it gives.
 			const originator = ctx.record.topology.members[0]?.address.key === ctx.member.address.key
-			if (originator && ctx.inLinks.length === 0) return true
+			if (originator && ctx.inLinks.length === 0) return agentOnEvery(options, ctx.outLinks.map(link => tallyFor(options.tallies, ctx.record, link.nonce)))
 			const [inLink] = ctx.inLinks
 			const inTally = inLink && tallyFor(options.tallies, ctx.record, inLink.nonce)
 			if (!inTally || ctx.inLinks.length > 1 || ctx.outLinks.length > 1) return false
@@ -58,7 +59,8 @@ export function tallyHold(options: HoldOptions): Hold {
 			const [outLink] = ctx.outLinks
 			if (!outLink) return !originator && payeeIntake(incoming.units, intake) !== undefined
 			const outTally = tallyFor(options.tallies, ctx.record, outLink.nonce)
-			if (!outTally) return false
+			// The conditional chit on the outgoing tally is this machine's to sign: it must be an agent there.
+			if (!outTally || !(await isAgentOn(outTally, options.agentOn(outTally).publicKey))) return false
 			const clutch = (await standingOn(outTally, outTally.side)).clutch
 			const need = carried(options.quote, incoming, termsOf(outLink.intents), clutch, intake)
 			return need !== undefined && BigInt(incoming.units) >= need
@@ -102,6 +104,8 @@ export function tallyHold(options: HoldOptions): Hold {
 			if ((await holds(tally, 'Ledger', liftId)) || (await holds(tally, 'LiftVoid', liftId))) return
 			const proof = await factKeysOn(tally, liftId)
 			const agent = options.agentOn(tally)
+			// The outcome is recorded by an agent of either party; if this machine is not one, another does it.
+			await mustBeAgentOn(tally, agent.publicKey)
 			if (ctx.success) {
 				const [contract] = await tally.read<{ Number: number }>('select max(Number) as Number from App.TallyContract')
 				await tally.write([
@@ -122,6 +126,12 @@ export function tallyHold(options: HoldOptions): Hold {
 			}
 		},
 	}
+}
+
+/** Whether this machine is an agent of its party on every one of these tallies (each one the lift names). */
+async function agentOnEvery(options: HoldOptions, tallies: readonly (LiftTally | undefined)[]): Promise<boolean> {
+	for (const tally of tallies) if (!tally || !(await isAgentOn(tally, options.agentOn(tally).publicKey))) return false
+	return true
 }
 
 /** Whether the tally holds a row of `table` for this lift. */

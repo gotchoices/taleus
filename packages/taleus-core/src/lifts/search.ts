@@ -27,6 +27,7 @@ import {
 	type UniQuery,
 } from 'tallynet'
 import { routeAnswer, routeQuery, type AgentSigner } from '../tally/lifts.js'
+import { isAgentOn, mustBeAgentOn } from './agents.js'
 import { carried, intakeOf, other, payeeIntake, roomOn, sameUnit, standingOn, unitOn, type Quote, type Unit } from './amounts.js'
 import type { Intake } from './fees.js'
 import { decodeValue, encodeValue } from './encoding.js'
@@ -87,6 +88,7 @@ export async function startReverseSearch(party: SearchParty, query: UniQuery<Ter
 export async function takeQuery(party: SearchParty, tally: LiftTally, sessionCode: string): Promise<Recorded[]> {
 	const query = await queryOn(tally, sessionCode, other(tally.side), false)
 	if (!query) return []
+	await mustBeAgentOn(tally, party.agentOn(tally).publicKey)
 	const step = await considerQuery(await portsFor(party, sessionCode), query, tally.id, await heldBy(party, sessionCode, true))
 	if (!step.taken) return []
 	const answered = await recordAnswer(party, tally, sessionCode, step.answer)
@@ -100,6 +102,7 @@ export async function takeQuery(party: SearchParty, tally: LiftTally, sessionCod
 export async function takeReverseQuery(party: SearchParty, tally: LiftTally, sessionCode: string): Promise<{ recorded: Recorded[]; routes: Route[] }> {
 	const record = await queryOn(tally, sessionCode, other(tally.side), true)
 	if (!record) return { recorded: [], routes: [] }
+	await mustBeAgentOn(tally, party.agentOn(tally).publicKey)
 	const forward = [...ownStart(party, sessionCode), ...(await heldBy(party, sessionCode, false))]
 	const step = await considerReverse(await portsFor(party, sessionCode), record, tally.id, forward)
 	if (!step.taken) return { recorded: [], routes: [] }
@@ -121,6 +124,7 @@ export async function takeAnswers(party: SearchParty, tally: LiftTally, sessionC
 	const onward = await queryOn(tally, sessionCode, tally.side, false)
 	if (!onward) return { recorded: [], routes: [] }
 	const inbound = inboundOf(party, onward)
+	if (inbound) await mustBeAgentOn(inbound, party.agentOn(inbound).publicKey)
 	const step = await considerAnswer(await portsFor(party, sessionCode), onward, await answersOn(tally, sessionCode, other(tally.side)), inbound?.id)
 	if (!step.taken) return { recorded: [], routes: [] }
 	if (!inbound) return { recorded: [], routes: [...step.answer] }
@@ -144,6 +148,12 @@ export async function routesFound(party: SearchParty, query: UniQuery<Terms>): P
 		routes.filter(route => route.path.every(link => (link.intents.L?.units ?? 0) > 0)),
 		query,
 	)
+}
+
+/** The party's tallies on which this machine is one of its agents. */
+async function actingOn(party: SearchParty): Promise<LiftTally[]> {
+	const acting = await Promise.all(party.tallies.map(async tally => ((await isAgentOn(tally, party.agentOn(tally).publicKey)) ? tally : undefined)))
+	return acting.filter(tally => tally !== undefined)
 }
 
 /** The search the party started itself, as a held query with no tally, if this is one. */
@@ -183,7 +193,8 @@ async function portsFor(party: SearchParty, sessionCode: string): Promise<Search
 			},
 		},
 		hasher: nobleHasher,
-		findAddress: findAddressFor(party, units),
+		// Only the tallies this machine may act for its party on are offered: its rows elsewhere would not stand.
+		findAddress: findAddressFor({ ...party, tallies: await actingOn(party) }, units),
 		now: party.now,
 		...(party.ownKeys ? { ownKeys: party.ownKeys } : {}),
 	}
