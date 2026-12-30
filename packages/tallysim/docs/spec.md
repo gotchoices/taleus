@@ -24,7 +24,7 @@ A real tally network has two parts per participant: the **entity** (`taleus-core
 **Simulated:**
 - building the population and its tallies (§ Population);
 - giving each entity its keys, settings and policy at birth;
-- the transport between entities (latency, loss, partitions, contact points);
+- the transport between entities (latency, loss, partitions, contact points), over either of two media: messages between nodes, or records on the tallies two partners share — the way Taleus runs a lift, each step a record a partner takes up when it arrives;
 - the clock;
 - who is online when;
 - starting activity (§ Activity) and injecting faults (§ Bad actors);

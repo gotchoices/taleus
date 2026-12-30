@@ -16,7 +16,9 @@ checked-in experiment), and the **discovery-simulation** tier (the wiring that r
 protocol over a simulated network and runs one payment query to completion). It also covers the **discovery
 and consensus metrics**, their sweep runners and CLIs, and the **trace & replay format**. The
 **consensus-simulation** tier builds on discovery: it drives a found route through the real sign-and-settle
-lift, records whether the lift commits / voids / stalls (and why), and moves money on commit.
+lift, records whether the lift commits / voids / stalls (and why), and moves money on commit. Both protocol
+tiers run over either of two **media** — messages between nodes, or records on the tallies two partners share,
+the way Taleus itself runs a lift (§ *Record medium*).
 
 What the simulator should do, from the user's side, is [spec.md](spec.md); this file is how it is built, and where the two differ the spec is the target.
 
@@ -35,6 +37,7 @@ confused with a failure in the other:
 | **Oracle** | See the whole graph; answer *does a route exist / how much is payable / can debt clear* by direct search. The **ground truth**. | built |
 | **Runner / experiments** | Sweep a parameter over many generated networks, run the oracle per query, record metrics, check in findings. | built |
 | **Discovery / consensus** | Replay the real `tallynet` protocol on the same graphs: discover a route, drive it through sign-and-settle, move money on commit, and compare "found vs. oracle". | built (discovery + consensus drive/settle) |
+| **Record medium** | Run route search and settlement as records on tallies, one step at a time, for the fast entity and for `taleus-core`'s own lift code. | built (discovery + settlement sweeps) |
 
 The oracle answers *could the network ever have carried this lift*; the protocol tiers answer *did the
 protocol find it*. Keeping the oracle independent of the protocol is the whole point — it is the yardstick.
@@ -939,7 +942,10 @@ capability and the knob), while the real entity carries the bad-actor / voter sw
 and the fault end-to-end runs in `world/fault.test.ts` + `cli/world.test.ts` (a `refuse` ⇒ `refused-promise` void,
 an off-route `refuse` as a byte-identical no-op, a `non-relay` healed by contact points, a `slow-link` + `refuse`
 compose, and a `vote-void` ⇒ `voted-no-commit`). _Capability set:_ the fast set **plus** `bad-actors`, `deadbeat`
-and `voter-nomination` (not `trading`, and not `settlement`: its booking reads legacy lift records).
+and `voter-nomination` (not `trading`, and not `settlement`: its booking reads legacy lift records). Everything in
+this paragraph is the real entity on the **message** medium, built on `taleus-core`'s legacy lift code; on the
+record medium the real entity is `taleus-core`'s own lift code over real-schema tallies (§ *Record medium*), and
+both entities declare `record-medium`.
 
 **Standing cross-check.** The fast entity is trusted on large networks only because it is proven to match the
 real engine on small ones. A **standing cross-check** runs the SAME cooperative setup and payment sequence on
@@ -990,7 +996,7 @@ interface churn.
 question the scenario asks. `src/world/capability.ts` is the one place this mapping lives: `requiredCapabilities`
 reads the plain scenario data and returns the capability set it needs (`route-existence` + `capacity` always;
 `consensus-commit` when a `consensus` block is present, or `settlement` in its place when `consensus.path` is
-`'settlement'`; `network-conditions` when a run makes nodes sleep, answer
+`'settlement'`, or `record-medium` in place of both when `medium` is `'record'`; `network-conditions` when a run makes nodes sleep, answer
 late, or links drop; `bad-actors` when `consensus` injects refusers, non-relayers, silent-after-promise nodes, or
 stacked voters; `deadbeat` when `consensus.deadbeatFraction` `> 0` (a deadbeat is a cooperative party offline
 until past the deadline, not a hostile actor, so it maps to its own capability — which only the real entity
@@ -2148,6 +2154,132 @@ specs set `entity: "real"`.
 
 These rates are **rule-independent** — read from message-delivery timing, not from any settlement rule — so the
 formal settlement studies can cite them whatever rule they assume.
+
+## Record medium
+
+Everything above runs over the **message medium**: discovery is TallyNet's request/response search on
+`InMemoryNetwork`, and settlement is long-lived `SettlementNode`s pushing facts to each other. Taleus does not run
+a lift that way. In Taleus every lift step is a **record on a tally the two partners share**, never a message
+([`docs/architecture.md`](../../../docs/architecture.md) § *The tally strand is the protocol*): a party takes a
+step when something arrives on a tally it holds, builds what it needs from records, acts, records its results,
+and keeps nothing in memory. The **record medium** runs the simulator that way, beside the message medium, so its
+real entity can be `taleus-core`'s own lift code. A scenario selects it with `medium: 'record'` (absent ⇒
+`'message'`); the `simulate` and `consensus` CLIs also take `--medium` (and `consensus` an `--entity`) to override
+a spec's base for a one-off run.
+
+**The medium** (`sim/record-medium.ts`) is the world between parties: a queue of arrivals and wake-ups on the
+run's own virtual clock, run strictly one at a time, each step awaited to its end before the clock moves — so a
+step doing real asynchronous work (a real-schema tally's database) can never let time run ahead of it. When a
+party records on a tally, the record arrives at the partner after the tally's latency, read from the run's
+compiled link conditions when the record is made. A dropped link holds the record: the medium offers it again
+after a doubling interval (1 s first), as a strand syncs once its partner is reachable, and gives it up as
+**lost** once its horizon (600 s, one code lifetime) has passed — so a link dropped for the whole run, as
+`dropFraction` and `sleepingFraction` drop them, never delivers, exactly as in the message medium. A step that
+throws is logged and counted (`stepErrors`); the runners fail the run on any.
+
+**A party's steps** (`sim/record-entity.ts`) are what the host drives for each entity: start a search, take a
+query that arrived, take answers that arrived, start a lift, take a lift's records that arrived, wake for a
+deadline, read an outcome. Each returns what it recorded — `{ tally, kind: query | answer | lift, code }` — and
+the host (`sim/record-host.ts`) carries each record to the partner on that tally, which takes it up as its next
+step. The host decides nothing: it starts a search or a lift on the payer, carries records, wakes parties at the
+times their steps named, and reads the tallies when the run is idle. Terms are each entity's own, so plans and
+queries pass through the host opaque.
+
+**Route search** is TallyNet's `considerQuery` / `considerAnswer` (integration guide § 4). A search records one
+query per search per tally per asker, never changed; a party that a search reaches by several routes spreads it
+only over tallies that carry none of its own yet, and answers are appended beside the query they reply to, a route
+already given there never twice. The **payee answers for itself**: the query reaches it and it self-matches as a
+`[P, V]` member (the voter every catalog rule set needs), where the message medium has a neighbour peer-match the
+target from its adjacency. The searcher holds every complete route that comes back; the search runs until no
+record is left to arrive. There is **no round budget**: a query spreads to the full depth the searcher allowed at
+once, where the message medium deepens round by round and stops at the round that finds a route — so a search on
+records finds the same routes and costs far more of them (below). A scenario that sets `budget` is refused, as
+is a clearing workload (a loop closes on its own searcher, whom one static member key cannot hold twice).
+
+**Settlement** is one step per arrival on a `SettlementNode` that lives for that step alone: built over the
+party's stored lift state, it does one thing (`start`, `ingest` what the tally holds of the lift, or `resume` at a
+deadline) and is disposed. What it would send to a member becomes the lift's core and facts recorded on the tally
+the two share (carried only when something new was written); what it would time comes back as the earliest wake
+time, and the party is woken then (once per party and time). The fast entity runs this through
+`sim/record-step.ts`, the real one through `taleus-core`'s `runStep` — the same pattern, kept twice only because
+the neutral build never imports `taleus-core`. A lift's value is set aside and settled on the tally's own record,
+so a tally's verdict is read from that record: `recorded` (the first outcome recorded there moved the value),
+`void` (released), `held` (set aside, no outcome), `unpromised` (never set aside), and `split` (an end's release
+disagrees with the outcome recorded — on one shared record the first writer wins, so this is the one pending
+verdict where value moved, counted as `pendingProtocolFailure`). A real tally keeps no second,
+disagreeing release (its value port writes nothing once an outcome stands), so the real entity reports `split`
+only for a tally holding both a lift chit and a release.
+
+**Choosing the route.** `runLift` keeps the routes whose rule-set values are legal (`legalPlans`, as on the
+settlement path; none legal is `values-illegal-for-route`), reconstructs each to a tally path, and takes the
+shortest, breaking a tie by the tally path that sorts first — so every entity chooses alike whatever order its
+records arrived in. A party acts under one static member key, so the host takes linear lifts only.
+
+**The fast entity on records** (`sim/record-fast.ts`) keeps one plain shared record per tally: its balance and
+credit limits, the route queries and answers, each lift's core and facts (DAG-CBOR, a fact once by its
+signature), and the value set aside with its outcome. Everything is stored encoded and decoded on reading, so no
+object reference passes between parties. Its search terms are the message medium's capacity terms
+(`terms.ts`), so a hop is offered exactly where the capacity hooks offer it there; the query's amount is stamped on
+every link a party offers, and the value port sets aside on a tally what its own link names. Between steps a
+party keeps its `MemorySettlementStore` and its random stream, nothing else.
+
+**The real entity on records** (`sim/record-real.ts`, node-only like the message medium's real entity) forms every
+tally as Taleus does, between the two parties' own engines (`openTaleus`) over `taleus-core`'s in-memory strand
+fabric — invitation, seating, naming, credit, contract, trading variables naming each party's agent key — so
+every row a lift writes is validated by both replicas against the real schema. A sim tally maps onto it so the two
+entities agree on what may move: each side's credit limit is the limit it grants, its lift bound (and target, so
+no reward fee) is that same limit — its room to take value in through lifts is exactly the sim's directed capacity
+toward it — the setup balance is one opening chit, and an unlimited limit is 10¹² units. Its search is
+`startSearch` / `takeQuery` / `takeAnswers`, its settlement `runStep` with `tallyHold` as the value port (a
+conditional chit where it gives, a lift chit or a release on the outcome), its settlement state a
+`PortfolioSettlementStore` over a portfolio database of its own. It uses none of `taleus-core`'s legacy
+`src/lift/` or `src/transport/` code. It declares `record-medium`; the capability gate asks for `record-medium`
+in place of `consensus-commit` / `settlement` whenever `medium` is `'record'`.
+
+**Running.** The discovery sweep runs each query as a search proposing `payee-decides` and reads its cost onto the
+message medium's metrics: `messages` = route queries recorded, `nodesTouched` = parties that took a step,
+`roundsUsed` = the most tallies a query travelled, `timeToFirstPlanMs` / `timeToCompletionMs` from the searcher's
+first complete route and the search's last step; no prune reason is traced. The consensus sweep needs
+`consensus.path: 'settlement'` and a rule set (the record medium runs no legacy voting) and reads each lift exactly
+as the settlement path does — `analyzeLift` over the settlement node's own trace events, verdicts summed into the
+`settlement` block. One host and population persist for the run, so balances carry from lift to lift. The trading
+run, the late-commit sweep, the trace recorder, the World (so the MCP server) and the viewer stay on the message
+medium; the first four refuse a record scenario by name (`assertLegacyConsensusPath`).
+
+**Measured** (8-core machine; the specs are the checked-in ones with `medium` switched):
+
+| run | message medium | record medium |
+|---|---|---|
+| `found-vs-oracle` depth sweep, N = 100, D = 2…6, 50 queries × 2 seeds | found = exists at every depth (p = 1); messages 5–66, nodes touched 6–31 | found = exists at every depth (p = 1); messages 62–577, nodes touched 46–100; ≈ 15× the wall time |
+| `found-vs-oracle` sleeping sweep, N = 100, 0 / 0.2 / 0.4 asleep | p = 1 / 0.78 / 0.40–0.56 | p = 1 / 0.58–0.66 / 0.38–0.40; messages 136–577 |
+| `settlement-smoke` payee-decides, N = 30, clean links | 15 / 15 commit, settle mean 773–827 ms, 29–31 tallies recorded | identical lifts, commits, settle times and recorded tallies; facts pushed per lift 8.1–8.9 against 5.0–5.5 |
+| `settlement-smoke` payee-decides, 20 % dropped links | 12–14 of 13–15 lifts commit, 1 pending per run (2 tallies held) | every lift started commits (13 / 15), nothing held |
+| `commit-vs-found` drop sweep on the settlement path, N = 100, 100 ms links | 0 / 0.2 / 0.4 dropped: 50 / 41 / 25 commits of 50 / 48.5 / 38.5 lifts started; 0 / 21 / 35 tallies left held | 50 / 49.5 / 42.5 lifts started and every one commits, nothing held; settle mean 500 / 542 / 603 ms against 500 / 505 / 480 (longer routes around the dark links) |
+| fast vs real, record medium (`record-cross-check.test.ts`: a line, a ring with opening balances, an 8-entity scale-free network over 6 drawn payments) | — | identical payment by payment: outcome, route, verdicts, routes found, queries and answers recorded, every balance |
+| `settlement-smoke` payee-decides on the real entity | — | REAL_SMOKE |
+
+Two differences are the medium's, not the entity's. A route found on records never crosses a link a lift cannot
+use, since the search's records travel the very tallies the lift's records will — so on dropped links every lift
+started commits, where the message medium's neighbour peer-match finds routes to a payee whose own link is dark
+and those lifts stall. The same holds for sleeping nodes from the other side: the record medium *finds* fewer
+routes (p 0.58–0.66 against 0.78 at 20 % asleep), and the routes it no longer finds are the ones ending at a
+sleeping payee, which could never have settled. And a search on records costs an order of magnitude more records than the message medium
+costs messages, because nothing stops it short of its depth; a searcher that wanted the message medium's economy
+would record a shallow query first and a deeper one only when that found nothing. A fresh settlement node per
+step also pushes more facts per lift than a long-lived one, which remembers what it already sent.
+
+**What does not carry over.** The experiments that measure the legacy voting engine have no record-medium
+counterpart, by design: `commit-vs-found` as checked in (legacy voting; its settlement-path variant does run),
+`late-commit-rate` (commit-push delivery timing to voters and contact points), the hostile-voter, stacked-voter,
+voter-nomination, refuser, non-relayer, silent-after-promise and deadbeat scenarios (`bad-actors`, `deadbeat`,
+`voter-nomination`; refused as legacy-only knobs), circular lifts, the message-medium entity cross-check and the
+real-entity scale timings (both of the legacy real entity), and the trading run (built on the persistent legacy
+lift context). On records the fault models would be re-expressed as behaviour on a tally — a party that does not
+take up what arrives, or records a refusal — which is later work. The viewer draws message-medium trace events
+(queries sent, rounds, legacy consensus records); to animate a record-medium run it would need the host to trace
+each record made (`{ tally, kind, from, to, at }`) and each step taken, a header naming each lift's route and its
+members' keys as the consensus header does, and a view that draws records arriving along tallies instead of
+rounds of messages.
 
 ## Trading run
 
