@@ -1,6 +1,11 @@
 /**
  * Value set aside and released on the party's tallies: TallyNet's `resource` port.
  *
+ * Before the party promises, it checks the route's amounts on its own tallies against its trading
+ * variables and prices as they stand now (`amounts.ts`): a party in the middle must be offered at least
+ * what it would charge to carry the lift, and a payee must have room for what it is to receive. The
+ * route was priced on the way back of its search, and either may have moved since.
+ *
  * When the party promises in a lift, it sets value aside on each tally where it gives: a conditional
  * chit, signed by its agent and naming its per-lift key, recorded with the lift's core. When a tally's part of the lift is decided,
  * the party records the outcome there: a lift chit if the lift committed, a release if it did not,
@@ -9,6 +14,7 @@
  */
 import type { TrxParticipantResource } from 'tallynet'
 import { conditionalChit, liftChit, liftRelease, type AgentSigner } from '../tally/lifts.js'
+import { carried, intakeOf, payeeIntake, standingOn, type Quote } from './amounts.js'
 import { factKeysOn, liftRefOf, liftRowsFor, tallyFor, type LiftTally } from './tally.js'
 
 /** What a lift's route says of one tally (its `L` terms): how much moves on it, in its own unit. */
@@ -28,12 +34,32 @@ export interface HoldOptions {
 	readonly today: () => string
 	/** How long a conditional chit stands before it is stale (advisory): the date it expires. */
 	readonly expiryAfter: (today: string) => string
+	/** The party's rate to convert between units, from its signed prices; none, no conversion. */
+	readonly quote?: Quote
 }
 
-type Hold = Required<Pick<TrxParticipantResource<unknown, unknown>, 'promise' | 'release'>>
+type Hold = Required<Pick<TrxParticipantResource<unknown, unknown>, 'shouldPromise' | 'promise' | 'release'>>
 
 export function tallyHold(options: HoldOptions): Hold {
 	return {
+		async shouldPromise(ctx) {
+			// The originator chose its route and pays what it says; the others check their own two tallies.
+			if (ctx.record.topology.members[0]?.address.key === ctx.member.address.key) return true
+			const [inLink] = ctx.inLinks
+			const inTally = inLink && tallyFor(options.tallies, ctx.record, inLink.nonce)
+			if (!inTally || ctx.inLinks.length > 1 || ctx.outLinks.length > 1) return false
+			const incoming = termsOf(inLink.intents)
+			// What the party can take in for this lift: its upstream partner's chit has reserved it already.
+			const intake = intakeOf(await standingOn(inTally, inTally.side, ctx.record.transactionCode))
+			const [outLink] = ctx.outLinks
+			if (!outLink) return payeeIntake(incoming.units, intake) !== undefined
+			const outTally = tallyFor(options.tallies, ctx.record, outLink.nonce)
+			if (!outTally) return false
+			const clutch = (await standingOn(outTally, outTally.side)).clutch
+			const need = carried(options.quote, incoming, termsOf(outLink.intents), clutch, intake)
+			return need !== undefined && BigInt(incoming.units) >= need
+		},
+
 		async promise(ctx) {
 			for (const link of ctx.outLinks) {
 				const tally = tallyFor(options.tallies, ctx.record, link.nonce)
@@ -101,9 +127,15 @@ async function holds(tally: LiftTally, table: 'PendingLift' | 'Ledger' | 'LiftVo
 
 /** The units a route moves on a tally, from its `L` terms; a route without them is malformed. */
 function unitsOf(intents: Record<string, unknown>): number {
-	const units = (intents.L as Partial<LiftLinkTerms> | undefined)?.units
-	if (typeof units !== 'number' || !Number.isInteger(units) || units <= 0) {
-		throw new Error(`a lift's route names no units for this tally: ${JSON.stringify(intents)}`)
+	return termsOf(intents).units
+}
+
+/** A route's `L` terms on a tally: how much, in what unit; a route without them is malformed. */
+function termsOf(intents: Record<string, unknown>): LiftLinkTerms {
+	const terms = intents.L as Partial<LiftLinkTerms> | undefined
+	const { units, denom, divisor } = terms ?? {}
+	if (typeof units !== 'number' || !Number.isInteger(units) || units <= 0 || typeof denom !== 'string' || typeof divisor !== 'number') {
+		throw new Error(`a lift's route names no amount for this tally: ${JSON.stringify(intents)}`)
 	}
-	return units
+	return { units, denom, divisor }
 }

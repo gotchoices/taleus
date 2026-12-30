@@ -24,8 +24,8 @@ import {
 	type UniQuery,
 } from 'tallynet'
 import { routeAnswer, routeQuery, type AgentSigner } from '../tally/lifts.js'
-import { convertBoundary, type RateQuote } from './convert.js'
-import { grossUp, takeIn, type Intake } from './fees.js'
+import { carried, intakeOf, other, payeeIntake, roomOn, sameUnit, standingOn, unitOn, type Quote, type Unit } from './amounts.js'
+import type { Intake } from './fees.js'
 import { decodeValue, encodeValue } from './encoding.js'
 import type { LiftLinkTerms } from './hold.js'
 import type { LiftTally } from './tally.js'
@@ -50,8 +50,8 @@ export interface SearchParty {
 	/** Today, as a tally dates its rows (`YYYY-MM-DD`). */
 	readonly today: () => string
 	readonly hooks?: DiscoveryHooks<Terms, null>
-	/** The party's rate to take value in `fromDenom` and give it in `toDenom`, from its signed prices (`quotesFrom`); none, no conversion. */
-	readonly quote?: (fromDenom: string, toDenom: string) => RateQuote | null
+	/** The party's rate to convert between units, from its signed prices (`quotesFrom`); none, no conversion. */
+	readonly quote?: Quote
 }
 
 /** A row a step recorded: the partner on `tally` takes it up next. */
@@ -111,9 +111,9 @@ export async function routesFound(party: SearchParty, query: UniQuery<Terms>): P
 async function portsFor(party: SearchParty, inbound: LiftTally | undefined, sessionCode: string): Promise<SearchPorts<Terms, null>> {
 	const units = new Map(await Promise.all(party.tallies.map(async tally => [tally.id, await unitOn(tally)] as const)))
 	const charges: Charges = {
-		intake: inbound ? intakeOf(await ladingOn(inbound, inbound.side)) : NO_INTAKE,
+		intake: inbound ? intakeOf(await standingOn(inbound, inbound.side)) : NO_INTAKE,
 		clutch: new Map(
-			await Promise.all(party.tallies.map(async tally => [makeNonce(sessionCode, tally.id), (await ladingOn(tally, other(tally.side))).Clutch] as const)),
+			await Promise.all(party.tallies.map(async tally => [makeNonce(sessionCode, tally.id), (await standingOn(tally, tally.side)).clutch] as const)),
 		),
 	}
 	const base = party.hooks ?? defaultHooks<Terms, null>()
@@ -152,32 +152,11 @@ function amountIn(party: SearchParty, plan: Route, inboundNonce: string, charges
 	const incoming = plan.path[at]?.intents.L
 	if (!incoming) return undefined
 	const next = plan.path[at + 1]
-	const units = next?.intents.L ? carried(party, incoming, next.intents.L, charges.clutch.get(next.nonce) ?? 0, charges.intake) : payeeIntake(incoming, charges.intake)
+	const units = next?.intents.L
+		? carried(party.quote, incoming, next.intents.L, charges.clutch.get(next.nonce) ?? 0, charges.intake)
+		: payeeIntake(incoming.units, charges.intake)
 	if (units === undefined || units <= 0n) return undefined
 	return { ...plan, path: plan.path.map((link, index) => (index === at ? { ...link, intents: { ...link.intents, L: { ...incoming, units: Number(units) } } } : link)) }
-}
-
-/** What a party in the middle takes in on `incoming` to give `outgoing`: its clutch, its price, then its reward. */
-function carried(party: SearchParty, incoming: Terms, outgoing: Terms, clutchPpm: number, intake: Intake): bigint | undefined {
-	if (outgoing.units <= 0) return undefined
-	const given = grossUp(BigInt(outgoing.units), clutchPpm)
-	if (given === undefined) return undefined
-	const converted = convertedIn(party, incoming, outgoing, given)
-	return converted === undefined ? undefined : takeIn(converted, intake)
-}
-
-/** The payee takes in what reaches it, within its bound; it charges no one for being paid. */
-function payeeIntake(incoming: Terms, intake: Intake): bigint | undefined {
-	return incoming.units <= intake.free + intake.rewarded ? BigInt(incoming.units) : undefined
-}
-
-/** `units` given in `outgoing`'s unit, as an amount in `incoming`'s: the same, or converted at the party's price. */
-function convertedIn(party: SearchParty, incoming: Terms, outgoing: Terms, units: bigint): bigint | undefined {
-	if (sameUnit(incoming, outgoing)) return units
-	// One denomination at two divisors converts by the divisors alone; two denominations need a price.
-	const quote = incoming.denom === outgoing.denom ? { rateNum: 1n, rateDen: 1n } : party.quote?.(incoming.denom, outgoing.denom)
-	if (!quote) return undefined
-	return convertBoundary({ reqOut: units, rateNum: quote.rateNum, rateDen: quote.rateDen, divisorIn: incoming.divisor, divisorOut: outgoing.divisor })
 }
 
 /**
@@ -223,46 +202,6 @@ async function offerOn(party: SearchParty, tally: LiftTally, unit: Unit, query: 
 	if ((await roomOn(tally, other(tally.side))) < (exact ? landing.units : 1)) return undefined
 	return { L: { units: exact ? landing.units : 0, denom: unit.denom, divisor: unit.divisor } }
 }
-
-/** How much `receiver` can take in on `tally` through lifts. */
-async function roomOn(tally: LiftTally, receiver: 'S' | 'F'): Promise<number> {
-	const intake = intakeOf(await ladingOn(tally, receiver))
-	return intake.free + intake.rewarded
-}
-
-interface Lading {
-	FreeUnits: number
-	RewardedUnits: number
-	/** The receiver's reward, ppm. */
-	Reward: number
-	/** The giver's clutch, ppm. */
-	Clutch: number
-}
-
-/** The tally's `LiftLading` for `receiver` taking in from its partner; nothing movable where there is none. */
-async function ladingOn(tally: LiftTally, receiver: 'S' | 'F'): Promise<Lading> {
-	const [lading] = await tally.read<Lading>(
-		`select FreeUnits, RewardedUnits, Reward, Clutch from App.LiftLading
-			where ReceiverSid = (select case when ? = 'S' then StockSid else FoilSid end from App.TallyCore)`,
-		[receiver],
-	)
-	return lading ?? { FreeUnits: 0, RewardedUnits: 0, Reward: 0, Clutch: 0 }
-}
-
-const intakeOf = (lading: Lading): Intake => ({ free: lading.FreeUnits, rewarded: lading.RewardedUnits, rewardPpm: lading.Reward })
-
-/** The tally's unit of account, as its latest contract states it. */
-async function unitOn(tally: LiftTally): Promise<Unit> {
-	const [contract] = await tally.read<{ Denomination: string; DenominationDivisor: number }>(
-		'select Denomination, DenominationDivisor from App.TallyContract order by Number desc limit 1',
-	)
-	if (!contract) throw new Error(`tally ${tally.id} has no contract`)
-	return { denom: contract.Denomination, divisor: contract.DenominationDivisor }
-}
-
-type Unit = Pick<Terms, 'denom' | 'divisor'>
-
-const sameUnit = (a: Unit, b: Unit) => a.denom === b.denom && a.divisor === b.divisor
 
 /** Whether the partner on `tally` recorded `target` as one this party may answer for, still standing today. */
 async function partnerAnswersFor(tally: LiftTally, target: string, today: string): Promise<boolean> {
@@ -330,7 +269,5 @@ async function answersOn(tally: LiftTally, sessionCode: string, answerer: 'S' | 
 	])
 	return rows.flatMap(row => decodeValue(row.Answer) as Route[])
 }
-
-const other = (side: 'S' | 'F'): 'S' | 'F' => (side === 'S' ? 'F' : 'S')
 
 const isoAt = (party: SearchParty) => new Date(party.now()).toISOString()

@@ -24,6 +24,8 @@ import { newParty, type Party } from '../store/test-harness.js'
 import { quotesFrom, type Price } from '../api/prices.js'
 import { answerableTarget, keyAgent } from '../tally/lifts.js'
 import { TODAY, trading, type TradingTally } from '../tally/test-harness.js'
+import { publishTradingVariables } from '../tally/trading.js'
+import type { Quote } from './amounts.js'
 import { tallyHold } from './hold.js'
 import { routesFound, startSearch, takeAnswers, takeQuery, type Recorded, type SearchParty } from './search.js'
 import { PortfolioSettlementStore } from './settlement-store.js'
@@ -50,6 +52,8 @@ interface LiftParty {
 	readonly tallies: LiftTally[]
 	/** Its settlement store, in its portfolio. */
 	readonly store: PortfolioSettlementStore
+	/** Its rates between units, from its signed prices, where it has any. */
+	quote?: Quote
 }
 
 async function liftParty(label: string): Promise<LiftParty> {
@@ -128,7 +132,13 @@ class World {
 			store: p.store,
 			registry,
 			resolver: catalogResolver(),
-			resource: tallyHold({ tallies: p.tallies, agentOn: () => keyAgent(p.agent), today: () => TODAY, expiryAfter: () => '2026-04-01' }),
+			resource: tallyHold({
+				tallies: p.tallies,
+				agentOn: () => keyAgent(p.agent),
+				today: () => TODAY,
+				expiryAfter: () => '2026-04-01',
+				...(p.quote ? { quote: p.quote } : {}),
+			}),
 		}
 	}
 
@@ -297,7 +307,10 @@ describe('a route search whose only medium is the tallies', () => {
 
 	/** A party as its search steps see it: the payee answers for its own target (its per-lift key here). */
 	const searcher = (world: World, p: LiftParty, targets: string[], quotes: Price[]): SearchParty => {
-		const quote = quotesFrom(quotes, () => new Date('2026-03-02T12:00:00Z'))
+		const rates = quotesFrom(quotes, () => new Date('2026-03-02T12:00:00Z'))
+		const quote: Quote = (fromDenom, toDenom) => rates(fromDenom, toDenom, TODAY)
+		// The same prices serve its search and its check before it promises.
+		p.quote = quote
 		return {
 			tallies: p.tallies,
 			agentOn: () => keyAgent(p.agent),
@@ -305,7 +318,7 @@ describe('a route search whose only medium is the tallies', () => {
 			targets,
 			now: () => world.now,
 			today: () => TODAY,
-			quote: (fromDenom, toDenom) => quote(fromDenom, toDenom, TODAY),
+			quote,
 		}
 	}
 
@@ -434,6 +447,28 @@ describe('a route search whose only medium is the tallies', () => {
 				before: async ab => ab.tally.propose([ab.chit({ seq: 1, units: 3000, issuer: 'F' })]),
 			})
 			expect(found.routes[0].path.map(link => link.intents.L.units)).toEqual([5073, UNITS])
+		}, WORLD_TIMEOUT_MS)
+
+		it('a party whose reward has risen since the search will not promise at the old price, and nothing moves', async () => {
+			const found = await search({ want: UNITS }, [], { ab: charging, bc: charging })
+			// B raises its reward on A–B to 5% after the route came back priced at 2%.
+			await found.ab.tally.propose([
+				publishTradingVariables({
+					sid: found.b.party.sid,
+					tallyCid: found.ab.cid,
+					revision: 2,
+					target: 1000,
+					bound: 10_000,
+					reward: 50_000,
+					clutch: 10_000,
+					agents: [found.b.agent.publicKey],
+					signer: found.b.party.keys[0],
+				}),
+			])
+			const tx = await liftAlong(found)
+			expect(await found.world.outcome(found.a, tx)).not.toBe('commit')
+			await expect(found.ab.tally.sees(found.a.party, "select Units from App.Ledger where Kind = 'lift'")).resolves.toEqual([])
+			await expect(found.bc.tally.sees(found.b.party, 'select LiftId from App.PendingLift')).resolves.toEqual([])
 		}, WORLD_TIMEOUT_MS)
 
 		it('finds no route through a party whose clutch refuses to give', async () => {

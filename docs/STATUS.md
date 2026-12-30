@@ -151,8 +151,11 @@ Plan (in order; lift code runs in-process until Sereus's sandbox exists):
     has no room for. Tested: A pays C 5 CHIP through B at $2/CHIP, $10 on A–B; no price, no route;
     too little room on A–B, dropped on the way back.
   - [x] Fees in the route's amounts (2026-12-30; see the fees item above).
-  - [ ] A cross-unit circular lift's acceptance at its originator's own price; each party rechecking
-    its own amounts against its current trading variables and prices before it promises.
+  - [x] Each party rechecks its own amounts before it promises (2026-12-30; `tallyHold.shouldPromise`
+    over `lifts/amounts.ts`, which the search shares): a party in the middle must be offered at least
+    what it would charge now, the payee must have room; its own lift's pledge, already reserved by
+    its upstream partner, is left out. Tested: a reward raised after the search refuses the promise.
+  - [ ] A cross-unit circular lift's acceptance at its originator's own price.
   - [ ] Taleus: the cadre-task wiring (joining derived, signing pinned to the per-lift key's machine).
 - [x] **5. The lift code as a bundle in QuickJS** (2026-12-25, a scratch spike, not kept in the repo).
   `taleus-core` `runStep` with TallyNet and its drivers bundles to one 446 KB script (esbuild,
