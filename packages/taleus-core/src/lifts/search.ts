@@ -145,7 +145,8 @@ function amountIn(party: SearchParty, plan: Route, inboundNonce: string, room: n
 function convertedIn(party: SearchParty, incoming: Terms, outgoing: Terms): number | undefined {
 	if (outgoing.units <= 0) return undefined
 	if (sameUnit(incoming, outgoing)) return outgoing.units
-	const quote = party.quote?.(incoming.denom, outgoing.denom)
+	// One denomination at two divisors converts by the divisors alone; two denominations need a price.
+	const quote = incoming.denom === outgoing.denom ? { rateNum: 1n, rateDen: 1n } : party.quote?.(incoming.denom, outgoing.denom)
 	if (!quote) return undefined
 	return Number(
 		convertBoundary({ reqOut: BigInt(outgoing.units), rateNum: quote.rateNum, rateDen: quote.rateDen, divisorIn: incoming.divisor, divisorOut: outgoing.divisor }),
@@ -190,7 +191,7 @@ function findAddressFor(party: SearchParty, units: ReadonlyMap<string, Unit>): F
 async function offerOn(party: SearchParty, tally: LiftTally, unit: Unit, query: UniQuery<Terms>, inbound: Unit | undefined): Promise<Record<string, Terms> | undefined> {
 	const landing = query.intents.L
 	if (!landing) return undefined
-	if (inbound && !sameUnit(unit, inbound) && !party.quote?.(inbound.denom, unit.denom)) return undefined
+	if (inbound && inbound.denom !== unit.denom && !party.quote?.(inbound.denom, unit.denom)) return undefined
 	const exact = sameUnit(unit, landing)
 	if ((await roomOn(tally, other(tally.side))) < (exact ? landing.units : 1)) return undefined
 	return { L: { units: exact ? landing.units : 0, denom: unit.denom, divisor: unit.divisor } }
