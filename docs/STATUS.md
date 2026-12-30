@@ -114,13 +114,17 @@ Plan (in order; lift code runs in-process until Sereus's sandbox exists):
   voter-majority recompute is gone. Row builders in `taleus-core` `tally/lifts.ts`, tested in
   `tally/lifts.test.ts`. Deferred: the route query and answer tables (with route search, item 4);
   the contract hash check (`Document.CidFormat` → `cid()`).
-- [ ] **3. The simulator on the new lift code, then delete the legacy code.** `tallysim`'s opt-in real
-  entity (`src/sim/real-entity.ts`, `real-strand.ts`, registered by its CLIs, server and viewer)
-  books payments through the legacy settlement (`applyResolution`, the pledge helpers,
-  `verifyVoterMajority`). Developer (2026-12-25): the simulator uses its own abbreviated model or
-  the real lift code, and runs when we are done; order is free. So after item 4, the real entity
-  moves onto the new lift code (asking before changing `tallysim`), then the legacy lift code and
-  libp2p transport are deleted. The deletion is ready on local branch `delete-legacy-lift`.
+- [ ] **3. The simulator on the new lift code, then delete the legacy code.**
+  - [x] tallysim's record medium (2026-12-30, merged b4381b0d; `packages/tallysim/docs/design.md`
+    § Record medium): `SimScenario.medium: 'record'`, a fast entity and a real one over `taleus-core`'s
+    new lift code, identical payment by payment. On clean links it matches the message medium's lifts
+    and commits; with dropped links every lift it starts commits; its search costs ~10x the records
+    (no round budget). Search from both ends is not driven yet.
+  - [ ] Delete the legacy code (branch `delete-legacy-lift`): first cut the message-medium real entity
+    (`real-entity.ts` `instantiate`, `real-strand.ts`) and its tests and experiments, and move the
+    tallysim-server World off the real message entity (developer: confirm losing those).
+  - [ ] Record medium, later: drive the reverse search; profile the real entity (~490 s a 30-entity
+    run); a shallow-first searcher policy; fault models as tally behaviour; World/MCP and viewer.
 - [ ] **4. A lift through the tallies:**
   - [x] Three parties over two real-schema tallies, a hand-built route, payee-decides, every step on a
     fresh node (2026-12-25; `taleus-core` `lifts/tallies.test.ts`). What a party's node would send to a
