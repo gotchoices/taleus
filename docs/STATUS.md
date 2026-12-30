@@ -75,20 +75,23 @@ Open:
   cadron), though that breaks "cadrons know Taleus only through the sandbox" for a while? (developer)
 
 **Taleus design questions open** (developer):
-- [ ] **Fees** (no algorithm decided). Proposed 2026-12-30, in the return pass, from each party's own
-  trading variables, nothing disclosed beyond the amounts: on its incoming tally a party takes in free
-  up to its target and charges `Reward` on the rest; on its outgoing tally it gives free while its
-  balance stays at or above its target and charges `Clutch` on the rest; so an IOU paid back toward
-  zero is never charged. More goes in at the payer, stripped off where fees are charged; the payer
-  compares routes by its cost on its first tally; each party checks its own amounts again before it
-  promises. To confirm: clutch charged only past the target (MyCHIPs and `LiftLading` charge it on the
-  whole amount).
-- [ ] **Search from both ends:** search is one-way today (payer toward the target). A payee-side search
-  would carry exact amounts (conversion runs backward from the payee) and meet the payer's at a party
-  holding both; it needs a reverse query, its own capacity direction, and joining at the meeting party.
-  TallyNet backlog `feat-tallynet-bidirectional-search`.
-- [ ] TallyNet `design.md` (the developer's) lists the outward-pass capacity check as open; the code
-  now does "coarse on the way out, exact on the way back". Mark it decided?
+- [x] **Fees** (2026-12-30), as MyCHIPs `learn-lift.md` § Lift Costing and its figure state them, and as
+  `LiftLading` already reads them: the receiver's reward only past its target (an IOU repaid at par),
+  the giver's clutch on the whole amount; set on the way back with the amounts (`lifts/fees.ts`).
+  Tested: B's 1% clutch and 2% reward make A pay 5134 for 5000; with B owing A 3000 on A–B, 5073; a
+  refusing clutch, no route.
+- [ ] **Search from both ends** (developer 2026-12-30: enable wherever possible; `docs/architecture.md`
+  § Route search, TallyNet `design.md`). Built (2026-12-30): TallyNet `startReverse`/`considerReverse`
+  and the join in `considerQuery`; `LiftQuery.Reverse`; `taleus-core` `startReverseSearch`,
+  `takeReverseQuery`, joins in `takeQuery` and at the searcher in `routesFound`. Tested: the payee's
+  end alone reaches back to the searcher with exact amounts across units; both ends together find the
+  route and the lift commits. To build: the payer-to-payee message (reachability in the invoice or
+  QR, the payee recognizing its invoice), which is outside the tallies (Sereus messaging, or the
+  app's).
+- [ ] **Hints from the inside out** (developer's question): a hinted party able to answer for the
+  target, reached by message at its static ID, could start a reverse search itself, toward the
+  payer, from what it already knows of the route to the payee: the same join as a payee-started
+  reverse search.
 - [ ] **The simulator (item 3):** tallysim's discovery runs on `InMemoryNetwork` and its settlement on
   long-lived `SettlementNode`s (`sim/settlement-host.ts`) plus the legacy voter engine. Proposed: move
   its fast entity to the record medium (the shape of `lifts/tallies.test.ts`), then the real entity
@@ -153,8 +156,17 @@ Plan (in order; lift code runs in-process until Sereus's sandbox exists):
     its signed price (`quotesFrom`, `convertBoundary`, now `lifts/convert.ts`) and drops a route it
     has no room for. Tested: A pays C 5 CHIP through B at $2/CHIP, $10 on A–B; no price, no route;
     too little room on A–B, dropped on the way back.
-  - [ ] Fees (trading-variable `Reward`/`Clutch`) in the route's amounts; a cross-unit circular lift's
-    acceptance at its originator's own price.
+  - [x] Fees in the route's amounts (2026-12-30; see the fees item above).
+  - [x] Each party rechecks its own amounts before it promises (2026-12-30; `tallyHold.shouldPromise`
+    over `lifts/amounts.ts`, which the search shares): a party in the middle must be offered at least
+    what it would charge now, the payee must have room; its own lift's pledge, already reserved by
+    its upstream partner, is left out. Tested: a reward raised after the search refuses the promise.
+  - [x] A circular lift across units (2026-12-30; developer: fine where the parties' policies allow
+    it): its originator, acting on its own, is checked as a party in the middle of its own loop, so it
+    holds to its signed prices and trading variables. Tested on a ring A → B → C → A with C converting
+    CHIP to dollars: accepted at A's matching price, refused where A's price asks more.
+  - [ ] A manual clearing lift: a person moving value from one tally to another, accepting its cost
+    (the app; a "manual" originator that skips the automatic check).
   - [ ] Taleus: the cadre-task wiring (joining derived, signing pinned to the per-lift key's machine).
 - [x] **5. The lift code as a bundle in QuickJS** (2026-12-25, a scratch spike, not kept in the repo).
   `taleus-core` `runStep` with TallyNet and its drivers bundles to one 446 KB script (esbuild,

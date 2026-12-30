@@ -311,9 +311,20 @@ export interface FindResult<TTerms, TPayload> {
 export type QueryPeerFunc<TTerms, TPayload> =
 	(request: QueryRequest<TTerms, TPayload>, linkId: string) => Promise<QueryResponse<TTerms, TPayload>>
 
-/** Resolve this node's role for a query: is it the target, is a neighbour, what links to search. Host-supplied. */
+/**
+ * Which way a search is spreading at a node: `forward` from the searcher toward the target, over tallies
+ * the node would give value on; `reverse` from the payee toward the searcher, over tallies it would take
+ * value in on (records.ts, searching from both ends).
+ */
+export type SearchDirection = 'forward' | 'reverse'
+
+/**
+ * Resolve this node's role for a query: is it the target, is a neighbour, what links to search. Host-supplied.
+ * `inLinkId` is the tally the query arrived on; `direction` (default `forward`) is which way it spreads, and
+ * so which of the node's tallies are candidates.
+ */
 export type FindAddressFunc<TTerms, TPayload> =
-	(query: UniQuery<TTerms>, inLinkId?: string) => Promise<FindResult<TTerms, TPayload>>
+	(query: UniQuery<TTerms>, inLinkId?: string, direction?: SearchDirection) => Promise<FindResult<TTerms, TPayload>>
 
 /** True iff two addresses denote the same party (key-only; ChipNet's `cuid` is gone). */
 export function addressesMatch(a: Address, b: Address): boolean {

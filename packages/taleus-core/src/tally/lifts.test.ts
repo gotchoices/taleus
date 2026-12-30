@@ -143,6 +143,18 @@ describe('route search records', () => {
 		await expect(tally.sees(jan, 'select Asker from App.LiftQuery order by Asker')).resolves.toEqual([{ Asker: 'F' }, { Asker: 'S' }])
 	})
 
+	it('keeps a reverse query apart from a forward one, each once per search per side, and answers only a forward one', async () => {
+		const { tally, cid, agents } = await authorized()
+		const query = (reverse: boolean) =>
+			routeQuery({ tallyCid: cid, sessionCode: 'session:1', asker: 'S', reverse, query: 'q', at: AT, agent: keyAgent(agents.jan) })
+		await tally.propose([await query(true)])
+		const answer = await routeAnswer({ tallyCid: cid, sessionCode: 'session:1', answerer: 'F', number: 1, answer: '[]', at: AT, agent: keyAgent(agents.sam) })
+		await tally.refuses([answer]) // a reverse query is not answered
+		await tally.refuses([await query(true)])
+		await tally.propose([await query(false)])
+		await tally.propose([answer])
+	})
+
 	it('appends answers beside the other side’s query, and only there', async () => {
 		const { tally, cid, agents } = await authorized()
 		const answer = (number: number, answerer: 'S' | 'F' = 'F') =>

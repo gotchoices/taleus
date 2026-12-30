@@ -8,6 +8,9 @@
 import {
 	considerAnswer,
 	considerQuery,
+	considerReverse,
+	startReverse,
+	type HeldQuery,
 	defaultHooks,
 	makeNonce,
 	MemberTypes,
@@ -24,7 +27,8 @@ import {
 	type UniQuery,
 } from 'tallynet'
 import { routeAnswer, routeQuery, type AgentSigner } from '../tally/lifts.js'
-import { convertBoundary, type RateQuote } from './convert.js'
+import { carried, intakeOf, other, payeeIntake, roomOn, sameUnit, standingOn, unitOn, type Quote, type Unit } from './amounts.js'
+import type { Intake } from './fees.js'
 import { decodeValue, encodeValue } from './encoding.js'
 import type { LiftLinkTerms } from './hold.js'
 import type { LiftTally } from './tally.js'
@@ -49,32 +53,64 @@ export interface SearchParty {
 	/** Today, as a tally dates its rows (`YYYY-MM-DD`). */
 	readonly today: () => string
 	readonly hooks?: DiscoveryHooks<Terms, null>
-	/** The party's rate to take value in `fromDenom` and give it in `toDenom`, from its signed prices (`quotesFrom`); none, no conversion. */
-	readonly quote?: (fromDenom: string, toDenom: string) => RateQuote | null
+	/** The party's rate to convert between units, from its signed prices (`quotesFrom`); none, no conversion. */
+	readonly quote?: Quote
+	/** The query of a search the party started itself, by its session code. */
+	readonly searchOf?: (sessionCode: string) => UniQuery<Terms> | undefined
 }
 
 /** A row a step recorded: the partner on `tally` takes it up next. */
 export interface Recorded {
 	readonly tally: LiftTally
-	readonly kind: 'query' | 'answer'
+	readonly kind: 'query' | 'reverse' | 'answer'
 	readonly sessionCode: string
 }
 
 /** Start a search: record a query on each tally worth one. Routes reachable at once come back too. */
 export async function startSearch(party: SearchParty, query: UniQuery<Terms>): Promise<{ recorded: Recorded[]; routes: Route[] }> {
-	const step = await considerQuery(await portsFor(party, undefined), { query, plan: { path: [], members: [] } })
+	const step = await considerQuery(await portsFor(party, query.sessionCode), { query, plan: { path: [], members: [] } })
 	if (!step.taken) throw new Error(`search refused at its start: ${step.reason}`)
-	return { recorded: await recordOnward(party, step.onward), routes: [...step.answer] }
+	return { recorded: await recordOnward(party, step.onward, false), routes: [...step.answer] }
 }
 
-/** The partner's query on `tally` has arrived: answer it, spread it onward, or let it be. */
+/**
+ * The payee, handed a search's query by its searcher (outside the tallies), searches from its own end:
+ * a reverse query on each tally it would take the value in on.
+ */
+export async function startReverseSearch(party: SearchParty, query: UniQuery<Terms>): Promise<Recorded[]> {
+	const step = await startReverse(await portsFor(party, query.sessionCode), query)
+	if (!step.taken) throw new Error(`reverse search refused at its start: ${step.reason}`)
+	return recordOnward(party, step.onward, true)
+}
+
+/** The partner's query on `tally` has arrived: answer it (joining any reverse query the party holds), spread it onward, or let it be. */
 export async function takeQuery(party: SearchParty, tally: LiftTally, sessionCode: string): Promise<Recorded[]> {
-	const query = await queryOn(tally, sessionCode, other(tally.side))
+	const query = await queryOn(tally, sessionCode, other(tally.side), false)
 	if (!query) return []
-	const step = await considerQuery(await portsFor(party, tally), query, tally.id)
+	const step = await considerQuery(await portsFor(party, sessionCode), query, tally.id, await heldBy(party, sessionCode, true))
 	if (!step.taken) return []
 	const answered = await recordAnswer(party, tally, sessionCode, step.answer)
-	return [...answered, ...(await recordOnward(party, step.onward))]
+	return [...answered, ...(await recordOnward(party, step.onward, false))]
+}
+
+/**
+ * The partner's reverse query on `tally` has arrived: where the party holds the searcher's query too,
+ * answer it with the whole route (at the searcher, the routes come back); otherwise spread it upstream.
+ */
+export async function takeReverseQuery(party: SearchParty, tally: LiftTally, sessionCode: string): Promise<{ recorded: Recorded[]; routes: Route[] }> {
+	const record = await queryOn(tally, sessionCode, other(tally.side), true)
+	if (!record) return { recorded: [], routes: [] }
+	const forward = [...ownStart(party, sessionCode), ...(await heldBy(party, sessionCode, false))]
+	const step = await considerReverse(await portsFor(party, sessionCode), record, tally.id, forward)
+	if (!step.taken) return { recorded: [], routes: [] }
+	const recorded: Recorded[] = []
+	const routes: Route[] = []
+	for (const join of step.joins) {
+		const answering = join.linkId === undefined ? undefined : party.tallies.find(t => t.id === join.linkId)
+		if (answering) recorded.push(...(await recordAnswer(party, answering, sessionCode, join.plans)))
+		else routes.push(...join.plans)
+	}
+	return { recorded: [...recorded, ...(await recordOnward(party, step.onward, true))], routes }
 }
 
 /**
@@ -82,19 +118,27 @@ export async function takeQuery(party: SearchParty, tally: LiftTally, sessionCod
  * own query came in on. At the searcher there is none, and the routes come back instead.
  */
 export async function takeAnswers(party: SearchParty, tally: LiftTally, sessionCode: string): Promise<{ recorded: Recorded[]; routes: Route[] }> {
-	const onward = await queryOn(tally, sessionCode, tally.side)
+	const onward = await queryOn(tally, sessionCode, tally.side, false)
 	if (!onward) return { recorded: [], routes: [] }
 	const inbound = inboundOf(party, onward)
-	const step = await considerAnswer(await portsFor(party, inbound), onward, await answersOn(tally, sessionCode, other(tally.side)), inbound?.id)
+	const step = await considerAnswer(await portsFor(party, sessionCode), onward, await answersOn(tally, sessionCode, other(tally.side)), inbound?.id)
 	if (!step.taken) return { recorded: [], routes: [] }
 	if (!inbound) return { recorded: [], routes: [...step.answer] }
 	return { recorded: await recordAnswer(party, inbound, sessionCode, step.answer), routes: [] }
 }
 
-/** Every complete route the searcher's tallies hold answers for, best first: what it chooses a lift from. */
+/**
+ * Every complete route the searcher's tallies hold, best first: what it chooses a lift from. Answers
+ * to its queries, and routes the payee's end brought all the way back to it.
+ */
 export async function routesFound(party: SearchParty, query: UniQuery<Terms>): Promise<Route[]> {
 	const routes: Route[] = []
 	for (const tally of party.tallies) routes.push(...(await takeAnswers(party, tally, query.sessionCode)).routes)
+	const ports = await portsFor(party, query.sessionCode)
+	for (const held of await heldBy(party, query.sessionCode, true)) {
+		const step = await considerReverse(ports, held.record, held.linkId!, [{ record: { query, plan: { path: [], members: [] } } }])
+		if (step.taken) routes.push(...step.joins.flatMap(join => join.plans))
+	}
 	// A route is complete once every party on it has set the amount on its incoming tally.
 	return rankPlans(
 		routes.filter(route => route.path.every(link => (link.intents.L?.units ?? 0) > 0)),
@@ -102,20 +146,40 @@ export async function routesFound(party: SearchParty, query: UniQuery<Terms>): P
 	)
 }
 
+/** The search the party started itself, as a held query with no tally, if this is one. */
+function ownStart(party: SearchParty, sessionCode: string): HeldQuery<Terms, null>[] {
+	const query = party.searchOf?.(sessionCode)
+	return query ? [{ record: { query, plan: { path: [], members: [] } } }] : []
+}
+
+/** The queries of a search the party's partners recorded on its tallies, one way. */
+async function heldBy(party: SearchParty, sessionCode: string, reverse: boolean): Promise<HeldQuery<Terms, null>[]> {
+	const held: HeldQuery<Terms, null>[] = []
+	for (const tally of party.tallies) {
+		const record = await queryOn(tally, sessionCode, other(tally.side), reverse)
+		if (record) held.push({ linkId: tally.id, record })
+	}
+	return held
+}
+
 /**
- * The search's ports for one step of the party's, reached over `inbound` (none at the searcher): its
- * tallies' units, and on the way back, what it can take in on `inbound`.
+ * The search's ports for one step of the party's in search `sessionCode`: its tallies' units, and for
+ * setting amounts, what it can take in and its clutch on each of its tallies, by nonce.
  */
-async function portsFor(party: SearchParty, inbound: LiftTally | undefined): Promise<SearchPorts<Terms, null>> {
+async function portsFor(party: SearchParty, sessionCode: string): Promise<SearchPorts<Terms, null>> {
 	const units = new Map(await Promise.all(party.tallies.map(async tally => [tally.id, await unitOn(tally)] as const)))
-	const room = inbound ? await roomOn(inbound, inbound.side) : 0
+	const standings = await Promise.all(party.tallies.map(async tally => [makeNonce(sessionCode, tally.id), await standingOn(tally, tally.side)] as const))
+	const charges: Charges = {
+		intake: new Map(standings.map(([nonce, standing]) => [nonce, intakeOf(standing)])),
+		clutch: new Map(standings.map(([nonce, standing]) => [nonce, standing.clutch])),
+	}
 	const base = party.hooks ?? defaultHooks<Terms, null>()
 	return {
 		hooks: {
 			...base,
 			annotateReturn: ctx => {
 				const plan = base.annotateReturn ? base.annotateReturn(ctx) : ctx.plan
-				return plan && ctx.inboundNonce ? amountIn(party, plan, ctx.inboundNonce, room) : plan
+				return plan && ctx.inboundNonce ? amountIn(party, plan, ctx.inboundNonce, charges) : plan
 			},
 		},
 		hasher: nobleHasher,
@@ -125,32 +189,30 @@ async function portsFor(party: SearchParty, inbound: LiftTally | undefined): Pro
 	}
 }
 
+/** What a party takes in and charges on each of its tallies, by nonce. */
+interface Charges {
+	readonly intake: ReadonlyMap<string, Intake>
+	readonly clutch: ReadonlyMap<string, number>
+}
+
+const NO_INTAKE: Intake = { free: 0, rewarded: 0, rewardPpm: 0 }
+
 /**
- * On the way back, the party sets what it takes in on its incoming tally: what it gives on the next
- * one, converted at its own price where the two tallies' units differ (rounded up, so it is never
- * short), or as it stands where the route ends there. A route it cannot convert, or that would take
- * in more than it has room for, is dropped.
+ * On the way back, the party sets what it takes in on its incoming tally (`fees.ts`): what it gives
+ * on the next one, with its clutch there, converted at its own price where the two tallies' units
+ * differ, with its reward on the incoming tally on what goes past its target. Where the route ends at
+ * the party (it is the payee) it takes in the amount as it stands. A route it cannot convert, or that
+ * would take in more than its bound allows, is dropped.
  */
-function amountIn(party: SearchParty, plan: Route, inboundNonce: string, room: number): Route | undefined {
+function amountIn(party: SearchParty, plan: Route, inboundNonce: string, charges: Charges): Route | undefined {
 	const at = plan.path.findIndex(link => link.nonce === inboundNonce)
 	const incoming = plan.path[at]?.intents.L
 	if (!incoming) return undefined
-	const outgoing = plan.path[at + 1]?.intents.L
-	const units = outgoing ? convertedIn(party, incoming, outgoing) : incoming.units
-	if (units === undefined || units <= 0 || units > room) return undefined
-	return { ...plan, path: plan.path.map((link, index) => (index === at ? { ...link, intents: { ...link.intents, L: { ...incoming, units } } } : link)) }
-}
-
-/** What taking in on `incoming` costs, for giving `outgoing`: the same amount in the same unit, or converted at the party's price. */
-function convertedIn(party: SearchParty, incoming: Terms, outgoing: Terms): number | undefined {
-	if (outgoing.units <= 0) return undefined
-	if (sameUnit(incoming, outgoing)) return outgoing.units
-	// One denomination at two divisors converts by the divisors alone; two denominations need a price.
-	const quote = incoming.denom === outgoing.denom ? { rateNum: 1n, rateDen: 1n } : party.quote?.(incoming.denom, outgoing.denom)
-	if (!quote) return undefined
-	return Number(
-		convertBoundary({ reqOut: BigInt(outgoing.units), rateNum: quote.rateNum, rateDen: quote.rateDen, divisorIn: incoming.divisor, divisorOut: outgoing.divisor }),
-	)
+	const next = plan.path[at + 1]
+	const intake = charges.intake.get(inboundNonce) ?? NO_INTAKE
+	const units = next?.intents.L ? carried(party.quote, incoming, next.intents.L, charges.clutch.get(next.nonce) ?? 0, intake) : payeeIntake(incoming.units, intake)
+	if (units === undefined || units <= 0n) return undefined
+	return { ...plan, path: plan.path.map((link, index) => (index === at ? { ...link, intents: { ...link.intents, L: { ...incoming, units: Number(units) } } } : link)) }
 }
 
 /**
@@ -159,7 +221,8 @@ function convertedIn(party: SearchParty, incoming: Terms, outgoing: Terms): numb
  * which tallies are worth a query.
  */
 function findAddressFor(party: SearchParty, units: ReadonlyMap<string, Unit>): FindAddressFunc<Terms, null> {
-	return async (query, inLinkId) => {
+	return async (query, inLinkId, direction) => {
+		if (direction === 'reverse') return reverseAddress(party, units, query, inLinkId)
 		const target = query.target.address.key
 		const isTarget = party.targets.includes(target)
 		const inbound = inLinkId === undefined ? undefined : units.get(inLinkId)
@@ -183,6 +246,36 @@ function findAddressFor(party: SearchParty, units: ReadonlyMap<string, Unit>): F
 }
 
 /**
+ * The party's part in a search from the payee's end: itself as a member, and the tallies it could take
+ * the value in on. The payee takes in the landing amount, on a tally in the landing unit it has room
+ * for; a party further up offers any tally it has room on and can convert from into the unit it gives
+ * in, its amount set as it adds itself.
+ */
+async function reverseAddress(party: SearchParty, units: ReadonlyMap<string, Unit>, query: UniQuery<Terms>, outLinkId: string | undefined): Promise<FindResult<Terms, null>> {
+	const landing = query.intents.L
+	const isTarget = party.targets.includes(query.target.address.key)
+	const outgoing = outLinkId === undefined ? undefined : units.get(outLinkId)
+	const candidates: { id: string; intents: Record<string, Terms> }[] = []
+	for (const tally of party.tallies) {
+		if (tally.id === outLinkId) continue
+		const unit = units.get(tally.id)!
+		const terms = outgoing ? reverseOffer(party, unit, outgoing) : sameUnit(unit, landing) ? { units: landing.units, ...unit } : undefined
+		if (terms && (await roomOn(tally, tally.side)) >= Math.max(terms.units, 1)) candidates.push({ id: tally.id, intents: { L: terms } })
+	}
+	return {
+		self: { member: { types: isTarget ? [MemberTypes.participant, MemberTypes.voter] : [MemberTypes.participant], address: { key: party.memberKey(query.sessionCode) } } },
+		selfIsMatch: false,
+		candidates,
+	}
+}
+
+/** A tally in `unit` the party could take value in on to give it in `outgoing`'s unit: its amount set as the party adds itself. */
+function reverseOffer(party: SearchParty, unit: Unit, outgoing: Unit): Terms | undefined {
+	if (unit.denom !== outgoing.denom && !party.quote?.(unit.denom, outgoing.denom)) return undefined
+	return { units: 0, ...unit }
+}
+
+/**
  * The terms the party offers on `tally` on the way out. Only the landing amount is known then, in
  * the landing unit: a tally in that unit is offered that amount, if the partner has room for it; a
  * tally in another unit is offered with its amount to be set on the way back, if the partner has any
@@ -197,29 +290,6 @@ async function offerOn(party: SearchParty, tally: LiftTally, unit: Unit, query: 
 	return { L: { units: exact ? landing.units : 0, denom: unit.denom, divisor: unit.divisor } }
 }
 
-/** How much `receiver` can take in on `tally` through lifts (its `LiftLading`). */
-async function roomOn(tally: LiftTally, receiver: 'S' | 'F'): Promise<number> {
-	const [room] = await tally.read<{ Units: number }>(
-		`select FreeUnits + RewardedUnits as Units from App.LiftLading
-			where ReceiverSid = (select case when ? = 'S' then StockSid else FoilSid end from App.TallyCore)`,
-		[receiver],
-	)
-	return room?.Units ?? 0
-}
-
-/** The tally's unit of account, as its latest contract states it. */
-async function unitOn(tally: LiftTally): Promise<Unit> {
-	const [contract] = await tally.read<{ Denomination: string; DenominationDivisor: number }>(
-		'select Denomination, DenominationDivisor from App.TallyContract order by Number desc limit 1',
-	)
-	if (!contract) throw new Error(`tally ${tally.id} has no contract`)
-	return { denom: contract.Denomination, divisor: contract.DenominationDivisor }
-}
-
-type Unit = Pick<Terms, 'denom' | 'divisor'>
-
-const sameUnit = (a: Unit, b: Unit) => a.denom === b.denom && a.divisor === b.divisor
-
 /** Whether the partner on `tally` recorded `target` as one this party may answer for, still standing today. */
 async function partnerAnswersFor(tally: LiftTally, target: string, today: string): Promise<boolean> {
 	const rows = await tally.read('select 1 from App.AnswerableTarget where Target = ? and Holder = ? and (Until is null or Until >= ?)', [
@@ -231,16 +301,15 @@ async function partnerAnswersFor(tally: LiftTally, target: string, today: string
 }
 
 /** Record each onward query on a tally that carries none of this search from the party yet: one per search per tally. */
-async function recordOnward(party: SearchParty, onward: readonly OnwardQuery<Terms, null>[]): Promise<Recorded[]> {
+async function recordOnward(party: SearchParty, onward: readonly OnwardQuery<Terms, null>[], reverse: boolean): Promise<Recorded[]> {
 	const recorded: Recorded[] = []
 	for (const { linkId, record } of onward) {
 		const tally = party.tallies.find(t => t.id === linkId)
 		const sessionCode = record.query.sessionCode
-		if (!tally || (await queryOn(tally, sessionCode, tally.side))) continue
-		await tally.write([
-			await routeQuery({ tallyCid: tally.id, sessionCode, asker: tally.side, query: encodeValue(record), at: isoAt(party), agent: party.agentOn(tally) }),
-		])
-		recorded.push({ tally, kind: 'query', sessionCode })
+		if (!tally || (await queryOn(tally, sessionCode, tally.side, reverse))) continue
+		const row = await routeQuery({ tallyCid: tally.id, sessionCode, asker: tally.side, reverse, query: encodeValue(record), at: isoAt(party), agent: party.agentOn(tally) })
+		await tally.write([row])
+		recorded.push({ tally, kind: reverse ? 'reverse' : 'query', sessionCode })
 	}
 	return recorded
 }
@@ -274,8 +343,12 @@ function inboundOf(party: SearchParty, onward: Query): LiftTally | undefined {
 	return party.tallies.find(tally => makeNonce(onward.query.sessionCode, tally.id) === nonce)
 }
 
-async function queryOn(tally: LiftTally, sessionCode: string, asker: 'S' | 'F'): Promise<Query | undefined> {
-	const [row] = await tally.read<{ Query: string }>('select Query from App.LiftQuery where SessionCode = ? and Asker = ?', [sessionCode, asker])
+async function queryOn(tally: LiftTally, sessionCode: string, asker: 'S' | 'F', reverse: boolean): Promise<Query | undefined> {
+	const [row] = await tally.read<{ Query: string }>('select Query from App.LiftQuery where SessionCode = ? and Asker = ? and Reverse = ?', [
+		sessionCode,
+		asker,
+		reverse ? 1 : 0,
+	])
 	return row ? (decodeValue(row.Query) as Query) : undefined
 }
 
@@ -286,7 +359,5 @@ async function answersOn(tally: LiftTally, sessionCode: string, answerer: 'S' | 
 	])
 	return rows.flatMap(row => decodeValue(row.Answer) as Route[])
 }
-
-const other = (side: 'S' | 'F'): 'S' | 'F' => (side === 'S' ? 'F' : 'S')
 
 const isoAt = (party: SearchParty) => new Date(party.now()).toISOString()
