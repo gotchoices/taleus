@@ -31,8 +31,6 @@ import { consensusConfigFor, runConsensusSweepToArray } from './consensus-runner
 import { compileConsensusConditions } from './conditions.js'
 import { drawPaymentQueries } from './harness.js'
 import { registerRealEntity } from './register-real.js'
-import { resolveEntity } from './entity.js'
-import { assertScenarioRunnable } from '../world/capability.js'
 
 /** A line `0 - 1 - … - (n-1)`, one tally per consecutive pair, with finite symmetric credit limits. */
 function line(n: number, limit = 1000): Network {
@@ -158,8 +156,8 @@ describe('runConsensusSweep — committed lifts deplete capacity for the next qu
 describe('runConsensusSweep — the fast entity refuses bad-actor and voter-nomination sweeps', () => {
 	// `runOne` gates every scenario through `resolveEntity()` (the fast entity) before building a network, so a
 	// sweep that needs a capability the fast entity does not declare throws the capability refusal — naming the
-	// entity, the missing capability and the knob — rather than silently producing a wrong answer. These sweeps
-	// (and their detailed metric aggregation) run on the real entity in the sibling block below.
+	// entity, the missing capability and the knob — rather than silently producing a wrong answer. No entity on the
+	// message medium declares these capabilities, and the record medium does not model them yet.
 	const sweep = (consensus: SimScenario['consensus']): SimSweepSpec => {
 		const base: SimScenario = {
 			network: { materialized: line(6) },
@@ -191,89 +189,17 @@ describe('runConsensusSweep — the fast entity refuses bad-actor and voter-nomi
 	})
 })
 
-describe('runConsensusSweep — real-entity bad-actor + voter sweeps', () => {
-	// The sibling of the fast-entity refusal block above: the fast entity REFUSES these sweeps (the gate pins that),
-	// so the detailed-metric aggregation they exercise (`recoveredTotal`, `cooperatingCompletion`, the hostile
-	// `voidReasons` breakdowns, the Records totals) runs on the REAL entity here. `registerRealEntity()` makes
-	// `resolveEntity('real')` resolve; it is idempotent, so a `beforeAll` per suite is safe across files.
-	// Asserts are robust aggregate PROPERTIES, not hand-computed seed-specific counts: the exact refuser / non-relayer
-	// id sets come from `compileConsensusConditions`'s seeded partial shuffle and are fragile to pin.
+describe('runConsensusSweep — the real entity runs on the record medium only', () => {
 	beforeAll(registerRealEntity)
 
-	/** A one-cell sweep (run seed 1) over a materialised `line(6)` on the REAL entity, with the given consensus knobs. */
-	const sweep = (consensus: SimScenario['consensus']): SimSweepSpec => {
+	it('refuses a message-medium sweep that names it, naming the medium', async () => {
 		const base: SimScenario = {
 			network: { materialized: line(6) },
-			workload: { kind: 'payment', queries: 12, amount: { dist: 'constant', params: { value: 5 } }, depth: 6, seed: 200 },
-			consensus,
-			consensusSeed: 0,
-			entity: 'real',
-		}
-		return specFor(base, 1)
-	}
-
-	it('refuser sweep: a refuser on a taken route signs NP ⇒ a refused-promise void; completion aggregates populate', async () => {
-		// Observed at this seed (robustness floors, not pins): refused-promise 8, cooperatingMemberTotal 40,
-		// cooperatingCompletion 0.275, recoveredTotal 0 — read live during implement, asserted as properties.
-		const m = (await runConsensusSweepToArray(sweep({ refuserFraction: 1 / 6 })))[0].metrics
-		expect(m.voidReasons['refused-promise']).toBeGreaterThanOrEqual(1)
-		expect(m.cooperatingMemberTotal).toBeGreaterThan(0)
-		expect(Number.isFinite(m.cooperatingCompletion)).toBe(true)
-		expect(m.cooperatingCompletion).toBeGreaterThanOrEqual(0)
-		expect(m.cooperatingCompletion).toBeLessThanOrEqual(1)
-		expect(m.recoveredTotal).toBeGreaterThanOrEqual(0)
-		expect(Number.isNaN(m.recoveredTotal)).toBe(false)
-	})
-
-	it('non-relayer sweep: a stranded cooperating member recovers by pull; the void-reason tally is well-formed', async () => {
-		// Observed at this seed: cooperatingMemberTotal 32, cooperatingCompletion 0.625, recoveredTotal 7 (the pull
-		// recovery ran), all-commit — read live during implement, asserted as properties.
-		const m = (await runConsensusSweepToArray(sweep({ nonRelayerFraction: 1 / 6 })))[0].metrics
-		expect(m.cooperatingMemberTotal).toBeGreaterThan(0)
-		expect(Number.isFinite(m.cooperatingCompletion)).toBe(true)
-		expect(m.cooperatingCompletion).toBeGreaterThanOrEqual(0)
-		expect(m.cooperatingCompletion).toBeLessThanOrEqual(1)
-		// The pull recovery actually ran — what this case's name promises. A floor (`> 0`), not the pinned 7, so it
-		// stays robust to the seeded shuffle while still biting if non-relay recovery ever stops happening.
-		expect(m.recoveredTotal).toBeGreaterThan(0)
-		// Every VoidReason key present and numeric (the aggregation stays well-formed under the non-relayer injection).
-		for (const key of ['refused-promise', 'voted-no-commit', 'stalled', 'expired'] as const) {
-			expect(typeof m.voidReasons[key]).toBe('number')
-		}
-	})
-
-	it('stacked-voter sweep: the discovery-time scorer refuses stacked plans ⇒ planRefusalCount / Share populate', async () => {
-		// Observed at this seed: planRefusalCount 12 over queryCount 12 ⇒ share 1 (every plan stapled + refused) —
-		// read live during implement, asserted as properties (share === count/queryCount, in (0,1]).
-		const m = (await runConsensusSweepToArray(sweep({ stackedVoters: 2 })))[0].metrics
-		expect(m.planRefusalCount).toBeGreaterThanOrEqual(1)
-		expect(m.planRefusalShare).toBe(m.planRefusalCount / m.queryCount)
-		expect(m.planRefusalShare).toBeGreaterThan(0)
-		expect(m.planRefusalShare).toBeLessThanOrEqual(1)
-	})
-
-	it('non-relayer WITH contact points: a reachable partner always completes (red flag down) and tallies book', async () => {
-		// Observed at this seed: pendingProtocolFailureTotal 0 (red flag down), recordedTotal 28 (tallies booked by the
-		// real store through the full booker chain) — read live during implement, asserted as properties.
-		const m = (await runConsensusSweepToArray(sweep({ nonRelayerFraction: 1 / 6, contactPoints: true })))[0].metrics
-		expect(m.pendingProtocolFailureTotal).toBe(0)
-		expect(m.recordedTotal).toBeGreaterThan(0)
-	})
-
-	it('still refuses a capability even the real entity lacks (the gate keys on the RESOLVED entity, not hard-coded fast)', () => {
-		// The real entity declares bad-actors / deadbeat / voter-nomination but NOT `trading` (the long-run balance
-		// model, backlog). A trading-needing scenario has no scenario knob yet, so drive the gate directly: a scenario
-		// requiring `trading` must still be refused on 'real', proving the gate is not hard-coded to the fast entity.
-		// (There is no SimScenario field that maps to `trading`, so this is asserted through the capability module.)
-		const base: SimScenario = {
-			network: { materialized: line(6) },
-			workload: { kind: 'payment', queries: 1, amount: { dist: 'constant', params: { value: 5 } }, depth: 6, seed: 200 },
+			workload: { kind: 'payment', queries: 4, amount: { dist: 'constant', params: { value: 5 } }, depth: 6, seed: 200 },
 			consensus: {},
 			entity: 'real',
 		}
-		expect(() =>
-			assertScenarioRunnable(resolveEntity('real'), base, [{ capability: 'trading', knob: 'a long-run trading scenario' }]),
-		).toThrow(/real.*trading/s)
+		await expect(runConsensusSweepToArray(specFor(base, 1))).rejects.toThrow(/"real".*"message-medium" \(required by medium\)/s)
 	})
 })
 

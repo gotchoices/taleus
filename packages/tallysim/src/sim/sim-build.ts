@@ -11,7 +11,7 @@
 import type { OriginatorOptions, ParticipantOptions, TraceSink } from 'tallynet'
 import type { Network } from '../model.js'
 import type { ConditionsSpec } from './conditions.js'
-import { resolveEntity, type SimEntity } from './entity.js'
+import { messagePopulation, resolveEntity, type SimEntity } from './entity.js'
 import { buildSimNetwork, type ConsensusConfig, type SimFaultWiring, type SimNetwork } from './harness.js'
 
 /**
@@ -44,6 +44,6 @@ export function buildSim(
 	// discards — negligible for the fast entity (a Map over tallies). If the real entity (`real-entity.ts`)
 	// backs the store with something expensive, split instantiate or make the store lazy so discovery-only sweeps
 	// don't pay for a store they never read. The store-consuming path (consensus-runner) calls instantiate itself.
-	const { hooks, consensusPorts } = entity.instantiate({ network, consensus })
+	const { hooks, consensusPorts } = messagePopulation(entity, { network, consensus })
 	return buildSimNetwork(network, conditions, conditionsSeed, hooks, consensusPorts, trace, options, consensus?.recoveryGiveupMs, faults)
 }

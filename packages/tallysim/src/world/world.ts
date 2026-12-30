@@ -44,7 +44,7 @@ import {
 	type SimFaultWiring,
 	type SimNetwork,
 } from '../sim/harness.js'
-import { type BuildPayload, DEFAULT_ENTITY_NAME, resolveEntity, type TallyStore } from '../sim/entity.js'
+import { type BuildPayload, DEFAULT_ENTITY_NAME, messagePopulation, resolveEntity, type TallyStore } from '../sim/entity.js'
 import { entityName } from '../sim/naming.js'
 import { selectPlan } from '../sim/plan-select.js'
 import { buildCircularOutcome } from '../sim/route.js'
@@ -184,8 +184,9 @@ export class World {
 
 	/**
 	 * @param versions   the package versions stamped into a saved trace header.
-	 * @param entityName the DEFAULT entity implementation when a setup command names none (`'fast'` default,
-	 *   `'real'` once a host/CLI/test has called `registerRealEntity()`). A `generate`/`load`'s `entity` field
+	 * @param entityName the DEFAULT entity implementation when a setup command names none (`'fast'` default). The
+	 *   World runs the message medium, so only an entity with a message-medium population (today `'fast'`) can run
+	 *   here; a setup naming another (the record-only `'real'`) is refused. A `generate`/`load`'s `entity` field
 	 *   overrides it per setup (see {@link setupEntity}). Resolved lazily per use (`resolveEntity(this.setupEntity)`),
 	 *   NOT in the constructor, so a test that registers the real entity after constructing the World still works —
 	 *   matching how the sweep runner resolves per run. The World stays platform-neutral: it never imports the
@@ -305,7 +306,11 @@ export class World {
 	 * overwriting whatever a prior setup left (so a bare `generate` with no conditions resets to the default).
 	 */
 	private setup(network: Network, source: NetworkSource | undefined, entity: string | undefined, build: BuildConditions, report?: GenerationReport): Partial<CommandResult> {
-		this.setupEntity = entity ?? this.entityName
+		const chosen = entity ?? this.entityName
+		if (resolveEntity(chosen).instantiate === undefined) {
+			throw new Error(`entity '${chosen}' runs on the record medium only, and the World runs the message medium — use 'fast'`)
+		}
+		this.setupEntity = chosen
 		this.network = network
 		this.networkSource = source
 		this.conditions = build.conditions
@@ -403,7 +408,7 @@ export class World {
 		// `this.store` here (over resetStore's seed) is byte-identical in content. The args to `buildSimNetwork`
 		// match the old `buildSim` call exactly (`recoveryGiveupMs` is undefined for the World's stub scenario).
 		const entity = resolveEntity(this.setupEntity)
-		const population = entity.instantiate({ network: this.network, consensus })
+		const population = messagePopulation(entity, { network: this.network, consensus })
 		this.store = population.store
 		this.buildPayload = population.buildPayload
 		// Effective run conditions. With NO conditions block (`this.conditions === undefined`): pass the single
@@ -691,7 +696,7 @@ export class World {
 	 * keeps a real-entity World's pre-discover reads on the real store too.
 	 */
 	private resetStore(): void {
-		this.store = this.network !== undefined ? resolveEntity(this.setupEntity).instantiate({ network: this.network }).store : undefined
+		this.store = this.network !== undefined ? messagePopulation(resolveEntity(this.setupEntity), { network: this.network }).store : undefined
 	}
 
 	/**

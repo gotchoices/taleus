@@ -9,8 +9,6 @@
 import type { TraceEvent, TraceSink } from 'tallynet'
 import type { Population, Profile, ProfileProperties, Range } from '../population/model.js'
 import type { NetworkSource, SimScenario, TradingSpec } from '../scenario.js'
-import { materializeProfiledNetwork } from '../workload.js'
-import { compileConsensusConditions } from './conditions.js'
 import { registerRealEntity } from './register-real.js'
 import { runTradingRun } from './trading-run.js'
 import type { TradingPeriodRecord } from './trading-metrics.js'
@@ -193,34 +191,18 @@ describe('runTradingRun — settle-outside vs failed', () => {
 	})
 })
 
-describe('runTradingRun — real entity', () => {
+describe('runTradingRun — what it refuses', () => {
 	beforeAll(registerRealEntity)
 
-	it(
-		'a refuser on the only route fails the payment (void ⇒ paymentsFailed), on the real entity',
-		async () => {
-			const source = pairSource({ a: workerProps(), b: CREDIT })
-			const scenario = tradingScenario(source, { periods: 1, seed: 1 }, { entity: 'real', consensus: { refuserFraction: 1 } })
-			const records = await collect(scenario)
-			expect(records[0].metrics.paymentsFailed).toBe(1)
-			expect(records[0].metrics.paymentsCommitted).toBe(0)
-		},
-		60_000,
-	)
+	it('the real entity, which runs on the record medium only', async () => {
+		const scenario = tradingScenario(pairSource({ a: workerProps(), b: CREDIT }), { periods: 1, seed: 1 }, { entity: 'real' })
+		await expect(collect(scenario)).rejects.toThrow(/"real".*"message-medium" \(required by medium\)/s)
+	})
 
-	it(
-		'fast and real agree on a tiny closed cooperative economy (byte-identical records)',
-		async () => {
-			const trader = workerProps({ spendPerPeriod: fixed(6), paymentSizeMean: fixed(3), paymentSizeSpread: fixed(1), repeatShare: fixed(0.5) })
-			const source = (): PopSource => pairSource({ a: trader, b: trader })
-			const spec = { periods: 2, seed: 4 }
-			const fast = await collect(tradingScenario(source(), spec))
-			const real = await collect(tradingScenario(source(), spec, { entity: 'real' }))
-			expect(fast.some((r) => r.metrics.paymentsCommitted > 0)).toBe(true) // the comparison is not vacuous
-			expect(bytes(fast)).toBe(bytes(real))
-		},
-		120_000,
-	)
+	it('a bad actor, which no message-medium entity declares', async () => {
+		const scenario = tradingScenario(pairSource({ a: workerProps(), b: CREDIT }), { periods: 1, seed: 1 }, { consensus: { refuserFraction: 1 } })
+		await expect(collect(scenario)).rejects.toThrow(/"bad-actors" \(required by consensus\.refuserFraction\)/)
+	})
 })
 
 describe('runTradingRun — degenerates and eager throws', () => {
@@ -528,48 +510,6 @@ describe('runTradingRun — by-profile attribution', () => {
 		expect(records.map((r) => r.metrics.byProfile.a.balanceHeld)).toEqual([-5, -10, -15])
 		expect(records.map((r) => r.metrics.byProfile.b.balanceHeld)).toEqual([5, 10, 15])
 	})
-})
-
-describe('runTradingRun — bad-actor hop attribution', () => {
-	beforeAll(registerRealEntity)
-
-	it(
-		'a payment the originator-refuser voids attributes to hop distance 0 (and routeExisted gates its success)',
-		async () => {
-			// repeatShare 0 ⇒ the one-off path consults the oracle (routeExisted 1); refuserFraction 1 ⇒ BOTH
-			// entities refuse, so the originator is itself a bad actor (distance 0) and the lift voids (failed, not
-			// committed ⇒ successGivenRoute 0).
-			const source = pairSource({ a: workerProps({ repeatShare: fixed(0) }), b: CREDIT })
-			const scenario = tradingScenario(source, { periods: 1, seed: 1 }, { entity: 'real', consensus: { refuserFraction: 1 } })
-			const m = (await collect(scenario))[0].metrics
-			expect(m.paymentsRouteExisted).toBe(1)
-			expect(m.paymentsSuccessGivenRoute).toBe(0)
-			expect(m.paymentsFailed).toBe(1)
-			expect(m.paymentsCommitted).toBe(0)
-			expect(m.failedAtDistance0).toBe(1)
-			expect(m.failedAtDistance1 + m.failedAtDistance2Plus + m.failedUnattributed).toBe(0)
-		},
-		60_000,
-	)
-
-	it(
-		'a payment a direct partner (not the originator) voids attributes to hop distance 1',
-		async () => {
-			// refuserFraction 0.5 over 2 entities selects exactly one. Self-check: consensusSeed 1 makes it entity 1
-			// (profile b, the payee) — so the originator a (entity 0, NOT a bad actor) sits one hop from the refuser.
-			const source = pairSource({ a: workerProps(), b: CREDIT })
-			const { network } = materializeProfiledNetwork(source, 0)
-			expect([...compileConsensusConditions(network, { refuserFraction: 0.5 }, 1).refusers]).toEqual([1])
-			const scenario = tradingScenario(source, { periods: 1, seed: 1 }, { entity: 'real', consensus: { refuserFraction: 0.5 }, consensusSeed: 1 })
-			const m = (await collect(scenario))[0].metrics
-			expect(m.paymentsFailed).toBe(1)
-			expect(m.failedAtDistance1).toBe(1)
-			expect(m.failedAtDistance0).toBe(0)
-			expect(m.failedAtDistance2Plus).toBe(0)
-			expect(m.failedUnattributed).toBe(0)
-		},
-		60_000,
-	)
 })
 
 describe('runTradingRun — clog counting', () => {

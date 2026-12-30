@@ -1,9 +1,9 @@
 /**
  * The **entity interface**: one simulated participant — a party plus the tallies it holds — behind a single
  * interface with interchangeable implementations chosen per run (docs/spec.md § What is real). Two
- * implementations exist: the **fast** stand-in ({@link fastEntity} in `fast-entity.ts`) and the real
- * `taleus-core`-backed entity (`real-entity.ts`, added to the registry by `register-real.ts`); the
- * capability-refusal gate that routes a scenario to the one that can answer it is `world/capability.ts`.
+ * implementations exist: the **fast** stand-in ({@link fastEntity} in `fast-entity.ts`), on both media, and the
+ * real `taleus-core` entity (`real-entity.ts`, added to the registry by `register-real.ts`), on the record medium
+ * only; the capability-refusal gate that routes a scenario to the one that can answer it is `world/capability.ts`.
  *
  * This module holds only the TYPES + a tiny name→entity registry. `EntitySetup` references the whole-graph
  * `Network` ("as if handed out at birth"), so the node-isolation guard classifies it **observer/setup**. The
@@ -32,10 +32,11 @@ export type EntityCapability =
 	| 'consensus-commit' // drive a found route through sign-and-settle; commit / void / pending
 	| 'settlement' // run lifts through TallyNet's SettlementNode under a catalog rule set (`consensus.path: 'settlement'`; sim/settlement-host.ts)
 	| 'network-conditions' // sleeping / late / dropped-link degradation
-	| 'bad-actors' // hostile resource ports (refuser, non-relayer, silent, no-voter, forger, …)
-	| 'deadbeat' // promise-then-offline-until-after-deadline (real entity only; `real-entity.ts`)
+	| 'bad-actors' // hostile resource ports (refuser, non-relayer, silent, no-voter, forger, …); no entity declares it today
+	| 'deadbeat' // promise-then-offline-until-after-deadline; no entity declares it today
 	| 'trading' // hostile/degraded long-run trading behaviours; the cooperative trading driver (sim/trading-run.ts) deliberately gates on 'consensus-commit' instead (see world/capability.ts)
-	| 'voter-nomination' // nominated / well-known voter sets or a non-default consensus threshold, beyond the originator's self-vote
+	| 'voter-nomination' // nominated / well-known voter sets or a non-default consensus threshold; no entity declares it today
+	| 'message-medium' // discovery and settlement by messages between nodes (`medium` absent or 'message'; sim/harness.ts)
 	| 'record-medium' // route search and settlement as records on tallies, one step at a time (`medium: 'record'`; sim/record-host.ts)
 
 /**
@@ -184,8 +185,12 @@ export interface EntityPopulation {
 export interface SimEntity {
 	readonly name: string // 'fast' | 'real'
 	readonly capabilities: ReadonlySet<EntityCapability>
-	/** Called once per run (persistent nodes); reads the whole-graph setup, returns node-local runtime ports. */
-	instantiate(setup: EntitySetup): EntityPopulation
+	/**
+	 * The population on the message medium: called once per run (persistent nodes); reads the whole-graph setup,
+	 * returns node-local runtime ports. Present on an entity that declares `message-medium`; reach it through
+	 * {@link messagePopulation}.
+	 */
+	instantiate?(setup: EntitySetup): EntityPopulation
 	/**
 	 * Build the population on the record medium (docs/design.md § Record medium): one party per entity over the
 	 * tallies' shared records. Present on an entity that declares `record-medium`.
@@ -208,12 +213,22 @@ export function registerEntity(entity: SimEntity): void {
 	REGISTRY[entity.name] = entity
 }
 
-/** Resolve an entity by name; an unknown or omitted name resolves to the default (`'fast'`). */
-// NOTE: fallback is silent — now that `SimScenario.entity` / `new World(…, name)` make the name user-facing, a
-// typo or an unregistered `'real'` (host never called `registerRealEntity()`) resolves to `'fast'` with no error.
-// It fails safe today (fast and the real entity agree on cooperative scenarios; a consensus/bad-actor scenario is
-// refused, naming `'fast'`). If the fast↔real cooperative parity ever breaks, or the confusing "named real, gate
-// says fast" refusal bites a user, throw here on an explicit-but-unknown name while still defaulting on `undefined`.
+/**
+ * Resolve an entity by name; an omitted name resolves to the default (`'fast'`). An unknown name throws: the two
+ * entities run on different media, so silently running another would answer a different question.
+ */
 export function resolveEntity(name: string = DEFAULT_ENTITY_NAME): SimEntity {
-	return REGISTRY[name] ?? fastEntity
+	const entity = REGISTRY[name]
+	if (entity === undefined) {
+		throw new Error(`no entity named '${name}' (registered: ${Object.keys(REGISTRY).sort().join(', ')}; a Node host registers 'real' with registerRealEntity())`)
+	}
+	return entity
+}
+
+/** `entity`'s message-medium population; an entity without one runs on the record medium only. */
+export function messagePopulation(entity: SimEntity, setup: EntitySetup): EntityPopulation {
+	if (entity.instantiate === undefined) {
+		throw new Error(`entity '${entity.name}' runs on the record medium only — set medium: 'record'`)
+	}
+	return entity.instantiate(setup)
 }

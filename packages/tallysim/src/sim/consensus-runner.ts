@@ -83,7 +83,7 @@ import {
 } from './consensus-metrics.js'
 import { makeSimResources, refusesStackedVoterSet, type SimResourceSpec, type StackedVoterPolicy } from './consensus-resource.js'
 import { assertScenarioRunnable } from '../world/capability.js'
-import { resolveEntity, type TallyStore } from './entity.js'
+import { messagePopulation, resolveEntity, type TallyStore } from './entity.js'
 import { entityName, linkIdForTally } from './naming.js'
 import { buildCircularOutcome } from './route.js'
 import { voterAwareScorePlan } from './plan-select.js'
@@ -261,7 +261,7 @@ async function runSettlementQueries(
 	const events: TraceEvent[] = []
 	const { host } = buildSettlementSim(network, scenario.conditions ?? {}, (scenario.conditionsSeed ?? 0) + runSeed, {
 		identitySeed: (consensus.identitySeed ?? DEFAULT_CONSENSUS_IDENTITY_SEED) + runSeed,
-		hooks: resolveEntity(scenario.entity).instantiate({ network }).hooks,
+		hooks: messagePopulation(resolveEntity(scenario.entity), { network }).hooks,
 		log: (message, ...args) => {
 			settlement.logLineCount++
 			log?.(message, ...args)
@@ -438,7 +438,7 @@ export function buildPersistentLiftContext(scenario: SimScenario, network: Netwo
 		...consensus,
 		selfVotesFor: (id) => id === currentOrigin || (consensus.selfVotesFor?.(id) ?? false),
 	}
-	const population = resolveEntity(scenario.entity).instantiate({ network, consensus: persistent })
+	const population = messagePopulation(resolveEntity(scenario.entity), { network, consensus: persistent })
 	const liftOptions: RunLiftOptions = {
 		contactPoints: scenario.consensus?.contactPoints ?? false,
 		nonCooperating,

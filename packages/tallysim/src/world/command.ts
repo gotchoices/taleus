@@ -84,9 +84,9 @@ export type Command =
 	// `setup-file.ts`). The population variant carries the resolved `profiles` inline (keyed by name), so the core
 	// needs no further disk access; it installs the plain `network` the profiled generator produces (the per-entity
 	// property table rides alongside via `materializeProfiledNetwork`, read by the trading run, not this command).
-	// `entity` names the participant implementation this setup runs on — `'real'` (the taleus-core-backed entity,
-	// which can answer bad-actor faults) or `'fast'` (the stand-in for large networks, which refuses them). Omitted
-	// ⇒ the World's constructor default. It is pure setup state (not a network-generation input), so it rides the
+	// `entity` names the participant implementation this setup runs on. The World runs the message medium, so only
+	// `'fast'` runs here; `'real'` (taleus-core's lift code, which runs on the record medium only) is refused at setup,
+	// and so are the bad-actor faults no message-medium entity declares. Omitted ⇒ the World's constructor default. It is pure setup state (not a network-generation input), so it rides the
 	// setup command rather than `NetworkSource`, and is stamped into the saved trace header so a replay / Run-it-live
 	// rebuilds the same kind. See `docs/spec.md` § Control and `sim/entity.ts` (`resolveEntity`).
 	// The three build variants each carry the optional {@link BuildConditions} fragment (symmetric with `entity`,

@@ -24,16 +24,16 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type Command, type CommandLogEntry, type CommandResult, type Issuer, type SerializedNetwork, World, type WorldSnapshot, type WorldVersions } from 'tallysim'
-// Node-only subpath: registers the taleus-core-backed real entity so a World built on `'real'` resolves it instead
-// of silently falling back to fast (`resolveEntity`). Called as a module-load side effect below so it runs for BOTH
-// the spawned bin (bin.ts imports this module) and the in-memory test (which imports `WorldHost` from source).
+// Node-only subpath: registers the taleus-core-backed real entity so a setup naming `'real'` is refused with its
+// reason (it runs on the record medium only; the World runs the message medium) rather than as an unknown name.
+// Called as a module-load side effect below so it runs for BOTH the spawned bin (bin.ts imports this module) and
+// the in-memory test (which imports `WorldHost` from source).
 import { registerRealEntity } from 'tallysim/node'
 import { DispatchQueue } from './dispatch-queue.js'
 import { resolveWithinRoot } from './paths.js'
 import { setupCommandFromJson } from './setup-file.js'
 
-// Register the real entity at module load (idempotent — re-registers the same instance) so the host's default
-// `new World(options.versions, 'real')` resolves the real participant, which can answer bad-actor faults.
+// Register the real entity at module load (idempotent — re-registers the same instance).
 registerRealEntity()
 
 /**
@@ -78,7 +78,7 @@ export interface SaveToolResult {
 export interface LoadInput {
 	network?: SerializedNetwork
 	path?: string
-	/** The participant implementation this setup runs on — `'real'`/`'fast'`; omitted ⇒ the World's default. */
+	/** The participant implementation this setup runs on; omitted ⇒ the World's default `'fast'` (`'real'` is refused). */
 	entity?: 'real' | 'fast'
 }
 
@@ -95,9 +95,8 @@ export class WorldHost {
 	private readonly listeners = new Set<(result: CommandResult) => void>()
 
 	constructor(private readonly options: WorldHostOptions) {
-		// Default to the real (taleus-core) participant — correctness first; a `generate`/`load` carrying
-		// `entity: 'fast'` opts a large network out to the stand-in (which cannot answer bad-actor faults).
-		this.world = new World(options.versions, 'real')
+		// The fast entity: the World runs the message medium, which the record-only real entity does not.
+		this.world = new World(options.versions, 'fast')
 		// The out dir is host-controlled (resolved within the root by the caller); create it up front so a first
 		// `save` never fails for a missing directory.
 		mkdirSync(options.outDir, { recursive: true })

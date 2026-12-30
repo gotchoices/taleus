@@ -77,7 +77,7 @@ export function buildMcpServer(host: WorldHost, version: string = serverVersion(
 				'Generate a network from a seeded generator and install it as the current world (discards any prior attempt). ' +
 				`params are the generator's numeric structural knobs, all required, no defaults: ${generatorParamsDescription()}. ` +
 				'capacity (the credit-limit/balance distribution) and seed are also required, with no default. ' +
-				'entity picks the participant: "real" (default) runs the taleus-core participant that can answer bad-actor faults; "fast" is a stand-in for large networks that refuses them. ' +
+'entity picks the participant: "fast" (the default) is the only one the World runs; "real" (taleus-core\'s lift code) runs on the record medium only, which the World does not drive, so it is refused. No entity here answers the bad-actor faults (refuse, non-relay, vote-void); they are refused too. ' +
 				'conditions (optional) imposes network conditions — latency distribution, dropFraction, sleepingFraction, lateFraction/lateLatencyMs — with conditionsSeed its dedicated replay seed; budget (optional) sets the discovery time budget (initialBudgetMs, perHopBudgetMs). Omit all three for an instant, reliable network.',
 			inputSchema: {
 				generator: z.string(),
@@ -99,7 +99,7 @@ export function buildMcpServer(host: WorldHost, version: string = serverVersion(
 		{
 			description:
 				'Install a pre-built network as the current world, from an inline serialised network OR a path to a serialised-network JSON file (confined to the server root). Pass exactly one of network / path. ' +
-				'entity picks the participant: "real" (default) runs the taleus-core participant that can answer bad-actor faults; "fast" is a stand-in for large networks that refuses them.',
+'entity picks the participant: "fast" (the default) is the only one the World runs; "real" (taleus-core\'s lift code) runs on the record medium only, which the World does not drive, so it is refused. No entity here answers the bad-actor faults (refuse, non-relay, vote-void); they are refused too.',
 			inputSchema: {
 				network: serializedNetworkSchema.optional(),
 				path: z.string().optional(),
@@ -198,7 +198,7 @@ export function buildMcpServer(host: WorldHost, version: string = serverVersion(
 		'inject_fault',
 		{
 			description:
-				'Inject a timed fault and re-run the current attempt with it active. target is an entity ({entity}) for most kinds or a tally ({tally}) for the *-link kinds. fromTime is a simulated time, or "atCursor" to resolve to the playback cursor\'s event time now. Returns the new fault\'s id. ' +
+				'Inject a timed fault and re-run the current attempt with it active. target is an entity ({entity}) for most kinds or a tally ({tally}) for the *-link kinds. fromTime is a simulated time, or "atCursor" to resolve to the playback cursor\'s event time now. Returns the new fault\'s id. The bad-actor kinds (refuse, non-relay, vote-void) are refused: no entity the World runs declares bad-actors. ' +
 				'By default also plays the re-run\'s trace to the end (so a watching viewer sees it animate) — pass play:false to hold the cursor and step/run manually.',
 			inputSchema: {
 				target: faultTargetSchema,

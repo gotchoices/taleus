@@ -85,6 +85,7 @@ export const fastEntity: SimEntity = {
 		'network-conditions',
 		'settlement',
 		'record-medium',
+		'message-medium',
 	]),
 	instantiate(setup: EntitySetup): EntityPopulation {
 		// Annotated to document (and to the isolation guard, anchor) that the factory reads the whole graph at setup.

@@ -85,7 +85,10 @@ export function requiredCapabilityReasons(scenario: SimScenario): RequiredCapabi
 	if (scenario.medium === 'record') {
 		// The record medium runs search and settlement itself: it needs neither message-medium capability.
 		reasons.push({ capability: 'record-medium', knob: 'medium' })
-	} else if (scenario.consensus !== undefined) {
+	} else {
+		reasons.push({ capability: 'message-medium', knob: 'medium' })
+	}
+	if (scenario.medium !== 'record' && scenario.consensus !== undefined) {
 		reasons.push(
 			scenario.consensus.path === 'settlement'
 				? { capability: 'settlement', knob: 'consensus.path' }
