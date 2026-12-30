@@ -2079,8 +2079,7 @@ no reward fee) is that same limit — its room to take value in through lifts is
 toward it — the setup balance is one opening chit, and an unlimited limit is 10¹² units. Its search is
 `startSearch` / `takeQuery` / `takeAnswers`, its settlement `runStep` with `tallyHold` as the value port (a
 conditional chit where it gives, a lift chit or a release on the outcome), its settlement state a
-`PortfolioSettlementStore` over a portfolio database of its own. It uses none of `taleus-core`'s legacy
-`src/lift/` or `src/transport/` code. It declares `record-medium`; the capability gate asks for `record-medium`
+`PortfolioSettlementStore` over a portfolio database of its own. It declares `record-medium`; the capability gate asks for `record-medium`
 in place of `consensus-commit` / `settlement` whenever `medium` is `'record'`.
 
 **Running.** The discovery sweep runs each query as a search proposing `payee-decides` and reads its cost onto the
