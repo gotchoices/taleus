@@ -53,8 +53,11 @@ export interface TradingTally {
 	/** Each party's one agent: the cadron key its trading variables authorize for lifts. */
 	agents: { jan: KeyPairText; sam: KeyPairText }
 	/** Each party names its agent in its trading variables (revision 1). */
-	/** Each party's trading variables naming its agent; `bound` is how much each will take in through lifts (default 0). */
-	authorizeAgents: (limits?: { bound?: number }) => RowWrite[]
+	/**
+	 * Each party's trading variables naming its agent, the same limits for both (default 0): `target`
+	 * and `bound`, what each takes in through lifts free and at all; `reward` and `clutch`, its rates (ppm).
+	 */
+	authorizeAgents: (limits?: { target?: number; bound?: number; reward?: number; clutch?: number }) => RowWrite[]
 	/**
 	 * A lift recorded on the tally and the issuer's conditional chit for it, signed by the issuer's
 	 * agent (or `agent`, to try another key). Jan (stock) by default.
@@ -180,16 +183,16 @@ export async function trading({
 		close: (requester = 'S', date = TODAY) =>
 			requestClose({ tallyCid: cid, requester, date, signer: sideParty(requester).keys[0] }),
 		agents,
-		authorizeAgents: ({ bound = 0 } = {}) =>
+		authorizeAgents: ({ target = 0, bound = 0, reward = 0, clutch = 0 } = {}) =>
 			(['S', 'F'] as const).map(side =>
 				publishTradingVariables({
 					sid: sideParty(side).sid,
 					tallyCid: cid,
 					revision: 1,
-					target: 0,
+					target,
 					bound,
-					reward: 0,
-					clutch: 0,
+					reward,
+					clutch,
 					agents: [sideAgent(side).publicKey],
 					signer: sideParty(side).keys[0],
 				}),

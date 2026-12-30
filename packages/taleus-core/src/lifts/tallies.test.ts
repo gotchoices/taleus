@@ -68,9 +68,11 @@ async function liftParty(label: string): Promise<LiftParty> {
 }
 
 /** A tally between two lift parties, each seeing it through its own replica. */
-async function tallyBetween(stock: LiftParty, foil: LiftParty, unit?: { denomination: string; divisor: number }, bound = 2 * UNITS): Promise<TradingTally> {
+type Limits = { target?: number; bound?: number; reward?: number; clutch?: number }
+
+async function tallyBetween(stock: LiftParty, foil: LiftParty, unit?: { denomination: string; divisor: number }, limits: Limits = {}): Promise<TradingTally> {
 	const t = await trading({ parties: { jan: stock.party, sam: foil.party }, agentKeys: { jan: stock.agent, sam: foil.agent }, ...(unit ? { unit } : {}) })
-	await t.tally.propose(t.authorizeAgents({ bound }))
+	await t.tally.propose(t.authorizeAgents({ bound: 2 * UNITS, ...limits }))
 	for (const [p, side] of [
 		[stock, 'S'],
 		[foil, 'F'],
@@ -323,10 +325,15 @@ describe('a route search whose only medium is the tallies', () => {
 	 * A searches for C's target, which B may answer for, C wanting `units` in B–C's unit; `prices` are
 	 * B's. Returns the routes A found and the world to lift in.
 	 */
-	async function search(units: { ab?: typeof USD; bc?: typeof USD; want: number; abBound?: number }, prices: Price[] = []) {
+	async function search(
+		units: { ab?: typeof USD; bc?: typeof USD; want: number; abBound?: number },
+		prices: Price[] = [],
+		limits: { ab?: Limits; bc?: Limits; before?: (ab: TradingTally) => Promise<void> } = {},
+	) {
 		const [a, b, c] = (await Promise.all(['A', 'B', 'C'].map(liftParty))) as [LiftParty, LiftParty, LiftParty]
-		const ab = await tallyBetween(a, b, units.ab, units.abBound)
-		const bc = await tallyBetween(b, c, units.bc)
+		const ab = await tallyBetween(a, b, units.ab, { ...(units.abBound === undefined ? {} : { bound: units.abBound }), ...limits.ab })
+		const bc = await tallyBetween(b, c, units.bc, limits.bc)
+		await limits.before?.(ab)
 		const world = new World([a, b, c], cidOf(payeeDecidesRuleSet), () => payeeDecidesDriver())
 		// C hands A a target (its key in the lift) and lets B, its partner, answer for it.
 		await bc.tally.propose([await answerableTarget({ tallyCid: bc.cid, target: c.liftKey, holder: 'F', agent: keyAgent(c.agent) })])
@@ -402,6 +409,38 @@ describe('a route search whose only medium is the tallies', () => {
 		const found = await search({ bc: MILLICHIP, want: 5000 })
 		expect(found.routes[0].path.map(link => link.intents.L.units)).toEqual([5, 5000])
 	}, WORLD_TIMEOUT_MS)
+
+	describe('fees (MyCHIPs learn-lift § Lift Costing)', () => {
+		// Every party's trading variables: free up to 1000, a 2% reward past that, a 1% clutch on giving.
+		// Only B, in the middle, charges: the payer and the payee carry nothing for anyone.
+		const charging: Limits = { target: 1000, bound: 10_000, reward: 20_000, clutch: 10_000 }
+
+		it('B charges its clutch on what it gives and its reward past its target on what it takes in; A pays for both', async () => {
+			const found = await search({ want: UNITS }, [], { ab: charging, bc: charging })
+			// B gives 5000 on B–C; its 1% clutch makes 5051; on A–B the first 1000 are free and the
+			// other 4051 carry its 2% reward: 4134. A pays 5134.
+			expect(found.routes[0].path.map(link => link.intents.L.units)).toEqual([5134, UNITS])
+			const tx = await liftAlong(found)
+			for (const p of [found.a, found.b, found.c]) expect(await found.world.outcome(p, tx)).toBe('commit')
+			await expect(found.ab.tally.sees(found.a.party, "select Units from App.Ledger where Kind = 'lift'")).resolves.toEqual([{ Units: 5134 }])
+		}, WORLD_TIMEOUT_MS)
+
+		it('charges nothing for repaying what B owes on A–B: an IOU is repaid at par', async () => {
+			// B owes A 3000 on A–B (its own chit), so the first 3000 it takes in repay that, then 1000 more
+			// to its target: 4000 free. Only the last 1051 carry the reward: 1073. A pays 5073.
+			const found = await search({ want: UNITS }, [], {
+				ab: charging,
+				bc: charging,
+				before: async ab => ab.tally.propose([ab.chit({ seq: 1, units: 3000, issuer: 'F' })]),
+			})
+			expect(found.routes[0].path.map(link => link.intents.L.units)).toEqual([5073, UNITS])
+		}, WORLD_TIMEOUT_MS)
+
+		it('finds no route through a party whose clutch refuses to give', async () => {
+			const found = await search({ want: UNITS }, [], { ab: charging, bc: { ...charging, clutch: 1_000_000 } })
+			expect(found.routes).toEqual([])
+		}, WORLD_TIMEOUT_MS)
+	})
 
 	it('finds no route across units where the party between holds no price for them', async () => {
 		const found = await search({ ab: USD, bc: MILLICHIP, want: 5000 })

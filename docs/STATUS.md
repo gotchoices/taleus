@@ -75,14 +75,11 @@ Open:
   cadron), though that breaks "cadrons know Taleus only through the sandbox" for a while? (developer)
 
 **Taleus design questions open** (developer):
-- [ ] **Fees** (no algorithm decided). Proposed 2026-12-30, in the return pass, from each party's own
-  trading variables, nothing disclosed beyond the amounts: on its incoming tally a party takes in free
-  up to its target and charges `Reward` on the rest; on its outgoing tally it gives free while its
-  balance stays at or above its target and charges `Clutch` on the rest; so an IOU paid back toward
-  zero is never charged. More goes in at the payer, stripped off where fees are charged; the payer
-  compares routes by its cost on its first tally; each party checks its own amounts again before it
-  promises. To confirm: clutch charged only past the target (MyCHIPs and `LiftLading` charge it on the
-  whole amount).
+- [x] **Fees** (2026-12-30), as MyCHIPs `learn-lift.md` § Lift Costing and its figure state them, and as
+  `LiftLading` already reads them: the receiver's reward only past its target (an IOU repaid at par),
+  the giver's clutch on the whole amount; set on the way back with the amounts (`lifts/fees.ts`).
+  Tested: B's 1% clutch and 2% reward make A pay 5134 for 5000; with B owing A 3000 on A–B, 5073; a
+  refusing clutch, no route.
 - [ ] **Search from both ends:** search is one-way today (payer toward the target). A payee-side search
   would carry exact amounts (conversion runs backward from the payee) and meet the payer's at a party
   holding both; it needs a reverse query, its own capacity direction, and joining at the meeting party.
@@ -153,8 +150,9 @@ Plan (in order; lift code runs in-process until Sereus's sandbox exists):
     its signed price (`quotesFrom`, `convertBoundary`, now `lifts/convert.ts`) and drops a route it
     has no room for. Tested: A pays C 5 CHIP through B at $2/CHIP, $10 on A–B; no price, no route;
     too little room on A–B, dropped on the way back.
-  - [ ] Fees (trading-variable `Reward`/`Clutch`) in the route's amounts; a cross-unit circular lift's
-    acceptance at its originator's own price.
+  - [x] Fees in the route's amounts (2026-12-30; see the fees item above).
+  - [ ] A cross-unit circular lift's acceptance at its originator's own price; each party rechecking
+    its own amounts against its current trading variables and prices before it promises.
   - [ ] Taleus: the cadre-task wiring (joining derived, signing pinned to the per-lift key's machine).
 - [x] **5. The lift code as a bundle in QuickJS** (2026-12-25, a scratch spike, not kept in the repo).
   `taleus-core` `runStep` with TallyNet and its drivers bundles to one 446 KB script (esbuild,

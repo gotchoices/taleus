@@ -25,6 +25,7 @@ import {
 } from 'tallynet'
 import { routeAnswer, routeQuery, type AgentSigner } from '../tally/lifts.js'
 import { convertBoundary, type RateQuote } from './convert.js'
+import { grossUp, takeIn, type Intake } from './fees.js'
 import { decodeValue, encodeValue } from './encoding.js'
 import type { LiftLinkTerms } from './hold.js'
 import type { LiftTally } from './tally.js'
@@ -62,7 +63,7 @@ export interface Recorded {
 
 /** Start a search: record a query on each tally worth one. Routes reachable at once come back too. */
 export async function startSearch(party: SearchParty, query: UniQuery<Terms>): Promise<{ recorded: Recorded[]; routes: Route[] }> {
-	const step = await considerQuery(await portsFor(party, undefined), { query, plan: { path: [], members: [] } })
+	const step = await considerQuery(await portsFor(party, undefined, query.sessionCode), { query, plan: { path: [], members: [] } })
 	if (!step.taken) throw new Error(`search refused at its start: ${step.reason}`)
 	return { recorded: await recordOnward(party, step.onward), routes: [...step.answer] }
 }
@@ -71,7 +72,7 @@ export async function startSearch(party: SearchParty, query: UniQuery<Terms>): P
 export async function takeQuery(party: SearchParty, tally: LiftTally, sessionCode: string): Promise<Recorded[]> {
 	const query = await queryOn(tally, sessionCode, other(tally.side))
 	if (!query) return []
-	const step = await considerQuery(await portsFor(party, tally), query, tally.id)
+	const step = await considerQuery(await portsFor(party, tally, sessionCode), query, tally.id)
 	if (!step.taken) return []
 	const answered = await recordAnswer(party, tally, sessionCode, step.answer)
 	return [...answered, ...(await recordOnward(party, step.onward))]
@@ -85,7 +86,7 @@ export async function takeAnswers(party: SearchParty, tally: LiftTally, sessionC
 	const onward = await queryOn(tally, sessionCode, tally.side)
 	if (!onward) return { recorded: [], routes: [] }
 	const inbound = inboundOf(party, onward)
-	const step = await considerAnswer(await portsFor(party, inbound), onward, await answersOn(tally, sessionCode, other(tally.side)), inbound?.id)
+	const step = await considerAnswer(await portsFor(party, inbound, sessionCode), onward, await answersOn(tally, sessionCode, other(tally.side)), inbound?.id)
 	if (!step.taken) return { recorded: [], routes: [] }
 	if (!inbound) return { recorded: [], routes: [...step.answer] }
 	return { recorded: await recordAnswer(party, inbound, sessionCode, step.answer), routes: [] }
@@ -103,19 +104,25 @@ export async function routesFound(party: SearchParty, query: UniQuery<Terms>): P
 }
 
 /**
- * The search's ports for one step of the party's, reached over `inbound` (none at the searcher): its
- * tallies' units, and on the way back, what it can take in on `inbound`.
+ * The search's ports for one step of the party's in search `sessionCode`, reached over `inbound` (none
+ * at the searcher): its tallies' units, and for the way back, what it can take in on `inbound` and
+ * its clutch on each tally it may give on.
  */
-async function portsFor(party: SearchParty, inbound: LiftTally | undefined): Promise<SearchPorts<Terms, null>> {
+async function portsFor(party: SearchParty, inbound: LiftTally | undefined, sessionCode: string): Promise<SearchPorts<Terms, null>> {
 	const units = new Map(await Promise.all(party.tallies.map(async tally => [tally.id, await unitOn(tally)] as const)))
-	const room = inbound ? await roomOn(inbound, inbound.side) : 0
+	const charges: Charges = {
+		intake: inbound ? intakeOf(await ladingOn(inbound, inbound.side)) : NO_INTAKE,
+		clutch: new Map(
+			await Promise.all(party.tallies.map(async tally => [makeNonce(sessionCode, tally.id), (await ladingOn(tally, other(tally.side))).Clutch] as const)),
+		),
+	}
 	const base = party.hooks ?? defaultHooks<Terms, null>()
 	return {
 		hooks: {
 			...base,
 			annotateReturn: ctx => {
 				const plan = base.annotateReturn ? base.annotateReturn(ctx) : ctx.plan
-				return plan && ctx.inboundNonce ? amountIn(party, plan, ctx.inboundNonce, room) : plan
+				return plan && ctx.inboundNonce ? amountIn(party, plan, ctx.inboundNonce, charges) : plan
 			},
 		},
 		hasher: nobleHasher,
@@ -125,32 +132,52 @@ async function portsFor(party: SearchParty, inbound: LiftTally | undefined): Pro
 	}
 }
 
+/** What a party charges in one step: its intake on the tally it was reached over, its clutch by tally nonce. */
+interface Charges {
+	readonly intake: Intake
+	readonly clutch: ReadonlyMap<string, number>
+}
+
+const NO_INTAKE: Intake = { free: 0, rewarded: 0, rewardPpm: 0 }
+
 /**
- * On the way back, the party sets what it takes in on its incoming tally: what it gives on the next
- * one, converted at its own price where the two tallies' units differ (rounded up, so it is never
- * short), or as it stands where the route ends there. A route it cannot convert, or that would take
- * in more than it has room for, is dropped.
+ * On the way back, the party sets what it takes in on its incoming tally (`fees.ts`): what it gives
+ * on the next one, with its clutch there, converted at its own price where the two tallies' units
+ * differ, with its reward on the incoming tally on what goes past its target. Where the route ends at
+ * the party (it is the payee) it takes in the amount as it stands. A route it cannot convert, or that
+ * would take in more than its bound allows, is dropped.
  */
-function amountIn(party: SearchParty, plan: Route, inboundNonce: string, room: number): Route | undefined {
+function amountIn(party: SearchParty, plan: Route, inboundNonce: string, charges: Charges): Route | undefined {
 	const at = plan.path.findIndex(link => link.nonce === inboundNonce)
 	const incoming = plan.path[at]?.intents.L
 	if (!incoming) return undefined
-	const outgoing = plan.path[at + 1]?.intents.L
-	const units = outgoing ? convertedIn(party, incoming, outgoing) : incoming.units
-	if (units === undefined || units <= 0 || units > room) return undefined
-	return { ...plan, path: plan.path.map((link, index) => (index === at ? { ...link, intents: { ...link.intents, L: { ...incoming, units } } } : link)) }
+	const next = plan.path[at + 1]
+	const units = next?.intents.L ? carried(party, incoming, next.intents.L, charges.clutch.get(next.nonce) ?? 0, charges.intake) : payeeIntake(incoming, charges.intake)
+	if (units === undefined || units <= 0n) return undefined
+	return { ...plan, path: plan.path.map((link, index) => (index === at ? { ...link, intents: { ...link.intents, L: { ...incoming, units: Number(units) } } } : link)) }
 }
 
-/** What taking in on `incoming` costs, for giving `outgoing`: the same amount in the same unit, or converted at the party's price. */
-function convertedIn(party: SearchParty, incoming: Terms, outgoing: Terms): number | undefined {
+/** What a party in the middle takes in on `incoming` to give `outgoing`: its clutch, its price, then its reward. */
+function carried(party: SearchParty, incoming: Terms, outgoing: Terms, clutchPpm: number, intake: Intake): bigint | undefined {
 	if (outgoing.units <= 0) return undefined
-	if (sameUnit(incoming, outgoing)) return outgoing.units
+	const given = grossUp(BigInt(outgoing.units), clutchPpm)
+	if (given === undefined) return undefined
+	const converted = convertedIn(party, incoming, outgoing, given)
+	return converted === undefined ? undefined : takeIn(converted, intake)
+}
+
+/** The payee takes in what reaches it, within its bound; it charges no one for being paid. */
+function payeeIntake(incoming: Terms, intake: Intake): bigint | undefined {
+	return incoming.units <= intake.free + intake.rewarded ? BigInt(incoming.units) : undefined
+}
+
+/** `units` given in `outgoing`'s unit, as an amount in `incoming`'s: the same, or converted at the party's price. */
+function convertedIn(party: SearchParty, incoming: Terms, outgoing: Terms, units: bigint): bigint | undefined {
+	if (sameUnit(incoming, outgoing)) return units
 	// One denomination at two divisors converts by the divisors alone; two denominations need a price.
 	const quote = incoming.denom === outgoing.denom ? { rateNum: 1n, rateDen: 1n } : party.quote?.(incoming.denom, outgoing.denom)
 	if (!quote) return undefined
-	return Number(
-		convertBoundary({ reqOut: BigInt(outgoing.units), rateNum: quote.rateNum, rateDen: quote.rateDen, divisorIn: incoming.divisor, divisorOut: outgoing.divisor }),
-	)
+	return convertBoundary({ reqOut: units, rateNum: quote.rateNum, rateDen: quote.rateDen, divisorIn: incoming.divisor, divisorOut: outgoing.divisor })
 }
 
 /**
@@ -197,15 +224,32 @@ async function offerOn(party: SearchParty, tally: LiftTally, unit: Unit, query: 
 	return { L: { units: exact ? landing.units : 0, denom: unit.denom, divisor: unit.divisor } }
 }
 
-/** How much `receiver` can take in on `tally` through lifts (its `LiftLading`). */
+/** How much `receiver` can take in on `tally` through lifts. */
 async function roomOn(tally: LiftTally, receiver: 'S' | 'F'): Promise<number> {
-	const [room] = await tally.read<{ Units: number }>(
-		`select FreeUnits + RewardedUnits as Units from App.LiftLading
+	const intake = intakeOf(await ladingOn(tally, receiver))
+	return intake.free + intake.rewarded
+}
+
+interface Lading {
+	FreeUnits: number
+	RewardedUnits: number
+	/** The receiver's reward, ppm. */
+	Reward: number
+	/** The giver's clutch, ppm. */
+	Clutch: number
+}
+
+/** The tally's `LiftLading` for `receiver` taking in from its partner; nothing movable where there is none. */
+async function ladingOn(tally: LiftTally, receiver: 'S' | 'F'): Promise<Lading> {
+	const [lading] = await tally.read<Lading>(
+		`select FreeUnits, RewardedUnits, Reward, Clutch from App.LiftLading
 			where ReceiverSid = (select case when ? = 'S' then StockSid else FoilSid end from App.TallyCore)`,
 		[receiver],
 	)
-	return room?.Units ?? 0
+	return lading ?? { FreeUnits: 0, RewardedUnits: 0, Reward: 0, Clutch: 0 }
 }
+
+const intakeOf = (lading: Lading): Intake => ({ free: lading.FreeUnits, rewarded: lading.RewardedUnits, rewardPpm: lading.Reward })
 
 /** The tally's unit of account, as its latest contract states it. */
 async function unitOn(tally: LiftTally): Promise<Unit> {
