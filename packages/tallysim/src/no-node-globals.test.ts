@@ -39,11 +39,11 @@ const FORBIDDEN: { pattern: RegExp; why: string }[] = [
 /**
  * Node-only `src/` modules intentionally held OUT of the platform-neutral guard: they import Node-only deps
  * (not a forbidden *pattern* this greppable guard catches, but `taleus-core`, which pulls in the schema stack
- * and must never enter the browser bundle). `sim/real-strand.ts` is excluded from the neutral build
+ * and must never enter the browser bundle). `sim/real-entity.ts` is excluded from the neutral build
  * (tsconfig.build.json) for the same reason; this skip keeps the guard from falsely certifying it as neutral.
  * Keyed by `src/`-relative path (these sit directly in `sim/`, so an exact match, not a prefix).
  */
-const NODE_ONLY_SKIP = new Set(['sim/real-strand.ts', 'sim/real-entity.ts', 'sim/register-real.ts', 'sim/record-real.ts'])
+const NODE_ONLY_SKIP = new Set(['sim/real-entity.ts', 'sim/register-real.ts', 'sim/record-real.ts'])
 
 /** Non-test `src/` files, as `src/`-relative paths, excluding the future Node-only `src/cli/` and node-only modules. */
 function sourceFiles(): string[] {

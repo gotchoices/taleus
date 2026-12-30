@@ -44,7 +44,7 @@ import {
 	type SimFaultWiring,
 	type SimNetwork,
 } from '../sim/harness.js'
-import { type BuildPayload, DEFAULT_ENTITY_NAME, resolveEntity, type TallyStore } from '../sim/entity.js'
+import { DEFAULT_ENTITY_NAME, messagePopulation, resolveEntity, type TallyStore } from '../sim/entity.js'
 import { entityName } from '../sim/naming.js'
 import { selectPlan } from '../sim/plan-select.js'
 import { buildCircularOutcome } from '../sim/route.js'
@@ -153,12 +153,6 @@ export class World {
 	private proceedRequested = false
 	/** The literal `planIndex` the caller passed to `proceed` (or `undefined` for the policy pick) — replayed verbatim. */
 	private requestedPlanIndex?: number
-	/**
-	 * The discover-phase population's `buildPayload` (real entity ⇒ the taleus-core `{ edges }` builder; fast
-	 * entity ⇒ undefined). Threaded into the lift options by `proceed` so the minted record carries the real
-	 * edges the store books from. Set by `discover`, so it always matches the current attempt's instantiate.
-	 */
-	private buildPayload?: BuildPayload
 
 	/**
 	 * The entity each setup runs on, resolved at `setup()` time as `command.entity ?? this.entityName`. The
@@ -184,12 +178,13 @@ export class World {
 
 	/**
 	 * @param versions   the package versions stamped into a saved trace header.
-	 * @param entityName the DEFAULT entity implementation when a setup command names none (`'fast'` default,
-	 *   `'real'` once a host/CLI/test has called `registerRealEntity()`). A `generate`/`load`'s `entity` field
+	 * @param entityName the DEFAULT entity implementation when a setup command names none (`'fast'` default). The
+	 *   World runs the message medium, so only an entity with a message-medium population (today `'fast'`) can run
+	 *   here; a setup naming another (the record-only `'real'`) is refused. A `generate`/`load`'s `entity` field
 	 *   overrides it per setup (see {@link setupEntity}). Resolved lazily per use (`resolveEntity(this.setupEntity)`),
 	 *   NOT in the constructor, so a test that registers the real entity after constructing the World still works —
 	 *   matching how the sweep runner resolves per run. The World stays platform-neutral: it never imports the
-	 *   node-only real entity; the host/CLI/test registers it.
+	 *   node-only real entity.
 	 */
 	constructor(
 		private readonly versions: WorldVersions,
@@ -299,13 +294,17 @@ export class World {
 
 	/**
 	 * Install a network (from `generate` or `load`), set the active setup entity + network conditions, and clear all
-	 * attempt state. `entity` is the command's explicit choice (`'real'`/`'fast'`) or `undefined` to fall back to the
-	 * constructor default; it is resolved into {@link setupEntity} BEFORE `resetStore` so the pre-discover store reads
+	 * attempt state. `entity` is the command's explicit choice or `undefined` to fall back to the constructor
+	 * default (an entity without a message-medium population is refused here); it is resolved into {@link setupEntity} BEFORE `resetStore` so the pre-discover store reads
 	 * use it. `build` carries the command's {@link BuildConditions} fragment — the three values are stored verbatim,
 	 * overwriting whatever a prior setup left (so a bare `generate` with no conditions resets to the default).
 	 */
 	private setup(network: Network, source: NetworkSource | undefined, entity: string | undefined, build: BuildConditions, report?: GenerationReport): Partial<CommandResult> {
-		this.setupEntity = entity ?? this.entityName
+		const chosen = entity ?? this.entityName
+		if (resolveEntity(chosen).instantiate === undefined) {
+			throw new Error(`entity '${chosen}' runs on the record medium only, and the World runs the message medium — use 'fast'`)
+		}
+		this.setupEntity = chosen
 		this.network = network
 		this.networkSource = source
 		this.conditions = build.conditions
@@ -397,15 +396,13 @@ export class World {
 		const sink: TraceSink = (event) => {
 			this.trace.push(event)
 		}
-		// Single instantiate: the store, discovery hooks, consensus ports AND buildPayload all come from ONE
-		// `instantiate`, so the store `proceed` books into shares its strands with the ports that pledged them —
-		// the real-entity correctness. For the fast entity the store is consensus-independent, so reassigning
-		// `this.store` here (over resetStore's seed) is byte-identical in content. The args to `buildSimNetwork`
+		// Single instantiate: the store, discovery hooks and consensus ports come from ONE `instantiate`. The fast
+		// store is consensus-independent, so reassigning `this.store` here (over resetStore's seed) is byte-identical
+		// in content. The args to `buildSimNetwork`
 		// match the old `buildSim` call exactly (`recoveryGiveupMs` is undefined for the World's stub scenario).
 		const entity = resolveEntity(this.setupEntity)
-		const population = entity.instantiate({ network: this.network, consensus })
+		const population = messagePopulation(entity, { network: this.network, consensus })
 		this.store = population.store
-		this.buildPayload = population.buildPayload
 		// Effective run conditions. With NO conditions block (`this.conditions === undefined`): pass the single
 		// default base latency, conditions seed `RUN_SEED`, and NO options — byte-identical to the pre-conditions
 		// path (a `constant` latency draws no conditions rng, so this stays deterministic). With a conditions block:
@@ -492,12 +489,6 @@ export class World {
 		// honest completion denominator (`nonCooperating`) plus `contactPoints`, so a stranded cooperating member
 		// can still pull the settled record (matching the design's "where a pull has somewhere to reach, it heals").
 		const liftOptions: RunLiftOptions = { planIndex: chosen }
-		// Thread the discover-phase entity's buildPayload so the minted record carries the real `{ edges }` the
-		// store's `book` finalises from. Only when present, so the fast entity (no buildPayload) keeps the exact
-		// pre-existing options object — byte-identical.
-		if (this.buildPayload) {
-			liftOptions.buildPayload = this.buildPayload
-		}
 		if (this.faultWiring?.hasNonRelay) {
 			liftOptions.nonCooperating = this.faultWiring.nonCooperating
 			liftOptions.contactPoints = true
@@ -687,11 +678,10 @@ export class World {
 	 * It is a throwaway, NOT the finalise target — `discover` REASSIGNS `this.store` to its single-instantiate
 	 * population store (which shares strands with the consensus ports) before any `proceed` books, so a commit is
 	 * always booked into the port-sharing store, never this one. For the fast entity the two stores are identical
-	 * in content (the fast store is consensus-independent), so no byte drift; resolving with `this.setupEntity`
-	 * keeps a real-entity World's pre-discover reads on the real store too.
+	 * in content (the fast store is consensus-independent), so no byte drift.
 	 */
 	private resetStore(): void {
-		this.store = this.network !== undefined ? resolveEntity(this.setupEntity).instantiate({ network: this.network }).store : undefined
+		this.store = this.network !== undefined ? messagePopulation(resolveEntity(this.setupEntity), { network: this.network }).store : undefined
 	}
 
 	/**

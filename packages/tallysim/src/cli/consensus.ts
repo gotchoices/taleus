@@ -8,7 +8,7 @@
  * guard; compiled by `tsconfig.cli.json`.
  *
  * Usage:
- *   node dist/cli/consensus.js <spec.json> [--jsonl <out.jsonl>] [--csv <out.csv>]
+ *   node dist/cli/consensus.js <spec.json> [--jsonl <out.jsonl>] [--csv <out.csv>] [--medium <message|record>] [--entity <fast|real>]
  *   yarn workspace tallysim consensus <spec.json> ...
  */
 
@@ -22,9 +22,10 @@ import {
 	runConsensusSweep,
 	type SimSweepSpec,
 } from '../index.js'
-// DIRECT import (not via the neutral `../index.js` barrel): this Node-only CLI registers the real entity so
-// `resolveEntity('real')` resolves, and emitting `register-real.ts` → `real-entity.ts` → `real-strand.ts` into the
-// CLI build. The barrel must NOT re-export these, or taleus-core would leak into the browser bundle.
+// DIRECT import (not via the neutral `../index.js` barrel): this Node-only CLI registers the real entity, so a
+// spec naming `entity: "real"` resolves it — and is refused with the reason (it runs on the record medium only)
+// unless the spec runs on the record medium. The barrel must NOT re-export it, or taleus-core would leak into the
+// browser bundle.
 import { registerRealEntity } from '../sim/register-real.js'
 import { applyOverrides, parseMedium, type BaseOverrides } from './overrides.js'
 

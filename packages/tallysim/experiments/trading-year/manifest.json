@@ -1,7 +1,7 @@
 {
 	"cli": "trade",
-	"specs": ["pilot"],
-	"outOfBand": ["showcase"],
+	"specs": [],
+	"outOfBand": ["pilot", "showcase"],
 	"combined": null,
 	"extraArgs": ["--seed", "0"],
 	"byteStable": true

@@ -7,9 +7,9 @@
  * `sim/late-commit-runner.ts`). Excluded from the neutral build + no-node-globals guard; compiled by
  * `tsconfig.cli.json`.
  *
- * It registers the real entity (like `cli/consensus.ts`) so a dark-party spec (`consensus.nonRelayerFraction`,
- * a `bad-actors` knob the fast entity refuses) resolves `entity: "real"`; a plain latency/drop/sleeping spec
- * stays on the fast entity.
+ * The late-commit sweep runs the message medium on the fast entity. A dark-party spec (`consensus.nonRelayerFraction`
+ * or `contactPoints`, `bad-actors` knobs) is refused: no message-medium entity declares `bad-actors`, and the real
+ * entity runs on the record medium only.
  *
  * Usage:
  *   node dist/cli/late-commit.js <spec.json> [--jsonl <out.jsonl>] [--csv <out.csv>]
@@ -24,9 +24,9 @@ import {
 	runLateCommitSweep,
 	type SimSweepSpec,
 } from '../index.js'
-// DIRECT import (not via the neutral `../index.js` barrel): this Node-only CLI registers the real entity so
-// `resolveEntity('real')` resolves for a dark-party spec, emitting `register-real.ts` → `real-entity.ts` →
-// `real-strand.ts` into the CLI build. The barrel must NOT re-export these, or taleus-core would leak into the
+// DIRECT import (not via the neutral `../index.js` barrel): this Node-only CLI registers the real entity, so a
+// spec naming `entity: "real"` resolves it — and is refused with the reason (it runs on the record medium only)
+// unless the spec runs on the record medium. The barrel must NOT re-export it, or taleus-core would leak into the
 // browser bundle.
 import { registerRealEntity } from '../sim/register-real.js'
 

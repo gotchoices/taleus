@@ -32,7 +32,7 @@
  * set and shared strands are still live). Both are strictly measurement: they go to stderr / a snapshot file,
  * never into the JSONL/CSV artifacts, and never touch the RNG or draw order — a run with and without them
  * produces byte-identical JSONL/CSV (asserted in `trade.test.ts`). See the ticket
- * `debt-tallysim-trading-memory-profile` and `experiments/real-entity-scale/README.md` § Memory curve.
+ * `debt-tallysim-trading-memory-profile`.
  */
 
 import { closeSync, openSync, readFileSync, writeFileSync, writeSync } from 'node:fs'
@@ -46,6 +46,8 @@ import {
 	tradingRecordToJsonLine,
 	type SimScenario,
 } from '../index.js'
+// Registers the real entity so a spec naming `entity: "real"` is refused with the reason — the trading run drives
+// the message medium, and the real entity runs on the record medium only — rather than as an unknown name.
 import { registerRealEntity } from '../sim/register-real.js'
 
 registerRealEntity()

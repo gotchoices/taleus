@@ -76,9 +76,8 @@ export interface LiveRunParams {
 	/** The picked payee entity id (click-to-pick); absent until chosen. `from === to` is a valid self-payment. */
 	to?: number
 	/**
-	 * The participant implementation the run uses — `'real'` (the taleus-core participant, which can answer
-	 * bad-actor faults) or `'fast'` (the stand-in for large networks, which refuses them). Omitted ⇒ the service's
-	 * default (`'real'`). It is pure World setup state, not a network input, so {@link buildNetworkSource} drops it;
+	 * The participant implementation the run uses. The service's World runs `'fast'` only (its default); `'real'`
+	 * (taleus-core's lift code, which runs on the record medium only) is refused there. It is pure World setup state, not a network input, so {@link buildNetworkSource} drops it;
 	 * it rides the `generate`/`load` command instead and is stamped into the header scenario by {@link buildScenario}.
 	 */
 	entity?: 'real' | 'fast'

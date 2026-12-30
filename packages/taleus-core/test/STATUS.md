@@ -391,7 +391,7 @@ Things the tests turned up that are design questions rather than test failures.
      Either registration order breaks one side's signatures. Fixed by adopting the plugin's
      `digest` / `verify(…, 'ed25519')`, which now does what ours was written to do (injective,
      typed, framed). A test pins that no Taleus scalar shares a name with the plugin's.
-  3. **The lift referee signed something the schema could not verify.** `src/lift/` signed a
+  3. **The lift referee signed something the schema could not verify.** The legacy lift code signed a
      digest's raw bytes; the tally path signed the UTF-8 of its hex *text*, and the schema's old
      `SignatureValid` checked the latter. A real referee commit would never have finalized — hidden
      because lifts are stubbed. The plugin's `verify` decodes digest text to bytes, so raw bytes is
@@ -613,10 +613,9 @@ read depends on.
 
 ## 10. Stubs — not built, asserted absent
 
-- [x] Lift pledge/finalize/void constraints are exercised by `src/lift/*` against doubles. § 8
-      inserts a real `PendingLift` on a real strand — enough to drive the two close gates and the
-      `OpenPendingLift` / `ReservedBalance` views — but nothing here finalizes or voids one, and
-      `src/tally/` carries no lift surface. Re-grounding the resolution path is deferred to
-      `feat-lift-referee-commit`.
-- [x] Network discovery, routes and referees: `src/lift/` covers the protocol in process; nothing
-      here opens a socket
+- [x] A lift's rows on a real strand — conditional chit, lift chit, release, route query and answer —
+      are exercised by `src/tally/lifts.test.ts`, and a whole search and lift over real-schema tallies
+      by `src/lifts/tallies.test.ts`. § 8 inserts a real `PendingLift` on a real strand — enough to
+      drive the two close gates and the `OpenPendingLift` / `ReservedBalance` views.
+- [x] Network discovery, routes and settlement: `src/lifts/` runs them as records on tallies in
+      process; nothing here opens a socket

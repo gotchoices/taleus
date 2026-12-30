@@ -4,6 +4,4 @@
 export * from './api/index.js'
 
 export * from './crypto/index.js'
-export * from './lift/index.js'
 export * from './lifts/index.js'
-export * from './transport/index.js'

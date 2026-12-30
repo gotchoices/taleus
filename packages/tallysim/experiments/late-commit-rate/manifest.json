@@ -1,6 +1,7 @@
 {
 	"cli": "late-commit",
-	"specs": ["latency", "drop", "sleeping", "dark-party", "dark-party-contact", "latency-uniform", "latency-lognormal", "latency-latenode", "tail-nonrelayer", "tail-contact"],
+	"specs": ["latency", "drop", "sleeping", "latency-uniform", "latency-lognormal", "latency-latenode"],
 	"combined": "late-commit-rate.jsonl",
-	"byteStable": true
+	"byteStable": true,
+	"outOfBand": ["dark-party", "dark-party-contact", "tail-nonrelayer", "tail-contact"]
 }

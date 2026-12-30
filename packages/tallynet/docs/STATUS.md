@@ -90,7 +90,8 @@ Order (R = tess runner, A = interactive agent, D = developer):
 ### 7. Records, not messages (worked in the foreground with the developer, tracked in Taleus `docs/STATUS.md`)
 - [x] Settlement node run a step at a time over shared tallies (`taleus-core` `src/lifts/`); docs brought back to the record-based design
 - [x] Route search as records: `considerQuery` / `considerAnswer` over records a party holds, with hints; the per-party rules shared with `DiscoveryNode` (`rules.ts`), which stays for the long-lived hosts until tallysim moves over; parity with it on random graphs
-- [ ] tallysim on the new lift code, then the legacy voter engine (`src/consensus/`) and `taleus-core`'s `src/lift/` retired
+- [x] tallysim on the new lift code (its record medium); `taleus-core`'s legacy `src/lift/` retired
+- [ ] The legacy voter engine (`src/consensus/`) retired: tallysim's message medium still runs it
 
 Parked: `feat-tallynet-formal-two-way-unwind`, `debt-tallynet-formal-ladder-timely-leg` (catalogued as
 unexplored/open).

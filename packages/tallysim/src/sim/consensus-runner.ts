@@ -83,7 +83,7 @@ import {
 } from './consensus-metrics.js'
 import { makeSimResources, refusesStackedVoterSet, type SimResourceSpec, type StackedVoterPolicy } from './consensus-resource.js'
 import { assertScenarioRunnable } from '../world/capability.js'
-import { resolveEntity, type TallyStore } from './entity.js'
+import { messagePopulation, resolveEntity, type TallyStore } from './entity.js'
 import { entityName, linkIdForTally } from './naming.js'
 import { buildCircularOutcome } from './route.js'
 import { voterAwareScorePlan } from './plan-select.js'
@@ -261,7 +261,7 @@ async function runSettlementQueries(
 	const events: TraceEvent[] = []
 	const { host } = buildSettlementSim(network, scenario.conditions ?? {}, (scenario.conditionsSeed ?? 0) + runSeed, {
 		identitySeed: (consensus.identitySeed ?? DEFAULT_CONSENSUS_IDENTITY_SEED) + runSeed,
-		hooks: resolveEntity(scenario.entity).instantiate({ network }).hooks,
+		hooks: messagePopulation(resolveEntity(scenario.entity), { network }).hooks,
 		log: (message, ...args) => {
 			settlement.logLineCount++
 			log?.(message, ...args)
@@ -438,13 +438,12 @@ export function buildPersistentLiftContext(scenario: SimScenario, network: Netwo
 		...consensus,
 		selfVotesFor: (id) => id === currentOrigin || (consensus.selfVotesFor?.(id) ?? false),
 	}
-	const population = resolveEntity(scenario.entity).instantiate({ network, consensus: persistent })
+	const population = messagePopulation(resolveEntity(scenario.entity), { network, consensus: persistent })
 	const liftOptions: RunLiftOptions = {
 		contactPoints: scenario.consensus?.contactPoints ?? false,
 		nonCooperating,
 		...(consensusMethod ? { consensusMethod } : {}),
 		...(ttlMs !== undefined ? { ttlMs } : {}),
-		...(population.buildPayload ? { buildPayload: population.buildPayload } : {}),
 	}
 	// One events array for the whole run, reset in place per lift (the sink closes over this reference, so
 	// `events.length = 0` keeps it live where `events = []` would orphan the sink).
@@ -482,10 +481,7 @@ export function buildPersistentLiftContext(scenario: SimScenario, network: Netwo
 
 /**
  * Book one committed lift into the shared tally store, measure which tallies recorded vs. pended, and project the
- * changed capacity back into discovery. Re-reads each distinct route node's OWN outcome, serves the settled record
- * from EACH committed partner into `servedByEntity`, and lets the real store's OR-gate finalize each tally from
- * EITHER endpoint's served copy (one cooperating endpoint suffices — a silent partner's pledge rode its phase-1
- * promise and is carried in the live partner's merged record). Returns a {@link BookingReport}: per tally in
+ * changed capacity back into discovery. Re-reads each distinct route node's OWN outcome and books the route. Returns a {@link BookingReport}: per tally in
  * `tallyPath`, booked ⇒ recorded; else an endpoint committed ⇒ a protocol failure (a bug surface a healthy run
  * leaves at 0); else neither online ⇒ the only acceptable both-absent pend. Then pushes each booked tally's new
  * directed capacities (derived from the shared record) into the live link terms so the next query's discovery sees
@@ -498,32 +494,7 @@ export async function bookCommittedLift(sim: SimNetwork, network: Network, store
 		outcomes.set(entity, await sim.net.consensusNode(entityName(entity)).outcome(result.transactionCode))
 	}
 	const committed = (entity: number): boolean => outcomes.get(entity) === 'commit'
-	// Serve the settled record from EACH committed partner, keyed by entity id. Any committed endpoint's copy carries
-	// the full merged record (every promise's pledge + the voter majority), because a phase-1 promise propagates even
-	// through a node that then goes silent for the commit — so a silent partner's edge finalizes from its live copy.
-	const servedByEntity = new Map<number, unknown>()
-	for (const entity of new Set(result.route)) {
-		if (!committed(entity)) {
-			continue
-		}
-		const served = await sim.net.consensusNode(entityName(entity)).serveRecord(result.transactionCode)
-		if (served !== undefined) {
-			servedByEntity.set(entity, served)
-		}
-	}
-	// `servedRecord` (the originator's copy) is kept for interface stability; the real store reads `servedByEntity`.
-	// `settlement` is defined iff something committed and served — on a `commit`, route[0] committed, so it always is.
-	const settlement =
-		servedByEntity.size > 0
-			? {
-					sessionCode: result.sessionCode,
-					transactionCode: result.transactionCode,
-					servedRecord: servedByEntity.get(result.route[0]),
-					servedByEntity,
-				}
-			: undefined
-	// `book` is sync for the fast store and async for the real one; awaiting a plain `number[]` is harmless.
-	const booked = await store.book(network, result.route, result.tallyPath, result.amount, committed, settlement)
+	const booked = store.book(network, result.route, result.tallyPath, result.amount, committed)
 	for (const tally of booked) {
 		sim.net.updateLinkTerms(linkIdForTally(tally), entityName(network.tallies[tally].stock), store.project(network, tally))
 	}

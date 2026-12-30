@@ -3,7 +3,7 @@
  * is imported directly from source, so this suite is the **authoritative** check of the tool logic regardless
  * of whether `tallysim`'s `dist/` is fresh (the spawn suite, `e2e-spawn.test.ts`, drives the built binary and
  * needs a rebuild after any source change). It covers: the happy path to a committed payment with balances
- * moved; a non-default plan settled past a refuser (the diamond topology from `tallysim`'s `world.test.ts`);
+ * moved; a bad-actor fault and a real-entity load refused (the diamond topology from `tallysim`'s `world.test.ts`);
  * the ordering edges returning a clean result (never a crash); schema-invalid input rejected at the boundary;
  * a `save` that returns a path reference plus inline content for a tiny net; and a `load` path escape confined
  * to the root. See `docs/design.md` § Control / the command set.
@@ -139,7 +139,7 @@ describe('MCP tool surface (in-memory)', () => {
 		})) as CommandResult
 		expect(result.ok).toBe(true)
 		expect(result.setup?.entityCount).toBe(12)
-		// The host default entity is 'real', which declares network-conditions, so a sleepingFraction run is NOT refused.
+		// The host default entity is 'fast', which declares network-conditions, so a sleepingFraction run is NOT refused.
 		await call(client, 'start_payment', { from: 0, to: 11, amount: 10, depth: 8 })
 		const discovered = (await call(client, 'discover')) as CommandResult
 		expect(discovered.ok).toBe(true)
@@ -161,35 +161,11 @@ describe('MCP tool surface (in-memory)', () => {
 		expect(block.type === 'text' ? block.text : '').toMatch(/validation/i)
 	})
 
-	it('settles a non-default plan past a refuser on that route: the lift voids with refused-promise', async () => {
+	it('refuses a bad-actor fault with the capability-gate message (names the entity + bad-actors)', async () => {
+		// The World runs the fast entity, which declares no `bad-actors` capability, so a `refuse` fault is refused
+		// at inject time (ok:false) rather than silently injected.
 		const client = await connect(makeHost())
-		await call(client, 'load', { network: diamond() })
-		await call(client, 'start_payment', { from: 0, to: 3, amount: 10, depth: 4 })
-		await call(client, 'discover')
-
-		const listed = (await call(client, 'list_plans')) as CommandResult
-		expect(listed.plans).toHaveLength(2)
-
-		// Inject the fault BEFORE proceed; entity 2 is plan 1's interior hop (A→C→D).
-		const injected = (await call(client, 'inject_fault', { target: { entity: 2 }, kind: 'refuse', fromTime: 0 })) as CommandResult
-		expect(injected.faultId).toBeDefined()
-
-		const settled = (await call(client, 'proceed', { planIndex: 1 })) as CommandResult
-		expect(settled.settled?.outcome).toBe('void')
-
-		const payment = (await call(client, 'query', { what: 'payment' })) as CommandResult
-		const answer = payment.answer as PaymentAnswer
-		expect(answer.outcome).toBe('void')
-		expect(answer.reason).toBe('refused-promise')
-	})
-
-	it('the fast entity refuses a bad-actor fault with the capability-gate message (names the entity + bad-actors)', async () => {
-		// Pin the Real/Fast contract: a `load` carrying entity:'fast' runs the stand-in participant, which declares no
-		// `bad-actors` capability, so a `refuse` fault is refused at inject time (ok:false) rather than silently
-		// injected. The host's default is 'real' (which WOULD accept it — the test above), so this exercises the
-		// per-command entity override and documents why the refusal is the right behaviour under Fast.
-		const client = await connect(makeHost())
-		expect((await call(client, 'load', { network: diamond(), entity: 'fast' }) as CommandResult).ok).toBe(true)
+		expect((await call(client, 'load', { network: diamond() }) as CommandResult).ok).toBe(true)
 		await call(client, 'start_payment', { from: 0, to: 3, amount: 10, depth: 4 })
 		await call(client, 'discover')
 
@@ -198,6 +174,13 @@ describe('MCP tool surface (in-memory)', () => {
 		expect(refused.faultId).toBeUndefined()
 		expect(refused.error).toMatch(/fast/)
 		expect(refused.error).toMatch(/bad-actors/)
+	})
+
+	it('refuses a load naming the real entity, which runs on the record medium only', async () => {
+		const client = await connect(makeHost())
+		const loaded = (await call(client, 'load', { network: diamond(), entity: 'real' })) as CommandResult
+		expect(loaded.ok).toBe(false)
+		expect(loaded.error).toMatch(/'real' runs on the record medium only/)
 	})
 
 	it('returns clean results (never a crash) for out-of-order and degenerate commands', async () => {
@@ -442,8 +425,8 @@ describe('MCP tool surface (in-memory)', () => {
 			expect(settled.settled?.outcome).toBe('commit')
 			expect(runFrames).toHaveLength(2)
 
-			// entity 2 is plan 1's interior hop (A→C→D), not the committed route (plan 0, A→B→D) — the re-run still commits.
-			const injected = (await call(client, 'inject_fault', { target: { entity: 2 }, kind: 'refuse', fromTime: 0 })) as CommandResult
+			// tally 2 (A–C) is on plan 1, not the committed route (plan 0, A→B→D) — the re-run still commits.
+			const injected = (await call(client, 'inject_fault', { target: { tally: 2 }, kind: 'cut-link', fromTime: 0 })) as CommandResult
 			expect(injected.ok).toBe(true)
 			expect(injected.cursor?.position).toBe(injected.cursor?.total)
 			expect(injected.cursor?.total).toBeGreaterThan(0)
@@ -462,7 +445,7 @@ describe('MCP tool surface (in-memory)', () => {
 			await call(client, 'proceed')
 			expect(runFrames).toHaveLength(2)
 
-			const injected = (await call(client, 'inject_fault', { target: { entity: 2 }, kind: 'refuse', fromTime: 0, play: false })) as CommandResult
+			const injected = (await call(client, 'inject_fault', { target: { tally: 2 }, kind: 'cut-link', fromTime: 0, play: false })) as CommandResult
 			expect(injected.ok).toBe(true)
 			expect(injected.cursor).toBeUndefined()
 			expect(runFrames).toHaveLength(2)
@@ -472,7 +455,7 @@ describe('MCP tool surface (in-memory)', () => {
 			const host = makeHost()
 			const runFrames = collectRunFrames(host)
 			const client = await connect(host)
-			await call(client, 'load', { network: diamond(), entity: 'fast' })
+			await call(client, 'load', { network: diamond() })
 			await call(client, 'start_payment', { from: 0, to: 3, amount: 10, depth: 4 })
 			await call(client, 'discover')
 			expect(runFrames).toHaveLength(1)
@@ -490,7 +473,7 @@ describe('MCP tool surface (in-memory)', () => {
 			await call(client, 'start_payment', { from: 0, to: 3, amount: 10, depth: 4 })
 			await call(client, 'discover')
 			await call(client, 'proceed')
-			const injected = (await call(client, 'inject_fault', { target: { entity: 2 }, kind: 'refuse', fromTime: 0 })) as CommandResult
+			const injected = (await call(client, 'inject_fault', { target: { tally: 2 }, kind: 'cut-link', fromTime: 0 })) as CommandResult
 			expect(injected.ok).toBe(true)
 			expect(runFrames).toHaveLength(3)
 
@@ -511,7 +494,7 @@ describe('MCP tool surface (in-memory)', () => {
 			await call(client, 'start_payment', { from: 0, to: 3, amount: 10, depth: 4 })
 			await call(client, 'discover')
 			await call(client, 'proceed')
-			const injected = (await call(client, 'inject_fault', { target: { entity: 2 }, kind: 'refuse', fromTime: 0 })) as CommandResult
+			const injected = (await call(client, 'inject_fault', { target: { tally: 2 }, kind: 'cut-link', fromTime: 0 })) as CommandResult
 			expect(runFrames).toHaveLength(3)
 
 			const removed = (await call(client, 'remove_fault', { faultId: injected.faultId, play: false })) as CommandResult

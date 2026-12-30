@@ -33,11 +33,10 @@
 # SCOPE. Experiments are enumerated the same self-maintaining way as Layer 1: glob `experiments/*/manifest.json`
 # and cover those with `"byteStable": true`. That is:
 #   - COVERED: route-existence, found-vs-oracle, commit-vs-found, late-commit-rate, settlement-smoke, trading-year
-#     (pilot only — showcase is declared `outOfBand` in the manifest and is a multi-hour run, never touched here).
-#   - NOT covered, by design (no manifest): entity-scale, real-entity-scale — their out/run.log is wall-clock
-#     TIMING, not byte-stable, so byte-diffing it would always fail. entity-cross-check — already a self-guarding
-#     regenerate (its own regenerate.sh exits non-zero on disagreement), so running *that* is already the guard;
-#     it is left out here to keep scope tight (it writes out/summary.json directly and has no OUT_DIR override).
+#     — each experiment's in-band specs only. A spec declared `outOfBand` (trading-year's specs and late-commit-rate's
+#     real-entity specs, which wait on the record medium's bad actors) is never touched here.
+#   - NOT covered, by design (no manifest): entity-scale — its out/run.log is wall-clock TIMING, not byte-stable, so
+#     byte-diffing it would always fail.
 #
 # BUILD ONCE. A single topological `yarn build` runs up front (from the repo root) so tallynet / taleus-core /
 # tallysim dist/ are all fresh — jest.config.ts notes that tallynet resolves via its gitignored built dist/, so
@@ -122,7 +121,7 @@ if [[ ${#EXPERIMENTS[@]} -eq 0 ]]; then
 fi
 
 echo "[verify] covering ${#EXPERIMENTS[@]} byte-stable experiment(s): ${EXPERIMENTS[*]}"
-echo "[verify] (entity-cross-check is separately self-guarding; entity-scale / real-entity-scale are timing, not byte-stable)"
+echo "[verify] (entity-scale is timing, not byte-stable)"
 
 # --- Build once, topologically, so every dist/ the engine resolves at runtime is fresh. --------------------
 echo "[verify] building the whole workspace (topological) so tallynet/taleus-core/tallysim dist/ are fresh ..."

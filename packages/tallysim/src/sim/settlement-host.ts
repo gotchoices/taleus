@@ -292,7 +292,7 @@ export class SettlementHost {
 			cooperatingMembers: outcomes.size,
 			cooperatingCommitted: [...outcomes.values()].filter((outcome) => outcome === 'commit').length,
 		}
-		const booking = await this.book(liftRef, chosen.route, chosen.amount)
+		const booking = this.book(liftRef, chosen.route, chosen.amount)
 		this.nonces.forget(liftRef.sessionCode)
 		return { kind: 'settled', discovery: chosen.discovery, lift, booking }
 	}
@@ -318,11 +318,11 @@ export class SettlementHost {
 	}
 
 	/** Classify each tally from both ends' holds, book the recorded ones and project them into discovery. */
-	private async book(liftRef: LiftRef, { route, tallyPath }: LiftRoute, amount: number): Promise<SettlementBooking> {
+	private book(liftRef: LiftRef, { route, tallyPath }: LiftRoute, amount: number): SettlementBooking {
 		const ends = this.tallyEnds(liftRef, route)
 		const verdicts = tallyPath.map((tally) => verdictOf(this.endsOf(tally).map((end) => ends.get(tally)?.get(end) ?? untouchedEnd())))
 		for (let hop = 0; hop < tallyPath.length; hop++) {
-			if (verdicts[hop] === 'recorded') await this.bookTally(tallyPath[hop], route[hop], amount)
+			if (verdicts[hop] === 'recorded') this.bookTally(tallyPath[hop], route[hop], amount)
 		}
 		const committedEnd = tallyPath.map((tally) => [...(ends.get(tally)?.values() ?? [])].some((end) => end.successes.includes(true)))
 		return bookingOf(verdicts, committedEnd)
@@ -360,8 +360,8 @@ export class SettlementHost {
 		return [stock, foil]
 	}
 
-	private async bookTally(tally: number, payer: number, amount: number): Promise<void> {
-		await this.store.settle(this.network, tally, payer, amount)
+	private bookTally(tally: number, payer: number, amount: number): void {
+		this.store.settle(this.network, tally, payer, amount)
 		const stock = this.network.tallies[tally].stock
 		this.sim.net.updateLinkTerms(linkIdForTally(tally), entityName(stock), this.store.project(this.network, tally))
 	}

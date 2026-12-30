@@ -39,23 +39,24 @@ function scenario(overrides: Partial<SimScenario> = {}): SimScenario {
 	}
 }
 
-/** A synthetic entity declaring only the two always-required capabilities — for the refusal path. */
+/** A synthetic entity declaring only the always-required capabilities (on the message medium) — for the refusal path. */
 const narrow: SimEntity = {
 	name: 'narrow',
-	capabilities: new Set<EntityCapability>(['route-existence', 'capacity']),
+	capabilities: new Set<EntityCapability>(['route-existence', 'capacity', 'message-medium']),
 	instantiate() {
 		throw new Error('stub entity: instantiate() must never be reached (the gate refuses before any build)')
 	},
 }
 
 describe('requiredCapabilities — the scenario → capability mapping', () => {
-	it('a discovery-only scenario needs exactly route-existence + capacity (NOT consensus-commit)', () => {
-		expect(requiredCapabilities(scenario())).toEqual(new Set<EntityCapability>(['route-existence', 'capacity']))
+	it('a discovery-only scenario needs exactly route-existence + capacity on its medium (NOT consensus-commit)', () => {
+		expect(requiredCapabilities(scenario())).toEqual(new Set<EntityCapability>(['route-existence', 'capacity', 'message-medium']))
+		expect(requiredCapabilities(scenario({ medium: 'record' }))).toEqual(new Set<EntityCapability>(['route-existence', 'capacity', 'record-medium']))
 	})
 
 	it('a consensus block (even empty) adds consensus-commit', () => {
 		expect(requiredCapabilities(scenario({ consensus: {} }))).toEqual(
-			new Set<EntityCapability>(['route-existence', 'capacity', 'consensus-commit']),
+			new Set<EntityCapability>(['route-existence', 'capacity', 'message-medium', 'consensus-commit']),
 		)
 	})
 
@@ -64,6 +65,7 @@ describe('requiredCapabilities — the scenario → capability mapping', () => {
 		expect(requiredCapabilityReasons(s)).toEqual<RequiredCapability[]>([
 			{ capability: 'route-existence', knob: 'workload' },
 			{ capability: 'capacity', knob: 'workload' },
+			{ capability: 'message-medium', knob: 'medium' },
 			{ capability: 'settlement', knob: 'consensus.path' },
 		])
 		expect(missingCapabilities(fastEntity, requiredCapabilityReasons(s))).toEqual([])
@@ -74,7 +76,7 @@ describe('requiredCapabilities — the scenario → capability mapping', () => {
 			workload: { kind: 'payment', queries: 4, amount: { dist: 'constant', params: { value: 1 } }, depth: 4, seed: 1, metrics: ['discovery-reach', 'discovery-cost'] },
 		})
 		expect(requiredCapabilities(s)).toEqual(
-			new Set<EntityCapability>(['route-existence', 'capacity', 'discovery-reach', 'discovery-cost']),
+			new Set<EntityCapability>(['route-existence', 'capacity', 'discovery-reach', 'discovery-cost', 'message-medium']),
 		)
 	})
 
@@ -130,7 +132,7 @@ describe('requiredCapabilities — the scenario → capability mapping', () => {
 			consensus: { refuserFraction: 0.2 },
 		})
 		expect(requiredCapabilities(s)).toEqual(
-			new Set<EntityCapability>(['route-existence', 'capacity', 'consensus-commit', 'network-conditions', 'bad-actors']),
+			new Set<EntityCapability>(['route-existence', 'capacity', 'message-medium', 'consensus-commit', 'network-conditions', 'bad-actors']),
 		)
 	})
 

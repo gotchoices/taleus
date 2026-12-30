@@ -44,13 +44,12 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { type Command, type CommandResult, type SerializedNetwork, World } from '../index.js'
 // DIRECT import (not via the neutral `../index.js` barrel): this Node-only CLI registers the real entity so a
-// World built on `'real'` resolves it, emitting `register-real.ts` → `real-entity.ts` → `real-strand.ts` into the
-// CLI build. The barrel must NOT re-export these, or taleus-core would leak into the browser bundle.
+// script naming `entity: 'real'` is refused with the reason (it runs on the record medium only, the World on the
+// message medium) rather than as an unknown name. The barrel must NOT re-export it, or taleus-core would leak into
+// the browser bundle.
 import { registerRealEntity } from '../sim/register-real.js'
 import { packageVersions } from './trace.js'
 
-// Register the real entity at module load so the default `new World(packageVersions(), 'real')` below resolves it
-// (idempotent — re-registers the same instance). A script's `generate`/`load` may still name `entity: 'fast'`.
 registerRealEntity()
 
 /** A script element: any {@link Command}, plus the CLI-only `load { path }` convenience (the CLI reads the file). */
@@ -219,9 +218,8 @@ async function main(): Promise<void> {
 			return dest
 		},
 	}
-	// Default to the real (taleus-core) participant — correctness first; a script's `generate`/`load` may name
-	// `entity: 'fast'` for a large network that cannot answer bad-actor faults.
-	const world = new World(packageVersions(), 'real')
+	// The fast entity: the World runs the message medium, which the record-only real entity does not.
+	const world = new World(packageVersions(), 'fast')
 	const steps = await runScript(world, commands, io)
 	for (const step of steps) {
 		process.stdout.write(`${JSON.stringify(printable(step))}\n`)

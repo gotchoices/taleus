@@ -106,7 +106,7 @@ const allDirs = listExperimentDirs()
 describe('experiment manifest consistency (Layer 1 drift guard)', () => {
 	// Self-maintaining hook: any experiment dir with a specs/ folder MUST declare a manifest.json. This is the
 	// invariant that auto-covers a *future* spec-driven experiment — add specs, and you are forced to declare a
-	// manifest, which is then checked below. Dirs without specs/ (the timing harnesses, entity-cross-check) are
+	// manifest, which is then checked below. Dirs without specs/ (the timing harness) are
 	// not spec-driven and are skipped.
 	describe('every spec-driven experiment declares a manifest.json', () => {
 		const specDriven = allDirs.filter(hasSpecsFolder)

@@ -65,8 +65,7 @@ function settleInto(record: (tally: number) => BalanceState, network: Network, t
  * route where EVERY member committed — the sole shape its declared capability set can produce (a partial commit
  * arises only from a non-relayer-with-contact-points case, which the dropped `bad-actors` capability now refuses
  * up front). So this FIRST refuses a partial loudly — any member in `route` whose `committed(member)` is false
- * throws "fast entity does not book partial commits … use the real entity" (`real-entity.ts` has the
- * partial-aware per-hop booking) — THEN decrements directed capacity along every hop.
+ * throws "fast entity does not book partial commits" — THEN decrements directed capacity along every hop.
  *
  * For each hop (tally `t = tallyPath[i]`, payer `route[i]`, payee `route[i+1]`) it applies the signed flow
  * (`fromIsStock = stock === payer`) to the ONE shared record and asserts it stays within `[-foilCreditLimit,
@@ -85,7 +84,7 @@ function bookInto(
 	for (const member of new Set(route)) {
 		if (!committed(member)) {
 			throw new Error(
-				`TallyStore.book: fast entity does not book partial commits (member ${member} did not commit) — use the real entity`,
+				`TallyStore.book: fast entity does not book partial commits (member ${member} did not commit)`,
 			)
 		}
 	}

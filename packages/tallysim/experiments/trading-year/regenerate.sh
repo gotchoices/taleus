@@ -40,9 +40,17 @@ PKG_DIR="$(cd "$EXP_DIR/../.." && pwd)"
 # a `while read` loop — not readarray/mapfile, which the macOS default bash 3.2 lacks. A malformed manifest
 # makes this read fail loudly under `set -euo pipefail`; that is the correct behaviour.
 SPECS=()
-while IFS= read -r _s; do SPECS+=("$_s"); done < <(
+while IFS= read -r _s; do [[ -n "$_s" ]] && SPECS+=("$_s"); done < <(
 	node -p "JSON.parse(require('fs').readFileSync('$EXP_DIR/manifest.json','utf8')).specs.join('\n')"
 )
+
+# The pilot runs on the real entity with injected bad actors over the message medium. The real entity runs on the
+# record medium only, and no message-medium entity declares bad actors, so the pilot is out of band until the
+# record medium models them (its committed out/ is the last run). With no in-band spec there is nothing to do.
+if [[ ${#SPECS[@]} -eq 0 ]]; then
+	echo "[regenerate] trading-year has no in-band spec (pilot needs the record medium's bad actors) — nothing to regenerate"
+	exit 0
+fi
 
 # Output redirect — see the verify.sh-integration note in the header. Defaults to the committed out/. (No
 # combined artifact here, so there is no COMBINED_DIR; manifest.combined is null for this experiment.)

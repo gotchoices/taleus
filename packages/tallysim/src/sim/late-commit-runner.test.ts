@@ -150,8 +150,8 @@ describe('runLateCommitSweep — circular routes are out of scope', () => {
 
 describe('runLateCommitSweep — the fast entity refuses a dark-party (bad-actors) sweep', () => {
 	it('refuses a nonRelayerFraction sweep, naming fast + the capability', async () => {
-		// `nonRelayerFraction` is a `bad-actors` knob the fast entity does not declare; a dark-party spec MUST set
-		// `entity: "real"`. The gate throws up front rather than silently producing a wrong answer.
+		// `nonRelayerFraction` is a `bad-actors` knob no message-medium entity declares. The gate throws up front
+		// rather than silently producing a wrong answer.
 		const base: SimScenario = {
 			network: { materialized: line(6) },
 			workload: { kind: 'payment', queries: 6, amount: { dist: 'constant', params: { value: 5 } }, depth: 6, seed: 200 },
@@ -164,50 +164,17 @@ describe('runLateCommitSweep — the fast entity refuses a dark-party (bad-actor
 	})
 })
 
-describe('runLateCommitSweep — real-entity dark parties (interior non-relayer strands downstream seats)', () => {
-	// The dark-party mechanism: a `bad-actors` knob, so it MUST run on the real entity (the fast entity refuses it,
-	// pinned above). A non-relayer on a line route drops every commit-phase record it forwards, so the seats BEHIND
-	// it never receive the commit — they go dark. With contact points, a stranded seat can PULL the settled record
-	// from a reachable record-holder, so it arrives (late), not never (dark). Asserted as robust properties, not
-	// seed-pinned counts (the non-relayer id set comes from a seeded shuffle and is fragile to pin).
+describe('runLateCommitSweep — the real entity runs on the record medium only', () => {
 	beforeAll(registerRealEntity)
 
-	const darkSpec = (consensus: SimScenario['consensus']): SimSweepSpec => {
+	it('refuses a dark-party spec that names it, naming the medium', async () => {
 		const base: SimScenario = {
 			network: { materialized: line(6) },
-			workload: { kind: 'payment', queries: 12, amount: { dist: 'constant', params: { value: 5 } }, depth: 6, seed: 200 },
-			conditions: { latency: { kind: 'constant', value: LATENCY } },
-			conditionsSeed: 0,
-			consensus,
-			consensusSeed: 0,
+			workload: { kind: 'payment', queries: 6, amount: { dist: 'constant', params: { value: 5 } }, depth: 6, seed: 200 },
+			consensus: { nonRelayerFraction: 1 / 6 },
 			entity: 'real',
 		}
-		return specFor(base, 1)
-	}
-
-	it('an interior non-relayer leaves downstream seats dark when there are no contact points', async () => {
-		const m = (await runLateCommitSweepToArray(darkSpec({ nonRelayerFraction: 1 / 6, voterNomination: 'self' })))[0].metrics
-		// At least one committed lift whose commit proof could not reach a downstream seat ⇒ a dark participant.
-		expect(m.committedLiftCount).toBeGreaterThanOrEqual(1)
-		expect(m.darkParticipantFraction).toBeGreaterThan(0)
-		// Darkness is a delivery fact, independent of the deadline schedule: the same dark fraction holds at the
-		// formal floor as below it (only the LATE rate moves with `step`).
-		expect(m.darkLiftFraction).toBeGreaterThan(0)
-	})
-
-	it('contact points convert most dark seats into (merely late) ones: a stranded seat pulls the record', async () => {
-		const withoutContact = (
-			await runLateCommitSweepToArray(darkSpec({ nonRelayerFraction: 1 / 6, voterNomination: 'self' }))
-		)[0].metrics
-		const withContact = (
-			await runLateCommitSweepToArray(darkSpec({ nonRelayerFraction: 1 / 6, voterNomination: 'self', contactPoints: true }))
-		)[0].metrics
-		expect(withContact.committedLiftCount).toBeGreaterThanOrEqual(1)
-		// With a contact point every record-holder is reachable, so a seat the forward push missed can PULL the
-		// settled record instead of staying dark — the pulled arrival shows up as lateness, not as a dark seat.
-		// Darkness therefore drops sharply (though a residual can remain where even the pull path is cut), and the
-		// converted seats re-appear as lateness at/above the sub-floor. A strict reduction, not full elimination.
-		expect(withContact.darkParticipantFraction).toBeLessThan(withoutContact.darkParticipantFraction)
+		await expect(runLateCommitSweepToArray(specFor(base, 1))).rejects.toThrow(/"real".*"message-medium" \(required by medium\)/s)
 	})
 })
 
