@@ -38,11 +38,17 @@ describe('parseArgs', () => {
 			specPath: 'spec.json',
 			jsonlPath: 'o.jsonl',
 			csvPath: 'o.csv',
+			overrides: {},
 		})
 	})
 
+	it('takes --medium and --entity as overrides of the base scenario', () => {
+		expect(parseArgs(['spec.json', '--medium', 'record', '--entity', 'real']).overrides).toEqual({ medium: 'record', entity: 'real' })
+		expect(() => parseArgs(['spec.json', '--medium', 'post'])).toThrow(/--medium must be/)
+	})
+
 	it('defaults the output flags (JSON-lines to stdout, no CSV)', () => {
-		expect(parseArgs(['spec.json'])).toEqual({ specPath: 'spec.json', jsonlPath: undefined, csvPath: undefined })
+		expect(parseArgs(['spec.json'])).toEqual({ specPath: 'spec.json', jsonlPath: undefined, csvPath: undefined, overrides: {} })
 	})
 
 	it('throws on a missing spec, an unknown flag and a flag missing its value', () => {

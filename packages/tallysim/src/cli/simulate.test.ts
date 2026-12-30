@@ -44,7 +44,13 @@ describe('parseArgs', () => {
 			tracePath: 't.ndjson',
 			traceSeed: 3,
 			traceQueries: [0, 2],
+			overrides: {},
 		})
+	})
+
+	it('takes --medium as an override of the base scenario, refusing an unknown one', () => {
+		expect(parseArgs(['spec.json', '--medium', 'record']).overrides).toEqual({ medium: 'record' })
+		expect(() => parseArgs(['spec.json', '--medium', 'post'])).toThrow(/--medium must be/)
 	})
 
 	it('defaults the output/trace flags (JSON-lines to stdout, no CSV, no trace, sequential, seed 0)', () => {
@@ -56,6 +62,7 @@ describe('parseArgs', () => {
 			tracePath: undefined,
 			traceSeed: 0,
 			traceQueries: [],
+			overrides: {},
 		})
 	})
 
