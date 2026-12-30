@@ -941,23 +941,28 @@ table LiftAnswer (
     constraint InsertOnly check on delete, update (0)
 ) with tags ("optimystic.network_watch" = true);
 
--- "You may answer for this target": a target key its holder handed a payer, recorded on a tally whose
--- partner may then answer a route query for it, and only that partner. A minted target stands until the
--- payment does (Until); a static one, recorded once, has none.
+-- "You may answer for this target": an ID its holder handed payers (in an invoice), recorded on a tally whose
+-- partner may then answer a route query for it, and only that partner. The ID only names the payee; MemberKey
+-- is the key it is paid under in a lift, made by one of its machines, which keeps it and signs with it. A
+-- partner answering for the ID puts MemberKey in the route. Another machine may record a new MemberKey for the
+-- same ID (its first went away); the latest row (At) governs. A minted ID stands until the invoice does
+-- (Until); a public one, recorded once, has none. Where the holder records an ID is where it will be paid.
 table AnswerableTarget (
     Target text,
     Holder text check (Holder in ('S','F')),
+    MemberKey text not null,
     Until text null check (Until is null or (IsISODate(Until) and length(Until) = 10)),
+    At text check ((IsISODateTime(At) and length(At) = 24 and substr(At, 24, 1) = 'Z')),
     SignerKey text,        -- one of the holder's current agent keys
-    Signature text,        -- digest(Cid, 'answerable-target', Target, Holder, coalesce(Until, ''))
+    Signature text,        -- digest(Cid, 'answerable-target', Target, Holder, MemberKey, coalesce(Until, ''), At)
 
-    primary key (Target, Holder),
+    primary key (Target, Holder, MemberKey),
     constraint AgentOfHolder check on insert (New.SignerKey in (
         select PublicKey from CurrentAgent
         where Sid = (select case when New.Holder = 'S' then StockSid else FoilSid end from TallyCore)
     )),
     constraint SignatureValid check on insert (verify(
-        digest((select Cid from TallyCore), 'answerable-target', Target, Holder, coalesce(Until, '')),
+        digest((select Cid from TallyCore), 'answerable-target', Target, Holder, MemberKey, coalesce(Until, ''), At),
         Signature,
         New.SignerKey,
         'ed25519'

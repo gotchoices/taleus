@@ -235,21 +235,27 @@ function findAddressFor(party: SearchParty, units: ReadonlyMap<string, Unit>): F
 	return async (query, inLinkId, direction) => {
 		if (direction === 'reverse') return reverseAddress(party, units, query, inLinkId)
 		const target = query.target.address.key
-		const isTarget = party.targets.includes(target)
+		const payee = await asPayee(party, target)
+		// The payee is the target only where it is reached over a tally it chose to be paid on.
+		const isTarget = payee !== undefined && (payee.tallies.size === 0 || (inLinkId !== undefined && payee.tallies.has(inLinkId)))
 		const inbound = inLinkId === undefined ? undefined : units.get(inLinkId)
 		const offers = await Promise.all(party.tallies.map(async tally => ({ tally, terms: await offerOn(party, tally, units.get(tally.id)!, query, inbound) })))
 		const open = offers.filter((offer): offer is { tally: LiftTally; terms: Record<string, Terms> } => offer.terms !== undefined)
 		const exact = open.filter(offer => sameUnit(offer.terms.L, query.intents.L))
-		const answering = await Promise.all(exact.map(async offer => ((await partnerAnswersFor(offer.tally, target, party.today())) ? offer : undefined)))
+		const answering = await Promise.all(exact.map(async offer => ({ offer, memberKey: await partnerMemberKeyFor(offer.tally, target, party.today()) })))
 		const result: FindResult<Terms, null> = {
-			self: { member: { types: isTarget ? [MemberTypes.participant, MemberTypes.voter] : [MemberTypes.participant], address: { key: party.memberKey(query.sessionCode) } } },
+			self: {
+				member: {
+					types: isTarget ? [MemberTypes.participant, MemberTypes.voter] : [MemberTypes.participant],
+					address: { key: (isTarget && payee.memberKey) || party.memberKey(query.sessionCode) },
+				},
+			},
 			selfIsMatch: isTarget,
-			peerMatch: answering
-				.filter(offer => offer !== undefined)
-				.map(offer => ({
-					match: { member: { types: [MemberTypes.participant, MemberTypes.voter], address: { key: target } } },
-					link: { id: offer.tally.id, intents: offer.terms },
-				})),
+			peerMatch: answering.flatMap(({ offer, memberKey }) =>
+				memberKey === undefined
+					? []
+					: [{ match: { member: { types: [MemberTypes.participant, MemberTypes.voter], address: { key: memberKey } } }, link: { id: offer.tally.id, intents: offer.terms } }],
+			),
 			candidates: open.map(offer => ({ id: offer.tally.id, intents: offer.terms })),
 		}
 		return result
@@ -264,17 +270,24 @@ function findAddressFor(party: SearchParty, units: ReadonlyMap<string, Unit>): F
  */
 async function reverseAddress(party: SearchParty, units: ReadonlyMap<string, Unit>, query: UniQuery<Terms>, outLinkId: string | undefined): Promise<FindResult<Terms, null>> {
 	const landing = query.intents.L
-	const isTarget = party.targets.includes(query.target.address.key)
+	const payee = await asPayee(party, query.target.address.key)
 	const outgoing = outLinkId === undefined ? undefined : units.get(outLinkId)
 	const candidates: { id: string; intents: Record<string, Terms> }[] = []
 	for (const tally of party.tallies) {
 		if (tally.id === outLinkId) continue
+		// The payee starts only from the tallies it chose to be paid on, where it chose any.
+		if (!outgoing && payee && payee.tallies.size > 0 && !payee.tallies.has(tally.id)) continue
 		const unit = units.get(tally.id)!
 		const terms = outgoing ? reverseOffer(party, unit, outgoing) : sameUnit(unit, landing) ? { units: landing.units, ...unit } : undefined
 		if (terms && (await roomOn(tally, tally.side)) >= Math.max(terms.units, 1)) candidates.push({ id: tally.id, intents: { L: terms } })
 	}
 	return {
-		self: { member: { types: isTarget ? [MemberTypes.participant, MemberTypes.voter] : [MemberTypes.participant], address: { key: party.memberKey(query.sessionCode) } } },
+		self: {
+			member: {
+				types: payee ? [MemberTypes.participant, MemberTypes.voter] : [MemberTypes.participant],
+				address: { key: payee?.memberKey ?? party.memberKey(query.sessionCode) },
+			},
+		},
 		selfIsMatch: false,
 		candidates,
 	}
@@ -301,14 +314,27 @@ async function offerOn(party: SearchParty, tally: LiftTally, unit: Unit, query: 
 	return { L: { units: exact ? landing.units : 0, denom: unit.denom, divisor: unit.divisor } }
 }
 
-/** Whether the partner on `tally` recorded `target` as one this party may answer for, still standing today. */
-async function partnerAnswersFor(tally: LiftTally, target: string, today: string): Promise<boolean> {
-	const rows = await tally.read('select 1 from App.AnswerableTarget where Target = ? and Holder = ? and (Until is null or Until >= ?)', [
-		target,
-		other(tally.side),
-		today,
-	])
-	return rows.length > 0
+/** The key `side` is paid under on `tally` for `target`, as its latest answerable target there says, still standing today. */
+async function memberKeyOn(tally: LiftTally, side: 'S' | 'F', target: string, today: string): Promise<string | undefined> {
+	const [row] = await tally.read<{ MemberKey: string }>(
+		'select MemberKey from App.AnswerableTarget where Target = ? and Holder = ? and (Until is null or Until >= ?) order by At desc limit 1',
+		[target, side, today],
+	)
+	return row?.MemberKey
+}
+
+/** The key the partner on `tally` is paid under for `target`: this party may answer for it there. */
+const partnerMemberKeyFor = (tally: LiftTally, target: string, today: string) => memberKeyOn(tally, other(tally.side), target, today)
+
+/**
+ * The party as the payee for `target`, if it is one: the tallies it recorded the ID on (where it chose to
+ * be paid; none recorded, any), and the key it is paid under, from those records.
+ */
+async function asPayee(party: SearchParty, target: string): Promise<{ tallies: ReadonlySet<string>; memberKey?: string } | undefined> {
+	if (!party.targets.includes(target)) return undefined
+	const keys = await Promise.all(party.tallies.map(async tally => ({ id: tally.id, key: await memberKeyOn(tally, tally.side, target, party.today()) })))
+	const recorded = keys.filter(entry => entry.key !== undefined)
+	return { tallies: new Set(recorded.map(entry => entry.id)), ...(recorded[0]?.key ? { memberKey: recorded[0].key } : {}) }
 }
 
 /** Record each onward query on a tally that carries none of this search from the party yet: one per search per tally. */

@@ -167,14 +167,19 @@ describe('route search records', () => {
 		await tally.refuses([await answer(2)])
 	})
 
-	it('records an answerable target by an agent of its holder, with or without an end', async () => {
+	it('records an answerable target by an agent of its holder, with or without an end, under a member key', async () => {
 		const { tally, cid, agents, sam } = await authorized()
-		await tally.propose([await answerableTarget({ tallyCid: cid, target: 'minted', holder: 'F', until: '2026-04-01', agent: keyAgent(agents.sam) })])
-		await tally.propose([await answerableTarget({ tallyCid: cid, target: 'static', holder: 'F', agent: keyAgent(agents.sam) })])
-		await tally.refuses([await answerableTarget({ tallyCid: cid, target: 'theirs', holder: 'F', agent: keyAgent(agents.jan) })])
-		await expect(tally.sees(sam, 'select Target, Until from App.AnswerableTarget order by Target')).resolves.toEqual([
-			{ Target: 'minted', Until: '2026-04-01' },
-			{ Target: 'static', Until: null },
+		const target = (id: string, memberKey: string, at: string, agent = agents.sam, until?: string) =>
+			answerableTarget({ tallyCid: cid, target: id, holder: 'F', memberKey, at, agent: keyAgent(agent), ...(until ? { until } : {}) })
+		await tally.propose([await target('minted', 'key-1', AT, agents.sam, '2026-04-01')])
+		await tally.propose([await target('public', 'key-1', AT)])
+		await tally.refuses([await target('theirs', 'key-1', AT, agents.jan)])
+		// Another machine of the holder's records its own key for the same ID; both rows stand, the latest governs.
+		await tally.propose([await target('public', 'key-2', '2026-03-02T13:00:00.000Z')])
+		await expect(tally.sees(sam, 'select Target, MemberKey, Until from App.AnswerableTarget order by Target, At')).resolves.toEqual([
+			{ Target: 'minted', MemberKey: 'key-1', Until: '2026-04-01' },
+			{ Target: 'public', MemberKey: 'key-1', Until: null },
+			{ Target: 'public', MemberKey: 'key-2', Until: null },
 		])
 	})
 })

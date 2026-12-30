@@ -192,25 +192,31 @@ export async function routeAnswer(answer: RouteAnswerRow): Promise<RowWrite> {
 
 export interface AnswerableTargetRow {
 	tallyCid: string
-	/** The target key its holder handed a payer. */
+	/** The ID its holder handed payers (public, or minted for an invoice). */
 	target: string
 	/** The side holding the target; its partner may answer for it. */
 	holder: 'S' | 'F'
-	/** When a minted target stops standing; none for a static one. */
+	/** The key the holder is paid under in a lift for this ID: one its machine made and signs with. */
+	memberKey: string
+	/** When a minted ID stops standing; none for a public one. */
 	until?: string
+	/** When it was recorded (ISO); the latest row for an ID governs. */
+	at: string
 	agent: AgentSigner
 }
 
-/** "You may answer for this target": lets the holder's partner, and only it, answer a query for it. */
+/** "You may answer for this ID": lets the holder's partner, and only it, answer a query for it, under the holder's member key. */
 export async function answerableTarget(target: AnswerableTargetRow): Promise<RowWrite> {
 	return {
 		table: 'AnswerableTarget',
 		row: {
 			Target: target.target,
 			Holder: target.holder,
+			MemberKey: target.memberKey,
 			Until: target.until ?? null,
+			At: target.at,
 			SignerKey: target.agent.publicKey,
-			Signature: await signedBy(target.agent, digest(target.tallyCid, 'answerable-target', target.target, target.holder, target.until ?? '')),
+			Signature: await signedBy(target.agent, digest(target.tallyCid, 'answerable-target', target.target, target.holder, target.memberKey, target.until ?? '', target.at)),
 		},
 	}
 }

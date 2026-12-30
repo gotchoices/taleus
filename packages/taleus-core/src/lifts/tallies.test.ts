@@ -55,6 +55,8 @@ interface LiftParty {
 	readonly store: PortfolioSettlementStore
 	/** Its rates between units, from its signed prices, where it has any. */
 	quote?: Quote
+	/** An ID it hands payers: it names the party, and never signs. */
+	readonly publicId: string
 }
 
 async function liftParty(label: string): Promise<LiftParty> {
@@ -67,6 +69,7 @@ async function liftParty(label: string): Promise<LiftParty> {
 		agent: newKey(),
 		liftSecret,
 		liftKey: toText(ed25519.getPublicKey(liftSecret)),
+		publicId: newKey().publicKey,
 		tallies: [],
 		store: new PortfolioSettlementStore({ sql: databaseSql(database), machine: `${label}-machine` }),
 	}
@@ -93,6 +96,7 @@ async function tallyBetween(stock: LiftParty, foil: LiftParty, unit?: { denomina
 }
 
 const LATENCY_MS = 100
+const AT = '2026-03-02T12:00:00.000Z'
 /** Each case runs a world of real-schema tallies: seconds, more under a loaded run. */
 const WORLD_TIMEOUT_MS = 30_000
 
@@ -355,12 +359,12 @@ describe('a route search whose only medium is the tallies', () => {
 		const bc = await tallyBetween(b, c, units.bc, limits.bc)
 		await limits.before?.(ab)
 		const world = new World([a, b, c], cidOf(payeeDecidesRuleSet), () => payeeDecidesDriver())
-		// C hands A a target (its key in the lift) and lets B, its partner, answer for it.
-		await bc.tally.propose([await answerableTarget({ tallyCid: bc.cid, target: c.liftKey, holder: 'F', agent: keyAgent(c.agent) })])
-		const parties = new Map([a, b, c].map(p => [p, searcher(world, p, p === c ? [c.liftKey] : [], p === b ? prices : [])]))
+		// C hands A an ID (in an invoice) and lets B, its partner, answer for it under C's key in lifts.
+		await bc.tally.propose([await answerableTarget({ tallyCid: bc.cid, target: c.publicId, holder: 'F', memberKey: c.liftKey, at: AT, agent: keyAgent(c.agent) })])
+		const parties = new Map([a, b, c].map(p => [p, searcher(world, p, p === c ? [c.publicId] : [], p === b ? prices : [])]))
 		const landing = units.bc ?? { denomination: 'CHIP', divisor: 1 }
 		const query = {
-			target: { address: { key: c.liftKey } },
+			target: { address: { key: c.publicId } },
 			sessionCode: generate(TTL_MS, { now: world.now }),
 			intents: { L: { units: units.want, denom: landing.denomination, divisor: landing.divisor } },
 			maxDepth: 4,
@@ -496,6 +500,52 @@ describe('a route search whose only medium is the tallies', () => {
 		// With room for exactly the 1000 cents, the route stands.
 		expect((await search({ ab: USD, bc: MILLICHIP, want: 5000, abBound: 1000 }, [price])).routes).toHaveLength(1)
 	}, WORLD_TIMEOUT_MS)
+
+	describe('where the payee chose to be paid', () => {
+		it('B answers for C’s ID with the key C is paid under, never the ID itself', async () => {
+			const found = await search({ want: UNITS })
+			expect(found.routes[0].members.map(m => m.address.key)).toEqual([found.a.liftKey, found.b.liftKey, found.c.liftKey])
+			expect(found.routes[0].members.map(m => m.address.key)).not.toContain(found.c.publicId)
+		}, WORLD_TIMEOUT_MS)
+
+		/** C has two tallies, B–C and C–D, and records its ID on C–D only: that is where it will be paid. */
+		async function choosing() {
+			const [a, b, c, d] = (await Promise.all(['A', 'B', 'C', 'D'].map(liftParty))) as [LiftParty, LiftParty, LiftParty, LiftParty]
+			const ab = await tallyBetween(a, b)
+			const bc = await tallyBetween(b, c)
+			const dc = await tallyBetween(d, c)
+			await dc.tally.propose([await answerableTarget({ tallyCid: dc.cid, target: c.publicId, holder: 'F', memberKey: c.liftKey, at: AT, agent: keyAgent(c.agent) })])
+			return { a, b, c, d, ab, bc, dc }
+		}
+
+		it('a search reaching C over a tally it did not choose finds no route', async () => {
+			const { a, b, c, d } = await choosing()
+			const world = new World([a, b, c, d], cidOf(payeeDecidesRuleSet), () => payeeDecidesDriver())
+			const parties = new Map([a, b, c, d].map(p => [p, searcher(world, p, p === c ? [c.publicId] : [], [])]))
+			const query = {
+				target: { address: { key: c.publicId } },
+				sessionCode: generate(TTL_MS, { now: world.now }),
+				intents: { L: { units: UNITS, denom: 'CHIP', divisor: 1 } },
+				maxDepth: 4,
+				method: DEFAULT_CONSENSUS_METHOD,
+				ruleSet: world.ruleSet,
+				ruleSetValues: {},
+				ttlMs: TTL_MS,
+			}
+			carry(world, parties, a, (await startSearch(parties.get(a)!, query)).recorded)
+			await world.runUntil(10_000)
+			expect(await routesFound(parties.get(a)!, query)).toEqual([])
+		}, WORLD_TIMEOUT_MS)
+
+		it('and C will not promise on a lift routed to it over that tally', async () => {
+			const { a, b, c, d, ab, bc } = await choosing()
+			const world = new World([a, b, c, d], cidOf(payeeDecidesRuleSet), () => payeeDecidesDriver())
+			const lift = await start(world, a, b, c, ab, bc)
+			await world.runUntil(60_000)
+			expect(await world.outcome(c, lift.transactionCode)).not.toBe('commit')
+			await expect(bc.tally.sees(b.party, "select Units from App.Ledger where Kind = 'lift'")).resolves.toEqual([])
+		}, WORLD_TIMEOUT_MS)
+	})
 
 	describe('only an agent of its party acts on a tally', () => {
 		it('a machine of B not named in its trading variables declines B’s part, and one that is named takes it', async () => {

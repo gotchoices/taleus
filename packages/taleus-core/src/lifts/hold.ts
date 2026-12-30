@@ -57,7 +57,7 @@ export function tallyHold(options: HoldOptions): Hold {
 			// What the party can take in for this lift: its upstream partner's chit has reserved it already.
 			const intake = intakeOf(await standingOn(inTally, inTally.side, ctx.record.transactionCode))
 			const [outLink] = ctx.outLinks
-			if (!outLink) return !originator && payeeIntake(incoming.units, intake) !== undefined
+			if (!outLink) return !originator && payeeIntake(incoming.units, intake) !== undefined && (await paidHere(options, inTally, ctx.member.address.key))
 			const outTally = tallyFor(options.tallies, ctx.record, outLink.nonce)
 			// The conditional chit on the outgoing tally is this machine's to sign: it must be an agent there.
 			if (!outTally || !(await isAgentOn(outTally, options.agentOn(outTally).publicKey))) return false
@@ -126,6 +126,18 @@ export function tallyHold(options: HoldOptions): Hold {
 			}
 		},
 	}
+}
+
+/**
+ * Whether the payee takes payment on `tally` under `memberKey`: where it recorded that key with an
+ * answerable target on any of its tallies, it chose where to be paid, and only those tallies will do.
+ */
+async function paidHere(options: HoldOptions, tally: LiftTally, memberKey: string): Promise<boolean> {
+	const standing = (on: LiftTally) =>
+		on.read('select 1 from App.AnswerableTarget where Holder = ? and MemberKey = ? and (Until is null or Until >= ?)', [on.side, memberKey, options.today()])
+	if ((await standing(tally)).length > 0) return true
+	for (const other of options.tallies) if ((await standing(other)).length > 0) return false
+	return true
 }
 
 /** Whether this machine is an agent of its party on every one of these tallies (each one the lift names). */
