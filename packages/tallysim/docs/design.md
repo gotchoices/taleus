@@ -2194,7 +2194,9 @@ target from its adjacency. The searcher holds every complete route that comes ba
 record is left to arrive. There is **no round budget**: a query spreads to the full depth the searcher allowed at
 once, where the message medium deepens round by round and stops at the round that finds a route — so a search on
 records finds the same routes and costs far more of them (below). A scenario that sets `budget` is refused, as
-is a clearing workload (a loop closes on its own searcher, whom one static member key cannot hold twice).
+is a clearing workload (a loop closes on its own searcher, whom one static member key cannot hold twice). A search
+starts from the payer's end only; TallyNet's search from both ends (`startReverse` / `considerReverse`, and
+`taleus-core`'s `startReverseSearch`) is not driven here.
 
 **Settlement** is one step per arrival on a `SettlementNode` that lives for that step alone: built over the
 party's stored lift state, it does one thing (`start`, `ingest` what the tally holds of the lift, or `resume` at a
@@ -2256,7 +2258,7 @@ medium; the first four refuse a record scenario by name (`assertLegacyConsensusP
 | `settlement-smoke` payee-decides, 20 % dropped links | 12–14 of 13–15 lifts commit, 1 pending per run (2 tallies held) | every lift started commits (13 / 15), nothing held |
 | `commit-vs-found` drop sweep on the settlement path, N = 100, 100 ms links | 0 / 0.2 / 0.4 dropped: 50 / 41 / 25 commits of 50 / 48.5 / 38.5 lifts started; 0 / 21 / 35 tallies left held | 50 / 49.5 / 42.5 lifts started and every one commits, nothing held; settle mean 500 / 542 / 603 ms against 500 / 505 / 480 (longer routes around the dark links) |
 | fast vs real, record medium (`record-cross-check.test.ts`: a line, a ring with opening balances, an 8-entity scale-free network over 6 drawn payments) | — | identical payment by payment: outcome, route, verdicts, routes found, queries and answers recorded, every balance |
-| `settlement-smoke` payee-decides on the real entity | — | REAL_SMOKE |
+| `settlement-smoke` payee-decides on the real entity | — | one clean-link run (30 entities, 81 real-schema tallies, 15 payments): the fast record entity's metrics exactly — 15 / 15 commit, settle mean 773 ms, 29 tallies recorded — in ≈ 490 s against ≈ 1.5 s (forming every tally and checking every row against the schema; not yet profiled) |
 
 Two differences are the medium's, not the entity's. A route found on records never crosses a link a lift cannot
 use, since the search's records travel the very tallies the lift's records will — so on dropped links every lift
