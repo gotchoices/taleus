@@ -11,7 +11,7 @@ thing you run, not a result we assert.
 ## What it runs
 
 - [`scenario.json`](scenario.json) — a small closed supply-chain economy (24 entities, 18 periods — a scaled-down
-  copy of the [trading-year pilot](../trading-year/README.md)). One run takes **~45 s**.
+  economy, run on the fast entity). One run takes **~45 s**.
 - [`farm.json`](farm.json) — the farm spec: run the `trade` CLI over `scenario.json` once per seed
   (`seeds: [1, 2, 3, 4]`), writing a `jsonl` + `csv` per seed into `out/`, and concatenating the four `jsonl`
   parts **in seed order** into `out/demo.jsonl`.

@@ -1,8 +1,0 @@
-{
-	"cli": "trade",
-	"specs": [],
-	"outOfBand": ["pilot", "showcase"],
-	"combined": null,
-	"extraArgs": ["--seed", "0"],
-	"byteStable": true
-}

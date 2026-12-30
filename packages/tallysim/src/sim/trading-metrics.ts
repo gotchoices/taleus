@@ -207,7 +207,7 @@ export interface TradingPeriodRecord {
 // so a float-limit population's tallies never pin exactly and strandedCapacity / isPinnedAtCapacity / the
 // clog count all read ~0 regardless of how loaded the economy is. If a future question needs stranding
 // measured over a float-limit population, give this an integer-rounding or small-epsilon tolerance; the
-// experiments that exercise this path (experiments/trading-year/) use fixed INTEGER limits on purpose.
+// experiments that exercise this path (`experiments/farm-demo/`) use fixed INTEGER limits on purpose.
 export function strandedCapacity(state: BalanceState): number {
 	const spend = capFoilToStock(state)
 	const reverse = capStockToFoil(state)

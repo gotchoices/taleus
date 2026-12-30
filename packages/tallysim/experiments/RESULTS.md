@@ -91,7 +91,7 @@ The detailed reading of each experiment stays in its README § Finding and tally
   beyond `.length`) as a small secondary. The period metrics read only each tally's settled `BalanceState`, so
   releasing this history can stay byte-identical, as the ticket anticipated.
 
-## 2026-12-05 — trading-year pilot
+## 2026-12-05 — trading-year pilot (experiment since retired with the legacy real entity)
 
 - Commit: `b5486f1` (output `trading-year/out/pilot.{jsonl,csv}`).
 - Scale: closed economy, 36 periods, 2,073 payments, 2 injected refusers, real entity, seed 0.

@@ -80,6 +80,8 @@ those whose every link delivered, so they behave identically to the clean anchor
 
 ## 3. Interior non-relayers are the dark-party generator (committed lifts, commit forwarded to nowhere)
 
+*(Recorded from a spec since retired with the legacy real entity; not regenerable.)*
+
 `dark-party` spec, **real entity**, latency 100, no contact points. Per seed (the non-relayer id set comes from a
 seeded shuffle, so seeds differ).
 
@@ -114,7 +116,7 @@ A length-2 route (payer → payee, no interior seat) is never dark; the risk cli
 
 ## 4. Contact points convert dark parties into (merely) late commits
 
-`dark-party-contact` spec — identical to §3 but `contactPoints: true`. Per seed.
+*(Retired spec; not regenerable.)* `dark-party-contact` spec — identical to §3 but `contactPoints: true`. Per seed.
 
 | `nonRelayerFraction` | dark part. (s1 / s2) | `atFloor` late lift (s1 / s2) | `atFloor` late part. (s1 / s2) |
 |---|---|---|---|
@@ -253,6 +255,8 @@ Dark is 0 at every route length here (no fault); late concentrates away from pos
 30/47, pos4 6/8` — the decider never late, lateness among the waiting seats toward the payer.
 
 ## 8. The combined cells — does the tail stack with a fault? `tail-nonrelayer` / `tail-contact`
+
+*(Recorded from a spec since retired with the legacy real entity; not regenerable.)*
 
 Real entity (`nonRelayerFraction` is a bad-actor knob the fast entity refuses); the **common heavy spread**
 `uniform(50, 500)` (identical references to §5's `max = 500` cell — `median` 262–294, `p95` 475–479 — so this reads

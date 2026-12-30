@@ -66,21 +66,14 @@ speeds (§13.71), and the last two combine the common heavy spread with a post-c
 | `latency` | fast | `conditions.latency.value ∈ {50,100,200}` | **delivery timing, the clean anchor** — late rate vs `step/deliveryBound`, invariant to absolute latency |
 | `drop` | fast | `conditions.dropFraction ∈ {0,.1,.2,.3}` | dropped links → **sample shrink** (fewer found + deadline voids), not dark/late on survivors |
 | `sleeping` | fast | `conditions.sleepingFraction ∈ {0,.1,.2}` | offline nodes → **route loss / voids**, not a late-commit mechanism |
-| `dark-party` | **real** | `consensus.nonRelayerFraction ∈ {0,.1,.2}` | interior non-relayers → **dark parties** (commit never forwarded past them) |
-| `dark-party-contact` | **real** | `consensus.nonRelayerFraction ∈ {0,.1,.2}`, `contactPoints: true` | contact points **convert dark → late** (a stranded seat pulls the record) |
 | `latency-uniform` | fast | `conditions.latency.max ∈ {100,200,500}` at `min=50` | **a widening uniform spread** — late rate vs `step/median` and `step/p95` as the ratio grows 2→10× |
 | `latency-lognormal` | fast | `conditions.latency.sigma ∈ {.25,.5,1}` at `mu=4.60517` | **a heavier tail at fixed median (≈ 100)** — a median-keyed step is blind to the tail; p95 tracks it |
 | `latency-latenode` | fast | `conditions.lateFraction ∈ {0,.1,.2}` (base 100 ms, `lateLatencyMs = 1000`) | **a 10× slow-node tail** — median pinned at ≈ 100 can't cover it; at 20 % the median is seed-unstable |
-| `tail-nonrelayer` | **real** | `consensus.nonRelayerFraction = 0.2`, `uniform(50,500)` | **spread + interior non-relayer** — does the tail's late stack with the fault's dark, or overlap? |
-| `tail-contact` | **real** | as above, `contactPoints: true` | **spread + non-relayer + recovery** — the pull-detour late *floor* that no step multiple washes out |
 
-**The four real-entity specs are out of band.** `nonRelayerFraction` and `contactPoints` are `bad-actors` knobs,
-which no message-medium entity declares, and the late-commit sweep runs the message medium; the real entity runs
-on the record medium only. So `dark-party`, `dark-party-contact`, `tail-nonrelayer` and `tail-contact` (which set
-`entity: "real"`) are refused by the capability gate, naming `medium`. They are listed as `outOfBand` in
-`manifest.json`, `regenerate.sh` skips them, and their `out/` files are the last run made before the real entity
-moved to the record medium; the combined `late-commit-rate.jsonl` holds the six fast specs. They run again once the
-record medium models non-relayers and contact points. The latency / drop / sleeping dials are
+**Four specs were retired with the legacy real entity.** `dark-party`, `dark-party-contact`, `tail-nonrelayer` and
+`tail-contact` measured interior non-relayers and contact points, which only the legacy real entity on the message
+medium modelled. Their results stay in [findings.md](findings.md) §§ 3–4 and 8 as a record; their specs and outputs
+are gone, and they come back as new specs once the record medium models non-relaying parties. The latency / drop / sleeping dials are
 `network-conditions`, which the fast entity declares. (See [`../../docs/design.md`](../../docs/design.md) § The
 entity interface (Capability gate) and § Record medium.)
 
@@ -124,9 +117,8 @@ its `manifest.json` (`byteStable: true`); no edit to either guard was needed.
 The late-commit phase drives the real sign-and-settle lift for every found route and mints a fresh ed25519
 identity per node per query; **booking is skipped** (timing is read from the trace *before* any booking, and the
 sweeps are unlimited-capacity so nothing depletes), which makes it cheaper than the commit-vs-found consensus
-sweep. The grid is kept small on purpose: one entity count (`N = 100`), two seeds, 50 queries, and the real-entity
-dark-party specs at just three cells each — ≈ 3 minutes total, comfortably agent-runnable. If you grow it, prefer
-more seeds or finer sweep steps at small `N` over large `N`, and keep the real-entity (dark-party) specs smallest.
+sweep. The grid is kept small on purpose: one entity count (`N = 100`), two seeds, 50 queries — comfortably
+agent-runnable. If you grow it, prefer more seeds or finer sweep steps at small `N` over large `N`.
 
 ## Finding
 

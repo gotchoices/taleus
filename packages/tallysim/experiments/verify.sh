@@ -17,7 +17,7 @@
 #
 # OUT-OF-BAND, NOT part of `yarn test`. It rebuilds and drives the real consensus/trading engine for several
 # minutes total (~5-7 min wall-clock: route-existence seconds, found-vs-oracle <1 min, commit-vs-found ~2 min,
-# trading-year pilot ~2 min, settlement-smoke <1 min, plus late-commit-rate and one workspace build). That is far
+# settlement-smoke <1 min, plus late-commit-rate and one workspace build). That is far
 # too slow for per-commit `yarn test`. There is NO CI in this repo yet (no `.github/workflows/`), so there is no
 # CI step to attach it to today either — it is a script a human (or an agent, or future CI once CI lands) runs
 # deliberately. Output streams continuously
@@ -32,9 +32,8 @@
 #
 # SCOPE. Experiments are enumerated the same self-maintaining way as Layer 1: glob `experiments/*/manifest.json`
 # and cover those with `"byteStable": true`. That is:
-#   - COVERED: route-existence, found-vs-oracle, commit-vs-found, late-commit-rate, settlement-smoke, trading-year
-#     — each experiment's in-band specs only. A spec declared `outOfBand` (trading-year's specs and late-commit-rate's
-#     real-entity specs, which wait on the record medium's bad actors) is never touched here.
+#   - COVERED: route-existence, found-vs-oracle, commit-vs-found, late-commit-rate, settlement-smoke — each
+#     experiment's in-band specs only. A spec declared `outOfBand` in its manifest is never touched here.
 #   - NOT covered, by design (no manifest): entity-scale — its out/run.log is wall-clock TIMING, not byte-stable, so
 #     byte-diffing it would always fail.
 #

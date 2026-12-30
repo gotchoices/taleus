@@ -15,11 +15,9 @@
 # release deadline (LATE) or never (DARK). None of this depends on the engine's settlement rule; it is a property
 # of message delivery, so the rates are usable by the formal settlement studies whatever rule they assume.
 #
-# The five specs isolate one axis each: `latency` (the clean anchor - delivery timing with no faults), `drop`
-# (dropped links -> dark seats), `sleeping` (offline nodes -> route loss / voids, NOT late commits, a sample
-# shrink), `dark-party` (interior non-relayers -> dark seats; REAL entity, since nonRelayerFraction is a
-# bad-actors knob the fast entity refuses) and `dark-party-contact` (the same with contact points, converting
-# dark -> late). See README.md and findings.md.
+# Each spec isolates one axis: `latency` (the clean anchor - delivery timing with no faults), `drop` (dropped
+# links), `sleeping` (offline nodes -> route loss / voids, NOT late commits, a sample shrink) and three latency
+# spreads (`latency-uniform`, `latency-lognormal`, `latency-latenode`). See README.md and findings.md.
 #
 # The sweep is fully deterministic (seeded network / workload / conditions / consensus / identity streams, and
 # the trace tier's byte-identical guarantee): the same specs reproduce byte-identical output. Runs in ~3 minutes

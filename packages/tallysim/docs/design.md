@@ -2355,6 +2355,8 @@ floor the year-long experiment relies on.
 
 ### The trading-year experiment
 
+*Retired with the legacy real entity (2026-12-30): its specs ran on it. What follows records what it measured; the trading CLI and model remain, on the fast entity.*
+
 `experiments/trading-year/` is the tier's checked-in trading result, the long-run counterpart to the oracle
 tier's § *First experiment* and the discovery tier's § *Found vs. oracle*. It asks the headline trading
 question — **over a long stretch of simulated time, how well does a credit network keep payments flowing?** —

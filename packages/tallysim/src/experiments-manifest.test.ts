@@ -33,7 +33,7 @@ interface ExperimentManifest {
 	cli: string
 	/** In-band specs, in the fixed order the combined artifact concatenates them. Each must have committed out/. */
 	specs: string[]
-	/** Specs present on disk but run out-of-band (no committed out/ expected), e.g. trading-year's showcase. */
+	/** Specs present on disk but run out-of-band (no committed out/ expected). */
 	outOfBand?: string[]
 	/** Combined artifact path relative to the experiment dir; `null` when there is no combined artifact. */
 	combined?: string | null
@@ -171,7 +171,7 @@ describe('experiment manifest consistency (Layer 1 drift guard)', () => {
 					expect(problems).toEqual([])
 				})
 
-				// When there is no combined artifact (trading-year), this assertion does not apply and is not
+				// When there is no combined artifact, this assertion does not apply and is not
 				// registered. The out/ presence check above still runs.
 				if (manifest.combined != null) {
 					const combinedPath = manifest.combined
