@@ -104,8 +104,8 @@ async function call(client: Client, name: string, args?: Record<string, unknown>
 
 /**
  * Drive one deterministic fault sequence on a freshly-spawned server and return the saved trace + metrics
- * content: load the diamond → pay 0→3 → discover → inject a refuser on the taken route at `fromTime:0` →
- * proceed (plan 0, the refused route) → save both. The attempt voids identically every run, so two runs' saved
+ * content: load the diamond → pay 0→3 → discover → cut the taken route's final tally at `fromTime:0` →
+ * proceed (plan 0, the cut route) → save both. The attempt settles identically every run, so two runs' saved
  * bytes must match. Closes its own client (the clean-shutdown teardown path) before returning.
  */
 async function runFaultSequence(): Promise<{ trace: string; metrics: string }> {
@@ -113,9 +113,9 @@ async function runFaultSequence(): Promise<{ trace: string; metrics: string }> {
 	await call(client, 'load', { network: diamond() })
 	await call(client, 'start_payment', { from: 0, to: 3, amount: 10, depth: 4 })
 	await call(client, 'discover')
-	await call(client, 'inject_fault', { target: { entity: 1 }, kind: 'refuse', fromTime: 0 })
+	await call(client, 'inject_fault', { target: { tally: 1 }, kind: 'cut-link', fromTime: 0 })
 	const settled = (await call(client, 'proceed')) as CommandResult
-	expect(settled.settled?.outcome).toBe('void')
+	expect(settled.settled?.outcome).not.toBe('commit')
 	const saved = (await call(client, 'save', { what: 'both' })) as SaveToolResult
 	await client.close()
 	openClients.splice(openClients.indexOf(client), 1)

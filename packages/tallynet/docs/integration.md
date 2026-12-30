@@ -72,8 +72,8 @@ TallyNet ships three entries (the `exports` map in its `package.json`):
   host — the stores are not durable (§ 3).
 
 The legacy voter-majority consensus engine — `TrxParticipant`, `ConsensusNode`, `TrxStore` and
-`settlesUnder` — stays on the root, marked `@deprecated`, until its last consumers (`taleus-core`'s
-`src/lift/`, kept for tallysim) move off it; the engine builds on `SettlementNode` (§ 7).
+`settlesUnder` — stays on the root, marked `@deprecated`, until its last consumer (tallysim's message
+medium) moves off it; the engine builds on `SettlementNode` (§ 7).
 `InMemoryNetwork` drives discovery and that legacy engine only (§ 8).
 
 ## § 2 The lift lifecycle
@@ -846,14 +846,14 @@ engine's lift API and the `taleus-model` surface are built from the status API (
   the reference host's `ladder.test.ts` adds the person's confirm flow and the re-offer after a restart,
   and its `timed-release.test.ts` the late commit that revives released tallies.
 
-- **Default rule-set acceptance tracks the drivers.** *What:* the engine's default acceptance shortlist
-  (`taleus-core` `defaultAcceptedRuleSetCids`, today in the legacy `src/lift/contract-policy.ts`) lists
-  exactly the three driver-backed rule sets, as the host policy layer above the driver registry
+- **Default rule-set acceptance tracks the drivers.** *What:* a host's default acceptance shortlist
+  (e.g. tallysim's `simRuleSets`) lists exactly the three driver-backed rule sets, as the host policy
+  layer above the driver registry
   (`DriverRegistry`): a node should only accept a lift it can also settle, may hold a
   driver yet still refuse on policy, and a refusal is a clean non-participation (`NP` / relay-only,
   the `driver-missing` path) — never a void vote, unless the rule set makes it one. *Why:* an accepted
   rule set with no driver would leave the node unable to act on the very lift it joined. *API:*
-  `LiftRuleSetPolicy` over `defaultAcceptancePolicy`. *Test:* a node whose
+  `defaultAcceptancePolicy` over the host's shortlist. *Test:* a node whose
   policy refuses a CID (or that holds no driver) still verifies, merges and relays facts, and corrupts
   no other node's converged fact set. The worked example under a non-default rule set is the no-driver
   pair in `src/settlement/settlement.e2e.test.ts`: a no-driver middle relay under repairable-release

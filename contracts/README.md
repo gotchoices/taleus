@@ -25,9 +25,8 @@ deadline implies, and the remedy when a voter equivocates — and includes `Lift
 (commit/void/tie/deadline) and `Lift_Equivocation.yaml` (the equivocation remedy). Its equivocation
 disputes defer to the governing tally agreement's dispute clause, so there is a single default and no
 separate court/arbitration lift variant; one would be a clause swap just as the tally contracts do it.
-The default lift contract's CID is pinned as a node-acceptance policy in `taleus-core`
-(`src/lift/contract-policy.ts`); a Taleus node takes part in a lift only under a lift contract its
-policy accepts.
+A Taleus node takes part in a lift only under a lift rule set its acceptance policy accepts (TallyNet's
+`defaultAcceptancePolicy` over the CIDs it lists).
 Still a draft under review; nothing is published.
 
 ## Working on the documents

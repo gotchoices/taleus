@@ -59,7 +59,7 @@ The core imports nothing from `node:`, nothing from a DOM, nothing from React Na
 **no `Buffer`** — it exists in neither the browser nor React Native without a polyfill, and reaching
 for it is the easiest way to break this rule without noticing.
 
-Use `Uint8Array`, `TextEncoder`/`TextDecoder`, and the encoders in `src/lift/digest.ts`.
+Use `Uint8Array`, `TextEncoder`/`TextDecoder`, and the encoders in `src/crypto/digest.ts`.
 
 **This is about what ships, not about the repository.** Tests and test machinery may import
 whatever is convenient — they run in Node and nowhere else. Two files are therefore exempt, and both
@@ -69,7 +69,7 @@ are excluded from the build by `tsconfig.build.json`:
   `.qsql` text instead; a browser fetches it. Both call `openStrandFrom`. It ships (a Node consumer
   wants it) but **is exported from no index**, so nothing reaches it by accident.
 - `src/store/test-harness.ts` — the two-replica harness. Test machinery that happens to live in
-  `src/`, following the convention `src/lift/test-harness.ts` already set.
+  `src/`, beside `src/tally/test-harness.ts`.
 
 The guarantee that matters is about the **entry point**: a bundler following `src/index.ts` must
 never arrive at `node:` anything. `src/store/spec.test.ts` walks the import graph from there and
@@ -83,7 +83,7 @@ permissions bug rather than an encoding one: signatures stop verifying and nothi
 - **The digest and the signature check are `@optimystic/quereus-plugin-crypto`'s** — `digest(…)` and
   `verify(…, 'ed25519')` — which Sereus registers on every strand database. Taleus once carried its
   own `Digest`; the stack now has an injective, type-tagged, framed digest of its own, and keeping a
-  second one was not merely redundant (see the next point). `src/lift/digest.ts` and
+  second one was not merely redundant (see the next point). `src/crypto/digest.ts` and
   `src/store/functions.ts` **delegate** to the plugin; they encode nothing themselves.
 - **No Taleus scalar may share a name with the stack's, in any letter case.** Quereus resolves
   function names case-insensitively, so a Taleus `Digest` replaced the plugin's `digest` in every
@@ -145,8 +145,8 @@ while claiming to prove an authorization rule.
 | Path | What | May import `node:`? |
 |---|---|---|
 | `src/crypto/` | key generation, sign, verify, sha256 | no |
-| `src/lift/` | discovery, agent, referee, commit, **the canonical digest and encodings** | no |
-| `src/transport/` | TallyNet protocol and comms | no |
+| `src/crypto/digest.ts` | **the canonical digest and encodings** | no |
+| `src/lifts/` | lifts on the tallies: route search, one-step settlement, value holds, conversion | no |
 | `src/store/` | the Quereus strand: host scalars, statement loading, row writes | no |
 | `src/store/schema-node.ts` | reading `.qsql` off a filesystem | **yes — only here** |
 | `src/tally/` | formation, keys, negotiation, chits — **schema-facing row builders** | no |

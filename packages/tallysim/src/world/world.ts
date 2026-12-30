@@ -44,7 +44,7 @@ import {
 	type SimFaultWiring,
 	type SimNetwork,
 } from '../sim/harness.js'
-import { type BuildPayload, DEFAULT_ENTITY_NAME, messagePopulation, resolveEntity, type TallyStore } from '../sim/entity.js'
+import { DEFAULT_ENTITY_NAME, messagePopulation, resolveEntity, type TallyStore } from '../sim/entity.js'
 import { entityName } from '../sim/naming.js'
 import { selectPlan } from '../sim/plan-select.js'
 import { buildCircularOutcome } from '../sim/route.js'
@@ -153,12 +153,6 @@ export class World {
 	private proceedRequested = false
 	/** The literal `planIndex` the caller passed to `proceed` (or `undefined` for the policy pick) — replayed verbatim. */
 	private requestedPlanIndex?: number
-	/**
-	 * The discover-phase population's `buildPayload` (real entity ⇒ the taleus-core `{ edges }` builder; fast
-	 * entity ⇒ undefined). Threaded into the lift options by `proceed` so the minted record carries the real
-	 * edges the store books from. Set by `discover`, so it always matches the current attempt's instantiate.
-	 */
-	private buildPayload?: BuildPayload
 
 	/**
 	 * The entity each setup runs on, resolved at `setup()` time as `command.entity ?? this.entityName`. The
@@ -402,15 +396,13 @@ export class World {
 		const sink: TraceSink = (event) => {
 			this.trace.push(event)
 		}
-		// Single instantiate: the store, discovery hooks, consensus ports AND buildPayload all come from ONE
-		// `instantiate`, so the store `proceed` books into shares its strands with the ports that pledged them —
-		// the real-entity correctness. For the fast entity the store is consensus-independent, so reassigning
-		// `this.store` here (over resetStore's seed) is byte-identical in content. The args to `buildSimNetwork`
+		// Single instantiate: the store, discovery hooks and consensus ports come from ONE `instantiate`. The fast
+		// store is consensus-independent, so reassigning `this.store` here (over resetStore's seed) is byte-identical
+		// in content. The args to `buildSimNetwork`
 		// match the old `buildSim` call exactly (`recoveryGiveupMs` is undefined for the World's stub scenario).
 		const entity = resolveEntity(this.setupEntity)
 		const population = messagePopulation(entity, { network: this.network, consensus })
 		this.store = population.store
-		this.buildPayload = population.buildPayload
 		// Effective run conditions. With NO conditions block (`this.conditions === undefined`): pass the single
 		// default base latency, conditions seed `RUN_SEED`, and NO options — byte-identical to the pre-conditions
 		// path (a `constant` latency draws no conditions rng, so this stays deterministic). With a conditions block:
@@ -497,12 +489,6 @@ export class World {
 		// honest completion denominator (`nonCooperating`) plus `contactPoints`, so a stranded cooperating member
 		// can still pull the settled record (matching the design's "where a pull has somewhere to reach, it heals").
 		const liftOptions: RunLiftOptions = { planIndex: chosen }
-		// Thread the discover-phase entity's buildPayload so the minted record carries the real `{ edges }` the
-		// store's `book` finalises from. Only when present, so the fast entity (no buildPayload) keeps the exact
-		// pre-existing options object — byte-identical.
-		if (this.buildPayload) {
-			liftOptions.buildPayload = this.buildPayload
-		}
 		if (this.faultWiring?.hasNonRelay) {
 			liftOptions.nonCooperating = this.faultWiring.nonCooperating
 			liftOptions.contactPoints = true

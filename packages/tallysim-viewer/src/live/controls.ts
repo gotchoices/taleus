@@ -449,16 +449,11 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 	const capParamsHost = document.createElement('div')
 	const capParamInputs = new Map<string, HTMLInputElement>()
 
-	// The participant-model choice (ux.md § More): Real (default) runs the taleus-core participant that can answer
-	// bad-actor faults (Refuse / Vote-void / Non-relay); Fast is the stand-in for large networks that refuses them.
-	// Labelled "entity model" (not bare "entity") so it reads as a setting, not a participant (ux.md § Words). A change
-	// invalidates the drawn network — the kind is World setup state fixed at generate/load, so switching needs a
-	// re-Generate. NOTE: Fast is the large-run opt-in; there is no numeric real-entity size guard, so a very large Real
-	// run is slow, never refused — pick Fast for big networks that do not need bad-actor faults.
-	const entityField = selectField('entity model', [
-		{ value: 'real', label: 'real (default)' },
-		{ value: 'fast', label: 'fast (large networks)' },
-	])
+	// The participant-model choice (ux.md § More). The live World runs the message medium, where only the Fast
+	// participant runs (the Real one, taleus-core's lift code, runs on the record medium only, so the service refuses
+	// it), so Fast is the one choice offered. Labelled "entity model" (not bare "entity") so it reads as a setting, not a
+	// participant (ux.md § Words). The kind is World setup state fixed at generate/load.
+	const entityField = selectField('entity model', [{ value: 'fast', label: 'fast' }])
 	const entitySelect = entityField.select
 
 	// Network conditions (ux.md § More): the knobs the service's `generate`/`load` carries so a live run spreads over
@@ -1794,7 +1789,7 @@ export function mountLiveControls(host: HTMLElement, liveHost: LiveRunHost): Liv
 		depthField.input.value = String(q.depth)
 		// Reflect the recorded participant kind onto the Entity-model selector so the user sees (and can change) what a
 		// Run-it-live rebuild will use; an older trace without one defaults to Real.
-		entitySelect.value = entityKindOf(setup.scenario.entity) ?? 'real'
+		entitySelect.value = entityKindOf(setup.scenario.entity) ?? 'fast'
 		reflectPicks()
 	}
 

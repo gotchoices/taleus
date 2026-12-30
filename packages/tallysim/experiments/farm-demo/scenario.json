@@ -539,7 +539,6 @@
 		"depth": 6,
 		"seed": 2001
 	},
-	"entity": "real",
 	"trading": {
 		"periods": 18,
 		"seed": 5001,
@@ -549,8 +548,6 @@
 			"periods": 6
 		}
 	},
-	"consensus": {
-		"refuserFraction": 0.05
-	},
+	"consensus": {},
 	"consensusSeed": 9001
 }

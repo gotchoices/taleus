@@ -120,9 +120,12 @@ Plan (in order; lift code runs in-process until Sereus's sandbox exists):
     new lift code, identical payment by payment. On clean links it matches the message medium's lifts
     and commits; with dropped links every lift it starts commits; its search costs ~10x the records
     (no round budget). Search from both ends is not driven yet.
-  - [ ] Delete the legacy code (branch `delete-legacy-lift`): first cut the message-medium real entity
-    (`real-entity.ts` `instantiate`, `real-strand.ts`) and its tests and experiments, and move the
-    tallysim-server World off the real message entity (developer: confirm losing those).
+  - [x] Delete the legacy code (2026-12-30): `taleus-core` `src/lift/` and `src/transport/` are gone;
+    tallysim's real entity runs on the record medium only, and the World / MCP server default to the
+    fast entity. Lost until the record medium models them: bad-actor, deadbeat and voter-nomination
+    scenarios and World faults (refused by the capability gate), and the experiments that ran them on
+    the real entity (`late-commit-rate`'s dark-party / tail specs, `trading-year`, `farm-demo`, which
+    now refuse; the message-medium entity cross-check and real-entity-scale, deleted).
   - [ ] Record medium, later: drive the reverse search; profile the real entity (~490 s a 30-entity
     run); a shallow-first searcher policy; fault models as tally behaviour; World/MCP and viewer.
 - [ ] **4. A lift through the tallies:**

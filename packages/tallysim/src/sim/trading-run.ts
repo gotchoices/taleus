@@ -86,8 +86,6 @@
  * The sequential-lift invariant gives every lift a clean "done" point: once it is classified and (on commit)
  * booked, nothing in the run reads its history again — session codes and per-(lift, tally) liftIds are unique
  * per lift, and the period metrics read only each tally's settled balance. The driver releases at that point:
- * - after every booked lift (one-off, repeat, clearing): `store.releaseLift` drops the lift's settled strand
- *   pledges and idempotency entries (real store only; the fast store keeps no per-lift state);
  * - after every ONE-OFF attempt (the only path that runs discovery), whatever its outcome (committed, failed,
  *   pending, settled-outside): `sim.net.dropSession` evicts the session's discovery contexts from every
  *   node's store — the dominant heap holder in a year-long run (see experiments/RESULTS.md 2026-12-06) —
@@ -277,7 +275,7 @@ async function* generatePeriods(scenario: SimScenario, trading: TradingSpec, run
 			}
 		}
 		// Period end, after every lift booked: the call-due sweep (direct settles — never racing the booker).
-		const calledDue = await sweepCallDue(ctx, network, callDue, callDueCounters)
+		const calledDue = sweepCallDue(ctx, network, callDue, callDueCounters)
 		const balances = allBalances(ctx.store, network)
 		for (let tally = 0; tally < balances.length; tally++) {
 			if (isPinnedAtCapacity(balances[tally])) {
@@ -441,8 +439,7 @@ async function clearOnce(
 	}
 	const before = strandedOnTallies(ctx.store, result.tallyPath)
 	await bookCommittedLift(ctx.sim, network, ctx.store, result)
-	ctx.store.releaseLift?.(result.sessionCode, result.tallyPath) // booking complete — this lift's history is dead
-	await applyRelayMargin(ctx, network, result, relayMargin)
+	applyRelayMargin(ctx, network, result, relayMargin)
 	const after = strandedOnTallies(ctx.store, result.tallyPath)
 	return { outcome: 'committed', recovered: Math.max(0, before - after) }
 }
@@ -465,7 +462,7 @@ function strandedOnTallies(store: TallyStore, tallyPath: readonly number[]): num
  * settles nothing — byte-identical to no margin, which is also why ordinary payments (which never enter here)
  * are untouched.
  */
-async function applyRelayMargin(ctx: PersistentLiftContext, network: Network, result: LiftResult, relayMargin: number): Promise<void> {
+function applyRelayMargin(ctx: PersistentLiftContext, network: Network, result: LiftResult, relayMargin: number): void {
 	const fee = Math.round(relayMargin * result.amount)
 	if (fee <= 0) {
 		return
@@ -477,7 +474,7 @@ async function applyRelayMargin(ctx: PersistentLiftContext, network: Network, re
 		)
 	}
 	for (let i = 1; i < hops; i++) {
-		await settleDirect(ctx, network, result.tallyPath[i], result.route[i + 1], i * fee)
+		settleDirect(ctx, network, result.tallyPath[i], result.route[i + 1], i * fee)
 	}
 }
 
@@ -485,8 +482,8 @@ async function applyRelayMargin(ctx: PersistentLiftContext, network: Network, re
  * Book one direct (outside-lift) settle into the shared store AND project the changed capacity into the live
  * discovery link terms — exactly as {@link bookCommittedLift} projects a booked hop, so the next query sees it.
  */
-async function settleDirect(ctx: PersistentLiftContext, network: Network, tally: number, from: number, amount: number): Promise<void> {
-	await ctx.store.settle(network, tally, from, amount)
+function settleDirect(ctx: PersistentLiftContext, network: Network, tally: number, from: number, amount: number): void {
+	ctx.store.settle(network, tally, from, amount)
 	ctx.sim.net.updateLinkTerms(linkIdForTally(tally), entityName(network.tallies[tally].stock), ctx.store.project(network, tally))
 }
 
@@ -498,16 +495,16 @@ async function settleDirect(ctx: PersistentLiftContext, network: Network, tally:
  * creditor — the balance moves toward zero and cannot overshoot, the debt itself being the called portion),
  * record its value, and reset the counter. Returns the called values in sweep order.
  */
-async function sweepCallDue(
+function sweepCallDue(
 	ctx: PersistentLiftContext,
 	network: Network,
 	spec: TradingCallDueSpec,
 	counters: { stock: number[]; foil: number[] },
-): Promise<number[]> {
+): number[] {
 	const called: number[] = []
 	for (let tally = 0; tally < network.tallies.length; tally++) {
 		const { stock, foil } = network.tallies[tally]
-		const side = async (counter: number[], creditor: number, debtOf: (rec: BalanceState) => number, limitOf: (rec: BalanceState) => number): Promise<void> => {
+		const side = (counter: number[], creditor: number, debtOf: (rec: BalanceState) => number, limitOf: (rec: BalanceState) => number): void => {
 			const rec = ctx.store.record(tally)
 			const debt = debtOf(rec)
 			const limit = limitOf(rec)
@@ -517,13 +514,13 @@ async function sweepCallDue(
 			}
 			counter[tally]++
 			if (counter[tally] >= spec.periods) {
-				await settleDirect(ctx, network, tally, creditor, debt)
+				settleDirect(ctx, network, tally, creditor, debt)
 				called.push(debt)
 				counter[tally] = 0
 			}
 		}
-		await side(counters.stock, stock, (rec) => rec.balance, (rec) => rec.stockCreditLimit)
-		await side(counters.foil, foil, (rec) => -rec.balance, (rec) => rec.foilCreditLimit)
+		side(counters.stock, stock, (rec) => rec.balance, (rec) => rec.stockCreditLimit)
+		side(counters.foil, foil, (rec) => -rec.balance, (rec) => rec.foilCreditLimit)
 	}
 	return called
 }
@@ -677,8 +674,7 @@ async function classify(
 	}
 	if (result.outcome === 'commit') {
 		await bookCommittedLift(ctx.sim, network, ctx.store, result)
-		ctx.store.releaseLift?.(result.sessionCode, result.tallyPath) // booking complete — this lift's history is dead
-		return { kind, outcome: 'committed' }
+			return { kind, outcome: 'committed' }
 	}
 	return { kind, outcome: result.outcome === 'void' ? 'failed' : 'pending' }
 }

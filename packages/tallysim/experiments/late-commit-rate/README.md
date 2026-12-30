@@ -74,11 +74,15 @@ speeds (§13.71), and the last two combine the common heavy spread with a post-c
 | `tail-nonrelayer` | **real** | `consensus.nonRelayerFraction = 0.2`, `uniform(50,500)` | **spread + interior non-relayer** — does the tail's late stack with the fault's dark, or overlap? |
 | `tail-contact` | **real** | as above, `contactPoints: true` | **spread + non-relayer + recovery** — the pull-detour late *floor* that no step multiple washes out |
 
-**Why two entities.** `nonRelayerFraction` is a `bad-actors` knob. The **fast** entity does not declare the
-`bad-actors` capability, so the capability gate *refuses* a dark-party spec on it up front — the two dark-party
-specs therefore set `entity: "real"`. The latency / drop / sleeping dials are `network-conditions`, which the fast
-entity does declare, so those three run on the cheaper fast entity. (See
-[`../../docs/design.md`](../../docs/design.md) § The entity interface (Capability gate).)
+**The four real-entity specs are out of band.** `nonRelayerFraction` and `contactPoints` are `bad-actors` knobs,
+which no message-medium entity declares, and the late-commit sweep runs the message medium; the real entity runs
+on the record medium only. So `dark-party`, `dark-party-contact`, `tail-nonrelayer` and `tail-contact` (which set
+`entity: "real"`) are refused by the capability gate, naming `medium`. They are listed as `outOfBand` in
+`manifest.json`, `regenerate.sh` skips them, and their `out/` files are the last run made before the real entity
+moved to the record medium; the combined `late-commit-rate.jsonl` holds the six fast specs. They run again once the
+record medium models non-relayers and contact points. The latency / drop / sleeping dials are
+`network-conditions`, which the fast entity declares. (See [`../../docs/design.md`](../../docs/design.md) § The
+entity interface (Capability gate) and § Record medium.)
 
 **Unlimited capacity is deliberate** — it keeps the swept failure mode clean of any capacity gating, so a
 non-commit is always a delivery/fault effect, never a depleted tally. The `_note` field in each spec is a human

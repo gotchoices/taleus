@@ -12,11 +12,17 @@ over many networks, this drives one **population's** economic life — earn, bud
 discovery + consensus execution substrate, one period (a "day") at a time, on the `taleus-core`-backed **real
 entity** (`cli/trade.js` → `sim/trading-run.ts`). The output is a **time series**, one record per period.
 
+**Out of band until the record medium models bad actors.** Both configs run on the real entity with injected bad
+actors over the message medium. The real entity now runs on the record medium only, and no message-medium entity
+declares `bad-actors`, so the trading run refuses both specs (naming the capability and the knob). `manifest.json`
+lists them as `outOfBand`, `regenerate.sh` regenerates nothing, and `out/pilot.*` and the dated showcase runs are
+the last results recorded before the change. What follows describes the experiment as it ran.
+
 ## The two configs (and the budget decision)
 
 A whole real-entity trading **year** at the developer's full defaults (500 entities, ~365 periods) runs on the
 order of **hours** of wall-clock — the real accounting engine's per-committed-payment cost (sign-and-settle
-lift + per-tally finalize, ~tens of ms each; see [`../real-entity-scale/`](../real-entity-scale/)) times the
+lift + per-tally finalize, ~tens of ms each) times the
 hundreds of thousands of payments a year of 500 entities dispatches. That is firmly past the 10-minute
 agent-run idle ceiling, so — exactly as the 50,000-entity scale point is run out-of-band — this experiment
 ships **two configs of the same economy**:
@@ -29,7 +35,7 @@ ships **two configs of the same economy**:
 The trading driver releases each lift's history the moment it is booked (discovery contexts, settled strand
 pledges — `sim/trading-run.ts` § Memory release), so memory grows only ≈ 0.012 MB heapUsed per entity-period
 (the residual: consensus records and V8 overhead). Measured curve and holders: `../RESULTS.md` (2026-12-06,
-release entry) and `../real-entity-scale/README.md` § Memory curve.
+release entry).
 
 Both drive the **same closed economy** (below), so the pilot is the showcase in miniature: the CI guard pins
 the trend numbers at a small scale, and the showcase makes the year-long statement at full scale. The pilot's
