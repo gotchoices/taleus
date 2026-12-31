@@ -1,6 +1,6 @@
 /**
  * Cross-denomination conversion at one lift/payment boundary (see
- * docs/architecture.md § Cross-denomination conversion). Discovery walks
+ * Taleus `docs/architecture.md` § Cross-denomination conversion). Discovery walks
  * backward from the payee, converting the required amount denomination by
  * denomination; this is that one-boundary step. `D_out` is the downstream
  * tally (nearer the payee), `D_in` the upstream tally (nearer the payer):
@@ -16,14 +16,12 @@
  * native 64-bit multiply. `reqOut * rateNum * divisorIn` overflows 64 bits
  * on large amount x large rate x large divisor. Reduce rateNum/rateDen to
  * lowest terms, then compute the intermediate product with BigInt
- * (cross-platform) and take the ceiling via integer division. Mirrored from
- * the rate definition's NOTE: in schema/portfolio.qsql -- keep both in sync.
+ * (cross-platform) and take the ceiling via integer division.
  *
- * A missing or expired quote is not this function's job: the caller (lift
- * agent) prunes the route before ever reaching here, so this always
- * receives an already-resolved, valid quote. Trading-variable fees compose
- * separately per the LiftLading rule, alongside this conversion, not inside
- * it.
+ * A missing or expired rate is not this function's job: the caller prunes
+ * the route before reaching here, so this always receives a resolved, valid
+ * rate. Fees compose separately (`fees.ts`), alongside this conversion, not
+ * inside it.
  */
 /** A party's rate for one conversion: take value in `fromDenom` (`D_in`, nearer the payer), release it in `toDenom` (`D_out`, nearer the payee). */
 export interface RateQuote {
@@ -37,13 +35,13 @@ export interface RateQuote {
 export interface ConversionBoundary {
 	/** Required smallest-units of D_out, already computed downstream (nearer the payee). */
 	reqOut: bigint
-	/** Intermediary's ExchangeRateQuote.RateNum for From = D_in, To = D_out (in-display per out-display). */
+	/** The converting party's rate, From = D_in, To = D_out (in-display per out-display): numerator. */
 	rateNum: bigint
-	/** Intermediary's ExchangeRateQuote.RateDen for the same row. */
+	/** The same rate's denominator. */
 	rateDen: bigint
-	/** D_in's TallyContract.DenominationDivisor (upstream, nearer the payer). */
+	/** D_in's divisor (upstream, nearer the payer). */
 	divisorIn: number
-	/** D_out's TallyContract.DenominationDivisor (downstream, nearer the payee). */
+	/** D_out's divisor (downstream, nearer the payee). */
 	divisorOut: number
 }
 

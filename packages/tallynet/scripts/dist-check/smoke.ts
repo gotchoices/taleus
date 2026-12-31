@@ -14,10 +14,10 @@ import { fileURLToPath } from 'node:url'
 import { build, type BuildFailure, type Message, type Plugin } from 'esbuild'
 import * as root from 'tallynet'
 import * as testing from 'tallynet/testing'
-import { rootValues, rulesetValues, testingValues } from './consumer.js'
+import { rootValues, rulesetValues, termsValues, testingValues } from './consumer.js'
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const entryPoints = ['dist/index.js', 'dist/ruleset/index.js', 'dist/testing/index.js']
+const entryPoints = ['dist/index.js', 'dist/ruleset/index.js', 'dist/terms/index.js', 'dist/testing/index.js']
 const builtins = new Set(builtinModules)
 
 /** One import of a Node built-in found in the bundled graph. */
@@ -148,6 +148,7 @@ async function main(): Promise<void> {
 	const failures = [
 		...(await collect(() => checkDefined('tallynet', rootValues))),
 		...(await collect(() => checkDefined('tallynet/ruleset', rulesetValues))),
+		...(await collect(() => checkDefined('tallynet/terms', termsValues))),
 		...(await collect(() => checkDefined('tallynet/testing', testingValues))),
 		...(await collect(checkNotOnRoot)),
 		...(await collect(checkBrowserBundle)),

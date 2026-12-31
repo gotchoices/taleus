@@ -18,6 +18,10 @@
 			"types": "./dist/ruleset/index.d.ts",
 			"default": "./dist/ruleset/index.js"
 		},
+		"./terms": {
+			"types": "./dist/terms/index.d.ts",
+			"default": "./dist/terms/index.js"
+		},
 		"./testing": {
 			"types": "./dist/testing/index.d.ts",
 			"default": "./dist/testing/index.js"

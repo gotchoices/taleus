@@ -13,19 +13,11 @@
  * each with its agent's validity claim and the facts on that tally that prove it. Both partners of a
  * tally release it, so an outcome already recorded is left as it is: recording twice records once.
  */
-import type { TrxParticipantResource } from 'tallynet'
+import { carried, intakeAt, payeeIntake, type LiftTerms, type Quote, type TrxParticipantResource } from 'tallynet'
 import { conditionalChit, liftChit, liftRelease, type AgentSigner } from '../tally/lifts.js'
 import { isAgentOn, mustBeAgentOn } from './agents.js'
-import { carried, intakeOf, payeeIntake, standingOn, type Quote } from './amounts.js'
+import { standingOn } from './amounts.js'
 import { factKeysOn, liftRefOf, liftRowsFor, tallyFor, type LiftTally } from './tally.js'
-
-/** What a lift's route says of one tally (its `L` terms): how much moves on it, in its own unit. */
-export interface LiftLinkTerms {
-	units: number
-	/** The tally's unit of account, and how many of `units` make one of it. */
-	denom: string
-	divisor: number
-}
 
 export interface HoldOptions {
 	/** The party's tallies. */
@@ -55,7 +47,7 @@ export function tallyHold(options: HoldOptions): Hold {
 			if (!inTally || ctx.inLinks.length > 1 || ctx.outLinks.length > 1) return false
 			const incoming = termsOf(inLink.intents)
 			// What the party can take in for this lift: its upstream partner's chit has reserved it already.
-			const intake = intakeOf(await standingOn(inTally, inTally.side, ctx.record.transactionCode))
+			const intake = intakeAt(await standingOn(inTally, inTally.side, ctx.record.transactionCode))
 			const [outLink] = ctx.outLinks
 			if (!outLink) return !originator && payeeIntake(incoming.units, intake) !== undefined && (await paidHere(options, inTally, ctx.member.address.key))
 			const outTally = tallyFor(options.tallies, ctx.record, outLink.nonce)
@@ -157,8 +149,8 @@ function unitsOf(intents: Record<string, unknown>): number {
 }
 
 /** A route's `L` terms on a tally: how much, in what unit; a route without them is malformed. */
-function termsOf(intents: Record<string, unknown>): LiftLinkTerms {
-	const terms = intents.L as Partial<LiftLinkTerms> | undefined
+function termsOf(intents: Record<string, unknown>): LiftTerms {
+	const terms = intents.L as Partial<LiftTerms> | undefined
 	const { units, denom, divisor } = terms ?? {}
 	if (typeof units !== 'number' || !Number.isInteger(units) || units <= 0 || typeof denom !== 'string' || typeof divisor !== 'number') {
 		throw new Error(`a lift's route names no amount for this tally: ${JSON.stringify(intents)}`)

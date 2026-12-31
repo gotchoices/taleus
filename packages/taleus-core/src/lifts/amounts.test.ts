@@ -1,5 +1,6 @@
 import { trading } from '../tally/test-harness.js'
-import { intakeOf, standingOn } from './amounts.js'
+import { intakeAt } from 'tallynet'
+import { standingOn } from './amounts.js'
 import type { LiftTally } from './tally.js'
 
 /*
@@ -31,7 +32,7 @@ describe('a side’s intake on a tally', () => {
 		] as const) {
 			if (units > 0) await t.tally.propose([t.chit({ seq, units, issuer })])
 			for (const side of ['S', 'F'] as const) {
-				const intake = intakeOf(await standingOn(tally(side), side))
+				const intake = intakeAt(await standingOn(tally(side), side))
 				const view = await lading(side)
 				expect({ free: intake.free, rewarded: intake.rewarded, reward: intake.rewardPpm }).toEqual({
 					free: view!.FreeUnits,

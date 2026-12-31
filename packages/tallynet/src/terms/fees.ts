@@ -25,6 +25,28 @@ export interface Intake {
 	readonly rewardPpm: number
 }
 
+/** One side's trading variables on a tally and its balance there, reserved lifts included (positive: its partner owes it). */
+export interface Standing {
+	readonly target: number
+	readonly bound: number
+	/** Its reward, ppm. */
+	readonly reward: number
+	readonly balance: number
+}
+
+/**
+ * What a side takes in through lifts at a standing (MyCHIPs lading): free up to its target, a debt being
+ * repaid and then credit up to the amount it chose to hold; then up to its bound at its reward.
+ */
+export function intakeAt(standing: Standing): Intake {
+	const { target, bound, balance } = standing
+	return {
+		free: Math.max(0, Math.min(target, bound) - balance),
+		rewarded: Math.max(0, bound - Math.max(balance, target)),
+		rewardPpm: standing.reward,
+	}
+}
+
 /** What must reach a party for it to pass `units` along at `ratePpm`; none at a rate that passes nothing on. */
 export function grossUp(units: bigint, ratePpm: number): bigint | undefined {
 	const kept = PPM - BigInt(ratePpm)

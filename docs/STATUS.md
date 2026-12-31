@@ -79,6 +79,14 @@ Open:
 - [ ] Until the runner is wired: run the lift handlers in-process (an app's own runner; a package on a
   cadron), though that breaks "cadrons know Taleus only through the sandbox" for a while? (developer)
 
+**What goes in TallyNet, what in taleus-core** (decided 2026-12-30; TallyNet `design.md` § Scope): TallyNet
+holds what two hosts must do alike, and what a simulator needs without a host (rules, steps, `runStep`,
+settlement, standard terms in `tallynet/terms`); taleus-core holds the medium and its data (schema, agents,
+reading units, room, rates and prices, invoices, the binding). Done: `runStep`, `joiningNonce`,
+`startReverseFor`, the spread port and `tallynet/terms` moved or built in TallyNet; taleus-core on them.
+- [ ] tallysim's fast entity onto `tallynet/terms` (its capacity terms, conversion and fees), so fast and
+  real price routes alike.
+
 **Taleus design questions open** (developer):
 - [x] **Fees** (2026-12-30), as MyCHIPs `learn-lift.md` § Lift Costing and its figure state them, and as
   `LiftLading` already reads them: the receiver's reward only past its target (an IOU repaid at par),

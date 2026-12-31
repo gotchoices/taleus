@@ -12,13 +12,14 @@ Three layers. Each depends only on the one above it.
 
 | Layer | Package | Knows about |
 |---|---|---|
-| **Algorithms** | `packages/tallynet` (this package) | Members, links, nonces, plans, lift cores, signed facts, rule sets. Generic over link terms and payload. **No** tallies, denominations, Quereus, libp2p or Sereus. |
-| **Taleus lift host** | `packages/taleus-core/src/lifts/`, `schema/` | What an `L` term means (denomination, divisor, capacity, fee, price), conversion math (`convertBoundary`), route selection, the tally rows a lift records, and the binding of TallyNet's ports to tallies and keys. |
+| **Algorithms** | `packages/tallynet` (this package) | Members, links, nonces, plans, lift cores, signed facts, rule sets; the search's steps from every end; one settlement step at a time (`runStep`). Generic over link terms and payload. Its optional **standard terms** (`tallynet/terms`) give an `L` term a meaning: an amount in a unit, conversion at a party's own rate, MyCHIPs fees, the out-and-back checks. **No** tallies, Quereus, libp2p or Sereus. |
+| **Taleus lift host** | `packages/taleus-core/src/lifts/`, `schema/` | The tally rows a lift records and who may sign them (agents); reading what the terms need from Taleus's data: units from tally contracts, room and rates from trading variables and balances, rates from signed prices; invoices; the binding of TallyNet's ports to tallies, keys and cadre tasks. |
 | **Live wiring** | `packages/taleus-sereus`, `packages/taleus-node` | Running the party's lift work as cadre tasks over its tally strands, the always-on service. |
 
 Rules that keep it that way:
 - `tallynet` does **not** import `taleus-core`. It declares the small ports it needs (hash, sign, verify, random, clock, store, carry a delivery); `taleus-core`'s `CryptoProvider` satisfies the crypto ones.
-- Terms and payload are type parameters (`<TTerms>`, `<TPayload>`), not `unknown`. TallyNet never inspects them; it hands them to callbacks.
+- Terms and payload are type parameters (`<TTerms>`, `<TPayload>`), not `unknown`. TallyNet's search and settlement never inspect them; they hand them to callbacks. `tallynet/terms` is one set of terms and hooks a host may plug in, and nothing else in TallyNet depends on it.
+- **What goes where (decided).** TallyNet holds whatever two independent hosts must do alike to work together, and what a simulator needs without a host: the protocol's rules and steps, the settlement algorithms, and the standard terms. A host holds its medium and its data: where records live and who may sign them, where a party's rates, room and prices come from, its keys, and how its work is scheduled. A test: would a second host, or tallysim's fast entity, need the same code? Then it is TallyNet's.
 - **The algorithm decides, the host records.** How many voters, who decides, what ends a quiet lift are the algorithm's. The host records the facts, and the recorder of a lift chit or release records with it a validity claim and the facts that prove it; the partner's engine runs the same algorithm and audits the claim. The tally schema checks shape and authority only.
 - Platform-neutral: no Node `crypto`, `Buffer` or timers left running. Use `@noble/hashes` and `globalThis.crypto.getRandomValues`, as `taleus-core` does. It must run in Node, React Native, the browser, and a QuickJS sandbox.
 

@@ -11,12 +11,11 @@
  * invoice in the payee's portfolio, so whichever of its machines a payer reaches can answer.
  */
 import { decode } from '@ipld/dag-cbor'
-import { canonicalEncode, type RouteHint } from 'tallynet'
+import { canonicalEncode, type LiftTerms, type RouteHint } from 'tallynet'
 import { fromText, toText } from '../crypto/digest.js'
 import { verify } from '../crypto/index.js'
 import { answerableTarget, type AgentSigner } from '../tally/lifts.js'
 import type { RowWrite } from '../store/strand.js'
-import type { LiftLinkTerms } from './hold.js'
 import type { LiftTally } from './tally.js'
 
 /** The scheme an encoded invoice code begins with. */
@@ -26,7 +25,7 @@ export const INVOICE_SCHEME = 'taleus:invoice:'
 export const INVOICE_RECORD = 'invoice'
 
 /** How much is owed, in what unit. */
-export type InvoiceAmount = LiftLinkTerms
+export type InvoiceAmount = LiftTerms
 
 /** What an invoice code carries: as much as its payee chose. */
 export interface InvoiceCode {

@@ -27,16 +27,25 @@ import {
 	type RouteQuery,
 	type SearchPorts,
 	type UniQuery,
+	amountsOnReturn,
+	amountsSet,
+	intakeAt,
+	offerIn,
+	offerOut,
+	offerToPayee,
+	sameUnit,
+	type Charges,
+	type LiftTerms,
+	type Quote,
+	type Unit,
 } from 'tallynet'
 import { routeAnswer, routeQuery, type AgentSigner } from '../tally/lifts.js'
 import { isAgentOn, mustBeAgentOn } from './agents.js'
-import { carried, intakeOf, other, payeeIntake, roomOn, sameUnit, standingOn, unitOn, type Quote, type Unit } from './amounts.js'
-import type { Intake } from './fees.js'
+import { other, roomOn, standingOn, unitOn } from './amounts.js'
 import { decodeValue, encodeValue } from './encoding.js'
-import type { LiftLinkTerms } from './hold.js'
 import type { LiftTally } from './tally.js'
 
-type Terms = LiftLinkTerms
+type Terms = LiftTerms
 type Route = Plan<Terms, null>
 type Query = RouteQuery<Terms, null>
 
@@ -182,10 +191,7 @@ export async function routesFound(party: SearchParty, query: UniQuery<Terms>): P
 		if (step.taken) routes.push(...step.joins.flatMap(join => join.plans))
 	}
 	// A route is complete once every party on it has set the amount on its incoming tally.
-	return rankPlans(
-		routes.filter(route => route.path.every(link => (link.intents.L?.units ?? 0) > 0)),
-		query,
-	)
+	return rankPlans(routes.filter(route => amountsSet(route)), query)
 }
 
 /** The party's tallies on which this machine is one of its agents. */
@@ -218,16 +224,18 @@ async function portsFor(party: SearchParty, sessionCode: string): Promise<Search
 	const units = new Map(await Promise.all(party.tallies.map(async tally => [tally.id, await unitOn(tally)] as const)))
 	const standings = await Promise.all(party.tallies.map(async tally => [makeNonce(sessionCode, tally.id), await standingOn(tally, tally.side)] as const))
 	const charges: Charges = {
-		intake: new Map(standings.map(([nonce, standing]) => [nonce, intakeOf(standing)])),
+		intake: new Map(standings.map(([nonce, standing]) => [nonce, intakeAt(standing)])),
 		clutch: new Map(standings.map(([nonce, standing]) => [nonce, standing.clutch])),
 	}
 	const base = party.hooks ?? defaultHooks<Terms, null>()
+	// The amounts on the way back are TallyNet's standard terms, from this party's own rates and room.
+	const amounts = amountsOnReturn<null>(charges, party.quote)
 	return {
 		hooks: {
 			...base,
 			annotateReturn: ctx => {
 				const plan = base.annotateReturn ? base.annotateReturn(ctx) : ctx.plan
-				return plan && ctx.inboundNonce ? amountIn(party, plan, ctx.inboundNonce, charges) : plan
+				return plan ? amounts({ plan, ...(ctx.inboundNonce === undefined ? {} : { inboundNonce: ctx.inboundNonce }) }) : plan
 			},
 		},
 		hasher: nobleHasher,
@@ -237,32 +245,6 @@ async function portsFor(party: SearchParty, sessionCode: string): Promise<Search
 		...(party.ownKeys ? { ownKeys: party.ownKeys } : {}),
 		...(party.spread ? { spread: party.spread } : {}),
 	}
-}
-
-/** What a party takes in and charges on each of its tallies, by nonce. */
-interface Charges {
-	readonly intake: ReadonlyMap<string, Intake>
-	readonly clutch: ReadonlyMap<string, number>
-}
-
-const NO_INTAKE: Intake = { free: 0, rewarded: 0, rewardPpm: 0 }
-
-/**
- * On the way back, the party sets what it takes in on its incoming tally (`fees.ts`): what it gives
- * on the next one, with its clutch there, converted at its own price where the two tallies' units
- * differ, with its reward on the incoming tally on what goes past its target. Where the route ends at
- * the party (it is the payee) it takes in the amount as it stands. A route it cannot convert, or that
- * would take in more than its bound allows, is dropped.
- */
-function amountIn(party: SearchParty, plan: Route, inboundNonce: string, charges: Charges): Route | undefined {
-	const at = plan.path.findIndex(link => link.nonce === inboundNonce)
-	const incoming = plan.path[at]?.intents.L
-	if (!incoming) return undefined
-	const next = plan.path[at + 1]
-	const intake = charges.intake.get(inboundNonce) ?? NO_INTAKE
-	const units = next?.intents.L ? carried(party.quote, incoming, next.intents.L, charges.clutch.get(next.nonce) ?? 0, intake) : payeeIntake(incoming.units, intake)
-	if (units === undefined || units <= 0n) return undefined
-	return { ...plan, path: plan.path.map((link, index) => (index === at ? { ...link, intents: { ...link.intents, L: { ...incoming, units: Number(units) } } } : link)) }
 }
 
 /**
@@ -317,8 +299,9 @@ async function reverseAddress(party: SearchParty, units: ReadonlyMap<string, Uni
 		// The payee starts only from the tallies it chose to be paid on, where it chose any.
 		if (!outgoing && payee && payee.tallies.size > 0 && !payee.tallies.has(tally.id)) continue
 		const unit = units.get(tally.id)!
-		const terms = outgoing ? reverseOffer(party, unit, outgoing) : sameUnit(unit, landing) ? { units: landing.units, ...unit } : undefined
-		if (terms && (await roomOn(tally, tally.side)) >= Math.max(terms.units, 1)) candidates.push({ id: tally.id, intents: { L: terms } })
+		const room = await roomOn(tally, tally.side)
+		const terms = outgoing ? offerIn(unit, outgoing, room, party.quote) : offerToPayee(unit, landing, room)
+		if (terms) candidates.push({ id: tally.id, intents: { L: terms } })
 	}
 	return {
 		self: {
@@ -332,12 +315,6 @@ async function reverseAddress(party: SearchParty, units: ReadonlyMap<string, Uni
 	}
 }
 
-/** A tally in `unit` the party could take value in on to give it in `outgoing`'s unit: its amount set as the party adds itself. */
-function reverseOffer(party: SearchParty, unit: Unit, outgoing: Unit): Terms | undefined {
-	if (unit.denom !== outgoing.denom && !party.quote?.(unit.denom, outgoing.denom)) return undefined
-	return { units: 0, ...unit }
-}
-
 /**
  * The terms the party offers on `tally` on the way out. Only the landing amount is known then, in
  * the landing unit: a tally in that unit is offered that amount, if the partner has room for it; a
@@ -347,10 +324,8 @@ function reverseOffer(party: SearchParty, unit: Unit, outgoing: Unit): Terms | u
 async function offerOn(party: SearchParty, tally: LiftTally, unit: Unit, query: UniQuery<Terms>, inbound: Unit | undefined): Promise<Record<string, Terms> | undefined> {
 	const landing = query.intents.L
 	if (!landing) return undefined
-	if (inbound && inbound.denom !== unit.denom && !party.quote?.(inbound.denom, unit.denom)) return undefined
-	const exact = sameUnit(unit, landing)
-	if ((await roomOn(tally, other(tally.side))) < (exact ? landing.units : 1)) return undefined
-	return { L: { units: exact ? landing.units : 0, denom: unit.denom, divisor: unit.divisor } }
+	const terms = offerOut(unit, landing, inbound, await roomOn(tally, other(tally.side)), party.quote)
+	return terms ? { L: terms } : undefined
 }
 
 /** The key `side` is paid under on `tally` for `target`, as its latest answerable target there says, still standing today. */

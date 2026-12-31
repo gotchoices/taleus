@@ -13,6 +13,7 @@ import {
 	repairableReleaseRuleSet,
 	runStep,
 	type Driver,
+	type Quote,
 	type StepPorts,
 	type LiftRef,
 } from 'tallynet'
@@ -28,7 +29,6 @@ import { answerableTarget, keyAgent } from '../tally/lifts.js'
 import { answerReadyToPay, decodeInvoice, encodeInvoice, invoiceRecordValue, invoiceRows, mintInvoiceId, type IssuedInvoice } from './invoice.js'
 import { TODAY, trading, type TradingTally } from '../tally/test-harness.js'
 import { publishTradingVariables } from '../tally/trading.js'
-import type { Quote } from './amounts.js'
 import { NotAnAgent } from './agents.js'
 import { tallyHold } from './hold.js'
 import { routesFound, startReverseSearch, startReverseSearchFor, startSearch, takeAnswers, takeQuery, takeReverseQuery, type Recorded, type SearchParty } from './search.js'

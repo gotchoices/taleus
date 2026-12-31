@@ -368,9 +368,9 @@ A person key takes part in a lift only where an algorithm asks a person to decid
 
 ### What TallyNet provides, and what Taleus does
 
-TallyNet ([`packages/tallynet`](../packages/tallynet), depending on nothing else in this repo) provides a family of lift algorithms: rule sets and their evaluator, the drivers that sign what a rule set asks, the status a screen shows (`liftStatus`, `attentionState`, `attentionEvents`), the digests and signature preimages, and the route-search algorithm. It knows nothing of tallies, units, Quereus or Sereus, and where its code assumes messages between machines, Taleus adapts it to strand writes.
+TallyNet ([`packages/tallynet`](../packages/tallynet), depending on nothing else in this repo) provides what any host of the protocol must do alike: a family of lift algorithms (rule sets and their evaluator, the drivers that sign what a rule set asks, the status a screen shows: `liftStatus`, `attentionState`, `attentionEvents`), the digests and signature preimages, the route search's steps from every end, one settlement step at a time (`runStep`), and the standard lift terms (`tallynet/terms`: amounts in a unit, conversion at a party's own rate, MyCHIPs fees, the out-and-back checks). It knows nothing of tallies, Quereus or Sereus.
 
-Taleus provides the protocol and the host: the tally schema that records a lift's facts; the binding of an algorithm's ports to strands, keys and cadre tasks; units, prices and conversion; the trading variables; and the model and screens. The consumer guide for TallyNet's ports is [`packages/tallynet/docs/integration.md`](../packages/tallynet/docs/integration.md).
+Taleus provides the host: the tally schema that records a lift's facts and decides who may sign them (agents); reading what the terms need from its own data (units from contracts, room and fees from trading variables and balances, rates from signed prices); the binding of the ports to strands, keys and cadre tasks; invoices; and the model and screens. The consumer guide for TallyNet's ports is [`packages/tallynet/docs/integration.md`](../packages/tallynet/docs/integration.md).
 
 ### Mobile and offline participation
 

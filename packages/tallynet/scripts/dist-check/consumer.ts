@@ -99,6 +99,7 @@ import {
 	validateValues as rulesetValidateValues,
 	type LiftContext as RulesetLiftContext,
 } from 'tallynet/ruleset'
+import { amountsOnReturn, convertBoundary, intakeAt, offerOut } from 'tallynet/terms'
 import {
 	arcReversedFixture,
 	chitDigestFixtures,
@@ -161,6 +162,13 @@ export const rulesetValues: Record<string, unknown> = {
 	cidOf: rulesetCidOf,
 	liftStatus: rulesetLiftStatus,
 	validateValues: rulesetValidateValues,
+}
+
+export const termsValues: Record<string, unknown> = {
+	amountsOnReturn,
+	convertBoundary,
+	intakeAt,
+	offerOut,
 }
 
 export const testingValues: Record<string, unknown> = {

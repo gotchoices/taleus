@@ -59,12 +59,18 @@ and the model; the app surfaces described in § 6 reach the screen through those
 
 ### What to import
 
-TallyNet ships three entries (the `exports` map in its `package.json`):
+TallyNet ships four entries (the `exports` map in its `package.json`):
 
 - **`tallynet`** — the production surface a host runs: the ports and their types, `SettlementNode` and
   its drivers, registry and resolver, the rule-set layer, the status API (§ 6), the digests, the crypto
   ports, `realClock`, and the discovery engine.
 - **`tallynet/ruleset`** — the rule-set layer alone (also re-exported by the root).
+- **`tallynet/terms`** — the standard lift terms (also re-exported by the root): `LiftTerms` (an amount
+  in a unit), `convertBoundary` and `RateQuote`, MyCHIPs fees (`grossUp`, `takeIn`, `intakeAt` from a
+  side's target, bound, reward and balance), the outward offers (`offerOut`, `offerIn`, `offerToPayee`),
+  the way-back hook `amountsOnReturn(charges, quote)` for `annotateReturn`, `carried`/`payeeIntake` for
+  the check before a promise, and `amountsSet`. The host supplies each party's rates and room; Taleus
+  reads them from its trading variables, balances and signed prices.
 - **`tallynet/testing`** — everything in-memory, virtual, seeded or golden: `VirtualClock`,
   `SeededRandom`, `InMemoryNetwork` and its graph helpers, the in-memory reference stores
   (`MemorySettlementStore`, `MemoryParticipantStore`, `MemoryTrxStore`), the `SettlementStore`
@@ -1067,7 +1073,7 @@ about four times Node's time). The constraints are enforced, not aspirational:
   `@ipld/dag-cbor`'s `decode` (already a TallyNet runtime dependency), as the reference host does.
 - **Checked at build.** `yarn build` ends with `check:dist` (`scripts/dist-check/`): a stand-in consumer
   imports every host-facing name by package name and type-checks it against the emitted `.d.ts` with no
-  DOM or Node lib and `skipLibCheck: false`; Node then loads the three entries; and esbuild bundles them
+  DOM or Node lib and `skipLibCheck: false`; Node then loads the four entries; and esbuild bundles them
   for the browser (no Node built-in may be reached) and for a neutral target (only the edge below).
 - **One upstream Node import: multiformats' `sha2.js`.** `@optimystic/quereus-plugin-crypto` →
   `uint8arrays` → `multiformats/dist/src/basics.js` loads `hashes/sha2.js`, which imports `node:crypto`
