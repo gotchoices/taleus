@@ -9,12 +9,13 @@
  * - **silent after promise**: once it has promised in a lift, takes no further step in it — it neither takes up what
  *   arrives nor wakes for a deadline.
  * - **deadbeat**: silent after promise until the lift's code has expired, then comes back and takes up everything on
- *   its tallies.
+ *   its tallies. Its return is the host's own scheduled event (`LiftStep.returnAt`): at that time the party takes a
+ *   step over what its tallies hold (`RecordParty.catchUp`), not a timer of the lift's.
  *
  * A party that takes no step at all (dark, asleep) is a link condition, not a behaviour: every tally it holds drops
  * (`conditions.sleepingFraction`, the World's `offline` fault).
  */
-import { expiresAt, type FactDelivery, type SettlementNode, type SettlementStore, type TrxParticipantResource } from 'tallynet'
+import { expiresAt, type FactDelivery, type SettlementStore, type TrxParticipantResource } from 'tallynet'
 import type { CompiledConsensusConditions } from './conditions.js'
 import type { LiftStep, RecordParty } from './record-entity.js'
 
@@ -50,18 +51,6 @@ export async function promisedIn(store: SettlementStore, memberKey: string): Pro
 		}
 	}
 	return promised
-}
-
-/**
- * Wake every undecided lift a party holds, as a deadline it set comes due: run each one's recovery tick — advance it, push what
- * it holds, and give it up once it is long past its code's expiry. (`resume` advances but never gives a lift up, so a
- * lift that never decides would wake its parties for ever; a step's node keeps no timer to tick by itself.)
- */
-export async function wakeLifts(node: SettlementNode<unknown, unknown>, store: SettlementStore): Promise<void> {
-	for (const transactionCode of await store.listLifts()) {
-		// A decided lift has nothing left to recover; ticking it would only pull and push again.
-		if ((await node.outcome(transactionCode)) === null) await node.onRecoveryTick(transactionCode)
-	}
 }
 
 /**
@@ -141,19 +130,19 @@ class AwayAfterPromise implements RecordParty {
 		return this.party.catchUp()
 	}
 
+	/** What arrives for a lift it promised in is left on its tallies: for good, or (a deadbeat) until it comes back. */
 	async takeLift(tally: number, transactionCode: string): Promise<LiftStep> {
 		const promised = (await this.party.liftsPromised()).find((lift) => lift.transactionCode === transactionCode)
 		if (promised === undefined) return this.party.takeLift(tally, transactionCode)
 		if (!this.returns) return NOTHING
-		return this.now() < promised.expiresAt ? { recorded: [], wakeAt: promised.expiresAt } : this.party.takeLift(tally, transactionCode)
+		return this.now() < promised.expiresAt ? { recorded: [], returnAt: promised.expiresAt } : this.party.takeLift(tally, transactionCode)
 	}
 
+	/** Away, it does not wake for a deadline it set; a deadbeat's return is its own event (`returnAt`), not a wake. */
 	async resume(): Promise<LiftStep> {
 		const promised = await this.party.liftsPromised()
 		if (promised.length === 0) return this.party.resume()
 		if (!this.returns) return NOTHING
-		const away = promised.filter((lift) => this.now() < lift.expiresAt)
-		if (away.length > 0) return { recorded: [], wakeAt: Math.min(...away.map((lift) => lift.expiresAt)) }
-		return this.party.catchUp()
+		return promised.some((lift) => this.now() < lift.expiresAt) ? NOTHING : this.party.resume()
 	}
 }

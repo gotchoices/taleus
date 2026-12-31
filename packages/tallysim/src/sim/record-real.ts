@@ -27,7 +27,9 @@ import {
 	openTaleus,
 	portfolioDeclaration,
 	recordDelivery,
+	answerableTarget,
 	startReverseSearch,
+	startReverseSearchFor,
 	startSearch,
 	takeAnswers,
 	takeQuery,
@@ -51,7 +53,7 @@ import type { Network, Tally } from '../model.js'
 import { simMemberKey, simSecret, simVerifier } from './identity.js'
 import { entityName } from './naming.js'
 import { RECORD_UNIT, mergedSteps, searchQueryOf, type LiftStep, type RecordParty, type RecordPopulation, type RecordSetup, type Recorded, type SearchSpec, type SearchStep } from './record-entity.js'
-import { carriesOnward, holdBehaving, promisedIn, wakeLifts, type PromisedLift, type RecordBehaviour } from './record-behaviour.js'
+import { carriesOnward, holdBehaving, promisedIn, type PromisedLift, type RecordBehaviour } from './record-behaviour.js'
 import { acceptsRuleSetOf, seedOf, simFactSigner, simRuleSets, type SimRuleSets, type TallyVerdict } from './settlement-host.js'
 
 /** A lift's terms on one tally: TallyNet's standard terms, units in the tally's own unit. */
@@ -86,6 +88,9 @@ export async function realRecordPopulation(setup: RecordSetup): Promise<RecordPo
 	const cids: string[] = []
 	for (const [index, tally] of setup.network.tallies.entries()) {
 		cids.push(await formTally(fabric, parties[tally.stock], parties[tally.foil], tally, index))
+	}
+	if (setup.partnersAnswer) {
+		for (const party of parties) await party.recordAnswerableTargets()
 	}
 	return new RealRecordPopulation(setup.network, parties, cids)
 }
@@ -222,12 +227,19 @@ class RealRecordParty implements RecordParty {
 		return { recorded: this.simRecorded(await startReverseSearch(this.search, searchQueryOf(spec))), routes: [] }
 	}
 
-	/**
-	 * Refused: `taleus-core` searches on a payee's behalf only from a partner holding the payee's answerable target,
-	 * and exports no way to record one, so the real entity's payees hold none.
-	 */
-	startReverseFor(_spec: SearchSpec, payeeTally: number): Promise<SearchStep> {
-		return Promise.reject(new Error(`entity ${this.name}: the real entity does not search on a payee's behalf (tally ${payeeTally} holds no answerable target)`))
+	/** On the payee's behalf, from the payee's answerable target this party holds on `payeeTally` (`partnersAnswer`). */
+	async startReverseFor(spec: SearchSpec, payeeTally: number): Promise<SearchStep> {
+		const step = await startReverseSearchFor(this.search, searchQueryOf(spec), this.tallyAt(payeeTally))
+		return { recorded: this.simRecorded(step.recorded), routes: complete(step.routes) }
+	}
+
+	/** Record this party's ID — its member key, paid under that key — as an answerable target on each of its tallies. */
+	async recordAnswerableTargets(): Promise<void> {
+		for (const tally of this.tallies) {
+			await tally.write([
+				await answerableTarget({ tallyCid: tally.id, target: this.memberKey, holder: tally.side, memberKey: this.memberKey, at: NOW_ISO, agent: this.agent }),
+			])
+		}
 	}
 
 	async takeReverse(tally: number, sessionCode: string): Promise<SearchStep> {
@@ -259,7 +271,7 @@ class RealRecordParty implements RecordParty {
 	}
 
 	resume(): Promise<LiftStep> {
-		return this.liftStep((node) => wakeLifts(node, this.store))
+		return this.liftStep((node) => node.resume())
 	}
 
 	liftsPromised(): Promise<readonly PromisedLift[]> {
@@ -322,7 +334,6 @@ class RealRecordParty implements RecordParty {
 			resource: holdBehaving(tallyHold({ tallies: this.tallies, agentOn: () => this.agent, today: () => TODAY, expiryAfter: () => EXPIRY }), this.behaviour),
 			payload: null,
 			...(this.setup.trace ? { trace: this.setup.trace } : {}),
-			...(this.setup.recoveryGiveupMs !== undefined ? { recoveryGiveupMs: this.setup.recoveryGiveupMs } : {}),
 		}
 	}
 

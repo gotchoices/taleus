@@ -30,13 +30,15 @@ that took a step; `timeToFirstPlanMs` when the payer first held a complete route
 | `both` | 30 / 30 | 538 / 512 | 100 / 100 | 310 / 283 |
 | `both-spread-3` | 30 / 30 | 157 / 162 | 72 / 73 | 310 / 283 |
 | `both-spread-2` | 29 / 30 | 50 / 51 | 37 / 36 | 303 / 283 |
-| `partners-spread-2` | 29 / 30 | 49 / 50 | 37 / 36 | 203 / 183 |
+| `partners-spread-2` | 29 / 30 | 48 / 45 | 36 / 34 | 203 / 183 |
 
 A search from both ends, each party carrying it two tallies each way, finds 97–100 % of the routes the oracle
 sees while disturbing an eighth of the records and touching a third of the parties a one-ended search does, and the
 payer holds its first route in half the time (the two ends meet in the middle). The same short spread from the payer
 alone loses a fifth to a third of the routes. Searching from both ends with no limit costs more than from one end:
-two floods. Adding the payee's partners as further starts brings the first route a hop sooner for the same records.
+two floods. Adding the payee's partners as further starts brings the first route a hop sooner, for slightly fewer
+records: where every party recorded its ID with its partners, a partner the payer's query reaches answers for the payee
+at once instead of passing the query on (fast and real alike; the real entity records the answerable targets as rows).
 
 **Reproduce:** `regenerate.sh` (rebuilds tallysim, runs the six specs through `dist/cli/simulate.js`, writes
 `out/<spec>.{jsonl,csv}` and the combined `two-ended-search.jsonl`); byte-stable, and covered by

@@ -73,6 +73,20 @@ describe('record medium cross-check — fast and real agree payment by payment',
 	)
 
 	test(
+		'a ring searched from the payer, the payee and the payee\'s partners, who answer for it where it recorded its ID with them',
+		async () => {
+			const ring = network(6, [tally(0, 1, 40), tally(1, 2, 40), tally(2, 3, 40), tally(3, 4, 40), tally(4, 5, 40), tally(5, 0, 40)])
+			const queries = [
+				{ from: 0, to: 3, amount: 25, depth: 5 },
+				{ from: 0, to: 2, amount: 10, depth: 5 },
+			]
+			const checks = await agree(ring, queries, 'ring, both ends and partners', { ends: 'both+partners', spread: { forward: 2, reverse: 1 } })
+			expect(checks.every((check) => check.kind === 'settled' && check.outcome === 'commit')).toBe(true)
+		},
+		REAL_TIMEOUT_MS,
+	)
+
+	test(
 		'bad actors on a line: a refuser, a non-relayer, a silent party and a deadbeat, each on the route of its own payment',
 		async () => {
 			const line = network(9, Array.from({ length: 8 }, (_, i) => tally(i, i + 1, 100)))

@@ -2053,19 +2053,20 @@ a party holding the payer's query, or the payer's query reaches a party holding 
 answered back toward the payer like any other (`considerReverse`, and `considerQuery` with the held reverse queries).
 `search.spread` (`{ forward?, reverse? }`, TallyNet's `spread` port) is how far each party carries a search each way: it
 records a query onward only on a route of at most that many tallies, so two short ends can meet where one alone falls
-short. Both entities run it the same way, payment by payment (`record-cross-check.test.ts`), except that the real
-entity does not start on a payee's behalf: `taleus-core` searches from a partner only where the payee recorded its
-answerable target there, which the real entity's tallies hold none of. The measurements are
+short. A payee's partners search on its behalf only where it recorded its ID with them, as an answerable target on
+the tally they share; with `'both+partners'` every party records its ID (its member key) on each of its tallies, so a
+partner the payer's query reaches also answers for the payee at once (`peerMatch`), and the real entity writes those
+records as `AnswerableTarget` rows (`answerableTarget`). Both entities run it the same way, payment by payment
+(`record-cross-check.test.ts`). The measurements are
 [`experiments/two-ended-search/`](../experiments/two-ended-search/README.md): from both ends, each party carrying it
 two tallies each way, a search finds 97–100 % of the routes the oracle sees and disturbs an eighth of the records a
 one-ended one does.
 
 **Settlement** is one step per arrival on a `SettlementNode` that lives for that step alone: built over the
-party's stored lift state, it does one thing (`start`, `ingest` what the tally holds of the lift, or — at a deadline —
-run each undecided lift's recovery tick, `onRecoveryTick`, which advances it and gives it up once it is long past its
-code's expiry) and is disposed. (`resume` advances but never gives a lift up, and a step's node keeps no timer to tick
-by itself, so a lift that never decides would otherwise wake its parties for ever; a fresh node also restarts the
-recovery backoff each step, so an undecided lift wakes at the base interval until the sim's give-up.) What it would send to a member becomes the lift's core and facts recorded on the tally
+party's stored lift state, it does one thing (`start`, `ingest` what the tally holds of the lift, or `resume` at a
+deadline) and is disposed. A node per step runs no recovery loop (TallyNet's `runStep`): records replicate, so nothing
+is re-pushed or polled, and a lift that stalls stays stalled until its rule set's own deadlines — the driver timers
+that come back as `wakeAt`. What it would send to a member becomes the lift's core and facts recorded on the tally
 the two share (carried only when something new was written); what it would time comes back as the earliest wake
 time, and the party is woken then (once per party and time). Both entities run this through
 TallyNet's `runStep`. A lift's value is set aside and settled on the tally's own record,
@@ -2178,7 +2179,8 @@ draw the parties as on the message medium (`compileConsensusConditions`, one beh
 - a party **silent after promising** takes no further step in a lift once it has promised: it neither takes up what
   arrives nor wakes;
 - a **deadbeat** is silent after promising until the lift's code has expired, then comes back and takes up everything
-  its tallies hold of every lift on them.
+  its tallies hold of every lift on them. Its return is the host's own scheduled event (`LiftStep.returnAt`), not a
+  timer of the lift's: at that time the party takes a step over what its tallies hold (`RecordParty.catchUp`).
 
 A party that takes no step at all is a link condition (`conditions.sleepingFraction`; the World's `offline` fault):
 every tally it holds drops. The voter knobs (`voterNomination`, `wellKnownFraction`, `stackedVoters`,
