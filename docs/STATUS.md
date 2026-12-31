@@ -82,9 +82,20 @@ the manifest, code rows, triggers, runner wiring, signers, made-key slot and cad
   its own machine is an agent there (`taleus-core` `lifts/agents.ts`) and declines, which cadre-task
   hands on at once (the next machine's turn starts when the failure is recorded; no slot is waited).
   Agents are named by identity key, cadre-task works in peer ids.
-- [ ] The identity signer's domain separation (signing exactly what the tally schema checks, for now).
+- [ ] Made keys only (no identity signer for Taleus): an agent key per chosen cadron, kept in the node-local
+  slot, its public half published to the party so the app can name it in the trading variables.
 - [ ] Until the runner is wired: run the lift handlers in-process (an app's own runner; a package on a
   cadron), though that breaks "cadrons know Taleus only through the sandbox" for a while? (developer)
+
+**Keys and who does lift work** (decided 2026-12-31; `docs/architecture.md` § Keys, § Mobile): an agent key
+is a Taleus key a cadron makes and holds, named in the trading variables, never the cadron's identity key;
+the person chooses which cadrons (at least one; more for uptime, each added or removed by a revision on
+every tally). Per-lift keys as before. A phone holds no agent key and takes no autonomous lift step; no
+cadron, no lifts. A payment or clearing lift the person starts on the phone is a person-signed request in
+the portfolio that an agent carries out.
+- [ ] taleus-core: the person's lift request (record kind, its signature, the agent's task that carries
+  it out within its limits).
+- [ ] App (story 31): which cadrons hold agent keys and are named; add or remove on all tallies at once.
 
 **What goes in TallyNet, what in taleus-core** (decided 2026-12-30; TallyNet `design.md` § Scope): TallyNet
 holds what two hosts must do alike, and what a simulator needs without a host (rules, steps, `runStep`,
