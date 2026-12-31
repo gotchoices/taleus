@@ -52,6 +52,13 @@ Open:
   a lift step ≈ 115–140 ms against ≈ 57 ms in Node. What we still need from it is listed below.
 
 **When the next Sereus arrives, check** (each raised with Sereus, answer pending):
+(Report for the cadre-task context: `tmp/cadre-task-for-sereus-2.md`, 2026-12-30. The sandbox engine is built;
+the manifest, code rows, triggers, runner wiring, signers, made-key slot and cadre-core's strand access are not.)
+- [ ] **Signers that sign the bytes given:** the tally schema and other parties' TallyNet verify raw ed25519; a
+  domain-separated signature that alters the bytes would verify in neither.
+- [ ] **Pinning a derived task from data:** a trigger that pins to the machine named in a row (the machine
+  that made the lift's per-lift key), else every later lift step fails off that machine.
+- [ ] **More than one strand per handler call:** a step touches two tallies and the portfolio.
 - [ ] The sandbox wired into cadre-task's runner: the manifest, code rows, data triggers that derive a
   lift step's task from an arrival on a tally, and pinned tasks.
 - [ ] **Task row volume:** each arrival (a route query, an answer, a lift fact) is a task, and each task
