@@ -10,8 +10,10 @@
  * `taleus-core`'s lift code on real-schema tallies (`record-real.ts`). Terms are each entity's own, so the host
  * sees plans and queries as opaque values it hands back to the party that made them.
  */
-import type { Logger, Plan, TraceSink, UniQuery, Unit } from 'tallynet'
+import { DEFAULT_CONSENSUS_METHOD, type LiftTerms, type Logger, type Plan, type TraceSink, type UniQuery, type Unit } from 'tallynet'
 import type { BalanceState } from '../capacity.js'
+import type { EntityCapability } from './entity.js'
+import type { PromisedLift, RecordBehaviour } from './record-behaviour.js'
 import type { Network } from '../model.js'
 import type { TallyVerdict } from './settlement-host.js'
 
@@ -21,12 +23,26 @@ import type { TallyVerdict } from './settlement-host.js'
  */
 export const RECORD_UNIT: Unit = { denom: 'CHIP', divisor: 1 }
 
+/**
+ * What both entities answer on the record medium: routing, capacity, the search's reach and cost, degraded links and
+ * sleeping parties, and the bad actors and deadbeats re-expressed as behaviour on tallies (`record-behaviour.ts`).
+ */
+export const RECORD_CAPABILITIES: ReadonlySet<EntityCapability> = new Set<EntityCapability>([
+	'route-existence',
+	'capacity',
+	'discovery-reach',
+	'discovery-cost',
+	'network-conditions',
+	'bad-actors',
+	'deadbeat',
+])
+
 /** A record a step made on one of the party's tallies: it arrives at the partner there. */
 export interface Recorded {
 	/** The tally index (`network.tallies`). */
 	readonly tally: number
-	/** A route query, a route answer, or a lift's core and facts. */
-	readonly kind: 'query' | 'answer' | 'lift'
+	/** A route query, a reverse query (spreading from the payee's end), a route answer, or a lift's core and facts. */
+	readonly kind: 'query' | 'reverse' | 'answer' | 'lift'
 	/** The search's session code (query, answer) or the lift's transaction code (lift). */
 	readonly code: string
 }
@@ -50,10 +66,31 @@ export interface SearchSpec {
 	readonly ttlMs: number
 }
 
+/** The searcher's query for `spec`, in TallyNet's standard terms: every party handed the spec builds the same one. */
+export function searchQueryOf(spec: SearchSpec): UniQuery<LiftTerms> {
+	return {
+		target: { address: { key: spec.target } },
+		sessionCode: spec.sessionCode,
+		intents: { L: { ...RECORD_UNIT, units: spec.amount } },
+		maxDepth: spec.maxDepth,
+		method: DEFAULT_CONSENSUS_METHOD,
+		ruleSet: spec.ruleSet,
+		ruleSetValues: spec.ruleSetValues,
+		ttlMs: spec.ttlMs,
+	}
+}
+
 /** A settlement step's records, and when the party needs to wake for a deadline. */
 export interface LiftStep {
 	readonly recorded: readonly Recorded[]
 	readonly wakeAt?: number
+}
+
+/** Several steps' records as one, waking at the earliest any of them named. */
+export function mergedSteps(steps: readonly LiftStep[]): LiftStep {
+	const recorded = steps.flatMap((step) => step.recorded)
+	const wakes = steps.flatMap((step) => (step.wakeAt === undefined ? [] : [step.wakeAt]))
+	return wakes.length === 0 ? { recorded } : { recorded, wakeAt: Math.min(...wakes) }
 }
 
 /** One party on the record medium. */
@@ -63,8 +100,17 @@ export interface RecordParty {
 	readonly memberKey: string
 	/** Start a search: record a query on each tally worth one. */
 	startSearch(spec: SearchSpec): Promise<SearchStep & { readonly query: UniQuery<unknown> }>
+	/** The payee, handed the searcher's query, searches from its own end: a reverse query on each tally it would be paid on. */
+	startReverse(spec: SearchSpec): Promise<SearchStep>
+	/**
+	 * A tally partner of the payee, handed the searcher's query, searches on the payee's behalf from the point the
+	 * payee's own reverse query would arrive over `payeeTally`.
+	 */
+	startReverseFor(spec: SearchSpec, payeeTally: number): Promise<SearchStep>
 	/** The partner's query on `tally` has arrived. */
 	takeQuery(tally: number, sessionCode: string): Promise<SearchStep>
+	/** The partner's reverse query on `tally` has arrived: join it to the searcher's query this party holds, or spread it upstream. */
+	takeReverse(tally: number, sessionCode: string): Promise<SearchStep>
 	/** The partner's answers to this party's query on `tally` have arrived. */
 	takeAnswers(tally: number, sessionCode: string): Promise<SearchStep>
 	/** Start a lift along a route this party's search found. */
@@ -75,6 +121,10 @@ export interface RecordParty {
 	resume(): Promise<LiftStep>
 	/** The party's decided outcome of a lift: its outcome name, `null` while undecided, `undefined` if unheard of. */
 	outcome(transactionCode: string): Promise<string | null | undefined>
+	/** The lifts the party has promised in, as its settlement store shows them. */
+	liftsPromised(): Promise<readonly PromisedLift[]>
+	/** Take up everything its tallies hold of every lift on them, then wake its lifts: a party back from being away. */
+	catchUp(): Promise<LiftStep>
 }
 
 /** One run's parties and their tallies on the record medium. */
@@ -100,4 +150,14 @@ export interface RecordSetup {
 	readonly trace?: TraceSink
 	/** How long past a lift's expiry a node keeps waking before it gives up. */
 	readonly recoveryGiveupMs?: number
+	/** How far each party carries a search, each way: the most tallies a route may have for it to spread a query onward. */
+	readonly spread?: SearchSpread
+	/** How each party behaves (`record-behaviour.ts`); every party is cooperative where absent. */
+	readonly behaviourOf?: (entity: number) => RecordBehaviour
+}
+
+/** How far a party carries a search each way (TallyNet's `spread` search port); unlimited where absent. */
+export interface SearchSpread {
+	readonly forward?: number
+	readonly reverse?: number
 }

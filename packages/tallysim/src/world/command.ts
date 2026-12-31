@@ -19,6 +19,7 @@ import type { CapacityDistribution } from '../distributions.js'
 import type { SerializedNetwork } from '../model.js'
 import type { GenerationReport } from '../population/generate.js'
 import type { Population, Profile } from '../population/model.js'
+import type { Medium, SearchScenario } from '../scenario.js'
 import type { ConditionsSpec } from '../sim/conditions.js'
 import type { PlanSummary } from './plans.js'
 import type { PaymentAnswer, QueryAnswer } from './state-query.js'
@@ -41,6 +42,10 @@ export interface BuildConditions {
 	conditionsSeed?: number
 	/** Discovery time budget, mapped onto the originator options. Omitted ⇒ no budget override. */
 	budget?: { initialBudgetMs?: number; perHopBudgetMs?: number }
+	/** How the parties reach each other (`SimScenario.medium`). Omitted ⇒ the message medium. */
+	medium?: Medium
+	/** How a search runs on the record medium (`SimScenario.search`); the record medium only. */
+	search?: SearchScenario
 }
 
 /**
@@ -66,8 +71,13 @@ export type Issuer = 'agent' | 'cli' | 'viewer' | `viewer ${number}`
  * - `refuse`    — the entity signs `NP` (no-promise) from `fromTime`, so the whole lift voids.
  * - `non-relay` — the entity promises, then drops every commit-phase record it would forward, from `fromTime`.
  * - `vote-void` — the entity (as a voter) casts `NC` (no-commit) from `fromTime`.
+ * - `silent`    — the entity, once it has promised in a lift, takes no further step in it (the record medium only).
+ * - `deadbeat`  — `silent` until the lift's code has expired, then it comes back (the record medium only).
+ *
+ * On the record medium the behaviour kinds (`refuse`, `non-relay`, `silent`, `deadbeat`) are the party's behaviour on
+ * its tallies for the whole attempt (`fromTime: 0`), and `vote-void` has no form (`world/record-attempt.ts`).
  */
-export type FaultKind = 'offline' | 'cut-link' | 'slow' | 'slow-link' | 'refuse' | 'non-relay' | 'vote-void'
+export type FaultKind = 'offline' | 'cut-link' | 'slow' | 'slow-link' | 'refuse' | 'non-relay' | 'vote-void' | 'silent' | 'deadbeat'
 
 /** A fault's target: an entity (by integer id) or a single tally (by index). */
 export type FaultTarget = { entity: number } | { tally: number }

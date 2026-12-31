@@ -102,6 +102,7 @@ const OBSERVER_SETUP: Record<string, string> = {
 	'record-fast.ts': "the fast entity's record population: reads the whole Network at setup to build one shared record per tally and each party's own tally list; each party's steps then read only its own tallies",
 	'record-real.ts': "the real entity's record population: forms every tally between its parties' engines from the whole Network at setup, and imports taleus-core, which the node-runtime import allow-list forbids — so observer/setup",
 	'record-cross-check.ts': 'the fast↔real cross-check on the record medium (manager): drives whole runs of two entities over one network and diffs each payment — takes SimEntity instances, never imports the real entity',
+	'record-behaviour.ts': "bad actors on the record medium: how a party behaves with its own tallies' records (refuse, non-relay, silence, deadbeat), chosen per party at setup from the scenario's drawn sets — imports the observer/setup record-entity and conditions types, so observer/setup",
 	'record-host.ts': 'observer/driver for the record medium: starts searches and lifts, carries every record to its partner, reconstructs the route (reconstructRoute) and reads each tally\'s verdict',
 	'index.ts': 'the barrel re-exporting the whole tier',
 }
@@ -334,6 +335,7 @@ const WORLD_OBSERVER_SETUP: Record<string, string> = {
 	'capability.ts': 'the capability gate: derives the capabilities a scenario / fault needs from plain scenario data and the entity\'s declared set, and builds the refusal message — a pre-run manager check, no node-runtime decision, no graph read',
 	'command.ts': 'pure data types: the Command / CommandResult union and the Issuer tag — no logic, no graph read',
 	'fault.ts': 'manager/setup fault installer: reads the whole Network at setup to resolve each link fault\'s incident links, then returns clock-gated node-local predicates (its runtime predicates never re-read the graph) — observer/setup',
+	'record-attempt.ts': "the World's attempt on the record medium (manager): builds a record host over the whole installed network with the World's conditions and faults, and reads every tally's shared record back — observer/setup",
 	'plans.ts': "summarises a query's found plans (capacity / hops / voters) from the plan's own negotiated terms and folded members — a caller-choice helper, not a node-runtime decision",
 	'state-query.ts': "the manager's readers over the shared tally store + the run metrics (the booker/projection view, end-of-run) — observer, not node runtime",
 	'world.ts': 'the World manager: sequences buildSim / runQuery / runLiftForOutcome / bookCommittedLift, holds the whole network + oracle, and drives one attempt — observer/setup by construction',

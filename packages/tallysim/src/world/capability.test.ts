@@ -42,7 +42,7 @@ function scenario(overrides: Partial<SimScenario> = {}): SimScenario {
 /** A synthetic entity declaring only the always-required capabilities (on the message medium) — for the refusal path. */
 const narrow: SimEntity = {
 	name: 'narrow',
-	capabilities: new Set<EntityCapability>(['route-existence', 'capacity', 'message-medium']),
+	capabilities: { message: new Set<EntityCapability>(['route-existence', 'capacity']) },
 	instantiate() {
 		throw new Error('stub entity: instantiate() must never be reached (the gate refuses before any build)')
 	},

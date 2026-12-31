@@ -164,6 +164,19 @@ export type RouteShape = 'linear' | 'circular'
 export type Medium = 'message' | 'record'
 
 /**
+ * Which ends of a payment a search on the record medium starts from: the payer alone; the payer and the payee (handed
+ * the payer's query, outside the tallies, it searches back toward it); or those and each of the payee's tally partners,
+ * searching on its behalf.
+ */
+export type SearchEnds = 'payer' | 'both' | 'both+partners'
+
+/** How a record-medium search runs: its ends, and how far each party carries it each way (unlimited where absent). */
+export interface SearchScenario {
+	ends?: SearchEnds
+	spread?: { forward?: number; reverse?: number }
+}
+
+/**
  * Which settlement machinery a consensus run's lifts go through. `'legacy'` (the default) is the voting
  * consensus every earlier scenario runs; `'settlement'` drives each lift through TallyNet's `SettlementNode`
  * under one catalog rule set ({@link ScenarioRuleSet}, host in `sim/settlement-host.ts`), so rule sets can be
@@ -353,8 +366,8 @@ const RULE_SET_VALUES = {
  * `MIN_PROMISE_MARGIN_MS`), and rule-set values TallyNet would reject or that leave no time to vote before the code
  * expires. A rule set on the legacy path is refused too, rather than silently ignored.
  */
-export function validateConsensusSpec(consensus: ConsensusSpec | undefined): void {
-	const problems = consensus === undefined ? [] : consensusProblems(consensus)
+export function validateConsensusSpec(consensus: ConsensusSpec | undefined, medium: Medium = 'message'): void {
+	const problems = consensus === undefined ? [] : consensusProblems(consensus, medium)
 	if (problems.length > 0) {
 		throw new Error(`invalid consensus spec:\n  - ${problems.join('\n  - ')}`)
 	}
@@ -389,7 +402,7 @@ export function validateMedium(scenario: SimScenario): void {
 
 function mediumProblems(scenario: SimScenario): string[] {
 	const medium: unknown = scenario.medium ?? 'message'
-	if (medium === 'message') return []
+	if (medium === 'message') return scenario.search === undefined ? [] : ['search is the record medium\'s — a message-medium search has no other ends or spread']
 	if (medium !== 'record') return [`medium must be "message" or "record", got ${JSON.stringify(medium)}`]
 	const problems: string[] = []
 	if (scenario.consensus !== undefined && scenario.consensus.path !== 'settlement') {
@@ -401,10 +414,24 @@ function mediumProblems(scenario: SimScenario): string[] {
 	if (scenario.budget !== undefined) {
 		problems.push('budget is the message medium\'s discovery round budget — a search on the record medium runs until its records stop arriving')
 	}
+	return [...problems, ...searchProblems(scenario.search)]
+}
+
+const SEARCH_ENDS: readonly SearchEnds[] = ['payer', 'both', 'both+partners']
+
+function searchProblems(search: SearchScenario | undefined): string[] {
+	if (search === undefined) return []
+	const problems: string[] = []
+	if (search.ends !== undefined && !SEARCH_ENDS.includes(search.ends)) {
+		problems.push(`search.ends must be one of ${SEARCH_ENDS.join(', ')}, got ${JSON.stringify(search.ends)}`)
+	}
+	for (const [way, limit] of Object.entries(search.spread ?? {})) {
+		if (!Number.isInteger(limit) || limit < 1) problems.push(`search.spread.${way} must be a whole number of tallies ≥ 1, got ${JSON.stringify(limit)}`)
+	}
 	return problems
 }
 
-function consensusProblems(consensus: ConsensusSpec): string[] {
+function consensusProblems(consensus: ConsensusSpec, medium: Medium): string[] {
 	const path: unknown = consensus.path ?? 'legacy'
 	if (path === 'legacy') {
 		return consensus.ruleSet === undefined
@@ -414,7 +441,7 @@ function consensusProblems(consensus: ConsensusSpec): string[] {
 	if (path !== 'settlement') {
 		return [`consensus.path must be "legacy" or "settlement", got ${JSON.stringify(path)}`]
 	}
-	return [...legacyKnobProblems(consensus), ...routeShapeProblems(consensus), ...ttlProblems(consensus), ...ruleSetProblems(consensus)]
+	return [...legacyKnobProblems(consensus, medium), ...routeShapeProblems(consensus), ...ttlProblems(consensus), ...ruleSetProblems(consensus)]
 }
 
 /** A settlement node will not promise with under its margin left before the code expires, so every lift would stall. */
@@ -425,8 +452,15 @@ function ttlProblems(consensus: ConsensusSpec): string[] {
 		: [`consensus.ttlMs (${ttlMs}) must exceed the settlement node's promise margin (${MIN_PROMISE_MARGIN_MS} ms) — no member would promise`]
 }
 
-function legacyKnobProblems(consensus: ConsensusSpec): string[] {
+/**
+ * The behaviour fractions the record medium runs as behaviour on tallies (`sim/record-behaviour.ts`): a refuser, a
+ * non-relayer, a party silent after promising, a deadbeat. The voter knobs it has no counterpart for.
+ */
+const RECORD_BEHAVIOUR_KNOBS: readonly LegacyOnlyKnob[] = ['refuserFraction', 'nonRelayerFraction', 'silentAfterPromiseFraction', 'deadbeatFraction']
+
+function legacyKnobProblems(consensus: ConsensusSpec, medium: Medium): string[] {
 	return (Object.keys(LEGACY_ONLY_KNOBS) as LegacyOnlyKnob[])
+		.filter((knob) => !(medium === 'record' && RECORD_BEHAVIOUR_KNOBS.includes(knob)))
 		.filter((knob) => consensus[knob] !== undefined && consensus[knob] !== LEGACY_ONLY_KNOBS[knob])
 		.map((knob) => `consensus.${knob} is legacy-only — the settlement path runs neither the voting consensus nor its fault models`)
 }
@@ -616,6 +650,8 @@ export interface SimScenario {
 	 * discovery and consensus sweeps, on an entity that declares `record-medium` ({@link validateMedium}).
 	 */
 	medium?: Medium
+	/** How a search runs on the record medium (see {@link SearchScenario}); the record medium only. Omitted ⇒ from the payer, unlimited. */
+	search?: SearchScenario
 }
 
 /**

@@ -11,6 +11,7 @@ import { buildSim } from '../sim/sim-build.js'
 import { runQuery } from '../sim/harness.js'
 import { buildCircularOutcome, reconstructRoute } from '../sim/route.js'
 import { summarizePlans } from './plans.js'
+import type { LiftTerms } from '../sim/terms.js'
 
 /** A tally between two entities, square (balance 0) with equal credit limits in both directions. */
 function tally(stock: number, foil: number, limit = 100): Tally {
@@ -70,7 +71,7 @@ describe('summarizePlans — the plan path', () => {
 		for (const summary of summaries) {
 			expect(summary.terms).toHaveLength(summary.hops)
 			for (const hopTerms of summary.terms) {
-				expect(Number.isFinite(hopTerms.L.capFwd)).toBe(true)
+				expect(Number.isFinite((hopTerms.L as LiftTerms).capFwd)).toBe(true)
 			}
 			// No Infinity survives the JSON round-trip a wire transport performs on the result.
 			expect(JSON.stringify(summary.terms)).not.toMatch(/null|Infinity/)

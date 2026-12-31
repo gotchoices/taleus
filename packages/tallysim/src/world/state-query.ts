@@ -130,7 +130,7 @@ export type QueryAnswer = EntityAnswer | TallyAnswer | PaymentAnswer | MetricsAn
  * index. Enumerates the entity's tallies off the network so the output is identical to the old per-entity map
  * iteration — same tallies, same numbers, now read from the one shared record rather than the entity's own mirror.
  */
-export function queryEntity(store: TallyStore | undefined, network: Network | undefined, id: number): EntityAnswer {
+export function queryEntity(store: Pick<TallyStore, 'record'> | undefined, network: Network | undefined, id: number): EntityAnswer {
 	const answer: EntityAnswer = { what: 'entity', entity: id, tallies: [] }
 	if (store === undefined || network === undefined || id < 0 || id >= network.entityCount) {
 		return answer
@@ -154,7 +154,7 @@ export function queryEntity(store: TallyStore | undefined, network: Network | un
 }
 
 /** `query tally`: a tally's balance + both directed capacities, read off the one shared record for that tally. */
-export function queryTally(store: TallyStore | undefined, network: Network | undefined, id: number): TallyAnswer {
+export function queryTally(store: Pick<TallyStore, 'record'> | undefined, network: Network | undefined, id: number): TallyAnswer {
 	if (store === undefined || network === undefined || id < 0 || id >= network.tallies.length) {
 		return { what: 'tally', tally: id, stock: 0, foil: 0, balance: 0, capStockToFoil: 0, capFoilToStock: 0 }
 	}
@@ -174,7 +174,7 @@ export function queryTally(store: TallyStore | undefined, network: Network | und
 /** `query payment`: the current attempt's found/chosen/outcome status (end-of-run; no attempt ⇒ inactive). */
 export function queryPayment(
 	attempt: PaymentAttemptView | undefined,
-	outcome: QueryOutcome | undefined,
+	outcome: Pick<QueryOutcome, 'found'> | undefined,
 	lift: LiftResult | undefined,
 	chosenPlanIndex: number | undefined,
 	trace: readonly TraceEvent[],

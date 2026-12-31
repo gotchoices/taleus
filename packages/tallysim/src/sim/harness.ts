@@ -344,7 +344,7 @@ export function buildSimNetwork(
  * base condition stands. A `undefined` fault leaves the base untouched. Pure and tiny — the whole timed
  * link-fault semantics is this one ordering, consulted per delivery via {@link SimFaultWiring.linkCondition}.
  */
-function composeFaultCondition(fault: LinkCondition | undefined, base: LinkCondition | undefined): LinkCondition | undefined {
+export function composeFaultCondition(fault: LinkCondition | undefined, base: LinkCondition | undefined): LinkCondition | undefined {
 	if (fault?.drop) {
 		return { drop: true }
 	}

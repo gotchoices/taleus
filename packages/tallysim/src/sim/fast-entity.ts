@@ -20,6 +20,7 @@ import { signerForSeed, simVerifier } from './identity.js'
 import { buildTallyStore } from './ledger.js'
 import { entityId } from './naming.js'
 import { fastRecordPopulation } from './record-fast.js'
+import { RECORD_CAPABILITIES } from './record-entity.js'
 import { makeCapacityHooks, type LiftTerms } from './terms.js'
 import type { ConsensusConfig } from './harness.js'
 import type { ConsensusPorts, EntityCapability, EntityPopulation, EntitySetup, SimEntity } from './entity.js'
@@ -75,17 +76,10 @@ function consensusPorts(consensus: ConsensusConfig | undefined): ConsensusPorts 
  */
 export const fastEntity: SimEntity = {
 	name: 'fast',
-	capabilities: new Set<EntityCapability>([
-		'route-existence',
-		'capacity',
-		'discovery-reach',
-		'discovery-cost',
-		'consensus-commit',
-		'network-conditions',
-		'settlement',
-		'record-medium',
-		'message-medium',
-	]),
+	capabilities: {
+		message: new Set<EntityCapability>(['route-existence', 'capacity', 'discovery-reach', 'discovery-cost', 'consensus-commit', 'network-conditions', 'settlement']),
+		record: RECORD_CAPABILITIES,
+	},
 	instantiate(setup: EntitySetup): EntityPopulation {
 		// Annotated to document (and to the isolation guard, anchor) that the factory reads the whole graph at setup.
 		const network: Network = setup.network

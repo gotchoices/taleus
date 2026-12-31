@@ -29,7 +29,7 @@
  */
 
 import type { EntityCapability, SimEntity } from '../sim/entity.js'
-import type { SimScenario } from '../scenario.js'
+import type { Medium, SimScenario } from '../scenario.js'
 import type { FaultKind } from './command.js'
 
 /** One required capability and the scenario knob that needs it (carried through to the human-facing refusal). */
@@ -161,8 +161,12 @@ function capabilityForFaultKind(kind: FaultKind): EntityCapability {
 	switch (kind) {
 		case 'refuse':
 		case 'vote-void':
-		case 'non-relay': {
+		case 'non-relay':
+		case 'silent': {
 			return 'bad-actors'
+		}
+		case 'deadbeat': {
+			return 'deadbeat'
 		}
 		case 'offline':
 		case 'slow':
@@ -170,15 +174,20 @@ function capabilityForFaultKind(kind: FaultKind): EntityCapability {
 		case 'slow-link': {
 			return 'network-conditions'
 		}
-		// NOTE: no `deadbeat` fault KIND exists in `FaultKind` yet (the `consensus.deadbeatFraction` scenario knob
-		// is the only surface this ticket adds). When a `deadbeat` fault kind lands, it maps HERE → `'deadbeat'`
-		// (not `'bad-actors'`), mirroring the scenario-knob mapping in `requiredCapabilityReasons` above.
 	}
 }
 
-/** The required `reasons` that `entity` cannot satisfy (its `capabilities` set lacks them). Empty ⇒ runnable. */
-export function missingCapabilities(entity: SimEntity, reasons: readonly RequiredCapability[]): RequiredCapability[] {
-	return reasons.filter((reason) => !entity.capabilities.has(reason.capability))
+/**
+ * The required `reasons` that `entity` cannot satisfy on `medium` (its capability set there lacks them; a medium it
+ * does not run on meets only nothing). Empty ⇒ runnable.
+ */
+export function missingCapabilities(entity: SimEntity, reasons: readonly RequiredCapability[], medium: Medium = 'message'): RequiredCapability[] {
+	const on = entity.capabilities[medium]
+	return reasons.filter((reason) => {
+		if (reason.capability === 'message-medium') return entity.capabilities.message === undefined
+		if (reason.capability === 'record-medium') return entity.capabilities.record === undefined
+		return on !== undefined && !on.has(reason.capability)
+	})
 }
 
 /**
@@ -216,7 +225,7 @@ function describeCount(n: number): string {
  */
 export function scenarioRefusal(entity: SimEntity, scenario: SimScenario, extra: readonly RequiredCapability[] = []): string | undefined {
 	const reasons = [...requiredCapabilityReasons(scenario), ...extra]
-	return capabilityRefusal(entity.name, missingCapabilities(entity, reasons))
+	return capabilityRefusal(entity.name, missingCapabilities(entity, reasons, scenario.medium ?? 'message'))
 }
 
 /**

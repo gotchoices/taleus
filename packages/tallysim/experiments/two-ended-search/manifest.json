@@ -1,0 +1,13 @@
+{
+	"cli": "simulate",
+	"specs": [
+		"payer",
+		"payer-spread-3",
+		"both",
+		"both-spread-3",
+		"both-spread-2",
+		"partners-spread-2"
+	],
+	"combined": "two-ended-search.jsonl",
+	"byteStable": true
+}

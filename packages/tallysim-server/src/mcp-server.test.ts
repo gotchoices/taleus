@@ -176,11 +176,24 @@ describe('MCP tool surface (in-memory)', () => {
 		expect(refused.error).toMatch(/bad-actors/)
 	})
 
-	it('refuses a load naming the real entity, which runs on the record medium only', async () => {
+	it('drives a record-medium run one tool call at a time: a refuser on the only remaining route leaves the payment undecided', async () => {
+		const client = await connect(makeHost())
+		expect((await call(client, 'load', { network: diamond(), medium: 'record' }) as CommandResult).ok).toBe(true)
+		await call(client, 'start_payment', { from: 0, to: 3, amount: 10, depth: 4 })
+		expect(((await call(client, 'discover')) as CommandResult).discovered).toEqual({ found: true, planCount: 2 })
+		expect(((await call(client, 'proceed', { planIndex: 0 })) as CommandResult).settled?.outcome).toBe('commit')
+		await call(client, 'inject_fault', { target: { entity: 1 }, kind: 'refuse', fromTime: 0 })
+		const injected = (await call(client, 'inject_fault', { target: { entity: 2 }, kind: 'refuse', fromTime: 0 })) as CommandResult
+		expect(injected.ok).toBe(true)
+		const payment = (await call(client, 'query', { what: 'payment' })) as CommandResult
+		expect((payment.answer as PaymentAnswer).outcome).toBe('pending')
+	})
+
+	it('refuses a message-medium load naming the real entity, which runs on the record medium only', async () => {
 		const client = await connect(makeHost())
 		const loaded = (await call(client, 'load', { network: diamond(), entity: 'real' })) as CommandResult
 		expect(loaded.ok).toBe(false)
-		expect(loaded.error).toMatch(/'real' runs on the record medium only/)
+		expect(loaded.error).toMatch(/'real' runs on the record medium only — set medium: 'record'/)
 	})
 
 	it('returns clean results (never a crash) for out-of-order and degenerate commands', async () => {

@@ -1,0 +1,58 @@
+{
+	"_note": "Bad actors on the record medium — deadbeats, as behaviour on tallies (sim/record-behaviour.ts). scale-free edgesPerNode=3, UNLIMITED capacity, N=30, 15 queries, depth D=6, constant 200 ms per tally, fast entity, payee-decides, a 60 000 ms code lifetime. Varies consensus.deadbeatFraction over {0, 0.1, 0.2}. See ../README.md.",
+	"base": {
+		"network": {
+			"generator": "scale-free",
+			"params": {
+				"entityCount": 30,
+				"edgesPerNode": 3
+			},
+			"capacity": {
+				"kind": "unlimited"
+			},
+			"seed": 1000
+		},
+		"workload": {
+			"kind": "payment",
+			"queries": 15,
+			"amount": {
+				"dist": "constant",
+				"params": {
+					"value": 10
+				}
+			},
+			"depth": 6,
+			"seed": 2000
+		},
+		"conditions": {
+			"latency": {
+				"kind": "constant",
+				"value": 200
+			}
+		},
+		"conditionsSeed": 3000,
+		"medium": "record",
+		"consensus": {
+			"path": "settlement",
+			"ruleSet": {
+				"name": "payee-decides"
+			},
+			"ttlMs": 60000
+		},
+		"consensusSeed": 4000
+	},
+	"vary": [
+		{
+			"path": "consensus.deadbeatFraction",
+			"values": [
+				0,
+				0.1,
+				0.2
+			]
+		}
+	],
+	"seeds": [
+		1,
+		2
+	]
+}

@@ -15,11 +15,18 @@
  */
 import { decode } from '@ipld/dag-cbor'
 import {
-	DEFAULT_CONSENSUS_METHOD,
 	canonicalEncode,
 	MemberTypes,
 	considerAnswer,
 	considerQuery,
+	considerReverse,
+	startReverse,
+	startReverseFor,
+	offerIn,
+	offerToPayee,
+	type HeldQuery,
+	type Match,
+	type ReverseStep,
 	makeNonce,
 	nobleHasher,
 	planKey,
@@ -53,7 +60,8 @@ import { MemorySettlementStore, SeededRandom } from 'tallynet/testing'
 import { applyLiftToBalance, type BalanceState } from '../capacity.js'
 import { simMemberKey, simSecret, simVerifier } from './identity.js'
 import { entityName, linkIdForTally } from './naming.js'
-import { RECORD_UNIT, type LiftStep, type RecordParty, type RecordPopulation, type RecordSetup, type Recorded, type SearchSpec, type SearchStep } from './record-entity.js'
+import { RECORD_UNIT, mergedSteps, searchQueryOf, type LiftStep, type RecordParty, type RecordPopulation, type RecordSetup, type Recorded, type SearchSpec, type SearchStep } from './record-entity.js'
+import { carriesOnward, holdBehaving, promisedIn, wakeLifts, type PromisedLift, type RecordBehaviour } from './record-behaviour.js'
 import { decodeDelivery, encodeDelivery } from './settlement-transport.js'
 import { acceptsRuleSetOf, seedOf, simFactSigner, simRuleSets, type SimRuleSets, type TallyVerdict } from './settlement-host.js'
 import { finiteCap } from './terms.js'
@@ -135,14 +143,15 @@ class FastTallyRecord {
 		return free + rewarded
 	}
 
-	queryBy(asker: number, sessionCode: string): Query | undefined {
-		const text = this.queries.get(`${sessionCode}|${asker}`)
+	/** `asker`'s query of the search here, the searcher's way or (`reverse`) the payee's. */
+	queryBy(asker: number, sessionCode: string, reverse = false): Query | undefined {
+		const text = this.queries.get(`${sessionCode}|${asker}|${reverse ? 'r' : 'f'}`)
 		return text === undefined ? undefined : (JSON.parse(text) as Query)
 	}
 
-	/** Record `asker`'s query; false when it already recorded one for this search here. */
-	recordQuery(asker: number, record: Query): boolean {
-		const key = `${record.query.sessionCode}|${asker}`
+	/** Record `asker`'s query; false when it already recorded one for this search here, that way. */
+	recordQuery(asker: number, record: Query, reverse = false): boolean {
+		const key = `${record.query.sessionCode}|${asker}|${reverse ? 'r' : 'f'}`
 		if (this.queries.has(key)) return false
 		this.queries.set(key, JSON.stringify(record))
 		return true
@@ -178,6 +187,11 @@ class FastTallyRecord {
 			changed = true
 		}
 		return changed
+	}
+
+	/** Every lift the tally holds. */
+	transactionCodes(): string[] {
+		return [...this.lifts.keys()]
 	}
 
 	/** What the tally holds of a lift, as one delivery to take in. */
@@ -224,6 +238,9 @@ class FastRecordParty implements RecordParty {
 	private readonly random: SeededRandom
 	private readonly hooks: DiscoveryHooks<LiftTerms, unknown>
 	private readonly log: Logger
+	/** The queries of the searches this party started: its own start, for a search from the payee's end to join. */
+	private readonly searches = new Map<string, UniQuery<LiftTerms>>()
+	private readonly behaviour: RecordBehaviour
 
 	constructor(
 		readonly entity: number,
@@ -239,30 +256,75 @@ class FastRecordParty implements RecordParty {
 		this.random = new SeededRandom(seedOf(simSecret(setup.identitySeed, `${this.name}:random`)))
 		this.log = (message, ...args) => setup.log(`entity ${this.name}: ${message}`, ...args)
 		this.hooks = { ...defaultHooks<LiftTerms, unknown>(), acceptsQuery: acceptsRuleSetOf(ruleSets.acceptance, setup.log, this.name) }
+		this.behaviour = setup.behaviourOf?.(entity) ?? 'cooperative'
 	}
 
 	async startSearch(spec: SearchSpec): Promise<SearchStep & { query: UniQuery<unknown> }> {
-		const query: UniQuery<LiftTerms> = {
-			target: { address: { key: spec.target } },
-			sessionCode: spec.sessionCode,
-			intents: { [LIFT_CODE]: { ...RECORD_UNIT, units: spec.amount } },
-			maxDepth: spec.maxDepth,
-			method: DEFAULT_CONSENSUS_METHOD,
-			ruleSet: spec.ruleSet,
-			ruleSetValues: spec.ruleSetValues,
-			ttlMs: spec.ttlMs,
-		}
+		const query = searchQueryOf(spec)
+		this.searches.set(spec.sessionCode, query)
 		const step = await considerQuery(this.searchPorts(spec.sessionCode), { query, plan: { path: [], members: [] } })
 		if (!step.taken) return { ...NO_STEP, query }
 		return { recorded: this.recordOnward(step.onward), routes: step.answer, query }
 	}
 
+	async startReverse(spec: SearchSpec): Promise<SearchStep> {
+		const step = await startReverse(this.searchPorts(spec.sessionCode), searchQueryOf(spec))
+		return step.taken ? { recorded: this.recordOnward(step.onward, true), routes: [] } : NO_STEP
+	}
+
+	async startReverseFor(spec: SearchSpec, payeeTally: number): Promise<SearchStep> {
+		const query = searchQueryOf(spec)
+		const landing = query.intents[LIFT_CODE]
+		const payee = this.partnerOn(payeeTally)
+		const terms = offerToPayee(RECORD_UNIT, landing, this.records[payeeTally].roomOf(payee))
+		if (!terms) return NO_STEP
+		const match: Match = { member: { types: [MemberTypes.participant, MemberTypes.voter], address: { key: spec.target } } }
+		const toPayee = { linkId: linkIdForTally(payeeTally), intents: { [LIFT_CODE]: terms }, payee: match }
+		return this.reverseStep(spec.sessionCode, (ports, forward) => startReverseFor(ports, query, toPayee, forward))
+	}
+
 	async takeQuery(tally: number, sessionCode: string): Promise<SearchStep> {
 		const record = this.records[tally].queryBy(this.partnerOn(tally), sessionCode)
 		if (record === undefined) return NO_STEP
-		const step = await considerQuery(this.searchPorts(sessionCode), record, linkIdForTally(tally))
+		const step = await considerQuery(this.searchPorts(sessionCode), record, linkIdForTally(tally), this.heldBy(sessionCode, true))
 		if (!step.taken) return NO_STEP
 		return { recorded: [...this.recordAnswer(tally, sessionCode, step.answer), ...this.recordOnward(step.onward)], routes: [] }
+	}
+
+	async takeReverse(tally: number, sessionCode: string): Promise<SearchStep> {
+		const record = this.records[tally].queryBy(this.partnerOn(tally), sessionCode, true)
+		if (record === undefined) return NO_STEP
+		return this.reverseStep(sessionCode, (ports, forward) => considerReverse(ports, record, linkIdForTally(tally), forward))
+	}
+
+	/**
+	 * A reverse step: joined to the searcher's query this party holds (its own start, or one a partner recorded)
+	 * and answered on the tally that query came by — at the searcher, the routes come back — or carried upstream.
+	 */
+	private async reverseStep(
+		sessionCode: string,
+		take: (ports: SearchPorts<LiftTerms, unknown>, forward: HeldQuery<LiftTerms, unknown>[]) => Promise<ReverseStep<LiftTerms, unknown>>,
+	): Promise<SearchStep> {
+		const own = this.searches.get(sessionCode)
+		const forward = [...(own ? [{ record: { query: own, plan: { path: [], members: [] } } }] : []), ...this.heldBy(sessionCode, false)]
+		const step = await take(this.searchPorts(sessionCode), forward)
+		if (!step.taken) return NO_STEP
+		const recorded: Recorded[] = []
+		const routes: Route[] = []
+		for (const join of step.joins) {
+			const tally = join.linkId === undefined ? undefined : this.own.find((own) => linkIdForTally(own) === join.linkId)
+			if (tally === undefined) routes.push(...join.plans.filter((route) => amountsSet(route)))
+			else recorded.push(...this.recordAnswer(tally, sessionCode, join.plans))
+		}
+		return { recorded: [...recorded, ...this.recordOnward(step.onward, true)], routes }
+	}
+
+	/** The queries of a search the party's partners recorded on its tallies, one way. */
+	private heldBy(sessionCode: string, reverse: boolean): HeldQuery<LiftTerms, unknown>[] {
+		return this.own.flatMap((tally) => {
+			const record = this.records[tally].queryBy(this.partnerOn(tally), sessionCode, reverse)
+			return record ? [{ linkId: linkIdForTally(tally), record }] : []
+		})
 	}
 
 	async takeAnswers(tally: number, sessionCode: string): Promise<SearchStep> {
@@ -291,7 +353,20 @@ class FastRecordParty implements RecordParty {
 	}
 
 	resume(): Promise<LiftStep> {
-		return this.liftStep((node) => node.resume())
+		return this.liftStep((node) => wakeLifts(node, this.store))
+	}
+
+	liftsPromised(): Promise<readonly PromisedLift[]> {
+		return promisedIn(this.store, this.memberKey)
+	}
+
+	async catchUp(): Promise<LiftStep> {
+		const steps: LiftStep[] = []
+		for (const tally of this.own) {
+			for (const transactionCode of this.records[tally].transactionCodes()) steps.push(await this.takeLift(tally, transactionCode))
+		}
+		steps.push(await this.resume())
+		return mergedSteps(steps)
 	}
 
 	async outcome(transactionCode: string): Promise<string | null | undefined> {
@@ -309,7 +384,14 @@ class FastRecordParty implements RecordParty {
 			...this.hooks,
 			annotateReturn: (ctx) => amounts({ plan: ctx.plan, ...(ctx.inboundNonce === undefined ? {} : { inboundNonce: ctx.inboundNonce }) }),
 		}
-		return { hooks, hasher: nobleHasher, findAddress: this.findAddress(), now: this.setup.now, ownKeys: [this.memberKey] }
+		return {
+			hooks,
+			hasher: nobleHasher,
+			findAddress: this.findAddress(),
+			now: this.setup.now,
+			ownKeys: [this.memberKey],
+			...(this.setup.spread ? { spread: this.setup.spread } : {}),
+		}
 	}
 
 	/** What this party takes in and charges on each of its tallies, by the tally's nonce in the search: no fees. */
@@ -321,28 +403,40 @@ class FastRecordParty implements RecordParty {
 		}
 	}
 
-	/** This party in a search: itself (the payee votes), whether it is the target, and each tally its partner has room on. */
+	/**
+	 * This party in a search: itself (the payee votes), whether it is the target, and its candidate tallies — the
+	 * searcher's way, each its partner has room on; the payee's way (`reverse`, given over `linkId`), each it has
+	 * room to take value in on, the payee itself only those it has room on for the landing amount.
+	 */
 	private findAddress(): FindAddressFunc<LiftTerms, unknown> {
-		return (query) => {
+		return (query, linkId, direction) => {
 			const isTarget = query.target.address.key === this.memberKey
 			const types = isTarget ? [MemberTypes.participant, MemberTypes.voter] : [MemberTypes.participant]
 			const landing = query.intents[LIFT_CODE]
+			const reverse = direction === 'reverse'
 			const candidates = this.own.flatMap((tally) => {
-				const record = this.records[tally]
-				const terms = landing && offerOut(RECORD_UNIT, landing, RECORD_UNIT, record.roomOf(this.partnerOn(tally)))
-				return terms ? [{ id: linkIdForTally(tally), intents: { [LIFT_CODE]: terms } }] : []
+				const id = linkIdForTally(tally)
+				if (reverse && id === linkId) return []
+				const terms = !landing ? undefined : reverse ? this.offerUpstream(tally, landing, linkId) : offerOut(RECORD_UNIT, landing, RECORD_UNIT, this.records[tally].roomOf(this.partnerOn(tally)))
+				return terms ? [{ id, intents: { [LIFT_CODE]: terms } }] : []
 			})
-			return Promise.resolve({ self: { member: { types, address: { key: this.memberKey } } }, selfIsMatch: isTarget, peerMatch: [], candidates })
+			return Promise.resolve({ self: { member: { types, address: { key: this.memberKey } } }, selfIsMatch: isTarget && !reverse, peerMatch: [], candidates })
 		}
 	}
 
-	/** Record each onward query on a tally that carries none of this search from this party yet. */
-	private recordOnward(onward: readonly OnwardQuery<LiftTerms, unknown>[]): Recorded[] {
+	/** What this party offers to take value in on over `tally` on a search from the payee's end, giving it on `outLinkId` (none at the payee). */
+	private offerUpstream(tally: number, landing: LiftTerms, outLinkId: string | undefined): LiftTerms | undefined {
+		const room = this.records[tally].roomOf(this.entity)
+		return outLinkId === undefined ? offerToPayee(RECORD_UNIT, landing, room) : offerIn(RECORD_UNIT, RECORD_UNIT, room)
+	}
+
+	/** Record each onward query on a tally that carries none of this search from this party yet, that way. */
+	private recordOnward(onward: readonly OnwardQuery<LiftTerms, unknown>[], reverse = false): Recorded[] {
 		const recorded: Recorded[] = []
 		for (const { linkId, record } of onward) {
 			const tally = this.own.find((own) => linkIdForTally(own) === linkId)
-			if (tally === undefined || !this.records[tally].recordQuery(this.entity, record)) continue
-			recorded.push({ tally, kind: 'query', code: record.query.sessionCode })
+			if (tally === undefined || !this.records[tally].recordQuery(this.entity, record, reverse)) continue
+			recorded.push({ tally, kind: reverse ? 'reverse' : 'query', code: record.query.sessionCode })
 		}
 		return recorded
 	}
@@ -383,6 +477,7 @@ class FastRecordParty implements RecordParty {
 				this.log(`lift ${liftRef.transactionCode}: no tally of ours joins member ${to.key}; delivery not recorded`)
 				continue
 			}
+			if (!carriesOnward(delivery, this.behaviour)) continue
 			if (this.records[tally].recordDelivery(delivery)) recorded.push({ tally, kind: 'lift', code: liftRef.transactionCode })
 		}
 		return result.wakeAt === undefined ? { recorded } : { recorded, wakeAt: result.wakeAt }
@@ -410,6 +505,10 @@ class FastRecordParty implements RecordParty {
 
 	/** The value port over this party's tally records: set aside where it gives, record each tally's outcome. */
 	private hold(): TrxParticipantResource<unknown, unknown> {
+		return holdBehaving(this.cooperativeHold(), this.behaviour)
+	}
+
+	private cooperativeHold(): TrxParticipantResource<unknown, unknown> {
 		return {
 			promise: (ctx) => {
 				for (const link of ctx.outLinks) {

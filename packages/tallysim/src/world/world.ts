@@ -32,7 +32,7 @@ import type { TraceEvent, TraceSink } from 'tallynet'
 import { VirtualClock } from 'tallynet/testing'
 import { type Network, networkFromSerialized, networkToSerialized } from '../model.js'
 import { Oracle } from '../oracle.js'
-import { DEFAULT_CONSENSUS_IDENTITY_SEED, type NetworkSource, type SimScenario, type WorkloadSpec } from '../scenario.js'
+import { DEFAULT_CONSENSUS_IDENTITY_SEED, validateMedium, type Medium, type NetworkSource, type SearchScenario, type SimScenario, type WorkloadSpec } from '../scenario.js'
 import { runLiftForOutcome, type LiftResult, type RunLiftOptions } from '../sim/consensus-harness.js'
 import { bookCommittedLift, consensusConfigFor } from '../sim/consensus-runner.js'
 import {
@@ -59,7 +59,9 @@ import { capabilitiesForFaults, scenarioRefusal } from './capability.js'
 import type { BuildConditions, Command, CommandLogEntry, CommandResult, FaultKind, FaultTarget, Issuer, WorldSnapshot } from './command.js'
 import { type Fault, type FaultWiring, installFaults, isTallyTargetedKind, mergeFaultWiring } from './fault.js'
 import { summarizePlans } from './plans.js'
-import { queryEntity, queryMetrics, queryNetwork, queryPayment, type PaymentAnswer, type QueryAnswer, queryTally } from './state-query.js'
+import { queryEntity, queryMetrics, queryNetwork, queryPayment, type MetricsAnswer, type PaymentAnswer, type QueryAnswer, queryTally } from './state-query.js'
+import { RecordAttempt, recordFaultError } from './record-attempt.js'
+import { recordQueryResult, type RecordLiftResult, type RecordSearch } from '../sim/record-host.js'
 
 /** The single run seed: the World drives one attempt, so the net is generated exactly from the command's `seed`. */
 const RUN_SEED = 0
@@ -175,6 +177,14 @@ export class World {
 	private conditionsSeed?: number
 	/** The discovery time budget mapped onto the originator options; `undefined` ⇒ no override. */
 	private budget?: BuildConditions['budget']
+	/** How the parties reach each other in the active setup (`generate`/`load`'s `medium`); the message medium by default. */
+	private medium: Medium = 'message'
+	/** How a search runs on the record medium in the active setup. */
+	private search?: SearchScenario
+	// ── The record medium's attempt (`world/record-attempt.ts`), in place of the message medium's sim/outcome/lift ──
+	private recordAttempt?: RecordAttempt
+	private recordSearch?: RecordSearch
+	private recordLift?: RecordLiftResult
 
 	/**
 	 * @param versions   the package versions stamped into a saved trace header.
@@ -301,10 +311,12 @@ export class World {
 	 */
 	private setup(network: Network, source: NetworkSource | undefined, entity: string | undefined, build: BuildConditions, report?: GenerationReport): Partial<CommandResult> {
 		const chosen = entity ?? this.entityName
-		if (resolveEntity(chosen).instantiate === undefined) {
-			throw new Error(`entity '${chosen}' runs on the record medium only, and the World runs the message medium — use 'fast'`)
-		}
+		const medium = build.medium ?? 'message'
+		this.assertRunsOn(chosen, medium)
+		validateMedium({ network: { materialized: network }, workload: STUB_WORKLOAD, medium, ...(build.search ? { search: build.search } : {}), ...(build.budget ? { budget: build.budget } : {}) })
 		this.setupEntity = chosen
+		this.medium = medium
+		this.search = build.search
 		this.network = network
 		this.networkSource = source
 		this.conditions = build.conditions
@@ -355,10 +367,24 @@ export class World {
 		return {}
 	}
 
+	/** Refuse an entity that does not run on `medium`, naming the medium it does run on. */
+	private assertRunsOn(entityName: string, medium: Medium): void {
+		const entity = resolveEntity(entityName)
+		if (medium === 'message' && entity.instantiate === undefined) {
+			throw new Error(`entity '${entityName}' runs on the record medium only — set medium: 'record', or use 'fast'`)
+		}
+		if (medium === 'record' && entity.records === undefined) {
+			throw new Error(`entity '${entityName}' does not run on the record medium`)
+		}
+	}
+
 	/** Run route discovery (consensus enabled, origin self-voting) on the current payment, recording its trace. */
 	private async discover(): Promise<Partial<CommandResult>> {
 		if (this.network === undefined || this.payment === undefined) {
 			return fail('no payment to discover (generate/load a network and startPayment first)')
+		}
+		if (this.medium === 'record') {
+			return this.discoverOnRecords(this.network, this.payment)
 		}
 		// Capability gate: refuse up front, before any node is built, when the chosen entity cannot answer a
 		// question this scenario (or an injected fault) needs. The fast entity refuses a bad-actors scenario or a
@@ -441,8 +467,78 @@ export class World {
 		return { discovered: { found: this.outcome.found, planCount: this.outcome.plans.length } }
 	}
 
+	/**
+	 * Search on the record medium: a fresh attempt over the installed network (its setup balances), under the
+	 * conditions and the faults injected so far.
+	 */
+	private async discoverOnRecords(network: Network, payment: PaymentAttempt): Promise<Partial<CommandResult>> {
+		const refusal = scenarioRefusal(resolveEntity(this.setupEntity), this.scenario(), capabilitiesForFaults(this.faults))
+		if (refusal !== undefined) {
+			return fail(refusal)
+		}
+		if (payment.shape === 'circular') {
+			return fail('the record medium lifts linear payments only (a loop closes on its own searcher)')
+		}
+		this.discoverRequested = true
+		this.recordLift = undefined
+		this.chosenPlanIndex = undefined
+		this.settleError = undefined
+		const attempt = await RecordAttempt.open({
+			network,
+			entity: resolveEntity(this.setupEntity),
+			identitySeed: DEFAULT_CONSENSUS_IDENTITY_SEED,
+			conditions: this.conditions ?? { latency: { kind: 'constant', value: DEFAULT_BASE_LATENCY_MS } },
+			conditionsSeed: this.conditions === undefined ? RUN_SEED : (this.conditionsSeed ?? 0) + RUN_SEED,
+			...(this.search ? { search: this.search } : {}),
+			faults: this.faults,
+		})
+		this.recordAttempt = attempt
+		this.recordSearch = await attempt.discover(this.querySpec(payment))
+		this.trace = [...attempt.trace]
+		this.cursor = 0
+		return { discovered: { found: this.recordSearch.routes.length > 0, planCount: this.recordSearch.routes.length } }
+	}
+
+	/** Lift on the record medium along the chosen route (or the host's pick), booking on the tallies' shared records. */
+	private async proceedOnRecords(planIndex: number | undefined): Promise<Partial<CommandResult>> {
+		const attempt = this.recordAttempt
+		const search = this.recordSearch
+		if (attempt === undefined || search === undefined || this.payment === undefined) {
+			return fail('discover first (nothing to settle)')
+		}
+		if (this.recordLift !== undefined) {
+			return fail('payment already settled (startPayment again to settle a different plan)')
+		}
+		this.proceedRequested = true
+		this.requestedPlanIndex = planIndex
+		if (search.routes.length === 0) {
+			return { settled: { planIndex: -1, outcome: 'skipped' } }
+		}
+		if (planIndex !== undefined && (planIndex < 0 || planIndex >= search.routes.length)) {
+			this.settleError = `planIndex out of range (have ${search.routes.length} plan(s), got ${planIndex})`
+			return fail(this.settleError)
+		}
+		const result = await attempt.proceed(this.querySpec(this.payment), search, planIndex)
+		this.trace = [...attempt.trace]
+		if (result.kind !== 'settled') {
+			return fail(`no lift: ${result.kind}`)
+		}
+		this.recordLift = result
+		this.chosenPlanIndex = result.planIndex
+		return { settled: { planIndex: this.chosenPlanIndex, outcome: result.lift.outcome } }
+	}
+
+	private querySpec(payment: PaymentAttempt): QuerySpec {
+		return { from: payment.from, to: payment.to, amount: payment.amount, depth: payment.depth }
+	}
+
 	/** List the found plans, each with capacity / hops / voters, in discovery order. */
 	private listPlans(): Partial<CommandResult> {
+		if (this.medium === 'record') {
+			if (this.recordAttempt === undefined || this.recordSearch === undefined) return fail('discover first (no route discovery has run for the current payment)')
+			if (this.recordSearch.routes.length === 0) return fail('no route found')
+			return { plans: this.recordAttempt.plans(this.recordSearch) }
+		}
 		if (this.outcome === undefined) {
 			return fail('discover first (no route discovery has run for the current payment)')
 		}
@@ -454,6 +550,9 @@ export class World {
 
 	/** Settle the caller-chosen plan (default: the policy's shortest pick), booking a commit into the tally store. */
 	private async proceed(planIndex?: number): Promise<Partial<CommandResult>> {
+		if (this.medium === 'record') {
+			return this.proceedOnRecords(planIndex)
+		}
 		if (this.network === undefined || this.sim === undefined || this.outcome === undefined || this.payment === undefined || this.store === undefined) {
 			return fail('discover first (nothing to settle)')
 		}
@@ -546,22 +645,39 @@ export class World {
 	private answerQuery(what: 'entity' | 'tally' | 'payment' | 'metrics' | 'network', id?: number): QueryAnswer {
 		switch (what) {
 			case 'entity': {
-				return queryEntity(this.store, this.network, id ?? -1)
+				return queryEntity(this.tallyView(), this.network, id ?? -1)
 			}
 			case 'tally': {
-				return queryTally(this.store, this.network, id ?? -1)
+				return queryTally(this.tallyView(), this.network, id ?? -1)
 			}
 			case 'payment': {
 				return this.paymentAnswer()
 			}
 			case 'metrics': {
-				return queryMetrics(this.trace, this.outcome, this.routeExists(), this.timing, this.lift)
+				return this.medium === 'record' ? this.recordMetrics() : queryMetrics(this.trace, this.outcome, this.routeExists(), this.timing, this.lift)
 			}
 			case 'network': {
 				// The in-memory network's serialised form — the same bytes `snapshot()` holds; read it, never re-derive from the store.
 				return queryNetwork(this.network)
 			}
 		}
+	}
+
+	/** Where `query tally` / `query entity` read a tally's shared record: the record attempt on the record medium (setup balances before one). */
+	private tallyView(): Pick<TallyStore, 'record'> | undefined {
+		if (this.medium === 'message') return this.store
+		const network = this.network
+		if (network === undefined) return undefined
+		const attempt = this.recordAttempt
+		return { record: (tally) => (attempt ? attempt.record(tally) : network.tallies[tally]) }
+	}
+
+	/** `query metrics` on the record medium: the search's cost and the lift's settlement metrics. */
+	private recordMetrics(): MetricsAnswer {
+		const answer: MetricsAnswer = { what: 'metrics' }
+		if (this.recordSearch !== undefined) answer.query = recordQueryResult(this.recordSearch, this.routeExists())
+		if (this.recordLift?.kind === 'settled') answer.lift = analyzeLift(this.trace, this.recordLift.lift, this.recordLift.booking)
+		return answer
 	}
 
 	/** The oracle's ground-truth verdict for the current payment (only computed when the attempt is non-degenerate). */
@@ -582,7 +698,7 @@ export class World {
 
 	/** Build the requested save bytes (trace and/or metrics). Core returns the bytes; the host writes disk (8.23). */
 	private save(what: 'trace' | 'metrics' | 'both'): Partial<CommandResult> {
-		if (this.network === undefined || this.outcome === undefined || this.payment === undefined) {
+		if (this.network === undefined || this.payment === undefined || (this.medium === 'message' ? this.outcome === undefined : this.recordSearch === undefined)) {
 			return fail('discover first (nothing to save)')
 		}
 		const saved: { trace?: string; metrics?: string } = {}
@@ -598,10 +714,10 @@ export class World {
 	/** The recorded NDJSON trace (header + network snapshot + one line per recorded event), as a string. */
 	private saveTrace(): string {
 		const network = this.network as Network
-		const outcome = this.outcome as QueryOutcome
 		const payment = this.payment as PaymentAttempt
-		const queryEntry: TraceQueryEntry = { sessionCode: outcome.sessionCode, from: payment.from, to: payment.to, amount: payment.amount, depth: payment.depth }
-		const liftEntry = this.lift !== undefined ? this.liftEntry(this.lift) : undefined
+		const sessionCode = this.medium === 'record' ? (this.recordSearch as RecordSearch).sessionCode : (this.outcome as QueryOutcome).sessionCode
+		const queryEntry: TraceQueryEntry = { sessionCode, from: payment.from, to: payment.to, amount: payment.amount, depth: payment.depth }
+		const liftEntry = this.currentLiftEntry()
 		const header = buildTraceHeader({
 			tallysimVersion: this.versions.tallysimVersion,
 			tallynetVersion: this.versions.tallynetVersion,
@@ -621,8 +737,28 @@ export class World {
 
 	/** The `query payment` answer (also the snapshot's `payment`), carrying the settled lift's header entry. */
 	private paymentAnswer(): PaymentAnswer {
-		const liftEntry = this.lift !== undefined ? this.liftEntry(this.lift) : undefined
-		return queryPayment(this.payment, this.outcome, this.lift, this.chosenPlanIndex, this.trace, this.settleError, liftEntry)
+		if (this.medium === 'record') {
+			const found = this.recordSearch === undefined ? undefined : { found: this.recordSearch.routes.length > 0 }
+			const lift = this.recordLift?.kind === 'settled' ? this.recordLift.lift : undefined
+			return queryPayment(this.payment, found, lift, this.chosenPlanIndex, this.trace, this.settleError, this.currentLiftEntry())
+		}
+		return queryPayment(this.payment, this.outcome, this.lift, this.chosenPlanIndex, this.trace, this.settleError, this.currentLiftEntry())
+	}
+
+	/** The settled lift's header entry, on either medium; none before a lift settles. */
+	private currentLiftEntry(): TraceLiftEntry | undefined {
+		if (this.medium === 'message') return this.lift !== undefined ? this.liftEntry(this.lift) : undefined
+		if (this.recordLift?.kind !== 'settled' || this.recordAttempt === undefined) return undefined
+		const lift = this.recordLift.lift
+		const attempt = this.recordAttempt
+		return {
+			sessionCode: lift.sessionCode,
+			transactionCode: lift.transactionCode,
+			route: lift.route,
+			tallyPath: lift.tallyPath,
+			memberKeys: liftMemberKeys(lift.route, (id) => attempt.memberKeyOf(id)),
+			amount: lift.amount,
+		}
 	}
 
 	/** The header lift entry for a settled lift (mirrors `cli/trace.ts`'s `recordLift`). */
@@ -640,6 +776,10 @@ export class World {
 
 	/** The metrics JSON for the attempt: `{ query, lift? }`. */
 	private saveMetrics(): string {
+		if (this.medium === 'record') {
+			const { query, lift } = this.recordMetrics()
+			return JSON.stringify({ query, lift })
+		}
 		const query = this.outcome !== undefined && this.timing !== undefined ? analyzeQuery(this.trace, this.outcome, this.routeExists(), this.timing) : undefined
 		const lift = this.lift !== undefined ? analyzeLift(this.trace, this.lift) : undefined
 		return JSON.stringify({ query, lift })
@@ -668,6 +808,14 @@ export class World {
 		if (this.budget !== undefined) {
 			scenario.budget = this.budget
 		}
+		if (this.medium === 'record') {
+			scenario.medium = 'record'
+			// The record medium runs TallyNet's settlement (the scenario's consensus path for its capability reasons).
+			scenario.consensus = { path: 'settlement', ruleSet: { name: 'payee-decides' } }
+		}
+		if (this.search !== undefined) {
+			scenario.search = this.search
+		}
 		return scenario
 	}
 
@@ -681,7 +829,7 @@ export class World {
 	 * in content (the fast store is consensus-independent), so no byte drift.
 	 */
 	private resetStore(): void {
-		this.store = this.network !== undefined ? messagePopulation(resolveEntity(this.setupEntity), { network: this.network }).store : undefined
+		this.store = this.network !== undefined && this.medium === 'message' ? messagePopulation(resolveEntity(this.setupEntity), { network: this.network }).store : undefined
 	}
 
 	/**
@@ -691,6 +839,9 @@ export class World {
 	 * surviving a reset so it can replay the attempt from a clean build with the current fault set active.
 	 */
 	private resetAttempt(): void {
+		this.recordAttempt = undefined
+		this.recordSearch = undefined
+		this.recordLift = undefined
 		this.sim = undefined
 		this.outcome = undefined
 		this.lift = undefined
@@ -778,6 +929,10 @@ export class World {
 		if (!(fromTime >= 0)) {
 			return fail(`fromTime must be >= 0 (got ${command.fromTime})`)
 		}
+		const recordError = this.medium === 'record' ? recordFaultError({ kind: command.kind, fromTime }) : undefined
+		if (recordError !== undefined) {
+			return fail(recordError)
+		}
 		// Capability gate, surfaced here at inject time: a `refuse`/`vote-void`/`non-relay` fault needs `bad-actors`,
 		// which the fast entity no longer declares, so refuse cleanly as `ok:false` and leave the fault set
 		// unmutated. Without this the refusal is swallowed inside `rebuildAttempt → discover()` (discover's own
@@ -812,5 +967,5 @@ function fail(error: string): Partial<CommandResult> {
 
 /** The {@link BuildConditions} fragment a `generate`/`load` command carries (all three fields optional). */
 function buildConditionsOf(command: Extract<Command, { cmd: 'generate' | 'load' }>): BuildConditions {
-	return { conditions: command.conditions, conditionsSeed: command.conditionsSeed, budget: command.budget }
+	return { conditions: command.conditions, conditionsSeed: command.conditionsSeed, budget: command.budget, medium: command.medium, search: command.search }
 }

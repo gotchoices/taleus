@@ -22,7 +22,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { GENERATOR_PARAMS, type Command, type CommandResult } from 'tallysim'
 import { z } from 'zod'
-import { budgetSchema, capacityDistributionSchema, conditionsSchema, faultKindSchema, faultTargetSchema, serializedNetworkSchema } from './schemas.js'
+import { budgetSchema, capacityDistributionSchema, conditionsSchema, faultKindSchema, faultTargetSchema, mediumSchema, searchSchema, serializedNetworkSchema } from './schemas.js'
 import { serverVersion } from './versions.js'
 import type { WorldHost } from './world-host.js'
 
@@ -77,7 +77,8 @@ export function buildMcpServer(host: WorldHost, version: string = serverVersion(
 				'Generate a network from a seeded generator and install it as the current world (discards any prior attempt). ' +
 				`params are the generator's numeric structural knobs, all required, no defaults: ${generatorParamsDescription()}. ` +
 				'capacity (the credit-limit/balance distribution) and seed are also required, with no default. ' +
-'entity picks the participant: "fast" (the default) is the only one the World runs; "real" (taleus-core\'s lift code) runs on the record medium only, which the World does not drive, so it is refused. No entity here answers the bad-actor faults (refuse, non-relay, vote-void); they are refused too. ' +
+'medium picks how the parties reach each other: "message" (the default) — TallyNet\'s request/response search and pushed settlement facts — or "record" — every search and lift step a record on a tally the two partners share, as Taleus runs a lift; search (record only) sets its ends ("payer", "both", "both+partners") and each party\'s spread. ' +
+				'entity picks the participant: "fast" (the default) runs on both media; "real" (taleus-core\'s lift code over real-schema tallies) runs on the record medium only. The bad-actor faults (refuse, non-relay, silent, deadbeat) run on the record medium; on the message medium they are refused, and vote-void runs on neither. ' +
 				'conditions (optional) imposes network conditions — latency distribution, dropFraction, sleepingFraction, lateFraction/lateLatencyMs — with conditionsSeed its dedicated replay seed; budget (optional) sets the discovery time budget (initialBudgetMs, perHopBudgetMs). Omit all three for an instant, reliable network.',
 			inputSchema: {
 				generator: z.string(),
@@ -88,10 +89,12 @@ export function buildMcpServer(host: WorldHost, version: string = serverVersion(
 				conditions: conditionsSchema.optional(),
 				conditionsSeed: z.number().optional(),
 				budget: budgetSchema.optional(),
+				medium: mediumSchema.optional(),
+				search: searchSchema.optional(),
 			},
 		},
-		async ({ generator, params, capacity, seed, entity, conditions, conditionsSeed, budget }) =>
-			jsonResult(await host.dispatch({ cmd: 'generate', generator, params, capacity, seed, entity, conditions, conditionsSeed, budget }, 'agent')),
+		async ({ generator, params, capacity, seed, entity, conditions, conditionsSeed, budget, medium, search }) =>
+			jsonResult(await host.dispatch({ cmd: 'generate', generator, params, capacity, seed, entity, conditions, conditionsSeed, budget, medium, search }, 'agent')),
 	)
 
 	server.registerTool(
@@ -99,14 +102,17 @@ export function buildMcpServer(host: WorldHost, version: string = serverVersion(
 		{
 			description:
 				'Install a pre-built network as the current world, from an inline serialised network OR a path to a serialised-network JSON file (confined to the server root). Pass exactly one of network / path. ' +
-'entity picks the participant: "fast" (the default) is the only one the World runs; "real" (taleus-core\'s lift code) runs on the record medium only, which the World does not drive, so it is refused. No entity here answers the bad-actor faults (refuse, non-relay, vote-void); they are refused too.',
+'medium picks how the parties reach each other: "message" (the default) — TallyNet\'s request/response search and pushed settlement facts — or "record" — every search and lift step a record on a tally the two partners share, as Taleus runs a lift; search (record only) sets its ends ("payer", "both", "both+partners") and each party\'s spread. ' +
+				'entity picks the participant: "fast" (the default) runs on both media; "real" (taleus-core\'s lift code over real-schema tallies) runs on the record medium only. The bad-actor faults (refuse, non-relay, silent, deadbeat) run on the record medium; on the message medium they are refused, and vote-void runs on neither.',
 			inputSchema: {
 				network: serializedNetworkSchema.optional(),
 				path: z.string().optional(),
 				entity: z.enum(['real', 'fast']).optional(),
+				medium: mediumSchema.optional(),
+				search: searchSchema.optional(),
 			},
 		},
-		async ({ network, path, entity }) => jsonResult(await host.load({ network, path, entity }, 'agent')),
+		async ({ network, path, entity, medium, search }) => jsonResult(await host.load({ network, path, entity, medium, search }, 'agent')),
 	)
 
 	// ── start one payment attempt ───────────────────────────────────────────────────────────────────────────
@@ -198,7 +204,7 @@ export function buildMcpServer(host: WorldHost, version: string = serverVersion(
 		'inject_fault',
 		{
 			description:
-				'Inject a timed fault and re-run the current attempt with it active. target is an entity ({entity}) for most kinds or a tally ({tally}) for the *-link kinds. fromTime is a simulated time, or "atCursor" to resolve to the playback cursor\'s event time now. Returns the new fault\'s id. The bad-actor kinds (refuse, non-relay, vote-void) are refused: no entity the World runs declares bad-actors. ' +
+				'Inject a timed fault and re-run the current attempt with it active. target is an entity ({entity}) for most kinds or a tally ({tally}) for the *-link kinds. fromTime is a simulated time, or "atCursor" to resolve to the playback cursor\'s event time now. Returns the new fault\'s id. On the record medium refuse, non-relay, silent and deadbeat are the party\'s behaviour for the whole attempt (fromTime 0); on the message medium they are refused, and vote-void runs on neither. ' +
 				'By default also plays the re-run\'s trace to the end (so a watching viewer sees it animate) — pass play:false to hold the cursor and step/run manually.',
 			inputSchema: {
 				target: faultTargetSchema,

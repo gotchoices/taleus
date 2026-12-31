@@ -1,5 +1,5 @@
 import type { SimScenario, SimSweepSpec } from '../scenario.js'
-import { validateMedium } from '../scenario.js'
+import { validateConsensusSpec, validateMedium } from '../scenario.js'
 import { requiredCapabilities } from '../world/capability.js'
 import { runConsensusSweepToArray } from './consensus-runner.js'
 import { runSimSweepToArray } from './sim-runner.js'
@@ -60,6 +60,18 @@ describe('the record medium is refused where it does not run', () => {
 		expect(() => validateMedium({ ...record, budget: { initialBudgetMs: 1000 } })).toThrow(/round budget/)
 		expect(() => validateMedium({ ...record, medium: 'carrier-pigeon' as never })).toThrow(/"message" or "record"/)
 		expect(() => validateMedium(settling(record))).not.toThrow()
+		expect(() => validateMedium({ ...base('message'), search: { ends: 'both' } })).toThrow(/record medium/)
+		expect(() => validateMedium({ ...record, search: { ends: 'all' as never } })).toThrow(/search.ends/)
+		expect(() => validateMedium({ ...record, search: { spread: { forward: 0 } } })).toThrow(/search.spread.forward/)
+		expect(() => validateMedium({ ...record, search: { ends: 'both+partners', spread: { forward: 2, reverse: 2 } } })).not.toThrow()
+	})
+
+	test('the bad-actor fractions run on the record medium; the voter knobs do not', () => {
+		const record = settling(base('record'))
+		const withConsensus = (consensus: object): SimScenario => ({ ...record, consensus: { ...record.consensus, ...consensus } })
+		expect(() => validateConsensusSpec(withConsensus({ refuserFraction: 0.1, deadbeatFraction: 0.1 }).consensus, 'record')).not.toThrow()
+		expect(() => validateConsensusSpec(withConsensus({ refuserFraction: 0.1 }).consensus, 'message')).toThrow(/legacy-only/)
+		expect(() => validateConsensusSpec(withConsensus({ voterNomination: 'well-known' }).consensus, 'record')).toThrow(/voterNomination is legacy-only/)
 	})
 
 	test('it needs the record-medium capability in place of the message medium consensus capabilities', () => {

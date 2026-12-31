@@ -53,8 +53,8 @@ snake_case tool names map to the camelCase `World` command discriminants. All to
 
 | tool | what it does |
 |------|--------------|
-| `generate` | generate a network from a seeded generator (`generator`, `params`, `capacity`, `seed`) and install it. Optional: `entity` (`fast`, the default and the only one the World runs — `real` runs on the record medium only and is refused), and network `conditions` (latency / `dropFraction` / `sleepingFraction` / `lateFraction`) with `conditionsSeed` + discovery `budget` — omit all three for an instant, reliable network. The tool description lists each generator's required `params` keys (e.g. `scale-free` needs `entityCount`, `edgesPerNode`), read straight from the generators so it can't drift |
-| `load` | install a pre-built network — inline `network`, or a `path` to a serialised-network file (within the root) |
+| `generate` | generate a network from a seeded generator (`generator`, `params`, `capacity`, `seed`) and install it. Optional: `medium` (`message`, the default, or `record` — every search and lift step a record on the tallies), `search` (record only: `ends`, `spread`), `entity` (`fast`, the default, on both media; `real` on the record medium only), and network `conditions` (latency / `dropFraction` / `sleepingFraction` / `lateFraction`) with `conditionsSeed` + discovery `budget` — omit all three for an instant, reliable network. The tool description lists each generator's required `params` keys (e.g. `scale-free` needs `entityCount`, `edgesPerNode`), read straight from the generators so it can't drift |
+| `load` | install a pre-built network — inline `network`, or a `path` to a serialised-network file (within the root); `medium`, `search` and `entity` as for `generate` |
 | `start_payment` | start one attempt (`from`, `to`, `amount`, `depth`, optional `shape: linear\|circular`). Fails (`ok:false`) with no network installed, or with `from`/`to` outside the installed network's entity ids |
 | `discover` | run route discovery on the current attempt; returns `{ found, planCount }`. Also plays the recorded trace to the end (`play: false` to hold the cursor) |
 | `list_plans` | the found plans (path / terms / capacity / hops / voters), in discovery order |
@@ -63,7 +63,7 @@ snake_case tool names map to the camelCase `World` command discriminants. All to
 | `run` | advance the cursor to the end of the recorded trace |
 | `query` | read end-of-run state: `entity`/`tally` (needs `id`), `payment`, `metrics`, `network` (the installed serialised network, absent before any generate/load) |
 | `save` | write the trace and/or metrics to the out dir; see the 64 KiB rule below |
-| `inject_fault` | inject a timed fault (`target`, `kind`, `fromTime`) and re-run the attempt; returns a `faultId`. Also plays the re-run's trace to the end (`play: false` to hold the cursor). Node and link faults (`offline`, `cut-link`, `slow`, `slow-link`) run; the bad-actor faults (`refuse`, `non-relay`, `vote-void`) are refused — no entity the World runs declares `bad-actors` |
+| `inject_fault` | inject a timed fault (`target`, `kind`, `fromTime`) and re-run the attempt; returns a `faultId`. Also plays the re-run's trace to the end (`play: false` to hold the cursor). Node and link faults (`offline`, `cut-link`, `slow`, `slow-link`) run on both media. On the record medium `refuse`, `non-relay`, `silent` and `deadbeat` are the party's behaviour for the whole attempt (`fromTime: 0`); on the message medium they are refused (no entity there declares them), and `vote-void` runs on neither |
 | `remove_fault` | remove a fault by `faultId` and re-run the attempt without it. Also plays the re-run's trace to the end (`play: false` to hold the cursor) |
 
 **A command failure is a normal result, not a protocol error.** A reachable failure (proceed-before-discover, a

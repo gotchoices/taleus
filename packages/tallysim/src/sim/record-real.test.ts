@@ -1,6 +1,6 @@
 import { FORMAT_VERSION, type Network, type Tally } from '../model.js'
 import { realEntity } from './real-entity.js'
-import { buildRecordHost, logInto, type RecordHost, type RecordLiftResult } from './record-host.js'
+import { buildRecordHost, logInto, type RecordHost, type RecordLiftResult, type RecordSearchOptions } from './record-host.js'
 
 /** Each case forms real-schema tallies (two databases each) and runs lifts over them: seconds. */
 const REAL_TIMEOUT_MS = 60_000
@@ -18,8 +18,8 @@ function settled(result: RecordLiftResult): Extract<RecordLiftResult, { kind: 's
 	return result
 }
 
-async function build(net: Network, logs: string[]): Promise<RecordHost> {
-	return buildRecordHost(net, realEntity, { identitySeed: 7, log: logInto(logs), conditions: { latency: { kind: 'constant', value: 10 } } })
+async function build(net: Network, logs: string[], search?: RecordSearchOptions): Promise<RecordHost> {
+	return buildRecordHost(net, realEntity, { identitySeed: 7, log: logInto(logs), conditions: { latency: { kind: 'constant', value: 10 } }, ...(search ? { search } : {}) })
 }
 
 const balances = (host: RecordHost, tallies: readonly number[]) => Promise.all(tallies.map(async (t) => (await host.population.balanceOf(t)).balance))
@@ -52,6 +52,21 @@ describe('the real entity on the record medium', () => {
 			expect((await host.runLift({ from: 2, to: 0, amount: 11, depth: 4 }, PAYEE_DECIDES, { ttlMs: TTL_MS })).kind).toBe('not-found')
 			expect(settled(await host.runLift({ from: 2, to: 0, amount: 10, depth: 4 }, PAYEE_DECIDES, { ttlMs: TTL_MS })).lift.outcome).toBe('commit')
 			expect(await balances(host, [0, 1])).toEqual([50, 50])
+			expect(logs).toEqual([])
+		},
+		REAL_TIMEOUT_MS,
+	)
+
+	test(
+		'a search from both ends, each party carrying it two tallies, meets in the middle and the lift commits',
+		async () => {
+			const logs: string[] = []
+			const host = await build(network(5, [tally(0, 1), tally(1, 2), tally(2, 3), tally(3, 4)]), logs, { ends: 'both', spread: { forward: 2, reverse: 2 } })
+			const { lift, search } = settled(await host.runLift({ from: 0, to: 4, amount: 10, depth: 5 }, PAYEE_DECIDES, { ttlMs: TTL_MS }))
+			expect(search.routes).toHaveLength(1)
+			expect(search.cost.reverseQueries).toBeGreaterThan(0)
+			expect(lift.outcome).toBe('commit')
+			expect(await balances(host, [0, 1, 2, 3])).toEqual([-10, -10, -10, -10])
 			expect(logs).toEqual([])
 		},
 		REAL_TIMEOUT_MS,

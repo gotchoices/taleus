@@ -34,9 +34,10 @@ export interface PlanSummary {
 	 * term is already finite: `buildSimNetwork` finite-caps an unlimited tally's `Infinity` capacity to
 	 * `Number.MAX_SAFE_INTEGER` where it builds each discovery link's intents (`finiteCap`), so a plan link never
 	 * carries `Infinity` and this summary JSON-serialises with no `Infinity ↔ null` step. A circular plan's hops
-	 * carry the empty intents `{}` (`buildCircularOutcome` sets no `'L'` term).
+	 * carry the empty intents `{}` (`buildCircularOutcome` sets no `'L'` term). On the record medium the terms are
+	 * TallyNet's standard terms (`units` in the tally's unit) — opaque to a client either way.
 	 */
-	terms: Record<string, LiftTerms>[]
+	terms: Record<string, unknown>[]
 	/**
 	 * The plan's bottleneck forward capacity: the minimum negotiated `capFwd` over its hops. **Omitted** when a
 	 * link carries no `'L'` intent — a circular plan from `buildCircularOutcome` sets every link's `intents: {}`,
