@@ -325,7 +325,6 @@ async function runRecordQueries(
 		},
 		...(scenario.conditions ? { conditions: scenario.conditions } : {}),
 		conditionsSeed: (scenario.conditionsSeed ?? 0) + runSeed,
-		...(consensus.recoveryGiveupMs !== undefined ? { recoveryGiveupMs: consensus.recoveryGiveupMs } : {}),
 		...(scenario.search ? { search: scenario.search } : {}),
 		behaviourOf: recordBehaviours(compileConsensusConditions(network, consensus, (scenario.consensusSeed ?? 0) + runSeed)),
 	})

@@ -61,7 +61,7 @@ import { applyLiftToBalance, type BalanceState } from '../capacity.js'
 import { simMemberKey, simSecret, simVerifier } from './identity.js'
 import { entityName, linkIdForTally } from './naming.js'
 import { RECORD_UNIT, mergedSteps, searchQueryOf, type LiftStep, type RecordParty, type RecordPopulation, type RecordSetup, type Recorded, type SearchSpec, type SearchStep } from './record-entity.js'
-import { carriesOnward, holdBehaving, promisedIn, wakeLifts, type PromisedLift, type RecordBehaviour } from './record-behaviour.js'
+import { carriesOnward, holdBehaving, promisedIn, type PromisedLift, type RecordBehaviour } from './record-behaviour.js'
 import { decodeDelivery, encodeDelivery } from './settlement-transport.js'
 import { acceptsRuleSetOf, seedOf, simFactSigner, simRuleSets, type SimRuleSets, type TallyVerdict } from './settlement-host.js'
 import { finiteCap } from './terms.js'
@@ -353,7 +353,7 @@ class FastRecordParty implements RecordParty {
 	}
 
 	resume(): Promise<LiftStep> {
-		return this.liftStep((node) => wakeLifts(node, this.store))
+		return this.liftStep((node) => node.resume())
 	}
 
 	liftsPromised(): Promise<readonly PromisedLift[]> {
@@ -420,8 +420,21 @@ class FastRecordParty implements RecordParty {
 				const terms = !landing ? undefined : reverse ? this.offerUpstream(tally, landing, linkId) : offerOut(RECORD_UNIT, landing, RECORD_UNIT, this.records[tally].roomOf(this.partnerOn(tally)))
 				return terms ? [{ id, intents: { [LIFT_CODE]: terms } }] : []
 			})
-			return Promise.resolve({ self: { member: { types, address: { key: this.memberKey } } }, selfIsMatch: isTarget && !reverse, peerMatch: [], candidates })
+			const peerMatch = reverse || !this.setup.partnersAnswer ? [] : this.answeringFor(query.target.address.key, candidates)
+			return Promise.resolve({ self: { member: { types, address: { key: this.memberKey } } }, selfIsMatch: isTarget && !reverse, peerMatch, candidates })
 		}
+	}
+
+	/**
+	 * Where every party recorded its ID with its partners: each offered tally whose partner is the target, answered for
+	 * here as the payee (in the landing unit, the payee its partner's member key).
+	 */
+	private answeringFor(target: string, candidates: readonly { id: string; intents: Record<string, LiftTerms> }[]): { match: Match; link: { id: string; intents: Record<string, LiftTerms> } }[] {
+		return candidates.flatMap((candidate) => {
+			const tally = this.own.find((own) => linkIdForTally(own) === candidate.id)
+			if (tally === undefined || this.partnerKey(tally) !== target) return []
+			return [{ match: { member: { types: [MemberTypes.participant, MemberTypes.voter], address: { key: target } } }, link: candidate }]
+		})
 	}
 
 	/** What this party offers to take value in on over `tally` on a search from the payee's end, giving it on `outLinkId` (none at the payee). */
@@ -455,6 +468,11 @@ class FastRecordParty implements RecordParty {
 
 	private tallyOfNonce(sessionCode: string, nonce: string): number | undefined {
 		return this.own.find((tally) => makeNonce(sessionCode, linkIdForTally(tally)) === nonce)
+	}
+
+	/** The key the partner on `tally` is paid under: the one it recorded with its ID on the tally they share. */
+	private partnerKey(tally: number): string {
+		return simMemberKey(simSecret(this.setup.identitySeed, entityName(this.partnerOn(tally))))
 	}
 
 	private partnerOn(tally: number): number {
@@ -499,7 +517,6 @@ class FastRecordParty implements RecordParty {
 			resource: this.hold(),
 			payload: null,
 			...(this.setup.trace ? { trace: this.setup.trace } : {}),
-			...(this.setup.recoveryGiveupMs !== undefined ? { recoveryGiveupMs: this.setup.recoveryGiveupMs } : {}),
 		}
 	}
 

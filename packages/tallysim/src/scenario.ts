@@ -408,6 +408,9 @@ function mediumProblems(scenario: SimScenario): string[] {
 	if (scenario.consensus !== undefined && scenario.consensus.path !== 'settlement') {
 		problems.push('medium "record" runs TallyNet\'s settlement only — set consensus.path "settlement"')
 	}
+	if (scenario.consensus?.recoveryGiveupMs !== undefined) {
+		problems.push('consensus.recoveryGiveupMs is the message medium\'s — a node per step on the record medium runs no recovery loop')
+	}
 	if (scenario.workload.kind !== 'payment') {
 		problems.push(`medium "record" runs payment workloads only, got workload.kind ${JSON.stringify(scenario.workload.kind)}`)
 	}

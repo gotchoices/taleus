@@ -80,17 +80,22 @@ export function searchQueryOf(spec: SearchSpec): UniQuery<LiftTerms> {
 	}
 }
 
-/** A settlement step's records, and when the party needs to wake for a deadline. */
+/** A settlement step's records, when the party needs to wake for a deadline it set, and when an away party comes back. */
 export interface LiftStep {
 	readonly recorded: readonly Recorded[]
+	/** A deadline of the lift's: the party's node wakes then (`RecordParty.resume`). */
 	readonly wakeAt?: number
+	/** The party is away and comes back then, taking up what its tallies hold (`RecordParty.catchUp`). */
+	readonly returnAt?: number
 }
 
 /** Several steps' records as one, waking at the earliest any of them named. */
 export function mergedSteps(steps: readonly LiftStep[]): LiftStep {
 	const recorded = steps.flatMap((step) => step.recorded)
-	const wakes = steps.flatMap((step) => (step.wakeAt === undefined ? [] : [step.wakeAt]))
-	return wakes.length === 0 ? { recorded } : { recorded, wakeAt: Math.min(...wakes) }
+	const earliest = (times: number[]) => (times.length === 0 ? undefined : Math.min(...times))
+	const wakeAt = earliest(steps.flatMap((step) => (step.wakeAt === undefined ? [] : [step.wakeAt])))
+	const returnAt = earliest(steps.flatMap((step) => (step.returnAt === undefined ? [] : [step.returnAt])))
+	return { recorded, ...(wakeAt === undefined ? {} : { wakeAt }), ...(returnAt === undefined ? {} : { returnAt }) }
 }
 
 /** One party on the record medium. */
@@ -148,10 +153,14 @@ export interface RecordSetup {
 	/** Receives every node's and step's log line. */
 	readonly log: Logger
 	readonly trace?: TraceSink
-	/** How long past a lift's expiry a node keeps waking before it gives up. */
-	readonly recoveryGiveupMs?: number
 	/** How far each party carries a search, each way: the most tallies a route may have for it to spread a query onward. */
 	readonly spread?: SearchSpread
+	/**
+	 * Whether every party has recorded its ID (its member key) as an answerable target on each of its tallies, so a
+	 * partner may answer for it on the searcher's way and search on its behalf from the payee's end. Where it has, a
+	 * search reaching a payee's partner is answered there.
+	 */
+	readonly partnersAnswer?: boolean
 	/** How each party behaves (`record-behaviour.ts`); every party is cooperative where absent. */
 	readonly behaviourOf?: (entity: number) => RecordBehaviour
 }

@@ -19,7 +19,7 @@ import { zeroPruneReasons, type ProtocolQueryResult } from './protocol-metrics.j
 import { compileConditions, type ConditionsSpec } from './conditions.js'
 import type { SimEntity } from './entity.js'
 import type { LinkCondition } from 'tallynet/testing'
-import { SIM_RECOVERY_GIVEUP_MS, composeFaultCondition, type QuerySpec } from './harness.js'
+import { composeFaultCondition, type QuerySpec } from './harness.js'
 import { simSecret } from './identity.js'
 import type { LiftStep, RecordParty, RecordPopulation, Recorded, SearchSpec, SearchSpread, SearchStep } from './record-entity.js'
 import { behaving, type RecordBehaviour } from './record-behaviour.js'
@@ -85,7 +85,6 @@ export interface RecordHostSettings {
 	readonly identitySeed: number
 	readonly log: Logger
 	readonly trace?: TraceSink
-	readonly recoveryGiveupMs?: number
 	readonly conditions?: ConditionsSpec
 	readonly conditionsSeed?: number
 	readonly medium?: RecordMediumOptions
@@ -116,10 +115,9 @@ export async function buildRecordHost(network: Network, entity: SimEntity, setti
 		now: () => medium.now(),
 		log: settings.log,
 		...(settings.trace ? { trace: settings.trace } : {}),
-		// A step's node starts its recovery backoff afresh each step, so an undecided lift wakes its parties at the base
-		// interval until it gives up: the sim's give-up keeps that short, as on the message medium.
-		recoveryGiveupMs: settings.recoveryGiveupMs ?? SIM_RECOVERY_GIVEUP_MS,
 		...(settings.search?.spread ? { spread: settings.search.spread } : {}),
+		// A payee's partners search on its behalf only where it recorded its ID with them, and then they answer for it too.
+		...(settings.search?.ends === 'both+partners' ? { partnersAnswer: true } : {}),
 		...(settings.behaviourOf ? { behaviourOf: settings.behaviourOf } : {}),
 	})
 	const sessions = new SeededRandom(seedOf(simSecret(settings.identitySeed, 'record-host:sessions')))
@@ -278,6 +276,18 @@ export class RecordHost {
 			this.medium.carry(record.tally, entity, async (partner) => this.carryLift(partner, await this.party(partner).takeLift(record.tally, record.code)))
 		}
 		if (step.wakeAt !== undefined) this.wakeAt(entity, step.wakeAt)
+		if (step.returnAt !== undefined) this.returnAt(entity, step.returnAt)
+	}
+
+	/** An away party comes back at `at` and takes up what its tallies hold: the host's own event, once per party and time. */
+	private returnAt(entity: number, at: number): void {
+		const key = `${entity}@${at}:return`
+		if (this.wakes.has(key)) return
+		this.wakes.add(key)
+		this.medium.wake(at, async () => {
+			this.wakes.delete(key)
+			this.carryLift(entity, await this.party(entity).catchUp())
+		})
 	}
 
 	private wakeAt(entity: number, at: number): void {

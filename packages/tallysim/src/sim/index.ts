@@ -31,6 +31,7 @@
  * - `record-medium.ts` — the record medium: records carried across tallies on the run's clock under its conditions.
  * - `record-fast.ts` — the fast entity on the record medium: one plain shared record per tally.
  * - `record-host.ts` — drive searches and lifts on the record medium; read outcomes and tally verdicts.
+ * - `record-behaviour.ts` — bad actors on the record medium: a party's behaviour with its own tallies' records.
  * - `record-cross-check.ts` — run one payment sequence on two entities' record populations and diff them.
  */
 
@@ -62,3 +63,4 @@ export * from './record-medium.js'
 export * from './record-fast.js'
 export * from './record-host.js'
 export * from './record-cross-check.js'
+export * from './record-behaviour.js'
