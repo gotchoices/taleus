@@ -106,7 +106,7 @@ export interface SimRunnerDeps {
  * until the caller pulls a record, and no record is retained — a large sweep streams without buffering.
  */
 export async function* runSimSweep(spec: SimSweepSpec, deps: SimRunnerDeps = {}): AsyncGenerator<SimRunRecord> {
-	validateSweepSpec(spec, { label: 'sim sweep', allowedVaryPrefixes: ['workload.'] })
+	validateSweepSpec(spec, { label: 'sim sweep', allowedVaryPrefixes: ['workload.', 'search.'] })
 	const concurrent = deps.concurrent ?? false
 	for (const assignment of cartesian(spec.vary)) {
 		const resolved = applyVary(spec.base, assignment)
@@ -254,10 +254,11 @@ async function runProtocolQueries(
 
 /**
  * The record medium's query loop: every search runs to idle on one record host built for the run, in query order
- * (a search's records never touch balances, so order matters only to the clock). Each search proposes the default
- * rule set, as a discovery-only run on the message medium does. Its cost reads onto the message medium's metrics:
- * `messages` = route queries recorded, `nodesTouched` = parties that took a step, `roundsUsed` = the most tallies a
- * query travelled; no candidate is pruned by a reason the trace names, so the prune reasons stay zero.
+ * (a search's records never touch balances, so order matters only to the clock), from the ends `scenario.search` names.
+ * Each search proposes the default rule set, as a discovery-only run on the message medium does. Its cost reads onto
+ * the message medium's metrics: `messages` = every record the search wrote on a tally (queries both ways and answers:
+ * the records it disturbed), `nodesTouched` = parties that took a step, `roundsUsed` = the most tallies a query
+ * travelled; no candidate is pruned by a reason the trace names, so the prune reasons stay zero.
  */
 async function runRecordSearches(
 	network: Network,
@@ -272,6 +273,7 @@ async function runRecordSearches(
 		log: logInto(logs),
 		...(scenario.conditions ? { conditions: scenario.conditions } : {}),
 		conditionsSeed: (scenario.conditionsSeed ?? 0) + runSeed,
+		...(scenario.search ? { search: scenario.search } : {}),
 	})
 	const results: ProtocolQueryResult[] = []
 	for (const query of queries) {
@@ -295,7 +297,7 @@ function recordQueryResult(search: RecordSearch, routeExists: boolean): Protocol
 		...(found ? { foundShortestPathLength: Math.min(...routes.map((route) => route.path.length)) } : {}),
 		...(cost.firstRouteMs !== undefined ? { timeToFirstPlanMs: cost.firstRouteMs - cost.startMs } : {}),
 		timeToCompletionMs: cost.endMs - cost.startMs,
-		messages: cost.queries,
+		messages: cost.queries + cost.reverseQueries + cost.answers,
 		nodesTouched: cost.partiesTouched,
 		roundsUsed: cost.deepestQuery,
 		pruneReasons: zeroPruneReasons(),

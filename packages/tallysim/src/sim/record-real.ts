@@ -27,9 +27,11 @@ import {
 	openTaleus,
 	portfolioDeclaration,
 	recordDelivery,
+	startReverseSearch,
 	startSearch,
 	takeAnswers,
 	takeQuery,
+	takeReverseQuery,
 	tallyFor,
 	tallyHold,
 	type Amount,
@@ -42,13 +44,13 @@ import {
 } from 'taleus-core'
 import draft1Schema from 'taleus-core/schema-text/draft1'
 import portfolioSchema from 'taleus-core/schema-text/portfolio'
-import { DEFAULT_CONSENSUS_METHOD, amountsSet, defaultHooks, joiningNonce, runStep, type LiftTerms, type Logger, type Plan, type StepPorts, type UniQuery } from 'tallynet'
+import { amountsSet, defaultHooks, joiningNonce, runStep, type LiftTerms, type Logger, type Plan, type StepPorts, type UniQuery } from 'tallynet'
 import { SeededRandom } from 'tallynet/testing'
 import type { BalanceState } from '../capacity.js'
 import type { Network, Tally } from '../model.js'
 import { simMemberKey, simSecret, simVerifier } from './identity.js'
 import { entityName } from './naming.js'
-import { RECORD_UNIT, type LiftStep, type RecordParty, type RecordPopulation, type RecordSetup, type Recorded, type SearchSpec, type SearchStep } from './record-entity.js'
+import { RECORD_UNIT, searchQueryOf, type LiftStep, type RecordParty, type RecordPopulation, type RecordSetup, type Recorded, type SearchSpec, type SearchStep } from './record-entity.js'
 import { acceptsRuleSetOf, seedOf, simFactSigner, simRuleSets, type SimRuleSets, type TallyVerdict } from './settlement-host.js'
 
 /** A lift's terms on one tally: TallyNet's standard terms, units in the tally's own unit. */
@@ -131,6 +133,8 @@ class RealRecordParty implements RecordParty {
 	private readonly random: SeededRandom
 	private readonly log: Logger
 	private readonly search: SearchParty
+	/** The queries of the searches this party started: its own start, for a search from the payee's end to join. */
+	private readonly searches = new Map<string, UniQuery<Terms>>()
 
 	private constructor(
 		readonly entity: number,
@@ -157,6 +161,8 @@ class RealRecordParty implements RecordParty {
 			now: setup.now,
 			today: () => TODAY,
 			hooks: { ...defaultHooks<Terms, null>(), acceptsQuery: acceptsRuleSetOf(ruleSets.acceptance, setup.log, this.name) },
+			searchOf: (sessionCode) => this.searches.get(sessionCode),
+			...(setup.spread ? { spread: setup.spread } : {}),
 		}
 	}
 
@@ -203,18 +209,27 @@ class RealRecordParty implements RecordParty {
 	}
 
 	async startSearch(spec: SearchSpec): Promise<SearchStep & { query: UniQuery<unknown> }> {
-		const query: UniQuery<Terms> = {
-			target: { address: { key: spec.target } },
-			sessionCode: spec.sessionCode,
-			intents: { L: { units: spec.amount, denom: DENOMINATION, divisor: DIVISOR } },
-			maxDepth: spec.maxDepth,
-			method: DEFAULT_CONSENSUS_METHOD,
-			ruleSet: spec.ruleSet,
-			ruleSetValues: spec.ruleSetValues,
-			ttlMs: spec.ttlMs,
-		}
+		const query = searchQueryOf(spec)
+		this.searches.set(spec.sessionCode, query)
 		const started = await startSearch(this.search, query)
 		return { recorded: this.simRecorded(started.recorded), routes: complete(started.routes), query }
+	}
+
+	async startReverse(spec: SearchSpec): Promise<SearchStep> {
+		return { recorded: this.simRecorded(await startReverseSearch(this.search, searchQueryOf(spec))), routes: [] }
+	}
+
+	/**
+	 * Refused: `taleus-core` searches on a payee's behalf only from a partner holding the payee's answerable target,
+	 * and exports no way to record one, so the real entity's payees hold none.
+	 */
+	startReverseFor(_spec: SearchSpec, payeeTally: number): Promise<SearchStep> {
+		return Promise.reject(new Error(`entity ${this.name}: the real entity does not search on a payee's behalf (tally ${payeeTally} holds no answerable target)`))
+	}
+
+	async takeReverse(tally: number, sessionCode: string): Promise<SearchStep> {
+		const step = await takeReverseQuery(this.search, this.tallyAt(tally), sessionCode)
+		return { recorded: this.simRecorded(step.recorded), routes: complete(step.routes) }
 	}
 
 	async takeQuery(tally: number, sessionCode: string): Promise<SearchStep> {
@@ -295,10 +310,7 @@ class RealRecordParty implements RecordParty {
 
 	/** A search from the payer's end only records queries and answers; a reverse query here is a host bug. */
 	private simRecorded(recorded: readonly CoreRecorded[]): Recorded[] {
-		return recorded.map((record) => {
-			if (record.kind === 'reverse') throw new Error(`entity ${this.name}: a reverse query in a search started from the payer's end`)
-			return { tally: this.indexOf(record.tally), kind: record.kind, code: record.sessionCode }
-		})
+		return recorded.map((record) => ({ tally: this.indexOf(record.tally), kind: record.kind, code: record.sessionCode }))
 	}
 
 	private indexOf(tally: LiftTally): number {

@@ -12,7 +12,7 @@ import type { Network } from '../model.js'
 import type { ConditionsSpec } from './conditions.js'
 import type { SimEntity } from './entity.js'
 import type { QuerySpec } from './harness.js'
-import { assertNoStepErrors, buildRecordHost, logInto, type RecordHost } from './record-host.js'
+import { assertNoStepErrors, buildRecordHost, logInto, type RecordHost, type RecordSearchOptions } from './record-host.js'
 import type { RuleSetChoice, TallyVerdict } from './settlement-host.js'
 
 /** One payment's comparable shape. */
@@ -20,6 +20,7 @@ export interface RecordPaymentCheck {
 	readonly kind: 'not-found' | 'values-illegal-for-route' | 'settled'
 	readonly routesFound: number
 	readonly queries: number
+	readonly reverseQueries: number
 	readonly answers: number
 	readonly tallyPath?: readonly number[]
 	readonly outcome?: 'commit' | 'void' | 'pending'
@@ -34,6 +35,7 @@ export interface RecordCrossCheckOptions {
 	readonly ttlMs?: number
 	readonly conditions?: ConditionsSpec
 	readonly identitySeed?: number
+	readonly search?: RecordSearchOptions
 }
 
 const DEFAULT_TTL_MS = 600_000
@@ -50,11 +52,12 @@ export async function runRecordCrossCheck(
 		identitySeed: options.identitySeed ?? 7,
 		log: logInto(logs),
 		...(options.conditions ? { conditions: options.conditions } : {}),
+		...(options.search ? { search: options.search } : {}),
 	})
 	const checks: RecordPaymentCheck[] = []
 	for (const query of queries) {
 		const result = await host.runLift(query, options.choice ?? { name: 'payee-decides' }, { ttlMs: options.ttlMs ?? DEFAULT_TTL_MS })
-		const base = { kind: result.kind, routesFound: result.search.routes.length, queries: result.search.cost.queries, answers: result.search.cost.answers }
+		const base = { kind: result.kind, routesFound: result.search.routes.length, queries: result.search.cost.queries, reverseQueries: result.search.cost.reverseQueries, answers: result.search.cost.answers }
 		const settled =
 			result.kind === 'settled'
 				? { tallyPath: result.lift.tallyPath, outcome: result.lift.outcome, committed: result.lift.cooperatingCommitted, verdicts: result.booking.verdicts }

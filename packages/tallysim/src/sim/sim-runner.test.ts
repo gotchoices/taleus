@@ -490,7 +490,7 @@ describe('runSimSweep — validation', () => {
 			vary: [{ path: 'network.params.meanDegree', values: [1] }],
 			seeds: [1],
 		}
-		await expect(runSimSweepToArray(spec)).rejects.toThrow(/must target workload\.\* for a materialized network/)
+		await expect(runSimSweepToArray(spec)).rejects.toThrow(/must target workload\.\/search\.\* for a materialized network/)
 	})
 
 	it('rejects a vary dimension with no values', async () => {

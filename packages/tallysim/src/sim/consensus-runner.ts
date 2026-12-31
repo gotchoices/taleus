@@ -129,7 +129,7 @@ export interface ConsensusSweepOptions {
 
 /** Run a consensus sweep, yielding one {@link ConsensusRunRecord} per `(cell × seed)`. Lazy; nothing buffered. */
 export async function* runConsensusSweep(spec: SimSweepSpec, options: ConsensusSweepOptions = {}): AsyncGenerator<ConsensusRunRecord> {
-	validateSweepSpec(spec, { label: 'consensus sweep', allowedVaryPrefixes: ['workload.', 'conditions.', 'consensus.'] })
+	validateSweepSpec(spec, { label: 'consensus sweep', allowedVaryPrefixes: ['workload.', 'conditions.', 'consensus.', 'search.'] })
 	for (const assignment of cartesian(spec.vary)) {
 		const resolved = applyVary(spec.base, assignment)
 		const coords = coordsOf(assignment)
@@ -325,6 +325,7 @@ async function runRecordQueries(
 		...(scenario.conditions ? { conditions: scenario.conditions } : {}),
 		conditionsSeed: (scenario.conditionsSeed ?? 0) + runSeed,
 		...(consensus.recoveryGiveupMs !== undefined ? { recoveryGiveupMs: consensus.recoveryGiveupMs } : {}),
+		...(scenario.search ? { search: scenario.search } : {}),
 	})
 	const choice = ruleSetChoiceOf(requireRuleSet(consensus))
 	const liftOptions = { ttlMs: settlementTtlMs(consensus) }

@@ -2039,9 +2039,23 @@ target from its adjacency. The searcher holds every complete route that comes ba
 record is left to arrive. There is **no round budget**: a query spreads to the full depth the searcher allowed at
 once, where the message medium deepens round by round and stops at the round that finds a route — so a search on
 records finds the same routes and costs far more of them (below). A scenario that sets `budget` is refused, as
-is a clearing workload (a loop closes on its own searcher, whom one static member key cannot hold twice). A search
-starts from the payer's end only; TallyNet's search from both ends (`startReverse` / `considerReverse`, and
-`taleus-core`'s `startReverseSearch`) is not driven here.
+is a clearing workload (a loop closes on its own searcher, whom one static member key cannot hold twice).
+
+**Two-ended search** (`search` on the scenario, the record medium only). `search.ends` names where a search starts:
+`'payer'` (the default); `'both'` — the payee, handed the payer's query (in the simulator, the host hands it over; in
+Taleus it travels outside the tallies), starts a reverse query on each tally it would be paid on (TallyNet's
+`startReverse`); `'both+partners'` — each of the payee's tally partners starts one too, on the payee's behalf, from the
+point the payee's own reverse query would arrive (`startReverseFor`). A reverse query spreads upstream; where it reaches
+a party holding the payer's query, or the payer's query reaches a party holding it, the two join into a whole route,
+answered back toward the payer like any other (`considerReverse`, and `considerQuery` with the held reverse queries).
+`search.spread` (`{ forward?, reverse? }`, TallyNet's `spread` port) is how far each party carries a search each way: it
+records a query onward only on a route of at most that many tallies, so two short ends can meet where one alone falls
+short. Both entities run it the same way, payment by payment (`record-cross-check.test.ts`), except that the real
+entity does not start on a payee's behalf: `taleus-core` searches from a partner only where the payee recorded its
+answerable target there, which the real entity's tallies hold none of. The measurements are
+[`experiments/two-ended-search/`](../experiments/two-ended-search/README.md): from both ends, each party carrying it
+two tallies each way, a search finds 97–100 % of the routes the oracle sees and disturbs an eighth of the records a
+one-ended one does.
 
 **Settlement** is one step per arrival on a `SettlementNode` that lives for that step alone: built over the
 party's stored lift state, it does one thing (`start`, `ingest` what the tally holds of the lift, or `resume` at a

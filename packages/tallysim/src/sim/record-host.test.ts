@@ -92,4 +92,35 @@ describe('record host, fast entity', () => {
 		expect(settled(await host.runLift({ from: 2, to: 0, amount: 20, depth: 4 }, PAYEE_DECIDES, { ttlMs: TTL_MS })).lift.outcome).toBe('commit')
 		expect(await balances(host, [0, 1])).toEqual([10, 10])
 	})
+
+	test('a search from both ends finds the same route, the two ends meeting in the middle', async () => {
+		const logs: string[] = []
+		const host = await build(line(4), logs, { search: { ends: 'both' } })
+		const search = await host.search(PAYMENT, PAYEE_DECIDES, { ttlMs: TTL_MS })
+		expect(search.routes).toHaveLength(1)
+		expect(search.routes[0].path).toHaveLength(3)
+		expect(search.cost.reverseQueries).toBeGreaterThan(0)
+		expect(logs).toEqual([])
+	})
+
+	test('each party carries a search only as far as its spread: one end alone falls short where two ends meet', async () => {
+		const logs: string[] = []
+		const short = { forward: 1, reverse: 2 }
+		const oneEnded = await build(line(4), logs, { search: { ends: 'payer', spread: short } })
+		expect((await oneEnded.search(PAYMENT, PAYEE_DECIDES, { ttlMs: TTL_MS })).routes).toHaveLength(0)
+		const twoEnded = await build(line(4), logs, { search: { ends: 'both', spread: short } })
+		const { lift } = settled(await twoEnded.runLift(PAYMENT, PAYEE_DECIDES, { ttlMs: TTL_MS }))
+		expect(lift.outcome).toBe('commit')
+		expect(await balances(twoEnded, lift.tallyPath)).toEqual([-10, -10, -10])
+		expect(logs).toEqual([])
+	})
+
+	test('the payee\'s tally partners search on its behalf too, and the lift along their route commits', async () => {
+		const logs: string[] = []
+		const host = await build(line(4), logs, { search: { ends: 'both+partners' } })
+		const { lift, search } = settled(await host.runLift(PAYMENT, PAYEE_DECIDES, { ttlMs: TTL_MS }))
+		expect(search.routes).toHaveLength(1)
+		expect(lift.outcome).toBe('commit')
+		expect(logs).toEqual([])
+	})
 })

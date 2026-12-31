@@ -60,6 +60,10 @@ describe('the record medium is refused where it does not run', () => {
 		expect(() => validateMedium({ ...record, budget: { initialBudgetMs: 1000 } })).toThrow(/round budget/)
 		expect(() => validateMedium({ ...record, medium: 'carrier-pigeon' as never })).toThrow(/"message" or "record"/)
 		expect(() => validateMedium(settling(record))).not.toThrow()
+		expect(() => validateMedium({ ...base('message'), search: { ends: 'both' } })).toThrow(/record medium/)
+		expect(() => validateMedium({ ...record, search: { ends: 'all' as never } })).toThrow(/search.ends/)
+		expect(() => validateMedium({ ...record, search: { spread: { forward: 0 } } })).toThrow(/search.spread.forward/)
+		expect(() => validateMedium({ ...record, search: { ends: 'both+partners', spread: { forward: 2, reverse: 2 } } })).not.toThrow()
 	})
 
 	test('it needs the record-medium capability in place of the message medium consensus capabilities', () => {

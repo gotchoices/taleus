@@ -13,12 +13,13 @@
 import { cidOf, generate, planKey, type Logger, type ParamValue, type Plan, type TraceSink, type UniQuery } from 'tallynet'
 import { SeededRandom } from 'tallynet/testing'
 import type { Network } from '../model.js'
+import type { SearchEnds } from '../scenario.js'
 import type { LiftResult } from './consensus-harness.js'
 import { compileConditions, type ConditionsSpec } from './conditions.js'
 import type { SimEntity } from './entity.js'
 import type { QuerySpec } from './harness.js'
 import { simSecret } from './identity.js'
-import type { LiftStep, RecordParty, RecordPopulation, Recorded, SearchStep } from './record-entity.js'
+import type { LiftStep, RecordParty, RecordPopulation, Recorded, SearchSpec, SearchSpread, SearchStep } from './record-entity.js'
 import { RecordMedium, type RecordMediumOptions, type RecordMediumStats } from './record-medium.js'
 import { reconstructRoute, type LiftRoute } from './route.js'
 import {
@@ -41,8 +42,10 @@ export interface RecordSearchCost {
 	readonly endMs: number
 	/** When the searcher first held a complete route; absent when none came back. */
 	readonly firstRouteMs?: number
-	/** Route queries recorded (one per search per tally per asker at most). */
+	/** Route queries recorded the searcher's way (one per search per tally per asker at most). */
 	readonly queries: number
+	/** Reverse queries recorded, spreading from the payee's end. */
+	readonly reverseQueries: number
 	/** Route answers recorded. */
 	readonly answers: number
 	/** Steps the search's records caused, the searcher's start included. */
@@ -76,6 +79,14 @@ export interface RecordHostSettings {
 	readonly conditions?: ConditionsSpec
 	readonly conditionsSeed?: number
 	readonly medium?: RecordMediumOptions
+	/** Which ends a search starts from, and how far each party carries it. */
+	readonly search?: RecordSearchOptions
+}
+
+/** Which ends a search starts from ({@link SearchEnds}), and how far each party carries it. */
+export interface RecordSearchOptions {
+	readonly ends?: SearchEnds
+	readonly spread?: SearchSpread
 }
 
 /** Build the chosen entity's record population over `network` and the host that drives it. */
@@ -90,8 +101,10 @@ export async function buildRecordHost(network: Network, entity: SimEntity, setti
 		log: settings.log,
 		...(settings.trace ? { trace: settings.trace } : {}),
 		...(settings.recoveryGiveupMs !== undefined ? { recoveryGiveupMs: settings.recoveryGiveupMs } : {}),
+		...(settings.search?.spread ? { spread: settings.search.spread } : {}),
 	})
-	return new RecordHost(network, population, medium, new SeededRandom(seedOf(simSecret(settings.identitySeed, 'record-host:sessions'))))
+	const sessions = new SeededRandom(seedOf(simSecret(settings.identitySeed, 'record-host:sessions')))
+	return new RecordHost(network, population, medium, sessions, settings.search?.ends ?? 'payer')
 }
 
 export class RecordHost {
@@ -104,6 +117,7 @@ export class RecordHost {
 		readonly medium: RecordMedium,
 		/** The searchers' session-code stream. */
 		private readonly sessions: SeededRandom,
+		private readonly ends: SearchEnds = 'payer',
 	) {}
 
 	get stats(): RecordMediumStats {
@@ -134,7 +148,7 @@ export class RecordHost {
 		if (q.from === q.to) throw new Error(`record host: circular search at entity ${q.from} — only linear lifts are supported`)
 		const tracker = new SearchTracker(q.from, this.medium.now())
 		const sessionCode = generate(options.ttlMs, { now: this.medium.now(), random: this.sessions })
-		const started = await this.party(q.from).startSearch({
+		const spec: SearchSpec = {
 			target: this.party(q.to).memberKey,
 			amount: q.amount,
 			maxDepth: q.depth,
@@ -142,11 +156,29 @@ export class RecordHost {
 			ruleSet: cidOf(RULE_SETS[choice.name]),
 			ruleSetValues: values,
 			ttlMs: options.ttlMs,
-		})
+		}
+		const started = await this.party(q.from).startSearch(spec)
 		tracker.took(q.from, this.medium.now(), started)
 		this.carrySearch(q.from, started.recorded, 1, tracker)
+		await this.startOtherEnds(q, spec, tracker)
 		await this.medium.runUntilIdle()
 		return { sessionCode, query: started.query, routes: tracker.routes(), cost: tracker.cost() }
+	}
+
+	/** The payee (and its tally partners), handed the payer's query, search from their end too. */
+	private async startOtherEnds(q: QuerySpec, spec: SearchSpec, tracker: SearchTracker): Promise<void> {
+		if (this.ends === 'payer') return
+		const fromPayee = await this.party(q.to).startReverse(spec)
+		tracker.took(q.to, this.medium.now(), fromPayee)
+		this.carrySearch(q.to, fromPayee.recorded, 1, tracker)
+		if (this.ends !== 'both+partners') return
+		for (const [tally, { stock, foil }] of this.network.tallies.entries()) {
+			if (stock !== q.to && foil !== q.to) continue
+			const partner = stock === q.to ? foil : stock
+			const fromPartner = await this.party(partner).startReverseFor(spec, tally)
+			tracker.took(partner, this.medium.now(), fromPartner)
+			this.carrySearch(partner, fromPartner.recorded, 2, tracker)
+		}
 	}
 
 	private party(entity: number): RecordParty {
@@ -159,10 +191,23 @@ export class RecordHost {
 			tracker.recorded(record, depth)
 			this.medium.carry(record.tally, from, async (partner) => {
 				const party = this.party(partner)
-				const step = record.kind === 'query' ? await party.takeQuery(record.tally, record.code) : await party.takeAnswers(record.tally, record.code)
+				const step = await this.takeSearchRecord(party, record)
 				tracker.took(partner, this.medium.now(), step)
 				this.carrySearch(partner, step.recorded, depth + 1, tracker)
 			})
+		}
+	}
+
+	private takeSearchRecord(party: RecordParty, record: Recorded): Promise<SearchStep> {
+		switch (record.kind) {
+			case 'query':
+				return party.takeQuery(record.tally, record.code)
+			case 'reverse':
+				return party.takeReverse(record.tally, record.code)
+			case 'answer':
+				return party.takeAnswers(record.tally, record.code)
+			case 'lift':
+				throw new Error(`record host: a lift record (${record.code}) carried as a search record`)
 		}
 	}
 
@@ -250,6 +295,7 @@ class SearchTracker {
 	private readonly found = new Map<string, Plan<unknown, unknown>>()
 	private readonly touched = new Set<number>()
 	private queries = 0
+	private reverseQueries = 0
 	private answers = 0
 	private steps = 0
 	private deepest = 0
@@ -264,8 +310,9 @@ class SearchTracker {
 	}
 
 	recorded(record: Recorded, depth: number): void {
-		if (record.kind === 'query') {
-			this.queries++
+		if (record.kind === 'query' || record.kind === 'reverse') {
+			if (record.kind === 'query') this.queries++
+			else this.reverseQueries++
 			this.deepest = Math.max(this.deepest, depth)
 		} else {
 			this.answers++
@@ -294,6 +341,7 @@ class SearchTracker {
 			endMs: this.endMs,
 			...(this.firstRouteMs !== undefined ? { firstRouteMs: this.firstRouteMs } : {}),
 			queries: this.queries,
+			reverseQueries: this.reverseQueries,
 			answers: this.answers,
 			steps: this.steps,
 			partiesTouched: this.touched.size,

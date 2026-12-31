@@ -73,6 +73,9 @@ export function cloneSimScenario(scenario: SimScenario): SimScenario {
 	if (scenario.medium !== undefined) {
 		clone.medium = scenario.medium
 	}
+	if (scenario.search !== undefined) {
+		clone.search = { ...scenario.search, ...(scenario.search.spread ? { spread: { ...scenario.search.spread } } : {}) }
+	}
 	if (scenario.trading !== undefined) {
 		clone.trading = { ...scenario.trading, ...(scenario.trading.callDue ? { callDue: { ...scenario.trading.callDue } } : {}) }
 	}

@@ -290,7 +290,7 @@ describe('runConsensusSweep — spec validation', () => {
 		// The widened guard still forbids reaching into the shared-by-reference network (only workload./
 		// conditions./consensus.* are cloned one level deep and safe to vary).
 		const spec: SimSweepSpec = { base: base(), vary: [{ path: 'network.params.meanDegree', values: [2, 3] }], seeds: [1] }
-		await expect(runConsensusSweepToArray(spec)).rejects.toThrow(/must target workload\.\/conditions\.\/consensus\.\* for a materialized network/)
+		await expect(runConsensusSweepToArray(spec)).rejects.toThrow(/must target workload\.\/conditions\.\/consensus\.\/search\.\* for a materialized network/)
 	})
 
 	it('allows a conditions.* vary path on a materialised network (the widening)', async () => {

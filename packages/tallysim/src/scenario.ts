@@ -164,6 +164,19 @@ export type RouteShape = 'linear' | 'circular'
 export type Medium = 'message' | 'record'
 
 /**
+ * Which ends of a payment a search on the record medium starts from: the payer alone; the payer and the payee (handed
+ * the payer's query, outside the tallies, it searches back toward it); or those and each of the payee's tally partners,
+ * searching on its behalf.
+ */
+export type SearchEnds = 'payer' | 'both' | 'both+partners'
+
+/** How a record-medium search runs: its ends, and how far each party carries it each way (unlimited where absent). */
+export interface SearchScenario {
+	ends?: SearchEnds
+	spread?: { forward?: number; reverse?: number }
+}
+
+/**
  * Which settlement machinery a consensus run's lifts go through. `'legacy'` (the default) is the voting
  * consensus every earlier scenario runs; `'settlement'` drives each lift through TallyNet's `SettlementNode`
  * under one catalog rule set ({@link ScenarioRuleSet}, host in `sim/settlement-host.ts`), so rule sets can be
@@ -389,7 +402,7 @@ export function validateMedium(scenario: SimScenario): void {
 
 function mediumProblems(scenario: SimScenario): string[] {
 	const medium: unknown = scenario.medium ?? 'message'
-	if (medium === 'message') return []
+	if (medium === 'message') return scenario.search === undefined ? [] : ['search is the record medium\'s — a message-medium search has no other ends or spread']
 	if (medium !== 'record') return [`medium must be "message" or "record", got ${JSON.stringify(medium)}`]
 	const problems: string[] = []
 	if (scenario.consensus !== undefined && scenario.consensus.path !== 'settlement') {
@@ -400,6 +413,20 @@ function mediumProblems(scenario: SimScenario): string[] {
 	}
 	if (scenario.budget !== undefined) {
 		problems.push('budget is the message medium\'s discovery round budget — a search on the record medium runs until its records stop arriving')
+	}
+	return [...problems, ...searchProblems(scenario.search)]
+}
+
+const SEARCH_ENDS: readonly SearchEnds[] = ['payer', 'both', 'both+partners']
+
+function searchProblems(search: SearchScenario | undefined): string[] {
+	if (search === undefined) return []
+	const problems: string[] = []
+	if (search.ends !== undefined && !SEARCH_ENDS.includes(search.ends)) {
+		problems.push(`search.ends must be one of ${SEARCH_ENDS.join(', ')}, got ${JSON.stringify(search.ends)}`)
+	}
+	for (const [way, limit] of Object.entries(search.spread ?? {})) {
+		if (!Number.isInteger(limit) || limit < 1) problems.push(`search.spread.${way} must be a whole number of tallies ≥ 1, got ${JSON.stringify(limit)}`)
 	}
 	return problems
 }
@@ -616,6 +643,8 @@ export interface SimScenario {
 	 * discovery and consensus sweeps, on an entity that declares `record-medium` ({@link validateMedium}).
 	 */
 	medium?: Medium
+	/** How a search runs on the record medium (see {@link SearchScenario}); the record medium only. Omitted ⇒ from the payer, unlimited. */
+	search?: SearchScenario
 }
 
 /**
